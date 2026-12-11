@@ -2,20 +2,22 @@
 //!
 //! A picture is a grid of pixels. A [`Column`] counts pixels from the left
 //! edge and a [`Row`] counts them from the top, both starting at zero; a
-//! [`Width`] and a [`Height`] say how many there are. The four are distinct
-//! types, so a row can never be passed where a column is expected.
+//! [`Width`] and a [`Height`] say how many there are, and a [`Position`] is
+//! one pixel. They are distinct types, so a row can never be passed where a
+//! column is expected.
 //!
 //! Everything a diagram draws is a [`Line`]: one pixel wide, horizontal or
-//! vertical, with both of its end pixels included. A [`Segment`] is a line
-//! together with what it depicts: its [`Role`] in the picture and the node of
-//! the term it was drawn for.
+//! vertical (its [`Orientation`]), with both of its end pixels included. A
+//! [`Scale`] is the whole factor by which a picture is enlarged.
+//!
+//! Nothing here knows about lambda terms.
 
 mod coordinate;
 mod dimensions;
 mod line;
-mod segment;
+mod scale;
 
-pub use self::coordinate::{Column, Row};
+pub use self::coordinate::{Column, Position, Row};
 pub use self::dimensions::{Dimensions, Height, Width};
-pub use self::line::Line;
-pub use self::segment::{Role, Segment};
+pub use self::line::{Line, Orientation};
+pub use self::scale::Scale;

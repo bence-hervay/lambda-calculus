@@ -1,25 +1,45 @@
 //! One-bit pictures.
 //!
-//! A [`Bitmap`] is a rectangle of pixels, each of which is either *lit* or
-//! not. In the bitmap of a diagram the lit pixels are the lines, and every
-//! line is exactly one pixel wide. A bitmap has no colours: whether lit
-//! means white or black is decided by the [export](crate::export).
+//! A [`Bitmap`] is a rectangle of [`Pixel`]s, each of which is either *lit*
+//! or not. In the bitmap of a diagram the lit pixels are the lines, and
+//! every line is exactly one pixel wide. A bitmap has no colours: whether
+//! lit means white or black is decided by the [export](crate::export).
 //!
+//! # Bits
+//!
+//! **A one is a lit pixel, a pixel of a line; a zero is background.**
 //! Pixels are stored one bit each, row after row from the top, every row
-//! padded to a whole number of bytes, the leftmost pixel of a byte in its
-//! most significant bit. Raw PBM files and one-bit PNG images use the same
-//! arrangement, so they are written without repacking.
+//! padded to a whole number of bytes with zeros, the leftmost pixel of a
+//! byte in its most significant bit. That is the arrangement
+//! [`as_bytes`](Bitmap::as_bytes) exposes, and the one raw PBM files and
+//! one-bit PNG images use, so they are written without repacking. Code that
+//! would rather index than shift can have one byte per pixel from
+//! [`to_unpacked`](Bitmap::to_unpacked).
+//!
+//! # Cost
+//!
+//! A new bitmap is cleared, which touches every byte of it once. Drawing a
+//! line writes to every byte a horizontal line has pixels in, eight pixels
+//! to a byte and whole runs of bytes at a time, and to one byte for every
+//! pixel of a vertical line. A diagram is therefore drawn in time bounded
+//! by the number of its segments plus the number of pixels they light,
+//! whatever the size of the bitmap around them.
 
 pub(crate) mod bits;
 mod error;
-mod scale;
+mod limit;
+mod paint;
+mod pixel;
+mod unpacked;
+mod upscale;
 
 use std::fmt;
 
 pub use self::error::BitmapError;
-pub use self::scale::Scale;
+pub use self::limit::PixelLimit;
+pub(crate) use self::paint::Painter;
+pub use self::pixel::Pixel;
 use crate::geometry::{Column, Dimensions, Line, Row};
-use crate::limits::Limits;
 
 /// A rectangle of pixels that are either lit or not.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -38,16 +58,16 @@ impl Bitmap {
     /// # Errors
     ///
     /// Fails, before allocating anything, if the bitmap would hold more
-    /// pixels than `limits` allows.
-    pub fn new(dimensions: Dimensions, limits: &Limits) -> Result<Self, BitmapError> {
-        let refused = BitmapError::TooManyPixels { dimensions, limit: limits.maximum_pixels };
-        if dimensions.pixel_count() > limits.maximum_pixels {
-            return Err(refused);
+    /// pixels than `limit` allows, and fails if there is no memory for it.
+    pub fn new(dimensions: Dimensions, limit: PixelLimit) -> Result<Self, BitmapError> {
+        if dimensions.pixel_count() > limit.get() {
+            return Err(BitmapError::TooManyPixels { dimensions, limit });
         }
         let bytes_per_row = dimensions.width.get().div_ceil(8);
         let byte_count = u64::from(bytes_per_row) * u64::from(dimensions.height.get());
-        let byte_count = usize::try_from(byte_count).map_err(|_| refused)?;
-        Ok(Self { dimensions, bytes_per_row: bytes_per_row as usize, bytes: vec![0; byte_count] })
+        let bytes =
+            zeroed(byte_count).ok_or(BitmapError::OutOfMemory { dimensions, bytes: byte_count })?;
+        Ok(Self { dimensions, bytes_per_row: bytes_per_row as usize, bytes })
     }
 
     /// The size of the bitmap.
@@ -56,31 +76,35 @@ impl Bitmap {
         self.dimensions
     }
 
-    /// Whether the pixel at `column` and `row` is lit, or `None` if there is
-    /// no such pixel.
+    /// The pixel at `column` and `row`, or `None` if there is no such
+    /// pixel.
     #[must_use]
-    pub fn get(&self, column: Column, row: Row) -> Option<bool> {
+    pub fn get(&self, column: Column, row: Row) -> Option<Pixel> {
         let (byte, mask) = self.locate(column, row)?;
-        Some(self.bytes[byte] & mask != 0)
+        Some(Pixel::of_bit(self.bytes[byte] & mask != 0))
     }
 
-    /// Lights the pixel at `column` and `row`, or puts it out.
+    /// Makes the pixel at `column` and `row` what `pixel` says.
     ///
     /// # Panics
     ///
     /// Panics if the pixel lies outside the bitmap.
-    pub fn set(&mut self, column: Column, row: Row, lit: bool) {
+    pub fn set(&mut self, column: Column, row: Row, pixel: Pixel) {
         let Some((byte, mask)) = self.locate(column, row) else {
             panic!(
                 "the pixel in column {column} of row {row} lies outside a bitmap of {} pixels",
                 self.dimensions
             );
         };
-        if lit {
-            self.bytes[byte] |= mask;
-        } else {
-            self.bytes[byte] &= !mask;
+        match pixel {
+            Pixel::Lit => self.bytes[byte] |= mask,
+            Pixel::Unlit => self.bytes[byte] &= !mask,
         }
+    }
+
+    /// Puts out every pixel. The bitmap keeps its size and its memory.
+    pub fn clear(&mut self) {
+        self.bytes.fill(0);
     }
 
     /// Lights every pixel that `line` covers.
@@ -94,14 +118,20 @@ impl Bitmap {
             "{line:?} does not fit a bitmap of {} pixels",
             self.dimensions
         );
+        self.paint(line);
+    }
+
+    /// Lights every pixel that `line` covers and returns the number of
+    /// bytes written to. The line must lie inside the bitmap.
+    pub(crate) fn paint(&mut self, line: Line) -> usize {
         if line.pixel_count() == 0 {
-            return;
+            return 0;
         }
         match line {
             Line::Horizontal { row, left, right } => {
                 let start = row.get() as usize * self.bytes_per_row;
                 let row = &mut self.bytes[start..start + self.bytes_per_row];
-                bits::fill(row, left.get() as usize, right.get() as usize + 1);
+                bits::fill(row, left.get() as usize, right.get() as usize + 1)
             }
             Line::Vertical { column, top, bottom } => {
                 let column = column.get() as usize;
@@ -111,6 +141,7 @@ impl Bitmap {
                 for byte in self.bytes[first..].iter_mut().step_by(self.bytes_per_row).take(count) {
                     *byte |= mask;
                 }
+                count
             }
         }
     }
@@ -140,7 +171,7 @@ impl Bitmap {
 
     /// The packed rows from top to bottom, as described for
     /// [`as_bytes`](Self::as_bytes).
-    pub fn packed_rows(&self) -> impl ExactSizeIterator<Item = &[u8]> {
+    pub fn packed_rows(&self) -> impl DoubleEndedIterator<Item = &[u8]> + ExactSizeIterator {
         let bytes_per_row = self.bytes_per_row;
         (0..self.dimensions.height.get() as usize)
             .map(move |row| &self.bytes[row * bytes_per_row..(row + 1) * bytes_per_row])
@@ -153,6 +184,15 @@ impl Bitmap {
             (row.get() as usize * self.bytes_per_row + column / 8, bits::mask(column))
         })
     }
+}
+
+/// `count` zero bytes, or `None` if there is no memory for them.
+fn zeroed(count: u64) -> Option<Vec<u8>> {
+    let count = usize::try_from(count).ok()?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(count).ok()?;
+    bytes.resize(count, 0);
+    Some(bytes)
 }
 
 /// The picture as text, for a quick look: one line per row, `#` for a lit
@@ -185,73 +225,19 @@ impl fmt::Debug for Bitmap {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::geometry::{Height, Width};
+    use crate::testing::{arbitrary_bitmap, bitmap_of, dimensions, horizontal, vertical};
 
-    /// Random bitmaps up to the given size, including empty ones. Some are
-    /// nearly dark, some nearly all lit and some evenly mixed, so that whole
-    /// bytes of zeros and of ones occur as well as every pattern between.
-    pub(crate) fn arbitrary_bitmap(
-        maximum_width: u32,
-        maximum_height: u32,
-    ) -> impl Strategy<Value = Bitmap> {
-        let density = prop_oneof![Just(0.03), Just(0.5), Just(0.97)];
-        (0..=maximum_width, 0..=maximum_height, density)
-            .prop_flat_map(|(width, height, density)| {
-                let pixel = proptest::bool::weighted(density);
-                let pixels = proptest::collection::vec(pixel, (width * height) as usize);
-                (Just(width), Just(height), pixels)
-            })
-            .prop_map(|(width, height, pixels)| {
-                let dimensions = Dimensions::new(Width::new(width), Height::new(height));
-                let mut bitmap = Bitmap::new(dimensions, &Limits::default()).expect("small");
-                let mut pixels = pixels.into_iter();
-                for row in 0..height {
-                    for column in 0..width {
-                        let lit = pixels.next().expect("one value per pixel");
-                        bitmap.set(Column::new(column), Row::new(row), lit);
-                    }
-                }
-                bitmap
-            })
-    }
-
-    /// Builds a bitmap from rows of `#` (lit) and `.` characters.
-    pub(crate) fn bitmap_of(rows: &[&str]) -> Bitmap {
-        let width = rows.first().map_or(0, |row| row.len());
-        let dimensions = Dimensions::new(
-            Width::new(u32::try_from(width).unwrap()),
-            Height::new(u32::try_from(rows.len()).unwrap()),
-        );
-        let mut bitmap = Bitmap::new(dimensions, &Limits::default()).unwrap();
-        for (row, text) in (0..).zip(rows) {
-            assert_eq!(text.len(), width, "all rows are equally wide");
-            for (column, character) in (0..).zip(text.chars()) {
-                assert!(matches!(character, '#' | '.'), "unexpected {character:?}");
-                bitmap.set(Column::new(column), Row::new(row), character == '#');
-            }
-        }
-        bitmap
-    }
-
-    fn dimensions(width: u32, height: u32) -> Dimensions {
-        Dimensions::new(Width::new(width), Height::new(height))
-    }
-
-    fn horizontal(row: u32, left: u32, right: u32) -> Line {
-        Line::Horizontal { row: Row::new(row), left: Column::new(left), right: Column::new(right) }
-    }
-
-    fn vertical(column: u32, top: u32, bottom: u32) -> Line {
-        Line::Vertical { column: Column::new(column), top: Row::new(top), bottom: Row::new(bottom) }
+    fn pixel(bitmap: &Bitmap, column: u32, row: u32) -> Option<Pixel> {
+        bitmap.get(Column::new(column), Row::new(row))
     }
 
     #[test]
     fn a_new_bitmap_is_dark_and_rows_are_padded_to_bytes() {
-        let bitmap = Bitmap::new(dimensions(11, 3), &Limits::default()).unwrap();
+        let bitmap = Bitmap::new(dimensions(11, 3), PixelLimit::DEFAULT).unwrap();
         assert_eq!(bitmap.dimensions(), dimensions(11, 3));
         assert_eq!(bitmap.bytes_per_row(), 2);
         assert_eq!(bitmap.as_bytes(), [0; 6]);
@@ -261,14 +247,14 @@ pub(crate) mod tests {
 
     #[test]
     fn pixels_read_back_as_written() {
-        let mut bitmap = Bitmap::new(dimensions(10, 2), &Limits::default()).unwrap();
-        bitmap.set(Column::new(0), Row::new(0), true);
-        bitmap.set(Column::new(9), Row::new(1), true);
-        bitmap.set(Column::new(4), Row::new(1), true);
-        bitmap.set(Column::new(4), Row::new(1), false);
-        assert_eq!(bitmap.get(Column::new(0), Row::new(0)), Some(true));
-        assert_eq!(bitmap.get(Column::new(9), Row::new(1)), Some(true));
-        assert_eq!(bitmap.get(Column::new(4), Row::new(1)), Some(false));
+        let mut bitmap = Bitmap::new(dimensions(10, 2), PixelLimit::DEFAULT).unwrap();
+        bitmap.set(Column::new(0), Row::new(0), Pixel::Lit);
+        bitmap.set(Column::new(9), Row::new(1), Pixel::Lit);
+        bitmap.set(Column::new(4), Row::new(1), Pixel::Lit);
+        bitmap.set(Column::new(4), Row::new(1), Pixel::Unlit);
+        assert_eq!(pixel(&bitmap, 0, 0), Some(Pixel::Lit));
+        assert_eq!(pixel(&bitmap, 9, 1), Some(Pixel::Lit));
+        assert_eq!(pixel(&bitmap, 4, 1), Some(Pixel::Unlit));
         assert_eq!(bitmap.lit_pixel_count(), 2);
         assert_eq!(bitmap.to_string(), "#.........\n.........#\n");
     }
@@ -279,14 +265,16 @@ pub(crate) mod tests {
         assert_eq!(bitmap.as_bytes(), [0b1000_0001, 0b0100_0000, 0b0100_0000, 0b0000_0000]);
         let rows: Vec<&[u8]> = bitmap.packed_rows().collect();
         assert_eq!(rows, [[0b1000_0001, 0b0100_0000], [0b0100_0000, 0b0000_0000]]);
+        let upwards: Vec<&[u8]> = bitmap.packed_rows().rev().collect();
+        assert_eq!(upwards, [[0b0100_0000, 0b0000_0000], [0b1000_0001, 0b0100_0000]]);
     }
 
     #[test]
     fn pixels_outside_the_bitmap_do_not_exist() {
         let bitmap = bitmap_of(&["##", "##"]);
-        assert_eq!(bitmap.get(Column::new(2), Row::new(0)), None);
-        assert_eq!(bitmap.get(Column::new(0), Row::new(2)), None);
-        assert_eq!(bitmap.get(Column::new(u32::MAX), Row::new(u32::MAX)), None);
+        assert_eq!(pixel(&bitmap, 2, 0), None);
+        assert_eq!(pixel(&bitmap, 0, 2), None);
+        assert_eq!(pixel(&bitmap, u32::MAX, u32::MAX), None);
     }
 
     #[test]
@@ -295,12 +283,12 @@ pub(crate) mod tests {
     )]
     fn setting_a_pixel_outside_the_bitmap_panics_with_its_position() {
         let mut bitmap = bitmap_of(&["..", ".."]);
-        bitmap.set(Column::new(2), Row::new(1), true);
+        bitmap.set(Column::new(2), Row::new(1), Pixel::Lit);
     }
 
     #[test]
     fn lines_light_both_ends_and_everything_between() {
-        let mut bitmap = Bitmap::new(dimensions(12, 5), &Limits::default()).unwrap();
+        let mut bitmap = Bitmap::new(dimensions(12, 5), PixelLimit::DEFAULT).unwrap();
         bitmap.draw(horizontal(0, 0, 11));
         bitmap.draw(vertical(1, 1, 4));
         bitmap.draw(horizontal(3, 1, 9));
@@ -314,6 +302,24 @@ pub(crate) mod tests {
         ]);
         assert_eq!(bitmap, expected);
         assert_eq!(bitmap.lit_pixel_count(), 12 + 4 + 8 + 1);
+    }
+
+    #[test]
+    fn painting_reports_the_bytes_it_wrote() {
+        let mut bitmap = Bitmap::new(dimensions(40, 6), PixelLimit::DEFAULT).unwrap();
+        // Columns 3 to 20 lie in three bytes.
+        assert_eq!(bitmap.paint(horizontal(0, 3, 20)), 3);
+        assert_eq!(bitmap.paint(horizontal(1, 9, 9)), 1);
+        // A vertical line writes one byte for every row it crosses.
+        assert_eq!(bitmap.paint(vertical(17, 1, 5)), 5);
+        assert_eq!(bitmap.paint(horizontal(0, 5, 4)), 0);
+    }
+
+    #[test]
+    fn clearing_puts_out_every_pixel_and_keeps_the_size() {
+        let mut bitmap = bitmap_of(&["#.#", ".#."]);
+        bitmap.clear();
+        assert_eq!(bitmap, bitmap_of(&["...", "..."]));
     }
 
     #[test]
@@ -338,10 +344,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_bitmap_beyond_the_pixel_limit_is_refused_with_the_size_asked_for() {
-        let limits = Limits { maximum_pixels: 99, ..Limits::default() };
-        assert!(Bitmap::new(dimensions(11, 9), &limits).is_ok());
-        let error = Bitmap::new(dimensions(10, 10), &limits).unwrap_err();
-        assert_eq!(error, BitmapError::TooManyPixels { dimensions: dimensions(10, 10), limit: 99 });
+        let limit = PixelLimit::pixels(99);
+        assert!(Bitmap::new(dimensions(11, 9), limit).is_ok());
+        let error = Bitmap::new(dimensions(10, 10), limit).unwrap_err();
+        assert_eq!(error, BitmapError::TooManyPixels { dimensions: dimensions(10, 10), limit });
         assert_eq!(
             error.to_string(),
             "a bitmap of 10 × 10 pixels, 100 in all, was asked for, more than the limit of 99"
@@ -351,26 +357,49 @@ pub(crate) mod tests {
     #[test]
     fn the_largest_conceivable_bitmap_is_refused_without_allocating() {
         let everything = dimensions(u32::MAX, u32::MAX);
-        let error = Bitmap::new(everything, &Limits::default()).unwrap_err();
+        let error = Bitmap::new(everything, PixelLimit::DEFAULT).unwrap_err();
         assert_eq!(
             error,
-            BitmapError::TooManyPixels {
-                dimensions: everything,
-                limit: Limits::DEFAULT_MAXIMUM_PIXELS
-            }
+            BitmapError::TooManyPixels { dimensions: everything, limit: PixelLimit::DEFAULT }
         );
+    }
+
+    #[test]
+    fn a_bitmap_there_is_no_memory_for_is_an_error_even_without_a_limit() {
+        // 2^61 bytes: more than any machine can address.
+        let everything = dimensions(u32::MAX, u32::MAX);
+        let error = Bitmap::new(everything, PixelLimit::UNLIMITED).unwrap_err();
+        let bytes = (1_u64 << 29) * u64::from(u32::MAX);
+        assert_eq!(error, BitmapError::OutOfMemory { dimensions: everything, bytes });
+        assert_eq!(
+            error.to_string(),
+            "a bitmap of 4294967295 × 4294967295 pixels takes 2305843008676823040 bytes, \
+             more than there is memory for"
+        );
+        assert!(zeroed(u64::MAX).is_none());
+        assert_eq!(zeroed(3), Some(vec![0, 0, 0]));
+    }
+
+    #[test]
+    fn a_bitmap_is_never_more_bytes_than_it_has_pixels() {
+        // The documented bound on memory, at its worst and at its usual.
+        for (width, height) in [(1, 1000), (3, 1000), (8, 10), (9, 10), (1000, 3), (0, 5), (5, 0)] {
+            let bitmap = Bitmap::new(dimensions(width, height), PixelLimit::DEFAULT).unwrap();
+            let pixels = bitmap.dimensions().pixel_count();
+            assert!(bitmap.as_bytes().len() as u64 <= pixels, "{width} × {height}");
+            assert_eq!(bitmap.as_bytes().len(), (width.div_ceil(8) * height) as usize);
+        }
     }
 
     #[test]
     fn empty_bitmaps_are_allowed() {
         for empty in [dimensions(0, 0), dimensions(0, 3), dimensions(3, 0)] {
-            let bitmap = Bitmap::new(empty, &Limits { maximum_pixels: 0, ..Limits::default() });
-            let bitmap = bitmap.unwrap();
+            let bitmap = Bitmap::new(empty, PixelLimit::pixels(0)).unwrap();
             assert_eq!(bitmap.lit_pixel_count(), 0);
             assert_eq!(bitmap.packed_rows().len(), empty.height.get() as usize);
-            assert_eq!(bitmap.get(Column::new(0), Row::new(0)), None);
+            assert_eq!(pixel(&bitmap, 0, 0), None);
         }
-        let no_columns = Bitmap::new(dimensions(0, 2), &Limits::default()).unwrap();
+        let no_columns = Bitmap::new(dimensions(0, 2), PixelLimit::DEFAULT).unwrap();
         assert_eq!(no_columns.to_string(), "\n\n");
     }
 
@@ -380,15 +409,15 @@ pub(crate) mod tests {
             let dimensions = bitmap.dimensions();
             let shown = bitmap.to_string();
             let mut lit_pixels = 0;
-            let mut copy = Bitmap::new(dimensions, &Limits::default()).unwrap();
+            let mut copy = Bitmap::new(dimensions, PixelLimit::DEFAULT).unwrap();
             prop_assert_eq!(shown.lines().count(), dimensions.height.get() as usize);
             for (row, line) in (0..).zip(shown.lines()) {
                 prop_assert_eq!(line.len(), dimensions.width.get() as usize);
                 for (column, character) in (0..).zip(line.chars()) {
-                    let lit = bitmap.get(Column::new(column), Row::new(row)).unwrap();
-                    prop_assert_eq!(character, if lit { '#' } else { '.' });
-                    copy.set(Column::new(column), Row::new(row), lit);
-                    lit_pixels += u64::from(lit);
+                    let pixel = bitmap.get(Column::new(column), Row::new(row)).unwrap();
+                    prop_assert_eq!(character, if pixel.is_lit() { '#' } else { '.' });
+                    copy.set(Column::new(column), Row::new(row), pixel);
+                    lit_pixels += u64::from(pixel.is_lit());
                 }
             }
             prop_assert_eq!(bitmap.lit_pixel_count(), lit_pixels);

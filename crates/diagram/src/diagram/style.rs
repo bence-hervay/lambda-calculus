@@ -1,5 +1,7 @@
 //! The two ways of drawing applications.
 
+use lambda_term::option::named_option;
+
 /// How variables and applications are drawn. Abstractions look the same in
 /// both styles.
 ///
@@ -26,7 +28,26 @@ pub enum Style {
     Alternative,
 }
 
-impl Style {
-    /// Both styles.
-    pub const ALL: [Self; 2] = [Self::Standard, Self::Alternative];
+named_option! {
+    Style: "style" {
+        Standard => "standard",
+        Alternative => "alternative",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_styles_are_named_as_on_tromps_page() {
+        assert_eq!(Style::ALL, [Style::Standard, Style::Alternative]);
+        assert_eq!(Style::NAMES, ["standard", "alternative"]);
+        assert_eq!("alternative".parse(), Ok(Style::Alternative));
+        assert_eq!(
+            "cubist".parse::<Style>().unwrap_err().to_string(),
+            "unknown style \"cubist\": expected standard or alternative"
+        );
+        assert_eq!(Style::default(), Style::Standard);
+    }
 }

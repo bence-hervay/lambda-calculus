@@ -1,12 +1,20 @@
 //! Facts that hold for the diagram of every term.
 
+mod support;
+
 use lambda_diagram::{
-    Bitmap, Column, Diagram, Limits, Line, Options, Role, Row, Scale, Style, layout,
+    Bitmap, Column, Diagram, LayoutOptions, Line, Orientation, Pixel, PixelLimit, Position, Role,
+    Row, Scale, Style, layout_with,
 };
 use lambda_term::analysis::measure;
 use lambda_term::testing::trees;
 use lambda_term::{Index, Node, TermStore, TermTree};
 use proptest::prelude::*;
+use support::style_of;
+
+fn styled(style: Style) -> LayoutOptions {
+    LayoutOptions { style, ..LayoutOptions::default() }
+}
 
 /// How often each shape of node occurs in a tree.
 #[derive(Default)]
@@ -46,11 +54,7 @@ fn census(tree: &TermTree, counts: &mut Census) -> u32 {
 }
 
 fn count(diagram: &Diagram, role: Role) -> usize {
-    diagram.segments().iter().filter(|segment| segment.role == role).count()
-}
-
-fn style_of(alternative: bool) -> Style {
-    if alternative { Style::Alternative } else { Style::Standard }
+    diagram.segments().iter().filter(|segment| segment.role() == role).count()
 }
 
 /// The pixels a line covers, one by one.
@@ -76,7 +80,7 @@ proptest! {
         let style = style_of(alternative);
         let mut store = TermStore::new();
         let term = store.insert_tree(&tree);
-        let diagram = layout(&store, term, &Options { style, ..Options::default() }).unwrap();
+        let diagram = layout_with(&store, term, styled(style)).unwrap();
         let mut counts = Census::default();
         let height = census(&tree, &mut counts);
         let free_depth = store.free_depth(term).get();
@@ -100,7 +104,7 @@ proptest! {
         let style = style_of(alternative);
         let mut store = TermStore::new();
         let term = store.insert_tree(&tree);
-        let diagram = layout(&store, term, &Options { style, ..Options::default() }).unwrap();
+        let diagram = layout_with(&store, term, styled(style)).unwrap();
         let mut counts = Census::default();
         census(&tree, &mut counts);
 
@@ -133,14 +137,14 @@ proptest! {
         let style = style_of(alternative);
         let mut store = TermStore::new();
         let term = store.insert_tree(&tree);
-        let diagram = layout(&store, term, &Options { style, ..Options::default() }).unwrap();
+        let diagram = layout_with(&store, term, styled(style)).unwrap();
         for segment in diagram.segments() {
-            prop_assert!(segment.line.is_within(diagram.dimensions()), "{:?}", segment);
-            prop_assert!(segment.line.pixel_count() >= 2, "{:?} is shorter than two pixels", segment);
-            let horizontal = matches!(segment.line, Line::Horizontal { .. });
-            prop_assert_eq!(horizontal, segment.role.is_horizontal());
-            let node = store.node(segment.node);
-            let fits = match segment.role {
+            let line = segment.line();
+            prop_assert!(line.is_within(diagram.dimensions()), "{:?}", segment);
+            prop_assert!(line.pixel_count() >= 2, "{:?} is shorter than two pixels", segment);
+            prop_assert_eq!(line.orientation(), segment.role().orientation());
+            let node = store.node(segment.node());
+            let fits = match segment.role() {
                 Role::AbstractionLine => matches!(node, Node::Abs(_)),
                 Role::VariableStem => matches!(node, Node::Var(_)),
                 Role::ApplicationLink
@@ -148,7 +152,7 @@ proptest! {
                 | Role::ArgumentStemExtension => matches!(node, Node::App(..)),
             };
             prop_assert!(fits, "{:?} was drawn for {:?}", segment, node);
-            match segment.line {
+            match line {
                 Line::Horizontal { row, .. } => prop_assert_eq!(row.get() % 2, 0),
                 Line::Vertical { top, bottom, .. } => {
                     prop_assert_eq!((top.get() % 2, bottom.get() % 2), (1, 0));
@@ -165,26 +169,36 @@ proptest! {
         let style = style_of(alternative);
         let mut store = TermStore::new();
         let term = store.insert_tree(&tree);
-        let diagram = layout(&store, term, &Options { style, ..Options::default() }).unwrap();
-        let limits = Limits::default();
-        let bitmap = diagram.bitmap(&limits).unwrap();
+        let diagram = layout_with(&store, term, styled(style)).unwrap();
+        let limit = PixelLimit::DEFAULT;
+        let bitmap = diagram.bitmap(limit).unwrap();
         prop_assert_eq!(bitmap.dimensions(), diagram.dimensions());
 
-        let mut union = Bitmap::new(diagram.dimensions(), &limits).unwrap();
-        let mut horizontal = Bitmap::new(diagram.dimensions(), &limits).unwrap();
-        let mut vertical = Bitmap::new(diagram.dimensions(), &limits).unwrap();
+        let mut union = Bitmap::new(diagram.dimensions(), limit).unwrap();
+        let mut horizontal = Bitmap::new(diagram.dimensions(), limit).unwrap();
+        let mut vertical = Bitmap::new(diagram.dimensions(), limit).unwrap();
         for segment in diagram.segments() {
-            let layer = if segment.role.is_horizontal() { &mut horizontal } else { &mut vertical };
-            for (column, row) in covered(segment.line) {
-                prop_assert_eq!(layer.get(column, row), Some(false), "{:?} overlaps", segment);
-                layer.set(column, row, true);
-                union.set(column, row, true);
+            let layer = match segment.role().orientation() {
+                Orientation::Horizontal => &mut horizontal,
+                Orientation::Vertical => &mut vertical,
+            };
+            for (column, row) in covered(segment.line()) {
+                prop_assert_eq!(layer.get(column, row), Some(Pixel::Unlit), "{:?} overlaps", segment);
+                layer.set(column, row, Pixel::Lit);
+                union.set(column, row, Pixel::Lit);
             }
         }
         prop_assert_eq!(&bitmap, &union);
-        for (column, row) in diagram.segments().iter().flat_map(|segment| covered(segment.line)) {
-            prop_assert_eq!(bitmap.get(column, row), Some(true));
+        for (column, row) in diagram.segments().iter().flat_map(|segment| covered(segment.line())) {
+            prop_assert_eq!(bitmap.get(column, row), Some(Pixel::Lit));
         }
+        // Every segment covers two pixels or more that no other segment of
+        // its direction covers, so there are never more segments than
+        // pixels: the fact that lets a term be drawn without a limit on
+        // its segments.
+        let segments = diagram.segments().len() as u64;
+        prop_assert!(2 * segments <= horizontal.lit_pixel_count() + vertical.lit_pixel_count());
+        prop_assert!(segments <= diagram.dimensions().pixel_count());
     }
 
     #[test]
@@ -196,18 +210,18 @@ proptest! {
         let style = style_of(alternative);
         let mut store = TermStore::new();
         let term = store.insert_tree(&tree);
-        let diagram = layout(&store, term, &Options { style, ..Options::default() }).unwrap();
-        let limits = Limits::default();
-        let original = diagram.bitmap(&limits).unwrap();
+        let diagram = layout_with(&store, term, styled(style)).unwrap();
+        let limit = PixelLimit::DEFAULT;
+        let original = diagram.bitmap(limit).unwrap();
         let scale = Scale::new(factor).unwrap();
-        let enlarged = original.upscaled(scale, &limits).unwrap();
+        let enlarged = original.upscaled(scale, limit).unwrap();
 
         let dimensions = original.dimensions();
         prop_assert_eq!(enlarged.dimensions().width.get(), dimensions.width.get() * factor);
         prop_assert_eq!(enlarged.dimensions().height.get(), dimensions.height.get() * factor);
         prop_assert_eq!(enlarged.lit_pixel_count(), original.lit_pixel_count() * u64::from(factor * factor));
 
-        let mut sampled = Bitmap::new(dimensions, &limits).unwrap();
+        let mut sampled = Bitmap::new(dimensions, limit).unwrap();
         for row in 0..dimensions.height.get() {
             for column in 0..dimensions.width.get() {
                 let sample = enlarged.get(Column::new(column * factor), Row::new(row * factor));
@@ -233,28 +247,18 @@ proptest! {
         let mut store = TermStore::new();
         let part = store.insert_tree(&tree);
         let pair = store.app(part, part);
-        let options = Options { style, ..Options::default() };
-        let alone = layout(&store, part, &options).unwrap();
-        let together = layout(&store, pair, &options).unwrap();
-        let own = together.segments().iter().filter(|segment| segment.node == pair).count();
+        let alone = layout_with(&store, part, styled(style)).unwrap();
+        let together = layout_with(&store, pair, styled(style)).unwrap();
+        let own = together.segments().iter().filter(|segment| segment.node() == pair).count();
         let parts = &together.segments()[own..];
         prop_assert_eq!(parts.len(), 2 * alone.segments().len());
         let (first, second) = parts.split_at(alone.segments().len());
         let pitch = alone.dimensions().width.get() + 1;
-        let moved_right = |line: Line| match line {
-            Line::Horizontal { row, left, right } => Line::Horizontal {
-                row,
-                left: Column::new(left.get() + pitch),
-                right: Column::new(right.get() + pitch),
-            },
-            Line::Vertical { column, top, bottom } => {
-                Line::Vertical { column: Column::new(column.get() + pitch), top, bottom }
-            }
-        };
+        let to_the_right = Position::new(Column::new(pitch), Row::new(0));
         prop_assert_eq!(first, alone.segments());
         for (copy, original) in second.iter().zip(alone.segments()) {
-            prop_assert_eq!(copy.line, moved_right(original.line));
-            prop_assert_eq!((copy.role, copy.node), (original.role, original.node));
+            prop_assert_eq!(copy.line(), original.line().translated(to_the_right));
+            prop_assert_eq!((copy.role(), copy.node()), (original.role(), original.node()));
         }
     }
 }

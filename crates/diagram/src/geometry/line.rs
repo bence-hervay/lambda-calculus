@@ -1,7 +1,18 @@
 //! Straight lines, one pixel wide.
 
-use super::coordinate::{Column, Row};
+use std::fmt;
+
+use super::coordinate::{Column, Position, Row};
 use super::dimensions::Dimensions;
+
+/// The two directions a line can run in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Orientation {
+    /// Along a row.
+    Horizontal,
+    /// Along a column.
+    Vertical,
+}
 
 /// A straight run of pixels, one pixel wide. Both ends are included: a line
 /// from column 2 to column 5 covers four pixels.
@@ -31,7 +42,36 @@ pub enum Line {
     },
 }
 
+impl Orientation {
+    /// Both orientations.
+    pub const ALL: [Self; 2] = [Self::Horizontal, Self::Vertical];
+
+    /// A stable, machine-readable name: `horizontal` or `vertical`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Horizontal => "horizontal",
+            Self::Vertical => "vertical",
+        }
+    }
+}
+
+impl fmt::Display for Orientation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
 impl Line {
+    /// The direction the line runs in.
+    #[must_use]
+    pub const fn orientation(self) -> Orientation {
+        match self {
+            Self::Horizontal { .. } => Orientation::Horizontal,
+            Self::Vertical { .. } => Orientation::Vertical,
+        }
+    }
+
     /// The number of pixels the line covers.
     #[must_use]
     pub const fn pixel_count(self) -> u64 {
@@ -65,6 +105,30 @@ impl Line {
         match self {
             Self::Horizontal { row, right, .. } => dimensions.contains(right, row),
             Self::Vertical { column, bottom, .. } => dimensions.contains(column, bottom),
+        }
+    }
+
+    /// The same line in a picture whose top left corner is at `origin` of
+    /// the picture the result is drawn in: moved right by the column of
+    /// `origin` and down by its row.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the moved line would leave the coordinate range.
+    #[must_use]
+    pub const fn translated(self, origin: Position) -> Self {
+        let (right, down) = (origin.column.get(), origin.row.get());
+        match self {
+            Self::Horizontal { row, left, right: end } => Self::Horizontal {
+                row: row.down_by(down),
+                left: left.right_by(right),
+                right: end.right_by(right),
+            },
+            Self::Vertical { column, top, bottom } => Self::Vertical {
+                column: column.right_by(right),
+                top: top.down_by(down),
+                bottom: bottom.down_by(down),
+            },
         }
     }
 }
@@ -121,5 +185,28 @@ mod tests {
         assert!(vertical(5, 0, 4).is_within(dimensions));
         assert!(!vertical(5, 0, 5).is_within(dimensions));
         assert!(!vertical(6, 0, 4).is_within(dimensions));
+    }
+
+    #[test]
+    fn a_line_knows_which_way_it_runs() {
+        assert_eq!(horizontal(0, 0, 1).orientation(), Orientation::Horizontal);
+        assert_eq!(vertical(0, 0, 1).orientation(), Orientation::Vertical);
+        assert_eq!(Orientation::Horizontal.to_string(), "horizontal");
+        assert_eq!(Orientation::ALL.map(Orientation::name), ["horizontal", "vertical"]);
+    }
+
+    #[test]
+    fn translating_moves_every_pixel_by_the_origin() {
+        let origin = Position::new(Column::new(10), Row::new(100));
+        assert_eq!(horizontal(4, 2, 5).translated(origin), horizontal(104, 12, 15));
+        assert_eq!(vertical(4, 2, 5).translated(origin), vertical(14, 102, 105));
+        assert_eq!(vertical(4, 2, 5).translated(Position::ORIGIN), vertical(4, 2, 5));
+    }
+
+    #[test]
+    #[should_panic(expected = "beyond the coordinate range")]
+    fn translating_past_the_coordinate_range_panics() {
+        let origin = Position::new(Column::new(u32::MAX), Row::new(0));
+        let _ = horizontal(0, 0, 1).translated(origin);
     }
 }

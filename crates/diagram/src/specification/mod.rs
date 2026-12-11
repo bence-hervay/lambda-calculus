@@ -44,7 +44,7 @@
 
 use lambda_term::TermTree;
 
-use crate::layout::Style;
+use crate::diagram::Style;
 
 /// One cell of the character grid.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

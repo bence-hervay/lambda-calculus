@@ -8,24 +8,24 @@
 //! images in all, and no difference. They are kept here so that the layout
 //! cannot drift away from the published diagrams unnoticed.
 
+mod support;
+
 use lambda_diagram::specification;
-use lambda_diagram::{Limits, Options, Style, layout};
+use lambda_diagram::{DrawOptions, LayoutOptions, PixelLimit, Style, draw_with, layout_with};
 use lambda_syntax::named;
 use lambda_term::TermStore;
-
-/// The rows of a picture drawn in the test source: one row per line,
-/// indentation and blank lines ignored.
-fn rows(picture: &str) -> Vec<&str> {
-    picture.lines().map(str::trim).filter(|row| !row.is_empty()).collect()
-}
+use support::rows;
 
 fn assert_picture(source: &str, style: Style, picture: &str) {
     let expected = rows(picture);
     let mut store = TermStore::new();
     let term = named::parse(source, &mut store).expect("the term parses");
-    let diagram = layout(&store, term, &Options { style, ..Options::default() }).unwrap();
-    let drawn = diagram.bitmap(&Limits::default()).unwrap().to_string();
+    let diagram =
+        layout_with(&store, term, LayoutOptions { style, ..LayoutOptions::default() }).unwrap();
+    let drawn = diagram.bitmap(PixelLimit::DEFAULT).unwrap().to_string();
     assert_eq!(rows(&drawn), expected, "{source} in the {style:?} style, as laid out");
+    let direct = draw_with(&store, term, DrawOptions { style, ..DrawOptions::default() }).unwrap();
+    assert_eq!(direct.to_string(), drawn, "{source} in the {style:?} style, drawn directly");
 
     let specified: Vec<String> = specification::draw(&store.extract_tree(term), style)
         .to_pixels()

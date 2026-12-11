@@ -29,16 +29,27 @@
 
 use std::io::{self, BufWriter, Write};
 
-use super::Polarity;
-use crate::bitmap::Scale;
+use super::options::ExportOptions;
+use super::polarity::Shade;
 use crate::diagram::Diagram;
 use crate::geometry::Line;
 
-/// Writes `diagram` as an SVG image.
+/// Writes `diagram` as an SVG image: white lines on black, at a nominal
+/// size of one unit per pixel.
 ///
-/// The `viewBox` is the picture in pixels. `scale` only sets the nominal
-/// size of the image, its `width` and `height`: the size at which a viewer
-/// shows it when nothing else decides.
+/// # Errors
+///
+/// Fails if `writer` does.
+pub fn write(diagram: &Diagram, writer: impl Write) -> io::Result<()> {
+    write_with(diagram, ExportOptions::default(), writer)
+}
+
+/// Writes `diagram` as an SVG image, as `options` say.
+///
+/// The `viewBox` is the picture in pixels. The
+/// [scale](ExportOptions::scale) only sets the nominal size of the image,
+/// its `width` and `height`: the size at which a viewer shows it when
+/// nothing else decides.
 ///
 /// The image is one short line of text per segment. They are collected into
 /// larger writes here, so `writer` need not be buffered.
@@ -46,18 +57,13 @@ use crate::geometry::Line;
 /// # Errors
 ///
 /// Fails if `writer` does.
-pub fn write(
-    diagram: &Diagram,
-    polarity: Polarity,
-    scale: Scale,
-    writer: impl Write,
-) -> io::Result<()> {
+pub fn write_with(diagram: &Diagram, options: ExportOptions, writer: impl Write) -> io::Result<()> {
     let mut writer = BufWriter::new(writer);
     let dimensions = diagram.dimensions();
     let (width, height) = (dimensions.width.get(), dimensions.height.get());
-    let nominal = |side: u32| u64::from(side) * u64::from(scale.get());
-    let (lines, background) =
-        if polarity.lines_are_white() { ("#fff", "#000") } else { ("#000", "#fff") };
+    let nominal = |side: u32| u64::from(side) * u64::from(options.scale.get());
+    let lines = colour(options.polarity.lines());
+    let background = colour(options.polarity.background());
 
     writeln!(
         writer,
@@ -75,12 +81,12 @@ pub fn write(
         write!(
             writer,
             "<line class=\"{}\" data-node=\"{}\" ",
-            segment.role.name(),
-            segment.node.to_raw()
+            segment.role().name(),
+            segment.node().to_raw()
         )?;
         // A pixel is the unit square below and to the right of its
         // coordinates, so its middle is half a unit further on.
-        match segment.line {
+        match segment.line() {
             Line::Horizontal { row, left, right } => writeln!(
                 writer,
                 "x1=\"{left}\" y1=\"{row}.5\" x2=\"{}\" y2=\"{row}.5\"/>",
@@ -97,6 +103,14 @@ pub fn write(
     writer.flush()
 }
 
+/// A shade as a colour of a presentation attribute.
+const fn colour(shade: Shade) -> &'static str {
+    match shade {
+        Shade::Black => "#000",
+        Shade::White => "#fff",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use lambda_term::testing::trees;
@@ -104,15 +118,18 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::bitmap::Bitmap;
-    use crate::export::tests_support::FailingWriter;
-    use crate::geometry::{Column, Dimensions, Height, Role, Row, Width};
-    use crate::layout::{Options, Style, layout};
-    use crate::limits::Limits;
+    use crate::bitmap::{Bitmap, Pixel, PixelLimit};
+    use crate::diagram::{Role, Style};
+    use crate::export::Polarity;
+    use crate::geometry::{Column, Row, Scale};
+    use crate::layout::LayoutOptions;
+    use crate::testing::{FailingWriter, dimensions};
+    use crate::{layout, layout_with};
 
     fn svg(diagram: &Diagram, polarity: Polarity, scale: u32) -> String {
+        let options = ExportOptions { polarity, scale: Scale::new(scale).unwrap() };
         let mut image = Vec::new();
-        write(diagram, polarity, Scale::new(scale).unwrap(), &mut image).unwrap();
+        write_with(diagram, options, &mut image).unwrap();
         String::from_utf8(image).expect("SVG is text")
     }
 
@@ -131,8 +148,8 @@ mod tests {
         let header = image.lines().next().expect("an svg element");
         let view_box: Vec<u32> =
             attribute(header, "viewBox").split(' ').map(|number| number.parse().unwrap()).collect();
-        let dimensions = Dimensions::new(Width::new(view_box[2]), Height::new(view_box[3]));
-        let mut bitmap = Bitmap::new(dimensions, &Limits::default()).unwrap();
+        let mut bitmap =
+            Bitmap::new(dimensions(view_box[2], view_box[3]), PixelLimit::DEFAULT).unwrap();
         // Twice a coordinate, so that the halves are whole numbers.
         let doubled = |text: &str| -> u32 {
             match text.strip_suffix(".5") {
@@ -146,7 +163,7 @@ mod tests {
             if y1 == y2 {
                 assert!(y1 % 2 == 1 && x1 % 2 == 0 && x2 % 2 == 0 && x1 < x2, "{element}");
                 for column in x1 / 2..x2 / 2 {
-                    bitmap.set(Column::new(column), Row::new(y1 / 2), true);
+                    bitmap.set(Column::new(column), Row::new(y1 / 2), Pixel::Lit);
                 }
             } else {
                 assert!(
@@ -154,7 +171,7 @@ mod tests {
                     "{element}"
                 );
                 for row in y1 / 2..y2 / 2 {
-                    bitmap.set(Column::new(x1 / 2), Row::new(row), true);
+                    bitmap.set(Column::new(x1 / 2), Row::new(row), Pixel::Lit);
                 }
             }
         }
@@ -165,7 +182,7 @@ mod tests {
         let mut store = TermStore::new();
         let variable = store.var(Index::ZERO);
         let identity = store.abs(variable);
-        layout(&store, identity, &Options::default()).unwrap()
+        layout(&store, identity).unwrap()
     }
 
     #[test]
@@ -180,6 +197,16 @@ mod tests {
 </svg>
 ";
         assert_eq!(svg(&identity_diagram(), Polarity::LightOnDark, 1), expected);
+    }
+
+    #[test]
+    fn the_default_is_white_lines_on_black_at_the_original_size() {
+        let mut image = Vec::new();
+        write(&identity_diagram(), &mut image).unwrap();
+        assert_eq!(
+            String::from_utf8(image).unwrap(),
+            svg(&identity_diagram(), Polarity::LightOnDark, 1)
+        );
     }
 
     #[test]
@@ -199,12 +226,7 @@ mod tests {
     #[test]
     fn a_failing_writer_is_reported() {
         for budget in [0, 100, 200, 300] {
-            let result = write(
-                &identity_diagram(),
-                Polarity::default(),
-                Scale::ONE,
-                FailingWriter::after(budget),
-            );
+            let result = write(&identity_diagram(), FailingWriter::after(budget));
             assert_eq!(result.unwrap_err().kind(), io::ErrorKind::StorageFull);
         }
     }
@@ -218,23 +240,25 @@ mod tests {
             let mut store = TermStore::new();
             let term = store.insert_tree(&tree);
             let style = if alternative { Style::Alternative } else { Style::Standard };
-            let diagram = layout(&store, term, &Options { style, ..Options::default() }).unwrap();
+            let options = LayoutOptions { style, ..LayoutOptions::default() };
+            let diagram = layout_with(&store, term, options).unwrap();
             let image = svg(&diagram, Polarity::LightOnDark, 1);
 
             let elements: Vec<&str> =
                 image.lines().filter(|line| line.starts_with("<line ")).collect();
             prop_assert_eq!(elements.len(), diagram.segments().len());
             for (element, segment) in elements.iter().zip(diagram.segments()) {
-                prop_assert_eq!(attribute(element, "class"), segment.role.name());
-                prop_assert_eq!(attribute(element, "data-node"), segment.node.to_raw().to_string());
+                prop_assert_eq!(attribute(element, "class"), segment.role().name());
+                let node = segment.node().to_raw().to_string();
+                prop_assert_eq!(attribute(element, "data-node"), node);
             }
             for role in Role::ALL {
                 let with_class =
                     elements.iter().filter(|element| attribute(element, "class") == role.name());
-                let with_role = diagram.segments().iter().filter(|segment| segment.role == role);
+                let with_role = diagram.segments().iter().filter(|segment| segment.role() == role);
                 prop_assert_eq!(with_class.count(), with_role.count());
             }
-            prop_assert_eq!(rasterize(&image), diagram.bitmap(&Limits::default()).unwrap());
+            prop_assert_eq!(rasterize(&image), diagram.bitmap(PixelLimit::DEFAULT).unwrap());
         }
     }
 }

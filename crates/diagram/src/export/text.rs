@@ -2,7 +2,8 @@
 //!
 //! Both forms put two pixel rows on one line of text, which roughly evens
 //! out the tall shape of a character cell, and write every line at the full
-//! width of the picture.
+//! width of the picture. Neither has colours or a scale, so neither takes
+//! options: a lit pixel is ink.
 //!
 //! * [`write_blocks`] uses the Unicode half blocks and shows any bitmap
 //!   pixel for pixel. Rows are paired from the top: `▀` is a lit pixel above
@@ -89,9 +90,8 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::bitmap::tests::{arbitrary_bitmap, bitmap_of};
-    use crate::export::tests_support::FailingWriter;
     use crate::geometry::{Column, Row};
+    use crate::testing::{FailingWriter, arbitrary_bitmap, bitmap_of};
 
     fn blocks(bitmap: &Bitmap) -> String {
         let mut text = Vec::new();
@@ -161,7 +161,7 @@ mod tests {
             let pixel = |column: usize, row: usize| {
                 bitmap
                     .get(Column::new(column as u32), Row::new(row as u32))
-                    .unwrap_or(false)
+                    .is_some_and(crate::Pixel::is_lit)
             };
 
             let text = blocks(&bitmap);

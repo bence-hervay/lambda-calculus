@@ -1,13 +1,28 @@
-//! The result of laying out a term.
+//! A diagram as data: its lines, and what each of them stands for.
+//!
+//! A [`Diagram`] is the size of a picture and the list of its
+//! [`Segment`]s. A segment is a line with a [`Role`] and the node it was
+//! drawn for. The [`Style`] says which of the two ways of drawing
+//! applications the diagram follows. A [`SegmentConsumer`] takes segments
+//! one at a time, for whoever does not want the list.
+//!
+//! Nothing here computes anything: diagrams are made by
+//! [`layout`](crate::layout()).
+
+mod consumer;
+mod role;
+mod segment;
+mod style;
 
 use std::fmt;
 
 use lambda_term::Depth;
 
-use crate::bitmap::{Bitmap, BitmapError};
-use crate::geometry::{Dimensions, Segment};
-use crate::layout::Style;
-use crate::limits::Limits;
+pub use self::consumer::SegmentConsumer;
+pub use self::role::Role;
+pub use self::segment::Segment;
+pub use self::style::Style;
+use crate::geometry::Dimensions;
 
 /// The diagram of one term: the size of its picture and every line in it.
 ///
@@ -52,8 +67,9 @@ impl Diagram {
         self.dimensions
     }
 
-    /// The lines of the picture. No two lines of the same direction overlap,
-    /// and none is shorter than two pixels.
+    /// The lines of the picture, in the order described for
+    /// [`SegmentConsumer`]. No two lines of the same direction overlap, and
+    /// none is shorter than two pixels.
     #[must_use]
     pub fn segments(&self) -> &[Segment] {
         &self.segments
@@ -63,23 +79,6 @@ impl Diagram {
     #[must_use]
     pub fn into_segments(self) -> Vec<Segment> {
         self.segments
-    }
-
-    /// Draws the diagram: a bitmap of the diagram's [`dimensions`] in which
-    /// exactly the pixels covered by a segment are lit.
-    ///
-    /// # Errors
-    ///
-    /// Fails, before allocating anything, if the picture has more pixels
-    /// than `limits` allows.
-    ///
-    /// [`dimensions`]: Self::dimensions
-    pub fn bitmap(&self, limits: &Limits) -> Result<Bitmap, BitmapError> {
-        let mut bitmap = Bitmap::new(self.dimensions, limits)?;
-        for segment in &self.segments {
-            bitmap.draw(segment.line);
-        }
-        Ok(bitmap)
     }
 }
 
@@ -103,14 +102,14 @@ impl fmt::Debug for Diagram {
 mod tests {
     use lambda_term::{Index, TermStore};
 
-    use crate::layout::{Options, layout};
+    use crate::layout;
 
     #[test]
     fn debug_output_counts_the_segments_instead_of_listing_them() {
         let mut store = TermStore::new();
         let variable = store.var(Index::new(1));
         let k = store.abs_many(2, variable);
-        let diagram = layout(&store, k, &Options::default()).unwrap();
+        let diagram = layout(&store, k).unwrap();
         assert_eq!(
             format!("{diagram:?}"),
             "Diagram { style: Standard, free_depth: 0, width: 3, height: 5, segments: 3 }"
