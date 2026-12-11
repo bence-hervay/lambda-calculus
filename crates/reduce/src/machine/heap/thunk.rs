@@ -239,9 +239,8 @@ mod tests {
         thunk.redirect(ThunkId::new(12));
         assert_eq!(thunk.indirection(), Some(ThunkId::new(12)));
         assert_eq!(thunk.forwarded(), None);
-        assert!(
-            matches!(thunk.reference(), Reference::Thunk(target) if target == ThunkId::new(12))
-        );
+        assert_eq!(thunk.list(), None);
+        assert_eq!(thunk.code(), None);
     }
 
     #[test]
