@@ -57,6 +57,7 @@ Crates live in `crates/` and depend on each other only downwards in this list:
 |------------------|-------------------|-----------------------------------------------------|
 | `lambda-term`    | `crates/term`     | the store, binder types, shifting and instantiation |
 | `lambda-syntax`  | `crates/syntax`   | text formats and binary lambda calculus             |
+| `lambda-corpus`  | `crates/corpus`   | collections of terms with known normal forms        |
 | `lambda-reduce`  | `crates/reduce`   | specification, stepper and machine                  |
 | `lambda-diagram` | `crates/diagram`  | Tromp diagrams: layout, bitmap, export              |
 | `lambda-library` | `crates/library`  | typed reusable components and their encodings       |
@@ -65,6 +66,10 @@ Crates live in `crates/` and depend on each other only downwards in this list:
 
 Inside a crate, one directory per concept and one file per piece of it. Prefer
 a new submodule over a file that does two things.
+
+Test data that more than one crate uses lives in `corpus/` at the top level
+and is read through `lambda-corpus`. Data taken from elsewhere sits under
+`corpus/external/` with its licence and a note on where it came from.
 
 ## Naming
 
@@ -81,7 +86,8 @@ a new submodule over a file that does two things.
 ## Commands
 
 ```sh
-cargo test --workspace --all-features      # everything
+./scripts/check.sh                         # format, lints and tests; run before every commit
+cargo test --workspace --all-features      # the tests alone
 cargo clippy --workspace --all-targets --all-features
 cargo fmt --all
 ```
@@ -91,3 +97,8 @@ cargo fmt --all
 * Commit small, coherent steps and push them regularly.
 * A commit message says what changed and why, in the imperative.
 * Keep this file and the README in step with the code.
+* When several people or agents work at once, each stays inside the
+  directories it was given, formats and checks only its own crate
+  (`cargo fmt -p`, `cargo clippy -p`, `cargo test -p`), and leaves commits to
+  whoever coordinates the work. A problem found in someone else's crate is
+  reported, with a failing test if possible, rather than patched in passing.

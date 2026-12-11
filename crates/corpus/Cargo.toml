@@ -1,0 +1,15 @@
+[package]
+name = "lambda-corpus"
+description = "Collections of lambda terms with known normal forms, and readers for them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2.workspace = true
+lambda-syntax.workspace = true
+lambda-term.workspace = true
+
+[lints]
+workspace = true

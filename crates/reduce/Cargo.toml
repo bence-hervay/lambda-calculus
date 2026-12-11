@@ -11,7 +11,7 @@ lambda-term.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
-flate2.workspace = true
+lambda-corpus.workspace = true
 lambda-syntax.workspace = true
 lambda-term = { workspace = true, features = ["testing"] }
 proptest.workspace = true

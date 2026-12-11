@@ -1,0 +1,19 @@
+[package]
+name = "lambda-library"
+description = "Typed, reusable lambda-calculus components and their encodings."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+lambda-reduce.workspace = true
+lambda-syntax.workspace = true
+lambda-term.workspace = true
+
+[dev-dependencies]
+lambda-term = { workspace = true, features = ["testing"] }
+proptest.workspace = true
+
+[lints]
+workspace = true

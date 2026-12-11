@@ -1,0 +1,17 @@
+[package]
+name = "lambda-bench"
+description = "Throughput workloads and reports for the reduction engines."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+lambda-corpus.workspace = true
+lambda-library.workspace = true
+lambda-reduce.workspace = true
+lambda-syntax.workspace = true
+lambda-term.workspace = true
+
+[lints]
+workspace = true

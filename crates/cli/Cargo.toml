@@ -1,0 +1,21 @@
+[package]
+name = "lambda-cli"
+description = "The `lambda` command: convert, reduce and draw lambda terms."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "lambda"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+lambda-diagram.workspace = true
+lambda-reduce.workspace = true
+lambda-syntax.workspace = true
+lambda-term.workspace = true
+
+[lints]
+workspace = true

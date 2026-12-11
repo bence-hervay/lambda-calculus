@@ -12,6 +12,7 @@ publish = false
 # Workspace crates, listed from the bottom of the dependency order upwards.
 lambda-term = { path = "crates/term" }
 lambda-syntax = { path = "crates/syntax" }
+lambda-corpus = { path = "crates/corpus" }
 lambda-reduce = { path = "crates/reduce" }
 lambda-diagram = { path = "crates/diagram" }
 lambda-library = { path = "crates/library" }
