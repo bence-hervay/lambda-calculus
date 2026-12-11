@@ -13,9 +13,16 @@
 mod names;
 mod parse;
 mod print;
+mod scope;
 #[cfg(test)]
 mod tests;
 
 pub use self::names::default_name;
 pub use self::parse::{Definitions, NoDefinitions, ParseOptions, parse, parse_with};
-pub use self::print::{PrintOptions, print, print_with};
+#[cfg(test)]
+pub(crate) use self::print::NamedNotation;
+pub use self::print::{
+    Bounded, PrintOptions, bounded, bounded_with, print, print_with, print_within,
+    print_within_with, printed_length, printed_length_with, write, write_with,
+};
+pub use crate::lexer::is_name;

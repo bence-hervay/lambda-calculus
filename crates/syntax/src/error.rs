@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::source::{Span, excerpt};
+use crate::source::Span;
 
 /// A problem in source text, and where it is.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -63,10 +63,29 @@ impl SyntaxError {
         Self { kind, span }
     }
 
-    /// Formats the error together with the offending line of `source`.
+    /// The same error in a text that begins `offset` bytes into a larger
+    /// one, as an error of the larger text: see [`Span::offset_by`].
+    ///
+    /// ```
+    /// use lambda_syntax::named;
+    /// use lambda_term::TermStore;
+    ///
+    /// let file = "id = λx. y\n";
+    /// let term = &file[4..];
+    /// let error = named::parse(term, &mut TermStore::new()).unwrap_err();
+    /// assert_eq!(error.offset_by(4).render(file), "1:10: unbound variable `y`\nid = λx. y\n         ^");
+    /// ```
+    #[must_use]
+    pub fn offset_by(self, offset: u32) -> Self {
+        Self { kind: self.kind, span: self.span.offset_by(offset) }
+    }
+
+    /// Formats the error together with the offending line of `source`: its
+    /// [location](Span::location), the message, and the
+    /// [excerpt](Span::excerpt).
     #[must_use]
     pub fn render(&self, source: &str) -> String {
-        format!("{}: {}\n{}", self.span.location(source), self.kind, excerpt(source, self.span))
+        format!("{}: {}\n{}", self.span.location(source), self.kind, self.span.excerpt(source))
     }
 }
 
@@ -126,5 +145,21 @@ mod tests {
         let error = SyntaxError::new(SyntaxErrorKind::UnboundVariable("y".into()), Span::new(7, 8));
         assert_eq!(error.render(source), "1:7: unbound variable `y`\nλx. x y\n      ^");
         assert_eq!(error.to_string(), "unbound variable `y` at bytes 7..8");
+    }
+
+    #[test]
+    fn an_error_in_a_piece_of_a_file_is_moved_to_its_place_in_the_file() {
+        let file = "true = λa b. a\r\nnot = λp. p fals true\r\n";
+        let offset = u32::try_from(file.find("λp").unwrap()).unwrap();
+        let kind = SyntaxErrorKind::UnboundVariable("fals".into());
+        let in_term = SyntaxError::new(kind.clone(), Span::new(7, 11));
+        let in_file = in_term.offset_by(offset);
+        assert_eq!(in_file, SyntaxError::new(kind, Span::new(offset + 7, offset + 11)));
+        assert_eq!(in_file.span.text(file), "fals");
+        assert_eq!(
+            in_file.render(file),
+            "2:13: unbound variable `fals`\nnot = λp. p fals true\n            ^^^^",
+            "the carriage return of the line ending is not shown"
+        );
     }
 }

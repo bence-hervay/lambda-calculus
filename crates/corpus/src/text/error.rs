@@ -2,8 +2,7 @@
 
 use std::fmt;
 
-use lambda_syntax::source::Location;
-use lambda_syntax::{Span, SyntaxError, SyntaxErrorKind};
+use lambda_syntax::{Location, Span, SyntaxError, SyntaxErrorKind};
 
 /// The words that begin an entry.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -127,8 +126,8 @@ impl ReadError {
 
     /// A problem inside a term whose text starts at byte `offset` of the file.
     pub(super) fn in_term(error: SyntaxError, offset: u32) -> Self {
-        let span = Span::new(error.span.start + offset, error.span.end + offset);
-        Self { kind: ReadErrorKind::Syntax(error.kind), span }
+        let error = error.offset_by(offset);
+        Self { kind: ReadErrorKind::Syntax(error.kind), span: error.span }
     }
 
     /// The line and column of `source` at which the problem starts.
@@ -141,18 +140,7 @@ impl ReadError {
     /// must be the text the error came from.
     #[must_use]
     pub fn render(&self, source: &str) -> String {
-        let as_syntax_error = |kind: SyntaxErrorKind| SyntaxError { kind, span: self.span };
-        match &self.kind {
-            ReadErrorKind::Syntax(kind) => as_syntax_error(kind.clone()).render(source),
-            other => {
-                // Same layout as a syntax error, whose rendering is the only
-                // public way to draw the excerpt: take everything below its
-                // first line.
-                let borrowed = as_syntax_error(SyntaxErrorKind::ExpectedTerm).render(source);
-                let excerpt = borrowed.split_once('\n').map_or("", |(_, excerpt)| excerpt);
-                format!("{}: {other}\n{excerpt}", self.location(source))
-            }
-        }
+        format!("{}: {}\n{}", self.location(source), self.kind, self.span.excerpt(source))
     }
 }
 

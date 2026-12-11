@@ -92,24 +92,9 @@ impl Definitions for Namespace {
     }
 }
 
-/// Whether the character can start a name. Mirrors the lexer of
-/// [`lambda_syntax`]: a letter or an underscore, except `λ`.
-pub(super) fn is_name_start(character: char) -> bool {
-    (character.is_alphabetic() || character == '_') && character != 'λ'
-}
-
-/// Whether the character can continue a name. Mirrors the lexer of
-/// [`lambda_syntax`]: a letter, a digit, an underscore or a prime, except `λ`.
-pub(super) fn is_name_continue(character: char) -> bool {
-    (character.is_alphanumeric() || character == '_' || character == '\'') && character != 'λ'
-}
-
-/// Whether `text` is a name as the named notation understands it, so that a
-/// term can actually mention it.
-pub(super) fn is_name(text: &str) -> bool {
-    let mut characters = text.chars();
-    characters.next().is_some_and(is_name_start) && characters.all(is_name_continue)
-}
+/// Whether a text is a name as the named notation understands it, so that
+/// a term can actually mention it: the rule is the notation's own.
+pub(super) use lambda_syntax::named::is_name;
 
 #[cfg(test)]
 mod tests {

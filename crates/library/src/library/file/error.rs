@@ -61,7 +61,7 @@ impl LoadError {
     pub fn render(&self, source: &str) -> String {
         let location = self.span.location(source);
         let context = self.context();
-        format!("{}:{location}: {context}{}\n{}", self.file, self.kind, excerpt(source, self.span))
+        format!("{}:{location}: {context}{}\n{}", self.file, self.kind, self.span.excerpt(source))
     }
 
     /// `in the definition of …: `, if the error is inside a definition.
@@ -117,16 +117,3 @@ impl fmt::Display for LoadError {
 }
 
 impl std::error::Error for LoadError {}
-
-/// Renders the line of `source` that contains the start of `span`, with a
-/// marker underneath the part of the span on that line.
-fn excerpt(source: &str, span: Span) -> String {
-    let start = (span.start as usize).min(source.len());
-    let line_start = source[..start].rfind('\n').map_or(0, |newline| newline + 1);
-    let line_end = source[start..].find('\n').map_or(source.len(), |newline| start + newline);
-    let line = source[line_start..line_end].trim_end_matches('\r');
-    let end = (span.end as usize).clamp(start, line_end);
-    let padding = source[line_start..start].chars().count();
-    let width = source[start..end].chars().count().max(1);
-    format!("{line}\n{}{}", " ".repeat(padding), "^".repeat(width))
-}

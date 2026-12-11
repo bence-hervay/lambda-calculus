@@ -16,7 +16,12 @@ mod print;
 mod tests;
 
 pub use self::parse::{ParseOptions, parse, parse_with};
-pub use self::print::{PrintOptions, print, print_with};
+#[cfg(test)]
+pub(crate) use self::print::NamelessNotation;
+pub use self::print::{
+    PrintOptions, print, print_with, print_within, print_within_with, printed_length,
+    printed_length_with, write, write_with,
+};
 
 /// The number written for a variable bound by the innermost lambda.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

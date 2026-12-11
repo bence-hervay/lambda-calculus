@@ -14,7 +14,10 @@
 mod bits;
 mod decode;
 mod encode;
+mod limit;
+mod sink;
 
 pub use self::bits::{Bits, InvalidBitCharacter};
 pub use self::decode::{DecodeError, DecodeErrorKind, DecodeOptions, decode, decode_prefix};
-pub use self::encode::{encode, encoded_length};
+pub use self::encode::{encode, encode_within, encoded_length, write, write_text};
+pub use self::limit::{BitLimit, EncodingTooLong};

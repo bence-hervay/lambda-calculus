@@ -1,7 +1,11 @@
 //! Splits source text into tokens.
 
+mod name;
 mod token;
 
+pub use self::name::is_name;
+pub(crate) use self::name::name_length;
+use self::name::{is_name_start, word_length};
 pub(crate) use self::token::{Token, TokenKind};
 use crate::error::{SyntaxError, SyntaxErrorKind};
 use crate::source::Span;
@@ -67,7 +71,7 @@ impl<'source> Lexer<'source> {
                 }
                 TokenKind::Number(word)
             }
-            _ if is_identifier_start(first) => TokenKind::Identifier(self.word(rest)),
+            _ if is_name_start(first) => TokenKind::Identifier(self.word(rest)),
             _ => {
                 let kind = SyntaxErrorKind::UnexpectedCharacter(first);
                 return Err(self.error(kind, start, first.len_utf8()));
@@ -84,10 +88,7 @@ impl<'source> Lexer<'source> {
 
     /// Consumes the longest run of name characters at the start of `rest`.
     fn word(&mut self, rest: &'source str) -> &'source str {
-        let length = rest
-            .char_indices()
-            .find(|&(_, character)| !is_identifier_continue(character))
-            .map_or(rest.len(), |(offset, _)| offset);
+        let length = word_length(rest);
         self.offset += length;
         &rest[..length]
     }
@@ -113,17 +114,6 @@ impl<'source> Lexer<'source> {
     fn position(&self, offset: usize) -> u32 {
         u32::try_from(offset).expect("source length was checked to fit in u32")
     }
-}
-
-/// Names start with a letter or an underscore. `λ` is a letter to Unicode but
-/// is reserved for the lambda symbol.
-fn is_identifier_start(character: char) -> bool {
-    (character.is_alphabetic() || character == '_') && character != 'λ'
-}
-
-/// Names continue with letters, digits, underscores and primes.
-fn is_identifier_continue(character: char) -> bool {
-    (character.is_alphanumeric() || character == '_' || character == '\'') && character != 'λ'
 }
 
 #[cfg(test)]

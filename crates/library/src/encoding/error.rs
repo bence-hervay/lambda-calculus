@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use lambda_syntax::named;
+use lambda_syntax::{TextLimit, named};
 use lambda_term::analysis::measure;
 use lambda_term::{Depth, TermId, TermStore};
 
@@ -118,11 +118,12 @@ impl DecodeError {
     /// size if it is too large to be worth reading.
     #[must_use]
     pub fn render(&self, store: &TermStore) -> String {
-        const LARGEST_PRINTED_TERM: u64 = 200;
-        let size = measure(store, self.term).tree_nodes;
-        if size <= LARGEST_PRINTED_TERM {
-            format!("{self}\n  the term is {}", named::print(store, self.term))
+        const LONGEST_PRINTED_TERM: TextLimit = TextLimit::bytes(400);
+        let term = named::bounded(store, self.term, LONGEST_PRINTED_TERM);
+        if term.is_printed() {
+            format!("{self}\n  the term is {term}")
         } else {
+            let size = measure(store, self.term).tree_nodes;
             format!("{self}\n  the term has {size} nodes")
         }
     }

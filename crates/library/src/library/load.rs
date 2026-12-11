@@ -1,7 +1,7 @@
 //! Adding a whole definition file.
 
+use lambda_syntax::SyntaxErrorKind;
 use lambda_syntax::named::{self, ParseOptions};
-use lambda_syntax::{Span, SyntaxErrorKind};
 
 use super::Library;
 use super::file::{DefinitionFile, Entry, LoadError, LoadErrorKind, is_local_name};
@@ -56,9 +56,7 @@ impl Library {
                 }
                 malformed => LoadErrorKind::MalformedTerm(malformed),
             };
-            let span =
-                Span::new(error.span.start + entry.term_offset, error.span.end + entry.term_offset);
-            file.error(Some(entry.name), kind, span)
+            file.error(Some(entry.name), kind, error.span.offset_by(entry.term_offset))
         })?;
         self.namespace.add(Definition {
             name: entry.name.to_owned(),

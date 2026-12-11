@@ -1,73 +1,17 @@
-//! Splitting a file into entries: keyed lines with their continuations.
+//! Entries as this format reads them: a key in the first column and its
+//! value.
+//!
+//! The layout itself (which line begins an entry, which continues one, what
+//! is a comment, how large a file may be) is that of
+//! [`lambda_syntax::entries`]. This module only says what the first line of
+//! an entry means here.
 
-use lambda_syntax::Span;
+use lambda_syntax::entries::{EntriesError, EntriesErrorKind};
+use lambda_syntax::{LineNumber, Span, SyntaxErrorKind};
+
+pub(super) use lambda_syntax::entries::Fragment;
 
 use super::error::{ReadError, ReadErrorKind};
-
-/// A piece of the file that remembers where it is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Fragment<'source> {
-    pub(super) text: &'source str,
-    /// The byte offset of `text` in the file.
-    pub(super) offset: u32,
-}
-
-impl<'source> Fragment<'source> {
-    /// The fragment `text`, which must be a slice of `source`.
-    fn of(source: &'source str, text: &'source str) -> Self {
-        let offset = text.as_ptr() as usize - source.as_ptr() as usize;
-        debug_assert!(offset + text.len() <= source.len(), "the text is part of the source");
-        Self { text, offset: position(offset) }
-    }
-
-    /// The part `text` of this fragment, which must be a slice of it.
-    pub(super) fn part(self, text: &'source str) -> Self {
-        Self::of(self.text, text).shifted(self.offset)
-    }
-
-    fn shifted(self, by: u32) -> Self {
-        Self { text: self.text, offset: self.offset + by }
-    }
-
-    /// Where the fragment is in the file.
-    pub(super) fn span(self) -> Span {
-        Span::new(self.offset, self.offset + position(self.text.len()))
-    }
-
-    /// The empty span just before the fragment.
-    pub(super) fn start(self) -> Span {
-        Span::empty(self.offset)
-    }
-
-    /// The fragment without surrounding whitespace.
-    pub(super) fn trimmed(self) -> Self {
-        self.part(self.text.trim())
-    }
-
-    /// The fragment without leading whitespace.
-    pub(super) fn trimmed_start(self) -> Self {
-        self.part(self.text.trim_start())
-    }
-
-    /// The fragment up to the comment that ends its first line, if there is
-    /// one. Only meaningful for a fragment within one line.
-    pub(super) fn without_comment(self) -> Self {
-        match self.text.find("--") {
-            Some(comment) => self.part(&self.text[..comment]),
-            None => self,
-        }
-    }
-
-    /// The part after the first `length` bytes.
-    pub(super) fn after(self, length: usize) -> Self {
-        self.part(&self.text[length..])
-    }
-
-    /// The whitespace-separated words of the fragment.
-    pub(super) fn words(self) -> impl Iterator<Item = Fragment<'source>> {
-        self.text.split_whitespace().map(move |word| self.part(word))
-    }
-}
 
 /// A keyed line and the indented lines that continue it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -80,54 +24,49 @@ pub(super) struct Entry<'source> {
     pub(super) value: Fragment<'source>,
     /// The first line that continues the entry, if any does.
     pub(super) continuation: Option<Span>,
+    /// The line the entry starts on.
+    pub(super) starts_on: LineNumber,
 }
 
-/// Splits `source`, which must be shorter than 4 GiB, into its entries.
+/// Splits `source` into its entries.
 ///
 /// # Errors
 ///
-/// Fails on an indented line that comes before the first entry.
+/// Fails on an indented line that comes before the first entry, and on a
+/// file of 4 GiB or more.
 pub(super) fn entries(source: &str) -> Result<Vec<Entry<'_>>, ReadError> {
-    let mut entries: Vec<Entry<'_>> = Vec::new();
-    for line in source.split_inclusive('\n') {
-        let line = Fragment::of(source, line.trim_end_matches(['\n', '\r']));
-        let content = line.trimmed();
-        if content.text.is_empty() || content.text.starts_with("--") {
-            continue;
-        }
-        if line.text.starts_with(char::is_whitespace) {
-            let Some(entry) = entries.last_mut() else {
-                let kind = ReadErrorKind::UnexpectedContinuation;
-                return Err(ReadError::new(kind, content.span()));
-            };
-            let end = (line.offset - entry.value.offset) as usize + line.text.len();
-            let start = entry.value.offset as usize;
-            entry.value = Fragment::of(source, &source[start..start + end]);
-            entry.continuation.get_or_insert(content.span());
-            continue;
-        }
-        let word_end = line
-            .text
-            .find(char::is_whitespace)
-            .into_iter()
-            .chain(line.text.find("--"))
-            .min()
-            .unwrap_or(line.text.len());
-        let rest = line.after(word_end);
-        entries.push(Entry {
-            word: line.part(&line.text[..word_end]),
-            line: rest,
-            value: rest,
-            continuation: None,
-        });
-    }
-    Ok(entries)
+    let entries = lambda_syntax::entries::entries(source).map_err(layout_error)?;
+    Ok(entries.iter().map(keyed).collect())
 }
 
-/// A byte offset as a span coordinate. The reader checks up front that the
-/// whole file fits.
-fn position(offset: usize) -> u32 {
-    u32::try_from(offset).expect("the file was checked to be shorter than 4 GiB")
+/// Reads the head of an entry as a key followed by the rest of its line.
+fn keyed<'source>(entry: &lambda_syntax::entries::Entry<'source>) -> Entry<'source> {
+    let head = entry.head();
+    // The key ends at white space, or at a comment that follows it directly.
+    let word_end = head
+        .text
+        .find(char::is_whitespace)
+        .into_iter()
+        .chain(head.text.find("--"))
+        .min()
+        .unwrap_or(head.text.len());
+    let body = entry.body();
+    Entry {
+        word: head.before(word_end),
+        line: head.after(word_end),
+        value: entry.whole().after(word_end),
+        continuation: (!body.is_empty()).then(|| body.first_line().span()),
+        starts_on: entry.line(),
+    }
+}
+
+/// A problem of the layout as an error of this format.
+fn layout_error(error: EntriesError) -> ReadError {
+    let kind = match error.kind {
+        EntriesErrorKind::NothingToContinue => ReadErrorKind::UnexpectedContinuation,
+        EntriesErrorKind::SourceTooLarge => ReadErrorKind::Syntax(SyntaxErrorKind::SourceTooLarge),
+    };
+    ReadError::new(kind, error.span)
 }
 
 #[cfg(test)]

@@ -50,9 +50,9 @@ mod error;
 mod tests;
 
 use lambda_syntax::Span;
+use lambda_syntax::entries::{self, EntriesErrorKind};
 
 pub use self::error::{LoadError, LoadErrorKind};
-use super::namespace::{is_name_continue, is_name_start};
 
 /// The text of a definition file and the name it goes by in messages.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,16 +93,12 @@ pub(super) fn is_local_name(name: &str) -> bool {
     name.starts_with('_')
 }
 
-/// A definition whose term may still continue on later lines.
-struct Open<'text> {
-    name: &'text str,
-    name_span: Span,
-    term_start: usize,
-    line: usize,
-}
-
 impl<'text> DefinitionFile<'text> {
     /// Splits the file into its definitions without parsing their terms.
+    ///
+    /// The layout of the file, with its continuation lines and comments, is
+    /// that of [`lambda_syntax::entries`]; what is read here is the
+    /// `NAME =` at the start of each entry.
     ///
     /// # Errors
     ///
@@ -110,74 +106,39 @@ impl<'text> DefinitionFile<'text> {
     /// an indented line has no definition to continue, and if the file is
     /// larger than 4 GiB.
     pub fn entries(&self) -> Result<Vec<Entry<'text>>, LoadError> {
-        let text = self.text;
-        if u32::try_from(text.len()).is_err() {
-            return Err(self.error(None, LoadErrorKind::SourceTooLarge, Span::empty(0)));
-        }
-        let span = |start: usize, end: usize| {
-            let position =
-                |offset| u32::try_from(offset).expect("the length of the file was checked");
-            Span::new(position(start), position(end))
-        };
-        let close = |open: Open<'text>, end: usize| {
-            let term = text[open.term_start..end].trim_end();
-            Entry {
-                name: open.name,
-                name_span: open.name_span,
-                term,
-                term_offset: span(open.term_start, open.term_start).start,
-                line: open.line,
-            }
-        };
+        let entries = entries::entries(self.text).map_err(|error| {
+            let kind = match error.kind {
+                EntriesErrorKind::NothingToContinue => LoadErrorKind::UnexpectedIndentation,
+                EntriesErrorKind::SourceTooLarge => LoadErrorKind::SourceTooLarge,
+            };
+            self.error(None, kind, error.span)
+        })?;
+        entries.iter().map(|entry| self.definition(entry)).collect()
+    }
 
-        let mut entries = Vec::new();
-        let mut open: Option<Open<'text>> = None;
-        let mut line_start = 0;
-        for (line_index, line) in text.split_inclusive('\n').enumerate() {
-            let start = line_start;
-            line_start += line.len();
-            let content = line.trim_end();
-            let unindented = content.trim_start();
-            if unindented.is_empty() || unindented.starts_with("--") {
-                continue;
-            }
-            let indentation = content.len() - unindented.len();
-            if indentation > 0 {
-                if open.is_none() {
-                    let kind = LoadErrorKind::UnexpectedIndentation;
-                    let at = span(start + indentation, start + content.len());
-                    return Err(self.error(None, kind, at));
-                }
-                continue;
-            }
-            if let Some(finished) = open.take() {
-                entries.push(close(finished, start));
-            }
-            let name_length = name_length(content);
-            if name_length == 0 {
-                let first = content.chars().next().map_or(0, char::len_utf8);
-                let kind = LoadErrorKind::ExpectedName;
-                return Err(self.error(None, kind, span(start, start + first)));
-            }
-            let name = &content[..name_length];
-            let after_name = content[name_length..].trim_start();
-            let after_name_start = start + content.len() - after_name.len();
-            if !after_name.starts_with('=') {
-                let found = after_name.chars().next().map_or(0, char::len_utf8);
-                let at = span(after_name_start, after_name_start + found);
-                return Err(self.error(Some(name), LoadErrorKind::MissingEquals, at));
-            }
-            open = Some(Open {
-                name,
-                name_span: span(start, start + name_length),
-                term_start: after_name_start + '='.len_utf8(),
-                line: line_index + 1,
-            });
+    /// Reads an entry of the file as `NAME = term`.
+    fn definition(&self, entry: &entries::Entry<'text>) -> Result<Entry<'text>, LoadError> {
+        let head = entry.head().trimmed_end();
+        let Some((name, after_name)) = head.split_name() else {
+            let first = head.text.chars().next().map_or(0, char::len_utf8);
+            return Err(self.error(None, LoadErrorKind::ExpectedName, head.before(first).span()));
+        };
+        let after_name = after_name.trimmed_start();
+        if !after_name.text.starts_with('=') {
+            let found = after_name.text.chars().next().map_or(0, char::len_utf8);
+            let at = after_name.before(found).span();
+            return Err(self.error(Some(name.text), LoadErrorKind::MissingEquals, at));
         }
-        if let Some(finished) = open.take() {
-            entries.push(close(finished, text.len()));
-        }
-        Ok(entries)
+        // The term runs from the equals sign to the end of the entry.
+        let term_start = (after_name.offset - entry.whole().offset) as usize + '='.len_utf8();
+        let term = entry.whole().after(term_start).trimmed_end();
+        Ok(Entry {
+            name: name.text,
+            name_span: name.span(),
+            term: term.text,
+            term_offset: term.offset,
+            line: entry.line().get() as usize,
+        })
     }
 
     /// An error in this file.
@@ -194,15 +155,4 @@ impl<'text> DefinitionFile<'text> {
             span,
         }
     }
-}
-
-/// The length in bytes of the name at the start of `line`; zero if the line
-/// does not start with one.
-fn name_length(line: &str) -> usize {
-    if !line.chars().next().is_some_and(is_name_start) {
-        return 0;
-    }
-    line.char_indices()
-        .find(|&(_, character)| !is_name_continue(character))
-        .map_or(line.len(), |(offset, _)| offset)
 }

@@ -35,6 +35,11 @@ impl Bits {
         Self::default()
     }
 
+    /// An empty bit string with room for `bits` bits.
+    pub(super) fn with_capacity(bits: usize) -> Self {
+        Self { bytes: Vec::with_capacity(bits.div_ceil(8)), length: 0 }
+    }
+
     /// The number of bits.
     #[must_use]
     pub fn len(&self) -> usize {

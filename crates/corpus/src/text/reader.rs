@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use lambda_syntax::named::{self, NoDefinitions, ParseOptions};
-use lambda_syntax::{Span, SyntaxErrorKind};
-use lambda_term::{Index, TermId, TermStore};
+use lambda_syntax::named::{self, ParseOptions};
+use lambda_syntax::{LineNumber, Span};
+use lambda_term::{TermId, TermStore};
 
 use super::entries::{Entry, Fragment, entries};
 use super::error::{Key, ReadError, ReadErrorKind};
@@ -23,10 +23,6 @@ use crate::case::{Case, Definition, Expectation, NamedCase};
 /// Fails on the first problem in the file. The error carries the position;
 /// [`ReadError::render`] shows it with the offending line.
 pub fn read(source: &str) -> Result<Vec<Case>, ReadError> {
-    if u32::try_from(source.len()).is_err() {
-        let kind = ReadErrorKind::Syntax(SyntaxErrorKind::SourceTooLarge);
-        return Err(ReadError::new(kind, Span::empty(0)));
-    }
     let mut reader = Reader::new(source);
     for entry in entries(source)? {
         reader.entry(entry)?;
@@ -40,6 +36,8 @@ struct OpenCase<'source> {
     /// The `case` key together with the name: where problems of the case as
     /// a whole are reported.
     header: Span,
+    /// The line the case starts on.
+    line: LineNumber,
     free_variables: Option<Vec<&'source str>>,
     term: Option<Fragment<'source>>,
     normal: Option<Fragment<'source>>,
@@ -58,7 +56,7 @@ struct Reader<'source> {
     shared_definitions: Option<Arc<[Definition]>>,
     open: Option<OpenCase<'source>>,
     /// The line each case name was first used on.
-    case_lines: HashMap<&'source str, usize>,
+    case_lines: HashMap<&'source str, LineNumber>,
     cases: Vec<Case>,
 }
 
@@ -152,7 +150,7 @@ impl<'source> Reader<'source> {
             .text
             .find(|character: char| character.is_whitespace() || character == '=')
             .unwrap_or(after_key.text.len());
-        let name = after_key.part(&after_key.text[..name_length]);
+        let name = after_key.before(name_length);
         if name.text.is_empty() {
             return Err(ReadError::new(ReadErrorKind::MissingName(Key::Let), name.start()));
         }
@@ -162,10 +160,10 @@ impl<'source> Reader<'source> {
             return Err(ReadError::new(kind, name.span()));
         }
         let after_name = after_key.after(name_length).trimmed_start();
-        let Some(term) = after_name.text.strip_prefix('=') else {
+        if !after_name.text.starts_with('=') {
             return Err(ReadError::new(ReadErrorKind::ExpectedEquals, after_name.start()));
-        };
-        let term = after_name.part(term);
+        }
+        let term = after_name.after('='.len_utf8());
         let parsed = self.parse(term, &[])?;
         self.defined.insert(name.text, parsed);
         self.definitions
@@ -181,15 +179,18 @@ impl<'source> Reader<'source> {
             let after_key = Span::empty(entry.word.span().end);
             return Err(ReadError::new(ReadErrorKind::MissingName(Key::Case), after_key));
         }
-        let line = name.span().location(self.source).line;
-        if let Some(&first_line) = self.case_lines.get(name.text) {
-            let kind = ReadErrorKind::DuplicateCase { name: name.text.to_owned(), first_line };
+        if let Some(&first) = self.case_lines.get(name.text) {
+            let kind = ReadErrorKind::DuplicateCase {
+                name: name.text.to_owned(),
+                first_line: line_as_usize(first),
+            };
             return Err(ReadError::new(kind, name.span()));
         }
-        self.case_lines.insert(name.text, line);
+        self.case_lines.insert(name.text, entry.starts_on);
         self.open = Some(OpenCase {
             name,
             header: Span::new(entry.word.span().start, name.span().end),
+            line: entry.starts_on,
             free_variables: None,
             term: None,
             normal: None,
@@ -199,7 +200,7 @@ impl<'source> Reader<'source> {
     }
 
     /// Reads the names of `free NAME+`.
-    fn free_variables(&mut self, entry: Entry<'source>) -> Result<Vec<&'source str>, ReadError> {
+    fn free_variables(&self, entry: Entry<'source>) -> Result<Vec<&'source str>, ReadError> {
         let mut names: Vec<&'source str> = Vec::new();
         for name in entry.line.without_comment().words() {
             self.check_name(name)?;
@@ -258,15 +259,15 @@ impl<'source> Reader<'source> {
             term: term.text.trim().to_owned(),
             expectation,
         };
-        let line = case.header.location(self.source).line;
-        self.cases.push(Case::named(case.name.text.to_owned(), line, named));
+        self.cases.push(Case::named(case.name.text.to_owned(), line_as_usize(case.line), named));
         Ok(())
     }
 
     fn finish(mut self) -> Result<Vec<Case>, ReadError> {
         self.close_case()?;
         if self.cases.is_empty() {
-            let end = u32::try_from(self.source.len()).expect("the length was checked by `read`");
+            let end = u32::try_from(self.source.len())
+                .expect("the length was checked when the entries were split");
             return Err(ReadError::new(ReadErrorKind::NoCases, Span::empty(end)));
         }
         Ok(self.cases)
@@ -283,16 +284,18 @@ impl<'source> Reader<'source> {
             .map_err(|error| ReadError::in_term(error, term.offset))
     }
 
-    /// Checks that the named notation reads `name` as one variable, by asking
-    /// its parser: the name, with itself in scope, must be that variable.
-    fn check_name(&mut self, name: Fragment<'source>) -> Result<(), ReadError> {
-        let options = ParseOptions { free_variables: &[name.text], definitions: &NoDefinitions };
-        let variable = self.scratch.var(Index::ZERO);
-        if named::parse_with(name.text, &mut self.scratch, &options) == Ok(variable) {
+    /// Checks that the named notation reads `name` as one variable.
+    fn check_name(&self, name: Fragment<'source>) -> Result<(), ReadError> {
+        if named::is_name(name.text) {
             Ok(())
         } else {
             let kind = ReadErrorKind::InvalidName(name.text.to_owned());
             Err(ReadError::new(kind, name.span()))
         }
     }
+}
+
+/// A line number as the cases and errors of this crate carry it.
+fn line_as_usize(line: LineNumber) -> usize {
+    line.get() as usize
 }

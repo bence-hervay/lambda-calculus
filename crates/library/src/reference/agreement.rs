@@ -3,9 +3,8 @@
 use std::fmt;
 
 use lambda_reduce::Fuel;
-use lambda_syntax::named;
+use lambda_syntax::{TextLimit, named};
 use lambda_term::TermId;
-use lambda_term::analysis::measure;
 
 use super::sampled::Sampled;
 use super::specified::Specified;
@@ -52,13 +51,8 @@ impl Disagreement {
     /// or with its size if it is too large to be worth reading.
     #[must_use]
     pub fn render(&self, library: &Library) -> String {
-        const LARGEST_PRINTED_TERM: u64 = 2_000;
-        let size = measure(library.store(), self.term).tree_nodes;
-        let term = if size <= LARGEST_PRINTED_TERM {
-            named::print(library.store(), self.term)
-        } else {
-            format!("a term of {size} nodes")
-        };
+        const LONGEST_PRINTED_TERM: TextLimit = TextLimit::bytes(4_000);
+        let term = named::bounded(library.store(), self.term, LONGEST_PRINTED_TERM);
         let detail = match &self.kind {
             DisagreementKind::NoValue(error) => error.render(library),
             DisagreementKind::Different { .. } => self.kind.to_string(),
