@@ -1,0 +1,16 @@
+-- Comparisons: the result of comparing two things is a choice between three
+-- alternatives, in the order less, equal, greater.
+
+comparison_less    = λl e g. l
+comparison_equal   = λl e g. e
+comparison_greater = λl e g. g
+
+-- The comparison of the same two things in the opposite order.
+comparison_reverse = λc. c comparison_greater comparison_equal comparison_less
+
+-- Questions one can ask of a comparison.
+is_less     = λc. c true  false false
+is_equal    = λc. c false true  false
+is_greater  = λc. c false false true
+is_at_most  = λc. c true  true  false
+is_at_least = λc. c false true  true

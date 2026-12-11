@@ -1,0 +1,27 @@
+-- Scott lists: a list is empty or has a head and a tail. A list takes a
+-- result for the case that it is empty and a function of head and tail for
+-- the case that it is not. Walking a whole list takes recursion, hence fix.
+
+nil  = λn c. n
+cons = λh t n c. c h t
+
+is_empty = λl. l true (λh t. false)
+head     = λl. l none (λh t. some h)
+tail     = λl. l nil  (λh t. t)
+
+length = fix (λself l. l church_zero (λh t. church_successor (self t)))
+append = fix (λself a b. a b (λh t. cons h (self t b)))
+map    = fix (λself f l. l nil (λh t. cons (f h) (self f t)))
+
+-- fold f z [a, b, c] = f a (f b (f c z))
+fold = fix (λself f z l. l z (λh t. f h (self f z t)))
+
+-- The list of f x y for the elements x and y at the same position; as long
+-- as the shorter list.
+zip_with = fix (λself f a b.
+    a nil (λx r.
+    b nil (λy s.
+    cons (f x y) (self f r s))))
+
+church_sum = fold church_add church_zero
+binary_sum = fold binary_add binary_zero

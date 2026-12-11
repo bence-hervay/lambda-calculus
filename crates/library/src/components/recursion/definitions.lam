@@ -1,0 +1,8 @@
+-- Recursion: Curry's fixed-point combinator. `fix f` reduces to `f (fix f)`,
+-- so inside `fix (λself. body)` the name self stands for the whole term.
+--
+-- A term built with fix has no normal form of its own: unfolding self never
+-- ends. Only its applications to arguments have one, when the recursion
+-- reaches a base case.
+
+fix = λf. (λx. f (x x)) (λx. f (x x))

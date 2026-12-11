@@ -1,0 +1,29 @@
+-- Church numerals: the number n is the function that applies f n times,
+-- λf x. f (f (… x)). A numeral is its own loop, so arithmetic needs no
+-- recursion, and everything takes time proportional to the numbers.
+
+church_zero = λf x. x
+church_one  = λf x. f x
+
+church_successor = λn f x. f (n f x)
+church_add       = λm n f x. m f (n f x)
+church_double    = λn f x. n f (n f x)
+church_multiply  = λm n f. m (n f)
+
+-- The textbook power is λm n. n m, whose result for n = 0 is λx. x: the
+-- eta-short form of one, not the numeral λf x. f x. Naming f and x here
+-- keeps every result a canonical numeral.
+church_power = λm n f x. n m f x
+
+church_is_zero = λn. n (λx. false) true
+
+-- The predecessor of zero is zero, and subtraction stops at zero.
+church_predecessor = λn f x. n (λg h. h (g f)) (λu. x) (λu. u)
+church_subtract    = λm n. n church_predecessor m
+
+church_less_or_equal = λm n. church_is_zero (church_subtract m n)
+church_less          = λm n. not (church_less_or_equal n m)
+church_equal         = λm n. and (church_less_or_equal m n) (church_less_or_equal n m)
+church_compare       = λm n. church_less_or_equal m n
+                               (church_less_or_equal n m comparison_equal comparison_less)
+                               comparison_greater

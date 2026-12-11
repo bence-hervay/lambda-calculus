@@ -1,0 +1,92 @@
+-- Binary numerals: a number is the list of its bits, least significant first.
+--
+--   λe z o. e        no more bits: zero
+--   λe z o. z r      a zero bit followed by the bits r: 2r
+--   λe z o. o r      a one bit followed by the bits r:  2r + 1
+--
+-- A numeral is canonical when its last bit is a one, so that every number
+-- has exactly one numeral; zero is the empty list. Every operation here
+-- returns canonical numerals when given canonical ones.
+--
+-- Walking a numeral takes recursion, hence fix. Each operation looks at
+-- every bit a bounded number of times, so its cost grows with the length of
+-- the numerals, the logarithm of the numbers.
+--
+-- The rest of a numeral is always handed to a constructor as an argument
+-- (`binary_double_plus_one (self r)`), never computed under the constructor's
+-- own binders (`λe z o. o (self r)`). Both denote the same numeral, but the
+-- machine shares an argument between everyone who looks at the numeral,
+-- whereas a computation under the binders is repeated every time the numeral
+-- is taken apart, and a numeral that is the input of several later
+-- operations would be recomputed by each of them.
+
+-- A zero bit in front of a numeral. Local, because the result is canonical
+-- only if the numeral is not zero; binary_double is the version for everyone.
+_zero_bit = λn e z o. z n
+
+binary_zero = λe z o. e
+binary_one  = λe z o. o binary_zero
+
+binary_double_plus_one = λn e z o. o n
+binary_double          = λn. n binary_zero (λr. _zero_bit n) (λr. _zero_bit n)
+binary_halve           = λn. n binary_zero (λr. r) (λr. r)
+
+binary_is_zero = λn. n true  (λr. false) (λr. false)
+binary_is_odd  = λn. n false (λr. false) (λr. true)
+
+binary_successor = fix (λself n.
+    n binary_one
+      binary_double_plus_one
+      (λr. _zero_bit (self r)))
+
+-- The predecessor of zero is zero. In a canonical 2r the rest r is at least
+-- one, so 2r - 1 = 2(r - 1) + 1 is canonical as it stands.
+binary_predecessor = fix (λself n.
+    n binary_zero
+      (λr. binary_double_plus_one (self r))
+      binary_double)
+
+-- carry + a + b. Each case chooses the lowest bit of the sum and passes the
+-- new carry on to the remaining bits. A zero bit is only ever put in front
+-- of a sum of two numerals that are not both zero.
+binary_add_with_carry = fix (λself carry a b.
+    a (carry (binary_successor b) b)
+      (λr. b (carry (binary_double_plus_one r) a)
+             (λs. carry binary_double_plus_one _zero_bit (self false r s))
+             (λs. carry _zero_bit binary_double_plus_one (self carry r s)))
+      (λr. b (carry (_zero_bit (binary_successor r)) a)
+             (λs. carry _zero_bit binary_double_plus_one (self carry r s))
+             (λs. carry binary_double_plus_one _zero_bit (self true r s))))
+
+binary_add = binary_add_with_carry false
+
+-- Shift and add: (2r) b = 2 (r b) and (2r + 1) b = b + 2 (r b).
+binary_multiply = fix (λself a b.
+    a binary_zero
+      (λr. binary_double (self r b))
+      (λr. binary_add b (binary_double (self r b))))
+
+-- The comparison of a and b, given the comparison of the bits below the
+-- ones still to be looked at. A more significant bit overrides everything
+-- below it, and of two canonical numerals the longer one is the greater.
+binary_compare_from = fix (λself lower a b.
+    a (b lower (λs. comparison_less) (λs. comparison_less))
+      (λr. b comparison_greater
+             (λs. self lower r s)
+             (λs. self comparison_less r s))
+      (λr. b comparison_greater
+             (λs. self comparison_greater r s)
+             (λs. self lower r s)))
+
+binary_compare       = binary_compare_from comparison_equal
+binary_equal         = λa b. is_equal   (binary_compare a b)
+binary_less_or_equal = λa b. is_at_most (binary_compare a b)
+binary_less          = λa b. is_less    (binary_compare a b)
+
+-- Between the two representations. Counting up to n takes n successors, and
+-- writing n out in unary takes n nodes: both are linear in the number.
+binary_from_church = λn. n binary_successor binary_zero
+binary_to_church   = fix (λself n.
+    n church_zero
+      (λr. church_double (self r))
+      (λr. church_successor (church_double (self r))))

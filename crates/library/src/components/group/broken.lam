@@ -1,0 +1,6 @@
+-- A group for the tests of the table notation. One definition is right, one
+-- is wrong on purpose, and one is local.
+
+_identity = λx. x
+identity  = _identity
+negation  = λp. p        -- wrong: this is the identity, not negation

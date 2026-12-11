@@ -1,0 +1,9 @@
+-- Optional values: nothing, or just a value. An optional takes a result for
+-- the case that it is empty and a function for the case that it is not.
+
+none = λn s. n
+some = λa n s. s a
+
+is_some      = λo. o false (λa. true)
+unwrap_or    = λo default. o default (λa. a)
+map_optional = λf o. o none (λa. some (f a))

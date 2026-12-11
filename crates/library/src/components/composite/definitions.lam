@@ -1,0 +1,17 @@
+-- Programs that use several encodings at once.
+
+-- n! = n (n - 1) … 1, by recursion on the number itself.
+church_factorial = fix (λself n.
+    church_is_zero n
+      church_one
+      (church_multiply n (self (church_predecessor n))))
+
+binary_factorial = fix (λself n.
+    binary_is_zero n
+      binary_one
+      (binary_multiply n (self (binary_predecessor n))))
+
+-- The dot product of two vectors given as lists: the sum of the products of
+-- the elements at the same position. A first step towards linear algebra.
+church_dot_product = λa b. church_sum (zip_with church_multiply a b)
+binary_dot_product = λa b. binary_sum (zip_with binary_multiply a b)

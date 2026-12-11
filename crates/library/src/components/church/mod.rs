@@ -1,0 +1,85 @@
+//! Church numerals: natural numbers in unary.
+//!
+//! A Church numeral is its own loop, which makes the arithmetic short to
+//! write and free of recursion. The price is that everything is linear in
+//! the numbers or worse: the numeral for `n` has `n` nodes, the predecessor
+//! takes `n` steps, and a comparison takes a subtraction. See
+//! [`cost`](crate::cost) for measurements against the binary numerals.
+
+#[cfg(test)]
+mod tests;
+
+use crate::components::group::component_group;
+use crate::reference::native::{binary, exact, unary};
+use crate::typed::{Boolean, Church, Comparison, Function, Function2};
+
+component_group! {
+    /// Arithmetic and comparisons on Church numerals.
+    pub struct ChurchNumerals: "church" from "definitions.lam";
+
+    /// The numeral zero: `λf x. x`.
+    zero = "church_zero": Church => 0;
+
+    /// The numeral one: `λf x. f x`.
+    one = "church_one": Church => 1;
+
+    /// The next number.
+    successor = "church_successor": Function<Church, Church> => unary(
+        |number: u64| exact(number.checked_add(1)),
+    );
+
+    /// The sum of two numbers.
+    add = "church_add": Function2<Church, Church, Church> => binary(
+        |left: u64, right: u64| exact(left.checked_add(right)),
+    );
+
+    /// Twice a number.
+    double = "church_double": Function<Church, Church> => unary(
+        |number: u64| exact(number.checked_mul(2)),
+    );
+
+    /// The product of two numbers.
+    multiply = "church_multiply": Function2<Church, Church, Church> => binary(
+        |left: u64, right: u64| exact(left.checked_mul(right)),
+    );
+
+    /// The first number raised to the power of the second; `0⁰` is one.
+    power = "church_power": Function2<Church, Church, Church> => binary(
+        |base: u64, exponent: u64| {
+            exact(u32::try_from(exponent).ok().and_then(|exponent| base.checked_pow(exponent)))
+        },
+    );
+
+    /// Whether a number is zero.
+    is_zero = "church_is_zero": Function<Church, Boolean> => unary(|number: u64| number == 0);
+
+    /// The previous number; the predecessor of zero is zero.
+    predecessor = "church_predecessor": Function<Church, Church> => unary(
+        |number: u64| number.saturating_sub(1),
+    );
+
+    /// The first number minus the second, or zero if the second is larger.
+    subtract = "church_subtract": Function2<Church, Church, Church> => binary(
+        |left: u64, right: u64| left.saturating_sub(right),
+    );
+
+    /// Whether the first number is at most the second.
+    less_or_equal = "church_less_or_equal": Function2<Church, Church, Boolean> => binary(
+        |left: u64, right: u64| left <= right,
+    );
+
+    /// Whether the first number is smaller than the second.
+    less = "church_less": Function2<Church, Church, Boolean> => binary(
+        |left: u64, right: u64| left < right,
+    );
+
+    /// Whether two numbers are equal.
+    equal = "church_equal": Function2<Church, Church, Boolean> => binary(
+        |left: u64, right: u64| left == right,
+    );
+
+    /// How the first number compares with the second.
+    compare = "church_compare": Function2<Church, Church, Comparison> => binary(
+        |left: u64, right: u64| left.cmp(&right),
+    );
+}

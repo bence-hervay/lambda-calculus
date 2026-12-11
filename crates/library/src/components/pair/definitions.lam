@@ -1,0 +1,6 @@
+-- Pairs: `pair a b` hands a and b to whoever asks for them.
+
+pair   = λa b s. s a b
+first  = λp. p (λa b. a)
+second = λp. p (λa b. b)
+swap   = λp. pair (second p) (first p)

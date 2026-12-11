@@ -1,0 +1,13 @@
+-- Church booleans: a truth value is a choice between two alternatives.
+
+true  = λa b. a
+false = λa b. b
+
+-- Choosing is applying a boolean, so `if` exists for the reader's sake only.
+-- The branch that is not chosen is never evaluated.
+if  = λcondition then else. condition then else
+
+not = λp. p false true
+and = λp q. p q false
+or  = λp q. p true q
+xor = λp q. p (not q) q
