@@ -36,3 +36,33 @@ impl Strategy {
         matches!(self, Self::NormalOrder | Self::ApplicativeOrder)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn all_lists_every_strategy_once() {
+        let distinct: HashSet<Strategy> = Strategy::ALL.into_iter().collect();
+        assert_eq!(distinct.len(), Strategy::ALL.len());
+        for strategy in Strategy::ALL {
+            // A new variant that is missing from `ALL` breaks this match first.
+            match strategy {
+                Strategy::NormalOrder
+                | Strategy::ApplicativeOrder
+                | Strategy::CallByName
+                | Strategy::CallByValue => {}
+            }
+        }
+    }
+
+    #[test]
+    fn the_weak_strategies_are_the_ones_that_do_not_reduce_everywhere() {
+        assert!(Strategy::NormalOrder.reduces_everywhere());
+        assert!(Strategy::ApplicativeOrder.reduces_everywhere());
+        assert!(!Strategy::CallByName.reduces_everywhere());
+        assert!(!Strategy::CallByValue.reduces_everywhere());
+    }
+}

@@ -18,29 +18,54 @@ use super::{Control, Machine};
 /// One piece of pending decoding work.
 enum Task {
     Code { code: CodeId, environment: Environment, depth: Depth },
+    Closure { body: CodeId, environment: Environment, depth: Depth },
     Thunk { thunk: ThunkId, depth: Depth },
     Value { value: Value, depth: Depth },
     BuildAbstraction,
     BuildApplication,
-    RememberCode(CodeKey),
+    RememberCode(CodeKey, Depth),
+    RememberClosure(CodeKey, Depth),
     RememberThunk(ThunkId, Depth),
 }
 
-/// Code decodes to the same term whenever it runs in the same environment at
-/// the same depth. Closed code ignores both, so all its uses share one entry.
-type CodeKey = (CodeId, Environment, Depth);
+/// Code in an environment: what a piece of the state stands for does not
+/// depend on anything else. Closed code ignores its environment, so all its
+/// uses share the entry with the empty one.
+type CodeKey = (CodeId, Environment);
+
+/// A term, and the number of binders it was decoded under.
+///
+/// The same piece of the state is often needed at several depths: an
+/// argument is used under different numbers of binders. The pieces are
+/// decoded once and moved, because the free variables of a decoded term are
+/// exactly the variables bound outside it, and moving the term to another
+/// depth renumbers all of them by the difference. For a closed term, which
+/// is the common case, that is no work at all.
+#[derive(Clone, Copy)]
+struct Decoded {
+    term: TermId,
+    depth: Depth,
+}
 
 /// The state of one decoding pass.
 #[derive(Default)]
 struct Decoder {
     tasks: Vec<Task>,
     terms: Vec<TermId>,
-    decoded_code: FxHashMap<CodeKey, TermId>,
-    decoded_thunks: FxHashMap<(ThunkId, Depth), TermId>,
+    decoded_code: FxHashMap<CodeKey, Decoded>,
+    /// Abstractions by body and environment, however they are reached: as
+    /// code about to run or as a value some thunk holds.
+    decoded_closures: FxHashMap<CodeKey, Decoded>,
+    decoded_thunks: FxHashMap<ThunkId, Decoded>,
     /// Thunks that are being evaluated right now: the term of the work in
-    /// progress, and the depth it was decoded at. This is more up to date
-    /// than what the thunk itself still holds.
-    in_progress: FxHashMap<ThunkId, (TermId, Depth)>,
+    /// progress. This is more up to date than what the thunk itself still
+    /// holds.
+    in_progress: FxHashMap<ThunkId, Decoded>,
+    /// Decoded terms that have been moved already, by where they were moved
+    /// to.
+    moved: FxHashMap<(TermId, Depth, Depth), TermId>,
+    /// The number of tasks performed: what the decoding cost.
+    effort: u64,
 }
 
 impl Machine {
@@ -54,6 +79,12 @@ impl Machine {
     /// state, because the state shares what the tree repeats; in the store it
     /// stays shared.
     pub fn snapshot(&mut self, store: &mut TermStore) -> TermId {
+        self.snapshot_with_effort(store).0
+    }
+
+    /// The [`snapshot`](Self::snapshot), and the number of decoding tasks it
+    /// took to produce.
+    pub(super) fn snapshot_with_effort(&mut self, store: &mut TermStore) -> (TermId, u64) {
         let mark = self.heap.mark();
         let mut decoder = Decoder::default();
         let mut depth = self.depth;
@@ -74,7 +105,7 @@ impl Machine {
                 }
                 Frame::Update(thunk) | Frame::CacheNormalForm(thunk) => {
                     let thunk = self.heap.resolve(thunk);
-                    decoder.in_progress.insert(thunk, (focus, depth));
+                    decoder.in_progress.insert(thunk, Decoded { term: focus, depth });
                 }
                 Frame::Abstraction => {
                     focus = store.abs(focus);
@@ -86,16 +117,20 @@ impl Machine {
         // Decoding allocated variables for the binders it went under; nothing
         // in the machine refers to them.
         self.heap.release(mark);
-        focus
+        (focus, decoder.effort)
     }
 
     /// Runs one decoding task to completion and returns its term.
     fn decode(&mut self, store: &mut TermStore, decoder: &mut Decoder, task: Task) -> TermId {
         decoder.tasks.push(task);
         while let Some(task) = decoder.tasks.pop() {
+            decoder.effort += 1;
             match task {
                 Task::Code { code, environment, depth } => {
                     self.decode_code(store, decoder, code, environment, depth);
+                }
+                Task::Closure { body, environment, depth } => {
+                    self.decode_closure(store, decoder, body, environment, depth);
                 }
                 Task::Thunk { thunk, depth } => self.decode_thunk(store, decoder, thunk, depth),
                 Task::Value { value, depth } => self.decode_value(store, decoder, value, depth),
@@ -108,13 +143,17 @@ impl Machine {
                     let function = decoder.terms.pop().expect("a function was decoded");
                     decoder.terms.push(store.app(function, argument));
                 }
-                Task::RememberCode(key) => {
+                Task::RememberCode(key, depth) => {
                     let term = *decoder.terms.last().expect("the code was decoded");
-                    decoder.decoded_code.insert(key, term);
+                    decoder.decoded_code.insert(key, Decoded { term, depth });
+                }
+                Task::RememberClosure(key, depth) => {
+                    let term = *decoder.terms.last().expect("the abstraction was decoded");
+                    decoder.decoded_closures.insert(key, Decoded { term, depth });
                 }
                 Task::RememberThunk(thunk, depth) => {
                     let term = *decoder.terms.last().expect("the thunk was decoded");
-                    decoder.decoded_thunks.insert((thunk, depth), term);
+                    decoder.decoded_thunks.insert(thunk, Decoded { term, depth });
                 }
             }
         }
@@ -130,15 +169,16 @@ impl Machine {
         depth: Depth,
     ) {
         let key = if store.is_closed(self.code.source(code)) {
-            (code, Environment::EMPTY, Depth::ZERO)
+            (code, Environment::EMPTY)
         } else {
-            (code, environment, depth)
+            (code, environment)
         };
-        if let Some(&term) = decoder.decoded_code.get(&key) {
+        if let Some(&decoded) = decoder.decoded_code.get(&key) {
+            let term = self.at_depth(store, decoder, decoded, depth);
             decoder.terms.push(term);
             return;
         }
-        decoder.tasks.push(Task::RememberCode(key));
+        decoder.tasks.push(Task::RememberCode(key, depth));
         match self.code.instruction(code) {
             Instruction::Variable(index) => {
                 let thunk = self.heap.lookup(environment, index);
@@ -149,14 +189,11 @@ impl Machine {
                 decoder.tasks.push(task);
             }
             Instruction::Abstraction { body } => {
-                let task = self.abstraction_task(body, environment, depth);
-                decoder.tasks.push(Task::BuildAbstraction);
-                decoder.tasks.push(task);
+                decoder.tasks.push(Task::Closure { body, environment, depth });
             }
             Instruction::ClosedAbstraction { body } => {
-                let task = self.abstraction_task(body, Environment::EMPTY, depth);
-                decoder.tasks.push(Task::BuildAbstraction);
-                decoder.tasks.push(task);
+                let environment = Environment::EMPTY;
+                decoder.tasks.push(Task::Closure { body, environment, depth });
             }
             Instruction::Apply { function, argument } => {
                 decoder.tasks.push(Task::BuildApplication);
@@ -176,10 +213,8 @@ impl Machine {
                 decoder.tasks.push(Task::Code { code: function, environment, depth });
             }
             Instruction::ApplyAbstraction { function, body } => {
-                let task = self.abstraction_task(body, environment, depth);
                 decoder.tasks.push(Task::BuildApplication);
-                decoder.tasks.push(Task::BuildAbstraction);
-                decoder.tasks.push(task);
+                decoder.tasks.push(Task::Closure { body, environment, depth });
                 decoder.tasks.push(Task::Code { code: function, environment, depth });
             }
         }
@@ -193,13 +228,13 @@ impl Machine {
         depth: Depth,
     ) {
         let thunk = self.heap.resolve(thunk);
-        if let Some(&(term, decoded_at)) = decoder.in_progress.get(&thunk) {
-            let term = self.reindex(store, term, decoded_at.get(), depth.get());
-            decoder.terms.push(term);
-        } else if let Some(&term) = decoder.decoded_thunks.get(&(thunk, depth)) {
+        let known = decoder.in_progress.get(&thunk).or_else(|| decoder.decoded_thunks.get(&thunk));
+        if let Some(&decoded) = known {
+            let term = self.at_depth(store, decoder, decoded, depth);
             decoder.terms.push(term);
         } else if let Some((read_back_at, term)) = self.heap.normal_form(thunk) {
-            let term = self.reindex(store, term, read_back_at.get(), depth.get());
+            let decoded = Decoded { term, depth: read_back_at };
+            let term = self.at_depth(store, decoder, decoded, depth);
             decoder.terms.push(term);
         } else {
             decoder.tasks.push(Task::RememberThunk(thunk, depth));
@@ -221,9 +256,7 @@ impl Machine {
     ) {
         match value {
             Value::Closure { body, environment } => {
-                let task = self.abstraction_task(body, environment, depth);
-                decoder.tasks.push(Task::BuildAbstraction);
-                decoder.tasks.push(task);
+                decoder.tasks.push(Task::Closure { body, environment, depth });
             }
             Value::Neutral { level, spine } => {
                 decoder.terms.push(store.var(level.index_at(depth)));
@@ -239,13 +272,49 @@ impl Machine {
         }
     }
 
-    /// The task that decodes the body of an abstraction: the body's code,
-    /// with the abstraction's variable bound to a fresh neutral value.
-    fn abstraction_task(&mut self, body: CodeId, environment: Environment, depth: Depth) -> Task {
+    /// Decodes the abstraction with the given body and environment: the
+    /// body's code, with the abstraction's variable bound to a fresh neutral
+    /// value, under one more binder.
+    fn decode_closure(
+        &mut self,
+        store: &mut TermStore,
+        decoder: &mut Decoder,
+        body: CodeId,
+        environment: Environment,
+        depth: Depth,
+    ) {
+        let key = (body, environment);
+        if let Some(&decoded) = decoder.decoded_closures.get(&key) {
+            let term = self.at_depth(store, decoder, decoded, depth);
+            decoder.terms.push(term);
+            return;
+        }
         let variable = Value::Neutral { level: depth.next_level(), spine: Spine::EMPTY };
         let variable = self.heap.allocate(ThunkState::Evaluated(variable));
         let environment = self.heap.bind(environment, variable);
-        Task::Code { code: body, environment, depth: depth.inside_binder() }
+        decoder.tasks.push(Task::RememberClosure(key, depth));
+        decoder.tasks.push(Task::BuildAbstraction);
+        decoder.tasks.push(Task::Code { code: body, environment, depth: depth.inside_binder() });
+    }
+
+    /// A decoded term as it reads under `depth` binders.
+    fn at_depth(
+        &mut self,
+        store: &mut TermStore,
+        decoder: &mut Decoder,
+        decoded: Decoded,
+        depth: Depth,
+    ) -> TermId {
+        if decoded.depth == depth || store.is_closed(decoded.term) {
+            return decoded.term;
+        }
+        let key = (decoded.term, decoded.depth, depth);
+        if let Some(&moved) = decoder.moved.get(&key) {
+            return moved;
+        }
+        let moved = self.reindex(store, decoded.term, decoded.depth.get(), depth.get());
+        decoder.moved.insert(key, moved);
+        moved
     }
 
     /// The task that decodes a shared closed subterm: its thunk if it has

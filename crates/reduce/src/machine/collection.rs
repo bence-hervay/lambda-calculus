@@ -7,6 +7,12 @@
 //! holds on to everything the loop has unfolded so far. So a global survives
 //! only if code that can still run mentions it, which is found by following
 //! the code of everything that survives.
+//!
+//! Code that cannot reach a shared computation is not followed, which keeps
+//! a collection cheap; so the constants only such code mentions are never
+//! found. They are kept regardless: a constant that reaches no computation
+//! holds on to nothing, and its thunk may carry a normal form that took any
+//! number of beta-steps to find.
 
 use super::Machine;
 use super::code::{Code, CodeId, GlobalId, Instruction};
@@ -35,13 +41,35 @@ impl<'machine> GlobalTracer<'machine> {
         }
     }
 
+    /// Keeps every constant whose code reaches no shared computation.
+    ///
+    /// No code that mentions such a constant is ever followed, so nothing
+    /// else would keep it; and keeping it costs one thunk, because its code
+    /// has nothing to keep alive in turn. Losing it would lose the normal
+    /// form cached on its thunk, to be computed again, beta-step for
+    /// beta-step, at the next mention after every collection.
+    fn keep_plain_constants(&mut self, collection: &mut Collection<'_>) {
+        for (position, thunk) in self.globals.iter_mut().enumerate() {
+            let Some(thunk) = thunk else {
+                continue;
+            };
+            let global = GlobalId::new(position);
+            let body = self.code.global_body(global);
+            if !self.code.is_computation(global) && !self.code.reaches_computation(body) {
+                collection.thunk(thunk);
+                self.mentioned[position] = true;
+            }
+        }
+    }
+
     /// Follows `code`, which can still run, and keeps every global it
     /// mentions.
     fn follow(&mut self, code: CodeId, collection: &mut Collection<'_>) {
         self.pending.push(code);
         while let Some(code) = self.pending.pop() {
             // Code that cannot reach a shared computation has nothing to
-            // keep alive except constants, which are cheap to recreate.
+            // keep alive except constants that cannot either, and those are
+            // kept in any case.
             if self.followed[code.position()] || !self.code.reaches_computation(code) {
                 continue;
             }
@@ -87,8 +115,8 @@ impl<'machine> GlobalTracer<'machine> {
         }
     }
 
-    /// Forgets the thunks of all globals that no live code mentions. They are
-    /// created afresh in the unlikely case that they are needed again.
+    /// Forgets the thunks of all globals that were not kept: no live code
+    /// mentions them, so they cannot be needed again.
     fn forget_unmentioned(self) {
         for (thunk, mentioned) in self.globals.iter_mut().zip(self.mentioned) {
             if !mentioned {
@@ -125,6 +153,7 @@ impl Machine {
             }
         }
         let mut tracer = GlobalTracer::new(&self.code, &mut self.globals);
+        tracer.keep_plain_constants(&mut collection);
         tracer.follow(next, &mut collection);
         let live = collection.finish(|code, collection| tracer.follow(code, collection));
         tracer.forget_unmentioned();

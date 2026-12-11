@@ -57,6 +57,9 @@ impl Machine {
                                 continue 'machine;
                             };
                             if self.metrics.beta_steps == limit {
+                                // Not executed: it is counted when the run
+                                // comes back to it.
+                                self.metrics.instructions -= 1;
                                 self.control = Control::Evaluate { code, environment };
                                 return Outcome::OutOfFuel;
                             }
@@ -71,6 +74,8 @@ impl Machine {
                                 continue 'machine;
                             };
                             if self.metrics.beta_steps == limit {
+                                // Not executed, as above.
+                                self.metrics.instructions -= 1;
                                 self.control = Control::Evaluate { code, environment };
                                 return Outcome::OutOfFuel;
                             }

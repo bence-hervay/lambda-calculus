@@ -13,6 +13,8 @@
 mod locate;
 mod metrics;
 mod strategy;
+#[cfg(test)]
+mod tests;
 
 use lambda_term::operations::Instantiator;
 use lambda_term::{Node, TermId, TermStore};
@@ -38,6 +40,9 @@ pub struct Step {
 }
 
 /// Reduces terms step by step according to a fixed [`Strategy`].
+///
+/// One stepper serves any number of terms, in any number of stores, one
+/// call after another; it keeps nothing but scratch space between calls.
 pub struct Stepper {
     strategy: Strategy,
     locator: Locator,
@@ -59,7 +64,22 @@ impl Stepper {
 
     /// Performs one step on `term`, or returns `None` if the strategy has no
     /// redex left to contract.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the step would raise a free variable past
+    /// [`Index::MAX`](lambda_term::Index::MAX). An argument that moves under
+    /// binders has its free variables renumbered by their number, so this
+    /// takes a term that already refers to a binder about 2^31 levels out.
     pub fn step(&mut self, store: &mut TermStore, term: TermId) -> Option<Step> {
+        // The caller may have moved on to another store since the last call.
+        self.locator.forget();
+        self.step_within_run(store, term)
+    }
+
+    /// Performs one step of a run on a single store, which lets the locator
+    /// build on what it learned in the earlier steps of the run.
+    fn step_within_run(&mut self, store: &mut TermStore, term: TermId) -> Option<Step> {
         let redex = self.locator.locate(store, term, self.strategy)?;
         let Node::App(function, argument) = store.node(redex) else {
             unreachable!("a located redex is an application");
@@ -79,6 +99,10 @@ impl Stepper {
 
     /// Reduces `term`, calling `observe` after every step with the store and
     /// the step just taken.
+    ///
+    /// # Panics
+    ///
+    /// Panics where [`step`](Self::step) does.
     pub fn reduce_observed(
         &mut self,
         store: &mut TermStore,
@@ -89,6 +113,8 @@ impl Stepper {
         let nodes_before = store.len();
         let mut metrics = StepperMetrics::default();
         let mut current = term;
+        // A run stays in one store, but the last one may have been in another.
+        self.locator.forget();
         let outcome = loop {
             if metrics.beta_steps == fuel.get() {
                 // Out of fuel only if there was still something to do.
@@ -97,7 +123,7 @@ impl Stepper {
                     None => Outcome::Finished,
                 };
             }
-            let Some(step) = self.step(store, current) else {
+            let Some(step) = self.step_within_run(store, current) else {
                 break Outcome::Finished;
             };
             metrics.beta_steps += 1;

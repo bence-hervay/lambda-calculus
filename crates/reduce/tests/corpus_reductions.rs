@@ -1,0 +1,410 @@
+//! Every engine on every case of the hand-written collections in
+//! `corpus/reductions`.
+//!
+//! The expectations were written down by hand and are independent of every
+//! engine tested here except the specification, which was used to check
+//! them (see `corpus/README.md`).
+//!
+//! For a case with a normal form:
+//!
+//! * the specification, when the term is small enough for it, arrives at
+//!   the expected form;
+//! * normal order arrives at it too, in as many steps as the specification;
+//! * applicative order arrives at it whenever it finishes, and in the
+//!   `strategies` collection never finishes;
+//! * call by name finishes, its steps being the first of normal order's,
+//!   and normal order carries on from its result to the expected form in
+//!   exactly the remaining steps;
+//! * what call by value returns, when it finishes, normalises to the
+//!   expected form;
+//! * the machine returns the expected form under every configuration, in
+//!   no more beta-steps than normal order, and in no more with closed
+//!   subterms shared than without.
+//!
+//! For a case that diverges, every engine runs out of fuel and is left
+//! holding a term that is well scoped and can still be reduced.
+
+mod support;
+
+use lambda_corpus::reductions::{COLLECTIONS, Collection, collection};
+use lambda_corpus::{Case, Expectation};
+use lambda_reduce::{
+    Fuel, MachineConfig, Outcome, Reducer, Reduction, Stepper, StepperMetrics, Strategy,
+};
+use lambda_term::{TermId, TermStore};
+use support::describe::describe;
+use support::machines::{self, CONFIGURATIONS};
+use support::specification::{self, Limits};
+
+/// What the specification is asked to do in the default run. It copies the
+/// whole tree at every step, so its cost is the product of the two numbers,
+/// and the cases that grow beyond this are left to
+/// [`the_specification_confirms_the_largest_cases_too`].
+const SPECIFICATION: Limits = Limits { steps: 1_500, nodes: 1_200 };
+
+/// Fuel for normal order. The longest case, the factorial of four, takes
+/// 3,873 steps.
+const NORMAL_ORDER_FUEL: u64 = 20_000;
+
+/// Fuel for the strategies that may diverge on a term with a normal form.
+/// When they do, the term often grows with every step, so this stays small.
+const EAGER_FUEL: u64 = 1_000;
+
+/// Fuel for the machine where normal order sets no bound.
+const MACHINE_FUEL: u64 = 20_000;
+
+/// Fuel for a case that is expected to diverge.
+const DIVERGENCE_FUEL: u64 = 500;
+
+/// Cases that normal order cannot finish in any reasonable time, as
+/// (collection, case). Their expectation is confirmed by applicative order
+/// instead, which must then finish.
+const BEYOND_NORMAL_ORDER: [(&str, &str); 1] = [("sharing", "forty duplications")];
+
+/// What a collection added up to.
+#[derive(Default, Debug)]
+struct Tally {
+    cases: usize,
+    diverging: usize,
+    confirmed_by_specification: usize,
+    finished_by_applicative_order: usize,
+    finished_by_call_by_value: usize,
+    normal_order_steps: u64,
+    /// Beta-steps of the machine, by configuration, over the cases normal
+    /// order finished.
+    machine_steps: [u64; CONFIGURATIONS.len()],
+    failures: Vec<String>,
+}
+
+/// One case under examination.
+struct Examination<'run> {
+    collection: &'static str,
+    case: &'run Case,
+    store: &'run mut TermStore,
+    term: TermId,
+    tally: &'run mut Tally,
+}
+
+impl Examination<'_> {
+    fn fail(&mut self, engine: &str, message: &str) {
+        self.tally.failures.push(format!(
+            "{}: case `{}` (line {}): {engine}: {message}",
+            self.collection,
+            self.case.name(),
+            self.case.line()
+        ));
+    }
+
+    fn show(&self, term: TermId) -> String {
+        describe(self.store, term, self.case.free_variables())
+    }
+
+    fn step(&mut self, strategy: Strategy, from: TermId, fuel: u64) -> Reduction<StepperMetrics> {
+        Stepper::new(strategy).reduce(self.store, from, Fuel::steps(fuel))
+    }
+
+    /// Records a failure unless `term` is the expected normal form.
+    fn expect_normal_form(&mut self, engine: &str, term: TermId, expected: TermId) {
+        if term != expected {
+            let message = format!("arrived at {}", self.show(term));
+            self.fail(engine, &message);
+        }
+    }
+
+    /// Records a failure unless `term`, where a diverging run stopped, is a
+    /// term the run could have carried on from.
+    fn expect_unfinished_term(&mut self, engine: &str, term: TermId) {
+        if self.store.free_depth(term) > self.store.free_depth(self.term) {
+            self.fail(engine, "stopped at a term with more free variables than it began with");
+        }
+        if !self.store.has_redex(term) {
+            let message = format!("stopped at the normal form {}", self.show(term));
+            self.fail(engine, &message);
+        }
+    }
+
+    fn normalizes_to(&mut self, expected: TermId) {
+        let beyond_normal_order =
+            BEYOND_NORMAL_ORDER.contains(&(self.collection, self.case.name()));
+
+        let specified = specification::normalize(self.store, self.term, SPECIFICATION);
+        if let Some(verdict) = specified {
+            self.tally.confirmed_by_specification += 1;
+            self.expect_normal_form("specification", verdict.normal_form, expected);
+        }
+
+        // Normal order.
+        let fuel = if beyond_normal_order { EAGER_FUEL } else { NORMAL_ORDER_FUEL };
+        let normal_order = self.step(Strategy::NormalOrder, self.term, fuel);
+        let normal_order_steps = match (normal_order.outcome, beyond_normal_order) {
+            (Outcome::Finished, false) => {
+                self.expect_normal_form("normal order", normal_order.term, expected);
+                let steps = normal_order.metrics.beta_steps;
+                if specified.is_some_and(|verdict| verdict.beta_steps != steps) {
+                    self.fail(
+                        "normal order",
+                        "took a different number of steps than the specification",
+                    );
+                }
+                self.tally.normal_order_steps += steps;
+                Some(steps)
+            }
+            (Outcome::OutOfFuel, true) => None,
+            (Outcome::Finished, true) => {
+                self.fail("normal order", "finished a case listed as beyond it");
+                None
+            }
+            (Outcome::OutOfFuel, false) => {
+                self.fail("normal order", &format!("ran out of fuel after {fuel} steps"));
+                None
+            }
+        };
+
+        // Applicative order.
+        let applicative_order = self.step(Strategy::ApplicativeOrder, self.term, EAGER_FUEL);
+        match applicative_order.outcome {
+            Outcome::Finished => {
+                self.tally.finished_by_applicative_order += 1;
+                self.expect_normal_form("applicative order", applicative_order.term, expected);
+                if self.collection == "strategies" {
+                    self.fail("applicative order", "finished a case meant to defeat it");
+                }
+            }
+            Outcome::OutOfFuel => {
+                if beyond_normal_order {
+                    self.fail("applicative order", "no stepper confirms the expectation");
+                }
+            }
+        }
+
+        // Call by name: the first steps of normal order, up to the weak
+        // head normal form that every term with a normal form has.
+        if let Some(steps) = normal_order_steps {
+            let by_name = self.step(Strategy::CallByName, self.term, steps);
+            match by_name.outcome {
+                Outcome::Finished => {
+                    let rest = self.step(Strategy::NormalOrder, by_name.term, steps);
+                    self.expect_normal_form("normal order after call by name", rest.term, expected);
+                    if by_name.metrics.beta_steps + rest.metrics.beta_steps != steps {
+                        self.fail("call by name", "is not a prefix of normal order");
+                    }
+                }
+                Outcome::OutOfFuel => {
+                    self.fail("call by name", "took more steps than normal order");
+                }
+            }
+        }
+
+        // Call by value, which like applicative order may not finish.
+        let by_value = self.step(Strategy::CallByValue, self.term, EAGER_FUEL);
+        if by_value.outcome == Outcome::Finished {
+            self.tally.finished_by_call_by_value += 1;
+            let finisher = if beyond_normal_order {
+                Strategy::ApplicativeOrder
+            } else {
+                Strategy::NormalOrder
+            };
+            let rest = self.step(finisher, by_value.term, NORMAL_ORDER_FUEL);
+            match rest.outcome {
+                Outcome::Finished => {
+                    self.expect_normal_form("call by value, then normalised", rest.term, expected);
+                }
+                Outcome::OutOfFuel => {
+                    self.fail("call by value", "returned a term that does not normalise in time");
+                }
+            }
+        }
+
+        // The machine.
+        let mut steps_by_configuration = [0; CONFIGURATIONS.len()];
+        for (position, config) in CONFIGURATIONS.into_iter().enumerate() {
+            let engine = machines::name(config);
+            let fuel = normal_order_steps.unwrap_or(MACHINE_FUEL);
+            let reduction = machines::normalize(self.store, self.term, config, fuel);
+            match reduction.outcome {
+                Outcome::Finished => {
+                    self.expect_normal_form(&engine, reduction.term, expected);
+                    if !self.store.is_normal(reduction.term) {
+                        self.fail(&engine, "returned a term that is not normal");
+                    }
+                }
+                Outcome::OutOfFuel => {
+                    self.fail(
+                        &engine,
+                        &format!(
+                            "not finished after {fuel} beta-steps, which is enough for normal order"
+                        ),
+                    );
+                }
+            }
+            steps_by_configuration[position] = reduction.metrics.beta_steps;
+            if normal_order_steps.is_some() {
+                self.tally.machine_steps[position] += reduction.metrics.beta_steps;
+            }
+        }
+        for (position, config) in CONFIGURATIONS.into_iter().enumerate() {
+            let unshared = MachineConfig { share_closed_subterms: false, ..config };
+            let unshared_position =
+                CONFIGURATIONS.iter().position(|other| *other == unshared).expect("listed");
+            if steps_by_configuration[position] > steps_by_configuration[unshared_position] {
+                self.fail(&machines::name(config), "took more beta-steps than without sharing");
+            }
+        }
+    }
+
+    fn diverges(&mut self) {
+        self.tally.diverging += 1;
+        let limits = Limits { steps: DIVERGENCE_FUEL, ..SPECIFICATION };
+        if let Some(verdict) = specification::normalize(self.store, self.term, limits) {
+            let message = format!("found the normal form {}", self.show(verdict.normal_form));
+            self.fail("specification", &message);
+        }
+        for strategy in Strategy::ALL {
+            let engine = format!("{strategy:?}");
+            let reduction = self.step(strategy, self.term, DIVERGENCE_FUEL);
+            match (reduction.outcome, strategy.reduces_everywhere()) {
+                (Outcome::OutOfFuel, _) => {
+                    if reduction.metrics.beta_steps != DIVERGENCE_FUEL {
+                        self.fail(&engine, "stopped before the fuel was used up");
+                    }
+                }
+                // A weak strategy may stop at a value that has no normal form.
+                (Outcome::Finished, false) => {}
+                (Outcome::Finished, true) => self.fail(&engine, "finished"),
+            }
+            self.expect_unfinished_term(&engine, reduction.term);
+        }
+        for config in CONFIGURATIONS {
+            let engine = machines::name(config);
+            let reduction = machines::normalize(self.store, self.term, config, DIVERGENCE_FUEL);
+            match reduction.outcome {
+                Outcome::OutOfFuel => {
+                    if reduction.metrics.beta_steps != DIVERGENCE_FUEL {
+                        self.fail(&engine, "stopped before the fuel was used up");
+                    }
+                }
+                Outcome::Finished => self.fail(&engine, "finished"),
+            }
+            self.expect_unfinished_term(&engine, reduction.term);
+        }
+    }
+}
+
+/// Runs every case of a collection through every engine.
+fn examine(name: &'static str) -> Tally {
+    let collection = collection(name).expect("the collection is embedded");
+    let mut tally = Tally::default();
+    for case in collection.cases() {
+        // A store for each case: no engine profits from another's work.
+        let mut store = TermStore::new();
+        let decoded = case.decode(&mut store).unwrap_or_else(|error| panic!("{name}: {error}"));
+        tally.cases += 1;
+        let mut examination = Examination {
+            collection: name,
+            case: &case,
+            store: &mut store,
+            term: decoded.term,
+            tally: &mut tally,
+        };
+        match decoded.expectation {
+            Expectation::NormalForm(expected) => examination.normalizes_to(expected),
+            Expectation::Diverges => examination.diverges(),
+        }
+    }
+    tally
+}
+
+fn check(name: &'static str) {
+    let tally = examine(name);
+    // Shown by `cargo test -- --nocapture`.
+    println!(
+        "{name}: {} cases, {} diverging; the specification confirms {}; applicative order \
+         finishes {}, call by value {}; normal order takes {} steps, the machine {:?}",
+        tally.cases,
+        tally.diverging,
+        tally.confirmed_by_specification,
+        tally.finished_by_applicative_order,
+        tally.finished_by_call_by_value,
+        tally.normal_order_steps,
+        tally.machine_steps,
+    );
+    assert!(
+        tally.failures.is_empty(),
+        "{} failures in {name}:\n{}",
+        tally.failures.len(),
+        tally.failures.join("\n")
+    );
+    assert!(tally.cases > 0);
+}
+
+/// One test for each collection, and one that no collection is left out.
+macro_rules! collections {
+    ($($name:ident),* $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                check(stringify!($name));
+            }
+        )*
+
+        #[test]
+        fn every_collection_has_its_test() {
+            let tested = [$(stringify!($name)),*];
+            let embedded: Vec<&str> = COLLECTIONS.iter().map(Collection::name).collect();
+            assert_eq!(tested.as_slice(), embedded.as_slice());
+        }
+    };
+}
+
+collections!(
+    combinators,
+    booleans,
+    numerals,
+    data,
+    recursion,
+    strategies,
+    binders,
+    capture,
+    sharing,
+    divergence,
+);
+
+#[test]
+fn the_cases_beyond_normal_order_exist() {
+    for (collection_name, case_name) in BEYOND_NORMAL_ORDER {
+        let collection = collection(collection_name).expect("the collection is embedded");
+        assert!(
+            collection.cases().iter().any(|case| case.name() == case_name),
+            "{collection_name} has no case `{case_name}`"
+        );
+    }
+}
+
+/// The specification on the cases the default run leaves out, with limits
+/// that reach all of them but the one whose normal form cannot be written
+/// out as a tree.
+#[test]
+#[ignore = "the specification needs about half a minute for the largest cases"]
+fn the_specification_confirms_the_largest_cases_too() {
+    let limits = Limits { steps: 5_000, nodes: 1_000_000 };
+    let mut unconfirmed = Vec::new();
+    for collection in &COLLECTIONS {
+        for case in collection.cases() {
+            let mut store = TermStore::new();
+            let decoded = case.decode(&mut store).expect("the case decodes");
+            let Expectation::NormalForm(expected) = decoded.expectation else {
+                continue;
+            };
+            if specification::normalize(&mut store, decoded.term, SPECIFICATION).is_some() {
+                continue;
+            }
+            match specification::normalize(&mut store, decoded.term, limits) {
+                Some(verdict) => assert_eq!(verdict.normal_form, expected, "{}", case.name()),
+                None => unconfirmed.push((collection.name(), case.name().to_owned())),
+            }
+        }
+    }
+    let unconfirmed: Vec<(&str, &str)> =
+        unconfirmed.iter().map(|(collection, case)| (*collection, case.as_str())).collect();
+    assert_eq!(unconfirmed, BEYOND_NORMAL_ORDER);
+}

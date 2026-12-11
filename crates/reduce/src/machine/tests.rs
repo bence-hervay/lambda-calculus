@@ -256,6 +256,95 @@ mod limits {
     }
 }
 
+mod free_variables {
+    use lambda_term::Index;
+
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "at most 2^29 binders")]
+    fn a_free_depth_beyond_the_numbering_is_refused_before_anything_is_allocated() {
+        // One node. Without the check the machine would set out to
+        // represent each of the 2^31 - 1 binders the variable reaches past.
+        let mut store = TermStore::new();
+        let term = store.var(Index::MAX);
+        let _ = Machine::new(&store, term, MachineConfig::default());
+    }
+
+    #[test]
+    #[should_panic(expected = "at most 2^29 binders")]
+    fn the_first_free_depth_that_does_not_fit_is_refused() {
+        let mut store = TermStore::new();
+        let term = store.var(Index::new((1 << 29) - 1));
+        let _ = Machine::new(&store, term, MachineConfig::default());
+    }
+
+    #[test]
+    fn free_variables_far_apart_keep_their_indices() {
+        let mut store = TermStore::new();
+        let near = store.var(Index::new(3));
+        let far = store.var(Index::new(70_000));
+        let variable = store.var(Index::ZERO);
+        let identity = store.abs(variable);
+        // (λx. x) far near → far near
+        let applied = store.app(identity, far);
+        let term = store.app(applied, near);
+        let expected = store.app(far, near);
+        for config in configurations() {
+            let reduction = Normalizer { config }.reduce(&mut store, term, Fuel::steps(5));
+            assert_eq!(reduction.finished(), Some(expected), "{config:?}");
+        }
+    }
+}
+
+mod pauses {
+    use super::*;
+
+    #[test]
+    fn an_instruction_the_fuel_did_not_reach_is_not_counted() {
+        // I I: five instructions, the second of which is the beta-step.
+        let mut store = TermStore::new();
+        let term = parse(&mut store, &format!("{IDENTITY} {IDENTITY}"));
+        let whole = normalize(&mut store, term, Fuel::UNLIMITED);
+
+        let mut machine = Machine::new(&store, term, MachineConfig::default());
+        assert_eq!(machine.run(&mut store, Fuel::steps(0)), Outcome::OutOfFuel);
+        let at_the_pause = machine.metrics().instructions;
+        // Standing in front of the step any number of times changes nothing.
+        assert_eq!(machine.run(&mut store, Fuel::steps(0)), Outcome::OutOfFuel);
+        assert_eq!(machine.metrics().instructions, at_the_pause);
+        assert_eq!(machine.run(&mut store, Fuel::steps(1)), Outcome::Finished);
+        assert_eq!(machine.metrics().instructions, whole.metrics.instructions);
+    }
+
+    #[test]
+    fn pausing_changes_no_metric_of_the_work_done() {
+        let multiply = "(λm n f. m (n f))";
+        let sources = [
+            format!("{multiply} {} {}", church(4), church(5)),
+            format!("λz. {} (λx. z x) ({IDENTITY} z)", church(3)),
+            format!("(λx. x x p) ({IDENTITY} {IDENTITY}) q"),
+        ];
+        for config in configurations() {
+            for source in &sources {
+                let mut store = TermStore::new();
+                let term = parse(&mut store, source);
+                let whole = Normalizer { config }.reduce(&mut store, term, Fuel::UNLIMITED);
+                for slice in 1..4 {
+                    let mut machine = Machine::new(&store, term, config);
+                    while machine.run(&mut store, Fuel::steps(slice)) == Outcome::OutOfFuel {}
+                    let paused = machine.metrics();
+                    assert_eq!(machine.result(), Some(whole.term));
+                    assert_eq!(paused.beta_steps, whole.metrics.beta_steps);
+                    assert_eq!(paused.instructions, whole.metrics.instructions, "{source}");
+                    assert_eq!(paused.thunks_created, whole.metrics.thunks_created);
+                    assert_eq!(paused.thunks_forced, whole.metrics.thunks_forced);
+                }
+            }
+        }
+    }
+}
+
 mod memory {
     use super::*;
 
@@ -285,6 +374,48 @@ mod memory {
         assert!(metrics.collections > 10, "{metrics:?}");
         assert!(metrics.peak_live_objects < 64, "live data must not grow: {metrics:?}");
         assert!(metrics.peak_heap_objects < 256, "garbage must be reclaimed: {metrics:?}");
+    }
+
+    /// The work a run did, which must not depend on when memory was
+    /// reclaimed.
+    fn work(source: &str, config: MachineConfig) -> (u64, u64, u64, u64) {
+        let mut store = TermStore::new();
+        let term = parse(&mut store, source);
+        let reduction = Normalizer { config }.reduce(&mut store, term, Fuel::UNLIMITED);
+        assert_eq!(reduction.outcome, Outcome::Finished, "{source} under {config:?}");
+        let metrics = reduction.metrics;
+        (metrics.beta_steps, metrics.instructions, metrics.thunks_created, metrics.thunks_forced)
+    }
+
+    #[test]
+    fn a_collection_does_not_lose_the_normal_form_of_a_closed_abstraction() {
+        // λd. I d is closed: one thunk stands for all its occurrences, and
+        // its normal form λd. d is found once, with one beta-step. Each use
+        // of b mentions it again, with collections in between.
+        let source = format!("(λb. b b (b b)) (λc. p (λd. {IDENTITY} d))");
+        assert_normalizes(&source, "p (λd. d) (p (λd. d))");
+        for share_closed_subterms in [true, false] {
+            let relaxed =
+                MachineConfig { share_closed_subterms, collection: CollectionPolicy::default() };
+            let stressed =
+                MachineConfig { share_closed_subterms, collection: CollectionPolicy::STRESS };
+            assert_eq!(work(&source, relaxed).0, 4);
+            assert_eq!(work(&source, stressed), work(&source, relaxed));
+        }
+    }
+
+    #[test]
+    fn a_costly_closed_abstraction_is_normalised_once_however_often_memory_is_reclaimed() {
+        // The constant takes many beta-steps to normalise, and the loop
+        // mentions it ten times: p K (p K (… q)).
+        let constant = format!("(λd. (λt. t t t d) {})", church(2));
+        let source = format!("{} (λr. p {constant} r) q", church(10));
+        let relaxed = MachineConfig::default();
+        let stressed = MachineConfig { collection: CollectionPolicy::STRESS, ..relaxed };
+        let once = work(&format!("p {constant}"), relaxed).0;
+        assert!(once > 20, "the constant costs {once} beta-steps");
+        assert!(work(&source, relaxed).0 < 2 * once, "the constant is normalised once");
+        assert_eq!(work(&source, stressed), work(&source, relaxed));
     }
 
     #[test]
@@ -406,6 +537,63 @@ mod snapshots {
         assert_eq!(machine.result(), Some(undisturbed.term));
         assert_eq!(machine.metrics().beta_steps, undisturbed.metrics.beta_steps);
         assert_eq!(machine.metrics().thunks_created, undisturbed.metrics.thunks_created);
+    }
+
+    /// A term that binds `x` to a closure and stops, after two steps, in
+    /// front of `uses` nested abstractions that each mention `x` once:
+    ///
+    /// ```text
+    /// (λc. (λx. (λy. λa. a x (λa. a x (… y))) c) (λz. z c c … c)) I
+    /// ```
+    ///
+    /// The closure's code is open, because it mentions `c`, but the term it
+    /// stands for is closed, because `c` is the identity: it is the same
+    /// term at every depth it is used at.
+    fn closure_used_at_many_depths(uses: usize, closure_size: usize) -> String {
+        let nest = format!("{}y{}", "(λa. a x ".repeat(uses), ")".repeat(uses));
+        let closure = format!("(λz. z{})", " c".repeat(closure_size));
+        format!("(λc. (λx. (λy. {nest}) c) {closure}) {IDENTITY}")
+    }
+
+    #[test]
+    fn a_closure_used_at_many_depths_is_decoded_once() {
+        use crate::stepper::{Stepper, Strategy};
+
+        let source = closure_used_at_many_depths(100, 400);
+        for config in configurations() {
+            let mut store = TermStore::new();
+            let term = parse(&mut store, &source);
+            let size = lambda_term::analysis::measure(&store, term).distinct_nodes as u64;
+            // The machine's first two steps are normal order's first two.
+            let expected =
+                Stepper::new(Strategy::NormalOrder).reduce(&mut store, term, Fuel::steps(2)).term;
+
+            let mut machine = Machine::new(&store, term, config);
+            assert_eq!(machine.run(&mut store, Fuel::steps(2)), Outcome::OutOfFuel);
+            let (snapshot, effort) = machine.snapshot_with_effort(&mut store);
+            assert_eq!(snapshot, expected, "{config:?}");
+            // Decoding the closure anew for each of its hundred uses would
+            // cost a hundred times the size of the term.
+            assert!(
+                effort <= 8 * size,
+                "decoding a state of a term of {size} nodes took {effort} tasks under {config:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_cost_of_a_snapshot_does_not_grow_with_the_depth_of_the_uses() {
+        let effort = |uses: usize| {
+            let mut store = TermStore::new();
+            let term = parse(&mut store, &closure_used_at_many_depths(uses, 300));
+            let mut machine = Machine::new(&store, term, MachineConfig::default());
+            assert_eq!(machine.run(&mut store, Fuel::steps(2)), Outcome::OutOfFuel);
+            machine.snapshot_with_effort(&mut store).1
+        };
+        let (few, many) = (effort(10), effort(110));
+        // A hundred more uses are a hundred more small pieces of term to
+        // decode, not a hundred more copies of the closure.
+        assert!(many - few <= 100 * 30, "{few} tasks for 10 uses, {many} for 110");
     }
 
     #[test]

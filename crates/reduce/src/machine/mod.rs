@@ -95,11 +95,29 @@ impl Machine {
     ///
     /// The term may have free variables; they are treated like variables
     /// bound outside the term and come out unchanged in the normal form.
+    ///
+    /// The machine represents every binder the term is taken to stand
+    /// under, used or not: a machine costs memory in proportion to the free
+    /// depth of its term, 24 bytes a binder, as well as to the term's size.
+    /// A lone variable with a large index is a small term and an expensive
+    /// one.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the free depth of the term is 2^29 or more. The machine
+    /// numbers the binders it works under, those outside the term and those
+    /// it enters while reading back, in 29 bits; [`run`](Self::run) panics
+    /// if reading back takes it past that number.
     #[must_use]
     pub fn new(store: &TermStore, term: TermId, config: MachineConfig) -> Self {
+        let depth = store.free_depth(term);
+        assert!(
+            depth.get() < CodeId::LIMIT,
+            "the machine numbers at most 2^29 binders, and the term's free variables refer to {}",
+            depth.get()
+        );
         let (code, entry) = code::compile(store, term, config.share_closed_subterms);
         let mut heap = Heap::new();
-        let depth = store.free_depth(term);
         let mut environment = Environment::EMPTY;
         for level in 0..depth.get() {
             let level = Depth::new(level).next_level();
@@ -139,7 +157,8 @@ impl Machine {
     }
 }
 
-/// Normalises terms with a fresh [`Machine`] each.
+/// Normalises terms with a fresh [`Machine`] each, and so panics where
+/// [`Machine::new`] does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Normalizer {
     /// The configuration every machine is created with.
@@ -166,6 +185,10 @@ impl Reducer for Normalizer {
 }
 
 /// Normalises `term` with the default configuration.
+///
+/// # Panics
+///
+/// Panics where [`Machine::new`] does.
 pub fn normalize(store: &mut TermStore, term: TermId, fuel: Fuel) -> Reduction<MachineMetrics> {
     Normalizer::default().reduce(store, term, fuel)
 }
