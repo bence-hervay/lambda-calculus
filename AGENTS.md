@@ -13,7 +13,7 @@ anything, and update it when a principle changes.
 1. **One canonical representation.** Every term lives in a `TermStore`: an
    append-only, hash-consed arena of de Bruijn nodes. Equal terms have equal
    `TermId`s. Every format (named text, de Bruijn text, binary lambda calculus,
-   diagrams) converts to and from the store, never directly to another format.
+   diagrams) converts to or from the store, never directly to another format.
 
 2. **Faithful at every step.** Whatever an engine is doing, its state must
    decode to an actual lambda term. Shortcuts (sharing, memoisation, native
@@ -45,7 +45,10 @@ anything, and update it when a principle changes.
    arrives with its tests in the same commit.
 
 7. **Measure, then optimise.** Performance claims come from the benchmark
-   harness, stated as beta-steps per second on one core. `unsafe` is denied
+   harness, on one core, in the unit natural to the component: beta-steps per
+   second for reduction, segments and pixels per second for diagrams.
+   Complexity claims are pinned by tests that count operations, never by
+   wall time. `unsafe` is denied
    workspace-wide; if a hot path ever needs it, it is confined to one small
    module with a safe interface and a comment on every block.
 
@@ -73,15 +76,60 @@ and is read through `lambda-corpus`. Data taken from elsewhere sits under
 
 ## Naming
 
-* Spell words out: `argument`, `function`, `occurrences`, not `arg`, `fn_`,
-  `occ`. The node shapes `Var`, `Abs`, `App` are the one accepted exception,
-  because the literature uses them everywhere.
+* Spell words out: `argument`, `function`, `occurrences`, `maximum`, not
+  `arg`, `fn_`, `occ`, `max`. The accepted exceptions are the node shapes
+  `Var`, `Abs`, `App`, because the literature uses them everywhere, the
+  constants `MIN` and `MAX`, and format acronyms (BLC, PBM, BMP, PNG, SVG).
 * A type is named for what it is (`Instantiator`), a function for what it
   returns or does (`free_depth`, `instantiate`), a test for the fact it checks
   (`lowering_past_a_used_binder_fails`).
 * Counting words are fixed: *index* counts binders inward from an occurrence,
   *level* counts binders from the outside, *depth* is how many binders enclose
   a position.
+
+## Conventions shared by every crate
+
+* **Measure on the graph, check, then build.** A term in the store is a
+  graph that can be exponentially smaller than the same term as a tree.
+  Anything whose output grows with the tree (text, bits, segments, pixels)
+  works out its size on the graph first, with saturating arithmetic, checks
+  it against a limit the caller chose, and only then allocates. Each such
+  producer offers that size as a function of its own and a `write` onto a
+  writer; a form that returns a `String` or `Vec` is a convenience on top.
+* **Limits are errors; broken contracts are panics.** A limit that valid
+  input can reach (too many binders, too many pixels, an index past its
+  range) comes back as a typed error that states what was asked for and
+  what the limit is. A panic is for a caller's mistake only: a handle from
+  another store, a pixel outside the bitmap.
+* **An operation takes exactly the limit it enforces**, as a small typed
+  value shaped like `Fuel` (with `DEFAULT` and `UNLIMITED`), never a bundle
+  in which some fields are ignored.
+* **Options** are named `<Verb>Options` (`ParseOptions`, `LayoutOptions`,
+  `ExportOptions`), are `Copy` when they own nothing, and are passed by
+  value. Entry points come in pairs, `f(…)` and `f_with(…, options)`. No
+  function receives a field it ignores. Enums a user chooses between
+  (styles, formats, strategies) carry `ALL`, `name()`, `Display` and
+  `FromStr`, so the command line never keeps a list of its own.
+* **Argument order:** `(store, term, options)` to read a term,
+  `(input, store, options)` to build one.
+* **Errors:** one enum per stage, and one crate-level `Error` with `From`
+  for each when an operation spans stages.
+* **Re-exports:** a module is public where callers use it as a namespace
+  or read its documentation; every type that appears in a root-exported
+  signature is itself root-exported.
+* **Workers keep scratch space.** An operation that repeats (stepping,
+  laying out one frame per reduction step) is a struct built with its fixed
+  choices (`Stepper::new(strategy)`) that keeps its tables between calls;
+  the free function is the one-shot convenience on top. A table keyed by
+  `TermId` belongs to one store and checks the store's identity.
+* **Specifications beyond reduction.** A component with a fast
+  implementation keeps a small, plainly correct `specification` on
+  `TermTree` and is tested differentially against it.
+* **Costs are returned values.** "Metrics" means what a run cost
+  (`StepperMetrics`, `MachineMetrics`); they are returned, not kept in
+  statics or test-only hooks.
+* **Plain data has public fields; a type with an invariant has private
+  fields and accessors.**
 
 ## Commands
 
