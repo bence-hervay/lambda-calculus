@@ -1,0 +1,18 @@
+[package]
+name = "lambda-syntax"
+description = "Text and binary formats for lambda terms."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+lambda-term.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+lambda-term = { workspace = true, features = ["testing"] }
+proptest.workspace = true
+
+[lints]
+workspace = true
