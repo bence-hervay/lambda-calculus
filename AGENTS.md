@@ -58,7 +58,7 @@ Crates live in `crates/` and depend on each other only downwards in this list:
 
 | crate            | directory         | purpose                                             |
 |------------------|-------------------|-----------------------------------------------------|
-| `lambda-term`    | `crates/term`     | the store, binder types, shifting and instantiation |
+| `lambda-term`    | `crates/term`     | the store, binders, tables by term, instantiation   |
 | `lambda-syntax`  | `crates/syntax`   | text formats and binary lambda calculus             |
 | `lambda-corpus`  | `crates/corpus`   | collections of terms with known normal forms        |
 | `lambda-reduce`  | `crates/reduce`   | specification, stepper and machine                  |
@@ -96,6 +96,10 @@ and is read through `lambda-corpus`. Data taken from elsewhere sits under
   it against a limit the caller chose, and only then allocates. Each such
   producer offers that size as a function of its own and a `write` onto a
   writer; a form that returns a `String` or `Vec` is a convenience on top.
+  A size is exact wherever the graph determines it. Where it does not
+  (binder names grow with depth, so one shared subterm prints at several
+  lengths), the size is exact within the limit and a lower bound beyond it,
+  and the type says which.
 * **Limits are errors; broken contracts are panics.** A limit that valid
   input can reach (too many binders, too many pixels, an index past its
   range) comes back as a typed error that states what was asked for and
