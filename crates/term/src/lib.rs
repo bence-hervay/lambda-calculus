@@ -10,6 +10,11 @@
 //!   counting binders, so that they cannot be mixed up silently.
 //! * [`TermTree`] is the plain textbook tree. It exists for specifications,
 //!   tests and small examples, never for the hot path.
+//! * [`TermTable`] and [`TermSet`] hold facts about the terms of a store by
+//!   handle, without hashing, and [`traversal`] computes such facts for a
+//!   term and all of its subterms.
+//! * [`option`] gives the small enums that tools offer as choices their
+//!   names: one macro, and one error for a name that is not among them.
 //!
 //! Algorithms never recurse on the host stack in proportion to the height of a
 //! term: a Church numeral for one million is a million nodes deep.
@@ -17,12 +22,15 @@
 pub mod analysis;
 pub mod binding;
 pub mod operations;
+pub mod option;
 pub mod store;
+pub mod table;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod traversal;
 pub mod tree;
 
 pub use binding::{Depth, Index, Level};
-pub use store::{Node, TermId, TermStore};
+pub use store::{Node, StoreId, TermId, TermStore};
+pub use table::{TermSet, TermTable};
 pub use tree::TermTree;

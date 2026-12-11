@@ -94,6 +94,20 @@ impl Level {
         self.0
     }
 
+    /// The depth at which the binder of this level stands: the number of
+    /// binders around it. The inverse of [`Depth::next_level`].
+    #[must_use]
+    pub const fn binder_depth(self) -> Depth {
+        Depth(self.0)
+    }
+
+    /// The depth of the body of the binder of this level: one more than the
+    /// [depth of the binder itself](Self::binder_depth).
+    #[must_use]
+    pub const fn body_depth(self) -> Depth {
+        Depth(self.0 + 1)
+    }
+
     /// The index that refers to this binder from an occurrence under `depth`
     /// binders.
     ///
@@ -205,6 +219,20 @@ mod tests {
         assert_eq!(Depth::ZERO.outside_binder(), Depth::ZERO);
         assert_eq!(Depth::new(2).inside_binder().outside_binder(), Depth::new(2));
         assert_eq!(Depth::new(7).next_level(), Level::new(7));
+    }
+
+    #[test]
+    fn a_level_converts_to_the_depths_around_its_binder() {
+        for raw in [0, 1, 7, Index::MAX.get()] {
+            let level = Level::new(raw);
+            assert_eq!(level.binder_depth(), Depth::new(raw));
+            assert_eq!(level.binder_depth().next_level(), level);
+            assert_eq!(level.body_depth(), level.binder_depth().inside_binder());
+            // The binder is the nearest one for an occurrence right inside it.
+            assert_eq!(level.index_at(level.body_depth()), Index::ZERO);
+        }
+        assert_eq!(Level::new(Index::MAX.get()).body_depth(), Depth::MAX);
+        assert_eq!(Depth::new(5).next_level().binder_depth(), Depth::new(5));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The hash-consed arena that owns every term.
 
 mod id;
+mod identity;
 mod metadata;
 mod node;
 
@@ -12,6 +13,7 @@ use hashbrown::hash_table::Entry;
 use rustc_hash::FxBuildHasher;
 
 pub use self::id::TermId;
+pub use self::identity::StoreId;
 use self::metadata::Metadata;
 pub use self::node::Node;
 use self::node::PackedNode;
@@ -32,12 +34,48 @@ use crate::binding::{Depth, Index};
 ///
 /// Nodes are never removed or changed, so a handle stays valid for the life of
 /// the store.
-#[derive(Clone, Default)]
+///
+/// # The order of handles
+///
+/// Handles are positions in the arena, given out in the order in which nodes
+/// are first built, and a node can only be built from handles the store has
+/// already given out. Therefore **the subterms of a term always have smaller
+/// handles than the term itself**: ascending handle order lists every term
+/// after all of its subterms. Side tables keyed by handle
+/// ([`table`](crate::table)) and the traversals built on them rely on this.
+///
+/// # Identity
+///
+/// Handles of one store mean nothing in another, so every store has an
+/// [`identity`](Self::identity) by which whatever keeps handles between calls
+/// can tell stores apart. A clone is a different store with an identity of
+/// its own: it starts with the same terms under the same handles, but the two
+/// diverge with the first new term built in either.
 pub struct TermStore {
     nodes: Vec<PackedNode>,
     metadata: Vec<Metadata>,
     /// Handles of all nodes, keyed by node contents.
     interned: HashTable<TermId>,
+    identity: StoreId,
+}
+
+impl Default for TermStore {
+    fn default() -> Self {
+        Self::with_capacity(0)
+    }
+}
+
+/// The clone holds the same terms under the same handles and has an
+/// [identity](TermStore::identity) of its own.
+impl Clone for TermStore {
+    fn clone(&self) -> Self {
+        Self {
+            nodes: self.nodes.clone(),
+            metadata: self.metadata.clone(),
+            interned: self.interned.clone(),
+            identity: StoreId::fresh(),
+        }
+    }
 }
 
 impl TermStore {
@@ -54,7 +92,14 @@ impl TermStore {
             nodes: Vec::with_capacity(capacity),
             metadata: Vec::with_capacity(capacity),
             interned: HashTable::with_capacity(capacity),
+            identity: StoreId::fresh(),
         }
+    }
+
+    /// What tells this store apart from every other, including its clones.
+    #[must_use]
+    pub const fn identity(&self) -> StoreId {
+        self.identity
     }
 
     /// The number of distinct nodes in the store.
@@ -101,7 +146,7 @@ impl TermStore {
     /// The handle of `node`, creating the node if it is new.
     pub fn intern(&mut self, node: Node) -> TermId {
         let packed = PackedNode::pack(node);
-        let Self { nodes, metadata, interned } = self;
+        let Self { nodes, metadata, interned, identity: _ } = self;
         let hash = hash_of(packed);
         let entry = interned.entry(
             hash,
@@ -321,5 +366,102 @@ mod tests {
         assert!(store.is_empty());
         assert_eq!(store.len(), 0);
         assert_eq!(format!("{store:?}"), "TermStore { nodes: 0 }");
+    }
+
+    /// Every node of `store`, in handle order.
+    fn all_terms(store: &TermStore) -> impl Iterator<Item = TermId> {
+        (0..store.len()).map(TermId::from_position)
+    }
+
+    #[test]
+    fn subterms_have_smaller_handles_than_the_terms_that_contain_them() {
+        // Thousands of nodes built in a scrambled order, later ones out of
+        // earlier ones picked at random, with many of them built twice.
+        let mut store = TermStore::new();
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move |bound: usize| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            usize::try_from(state >> 33).expect("31 bits") % bound
+        };
+        let mut built = vec![var(&mut store, 0)];
+        for _ in 0..5_000 {
+            let term = match next(4) {
+                0 => store.var(Index::new(u32::try_from(next(6)).expect("small"))),
+                1 => store.abs(built[next(built.len())]),
+                _ => store.app(built[next(built.len())], built[next(built.len())]),
+            };
+            built.push(term);
+        }
+        assert!(store.len() > 1_000 && store.len() < built.len());
+        for term in all_terms(&store) {
+            match store.node(term) {
+                Node::Var(_) => {}
+                Node::Abs(body) => assert!(body < term, "{body:?} is the body of {term:?}"),
+                Node::App(function, argument) => {
+                    assert!(function < term, "{function:?} is the function of {term:?}");
+                    assert!(argument < term, "{argument:?} is the argument of {term:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn handles_are_given_out_in_the_order_of_first_construction() {
+        let mut store = TermStore::new();
+        let x = var(&mut store, 0);
+        let identity = store.abs(x);
+        let again = var(&mut store, 0);
+        let applied = store.app(identity, again);
+        assert_eq!(x, again);
+        assert!(x < identity && identity < applied);
+        assert_eq!(all_terms(&store).collect::<Vec<_>>(), [x, identity, applied]);
+    }
+
+    #[test]
+    #[should_panic(expected = "index out of bounds")]
+    fn a_node_cannot_be_built_over_a_handle_the_store_has_not_given_out() {
+        let mut store = TermStore::new();
+        let x = var(&mut store, 0);
+        let later = TermId::from_position(x.position() + 5);
+        store.abs(later);
+    }
+
+    #[test]
+    fn every_store_has_its_own_identity() {
+        let first = TermStore::new();
+        let second = TermStore::new();
+        let third = TermStore::with_capacity(8);
+        let fourth = TermStore::default();
+        let identities = [first.identity(), second.identity(), third.identity(), fourth.identity()];
+        for (position, left) in identities.iter().enumerate() {
+            assert!(!identities[position + 1..].contains(left));
+        }
+    }
+
+    #[test]
+    fn building_terms_does_not_change_the_identity() {
+        let mut store = TermStore::new();
+        let identity = store.identity();
+        let x = var(&mut store, 0);
+        store.abs(x);
+        assert_eq!(store.identity(), identity);
+    }
+
+    #[test]
+    fn a_clone_holds_the_same_terms_under_a_different_identity() {
+        let mut original = TermStore::new();
+        let x = var(&mut original, 0);
+        let identity = original.abs(x);
+        let mut clone = original.clone();
+        assert_ne!(clone.identity(), original.identity());
+        assert_eq!(clone.len(), original.len());
+        assert_eq!(clone.node(identity), original.node(identity));
+        assert_eq!(clone.abs(x), identity, "the clone still interns what it was cloned with");
+
+        // The two diverge: the next handle means different terms in each.
+        let in_original = original.app(identity, x);
+        let in_clone = clone.app(x, identity);
+        assert_eq!(in_original, in_clone);
+        assert_ne!(original.node(in_original), clone.node(in_clone));
     }
 }

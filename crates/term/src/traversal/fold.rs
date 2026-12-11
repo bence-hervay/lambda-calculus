@@ -1,4 +1,4 @@
-//! Bottom-up traversal of terms without host recursion.
+//! Folding with a hash map as the memo.
 
 use rustc_hash::FxHashMap;
 
