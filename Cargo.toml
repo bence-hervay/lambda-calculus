@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+# Workspace crates, listed from the bottom of the dependency order upwards.
+lambda-term = { path = "crates/term" }
+lambda-syntax = { path = "crates/syntax" }
+lambda-reduce = { path = "crates/reduce" }
+lambda-diagram = { path = "crates/diagram" }
+lambda-library = { path = "crates/library" }
+
+# External crates.
+clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+hashbrown = { version = "0.17", default-features = false }
+png = "0.18"
+proptest = "1"
+rustc-hash = "2"
+thiserror = "2"
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+doc_markdown = "warn"
+explicit_iter_loop = "warn"
+manual_let_else = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+uninlined_format_args = "warn"
+
+# Tests run real reductions, so even debug builds are lightly optimised.
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+codegen-units = 1
+debug = "line-tables-only"
+lto = "fat"

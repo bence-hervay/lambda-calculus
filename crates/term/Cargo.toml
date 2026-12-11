@@ -1,0 +1,22 @@
+[package]
+name = "lambda-term"
+description = "Canonical, hash-consed representation of pure untyped lambda terms."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Generators of random terms for property tests in this and downstream crates.
+testing = ["dep:proptest"]
+
+[dependencies]
+hashbrown.workspace = true
+proptest = { workspace = true, optional = true }
+rustc-hash.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
