@@ -100,7 +100,12 @@ and is read through `lambda-corpus`. Data taken from elsewhere sits under
   input can reach (too many binders, too many pixels, an index past its
   range) comes back as a typed error that states what was asked for and
   what the limit is. A panic is for a caller's mistake only: a handle from
-  another store, a pixel outside the bitmap.
+  another store, a pixel outside the bitmap. Running out of memory is
+  neither: filling the 32-bit handle space of the store or of the machine's
+  heap panics like any failed allocation, and a caller who needs a bound on
+  growth passes a limit on nodes. A `specification` is exempt, as
+  `TermTree` is from the recursion rule: it keeps its textbook signatures
+  and states the inputs it is defined for.
 * **An operation takes exactly the limit it enforces**, as a small typed
   value shaped like `Fuel` (with `DEFAULT` and `UNLIMITED`), never a bundle
   in which some fields are ignored.
@@ -150,3 +155,13 @@ cargo fmt --all
   (`cargo fmt -p`, `cargo clippy -p`, `cargo test -p`), and leaves commits to
   whoever coordinates the work. A problem found in someone else's crate is
   reported, with a failing test if possible, rather than patched in passing.
+* The cost table in `crates/library/src/cost/table.md` pins the machine's
+  beta-step, instruction and thunk counts. A change to `lambda-reduce` is
+  also checked with `cargo test -p lambda-library cost`. If the counts moved
+  on purpose, regenerate the table with
+  `cargo run -p lambda-library --example cost_table > crates/library/src/cost/table.md`
+  and say why in the commit message.
+* Small machinery is written once, in the lowest crate that can hold it:
+  reading definition files and showing source excerpts in `lambda-syntax`,
+  named options and tables keyed by `TermId` in `lambda-term`. Before
+  writing a helper, look for it below; if two crates need it, move it down.
