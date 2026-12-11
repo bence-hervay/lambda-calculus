@@ -1,0 +1,189 @@
+-- The classic combinators and the identities between them.
+--
+-- Every expectation here follows from the defining equation of the
+-- combinators involved; the derivations are a few lines each and are given
+-- where they are not immediate.
+
+let I = λx. x                 -- identity
+let K = λx y. x               -- constant
+let S = λx y z. x z (y z)     -- distribution
+let B = λf g x. f (g x)       -- composition
+let C = λf x y. f y x         -- exchange
+let W = λf x. f x x           -- duplication
+let M = λx. x x               -- self-application
+let T = λx f. f x             -- reverse application
+let iota = λx. x S K          -- the one-point basis
+
+-- Each combinator does what its equation says.
+
+case I returns its argument
+free a
+term I a
+normal a
+
+case K keeps its first argument
+free a b
+term K a b
+normal a
+
+case S distributes its third argument
+free a b c
+term S a b c
+normal a c (b c)
+
+case B composes
+free f g a
+term B f g a
+normal f (g a)
+
+case C exchanges
+free f a b
+term C f a b
+normal f b a
+
+case W duplicates
+free f a
+term W f a
+normal f a a
+
+case M applies its argument to itself
+free a
+term M a
+normal a a
+
+case T applies its second argument to its first
+free a f
+term T a f
+normal f a
+
+case a partial application of K is a constant function
+free a
+term K a
+normal λy. a
+
+case K I selects its second argument
+free a b
+term K I a b
+normal b
+
+-- Identities between closed combinators.
+
+case I I is I
+term I I
+normal I
+
+case K I is the second projection
+term K I
+normal λx y. y
+
+case S K K is the identity
+-- S K K = λz. K z (K z) = λz. z
+term S K K
+normal I
+
+case S K S is the identity too
+term S K S
+normal I
+
+case S K applied to anything is the identity
+free a
+term S K a
+normal λz. z
+
+case S K K applied to itself
+term S K K (S K K)
+normal I
+
+case S K K K is K
+term S K K K
+normal K
+
+case K K K is K
+term K K K
+normal K
+
+case S I I is self-application
+-- S I I = λz. I z (I z) = λz. z z
+term S I I
+normal M
+
+case S (K K) I is K
+-- S (K K) I = λz. K K z (I z) = λz. K z = λz y. z
+term S (K K) I
+normal K
+
+case S (K S) K is B
+-- S (K S) K = λz. K S z (K z) = λz. S (K z) = λz y w. K z w (y w) = λz y w. z (y w)
+term S (K S) K
+normal B
+
+case S (B B S) (K K) is C
+-- = λz. B B S z (K K z) = λz. B (S z) K = λz x. S z (K x) = λz x w. z w (K x w)
+term S (B B S) (K K)
+normal C
+
+case S S (S K) is W
+-- = λz. S z (S K z) = λz w. z w (S K z w) = λz w. z w w
+term S S (S K)
+normal W
+
+case S S (K I) is W as well
+term S S (K I)
+normal W
+
+case C I is T
+term C I
+normal T
+
+case C K is the second projection
+term C K
+normal λx y. y
+
+case W K is the identity
+term W K
+normal I
+
+case W I is self-application
+term W I
+normal M
+
+case M I is I
+term M I
+normal I
+
+case B I is application, not the identity
+-- B I = λg x. I (g x) = λg x. g x, which only eta-conversion would turn into I.
+term B I
+normal λg x. g x
+
+case S S S
+-- = λz. S z (S z) = λz w. z w (S z w) = λz w. z w (λv. z v (w v))
+term S S S
+normal λz w. z w (λv. z v (w v))
+
+case B B B composes a function with a function of two arguments
+-- = λx. B (B x) = λx g y. B x (g y) = λx g y w. x (g y w)
+term B B B
+normal λx g y w. x (g y w)
+
+case S distributes over constant functions
+free a b c
+term S (K a) (K b) c
+normal a b
+
+-- Everything can be built from iota alone.
+
+case iota iota is I
+-- iota iota = iota S K = S S K K = S K (K K) = λz. K z (K K z) = λz. z
+term iota iota
+normal I
+
+case three iotas make K
+-- iota (iota I) = iota (I S K) = iota (S K) = S K S K = K K (S K) = K
+term iota (iota (iota iota))
+normal K
+
+case four iotas make S
+-- iota K = K S K = S
+term iota (iota (iota (iota iota)))
+normal S

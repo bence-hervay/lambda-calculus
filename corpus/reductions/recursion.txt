@@ -1,0 +1,157 @@
+-- Recursion through fixed-point combinators.
+--
+-- None of the combinators has a normal form of its own; a recursive
+-- function terminates only because each unfolding is demanded by need. The
+-- expectations are the values of the functions computed: factorials,
+-- Fibonacci numbers, and the Ackermann function A(m, n), for which
+-- A(1, n) = n + 2, A(2, n) = 2n + 3 and A(3, n) = 2^(n+3) - 3.
+
+let I = λx. x
+let K = λx y. x
+let true = λa b. a
+let false = λa b. b
+let not = λp a b. p b a
+
+let zero = λf x. x
+let one = λf x. f x
+let two = λf x. f (f x)
+let three = λf x. f (f (f x))
+let four = λf x. f (f (f (f x)))
+let five = λf x. f (f (f (f (f x))))
+let six = λf x. f (f (f (f (f (f x)))))
+let seven = λf x. f (f (f (f (f (f (f x))))))
+let eight = λf x. f (f (f (f (f (f (f (f x)))))))
+let ten = λf x. f (f (f (f (f (f (f (f (f (f x)))))))))
+let thirteen = λf x. f (f (f (f (f (f (f (f (f (f (f (f (f x))))))))))))
+let twenty_four =
+  λf x. f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f x)))))))))))))))))))))))
+
+let succ = λn f x. f (n f x)
+let add = λm n f x. m f (n f x)
+let mul = λm n f. m (n f)
+let pred = λn f x. n (λg h. h (g f)) (λu. x) (λu. u)
+let is_zero = λn. n (λx. false) true
+let leq = λm n. is_zero (n pred m)
+
+let Y = λf. (λx. f (x x)) (λx. f (x x))                 -- Curry
+let Theta = (λx f. f (x x f)) (λx f. f (x x f))         -- Turing
+let Z = λf. (λx. f (λv. x x v)) (λx. f (λv. x x v))     -- for strict languages
+
+let factorial_step = λself n. is_zero n one (mul n (self (pred n)))
+let fibonacci_step = λself n. leq n one n (add (self (pred n)) (self (pred (pred n))))
+let ackermann_step =
+  λself m n. is_zero m (succ n)
+               (is_zero n (self (pred m) one)
+                          (self (pred m) (self m (pred n))))
+
+-- A fixed point of a function that ignores its argument is found at once.
+
+case Y of a constant function
+free a
+term Y (K a)
+normal a
+
+case Y of K I
+term Y (K I)
+normal I
+
+case Y of a function that never calls itself
+term Y (λself x. x)
+normal I
+
+case Theta of a constant function
+free a
+term Theta (K a)
+normal a
+
+case the fixed point of an unknown-headed function is not eta-reduced
+-- Y (λself x. a x) = λx. a x
+free a
+term Y (λself x. a x)
+normal λx. a x
+
+-- Factorial.
+
+case factorial of zero
+term Y factorial_step zero
+normal one
+
+case factorial of one
+term Y factorial_step one
+normal one
+
+case factorial of three
+term Y factorial_step three
+normal six
+
+case factorial of four
+term Y factorial_step four
+normal twenty_four
+
+case factorial of three with Turing's combinator
+term Theta factorial_step three
+normal six
+
+case factorial of three with the strict combinator
+term Z factorial_step three
+normal six
+
+-- Fibonacci: 0 1 1 2 3 5 8.
+
+case Fibonacci of zero
+term Y fibonacci_step zero
+normal zero
+
+case Fibonacci of one
+term Y fibonacci_step one
+normal one
+
+case Fibonacci of four
+term Y fibonacci_step four
+normal three
+
+case Fibonacci of six
+term Y fibonacci_step six
+normal eight
+
+case Fibonacci of five with Turing's combinator
+term Theta fibonacci_step five
+normal five
+
+-- Other recursions.
+
+case the sum of the numbers up to four
+term Y (λself n. is_zero n zero (add n (self (pred n)))) four
+normal ten
+
+case parity by recursion
+term Y (λself n. is_zero n true (not (self (pred n)))) three
+normal false
+
+case counting down to zero
+term Y (λself n. is_zero n n (self (pred n))) five
+normal zero
+
+-- Ackermann, kept tiny.
+
+case Ackermann of zero and zero
+term Y ackermann_step zero zero
+normal one
+
+case Ackermann of one and one
+term Y ackermann_step one one
+normal three
+
+case Ackermann of two and one
+term Y ackermann_step two one
+normal five
+
+case Ackermann of two and two without a fixed point
+-- λm. m (λf n. n f (f one)) succ iterates the step from A(m) to A(m + 1).
+term (λm. m (λf n. n f (f one)) succ) two two
+normal seven
+
+case Ackermann of three and one without a fixed point
+term (λm. m (λf n. n f (f one)) succ) three one
+normal thirteen

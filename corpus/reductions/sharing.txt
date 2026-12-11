@@ -1,0 +1,189 @@
+-- Duplication, and normal forms that are large.
+--
+-- A term that uses an argument twice makes an evaluator choose: copy the
+-- argument and do its work twice, or share it and do the work once. The
+-- result is the same; the cost is not, and for the towers below it is the
+-- difference between forty steps and a million million.
+--
+-- Large expectations are written with definitions, so that the file stays
+-- small where the normal form does not: D3 below is a tree of fifteen
+-- abstractions, D40 one of 2^41 - 1.
+
+let I = λx. x
+let true = λa b. a
+let false = λa b. b
+let and = λp q. p q p
+
+let zero = λf x. x
+let one = λf x. f x
+let two = λf x. f (f x)
+let three = λf x. f (f (f x))
+let four = λf x. f (f (f (f x)))
+let six = λf x. f (f (f (f (f (f x)))))
+let eight = λf x. f (f (f (f (f (f (f (f x)))))))
+let nine = λf x. f (f (f (f (f (f (f (f (f x))))))))
+let ten = λf x. f (f (f (f (f (f (f (f (f (f x)))))))))
+let add = λm n f x. m f (n f x)
+let mul = λm n f. m (n f)
+let exp = λm n. n m
+
+let sixty_four =
+  λf x. f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        x)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+let two_hundred_fifty_six =
+  λf x. f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        x)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+         ))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+         ))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+         ))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+-- dup x is the pair of x with itself; n applications of dup to I normalise
+-- to the complete binary tree Dn.
+
+let dup = λx f. f x x
+
+let D1 = λf. f I I
+let D2 = λf. f D1 D1
+let D3 = λf. f D2 D2
+let D4 = λf. f D3 D3
+let D5 = λf. f D4 D4
+let D6 = λf. f D5 D5
+let D7 = λf. f D6 D6
+let D8 = λf. f D7 D7
+let D9 = λf. f D8 D8
+let D10 = λf. f D9 D9
+let D11 = λf. f D10 D10
+let D12 = λf. f D11 D11
+let D13 = λf. f D12 D12
+let D14 = λf. f D13 D13
+let D15 = λf. f D14 D14
+let D16 = λf. f D15 D15
+let D17 = λf. f D16 D16
+let D18 = λf. f D17 D17
+let D19 = λf. f D18 D18
+let D20 = λf. f D19 D19
+let D21 = λf. f D20 D20
+let D22 = λf. f D21 D21
+let D23 = λf. f D22 D22
+let D24 = λf. f D23 D23
+let D25 = λf. f D24 D24
+let D26 = λf. f D25 D25
+let D27 = λf. f D26 D26
+let D28 = λf. f D27 D27
+let D29 = λf. f D28 D28
+let D30 = λf. f D29 D29
+let D31 = λf. f D30 D30
+let D32 = λf. f D31 D31
+let D33 = λf. f D32 D32
+let D34 = λf. f D33 D33
+let D35 = λf. f D34 D34
+let D36 = λf. f D35 D35
+let D37 = λf. f D36 D36
+let D38 = λf. f D37 D37
+let D39 = λf. f D38 D38
+let D40 = λf. f D39 D39
+
+-- The classic.
+
+case a duplicated redex
+-- Normal order takes four steps, because it copies I I; sharing takes three.
+term (λx. x x) (I I)
+normal I
+
+case an argument used three times
+term (λx. x x x) (I I)
+normal I
+
+case a duplicated argument that takes work
+free a
+term (λx. a x x x x) (two two I)
+normal a I I I I
+
+case a duplicated numeral computation
+term (λn. add n n) (mul three three)
+normal λf x. f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f x)))))))))))))))))
+
+case a shared argument used under and outside a binder
+free a
+term λb. (λx. a x (λc. x)) (three I b)
+normal λb. a b (λc. b)
+
+-- Towers of duplication.
+
+case three duplications
+term dup (dup (dup I))
+normal D3
+
+case ten duplications
+-- 1,023 steps when every copy is reduced separately, ten when shared.
+term dup (dup (dup (dup (dup (dup (dup (dup (dup (dup I)))))))))
+normal D10
+
+case ten duplications by iteration
+term ten dup I
+normal D10
+
+case forty duplications
+-- Out of reach unless both the work and the result are shared: the normal
+-- form has 2^41 - 1 abstractions when written out as a tree.
+term dup (dup (dup (dup (dup (dup (dup (dup (dup (dup
+       (dup (dup (dup (dup (dup (dup (dup (dup (dup (dup
+       (dup (dup (dup (dup (dup (dup (dup (dup (dup (dup
+       (dup (dup (dup (dup (dup (dup (dup (dup (dup (dup
+       I)))))))))))))))))))))))))))))))))))))))
+normal D40
+
+-- Work that doubles when it is copied.
+
+case a boolean needed twice at each of eight levels
+-- and b b = b b b needs b as its head and, b being true, once more as the
+-- alternative it selects. Copying b doubles the work at every level: 2^8
+-- evaluations by name, eight by need.
+term eight (λb. and b b) true
+normal true
+
+case the same with false
+-- false selects the other alternative, which is b again.
+term eight (λb. and b b) false
+normal false
+
+case repeated squaring
+-- ((2^2)^2)^2 = 256
+term (λsquare. square (square (square two))) (λn. mul n n)
+normal two_hundred_fifty_six
+
+case a numeral doubled six times
+term six (λn. add n n) one
+normal sixty_four
+
+-- Large results without large terms.
+
+case eight times eight
+term mul eight eight
+normal sixty_four
+
+case two to the power eight
+term exp two eight
+normal two_hundred_fifty_six
+
+case four to the power four
+term exp four four
+normal two_hundred_fifty_six

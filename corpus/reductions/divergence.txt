@@ -1,0 +1,127 @@
+-- Terms without a normal form.
+--
+-- For each term the comment says why no reduction of it can end. The
+-- arguments are of three kinds: the term reduces only to itself or around a
+-- cycle (and each of its terms has exactly one redex, so there is nothing
+-- else to try); its head reduction never ends, which rules out a normal
+-- form whatever else is reduced; or the same holds for a subterm in a
+-- position that no step can discard.
+
+let I = λx. x
+let K = λx y. x
+let S = λx y z. x z (y z)
+let zero = λf x. x
+let succ = λn f x. f (n f x)
+let omega = λx. x x
+let Omega = omega omega
+let Y = λf. (λx. f (x x)) (λx. f (x x))
+
+-- Loops.
+
+case omega applied to itself reduces to itself
+-- Its only redex is the whole term, and contracting it gives the term back.
+term omega omega
+diverges
+
+case self-application built from S and I
+-- S I I reduces to M = λz. I z (I z), and M N = I N (I N) puts N, which is
+-- S I I again or reduces to it, back at the head: the head reduction never
+-- ends.
+term S I I (S I I)
+diverges
+
+case a cycle of length two
+-- With X = λa b. b a b: X X X = (λb. b X b) X = X X X, and at each point
+-- there is only one redex.
+term (λa b. b a b) (λa b. b a b) (λa b. b a b)
+diverges
+
+case a cycle of length three
+-- With X = λa b c. c a b c: X X X X = (λb c. c X b c) X X = (λc. c X X c) X
+-- = X X X X.
+term (λa b c. c a b c) (λa b c. c a b c) (λa b c. c a b c) (λa b c. c a b c)
+diverges
+
+case a cycle through the identity
+-- With M = λx. I x x: M M = I M M = M M by head steps alone.
+term (λx. I x x) (λx. I x x)
+diverges
+
+case Y of the identity
+-- Y I = I (W W) = W W with W = λx. I (x x), and W W = I (W W) again.
+term Y I
+diverges
+
+-- Growth.
+
+case a term that triples forever
+-- With G = λx. x x x: G G = G G G = G G G G = …, always by its only redex.
+term (λx. x x x) (λx. x x x)
+diverges
+
+case a term that grows by a free variable
+-- With G = λx. x x a: G G = G G a = G G a a = …
+free a
+term (λx. x x a) (λx. x x a)
+diverges
+
+case the fixed point of a free function
+-- Y f = f (Y f) = f (f (Y f)) = …: every reduct contains a redex.
+free f
+term Y f
+diverges
+
+case Y of K builds abstractions forever
+-- Y K = K (Y K) = λy. Y K = λy y'. Y K = …
+term Y K
+diverges
+
+case a recursion without a base case
+-- The head reduction unfolds the function again and again.
+term Y (λself n. self (succ n)) zero
+diverges
+
+case an argument that grows while the head loops
+-- With L = λx y. x x (y y): L L v = L L (v v) = L L (v v (v v)) = …
+free v
+term (λx y. x x (y y)) (λx y. x x (y y)) v
+diverges
+
+-- Divergence in a position that cannot be discarded.
+
+case the head diverges under a binder
+term λz. Omega
+diverges
+
+case the head diverges under a binder and holds on to its variable
+term λz. Omega z
+diverges
+
+case a diverging argument of a bound variable
+-- There is a head normal form, z …, but its argument has no normal form.
+term λz. z Omega
+diverges
+
+case a diverging argument of a free variable
+free a
+term a Omega
+diverges
+
+case a diverging argument after normal ones
+free a
+term a I (λx. x) Omega
+diverges
+
+case divergence that is asked for
+-- (λx. x Omega) I = I Omega = Omega
+term (λx. x Omega) I
+diverges
+
+case divergence under a binder inside an argument
+free a
+term a (λz. Omega)
+diverges
+
+case both branches present and the diverging one chosen
+term (λa b. b) I Omega
+diverges

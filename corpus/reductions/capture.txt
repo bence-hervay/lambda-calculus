@@ -1,0 +1,162 @@
+-- Variable-capture traps.
+--
+-- Substitution must keep every variable attached to its own binder. With
+-- names that takes renaming; with de Bruijn indices it takes shifting, and
+-- each case below goes wrong under one of the classic shifting mistakes:
+--
+--   (a) the argument is not shifted when it goes under a binder;
+--   (b) the argument is shifted, but so are its own bound variables
+--       (a wrong cutoff);
+--   (c) the body's other free variables are not lowered when the redex's
+--       binder disappears, or bound variables of the body are lowered too;
+--   (d) a shared argument is renumbered for one depth and reused at another.
+--
+-- The comment of a case names the mistake it catches and what would come
+-- out. Expectations were derived by renaming bound variables by hand.
+
+let I = λx. x
+let two = λf x. f (f x)
+
+-- (a) The argument goes under a binder.
+
+case a bound variable is not captured by the binder it moves under
+-- Mistake (a) gives λy z. z.
+term λy. (λx z. x) y
+normal λy z. y
+
+case the same with the inner binder reusing the name
+-- In the term the inner y shadows the outer one; the argument is the outer y.
+term λy. (λx y. x) y
+normal λy z. y
+
+case a free variable is not captured either
+-- Mistake (a) gives λz. z.
+free y
+term (λx z. x) y
+normal λz. y
+
+case the captured-looking variable next to the binder's own
+-- Mistake (a) gives λy z. z z.
+term λy. (λx z. x z) y
+normal λy z. y z
+
+case the classic exchange
+-- Naive substitution of y for x under λy gives x x.
+free x y
+term (λx y. y x) y x
+normal x y
+
+case an argument that is itself a function of a free variable
+-- Mistake (a) turns the constant function λz. y into λz. w, the identity on w.
+free y
+term (λx w. x w) (λz. y)
+normal λw. y
+
+case an argument under two binders
+-- Mistake (a) gives λb c. c, an off-by-one shift λb c. b.
+free a
+term (λx b c. x) a
+normal λb c. a
+
+case an argument used at depths zero, one and two
+-- In indices the argument must become 0, 1 and 2 in turn.
+free a
+term (λx. x (λb. x (λc. x))) a
+normal a (λb. a (λc. a))
+
+case the free variable shadowed in the body by a binder of the same name
+free a
+term (λx. λa. x a) a
+normal λc. a c
+
+-- (b) The argument has binders of its own.
+
+case the bound variables of the argument stay bound
+-- Mistake (b) gives λa b c. b a.
+term λa. (λx b. x) (λc. c a)
+normal λa b c. c a
+
+case the argument's bound and free variables at depth two
+-- Mistake (b) confuses d with the binders above it.
+free a
+term (λx b c. x) (λd. d a)
+normal λb c d. d a
+
+case the argument's binder is opened after it has moved
+-- (λc d. c a d) moves under λb and is then applied to b.
+term λa. (λx b. x b) (λc d. c a d)
+normal λa b d. b a d
+
+case an argument with nested binders at two depths
+-- The copy at depth zero consumes the copy at depth one as its argument.
+term λa. (λx. x (λb. x)) (λc d. d c a)
+normal λa d. d (λb c e. e c a) a
+
+-- (c) The redex's binder disappears.
+
+case a variable bound outside the redex is lowered
+-- Mistake (c) gives λa b. a.
+term λa b. (λx. b) a
+normal λa b. b
+
+case the outermost variable is lowered as well
+term λa b. (λx. a) b
+normal λa b. a
+
+case every outer variable keeps its binder
+-- (λy. y a b c) a b c = a a b c b c
+term λa b c. (λx. x a b c) (λy. y a b c)
+normal λa b c. a a b c b c
+
+case variables bound inside the body are not lowered
+-- Lowering b or c under their own binders breaks the result.
+term λa. (λx b. b x (λc. c b a)) a
+normal λa b. b a (λc. c b a)
+
+case lowering below several binders
+term λa b c d. (λx e. x e) (λf. f a b c d)
+normal λa b c d e. e a b c d
+
+case two redexes vanish one after the other
+term λa. (λx. (λy b. y x) x) a
+normal λa b. a a
+
+case a redex created under a binder by an earlier step
+term λa. (λf b. f b) (λc. a c)
+normal λa b. a b
+
+case self-application of an argument with a free variable
+term λz. (λx. x x) (λy. y z)
+normal λz. z z
+
+case a numeral iterating a function bound outside
+term λs z. (λn. n s (n s z)) two
+normal λs z. s (s (s (s z)))
+
+case nested substitution in an open term
+free a
+term (λx. (λy z. x y z) x) a
+normal λz. a a z
+
+-- (d) One argument, several depths.
+
+case a shared argument lands under zero, one and two binders
+term λa. (λx. a x (λb. x) (λb c. x)) (a a)
+normal λa. a (a a) (λb. a a) (λb c. a a)
+
+case a shared abstraction lands under one and two binders
+term λa. (λx b. b x (λc. c x)) (λd. a d)
+normal λa b. b (λd. a d) (λc. c (λd. a d))
+
+case a shared argument that needs evaluating lands at three depths
+term λa. (λx. x (λb. x (λc. x))) (I a (λd. d a))
+normal λa. a (λd. d a) (λb. a (λd. d a) (λc. a (λd. d a)))
+
+case a shared argument is used below the depth it was built at
+-- The argument is evaluated under λb first and then needed outside it.
+term λa. (λx. a (λb. x b) x) (I (λc. c a))
+normal λa. a (λb. b a) (λc. c a)
+
+case two shared arguments that mention different binders
+term λa b. (λx y. a (λc. x y c) (λc d. y x d)) (I a) (I b)
+normal λa b. a (λc. a b c) (λc d. b a d)

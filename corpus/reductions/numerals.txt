@@ -1,0 +1,242 @@
+-- Church numerals: the number n is the function that applies f n times.
+--
+-- The expectations are ordinary arithmetic. Two things are easy to get
+-- wrong and are spelled out below: subtraction is truncated at zero, and
+-- raising to the power zero gives λx. x, which is not the numeral one.
+
+let true = λa b. a
+let false = λa b. b
+let not = λp a b. p b a
+let and = λp q. p q p
+
+let zero = λf x. x
+let one = λf x. f x
+let two = λf x. f (f x)
+let three = λf x. f (f (f x))
+let four = λf x. f (f (f (f x)))
+let five = λf x. f (f (f (f (f x))))
+let six = λf x. f (f (f (f (f (f x)))))
+let seven = λf x. f (f (f (f (f (f (f x))))))
+let eight = λf x. f (f (f (f (f (f (f (f x)))))))
+let nine = λf x. f (f (f (f (f (f (f (f (f x))))))))
+let twelve = λf x. f (f (f (f (f (f (f (f (f (f (f (f x)))))))))))
+let sixteen = λf x. f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f x)))))))))))))))
+let twenty_seven =
+  λf x. f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f
+        (f (f (f (f (f x))))))))))))))))))))))))))
+
+let succ = λn f x. f (n f x)
+let add = λm n f x. m f (n f x)
+let mul = λm n f. m (n f)
+let exp = λm n. n m           -- m to the power n
+let pred = λn f x. n (λg h. h (g f)) (λu. x) (λu. u)
+let sub = λm n. n pred m      -- m - n, or zero if n is larger
+let is_zero = λn. n (λx. false) true
+let leq = λm n. is_zero (sub m n)
+let equal = λm n. and (leq m n) (leq n m)
+let is_even = λn. n not true
+
+-- A numeral iterates.
+
+case a numeral applies its first argument that many times
+free f a
+term three f a
+normal f (f (f a))
+
+case zero applies nothing
+free f a
+term zero f a
+normal a
+
+-- Successor and addition.
+
+case succ zero
+term succ zero
+normal one
+
+case succ two
+term succ two
+normal three
+
+case add two three
+term add two three
+normal five
+
+case add three two
+term add three two
+normal five
+
+case add zero zero
+term add zero zero
+normal zero
+
+case add zero four
+term add zero four
+normal four
+
+case add of an unknown number is stuck inside the numeral
+free n
+term add two n
+normal λf x. f (f (n f x))
+
+case succ of an unknown number
+free n
+term succ n
+normal λf x. f (n f x)
+
+-- Multiplication.
+
+case mul two three
+term mul two three
+normal six
+
+case mul three four
+term mul three four
+normal twelve
+
+case mul three zero
+-- λf. three (zero f) = λf. three (λx. x) = λf x. x
+term mul three zero
+normal zero
+
+case mul zero three
+term mul zero three
+normal zero
+
+case mul one seven
+term mul one seven
+normal seven
+
+case mul by an unknown number
+-- λf. n (two f) = λf. n (λx. f (f x)): the redex two f sits inside an
+-- argument of the unknown and must still be contracted.
+free n
+term mul n two
+normal λf. n (λx. f (f x))
+
+-- Exponentiation.
+
+case two to the power three
+term exp two three
+normal eight
+
+case three to the power two
+term exp three two
+normal nine
+
+case two to the power four
+term exp two four
+normal sixteen
+
+case three to the power three
+term exp three three
+normal twenty_seven
+
+case zero to the power two
+term exp zero two
+normal zero
+
+case seven to the power one
+-- one seven = λx. seven x = λx y. x (x (x (x (x (x (x y))))))
+term exp seven one
+normal seven
+
+case anything to the power zero is the identity, not the numeral one
+-- zero two = λx. x. The numeral one is λf x. f x, its eta-expansion.
+term exp two zero
+normal λx. x
+
+case numerals apply to numerals
+-- two two two = (two two) two = four two = two to the power four
+term two two two
+normal sixteen
+
+-- Predecessor and subtraction.
+
+case pred zero is zero
+term pred zero
+normal zero
+
+case pred one
+term pred one
+normal zero
+
+case pred three
+term pred three
+normal two
+
+case pred seven
+term pred seven
+normal six
+
+case sub five two
+term sub five two
+normal three
+
+case sub four four
+term sub four four
+normal zero
+
+case sub two five is truncated to zero
+term sub two five
+normal zero
+
+case pred of succ of an unknown number does not cancel
+-- With G = λg h. h (g f) and X = λu. x:
+-- succ n G X (λu. u) = G (n G X) (λu. u) = (λu. u) (n G X f) = n G X f.
+-- That is equal to n f x only when n is a numeral.
+free n
+term pred (succ n)
+normal λf x. n (λg h. h (g f)) (λu. x) f
+
+-- Tests and comparisons.
+
+case is_zero zero
+term is_zero zero
+normal true
+
+case is_zero two
+term is_zero two
+normal false
+
+case leq two three
+term leq two three
+normal true
+
+case leq three two
+term leq three two
+normal false
+
+case leq two two
+term leq two two
+normal true
+
+case equal three three
+term equal three three
+normal true
+
+case equal two three
+term equal two three
+normal false
+
+case is_even three
+term is_even three
+normal false
+
+case is_even four
+term is_even four
+normal true
+
+-- Compound arithmetic.
+
+case two times three plus one
+term succ (mul two three)
+normal seven
+
+case the square of two plus one
+term (λn. mul n n) (add two one)
+normal nine
+
+case nine minus two times four
+term sub nine (mul two four)
+normal one

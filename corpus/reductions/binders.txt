@@ -1,0 +1,180 @@
+-- Reduction everywhere: under abstractions, inside the arguments of
+-- variables, and in open terms.
+--
+-- A normal form has no redex anywhere. An evaluator that stops at the first
+-- lambda, or at a variable in head position, gets most of this file wrong.
+-- So does one that goes too far: the last part lists terms that are normal
+-- although an eta-reduction would shorten them.
+
+let I = λx. x
+let K = λx y. x
+let S = λx y z. x z (y z)
+let two = λf x. f (f x)
+let three = λf x. f (f (f x))
+let Omega = (λx. x x) (λx. x x)
+
+-- Redexes under binders.
+
+case a redex under one binder
+term λx. I x
+normal λx. x
+
+case a redex under two binders
+term λx y. K x y
+normal λx y. x
+
+case a redex under a binder that duplicates the bound variable
+term λx. (λy. y y) x
+normal λx. x x
+
+case an argument discarded under a binder
+term λx. (λy. x) (x x)
+normal λx. x
+
+case several steps in function position under a binder
+term λx. (λy z. z y) x x
+normal λx. x x
+
+case a redex that appears only after another one under a binder
+term λx. (λf. f x) (λy. y)
+normal λx. x
+
+case redexes at three depths
+term λa. I (λb. I (λc. I (a b c)))
+normal λa b c. a b c
+
+case a numeral applied under binders
+term λs z. three s z
+normal λs z. s (s (s z))
+
+-- Redexes inside the arguments of a variable.
+
+case a redex in the argument of a bound variable
+term λf. f (I I)
+normal λf. f I
+
+case redexes in every argument of a bound variable
+term λf. f (I f) (I (I f))
+normal λf. f f f
+
+case redexes in nested arguments of a bound variable
+term λf. f (f (I f))
+normal λf. f (f f)
+
+case a redex under a binder inside an argument
+term λf. f (λx. I x)
+normal λf. f (λx. x)
+
+case arguments that are abstractions and applications at once
+term λh. h (λa. (λb. b) a) ((λc. c) h)
+normal λh. h (λa. a) h
+
+case the arguments of the variable are numerals at work
+term λf. f (two two) (two I)
+normal λf. f (λx y. x (x (x (x y)))) (λx. x)
+
+-- Open terms: a free variable is a head that never goes away.
+
+case a free variable is normal
+free a
+term a
+normal a
+
+case a normal open term stays as it is
+free a b
+term a (λx. x a) b
+normal a (λx. x a) b
+
+case a redex in the argument of a free variable
+free a
+term a (I I)
+normal a I
+
+case redexes in several arguments of a free variable
+free a b
+term a (K b a) (I b)
+normal a b b
+
+case redexes in nested arguments of free variables
+free a b
+term a (b (I a)) (I (b (I b)))
+normal a (b a) (b b)
+
+case a redex under a binder inside an argument of a free variable
+free f
+term f (λx. I x)
+normal f (λx. x)
+
+case a redex at the head of an open term
+free a
+term (λx. x a) (λy. y)
+normal a
+
+case free variables passed around
+free a b
+term (λx y. y x) a b
+normal b a
+
+case a free variable ends up in head position
+free a b c
+term (λx. x b) (λy. a y c)
+normal a b c
+
+case a free variable under binders after reduction
+free a
+term (λx y z. x) a
+normal λy z. a
+
+case a free variable applied to a term that normalises lazily
+free a
+term a (λx. x (I I)) (K a Omega)
+normal a (λx. x I) a
+
+case an open term with a numeral iterating a free function
+free f a
+term two (two f) a
+normal f (f (f (f a)))
+
+case substitution into the arguments of a free variable under binders
+free a
+term λb. (λx. a x (λc. x c b)) (I b)
+normal λb. a b (λc. b c b)
+
+-- Normal forms that eta-reduction would shorten. They must be left alone.
+
+case an eta-redex with a free head is normal
+free f
+term λx. f x
+normal λx. f x
+
+case the eta-expansion of the identity is normal
+term λf x. f x
+normal λf x. f x
+
+case partial application leaves an eta-expanded function
+free a
+term (λx y. x y) a
+normal λy. a y
+
+case an eta-redex appears as a result and stays
+term λx. (λy. y) (λz. x z)
+normal λx z. x z
+
+case S (K a) I is the eta-expansion of a
+free a
+term S (K a) I
+normal λz. a z
+
+case eta-redexes at two depths
+free a
+term λx. I (λy. a x y)
+normal λx y. a x y
+
+case a bound variable applied to its own eta-expansion
+term λx. x (λy. x y)
+normal λx. x (λy. x y)
+
+case I applied under a binder leaves the applied variable
+free a
+term λx. I a x
+normal λx. a x

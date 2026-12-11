@@ -1,0 +1,148 @@
+-- Church booleans: a boolean chooses between two alternatives.
+--
+-- The expectations are the truth tables of the connectives.
+
+let true = λa b. a
+let false = λa b. b
+let if = λp a b. p a b
+let not = λp a b. p b a
+let and = λp q. p q p
+let or = λp q. p p q
+let xor = λp q. p (not q) q
+let implies = λp q. p q true
+let same = λp q. p q (not q)
+
+case true chooses its first alternative
+free a b
+term if true a b
+normal a
+
+case false chooses its second alternative
+free a b
+term if false a b
+normal b
+
+case not true
+term not true
+normal false
+
+case not false
+term not false
+normal true
+
+case not not true
+term not (not true)
+normal true
+
+case negation by choosing between constants
+term (λp. p false true) true
+normal false
+
+case and true true
+term and true true
+normal true
+
+case and true false
+term and true false
+normal false
+
+case and false true
+term and false true
+normal false
+
+case and false false
+term and false false
+normal false
+
+case or true true
+term or true true
+normal true
+
+case or true false
+term or true false
+normal true
+
+case or false true
+term or false true
+normal true
+
+case or false false
+term or false false
+normal false
+
+case xor true true
+term xor true true
+normal false
+
+case xor true false
+term xor true false
+normal true
+
+case xor false true
+term xor false true
+normal true
+
+case xor false false
+term xor false false
+normal false
+
+case implies true false
+term implies true false
+normal false
+
+case implies false false
+term implies false false
+normal true
+
+case same true true
+term same true true
+normal true
+
+case same true false
+term same true false
+normal false
+
+case same false true
+term same false true
+normal false
+
+case same false false
+term same false false
+normal true
+
+case de Morgan on one instance, left side
+term not (and true false)
+normal true
+
+case de Morgan on one instance, right side
+term or (not true) (not false)
+normal true
+
+-- With an unknown boolean the connectives decide what they can.
+
+case and true leaves the other operand
+free x
+term and true x
+normal x
+
+case and false needs no other operand
+free x
+term and false x
+normal false
+
+case or false leaves the other operand
+free x
+term or false x
+normal x
+
+case and of an unknown is stuck on it
+-- and x true = x true x: the unknown is the head, so nothing more can happen.
+free x
+term and x true
+normal x true x
+
+case not of an unknown is not the unknown
+-- not x = λa b. x b a; even not (not x) = λa b. x a b differs from x by eta only.
+free x
+term not (not x)
+normal λa b. x a b

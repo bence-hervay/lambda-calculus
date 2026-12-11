@@ -1,0 +1,232 @@
+-- Pairs, lists and numbers as data: Church encodings (a value is its own
+-- fold) and Scott encodings (a value is its own case analysis).
+--
+-- The expectations follow from the equations of the encodings. A list in
+-- the Church encoding is λc n. c h1 (c h2 (… n)); in the Scott encoding it
+-- is λn c. c h t with the tail t a list of its own.
+
+let I = λx. x
+let true = λa b. a
+let false = λa b. b
+
+let zero = λf x. x
+let one = λf x. f x
+let two = λf x. f (f x)
+let three = λf x. f (f (f x))
+let five = λf x. f (f (f (f (f x))))
+let six = λf x. f (f (f (f (f (f x)))))
+let eight = λf x. f (f (f (f (f (f (f (f x)))))))
+let succ = λn f x. f (n f x)
+let add = λm n f x. m f (n f x)
+let mul = λm n f. m (n f)
+
+let Y = λf. (λx. f (x x)) (λx. f (x x))
+
+-- Church pairs.
+
+let pair = λa b f. f a b
+let fst = λp. p (λa b. a)
+let snd = λp. p (λa b. b)
+let swap = λp. pair (snd p) (fst p)
+
+case a pair is a function waiting for its consumer
+free a b
+term pair a b
+normal λf. f a b
+
+case fst of a pair
+free a b
+term fst (pair a b)
+normal a
+
+case snd of a pair
+free a b
+term snd (pair a b)
+normal b
+
+case swap of a pair
+free a b
+term swap (pair a b)
+normal λf. f b a
+
+case swap twice of an unknown pair is not the pair itself
+-- It is the pair of its projections: equal to p only if p is a pair.
+free p
+term swap (swap p)
+normal λf. f (p (λa b. a)) (p (λa b. b))
+
+case currying
+free a b
+term (λf x y. f (pair x y)) fst a b
+normal a
+
+case uncurrying
+free a b
+term (λf p. f (fst p) (snd p)) (λx y. y) (pair a b)
+normal b
+
+case nested pairs
+free a b c
+term fst (snd (pair a (pair b c)))
+normal b
+
+-- Iteration with pairs: the classic way to compute without recursion.
+
+case predecessor by shifting a pair
+-- three steps from (0, 0): (0, 1), (1, 2), (2, 3); the first component lags by one.
+term fst (three (λp. pair (snd p) (succ (snd p))) (pair zero zero))
+normal two
+
+case factorial of three by iteration
+-- (0, 1) becomes (1, 1), (2, 2), (3, 6)
+term snd (three (λp. pair (succ (fst p)) (mul (succ (fst p)) (snd p))) (pair zero one))
+normal six
+
+case the sixth Fibonacci number by iteration
+-- (0, 1), (1, 1), (1, 2), (2, 3), (3, 5), (5, 8), (8, 13)
+term fst (six (λp. pair (snd p) (add (fst p) (snd p))) (pair zero one))
+normal eight
+
+-- Church lists.
+
+let nil = λc n. n
+let cons = λh t c n. c h (t c n)
+let is_nil = λl. l (λh r. false) true
+let length = λl. l (λh r. succ r) zero
+let sum = λl. l add zero
+let map = λf l c n. l (λh r. c (f h) r) n
+let append = λl m c n. l c (m c n)
+let reverse = λl. l (λh r. append r (cons h nil)) nil
+
+case a Church list is its own fold
+free a b
+term cons a (cons b nil)
+normal λc n. c a (c b n)
+
+case folding a list with its own constructors rebuilds it
+free a b
+term cons a (cons b nil) cons nil
+normal λc n. c a (c b n)
+
+case is_nil of nil
+term is_nil nil
+normal true
+
+case is_nil of a cons
+free a
+term is_nil (cons a nil)
+normal false
+
+case length of a list of three
+free a b c
+term length (cons a (cons b (cons c nil)))
+normal three
+
+case sum of one two three
+term sum (cons one (cons two (cons three nil)))
+normal six
+
+case map succ
+term map succ (cons one (cons two nil))
+normal λc n. c two (c three n)
+
+case map over unknown elements leaves applications of the unknown function
+free g a b
+term map g (cons a (cons b nil))
+normal λc n. c (g a) (c (g b) n)
+
+case append
+free a b c
+term append (cons a nil) (cons b (cons c nil))
+normal λk n. k a (k b (k c n))
+
+case reverse
+-- Folding from the right: [c], then [c, b], then [c, b, a].
+free a b c
+term reverse (cons a (cons b (cons c nil)))
+normal λk n. k c (k b (k a n))
+
+case length of an appended list
+free a b
+term length (append (cons a nil) (cons b nil))
+normal two
+
+-- Scott lists and numbers.
+
+let snil = λn c. n
+let scons = λh t n c. c h t
+let shead = λl. l I (λh t. h)       -- the head of the empty list is I
+let stail = λl. l snil (λh t. t)
+let sis_nil = λl. l true (λh t. false)
+let slength = Y (λself l. l zero (λh t. succ (self t)))
+
+let szero = λz s. z
+let ssucc = λn z s. s n
+let spred = λn. n szero (λp. p)
+let sadd = Y (λself m n. m n (λp. ssucc (self p n)))
+let to_church = Y (λself n. n zero (λp. succ (self p)))
+
+case a Scott list is its own case analysis
+free a b
+term scons a (scons b snil)
+normal λn c. c a (λn c. c b (λn c. n))
+
+case shead
+free a b
+term shead (scons a (scons b snil))
+normal a
+
+case stail
+free a b
+term stail (scons a (scons b snil))
+normal λn c. c b (λn c. n)
+
+case stail of the empty list
+term stail snil
+normal snil
+
+case sis_nil
+free a
+term sis_nil (scons a snil)
+normal false
+
+case the length of a Scott list needs recursion
+free a b
+term slength (scons a (scons b snil))
+normal two
+
+case a Scott numeral holds its predecessor
+term ssucc (ssucc szero)
+normal λz s. s (λz s. s (λz s. z))
+
+case spred
+term spred (ssucc (ssucc szero))
+normal λz s. s (λz s. z)
+
+case spred of zero
+term spred szero
+normal szero
+
+case adding Scott numerals by recursion
+-- sadd 2 1 = ssucc (sadd 1 1) = ssucc (ssucc (sadd 0 1)) = ssucc (ssucc 1)
+term sadd (ssucc (ssucc szero)) (ssucc szero)
+normal λz s. s (λz s. s (λz s. s (λz s. z)))
+
+case converting a Scott numeral to a Church numeral
+term to_church (ssucc (ssucc (ssucc szero)))
+normal three
+
+-- Sums.
+
+let left = λa l r. l a
+let right = λb l r. r b
+
+case a left value takes the left branch
+free a f g
+term left a f g
+normal f a
+
+case a right value takes the right branch
+free b f g
+term right b f g
+normal g b
