@@ -1,0 +1,20 @@
+[package]
+name = "lambda-reduce"
+description = "Beta-reduction of lambda terms: a specification, a stepper and a fast machine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+lambda-term.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+lambda-syntax.workspace = true
+lambda-term = { workspace = true, features = ["testing"] }
+proptest.workspace = true
+
+[lints]
+workspace = true
