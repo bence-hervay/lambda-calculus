@@ -212,7 +212,7 @@ The component library holds closed lambda terms with types, in families:
 | `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts |
 | `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product over naturals, integers and fixed point; tries, tables keyed by binary numerals |
 | `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
-| `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict; statements with sequence, `if` and `while`; blocks that can be left early; stores of variables |
+| `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict; statements with sequence, `if` and `while`; blocks that can be left early; stores of variables; a small imperative language over them, compiled to one term and checked against a native interpreter |
 
 Each component is defined in a `.lam` file next to a native reference it is
 tested against, and its cost is stated as a law that the tests hold: adding
