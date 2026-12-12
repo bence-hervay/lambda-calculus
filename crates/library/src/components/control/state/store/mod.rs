@@ -22,7 +22,8 @@
 //! # What lost
 //!
 //! Beta-steps to read the last of 64 variables, and to replace it and then
-//! read it, when the layout was chosen:
+//! read it, when the layout was chosen, with every tuple of a replacement
+//! built by the closed constructor:
 //!
 //! | layout                                              | read | replace and read |
 //! |-----------------------------------------------------|-----:|-----------------:|
@@ -35,10 +36,19 @@
 //!
 //! One tuple is as cheap up to about six variables, and a tuple tree of
 //! four places is one tuple up to four. A setter that wraps each level in a
-//! function of its own costs a beta-step a level more. A setter that writes
-//! the new tuple out in place, `λs. s v x₁ …`, instead of handing the
-//! fields to the closed constructor, costs a beta-step less and keeps every
-//! store it ever replaced alive: the tests hold it to that.
+//! function of its own costs a beta-step a level more.
+//!
+//! The setter writes the bottom tuple out in place, `λs. s v x₁ …`, and
+//! hands the fields of every tuple above it to the closed constructor. The
+//! bottom tuple holds variables only, and writing it out saves the
+//! constructor a beta-step a place: 4 of the 35 that a round of
+//! `v := not v`, forced every round, cost in a store of four. Above the
+//! bottom, a tuple written out in place holds the replaced level below it
+//! under its own binder, where it is evaluated again at every read: the
+//! same loop on the last of 64 variables costs 91 beta-steps a round
+//! written out at every level, 73 with the constructor at every level, and
+//! 69 as the setter does it. The tests hold the setter to that. Neither keeps anything of the
+//! store it replaced: memory stays flat in a loop either way.
 //!
 //! ```
 //! use lambda_library::components::control::state::store::{

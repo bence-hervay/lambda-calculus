@@ -233,17 +233,17 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `state_sequence skip (… skip): k, to the right` | ones(k) | 2 to 24 | 3k - 1 | 8k + 1 | 2k | 0 |
 | `state_sequence (… skip) skip: k, to the left` | ones(k) | 2 to 24 | 4k - 3 | 11k - 5 | 3k - 2 | 0 |
 | `get the last of 4^k variables` | ones(k) | 1 to 5 | 5k + 1 | 10k + 6 | 1 | 0 |
-| `set the last of 4^k variables, then get it` | ones(k) | 1 to 5 | 14k + 3 | 29k + 11 | k + 2 | 0 |
+| `set the last of 4^k variables, then get it` | ones(k) | 1 to 5 | 14k - 1 | 29k + 3 | k + 2 | 0 |
 | `get the last of k variables in one tuple` | ones(k) | 2 to 24 | k + 2 | 2k + 8 | 1 | 0 |
 | `escape_run (escape_sequence escape_skip (… escape_skip)): k, to the right` | ones(k) | 2 to 24 | 3k + 1 | 8k + 6 | 2k + 1 | 0 |
 | `escape_run (escape_sequence escape_exit (k skips, to the right))` | ones(k) | 2 to 24 | 6 | 19 | 6 | 0 |
 | `escape_run (escape_sequence (escape_sequence escape_exit …) escape_skip): k, to the left` | ones(k) | 2 to 24 | 3k + 3 | 8k + 11 | 3k + 2 | 0 |
 | `escape_run (escape_while (λl. l false (λh t. true)) (escape_statement (λl. l l (λh t. t)))) x` | ones(k) | 2 to 24 | 16k + 14 | 35k + 37 | 4k + 7 | 0 |
-| `k copies of v1 := v0, lazy` | ones(k) | 2 to 12 | 14k + 7 | 30k + 29 | 3k + 2 | 0 |
-| `k copies of v1 := v0, strict` | ones(k) | 2 to 12 | 30k + 2 | 64k + 19 | 6k + 3 | 0 |
-| `k copies of if v0 = 0 { v1 := v0 }, lazy` | ones(k) | 2 to 12 | 33k + 16 | 72k + 54 | 8k + 10 | 0 |
-| `counter machine, r1 := r0 + r1 from r0 = k, threaded` | ones(k) | 2 to 12 | 43k + 21 | 93k + 57 | 5k + 7 | 0 |
-| `counter machine, r1 := r0 + r1 from r0 = k, listed` | ones(k) | 2 to 12 | 69k + 50 | 147k + 114 | 8k + 7 | 0 |
+| `k copies of v1 := v0, lazy` | ones(k) | 2 to 12 | 10k + 7 | 22k + 29 | 3k + 2 | 0 |
+| `k copies of v1 := v0, strict` | ones(k) | 2 to 12 | 26k + 2 | 56k + 19 | 6k + 3 | 0 |
+| `k copies of if v0 = 0 { v1 := v0 }, lazy` | ones(k) | 2 to 12 | 29k + 16 | 64k + 54 | 8k + 10 | 0 |
+| `counter machine, r1 := r0 + r1 from r0 = k, threaded` | ones(k) | 2 to 12 | 39k + 21 | 85k + 57 | 5k + 7 | 0 |
+| `counter machine, r1 := r0 + r1 from r0 = k, listed` | ones(k) | 2 to 12 | 65k + 50 | 139k + 114 | 8k + 7 | 0 |
 | `model_forward_hard (reversal with its block k times) tokens` | ones(k) | 2 to 6 | 41303k - 6969 | 87688k - 14740 | 5316k - 634 | 0 |
 | `model_forward_hard (reversal with its block k times) tokens` | power(k) | 2 to 6 | 41369k - 7064 | 87832k - 14970 | 5325k - 641 | 0 |
 | `model_forward_hard (reversal with its block k times) tokens` | alternating(k) | 2 to 6 | 41303k - 6991 | 87688k - 14793 | 5316k - 635 | 0 |

@@ -143,34 +143,34 @@ pub(super) fn laws(_imperatives: &Imperatives) -> Vec<Growth> {
     let bounded = |degree, leading| Shape::Bounded { degree, leading };
     vec![
         // An assignment that copies a variable and is sequenced after the
-        // rest: 14 beta-steps (17 without closed sharing). The value is
+        // rest: 10 beta-steps (13 without closed sharing). The value is
         // read once, at the end, for the last copy only.
-        steps("k copies of v1 := v0, lazy", copies, Assignment::Lazy, exactly(11..=20)),
+        steps("k copies of v1 := v0, lazy", copies, Assignment::Lazy, exactly(8..=14)),
         // Strictly, every copy reads the variable and forces the zero in
-        // it: 30 (34).
-        steps("k copies of v1 := v0, strict", copies, Assignment::Strict, exactly(23..=40)),
+        // it: 26 (30).
+        steps("k copies of v1 := v0, strict", copies, Assignment::Strict, exactly(20..=36)),
         // A choice whose test compares with zero, and the copy it chooses:
-        // 33 (45).
+        // 29 (41).
         steps(
             "k copies of if v0 = 0 { v1 := v0 }, lazy",
             choices,
             Assignment::Lazy,
-            exactly(26..=48),
+            exactly(22..=42),
         ),
-        // A round, its test and its subtraction included: 88 beta-steps for
-        // two steps (95 without closed sharing).
+        // A round, its test and its subtraction included: 84 beta-steps for
+        // two steps (91 without closed sharing).
         steps(
             "while v0 ≠ 0 { v0 := v0 − 1 } from 16k, lazy",
             countdown,
             Assignment::Lazy,
             bounded(1, 1100..=1900),
         ),
-        // Strictly, the count is forced every round: 119 to 131 (126 to 139).
+        // Strictly, the count is forced every round: 115 to 127 (122 to 135).
         steps(
             "while v0 ≠ 0 { v0 := v0 − 1 } from 16k, strict",
             countdown,
             Assignment::Strict,
-            bounded(1, 1500..=2800),
+            bounded(1, 1450..=2700),
         ),
         // Entering a block and leaving it: two beta-steps a round more.
         steps(
@@ -180,14 +180,14 @@ pub(super) fn laws(_imperatives: &Imperatives) -> Vec<Growth> {
             bounded(1, 1100..=1900),
         ),
         // Lazily, every assignment of v1 keeps the store before it: about
-        // eleven objects a round, on either machine.
+        // thirteen objects a round, on either machine.
         memory(
             "while v0 ≠ 0 { v0 := v0 − 1; v1 := v1 } from 64k, lazy",
             keeping,
             Assignment::Lazy,
             bounded(1, 520..=900),
         ),
-        // Strictly, 161 to 183 objects (151 to 162 without closed sharing)
+        // Strictly, 147 to 161 objects (125 to 131 without closed sharing)
         // however many rounds.
         memory(
             "while v0 ≠ 0 { v0 := v0 − 1; v1 := v1 } from 64k, strict",

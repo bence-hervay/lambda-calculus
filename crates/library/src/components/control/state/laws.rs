@@ -91,7 +91,9 @@ pub(super) fn laws(statements: &Statements) -> Vec<Growth> {
             shape: Shape::Polynomial { degree: 1, leading: 4..=6 },
         },
         // Replacing builds every tuple on the way again: four places to
-        // take apart, four to build, and one for the tuple, a level.
+        // take apart, four to build, and one for the tuple, a level, but
+        // the bottom tuple is written out without the four of the
+        // constructor: 14k − 1.
         Growth {
             name: "set the last of 4^k variables, then get it".into(),
             workload: Workload::new(|library, input| {
@@ -129,17 +131,17 @@ pub(super) fn laws(statements: &Statements) -> Vec<Growth> {
             shape: Shape::Polynomial { degree: 1, leading: 1..=1 },
         },
         // Replacing a variable over and over, lazily: every store is a
-        // suspended replacement of the one before, about ten objects a
-        // round, on either machine.
+        // suspended replacement of the one before, ten to fourteen objects
+        // a round, on either machine.
         negating(
             "loop_repeat (64k) (v0 := not v0) in a store of six",
             false,
-            Shape::Bounded { degree: 1, leading: 520..=850 },
+            Shape::Bounded { degree: 1, leading: 520..=950 },
         ),
         // Forcing the variable every round forces the store on the way, and
-        // the tuple built again with the closed constructor holds the other
-        // five values and nothing of the store before: 52 objects (50
-        // without closed sharing) however many rounds.
+        // the tuple built again holds the other five values and nothing of
+        // the store before: 48 objects, on either machine, however many
+        // rounds.
         negating(
             "loop_repeat_strict (force v0) (64k) (v0 := not v0) in a store of six",
             true,

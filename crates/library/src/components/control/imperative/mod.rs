@@ -78,9 +78,9 @@
 //!
 //! | construct | lazy | strict |
 //! | :-- | --: | --: |
-//! | `v1 := v0`, sequencing included | 14 | 30 |
-//! | `if v0 = 0 { v1 := v0 }`, the copy included | 33 | |
-//! | a round of `while v0 ≠ 0 { v0 := v0 − 1 }`, two steps and their arithmetic | 88 | 119 to 131 |
+//! | `v1 := v0`, sequencing included | 10 | 26 |
+//! | `if v0 = 0 { v1 := v0 }`, the copy included | 29 | |
+//! | a round of `while v0 ≠ 0 { v0 := v0 − 1 }`, two steps and their arithmetic | 84 | 115 to 127 |
 //! | entering a block and leaving it | 2 | |
 //!
 //! A program that leaves no block is built of `state` alone. Only the parts
@@ -88,20 +88,22 @@
 //! statement more, and every part inside them that leaves nothing is made
 //! escapable as a whole.
 //!
-//! The [programs], on binary numerals (integers cost 3 to 10 % more):
+//! The [programs], on binary numerals (integers cost 4 to 10 % more, and
+//! 22 to 27 % more for Collatz, whose parity and halving are dearer on
+//! integers):
 //!
 //! | program | steps | lazy | strict | memory, lazy | memory, strict |
 //! | :-- | --: | --: | --: | --: | --: |
-//! | factorial of 20 | 62 | 25 803 | 30 434 | 905 | 967 |
-//! | gcd of 832 040 and 514 229 | 113 | 16 148 | 21 059 | 552 | 512 |
-//! | Collatz steps of 27 | 446 | 20 266 | 30 647 | 2 018 | 254 |
-//! | sum of squares to 100 | 303 | 63 936 | 76 277 | 4 305 | 356 |
-//! | sum of squares to 1000 | 3 003 | 1 151 942 | 1 339 573 | 58 884 | 453 |
-//! | primes below 100 | 1 052 | 161 186 | 171 697 | 904 | 508 |
+//! | factorial of 20 | 62 | 21 263 | 25 894 | 382 | 557 |
+//! | gcd of 832 040 and 514 229 | 113 | 15 896 | 20 807 | 356 | 377 |
+//! | Collatz steps of 27 | 446 | 19 283 | 29 664 | 2 183 | 228 |
+//! | sum of squares to 100 | 303 | 58 051 | 70 392 | 2 447 | 313 |
+//! | sum of squares to 1000 | 3 003 | 984 941 | 1 172 572 | 30 071 | 408 |
+//! | primes below 100 | 1 052 | 155 820 | 166 331 | 862 | 384 |
 //!
 //! in beta-steps, and in objects that survive a collection on a machine
 //! that collects at every chance. The arithmetic is most of it: evaluated
-//! on its own and in full, it leaves at most 20 beta-steps a step to the
+//! on its own and in full, it leaves at most 18 beta-steps a step to the
 //! lazy programs, and less than nothing where the numbers are large,
 //! because a lazy program evaluates the bits no test looks at only once,
 //! at the end.
@@ -113,13 +115,16 @@
 //!   programs, by the research's measurement, for programs that mostly
 //!   never leave.
 //! * Collatz by division, `n % 2 = 0` and `n / 2` for parity and halving:
-//!   116 245 beta-steps from 27 against 20 266 lazily (126 626 against
-//!   30 647 strictly), since a division by two walks the whole numeral
+//!   115 262 beta-steps from 27 against 19 283 lazily (125 643 against
+//!   29 664 strictly), since a division by two walks the whole numeral
 //!   where halving drops a bit
 //!   ([`programs::collatz_steps_by_division`]).
-//! * Lazy assignment as the default: fewer beta-steps (6 to 23 % on these
-//!   programs), and memory that grows with the run, 58 884 objects against
-//!   453 for the squares to 1000.
+//! * Lazy assignment as the default: fewer beta-steps (6 to 35 % on these
+//!   programs), and memory that grows with the run, 30 071 objects against
+//!   408 for the squares to 1000. What a lazy program keeps is the work it
+//!   has put off, a chain of suspended additions, and not what it merely
+//!   had in scope: the machine keeps only what a closure's code can still
+//!   use, and the chain is still there.
 
 mod arithmetic;
 mod checks;

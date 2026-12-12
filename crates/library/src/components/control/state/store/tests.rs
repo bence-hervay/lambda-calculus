@@ -7,8 +7,6 @@ use super::{
     WrongNumberOfValues,
 };
 use crate::StandardLibrary;
-use crate::components::BinaryNumerals;
-use crate::components::control::force::Forces;
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Natural;
@@ -68,7 +66,8 @@ proptest! {
 #[test]
 fn reading_costs_a_beta_step_a_level_and_one_a_place_and_replacing_about_twice_that() {
     // In a full tree of branching b and d levels: 1 + d (b + 1) to read
-    // the last variable, and 2 + d (2b + 1) more to replace it first.
+    // the last variable, and 2 + d (2b + 1) − b more to replace it first,
+    // since the bottom tuple is written out without the constructor.
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     for places in 2_usize..=5 {
         for levels in 0_u32..=4 {
@@ -87,10 +86,12 @@ fn reading_costs_a_beta_step_a_level_and_one_a_place_and_replacing_about_twice_t
             let replaced = store.app_many(setter, [falsity, tree]);
             let read_replaced = store.app(getter, replaced);
             let (places, levels) = (places as u64, u64::from(levels));
+            // The bottom tuple, if there is one, is written out in place.
+            let written_out = if levels > 0 { places } else { 0 };
             assert_eq!(beta_steps(&mut library, read), 1 + levels * (places + 1));
             assert_eq!(
                 beta_steps(&mut library, read_replaced),
-                1 + levels * (places + 1) + 2 + levels * (2 * places + 1),
+                1 + levels * (places + 1) + 2 + levels * (2 * places + 1) - written_out,
                 "{places} places, {levels} levels"
             );
         }
@@ -158,19 +159,20 @@ fn a_tuple_has_at_least_two_places() {
 
 #[test]
 fn a_store_whose_setter_needs_more_binders_than_an_index_counts_is_refused() {
-    // A flat store of n variables puts n + 2 binders around a variable;
-    // an index counts up to 2³¹ − 2, so 2³¹ − 1 binders is the most.
+    // A flat store of n variables puts n + 3 binders around a variable in
+    // its setter; an index counts up to 2³¹ − 2, so 2³¹ − 1 binders is the
+    // most.
     let maximum = (1_usize << 31) - 1;
-    assert!(TupleTree::flat(maximum - 2).is_ok());
-    let error = TupleTree::flat(maximum - 1).unwrap_err();
-    let places = Branching::new(maximum - 1).unwrap();
+    assert!(TupleTree::flat(maximum - 3).is_ok());
+    let error = TupleTree::flat(maximum - 2).unwrap_err();
+    let places = Branching::new(maximum - 2).unwrap();
     assert_eq!(
         error,
-        TooManyBinders { variables: maximum - 1, branching: places, binders: maximum + 1, maximum }
+        TooManyBinders { variables: maximum - 2, branching: places, binders: maximum + 1, maximum }
     );
     assert_eq!(
         error.to_string(),
-        "a store of 2147483646 variable(s) in tuples of up to 2147483646 places puts 2147483648 \
+        "a store of 2147483645 variable(s) in tuples of up to 2147483645 places puts 2147483648 \
          binders around a variable, and a term can count no more than 2147483647"
     );
     // A tree counts the places of every tuple on the way down: one more
@@ -179,7 +181,7 @@ fn a_store_whose_setter_needs_more_binders_than_an_index_counts_is_refused() {
     let wide = Branching::new(1 << 30).unwrap();
     assert!(TupleTree::with_branching((1 << 30) + 1, wide).is_ok());
     let error = TupleTree::with_branching(1 << 60, wide).unwrap_err();
-    assert_eq!(error.binders, 2 + (1 << 30) + (1 << 30));
+    assert_eq!(error.binders, 3 + (1 << 30) + (1 << 30));
     // A narrow tree never comes near, whatever the number of variables.
     assert!(TupleTree::with_branching(usize::MAX, Branching::MIN).is_ok());
     assert!(TupleTree::with_branching(usize::MAX, Branching::DEFAULT).is_ok());
@@ -244,54 +246,90 @@ fn peak_memory(library: &mut Library, term: TermId) -> usize {
     library.normalize_with(term, FUEL, often).unwrap().metrics.peak_survivors
 }
 
+/// `v := v + 1` with `setter`, `rounds` times, in a store of `layout`
+/// that starts at zeros, with the store and every bit of `v` forced every
+/// round, and `v` read at the end.
+fn incrementing(
+    library: &mut Library,
+    layout: &TupleTree,
+    variable: Variable,
+    setter: TermId,
+    rounds: u64,
+) -> TermId {
+    let repeat = library.lookup("loop_repeat_strict").unwrap();
+    let successor = library.lookup("binary_successor").unwrap();
+    let force_binary = library.lookup("force_binary").unwrap();
+    let store = library.store_mut();
+    let getter = layout.getter(variable, store).unwrap();
+    let zero = Binary::encode(&Natural::zero(), store).term();
+    let start = layout.construct_terms(&vec![zero; layout.variables()], store).unwrap();
+    // λt. setter (binary_successor (getter t)) t
+    let t = store.var(lambda_term::Index::ZERO);
+    let read = store.app(getter, t);
+    let incremented = store.app(successor, read);
+    let step = store.app_many(setter, [incremented, t]);
+    let step = store.abs(step);
+    // λt next. force_binary (getter t) next
+    let next = store.var(lambda_term::Index::ZERO);
+    let t = store.var(lambda_term::Index::new(1));
+    let read = store.app(getter, t);
+    let forced = store.app_many(force_binary, [read, next]);
+    let force = store.abs_many(2, forced);
+    let count = Church::encode(&rounds, store).term();
+    let term = store.app_many(repeat, [force, count, step, start]);
+    store.app(getter, term)
+}
+
 #[test]
-fn a_replacement_built_with_a_closed_constructor_keeps_none_of_the_old_store() {
+fn the_setter_writes_only_the_bottom_tuple_in_place_which_costs_least() {
+    // The last of 64 variables, three levels down, replaced over and over:
+    // with every tuple built by the closed constructor, with every tuple
+    // written out in place, and as the layout does it, the bottom one in
+    // place and the others by the constructor.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let layout = TupleTree::new(64);
+    let last = Variable::new(63);
+    let tuple = "(λx0 x1 x2 x3 s. s x0 x1 x2 x3)";
+    let closed = format!(
+        "λv t. t (λa0 a1 a2 a3. {tuple} a0 a1 a2 (a3 (λb0 b1 b2 b3. {tuple} b0 b1 b2 (b3 \
+         (λc0 c1 c2 c3. {tuple} c0 c1 c2 v)))))"
+    );
+    let in_place = "λv t. t (λa0 a1 a2 a3 s. s a0 a1 a2 (a3 (λb0 b1 b2 b3 s. s b0 b1 b2 (b3 \
+                    (λc0 c1 c2 c3 s. s c0 c1 c2 v)))))";
+    let closed = library.parse(&closed).unwrap();
+    let in_place = library.parse(in_place).unwrap();
+    let layouts = layout.setter(last, library.store_mut()).unwrap();
+    let mut per_round = Vec::new();
+    for setter in [closed, in_place, layouts] {
+        let mut counts = Vec::new();
+        for rounds in [100, 200] {
+            let term = incrementing(&mut library, &layout, last, setter, rounds);
+            counts.push(beta_steps(&mut library, term));
+        }
+        per_round.push((counts[1] - counts[0]) / 100);
+    }
+    let [closed, in_place, layouts] = per_round[..] else { unreachable!() };
+    // Written in place above the bottom, a level is evaluated again at
+    // every read; at the bottom, writing it out saves the constructor.
+    assert!(in_place > closed, "in place {in_place}, closed {closed}");
+    assert_eq!(closed - layouts, 4, "the four places of the bottom tuple");
+}
+
+#[test]
+fn a_replacement_keeps_none_of_the_old_store() {
     // `v0 := v0 + 1`, rounds times, in a store of six, with the store and
-    // every bit of v0 forced every round. The layout's setter builds the
-    // new tuple with the closed constructor, and memory stays flat; a
-    // setter that writes the new tuple out in place, `λs. s v x1 … x5`,
-    // makes a closure that holds the old store as well, and every store
-    // ever made stays alive.
-    let StandardLibrary { mut library, components } = StandardLibrary::new();
-    let numerals: BinaryNumerals = components.natural.binary;
-    let forces: Forces = components.control.force;
-    let layout = TupleTree::flat(6).unwrap();
-    let first = Variable::new(0);
-    let in_place = library.parse("λv t. t (λx0 x1 x2 x3 x4 x5 s. s v x1 x2 x3 x4 x5)").unwrap();
-    let repeat = components.control.iteration.loop_repeat_strict::<Binary>().term().term();
-    let mut peaks = Vec::new();
-    for setter in [layout.setter(first, library.store_mut()).unwrap(), in_place] {
+    // every bit of v0 forced every round: memory stays flat.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    for layout in [TupleTree::new(6), TupleTree::flat(6).unwrap()] {
+        let first = Variable::new(0);
+        let setter = layout.setter(first, library.store_mut()).unwrap();
         let mut peak = Vec::new();
         for rounds in [500_u64, 4_000] {
-            let store = library.store_mut();
-            let getter = layout.getter(first, store).unwrap();
-            let zero = Binary::encode(&Natural::zero(), store).term();
-            let start = layout.construct_terms(&[zero; 6], store).unwrap();
-            // λt. setter (binary_successor (getter t)) t
-            let t = store.var(lambda_term::Index::ZERO);
-            let read = store.app(getter, t);
-            let incremented = store.app(numerals.successor().term().term(), read);
-            let step = store.app_many(setter, [incremented, t]);
-            let step = store.abs(step);
-            // λt next. force_binary (getter t) next
-            let next = store.var(lambda_term::Index::ZERO);
-            let t = store.var(lambda_term::Index::new(1));
-            let read = store.app(getter, t);
-            let forced = store.app_many(forces.binary().term().term(), [read, next]);
-            let force = store.abs_many(2, forced);
-            let count = Church::encode(&rounds, store).term();
-            let term = store.app_many(repeat, [force, count, step, start]);
-            let term = store.app(getter, term);
+            let term = incrementing(&mut library, &layout, first, setter, rounds);
             peak.push(peak_memory(&mut library, term));
         }
-        peaks.push(peak);
+        assert!(peak[1] <= peak[0] + 100 && peak[1] < 600, "{layout:?}: {peak:?}");
     }
-    let [closed, written_in_place] = [&peaks[0], &peaks[1]];
-    assert!(closed[1] <= closed[0] + 100 && closed[1] < 600, "closed constructor: {closed:?}");
-    assert!(
-        written_in_place[1] <= written_in_place[0] + 100 && written_in_place[1] < 600,
-        "written in place: {written_in_place:?}"
-    );
 }
 
 #[test]

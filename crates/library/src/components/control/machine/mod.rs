@@ -76,36 +76,37 @@
 //!
 //! | program | instructions | threaded | listed |
 //! | :-- | --: | --: | --: |
-//! | counter: add 300 to 0 | 602 | 12 921 (21.5) | 20 750 (34.5) |
-//! | counter: multiply 30 by 30 | 4 592 | 142 685 (31.1) | 240 402 (52.4) |
+//! | counter: add 300 to 0 | 602 | 11 721 (19.5) | 19 550 (32.5) |
+//! | counter: multiply 30 by 30 | 4 592 | 124 565 (27.1) | 222 282 (48.4) |
 //! | stack: count down from 3 000 | 21 003 | 307 496 (14.6) | 631 570 (30.1) |
-//! | stack: the factorial of 20 | 225 | 14 042 (62.4) | 17 787 (79.1) |
+//! | stack: the factorial of 20 | 225 | 12 223 (54.3) | 15 968 (71.0) |
 //!
 //! A register of the multiplication is one of four, which costs more to
 //! read and replace than one of two; the arithmetic of the stack machine
 //! is included, and is most of what the factorial costs. The laws of the
-//! group pin a round of the addition, two instructions, at 43 beta-steps
-//! threaded and 69 listed, and sixteen rounds of the countdown, seven
+//! group pin a round of the addition, two instructions, at 39 beta-steps
+//! threaded and 65 listed, and sixteen rounds of the countdown, seven
 //! instructions each, at about 1 650 threaded and 3 400 listed. A listed
 //! instruction costs about twice a threaded one: it is fetched, taken
 //! apart by eight or three constructors, and handed the code that follows
 //! it, made as it goes.
 //!
-//! The countdown keeps about 200 objects however long it runs, in either
+//! The countdown keeps 100 to 140 objects however long it runs, in either
 //! form: every value it stores is read in the next round. The registers
 //! of the addition grow, as unary numerals do, and the increments are
 //! lazy: every increment leaves its register a suspended successor that
-//! holds the registers before it, until the end. That is about 8 objects
-//! a unit of the sum threaded and 22 listed, on the default machine.
+//! holds the registers before it, until the end. That is about 9 objects
+//! a unit of the sum threaded and 10 listed, on the default machine.
 //!
 //! # What lost
 //!
 //! * An increment that makes the successor in a helper where only the
 //!   register's accessors and the registers are in scope, so that the
 //!   suspended successor does not hold the code that follows it: 1.5
-//!   beta-steps an instruction more, for 6 % less memory threaded and
-//!   none listed on the default machine (two thirds less listed on a
-//!   machine that shares no closed subterm).
+//!   beta-steps an instruction more. It saved 6 % of the memory threaded
+//!   on a machine that kept everything in scope where a closure was made;
+//!   the machine now keeps only what the closure's code can still use, and
+//!   the successor's code does not use the code that follows.
 //!
 //! By the research's measurements, on its own versions of the machines:
 //!
@@ -113,7 +114,7 @@
 //!   walks, and in the listed form addresses that are unary numerals,
 //!   which every fetch walks: 29.5 beta-steps an instruction of the
 //!   addition threaded and 49.5 listed, where registers in a store and
-//!   Church numerals as addresses cost 21.5 and 34.5 here.
+//!   Church numerals as addresses cost 19.5 and 32.5 here.
 //! * Binary registers in the counter machine: 14 beta-steps an
 //!   instruction more than unary ones, which are what the model is.
 //! * A listed stack program addressed by a unary numeral, which every

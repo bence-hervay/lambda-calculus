@@ -87,11 +87,11 @@ pub(super) fn laws(_machines: &Machines) -> Vec<Growth> {
     let sixty_four = |k| ROUNDS_PER_SIZE * k;
     let mut laws = Vec::new();
     for (form, add, count) in [
-        // Threaded: 43 beta-steps a round of the addition (47 without
-        // closed sharing), 21.5 an instruction; and 1 640 to 1 660 for
+        // Threaded: 39 beta-steps a round of the addition (43 without
+        // closed sharing), 19.5 an instruction; and 1 640 to 1 660 for
         // sixteen rounds of the countdown (1 860), 14.7 an instruction.
         (Form::Threaded, 33..=54, 1230..=2050),
-        // Listed: 69 a round of the addition, on either machine, 34.5 an
+        // Listed: 65 a round of the addition, on either machine, 32.5 an
         // instruction; and 3 380 to 3 420 for sixteen rounds of the
         // countdown (3 500 to 3 540), 30.2 an instruction.
         (Form::Listed, 52..=86, 2520..=4200),
@@ -116,15 +116,14 @@ pub(super) fn laws(_machines: &Machines) -> Vec<Growth> {
     for (form, add, count) in [
         // Every increment leaves the register a suspended successor of
         // the registers before it, which the next increment builds on
-        // until the end: 510 to 580 objects for 64 rounds (620 to 700
+        // until the end: 512 to 580 objects for 64 rounds (603 to 690
         // without closed sharing). The countdown reads its number every
-        // round and keeps 177 to 223 objects (185 to 249) however long
+        // round and keeps 106 to 133 objects (106 to 132) however long
         // it runs.
-        (Form::Threaded, 310..=610, 80..=155),
-        // The listed run also keeps the code it hands every increment:
-        // 1 350 to 1 530 objects for 64 rounds of the addition, on either
-        // machine, and 197 to 235 (217 to 262) for the countdown.
-        (Form::Listed, 400..=720, 85..=170),
+        (Form::Threaded, 310..=760, 80..=155),
+        // Listed, the addition keeps 631 to 707 objects for 64 rounds, on
+        // either machine, and the countdown 118 to 137 (111 to 138).
+        (Form::Listed, 400..=880, 85..=170),
     ] {
         laws.push(law(
             format!("counter machine, r1 := r0 + r1 from r0 = 64k, {form}"),

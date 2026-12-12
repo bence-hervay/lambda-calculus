@@ -426,9 +426,9 @@ fn a_lazy_program_costs_at_most_its_arithmetic_and_twenty_one_beta_steps_a_step(
     // end, once, and a multiplication by a numeral that a test has already
     // looked at finds its bits there. So the cost over the arithmetic is a
     // lower bound of what interpreting costs, and falls below zero where
-    // the numbers are large: from 20 beta-steps a step (gcd of 200 and 1)
-    // to -20 (the sum of the squares up to 1000). The research figure of
-    // 12 to 20 was measured in the same way on an earlier machine.
+    // the numbers are large: from 18 beta-steps a step (gcd of 200 and 1)
+    // to -21 (the factorial of 20). The research figure of 12 to 20 was
+    // measured in the same way on an earlier machine.
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let n = Natural::from;
     let cases: Vec<(Program<Binary, TupleTree>, Vec<Natural>)> = vec![

@@ -63,10 +63,11 @@ impl std::error::Error for TooLittleBranching {}
 /// A tuple tree would put more binders around a variable than a term can
 /// count.
 ///
-/// The setter of a variable is under two binders, for the value and the
-/// store, and under one more for each place of every tuple on the way down
-/// to the variable; the deepest index it uses is one less. With the
-/// [default branching](Branching::DEFAULT) that is at most 130 binders
+/// The setter of a variable is under three binders, for the value, the
+/// store and the bottom tuple it writes out, and under one more for each
+/// place of every tuple on the way down to the variable; the deepest index
+/// it uses is one less. With the
+/// [default branching](Branching::DEFAULT) that is at most 131 binders
 /// however many variables there are, so only a very wide tuple reaches the
 /// limit.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -138,7 +139,7 @@ struct Step {
 impl TupleTree {
     /// A store of `variables` variables with the
     /// [default branching](Branching::DEFAULT). It never has too many
-    /// binders: at most 130, around the first variable of a store of
+    /// binders: at most 131, around the first variable of a store of
     /// `usize::MAX` variables.
     #[must_use]
     pub const fn new(variables: usize) -> Self {
@@ -172,14 +173,15 @@ impl TupleTree {
         Self::with_branching(variables, Branching(variables.max(Branching::MIN.0)))
     }
 
-    /// The binders the setter of the first variable is under: two, and the
-    /// places of every tuple on the way down. The first variable is as
+    /// The binders the setter of the first variable is under: three (the
+    /// value, the store and the bottom tuple written out), and the places
+    /// of every tuple on the way down. The first variable is as
     /// deep as any, and its subtrees are full at every level, so no setter
     /// is under more. Counted without walking the tuples themselves, which
     /// for a flat store would be one for each variable.
     fn binders(&self) -> usize {
         let branching = self.branching.0;
-        let mut binders = 2_usize;
+        let mut binders = 3_usize;
         let mut variables = self.variables;
         while variables > 1 {
             if variables <= branching {
@@ -326,11 +328,18 @@ impl StoreLayout for TupleTree {
 
     fn setter(&self, variable: Variable, store: &mut TermStore) -> Result<TermId, NoSuchVariable> {
         let path = self.path(variable)?;
-        // λv t. t (λx₀ … xₙ₋₁. tuple x₀ … (x_i (λy₀ … . tuple y₀ … v …)) …):
+        // λv t. t (λx₀ … xₙ₋₁. tuple x₀ … (x_i (λy₀ … s. s y₀ … v …)) …):
         // the handler at each tuple builds it again with the place on the
         // way replaced by that place handed the handler of the level
         // below. `v` is as many binders out as there are places on the way
         // down to where it is used, and one more for `t`.
+        //
+        // A tuple above the bottom is built by the closed constructor, so
+        // that the level below it, `x_i (…)`, is an argument and evaluated
+        // once however often the store is read; written out in place it
+        // would stand under the tuple's binder and be evaluated again at
+        // every read. The bottom tuple holds variables only and is written
+        // out in place, which saves the constructor's beta-steps.
         let binders_above: Vec<usize> = path
             .iter()
             .scan(0, |above, step| {
@@ -340,24 +349,33 @@ impl StoreLayout for TupleTree {
             .collect();
         let mut handler: Option<TermId> = None;
         for (level, step) in path.iter().enumerate().rev() {
+            // At the bottom the fields stand under the binder of the
+            // tuple written out, one more than above.
+            let inside = usize::from(handler.is_none());
             let replaced = match handler {
                 Some(below) => {
                     let place = bound(step.places - 1 - step.place, store);
                     store.app(place, below)
                 }
-                None => bound(binders_above[level] + 1, store),
+                None => bound(binders_above[level] + 1 + inside, store),
             };
             let fields: Vec<TermId> = (0..step.places)
                 .map(|place| {
                     if place == step.place {
                         replaced
                     } else {
-                        bound(step.places - 1 - place, store)
+                        bound(step.places - 1 - place + inside, store)
                     }
                 })
                 .collect();
-            let tuple = constructor(step.places, store);
-            let body = store.app_many(tuple, fields);
+            let body = if handler.is_some() {
+                let tuple = constructor(step.places, store);
+                store.app_many(tuple, fields)
+            } else {
+                let tuple = store.var(Index::ZERO);
+                let written = store.app_many(tuple, fields);
+                store.abs(written)
+            };
             handler = Some(store.abs_many(binders(step.places), body));
         }
         let body = match handler {
