@@ -1,4 +1,4 @@
-use lambda_reduce::{Fuel, MachineOptions};
+use lambda_reduce::Fuel;
 use lambda_term::TermId;
 use proptest::prelude::*;
 
@@ -400,32 +400,25 @@ fn the_fuel_costs_a_start_and_a_carry_of_a_binary_counter_a_round() {
 
 #[test]
 fn a_loop_goes_round_by_applying_itself_to_itself_rather_than_by_fix() {
-    // Curry's fix is unfolded afresh every round of a loop, two beta-steps
-    // and one for every argument passed round; applying the loop to itself
-    // costs one, and the condition and the body stay outside. The day the
-    // machine ties the knot of a fix once, the two forms meet.
+    // The group states the rule as a sharing pair in thunks: unfolding fix
+    // is a thunk a round. It costs three beta-steps a round as well, two
+    // for the unfolding and one for every argument passed round, against
+    // one for the self-application; the condition and the body stay
+    // outside.
     let StandardLibrary { mut library, components } = StandardLibrary::new();
-    let fixed = library
-        .parse("fix (λself condition body state. condition state (self condition body (body state)) state)")
-        .unwrap();
-    let applied = components.control.iteration.loop_while::<List<Boolean>>().term().term();
-    let around = |loop_term: TermId| {
-        Workload::new(move |library, input| {
-            let parts = Parts::new(library.store_mut());
-            let store = library.store_mut();
-            let list = <List<Boolean>>::encode(&input.bits(), store).term();
-            store.app_many(loop_term, [parts.nonempty, parts.rest, list])
+    let laws = components.control.iteration.laws();
+    let pair = laws
+        .iter()
+        .find_map(|law| match law {
+            Law::Sharing(pair) => Some(pair),
+            Law::Growth(_) => None,
         })
-    };
-    let pair = SharingPair {
-        rule: "a loop applies itself to itself instead of unfolding fix".into(),
-        unshared: around(fixed),
-        shared: around(applied),
-        input: Input { size: 24, pattern: SIZE_ONLY[0] },
-        unit: Unit::BetaSteps,
-        machine: MachineOptions::DEFAULT,
-        at_least_percent: 115,
-    };
-    let gap = pair.check(&mut library, FUEL).unwrap();
+        .expect("the group states its rule");
+    assert_eq!(pair.unit, Unit::Thunks);
+    let gap = pair.check(&mut library, FUEL).unwrap_or_else(|failure| panic!("{failure}"));
+    assert!(gap.unshared - gap.shared >= 24, "a thunk a round: {gap:?}");
+    let in_beta_steps =
+        SharingPair { unit: Unit::BetaSteps, at_least_percent: 115, ..pair.clone() };
+    let gap = in_beta_steps.check(&mut library, FUEL).unwrap_or_else(|failure| panic!("{failure}"));
     assert!(gap.unshared - gap.shared >= 3 * 24, "three beta-steps a round: {gap:?}");
 }

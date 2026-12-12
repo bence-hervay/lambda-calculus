@@ -16,7 +16,7 @@ use lambda_term::{Index, TermId, TermStore};
 
 use super::Loops;
 use crate::components::control::memory::{COLLECTING, ROUNDS_PER_SIZE};
-use crate::cost::law::{Growth, Input, Pattern, Shape, Unit, Workload};
+use crate::cost::law::{Growth, Input, Law, Pattern, Shape, SharingPair, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Natural;
@@ -111,8 +111,47 @@ fn linear(
     }
 }
 
-/// The laws of the group.
-pub(super) fn laws(loops: &Loops) -> Vec<Growth> {
+/// The laws of the group: how its costs grow, and the rule its loops are
+/// written by.
+pub(super) fn laws(loops: &Loops) -> Vec<Law> {
+    let mut laws: Vec<Law> = growth(loops).into_iter().map(Law::from).collect();
+    laws.push(Law::Sharing(applied_to_itself(loops)));
+    laws
+}
+
+/// The rule every loop of the group follows: it goes round by applying
+/// itself to itself, never by unfolding `fix`. Curry's `fix` is unfolded
+/// afresh every round, and the unfolding is a thunk of its own: 26 thunks
+/// more over 24 rounds, 78 against 52, and 3 beta-steps more a round as
+/// well. The day the machine ties the knot of a fix once, the two forms
+/// meet.
+pub(super) fn applied_to_itself(loops: &Loops) -> SharingPair {
+    const UNFOLDED: &str = "fix (λself condition body state. condition state (self condition body (body state)) state)";
+    let applied = loops.loop_while::<List<Boolean>>().term().term();
+    let around = |loop_term: Option<TermId>| {
+        Workload::new(move |library: &mut Library, input: Input| {
+            let loop_term = loop_term.unwrap_or_else(|| {
+                library.parse(UNFOLDED).expect("fix and the booleans are defined")
+            });
+            let parts = Parts::new(library.store_mut());
+            let store = library.store_mut();
+            let list = <List<Boolean>>::encode(&input.bits(), store).term();
+            store.app_many(loop_term, [parts.nonempty, parts.rest, list])
+        })
+    };
+    SharingPair {
+        rule: "a loop applies itself to itself instead of unfolding fix".into(),
+        unshared: around(None),
+        shared: around(Some(applied)),
+        input: Input { size: 24, pattern: SIZE_ONLY[0] },
+        unit: Unit::Thunks,
+        machine: MachineOptions::DEFAULT,
+        at_least_percent: 130,
+    }
+}
+
+/// The laws of growth of the group.
+fn growth(loops: &Loops) -> Vec<Growth> {
     let while_loop = loops.loop_while::<List<Boolean>>().term().term();
     let while_strict = loops.loop_while_strict::<List<Boolean>>().term().term();
     let bounded = loops.loop_bounded::<List<Boolean>>().term().term();
