@@ -224,7 +224,31 @@ speed. Beta-steps per second compares one engine on one workload before and
 after a change; across engines or workloads only the time on a fixed term
 with a checked result means anything, because a machine step binds once and
 shares where a stepper step copies. Run it on a machine that is doing nothing
-else: the report says which repetitions were disturbed.
+else: the report says which repetitions were disturbed, and counts one as
+quiet only if nothing else could have run beside it.
+
+`scripts/measure.sh <directory>` is the whole measurement in one command: the
+report, the same harness built against the engines of earlier commits
+(`--before <commit>`) with a table of what changed, and the machine beside
+John Tromp's `nf`, a normaliser in C that is not part of this repository
+(`--nf <path>`), on the same terms with the normal forms compared.
+
+Measured that way on 12 December 2026, on one processor of a rented machine
+with nothing else running (Xeon Platinum 8581C, commit 2f348fc):
+
+| workload                 | beta-steps  |   time | million beta-steps/s | time of `nf` | machine / `nf` |
+|--------------------------|------------:|-------:|---------------------:|-------------:|---------------:|
+| loop/flip 1000000        |   4,111,129 |  38 ms |                  108 |        27 ms |           1.41 |
+| church/fibonacci 18      |   5,740,874 |  55 ms |                  104 |        31 ms |           1.84 |
+| church/factorial 8       |   6,548,165 |  67 ms |                   97 |      crashes |                |
+| scott/fibonacci 23       |   2,504,823 |  22 ms |                  115 |        57 ms |           0.44 |
+| scott/list-sum 400       | 128,652,540 | 864 ms |                  149 |       959 ms |           0.90 |
+| read-back/power-of-two 20 |  1,048,611 |  96 ms |                   11 |       793 ms |           0.12 |
+
+Below 1 the machine is the faster of the two. `nf` is a combinator machine
+and its steps are not beta-steps, so only the times compare; its time for
+the last row is mostly printing. On Church numerals it is the faster one, by
+1.4 to 1.8 times.
 
 ## Working on it
 
