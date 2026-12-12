@@ -1,0 +1,68 @@
+-- A seeded generator of uniform numbers: the minimal standard generator of
+-- Park and Miller, with the multiplier they later recommended, which C++
+-- has as std::minstd_rand. A state is a number from 1 to 2^31 − 2, and the
+-- next is 48271 times it, modulo the prime 2^31 − 1; the states it goes
+-- through are the numbers it draws.
+
+-- 48271, least significant bit first: 1111 0001 0011 1101.
+_random_multiplier = λe z o. o (λe z o. o (λe z o. o (λe z o. o
+    (λe z o. z (λe z o. z (λe z o. z (λe z o. o
+    (λe z o. z (λe z o. z (λe z o. o (λe z o. o
+    (λe z o. o (λe z o. o (λe z o. z (λe z o. o binary_zero)))))))))))))))
+
+-- 24, least significant bit first: 0001 1.
+_random_chunk = λe z o. z (λe z o. z (λe z o. z (λe z o. o (λe z o. o binary_zero))))
+
+_random_twenty_four = λf x. f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f x)))))))))))))))))))))))
+_random_thirty_one  = λf x. f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f x))))))))))))))))))))))))))))))
+
+-- 2^24, which a draw of 24 bits adds to see whether it lies in the top run.
+_random_top = binary_shift_left binary_one _random_twenty_four
+
+-- The modulus, 2^31 − 1.
+_random_modulus = binary_predecessor (binary_shift_left binary_one _random_thirty_one)
+
+-- The state a seed starts the generator in: the seed modulo 2^31 − 1, and
+-- 1 for a multiple of it, which would stay 0 for ever.
+random_seed = λs. (λr. binary_is_zero r binary_one r) (binary_remainder s _random_modulus)
+
+-- s modulo 2^31 − 1, for s below twice it: s + 1 reaches 2^31 exactly when
+-- s reaches the modulus, and its low 31 bits are then s less the modulus.
+_random_reduce = λs. (λt. binary_is_zero (binary_shift_right t _random_thirty_one)
+                              s
+                              (binary_low_bits t _random_thirty_one))
+                     (binary_successor s)
+
+-- The next state, for a state below 2^31. As 2^31 is one more than the
+-- modulus, the product h 2^31 + l is h + l modulo it, which is below twice
+-- the modulus because the product is below 2^47.
+random_next = λx. (λp. _random_reduce (binary_add (binary_low_bits p _random_thirty_one)
+                                                  (binary_shift_right p _random_thirty_one)))
+                  (binary_multiply _random_multiplier x)
+
+-- 24 uniform bits and the state after them, as a pair. The next state less
+-- one is a number from 0 to 2^31 − 3; below 127 · 2^24 it gives its low 24
+-- bits, each 24 bits for 127 of its values, and in the 2^24 − 2 above it
+-- the generator draws again, one draw in about 128.
+_random_draw = fix (λself x.
+    (λy. (λv. binary_is_zero (binary_shift_right (binary_add v _random_top) _random_thirty_one)
+                  (pair (binary_low_bits v _random_twenty_four) y)
+                  (self y))
+         (binary_predecessor y))
+    (random_next x))
+
+-- Draws of 24 bits until r bits are covered, the first the lowest: a pair
+-- of the bits and the state after the last draw. The bits above the first
+-- draw are put above it by a shift of 24, so that each draw costs the same.
+_random_chunks = fix (λself r x.
+    binary_is_zero r
+      (pair binary_zero x)
+      (_random_draw x (λlow y.
+          self (binary_subtract r _random_chunk) y (λhigh z.
+              pair (binary_add low (binary_shift_left high _random_twenty_four)) z))))
+
+-- A uniform number of w bits, for a Church numeral w, and the next state,
+-- as a pair, both evaluated to their last bit: the low w bits of one draw
+-- of 24 bits for every 24 bits of w and one for the rest.
+random_bits = λw x. _random_chunks (binary_from_church w) x (λu y.
+    (λv. force_binary v (force_binary y (pair v y))) (binary_low_bits u w))

@@ -10,7 +10,9 @@
 //! [`imperative`] is a small imperative language over such stores, whose
 //! programs are compiled to those statements and run natively as well.
 //! [`machine`] has a counter machine and a stack machine, whose programs
-//! are compiled to closures or run as data by one term.
+//! are compiled to closures or run as data by one term. [`random`] has a
+//! seeded generator of uniform numbers, whose steps a strict loop takes
+//! beside the rest of its state.
 //!
 //! The imperative language shows that the library is Turing-complete in
 //! the way a programmer would: any program of structured commands and
@@ -61,6 +63,7 @@ pub mod imperative;
 pub mod iteration;
 pub mod machine;
 mod memory;
+pub mod random;
 pub mod state;
 
 pub use self::costs::{MachineCost, ProgramCost, ProgramCosts, RunCost};
@@ -80,5 +83,7 @@ crate::component_family! {
         imperative: imperative::Imperatives,
         /// A counter machine and a stack machine.
         machine: machine::Machines,
+        /// A seeded generator of uniform numbers.
+        random: random::Randoms,
     }
 }

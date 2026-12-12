@@ -75,6 +75,7 @@ pub mod typed;
 pub use catalogue::{Catalogue, CatalogueEntry, TermSize};
 pub use components::Imperatives;
 pub use components::Machines;
+pub use components::Randoms;
 pub use components::Tries;
 pub use components::{Attention, Head, HeadWeights, Layers, ModelFamily, Selection};
 pub use components::{BinaryArithmetic, BinaryBits, BinaryText, UnaryNumerals};
