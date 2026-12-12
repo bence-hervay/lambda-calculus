@@ -26,8 +26,9 @@
 //! [`scale`](ExportOptions::scale) pixels a side. The enlarged picture is
 //! never held in memory. Rows are widened one at a time and handed to the
 //! file in blocks of at most 64 KiB, so the memory an export needs besides
-//! the bitmap is one enlarged row and one block, and the file is, byte for
-//! byte, the file of [`Bitmap::upscaled`](crate::Bitmap::upscaled).
+//! the bitmap is one enlarged row and one block, to which [`png`] adds two
+//! blocks and its compressor; and the file is, byte for byte, the file of
+//! [`Bitmap::upscaled`](crate::Bitmap::upscaled).
 //!
 //! # Limits
 //!

@@ -164,14 +164,19 @@ pub fn white_pixels_of_bmp(file: &[u8]) -> Vec<Vec<bool>> {
     rows
 }
 
-/// Reads a one-bit greyscale PNG image.
+/// Reads a one-bit greyscale PNG image, with a decoder that is told to
+/// verify the check of every chunk and of the zlib stream, and that reads
+/// on to the end of the file.
 pub fn white_pixels_of_png(file: &[u8]) -> Vec<Vec<bool>> {
-    let mut reader =
-        ::png::Decoder::new(std::io::Cursor::new(file)).read_info().expect("a PNG header");
+    let mut decoder = ::png::Decoder::new(std::io::Cursor::new(file));
+    decoder.ignore_checksums(false);
+    let mut reader = decoder.read_info().expect("a PNG header");
     let mut scanlines = vec![0; reader.output_buffer_size().expect("a small image")];
     let frame = reader.next_frame(&mut scanlines).expect("image data");
     assert_eq!(frame.color_type, ::png::ColorType::Grayscale);
     assert_eq!(frame.bit_depth, ::png::BitDepth::One);
+    assert!(!reader.info().interlaced);
+    reader.finish().expect("the end of the file");
     let (width, height) = (frame.width as usize, frame.height as usize);
     // In a greyscale image a one is white.
     unpack(&scanlines, frame.line_size, width, height).collect()

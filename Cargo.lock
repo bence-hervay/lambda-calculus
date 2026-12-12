@@ -264,6 +264,7 @@ dependencies = [
 name = "lambda-diagram"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "lambda-syntax",
  "lambda-term",
  "png",

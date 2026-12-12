@@ -439,6 +439,36 @@ fn the_next_term_of_a_reduction_costs_what_the_step_created() {
 }
 
 #[test]
+fn a_cleared_worker_has_forgotten_everything_and_lays_out_the_same() {
+    let Example { store, outer, one_zero, .. } = example();
+    let mut layouter = Layouter::new(Style::Standard);
+    let before = layouter.layout(&store, outer, SegmentLimit::DEFAULT).unwrap();
+    let metrics = layouter.metrics();
+    assert_eq!((metrics.subterms_measured, layouter.remembered_subterms()), (6, 6));
+
+    layouter.clear();
+    assert_eq!(layouter.remembered_subterms(), 0);
+    assert_eq!(layouter.metrics(), metrics, "clearing is not work, and undoes none");
+    assert_eq!(layouter.style(), Style::Standard);
+
+    // A part of the term is measured from nothing: its three subterms.
+    assert_eq!(layouter.extent(&store, one_zero), Extent { width: 7, height: 7, segments: 4 });
+    assert_eq!(layouter.metrics().subterms_measured, 9);
+    assert_eq!(layouter.remembered_subterms(), 3);
+    // And the whole is the same diagram as before, for the three that
+    // were still missing.
+    assert_eq!(layouter.layout(&store, outer, SegmentLimit::DEFAULT).unwrap(), before);
+    assert_eq!(layouter.metrics().subterms_measured, 12);
+    assert_eq!(layouter.remembered_subterms(), 6);
+
+    // A worker that remembers nothing can be cleared too.
+    let mut fresh = Layouter::new(Style::Alternative);
+    fresh.clear();
+    assert_eq!(fresh.remembered_subterms(), 0);
+    assert_eq!(fresh.extent(&store, outer), Extent { width: 11, height: 7, segments: 9 });
+}
+
+#[test]
 fn a_worker_handed_another_store_starts_again() {
     // The same handles mean different terms in the two stores.
     let mut first = TermStore::new();
@@ -637,6 +667,31 @@ proptest! {
         prop_assert_eq!(metrics.segments_emitted, diagram.segments().len() as u64);
         prop_assert!(metrics.nodes_placed <= metrics.segments_emitted + 1);
         prop_assert_eq!(layouter.remembered_subterms(), sizes.distinct_nodes);
+    }
+
+    /// Clearing a worker between two terms changes no picture: the second
+    /// is the one a new worker draws, and only its subterms are remembered.
+    #[test]
+    fn clearing_between_terms_changes_no_picture(
+        first in trees(60, 3),
+        second in trees(60, 3),
+        alternative in any::<bool>(),
+    ) {
+        let style = style_of(alternative);
+        let mut store = TermStore::new();
+        let first = store.insert_tree(&first);
+        let second = store.insert_tree(&second);
+        let mut layouter = Layouter::new(style);
+        layouter.draw(&store, first, PixelLimit::DEFAULT).unwrap();
+        let measured_before = layouter.metrics().subterms_measured;
+
+        layouter.clear();
+        let picture = layouter.draw(&store, second, PixelLimit::DEFAULT).unwrap();
+        let expected = Layouter::new(style).draw(&store, second, PixelLimit::DEFAULT).unwrap();
+        prop_assert_eq!(picture, expected);
+        let distinct = measure_term(&store, second).distinct_nodes;
+        prop_assert_eq!(layouter.remembered_subterms(), distinct);
+        prop_assert_eq!(layouter.metrics().subterms_measured, measured_before + distinct as u64);
     }
 
     /// A diagram never has more segments than its picture has pixels, which

@@ -21,7 +21,7 @@
 
 mod support;
 
-use lambda_diagram::export::{bmp, pbm};
+use lambda_diagram::export::{bmp, pbm, png};
 use lambda_diagram::{
     ExportOptions, LayoutMetrics, Layouter, PixelLimit, Polarity, Scale, SegmentLimit, Style, draw,
 };
@@ -392,6 +392,28 @@ fn a_file_is_written_once_through_in_pieces_of_a_row_or_a_block() {
                 assert!(written.writes <= pieces + 8, "{} writes for {data} bytes", written.writes);
             }
 
+            // A PNG file is compressed, so its size is not known here, but
+            // its pieces are: full blocks of 64 KiB and then what is left,
+            // with at most one write more for the end of the file.
+            for compression in png::Compression::ALL {
+                let mut network = CountingWriter::default();
+                png::write_with(&bitmap, options, compression, &mut network).expect("a sink");
+                assert!(network.bytes < row * high / 8, "{} bytes of PNG", network.bytes);
+                let blocks = network.bytes.div_ceil(BLOCK as u64);
+                assert!(
+                    network.writes == blocks || network.writes == blocks + 1,
+                    "{} writes for {} bytes, {compression} at scale {factor}",
+                    network.writes,
+                    network.bytes
+                );
+                assert!(network.largest_write <= BLOCK, "{} at once", network.largest_write);
+                if factor == 1 {
+                    // At their own size all three compress to less than a
+                    // block, and are written at once.
+                    assert_eq!(network.writes, 1, "{compression}: {} bytes", network.bytes);
+                }
+            }
+
             // Twice the scale is four times the pixels: four times the
             // bytes, give or take the padding of the rows and the header.
             if let Some((portable_before, windows_before)) = previous {
@@ -403,4 +425,58 @@ fn a_file_is_written_once_through_in_pieces_of_a_row_or_a_block() {
             previous = Some((portable.bytes, windows.bytes));
         }
     }
+}
+
+#[test]
+fn a_png_file_is_written_in_blocks_however_many_rows_it_has() {
+    const BLOCK: u64 = 1 << 16;
+    let mut store = TermStore::new();
+    let written = |bitmap: &lambda_diagram::Bitmap, compression, factor| {
+        let options = ExportOptions {
+            polarity: Polarity::LightOnDark,
+            scale: Scale::new(factor).expect("not zero"),
+        };
+        let mut counted = CountingWriter::default();
+        png::write_with(bitmap, options, compression, &mut counted).expect("a sink");
+        counted
+    };
+
+    // A tower of 200 001 rows of one byte: one write, not one a row, at
+    // either size.
+    let term = tower(&mut store, 100_000);
+    let tower = draw(&store, term).expect("a picture");
+    assert_eq!(tower.dimensions().height.get(), 200_001);
+    for compression in png::Compression::ALL {
+        for factor in [1, 3] {
+            let counted = written(&tower, compression, factor);
+            assert_eq!(counted.writes, 1, "{compression} at scale {factor}");
+            assert!(counted.bytes < BLOCK);
+        }
+    }
+
+    // A Church numeral of 16 003 × 8 005 pixels, compressed fast, is more
+    // than one block: every write but the last is a full block, and the
+    // end of the file can take one write more.
+    let term = church_numeral(&mut store, 4_000);
+    let numeral = draw(&store, term).expect("a picture");
+    assert_eq!(numeral.dimensions().height.get(), 8_005);
+    let mut sizes = Vec::new();
+    for compression in png::Compression::ALL {
+        let counted = written(&numeral, compression, 1);
+        let blocks = counted.bytes.div_ceil(BLOCK);
+        assert!(
+            counted.writes == blocks || counted.writes == blocks + 1,
+            "{} writes for {} bytes",
+            counted.writes,
+            counted.bytes
+        );
+        assert!(counted.largest_write as u64 <= BLOCK);
+        if counted.bytes > BLOCK {
+            assert_eq!(counted.largest_write as u64, BLOCK);
+        }
+        sizes.push(counted.bytes);
+    }
+    let [fast, small] = sizes[..] else { panic!("two settings") };
+    assert!(fast > 2 * BLOCK, "{fast} bytes: no longer a file of several blocks");
+    assert!(small < fast);
 }

@@ -17,8 +17,8 @@
 //!    [`SegmentConsumer`](crate::SegmentConsumer). Every node visited costs
 //!    a fixed amount of work and there are at most as many visits as
 //!    segments, plus one. Collecting the segments gives a
-//!    [`Diagram`](crate::Diagram); drawing them gives a
-//!    [`Bitmap`](crate::Bitmap) without the list ever existing.
+//!    [`Diagram`]; drawing them gives a
+//!    [`Bitmap`] without the list ever existing.
 //!
 //! Neither pass recurses on the host stack. A [`Layouter`] keeps the facts
 //! of the first pass from one term to the next; its [`LayoutMetrics`] count

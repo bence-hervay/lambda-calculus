@@ -99,11 +99,66 @@ impl Layouter {
         self.metrics
     }
 
-    /// The number of subterms the worker remembers: its memory is 24 bytes
-    /// or so for each of them, and nothing that grows with the store.
+    /// The number of subterms the worker remembers. Its memory is 24 bytes
+    /// for each of them, and nothing that grows with the store; see
+    /// [`clear`](Self::clear) for the particulars.
     #[must_use]
     pub fn remembered_subterms(&self) -> usize {
         self.footprints.len()
+    }
+
+    /// Forgets every subterm the worker remembers, and keeps the memory
+    /// they took for the subterms to come.
+    ///
+    /// Nothing a worker remembers goes stale, so clearing is never needed
+    /// for a picture to be right. It is the way to bound the worker's
+    /// memory, which otherwise only grows: every distinct subterm it has
+    /// measured stays remembered, whether or not a later term contains it.
+    /// The price is that the next term is measured from nothing, one step
+    /// for each of its distinct subterms. The counts of
+    /// [`metrics`](Self::metrics) are not reset; they go on from where
+    /// they were. To give the memory back instead of keeping it, drop the
+    /// worker and make a new one.
+    ///
+    /// # What a remembered subterm costs
+    ///
+    /// **24 bytes**: 20 for its footprint and 4 for its cell in the index
+    /// that finds the footprint by the handle of the term. A million
+    /// remembered subterms are 24 MB.
+    ///
+    /// Three things can add to that:
+    ///
+    /// * The cells of the index come in blocks of 256, 1 KiB each, and
+    ///   subterms with neighbouring handles share a block. A store hands
+    ///   out handles in order, so the subterms of a term are neighbours as
+    ///   a rule; a subterm with no remembered subterm within 256 handles
+    ///   has a block to itself, and at worst three.
+    /// * A subterm whose picture has 2³² − 1 or more segments or variables,
+    ///   which only heavy sharing produces, costs 28 bytes more for counts
+    ///   of 64 bits.
+    /// * The tables grow by doubling, so up to twice the memory in use can
+    ///   be held.
+    ///
+    /// ```
+    /// use lambda_diagram::{Layouter, Style};
+    /// use lambda_term::{Index, TermStore};
+    ///
+    /// let mut store = TermStore::new();
+    /// let x = store.var(Index::ZERO);
+    /// let identity = store.abs(x);
+    ///
+    /// let mut layouter = Layouter::new(Style::Standard);
+    /// let extent = layouter.extent(&store, identity);
+    /// assert_eq!(layouter.remembered_subterms(), 2);
+    ///
+    /// layouter.clear();
+    /// assert_eq!(layouter.remembered_subterms(), 0);
+    /// // The same answer, measured again.
+    /// assert_eq!(layouter.extent(&store, identity), extent);
+    /// assert_eq!(layouter.metrics().subterms_measured, 4);
+    /// ```
+    pub fn clear(&mut self) {
+        self.footprints.clear();
     }
 
     /// How large the diagram of `term` is, without laying it out.

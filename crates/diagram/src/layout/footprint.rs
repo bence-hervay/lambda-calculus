@@ -148,6 +148,12 @@ impl Footprints {
         self.footprints.len()
     }
 
+    /// Forgets every footprint and keeps the memory they took.
+    pub(super) fn clear(&mut self) {
+        self.footprints.clear();
+        self.sizes.clear();
+    }
+
     /// The number of subterms too large for their footprint to count.
     #[cfg(test)]
     pub(super) fn oversized(&self) -> usize {
@@ -491,6 +497,54 @@ mod tests {
                 assert_eq!(footprint.function_stem, u32::MAX);
             }
         }
+    }
+
+    #[test]
+    fn clearing_forgets_the_footprints_and_the_sizes_too_large_for_them() {
+        let mut store = TermStore::new();
+        let large = doubled(&mut store, 40);
+        let mut footprints = Footprints::new();
+        let mut measured = 0;
+        let size = footprints.measure(&store, large, Style::Standard, &mut measured);
+        assert_eq!((measured, footprints.len(), footprints.oversized()), (41, 41, 10));
+
+        footprints.clear();
+        assert_eq!((footprints.len(), footprints.oversized()), (0, 0));
+        // The same store, measured from nothing again, with the same
+        // result.
+        assert_eq!(footprints.measure(&store, large, Style::Standard, &mut measured), size);
+        assert_eq!((measured, footprints.len(), footprints.oversized()), (82, 41, 10));
+    }
+
+    #[test]
+    fn a_remembered_subterm_costs_twenty_four_bytes() {
+        // A Church numeral of a hundred thousand: its subterms have
+        // neighbouring handles, as the subterms of a term built in one go
+        // do.
+        let mut store = TermStore::new();
+        let function = store.var(Index::new(1));
+        let mut body = store.var(Index::ZERO);
+        for _ in 0..100_000 {
+            body = store.app(function, body);
+        }
+        let numeral = store.abs_many(2, body);
+        let mut footprints = Footprints::new();
+        footprints.measure(&store, numeral, Style::Standard, &mut 0);
+        let remembered = footprints.len();
+        assert_eq!((remembered, footprints.oversized()), (100_004, 0));
+
+        // Twenty bytes of footprint and a cell of four in the index, with
+        // the blocks of the index that are not full on top: under a
+        // twentieth of a byte each.
+        let cells = footprints.footprints.index_cells();
+        let bytes = remembered * size_of::<Footprint>() + cells * size_of::<u32>();
+        assert!(bytes >= 24 * remembered);
+        assert!(bytes * 100 <= 2405 * remembered, "{bytes} bytes for {remembered} subterms");
+        assert_eq!(footprints.sizes.index_cells(), 0, "nothing for sizes that are not needed");
+
+        // A term too large for a footprint to count has a size as well:
+        // twenty-four bytes and its own cell.
+        assert_eq!(size_of::<Size>() + size_of::<u32>(), 28);
     }
 
     #[test]
