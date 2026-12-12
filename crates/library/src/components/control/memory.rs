@@ -12,12 +12,11 @@
 //! run ended, not what the run keeps at its end: the rounds since that
 //! collection are not in it, and how many they are depends on when the
 //! machine looked. The bottom of a lazy band holds because this machine
-//! looks often. On one that looks less often, three of them would not hold
-//! (the engines owner's measurement): `loop_repeat` would see 43.7 objects
-//! a size against a bottom of 45 (51.6 here), `loop_while` beside a flag
-//! 446 against 450 (510 here), and the store's lazy law 506 against 520
-//! (640 here). A lazy band is a statement about this machine, and is not
-//! widened for another.
+//! looks often. On one that looks less often, three of them would not hold,
+//! as the engines owner measured: those of `loop_repeat`, of `loop_while`
+//! beside a flag, and of the store's lazy law would see a few per cent
+//! less than the bottom of their bands. A lazy band is a statement about
+//! this machine, and is not widened for another.
 
 use lambda_reduce::{CollectionPolicy, MachineOptions};
 

@@ -107,10 +107,10 @@ pub fn collatz_steps<N: Arithmetic>() -> Program<N, TupleTree> {
 }
 
 /// The same as [`collatz_steps`] with a remainder and a quotient where it
-/// asks for parity and halves: the loser. From 27 it takes 116 245
-/// beta-steps against 20 266 with lazy assignment, and 126 626 against
-/// 30 647 with strict, because dividing by two walks the numeral as any
-/// division does, where halving drops its last bit.
+/// asks for parity and halves: the loser. It takes several times the
+/// beta-steps, as the [tables of the family](super::super#what-programs-cost)
+/// show, because dividing by two walks the numeral as any division does,
+/// where halving drops its last bit.
 ///
 /// ```text
 /// s := 0;

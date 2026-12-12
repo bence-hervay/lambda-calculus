@@ -31,8 +31,18 @@
 //! cargo run -p lambda-library --example cost_table model-parts \
 //!     > crates/library/src/components/model/transformer/parts.md
 //! ```
+//!
+//! What the programs of the control family cost, natively and as terms,
+//! which the documentation of `lambda_library::components::control`
+//! includes and which moves with the machine and with the arithmetic:
+//!
+//! ```sh
+//! cargo run -p lambda-library --example cost_table control-programs \
+//!     > crates/library/src/components/control/costs.md
+//! ```
 
 use lambda_library::StandardLibrary;
+use lambda_library::components::control::ProgramCosts;
 use lambda_library::components::model::transformer::PassCosts;
 use lambda_library::cost::law::ClosedForms;
 use lambda_library::cost::{CostColumns, CostTable};
@@ -59,12 +69,22 @@ fn main() {
         }
         return;
     }
+    if argument.as_deref() == Some("control-programs") {
+        match ProgramCosts::standard() {
+            Ok(costs) => print!("{costs}"),
+            Err(error) => {
+                eprintln!("the programs could not be measured: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let columns = match argument {
         None => CostColumns::Machine,
         Some(name) => match name.parse() {
             Ok(columns) => columns,
             Err(error) => {
-                eprintln!("{error} (or `closed-forms` or `model-parts`)");
+                eprintln!("{error} (or `closed-forms`, `model-parts` or `control-programs`)");
                 std::process::exit(2);
             }
         },

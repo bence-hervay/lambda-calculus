@@ -41,14 +41,15 @@
 //! The setter writes the bottom tuple out in place, `λs. s v x₁ …`, and
 //! hands the fields of every tuple above it to the closed constructor. The
 //! bottom tuple holds variables only, and writing it out saves the
-//! constructor a beta-step a place: 4 of the 35 that a round of
-//! `v := not v`, forced every round, cost in a store of four. Above the
-//! bottom, a tuple written out in place holds the replaced level below it
-//! under its own binder, where it is evaluated again at every read: the
-//! same loop on the last of 64 variables costs 91 beta-steps a round
-//! written out at every level, 73 with the constructor at every level, and
-//! 69 as the setter does it. The tests hold the setter to that. Neither keeps anything of the
-//! store it replaced: memory stays flat in a loop either way.
+//! constructor a beta-step a place, about a tenth of a round of
+//! `v := not v`, forced every round, in a store of four. Above the bottom,
+//! a tuple written out in place holds the replaced level below it under
+//! its own binder, where it is evaluated again at every read: on the last
+//! of 64 variables, the same loop costs more written out at every level
+//! than with the constructor at every level, and the setter four
+//! beta-steps a round less than the constructor. The tests hold the setter
+//! to both. Neither keeps anything of the store it replaced: memory stays
+//! flat in a loop either way.
 //!
 //! ```
 //! use lambda_library::components::control::state::store::{

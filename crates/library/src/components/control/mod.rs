@@ -21,7 +21,38 @@
 //! decrement-or-jump are enough for every computable function, and
 //! `counter_run` is one term that runs any such program handed to it as
 //! data, as far as memory allows.
+//!
+//! # What programs cost
+//!
+//! [`ProgramCosts`] runs the programs of [`imperative`] and of [`machine`]
+//! natively and as terms. A term's beta-steps are counted on the default
+//! machine, and the memory it keeps is the most objects that survive a
+//! collection on a machine that collects whenever its heap has doubled.
+//! The tables are measured, and a test holds them to what the library
+//! measures:
+//!
+#![doc = include_str!("costs.md")]
+//!
+//! The arithmetic is most of what a program costs, and the number of steps
+//! says little about it. Lazy assignment takes fewer beta-steps on every
+//! program, and keeps memory that grows with the run wherever a value is
+//! only read at the end, as the sum of the squares and the counts of the
+//! Collatz steps are; strict assignment keeps it flat. Integers cost a
+//! little more than natural numbers, and most where a program halves and
+//! asks for parity, which is cheap on a binary numeral and dearer on its
+//! sign and magnitude. Of the machines, the countdown keeps the same
+//! memory however long it runs, and the counter machine's unary registers
+//! grow with the sum.
+//!
+//! After a change to the machine, the arithmetic or a definition that moves
+//! the tables, regenerate them and say why they moved:
+//!
+//! ```sh
+//! cargo run -p lambda-library --example cost_table control-programs \
+//!     > crates/library/src/components/control/costs.md
+//! ```
 
+mod costs;
 pub mod escape;
 pub mod force;
 pub mod imperative;
@@ -29,6 +60,8 @@ pub mod iteration;
 pub mod machine;
 mod memory;
 pub mod state;
+
+pub use self::costs::{MachineCost, ProgramCost, ProgramCosts, RunCost};
 
 crate::component_family! {
     /// The groups of the control family.

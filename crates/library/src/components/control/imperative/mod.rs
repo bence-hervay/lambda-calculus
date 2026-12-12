@@ -74,39 +74,25 @@
 //!
 //! A step of a program is an assignment, a test of an `if` or a `while`, or
 //! a leave. In a store of four variables, which is one tuple, the laws of
-//! the group pin what a step costs over its arithmetic:
-//!
-//! | construct | lazy | strict |
-//! | :-- | --: | --: |
-//! | `v1 := v0`, sequencing included | 10 | 26 |
-//! | `if v0 = 0 { v1 := v0 }`, the copy included | 29 | |
-//! | a round of `while v0 ≠ 0 { v0 := v0 − 1 }`, two steps and their arithmetic | 84 | 115 to 127 |
-//! | entering a block and leaving it | 2 | |
+//! the group state what a step costs over its arithmetic: a copy, lazy or
+//! strict, and a copy behind a test as exact counts, which are among
+//! [the closed forms](crate::cost::law#the-closed-forms-of-the-standard-library),
+//! and a round of a countdown, its arithmetic included, as a band. A strict
+//! assignment costs more than a lazy one by the force, which walks every
+//! bit of the value; entering a block and leaving it costs two beta-steps.
 //!
 //! A program that leaves no block is built of `state` alone. Only the parts
 //! that contain a leave are built of `escape`, which costs two beta-steps a
 //! statement more, and every part inside them that leaves nothing is made
 //! escapable as a whole.
 //!
-//! The [programs], on binary numerals (integers cost 4 to 10 % more, and
-//! 22 to 27 % more for Collatz, whose parity and halving are dearer on
-//! integers):
-//!
-//! | program | steps | lazy | strict | memory, lazy | memory, strict |
-//! | :-- | --: | --: | --: | --: | --: |
-//! | factorial of 20 | 62 | 21 263 | 25 894 | 382 | 557 |
-//! | gcd of 832 040 and 514 229 | 113 | 15 896 | 20 807 | 356 | 377 |
-//! | Collatz steps of 27 | 446 | 19 283 | 29 664 | 2 183 | 228 |
-//! | sum of squares to 100 | 303 | 58 051 | 70 392 | 2 447 | 313 |
-//! | sum of squares to 1000 | 3 003 | 984 941 | 1 172 572 | 30 071 | 408 |
-//! | primes below 100 | 1 052 | 155 820 | 166 331 | 862 | 384 |
-//!
-//! in beta-steps, and in objects that survive a collection on a machine
-//! that collects at every chance. The arithmetic is most of it: evaluated
-//! on its own and in full, it leaves at most 18 beta-steps a step to the
-//! lazy programs, and less than nothing where the numbers are large,
-//! because a lazy program evaluates the bits no test looks at only once,
-//! at the end.
+//! What the [programs] cost, natively and as terms, on natural numbers and
+//! on integers, is in the [tables of the family](super#what-programs-cost).
+//! The arithmetic is most of it: evaluated on its own and in full, it
+//! leaves a lazy program a few beta-steps a step, and less than nothing
+//! where the numbers are large, because a lazy program evaluates the bits
+//! no test looks at only once, at the end; a test holds the lazy programs
+//! to their arithmetic and 21 beta-steps a step.
 //!
 //! # What lost
 //!
@@ -115,16 +101,19 @@
 //!   programs, by the research's measurement, for programs that mostly
 //!   never leave.
 //! * Collatz by division, `n % 2 = 0` and `n / 2` for parity and halving:
-//!   115 262 beta-steps from 27 against 19 283 lazily (125 643 against
-//!   29 664 strictly), since a division by two walks the whole numeral
-//!   where halving drops a bit
+//!   several times the beta-steps of halving, either way, as the
+//!   [tables](super#what-programs-cost) show and a test holds, since a
+//!   division by two walks the whole numeral where halving drops a bit
 //!   ([`programs::collatz_steps_by_division`]).
-//! * Lazy assignment as the default: fewer beta-steps (6 to 35 % on these
-//!   programs), and memory that grows with the run, 30 071 objects against
-//!   408 for the squares to 1000. What a lazy program keeps is the work it
-//!   has put off, a chain of suspended additions, and not what it merely
-//!   had in scope: the machine keeps only what a closure's code can still
-//!   use, and the chain is still there.
+//! * Lazy assignment as the default: fewer beta-steps on every program of
+//!   the tables, and memory that grows with the run wherever a value is
+//!   only read at the end, where strict assignment keeps it flat: for the
+//!   sum of the squares to 1000, the lazy program keeps dozens of times
+//!   the objects of the strict one, for about a sixth fewer beta-steps. What a
+//!   lazy program keeps is the work it has put off, a chain of suspended
+//!   additions, and not what it merely had in scope: the machine keeps
+//!   only what a closure's code can still use, and the chain is still
+//!   there.
 
 mod arithmetic;
 mod checks;

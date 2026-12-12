@@ -131,8 +131,8 @@ pub(super) fn laws(statements: &Statements) -> Vec<Growth> {
             shape: Shape::Polynomial { degree: 1, leading: 1..=1 },
         },
         // Replacing a variable over and over, lazily: every store is a
-        // suspended replacement of the one before, ten to fourteen objects
-        // a round, on either machine.
+        // suspended replacement of the one before, about a dozen objects a
+        // round, on either machine.
         negating(
             "loop_repeat (64k) (v0 := not v0) in a store of six",
             false,
@@ -140,8 +140,8 @@ pub(super) fn laws(statements: &Statements) -> Vec<Growth> {
         ),
         // Forcing the variable every round forces the store on the way, and
         // the tuple built again holds the other five values and nothing of
-        // the store before: 48 objects, on either machine, however many
-        // rounds.
+        // the store before: the same objects, on either machine, however
+        // many rounds.
         negating(
             "loop_repeat_strict (force v0) (64k) (v0 := not v0) in a store of six",
             true,

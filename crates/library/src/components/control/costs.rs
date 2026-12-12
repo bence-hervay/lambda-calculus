@@ -1,0 +1,286 @@
+//! What the programs of the family cost, as its documentation tables them.
+
+use std::fmt;
+
+use lambda_reduce::{Fuel, MachineOptions};
+use lambda_term::TermId;
+
+use super::imperative::{
+    self, Arithmetic, Assignment, CompileOptions, ExecuteError, ExecuteOptions, StepLimit,
+};
+use super::machine::{self, Form, counter, stack};
+use super::memory::COLLECTING;
+use super::state::store::{StoreLayout, StoreValue, TupleTree};
+use crate::StandardLibrary;
+use crate::cost::CostError;
+use crate::encoding::Encoding;
+use crate::library::{Library, NormalizeError};
+use crate::number::Natural;
+use crate::typed::Unary;
+use crate::typed::number::{Binary, Signed};
+
+/// What one run of a program as a term costs.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct RunCost {
+    /// Its beta-steps, on the default machine.
+    pub beta_steps: u64,
+    /// The most objects that survive a collection, on a machine that
+    /// collects whenever its heap has doubled: the memory the run keeps.
+    pub peak_survivors: usize,
+}
+
+/// What a program of the imperative language costs, run natively and as
+/// a term compiled either way.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ProgramCost {
+    /// The program and what it is started on.
+    pub program: &'static str,
+    /// The steps of its native run: assignments, tests and leaves.
+    pub steps: u64,
+    /// The run as a term, compiled with lazy assignment.
+    pub lazy: RunCost,
+    /// The run as a term, compiled with strict assignment.
+    pub strict: RunCost,
+}
+
+/// What a program of one of the machines costs, run natively and as a
+/// term in either form.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MachineCost {
+    /// The program and what it is started on.
+    pub program: &'static str,
+    /// The instructions its native run carries out.
+    pub instructions: u64,
+    /// The run as a term, in the threaded form.
+    pub threaded: RunCost,
+    /// The run as a term, in the listed form.
+    pub listed: RunCost,
+}
+
+/// What the programs of the control family cost: those of the imperative
+/// language, on natural numbers and on integers, and those of the
+/// machines. The documentation of the family includes them as tables, and
+/// a test holds the tables to what the library measures.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ProgramCosts {
+    /// The programs of the imperative language on binary numerals.
+    pub natural: Vec<ProgramCost>,
+    /// The same programs on signed integers.
+    pub integer: Vec<ProgramCost>,
+    /// The programs of the counter and the stack machine.
+    pub machines: Vec<MachineCost>,
+}
+
+impl ProgramCosts {
+    /// Measures every program of the tables.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a run needs more than [`Fuel::DEFAULT`], or does not fit
+    /// the machine.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a program ends with another store as a term than
+    /// natively, which the tests of the family rule out.
+    pub fn standard() -> Result<Self, CostError> {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let natural = imperative_costs::<Binary>(&mut library)?;
+        let integer = imperative_costs::<Signed>(&mut library)?;
+        let machines = machine_costs(&mut library)?;
+        Ok(Self { natural, integer, machines })
+    }
+}
+
+/// The values of a start store, as natural numbers.
+fn values<V: From<Natural>>(values: &[u64]) -> Vec<V> {
+    values.iter().map(|&value| V::from(Natural::from(value))).collect()
+}
+
+/// Every program of the imperative language in the tables, on the numbers
+/// of `N`.
+fn imperative_costs<N: Arithmetic>(library: &mut Library) -> Result<Vec<ProgramCost>, CostError> {
+    use imperative::programs;
+    let cases: [(&'static str, imperative::Program<N, TupleTree>, &[u64]); 6] = [
+        ("factorial of 20", programs::factorial(), &[20, 0]),
+        ("gcd of 832040 and 514229", programs::greatest_common_divisor(), &[832_040, 514_229, 0]),
+        ("Collatz steps of 27", programs::collatz_steps(), &[27, 0]),
+        ("Collatz steps of 27, by division", programs::collatz_steps_by_division(), &[27, 0]),
+        ("sum of squares to 1000", programs::sum_of_squares(), &[1000, 0, 0]),
+        ("primes below 100", programs::primes_below(), &[100, 0, 0, 0]),
+    ];
+    let mut costs = Vec::with_capacity(cases.len());
+    for (name, program, start) in cases {
+        let start = StoreValue::new(*program.layout(), values(start)).expect("a value a variable");
+        let native = imperative::interpret(&program, &start, StepLimit::DEFAULT)
+            .expect("the programs of the tables end");
+        let mut cost = |assignment| -> Result<RunCost, CostError> {
+            let compile = CompileOptions { assignment };
+            let options = ExecuteOptions { compile, machine: MachineOptions::DEFAULT };
+            let execution =
+                match imperative::execute_with(&program, library, &start, Fuel::DEFAULT, options) {
+                    Ok(execution) => execution,
+                    Err(ExecuteError::Run(error)) => return Err(cost_error(error)),
+                    Err(error) => panic!("{name}: {error}"),
+                };
+            assert_eq!(execution.store, native.store, "{name} ends alike either way");
+            let term = imperative::applied_with(&program, library, &start, compile)
+                .expect("the standard library has every component");
+            let peak_survivors = memory(library, term)?;
+            Ok(RunCost { beta_steps: execution.metrics.beta_steps, peak_survivors })
+        };
+        let lazy = cost(Assignment::Lazy)?;
+        let strict = cost(Assignment::Strict)?;
+        costs.push(ProgramCost { program: name, steps: native.metrics.steps(), lazy, strict });
+    }
+    Ok(costs)
+}
+
+/// Every program of the machines in the tables.
+fn machine_costs(library: &mut Library) -> Result<Vec<MachineCost>, CostError> {
+    let mut costs = Vec::new();
+    let counters: [(&'static str, counter::Program<TupleTree>, &[u64]); 2] = [
+        ("counter: add 300 to 0", counter::programs::add(), &[300, 0]),
+        ("counter: multiply 30 by 30", counter::programs::multiply(), &[30, 30, 0, 0]),
+    ];
+    for (name, program, start) in counters {
+        let start = StoreValue::new(*program.layout(), start.to_vec()).expect("a register each");
+        let native = counter::run(&program, &start, StepLimit::DEFAULT).expect("it halts");
+        let mut cost = |form| -> Result<RunCost, CostError> {
+            let options = machine::CompileOptions { form };
+            let compiled = counter::compile_with(&program, library, options)
+                .expect("the standard library has every component");
+            let term = applied::<Unary, _>(library, compiled.term(), &start);
+            run_cost(library, term)
+        };
+        let threaded = cost(Form::Threaded)?;
+        let listed = cost(Form::Listed)?;
+        costs.push(MachineCost { program: name, instructions: native.executed, threaded, listed });
+    }
+    let stacks: [(&'static str, stack::Program<Binary, TupleTree>, &[u64]); 2] = [
+        ("stack: count down from 3000", stack::programs::countdown(), &[3000]),
+        ("stack: the factorial of 20", stack::programs::factorial(), &[20, 0]),
+    ];
+    for (name, program, start) in stacks {
+        let start = StoreValue::new(*program.layout(), values(start)).expect("a value a variable");
+        let native = stack::run(&program, &start, StepLimit::DEFAULT).expect("it halts");
+        let mut cost = |form| -> Result<RunCost, CostError> {
+            let options = machine::CompileOptions { form };
+            let compiled = stack::compile_with(&program, library, options)
+                .expect("the standard library has every component");
+            let term = applied::<Binary, _>(library, compiled.term(), &start);
+            run_cost(library, term)
+        };
+        let threaded = cost(Form::Threaded)?;
+        let listed = cost(Form::Listed)?;
+        costs.push(MachineCost { program: name, instructions: native.executed, threaded, listed });
+    }
+    Ok(costs)
+}
+
+/// `compiled` applied to the store of `start`, its values encoded as `E`.
+fn applied<E: Encoding, L: StoreLayout>(
+    library: &mut Library,
+    compiled: TermId,
+    start: &StoreValue<E::Value, L>,
+) -> TermId {
+    let store = library.store_mut();
+    let values: Vec<_> =
+        start.values().iter().map(|value| E::encode(value, store).term()).collect();
+    let before = start.layout().construct_terms(&values, store).expect("a value a variable");
+    store.app(compiled, before)
+}
+
+/// The beta-steps and the memory of reducing `term`.
+fn run_cost(library: &mut Library, term: TermId) -> Result<RunCost, CostError> {
+    let beta_steps = library.normalize(term, Fuel::DEFAULT).map_err(cost_error)?.metrics.beta_steps;
+    Ok(RunCost { beta_steps, peak_survivors: memory(library, term)? })
+}
+
+/// The most objects that survive a collection while `term` is reduced.
+fn memory(library: &mut Library, term: TermId) -> Result<usize, CostError> {
+    let normalized = library.normalize_with(term, Fuel::DEFAULT, COLLECTING);
+    Ok(normalized.map_err(cost_error)?.metrics.peak_survivors)
+}
+
+fn cost_error(error: NormalizeError) -> CostError {
+    match error {
+        NormalizeError::OutOfFuel(out_of_fuel) => CostError::OutOfFuel { fuel: out_of_fuel.fuel },
+        NormalizeError::Machine(error) => CostError::Reduce(error.into()),
+    }
+}
+
+/// The tables in Markdown, each after a sentence that says what it holds.
+impl fmt::Display for ProgramCosts {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let languages = [("natural numbers", &self.natural), ("integers", &self.integer)];
+        for (numbers, costs) in languages {
+            writeln!(
+                formatter,
+                "The programs of the imperative language on {numbers}, in steps natively, and \
+                 as terms in beta-steps and in objects kept:\n"
+            )?;
+            writeln!(
+                formatter,
+                "| program | steps | beta-steps, lazy | beta-steps, strict | memory, lazy | \
+                 memory, strict |"
+            )?;
+            writeln!(formatter, "|---------|------:|-----:|-----:|-----:|-----:|")?;
+            for cost in costs {
+                writeln!(
+                    formatter,
+                    "| {} | {} | {} | {} | {} | {} |",
+                    cost.program,
+                    cost.steps,
+                    cost.lazy.beta_steps,
+                    cost.strict.beta_steps,
+                    cost.lazy.peak_survivors,
+                    cost.strict.peak_survivors
+                )?;
+            }
+            writeln!(formatter)?;
+        }
+        writeln!(
+            formatter,
+            "The programs of the machines, natively in instructions carried out, and as terms \
+             in beta-steps, with the beta-steps an instruction after them, and in objects \
+             kept:\n"
+        )?;
+        writeln!(
+            formatter,
+            "| program | instructions | threaded | listed | memory, threaded | memory, listed |"
+        )?;
+        writeln!(formatter, "|---------|-------------:|-----:|-----:|-----:|-----:|")?;
+        for cost in &self.machines {
+            let per_instruction = |run: RunCost| run.beta_steps as f64 / cost.instructions as f64;
+            writeln!(
+                formatter,
+                "| {} | {} | {} ({:.1}) | {} ({:.1}) | {} | {} |",
+                cost.program,
+                cost.instructions,
+                cost.threaded.beta_steps,
+                per_instruction(cost.threaded),
+                cost.listed.beta_steps,
+                per_instruction(cost.listed),
+                cost.threaded.peak_survivors,
+                cost.listed.peak_survivors
+            )?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_costs_of_the_programs_are_those_in_the_documentation() {
+        assert_eq!(
+            ProgramCosts::standard().unwrap().to_string(),
+            include_str!("costs.md"),
+            "regenerate with `cargo run -p lambda-library --example cost_table control-programs > \
+             crates/library/src/components/control/costs.md` and say why the numbers moved"
+        );
+    }
+}
