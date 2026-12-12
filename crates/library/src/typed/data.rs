@@ -85,3 +85,39 @@ impl<A: TermType, const N: usize> Represented for Vector<A, N> {
         value.into()
     }
 }
+
+/// A table with a value of type `A` for every key, the keys being
+/// [`Binary`](super::Binary) numerals: a trie of `λkey. key value zero one`
+/// nodes, where `value` belongs to the key that ends at the node and `zero`
+/// and `one` are the tries of the keys that go on with a zero bit and with
+/// a one bit.
+///
+/// A key is a function of exactly three arguments that picks its own way
+/// (`λe z o. e`, `λe z o. z rest`, `λe z o. o rest`), so looking a key up is
+/// applying the trie to it: a trie is the function from keys to values
+/// that it is ([`Represented`]), and that function is its native value. A
+/// trie made from finitely many values gives every other key a default and
+/// so has infinitely many nodes, unfolded only as far as lookups reach: it
+/// has no normal form and is observed through its lookups. The components
+/// of [`trie`](crate::components::data::trie) make, read and change tries.
+pub struct Trie<A>(PhantomData<fn() -> A>);
+
+impl<A: TermType> TermType for Trie<A> {
+    type Value = super::marker::NativeFunction<super::number::Binary, A>;
+
+    fn signature() -> Signature {
+        Signature::data("Trie", [A::signature().into()])
+    }
+}
+
+/// A trie is the function from keys to values that looking keys up in it
+/// is.
+impl<A: TermType> Represented for Trie<A> {
+    type Representation = super::function::Function<super::number::Binary, A>;
+
+    fn represent(
+        value: super::marker::NativeFunction<super::number::Binary, A>,
+    ) -> super::marker::NativeFunction<super::number::Binary, A> {
+        value
+    }
+}

@@ -104,6 +104,22 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `binary_matrix_multiply x x (2 × 2)` | ones(k) | 2 to 16 | 112k² + 246k + 322 | 232k² + 567k + 752 | 24k² + 43k + 91 | 0 |
 | `integer_matrix_apply x v (2 × 2)` | ones(k) | 2 to 16 | 56k² + 126k + 191 | 116k² + 291k + 442 | 12k² + 23k + 43 | 0 |
 | `integer_matrix_multiply x x (2 × 2)` | ones(k) | 2 to 16 | 112k² + 246k + 446 | 232k² + 567k + 1024 | 24k² + 43k + 91 | 0 |
+| `trie_get x (trie_constant true)` | ones(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
+| `trie_get x (trie_constant true)` | power(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
+| `trie_get x (trie_constant true)` | alternating(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
+| `trie_get x (trie_constant true)` | random(k, seed 1) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
+| `trie_get x (trie_set x false (trie_constant true))` | ones(k) | 1 to 24 | 22k + 26 | 47k + 63 | 4k + 10 | 0 |
+| `trie_get x (trie_set x false (trie_constant true))` | power(k) | 1 to 24 | 22k + 26 | 47k + 63 | 4k + 10 | 0 |
+| `trie_get x (trie_set x false (trie_constant true))` | alternating(k) | 1 to 24 | 22k + 26 | 47k + 63 | 4k + 10 | 0 |
+| `trie_get x (trie_set x false (trie_constant true))` | random(k, seed 1) | 1 to 24 | 22k + 26 | 47k + 63 | 4k + 10 | 0 |
+| `trie_get x (trie_set_strict x false (trie_constant true))` | ones(k) | 1 to 24 | 23k + 30 | 49k + 71 | 4k + 10 | 0 |
+| `trie_get x (trie_set_strict x false (trie_constant true))` | power(k) | 1 to 24 | 23k + 30 | 49k + 71 | 4k + 10 | 0 |
+| `trie_get x (trie_set_strict x false (trie_constant true))` | alternating(k) | 1 to 24 | 23k + 30 | 49k + 71 | 4k + 10 | 0 |
+| `trie_get x (trie_set_strict x false (trie_constant true))` | random(k, seed 1) | 1 to 24 | 23k + 30 | 49k + 71 | 4k + 10 | 0 |
+| `trie_get x (trie_modify x not (trie_constant true))` | ones(k) | 1 to 24 | 22k + 29 | 47k + 70 | 4k + 11 | 0 |
+| `trie_get x (trie_modify x not (trie_constant true))` | power(k) | 1 to 24 | 22k + 29 | 47k + 70 | 4k + 11 | 0 |
+| `trie_get x (trie_modify x not (trie_constant true))` | alternating(k) | 1 to 24 | 22k + 29 | 47k + 70 | 4k + 11 | 0 |
+| `trie_get x (trie_modify x not (trie_constant true))` | random(k, seed 1) | 1 to 24 | 22k + 29 | 47k + 70 | 4k + 11 | 0 |
 | `integer_add x x` | ones(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 | 0 |
 | `integer_add x x` | power(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 | 0 |
 | `integer_add x x` | alternating(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 | 0 |

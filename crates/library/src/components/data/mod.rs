@@ -9,11 +9,16 @@
 //! whose lengths are part of the type, and the operations on numbers they
 //! are made for; their names are prefixed (`vector_dot_with`,
 //! `binary_matrix_multiply`).
+//!
+//! [`trie`] holds tables keyed by binary numerals, which a computed number
+//! can read and change in time logarithmic in the key: the table a
+//! position found by an argmax is looked up in.
 
 pub mod list;
 pub mod matrix;
 pub mod optional;
 pub mod pair;
+pub mod trie;
 pub mod tuple;
 pub mod vector;
 
@@ -32,5 +37,7 @@ crate::component_family! {
         vector: vector::Vectors,
         /// Vectors of rows.
         matrix: matrix::Matrices,
+        /// Tables keyed by binary numerals.
+        trie: trie::Tries,
     }
 }

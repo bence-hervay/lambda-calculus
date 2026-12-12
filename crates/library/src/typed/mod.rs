@@ -54,6 +54,7 @@ mod tests;
 
 pub use self::control::Force;
 pub use self::control::{Escapable, Statement};
+pub use self::data::Trie;
 pub use self::data::{List, Matrix, Optional, Pair, Tuple, Vector};
 pub use self::function::{Function, Function2, Function3, Parameter};
 pub use self::function::{Function4, Function5};

@@ -23,6 +23,7 @@
 //! |               | [`tuple`](data::tuple)            | [`Tuples`]         | tuples of `N` fields; generated, loaded on request |
 //! |               | [`vector`](data::vector)          | [`Vectors`]        | lists of a typed length: map, zip, sum, dot product, argmax |
 //! |               | [`matrix`](data::matrix)          | [`Matrices`]       | vectors of rows: transposition, rows, products |
+//! |               | [`trie`](data::trie)              | [`Tries`]          | tables keyed by binary numerals: lookup, writes, building from a list |
 //! | [`composite`] | [`numeric`](composite::numeric)   | [`Composites`]     | factorial and dot product in both numeral systems |
 //! | [`integer`]   | [`signed`](integer::signed)       | [`SignedIntegers`] | integers in sign and magnitude           |
 //! | [`fraction`]  | [`fixed`](fraction::fixed)        | [`FixedPoint`]     | fixed-point numbers, scaled integers     |
@@ -117,6 +118,7 @@ pub use self::data::list::Lists;
 pub use self::data::matrix::Matrices;
 pub use self::data::optional::Optionals;
 pub use self::data::pair::Pairs;
+pub use self::data::trie::Tries;
 pub use self::data::tuple::{FieldMap, FieldSetter, NoSuchField, Tuples};
 pub use self::data::vector::Vectors;
 pub use self::family::ComponentFamily;

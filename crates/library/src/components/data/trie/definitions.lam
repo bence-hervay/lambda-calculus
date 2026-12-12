@@ -1,0 +1,70 @@
+-- Tries: tables with a value for every binary numeral. A node is
+-- `λkey. key value zero one`: the value of the key that ends at the node,
+-- and the tries of the keys that go on with a zero bit and with a one bit.
+-- A key is a function of exactly those three things that picks its own
+-- way, so looking a key up is applying the trie to it: four beta-steps a
+-- bit, with no recursion and no case analysis. Writing is the same walk,
+-- taking each node on the way apart and building it again.
+
+-- The node of a value and two subtries. Closed, so that a node a write
+-- builds holds its three fields and nothing of the scope it was built in.
+_trie_node = λvalue zero one key. key value zero one
+
+-- Every key maps to `default`. Both subtries of a node are one suspended
+-- copy of the node, so the trie is infinite, is unfolded as deep as a
+-- lookup reaches, and is unfolded once for every depth.
+trie_constant = λdefault. fix (λself key. key default self self)
+
+-- The value at `key`.
+trie_get = λkey trie. trie key
+
+-- The trie with `value` at `key` and every other key as in `trie`. Lazy:
+-- forcing the new trie builds its root, and each node below is built when
+-- a lookup first passes it, so that a write never read costs one node and
+-- keeps its suspended path alive.
+trie_set = fix (λself key value trie. trie (λv zero one.
+    key (_trie_node value zero one)
+        (λrest. _trie_node v (self rest value zero) one)
+        (λrest. _trie_node v zero (self rest value one))))
+
+-- The same trie, built down to `key` as soon as its root is forced: the
+-- walk hands each new node up to the one above, and only the root is
+-- returned. A loop that forces the root at every round keeps no write
+-- suspended, and its memory stays flat.
+trie_set_strict = λkey value trie. fix (λself key trie built. trie (λv zero one.
+    key (built (_trie_node value zero one))
+        (λrest. self rest zero (λnode. built (_trie_node v node one)))
+        (λrest. self rest one (λnode. built (_trie_node v zero node)))))
+    key trie (λnode. node)
+
+-- The trie with `function` applied to the value at `key`; lazy, as
+-- `trie_set` is, and the new value is suspended until it is read.
+trie_modify = fix (λself key function trie. trie (λv zero one.
+    key (_trie_node (function v) zero one)
+        (λrest. _trie_node v (self rest function zero) one)
+        (λrest. _trie_node v zero (self rest function one))))
+
+-- Forces the root of a trie and goes on with `next`: what a strict loop
+-- over tries is handed, and with `trie_set_strict` all it takes.
+trie_force = λtrie next. trie (λv zero one. next)
+
+-- The elements of a list at even positions, and at odd ones.
+_trie_evens = fix (λself l. l nil (λh t. cons h (t nil (λh2 t2. self t2))))
+_trie_odds  = λl. l nil (λh t. _trie_evens t)
+
+-- The elements of a list at the keys 0, 1, 2, … and `default` at every
+-- other key. The trie of h :: t has h at its root, the odd positions of t
+-- (keys 2, 4, …) under the zero bit and its even ones (keys 1, 3, …)
+-- under the one bit; the zero subtrie has its own root at no canonical
+-- key, and `default` there. Built lazily, so a lookup splits the list only
+-- along its own path, and the keys past the end share one constant trie.
+trie_from_list = λdefault. (λempty. fix (λself l. l empty (λh t.
+    _trie_node h (self (cons default (_trie_odds t))) (self (_trie_evens t)))))
+    (trie_constant default)
+
+-- The rows of a matrix at the keys 0, 1, 2, …: a table of rows.
+trie_from_rows = trie_from_list
+
+-- The values at the keys 0 … n - 1, for a Church numeral n.
+trie_to_list = λn trie. n (λcontinue key. cons (trie key) (continue (binary_successor key)))
+    (λkey. nil) binary_zero

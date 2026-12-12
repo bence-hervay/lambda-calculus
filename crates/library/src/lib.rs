@@ -73,6 +73,7 @@ pub mod typed;
 // Every type of this crate that appears in the signature of something
 // exported here is exported here as well.
 pub use catalogue::{Catalogue, CatalogueEntry, TermSize};
+pub use components::Tries;
 pub use components::{BinaryArithmetic, BinaryBits};
 pub use components::{
     BinaryNumerals, Booleans, Checked, ChurchNumerals, Comparisons, ComponentFamily,
@@ -97,6 +98,7 @@ pub use reference::{
     ReferenceOverflow, Sampled, Specified, TermForm,
 };
 pub use typed::Force;
+pub use typed::Trie;
 pub use typed::number::Binary;
 pub use typed::{
     Bits, Boolean, Church, Comparison, Fixed, Function, Function2, Function3, List, Matrix,
