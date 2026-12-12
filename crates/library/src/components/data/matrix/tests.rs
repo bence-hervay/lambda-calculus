@@ -9,11 +9,11 @@ use crate::components::data::vector::tests::beta_steps;
 use crate::cost::law::{Input, Pattern, SharingPair, Workload};
 use crate::encoding::Encoding;
 use crate::library::{EvaluateError, Library};
-use crate::number::Natural;
+use crate::number::{Integer, Natural};
 use crate::reference::Specified;
 use crate::testing::{FUEL, agrees, assert_agrees};
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, Church, List, Matrix, Typed, Vector};
+use crate::typed::{Boolean, Church, List, Matrix, Signed, Typed, Vector};
 use crate::{DecodeError, Found};
 
 /// A matrix of binary numerals with the given entries.
@@ -142,6 +142,23 @@ fn matrices_of_fitting_shapes_are_multiplied() {
     assert_eq!(*binary.reference().unwrap(), self::binary(expected));
     assert_agrees(&mut library, &church);
     assert_agrees(&mut library, &binary);
+}
+
+#[test]
+fn matrices_of_signed_integers_are_applied_and_multiplied() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let matrices = components.data.matrix;
+    let integers = |rows: [[i64; 2]; 2]| rows.map(|row| row.map(Integer::from));
+    let store = library.store_mut();
+    let left = Specified::<Matrix<Signed, 2, 2>>::value(integers([[1, -2], [-3, 4]]), store);
+    let right = Specified::<Matrix<Signed, 2, 2>>::value(integers([[5, 6], [7, -8]]), store);
+    let column = Specified::<Vector<Signed, 2>>::value([5, -6].map(Integer::from), store);
+    let product = matrices.integer_multiply().apply(&left, store).apply(&right, store);
+    let applied = matrices.integer_apply().apply(&left, store).apply(&column, store);
+    assert_eq!(*product.reference().unwrap(), integers([[-9, 22], [13, -50]]));
+    assert_eq!(*applied.reference().unwrap(), [17, -39].map(Integer::from));
+    assert_agrees(&mut library, &product);
+    assert_agrees(&mut library, &applied);
 }
 
 #[test]

@@ -41,8 +41,8 @@
 //! such a result is a [length error](crate::encoding::Found::Length).
 //!
 //! The operations on entries are arguments (the `_with` forms) as for
-//! [vectors](super::vector), and the `church_` and `binary_` forms apply
-//! them to the operations of a numeral system.
+//! [vectors](super::vector), and the `church_`, `binary_` and `integer_`
+//! forms apply them to the operations of a number system.
 //!
 //! The plumbing, what a component costs besides the operations on entries
 //! ([laws](crate::cost::law) in `laws.rs`), is for `n × n` matrices, from
@@ -69,13 +69,13 @@ use super::vector::{Operation, dot_operations, try_map};
 use crate::component_group;
 use crate::components::Naming;
 use crate::library::Library;
-use crate::number::Natural;
+use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{IntoReference, ReferenceOverflow, projections};
 use crate::typed::number::Binary;
 use crate::typed::{
-    Church, Function, Function2, Function3, Function5, Matrix, NativeFunction, Optional, TermType,
-    Vector,
+    Church, Function, Function2, Function3, Function5, Matrix, NativeFunction, Optional, Signed,
+    TermType, Vector,
 };
 
 component_group! {
@@ -84,7 +84,7 @@ component_group! {
     pub struct Matrices {
         family: "data",
         group: "matrix",
-        names: Naming::Prefixed(&["matrix", "church_matrix", "binary_matrix"]),
+        names: Naming::Prefixed(&["matrix", "church_matrix", "binary_matrix", "integer_matrix"]),
         definitions: include_str!("definitions.lam"),
         laws: laws::laws,
     }
@@ -192,6 +192,21 @@ component_group! {
             let columns = transposed(&right);
             left.map(|row| columns.clone().map(|column| binary_dot(&row, &column)))
         });
+
+    /// A matrix of signed integers times a vector of them.
+    integer_apply[M = 2, N = 3] = "integer_matrix_apply":
+        Function2<Matrix<Signed, M, N>, Vector<Signed, N>, Vector<Signed, M>>
+        => binary(|matrix: [[Integer; N]; M], vector: [Integer; N]| {
+            matrix.map(|row| integer_dot(&row, &vector))
+        });
+
+    /// The product of two matrices of signed integers.
+    integer_multiply[M = 2, K = 3, N = 2] = "integer_matrix_multiply":
+        Function2<Matrix<Signed, M, K>, Matrix<Signed, K, N>, Matrix<Signed, M, N>>
+        => binary(|left: [[Integer; K]; M], right: [[Integer; N]; K]| {
+            let columns = transposed(&right);
+            left.map(|row| columns.clone().map(|column| integer_dot(&row, &column)))
+        });
 }
 
 /// The columns of a matrix as rows.
@@ -222,5 +237,10 @@ fn church_dot<const N: usize>(left: &[u64; N], right: &[u64; N]) -> Result<u64, 
 
 /// The dot product of binary numerals.
 fn binary_dot<const N: usize>(left: &[Natural; N], right: &[Natural; N]) -> Natural {
+    left.iter().zip(right).map(|(x, y)| x * y).sum()
+}
+
+/// The dot product of signed integers.
+fn integer_dot<const N: usize>(left: &[Integer; N], right: &[Integer; N]) -> Integer {
     left.iter().zip(right).map(|(x, y)| x * y).sum()
 }

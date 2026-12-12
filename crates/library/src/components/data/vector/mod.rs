@@ -10,8 +10,8 @@
 //!
 //! What combines entries takes the operations on them as arguments (the
 //! `_with` forms), so that one definition serves Church numerals, binary
-//! numerals and the signed numbers to come; the `church_` and `binary_`
-//! forms are those definitions applied to the operations of a numeral
+//! numerals and signed integers; the `church_`, `binary_` and `integer_`
+//! forms are those definitions applied to the operations of a number
 //! system.
 //!
 //! The walk costs a fixed number of beta-steps per entry besides the
@@ -37,12 +37,12 @@ use lambda_term::TermStore;
 use crate::component_group;
 use crate::components::{ChurchNumerals, ComponentGroup, Naming};
 use crate::library::Library;
-use crate::number::Natural;
+use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{ReferenceOverflow, Specified, Supply, projections};
 use crate::typed::number::Binary;
 use crate::typed::{
-    Boolean, Church, Function, Function2, Function3, Function5, NativeFunction, Vector,
+    Boolean, Church, Function, Function2, Function3, Function5, NativeFunction, Signed, Vector,
 };
 
 /// An operation on entries: an addition, a multiplication.
@@ -61,7 +61,7 @@ component_group! {
     pub struct Vectors {
         family: "data",
         group: "vector",
-        names: Naming::Prefixed(&["vector", "church_vector", "binary_vector"]),
+        names: Naming::Prefixed(&["vector", "church_vector", "binary_vector", "integer_vector"]),
         definitions: include_str!("definitions.lam"),
         laws: laws::laws,
     }
@@ -160,6 +160,17 @@ component_group! {
     /// The position of the first greatest binary numeral.
     binary_argmax[N = 10] = "binary_vector_argmax": Function<Vector<Binary, N>, Binary>
         => unary(|vector: [Natural; N]| first_greatest(&vector));
+
+    /// The dot product of vectors of signed integers.
+    integer_dot[N = 3] = "integer_vector_dot":
+        Function2<Vector<Signed, N>, Vector<Signed, N>, Signed>
+        => binary(|left: [Integer; N], right: [Integer; N]| {
+            left.iter().zip(&right).map(|(x, y)| x * y).sum::<Integer>()
+        });
+
+    /// The position of the first greatest signed integer.
+    integer_argmax[N = 10] = "integer_vector_argmax": Function<Vector<Signed, N>, Binary>
+        => unary(|vector: [Integer; N]| first_greatest(&vector));
 }
 
 /// The entries of an array, each through a function that may fail.

@@ -38,3 +38,5 @@ church_matrix_apply    = matrix_apply_with church_add church_multiply church_zer
 binary_matrix_apply    = matrix_apply_with binary_add binary_multiply binary_zero
 church_matrix_multiply = matrix_multiply_with church_add church_multiply church_zero
 binary_matrix_multiply = matrix_multiply_with binary_add binary_multiply binary_zero
+integer_matrix_apply    = matrix_apply_with integer_add integer_multiply integer_zero
+integer_matrix_multiply = matrix_multiply_with integer_add integer_multiply integer_zero

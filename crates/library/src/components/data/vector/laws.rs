@@ -13,9 +13,9 @@ use super::Vectors;
 use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
-use crate::number::Natural;
+use crate::number::{Integer, Natural};
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, Function2, List, Typed};
+use crate::typed::{Boolean, Function2, List, Signed, Typed};
 
 /// Patterns of entries, every one of which costs the same where the
 /// operations do.
@@ -105,6 +105,25 @@ pub(in crate::components::data) fn numerals(
     <List<Binary>>::encode(&entries, library.store_mut()).term()
 }
 
+/// A vector of signed integers of the input's size: the [two
+/// numbers](two_numbers) of the input by turns, the second negated,
+/// `entries` of them.
+pub(in crate::components::data) fn integers(
+    library: &mut Library,
+    input: Input,
+    entries: usize,
+) -> TermId {
+    let entries: Vec<Integer> = signed_pair(input).iter().cycle().take(entries).cloned().collect();
+    <List<Signed>>::encode(&entries, library.store_mut()).term()
+}
+
+/// The [two numbers](two_numbers) of an input as integers, the second
+/// negated.
+pub(in crate::components::data) fn signed_pair(input: Input) -> [Integer; 2] {
+    let [first, second] = two_numbers(input);
+    [Integer::from(first), -Integer::from(second)]
+}
+
 /// Negation, `λp. p false true`: three beta-steps, whatever it is given.
 pub(in crate::components::data) fn negation(store: &mut TermStore) -> TermId {
     let truth = Boolean::encode(&true, store).term();
@@ -123,6 +142,8 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
     let argmax_with = vectors.argmax_with::<Boolean, 0>().term().term();
     let binary_dot = vectors.binary_dot::<0>().term().term();
     let binary_argmax = vectors.binary_argmax::<0>().term().term();
+    let integer_dot = vectors.integer_dot::<0>().term().term();
+    let integer_argmax = vectors.integer_argmax::<0>().term().term();
     vec![
         // Twelve steps of walk an entry, and the two operations.
         Growth {
@@ -210,6 +231,33 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             patterns: ANY_ENTRIES.to_vec(),
             sizes: 2..=16,
             shape: Shape::Polynomial { degree: 1, leading: 27..=44 },
+        },
+        // The same with signed integers, the second entry negated: two
+        // multiplications of k-bit magnitudes, each with its sign, and the
+        // sum of their products. The signs add a constant; the machine
+        // that shares no closed subterm takes 32k².
+        Growth {
+            name: "integer_vector_dot x x (2 entries)".into(),
+            workload: Workload::new(move |library, input| {
+                let vector = integers(library, input, 2);
+                applied(library.store_mut(), integer_dot, &[vector, vector])
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 2..=16,
+            shape: Shape::Polynomial { degree: 2, leading: 21..=35 },
+        },
+        // Three comparisons of integers of both signs, by turns: the sign
+        // decides two of them, and only the one between two positive
+        // entries compares the k bits of their magnitudes.
+        Growth {
+            name: "integer_vector_argmax x (4 entries)".into(),
+            workload: Workload::new(move |library, input| {
+                let vector = integers(library, input, 4);
+                applied(library.store_mut(), integer_argmax, &[vector])
+            }),
+            patterns: ANY_ENTRIES.to_vec(),
+            sizes: 2..=16,
+            shape: Shape::Polynomial { degree: 1, leading: 10..=16 },
         },
     ]
 }

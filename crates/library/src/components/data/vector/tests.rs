@@ -8,11 +8,11 @@ use crate::cost::law::{Input, Pattern};
 use crate::cost::{MeasureOptions, measure_with};
 use crate::encoding::Encoding;
 use crate::library::{EvaluateError, Library};
-use crate::number::Natural;
+use crate::number::{Integer, Natural};
 use crate::reference::Specified;
 use crate::testing::{FUEL, agrees, assert_agrees, naturals};
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, Church, List, Typed, Vector};
+use crate::typed::{Boolean, Church, List, Signed, Typed, Vector};
 use crate::{DecodeError, Found};
 
 /// The beta-steps of a term on the machine.
@@ -186,6 +186,22 @@ fn argmax_finds_the_first_greatest_entry() {
 }
 
 #[test]
+fn signed_integers_have_a_dot_product_and_an_argmax() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let vectors = components.data.vector;
+    let store = library.store_mut();
+    let left = [3, -2, 5].map(Integer::from);
+    let right = [-4, 1, 2].map(Integer::from);
+    let product = vectors.integer_dot().apply_to(left, store).apply_to(right, store);
+    let position = vectors.integer_argmax().apply_to([-5, -1, -3, -1].map(Integer::from), store);
+    // -12 - 2 + 10.
+    assert_eq!(*product.reference().unwrap(), -4);
+    assert_eq!(*position.reference().unwrap(), 1);
+    assert_agrees(&mut library, &product);
+    assert_agrees(&mut library, &position);
+}
+
+#[test]
 fn argmax_of_no_entries_is_zero() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let argmax = components.data.vector.church_argmax::<0>().apply_to([], library.store_mut());
@@ -260,6 +276,22 @@ fn a_vector_read_back_at_another_length_is_a_length_error() {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
+    fn products_and_positions_of_integer_vectors_agree_with_their_reference(
+        left in proptest::array::uniform4(-500_i64..500),
+        right in proptest::array::uniform4(-500_i64..500),
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let vectors = components.data.vector;
+        let store = library.store_mut();
+        let left = Specified::<Vector<Signed, 4>>::value(left.map(Integer::from), store);
+        let right = Specified::<Vector<Signed, 4>>::value(right.map(Integer::from), store);
+        let product = vectors.integer_dot().apply(&left, store).apply(&right, store);
+        let position = vectors.integer_argmax().apply(&left, store);
+        agrees(&mut library, &product)?;
+        agrees(&mut library, &position)?;
+    }
 
     #[test]
     fn products_and_positions_of_binary_vectors_agree_with_their_reference(

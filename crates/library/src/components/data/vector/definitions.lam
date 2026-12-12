@@ -38,3 +38,5 @@ church_vector_dot    = vector_dot_with church_add church_multiply church_zero
 binary_vector_dot    = vector_dot_with binary_add binary_multiply binary_zero
 church_vector_argmax = vector_argmax_with church_less
 binary_vector_argmax = vector_argmax_with binary_less
+integer_vector_dot    = vector_dot_with integer_add integer_multiply integer_zero
+integer_vector_argmax = vector_argmax_with integer_less

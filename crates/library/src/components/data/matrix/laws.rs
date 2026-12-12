@@ -13,13 +13,13 @@ use lambda_term::TermId;
 
 use super::Matrices;
 use crate::components::data::vector::laws::{
-    ANY_ENTRIES, applied, booleans, negation, numerals, same, two_numbers,
+    ANY_ENTRIES, applied, booleans, integers, negation, numerals, same, signed_pair, two_numbers,
 };
 use crate::cost::law::{Growth, Input, Pattern, Shape, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, List};
+use crate::typed::{Boolean, List, Signed};
 
 /// The `n × n` matrix of booleans of an input of size `n`: the `n²` bits
 /// of the input's pattern, row by row.
@@ -38,6 +38,14 @@ fn square_of_numerals(library: &mut Library, input: Input) -> TermId {
     <List<List<Binary>>>::encode(&rows, library.store_mut()).term()
 }
 
+/// The `2 × 2` matrix of the [signed pair](signed_pair) of an input,
+/// the positive one on the diagonal and the negative one off it.
+fn square_of_integers(library: &mut Library, input: Input) -> TermId {
+    let [positive, negative] = signed_pair(input);
+    let rows = vec![vec![positive.clone(), negative.clone()], vec![negative, positive]];
+    <List<List<Signed>>>::encode(&rows, library.store_mut()).term()
+}
+
 /// The laws of the group.
 pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
     // The dimensions are the inputs', so the handles are used as bare
@@ -49,6 +57,8 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
     let multiply_with = matrices.multiply_with::<Boolean, 0, 0, 0>().term().term();
     let binary_apply = matrices.binary_apply::<0, 0>().term().term();
     let binary_multiply = matrices.binary_multiply::<0, 0, 0>().term().term();
+    let integer_apply = matrices.integer_apply::<0, 0>().term().term();
+    let integer_multiply = matrices.integer_multiply::<0, 0, 0>().term().term();
     vec![
         // The machine that shares no closed subterm takes 16k².
         Growth {
@@ -136,6 +146,30 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
             workload: Workload::new(move |library, input| {
                 let matrix = square_of_numerals(library, input);
                 applied(library.store_mut(), binary_multiply, &[matrix, matrix])
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 2..=16,
+            shape: Shape::Polynomial { degree: 2, leading: 84..=140 },
+        },
+        // The same with signed integers, the negative ones off the
+        // diagonal: the signs add a constant, and the machine that shares
+        // no closed subterm takes 64k² and 128k² as for the naturals.
+        Growth {
+            name: "integer_matrix_apply x v (2 × 2)".into(),
+            workload: Workload::new(move |library, input| {
+                let matrix = square_of_integers(library, input);
+                let vector = integers(library, input, 2);
+                applied(library.store_mut(), integer_apply, &[matrix, vector])
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 2..=16,
+            shape: Shape::Polynomial { degree: 2, leading: 42..=70 },
+        },
+        Growth {
+            name: "integer_matrix_multiply x x (2 × 2)".into(),
+            workload: Workload::new(move |library, input| {
+                let matrix = square_of_integers(library, input);
+                applied(library.store_mut(), integer_multiply, &[matrix, matrix])
             }),
             patterns: vec![Pattern::Ones],
             sizes: 2..=16,
