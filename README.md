@@ -333,16 +333,16 @@ John Tromp's `nf`, a normaliser in C that is not part of this repository
 (`--nf <path>`), on the same terms with the normal forms compared.
 
 Measured that way on 12 December 2026, on one processor of a rented machine
-with nothing else running (Xeon Platinum 8581C, commit 1711f9d):
+with nothing else running (Xeon Platinum 8581C, commit 067efe4):
 
 | workload                 | beta-steps  |   time | million beta-steps/s | time of `nf` | machine / `nf` |
 |--------------------------|------------:|-------:|---------------------:|-------------:|---------------:|
-| loop/flip 1000000        |   4,111,129 |  30 ms |                  135 |        27 ms |           1.13 |
-| church/fibonacci 18      |   5,740,874 |  42 ms |                  137 |        32 ms |           1.31 |
-| church/factorial 8       |   6,548,165 |  53 ms |                  123 |      crashes |                |
-| scott/fibonacci 23       |   2,504,823 |  22 ms |                  115 |        57 ms |           0.38 |
-| scott/list-sum 400       | 128,652,540 | 755 ms |                  170 |       963 ms |           0.78 |
-| read-back/power-of-two 20 |  1,048,611 |  96 ms |                   11 |       796 ms |           0.12 |
+| loop/flip 1000000        |   4,111,129 |  29 ms |                  142 |        27 ms |           1.07 |
+| church/fibonacci 18      |   5,740,874 |  39 ms |                  148 |        31 ms |           1.25 |
+| church/factorial 8       |   6,548,165 |  51 ms |                  128 |      crashes |                |
+| scott/fibonacci 23       |   2,504,823 |  22 ms |                  116 |        57 ms |           0.38 |
+| scott/list-sum 400       | 128,652,540 | 693 ms |                  186 |       964 ms |           0.72 |
+| read-back/power-of-two 20 |  1,048,611 | 100 ms |                   11 |       790 ms |           0.13 |
 
 Below 1 the machine is the faster of the two. `nf` is a combinator machine
 and its steps are not beta-steps, so only the times compare; its time for
