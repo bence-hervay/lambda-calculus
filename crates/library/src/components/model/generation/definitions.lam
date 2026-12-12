@@ -1,0 +1,52 @@
+-- Generating one token after another. A model of T positions reads a
+-- window of the last T tokens, padded to T; the token it chooses at the
+-- last of them is appended, and the window keeps the last T. Under the
+-- causal mask nothing a real position computes depends on the padding,
+-- and nothing at a padded position is ever computed.
+
+-- The list without as many of its first entries as there are positions.
+_model_drop = fix (λself positions list.
+    positions list (λp ps. list nil (λx xs. self ps xs)))
+
+-- The last entries of a list, as many as there are positions, or all of
+-- them if there are fewer: the list walked behind a lead that starts that
+-- many entries ahead, until the lead runs out.
+_model_last = λpositions list.
+    fix (λself lead rest. lead rest (λx xs. rest nil (λy ys. self xs ys)))
+        (_model_drop positions list)
+        list
+
+-- The window as exactly as many tokens as there are positions: its own,
+-- then `pad` for every position left over.
+_model_padded = λpad. fix (λself positions window. positions nil (λp ps.
+    window (cons pad (self ps nil)) (λtoken rest. cons token (self ps rest))))
+
+-- The token chosen at the last position of the window: the outputs walked
+-- with the window, the last one met kept. The outputs at the padded
+-- positions are never computed.
+_model_chosen = fix (λself chosen window outputs.
+    window chosen (λtoken rest. outputs chosen (λoutput others. self output rest others)))
+
+-- One step of `forward`, a model applied to its scale: the window cut to
+-- its last T tokens and padded to T, the token chosen at the last of them
+-- appended, and the last T kept. An empty window has nothing to continue
+-- and stays empty.
+model_generate_step = λforward weights pad window.
+    weights (λembedding positions blocks unembedding.
+    (λwindow. window nil (λtoken rest.
+        _model_last positions (append window (cons
+            (_model_chosen pad window (forward weights (_model_padded pad positions window)))
+            nil))))
+    (_model_last positions window))
+
+-- `steps` steps from the last T tokens of the prompt. Every window is
+-- evaluated in full before the next step reads it, so that a step leaves
+-- the window behind and nothing else.
+model_generate = λforward weights pad steps prompt.
+    weights (λembedding positions blocks unembedding.
+    loop_repeat_strict (force_list force_binary) steps
+        (model_generate_step forward weights pad)
+        (_model_last positions prompt))
+
+model_generate_hard       = λs. model_generate (model_forward_causal_hard s)
+model_generate_normalised = λs. model_generate (model_forward_causal_normalised s)

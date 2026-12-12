@@ -38,6 +38,7 @@
 //! | [`model`]     | [`layer`](model::layer)           | [`Layers`]         | embedding, linear maps, rectifier, residual sum, unembedding |
 //! |               | [`attention`](model::attention)   | [`Attention`]      | one head of attention and its rules of selection |
 //! |               | [`transformer`](model::transformer) | [`Transformers`] | a whole model from tokens to tokens, its weights as one value |
+//! |               | [`generation`](model::generation) | [`Generation`]     | a model generating one token after another, in a window |
 //!
 //! [`Components::load`] loads every group but the generated one into a
 //! library, each after the groups whose definitions it mentions, and
@@ -146,6 +147,7 @@ pub use self::logic::boolean::Booleans;
 pub use self::logic::comparison::Comparisons;
 pub use self::model::ModelFamily;
 pub use self::model::attention::{Attention, Head, HeadWeights, Selection};
+pub use self::model::generation::{ForwardPass, Generation, Generator};
 pub use self::model::layer::Layers;
 pub use self::model::transformer::{
     Block, BlockWeights, FeedForward, FeedForwardWeights, SelectionRule, Transformer, Transformers,

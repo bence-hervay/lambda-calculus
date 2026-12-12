@@ -4,7 +4,8 @@
 //! rectifier and the residual sum, and the token chosen on the way out;
 //! [`attention`] has one head of attention with its rules of selection;
 //! [`transformer`] puts them together into a model whose weights are one
-//! value, and has two models with weights written by hand.
+//! value, and has three models with weights written by hand;
+//! [`generation`] runs a model one token after another.
 //! Every name starts with `model`.
 //!
 //! Numbers are [`Fixed`](crate::Fixed) of one scale throughout, and every
@@ -13,6 +14,7 @@
 //! rounding on [`Integer`](crate::Integer)s, and is checked against it.
 
 pub mod attention;
+pub mod generation;
 pub mod layer;
 mod record;
 pub mod transformer;
@@ -26,5 +28,7 @@ crate::component_family! {
         attention: attention::Attention,
         /// A whole model, from tokens to tokens.
         transformer: transformer::Transformers,
+        /// A model generating one token after another.
+        generation: generation::Generation,
     }
 }

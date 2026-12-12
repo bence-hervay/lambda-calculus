@@ -146,7 +146,10 @@ impl<const V: usize, const T: usize, const D: usize, const K: usize, const H: us
 
 /// One of the rules of the [attention group](crate::Attention), as a
 /// native function.
-pub(super) fn rule<const D: usize>(rule: SelectionRule, scale: u64) -> impl Rule<D> {
+pub(in crate::components::model) fn rule<const D: usize>(
+    rule: SelectionRule,
+    scale: u64,
+) -> impl Rule<D> {
     move |scores: &[Integer], values: &[[Integer; D]]| {
         Ok(match rule {
             SelectionRule::Hard => select_hard(scores, values),

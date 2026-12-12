@@ -72,10 +72,30 @@ fn the_indirection_model_follows_every_pointer() {
 }
 
 #[test]
+fn the_period_model_repeats_every_third_token() {
+    assert_does_its_task(Demonstration::Period);
+}
+
+#[test]
+fn the_period_model_is_the_same_with_the_causal_mask() {
+    let weights = Demonstration::Period.weights();
+    for rule in SelectionRule::ALL {
+        for input in Demonstration::inputs() {
+            assert_eq!(
+                weights.forward_causal::<DEMONSTRATION_SCALE>(rule, &input),
+                Demonstration::Period.task(&input),
+                "{rule}, {input:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_tasks_mean_what_their_names_say() {
     let input = tokens([2, 0, 3, 3]);
     assert_eq!(Demonstration::Reversal.task(&input), tokens([3, 3, 0, 2]));
     assert_eq!(Demonstration::Indirection.task(&input), tokens([3, 2, 3, 3]));
+    assert_eq!(Demonstration::Period.task(&input), tokens([2, 0, 2, 0]));
     assert_eq!(Demonstration::inputs().count(), 256);
     assert_eq!(Demonstration::inputs().nth(27), Some(tokens([0, 1, 2, 3])));
     assert_eq!("indirection".parse(), Ok(Demonstration::Indirection));

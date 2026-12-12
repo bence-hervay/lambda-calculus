@@ -91,6 +91,7 @@ pub use components::{
 pub use components::{ControlFamily, Forces, Loops};
 pub use components::{Escapes, Statements};
 pub use components::{FixedPoint, FractionFamily, IntegerFamily, SignedIntegers};
+pub use components::{ForwardPass, Generation, Generator};
 pub use components::{Matrices, Vectors};
 pub use cost::{CostError, Measurement};
 pub use encoding::{DecodeError, DecodeStep, Encoding, Found};

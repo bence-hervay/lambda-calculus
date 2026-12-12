@@ -20,10 +20,10 @@
 //! position does not depend on the tokens after it: what a decoder that
 //! generates one token after another needs.
 //!
-//! [`reversal`] and [`indirection`] are models whose weights are written
-//! by hand, each checked on every input of its task under both rules. The
-//! example `model_term` writes either as one closed term in binary lambda
-//! calculus, alone or applied to tokens.
+//! [`reversal`], [`indirection`] and [`period`] are models whose weights
+//! are written by hand, each checked on every input of its task under both
+//! rules. The example `model_term` writes any of them as one closed term
+//! in binary lambda calculus, alone or applied to tokens.
 //!
 //! ```
 //! use lambda_library::components::model::transformer::{DEMONSTRATION_SCALE, reversal};
@@ -121,8 +121,8 @@
 //! part of the term's type.
 
 mod demonstration;
-mod laws;
-mod native;
+pub(in crate::components::model) mod laws;
+pub(in crate::components::model) mod native;
 mod parts;
 #[cfg(test)]
 mod tests;
@@ -130,7 +130,7 @@ mod weights;
 
 pub use self::demonstration::{
     DEMONSTRATION_SCALE, Demonstration, DemonstrationModel, DemonstrationWeights, indirection,
-    reversal,
+    period, reversal,
 };
 pub use self::native::SelectionRule;
 pub use self::parts::{Part, PartCost, PassCosts};

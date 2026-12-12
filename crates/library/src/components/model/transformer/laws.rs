@@ -19,7 +19,7 @@ use crate::typed::number::Binary;
 use crate::typed::{Church, List, Signed};
 
 /// The bits of every weight of the models whose shape grows.
-pub(super) const DENSE_BITS: u64 = 4;
+pub(in crate::components::model) const DENSE_BITS: u64 = 4;
 
 /// The width of the models whose bits grow.
 pub(super) const DENSE_WIDTH: u64 = 4;
@@ -132,7 +132,7 @@ pub(super) fn dense_weights<const N: usize>(bits: u64, pattern: Pattern) -> Weig
 
 /// The tokens a dense model of width `width` is run on: 0, 1, …,
 /// `width − 1`.
-pub(super) fn dense_tokens(width: u64) -> Vec<Natural> {
+pub(in crate::components::model) fn dense_tokens(width: u64) -> Vec<Natural> {
     (0..width).map(Natural::from).collect()
 }
 
@@ -140,7 +140,12 @@ pub(super) fn dense_tokens(width: u64) -> Vec<Natural> {
 /// (tokens, positions, the width of a position, of a key and of the hidden
 /// layer), with dense weights of `bits` bits at the scale `bits`, so that
 /// every weight lies between −1 and 1.
-fn dense_model(store: &mut TermStore, width: u64, bits: u64, pattern: Pattern) -> TermId {
+pub(in crate::components::model) fn dense_model(
+    store: &mut TermStore,
+    width: u64,
+    bits: u64,
+    pattern: Pattern,
+) -> TermId {
     let mut draws = Draws::new(pattern, width, bits);
     let mut matrix = |store: &mut TermStore, rows: u64, columns: u64| {
         <List<List<Signed>>>::encode(&draws.matrix(rows, columns), store).term()
@@ -196,7 +201,7 @@ pub(super) fn by_bits(library: &mut Library, input: Input) -> TermId {
 /// pattern gives a number of eight bits, two to a token, the least
 /// significant first. `ones` gives 3 3 3 3, `power` 0 0 0 2 and
 /// `alternating` 2 2 2 2.
-fn pattern_tokens(pattern: Pattern) -> [Natural; 4] {
+pub(in crate::components::model) fn pattern_tokens(pattern: Pattern) -> [Natural; 4] {
     let bits = pattern.bits(8);
     std::array::from_fn(|position| {
         Natural::from(u64::from(bits[2 * position]) + 2 * u64::from(bits[2 * position + 1]))
@@ -208,7 +213,8 @@ fn pattern_tokens(pattern: Pattern) -> [Natural; 4] {
 const TOKEN_PATTERNS: [Pattern; 3] = [Pattern::Ones, Pattern::Power, Pattern::Alternating];
 
 /// The patterns of the dense models: two draws of random weights.
-const DENSE_PATTERNS: [Pattern; 2] = [Pattern::Random(Seed(1)), Pattern::Random(Seed(2))];
+pub(in crate::components::model) const DENSE_PATTERNS: [Pattern; 2] =
+    [Pattern::Random(Seed(1)), Pattern::Random(Seed(2))];
 
 /// `model_forward_hard` on the demonstration with its block stacked as
 /// many times as the size says, on the tokens the pattern gives.

@@ -1,7 +1,7 @@
 //! Models whose weights are written by hand, for tasks one head of hard
 //! attention solves.
 //!
-//! Both have the same shape, [`DemonstrationWeights`]: four tokens, four
+//! All three have the same shape, [`DemonstrationWeights`]: four tokens, four
 //! positions, keys of width four, hidden layers of width four and one
 //! block, at the scale [`DEMONSTRATION_SCALE`], where one is
 //! `ONE` = 2² = 4. A position of width twelve has three blocks of four
@@ -126,6 +126,33 @@ pub fn indirection() -> DemonstrationWeights {
     demonstration(rows(|entry| vec![TOKEN + entry]), keys_by_position())
 }
 
+/// Repeats every third token: position `i` outputs the token two
+/// positions before it, and the first two positions their own.
+///
+/// The query of position `i` is position `i − 2`, one-hot, and that of
+/// the first two positions is their own: query entry `k` reads the
+/// entries `POSITION + k` and `POSITION + k + 2` for `k` below 2, and
+/// nothing above. The key of position `j` is `j`, one-hot. So position `i`
+/// scores `ONE²` against the position it copies and zero against all
+/// others, and never against a position after it: the model is the same
+/// with the causal mask and without.
+///
+/// What the last position outputs is the token after the sequence of a
+/// sequence that repeats every three tokens. Run one token after another,
+/// so that every token it chooses is appended
+/// ([`generation`](crate::components::model::generation)), the model
+/// continues the last three tokens of its prompt for ever.
+#[must_use]
+pub fn period() -> DemonstrationWeights {
+    let query =
+        rows(
+            |entry| {
+                if entry < 2 { vec![POSITION + entry, POSITION + entry + 2] } else { Vec::new() }
+            },
+        );
+    demonstration(query, keys_by_position())
+}
+
 /// A task with hand-written weights, as the command line names it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Demonstration {
@@ -133,12 +160,15 @@ pub enum Demonstration {
     Reversal,
     /// [`indirection`].
     Indirection,
+    /// [`period`].
+    Period,
 }
 
 named_option! {
     Demonstration: "demonstration" {
         Reversal => "reversal",
         Indirection => "indirection",
+        Period => "period",
     }
 }
 
@@ -149,6 +179,7 @@ impl Demonstration {
         match self {
             Self::Reversal => reversal(),
             Self::Indirection => indirection(),
+            Self::Period => period(),
         }
     }
 
@@ -164,6 +195,9 @@ impl Demonstration {
             Self::Indirection => tokens.clone().map(|token| {
                 let position = usize::try_from(&token).ok().filter(|&position| position < 4);
                 tokens[position.expect("a token names one of the four positions")].clone()
+            }),
+            Self::Period => std::array::from_fn(|position| {
+                tokens[if position < 2 { position } else { position - 2 }].clone()
             }),
         }
     }

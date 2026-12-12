@@ -250,3 +250,5 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `model_forward_hard (indirection with its block k times) tokens` | ones(k) | 2 to 6 | 32264k - 1519 | 68566k - 3215 | 4266k - 57 | 0 |
 | `model_forward_hard (indirection with its block k times) tokens` | power(k) | 2 to 6 | 35282k - 3419 | 74942k - 7272 | 4616k - 255 | 0 |
 | `model_forward_hard (indirection with its block k times) tokens` | alternating(k) | 2 to 6 | 32268k - 1541 | 68570k - 3268 | 4266k - 58 | 0 |
+| `model_generate_hard s period 0 n tokens` | ones(k) | 1 to 8 | 16326k + 223 | - | 2365k + 96 | 0 |
+| `model_generate_hard s period 0 n tokens` | alternating(k) | 1 to 8 | 16318k + 221 | - | 2365k + 95 | 0 |
