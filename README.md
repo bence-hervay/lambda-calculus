@@ -222,8 +222,8 @@ until it is read, and `--only native` or `--only term` runs one of the two.
 `program print` writes a program back as the library writes programs, and
 `program term` writes the compiled term (with `--applied a=1071 b=462`, the
 term applied to its starting store: 1,863 nodes and 4,584 bits of binary
-lambda calculus here) in any format, for the other commands to reduce, measure or draw. The
-library's own programs are in
+lambda calculus here) in any format, for the other commands to reduce,
+measure or draw. The library's own programs are in
 [crates/library/src/components/control/imperative/programs](crates/library/src/components/control/imperative/programs).
 
 ### Exit status
@@ -266,7 +266,7 @@ The component library holds closed lambda terms with types, in families:
 | `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product over naturals, integers and fixed point; tries, tables keyed by binary numerals |
 | `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
 | `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict; statements with sequence, `if` and `while`; blocks that can be left early; stores of variables; a small imperative language over them, written as text, compiled to one term and checked against a native interpreter; a counter machine and a stack machine, as threaded code and as instruction lists |
-| `model`     | a transformer as one term: embedding through a trie, linear maps, rectifier, residual sums, unembedding by argmax; heads of attention with a hard or a normalised rule; a model of any number of blocks whose weights are one value, and two with weights written by hand (reversal, indirection) |
+| `model`     | a transformer as one term: embedding through a trie, linear maps, rectifier, residual sums, unembedding by argmax; heads of attention with a hard or a normalised rule, masked causally or not; a model of any number of blocks whose weights are one value; generation of one token after another on a strict loop; three models with weights written by hand (reversal, indirection, period) |
 
 Each component is defined in a `.lam` file next to a native reference it is
 tested against, and its cost is stated as a law that the tests hold: adding
@@ -287,18 +287,26 @@ included, is one closed lambda term from token ids to token ids.
 
 ```sh
 cargo run -q -p lambda-library --example model_term -- reversal 3 1 2 0 > applied.blc
-lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 34,735 beta-steps
+lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 34,736 beta-steps
 cargo run -q -p lambda-library --example model_term -- reversal > model.blc
 lambda diagram --from blc --file model.blc --output model.png
 ```
 
-The reversing model is 5,161 nodes as a tree and 45,833 bits of binary lambda
+The reversing model is 5,164 nodes as a tree and 45,844 bits of binary lambda
 calculus, and a block of width 8 with dense random 4-bit weights takes
-878,628 beta-steps a pass, 97% of them in its eight matrix products. It has
+878,629 beta-steps a pass, 97% of them in its eight matrix products. It has
 no softmax and no layer norm: attention selects with an argmax, or with
 positive parts normalised by their sum, so that every number is an exact
 fixed-point integer and the term agrees with a native forward pass on every
 input.
+
+Under a causal mask a model also generates: `model_generate_hard` runs it on
+a window of its last tokens, appends the token it chooses and shifts, on a
+strict loop. A third model with weights by hand copies the token two
+positions back, so generating continues a sequence of period three: from
+`1 2 3` five steps give the window `2 3 1 2`, in 80,453 beta-steps, about
+16,300 a step, with at most about 1,400 objects alive however many steps it
+runs.
 
 ## Benchmarks
 
