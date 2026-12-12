@@ -126,20 +126,20 @@ height      21
 
 ```console
 $ lambda measure --library binary_add
-tree nodes         276
-graph nodes        86
-variables          89
-height             28
+tree nodes         4230
+graph nodes        119
+variables          1412
+height             36
 free depth         0
 normal form        no
-named bytes        618
-de bruijn 0 bytes  594
-de bruijn 1 bytes  594
-blc bits           679
-blc bytes          85
-diagram width      355
-diagram height     57
-diagram segments   397
+named bytes        9221
+de bruijn 0 bytes  8804
+de bruijn 1 bytes  8804
+blc bits           11493
+blc bytes          1437
+diagram width      5647
+diagram height     73
+diagram segments   6254
 ```
 
 With `--reduce` the term is also reduced on every engine and each run's counts
@@ -166,10 +166,10 @@ total         68      68       0           0
 
 `library costs` measures arithmetic on Church and on binary numerals in
 beta-steps, and `library laws` lists the laws those costs are held to by the
-tests (`binary_add x x`: a polynomial of degree 1 in the number of bits, with
-a leading coefficient of 12 to 20). `library show --linked` writes a component
-with each definition it uses bound once by a λ instead of copied in:
-`binary_add` is 353 bytes that way and 619 copied in. `corpus run` checks an
+tests (`binary_add x x (2k bits)`: a polynomial of degree 1 in the pairs of
+bits, with a leading coefficient of 17 to 27). `library show --linked` writes
+a component with each definition it uses bound once by a λ instead of copied
+in: `binary_add` is 1,324 bytes that way and 9,222 copied in. `corpus run` checks an
 engine against terms with known normal forms (289 written for this repository
 and 1,197 taken from elsewhere; see [corpus/README.md](corpus/README.md)).
 
@@ -270,9 +270,10 @@ The component library holds closed lambda terms with types, in families:
 
 Each component is defined in a `.lam` file next to a native reference it is
 tested against, and its cost is stated as a law that the tests hold: adding
-two binary numerals of `k` bits takes `16k + 18` beta-steps, multiplying them
-about `5k²` on random numbers and `34k + 54` when the first is all ones, a
-`while` loop 2 beta-steps a round over its body,
+two binary numerals of `k` bits takes `11k + 17` beta-steps for an even `k`
+(it walks two bits a step, and the carry is the function it calls next),
+multiplying them about `4k²` on random numbers and `29k + 50` when the first
+is `k` ones, a `while` loop 2 beta-steps a round over its body,
 and the product of two `n × n` matrices `10n³ + 25n² + 28n + 26` beta-steps
 besides its `n³` multiplications and additions. That is how the library shows
 that binary arithmetic takes time in the length of a number where Church
@@ -287,14 +288,14 @@ included, is one closed lambda term from token ids to token ids.
 
 ```sh
 cargo run -q -p lambda-library --example model_term -- reversal 3 1 2 0 > applied.blc
-lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 34,736 beta-steps
+lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 26,318 beta-steps
 cargo run -q -p lambda-library --example model_term -- reversal > model.blc
 lambda diagram --from blc --file model.blc --output model.png
 ```
 
-The reversing model is 5,164 nodes as a tree and 45,844 bits of binary lambda
+The reversing model is 8,258 nodes as a tree and 64,344 bits of binary lambda
 calculus, and a block of width 8 with dense random 4-bit weights takes
-878,629 beta-steps a pass, 97% of them in its eight matrix products. It has
+689,762 beta-steps a pass, 97% of them in its eight matrix products. It has
 no softmax and no layer norm: attention selects with an argmax, or with
 positive parts normalised by their sum, so that every number is an exact
 fixed-point integer and the term agrees with a native forward pass on every
@@ -304,8 +305,8 @@ Under a causal mask a model also generates: `model_generate_hard` runs it on
 a window of its last tokens, appends the token it chooses and shifts, on a
 strict loop. A third model with weights by hand copies the token two
 positions back, so generating continues a sequence of period three: from
-`1 2 3` five steps give the window `2 3 1 2`, in 80,453 beta-steps, about
-16,300 a step, with at most about 1,400 objects alive however many steps it
+`1 2 3` five steps give the window `2 3 1 2`, in 64,014 beta-steps, about
+13,000 a step, with at most about 1,400 objects alive however many steps it
 runs.
 
 ## Benchmarks
