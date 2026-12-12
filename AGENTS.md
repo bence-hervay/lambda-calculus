@@ -182,7 +182,11 @@ cargo fmt --all
   regenerated with a reason, like the cost table
   (`cargo run -p lambda-library --example cost_table closed-forms`). A
   sharing pair asserts work the machine repeats today, and is meant to fail
-  the day the machine learns to share it.
+  the day the machine learns to share it. A law names its unit (beta-steps,
+  instructions, thunks or peak survivors) and carries the machine options it
+  is measured with, so memory is stated as a law too. Survivors are seen
+  only when the machine collects, so a memory law is a bound, not an exact
+  polynomial, and it fixes its own collection policy.
 * Inside `lambda-library`, components live under `components/<family>/<group>`.
   A new group is its own directory plus two lines in its family's module; a
   new family is one module, one line in `components/standard.rs` and its

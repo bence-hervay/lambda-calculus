@@ -211,7 +211,8 @@ The component library holds closed lambda terms with types, in families:
 | `natural`   | Church numerals; binary numerals with add, subtract, multiply, divide, power, gcd, shifts and bitwise operations |
 | `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts |
 | `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product |
-| `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict |
+| `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
+| `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict; statements with sequence, `if` and `while`; blocks that can be left early; stores of variables |
 
 Each component is defined in a `.lam` file next to a native reference it is
 tested against, and its cost is stated as a law that the tests hold: adding
@@ -220,7 +221,10 @@ two binary numerals of `k` bits takes `16k + 18` beta-steps, multiplying them
 and the product of two `n × n` matrices `10n³ + 25n² + 28n + 26` beta-steps
 besides its `n³` multiplications and additions. That is how the library shows
 that binary arithmetic takes time in the length of a number where Church
-arithmetic takes time in its value.
+arithmetic takes time in its value. A law names its unit, so memory is stated
+the same way: a strict loop keeps 24 objects alive however long it runs, and
+the lazy one a number that grows with its rounds. `lambda library laws` lists
+them all.
 
 ## Benchmarks
 
