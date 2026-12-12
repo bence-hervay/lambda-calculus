@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::measure::{MeasureOptions, Repetitions, SizeChoice};
+use crate::measure::{MachineMemory, MeasureOptions, Repetitions, SizeChoice};
 use crate::report::Format;
 use crate::workload::Size;
 
@@ -133,7 +133,7 @@ impl std::error::Error for ArgumentError {}
 
 /// The options of the command, with what each takes and does. The usage
 /// text is printed from this list, so it cannot fall behind the parser.
-pub(super) const OPTIONS: [(&str, &str, &str); 18] = [
+pub(super) const OPTIONS: [(&str, &str, &str); 19] = [
     ("--list", "", "list the selected workloads instead of measuring them"),
     ("--filter", "<text>", "select the workloads whose name contains <text>; may be repeated"),
     ("--quick", "", "run each workload once at its quick size: a check, not a measurement"),
@@ -148,6 +148,11 @@ pub(super) const OPTIONS: [(&str, &str, &str); 18] = [
     ("--markdown", "<path>", "also write the report as Markdown to <path>"),
     ("--collection-minimum", "<n>", "machine: no collection below <n> heap objects"),
     ("--collection-growth", "<n>", "machine: collect at <n> times the survivors, at least 2"),
+    (
+        "--machine-memory",
+        "<name>",
+        "machine: `fresh` for every run (default) or `kept` for all of a workload's runs",
+    ),
     ("--before", "<path>", "measure nothing: compare the JSON report <path> with those of --after"),
     (
         "--after",
@@ -185,6 +190,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
     let mut files = Vec::new();
     let mut collection_minimum = None;
     let mut collection_growth = None;
+    let mut machine_memory = None;
     let mut before = Vec::new();
     let mut after = Vec::new();
     let mut reference = None;
@@ -233,6 +239,14 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
             "--collection-growth" => {
                 let option = "--collection-growth";
                 collection_growth = Some(number(option, &value(option)?, 2)?);
+            }
+            "--machine-memory" => {
+                let name = value("--machine-memory")?;
+                machine_memory = Some(name.parse().map_err(|_| ArgumentError::InvalidValue {
+                    option: "--machine-memory",
+                    value: name,
+                    expected: format!("one of {}", machine_memory_names()),
+                })?);
             }
             "--before" => before.push(PathBuf::from(value("--before")?)),
             "--after" => after.push(PathBuf::from(value("--after")?)),
@@ -296,6 +310,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
     let collection = &mut options.machine.collection;
     collection.minimum_objects = collection_minimum.unwrap_or(collection.minimum_objects);
     collection.growth_factor = collection_growth.unwrap_or(collection.growth_factor);
+    options.machine_memory = machine_memory.unwrap_or(options.machine_memory);
     Ok(match reference {
         Some(reference) => {
             Command::Reference(ReferenceCommand { reference, filters, options, format, files })
@@ -307,6 +322,12 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
 /// The names of the formats, for messages.
 pub(super) fn format_names() -> String {
     let names: Vec<&str> = Format::ALL.iter().map(|format| format.name()).collect();
+    names.join(", ")
+}
+
+/// The names of the choices of the machine's memory, for messages.
+fn machine_memory_names() -> String {
+    let names: Vec<&str> = MachineMemory::ALL.iter().map(|memory| memory.name()).collect();
     names.join(", ")
 }
 
@@ -378,6 +399,8 @@ mod tests {
             "4096",
             "--collection-growth",
             "2",
+            "--machine-memory",
+            "kept",
         ]);
         assert_eq!(command.filters, ["church", "scott/"]);
         assert_eq!(command.options.size, SizeChoice::Fixed(Size::new(12)));
@@ -394,6 +417,17 @@ mod tests {
         );
         assert_eq!(command.options.machine.collection.minimum_objects, 4096);
         assert_eq!(command.options.machine.collection.growth_factor, 2);
+        assert_eq!(command.options.machine_memory, MachineMemory::Kept);
+    }
+
+    #[test]
+    fn a_fresh_machine_for_every_run_is_the_default() {
+        assert_eq!(run(&[]).options.machine_memory, MachineMemory::Fresh);
+        assert_eq!(run(&["--quick"]).options.machine_memory, MachineMemory::Fresh);
+        assert_eq!(
+            run(&["--machine-memory", "fresh"]).options.machine_memory,
+            MachineMemory::Fresh
+        );
     }
 
     #[test]
@@ -476,6 +510,7 @@ mod tests {
             vec!["--minimum-time", "3"],
             vec!["--collection-minimum", "3"],
             vec!["--collection-growth", "3"],
+            vec!["--machine-memory", "kept"],
         ];
         for options in measuring {
             let mut arguments = vec!["--before", "a.json"];
@@ -492,7 +527,7 @@ mod tests {
         // its own.
         let shared =
             ["--filter", "--format", "--json", "--markdown", "--help", "--before", "--after"];
-        assert_eq!(OPTIONS.len(), 10 + shared.len() + 1);
+        assert_eq!(OPTIONS.len(), 11 + shared.len() + 1);
         assert_eq!(
             parsed(&["--before", "a.json", "--after", "b.json", "--reference", "nf"]),
             Err(ArgumentError::Conflict { first: "--before", second: "--reference" })
@@ -601,6 +636,7 @@ mod tests {
             ("--collection-minimum", "99999999999999999999999".to_owned())
         );
         assert_eq!(invalid(&["--format", "yaml"]), ("--format", "yaml".to_owned()));
+        assert_eq!(invalid(&["--machine-memory", "warm"]), ("--machine-memory", "warm".to_owned()));
 
         let error = parsed(&["--repetitions", "0"]).unwrap_err();
         assert_eq!(
@@ -609,6 +645,8 @@ mod tests {
         );
         let error = parsed(&["--format", "yaml"]).unwrap_err();
         assert_eq!(error.to_string(), "`--format` takes one of table, json, markdown, not `yaml`");
+        let error = parsed(&["--machine-memory", "warm"]).unwrap_err();
+        assert_eq!(error.to_string(), "`--machine-memory` takes one of fresh, kept, not `warm`");
     }
 
     #[test]

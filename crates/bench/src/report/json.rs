@@ -82,6 +82,7 @@ pub(super) fn conditions(conditions: &Conditions) -> String {
                     options.machine.collection.minimum_objects.to_string(),
                 ),
                 ("collection_growth_factor", options.machine.collection.growth_factor.to_string()),
+                ("memory", string(options.machine_memory.name())),
             ]),
         ),
         ("processor", processor.as_deref().map_or_else(null, string)),

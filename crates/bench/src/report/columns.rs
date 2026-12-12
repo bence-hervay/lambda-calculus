@@ -151,8 +151,9 @@ pub(super) const LEGEND: [&str; 8] = [
     "Every workload runs on the machine, except those named normal-order, which run on the \
      stepper.",
     "Timed: the engine's run on a term that is already in a store. For the machine that is \
-     compiling the term, evaluating it, reading the normal form back and freeing the heap. \
-     Building the term, copying the store and checking the result are not timed.",
+     compiling the term, evaluating it, reading the normal form back and, if its memory is \
+     fresh, freeing the heap. Building the term, copying the store and checking the result \
+     are not timed.",
     "A repetition makes `rounds` passes over the workload's terms and its time is their mean. \
      `min` and `median` are over the repetitions, `spread` is (max - min) / min, and `!` marks \
      a spread above 10%: quote such a row with its spread or measure it again.",

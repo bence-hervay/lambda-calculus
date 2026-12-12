@@ -281,6 +281,7 @@ fn a_report_read_back_from_its_json_is_the_report_that_was_written() {
     assert_eq!(value("repetitions"), Some("3"));
     assert_eq!(value("quiet_repetitions"), Some("-"));
     assert_eq!(value("machine.collection_growth_factor"), Some("3"));
+    assert_eq!(value("machine.memory"), Some("fresh"));
     assert_eq!(value("processor"), Some("Example \"Fast\" Processor"));
     assert_eq!(value("load_average_after"), Some("1.00, 0.50, 0.25"));
 

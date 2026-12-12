@@ -9,8 +9,8 @@ use lambda_reduce::machine::CollectionPolicy;
 
 use super::*;
 use crate::measure::{
-    Conditions, Counter, Counts, Disturbance, Entry, Failure, LoadAverage, MeasureOptions,
-    Measurement, Profile, Repetitions, SizeChoice, Times,
+    Conditions, Counter, Counts, Disturbance, Entry, Failure, LoadAverage, MachineMemory,
+    MeasureOptions, Measurement, Profile, Repetitions, SizeChoice, Times,
 };
 use crate::workload::{Engine, Family, Mismatch, Size};
 
@@ -92,6 +92,7 @@ pub(crate) fn sample() -> Report {
                     share_closed_subterms: true,
                     collection: CollectionPolicy { minimum_objects: 1 << 20, growth_factor: 3 },
                 },
+                machine_memory: MachineMemory::Fresh,
             },
             processor: Some("Example \"Fast\" Processor".to_owned()),
             logical_processors: Some(2),
@@ -179,6 +180,7 @@ Build: release.
 Sizes: each workload's own.
 Repetitions: 3 timed after 1 to warm up, each at least 10 ms long, on one thread.
 Machine: closed subterms shared; first collection at 1,048,576 objects, then at 3 times the survivors.
+Machine memory: fresh, a new machine for every run.
 Processor: Example \"Fast\" Processor (2 logical processors).
 Load average over 1, 5 and 15 minutes: 0.50 0.25 0.12 before, 1.00 0.50 0.25 after.
 
@@ -204,12 +206,17 @@ fn the_conditions_say_what_differs_from_a_full_release_run() {
     report.conditions.profile = Profile::Debug;
     report.conditions.options.size = SizeChoice::Quick;
     report.conditions.options.machine.share_closed_subterms = false;
+    report.conditions.options.machine_memory = MachineMemory::Kept;
     report.conditions.processor = None;
     report.conditions.load_after = None;
     let text = render(&report, Format::Table);
     assert!(text.starts_with("Build: DEBUG. "), "{text}");
     assert!(text.contains("\nSizes: each workload's quick size.\n"), "{text}");
     assert!(text.contains("\nMachine: closed subterms not shared; "), "{text}");
+    let kept =
+        "\nMachine memory: kept, one machine for every run of a workload, warm-up included.\n";
+    assert!(text.contains(kept), "{text}");
+    assert!(render(&report, Format::Json).contains("\"memory\": \"kept\""));
     assert!(!text.contains("Processor"), "{text}");
     assert!(text.contains("\nLoad average over 1, 5 and 15 minutes: 0.50 0.25 0.12 before.\n"));
 
@@ -262,7 +269,8 @@ fn json_has_every_number_of_the_report() {
     "machine": {
       "share_closed_subterms": true,
       "collection_minimum_objects": 1048576,
-      "collection_growth_factor": 3
+      "collection_growth_factor": 3,
+      "memory": "fresh"
     },
     "processor": "Example \"Fast\" Processor",
     "logical_processors": 2,

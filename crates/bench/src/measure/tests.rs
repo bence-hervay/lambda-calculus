@@ -263,6 +263,30 @@ fn the_machine_is_configured_as_the_options_say() {
 }
 
 #[test]
+fn a_machine_that_keeps_its_memory_counts_what_fresh_ones_count() {
+    // Collected often, so that every run but the very first starts on
+    // memory an earlier one left behind.
+    let mut options = fast();
+    options.size = SizeChoice::Fixed(Size::new(10));
+    options.machine.collection = CollectionPolicy::STRESS;
+    let workloads =
+        [church::fibonacci::workload(), addition(Engine::NormalOrder, 13, Fuel::UNLIMITED)];
+    for workload in &workloads {
+        let counts = |machine_memory| {
+            let entry = measure_with(workload, MeasureOptions { machine_memory, ..options });
+            let measurement = entry.outcome.unwrap_or_else(|failure| panic!("{failure}"));
+            assert_eq!(measurement.times.samples().len(), 3);
+            measurement.counts
+        };
+        let fresh = counts(MachineMemory::Fresh);
+        assert_eq!(counts(MachineMemory::Kept), fresh, "{}", workload.name);
+        if workload.engine == Engine::Machine {
+            assert!(fresh.get(Counter::Collections) > Some(10));
+        }
+    }
+}
+
+#[test]
 fn a_report_has_an_entry_per_workload_in_order_and_knows_its_failures() {
     let workloads = [
         addition(Engine::Machine, 7, Fuel::UNLIMITED),

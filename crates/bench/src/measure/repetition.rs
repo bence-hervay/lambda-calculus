@@ -2,11 +2,11 @@
 
 use std::time::{Duration, Instant};
 
-use lambda_reduce::machine::Normalizer;
-use lambda_reduce::{MachineOptions, Reducer, Reduction, Stepper, Strategy};
+use lambda_reduce::machine::{Machine, Normalizer, normalize_with};
+use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, Reducer, Reduction, Stepper, Strategy};
 use lambda_term::{TermId, TermStore};
 
-use super::{Counts, Failure, memory};
+use super::{Counts, Failure, MachineMemory, memory};
 use crate::workload::{Engine, Problem};
 
 /// What one pass over the terms of a workload took.
@@ -31,12 +31,46 @@ pub(super) enum Watch {
     PageFaults,
 }
 
+/// The machine a workload's runs are made on.
+pub(super) struct Machines {
+    options: MachineOptions,
+    /// The normalizer of every run, if the machine's memory is kept.
+    kept: Option<Normalizer>,
+}
+
+impl Machines {
+    pub(super) fn new(options: MachineOptions, memory: MachineMemory) -> Self {
+        let kept = match memory {
+            MachineMemory::Fresh => None,
+            MachineMemory::Kept => Some(Normalizer::new(options)),
+        };
+        Self { options, kept }
+    }
+}
+
+/// A machine made for one run and dropped at its end, inside the time.
+struct FreshMachine(MachineOptions);
+
+impl Reducer for FreshMachine {
+    type Metrics = MachineMetrics;
+    type Paused = Machine;
+
+    fn reduce(
+        &mut self,
+        store: &mut TermStore,
+        term: TermId,
+        fuel: Fuel,
+    ) -> Result<Reduction<MachineMetrics, Machine>, lambda_reduce::Error> {
+        Ok(normalize_with(store, term, fuel, self.0)?)
+    }
+}
+
 /// Reduces every problem once on `engine`, each in a fresh copy of its
 /// store, and checks every result.
 pub(super) fn pass(
     engine: Engine,
     problems: &[Problem],
-    machine: MachineOptions,
+    machines: &mut Machines,
     watch: Watch,
 ) -> Result<Pass, Failure> {
     let mut total = Pass {
@@ -51,7 +85,10 @@ pub(super) fn pass(
         let mut store = problem.store.clone();
         let faults_before = total.page_faults.and_then(|_| memory::page_faults());
         let (time, finished, counts) = match engine {
-            Engine::Machine => timed(&mut Normalizer::new(machine), &mut store, problem),
+            Engine::Machine => match &mut machines.kept {
+                Some(normalizer) => timed(normalizer, &mut store, problem),
+                None => timed(&mut FreshMachine(machines.options), &mut store, problem),
+            },
             Engine::NormalOrder => {
                 timed(&mut Stepper::new(Strategy::NormalOrder), &mut store, problem)
             }
@@ -93,4 +130,17 @@ where
     let time = started.elapsed();
     let Reduction { outcome, metrics } = reduction;
     Ok((time, outcome.finished(), Counts::from(metrics)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_kept_memory_has_a_machine_of_its_own_between_runs() {
+        let options = MachineOptions::default();
+        assert!(Machines::new(options, MachineMemory::Fresh).kept.is_none());
+        let kept = Machines::new(options, MachineMemory::Kept).kept;
+        assert_eq!(kept.map(|normalizer| normalizer.options()), Some(options));
+    }
 }

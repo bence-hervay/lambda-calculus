@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use lambda_reduce::MachineOptions;
 
-use super::Repetitions;
+use super::{MachineMemory, Repetitions};
 use crate::workload::Size;
 
 /// The size workloads are run at.
@@ -37,6 +37,8 @@ pub struct MeasureOptions {
     pub minimum_time: Duration,
     /// How the machine is configured for the workloads that run on it.
     pub machine: MachineOptions,
+    /// Whether the machine keeps its memory from one run to the next.
+    pub machine_memory: MachineMemory,
 }
 
 impl MeasureOptions {
@@ -51,13 +53,15 @@ impl MeasureOptions {
             repetitions: Repetitions::Count(1),
             minimum_time: Duration::ZERO,
             machine: MachineOptions::default(),
+            machine_memory: MachineMemory::Fresh,
         }
     }
 }
 
 /// A full measurement: each workload at its own size, one repetition to
 /// warm up, [seven](Repetitions::DEFAULT) timed ones of at least ten
-/// milliseconds each, and the machine as it is configured by default.
+/// milliseconds each, and the machine as it is configured by default, a
+/// fresh one for every run.
 impl Default for MeasureOptions {
     fn default() -> Self {
         Self {
@@ -66,6 +70,7 @@ impl Default for MeasureOptions {
             repetitions: Repetitions::DEFAULT,
             minimum_time: Duration::from_millis(10),
             machine: MachineOptions::default(),
+            machine_memory: MachineMemory::Fresh,
         }
     }
 }

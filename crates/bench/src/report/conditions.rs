@@ -1,7 +1,7 @@
 //! The conditions of a report, as lines of text.
 
 use super::number::grouped;
-use crate::measure::{Conditions, Profile, SizeChoice};
+use crate::measure::{Conditions, MachineMemory, Profile, SizeChoice};
 
 /// One line per fact a reader needs to judge the times.
 pub(super) fn lines(conditions: &Conditions) -> Vec<String> {
@@ -33,6 +33,15 @@ pub(super) fn lines(conditions: &Conditions) -> Vec<String> {
         grouped(options.machine.collection.minimum_objects as u64),
         options.machine.collection.growth_factor,
     ));
+    lines.push(
+        match options.machine_memory {
+            MachineMemory::Fresh => "Machine memory: fresh, a new machine for every run.",
+            MachineMemory::Kept => {
+                "Machine memory: kept, one machine for every run of a workload, warm-up included."
+            }
+        }
+        .to_owned(),
+    );
     if let Some(processor) = processor {
         let count = logical_processors.map_or_else(String::new, |count| {
             let noun = if count == 1 { "processor" } else { "processors" };

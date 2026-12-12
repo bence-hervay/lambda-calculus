@@ -41,6 +41,14 @@
 //! normal form back and freeing the heap. Building the term, copying the
 //! store for the next repetition and checking the result are outside.
 //!
+//! By default every run is made on a new machine, which is what one
+//! normalisation costs. `--machine-memory kept` makes one machine for all
+//! the runs of a workload instead, as a program that normalises term after
+//! term keeps its [`Normalizer`](lambda_reduce::Normalizer): from the
+//! second run on, the heap is in memory the process already has and is not
+//! freed inside the time. The report's conditions say which of the two
+//! ran.
+//!
 //! Each repetition gives one time. The report has the smallest, which is
 //! the run that was disturbed least and the best estimate of what the work
 //! costs; the median, which is what a run usually took; and the spread

@@ -345,7 +345,10 @@ after a change; across engines or workloads only the time on a fixed term
 with a checked result means anything, because a machine step binds once and
 shares where a stepper step copies. Run it on a machine that is doing nothing
 else: the report says which repetitions were disturbed, and counts one as
-quiet only if nothing else could have run beside it.
+quiet only if nothing else could have run beside it. Each run is made on a
+new machine, as one normalisation is; `--machine-memory kept` keeps one
+machine for all the runs of a workload, as a program that normalises term
+after term does.
 
 `scripts/measure.sh <directory>` is the whole measurement in one command: the
 report, the same harness built against the engines of earlier commits

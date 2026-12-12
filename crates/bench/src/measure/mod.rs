@@ -4,8 +4,10 @@
 //! reduces every one of them in each of a number of repetitions, each time
 //! in a fresh copy of the problem's store, and checks every result. What is
 //! timed is the engine's run alone (for the machine: compiling the term,
-//! evaluating, reading the normal form back and freeing its heap). Building
-//! the term, copying the store and checking the result are not.
+//! evaluating, reading the normal form back and, unless the machine's
+//! memory is [kept](MachineMemory::Kept) from one run to the next, freeing
+//! its heap). Building the term, copying the store and checking the result
+//! are not.
 //!
 //! A run shorter than the clock can resolve well is repeated in *rounds*
 //! until a repetition has taken [`MeasureOptions::minimum_time`], and the
@@ -22,6 +24,7 @@
 mod conditions;
 mod counts;
 mod disturbance;
+mod machine_memory;
 mod memory;
 mod options;
 mod repetition;
@@ -38,8 +41,9 @@ pub use self::conditions::{Conditions, LoadAverage, Profile};
 pub use self::counts::{Counter, CounterKind, Counts};
 pub use self::disturbance::Disturbance;
 use self::disturbance::Observer;
+pub use self::machine_memory::{MachineMemory, UnknownMachineMemory};
 pub use self::options::{MeasureOptions, SizeChoice};
-use self::repetition::Watch;
+use self::repetition::{Machines, Watch};
 pub use self::repetitions::Repetitions;
 pub use self::times::Times;
 use crate::workload::{Engine, Family, Mismatch, Size, Workload, WorkloadError};
@@ -298,7 +302,8 @@ pub fn measure_with(workload: &Workload, options: MeasureOptions) -> Entry {
 
 fn run(workload: &Workload, size: Size, options: MeasureOptions) -> Result<Measurement, Failure> {
     let problems = (workload.build)(size).map_err(Failure::Build)?;
-    let pass = |watch| repetition::pass(workload.engine, &problems, options.machine, watch);
+    let mut machines = Machines::new(options.machine, options.machine_memory);
+    let mut pass = |watch| repetition::pass(workload.engine, &problems, &mut machines, watch);
 
     // The first pass says what the work is and how long one pass takes.
     // It and the passes to warm up are not timed for the report, so they
