@@ -21,28 +21,30 @@ trie_get = λkey trie. trie key
 -- The trie with `value` at `key` and every other key as in `trie`. Lazy:
 -- forcing the new trie builds its root, and each node below is built when
 -- a lookup first passes it, so that a write never read costs one node and
--- keeps its suspended path alive.
-trie_set = fix (λself key value trie. trie (λv zero one.
+-- keeps its suspended path alive. The walk holds `value` rather than
+-- handing it down a bit at a time.
+trie_set = λkey value. fix (λself key trie. trie (λv zero one.
     key (_trie_node value zero one)
-        (λrest. _trie_node v (self rest value zero) one)
-        (λrest. _trie_node v zero (self rest value one))))
+        (λrest. _trie_node v (self rest zero) one)
+        (λrest. _trie_node v zero (self rest one)))) key
 
 -- The same trie, built down to `key` as soon as its root is forced: the
 -- walk hands each new node up to the one above, and only the root is
 -- returned. A loop that forces the root at every round keeps no write
--- suspended, and its memory stays flat.
+-- suspended, and its memory stays flat. Every field of a node is a value
+-- by the time the node is made, so the nodes are written out in place.
 trie_set_strict = λkey value trie. fix (λself key trie built. trie (λv zero one.
-    key (built (_trie_node value zero one))
-        (λrest. self rest zero (λnode. built (_trie_node v node one)))
-        (λrest. self rest one (λnode. built (_trie_node v zero node)))))
+    key (built (λkey. key value zero one))
+        (λrest. self rest zero (λnode. built (λkey. key v node one)))
+        (λrest. self rest one (λnode. built (λkey. key v zero node)))))
     key trie (λnode. node)
 
 -- The trie with `function` applied to the value at `key`; lazy, as
 -- `trie_set` is, and the new value is suspended until it is read.
-trie_modify = fix (λself key function trie. trie (λv zero one.
+trie_modify = λkey function. fix (λself key trie. trie (λv zero one.
     key (_trie_node (function v) zero one)
-        (λrest. _trie_node v (self rest function zero) one)
-        (λrest. _trie_node v zero (self rest function one))))
+        (λrest. _trie_node v (self rest zero) one)
+        (λrest. _trie_node v zero (self rest one)))) key
 
 -- Forces the root of a trie and goes on with `next`: what a strict loop
 -- over tries is handed, and with `trie_set_strict` all it takes.

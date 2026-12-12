@@ -134,8 +134,8 @@ pub(super) fn laws(tries: &Tries) -> Vec<Growth> {
             Workload::new(move |library, input| read_after(library, input, None)),
             5..=8,
         ),
-        // Sixteen beta-steps a bit to write, and the read of what was
-        // written: 22k + 26.
+        // Fifteen beta-steps a bit to write, and the read of what was
+        // written: 21k + 27.
         key_law(
             "trie_get x (trie_set x false (trie_constant true))",
             Workload::new(move |library, input| {
@@ -144,14 +144,15 @@ pub(super) fn laws(tries: &Tries) -> Vec<Growth> {
             }),
             17..=27,
         ),
-        // A beta-step a bit more than the lazy write: 23k + 30.
+        // A beta-step a bit less than the lazy write, its nodes being
+        // written out in place: 20k + 27.
         key_law(
             "trie_get x (trie_set_strict x false (trie_constant true))",
             Workload::new(move |library, input| {
                 let falsity = boolean(library, false);
                 read_after(library, input, Some((set_strict, falsity)))
             }),
-            18..=28,
+            15..=25,
         ),
         // The lazy write, with `not` in place of the value: 22k + 29.
         key_law(
@@ -188,8 +189,8 @@ pub(super) fn laws(tries: &Tries) -> Vec<Growth> {
             shape: Shape::Bounded { degree: 1, leading: 10..=17 },
         },
         // A strict write is built as soon as the loop forces the root, and
-        // what it replaced is garbage: the same 247 objects survive however
-        // many writes there were (243 without closed sharing).
+        // what it replaced is garbage: the same 93 objects survive however
+        // many writes there were (92 without closed sharing).
         memory_law(
             "trie_force and trie_set_strict 45 false, 64k times",
             set_strict,

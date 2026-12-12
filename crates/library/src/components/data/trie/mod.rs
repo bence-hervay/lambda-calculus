@@ -46,17 +46,17 @@
 //! the program computes. A node of a constant trie is unfolded when a
 //! lookup first reaches it, two beta-steps more a bit: `6k + 10`.
 //!
-//! A write costs sixteen beta-steps a bit more than the lookup after it,
-//! `22k + 26` for the two on the constant trie, and a strict write
-//! seventeen, `23k + 30`. Making a trie from a list costs nothing until a
+//! A write costs fifteen beta-steps a bit more than the lookup after it,
+//! `21k + 27` for the two on the constant trie, and a strict write
+//! fourteen, `20k + 27`. Making a trie from a list costs nothing until a
 //! lookup splits the list along its way: 13 to 15 beta-steps an entry for
 //! the first lookup of the last of 32 to 64 entries.
 //!
 //! In a loop that forces the root of the trie at every round, strict
-//! writes leave nothing behind: 247 objects survive however many writes
-//! there were. A lazy write that is never read keeps its way suspended,
-//! about 16 objects a write (22 without closed sharing), until a lookup
-//! passes it.
+//! writes leave nothing behind: 93 objects survive however many writes
+//! there were (92 without closed sharing). A lazy write that is never read
+//! keeps its way suspended, about 7 objects a write (14 without closed
+//! sharing), until a lookup passes it.
 //!
 //! A trie is not a [`StoreLayout`]: a layout's stores are checked by their
 //! normal forms, and a trie with a default has none.
@@ -66,7 +66,9 @@
 //!
 //! # What lost
 //!
-//! Measured when the group was designed, and not kept:
+//! Measured when the group was designed, and again when the machine
+//! learned to keep through a collection only what code that can still
+//! run can use; not kept:
 //!
 //! * Filling the constant trie with one write an entry, as the research
 //!   made a trie from a list: 48 beta-steps an entry for the first lookup
@@ -75,14 +77,20 @@
 //!   on a first lookup instead of six. Made by self-application,
 //!   `(λs. s s)`, five, but every lookup unfolds it again: 36 beta-steps
 //!   for a second lookup of a six-bit key instead of 30.
-//! * Nodes written out in place, `λkey. key value zero one`, instead of
-//!   handed to the closed constructor: about three beta-steps a bit less,
-//!   but a node holds the scope it was built in, and a strict write so
-//!   built keeps about 65 objects of what it replaced.
+//! * The nodes of a strict write handed to the closed constructor
+//!   `_trie_node`: three beta-steps a bit more for every node a lookup
+//!   reads, and the same memory. Before the machine kept only what code
+//!   can reach, a node written out in place held the scope it was built
+//!   in, about 65 objects of what a strict write replaced, and lost.
+//! * The nodes of a lazy write written out in place: three beta-steps a
+//!   bit less for the first lookup, but such a node suspends its subtrie
+//!   again for every lookup that passes it, which then pays the walk anew
+//!   (124 beta-steps for two more lookups of an eight-bit key, against
+//!   37), and it keeps about 9 objects an unread write instead of 7.
 //! * A strict write whose recursion is closed and takes the value along:
-//!   a beta-step a bit more. A lazy write closed over its value: a
-//!   beta-step a bit less, and about 22 objects an unread write instead
-//!   of 16.
+//!   a beta-step a bit more. A lazy write that hands its value down the
+//!   walk: a beta-step a bit more, and about 8 objects an unread write
+//!   instead of 7, though 13 instead of 14 without closed sharing.
 //! * The trie first and the key after, as in the research: the same cost.
 //!   With the key first, `trie_get key` is a getter and `trie_set key
 //!   value` a statement.
