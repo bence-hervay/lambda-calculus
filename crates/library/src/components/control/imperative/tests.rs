@@ -163,6 +163,11 @@ fn assert_arithmetic_agrees<N: Arithmetic>(library: &mut Library, values: &[N::V
         let argument = Specified::value(value.clone(), library.store_mut());
         let applied = operations.is_odd.apply(&argument, library.store_mut());
         assert_agrees(library, &applied);
+        let reference = operations.is_zero.reference().expect("a component");
+        let zero = N::Value::from(Natural::zero());
+        assert_eq!(Ok(*value == zero), reference(value.clone()), "zero {value:?}");
+        let applied = operations.is_zero.apply(&argument, library.store_mut());
+        assert_agrees(library, &applied);
     }
     for left in values {
         for right in values {

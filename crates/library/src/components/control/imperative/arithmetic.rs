@@ -6,7 +6,9 @@ use std::fmt::Debug;
 use lambda_term::{Index, TermId};
 
 use super::syntax::{Operator, Relation, UnaryOperator};
-use crate::components::{BinaryArithmetic, BinaryNumerals, ComponentGroup, Forces, SignedIntegers};
+use crate::components::{
+    BinaryArithmetic, BinaryNumerals, Booleans, ComponentGroup, Forces, SignedIntegers,
+};
 use crate::encoding::Encoding;
 use crate::library::{Library, LoadError};
 use crate::number::{Integer, Natural};
@@ -79,6 +81,8 @@ pub struct Operations<N: Arithmetic> {
     pub double: UnaryOperation<N>,
     /// Whether a number is odd.
     pub is_odd: Specified<Function<N, Boolean>>,
+    /// Whether a number is zero.
+    pub is_zero: Specified<Function<N, Boolean>>,
     /// The force of the numbers, which a strict assignment applies.
     pub force: Specified<Force<N>>,
 }
@@ -165,6 +169,7 @@ impl Arithmetic for Binary {
             halve: numerals.halve(),
             double: numerals.double(),
             is_odd: numerals.is_odd(),
+            is_zero: numerals.is_zero(),
             force: Forces::bind(library)?.binary(),
         })
     }
@@ -199,6 +204,8 @@ impl Arithmetic for Signed {
     fn operations(library: &mut Library) -> Result<Operations<Self>, LoadError> {
         let integers = SignedIntegers::bind(library)?;
         let numerals = BinaryNumerals::bind(library)?;
+        let booleans = Booleans::bind(library)?;
+        let (truth, falsity) = (booleans.truth().term().term(), booleans.falsity().term().term());
         let one = library.encode::<Church>(&1).term();
         let store = library.store_mut();
         // `λi. shift i 1`, a shift by one place.
@@ -214,6 +221,12 @@ impl Arithmetic for Signed {
         let magnitude = store.app(integers.magnitude().term().term(), integer);
         let odd = store.app(numerals.is_odd().term().term(), magnitude);
         let is_odd = Typed::assume(store.abs(odd));
+        // `λi. i true (λm. false) (λm. false)`: zero is the first of the
+        // three constructors.
+        let integer = store.var(Index::ZERO);
+        let not_zero = store.abs(falsity);
+        let zero = store.app_many(integer, [truth, not_zero, not_zero]);
+        let is_zero = Typed::assume(store.abs(zero));
         Ok(Operations {
             add: integers.add(),
             subtract: integers.subtract(),
@@ -226,6 +239,7 @@ impl Arithmetic for Signed {
             halve: Specified::new(halve, unary(|value: Integer| value.shift_right_floored(1))),
             double: Specified::new(double, unary(|value: Integer| value.shift_left(1))),
             is_odd: Specified::new(is_odd, unary(|value: Integer| value.magnitude().is_odd())),
+            is_zero: Specified::new(is_zero, unary(|value: Integer| value.is_zero())),
             force: Forces::bind(library)?.integer(),
         })
     }
