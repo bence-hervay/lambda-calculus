@@ -55,6 +55,7 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::ops::{Add, Mul, Neg, Sub};
 
@@ -366,6 +367,82 @@ impl<const P: usize, const W: usize> Floating<P, W> {
     #[must_use]
     pub const fn absolute(self) -> Self {
         Self { bits: self.bits & !Self::SIGN }
+    }
+
+    /// The comparison of IEEE 754 (clause 5.11): `None` where either is the
+    /// NaN, which is unordered, and the two zeros equal.
+    #[must_use]
+    pub fn compare(self, other: Self) -> Option<Ordering> {
+        match (self.parts(), other.parts()) {
+            (FloatParts::NotANumber, _) | (_, FloatParts::NotANumber) => None,
+            (FloatParts::Zero { .. }, FloatParts::Zero { .. }) => Some(Ordering::Equal),
+            _ => Some(self.total_compare(other)),
+        }
+    }
+
+    /// The total order of IEEE 754 (clause 5.10) on the values there are:
+    /// −∞, the negative numbers, −0, +0, the positive numbers, +∞, and the
+    /// NaN above them all, where the standard puts a NaN of positive sign.
+    #[must_use]
+    pub fn total_compare(self, other: Self) -> Ordering {
+        /// How large a number is, without its sign: zero, the finite
+        /// numbers by exponent and significand, infinity.
+        const fn magnitude(parts: FloatParts) -> (u8, u64, u64) {
+            match parts {
+                FloatParts::Zero { .. } => (0, 0, 0),
+                FloatParts::Finite { exponent, significand, .. } => (1, exponent, significand),
+                FloatParts::Infinite { .. } => (2, 0, 0),
+                FloatParts::NotANumber => (3, 0, 0),
+            }
+        }
+        let negative = |number: Self| number.bits & Self::SIGN != 0 && !number.is_nan();
+        match (negative(self), negative(other)) {
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (false, false) => magnitude(self.parts()).cmp(&magnitude(other.parts())),
+            (true, true) => magnitude(other.parts()).cmp(&magnitude(self.parts())),
+        }
+    }
+
+    /// The smaller, the NaN if either is (IEEE 754 `minimum`, clause
+    /// 9.6), and −0 below +0.
+    #[must_use]
+    pub fn minimum(self, other: Self) -> Self {
+        match self.is_nan() || other.is_nan() {
+            true => Self::NAN,
+            false => self.minimum_number(other),
+        }
+    }
+
+    /// The larger, the NaN if either is (IEEE 754 `maximum`), and +0 above
+    /// −0.
+    #[must_use]
+    pub fn maximum(self, other: Self) -> Self {
+        match self.total_compare(other) {
+            Ordering::Less => other,
+            Ordering::Equal | Ordering::Greater => self,
+        }
+    }
+
+    /// The smaller, the number if only one is a number (IEEE 754
+    /// `minimumNumber`), and −0 below +0.
+    #[must_use]
+    pub fn minimum_number(self, other: Self) -> Self {
+        match self.total_compare(other) {
+            Ordering::Greater => other,
+            Ordering::Equal | Ordering::Less => self,
+        }
+    }
+
+    /// The larger, the number if only one is a number (IEEE 754
+    /// `maximumNumber`), and +0 above −0.
+    #[must_use]
+    pub fn maximum_number(self, other: Self) -> Self {
+        match (self.is_nan(), other.is_nan()) {
+            (true, _) => other,
+            (false, true) => self,
+            (false, false) => self.maximum(other),
+        }
     }
 
     /// `self + left · right` with two roundings, the product's and the

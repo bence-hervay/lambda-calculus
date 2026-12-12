@@ -1,0 +1,42 @@
+-- Comparisons of floats, the IEEE 754 ones (clause 5.11), in which the two
+-- zeros are equal and the NaN is unordered, and the total order (clause
+-- 5.10), in which −0 is below +0 and the NaN above +∞. They need no format.
+
+-- The comparison of x and y: less, equal, greater or unordered. Of two
+-- finite numbers of one sign, the exponents decide, and where they are
+-- equal the significands, which then have the same length.
+_float_order = λx y l q g u.
+  x (λs. y (λt. q) (λt f n. t g l) (λt. t g l) u)
+    (λs e m. y (λt. s l g)
+               (λt f n. xor s t (s l g)
+                          ((λc. s (c g q l) (c l q g)) (binary_compare_from (binary_compare m n) e f)))
+               (λt. t g l)
+               u)
+    (λs. y (λt. s l g) (λt f n. s l g) (λt. xor s t (s l g) q) u)
+    u
+
+float_less          = λx y. _float_order x y true  false false false
+float_less_or_equal = λx y. _float_order x y true  true  false false
+float_equal         = λx y. _float_order x y false true  false false
+float_unordered     = λx y. or (float_is_nan x) (float_is_nan y)
+
+-- The total order, as a comparison: the zeros by their signs, and the NaN
+-- equal to itself and above everything else.
+float_compare_total = λx y.
+  (λnan. x (λs. y (λt. xor s t (s comparison_less comparison_greater) comparison_equal)
+                  (λt f n. t comparison_greater comparison_less)
+                  (λt. t comparison_greater comparison_less)
+                  comparison_less)
+           (λs e m. _float_order x y comparison_less comparison_equal comparison_greater comparison_less)
+           (λs. _float_order x y comparison_less comparison_equal comparison_greater comparison_less)
+           nan)
+  (float_is_nan y comparison_equal comparison_greater)
+
+-- The smaller and the larger, −0 below +0: minimum and maximum give the
+-- NaN if either is, minimum_number and maximum_number the number if only
+-- one is (IEEE 754 clause 9.6). In the total order the NaN is the
+-- largest, so maximum and minimum_number need no test for it.
+float_minimum        = λx y. float_is_nan x x (float_is_nan y y (is_at_most (float_compare_total x y) x y))
+float_maximum        = λx y. is_at_least (float_compare_total x y) x y
+float_minimum_number = λx y. is_at_most (float_compare_total x y) x y
+float_maximum_number = λx y. float_is_nan x y (float_is_nan y x (is_at_least (float_compare_total x y) x y))

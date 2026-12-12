@@ -33,6 +33,7 @@
 //! | [`float`]     | [`formats`](float::formats)       | [`FloatFormats`]   | float formats, constructors and signs    |
 //! |               | [`arithmetic`](float::arithmetic) | [`FloatArithmetic`] | correctly rounded sums and products     |
 //! |               | [`conversions`](float::conversions) | [`FloatConversions`] | bit patterns                         |
+//! |               | [`comparison`](float::comparison) | [`FloatComparisons`] | comparisons, minimum and maximum      |
 //! | [`control`]   | [`force`](control::force)         | [`Forces`]         | evaluating a value before going on       |
 //! |               | [`iteration`](control::iteration) | [`Loops`]          | loops of every kind, lazy and strict     |
 //! |               | [`state`](control::state)         | [`Statements`]     | statements, and stores of variables      |
@@ -144,6 +145,7 @@ pub use self::data::vector::Vectors;
 pub use self::family::ComponentFamily;
 pub use self::float::FloatFamily;
 pub use self::float::arithmetic::FloatArithmetic;
+pub use self::float::comparison::FloatComparisons;
 pub use self::float::conversions::FloatConversions;
 pub use self::float::formats::FloatFormats;
 pub use self::fraction::FractionFamily;

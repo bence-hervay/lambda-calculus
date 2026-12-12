@@ -2,76 +2,18 @@
 //! done in one run, in each format: the format is worked out once, and
 //! every operation after the first costs what it costs on its operands.
 //!
-//! The operands are drawn from the bits of the input, with random
-//! significands and exponents near one another, as in a dot product of
-//! weights and activations: the cost of an operation depends on how far
-//! apart the exponents are, and numbers of every exponent are rarer in
-//! arithmetic than numbers of similar ones.
+//! The operands are drawn by the family's `operands` module.
 
 use lambda_reduce::MachineOptions;
-use lambda_term::{Index, TermId, TermStore};
+use lambda_term::{Index, TermId};
 
 use super::FloatArithmetic;
-use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
+use crate::components::float::operands::{RANDOM, bound, dot_steps, near_one};
+use crate::cost::law::{Growth, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::encoding::float::format;
-use crate::number::{FloatParts, Floating};
+use crate::number::Floating;
 use crate::typed::Float;
-
-/// The patterns: random bits from two seeds.
-const RANDOM: [Pattern; 2] = [Pattern::Random(Seed(1)), Pattern::Random(Seed(2))];
-
-/// `size` numbers drawn from the bits of the input, of either sign, each
-/// with a random significand and of a magnitude between `2^lowest` and
-/// `2^(lowest + 4)` (`spread` 2) or `2^(lowest + 2)` (`spread` 1).
-fn numbers<const P: usize, const W: usize>(
-    bits: &[bool],
-    lowest: i64,
-    spread: usize,
-) -> Floating<P, W> {
-    let number = |bits: &[bool]| bits.iter().rev().fold(0_u64, |n, &bit| n << 1 | u64::from(bit));
-    let middle = (1_i64 << (W - 1)) - 2;
-    let exponent = u64::try_from(middle + lowest).expect("the exponent is in range")
-        + number(&bits[1..=spread]);
-    let fraction = number(&bits[1 + spread..P + spread]);
-    let parts =
-        FloatParts::Finite { negative: bits[0], exponent, significand: 1 << (P - 1) | fraction };
-    Floating::from_parts(parts).expect("the parts are those of a normal number")
-}
-
-/// The number of bits each operand takes from the input.
-const fn bits_per_number(precision: usize) -> usize {
-    precision + 3
-}
-
-/// The steps of a dot product drawn from the bits of the input: weights
-/// between 1/64 and 1/4 and activations between 1/2 and 2, of either sign.
-fn dot_steps<const P: usize, const W: usize>(
-    input: Input,
-) -> Vec<(Floating<P, W>, Floating<P, W>)> {
-    let width = bits_per_number(P);
-    let size = usize::try_from(input.size).expect("a law's size fits");
-    let bits = input.pattern.bits(2 * (width * size) as u64);
-    bits.chunks(2 * width)
-        .map(|chunk| (numbers(&chunk[..width], -6, 2), numbers(&chunk[width..], -1, 1)))
-        .collect()
-}
-
-/// Operands between 1/2 and 2, of either sign.
-fn near_one<const P: usize, const W: usize>(input: Input) -> Vec<Floating<P, W>> {
-    let width = bits_per_number(P);
-    let size = usize::try_from(input.size).expect("a law's size fits");
-    let bits = input.pattern.bits((width * size) as u64);
-    bits.chunks(width).map(|chunk| numbers(chunk, -1, 1)).collect()
-}
-
-/// `(λstep. body) (operation format)`: the operation applied to the format
-/// once, by a binding, and not only as a closed subterm a machine may share.
-fn bound(store: &mut TermStore, operation: TermId, format: TermId, body: TermId) -> TermId {
-    let body = store.abs(body);
-    let step = store.app(operation, format);
-    store.app(body, step)
-}
 
 /// `0 + w₁x₁ + … + w_k x_k`, summed from the left as a loop sums it, every
 /// step rounding the product and then the sum.

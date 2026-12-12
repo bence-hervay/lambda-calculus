@@ -2,7 +2,8 @@
 //!
 //! [`formats`] has the formats and the constructors of a number,
 //! [`arithmetic`] the sum, the difference and the product, [`conversions`]
-//! bit patterns. Every name starts with `float` (`float_add`), but for the
+//! bit patterns, [`comparison`] comparisons and the smaller and the larger
+//! of two. Every name starts with `float` (`float_add`), but for the
 //! format `bfloat16`.
 //!
 //! # A float as a term
@@ -91,8 +92,10 @@
 //! Floating-Point Arithmetic*, 2nd ed., Birkhäuser 2018, chapter 7.
 
 pub mod arithmetic;
+pub mod comparison;
 pub mod conversions;
 pub mod formats;
+mod operands;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -105,5 +108,7 @@ crate::component_family! {
         arithmetic: arithmetic::FloatArithmetic,
         /// Bit patterns.
         conversions: conversions::FloatConversions,
+        /// Comparisons, the smaller and the larger.
+        comparison: comparison::FloatComparisons,
     }
 }

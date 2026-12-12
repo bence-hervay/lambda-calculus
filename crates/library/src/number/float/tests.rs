@@ -16,6 +16,19 @@ fn agrees_with_f32(left: Single, right: Single) -> Result<(), TestCaseError> {
     prop_assert_eq!(left + right, host32(first + second), "{:?} + {:?}", left, right);
     prop_assert_eq!(left - right, host32(first - second), "{:?} - {:?}", left, right);
     prop_assert_eq!(left * right, host32(first * second), "{:?} × {:?}", left, right);
+    prop_assert_eq!(left.compare(right), first.partial_cmp(&second), "{:?} ? {:?}", left, right);
+    prop_assert_eq!(
+        left.total_compare(right),
+        first.total_cmp(&second),
+        "{:?} ? {:?}",
+        left,
+        right
+    );
+    if left.compare(right) != Some(std::cmp::Ordering::Equal) {
+        // Where the two are equal the host may give either: two zeros.
+        prop_assert_eq!(left.minimum_number(right), host32(first.min(second)));
+        prop_assert_eq!(left.maximum_number(right), host32(first.max(second)));
+    }
     Ok(())
 }
 
@@ -25,6 +38,14 @@ fn agrees_with_f64(left: Double, right: Double) -> Result<(), TestCaseError> {
     prop_assert_eq!(left + right, host64(first + second), "{:?} + {:?}", left, right);
     prop_assert_eq!(left - right, host64(first - second), "{:?} - {:?}", left, right);
     prop_assert_eq!(left * right, host64(first * second), "{:?} × {:?}", left, right);
+    prop_assert_eq!(left.compare(right), first.partial_cmp(&second), "{:?} ? {:?}", left, right);
+    prop_assert_eq!(
+        left.total_compare(right),
+        first.total_cmp(&second),
+        "{:?} ? {:?}",
+        left,
+        right
+    );
     Ok(())
 }
 
@@ -176,6 +197,28 @@ fn conversions_between_formats_round_as_the_host_does() {
         assert_eq!(widened, host64(f64::from(value.to_f32())), "{value:?}");
         assert_eq!(value.to_f64().to_bits(), f64::from(value.to_f32()).to_bits());
     }
+}
+
+#[test]
+fn the_smaller_and_the_larger_put_negative_zero_first_and_differ_on_the_nan() {
+    let (zero, negative_zero, one, nan) =
+        (Single::ZERO, Single::NEGATIVE_ZERO, Single::ONE, Single::NAN);
+    for (left, right) in [(zero, negative_zero), (negative_zero, zero)] {
+        assert_eq!(left.minimum(right), negative_zero);
+        assert_eq!(left.minimum_number(right), negative_zero);
+        assert_eq!(left.maximum(right), zero);
+        assert_eq!(left.maximum_number(right), zero);
+    }
+    for (left, right) in [(one, nan), (nan, one)] {
+        assert_eq!(left.minimum(right), nan);
+        assert_eq!(left.maximum(right), nan);
+        assert_eq!(left.minimum_number(right), one);
+        assert_eq!(left.maximum_number(right), one);
+    }
+    assert_eq!(nan.minimum_number(nan), nan);
+    assert_eq!(nan.compare(nan), None);
+    assert_eq!(nan.total_compare(nan), std::cmp::Ordering::Equal);
+    assert_eq!(zero.compare(negative_zero), Some(std::cmp::Ordering::Equal));
 }
 
 #[test]
