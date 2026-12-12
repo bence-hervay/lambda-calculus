@@ -91,7 +91,7 @@ pub(super) fn laws(arithmetic: &FloatArithmetic) -> Vec<Growth> {
     let square_root = arithmetic.square_root::<24, 8>().term().term();
     vec![
         law("float_add, a sum of k numbers in binary32", chain(add), 560, 940),
-        law("float_multiply, a product of k numbers in binary32", chain(multiply), 2250, 3750),
+        law("float_multiply, a product of k numbers in binary32", chain(multiply), 2110, 3940),
         law("float_divide, a quotient of k numbers in binary32", chain(divide), 4_100, 6_900),
         law(
             "float_square_root, the roots of k numbers in binary32",
@@ -102,26 +102,26 @@ pub(super) fn laws(arithmetic: &FloatArithmetic) -> Vec<Growth> {
         law(
             "float_add_product, a dot product of k steps in binary16",
             dot_product::<11, 5>(add_product),
-            1170,
-            1950,
+            1420,
+            2620,
         ),
         law(
             "float_add_product, a dot product of k steps in bfloat16",
             dot_product::<8, 8>(add_product),
-            1030,
-            1710,
+            1240,
+            2290,
         ),
         law(
             "float_add_product, a dot product of k steps in binary32",
             dot_product::<24, 8>(add_product),
-            2940,
-            4900,
+            2890,
+            5180,
         ),
         law(
             "float_add_product, a dot product of k steps in binary64",
             dot_product::<53, 11>(add_product),
-            10_100,
-            16_900,
+            7230,
+            13_000,
         ),
     ]
 }

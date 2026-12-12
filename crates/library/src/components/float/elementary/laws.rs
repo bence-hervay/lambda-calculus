@@ -33,6 +33,6 @@ pub(super) fn laws(elementary: &FloatElementary) -> Vec<Growth> {
         sizes: 8..=40,
         unit: Unit::BetaSteps,
         machine: MachineOptions::DEFAULT,
-        shape: Shape::Bounded { degree: 1, leading: 11_900..=19_800 },
+        shape: Shape::Bounded { degree: 1, leading: 9930..=17_760 },
     }]
 }

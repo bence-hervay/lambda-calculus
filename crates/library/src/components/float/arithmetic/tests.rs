@@ -270,6 +270,55 @@ fn costs() {
             })
             .collect(),
     ));
+    // One operand kept and shared, as a weight compiled into a row is.
+    let (kept_left, _) = similar[0];
+    let kept = multiply.apply_to(kept_left, store);
+    workloads.push((
+        "multiply, the left kept",
+        similar.iter().map(|&(_, right)| kept.apply_to(right, store).term().term()).collect(),
+    ));
+    let kept_step = add_product.apply_to(Binary32::ONE, store).apply_to(kept_left, store);
+    workloads.push((
+        "a + w x, w kept",
+        steps
+            .iter()
+            .map(|&(sum, _, right)| {
+                let _ = sum;
+                kept_step.apply_to(right, store).term().term()
+            })
+            .collect(),
+    ));
+    let (kept_significand, _) = numerals[0];
+    let kept_binary = binary.multiply().apply_to(kept_significand, store);
+    workloads.push((
+        "binary_multiply, 24 bits, the left kept",
+        numerals
+            .iter()
+            .map(|&(_, right)| kept_binary.apply_to(right, store).term().term())
+            .collect(),
+    ));
+    let names =
+        ["accumulator_multiplier", "integer_from_natural", "accumulator_value", "accumulator_zero"];
+    let [multiplier, from_natural, value, zero] =
+        names.map(|name| library.lookup(name).expect("the accumulator is in the library"));
+    let store = library.store_mut();
+    let significand =
+        Specified::<crate::typed::Binary>::value(Natural::from(kept_significand), store)
+            .term()
+            .term();
+    let prepared = store.app(from_natural, significand);
+    let prepared = store.app(multiplier, prepared);
+    let products = numerals
+        .iter()
+        .map(|&(_, right)| {
+            let right =
+                Specified::<crate::typed::Binary>::value(Natural::from(right), store).term().term();
+            let right = store.app(from_natural, right);
+            let product = store.app_many(prepared, [right, zero]);
+            store.app(value, product)
+        })
+        .collect();
+    workloads.push(("accumulator product and read-back, 24 bits, the left kept", products));
     for (name, terms) in workloads {
         report(&mut library, name, &terms);
     }

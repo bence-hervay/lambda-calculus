@@ -83,8 +83,8 @@ pub(super) fn laws(linear: &FloatLinear) -> Vec<Growth> {
             "float_matrix_apply, a k × k matrix times a vector in binary32",
             applied(matrix_apply, |_| 1),
             2,
-            2780,
-            4630,
+            2720,
+            4890,
         ),
         Growth {
             sizes: 3..=7,
@@ -92,8 +92,8 @@ pub(super) fn laws(linear: &FloatLinear) -> Vec<Growth> {
                 "float_matrix_apply, a k × k matrix compiled once times k vectors in binary32",
                 applied(matrix_apply, |size| size),
                 3,
-                2540,
-                4240,
+                1960,
+                3600,
             )
         },
     ]

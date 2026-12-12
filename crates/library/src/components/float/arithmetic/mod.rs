@@ -9,16 +9,21 @@
 //!
 //! The [laws](crate::cost::law) of the group bound what a chain of
 //! operations costs in each format, every operation after the format is
-//! worked out. In binary32, on numbers of similar magnitudes, the product
-//! of the significands by `binary_multiply` takes about four fifths of a
-//! product, and the product about three quarters of a step `a + w · x`. A
-//! sum costs about two and a half times the addition of its significands:
-//! the rest is the difference of the exponents, the shift that aligns the
-//! significands and the walk that rounds the result. A quotient of normal
-//! numbers costs a little under two products: one trial subtraction for
-//! each bit of the quotient, against the divisor compiled once into a chain
-//! of closures that knows its bits, so that a trial reads only the
-//! remainder. A square root costs between two and three products.
+//! worked out. `float_multiply format x` prepares the significand of `x`
+//! once in the accumulator (`accumulator_multiplier`) and works out its
+//! exponent less the bias once: kept, as a weight compiled into a row is,
+//! it multiplies every further number by reading that number's significand
+//! two bits at a time. In binary32 the product of the significands and
+//! reading it back are then about three quarters of a product, and the
+//! exponent and the walk that rounds are the rest. Used once, preparing
+//! costs about what it saves, and more than that in the formats of 16 bits
+//! and fewer. A sum costs about two and a half times the addition of its
+//! significands: the rest is the difference of the exponents, the shift
+//! that aligns the significands and the walk that rounds the result. A
+//! quotient of normal numbers costs a little under two products: one trial
+//! subtraction for each bit of the quotient, against the divisor compiled
+//! once into a chain of closures that knows its bits, so that a trial reads
+//! only the remainder. A square root costs between two and three products.
 
 mod laws;
 #[cfg(test)]
