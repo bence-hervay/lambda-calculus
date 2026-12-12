@@ -484,6 +484,7 @@ mod rejected {
             Found::ZeroMagnitude,
             Found::NoDigits,
             Found::LeadingZeroDigit,
+            Found::Float(crate::number::FloatDefect::SignificandZero),
         ];
         let descriptions: std::collections::HashSet<String> =
             found.iter().map(ToString::to_string).collect();

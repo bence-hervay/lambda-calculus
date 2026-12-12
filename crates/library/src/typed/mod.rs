@@ -9,7 +9,8 @@
 //!   instantiated. The markers come in families, a module each: [`logic`]
 //!   ([`Boolean`], [`Comparison`]), [`number`] ([`Church`], [`Unary`], [`Binary`],
 //!   [`Bits`], [`Word`], [`Signed`], [`Fixed`], [`Digit`], [`Decimal`]), [`data`] ([`Pair`],
-//!   [`List`], [`Optional`], [`Vector`], [`Matrix`], [`Tuple`], [`Trie`]) and
+//!   [`List`], [`Optional`], [`Vector`], [`Matrix`], [`Tuple`], [`Trie`]),
+//!   [`float`] ([`Float`], [`FloatFormat`]) and
 //!   [`function`] ([`Function`], [`Parameter`]). Each is also exported
 //!   here;
 //! * a **handle** [`Typed<T>`] is a [`TermId`](lambda_term::TermId) that
@@ -43,6 +44,7 @@
 
 pub mod control;
 pub mod data;
+pub mod float;
 pub mod function;
 mod handle;
 pub mod logic;
@@ -56,6 +58,7 @@ pub use self::control::Force;
 pub use self::control::{Escapable, Statement};
 pub use self::data::Trie;
 pub use self::data::{List, Matrix, Optional, Pair, Tuple, Vector};
+pub use self::float::{BFloat16, Float, Float16, Float32, Float64, FloatFormat};
 pub use self::function::{Function, Function2, Function3, Parameter};
 pub use self::function::{Function4, Function5};
 pub use self::handle::Typed;

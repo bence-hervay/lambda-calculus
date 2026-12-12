@@ -126,6 +126,8 @@ standard_families! {
     integer: super::integer::IntegerFamily,
     /// Fixed-point numbers.
     fraction: super::fraction::FractionFamily,
+    /// Floating-point numbers.
+    float: super::float::FloatFamily,
     /// Loops and the forces that keep their memory flat.
     control: super::control::ControlFamily,
     /// A transformer, made of layers and heads of attention.

@@ -21,6 +21,8 @@
 //! | [`Fixed<8>`](Fixed)          | 1.5 = 384 / 2⁸       | the `Signed` integer 384                  |
 //! | [`Digit`]                    | 0, 9                 | `λa b c d e f g h i j. a`, `… j`          |
 //! | [`Decimal`]                  | 205                  | the list of the digits 2, 0, 5            |
+//! | [`Float32`](Float)           | −1.5                 | `λz f i n. f true e m`, with `e` = 126 and `m` = 3 · 2²² |
+//! | [`FloatFormat<24, 8>`](FloatFormat) | binary32      | `λk. k 24 8`, Church numerals             |
 //!
 //! All but the Church numerals are *Scott encodings*: a value is a function
 //! that takes one handler per constructor and calls the handler of its own
@@ -54,7 +56,9 @@
 //! * a vector has exactly as many elements as its type says, and a word as
 //!   many bits;
 //! * a signed integer has no sign on zero: a positive or negative number
-//!   has a magnitude other than zero.
+//!   has a magnitude other than zero;
+//! * a float has fields its format allows: an exponent up to the largest,
+//!   and a significand of full precision unless the exponent is zero.
 //!
 //! A [`DecodeError`] says a value of which type was expected, what was
 //! found instead, and where inside a nested value.
@@ -77,6 +81,7 @@ mod church;
 mod comparison;
 mod decimal;
 mod error;
+pub(crate) mod float;
 pub(crate) mod list;
 pub(crate) mod optional;
 pub(crate) mod pair;
@@ -99,8 +104,8 @@ pub use self::error::{DecodeError, DecodeStep, Found};
 use crate::typed::number::Binary;
 #[cfg(doc)]
 use crate::typed::{
-    Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, List, Optional, Pair, Signed, Tuple,
-    Unary, Vector, Word,
+    Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, Float, FloatFormat, List, Optional,
+    Pair, Signed, Tuple, Unary, Vector, Word,
 };
 use crate::typed::{TermType, Typed};
 

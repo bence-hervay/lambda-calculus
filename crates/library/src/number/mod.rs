@@ -39,6 +39,7 @@
 
 mod bits;
 mod divisibility;
+pub mod float;
 mod integer;
 mod natural;
 mod power;
@@ -49,6 +50,7 @@ mod tests;
 
 use std::fmt;
 
+pub use self::float::{FloatDefect, FloatParts, Floating};
 pub use self::integer::Integer;
 pub use self::natural::Natural;
 

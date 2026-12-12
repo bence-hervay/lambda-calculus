@@ -92,6 +92,7 @@ pub use components::{
 pub use components::{ControlFamily, Forces, Loops};
 pub use components::{Escapes, Statements};
 pub use components::{FixedPoint, FractionFamily, IntegerFamily, SignedIntegers};
+pub use components::{FloatArithmetic, FloatFamily, FloatFormats};
 pub use components::{ForwardPass, Generation, Generator};
 pub use components::{Matrices, Vectors};
 pub use cost::{CostError, Measurement};
@@ -101,7 +102,7 @@ pub use library::{
     DefineError, Definition, DefinitionFile, EvaluateError, Library, Linked, LoadError,
     LoadErrorKind, Mention, NormalizeError, Normalized, Origin, OutOfFuel,
 };
-pub use number::{Integer, Natural};
+pub use number::{FloatDefect, FloatParts, Floating, Integer, Natural};
 pub use reference::{
     CheckOptions, Checkable, Disagreement, DisagreementKind, IntoReference, NativeArgument,
     ReferenceOverflow, Sampled, Specified, TermForm,
@@ -109,6 +110,7 @@ pub use reference::{
 pub use typed::Force;
 pub use typed::Trie;
 pub use typed::number::Binary;
+pub use typed::{BFloat16, Float, Float16, Float32, Float64, FloatFormat};
 pub use typed::{
     Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, Function, Function2, Function3, List,
     Matrix, NativeFunction, Optional, Pair, Parameter, ParameterName, Represented, Signature,

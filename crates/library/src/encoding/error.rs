@@ -5,6 +5,7 @@ use std::fmt;
 use lambda_syntax::{TextLimit, named};
 use lambda_term::{Depth, TermId, TermStore};
 
+use crate::number::FloatDefect;
 use crate::typed::Signature;
 
 /// A term that is not the encoding of a value.
@@ -82,6 +83,9 @@ pub enum Found {
     /// list of digits denotes a number but is not the canonical way of
     /// writing it.
     LeadingZeroDigit,
+    /// A float whose fields break the rules of its format, or a format
+    /// other than the one expected.
+    Float(FloatDefect),
 }
 
 /// One step from a value to a value inside it.
@@ -178,6 +182,7 @@ impl fmt::Display for Found {
             Self::NoDigits => formatter.write_str("no digits (zero is the digit 0)"),
             Self::LeadingZeroDigit => formatter
                 .write_str("a number whose first digit is a zero before others (not canonical)"),
+            Self::Float(defect) => write!(formatter, "{defect}, which the format does not allow"),
         }
     }
 }

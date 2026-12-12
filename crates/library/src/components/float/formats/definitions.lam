@@ -1,0 +1,49 @@
+-- Floating-point numbers: the formats, the constructors and the sign.
+--
+-- A number is one of four constructors, so that an operation learns what
+-- kind of number it has in one step:
+--
+--   λz f i n. z s        zero, negative if the boolean s is true
+--   λz f i n. f s e m    ±m · 2^(e − L), m and e binary numerals
+--   λz f i n. i s        an infinity
+--   λz f i n. n          the NaN, of which there is one
+--
+-- The significand m of a finite number has the full precision of its
+-- format, its leading one included, unless the exponent e is zero, where
+-- it may have fewer bits: the subnormal numbers. L puts the unit of the
+-- subnormals at e = 0, so that no exponent is below zero.
+--
+-- A format is its precision p and its exponent width w, as Church
+-- numerals: λk. k p w. The operations take it first, and do what depends
+-- on it once for every format they are applied to.
+
+float_format = λp w k. k p w
+
+-- The numbers of the formats, written in binary from the top bit.
+_church_bit_one = λn. church_successor (church_double n)
+_five           = _church_bit_one (church_double church_one)
+_eight          = church_double (church_double (church_double church_one))
+_eleven         = _church_bit_one _five
+
+float16  = float_format _eleven _five
+bfloat16 = float_format _eight _eight
+float32  = float_format (church_double (church_double (church_double (_church_bit_one church_one)))) _eight
+float64  = float_format (_church_bit_one (church_double (_church_bit_one (church_double (_church_bit_one church_one))))) _eleven
+
+-- The constructors take their fields as arguments, so that a field
+-- computed for one is computed once, whoever reads it.
+_float_zero     = λs z f i n. z s
+_float_finite   = λs e m z f i n. f s e m
+_float_infinite = λs z f i n. i s
+
+float_zero     = _float_zero false
+float_infinity = _float_infinite false
+float_nan      = λz f i n. n
+
+float_is_nan = λx. x (λs. false) (λs e m. false) (λs. false) true
+
+-- The sign: the NaN has none, and stays what it is.
+float_negate   = λx. x (λs. _float_zero (not s)) (λs e m. _float_finite (not s) e m)
+                       (λs. _float_infinite (not s)) float_nan
+float_absolute = λx. x (λs. float_zero) (λs e m. _float_finite false e m)
+                       (λs. float_infinity) float_nan

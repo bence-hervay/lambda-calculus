@@ -29,6 +29,8 @@
 //! | [`composite`] | [`numeric`](composite::numeric)   | [`Composites`]     | factorial and dot product in both numeral systems |
 //! | [`integer`]   | [`signed`](integer::signed)       | [`SignedIntegers`] | integers in sign and magnitude           |
 //! | [`fraction`]  | [`fixed`](fraction::fixed)        | [`FixedPoint`]     | fixed-point numbers, scaled integers     |
+//! | [`float`]     | [`formats`](float::formats)       | [`FloatFormats`]   | float formats, constructors and signs    |
+//! |               | [`arithmetic`](float::arithmetic) | [`FloatArithmetic`] | correctly rounded sums and products     |
 //! | [`control`]   | [`force`](control::force)         | [`Forces`]         | evaluating a value before going on       |
 //! |               | [`iteration`](control::iteration) | [`Loops`]          | loops of every kind, lazy and strict     |
 //! |               | [`state`](control::state)         | [`Statements`]     | statements, and stores of variables      |
@@ -106,6 +108,7 @@ pub mod composite;
 pub mod control;
 pub mod data;
 mod family;
+pub mod float;
 pub mod fraction;
 mod group;
 pub mod integer;
@@ -136,6 +139,9 @@ pub use self::data::trie::Tries;
 pub use self::data::tuple::{FieldMap, FieldSetter, NoSuchField, Tuples};
 pub use self::data::vector::Vectors;
 pub use self::family::ComponentFamily;
+pub use self::float::FloatFamily;
+pub use self::float::arithmetic::FloatArithmetic;
+pub use self::float::formats::FloatFormats;
 pub use self::fraction::FractionFamily;
 pub use self::fraction::fixed::FixedPoint;
 #[doc(hidden)]

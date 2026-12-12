@@ -1,0 +1,104 @@
+-- Arithmetic on floats: the sum, the difference and the product, each
+-- rounded to the nearest number of the format, a tie to the even
+-- significand. The numbers are those of float/format.
+
+-- What a format's operations need of it, worked out from its precision p
+-- and exponent width w once for each operation it is given to, and handed
+-- to k:
+--
+--   bp      the precision, as a binary numeral
+--   emax    the largest exponent, 2^w − 3
+--   offset  what the exponents of a product lose, 2^(w−1) + p − 3: the
+--           unit of a product of m · 2^(e − L) and n · 2^(f − L) is at
+--           e + f − offset
+--   top     2^p, one past the largest significand
+--   half    2^(p−1), the smallest significand of full precision
+--   reach   p + 2: an operand whose exponent is this much below the
+--           other's is too small to change the other's rounding
+_float_constants = λformat k. format (λp w.
+  (λbp two_w top three.
+     k bp
+       (binary_subtract two_w three)
+       (binary_subtract (binary_add (binary_halve two_w) bp) three)
+       top
+       (binary_halve top)
+       (binary_successor (binary_successor bp)))
+  (binary_from_church p)
+  (binary_shift_left binary_one w)
+  (binary_shift_left binary_one p)
+  (binary_double_plus_one binary_one))
+
+-- m without its lowest c bits, rounded to the nearest and a tie to even,
+-- for a Church numeral c of at least one: r is the last bit dropped and s
+-- whether one was dropped before it.
+_float_drop_step = λnext m r s.
+  m (next binary_zero false (or r s))
+    (λrest. next rest false (or r s))
+    (λrest. next rest true (or r s))
+_float_drop_last = λq r s. r (or s (binary_is_odd q) (binary_successor q) q) q
+_float_shift_right_nearest = λc m. c _float_drop_step _float_drop_last m false false
+
+-- A rounded significand q at the exponent e: zero, the next power of two
+-- if rounding carried out of the precision, or an infinity past the
+-- largest exponent.
+_float_checked = λemax s e q. binary_less emax e (_float_infinite s) (_float_finite s e q)
+_float_finish = λemax top half s e q.
+  binary_is_zero q (_float_zero s)
+    (binary_equal q top (_float_checked emax s (binary_successor e) half) (_float_checked emax s e q))
+
+-- ±m · 2^(E − L) rounded, for a numeral m other than zero and an integer E
+-- (the exponent of m's unit, which may be below zero). The result has the
+-- exponent T = E + (bits of m) − p if that is not below zero, and the
+-- exponent zero otherwise; m is shifted by the difference to that
+-- exponent, to the right with rounding or to the left.
+_float_round = λbp emax top half s m E.
+  (λT. (λTc. (λk. _float_finish emax top half s (integer_magnitude Tc)
+                    (k m
+                       (λd. _float_shift_right_nearest (binary_to_church d) m)
+                       (λd. binary_shift_left m (binary_to_church d))))
+             (integer_subtract Tc E))
+       (integer_positive_part T))
+  (integer_add E (integer_difference (binary_bit_length m) bp))
+
+-- ±m ± n at the exponent E, for the signs s and t: m is the operand with
+-- the greater exponent, shifted to the exponent of the other.
+_float_combine = λround s m t n E.
+  xor s t
+    (integer_difference m n (_float_zero false)
+       (λd. round s d (integer_from_natural E))
+       (λd. round t d (integer_from_natural E)))
+    (round s (binary_add m n) (integer_from_natural E))
+
+-- The sum of two finite numbers other than zero. The operand of the
+-- greater exponent is shifted onto the other's, unless the other is out of
+-- its reach and the sum rounds to it.
+_float_add_finite = λround reach x y s e m t f n.
+  integer_difference e f
+    (_float_combine round s m t n e)
+    (λd. binary_less d reach (_float_combine round s (binary_shift_left m (binary_to_church d)) t n f) x)
+    (λd. binary_less d reach (_float_combine round t (binary_shift_left n (binary_to_church d)) s m e) y)
+
+float_add = λformat. _float_constants format (λbp emax offset top half reach.
+  (λround x y.
+    x (λs. y (λt. _float_zero (and s t)) (λt f n. y) (λt. y) float_nan)
+      (λs e m. y (λt. x) (λt f n. _float_add_finite round reach x y s e m t f n) (λt. y) float_nan)
+      (λs. y (λt. x) (λt f n. x) (λt. xor s t float_nan x) float_nan)
+      float_nan)
+  (_float_round bp emax top half))
+
+float_subtract = λformat. (λadd x y. add x (float_negate y)) (float_add format)
+
+float_multiply = λformat. _float_constants format (λbp emax offset top half reach.
+  (λround x y.
+    x (λs. y (λt. _float_zero (xor s t)) (λt f n. _float_zero (xor s t)) (λt. float_nan) float_nan)
+      (λs e m. y (λt. _float_zero (xor s t))
+                 (λt f n. round (xor s t) (binary_multiply m n) (integer_difference (binary_add e f) offset))
+                 (λt. _float_infinite (xor s t))
+                 float_nan)
+      (λs. y (λt. float_nan) (λt f n. _float_infinite (xor s t)) (λt. _float_infinite (xor s t)) float_nan)
+      float_nan)
+  (_float_round bp emax top half))
+
+-- a + x · y, the product rounded and then the sum: the step of a dot
+-- product as a loop does it.
+float_add_product = λformat. (λadd multiply a x y. add a (multiply x y)) (float_add format) (float_multiply format)
