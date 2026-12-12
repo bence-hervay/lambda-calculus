@@ -1,12 +1,12 @@
-//! Parsers and decoders must cope with anything: hostile input is an error
-//! value, never a panic, and size is limited by memory, never by the stack.
+//! Size is limited by memory, never by the stack: every format reads and
+//! writes terms nested far deeper than the host stack could recurse. What
+//! the parsers make of hostile input is in `hostile_input.rs`.
 
 use lambda_syntax::de_bruijn::{self, IndexBase};
 use lambda_syntax::{blc, named};
+use lambda_term::TermStore;
 use lambda_term::analysis::measure;
 use lambda_term::testing::with_small_stack;
-use lambda_term::{Depth, TermStore};
-use proptest::prelude::*;
 
 const NESTING: usize = 200_000;
 
@@ -76,45 +76,4 @@ fn an_unclosed_parenthesis_is_found_however_deep() {
         let innermost = u32::try_from("λx. ".len() + NESTING - 1).unwrap();
         assert_eq!(error.span.start, innermost);
     });
-}
-
-proptest! {
-    #[test]
-    fn arbitrary_text_never_panics_a_parser(source in r"[λ\\.()a-c0-2 \n'_-]{0,48}") {
-        let mut store = TermStore::new();
-        let named_options = named::ParseOptions { free_variables: &["a"], ..Default::default() };
-        let named_result = named::parse_with(&source, &mut store, named_options);
-        let nameless_options =
-            de_bruijn::ParseOptions { base: IndexBase::Zero, free_depth: Depth::new(1) };
-        let nameless_result = de_bruijn::parse_with(&source, &mut store, nameless_options);
-        for error in [named_result.err(), nameless_result.err()].into_iter().flatten() {
-            prop_assert!(error.span.start <= error.span.end);
-            prop_assert!(error.span.end as usize <= source.len());
-            prop_assert!(!error.render(&source).is_empty());
-        }
-    }
-
-    #[test]
-    fn arbitrary_unicode_never_panics_a_parser(source in r"\PC{0,24}") {
-        let mut store = TermStore::new();
-        if let Err(error) = named::parse(&source, &mut store) {
-            prop_assert!(!error.render(&source).is_empty());
-        }
-        let _ = de_bruijn::parse(&source, &mut store, IndexBase::One);
-        let _ = blc::Bits::from_text(&source);
-    }
-
-    #[test]
-    fn arbitrary_bytes_never_panic_the_decoder(bytes in proptest::collection::vec(any::<u8>(), 0..64)) {
-        let bits = blc::Bits::from_bytes(&bytes);
-        let mut store = TermStore::new();
-        let _ = blc::decode(&bits, &mut store);
-        let options = blc::DecodeOptions { free_depth: Depth::new(3) };
-        if let Err(error) = blc::decode_prefix_with(&bits, &mut store, options) {
-            prop_assert!(error.position <= bits.end());
-        }
-        if let Err(error) = blc::decode_with(&bits, &mut store, options) {
-            prop_assert!(error.position <= bits.end());
-        }
-    }
 }
