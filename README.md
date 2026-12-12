@@ -218,12 +218,13 @@ The component library holds closed lambda terms with types, in families:
 Each component is defined in a `.lam` file next to a native reference it is
 tested against, and its cost is stated as a law that the tests hold: adding
 two binary numerals of `k` bits takes `16k + 18` beta-steps, multiplying them
-`14k² + 20k + 7` at worst, a `while` loop 2 beta-steps a round over its body,
+about `5k²` on random numbers and `34k + 54` when the first is all ones, a
+`while` loop 2 beta-steps a round over its body,
 and the product of two `n × n` matrices `10n³ + 25n² + 28n + 26` beta-steps
 besides its `n³` multiplications and additions. That is how the library shows
 that binary arithmetic takes time in the length of a number where Church
 arithmetic takes time in its value. A law names its unit, so memory is stated
-the same way: a strict loop keeps 24 objects alive however long it runs, and
+the same way: a strict loop keeps 19 objects alive however long it runs, and
 the lazy one a number that grows with its rounds. `lambda library laws` lists
 them all, group by group, with the sharing pairs that pin the work the
 machine still repeats.
@@ -233,12 +234,12 @@ included, is one closed lambda term from token ids to token ids.
 
 ```sh
 cargo run -q -p lambda-library --example model_term -- reversal 3 1 2 0 > applied.blc
-lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 27,296 beta-steps
+lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 29,999 beta-steps
 cargo run -q -p lambda-library --example model_term -- reversal > model.blc
 lambda diagram --from blc --file model.blc --output model.png
 ```
 
-The reversing model is 4,461 nodes as a tree and 37,694 bits of binary lambda
+The reversing model is 4,679 nodes as a tree and 39,400 bits of binary lambda
 calculus. It has no softmax and no layer norm: attention selects with an
 argmax, or with positive parts normalised by their sum, so that every number
 is an exact fixed-point integer and the term agrees with a native forward
