@@ -14,7 +14,7 @@
 use std::cmp::Ordering;
 
 use lambda_library::StandardLibrary;
-use lambda_library::cost::{Budget, Numerals, Operation};
+use lambda_library::cost::{DEFAULT_FUEL, Numerals, Operation};
 use lambda_term::TermStore;
 
 use super::church::factorial::factorial;
@@ -111,7 +111,7 @@ pub fn problems(
     let mut store = TermStore::new();
     let term = transplant(library.store(), term, &mut store);
     let name = format!("{operation} of {size} on {numerals} numerals");
-    Ok(vec![Problem { name, store, term, fuel: Budget::DEFAULT.machine, expectation }])
+    Ok(vec![Problem { name, store, term, fuel: DEFAULT_FUEL, expectation }])
 }
 
 /// The workloads of the family: each measured operation on Church numerals

@@ -165,50 +165,6 @@ pub struct Measurement {
     pub result: Measurements,
 }
 
-/// The limits of a measurement, as one bundle: what this crate took before
-/// a measurement was given its fuel and its [`MeasureOptions`] separately.
-/// Nothing in this crate reads it any more.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Budget {
-    /// The beta-steps the machine may take.
-    pub machine: Fuel,
-    /// The beta-steps the normal-order stepper may take; zero skips it.
-    pub normal_order: Fuel,
-    /// The number of nodes the stepper may add to its store.
-    pub normal_order_nodes: usize,
-}
-
-impl Budget {
-    /// Ten million beta-steps for the machine: [`DEFAULT_FUEL`]. Twenty
-    /// thousand beta-steps and half a million nodes for the stepper:
-    /// [`NormalOrder::DEFAULT`].
-    pub const DEFAULT: Self = Self {
-        machine: DEFAULT_FUEL,
-        normal_order: Fuel::steps(20_000),
-        normal_order_nodes: NodeLimit::DEFAULT.get(),
-    };
-
-    /// The fuel of the machine and the options that say the rest.
-    #[must_use]
-    pub const fn options(self) -> (Fuel, MeasureOptions) {
-        let normal_order = if self.normal_order.get() == 0 {
-            NormalOrder::Skipped
-        } else {
-            NormalOrder::Within {
-                fuel: self.normal_order,
-                nodes: NodeLimit::nodes(self.normal_order_nodes),
-            }
-        };
-        (self.machine, MeasureOptions { machine: MachineOptions::DEFAULT, normal_order })
-    }
-}
-
-impl Default for Budget {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
 /// The fuel a measurement gives the machine where nothing else is asked
 /// for: ten million beta-steps.
 pub const DEFAULT_FUEL: Fuel = Fuel::steps(10_000_000);

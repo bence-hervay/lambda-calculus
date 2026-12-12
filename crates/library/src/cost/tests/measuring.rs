@@ -178,23 +178,6 @@ fn the_defaults_let_the_machine_go_much_further_than_the_stepper() {
 }
 
 #[test]
-fn the_bundle_of_limits_says_the_same_as_fuel_and_options() {
-    let budget = Budget::default();
-    assert_eq!(budget, Budget::DEFAULT);
-    assert_eq!(budget.options(), (DEFAULT_FUEL, MeasureOptions::DEFAULT));
-    let skipping = Budget { normal_order: Fuel::steps(0), ..budget };
-    assert_eq!(skipping.options(), (DEFAULT_FUEL, MeasureOptions::MACHINE_ONLY));
-    let other =
-        Budget { machine: Fuel::steps(9), normal_order: Fuel::steps(4), normal_order_nodes: 77 };
-    let (fuel, options) = other.options();
-    assert_eq!(fuel, Fuel::steps(9));
-    assert_eq!(
-        options.normal_order,
-        NormalOrder::Within { fuel: Fuel::steps(4), nodes: NodeLimit::nodes(77) }
-    );
-}
-
-#[test]
 fn a_disagreement_of_the_engines_shows_both_normal_forms() {
     let error = CostError::EnginesDisagree {
         machine: "λa b. a".to_owned(),
