@@ -1,0 +1,133 @@
+//! The vocabularies and inputs the components are checked on: two small
+//! vocabularies built for the purpose, one of each kind, with byte strings
+//! and lists of tokens that take every path through encoding.
+
+use std::rc::Rc;
+
+use super::{Entry, Rank, Shortcut, Start, TokenId, Vocabulary, specification, vocabulary_term};
+use crate::cost::NodeLimit;
+use crate::library::Library;
+use crate::reference::{Specified, Supply};
+use crate::typed::{Byte, List, Token, Tokenizer};
+
+/// A vocabulary and a list, the arguments a component is checked on.
+pub(super) type Arguments<T> = (Specified<Tokenizer>, Specified<List<T>>);
+
+/// A text with its rank.
+fn text(bytes: &[u8], rank: u32) -> Entry {
+    Entry::Text { bytes: bytes.to_vec(), rank: Rank::new(rank) }
+}
+
+/// A vocabulary that starts as bytes and takes the shortcut, as tiktoken
+/// does: every byte, then pairs of equal rank, a chain of merges, a text
+/// that merging never makes, and a character of two bytes.
+pub(super) fn bytes_vocabulary() -> Vocabulary {
+    let mut entries: Vec<Entry> =
+        (0..=u8::MAX).map(|byte| text(&[byte], u32::from(byte))).collect();
+    entries.extend([
+        text(b"ab", 300),
+        text(b"bc", 300),
+        text(b"abc", 301),
+        text(b"aa", 302),
+        text(b"aaaa", 303),
+        text(b"aaaaaaaa", 304),
+        text(b"xyz", 305),
+        text("é".as_bytes(), 306),
+        text("éa".as_bytes(), 299),
+        text(b"cab", 307),
+    ]);
+    Vocabulary::new(entries, Start::Bytes, Shortcut::WholePiece).expect("a vocabulary")
+}
+
+/// A vocabulary that starts as characters, falls back to bytes and never
+/// takes the shortcut, as llama2.c does: three special tokens, a token for
+/// every byte, characters, among them one of two bytes and one of four,
+/// and texts made of them.
+pub(super) fn characters_vocabulary() -> Vocabulary {
+    let mut entries = vec![
+        Entry::Special(b"<unk>".to_vec()),
+        Entry::Special(b"<s>".to_vec()),
+        Entry::Special(b"</s>".to_vec()),
+    ];
+    entries.extend((0..=u8::MAX).map(Entry::Byte));
+    entries.extend([
+        text(b"a", 20),
+        text(b"b", 21),
+        text(b"c", 22),
+        text(b" ", 23),
+        text("é".as_bytes(), 24),
+        text("😀".as_bytes(), 25),
+        text(b"ab", 3),
+        text(b"bc", 3),
+        text(b"abc", 4),
+        text(b" a", 5),
+        text(" é".as_bytes(), 1),
+        text("ab😀".as_bytes(), 2),
+    ]);
+    Vocabulary::new(entries, Start::Characters, Shortcut::Never).expect("a vocabulary")
+}
+
+/// The byte strings the components are checked on: the empty string,
+/// texts, strings that merge in several ways, characters of two and four
+/// bytes, and bytes that are no character.
+pub(super) fn byte_strings() -> Vec<Vec<u8>> {
+    let strings: [&[u8]; 15] = [
+        b"",
+        b"a",
+        b"abc",
+        b"abcab",
+        "aéa".as_bytes(),
+        b"aaaaaaaaaaa",
+        b"xyz",
+        b"xyzxyz",
+        "é aé".as_bytes(),
+        "ab😀 é".as_bytes(),
+        &[0xC3],
+        &[0xFF, 0xA9, b'a'],
+        &[0xF0, 0x9F, 0x98, 0x80, 0x80, b'a'],
+        &[0x80, 0x80, 0x80, 0x80, 0x80],
+        &[0, 0xFF],
+    ];
+    strings.map(<[u8]>::to_vec).into()
+}
+
+/// The two vocabularies, shared.
+fn vocabularies() -> [Rc<Vocabulary>; 2] {
+    [Rc::new(bytes_vocabulary()), Rc::new(characters_vocabulary())]
+}
+
+/// The term of `vocabulary` in the library's store.
+fn tokenizer(vocabulary: &Rc<Vocabulary>, library: &mut Library) -> Specified<Tokenizer> {
+    vocabulary_term(vocabulary, library.store_mut(), NodeLimit::DEFAULT)
+        .expect("a small vocabulary is far below the limit")
+}
+
+/// Every vocabulary with every byte string.
+pub(super) fn byte_lists(library: &mut Library) -> Supply<Arguments<Byte>> {
+    let mut supply = Vec::new();
+    for vocabulary in vocabularies() {
+        let term = tokenizer(&vocabulary, library);
+        for bytes in byte_strings() {
+            supply.push((term.clone(), Specified::value(bytes, library.store_mut())));
+        }
+    }
+    Ok(supply)
+}
+
+/// Every vocabulary with the tokens every byte string starts as, and with
+/// lists that hold tokens of every kind and numbers that are no token.
+pub(super) fn token_lists(library: &mut Library) -> Supply<Arguments<Token>> {
+    let mut supply = Vec::new();
+    for vocabulary in vocabularies() {
+        let term = tokenizer(&vocabulary, library);
+        let mut lists: Vec<Vec<TokenId>> =
+            byte_strings().iter().map(|bytes| specification::start(&vocabulary, bytes)).collect();
+        let count = u32::try_from(vocabulary.token_count()).expect("a small vocabulary");
+        lists.push((0..count).map(TokenId::new).collect());
+        lists.push([0, count, 1 << 20, count - 1].map(TokenId::new).into());
+        for tokens in lists {
+            supply.push((term.clone(), Specified::value(tokens, library.store_mut())));
+        }
+    }
+    Ok(supply)
+}

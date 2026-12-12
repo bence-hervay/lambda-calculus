@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use super::specification::{merged, started};
+use super::specification::{merged, start};
 use super::{Entry, Rank, TokenId, Vocabulary};
 
 /// One line of a merges list, such as a Hugging Face tokenizer has: two
@@ -133,10 +133,10 @@ impl Vocabulary {
         }
         for (index, entry) in self.entries().iter().enumerate() {
             if let Entry::Text { bytes, .. } = entry {
-                let start = started(self, bytes);
+                let started = start(self, bytes);
                 let by_list =
-                    merged(start.clone(), |left, right| listed.get(&(left, right)).copied());
-                let by_ranks = merged(start, |left, right| self.ranked_pair(left, right));
+                    merged(started.clone(), |left, right| listed.get(&(left, right)).copied());
+                let by_ranks = merged(started, |left, right| self.ranked_pair(left, right));
                 if by_list != by_ranks {
                     let token =
                         TokenId::from_index(index).expect("a vocabulary numbers its entries");

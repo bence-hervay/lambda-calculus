@@ -132,6 +132,8 @@ standard_families! {
     control: super::control::ControlFamily,
     /// A transformer, made of layers and heads of attention.
     model: super::model::ModelFamily,
+    /// Tokens, and the bytes they stand for.
+    text: super::text::TextFamily,
 }
 
 impl Components {

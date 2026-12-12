@@ -54,6 +54,7 @@ pub mod number;
 mod signature;
 #[cfg(test)]
 mod tests;
+pub mod text;
 
 pub use self::control::Force;
 pub use self::control::{Escapable, Statement};
@@ -69,3 +70,4 @@ pub use self::number::{
     Accumulator, Binary, Bits, Church, Decimal, Digit, Fixed, Prepared, Signed, Unary, Word,
 };
 pub use self::signature::{ParameterName, Signature, SignatureArgument};
+pub use self::text::{Byte, Token, Tokenizer};

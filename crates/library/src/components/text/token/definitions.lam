@@ -1,0 +1,194 @@
+-- Tokens: a text as bytes, encoded into the tokens of a vocabulary and
+-- decoded back. A vocabulary is the tuple
+--
+--     λs. s texts pairs starts fallbacks whole characters
+--
+-- of tries keyed by binary numerals that `vocabulary_term` makes natively:
+-- `texts` gives each token its list of bytes, `pairs` gives a token and a
+-- token the pair of the rank and the token of the text they make, if they
+-- make one, `starts` and `whole` are tries of byte strings, `fallbacks`
+-- gives each byte the token it falls back to, and `characters` says
+-- whether a text starts as characters or as bytes. A node of a trie of
+-- byte strings is the pair of the token of the string that ends there, if
+-- it is a text, and a trie from the next byte to the next node, if there
+-- is one: a walk stops at the first byte that no text goes on with.
+
+-- Decoding: the bytes of every token, one after the other. A number that
+-- is no token of the vocabulary has no bytes.
+token_decode = λv. v (λtexts pairs starts fallbacks whole characters.
+    fix (λself tokens. tokens nil (λtoken rest. append (texts token) (self rest))))
+
+-- Whether a byte continues a character in UTF-8, which a byte 10xxxxxx
+-- does: past six bits of any value, a zero bit and a one bit, and no more.
+_token_skip      = λk byte. byte false k k
+_token_continues = _token_skip (_token_skip (_token_skip (_token_skip (_token_skip (_token_skip
+    ((λno. λbyte. byte false (λrest. rest false no (λend. end true no no)) no) (λbit. false)))))))
+
+-- The node a byte leads to from a node of a trie of byte strings, if the
+-- trie goes on with it: an optional node from an optional node.
+_token_child = λbyte position. position none (λnode. node (λentry children. children byte))
+
+-- The token of a whole byte string in a trie of byte strings, if it has
+-- one, walking from `node` as long as the trie goes on.
+_token_walk = fix (λself node bytes. node (λentry children.
+    bytes entry (λbyte rest. children byte none (λnext. self next rest))))
+
+-- The second stage: the tokens of `bytes` as they start. Every byte starts
+-- a piece, which takes in the bytes that continue a character after it,
+-- up to four bytes in all, if the vocabulary starts as characters. A
+-- piece that is a text is its token, and any other piece is the tokens
+-- its bytes fall back to. A piece is walked down `starts` as it is read,
+-- and its fallbacks are kept as a function that puts them in front of
+-- what follows.
+_token_start_with = λstarts fallbacks characters. fix (λself bytes.
+    (λfinish. (λextend.
+        bytes nil (λbyte rest.
+            characters (extend (extend (extend finish))) finish
+                (_token_child byte (some starts)) (cons (fallbacks byte)) rest))
+        (λk position fallback bytes. bytes (finish position fallback bytes) (λbyte rest.
+            _token_continues byte
+                (k (_token_child byte position) (λafter. fallback (cons (fallbacks byte) after)) rest)
+                (finish position fallback bytes))))
+    (λposition fallback bytes. (λafter.
+        position (fallback after) (λnode. node (λentry children.
+            entry (fallback after) (λtoken. cons token after))))
+        (self bytes)))
+
+-- The third stage: merging. The tokens are the leaves of a balanced
+-- tree, and a node knows of the pairs below it the one to merge first:
+-- its rank and its side, whether it is in the left subtree, across the
+-- two or in the right subtree. A merge goes down to that pair and back up,
+-- making each node on the way again, and looks a pair up only where the
+-- tokens on either side of a boundary changed; a merge costs the depth of
+-- the tree, and all of them a number of steps that grows as n log n with
+-- the number n of tokens.
+--
+-- A tree is a leaf with a token, a dead leaf, whose token merged into one
+-- on its left, or a node `λl d i. i left right front back cross rank side`
+-- with the first and last tokens below it, if any, the pair across the
+-- boundary (`pairs back front` of its subtrees), and the rank and side of
+-- the pair to merge first, if any.
+_token_leaf  = λtoken l d i. l token
+_token_dead  = λl d i. d
+_token_inner = λleft right front back cross rank side l d i. i left right front back cross rank side
+
+_token_left  = λa b c. a
+_token_cross = λa b c. b
+_token_right = λa b c. c
+
+-- The first and last tokens of a tree, if any, to `k`.
+_token_ends = λtree k. tree
+    (λtoken. (λsome_token. k some_token some_token) (some token))
+    (k none none)
+    (λleft right front back cross rank side. k front back)
+
+-- The rank of the pair to merge first in a tree, if any.
+_token_rank = λtree. tree (λtoken. none) none (λleft right front back cross rank side. rank)
+
+-- Whether a tree has no tokens.
+_token_is_empty = λtree. tree (λtoken. false) true
+    (λleft right front back cross rank side. front true (λtoken. false))
+
+-- The least of the ranks of the first pair on the left, the pair across
+-- and the first pair on the right, and its side, to `k`; the leftmost of
+-- equal ranks.
+_token_best = λleft cross right k.
+    (λwith_right.
+        left (cross (with_right none _token_left)
+                    (λp. with_right (some (first p)) _token_cross))
+             (λm. cross (with_right left _token_left)
+                        (λp. (λn. binary_less_or_equal m n
+                                     (with_right left _token_left)
+                                     (with_right (some n) _token_cross))
+                             (first p))))
+    (λa side. right (k a side) (λn. a (k right _token_right)
+        (λm. binary_less_or_equal m n (k a side) (k right _token_right))))
+
+-- The node over two subtrees, with the pair across them looked up again
+-- if `again`, and `cross` kept otherwise.
+_token_node = λpairs left right cross again.
+    _token_ends left (λleft_front left_back. _token_ends right (λright_front right_back.
+        (λcross. _token_best (_token_rank left) cross (_token_rank right) (λrank side.
+            _token_inner left right
+                (left_front right_front (λtoken. left_front))
+                (right_back left_back (λtoken. right_back))
+                cross rank side))
+        (again (left_back none (λa. right_front none (λb. pairs a b))) cross)))
+
+-- The tree with its last token replaced by `made`, and whether its first
+-- token changed with it, to `k`. The tree has a token.
+_token_replace_last = fix (λself pairs made tree k. tree
+    (λtoken. k (_token_leaf made) true)
+    (k tree false)
+    (λleft right front back cross rank side. _token_is_empty right
+        (self pairs made left (λleft first_changed.
+            k (_token_node pairs left right cross true) first_changed))
+        (self pairs made right (λright first_changed.
+            k (_token_node pairs left right cross first_changed)
+              (_token_is_empty left first_changed false)))))
+
+-- The tree with its first token dead, and whether its last token changed
+-- with it, to `k`. The tree has a token.
+_token_drop_first = fix (λself pairs tree k. tree
+    (λtoken. k _token_dead true)
+    (k tree false)
+    (λleft right front back cross rank side. _token_is_empty left
+        (self pairs right (λright last_changed.
+            k (_token_node pairs left right cross true) last_changed))
+        (self pairs left (λleft last_changed.
+            k (_token_node pairs left right cross last_changed)
+              (_token_is_empty right last_changed false)))))
+
+-- The tree with its first pair merged, and whether its first and its last
+-- token changed, to `k`. The tree has a pair.
+_token_merge_in = fix (λself pairs tree k. tree
+    (λtoken. k tree false false)
+    (k tree false false)
+    (λleft right front back cross rank side. side
+        (self pairs left (λleft first_changed last_changed.
+            k (_token_node pairs left right cross last_changed)
+              first_changed
+              (_token_is_empty right last_changed false)))
+        (cross (k tree false false) (λp. p (λrank made.
+            _token_replace_last pairs made left (λleft first_changed.
+                _token_drop_first pairs right (λright last_changed.
+                    k (_token_node pairs left right cross true) first_changed last_changed)))))
+        (self pairs right (λright first_changed last_changed.
+            k (_token_node pairs left right cross first_changed)
+              (_token_is_empty left first_changed false)
+              last_changed))))
+
+-- The tree of a list of tokens: leaves, joined two by two, level by
+-- level.
+_token_join  = λpairs left right. _token_node pairs left right none true
+_token_level = λpairs. fix (λself trees. trees nil (λa rest.
+    rest (cons a nil) (λb more. cons (_token_join pairs a b) (self more))))
+_token_build = λpairs tokens. fix (λself trees. trees _token_dead (λa rest.
+    rest a (λb more. self (_token_level pairs trees)))) (map _token_leaf tokens)
+
+-- The tokens of a tree, from the left.
+_token_tokens = λtree. fix (λself tree after. tree
+    (λtoken. cons token after)
+    after
+    (λleft right front back cross rank side. self left (self right after))) tree nil
+
+-- The tree with every pair merged.
+_token_merge_all = fix (λself pairs tree. _token_rank tree tree
+    (λrank. _token_merge_in pairs tree (λtree first_changed last_changed. self pairs tree)))
+
+_token_merge_with = λpairs tokens. _token_tokens (_token_merge_all pairs (_token_build pairs tokens))
+
+-- The second stage alone: the tokens a list of bytes starts as.
+token_start = λv. v (λtexts pairs starts fallbacks whole characters.
+    _token_start_with starts fallbacks characters)
+
+-- The third stage alone: a list of tokens, merged.
+token_merge = λv. v (λtexts pairs starts fallbacks whole characters. _token_merge_with pairs)
+
+-- Encoding: the token of the whole text if the vocabulary takes the
+-- shortcut and merging would not make it (`whole` holds only those), and
+-- otherwise the tokens it starts as, merged.
+token_encode = λv bytes. v (λtexts pairs starts fallbacks whole characters.
+    _token_walk whole bytes
+        (_token_merge_with pairs (_token_start_with starts fallbacks characters bytes))
+        (λtoken. cons token nil))

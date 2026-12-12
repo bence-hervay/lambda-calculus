@@ -1,11 +1,14 @@
-//! Tests of vocabularies, ranks, merges lists and the specification.
+//! Tests of vocabularies, ranks, merges lists, the specification and the
+//! terms.
 
+mod encoding;
 mod llama2c;
 mod mechanism;
 mod merges;
 mod rank;
 mod scheme;
 mod specification;
+mod terms;
 mod tiktoken;
 mod trainer;
 mod vocabulary;

@@ -44,6 +44,7 @@
 //! |               | [`attention`](model::attention)   | [`Attention`]      | heads of attention and their rules of selection  |
 //! |               | [`transformer`](model::transformer) | [`Transformers`] | a whole model from tokens to tokens, its weights as one value |
 //! |               | [`generation`](model::generation) | [`Generation`]     | a model generating one token after another, in a window |
+//! | [`text`]      | [`token`](text::token)            | [`Tokens`]         | byte strings encoded into tokens and decoded |
 //!
 //! [`Components::load`] loads every group but the generated one into a
 //! library, each after the groups whose definitions it mentions, and
@@ -176,6 +177,8 @@ pub use self::natural::unary::UnaryNumerals;
 pub use self::recursion::RecursionFamily;
 pub use self::recursion::fix::Recursion;
 pub use self::standard::Components;
+pub use self::text::TextFamily;
+pub use self::text::token::Tokens;
 use crate::library::Library;
 
 /// A library with every component of this crate loaded, and the handles of

@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::super::specification::started;
+use super::super::specification;
 use super::super::{Entry, Merge, Rank, Shortcut, Start, TokenId, Vocabulary};
 
 /// The paragraphs the vocabularies are trained on: plain English, written
@@ -118,8 +118,10 @@ fn train(
     for word in words(text) {
         *frequencies.entry(word).or_default() += 1;
     }
-    let mut segmented: Vec<(Vec<TokenId>, usize)> =
-        frequencies.into_iter().map(|(word, count)| (started(&first, word), count)).collect();
+    let mut segmented: Vec<(Vec<TokenId>, usize)> = frequencies
+        .into_iter()
+        .map(|(word, count)| (specification::start(&first, word), count))
+        .collect();
     segmented.sort();
     let mut texts: HashMap<Vec<u8>, TokenId> = HashMap::new();
     for (index, entry) in entries.iter().enumerate() {

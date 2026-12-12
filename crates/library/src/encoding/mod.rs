@@ -24,6 +24,8 @@
 //! | [`Float32`](Float)           | −1.5                 | `λz f i n. f true e m`, with `e` = 126 and `m` = 3 · 2²² |
 //! | [`FloatFormat<24, 8>`](FloatFormat) | binary32      | `λk. k 24 8`, Church numerals             |
 //! | [`Accumulator`]              | 6, −6                | the digits 2, 1 before the end `λe a b c d. e false`; 2, 2 before `… e true` |
+//! | [`Byte`](crate::typed::Byte) | 65                   | as `Binary`, below 256                    |
+//! | [`Token`](crate::typed::Token) | 300                | as `Binary`, below 2³²                    |
 //!
 //! All but the Church numerals are *Scott encodings*: a value is a function
 //! that takes one handler per constructor and calls the handler of its own
@@ -92,6 +94,7 @@ pub(crate) mod signed;
 pub mod specification;
 #[cfg(test)]
 mod tests;
+mod text;
 pub(crate) mod tuple;
 mod unary;
 mod vector;

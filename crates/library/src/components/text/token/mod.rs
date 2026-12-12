@@ -49,16 +49,70 @@
 //! because every byte that is no part of a text falls back to a token of
 //! its own.
 //!
-//! The terms of both directions, which are checked against the
-//! specification, are still to come.
+//! # The terms
+//!
+//! [`vocabulary_term`] makes the term of a vocabulary, a [`Tokenizer`]: a
+//! tuple of tables, each a [trie](crate::components::data::trie) keyed by
+//! binary numerals, which it counts before it makes them and checks
+//! against a limit on nodes. A byte is a [`Byte`] and a token a [`Token`],
+//! both binary numerals. The components each take the vocabulary first:
+//!
+//! * `token_decode v tokens` is the list of the bytes of every token, one
+//!   token after another. A number that is no token of the vocabulary has
+//!   no bytes, where [`specification::decode`] rejects it.
+//! * `token_encode v bytes` is [`specification::encode`]: the token of the
+//!   whole byte string if the vocabulary takes the shortcut and merging
+//!   would not make the same token, and otherwise the tokens it starts as,
+//!   merged.
+//! * `token_start v bytes` is the second stage alone,
+//!   [`specification::start`].
+//! * `token_merge v tokens` is the third stage alone,
+//!   [`specification::merge`].
+//!
+//! A merge does not look at every pair: the tokens are the leaves of a
+//! balanced tree whose every node knows the pair below it to merge first,
+//! so that a merge goes down one path and back up, and looks pairs up only
+//! where the tokens beside a boundary changed. Merging `n` tokens costs a
+//! number of beta-steps that grows as `n log n`, and a law of the group
+//! says so.
+//!
+//! ```
+//! use std::rc::Rc;
+//!
+//! use lambda_library::components::text::token::{
+//!     Entry, Rank, Shortcut, Start, TokenId, Vocabulary, vocabulary_term,
+//! };
+//! use lambda_library::cost::NodeLimit;
+//! use lambda_library::StandardLibrary;
+//! use lambda_reduce::Fuel;
+//!
+//! // Every byte, and "ab" after them.
+//! let mut entries: Vec<Entry> = (0..=255)
+//!     .map(|byte| Entry::Text { bytes: vec![byte], rank: Rank::new(u32::from(byte)) })
+//!     .collect();
+//! entries.push(Entry::Text { bytes: b"ab".to_vec(), rank: Rank::new(256) });
+//! let vocabulary = Rc::new(Vocabulary::new(entries, Start::Bytes, Shortcut::Never)?);
+//!
+//! let StandardLibrary { mut library, components } = StandardLibrary::new();
+//! let tokenizer = vocabulary_term(&vocabulary, library.store_mut(), NodeLimit::DEFAULT)?;
+//! let encoded = components.text.token.encode().apply(&tokenizer, library.store_mut());
+//! let tokens = encoded.apply_to(b"cab".to_vec(), library.store_mut());
+//! assert_eq!(tokens.reference(), Ok(&vec![TokenId::new(99), TokenId::new(256)]));
+//! let evaluated = library.evaluate(tokens.term(), Fuel::DEFAULT);
+//! assert_eq!(evaluated, Ok(vec![TokenId::new(99), TokenId::new(256)]));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
+mod checks;
 mod entry;
 mod error;
 mod identity;
+mod laws;
 mod merges;
 mod rank;
 mod scheme;
 pub mod specification;
+mod term;
 #[cfg(test)]
 mod tests;
 mod vocabulary;
@@ -69,4 +123,51 @@ pub use self::identity::TokenId;
 pub use self::merges::{Merge, MergesError};
 pub use self::rank::{Rank, ScoreError};
 pub use self::scheme::{Shortcut, Start};
+pub use self::term::{TooManyNodes, vocabulary_term};
 pub use self::vocabulary::Vocabulary;
+
+use std::rc::Rc;
+
+use crate::component_group;
+use crate::components::Naming;
+use crate::reference::native::binary;
+use crate::typed::{Byte, Function2, List, Token, Tokenizer};
+
+component_group! {
+    /// Encoding byte strings into the tokens of a vocabulary, and decoding
+    /// tokens into bytes.
+    pub struct Tokens {
+        family: "text",
+        group: "token",
+        names: Naming::Prefixed(&["token"]),
+        definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
+    }
+
+    /// The bytes of every token, one token after another; a number that
+    /// is no token of the vocabulary has none.
+    decode = "token_decode": Function2<Tokenizer, List<Token>, List<Byte>>
+        => binary(|vocabulary: Rc<Vocabulary>, tokens: Vec<TokenId>| bytes_of(&vocabulary, &tokens)),
+        checked with checks::token_lists;
+    /// The tokens a byte string starts as, before any merge.
+    start = "token_start": Function2<Tokenizer, List<Byte>, List<Token>>
+        => binary(|vocabulary: Rc<Vocabulary>, bytes: Vec<u8>| specification::start(&vocabulary, &bytes)),
+        checked with checks::byte_lists;
+    /// A list of tokens with every pair merged that merges.
+    merge = "token_merge": Function2<Tokenizer, List<Token>, List<Token>>
+        => binary(|vocabulary: Rc<Vocabulary>, tokens: Vec<TokenId>| specification::merge(&vocabulary, tokens)),
+        checked with checks::token_lists;
+    /// The tokens of a byte string.
+    encode = "token_encode": Function2<Tokenizer, List<Byte>, List<Token>>
+        => binary(|vocabulary: Rc<Vocabulary>, bytes: Vec<u8>| specification::encode(&vocabulary, &bytes)),
+        checked with checks::byte_lists;
+}
+
+/// The bytes of `tokens`, none for a number that is no token.
+fn bytes_of(vocabulary: &Vocabulary, tokens: &[TokenId]) -> Vec<u8> {
+    tokens
+        .iter()
+        .filter_map(|&token| vocabulary.entry(token))
+        .flat_map(|entry| entry.bytes().iter().copied())
+        .collect()
+}

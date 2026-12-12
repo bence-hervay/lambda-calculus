@@ -77,6 +77,7 @@ pub use components::Imperatives;
 pub use components::Machines;
 pub use components::Randoms;
 pub use components::Tries;
+pub use components::text::token::{TokenId, Vocabulary};
 pub use components::{Accumulators, FixedPoint, FractionFamily, IntegerFamily, SignedIntegers};
 pub use components::{Attention, Head, HeadWeights, Layers, ModelFamily, Selection};
 pub use components::{BinaryArithmetic, BinaryBits, BinaryText, UnaryNumerals};
@@ -95,6 +96,7 @@ pub use components::{Escapes, Statements};
 pub use components::{FloatArithmetic, FloatConversions, FloatFamily, FloatFormats};
 pub use components::{ForwardPass, Generation, Generator};
 pub use components::{Matrices, Vectors};
+pub use components::{TextFamily, Tokens};
 pub use cost::{CostError, Measurement};
 pub use encoding::{DecodeError, DecodeStep, Encoding, Found};
 pub use error::Error;
@@ -117,5 +119,6 @@ pub use typed::{
     Matrix, NativeFunction, Optional, Pair, Parameter, ParameterName, Represented, Signature,
     SignatureArgument, Signed, TermType, Tuple, Typed, Unary, Vector, Word,
 };
+pub use typed::{Byte, Token, Tokenizer};
 pub use typed::{Escapable, Statement};
 pub use typed::{Function4, Function5};

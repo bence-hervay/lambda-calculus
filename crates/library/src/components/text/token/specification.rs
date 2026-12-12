@@ -1,27 +1,78 @@
 //! The meaning of encoding and decoding, written plainly: what the terms
 //! are checked against, and what a native tokenizer can run.
+//!
+//! Encoding has three stages, each a function of its own here and a
+//! component of its own as a term, so that a disagreement with another
+//! tokenizer can be traced to one of them: [`shortcut`], [`start`] and
+//! [`merge`].
 
 use std::fmt;
 
 use super::{Shortcut, Start, TokenId, Vocabulary};
 
-/// The tokens of `bytes`.
-///
-/// If the vocabulary takes the [shortcut](Shortcut::WholePiece) and
-/// `bytes` are a text, they are that token. Otherwise they
-/// [start](Start) as tokens, and as long as two adjacent tokens make a
-/// [pair](Vocabulary::pair), the pair that makes the text of least rank
-/// merges into it, the leftmost of equal ones. Every round looks at every
-/// adjacent pair, so the work grows with the square of the length: this
-/// is the specification, not the fast way.
+/// The tokens of `bytes`: the token the [`shortcut`] finds, or else the
+/// tokens they [`start`] as, [merged](merge).
 #[must_use]
 pub fn encode(vocabulary: &Vocabulary, bytes: &[u8]) -> Vec<TokenId> {
-    if vocabulary.shortcut() == Shortcut::WholePiece {
-        if let Some(token) = vocabulary.text(bytes) {
-            return vec![token];
+    match shortcut(vocabulary, bytes) {
+        Some(token) => vec![token],
+        None => merge(vocabulary, start(vocabulary, bytes)),
+    }
+}
+
+/// The first stage of encoding: the token of `bytes` if the vocabulary
+/// takes the [shortcut](Shortcut::WholePiece) and `bytes` are a text, and
+/// nothing otherwise.
+#[must_use]
+pub fn shortcut(vocabulary: &Vocabulary, bytes: &[u8]) -> Option<TokenId> {
+    match vocabulary.shortcut() {
+        Shortcut::WholePiece => vocabulary.text(bytes),
+        Shortcut::Never => None,
+    }
+}
+
+/// The second stage of encoding: the tokens `bytes` [start](Start) as,
+/// before any merge.
+#[must_use]
+pub fn start(vocabulary: &Vocabulary, bytes: &[u8]) -> Vec<TokenId> {
+    match vocabulary.start() {
+        Start::Bytes => bytes
+            .iter()
+            .map(|&byte| vocabulary.text(&[byte]).expect("every byte is a text"))
+            .collect(),
+        Start::Characters => {
+            let mut tokens = Vec::with_capacity(bytes.len());
+            let mut first = 0;
+            while first < bytes.len() {
+                let mut end = first + 1;
+                while end < bytes.len() && end - first < 4 && is_continuation(bytes[end]) {
+                    end += 1;
+                }
+                let character = &bytes[first..end];
+                match vocabulary.text(character) {
+                    Some(token) => tokens.push(token),
+                    None => tokens.extend(
+                        character
+                            .iter()
+                            .map(|&byte| vocabulary.fallback(byte).expect("every byte falls back")),
+                    ),
+                }
+                first = end;
+            }
+            tokens
         }
     }
-    merged(started(vocabulary, bytes), |left, right| vocabulary.ranked_pair(left, right))
+}
+
+/// The third stage of encoding: `tokens` after merging, as long as two
+/// adjacent tokens make a [pair](Vocabulary::pair), the pair that makes
+/// the text of least rank into it, the leftmost of equal ones. Every round
+/// looks at every adjacent pair, so the work grows with the square of the
+/// length: this is the specification, not the fast way. A token the
+/// vocabulary does not have merges with nothing.
+#[must_use]
+pub fn merge(vocabulary: &Vocabulary, tokens: Vec<TokenId>) -> Vec<TokenId> {
+    merged(tokens, |left, right| vocabulary.ranked_pair(left, right))
 }
 
 /// The bytes of `tokens`, one token's after another's.
@@ -83,37 +134,6 @@ impl fmt::Display for DecodeError {
 }
 
 impl std::error::Error for DecodeError {}
-
-/// The tokens `bytes` start as, before any merge.
-pub(super) fn started(vocabulary: &Vocabulary, bytes: &[u8]) -> Vec<TokenId> {
-    match vocabulary.start() {
-        Start::Bytes => bytes
-            .iter()
-            .map(|&byte| vocabulary.text(&[byte]).expect("every byte is a text"))
-            .collect(),
-        Start::Characters => {
-            let mut tokens = Vec::with_capacity(bytes.len());
-            let mut first = 0;
-            while first < bytes.len() {
-                let mut end = first + 1;
-                while end < bytes.len() && end - first < 4 && is_continuation(bytes[end]) {
-                    end += 1;
-                }
-                let character = &bytes[first..end];
-                match vocabulary.text(character) {
-                    Some(token) => tokens.push(token),
-                    None => tokens.extend(
-                        character
-                            .iter()
-                            .map(|&byte| vocabulary.fallback(byte).expect("every byte falls back")),
-                    ),
-                }
-                first = end;
-            }
-            tokens
-        }
-    }
-}
 
 /// Whether `byte` continues a character in UTF-8.
 const fn is_continuation(byte: u8) -> bool {
