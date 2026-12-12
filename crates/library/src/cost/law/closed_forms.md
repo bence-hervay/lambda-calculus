@@ -119,10 +119,10 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `matrix_multiply_with same same true x x` | random(k, seed 1) | 2 to 9 | 22k³ + 25k² + 28k + 26 | 48k³ + 60k² + 69k + 66 | 6k³ + 4k² + 9k + 13 | 0 |
 | `binary_matrix_apply x v (2 × 2 of 2k bits)` | ones(k) | 2 to 8 | 296k + 335 | 668k + 757 | 60k + 63 | 0 |
 | `binary_matrix_multiply x x (2 × 2 of 2k bits)` | ones(k) | 2 to 8 | 488k + 612 | 1108k + 1385 | 100k + 105 | 0 |
-| `integer_matrix_apply x v (2 × 2 of 2k bits)` | ones(k) | 2 to 8 | 296k + 405 | 668k + 915 | 60k + 73 | 0 |
-| `integer_matrix_multiply x x (2 × 2 of 2k bits)` | ones(k) | 2 to 8 | 488k + 728 | 1108k + 1649 | 100k + 121 | 0 |
-| `fixed_matrix_apply 2k x v (2 × 2 of 2k bits)` | ones(k) | 2 to 8 | 316k + 500 | 696k + 1119 | 64k + 87 | 0 |
-| `fixed_matrix_multiply 2k x x (2 × 2 of 2k bits)` | ones(k) | 2 to 8 | 528k + 933 | 1164k + 2087 | 108k + 149 | 0 |
+| `integer_matrix_apply x v (2 × 2 of 2k bits)` | ones(k) | 2 to 8 | 296k + 462 | 668k + 1034 | 60k + 84 | 0 |
+| `integer_matrix_multiply x x (2 × 2 of 2k bits)` | ones(k) | 2 to 8 | 488k + 865 | 1108k + 1936 | 100k + 146 | 0 |
+| `fixed_matrix_apply 2k x v (2 × 2 of 2k bits)` | ones(k) | 2 to 8 | 316k + 557 | 696k + 1238 | 64k + 98 | 0 |
+| `fixed_matrix_multiply 2k x x (2 × 2 of 2k bits)` | ones(k) | 2 to 8 | 528k + 1070 | 1164k + 2376 | 108k + 174 | 0 |
 | `trie_get x (trie_constant true)` | ones(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
 | `trie_get x (trie_constant true)` | power(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
 | `trie_get x (trie_constant true)` | alternating(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
@@ -266,11 +266,11 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `a[i] := 1; x := a[i] for i of k bits, lazy` | ones(k) | 2 to 12 | 21k + 113 | 45k + 262 | 4k + 32 | 0 |
 | `counter machine, r1 := r0 + r1 from r0 = k, threaded` | ones(k) | 2 to 12 | 39k + 21 | 85k + 57 | 5k + 7 | 0 |
 | `counter machine, r1 := r0 + r1 from r0 = k, listed` | ones(k) | 2 to 12 | 65k + 50 | 139k + 114 | 8k + 7 | 0 |
-| `model_forward_hard (reversal with its block k times) tokens` | ones(k) | 2 to 6 | 28496k - 840 | 61681k - 1834 | 4867k + 58 | 0 |
-| `model_forward_hard (reversal with its block k times) tokens` | power(k) | 2 to 6 | 28584k - 935 | 61873k - 2064 | 4879k + 51 | 0 |
-| `model_forward_hard (reversal with its block k times) tokens` | alternating(k) | 2 to 6 | 28496k - 862 | 61681k - 1887 | 4867k + 57 | 0 |
-| `model_forward_hard (indirection with its block k times) tokens` | ones(k) | 2 to 6 | 26334k - 840 | 56985k - 1834 | 4489k + 58 | 0 |
-| `model_forward_hard (indirection with its block k times) tokens` | power(k) | 2 to 6 | 27060k - 924 | 58553k - 2051 | 4615k + 52 | 0 |
-| `model_forward_hard (indirection with its block k times) tokens` | alternating(k) | 2 to 6 | 26338k - 862 | 56989k - 1887 | 4489k + 57 | 0 |
-| `model_generate_hard s period 0 n tokens` | ones(k) | 1 to 8 | 13637k + 217 | - | 2478k + 94 | 0 |
-| `model_generate_hard s period 0 n tokens` | alternating(k) | 1 to 8 | 13629k + 215 | - | 2478k + 93 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | ones(k) | 2 to 6 | 24289k - 671 | 51071k - 1335 | 3123k + 130 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | power(k) | 2 to 6 | 24377k - 766 | 51263k - 1565 | 3135k + 123 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | alternating(k) | 2 to 6 | 24289k - 693 | 51071k - 1388 | 3123k + 129 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | ones(k) | 2 to 6 | 22736k - 671 | 47857k - 1335 | 3006k + 130 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | power(k) | 2 to 6 | 23259k - 755 | 48931k - 1552 | 3045k + 124 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | alternating(k) | 2 to 6 | 22740k - 693 | 47861k - 1388 | 3006k + 129 | 0 |
+| `model_generate_hard s period 0 n tokens` | ones(k) | 1 to 8 | 12391k + 261 | - | 2034k + 117 | 0 |
+| `model_generate_hard s period 0 n tokens` | alternating(k) | 1 to 8 | 12383k + 259 | - | 2034k + 116 | 0 |

@@ -628,15 +628,17 @@ fn a_weight_is_the_first_operand_of_its_products_and_made_a_multiplier_once() {
 }
 
 #[test]
-fn weights_with_one_one_bit_cost_three_fifths_of_dense_random_ones() {
-    // Powers of two cost 59 hundredths of random weights of the same four
-    // bits: the products are most of the pass, and a power of two is one
-    // digit to add where a random weight has two or three.
+fn weights_with_one_one_bit_cost_seven_tenths_of_dense_random_ones() {
+    // Powers of two cost 71 hundredths of random weights of the same four
+    // bits (430 420 against 608 640 beta-steps): a power of two is one
+    // digit of base four to add where a random weight has one or two, and
+    // the products, added up in accumulators, are less of the pass than
+    // they were as products of integers.
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let mut cost = |pattern| {
         let model = dense(&mut library, components.model.transformer, pattern);
         beta_steps(&library, model.term().term())
     };
     let (powers, random) = (cost(Pattern::Power), cost(Pattern::Random(Seed(1))));
-    assert!(100 * powers <= 63 * random, "{powers} against {random}");
+    assert!(100 * powers <= 75 * random, "{powers} against {random}");
 }

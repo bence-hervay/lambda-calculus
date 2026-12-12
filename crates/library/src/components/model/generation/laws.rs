@@ -70,14 +70,14 @@ pub(super) fn laws(generation: &Generation) -> Vec<Law> {
         // feed-forward layer and the unembedding only at the last, which is
         // all a step reads. The terms in n² weigh about eight times the
         // cube's coefficient, so the law is stated from a width of 10, where
-        // they are under half: from 348n³ to 378n³, and to 412n³ on the
+        // they are under half: from 207n³ to 243n³, and to 264n³ on the
         // machine that shares no closed subterm.
         Law::Growth(growth(
             "model_generate_step (model_forward_causal_hard s) (dense weights, width n, 4 bits) 0 tokens",
             Workload::new(dense_step),
             &DENSE_PATTERNS,
             10..=12,
-            Shape::Bounded { degree: 3, leading: 280..=480 },
+            Shape::Bounded { degree: 3, leading: 165..=300 },
         )),
         // Every step from a full window of one token costs the same: n
         // steps are n times one, with no cache of keys and values to make

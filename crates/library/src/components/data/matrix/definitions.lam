@@ -60,8 +60,12 @@ church_matrix_apply    = matrix_apply_with church_add church_multiply church_zer
 binary_matrix_apply    = _matrix_apply_staged_with binary_add binary_multiply binary_zero
 church_matrix_multiply = matrix_multiply_with church_add church_multiply church_zero
 binary_matrix_multiply = _matrix_multiply_staged_with binary_add binary_multiply binary_zero
-integer_matrix_apply    = _matrix_apply_staged_with integer_add integer_multiply integer_zero
-integer_matrix_multiply = _matrix_multiply_staged_with integer_add integer_multiply integer_zero
+
+-- Integers add up in an accumulator (integer/accumulator): every row is
+-- compiled once, every vector prepared once for all the rows; a product of
+-- matrices is the product with each column of b.
+integer_matrix_apply    = accumulator_rows
+integer_matrix_multiply = λa b. matrix_transpose (map (accumulator_rows a) (matrix_transpose b))
 
 -- Fixed point, at the scale s: every entry is a dot product of integers,
 -- rounded once. The product with a vector keeps the multipliers of m, as

@@ -104,14 +104,18 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
         // n³ products of a weight and an entry, each with its sum, in each
         // of the seven matrix products (queries, keys, values, the head's
         // output, the two of the feed-forward layer and the unembedding)
-        // and in the scores: from 1 495n³ to 1 835n³, and to 1 966n³ on
-        // the machine that shares no closed subterm.
+        // and in the scores. The law is stated from a width of 8, where a
+        // matrix has rows enough to add up its rows in accumulators from a
+        // vector prepared once (integer/accumulator), and narrower ones
+        // multiply integers at half again the cost: from 1 046n³ to
+        // 1 188n³, and to 1 303n³ on the machine that shares no closed
+        // subterm.
         Law::Growth(growth(
             "model_forward_hard s (dense weights, width n, 4 bits) tokens",
             Workload::new(by_width),
             &DENSE_PATTERNS,
-            3..=8,
-            Shape::Bounded { degree: 3, leading: 1_100..=2_200 },
+            8..=10,
+            Shape::Bounded { degree: 3, leading: 800..=1_400 },
         )),
         // A product adds its second operand once for every signed digit of
         // its first that is not zero, and a sum or a rounding costs a few
@@ -127,30 +131,33 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
             Shape::Bounded { degree: 2, leading: 1_600..=3_200 },
         )),
         // From the third copy of the block on, every copy costs what the
-        // third does: an exact count a block for given tokens, 28 496 to
-        // 28 584 (30 018 on the machine that shares no closed subterm).
+        // third does: an exact count a block for given tokens, 24 289 to
+        // 24 377 (26 545 on the machine that shares no closed subterm).
         Law::Growth(growth(
             "model_forward_hard (reversal with its block k times) tokens",
             stacked(transformers, Demonstration::Reversal),
             &TOKEN_PATTERNS,
             2..=6,
-            Shape::Polynomial { degree: 1, leading: 23_000..=38_000 },
+            Shape::Polynomial { degree: 1, leading: 18_000..=30_000 },
         )),
         // The same, with a count a block that depends on which positions
         // the tokens point at: only the value rows selected are computed,
-        // and the output projection of every position. 26 334 to 27 060
-        // (28 410 on the machine that shares no closed subterm).
+        // and the output projection of every position. 22 736 to 23 259
+        // (25 343 on the machine that shares no closed subterm).
         Law::Growth(growth(
             "model_forward_hard (indirection with its block k times) tokens",
             stacked(transformers, Demonstration::Indirection),
             &TOKEN_PATTERNS,
             2..=6,
-            Shape::Polynomial { degree: 1, leading: 20_000..=35_000 },
+            Shape::Polynomial { degree: 1, leading: 17_000..=28_500 },
         )),
         // What is alive at once grows with the weights and the sequence,
         // both n²: the peak on a machine that collects whenever the heap
-        // has doubled, from the start: from 164n² to 183n², and to 187n² on
-        // the machine that shares no closed subterm.
+        // has doubled, from the start. The activations of a position,
+        // prepared once, stay alive while every row of the matrix adds
+        // them up: from 294n² to 341n², and to 371n² on the machine that
+        // shares no closed subterm, stated from a width of 8 as the steps
+        // are.
         Law::Growth(Growth {
             unit: Unit::PeakSurvivors,
             machine: MachineOptions {
@@ -161,8 +168,8 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
                 "model_forward_hard s (dense weights, width n, 4 bits) tokens, at its peak",
                 Workload::new(by_width),
                 &DENSE_PATTERNS,
-                5..=8,
-                Shape::Bounded { degree: 2, leading: 120..=230 },
+                8..=10,
+                Shape::Bounded { degree: 2, leading: 240..=420 },
             )
         }),
     ]
