@@ -9,7 +9,7 @@ use lambda_term::TermStore;
 use super::*;
 use crate::external::pairs::{PairsError, PairsErrorKind};
 use crate::text::ReadErrorKind;
-use crate::{Case, DecodeError, Error};
+use crate::{Case, CaseError, Error};
 
 /// A hand-written suite with the given text, for the errors no embedded
 /// suite has.
@@ -185,7 +185,7 @@ fn both_stages_fail_into_the_crate_error() {
     assert!(matches!(decode_all(&unreadable), Err(Error::Suite(_))));
     // Bits are taken on trust until a case is decoded.
     let undecodable = pairs("0010 0010\n001 0010\n");
-    let Err(Error::Decode(DecodeError { case, .. })) = decode_all(&undecodable) else {
+    let Err(Error::Case(CaseError { case, .. })) = decode_all(&undecodable) else {
         panic!("the second case does not decode");
     };
     assert_eq!(case, "broken:2");

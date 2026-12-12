@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::case::DecodeError;
+use crate::case::CaseError;
 use crate::suite::SuiteError;
 
 /// The error of either stage of going through the corpus: reading the
@@ -45,14 +45,14 @@ pub enum Error {
     /// A suite, or a line of it, does not read.
     Suite(SuiteError),
     /// A case does not decode into terms.
-    Decode(DecodeError),
+    Case(CaseError),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Suite(error) => error.fmt(formatter),
-            Self::Decode(error) => error.fmt(formatter),
+            Self::Case(error) => error.fmt(formatter),
         }
     }
 }
@@ -65,8 +65,8 @@ impl From<SuiteError> for Error {
     }
 }
 
-impl From<DecodeError> for Error {
-    fn from(error: DecodeError) -> Self {
-        Self::Decode(error)
+impl From<CaseError> for Error {
+    fn from(error: CaseError) -> Self {
+        Self::Case(error)
     }
 }

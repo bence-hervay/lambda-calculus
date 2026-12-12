@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use lambda_corpus::DecodeError;
+use lambda_corpus::CaseError;
 use lambda_corpus::external::pairs::PairsError;
 use lambda_syntax::SyntaxError;
 
@@ -31,7 +31,7 @@ pub enum WorkloadError {
     /// A line of a vendored suite cannot be read.
     Suite(PairsError),
     /// A case of a vendored suite is not a pair of terms.
-    Case(DecodeError),
+    Case(CaseError),
 }
 
 impl fmt::Display for WorkloadError {
@@ -64,8 +64,8 @@ impl From<PairsError> for WorkloadError {
     }
 }
 
-impl From<DecodeError> for WorkloadError {
-    fn from(error: DecodeError) -> Self {
+impl From<CaseError> for WorkloadError {
+    fn from(error: CaseError) -> Self {
         Self::Case(error)
     }
 }

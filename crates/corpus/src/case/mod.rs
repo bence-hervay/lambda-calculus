@@ -9,7 +9,7 @@ mod written;
 
 use lambda_syntax::LineNumber;
 
-pub use self::decode::{CasePart, DecodeCause, DecodeError, Decoded};
+pub use self::decode::{CaseError, CasePart, DecodeCause, Decoded};
 pub(crate) use self::written::{BlcCase, Definition, NamedCase, Written};
 
 /// What reducing a term is expected to lead to.

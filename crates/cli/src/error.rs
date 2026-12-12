@@ -404,8 +404,8 @@ impl From<lambda_corpus::SuiteError> for Error {
     }
 }
 
-impl From<lambda_corpus::DecodeError> for Error {
-    fn from(error: lambda_corpus::DecodeError) -> Self {
+impl From<lambda_corpus::CaseError> for Error {
+    fn from(error: lambda_corpus::CaseError) -> Self {
         Self::Corpus(error.into())
     }
 }

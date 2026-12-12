@@ -41,7 +41,7 @@ pub enum DecodeCause {
 
 /// A case that could not be read into a store, and where the problem is.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct DecodeError {
+pub struct CaseError {
     /// The name of the case.
     pub case: String,
     /// The line of its source on which the case starts.
@@ -71,14 +71,14 @@ impl fmt::Display for DecodeCause {
     }
 }
 
-impl fmt::Display for DecodeError {
+impl fmt::Display for CaseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { case, line, part, cause } = self;
         write!(formatter, "case `{case}` (line {line}): the {part} does not decode: {cause}")
     }
 }
 
-impl std::error::Error for DecodeError {}
+impl std::error::Error for CaseError {}
 
 impl Case {
     /// Reads the term and the expected normal form into `store`.
@@ -92,12 +92,12 @@ impl Case {
     /// check text in the named notation when they read it, so in practice
     /// only a case in binary lambda calculus, whose bits are taken on trust
     /// until this moment, can fail to decode.
-    pub fn decode(&self, store: &mut TermStore) -> Result<Decoded, DecodeError> {
+    pub fn decode(&self, store: &mut TermStore) -> Result<Decoded, CaseError> {
         let decoded = match &self.written {
             Written::Named(case) => decode_named(case, store),
             Written::Blc(case) => decode_blc(case, store),
         };
-        decoded.map_err(|(part, cause)| DecodeError {
+        decoded.map_err(|(part, cause)| CaseError {
             case: self.name.clone(),
             line: self.line,
             part,
