@@ -149,10 +149,10 @@ fn the_table_is_markdown_with_a_row_per_measurement() {
                 operation: Operation::Successor,
                 number: 2,
                 numerals: Numerals::Church,
-                cost: Cost {
+                measurement: Measurement {
                     term: size(14),
                     machine: machine(3, 15, 3),
-                    normal_order: Some(stepped),
+                    normal_order: NormalOrderCost::Measured(stepped),
                     result: size(9),
                 },
             },
@@ -160,10 +160,10 @@ fn the_table_is_markdown_with_a_row_per_measurement() {
                 operation: Operation::Add,
                 number: 3,
                 numerals: Numerals::Binary,
-                cost: Cost {
+                measurement: Measurement {
                     term: size(1_000),
                     machine: machine(50, 127, 17),
-                    normal_order: None,
+                    normal_order: NormalOrderCost::Skipped,
                     result: size(19),
                 },
             },
@@ -255,7 +255,7 @@ fn normal_order_is_measured_at_the_first_numbers_of_every_row_and_only_there() {
     for row in &standard_table().rows {
         let asked = row.operation.stepped_numbers(row.numerals).contains(&row.number);
         assert_eq!(
-            row.cost.normal_order.is_some(),
+            row.measurement.normal_order.measured().is_some(),
             asked,
             "{} on {} {}: asked and not finished within the limits of the table, or measured \
              without being asked",

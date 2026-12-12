@@ -84,16 +84,16 @@ impl Column {
             Self::Operation => row.operation.formula().to_owned(),
             Self::Number => row.number.to_string(),
             Self::Numerals => row.numerals.to_string(),
-            Self::MachineBetaSteps => row.cost.machine.beta_steps.to_string(),
-            Self::Instructions => row.cost.machine.instructions.to_string(),
-            Self::Thunks => row.cost.machine.thunks_created.to_string(),
+            Self::MachineBetaSteps => row.measurement.machine.beta_steps.to_string(),
+            Self::Instructions => row.measurement.machine.instructions.to_string(),
+            Self::Thunks => row.measurement.machine.thunks_created.to_string(),
             Self::NormalOrderBetaSteps => {
-                optional(row.cost.normal_order.map(|metrics| metrics.beta_steps))
+                optional(row.measurement.normal_order.measured().map(|metrics| metrics.beta_steps))
             }
-            Self::Substitutions => {
-                optional(row.cost.normal_order.map(|metrics| metrics.substitutions))
-            }
-            Self::ResultNodes => row.cost.result.tree_nodes.to_string(),
+            Self::Substitutions => optional(
+                row.measurement.normal_order.measured().map(|metrics| metrics.substitutions),
+            ),
+            Self::ResultNodes => row.measurement.result.tree_nodes.to_string(),
         }
     }
 }

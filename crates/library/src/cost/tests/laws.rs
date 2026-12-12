@@ -260,14 +260,14 @@ mod sharing {
         // that normal order finished is a witness.
         let mut compared = 0;
         for row in &standard_table().rows {
-            if let Some(normal_order) = row.cost.normal_order {
+            if let Some(normal_order) = row.measurement.normal_order.measured() {
                 assert!(
-                    row.cost.machine.beta_steps <= normal_order.beta_steps,
+                    row.measurement.machine.beta_steps <= normal_order.beta_steps,
                     "{} on {} {}: the machine takes {}, normal order {}",
                     row.operation,
                     row.numerals,
                     row.number,
-                    row.cost.machine.beta_steps,
+                    row.measurement.machine.beta_steps,
                     normal_order.beta_steps
                 );
                 compared += 1;

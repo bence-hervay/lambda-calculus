@@ -165,33 +165,6 @@ pub struct Measurement {
     pub result: Measurements,
 }
 
-/// A [`Measurement`] in the shape this crate reported before it said why
-/// normal-order numbers are missing: without them where they are.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Cost {
-    /// The term that was reduced, measured before reduction.
-    pub term: Measurements,
-    /// What the machine did: beta-steps with sharing, instructions, thunks.
-    pub machine: MachineMetrics,
-    /// What normal-order reduction did, one step at a time and without
-    /// sharing: beta-steps and substitutions. `None` if it was skipped or
-    /// did not finish within its limits.
-    pub normal_order: Option<StepperMetrics>,
-    /// The normal form, measured.
-    pub result: Measurements,
-}
-
-impl From<Measurement> for Cost {
-    fn from(measurement: Measurement) -> Self {
-        Self {
-            term: measurement.term,
-            machine: measurement.machine,
-            normal_order: measurement.normal_order.measured(),
-            result: measurement.result,
-        }
-    }
-}
-
 /// The limits of a measurement, as one bundle: what this crate took before
 /// a measurement was given its fuel and its [`MeasureOptions`] separately.
 /// Nothing in this crate reads it any more.

@@ -5,7 +5,9 @@ mod markdown;
 use lambda_reduce::Fuel;
 
 pub use self::markdown::{CostColumns, CostMarkdown};
-use super::measure::{Cost, CostError, MeasureOptions, NodeLimit, NormalOrder, measure_with};
+use super::measure::{
+    CostError, MeasureOptions, Measurement, NodeLimit, NormalOrder, measure_with,
+};
 use super::workload::{Numerals, Operation};
 use crate::components::Components;
 use crate::library::Library;
@@ -20,7 +22,7 @@ pub struct Row {
     /// The numerals the number was written in.
     pub numerals: Numerals,
     /// What it cost.
-    pub cost: Cost,
+    pub measurement: Measurement,
 }
 
 /// Measured costs of the same operations on Church and on binary numerals.
@@ -144,8 +146,8 @@ impl CostTable {
                     let options =
                         if stepped.contains(&number) { Self::OPTIONS } else { machine_only };
                     let term = operation.term(numerals, number, library, components);
-                    let cost = measure_with(library.store(), term, Self::FUEL, options)?;
-                    measured.push(Row { operation, number, numerals, cost: cost.into() });
+                    let measurement = measure_with(library.store(), term, Self::FUEL, options)?;
+                    measured.push(Row { operation, number, numerals, measurement });
                 }
             }
             // Church before binary at each number; the sort is stable.

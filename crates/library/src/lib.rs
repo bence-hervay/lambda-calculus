@@ -80,7 +80,7 @@ pub use components::{
     GroupSource, Listed, ListedGroup, Lists, LogicFamily, Naming, NaturalFamily, NoSuchField,
     Optionals, Pairs, Recursion, RecursionFamily, StandardLibrary, Tuples,
 };
-pub use cost::{Cost, CostError};
+pub use cost::{CostError, Measurement};
 pub use encoding::{DecodeError, DecodeStep, Encoding, Found};
 pub use error::Error;
 pub use library::{

@@ -165,7 +165,7 @@ mod workload;
 
 pub use self::crossover::{BinaryWins, Crossover, checked_numbers, crossover};
 pub use self::measure::{
-    Budget, Cost, CostError, DEFAULT_FUEL, MeasureOptions, Measurement, NodeLimit, NormalOrder,
+    Budget, CostError, DEFAULT_FUEL, MeasureOptions, Measurement, NodeLimit, NormalOrder,
     NormalOrderCost, measure, measure_with,
 };
 pub use self::table::{CostColumns, CostMarkdown, CostTable, Row};

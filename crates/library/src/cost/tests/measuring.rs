@@ -119,19 +119,13 @@ fn a_workload_beyond_the_limits_of_normal_order_is_measured_on_the_machine_and_s
 }
 
 #[test]
-fn the_older_shape_of_a_cost_drops_the_reason_normal_order_is_missing() {
+fn normal_order_numbers_are_there_only_when_the_normal_form_was_reached() {
     let (library, term) = library_with("(λn f x. f (n f x)) (λf x. f x)");
     let measured = measure(library.store(), term, DEFAULT).unwrap();
-    let cost = Cost::from(measured);
-    assert_eq!(
-        (cost.term, cost.machine, cost.result),
-        (measured.term, measured.machine, measured.result)
-    );
-    assert_eq!(cost.normal_order, measured.normal_order.measured());
-    assert!(cost.normal_order.is_some());
+    assert!(measured.normal_order.measured().is_some());
     let skipped =
         measure_with(library.store(), term, DEFAULT, MeasureOptions::MACHINE_ONLY).unwrap();
-    assert_eq!(Cost::from(skipped).normal_order, None);
+    assert_eq!(skipped.normal_order, NormalOrderCost::Skipped);
     for missing in [
         NormalOrderCost::Skipped,
         NormalOrderCost::OutOfFuel { fuel: Fuel::steps(1) },

@@ -2,7 +2,7 @@
 
 use clap::Args;
 use lambda_library::StandardLibrary;
-use lambda_library::cost::{Cost, CostTable, Row};
+use lambda_library::cost::{CostTable, Measurement, Row};
 
 use crate::error::Error;
 use crate::help::wrap;
@@ -67,8 +67,9 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
         "substitutions",
         "result_tree_nodes",
     ]);
-    for Row { operation, number, numerals, cost } in &costs.rows {
-        let Cost { term: _, machine, normal_order, result } = cost;
+    for Row { operation, number, numerals, measurement } in &costs.rows {
+        let Measurement { term: _, machine, normal_order, result } = measurement;
+        let normal_order = normal_order.measured();
         let optional = |count: Option<u64>| count.map_or(Value::Absent, Value::Count);
         table.push([
             Value::text(operation.formula()),

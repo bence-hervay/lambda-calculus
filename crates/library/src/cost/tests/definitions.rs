@@ -37,16 +37,16 @@ fn the_result_of_a_church_operation_has_the_size_its_number_gives_it() {
             // A comparison and a truth value: three or two binders and a
             // variable.
             (Numerals::Church, Operation::Compare) => {
-                assert_eq!(row.cost.result.tree_nodes, 4);
+                assert_eq!(row.measurement.result.tree_nodes, 4);
                 continue;
             }
             (Numerals::Church, Operation::Equal) => {
-                assert_eq!(row.cost.result.tree_nodes, 3);
+                assert_eq!(row.measurement.result.tree_nodes, 3);
                 continue;
             }
         };
         assert_eq!(
-            row.cost.result.tree_nodes,
+            row.measurement.result.tree_nodes,
             2 * result + 3,
             "{} on church {number}",
             row.operation
@@ -69,7 +69,7 @@ fn the_result_of_a_binary_operation_has_five_nodes_per_bit_and_four_more() {
         };
         let bits = u64::from(u128::BITS - result.leading_zeros());
         assert_eq!(
-            row.cost.result.tree_nodes,
+            row.measurement.result.tree_nodes,
             5 * bits + 4,
             "{} on binary {number}",
             row.operation
