@@ -11,7 +11,8 @@ mod support;
 use lambda_reduce::machine::{self, Machine, Normalizer};
 use lambda_reduce::stepper::Step;
 use lambda_reduce::{
-    Fuel, MachineOptions, Outcome, Reducer, Reduction, Stepper, StepperMetrics, Strategy,
+    Fuel, MachineOptions, Outcome, ReadBackLimit, Reducer, Reduction, Stepper, StepperMetrics,
+    Strategy,
     specification::{self, SizeLimit},
 };
 use lambda_term::testing::{closed_trees, tree_from_choices, trees};
@@ -171,6 +172,7 @@ proptest! {
                                 prop_assert!(reduction.metrics.beta_steps <= steps);
                             }
                         }
+                        Outcome::OutOfReadBack(_) => unreachable!("nothing here reads back past the default limit"),
                         Outcome::OutOfFuel(_) => {
                             prop_assert_eq!(reduction.metrics.beta_steps, FUEL);
                             prop_assert!(store.free_depth(reduction.term()) <= store.free_depth(term));
@@ -234,6 +236,7 @@ proptest! {
                     }
                 }
             }
+            Outcome::OutOfReadBack(_) => unreachable!("only the machine stops for reading back"),
             Outcome::OutOfFuel(_) => {
                 prop_assert_eq!(reduction.metrics.beta_steps, FUEL);
                 prop_assert!(store.has_redex(reduction.term()));
@@ -260,6 +263,7 @@ proptest! {
                     prop_assert_eq!(by_name.metrics.beta_steps + rest.metrics.beta_steps, steps);
                 }
             }
+            (Outcome::OutOfReadBack(_), _) => unreachable!("only the machine stops for reading back"),
             (Outcome::OutOfFuel(_), Some(_)) => {
                 return Err(TestCaseError::fail("call by name outlasts normal order"));
             }
@@ -278,6 +282,7 @@ proptest! {
                     }
                 }
             }
+            Outcome::OutOfReadBack(_) => unreachable!("only the machine stops for reading back"),
             Outcome::OutOfFuel(_) => {
                 prop_assert!(!Strategy::CallByValue.is_normal_form(&store, by_value.term()));
             }
@@ -387,12 +392,12 @@ proptest! {
             let mut machine = Machine::new(&store, term, options).unwrap();
             prop_assert_eq!(machine.snapshot(&mut store).unwrap().term, term);
             prop_assert_eq!(machine.result(), None);
-            if machine.run(&mut store, Fuel::steps(FUEL)).unwrap().is_finished() {
+            if machine.run(&mut store, Fuel::steps(FUEL), ReadBackLimit::DEFAULT).unwrap().is_finished() {
                 let result = machine.result();
                 prop_assert!(result.is_some());
                 prop_assert_eq!(Some(machine.snapshot(&mut store).unwrap().term), result);
                 // A finished machine stays finished.
-                let again = machine.run(&mut store, Fuel::steps(FUEL)).unwrap();
+                let again = machine.run(&mut store, Fuel::steps(FUEL), ReadBackLimit::DEFAULT).unwrap();
                 prop_assert_eq!(again.finished(), result);
                 prop_assert_eq!(machine.result(), result);
             } else {
@@ -459,9 +464,10 @@ proptest! {
         let term = store.insert_tree(&tree);
         for options in MACHINE_OPTIONS {
             let mut by_hand = Machine::new(&store, term, options).unwrap();
-            let outcome = by_hand.run(&mut store, Fuel::steps(FUEL)).unwrap();
+            let outcome = by_hand.run(&mut store, Fuel::steps(FUEL), ReadBackLimit::DEFAULT).unwrap();
             let reached = match outcome {
                 Outcome::Finished(result) => result,
+                Outcome::OutOfReadBack(_) => unreachable!("nothing here reads back past the default limit"),
                 Outcome::OutOfFuel(()) => by_hand.snapshot(&mut store).unwrap().term,
             };
 
@@ -470,6 +476,7 @@ proptest! {
             prop_assert_eq!(&reduced.metrics, by_hand.metrics(), "{:?}", options);
             let reduced_to = match reduced.outcome {
                 Outcome::Finished(result) => result,
+                Outcome::OutOfReadBack(_) => unreachable!("nothing here reads back past the default limit"),
                 Outcome::OutOfFuel(mut paused) => {
                     // What it hands back is the machine where the run left it.
                     prop_assert_eq!(paused.metrics(), by_hand.metrics());
@@ -482,7 +489,7 @@ proptest! {
             prop_assert_eq!(again.metrics, reduced.metrics);
             prop_assert_eq!(again.finished(), outcome.finished());
         }
-        let default = machine::normalize(&mut store, term, Fuel::steps(FUEL)).unwrap();
+        let default = machine::normalize(&mut store, term, Fuel::steps(FUEL), ReadBackLimit::DEFAULT).unwrap();
         let configured = Normalizer::new(MachineOptions::default())
             .reduce(&mut store, term, Fuel::steps(FUEL)).unwrap();
         prop_assert_eq!(default.metrics, configured.metrics);

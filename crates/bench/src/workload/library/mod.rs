@@ -148,6 +148,7 @@ pub fn workloads() -> Vec<Workload> {
 
 #[cfg(test)]
 mod tests {
+    use lambda_reduce::ReadBackLimit;
     use lambda_reduce::machine::normalize;
 
     use super::*;
@@ -163,7 +164,9 @@ mod tests {
                         panic!("one term per operation");
                     };
                     let mut store = problem.store.clone();
-                    let reduction = normalize(&mut store, problem.term, problem.fuel).unwrap();
+                    let reduction =
+                        normalize(&mut store, problem.term, problem.fuel, ReadBackLimit::DEFAULT)
+                            .unwrap();
                     let result = reduction.finished();
                     assert!(result.is_some(), "{}", problem.name);
                     let checked = problem.expectation.check(&mut store, result.unwrap());

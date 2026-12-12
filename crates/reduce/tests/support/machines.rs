@@ -1,7 +1,7 @@
 //! The machine options every result must hold under.
 
 use lambda_reduce::machine::{CollectionPolicy, Machine, normalize_with};
-use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, Outcome, Reduction};
+use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, Outcome, ReadBackLimit, Reduction};
 use lambda_term::{TermId, TermStore};
 
 /// Closed-subterm sharing on and off, each with the default collection
@@ -42,10 +42,11 @@ pub fn normalize(
     options: MachineOptions,
     fuel: u64,
 ) -> Reduction<MachineMetrics, TermId> {
-    let reduction = normalize_with(store, term, Fuel::steps(fuel), options)
+    let reduction = normalize_with(store, term, Fuel::steps(fuel), ReadBackLimit::DEFAULT, options)
         .unwrap_or_else(|error| panic!("{error}"));
     let outcome = match reduction.outcome {
         Outcome::Finished(term) => Outcome::Finished(term),
+        Outcome::OutOfReadBack(_) => unreachable!("nothing here reads back past the default limit"),
         Outcome::OutOfFuel(mut machine) => {
             let snapshot = machine.snapshot(store).unwrap_or_else(|error| panic!("{error}"));
             Outcome::OutOfFuel(snapshot.term)
@@ -64,7 +65,7 @@ pub fn machine(store: &TermStore, term: TermId, options: MachineOptions) -> Mach
 /// limits.
 #[track_caller]
 pub fn run(machine: &mut Machine, store: &mut TermStore, fuel: Fuel) -> Outcome {
-    machine.run(store, fuel).unwrap_or_else(|error| panic!("{error}"))
+    machine.run(store, fuel, ReadBackLimit::DEFAULT).unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// The normal form of `term`, if a fresh machine finds it within `fuel`
@@ -104,6 +105,9 @@ pub fn run_in_slices(
         granted += slice;
         match run(&mut machine, store, Fuel::steps(slice)) {
             Outcome::Finished(result) => return (machine, Outcome::Finished(result)),
+            Outcome::OutOfReadBack(()) => {
+                unreachable!("nothing here reads back past the default limit")
+            }
             Outcome::OutOfFuel(()) => {
                 assert_eq!(machine.metrics().beta_steps, granted, "a slice is used up exactly");
                 if granted == fuel {

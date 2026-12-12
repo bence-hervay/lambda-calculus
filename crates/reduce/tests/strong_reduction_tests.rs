@@ -193,6 +193,7 @@ fn check_normal_order(
             }
             true
         }
+        Outcome::OutOfReadBack(_) => unreachable!("only the machine stops for reading back"),
         Outcome::OutOfFuel(_) => {
             if specified.is_some() {
                 failures.push(format!(

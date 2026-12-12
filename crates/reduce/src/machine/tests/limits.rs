@@ -50,14 +50,14 @@ fn a_paused_machine_resumes_where_it_stopped() {
 
     let mut machine = Machine::new(&store, term, MachineOptions::default()).unwrap();
     let mut pauses = 0;
-    while !machine.run(&mut store, Fuel::steps(1)).unwrap().is_finished() {
+    while !machine.run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap().is_finished() {
         assert_eq!(machine.result(), None);
         pauses += 1;
     }
     assert_eq!(machine.result(), Some(whole.term()));
     assert_eq!(machine.metrics().beta_steps, whole.metrics.beta_steps);
     assert_eq!(pauses + 1, whole.metrics.beta_steps, "the last step runs to the end");
-    let again = machine.run(&mut store, Fuel::steps(5)).unwrap();
+    let again = machine.run(&mut store, Fuel::steps(5), ReadBackLimit::DEFAULT).unwrap();
     assert_eq!(again.finished(), Some(whole.term()), "running again is harmless");
 }
 
@@ -70,7 +70,9 @@ fn a_normal_form_deeper_than_the_machine_numbers_is_an_error_at_the_binder_it_ca
         let expected = parse(&mut store, "λa b c d. a");
 
         let mut fits = Machine::with_capacity(&store, term, options, levels(4)).unwrap();
-        assert!(fits.run(&mut store, Fuel::steps(10)).unwrap().is_finished());
+        assert!(
+            fits.run(&mut store, Fuel::steps(10), ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         assert_eq!(fits.result(), Some(expected), "{options:?}");
 
         let mut machine = Machine::with_capacity(&store, term, options, levels(3)).unwrap();
@@ -79,7 +81,11 @@ fn a_normal_form_deeper_than_the_machine_numbers_is_an_error_at_the_binder_it_ca
             entered: Depth::new(3),
             limit: Depth::new(3),
         };
-        assert_eq!(machine.run(&mut store, Fuel::steps(10)), Err(error), "{options:?}");
+        assert_eq!(
+            machine.run(&mut store, Fuel::steps(10), ReadBackLimit::DEFAULT),
+            Err(error),
+            "{options:?}"
+        );
         // The machine stopped before the transition it could not make:
         // what it counted is what it did, it has no result, and asking
         // again gives the same answer without doing anything more.
@@ -88,7 +94,11 @@ fn a_normal_form_deeper_than_the_machine_numbers_is_an_error_at_the_binder_it_ca
         assert_eq!(machine.result(), None);
         let nodes = store.len();
         for _ in 0..3 {
-            assert_eq!(machine.run(&mut store, Fuel::steps(10)), Err(error), "{options:?}");
+            assert_eq!(
+                machine.run(&mut store, Fuel::steps(10), ReadBackLimit::DEFAULT),
+                Err(error),
+                "{options:?}"
+            );
             assert_eq!(*machine.metrics(), metrics, "{options:?}");
             assert_eq!(store.len(), nodes, "{options:?}");
         }
@@ -111,7 +121,9 @@ fn the_binders_outside_the_term_count_towards_the_capacity() {
     assert_eq!(store.free_depth(term), Depth::new(3));
     for options in machine_options() {
         let mut fits = Machine::with_capacity(&store, term, options, levels(4)).unwrap();
-        assert!(fits.run(&mut store, Fuel::steps(0)).unwrap().is_finished());
+        assert!(
+            fits.run(&mut store, Fuel::steps(0), ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         assert_eq!(fits.result(), Some(term));
 
         // Three levels are all taken by the binders outside.
@@ -121,7 +133,7 @@ fn the_binders_outside_the_term_count_towards_the_capacity() {
             entered: Depth::ZERO,
             limit: Depth::new(3),
         };
-        assert_eq!(machine.run(&mut store, Fuel::steps(0)), Err(error));
+        assert_eq!(machine.run(&mut store, Fuel::steps(0), ReadBackLimit::DEFAULT), Err(error));
         // And two do not hold the term at all.
         let refused = Machine::with_capacity(&store, term, options, levels(2));
         assert_eq!(
@@ -162,13 +174,17 @@ fn a_snapshot_that_does_not_fit_leaves_the_run_as_it_was() {
             "{options:?}"
         );
         assert_eq!(machine.heap.objects(), objects, "what decoding allocated is released");
-        assert!(!machine.run(&mut store, Fuel::steps(1)).unwrap().is_finished());
+        assert!(
+            !machine.run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         assert_eq!(
             machine.snapshot(&mut store).map(|snapshot| snapshot.term),
             Err(error),
             "{options:?}"
         );
-        assert!(machine.run(&mut store, Fuel::steps(10)).unwrap().is_finished());
+        assert!(
+            machine.run(&mut store, Fuel::steps(10), ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         assert_eq!(machine.result(), Some(expected), "{options:?}");
         assert_eq!(machine.metrics().beta_steps, whole.metrics.beta_steps, "{options:?}");
         // With the argument gone the state fits, and so does its snapshot.
@@ -206,7 +222,7 @@ fn running_in_another_store_is_a_mistake_of_the_caller() {
     let mut machine = Machine::new(&store, term, MachineOptions::DEFAULT).unwrap();
     // A clone agrees with the original only on the terms made so far.
     let mut other = store.clone();
-    let _ = machine.run(&mut other, Fuel::steps(1));
+    let _ = machine.run(&mut other, Fuel::steps(1), ReadBackLimit::DEFAULT);
 }
 
 #[test]

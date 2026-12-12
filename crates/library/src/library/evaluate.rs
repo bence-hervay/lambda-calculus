@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use lambda_reduce::{Fuel, Machine, MachineError, MachineMetrics, MachineOptions, Outcome};
+use lambda_reduce::{
+    Fuel, Machine, MachineError, MachineMetrics, MachineOptions, Outcome, ReadBackLimit,
+};
 use lambda_term::{TermId, TermStore};
 
 use super::Library;
@@ -108,9 +110,11 @@ pub(crate) fn run_machine(
     options: MachineOptions,
 ) -> Result<Normalized, NormalizeError> {
     let mut machine = Machine::new(store, term, options).map_err(NormalizeError::Machine)?;
-    match machine.run(store, fuel).map_err(NormalizeError::Machine)? {
+    let read_back = ReadBackLimit::UNLIMITED;
+    match machine.run(store, fuel, read_back).map_err(NormalizeError::Machine)? {
         Outcome::Finished(term) => Ok(Normalized { term, metrics: *machine.metrics() }),
         Outcome::OutOfFuel(()) => Err(NormalizeError::OutOfFuel(OutOfFuel { fuel })),
+        Outcome::OutOfReadBack(()) => unreachable!("reading back is not limited"),
     }
 }
 

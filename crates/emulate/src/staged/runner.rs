@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use lambda_library::{Encoding, Function, ReferenceOverflow, Specified, Typed};
-use lambda_reduce::{Fuel, MachineOptions, Normalizer, Outcome};
+use lambda_reduce::{Fuel, MachineOptions, Normalizer, Outcome, ReadBackLimit};
 use lambda_term::TermStore;
 
 use super::error::{StagedError, StepDisagreement};
@@ -149,7 +149,7 @@ impl Runner {
         let application = application(store);
         let reduction = self
             .normalizer
-            .normalize(store, application.term(), self.fuel)
+            .normalize(store, application.term(), self.fuel, ReadBackLimit::UNLIMITED)
             .map_err(|error| StagedError::Machine { step, error })?;
         let Outcome::Finished(normal_form) = reduction.outcome else {
             return Err(StagedError::OutOfFuel { step, fuel: self.fuel });

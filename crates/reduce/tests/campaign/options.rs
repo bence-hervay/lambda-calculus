@@ -69,6 +69,7 @@ impl Work {
             instructions,
             thunks_created,
             thunks_forced,
+            read_back_steps: _,
             collections: _,
             peak_survivors: _,
             peak_heap_objects: _,

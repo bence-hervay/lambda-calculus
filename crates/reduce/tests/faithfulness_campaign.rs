@@ -87,7 +87,7 @@ use campaign::judge::{self, Run};
 use campaign::options::{self, NEVER, POLICIES, SHARING};
 use campaign::{Family, Recipe, Sample, configuration, describe};
 use lambda_reduce::machine::{Machine, MachineError};
-use lambda_reduce::{Fuel, MachineOptions};
+use lambda_reduce::{Fuel, MachineOptions, ReadBackLimit};
 use lambda_term::analysis::measure;
 use lambda_term::{TermId, TermStore};
 use proptest::prelude::*;
@@ -300,7 +300,10 @@ fn check_pauses(
             let fail = |error: MachineError| format!("{name}: {error}");
             let mut whole = Machine::new(store, term, options).map_err(fail)?;
             let before = store.len();
-            let result = whole.run(store, Fuel::steps(machine_fuel)).map_err(fail)?.finished();
+            let result = whole
+                .run(store, Fuel::steps(machine_fuel), ReadBackLimit::DEFAULT)
+                .map_err(fail)?
+                .finished();
             effort.machine(whole.metrics());
             if judge::outruns_its_count(store.len() - before, whole.metrics()) {
                 findings.outrun = true;
@@ -311,7 +314,11 @@ fn check_pauses(
             let mut pauses = Vec::new();
             for &point in &points {
                 let slice = point - paused.metrics().beta_steps;
-                if paused.run(store, Fuel::steps(slice)).map_err(fail)?.is_finished() {
+                if paused
+                    .run(store, Fuel::steps(slice), ReadBackLimit::DEFAULT)
+                    .map_err(fail)?
+                    .is_finished()
+                {
                     break;
                 }
                 if paused.metrics().beta_steps != point {
@@ -335,7 +342,7 @@ fn check_pauses(
                 points.truncate(pauses.len());
             }
             let left = machine_fuel - paused.metrics().beta_steps;
-            paused.run(store, Fuel::steps(left)).map_err(fail)?;
+            paused.run(store, Fuel::steps(left), ReadBackLimit::DEFAULT).map_err(fail)?;
             effort.machine(paused.metrics());
             // Pausing changes nothing.
             if paused.result() != result || paused.metrics() != whole.metrics() {
@@ -452,7 +459,7 @@ fn judge_pause(
             let mut machine = Machine::new(store, term, plain)
                 .map_err(|error| format!("{}: {error}", options::name(plain)))?;
             let reached = machine
-                .run(store, Fuel::steps(10 * fuel))
+                .run(store, Fuel::steps(10 * fuel), ReadBackLimit::DEFAULT)
                 .map_err(|error| format!("{}: {error}", options::name(plain)))?
                 .finished();
             effort.machine(machine.metrics());

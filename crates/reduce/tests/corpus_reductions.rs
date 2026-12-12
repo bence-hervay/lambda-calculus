@@ -150,6 +150,9 @@ impl Examination<'_> {
                 self.tally.normal_order_steps += steps;
                 Some(steps)
             }
+            (Outcome::OutOfReadBack(_), _) => {
+                unreachable!("only the machine stops for reading back")
+            }
             (Outcome::OutOfFuel(_), true) => None,
             (Outcome::Finished(_), true) => {
                 self.fail("normal order", "finished a case marked beyond it");
@@ -171,6 +174,7 @@ impl Examination<'_> {
                     self.fail("applicative order", "finished a case marked beyond it");
                 }
             }
+            Outcome::OutOfReadBack(_) => unreachable!("only the machine stops for reading back"),
             Outcome::OutOfFuel(_) => {
                 if beyond_normal_order {
                     self.fail("applicative order", "no stepper confirms the expectation");
@@ -193,6 +197,9 @@ impl Examination<'_> {
                     if by_name.metrics.beta_steps + rest.metrics.beta_steps != steps {
                         self.fail("call by name", "is not a prefix of normal order");
                     }
+                }
+                Outcome::OutOfReadBack(_) => {
+                    unreachable!("only the machine stops for reading back")
                 }
                 Outcome::OutOfFuel(_) => {
                     self.fail("call by name", "took more steps than normal order");
@@ -218,6 +225,9 @@ impl Examination<'_> {
                         expected,
                     );
                 }
+                Outcome::OutOfReadBack(_) => {
+                    unreachable!("only the machine stops for reading back")
+                }
                 Outcome::OutOfFuel(_) => {
                     self.fail("call by value", "returned a term that does not normalise in time");
                 }
@@ -236,6 +246,9 @@ impl Examination<'_> {
                     if !self.store.is_normal(reduction.term()) {
                         self.fail(&engine, "returned a term that is not normal");
                     }
+                }
+                Outcome::OutOfReadBack(_) => {
+                    unreachable!("nothing here reads back past the default limit")
                 }
                 Outcome::OutOfFuel(_) => {
                     self.fail(
@@ -276,6 +289,9 @@ impl Examination<'_> {
             let engine = format!("{strategy:?}");
             let reduction = self.step(strategy, self.term, DIVERGENCE_FUEL);
             match (reduction.outcome, strategy.reduces_everywhere()) {
+                (Outcome::OutOfReadBack(_), _) => {
+                    unreachable!("only the machine stops for reading back")
+                }
                 (Outcome::OutOfFuel(_), _) => {
                     if reduction.metrics.beta_steps != DIVERGENCE_FUEL {
                         self.fail(&engine, "stopped before the fuel was used up");
@@ -291,6 +307,9 @@ impl Examination<'_> {
             let engine = machines::name(options);
             let reduction = machines::normalize(self.store, self.term, options, DIVERGENCE_FUEL);
             match reduction.outcome {
+                Outcome::OutOfReadBack(_) => {
+                    unreachable!("nothing here reads back past the default limit")
+                }
                 Outcome::OutOfFuel(_) => {
                     if reduction.metrics.beta_steps != DIVERGENCE_FUEL {
                         self.fail(&engine, "stopped before the fuel was used up");

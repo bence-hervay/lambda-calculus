@@ -18,7 +18,9 @@ fn a_long_loop_runs_in_constant_space() {
         collection: CollectionPolicy { minimum_objects: 64, growth_factor: 2 },
     };
     let mut machine = Machine::new(&store, term, options).unwrap();
-    assert!(machine.run(&mut store, Fuel::UNLIMITED).unwrap().is_finished());
+    assert!(
+        machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap().is_finished()
+    );
     assert_eq!(named::print(&store, machine.result().unwrap()), "λa b. a");
 
     let metrics = machine.metrics();
@@ -54,7 +56,9 @@ fn a_collection_costs_what_can_still_run_and_not_what_the_program_holds() {
         let mut store = TermStore::new();
         let term = parse(&mut store, &loop_beside_a_table(2_000, entries));
         let mut machine = Machine::new(&store, term, options).unwrap();
-        assert!(machine.run(&mut store, Fuel::UNLIMITED).unwrap().is_finished());
+        assert!(
+            machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         assert_eq!(machine.result(), Some(parse(&mut store, IDENTITY)));
         let instructions = machine.code.len();
         let globals = machine.code.global_count();
@@ -152,7 +156,7 @@ fn tail_calls_through_thunks_do_not_grow_the_stack() {
     let term = parse(&mut store, &flipping_loop(1_000));
     let mut machine = Machine::new(&store, term, MachineOptions::default()).unwrap();
     let mut deepest = 0;
-    while !machine.run(&mut store, Fuel::steps(50)).unwrap().is_finished() {
+    while !machine.run(&mut store, Fuel::steps(50), ReadBackLimit::DEFAULT).unwrap().is_finished() {
         deepest = deepest.max(machine.stack.len());
     }
     assert!(deepest < 16, "stack reached {deepest} frames");
@@ -199,9 +203,11 @@ fn the_peak_of_the_heap_is_counted_whether_or_not_a_collection_ran() {
         let options = MachineOptions { share_closed_subterms: true, collection };
         let mut machine = Machine::new(store, term, options).unwrap();
         assert_eq!(machine.metrics().peak_heap_objects, 0, "nothing is allocated before a run");
-        assert!(!machine.run(store, Fuel::steps(100)).unwrap().is_finished());
+        assert!(
+            !machine.run(store, Fuel::steps(100), ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         let paused = *machine.metrics();
-        assert!(machine.run(store, Fuel::UNLIMITED).unwrap().is_finished());
+        assert!(machine.run(store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap().is_finished());
         (paused, *machine.metrics())
     };
 

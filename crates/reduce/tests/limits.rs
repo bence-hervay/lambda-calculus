@@ -7,7 +7,7 @@
 mod support;
 
 use lambda_reduce::machine::Machine;
-use lambda_reduce::{Fuel, MachineOptions, Outcome, Reducer, Stepper, Strategy};
+use lambda_reduce::{Fuel, MachineOptions, Outcome, ReadBackLimit, Reducer, Stepper, Strategy};
 use lambda_syntax::named;
 use lambda_term::analysis::measure;
 use lambda_term::{Depth, Index, TermId, TermStore};
@@ -136,10 +136,16 @@ mod fuel {
         let expected = machines::normalize(&mut store, term, MACHINE_OPTIONS[0], 10_000);
 
         let mut machine = Machine::new(&store, term, MachineOptions::default()).unwrap();
-        assert!(!machine.run(&mut store, Fuel::steps(1)).unwrap().is_finished());
+        assert!(
+            !machine.run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         // The limit is the steps so far plus the fuel, which must not wrap.
-        assert!(machine.run(&mut store, Fuel::UNLIMITED).unwrap().is_finished());
-        assert!(machine.run(&mut store, Fuel::UNLIMITED).unwrap().is_finished());
+        assert!(
+            machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
+        assert!(
+            machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         assert_eq!(machine.result(), expected.finished());
         assert_eq!(machine.metrics().beta_steps, expected.metrics.beta_steps);
 

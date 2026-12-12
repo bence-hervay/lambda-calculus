@@ -71,6 +71,7 @@ fn spelled(tokens: &[Natural]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use lambda_reduce::ReadBackLimit;
     use lambda_reduce::machine::normalize;
 
     use super::*;
@@ -81,7 +82,9 @@ mod tests {
             let problems = (workload.build)(workload.quick_size).unwrap();
             for problem in problems {
                 let mut store = problem.store.clone();
-                let reduction = normalize(&mut store, problem.term, problem.fuel).unwrap();
+                let reduction =
+                    normalize(&mut store, problem.term, problem.fuel, ReadBackLimit::DEFAULT)
+                        .unwrap();
                 let result = reduction.finished().expect("unlimited fuel");
                 assert_eq!(
                     problem.expectation.check(&mut store, result),
@@ -103,7 +106,10 @@ mod tests {
         };
         tokens[0] += 1;
         let mut store = problem.store.clone();
-        let result = normalize(&mut store, problem.term, problem.fuel).unwrap().finished().unwrap();
+        let result = normalize(&mut store, problem.term, problem.fuel, ReadBackLimit::DEFAULT)
+            .unwrap()
+            .finished()
+            .unwrap();
         assert!(Expectation::BinaryNumerals(tokens).check(&mut store, result).is_err());
     }
 }

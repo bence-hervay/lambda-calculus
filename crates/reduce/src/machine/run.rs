@@ -7,7 +7,7 @@ use super::error::MachineError;
 use super::frame::Frame;
 use super::heap::{Binding, Environment, Spine, ThunkId, ThunkState, Value};
 use super::reindex::OutOfSteps;
-use super::{Control, Machine};
+use super::{Control, Machine, ReadBackLimit};
 use crate::fuel::Fuel;
 use crate::reduction::Outcome;
 
@@ -23,13 +23,17 @@ enum Resumption {
 }
 
 impl Machine {
-    /// Runs until the term is normal or `fuel` more beta-steps have been
-    /// performed.
+    /// Runs until the term is normal, `fuel` more beta-steps have been
+    /// performed or `read_back` more steps of reading back have been
+    /// taken.
     ///
-    /// After [`Outcome::OutOfFuel`] the machine is paused, not broken:
-    /// [`snapshot`](Self::snapshot) shows the term it has reached, and calling
-    /// `run` again continues where it stopped. The normal form is built in
-    /// `store`.
+    /// After [`Outcome::OutOfFuel`] or [`Outcome::OutOfReadBack`] the
+    /// machine is paused, not broken: [`snapshot`](Self::snapshot) shows
+    /// the term it has reached, and calling `run` again continues where it
+    /// stopped, so that a run stopped and continued ends with the term and
+    /// the metrics of one that was not. The normal form is built in
+    /// `store`; a run adds no more nodes to it than it takes steps of
+    /// reading back.
     ///
     /// # Errors
     ///
@@ -43,17 +47,28 @@ impl Machine {
     /// # Panics
     ///
     /// Panics if `store` is not the store the machine was created from.
-    pub fn run(&mut self, store: &mut TermStore, fuel: Fuel) -> Result<Outcome, MachineError> {
+    pub fn run(
+        &mut self,
+        store: &mut TermStore,
+        fuel: Fuel,
+        read_back: ReadBackLimit,
+    ) -> Result<Outcome, MachineError> {
         self.assert_store(store);
-        let outcome = self.transitions(store, fuel);
+        let outcome = self.transitions(store, fuel, read_back);
         // The heap shrinks only in a collection, which notes its size first.
         self.metrics.peak_heap_objects = self.metrics.peak_heap_objects.max(self.heap.objects());
         outcome
     }
 
     /// The transition loop.
-    fn transitions(&mut self, store: &mut TermStore, fuel: Fuel) -> Result<Outcome, MachineError> {
+    fn transitions(
+        &mut self,
+        store: &mut TermStore,
+        fuel: Fuel,
+        read_back: ReadBackLimit,
+    ) -> Result<Outcome, MachineError> {
         let limit = self.metrics.beta_steps.saturating_add(fuel.get());
+        let read_back = self.metrics.read_back_steps.saturating_add(read_back.get());
         let mut control = self.control;
         'machine: loop {
             match control {
@@ -237,6 +252,16 @@ impl Machine {
                         }
                     },
                 },
+                // Every transition of reading back is one step of it, and a
+                // neutral term taken apart one more for each argument: it
+                // is checked before it is taken, and a stop leaves the
+                // machine as it was before the transition.
+                Control::Normalize(_) | Control::Rebuild(_)
+                    if self.metrics.read_back_steps >= read_back =>
+                {
+                    self.control = control;
+                    return Ok(Outcome::OutOfReadBack(()));
+                }
                 Control::Normalize(value) => match value {
                     Value::Closure { body, environment } => {
                         if self.depth.get() >= self.capacity.levels {
@@ -251,40 +276,65 @@ impl Machine {
                         let mut environment = self.heap.bind(environment, variable);
                         self.depth = self.depth.inside_binder();
                         self.stack.push(Frame::Abstraction);
+                        self.metrics.read_back_steps += 1;
                         self.collect_if_due(body, &mut environment);
                         control = Control::Evaluate { code: body, environment };
                     }
                     Value::Neutral { level, spine } => {
-                        let head = store.var(level.index_at(self.depth));
+                        // The head, and then the arguments as long as there
+                        // are steps for them.
+                        let available = read_back - self.metrics.read_back_steps;
+                        let frames = self.stack.len();
+                        let mut steps = 1;
                         let mut remaining = spine;
                         while let Some((argument, before)) = self.heap.last_argument(remaining) {
+                            if steps == available {
+                                self.stack.truncate(frames);
+                                self.control = control;
+                                return Ok(Outcome::OutOfReadBack(()));
+                            }
                             self.stack.push(Frame::SpineArgument(argument));
+                            steps += 1;
                             remaining = before;
                         }
-                        control = Control::Rebuild(head);
+                        self.metrics.read_back_steps += steps;
+                        control = Control::Rebuild(store.var(level.index_at(self.depth)));
                     }
                 },
-                Control::Rebuild(term) => match self.stack.pop() {
-                    None => control = Control::Halted(term),
-                    Some(Frame::SpineArgument(thunk)) => {
-                        self.stack.push(Frame::SpineFunction(term));
-                        control = self.normalize_thunk(store, thunk);
+                Control::Rebuild(term) => {
+                    match self.stack.pop() {
+                        None => control = Control::Halted(term),
+                        Some(Frame::SpineArgument(thunk)) => {
+                            self.stack.push(Frame::SpineFunction(term));
+                            match self.normalize_thunk(store, thunk, read_back) {
+                                Ok(next) => control = next,
+                                Err(OutOfSteps) => {
+                                    // Nothing has changed but what moving a
+                                    // normal form remembers.
+                                    self.stack.pop();
+                                    self.stack.push(Frame::SpineArgument(thunk));
+                                    self.control = control;
+                                    return Ok(Outcome::OutOfReadBack(()));
+                                }
+                            }
+                        }
+                        Some(Frame::SpineFunction(function)) => {
+                            control = Control::Rebuild(store.app(function, term));
+                        }
+                        Some(Frame::Abstraction) => {
+                            self.depth = self.depth.outside_binder();
+                            control = Control::Rebuild(store.abs(term));
+                        }
+                        Some(Frame::CacheNormalForm(thunk)) => {
+                            let thunk = self.heap.resolve(thunk);
+                            self.heap.record_normal_form(thunk, self.depth, term);
+                        }
+                        Some(Frame::Argument(_) | Frame::Update(_)) => {
+                            unreachable!("evaluation frames are consumed before read-back resumes")
+                        }
                     }
-                    Some(Frame::SpineFunction(function)) => {
-                        control = Control::Rebuild(store.app(function, term));
-                    }
-                    Some(Frame::Abstraction) => {
-                        self.depth = self.depth.outside_binder();
-                        control = Control::Rebuild(store.abs(term));
-                    }
-                    Some(Frame::CacheNormalForm(thunk)) => {
-                        let thunk = self.heap.resolve(thunk);
-                        self.heap.record_normal_form(thunk, self.depth, term);
-                    }
-                    Some(Frame::Argument(_) | Frame::Update(_)) => {
-                        unreachable!("evaluation frames are consumed before read-back resumes")
-                    }
-                },
+                    self.metrics.read_back_steps += 1;
+                }
                 Control::Halted(term) => {
                     self.control = control;
                     return Ok(Outcome::Finished(term));
@@ -417,23 +467,37 @@ impl Machine {
 
     /// Starts normalising a thunk, or reuses its normal form if it has been
     /// normalised before, moved to the depth it is wanted at.
-    fn normalize_thunk(&mut self, store: &mut TermStore, thunk: ThunkId) -> Control {
+    ///
+    /// Moving a normal form takes steps of reading back, and the
+    /// transition this is part of takes one more. If they would take the
+    /// count past `read_back`, nothing changes but what the moving
+    /// remembers, so that the run, continued, pays only for the rest: the
+    /// moving first, so that a run continued with a single step more still
+    /// gets on.
+    fn normalize_thunk(
+        &mut self,
+        store: &mut TermStore,
+        thunk: ThunkId,
+        read_back: u64,
+    ) -> Result<Control, OutOfSteps> {
         let thunk = self.heap.resolve(thunk);
         if let Some((depth, term)) = self.heap.normal_form(thunk) {
             let depths = (depth.get(), self.depth.get());
-            // Moving is neither counted nor limited.
-            let moved = self.reindexer.reindex(store, term, depths, &mut 0, u64::MAX);
-            let moved = moved.unwrap_or_else(|OutOfSteps| unreachable!("there is no limit"));
-            return Control::Rebuild(moved);
+            let steps = &mut self.metrics.read_back_steps;
+            let moved = self.reindexer.reindex(store, term, depths, steps, read_back)?;
+            if *steps >= read_back {
+                return Err(OutOfSteps);
+            }
+            return Ok(Control::Rebuild(moved));
         }
         self.stack.push(Frame::CacheNormalForm(thunk));
-        match self.heap.state(thunk) {
+        Ok(match self.heap.state(thunk) {
             ThunkState::Delayed { code, environment } => {
                 self.metrics.thunks_forced += 1;
                 self.stack.push(Frame::Update(thunk));
                 Control::Evaluate { code, environment }
             }
             ThunkState::Evaluated(value) => Control::Normalize(value),
-        }
+        })
     }
 }

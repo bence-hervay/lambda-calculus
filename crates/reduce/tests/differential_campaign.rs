@@ -75,7 +75,7 @@ use campaign::options::{self, POLICIES, SHARING, Work};
 use campaign::{Family, Recipe, Sample, configuration, describe};
 use lambda_reduce::machine::Machine;
 use lambda_reduce::specification::{self, SizeLimit, Unfinished};
-use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, Strategy};
+use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, ReadBackLimit, Strategy};
 use lambda_term::analysis::measure;
 use lambda_term::{Index, TermId, TermStore};
 use proptest::prelude::*;
@@ -185,8 +185,9 @@ fn run_machine(
     let name = options::name(options);
     let mut machine =
         Machine::new(store, term, options).map_err(|error| format!("{name}: {error}"))?;
-    let outcome =
-        machine.run(store, Fuel::steps(fuel)).map_err(|error| format!("{name}: {error}"))?;
+    let outcome = machine
+        .run(store, Fuel::steps(fuel), ReadBackLimit::DEFAULT)
+        .map_err(|error| format!("{name}: {error}"))?;
     effort.machine(machine.metrics());
     Ok(MachineRun { result: outcome.finished(), metrics: *machine.metrics() })
 }

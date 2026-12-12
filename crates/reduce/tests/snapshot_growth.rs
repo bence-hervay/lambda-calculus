@@ -59,7 +59,7 @@
 //! the run to it cost. Both tests are ignored so that the suite stays green
 //! until the owner decides what a snapshot should promise.
 
-use lambda_reduce::{Fuel, Machine, MachineOptions};
+use lambda_reduce::{Fuel, Machine, MachineOptions, ReadBackLimit};
 use lambda_syntax::named;
 use lambda_term::TermStore;
 
@@ -84,7 +84,9 @@ fn a_snapshot_adds_to_the_store_in_proportion_to_the_state_it_decodes() {
     let mut machine =
         Machine::new(&store, term, MachineOptions::DEFAULT).expect("the term fits the machine");
     for _ in 0..12 {
-        let outcome = machine.run(&mut store, Fuel::steps(10)).expect("the run stays in range");
+        let outcome = machine
+            .run(&mut store, Fuel::steps(10), ReadBackLimit::DEFAULT)
+            .expect("the run stays in range");
         assert!(!outcome.is_finished(), "the term has no normal form within the fuel");
         let before = store.len();
         let snapshot = machine.snapshot(&mut store).expect("the snapshot is in range");
@@ -110,14 +112,18 @@ fn resuming_from_a_snapshot_costs_about_what_the_run_to_it_cost() {
         collection: lambda_reduce::CollectionPolicy::STRESS,
     };
     let mut machine = Machine::new(&store, term, options).expect("the term fits the machine");
-    let outcome = machine.run(&mut store, Fuel::steps(74)).expect("the run stays in range");
+    let outcome = machine
+        .run(&mut store, Fuel::steps(74), ReadBackLimit::DEFAULT)
+        .expect("the run stays in range");
     assert!(!outcome.is_finished(), "the term has no normal form within the fuel");
     let before = machine.metrics().instructions;
     let snapshot = machine.snapshot(&mut store).expect("the snapshot is in range");
     let distinct = lambda_term::analysis::measure(&store, snapshot.term).distinct_nodes as u64;
     let mut resumed =
         Machine::new(&store, snapshot.term, options).expect("the snapshot fits the machine");
-    resumed.run(&mut store, Fuel::steps(1)).expect("the run stays in range");
+    resumed
+        .run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT)
+        .expect("the run stays in range");
     let after = resumed.metrics().instructions;
     assert!(
         after <= 64 * (before + distinct),

@@ -75,6 +75,9 @@ impl<Paused> From<Outcome<Paused>> for Ending {
         match outcome {
             Outcome::Finished(_) => Self::Finished,
             Outcome::OutOfFuel(_) => Self::OutOfFuel,
+            Outcome::OutOfReadBack(_) => {
+                unreachable!("the command line does not limit the machine's reading back")
+            }
         }
     }
 }

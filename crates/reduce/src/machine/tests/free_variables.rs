@@ -31,7 +31,7 @@ fn the_first_free_depth_that_does_not_fit_is_refused() {
     assert_eq!(store.free_depth(last), Depth::new(1 << 29));
     let mut machine =
         Machine::with_capacity(&store, last, MachineOptions::DEFAULT, REPRESENTABLE).unwrap();
-    assert!(machine.run(&mut store, Fuel::steps(0)).unwrap().is_finished());
+    assert!(machine.run(&mut store, Fuel::steps(0), ReadBackLimit::DEFAULT).unwrap().is_finished());
     assert_eq!(machine.result(), Some(last));
 
     let beyond = store.var(Index::new(1 << 29));
@@ -73,7 +73,9 @@ fn the_binders_outside_a_term_cost_nothing_until_they_are_referred_to() {
 
         let mut machine = Machine::new(&store, term, options).unwrap();
         assert_eq!(machine.heap.objects(), 0, "nothing stands for the binders outside");
-        assert!(machine.run(&mut store, Fuel::steps(5)).unwrap().is_finished());
+        assert!(
+            machine.run(&mut store, Fuel::steps(5), ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         assert_eq!(machine.result(), Some(expected), "{options:?}");
         machine.metrics().peak_heap_objects
     };
@@ -134,7 +136,11 @@ fn free_variables_are_read_back_under_the_binders_of_the_normal_form() {
             // Paused after every step, with a snapshot each time: decoding
             // meets the free variables in every kind of state.
             let mut machine = Machine::new(&store, term, options).unwrap();
-            while !machine.run(&mut store, Fuel::steps(1)).unwrap().is_finished() {
+            while !machine
+                .run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT)
+                .unwrap()
+                .is_finished()
+            {
                 let snapshot = machine.snapshot(&mut store).unwrap().term;
                 let resumed = Stepper::new(Strategy::NormalOrder)
                     .reduce(&mut store, snapshot, Fuel::steps(100))

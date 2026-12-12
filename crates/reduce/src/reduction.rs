@@ -9,8 +9,8 @@ use crate::fuel::Fuel;
 
 /// How a run ended.
 ///
-/// `Paused` is what a run that ran out of fuel leaves behind, to be looked
-/// at or continued from: the term it reached for the
+/// `Paused` is what a run that stopped at a limit leaves behind, to be
+/// looked at or continued from: the term it reached for the
 /// [`Stepper`](crate::Stepper), the [`Machine`](crate::Machine) itself for
 /// the machine's [`Normalizer`](crate::Normalizer), and nothing for
 /// [`Machine::run`](crate::Machine::run), which is the machine already.
@@ -22,6 +22,10 @@ pub enum Outcome<Paused = ()> {
     Finished(TermId),
     /// The fuel ran out first.
     OutOfFuel(Paused),
+    /// The machine took all the steps of reading back it was allowed (see
+    /// [`ReadBackLimit`](crate::ReadBackLimit)) before it finished. Only
+    /// the machine stops so.
+    OutOfReadBack(Paused),
 }
 
 impl<Paused> Outcome<Paused> {
@@ -32,12 +36,24 @@ impl<Paused> Outcome<Paused> {
     /// The [name](Self::name) of [`OutOfFuel`](Self::OutOfFuel).
     pub const OUT_OF_FUEL_NAME: &'static str = "out-of-fuel";
 
+    /// The [name](Self::name) of [`OutOfReadBack`](Self::OutOfReadBack).
+    pub const OUT_OF_READ_BACK_NAME: &'static str = "out-of-read-back";
+
     /// The result, if the run finished.
     #[must_use]
     pub const fn finished(&self) -> Option<TermId> {
         match *self {
             Self::Finished(term) => Some(term),
-            Self::OutOfFuel(_) => None,
+            Self::OutOfFuel(_) | Self::OutOfReadBack(_) => None,
+        }
+    }
+
+    /// What the run left behind, if it stopped at a limit.
+    #[must_use]
+    pub fn paused(self) -> Option<Paused> {
+        match self {
+            Self::Finished(_) => None,
+            Self::OutOfFuel(paused) | Self::OutOfReadBack(paused) => Some(paused),
         }
     }
 
@@ -48,12 +64,13 @@ impl<Paused> Outcome<Paused> {
     }
 
     /// The stable, machine-readable name of the outcome: `finished`,
-    /// `out-of-fuel`. It is what `Display` writes.
+    /// `out-of-fuel`, `out-of-read-back`. It is what `Display` writes.
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
             Self::Finished(_) => Self::FINISHED_NAME,
             Self::OutOfFuel(_) => Self::OUT_OF_FUEL_NAME,
+            Self::OutOfReadBack(_) => Self::OUT_OF_READ_BACK_NAME,
         }
     }
 }
@@ -93,7 +110,9 @@ impl<Metrics> Reduction<Metrics, TermId> {
     #[must_use]
     pub const fn term(&self) -> TermId {
         match self.outcome {
-            Outcome::Finished(term) | Outcome::OutOfFuel(term) => term,
+            Outcome::Finished(term) | Outcome::OutOfFuel(term) | Outcome::OutOfReadBack(term) => {
+                term
+            }
         }
     }
 }
@@ -139,9 +158,12 @@ mod tests {
         let term = store.var(Index::ZERO);
         let finished: Outcome = Outcome::Finished(term);
         let out_of_fuel: Outcome = Outcome::OutOfFuel(());
+        let out_of_read_back: Outcome = Outcome::OutOfReadBack(());
         assert_eq!(finished.name(), "finished");
         assert_eq!(out_of_fuel.name(), "out-of-fuel");
         assert_eq!(out_of_fuel.to_string(), "out-of-fuel");
+        assert_eq!(out_of_read_back.name(), "out-of-read-back");
+        assert_eq!(out_of_read_back.to_string(), "out-of-read-back");
         assert_eq!(format!("[{finished:<10}]"), "[finished  ]");
     }
 
@@ -152,8 +174,22 @@ mod tests {
         let paused_at = store.var(Index::new(1));
         let finished = Reduction { outcome: Outcome::Finished(finished_at), metrics: () };
         let paused = Reduction { outcome: Outcome::OutOfFuel(paused_at), metrics: () };
+        let stopped = Reduction { outcome: Outcome::OutOfReadBack(paused_at), metrics: () };
         assert_eq!((finished.finished(), finished.is_finished()), (Some(finished_at), true));
         assert_eq!((paused.finished(), paused.is_finished()), (None, false));
-        assert_eq!((finished.term(), paused.term()), (finished_at, paused_at));
+        assert_eq!((stopped.finished(), stopped.is_finished()), (None, false));
+        assert_eq!(
+            (finished.term(), paused.term(), stopped.term()),
+            (finished_at, paused_at, paused_at)
+        );
+    }
+
+    #[test]
+    fn what_a_run_leaves_behind_is_there_whichever_limit_stopped_it() {
+        let mut store = TermStore::new();
+        let term = store.var(Index::ZERO);
+        assert_eq!(Outcome::<&str>::Finished(term).paused(), None);
+        assert_eq!(Outcome::OutOfFuel("fuel").paused(), Some("fuel"));
+        assert_eq!(Outcome::OutOfReadBack("read-back").paused(), Some("read-back"));
     }
 }

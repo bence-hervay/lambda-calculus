@@ -48,10 +48,12 @@ struct Run {
 }
 
 fn run(normalizer: &mut Normalizer, store: &mut TermStore, term: TermId, fuel: Fuel) -> Run {
-    let reduction = normalizer.normalize(store, term, fuel).unwrap();
+    let reduction = normalizer.normalize(store, term, fuel, ReadBackLimit::DEFAULT).unwrap();
     let (finished, term) = match reduction.outcome {
         Outcome::Finished(term) => (true, term),
-        Outcome::OutOfFuel(mut paused) => (false, paused.snapshot(store).unwrap().term),
+        Outcome::OutOfFuel(mut paused) | Outcome::OutOfReadBack(mut paused) => {
+            (false, paused.snapshot(store).unwrap().term)
+        }
     };
     Run { finished, term, metrics: reduction.metrics, nodes: store.len() }
 }
@@ -128,7 +130,9 @@ fn a_machine_that_failed_runs_the_next_term_as_a_fresh_machine_does() {
     let mut fresh_store = TermStore::new();
     let [_, _, fits] = terms(&mut fresh_store);
     let mut fresh = Machine::with_capacity(&fresh_store, fits, options, capacity).unwrap();
-    let Ok(Outcome::Finished(expected)) = fresh.run(&mut fresh_store, Fuel::UNLIMITED) else {
+    let Ok(Outcome::Finished(expected)) =
+        fresh.run(&mut fresh_store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT)
+    else {
         panic!("the term that fits does not finish");
     };
 
@@ -136,12 +140,14 @@ fn a_machine_that_failed_runs_the_next_term_as_a_fresh_machine_does() {
     let [deep, large, fits] = terms(&mut store);
     let mut machine = Machine::with_capacity(&store, deep, options, capacity).unwrap();
     assert!(matches!(
-        machine.run(&mut store, Fuel::UNLIMITED),
+        machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT),
         Err(MachineError::TooManyBinders { .. })
     ));
     assert!(matches!(machine.load(&store, large), Err(MachineError::ProgramTooLarge { .. })));
     machine.load(&store, fits).unwrap();
-    let Ok(Outcome::Finished(result)) = machine.run(&mut store, Fuel::UNLIMITED) else {
+    let Ok(Outcome::Finished(result)) =
+        machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT)
+    else {
         panic!("the term that fits does not finish after the others");
     };
     assert_eq!(named::print(&store, result), named::print(&fresh_store, expected));
@@ -156,17 +162,33 @@ fn a_normalizer_goes_on_after_an_error_and_after_handing_a_machine_back() {
     let expected = {
         let mut store = TermStore::new();
         let term = parse(&mut store, &source);
-        normalize_with(&mut store, term, Fuel::UNLIMITED, options).unwrap().metrics
+        normalize_with(&mut store, term, Fuel::UNLIMITED, ReadBackLimit::DEFAULT, options)
+            .unwrap()
+            .metrics
     };
     let mut normalizer = Normalizer::new(options);
     let mut store = TermStore::new();
     let term = parse(&mut store, &source);
     let diverging = parse(&mut store, OMEGA);
-    let paused = normalizer.normalize(&mut store, diverging, Fuel::steps(10)).unwrap();
+    let paused = normalizer
+        .normalize(&mut store, diverging, Fuel::steps(10), ReadBackLimit::DEFAULT)
+        .unwrap();
     assert!(!paused.is_finished());
     assert!(normalizer.machine.is_none(), "the paused machine took the memory with it");
-    assert_eq!(normalizer.normalize(&mut store, term, Fuel::UNLIMITED).unwrap().metrics, expected);
-    assert_eq!(normalizer.normalize(&mut store, term, Fuel::UNLIMITED).unwrap().metrics, expected);
+    assert_eq!(
+        normalizer
+            .normalize(&mut store, term, Fuel::UNLIMITED, ReadBackLimit::DEFAULT)
+            .unwrap()
+            .metrics,
+        expected
+    );
+    assert_eq!(
+        normalizer
+            .normalize(&mut store, term, Fuel::UNLIMITED, ReadBackLimit::DEFAULT)
+            .unwrap()
+            .metrics,
+        expected
+    );
 }
 
 #[test]
@@ -181,7 +203,9 @@ fn a_normalizer_runs_a_term_again_in_the_memory_it_already_has() {
         .map(|_| {
             let mut store = TermStore::new();
             let term = parse(&mut store, &source);
-            let reduction = normalizer.normalize(&mut store, term, Fuel::UNLIMITED).unwrap();
+            let reduction = normalizer
+                .normalize(&mut store, term, Fuel::UNLIMITED, ReadBackLimit::DEFAULT)
+                .unwrap();
             assert!(reduction.metrics.collections > 1);
             normalizer.machine.as_ref().expect("the machine is kept").memory()
         })

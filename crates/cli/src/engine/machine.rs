@@ -1,6 +1,6 @@
 //! The machine, run in slices and decoded in between.
 
-use lambda_reduce::{Machine, MachineOptions, Outcome};
+use lambda_reduce::{Machine, MachineOptions, Outcome, ReadBackLimit};
 use lambda_term::{TermId, TermStore};
 
 use super::{Fuel, Metrics, Observation, Run, Watch, remaining_after, slice};
@@ -20,14 +20,14 @@ pub(super) fn run(
 ) -> Result<Run, Error> {
     let mut machine = Machine::new(store, term, MachineOptions::default())?;
     let Some(Watch { every, observer }) = watch else {
-        let outcome = machine.run(store, fuel)?;
+        let outcome = machine.run(store, fuel, ReadBackLimit::UNLIMITED)?;
         return finished(&mut machine, store, outcome);
     };
     observer.observe(store, &Observation { beta_steps: 0, term, redex: None })?;
     let mut remaining = fuel;
     loop {
         let before = machine.metrics().beta_steps;
-        let outcome = machine.run(store, slice(every, remaining))?;
+        let outcome = machine.run(store, slice(every, remaining), ReadBackLimit::UNLIMITED)?;
         let beta_steps = machine.metrics().beta_steps;
         remaining = remaining_after(remaining, beta_steps - before);
         let run = finished(&mut machine, store, outcome)?;
@@ -47,6 +47,7 @@ fn finished(machine: &mut Machine, store: &mut TermStore, outcome: Outcome) -> R
     let term = match outcome {
         Outcome::Finished(result) => result,
         Outcome::OutOfFuel(()) => machine.snapshot(store)?.term,
+        Outcome::OutOfReadBack(()) => unreachable!("reading back is not limited"),
     };
     Ok(Run { term, ending: outcome.into(), metrics: Metrics::Machine(*machine.metrics()) })
 }

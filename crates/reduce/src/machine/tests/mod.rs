@@ -7,6 +7,7 @@
 //! | [`limits`]         | fuel, and the capacity a term can exceed                |
 //! | [`free_variables`] | variables bound outside the term                        |
 //! | [`pauses`]         | that pausing changes nothing that is counted            |
+//! | [`read_back`]      | the steps of reading back, and their limit              |
 //! | [`memory`]         | collection, and what the peak figures mean              |
 //! | [`reach`]          | which shared computations a collection keeps, and cost  |
 //! | [`snapshots`]      | the term a paused machine stands for, and its cost      |
@@ -18,6 +19,7 @@ mod limits;
 mod memory;
 mod pauses;
 mod reach;
+mod read_back;
 mod results;
 mod snapshots;
 mod worker;
@@ -26,7 +28,8 @@ use lambda_syntax::named;
 use lambda_term::{TermId, TermStore};
 
 use super::{
-    CollectionPolicy, Machine, MachineMetrics, MachineOptions, Normalizer, Snapshot, normalize,
+    CollectionPolicy, Machine, MachineMetrics, MachineOptions, Normalizer, ReadBackLimit, Snapshot,
+    normalize,
 };
 use crate::fuel::Fuel;
 use crate::reduction::{Outcome, Reducer, Reduction};
@@ -86,6 +89,9 @@ fn reduced(
         Outcome::OutOfFuel(mut machine) => {
             Outcome::OutOfFuel(machine.snapshot(store).unwrap().term)
         }
+        Outcome::OutOfReadBack(mut machine) => {
+            Outcome::OutOfReadBack(machine.snapshot(store).unwrap().term)
+        }
     };
     Reduction { outcome, metrics: reduction.metrics }
 }
@@ -97,11 +103,14 @@ fn normalized(
     term: TermId,
     fuel: Fuel,
 ) -> Reduction<MachineMetrics, TermId> {
-    let reduction = normalize(store, term, fuel).unwrap();
+    let reduction = normalize(store, term, fuel, ReadBackLimit::DEFAULT).unwrap();
     let outcome = match reduction.outcome {
         Outcome::Finished(term) => Outcome::Finished(term),
         Outcome::OutOfFuel(mut machine) => {
             Outcome::OutOfFuel(machine.snapshot(store).unwrap().term)
+        }
+        Outcome::OutOfReadBack(mut machine) => {
+            Outcome::OutOfReadBack(machine.snapshot(store).unwrap().term)
         }
     };
     Reduction { outcome, metrics: reduction.metrics }

@@ -24,6 +24,15 @@
 //! moved by every amount, is remembered for the rest of the run, so no move
 //! is made twice.
 //!
+//! Fuel bounds evaluation; read-back is bounded on its own. It counts a step
+//! for every transition it makes, one more for each argument of a neutral
+//! value taken apart, and one for each node a move builds
+//! ([`MachineMetrics::read_back_steps`]), and a run is given a
+//! [`ReadBackLimit`] on them beside its fuel. Every step builds at most one
+//! node, so the limit bounds the time read-back takes and the store's
+//! growth together, even where a normal form whose graph is small is a
+//! tree too large to ever be written out.
+//!
 //! Both modes keep their pending work on an explicit stack, so the host
 //! stack stays flat, and memory is reclaimed by a copying collector. A
 //! closure or suspended computation refers to every binding in scope where
@@ -53,6 +62,10 @@
 //! * No beta-step is ever performed twice on a shared argument.
 //! * At any moment the machine's state decodes to the term it has reached
 //!   ([`Machine::snapshot`]), so a run can be paused, inspected and resumed.
+//! * A run stopped by its fuel or by its limit on reading back, and resumed,
+//!   ends with the term and the metrics of a run that was not stopped.
+//! * A run adds no more nodes to the store than it counts steps of reading
+//!   back, and a rerun in the same store counts the same and adds nothing.
 
 mod capacity;
 mod chunked;
@@ -63,6 +76,7 @@ mod frame;
 mod heap;
 mod metrics;
 mod options;
+mod read_back_limit;
 mod reindex;
 mod run;
 mod snapshot;
@@ -81,6 +95,7 @@ use self::frame::Frame;
 use self::heap::{Environment, Heap, Spine, ThunkId, Value};
 pub use self::metrics::MachineMetrics;
 pub use self::options::{CollectionPolicy, MachineOptions};
+pub use self::read_back_limit::ReadBackLimit;
 use self::reindex::Reindexer;
 use self::snapshot::Decoder;
 pub use self::snapshot::Snapshot;
@@ -381,11 +396,11 @@ impl fmt::Debug for Machine {
 /// A normalizer holds on to as much memory as the largest run it has made
 /// needed, until it is dropped.
 ///
-/// A run that runs out of fuel hands back the machine, paused: its
-/// [`snapshot`](Machine::snapshot) is the term it reached, and
-/// [`run`](Machine::run) goes on from there. Nothing is spent on either
-/// unless the caller asks. The machine takes its memory with it, and the
-/// normalizer's next run starts in new memory.
+/// A run that stops at a limit, of fuel or of reading back, hands back the
+/// machine, paused: its [`snapshot`](Machine::snapshot) is the term it
+/// reached, and [`run`](Machine::run) goes on from there. Nothing is spent
+/// on either unless the caller asks. The machine takes its memory with it,
+/// and the normalizer's next run starts in new memory.
 #[derive(Debug, Default)]
 pub struct Normalizer {
     options: MachineOptions,
@@ -418,6 +433,7 @@ impl Normalizer {
         store: &mut TermStore,
         term: TermId,
         fuel: Fuel,
+        read_back: ReadBackLimit,
     ) -> Result<Reduction<MachineMetrics, Machine>, MachineError> {
         let mut machine = match self.machine.take() {
             Some(mut machine) => match machine.load(store, term) {
@@ -429,7 +445,7 @@ impl Normalizer {
             },
             None => Machine::new(store, term, self.options)?,
         };
-        let ran = machine.run(store, fuel);
+        let ran = machine.run(store, fuel, read_back);
         let metrics = *machine.metrics();
         match ran {
             Ok(Outcome::Finished(term)) => {
@@ -439,6 +455,9 @@ impl Normalizer {
             Ok(Outcome::OutOfFuel(())) => {
                 Ok(Reduction { outcome: Outcome::OutOfFuel(machine), metrics })
             }
+            Ok(Outcome::OutOfReadBack(())) => {
+                Ok(Reduction { outcome: Outcome::OutOfReadBack(machine), metrics })
+            }
             Err(error) => {
                 self.machine = Some(machine);
                 Err(error)
@@ -447,6 +466,10 @@ impl Normalizer {
     }
 }
 
+/// A reducer is given fuel only: the normalizer reads back within the
+/// [default limit](ReadBackLimit::DEFAULT), and stops with
+/// [`Outcome::OutOfReadBack`] past it. [`Normalizer::normalize`] takes
+/// another.
 impl Reducer for Normalizer {
     type Metrics = MachineMetrics;
     type Paused = Machine;
@@ -457,7 +480,7 @@ impl Reducer for Normalizer {
         term: TermId,
         fuel: Fuel,
     ) -> Result<Reduction<MachineMetrics, Machine>, Error> {
-        Ok(self.normalize(store, term, fuel)?)
+        Ok(self.normalize(store, term, fuel, ReadBackLimit::DEFAULT)?)
     }
 }
 
@@ -471,8 +494,9 @@ pub fn normalize(
     store: &mut TermStore,
     term: TermId,
     fuel: Fuel,
+    read_back: ReadBackLimit,
 ) -> Result<Reduction<MachineMetrics, Machine>, MachineError> {
-    normalize_with(store, term, fuel, MachineOptions::DEFAULT)
+    normalize_with(store, term, fuel, read_back, MachineOptions::DEFAULT)
 }
 
 /// Normalises `term` with a machine made with `options`: a
@@ -486,7 +510,8 @@ pub fn normalize_with(
     store: &mut TermStore,
     term: TermId,
     fuel: Fuel,
+    read_back: ReadBackLimit,
     options: MachineOptions,
 ) -> Result<Reduction<MachineMetrics, Machine>, MachineError> {
-    Normalizer::new(options).normalize(store, term, fuel)
+    Normalizer::new(options).normalize(store, term, fuel, read_back)
 }

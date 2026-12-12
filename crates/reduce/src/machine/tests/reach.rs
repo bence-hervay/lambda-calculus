@@ -22,7 +22,7 @@ fn run_checked(
 ) -> Machine {
     let mut machine = Machine::new(store, term, options).unwrap();
     machine.tracing.requests = Some(Vec::new());
-    machine.run(store, fuel).unwrap();
+    machine.run(store, fuel, ReadBackLimit::DEFAULT).unwrap();
     machine
 }
 
@@ -113,7 +113,9 @@ fn a_collection_costs_what_the_live_code_can_start_and_not_the_rows_of_the_matri
         let mut store = TermStore::new();
         let term = parse(&mut store, &matrix(rows));
         let mut machine = Machine::new(&store, term, options).unwrap();
-        assert!(machine.run(&mut store, Fuel::UNLIMITED).unwrap().is_finished());
+        assert!(
+            machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         let collections = machine.metrics.collections;
         (
             machine.tracing.visited(),

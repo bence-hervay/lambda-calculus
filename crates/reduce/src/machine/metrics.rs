@@ -12,6 +12,13 @@ pub struct MachineMetrics {
     /// The number of instructions executed while evaluating: the machine's
     /// own unit of work, useful for comparing workloads on equal terms.
     pub instructions: u64,
+    /// The number of steps of reading back: every binder entered, neutral
+    /// term taken apart, node of the normal form built and argument's
+    /// normal form started, stored or reused, and every node built to move
+    /// a normal form read before to a depth it had not been moved to. Each
+    /// adds at most one node to the store, so a run adds no more nodes
+    /// than it counts steps of reading back.
+    pub read_back_steps: u64,
     /// The number of suspended computations created for arguments.
     pub thunks_created: u64,
     /// The number of suspended computations that were actually needed and

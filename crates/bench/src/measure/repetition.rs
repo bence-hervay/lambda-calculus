@@ -3,7 +3,9 @@
 use std::time::{Duration, Instant};
 
 use lambda_reduce::machine::{Machine, Normalizer, normalize_with};
-use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, Reducer, Reduction, Stepper, Strategy};
+use lambda_reduce::{
+    Fuel, MachineMetrics, MachineOptions, ReadBackLimit, Reducer, Reduction, Stepper, Strategy,
+};
 use lambda_term::{TermId, TermStore};
 
 use super::{Counts, Failure, MachineMemory, memory};
@@ -61,7 +63,7 @@ impl Reducer for FreshMachine {
         term: TermId,
         fuel: Fuel,
     ) -> Result<Reduction<MachineMetrics, Machine>, lambda_reduce::Error> {
-        Ok(normalize_with(store, term, fuel, self.0)?)
+        Ok(normalize_with(store, term, fuel, ReadBackLimit::DEFAULT, self.0)?)
     }
 }
 

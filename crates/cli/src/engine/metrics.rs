@@ -46,6 +46,7 @@ impl Metrics {
                 instructions,
                 thunks_created,
                 thunks_forced,
+                read_back_steps: _,
                 collections,
                 peak_survivors,
                 peak_heap_objects,

@@ -28,7 +28,9 @@ fn after_the_last_step_the_snapshot_is_the_normal_form() {
     let mut store = TermStore::new();
     let term = parse(&mut store, &format!("{} {}", church(3), church(2)));
     let mut machine = Machine::new(&store, term, MachineOptions::default()).unwrap();
-    assert!(machine.run(&mut store, Fuel::UNLIMITED).unwrap().is_finished());
+    assert!(
+        machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap().is_finished()
+    );
     let result = machine.result().unwrap();
     assert_eq!(machine.snapshot(&mut store).unwrap().term, result);
 }
@@ -50,7 +52,11 @@ fn every_intermediate_snapshot_is_a_term_with_the_same_normal_form() {
             let from_snapshot = normalized(&mut store, snapshot, Fuel::UNLIMITED);
             assert_eq!(from_snapshot.term(), expected, "snapshot {snapshots} under {options:?}");
             snapshots += 1;
-            if machine.run(&mut store, Fuel::steps(1)).unwrap().is_finished() {
+            if machine
+                .run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT)
+                .unwrap()
+                .is_finished()
+            {
                 break;
             }
         }
@@ -83,7 +89,7 @@ fn a_thunk_being_evaluated_is_shown_as_its_work_in_progress_wherever_it_is_used(
                 named::print(&store, expected),
                 "after {step} beta-steps under {options:?}"
             );
-            let _ = machine.run(&mut store, Fuel::steps(1)).unwrap();
+            let _ = machine.run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap();
         }
         assert_eq!(machine.result(), Some(parse(&mut store, "λy. y")));
     }
@@ -97,7 +103,7 @@ fn taking_a_snapshot_does_not_disturb_the_run() {
     let undisturbed = normalized(&mut store, term, Fuel::UNLIMITED);
 
     let mut machine = Machine::new(&store, term, MachineOptions::default()).unwrap();
-    while !machine.run(&mut store, Fuel::steps(3)).unwrap().is_finished() {
+    while !machine.run(&mut store, Fuel::steps(3), ReadBackLimit::DEFAULT).unwrap().is_finished() {
         let first = machine.snapshot(&mut store).unwrap();
         assert_eq!(machine.snapshot(&mut store), Ok(first), "looking twice changes nothing");
     }
@@ -138,7 +144,9 @@ fn a_closure_used_at_many_depths_is_decoded_once() {
             .term();
 
         let mut machine = Machine::new(&store, term, options).unwrap();
-        assert!(!machine.run(&mut store, Fuel::steps(2)).unwrap().is_finished());
+        assert!(
+            !machine.run(&mut store, Fuel::steps(2), ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         let Snapshot { term: snapshot, effort } = machine.snapshot(&mut store).unwrap();
         assert_eq!(snapshot, expected, "{options:?}");
         // Decoding the closure anew for each of its hundred uses would
@@ -156,7 +164,9 @@ fn the_cost_of_a_snapshot_does_not_grow_with_the_depth_of_the_uses() {
         let mut store = TermStore::new();
         let term = parse(&mut store, &closure_used_at_many_depths(uses, 300));
         let mut machine = Machine::new(&store, term, MachineOptions::default()).unwrap();
-        assert!(!machine.run(&mut store, Fuel::steps(2)).unwrap().is_finished());
+        assert!(
+            !machine.run(&mut store, Fuel::steps(2), ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         machine.snapshot(&mut store).unwrap().effort
     };
     let (few, many) = (effort(10), effort(110));
@@ -171,7 +181,9 @@ fn a_snapshot_of_a_diverging_term_is_still_a_term() {
     // Grows forever: (λx. x x p) (λx. x x p).
     let term = parse(&mut store, "(λx. x x p) (λx. x x p)");
     let mut machine = Machine::new(&store, term, MachineOptions::default()).unwrap();
-    assert!(!machine.run(&mut store, Fuel::steps(3)).unwrap().is_finished());
+    assert!(
+        !machine.run(&mut store, Fuel::steps(3), ReadBackLimit::DEFAULT).unwrap().is_finished()
+    );
     let snapshot = machine.snapshot(&mut store).unwrap().term;
     let expected = parse(&mut store, "(λx. x x p) (λx. x x p) p p p");
     assert_eq!(snapshot, expected);
@@ -183,7 +195,9 @@ fn a_machine_keeps_its_decoding_tables_and_every_snapshot_starts_from_empty_ones
     let term = parse(&mut store, &closure_used_at_many_depths(50, 50));
     for options in machine_options() {
         let mut machine = Machine::new(&store, term, options).unwrap();
-        assert!(!machine.run(&mut store, Fuel::steps(1)).unwrap().is_finished());
+        assert!(
+            !machine.run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         let first = machine.snapshot(&mut store).unwrap();
         assert!(first.effort > 100, "{first:?}");
         // The same state gives the same term for the same work: nothing
@@ -192,11 +206,15 @@ fn a_machine_keeps_its_decoding_tables_and_every_snapshot_starts_from_empty_ones
             assert_eq!(machine.snapshot(&mut store), Ok(first), "{options:?}");
         }
         // Another state is decoded from scratch too.
-        assert!(!machine.run(&mut store, Fuel::steps(1)).unwrap().is_finished());
+        assert!(
+            !machine.run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         let later = machine.snapshot(&mut store).unwrap();
         assert_ne!(later.term, first.term);
         assert_eq!(machine.snapshot(&mut store), Ok(later), "{options:?}");
-        assert!(machine.run(&mut store, Fuel::UNLIMITED).unwrap().is_finished());
+        assert!(
+            machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap().is_finished()
+        );
         let last = machine.snapshot(&mut store).unwrap();
         assert_eq!(Some(last.term), machine.result());
         assert_eq!(last.effort, 0, "a finished machine holds its term already");

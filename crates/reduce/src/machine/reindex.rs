@@ -55,6 +55,12 @@ impl Reindexer {
         self.pending.clear();
     }
 
+    /// The number of subterms whose move is remembered.
+    #[cfg(test)]
+    pub(super) fn remembered(&self) -> usize {
+        self.moved.len()
+    }
+
     /// `term`, read back under `from` binders, as it reads under `to`.
     /// Counts in `steps` one for every node of the result it builds, and
     /// stops before a node that would take `steps` past `limit`; what it
