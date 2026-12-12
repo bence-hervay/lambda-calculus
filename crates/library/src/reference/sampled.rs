@@ -9,8 +9,8 @@ use super::specified::Specified;
 use crate::number::{Integer, Natural};
 use crate::typed::number::Binary;
 use crate::typed::{
-    Bits, Boolean, Church, Comparison, Fixed, Function, List, Optional, Pair, Signed, TermType,
-    Tuple, Typed, Vector, Word,
+    Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, Function, List, Optional, Pair,
+    Signed, TermType, Tuple, Typed, Vector, Word,
 };
 
 /// A type with a small set of representative values, edge cases first.
@@ -271,5 +271,20 @@ impl<A: TermType, B: Sampled> Sampled for Function<A, B> {
                 ))
             })
             .collect()
+    }
+}
+
+impl Sampled for Digit {
+    /// The first and last digits, one, and one in between.
+    fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
+        [0, 1, 5, 9].map(|value| Specified::value(value, store)).into()
+    }
+}
+
+impl Sampled for Decimal {
+    /// Zero, the largest number of one digit, the smallest of two, and a
+    /// number with a zero digit inside.
+    fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
+        [0, 9, 10, 205].map(|value| Specified::value(Natural::from(value), store)).into()
     }
 }

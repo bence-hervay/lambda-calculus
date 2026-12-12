@@ -76,7 +76,7 @@ pub use catalogue::{Catalogue, CatalogueEntry, TermSize};
 pub use components::Imperatives;
 pub use components::Tries;
 pub use components::{Attention, Head, HeadWeights, Layers, ModelFamily, Selection};
-pub use components::{BinaryArithmetic, BinaryBits};
+pub use components::{BinaryArithmetic, BinaryBits, BinaryText};
 pub use components::{
     BinaryNumerals, Booleans, Checked, ChurchNumerals, Comparisons, ComponentFamily,
     ComponentGroup, Components, CompositeFamily, Composites, DataFamily, FieldMap, FieldSetter,
@@ -103,8 +103,8 @@ pub use typed::Force;
 pub use typed::Trie;
 pub use typed::number::Binary;
 pub use typed::{
-    Bits, Boolean, Church, Comparison, Fixed, Function, Function2, Function3, List, Matrix,
-    NativeFunction, Optional, Pair, Parameter, ParameterName, Represented, Signature,
+    Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, Function, Function2, Function3, List,
+    Matrix, NativeFunction, Optional, Pair, Parameter, ParameterName, Represented, Signature,
     SignatureArgument, Signed, TermType, Tuple, Typed, Vector, Word,
 };
 pub use typed::{Escapable, Statement};

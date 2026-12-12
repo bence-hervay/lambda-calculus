@@ -75,6 +75,13 @@ pub enum Found {
     /// A positive or negative integer whose magnitude is zero. Zero has a
     /// constructor of its own and no sign.
     ZeroMagnitude,
+    /// A decimal number with no digits. Zero is written with the one digit
+    /// 0.
+    NoDigits,
+    /// A decimal number that starts with the digit 0 and goes on. Such a
+    /// list of digits denotes a number but is not the canonical way of
+    /// writing it.
+    LeadingZeroDigit,
 }
 
 /// One step from a value to a value inside it.
@@ -166,6 +173,9 @@ impl fmt::Display for Found {
             Self::ZeroMagnitude => {
                 formatter.write_str("a sign on the magnitude zero (zero has no sign)")
             }
+            Self::NoDigits => formatter.write_str("no digits (zero is the digit 0)"),
+            Self::LeadingZeroDigit => formatter
+                .write_str("a number whose first digit is a zero before others (not canonical)"),
         }
     }
 }

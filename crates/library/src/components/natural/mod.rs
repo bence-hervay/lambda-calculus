@@ -13,6 +13,7 @@
 pub mod binary;
 pub mod binary_arithmetic;
 pub mod binary_bits;
+pub mod binary_text;
 pub mod church;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -28,5 +29,7 @@ crate::component_family! {
         binary_arithmetic: binary_arithmetic::BinaryArithmetic,
         /// Shifts, connectives and lengths of binary numerals.
         binary_bits: binary_bits::BinaryBits,
+        /// Decimal digits of binary numerals.
+        binary_text: binary_text::BinaryText,
     }
 }

@@ -1,0 +1,63 @@
+-- Binary numerals in decimal. A digit is one of ten constructors,
+-- λd0 d1 … d9. di, and a decimal number is the list of its digits, most
+-- significant first, zero being the one digit 0.
+
+_digit0 = λa b c d e f g h i j. a
+_digit1 = λa b c d e f g h i j. b
+_digit2 = λa b c d e f g h i j. c
+_digit3 = λa b c d e f g h i j. d
+_digit4 = λa b c d e f g h i j. e
+_digit5 = λa b c d e f g h i j. f
+_digit6 = λa b c d e f g h i j. g
+_digit7 = λa b c d e f g h i j. h
+_digit8 = λa b c d e f g h i j. i
+_digit9 = λa b c d e f g h i j. j
+
+-- The constructors of a list, spelled out: they are the terms nil and
+-- cons, but the lists build on the natural numbers, and the natural
+-- numbers do not build on the lists.
+_nil  = λn c. n
+_cons = λh t n c. c h t
+
+_two   = λe z o. z binary_one
+_three = λe z o. o binary_one
+_four  = λe z o. z _two
+_five  = λe z o. o _two
+_six   = λe z o. z _three
+_seven = λe z o. o _three
+_eight = λe z o. z _four
+_nine  = λe z o. o _four
+
+binary_from_digit = λd. d binary_zero binary_one _two _three _four _five _six _seven _eight _nine
+
+-- Long division by ten, handing k the quotient and the remainder. The
+-- recursion runs down the bits, and on the way back up each bit is brought
+-- down onto the remainder so far, a digit r: 2r + bit is below ten for r
+-- up to 4, and is 10 + 2(r − 5) + bit above. So the remainder is a state
+-- of ten, the choice one application of it, and no numeral is subtracted.
+_tenths = fix (λself n k.
+    n (k binary_zero _digit0)
+      (λr. self r (λq s. (λl h. s (k l _digit0) (k l _digit2) (k l _digit4) (k l _digit6) (k l _digit8)
+                                  (k h _digit0) (k h _digit2) (k h _digit4) (k h _digit6) (k h _digit8))
+                         (binary_double q) (binary_double_plus_one q)))
+      (λr. self r (λq s. (λl h. s (k l _digit1) (k l _digit3) (k l _digit5) (k l _digit7) (k l _digit9)
+                                  (k h _digit1) (k h _digit3) (k h _digit5) (k h _digit7) (k h _digit9))
+                         (binary_double q) (binary_double_plus_one q))))
+
+binary_divide_by_ten = λn. _tenths n pair
+
+-- Each division by ten gives the lowest digit, put in front of those
+-- found before it.
+_to_decimal = fix (λself n digits.
+    binary_is_zero n digits (_tenths n (λq d. self q (_cons d digits))))
+
+binary_to_decimal = λn. binary_is_zero n (_cons _digit0 _nil) (_to_decimal n _nil)
+
+-- Horner's rule: 10n + d is 2 (n + 4n) + d, one addition of two long
+-- numbers and one of a digit.
+_times_ten_plus = λn d. binary_add (binary_double (binary_add n (binary_double (binary_double n))))
+                                   (binary_from_digit d)
+
+-- Reads any digits, zeros in front or none at all.
+binary_from_decimal = fix (λself n digits. digits n (λd rest. self (_times_ten_plus n d) rest))
+                        binary_zero

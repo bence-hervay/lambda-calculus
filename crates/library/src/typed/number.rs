@@ -1,5 +1,5 @@
-//! Numbers: unary, binary, signed and fixed-point, and the bits a binary
-//! numeral is made of.
+//! Numbers: unary, binary, decimal, signed and fixed-point, and the bits
+//! and digits they are made of.
 //!
 //! | marker          | value                                  | term                                        |
 //! |-----------------|----------------------------------------|---------------------------------------------|
@@ -9,6 +9,8 @@
 //! | [`Word<N>`]     | [`Natural`] below 2ᴺ                   | exactly `N` bits, zeros on top included     |
 //! | [`Signed`]      | [`Integer`], a whole number of any size | zero, or a sign and a [`Binary`] magnitude |
 //! | [`Fixed<S>`]    | [`Integer`] i, standing for i / 2ˢ      | the [`Signed`] integer i                   |
+//! | [`Digit`]       | `u8` from 0 to 9                       | one of ten constructors, `λd0 … d9. di`     |
+//! | [`Decimal`]     | [`Natural`]                            | its digits, most significant first          |
 //!
 //! A [`Binary`] numeral is canonical: its most significant bit is a one,
 //! so that every number has exactly one numeral and equal numbers are equal
@@ -25,7 +27,8 @@
 //! arithmetic modulo 2ᴺ works on. A [`Fixed<S>`] number is a [`Signed`]
 //! integer with `S` binary digits after the point; every component for
 //! integers works on it, and only those that move the point (multiplying,
-//! dividing) need to know `S`.
+//! dividing) need to know `S`. A [`Decimal`] is a list of [`Digit`]s with
+//! the promise of a [`Binary`] numeral: no zero in front.
 
 use super::marker::{Represented, TermType};
 use super::signature::{Signature, SignatureArgument};
@@ -80,6 +83,21 @@ pub struct Signed(());
 /// integer's own ([`Represented`]): adding, subtracting, negating and
 /// comparing fixed-point numbers is doing so to integers.
 pub struct Fixed<const S: usize>(());
+
+/// A decimal digit: one of ten constructors without fields, `λd0 d1 … d9.
+/// di` for the digit `i`. Taking it apart is one application, whichever
+/// digit it is.
+///
+/// The native value is a `u8` below ten.
+pub struct Digit(());
+
+/// A natural number in decimal: a [`List`](super::List) of [`Digit`]s, most
+/// significant first, as it is read and written. Zero is the one digit 0;
+/// every other number starts with a digit other than 0, so that every
+/// number has exactly one term, as with [`Binary`].
+///
+/// The native value is a [`Natural`].
+pub struct Decimal(());
 
 impl TermType for Church {
     type Value = u64;
@@ -136,6 +154,36 @@ impl<const S: usize> TermType for Fixed<S> {
     fn signature() -> Signature {
         Signature::data("Fixed", [SignatureArgument::Size(S as u64)])
     }
+}
+
+impl TermType for Digit {
+    type Value = u8;
+
+    fn signature() -> Signature {
+        Signature::named("Digit")
+    }
+}
+
+impl TermType for Decimal {
+    type Value = Natural;
+
+    fn signature() -> Signature {
+        Signature::named("Decimal")
+    }
+}
+
+/// A decimal number is the list of its digits.
+impl Represented for Decimal {
+    type Representation = super::List<Digit>;
+
+    fn represent(value: Natural) -> Vec<u8> {
+        decimal_digits(&value)
+    }
+}
+
+/// The decimal digits of `value`, most significant first: `[0]` for zero.
+pub(crate) fn decimal_digits(value: &Natural) -> Vec<u8> {
+    value.to_string().bytes().map(|byte| byte - b'0').collect()
 }
 
 /// A word is the string of its `N` bits.

@@ -18,6 +18,8 @@
 //! | [`Word<4>`](Word)            | 2 = 0010₂            | the four bits `0, 1, 0, 0` as `Bits`      |
 //! | [`Signed`]                   | 0, 5, −5             | `λz p n. z`, `λz p n. p five`, `λz p n. n five` |
 //! | [`Fixed<8>`](Fixed)          | 1.5 = 384 / 2⁸       | the `Signed` integer 384                  |
+//! | [`Digit`]                    | 0, 9                 | `λa b c d e f g h i j. a`, `… j`          |
+//! | [`Decimal`]                  | 205                  | the list of the digits 2, 0, 5            |
 //!
 //! All but the Church numerals are *Scott encodings*: a value is a function
 //! that takes one handler per constructor and calls the handler of its own
@@ -72,6 +74,7 @@ pub(crate) mod binary;
 mod boolean;
 mod church;
 mod comparison;
+mod decimal;
 mod error;
 pub(crate) mod list;
 pub(crate) mod optional;
@@ -94,7 +97,8 @@ pub use self::error::{DecodeError, DecodeStep, Found};
 use crate::typed::number::Binary;
 #[cfg(doc)]
 use crate::typed::{
-    Bits, Boolean, Church, Comparison, Fixed, List, Optional, Pair, Signed, Tuple, Vector, Word,
+    Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, List, Optional, Pair, Signed, Tuple,
+    Vector, Word,
 };
 use crate::typed::{TermType, Typed};
 
