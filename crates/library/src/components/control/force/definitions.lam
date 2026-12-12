@@ -1,0 +1,28 @@
+-- Forces: `force value next` takes value apart, as deeply as the force goes,
+-- and then is next. A force changes no result, only when the work is done:
+-- a loop that forces its state every round keeps nothing suspended from one
+-- round to the next, and its memory stays flat.
+--
+-- Every force ends in `next`, in tail position, so that the machine goes on
+-- with next once value is taken apart and keeps no frame for the force.
+
+-- Evaluates nothing: the force for a part of a state that needs none.
+force_nothing = λvalue next. next
+
+force_boolean = λvalue next. value next next
+
+-- Every bit, to the end of the numeral. The walk applies itself to itself
+-- for the rest of the bits, five beta-steps a bit, where a closed fix that
+-- passes `next` along takes eight; it is made inside a helper that has only
+-- `next` in scope, so that it keeps nothing else alive.
+_force_bits  = λnext. (λs. s s) (λs n. n next (s s) (s s))
+force_binary = λn next. _force_bits next n
+
+-- Both components, each with its own force.
+force_pair = λfirst second pair next. pair (λa b. first a (second b next))
+
+-- Every cell of the list, and every element with the force for elements.
+_force_cells = λelement next. (λs. s s) (λs list. list next (λh t. element h (s s t)))
+force_list   = λelement list next. _force_cells element next list
+
+force_optional = λcontent optional next. optional next (λa. content a next)

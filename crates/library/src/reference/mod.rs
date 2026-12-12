@@ -60,6 +60,7 @@
 
 mod agreement;
 mod argument;
+mod control;
 pub mod native;
 mod overflow;
 mod sampled;

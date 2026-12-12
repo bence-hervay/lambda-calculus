@@ -1,0 +1,103 @@
+-- Loops: a state, and a body that makes the next state from it, applied
+-- round after round. The loops differ in what decides how many rounds: a
+-- condition on the state (loop_while), a Church numeral written into the
+-- term (loop_repeat), both (loop_bounded), a binary numeral whose indices
+-- the body is handed (loop_range), or a list whose elements it is handed
+-- (loop_each).
+--
+-- A loop that runs until a condition fails goes round by applying a
+-- function to itself: (λs. s s) (λs state. … s s (body state) …). That is
+-- one beta-step for the self-application and one for the state, and
+-- nothing is kept from one round to the next. The function is made inside
+-- the loop's own closed definition, where only the condition and the body
+-- are in scope: a closure keeps every variable in scope where it is made,
+-- and a state in scope there would be kept alive, from its first value on,
+-- until the loop ends.
+--
+-- The strict loops take a force (see the force group) and force the state
+-- at the start of every round, before anything else looks at it. Without
+-- it, a state that the condition does not read in full is a chain of
+-- suspended rounds by the end of the loop.
+
+-- ------------------------------------------------------------------ while
+
+-- While the condition holds of the state, the state becomes body state.
+loop_while = λcondition body. (λs. s s) (λs state.
+    condition state (s s (body state)) state)
+
+loop_while_strict = λforce condition body. (λs. s s) (λs state.
+    force state (condition state (s s (body state)) state))
+
+-- As loop_while, for at most `bound` rounds: the Church numeral is the
+-- loop, and each round is handed the rest of it as `continue`, which it
+-- does not call to leave early. Recursion-free.
+loop_bounded = λbound condition body. bound
+    (λcontinue state. condition state (continue (body state)) state)
+    (λstate. state)
+
+-- 2^64 as a Church numeral: sixty-four doublings, `_loop_sixty_four _loop_two`.
+-- Applying it costs about 200 beta-steps once and one per carry of a
+-- binary counter after that.
+_loop_two        = λf x. f (f x)
+_loop_sixty_four = λf. _loop_two (_loop_two (_loop_two (_loop_two (_loop_two (_loop_two f)))))
+_loop_fuel       = _loop_sixty_four _loop_two
+
+-- loop_while for terms that must not recurse: bounded by 2^64 rounds, which
+-- no run reaches.
+loop_while_fuel = loop_bounded _loop_fuel
+
+-- ----------------------------------------------------------------- repeat
+
+-- f applied n times to x: the Church numeral itself, at no cost of its own.
+-- The applications are nested, f (f (… x)), and evaluated from the outside
+-- in, so a body that looks at its argument goes n deep.
+loop_repeat = λn f x. n f x
+
+-- The same with the state forced before every round. Each round is handed
+-- the rest of the numeral as `continue`, which turns the nesting into a
+-- loop that passes its state on.
+loop_repeat_strict = λforce n f. n (λcontinue x. force x (continue (f x))) (λx. x)
+
+-- ------------------------------------------------------------------ range
+
+-- body index state for every index from 0 up to bound - 1, the state going
+-- from each round to the next. The indices of 2r are those of r, each
+-- doubled and then doubled plus one, and 2r + 1 has the index 2r besides.
+-- So the loop walks the bits of the bound once, recursively, handing the
+-- level below a body that does two rounds, and makes every index from its
+-- half with a single constructor. That is about two beta-steps an index,
+-- where counting with binary_successor costs a carry every round, and an
+-- index that the body does not read costs nothing.
+--
+-- The body of two rounds is made by a closed maker, so that it keeps the
+-- body and nothing else of the level that made it.
+_loop_rounds = λbody i s. body (binary_double_plus_one i) (body (binary_double i) s)
+
+loop_range = fix (λself bound body state.
+    bound state
+      (λr. self r (_loop_rounds body) state)
+      (λr. body (binary_double r) (self r (_loop_rounds body) state)))
+
+-- The same, with every body of two rounds forcing the state it is handed:
+-- the state is forced about once an index.
+_loop_rounds_strict = λforce body i s.
+    force s (body (binary_double_plus_one i) (body (binary_double i) s))
+
+loop_range_strict = fix (λself force bound body state.
+    bound state
+      (λr. self force r (_loop_rounds_strict force body) state)
+      (λr. (λlast. force last (body (binary_double r) last))
+             (self force r (_loop_rounds_strict force body) state)))
+
+-- ------------------------------------------------------------------- each
+
+-- body element state for every element of the list, from the front.
+_loop_each = λbody. (λs. s s) (λs list state.
+    list state (λh t. s s t (body h state)))
+
+loop_each = λlist body. _loop_each body list
+
+_loop_each_strict = λforce body. (λs. s s) (λs list state.
+    force state (list state (λh t. s s t (body h state))))
+
+loop_each_strict = λforce list body. _loop_each_strict force body list

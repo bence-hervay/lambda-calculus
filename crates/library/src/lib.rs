@@ -80,6 +80,7 @@ pub use components::{
     GroupSource, Listed, ListedGroup, Lists, LogicFamily, Naming, NaturalFamily, NoSuchField,
     Optionals, Pairs, Recursion, RecursionFamily, StandardLibrary, Tuples,
 };
+pub use components::{ControlFamily, Forces, Loops};
 pub use cost::{CostError, Measurement};
 pub use encoding::{DecodeError, DecodeStep, Encoding, Found};
 pub use error::Error;
@@ -92,6 +93,7 @@ pub use reference::{
     CheckOptions, Checkable, Disagreement, DisagreementKind, IntoReference, NativeArgument,
     ReferenceOverflow, Sampled, Specified, TermForm,
 };
+pub use typed::Force;
 pub use typed::number::Binary;
 pub use typed::{
     Bits, Boolean, Church, Comparison, Fixed, Function, Function2, Function3, List, Matrix,

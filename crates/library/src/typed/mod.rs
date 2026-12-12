@@ -41,6 +41,7 @@
 //! for a function. Converting between the two is the business of
 //! [`encoding`](crate::encoding).
 
+pub mod control;
 pub mod data;
 pub mod function;
 mod handle;
@@ -51,6 +52,7 @@ mod signature;
 #[cfg(test)]
 mod tests;
 
+pub use self::control::Force;
 pub use self::data::{List, Matrix, Optional, Pair, Tuple, Vector};
 pub use self::function::{Function, Function2, Function3, Parameter};
 pub use self::function::{Function4, Function5};

@@ -22,6 +22,8 @@
 //! |               | [`list`](data::list)              | [`Lists`]          | Scott lists, maps, folds and sums        |
 //! |               | [`tuple`](data::tuple)            | [`Tuples`]         | tuples of `N` fields; generated, loaded on request |
 //! | [`composite`] | [`numeric`](composite::numeric)   | [`Composites`]     | factorial and dot product in both numeral systems |
+//! | [`control`]   | [`force`](control::force)         | [`Forces`]         | evaluating a value before going on       |
+//! |               | [`iteration`](control::iteration) | [`Loops`]          | loops of every kind, lazy and strict     |
 //!
 //! [`Components::load`] loads every group but the generated one into a
 //! library, each after the groups whose definitions it mentions, and
@@ -85,6 +87,7 @@
 //! loads them with [`ComponentFamily::load`].
 
 pub mod composite;
+pub mod control;
 pub mod data;
 mod family;
 mod group;
@@ -97,6 +100,9 @@ mod tests;
 
 pub use self::composite::CompositeFamily;
 pub use self::composite::numeric::Composites;
+pub use self::control::ControlFamily;
+pub use self::control::force::Forces;
+pub use self::control::iteration::Loops;
 pub use self::data::DataFamily;
 pub use self::data::list::Lists;
 pub use self::data::optional::Optionals;

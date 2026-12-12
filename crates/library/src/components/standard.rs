@@ -121,6 +121,8 @@ standard_families! {
     data: super::data::DataFamily,
     /// Programs that use several families at once.
     composite: super::composite::CompositeFamily,
+    /// Loops and the forces that keep their memory flat.
+    control: super::control::ControlFamily,
 }
 
 impl Components {

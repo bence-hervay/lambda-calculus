@@ -71,3 +71,16 @@ Measured on the machine with closed subterms shared, and garbage collected from 
 | `index x (k - 1)` | ones(k) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
 | `index x (k - 1)` | alternating(k) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
 | `index x (k - 1)` | random(k, seed 1) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
+| `force_binary x 0` | ones(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 |
+| `force_binary x 0` | power(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 |
+| `force_binary x 0` | alternating(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 |
+| `force_binary x 0` | random(k, seed 1) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 |
+| `force_list force_boolean x 0` | ones(k) | 2 to 24 | 10k + 10 | 21k + 26 | k + 3 |
+| `force_list force_boolean x 0` | alternating(k) | 2 to 24 | 10k + 10 | 21k + 26 | k + 3 |
+| `loop_while (λl. l false (λh t. true)) (λl. l l (λh t. t)) x` | ones(k) | 2 to 24 | 14k + 10 | 30k + 26 | 2k + 4 |
+| `loop_while_strict force_nothing (λl. l false (λh t. true)) (λl. l l (λh t. t)) x` | ones(k) | 2 to 24 | 16k + 13 | 35k + 34 | 3k + 6 |
+| `loop_bounded (2k) (λl. l false (λh t. true)) (λl. l l (λh t. t)) x` | ones(k) | 2 to 24 | 14k + 12 | 31k + 31 | 3k + 6 |
+| `loop_repeat k not true` | ones(k) | 2 to 24 | 3k + 5 | 7k + 15 | k + 2 |
+| `loop_repeat_strict force_boolean k not true` | ones(k) | 2 to 24 | 9k + 6 | 21k + 18 | 3k + 3 |
+| `loop_each x (λh s. s) false` | ones(k) | 2 to 24 | 9k + 9 | 19k + 24 | k + 3 |
+| `loop_each_strict force_boolean x (λh s. s) false` | ones(k) | 2 to 24 | 13k + 15 | 28k + 38 | 2k + 5 |
