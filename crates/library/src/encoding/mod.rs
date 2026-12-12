@@ -81,6 +81,7 @@
 pub(crate) mod accumulator;
 pub(crate) mod binary;
 mod boolean;
+pub(crate) mod build;
 mod church;
 mod comparison;
 mod decimal;

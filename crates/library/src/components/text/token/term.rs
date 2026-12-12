@@ -1,14 +1,14 @@
 //! A vocabulary as a term: the tables that encoding and decoding read.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
-use lambda_term::{Index, TermId, TermStore};
+use lambda_term::TermStore;
 
 use super::specification::{merge, start};
 use super::{Entry, Shortcut, Start, TokenId, Vocabulary};
 use crate::cost::NodeLimit;
+use crate::encoding::build::{Count, DataBuilder, Nodes};
 use crate::reference::Specified;
 use crate::typed::{Tokenizer, Typed};
 
@@ -92,114 +92,10 @@ pub fn vocabulary_term(
     Ok(Specified::new(Typed::assume(term), Rc::clone(vocabulary)))
 }
 
-/// Something that makes nodes: a store, or a count of what a store would
-/// be asked for.
-trait Nodes {
-    type Node: Copy;
-
-    fn var(&mut self, index: u32) -> Self::Node;
-    fn abs(&mut self, body: Self::Node) -> Self::Node;
-    fn app(&mut self, function: Self::Node, argument: Self::Node) -> Self::Node;
-}
-
-impl Nodes for TermStore {
-    type Node = TermId;
-
-    fn var(&mut self, index: u32) -> TermId {
-        TermStore::var(self, Index::new(index))
-    }
-
-    fn abs(&mut self, body: TermId) -> TermId {
-        TermStore::abs(self, body)
-    }
-
-    fn app(&mut self, function: TermId, argument: TermId) -> TermId {
-        TermStore::app(self, function, argument)
-    }
-}
-
-/// The number of nodes a store would be asked for.
-struct Count(usize);
-
-impl Nodes for Count {
-    type Node = ();
-
-    fn var(&mut self, _index: u32) {
-        self.0 = self.0.saturating_add(1);
-    }
-
-    fn abs(&mut self, _body: ()) {
-        self.0 = self.0.saturating_add(1);
-    }
-
-    fn app(&mut self, _function: (), _argument: ()) {
-        self.0 = self.0.saturating_add(1);
-    }
-}
-
-/// The terms a vocabulary's term is made of, each made once.
-struct Builder<'a, N: Nodes> {
-    nodes: &'a mut N,
-    numerals: HashMap<u64, N::Node>,
-    variables: [N::Node; 3],
-    none: N::Node,
-    nil: N::Node,
-}
-
-impl<'a, N: Nodes> Builder<'a, N> {
-    fn new(nodes: &'a mut N) -> Self {
-        let variables = [nodes.var(0), nodes.var(1), nodes.var(2)];
-        // `λn s. n`, which is both nothing and the empty list.
-        let inner = nodes.abs(variables[1]);
-        let none = nodes.abs(inner);
-        let mut builder = Self { nodes, numerals: HashMap::new(), variables, none, nil: none };
-        let end = builder.lambdas(3, variables[2]);
-        builder.numerals.insert(0, end);
-        builder
-    }
-
-    fn lambdas(&mut self, count: usize, body: N::Node) -> N::Node {
-        (0..count).fold(body, |body, _| self.nodes.abs(body))
-    }
-
-    /// `f a b …`.
-    fn apply(&mut self, function: N::Node, arguments: &[N::Node]) -> N::Node {
-        arguments.iter().fold(function, |applied, &argument| self.nodes.app(applied, argument))
-    }
-
-    /// The binary numeral of `value`, `λe z o. o rest` for a one bit and
-    /// `λe z o. z rest` for a zero bit, lowest first, made once.
-    fn numeral(&mut self, value: u64) -> N::Node {
-        let mut missing = Vec::new();
-        let mut known = value;
-        while !self.numerals.contains_key(&known) {
-            missing.push(known);
-            known >>= 1;
-        }
-        let mut rest = self.numerals[&known];
-        for &number in missing.iter().rev() {
-            let constructor = if number & 1 == 1 { self.variables[0] } else { self.variables[1] };
-            let body = self.nodes.app(constructor, rest);
-            rest = self.lambdas(3, body);
-            self.numerals.insert(number, rest);
-        }
-        rest
-    }
-
+/// The parts of a vocabulary's term that only a vocabulary has.
+impl<N: Nodes> DataBuilder<'_, N> {
     fn token(&mut self, token: TokenId) -> N::Node {
         self.numeral(u64::from(token.get()))
-    }
-
-    /// `λs. s first second`.
-    fn pair(&mut self, first: N::Node, second: N::Node) -> N::Node {
-        let body = self.apply(self.variables[0], &[first, second]);
-        self.nodes.abs(body)
-    }
-
-    /// `λn s. s value`.
-    fn some(&mut self, value: N::Node) -> N::Node {
-        let body = self.nodes.app(self.variables[0], value);
-        self.lambdas(2, body)
     }
 
     /// The list of `bytes`, `λn c. c head tail`.
@@ -211,63 +107,6 @@ impl<'a, N: Nodes> Builder<'a, N> {
             list = self.lambdas(2, body);
         }
         list
-    }
-
-    /// `λa b. a` or `λa b. b`.
-    fn boolean(&mut self, value: bool) -> N::Node {
-        let chosen = if value { self.variables[1] } else { self.variables[0] };
-        self.lambdas(2, chosen)
-    }
-
-    /// The trie with `value` at every key: `F F` for `F = λs key. key
-    /// value (s s) (s s)`, which unfolds a node at a time.
-    fn constant(&mut self, value: N::Node) -> N::Node {
-        let twice = self.nodes.app(self.variables[1], self.variables[1]);
-        let body = self.apply(self.variables[0], &[value, twice, twice]);
-        let unfold = self.lambdas(2, body);
-        self.nodes.app(unfold, unfold)
-    }
-
-    /// The trie with the values of `entries` at their keys, `default` at
-    /// every other key that ends at one of its nodes, and the trie
-    /// `elsewhere` below them.
-    fn trie(
-        &mut self,
-        entries: &[(u64, N::Node)],
-        default: N::Node,
-        elsewhere: N::Node,
-    ) -> N::Node {
-        self.trie_below(entries, 0, default, elsewhere)
-    }
-
-    /// The trie below a node at `depth` bits. Its recursion is as deep as
-    /// the bits of a key, at most 64.
-    fn trie_below(
-        &mut self,
-        entries: &[(u64, N::Node)],
-        depth: u32,
-        default: N::Node,
-        elsewhere: N::Node,
-    ) -> N::Node {
-        if entries.is_empty() {
-            return elsewhere;
-        }
-        let mut value = default;
-        let (mut zeros, mut ones) = (Vec::new(), Vec::new());
-        for &(key, entry) in entries {
-            let rest = key >> depth;
-            if rest == 0 {
-                value = entry;
-            } else if rest & 1 == 0 {
-                zeros.push((key, entry));
-            } else {
-                ones.push((key, entry));
-            }
-        }
-        let zero = self.trie_below(&zeros, depth + 1, default, elsewhere);
-        let one = self.trie_below(&ones, depth + 1, default, elsewhere);
-        let body = self.apply(self.variables[0], &[value, zero, one]);
-        self.nodes.abs(body)
     }
 
     /// The root of a trie of byte strings with `entries`, sorted by their
@@ -326,7 +165,7 @@ struct Open<Node> {
 
 /// Makes the term of `vocabulary` with `nodes`.
 fn build<N: Nodes>(vocabulary: &Vocabulary, nodes: &mut N) -> N::Node {
-    let mut builder = Builder::new(nodes);
+    let mut builder = DataBuilder::new(nodes);
     let none = builder.none;
     let nothing_anywhere = builder.constant(none);
     // Texts.
