@@ -208,7 +208,7 @@ The component library holds closed lambda terms with types, in families:
 |-------------|----------------------------------------------------------------------------|
 | `logic`     | booleans and three-way comparisons                                         |
 | `recursion` | fixed points                                                               |
-| `natural`   | Church numerals; binary numerals with add, subtract, multiply, divide, power, gcd, shifts and bitwise operations |
+| `natural`   | Church numerals; unary numerals as data; binary numerals with add, subtract, multiply, divide, power, gcd, shifts and bitwise operations, written and read as decimal digits |
 | `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts |
 | `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product over naturals, integers and fixed point; tries, tables keyed by binary numerals |
 | `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
