@@ -69,7 +69,7 @@
 //!   beside the index costs twice as much, and comparing the index with
 //!   the bound thirteen beta-steps a bit every round.
 
-mod checks;
+pub(in crate::components::control) mod checks;
 mod laws;
 #[cfg(test)]
 mod tests;
@@ -206,7 +206,7 @@ component_group! {
 ///
 /// Without a bound it runs for ever where the condition never fails, as
 /// the term does; the components are checked with conditions that fail.
-fn run_while<S: TermType>(
+pub(in crate::components::control) fn run_while<S: TermType>(
     condition: &NativeFunction<S, Boolean>,
     body: &NativeFunction<S, S>,
     mut state: S::Value,

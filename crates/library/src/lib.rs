@@ -81,6 +81,7 @@ pub use components::{
     Optionals, Pairs, Recursion, RecursionFamily, StandardLibrary, Tuples,
 };
 pub use components::{ControlFamily, Forces, Loops};
+pub use components::{Escapes, Statements};
 pub use components::{IntegerFamily, SignedIntegers};
 pub use components::{Matrices, Vectors};
 pub use cost::{CostError, Measurement};
@@ -102,4 +103,5 @@ pub use typed::{
     NativeFunction, Optional, Pair, Parameter, ParameterName, Represented, Signature,
     SignatureArgument, Signed, TermType, Tuple, Typed, Vector, Word,
 };
+pub use typed::{Escapable, Statement};
 pub use typed::{Function4, Function5};

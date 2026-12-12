@@ -25,19 +25,19 @@ use crate::typed::{Church, Function, List, TermType, Typed};
 
 /// The arguments a check supplies, one tuple for each application, or why
 /// the library could not supply them.
-type Supply<Arguments> = Result<Vec<Arguments>, LoadError>;
+pub(in crate::components::control) type Supply<Arguments> = Result<Vec<Arguments>, LoadError>;
 
 /// A force for the states of the checks.
 type BinaryForce = Specified<Force<Binary>>;
 
 /// A condition that fails on every sample after a few steps.
-type BinaryCondition = Specified<Condition<Binary>>;
+pub(in crate::components::control) type BinaryCondition = Specified<Condition<Binary>>;
 
 /// A step of a loop on binary numerals.
-type BinaryStep = Specified<Step<Binary>>;
+pub(in crate::components::control) type BinaryStep = Specified<Step<Binary>>;
 
 /// A condition and a step that end every loop on every sample.
-type FiniteLoop = (BinaryCondition, BinaryStep);
+pub(in crate::components::control) type FiniteLoop = (BinaryCondition, BinaryStep);
 
 /// A body that is handed a number besides the state.
 type BinaryIndexedStep = Specified<IndexedStep<Binary, Binary>>;
@@ -93,7 +93,7 @@ fn never(falsity: TermId, store: &mut TermStore) -> BinaryCondition {
 /// Conditions with steps that end every loop on every sample: counting
 /// down to zero, counting up to ten, halving while odd, and no round at
 /// all.
-fn finite_loops(library: &mut Library) -> Supply<FiniteLoop> {
+pub(in crate::components::control) fn finite_loops(library: &mut Library) -> Supply<FiniteLoop> {
     let numerals = BinaryNumerals::bind(library)?;
     let booleans = Booleans::bind(library)?;
     let store = library.store_mut();

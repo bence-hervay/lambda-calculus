@@ -1,0 +1,20 @@
+-- Statements: a statement is a function from the state to the state after
+-- it. Running one is applying it to a state, and running two in order is
+-- composing them.
+
+-- Leaves the state as it is.
+state_skip = λstate. state
+
+-- `before`, then `after`. Two beta-steps a statement over what the
+-- statements cost themselves when sequences nest to the right,
+-- `state_sequence a (state_sequence b c)`, and three when they nest to the
+-- left.
+state_sequence = λbefore after state. after (before state)
+
+-- `then` if the condition holds of the state, `else` otherwise. Only the
+-- statement chosen runs.
+state_if = λcondition then else state. condition state (then state) (else state)
+
+-- `body` for as long as the condition holds of the state: the loop of
+-- `loop_while`, two beta-steps a round over the condition and the body.
+state_while = λcondition body. (λs. s s) (λs state. condition state (s s (body state)) state)

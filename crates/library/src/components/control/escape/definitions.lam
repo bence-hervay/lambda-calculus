@@ -1,0 +1,39 @@
+-- Statements that can leave early, in continuation form. An escapable
+-- statement is handed `next`, the rest of the program as a statement, and
+-- is the statement that runs it and then goes on with `next`, or does not.
+
+-- Goes on.
+escape_skip = λnext. next
+
+-- `before`, and then `after`, and then whatever follows both. Two
+-- beta-steps a statement over what the statements cost themselves when the
+-- sequences nest to the right, three when they nest to the left.
+escape_sequence = λbefore after next. before (after next)
+
+-- The statement `change`, which cannot leave early, as one that goes on.
+-- Two beta-steps over the change.
+escape_statement = λchange next state. next (change state)
+
+-- Runs an escapable statement with nothing after it: the statement it is.
+escape_run = λstatement. statement (λstate. state)
+
+-- Leaves the whole program with the state as it is. Whatever was
+-- sequenced after it is never looked at, at no cost when the sequences
+-- nest to the right, and one beta-step for each sequence it leaves when
+-- they nest to the left.
+escape_exit = λnext state. state
+
+-- `escape_block (λleave. body)`: the body, in which `leave` is a statement
+-- that goes on after the block. That is `break` when the block is the body
+-- of a loop, and `return` when it is a whole procedure.
+escape_block = λbody next. body (λignored. next) next
+
+-- `then` if the condition holds of the state, `else` otherwise, either
+-- handed what follows.
+escape_if = λcondition then else next state. condition state (then next state) (else next state)
+
+-- `body` for as long as the condition holds of the state, then what
+-- follows. The body is handed the next round as what follows it, so a
+-- statement that leaves skips the rest of the round and every round after:
+-- with the loop inside `escape_block`, `leave` is `break`.
+escape_while = λcondition body next. (λs. s s) (λs state. condition state (body (s s) state) (next state))
