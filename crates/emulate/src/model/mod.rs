@@ -16,7 +16,8 @@ mod weights;
 
 pub use self::matrix::{FloatMatrix, WrongEntryCount};
 pub use self::shape::{Shape, ShapeError, Size, Sizes};
-pub use self::token::{Position, Token};
+pub use self::token::Position;
 pub use self::weights::{
     Classifier, Constants, FloatModel, FloatWeights, LayerWeights, Tensor, WeightsDoNotFit,
 };
+pub use lambda_library::components::text::token::TokenId;

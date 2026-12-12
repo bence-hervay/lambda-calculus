@@ -6,7 +6,7 @@ use std::fmt;
 use crate::Error;
 use crate::float::FloatForward;
 use crate::integer::{IntegerForward, IntegerModel, Magnitudes};
-use crate::model::{FloatModel, Token};
+use crate::model::{FloatModel, TokenId};
 
 /// What teacher forcing on some text found: both models are fed the same
 /// tokens, and at every position their distributions over the next token
@@ -102,7 +102,7 @@ fn first_greatest<T: PartialOrd + Copy>(scores: &[T]) -> usize {
 pub fn teacher_forced(
     float: &FloatModel,
     integer: &IntegerModel,
-    sequences: &[Vec<Token>],
+    sequences: &[Vec<TokenId>],
 ) -> Result<Agreement, Error> {
     let mut agreement = Agreement::default();
     let mut float_forward = FloatForward::new(float);

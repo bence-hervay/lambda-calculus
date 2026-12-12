@@ -3,8 +3,9 @@
 
 use std::fmt;
 
+use super::mathematics::Mathematics;
 use super::operations::{apply, dot, gated, rms_norm, rotate, softmax};
-use crate::model::{FloatModel, Position, Token};
+use crate::model::{FloatModel, Position, TokenId};
 
 /// Why a position could not be computed.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -12,7 +13,7 @@ pub enum ForwardError {
     /// The token is past the end of the vocabulary.
     TokenOutOfRange {
         /// The token.
-        token: Token,
+        token: TokenId,
         /// The tokens of the vocabulary.
         vocabulary: usize,
     },
@@ -75,6 +76,7 @@ struct Scratch {
 /// [the module](super) documents.
 pub struct FloatForward<'model> {
     model: &'model FloatModel,
+    mathematics: Mathematics,
     /// Every layer's keys, position after position.
     keys: Vec<Vec<f32>>,
     /// Every layer's values, position after position.
@@ -85,9 +87,17 @@ pub struct FloatForward<'model> {
 }
 
 impl<'model> FloatForward<'model> {
-    /// A forward pass of `model` at the first position.
+    /// A forward pass of `model` at the first position, with the host's
+    /// [`Mathematics`].
     #[must_use]
     pub fn new(model: &'model FloatModel) -> Self {
+        Self::new_with(model, Mathematics::Host)
+    }
+
+    /// A forward pass of `model` at the first position, its exponential,
+    /// power, cosine and sine from `mathematics`.
+    #[must_use]
+    pub fn new_with(model: &'model FloatModel, mathematics: Mathematics) -> Self {
         let shape = model.shape();
         let (width, key_value) = (shape.width(), shape.key_value_width());
         let zeros = vec![0.0_f32; width];
@@ -106,6 +116,7 @@ impl<'model> FloatForward<'model> {
         };
         Self {
             model,
+            mathematics,
             keys: vec![Vec::new(); shape.layers()],
             values: vec![Vec::new(); shape.layers()],
             position: 0,
@@ -140,8 +151,8 @@ impl<'model> FloatForward<'model> {
     ///
     /// Fails, and changes nothing, if `token` is past the vocabulary or
     /// the context is full.
-    pub fn step(&mut self, token: Token) -> Result<&[f32], ForwardError> {
-        let model = self.model;
+    pub fn step(&mut self, token: TokenId) -> Result<&[f32], ForwardError> {
+        let (model, mathematics) = (self.model, self.mathematics);
         let shape = model.shape();
         if token.index() >= shape.vocabulary() {
             return Err(ForwardError::TokenOutOfRange { token, vocabulary: shape.vocabulary() });
@@ -176,8 +187,8 @@ impl<'model> FloatForward<'model> {
             apply(&layer.query, normalised, query);
             apply(&layer.key, normalised, key);
             apply(&layer.value, normalised, value);
-            rotate(query, head_width, position.0, constants.rotary_base);
-            rotate(key, head_width, position.0, constants.rotary_base);
+            rotate(mathematics, query, head_width, position.0, constants.rotary_base);
+            rotate(mathematics, key, head_width, position.0, constants.rotary_base);
             keys.extend_from_slice(key);
             values.extend_from_slice(value);
             let key_value_width = shape.key_value_width();
@@ -189,7 +200,7 @@ impl<'model> FloatForward<'model> {
                     let start = earlier * key_value_width + offset;
                     scores.push(dot(own, &keys[start..start + head_width]) / scale);
                 }
-                softmax(scores);
+                softmax(mathematics, scores);
                 received.fill(0.0);
                 for (earlier, weight) in scores.iter().enumerate() {
                     let start = earlier * key_value_width + offset;
@@ -205,7 +216,7 @@ impl<'model> FloatForward<'model> {
             rms_norm(stream, &layer.feed_forward_norm, constants.norm_epsilon, normalised);
             apply(&layer.gate, normalised, gate);
             apply(&layer.up, normalised, up);
-            gated(gate, up);
+            gated(mathematics, gate, up);
             apply(&layer.down, gate, added);
             for (x, a) in stream.iter_mut().zip(added.iter()) {
                 *x += a;

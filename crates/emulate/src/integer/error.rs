@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::model::Token;
+use crate::model::TokenId;
 
 /// A quantity of the integer pass, for errors and for magnitudes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -59,7 +59,7 @@ pub enum IntegerError {
     /// The token is past the end of the vocabulary.
     TokenOutOfRange {
         /// The token.
-        token: Token,
+        token: TokenId,
         /// The tokens of the vocabulary.
         vocabulary: usize,
     },

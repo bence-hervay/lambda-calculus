@@ -9,9 +9,9 @@
 use std::io::{self, Write};
 
 use super::cursor::Cursor;
+use super::pieces::{Piece, Pieces, PiecesError};
 use super::tokenizer_error::{TokenizerError, TokenizerErrorKind, TokenizerField};
-use crate::model::Token;
-use crate::tokenizer::{Piece, Vocabulary};
+use crate::model::TokenId;
 
 /// Reads a tokenizer of `tokens` tokens.
 ///
@@ -19,9 +19,9 @@ use crate::tokenizer::{Piece, Vocabulary};
 ///
 /// Fails if the file ends early or goes on after the last token, if a
 /// length is out of range, if a score is not finite, or if `tokens` is
-/// more than a [`Token`] numbers; each with the offset of the field at
+/// more than a [`TokenId`] numbers; each with the offset of the field at
 /// fault.
-pub fn read_tokenizer(bytes: &[u8], tokens: usize) -> Result<Vocabulary, TokenizerError> {
+pub fn read_tokenizer(bytes: &[u8], tokens: usize) -> Result<Pieces, TokenizerError> {
     let mut cursor = Cursor::new(bytes);
     let at = |cursor: &Cursor<'_>, kind| TokenizerError { offset: cursor.offset(), kind };
     let truncated = |cursor: &Cursor<'_>, field, token, needed: usize| {
@@ -44,13 +44,8 @@ pub fn read_tokenizer(bytes: &[u8], tokens: usize) -> Result<Vocabulary, Tokeniz
     };
     let mut pieces = Vec::with_capacity(tokens.min(bytes.len() / 9));
     for number in 0..tokens {
-        let token = Token(u32::try_from(number).map_err(|_| {
-            at(
-                &cursor,
-                TokenizerErrorKind::Vocabulary(crate::tokenizer::VocabularyError::TooManyPieces {
-                    count: tokens,
-                }),
-            )
+        let token = TokenId::new(u32::try_from(number).map_err(|_| {
+            at(&cursor, TokenizerErrorKind::Pieces(PiecesError::TooManyPieces { count: tokens }))
         })?);
         let offset = cursor.offset();
         let score = cursor
@@ -79,32 +74,32 @@ pub fn read_tokenizer(bytes: &[u8], tokens: usize) -> Result<Vocabulary, Tokeniz
         let kind = TokenizerErrorKind::TrailingBytes { count: cursor.remaining() as u64 };
         return Err(at(&cursor, kind));
     }
-    Vocabulary::new(pieces, maximum as usize)
-        .map_err(|error| at(&cursor, TokenizerErrorKind::Vocabulary(error)))
+    Pieces::new(pieces, maximum as usize)
+        .map_err(|error| at(&cursor, TokenizerErrorKind::Pieces(error)))
 }
 
-/// The bytes the tokenizer file of `vocabulary` has.
+/// The bytes the tokenizer file of `pieces` has.
 #[must_use]
-pub fn tokenizer_length(vocabulary: &Vocabulary) -> u64 {
-    let pieces: u64 = vocabulary.pieces().iter().map(|piece| 8 + piece.bytes.len() as u64).sum();
-    4 + pieces
+pub fn tokenizer_length(pieces: &Pieces) -> u64 {
+    let bytes: u64 = pieces.pieces().iter().map(|piece| 8 + piece.bytes.len() as u64).sum();
+    4 + bytes
 }
 
-/// Writes `vocabulary` as a tokenizer file, which [`read_tokenizer`] reads
+/// Writes `pieces` as a tokenizer file, which [`read_tokenizer`] reads
 /// back as it was, of [`tokenizer_length`] bytes.
 ///
 /// # Errors
 ///
 /// Fails if the longest piece's length does not fit in an `i32`
 /// ([`io::ErrorKind::InvalidInput`]), or if writing fails.
-pub fn write_tokenizer(vocabulary: &Vocabulary, writer: &mut impl Write) -> io::Result<()> {
+pub fn write_tokenizer(pieces: &Pieces, writer: &mut impl Write) -> io::Result<()> {
     let length = |length: usize| {
         i32::try_from(length).map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidInput, "a piece is longer than an i32 counts")
         })
     };
-    writer.write_all(&length(vocabulary.maximum_length())?.to_le_bytes())?;
-    for piece in vocabulary.pieces() {
+    writer.write_all(&length(pieces.maximum_length())?.to_le_bytes())?;
+    for piece in pieces.pieces() {
         writer.write_all(&piece.score.to_le_bytes())?;
         writer.write_all(&length(piece.bytes.len())?.to_le_bytes())?;
         writer.write_all(&piece.bytes)?;

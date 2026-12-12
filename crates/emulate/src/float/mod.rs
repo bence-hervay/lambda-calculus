@@ -26,17 +26,59 @@
 //! 3. The stream is normalised with the final gains and the classifier
 //!    applied: the scores of every token.
 //!
-//! The functions this names are those of [`operations`]; each documents
-//! the order of its own arithmetic. `exp`, `powf`, `sin`, `cos` and `sqrt`
-//! are the host's `f32` functions: `sqrt` is correctly rounded everywhere,
-//! the other four are whatever the platform's mathematics library gives,
-//! so two machines with different libraries can differ in the last bit of
-//! those and therefore of everything after them.
+//! The functions this names are those of [`operations`], and every one
+//! of them is fixed to the rounding, as the floating-point family of
+//! `lambda-library` fixes its terms.
+//!
+//! # The definition
+//!
+//! In a format F (binary32 for the model), the dot product of `w` and
+//! `x`, both of length `n`, is `s_n`, where `s_0 = +0` and
+//! `s_i = round_F(s_(i-1) + round_F(w_i * x_i))` for `i = 1, ..., n` in
+//! increasing index order. Every `round_F` is IEEE 754 `roundTiesToEven`
+//! in F; there is no fused multiply-add, no reassociation and no wider
+//! accumulator, and the dot product of two empty vectors is `+0`. The
+//! product of a matrix `W` with a vector `x` is the vector whose `i`-th
+//! entry is the dot product of row `i` of `W` (as `w`) with `x` (as `x`).
+//! The entries do not depend on one another.
+//!
+//! Every other sum is the same left fold from +0 in increasing index
+//! order, and every other operation rounds once, written `[·]` below:
+//!
+//! * **normalisation** ([`rms_norm`]) of `x` of length `n` with gains
+//!   `g`: `S` the fold of `[x_j · x_j]`; `m = [[S / n] + ε]`;
+//!   `r = [1 / [√m]]`; `y_j = [g_j · [r · x_j]]`;
+//! * **rotation** ([`rotate`]) of the pair `(a, b)` at pair index `p` of a
+//!   head of width `h`, at position `t`: the angle
+//!   `φ = [t · [1 / pow(θ, [2p / h])]]`, `c = cos φ`, `s = sin φ`, and
+//!   `([[a · c] − [b · s]], [[a · s] + [b · c]])`;
+//! * **scores**: `z_u = [dot(q_head, k_u) / [√h]]` for every cached
+//!   position `u` in increasing order;
+//! * **softmax** ([`softmax`]): `M` the first greatest `z_u`;
+//!   `e_u = exp([z_u − M])`; `Σ` the fold of the `e_u`;
+//!   `p_u = [e_u / Σ]`;
+//! * **attended values**: for each entry `i` of the head, the fold over
+//!   positions `u` in increasing order of `[p_u · v_(u,i)]`;
+//! * **residual additions**: `x_j = [x_j + a_j]`, entry by entry;
+//! * **gated unit** ([`gated`]): `[[g · [1 / [1 + exp(−g)]]] · u]`.
+//!
+//! Integers become binary32 exactly (`t`, `2p`, `h`, `n` are below 2²⁴).
+//! Every operation but four is correctly rounded by IEEE 754, so any two
+//! implementations of this order agree to the bit. The four, `exp`,
+//! `pow`, `cos` and `sin`, come from a [`Mathematics`]: by default the
+//! host's, which reproduces llama2.c on the same platform; the
+//! floating-point family's defined functions when they land. Rust never
+//! contracts a product into a sum nor reassociates, so the code below is
+//! this definition as written. A model's weights are finite, so no NaN
+//! arises unless a computation overflows; a comparison of runs should
+//! treat every NaN as one value.
 
 mod forward;
+mod mathematics;
 pub mod operations;
 #[cfg(test)]
 mod tests;
 
 pub use self::forward::{FloatForward, ForwardError};
+pub use self::mathematics::Mathematics;
 pub use self::operations::{apply, argmax, dot, gated, rms_norm, rotary_angle, rotate, softmax};

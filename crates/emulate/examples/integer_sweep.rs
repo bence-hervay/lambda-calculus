@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use lambda_emulate::agreement::{Agreement, teacher_forced, written_sequences};
 use lambda_emulate::integer::{Fraction, IntegerModel, QuantiseOptions, Quantity};
 use lambda_emulate::llama2c::read_checkpoint;
-use lambda_emulate::{Choice, FloatModel, Token};
+use lambda_emulate::{Choice, FloatModel, TokenId};
 
 /// A configuration and its name.
 struct Configuration {
@@ -58,6 +58,90 @@ fn configurations(base: QuantiseOptions) -> Vec<Configuration> {
     all
 }
 
+/// Every width wide: how near the integer pass can come at all.
+const WIDE: QuantiseOptions = QuantiseOptions {
+    weight_bits: 16,
+    classifier_bits: 16,
+    multiplier_bits: 24,
+    residual: Fraction(16),
+    normalised: Fraction(16),
+    norm_reciprocal_bits: 40,
+    query: Fraction(16),
+    key: Fraction(16),
+    value: Fraction(16),
+    rotary: Fraction(20),
+    exponent: Fraction(8),
+    power: Fraction(20),
+    attention_reciprocal_bits: 24,
+    attended: Fraction(16),
+    gate: Fraction(16),
+    up: Fraction(16),
+    hidden: Fraction(16),
+    logits: Fraction(12),
+};
+
+/// Each width at the narrowest that alone costs no more than a tenth of a
+/// point of agreement in the sweep of one width at a time.
+const LEAN: QuantiseOptions = QuantiseOptions {
+    weight_bits: 8,
+    classifier_bits: 8,
+    multiplier_bits: 12,
+    residual: Fraction(8),
+    normalised: Fraction(9),
+    norm_reciprocal_bits: 30,
+    query: Fraction(5),
+    key: Fraction(6),
+    value: Fraction(6),
+    rotary: Fraction(10),
+    exponent: Fraction(3),
+    power: Fraction(8),
+    attention_reciprocal_bits: 10,
+    attended: Fraction(6),
+    gate: Fraction(7),
+    up: Fraction(6),
+    hidden: Fraction(7),
+    logits: Fraction(4),
+};
+
+/// Whole configurations: the default, everything wide, the weights alone
+/// narrow or wide, and lean choices of every width at once.
+fn combinations() -> Vec<Configuration> {
+    let named = |name: &str, options| Configuration { name: name.to_owned(), options };
+    let weights = |options: QuantiseOptions, bits| QuantiseOptions {
+        weight_bits: bits,
+        classifier_bits: bits,
+        ..options
+    };
+    let narrower = QuantiseOptions {
+        query: Fraction(4),
+        key: Fraction(5),
+        value: Fraction(5),
+        attended: Fraction(5),
+        gate: Fraction(6),
+        up: Fraction(5),
+        hidden: Fraction(6),
+        ..LEAN
+    };
+    let small_tables = QuantiseOptions {
+        exponent: Fraction(4),
+        power: Fraction(10),
+        attention_reciprocal_bits: 10,
+        ..QuantiseOptions::DEFAULT
+    };
+    vec![
+        named("default", QuantiseOptions::DEFAULT),
+        named("default, small softmax table", small_tables),
+        named("wide", WIDE),
+        named("wide, weights 8", weights(WIDE, 8)),
+        named("default, weights 10", weights(QuantiseOptions::DEFAULT, 10)),
+        named("default, weights 12", weights(QuantiseOptions::DEFAULT, 12)),
+        named("lean", LEAN),
+        named("lean, weights 10", weights(LEAN, 10)),
+        named("narrower", narrower),
+        named("narrower, weights 10", weights(narrower, 10)),
+    ]
+}
+
 /// A row of the table.
 fn row(name: &str, agreement: &Agreement, zeros: f64) -> String {
     let (float, integer) = agreement.mean_losses();
@@ -90,11 +174,16 @@ struct Request {
     seed: u64,
     threads: usize,
     only_default: bool,
+    /// Whether to measure whole configurations rather than one width at a time.
+    combined: bool,
 }
 
 fn request(arguments: &[String]) -> Result<Request, String> {
     let [checkpoint, options @ ..] = arguments else {
-        return Err("CHECKPOINT [--tokens N] [--seed S] [--threads T] [--only-default]".to_owned());
+        return Err(
+            "CHECKPOINT [--tokens N] [--seed S] [--threads T] [--only-default | --combined]"
+                .to_owned(),
+        );
     };
     let mut request = Request {
         checkpoint: checkpoint.clone(),
@@ -102,11 +191,16 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         seed: 1,
         threads: std::thread::available_parallelism().map_or(1, usize::from),
         only_default: false,
+        combined: false,
     };
     let mut options = options.iter();
     while let Some(option) = options.next() {
         if option == "--only-default" {
             request.only_default = true;
+            continue;
+        }
+        if option == "--combined" {
+            request.combined = true;
             continue;
         }
         let value = options.next().ok_or_else(|| format!("`{option}` needs a value"))?;
@@ -124,7 +218,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
 /// Measures one configuration.
 fn measure(
     model: &FloatModel,
-    sequences: &[Vec<Token>],
+    sequences: &[Vec<TokenId>],
     configuration: &Configuration,
 ) -> Result<String, String> {
     let integer =
@@ -152,7 +246,8 @@ fn run(request: &Request) -> Result<(), String> {
         "| configuration | same choice % | divergence (nats) | largest | float loss | integer loss | zero weights % | residual bits | root | normalised | query | key | value | score | attended | gate | up | hidden | logit |"
     );
     println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
-    let mut configurations = configurations(QuantiseOptions::DEFAULT);
+    let mut configurations =
+        if request.combined { combinations() } else { configurations(QuantiseOptions::DEFAULT) };
     if request.only_default {
         configurations.truncate(1);
     }

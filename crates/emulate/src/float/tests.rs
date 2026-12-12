@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::model::{
-    Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Shape, Sizes, Token,
+    Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Shape, Sizes,
+    TokenId,
 };
 
 #[test]
@@ -25,32 +26,32 @@ fn normalisation_divides_by_the_root_mean_square() {
 #[test]
 fn rotation_turns_each_pair_by_its_own_angle() {
     let mut vector = [1.0, 0.0, 1.0, 0.0];
-    rotate(&mut vector, 4, 1, 10_000.0);
+    rotate(Mathematics::Host, &mut vector, 4, 1, 10_000.0);
     // Pair 0 turns by one radian, pair 1 by one hundredth of a radian.
     assert_eq!(vector[..2], [1.0_f32.cos(), 1.0_f32.sin()]);
-    let angle = rotary_angle(1, 1, 4, 10_000.0);
+    let angle = rotary_angle(Mathematics::Host, 1, 1, 4, 10_000.0);
     assert_eq!(angle, 1.0 / 100.0_f32);
     assert_eq!(vector[2..], [angle.cos(), angle.sin()]);
     // Position zero leaves everything where it was.
     let mut unturned = [0.5, -2.0];
-    rotate(&mut unturned, 2, 0, 10_000.0);
+    rotate(Mathematics::Host, &mut unturned, 2, 0, 10_000.0);
     assert_eq!(unturned, [0.5, -2.0]);
 }
 
 #[test]
 fn the_softmax_is_shifted_by_its_greatest_entry() {
     let mut entries = [1000.0, 1000.0, 0.0];
-    softmax(&mut entries);
+    softmax(Mathematics::Host, &mut entries);
     assert_eq!(entries[..2], [0.5, 0.5]);
     assert_eq!(entries[2], 0.0);
     let mut none: [f32; 0] = [];
-    softmax(&mut none);
+    softmax(Mathematics::Host, &mut none);
 }
 
 #[test]
 fn the_gated_unit_is_silu_times_up() {
     let mut gate = [0.0, 2.0];
-    gated(&mut gate, &[5.0, 3.0]);
+    gated(Mathematics::Host, &mut gate, &[5.0, 3.0]);
     assert_eq!(gate, [0.0, 2.0 * (1.0 / (1.0 + (-2.0_f32).exp())) * 3.0]);
 }
 
@@ -98,7 +99,7 @@ fn small() -> FloatModel {
 fn the_first_position_follows_the_documented_order() {
     let model = small();
     let mut forward = FloatForward::new(&model);
-    let logits = forward.step(Token(0)).expect("a token of the model").to_vec();
+    let logits = forward.step(TokenId::new(0)).expect("a token of the model").to_vec();
     // By hand: the stream is (1, 0); normalised (√2, 0); the query, key
     // and value are that, unturned at position 0; one position, so the
     // head receives its value; the stream becomes (1 + √2, 0).
@@ -117,15 +118,32 @@ fn a_step_past_the_vocabulary_or_the_context_changes_nothing() {
     let model = small();
     let mut forward = FloatForward::new(&model);
     assert_eq!(
-        forward.step(Token(3)).map(<[f32]>::to_vec),
-        Err(ForwardError::TokenOutOfRange { token: Token(3), vocabulary: 3 })
+        forward.step(TokenId::new(3)).map(<[f32]>::to_vec),
+        Err(ForwardError::TokenOutOfRange { token: TokenId::new(3), vocabulary: 3 })
     );
-    let first = forward.step(Token(1)).expect("in range").to_vec();
-    forward.step(Token(2)).expect("in range");
+    let first = forward.step(TokenId::new(1)).expect("in range").to_vec();
+    forward.step(TokenId::new(2)).expect("in range");
     assert_eq!(
-        forward.step(Token(0)).map(<[f32]>::to_vec),
+        forward.step(TokenId::new(0)).map(<[f32]>::to_vec),
         Err(ForwardError::ContextFull { context: 2 })
     );
     forward.reset();
-    assert_eq!(forward.step(Token(1)).expect("in range"), first);
+    assert_eq!(forward.step(TokenId::new(1)).expect("in range"), first);
+}
+
+#[test]
+fn the_two_mathematics_differ_by_at_most_a_unit_in_the_last_place() {
+    let ulps =
+        |a: f32, b: f32| (i64::from(a.to_bits() as i32) - i64::from(b.to_bits() as i32)).abs();
+    for step in 0..2_000 {
+        let x = (step as f32 - 1_000.0) / 37.0;
+        let (host, double) = (Mathematics::Host, Mathematics::Double);
+        assert!(ulps(host.exp(x), double.exp(x)) <= 1, "exp {x}");
+        assert!(ulps(host.cos(x), double.cos(x)) <= 1, "cos {x}");
+        assert!(ulps(host.sin(x), double.sin(x)) <= 1, "sin {x}");
+        let exponent = step as f32 / 2_000.0;
+        assert!(ulps(host.power(10_000.0, exponent), double.power(10_000.0, exponent)) <= 1);
+    }
+    assert_eq!("double".parse(), Ok(Mathematics::Double));
+    assert_eq!(Mathematics::ALL.map(Mathematics::name), ["host", "double"]);
 }

@@ -6,7 +6,8 @@ use lambda_library::Integer;
 
 use super::*;
 use crate::model::{
-    Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Shape, Sizes, Token,
+    Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Shape, Sizes,
+    TokenId,
 };
 use crate::sampling::SplitMix64;
 
@@ -210,8 +211,8 @@ fn the_integer_pass_follows_the_float_pass_closely_at_wide_widths() {
     let mut float_forward = crate::FloatForward::new(&model);
     let mut integer_forward = IntegerForward::new(&integer);
     for token in [1, 5, 19, 0, 7, 7, 3, 12, 2, 9, 4, 18] {
-        let expected = float_forward.step(Token(token)).expect("in range").to_vec();
-        let found = integer_forward.step(Token(token)).expect("in range");
+        let expected = float_forward.step(TokenId::new(token)).expect("in range").to_vec();
+        let found = integer_forward.step(TokenId::new(token)).expect("in range");
         for (e, f) in expected.iter().zip(found) {
             let f = *f as f64 / 2_f64.powi(20);
             assert!(
@@ -221,7 +222,7 @@ fn the_integer_pass_follows_the_float_pass_closely_at_wide_widths() {
         }
     }
     assert_eq!(
-        integer_forward.step(Token(0)).map(<[i64]>::to_vec),
+        integer_forward.step(TokenId::new(0)).map(<[i64]>::to_vec),
         Err(IntegerError::ContextFull { context: 12 })
     );
 }
@@ -232,13 +233,13 @@ fn a_step_past_the_vocabulary_changes_nothing_and_a_reset_starts_again() {
     let integer = IntegerModel::quantise(&model, QuantiseOptions::DEFAULT).expect("fits");
     let mut forward = IntegerForward::new(&integer);
     assert_eq!(
-        forward.step(Token(20)).map(<[i64]>::to_vec),
-        Err(IntegerError::TokenOutOfRange { token: Token(20), vocabulary: 20 })
+        forward.step(TokenId::new(20)).map(<[i64]>::to_vec),
+        Err(IntegerError::TokenOutOfRange { token: TokenId::new(20), vocabulary: 20 })
     );
-    let first = forward.step(Token(3)).expect("in range").to_vec();
-    forward.step(Token(4)).expect("in range");
+    let first = forward.step(TokenId::new(3)).expect("in range").to_vec();
+    forward.step(TokenId::new(4)).expect("in range");
     forward.reset();
-    assert_eq!(forward.step(Token(3)).expect("in range"), first);
+    assert_eq!(forward.step(TokenId::new(3)).expect("in range"), first);
     assert!(forward.magnitudes().bits(Quantity::Residual) > 0);
 }
 
@@ -254,7 +255,7 @@ fn a_quantity_too_large_for_the_native_pass_is_refused_by_name() {
     let wide = QuantiseOptions { value: Fraction(62), ..QuantiseOptions::DEFAULT };
     let integer = IntegerModel::quantise(&model, wide).expect("an embedding within an i64");
     assert_eq!(
-        IntegerForward::new(&integer).step(Token(1)).map(<[i64]>::to_vec),
+        IntegerForward::new(&integer).step(TokenId::new(1)).map(<[i64]>::to_vec),
         Err(IntegerError::TooLarge { quantity: Quantity::Value })
     );
 }

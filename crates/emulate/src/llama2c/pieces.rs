@@ -1,33 +1,33 @@
-//! The pieces of a vocabulary and their scores.
+//! What llama2.c's tokenizer file holds: a piece of bytes and a score for
+//! every token.
 
-use std::collections::HashMap;
 use std::fmt;
 
-use crate::model::Token;
+use crate::model::TokenId;
 
-/// One token's piece of text and its score.
+/// One token's piece and its score, as llama2.c's file has them.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Piece {
-    /// The bytes the token stands for. A byte token is written
-    /// `<0xHH>`, and stands for the byte `HH`.
+    /// The bytes: a text with its spaces written as spaces, or `<0xHH>`
+    /// for the token of byte `HH`, or what a special token prints as.
     pub bytes: Vec<u8>,
-    /// Its score: of two pairs that could be merged, the one whose merged
-    /// piece scores higher is merged first.
+    /// The score: of two pairs that could merge, the one whose merged
+    /// piece scores higher merges first.
     pub score: f32,
 }
 
-/// A piece that cannot be in a vocabulary.
+/// Pieces that llama2.c's file cannot hold.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum VocabularyError {
+pub enum PiecesError {
     /// A piece has no bytes.
     EmptyPiece {
         /// Its token.
-        token: Token,
+        token: TokenId,
     },
-    /// A piece is longer than the longest the vocabulary allows.
+    /// A piece is longer than the longest the file allows.
     PieceTooLong {
         /// Its token.
-        token: Token,
+        token: TokenId,
         /// Its length in bytes.
         length: usize,
         /// The longest allowed.
@@ -36,16 +36,16 @@ pub enum VocabularyError {
     /// A score is not a finite number.
     NotFiniteScore {
         /// Its token.
-        token: Token,
+        token: TokenId,
     },
-    /// There are more pieces than a [`Token`] numbers.
+    /// There are more pieces than a [`TokenId`] numbers.
     TooManyPieces {
         /// How many there are.
         count: usize,
     },
 }
 
-impl fmt::Display for VocabularyError {
+impl fmt::Display for PiecesError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Self::EmptyPiece { token } => write!(formatter, "the piece of token {token} is empty"),
@@ -64,50 +64,43 @@ impl fmt::Display for VocabularyError {
     }
 }
 
-impl std::error::Error for VocabularyError {}
+impl std::error::Error for PiecesError {}
 
 /// The pieces of every token, in the order of the tokens, each non-empty,
-/// no longer than a maximum, with a finite score.
+/// no longer than a maximum, with a finite score: what llama2.c's file
+/// holds. [`vocabulary`](super::vocabulary()) makes them the library's
+/// vocabulary, which encodes and decodes.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Vocabulary {
+pub struct Pieces {
     pieces: Vec<Piece>,
     maximum_length: usize,
-    /// The token of every piece; of two tokens with the same piece, the
-    /// first.
-    tokens: HashMap<Vec<u8>, Token>,
 }
 
-impl Vocabulary {
-    /// The vocabulary of `pieces`, the first the piece of token 0, none
-    /// longer than `maximum_length` bytes.
+impl Pieces {
+    /// The pieces, the first that of token 0, none longer than
+    /// `maximum_length` bytes.
     ///
     /// # Errors
     ///
     /// Fails if a piece is empty or too long, or a score is not finite.
-    pub fn new(pieces: Vec<Piece>, maximum_length: usize) -> Result<Self, VocabularyError> {
+    pub fn new(pieces: Vec<Piece>, maximum_length: usize) -> Result<Self, PiecesError> {
         if u32::try_from(pieces.len()).is_err() {
-            return Err(VocabularyError::TooManyPieces { count: pieces.len() });
+            return Err(PiecesError::TooManyPieces { count: pieces.len() });
         }
-        let mut tokens = HashMap::with_capacity(pieces.len());
         for (number, piece) in (0_u32..).zip(&pieces) {
-            let token = Token(number);
+            let token = TokenId::new(number);
             let length = piece.bytes.len();
             if length == 0 {
-                return Err(VocabularyError::EmptyPiece { token });
+                return Err(PiecesError::EmptyPiece { token });
             }
             if length > maximum_length {
-                return Err(VocabularyError::PieceTooLong {
-                    token,
-                    length,
-                    maximum: maximum_length,
-                });
+                return Err(PiecesError::PieceTooLong { token, length, maximum: maximum_length });
             }
             if !piece.score.is_finite() {
-                return Err(VocabularyError::NotFiniteScore { token });
+                return Err(PiecesError::NotFiniteScore { token });
             }
-            tokens.entry(piece.bytes.clone()).or_insert(token);
         }
-        Ok(Self { pieces, maximum_length, tokens })
+        Ok(Self { pieces, maximum_length })
     }
 
     /// How many tokens there are.
@@ -132,23 +125,5 @@ impl Vocabulary {
     #[must_use]
     pub fn pieces(&self) -> &[Piece] {
         &self.pieces
-    }
-
-    /// The piece of `token`, if there is such a token.
-    #[must_use]
-    pub fn piece(&self, token: Token) -> Option<&Piece> {
-        self.pieces.get(token.index())
-    }
-
-    /// The token whose piece is `bytes`; of several, the first.
-    #[must_use]
-    pub fn token(&self, bytes: &[u8]) -> Option<Token> {
-        self.tokens.get(bytes).copied()
-    }
-
-    /// Whether two tokens have the same piece.
-    #[must_use]
-    pub fn has_duplicates(&self) -> bool {
-        self.tokens.len() != self.pieces.len()
     }
 }

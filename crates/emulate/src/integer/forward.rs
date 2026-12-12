@@ -5,7 +5,7 @@ use super::error::{IntegerError, Quantity};
 use super::magnitudes::Magnitudes;
 use super::model::IntegerModel;
 use super::tables::rotary_row;
-use crate::model::{Position, Token};
+use crate::model::{Position, TokenId};
 
 /// `x / 2^places` rounded as [`round_shift`] rounds, or `x · 2^−places`
 /// for a negative number of places.
@@ -110,7 +110,7 @@ impl<'model> IntegerForward<'model> {
     /// Fails if `token` is past the vocabulary or the context is full,
     /// and changes nothing then; or if a quantity outgrows an `i64`, which
     /// leaves the pass to be [reset](Self::reset).
-    pub fn step(&mut self, token: Token) -> Result<&[i64], IntegerError> {
+    pub fn step(&mut self, token: TokenId) -> Result<&[i64], IntegerError> {
         let model = self.model;
         let shape = model.shape();
         if token.index() >= shape.vocabulary() {

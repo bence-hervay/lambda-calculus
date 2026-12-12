@@ -1,9 +1,9 @@
 //! Text a float model writes itself, to measure other forms of it on.
 
 use crate::float::{FloatForward, ForwardError};
-use crate::model::{FloatModel, Token};
+use crate::llama2c::BEGINNING;
+use crate::model::{FloatModel, TokenId};
 use crate::sampling::{Choice, Sampler};
-use crate::tokenizer::BEGINNING;
 
 /// Sequences written by `model` until they hold `tokens` tokens in all:
 /// each starts with [`BEGINNING`] and runs until the model writes it
@@ -18,7 +18,7 @@ pub fn written_sequences(
     tokens: usize,
     choice: Choice,
     seed: u64,
-) -> Result<Vec<Vec<Token>>, ForwardError> {
+) -> Result<Vec<Vec<TokenId>>, ForwardError> {
     let mut sampler = Sampler::new(choice, seed);
     let mut forward = FloatForward::new(model);
     let mut sequences = Vec::new();

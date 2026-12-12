@@ -4,22 +4,24 @@ use std::fmt;
 
 use crate::float::ForwardError;
 use crate::integer::IntegerError;
-use crate::llama2c::{CheckpointError, TokenizerError};
-use crate::tokenizer::{EncodeError, TokenOutOfRange};
+use lambda_library::components::text::token::specification::DecodeError;
+
+use crate::llama2c::{CheckpointError, ConversionError, TokenizerError};
 use crate::validation::{DifferentVocabularies, LogitsFileError};
 
-/// The error of any stage: reading a file, encoding a text, running a
+/// The error of any stage: reading a file, decoding tokens, running a
 /// model, comparing runs. It displays as the error it holds.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Error {
     /// A checkpoint is malformed.
     Checkpoint(CheckpointError),
     /// A tokenizer file is malformed.
     Tokenizer(TokenizerError),
-    /// A text cannot be spelled in a vocabulary.
-    Encode(EncodeError),
+    /// A tokenizer file that llama2.c reads otherwise than the library's
+    /// vocabulary made from it would encode.
+    Conversion(ConversionError),
     /// A token is not in a vocabulary.
-    Decode(TokenOutOfRange),
+    Decode(DecodeError),
     /// A forward pass cannot take a step.
     Forward(ForwardError),
     /// An integer forward pass cannot take a step.
@@ -35,7 +37,7 @@ impl fmt::Display for Error {
         match self {
             Self::Checkpoint(error) => error.fmt(formatter),
             Self::Tokenizer(error) => error.fmt(formatter),
-            Self::Encode(error) => error.fmt(formatter),
+            Self::Conversion(error) => error.fmt(formatter),
             Self::Decode(error) => error.fmt(formatter),
             Self::Forward(error) => error.fmt(formatter),
             Self::Integer(error) => error.fmt(formatter),
@@ -63,8 +65,8 @@ macro_rules! from_stage {
 from_stage! {
     Checkpoint(CheckpointError),
     Tokenizer(TokenizerError),
-    Encode(EncodeError),
-    Decode(TokenOutOfRange),
+    Conversion(ConversionError),
+    Decode(DecodeError),
     Forward(ForwardError),
     Integer(IntegerError),
     LogitsFile(LogitsFileError),

@@ -18,9 +18,8 @@
 //! | module         | what it is for                                                        |
 //! |----------------|-----------------------------------------------------------------------|
 //! | [`agreement`]  | teacher forcing: how closely an integer model follows the float one   |
-//! | [`model`]      | a Llama-style model: [`Shape`], [`Token`], [`Position`], weights in `f32` |
-//! | [`llama2c`]    | llama2.c's checkpoint and tokenizer files, read and written           |
-//! | [`tokenizer`]  | sentencepiece's byte-pair encoding as llama2.c runs it                |
+//! | [`model`]      | a Llama-style model: [`Shape`], [`TokenId`], [`Position`], weights in `f32` |
+//! | [`llama2c`]    | llama2.c's checkpoint and tokenizer files, and its way of tokenizing  |
 //! | [`float`]      | the forward pass in `f32`, one position at a time                     |
 //! | [`integer`]    | the model defined in integers: what the terms compute                 |
 //! | [`sampling`]   | choosing the next token, greedily or at a temperature                 |
@@ -30,16 +29,22 @@
 //! # A model from its files
 //!
 //! ```no_run
-//! use lambda_emulate::llama2c::{read_checkpoint, read_tokenizer};
-//! use lambda_emulate::tokenizer::{BEGINNING, EncodeOptions, decode_all, encode};
-//! use lambda_emulate::{FloatForward, Sampler, Choice};
+//! use lambda_emulate::llama2c::{
+//!     BEGINNING, EncodeOptions, decode_all, encode, read_checkpoint, read_tokenizer, vocabulary,
+//! };
+//! use lambda_emulate::{Choice, FloatForward, Sampler};
 //!
 //! let checkpoint = read_checkpoint(&std::fs::read("stories260K.bin")?)?;
 //! let model = checkpoint.model;
-//! let vocabulary = read_tokenizer(&std::fs::read("tok512.bin")?, model.shape().vocabulary())?;
+//! let pieces = read_tokenizer(&std::fs::read("tok512.bin")?, model.shape().vocabulary())?;
+//! let vocabulary = vocabulary(&pieces)?;
 //! let mut forward = FloatForward::new(&model);
 //! let mut sampler = Sampler::new(Choice::Greedy, 0);
-//! let mut token = BEGINNING;
+//! let prompt = encode(&vocabulary, b"Once upon a time", EncodeOptions::PROMPT);
+//! for &token in &prompt[..prompt.len() - 1] {
+//!     forward.step(token)?;
+//! }
+//! let mut token = prompt[prompt.len() - 1];
 //! let mut story = Vec::new();
 //! for _ in 0..64 {
 //!     let next = sampler.choose(forward.step(token)?);
@@ -58,14 +63,12 @@ pub mod integer;
 pub mod llama2c;
 pub mod model;
 pub mod sampling;
-pub mod tokenizer;
 pub mod validation;
 
 pub use error::Error;
-pub use float::{FloatForward, ForwardError};
+pub use float::{FloatForward, ForwardError, Mathematics};
 pub use model::{
     Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Position, Shape,
-    ShapeError, Size, Sizes, Tensor, Token, WeightsDoNotFit, WrongEntryCount,
+    ShapeError, Size, Sizes, Tensor, TokenId, WeightsDoNotFit, WrongEntryCount,
 };
 pub use sampling::{Choice, Sampler, SplitMix64};
-pub use tokenizer::{Piece, Vocabulary, VocabularyError};

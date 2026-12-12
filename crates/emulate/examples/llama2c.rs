@@ -14,6 +14,13 @@
 //! Without `--temperature` the greatest score is taken; with it, a token
 //! is drawn at that temperature from a generator seeded by `--seed`.
 //!
+//! Encode every line of a file as a prompt, as llama2.c does, and print
+//! the tokens of each line on a line:
+//!
+//! ```sh
+//! cargo run --release -p lambda-emulate --example llama2c -- encode tok512.bin 512 lines.txt
+//! ```
+//!
 //! Compare two files of logits:
 //!
 //! ```sh
@@ -22,10 +29,11 @@
 
 use std::process::ExitCode;
 
-use lambda_emulate::llama2c::{read_checkpoint, read_tokenizer};
-use lambda_emulate::tokenizer::{BEGINNING, EncodeOptions, decode, encode};
+use lambda_emulate::llama2c::{
+    BEGINNING, EncodeOptions, decode, encode, read_checkpoint, read_tokenizer, vocabulary,
+};
 use lambda_emulate::validation::{LogitsFile, LogitsRecord, compare, read_logits, write_logits};
-use lambda_emulate::{Choice, FloatForward, Sampler, Token};
+use lambda_emulate::{Choice, FloatForward, Mathematics, Sampler, TokenId};
 
 /// What generating needs.
 struct Generate {
@@ -36,13 +44,14 @@ struct Generate {
     choice: Choice,
     seed: u64,
     logits: Option<String>,
+    mathematics: Mathematics,
 }
 
 /// Reads `generate CHECKPOINT TOKENIZER [OPTIONS]`.
 fn generate_request(arguments: &[String]) -> Result<Generate, String> {
     let [checkpoint, tokenizer, options @ ..] = arguments else {
         return Err("generate CHECKPOINT TOKENIZER [--steps N] [--prompt TEXT] [--temperature T] \
-                    [--seed S] [--logits FILE]"
+                    [--seed S] [--logits FILE] [--mathematics host|double]"
             .to_owned());
     };
     let mut request = Generate {
@@ -53,6 +62,7 @@ fn generate_request(arguments: &[String]) -> Result<Generate, String> {
         choice: Choice::Greedy,
         seed: 0,
         logits: None,
+        mathematics: Mathematics::Host,
     };
     let mut options = options.iter();
     while let Some(option) = options.next() {
@@ -67,6 +77,9 @@ fn generate_request(arguments: &[String]) -> Result<Generate, String> {
             }
             "--seed" => request.seed = value.parse().map_err(|_| number("a number"))?,
             "--logits" => request.logits = Some(value.clone()),
+            "--mathematics" => {
+                request.mathematics = value.parse().map_err(|error| format!("{error}"))?;
+            }
             _ => return Err(format!("`{option}` is not an option of generate")),
         }
     }
@@ -79,12 +92,13 @@ fn generate(request: &Generate) -> Result<(), String> {
     let checkpoint = read_checkpoint(&read(&request.checkpoint)?)
         .map_err(|error| format!("{}: {error}", request.checkpoint))?;
     let model = checkpoint.model;
-    let vocabulary = read_tokenizer(&read(&request.tokenizer)?, model.shape().vocabulary())
+    let pieces = read_tokenizer(&read(&request.tokenizer)?, model.shape().vocabulary())
         .map_err(|error| format!("{}: {error}", request.tokenizer))?;
-    let prompt = encode(&vocabulary, &request.prompt, EncodeOptions::PROMPT)
-        .map_err(|error| error.to_string())?;
+    let vocabulary =
+        vocabulary(&pieces).map_err(|error| format!("{}: {error}", request.tokenizer))?;
+    let prompt = encode(&vocabulary, request.prompt.as_bytes(), EncodeOptions::PROMPT);
     let steps = request.steps.unwrap_or(usize::MAX).min(model.shape().context());
-    let mut forward = FloatForward::new(&model);
+    let mut forward = FloatForward::new_with(&model, request.mathematics);
     let mut sampler = Sampler::new(request.choice, request.seed);
     let mut records = Vec::new();
     let mut text = Vec::new();
@@ -116,6 +130,30 @@ fn generate(request: &Generate) -> Result<(), String> {
     Ok(())
 }
 
+/// Encodes every line of a file as a prompt, as llama2.c does, and prints
+/// the tokens of each on a line of their own.
+fn encode_lines(arguments: &[String]) -> Result<(), String> {
+    let [tokenizer, tokens, lines] = arguments else {
+        return Err("encode TOKENIZER TOKENS LINES".to_owned());
+    };
+    let read = |path: &String| std::fs::read(path).map_err(|error| format!("{path}: {error}"));
+    let tokens = tokens.parse().map_err(|_| format!("`{tokens}` is not a count of tokens"))?;
+    let pieces = read_tokenizer(&read(tokenizer)?, tokens)
+        .map_err(|error| format!("{tokenizer}: {error}"))?;
+    let vocabulary = vocabulary(&pieces).map_err(|error| format!("{tokenizer}: {error}"))?;
+    let text = read(lines)?;
+    let mut lines: Vec<&[u8]> = text.split(|&byte| byte == b'\n').collect();
+    if lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    for line in lines {
+        let tokens = encode(&vocabulary, line, EncodeOptions::PROMPT);
+        let numbers: Vec<String> = tokens.iter().map(ToString::to_string).collect();
+        println!("{}", numbers.join(" "));
+    }
+    Ok(())
+}
+
 /// Compares two files of logits and says how far they agree.
 fn compare_files(arguments: &[String]) -> Result<(), String> {
     let [reference, candidate] = arguments else {
@@ -128,8 +166,9 @@ fn compare_files(arguments: &[String]) -> Result<(), String> {
     let (reference, candidate) = (read(reference)?, read(candidate)?);
     let comparison = compare(&reference, &candidate).map_err(|error| error.to_string())?;
     println!("{comparison}");
-    let tokens =
-        |file: &LogitsFile| file.records.iter().map(|record| record.token).collect::<Vec<Token>>();
+    let tokens = |file: &LogitsFile| {
+        file.records.iter().map(|record| record.token).collect::<Vec<TokenId>>()
+    };
     println!("fed tokens identical: {}", tokens(&reference) == tokens(&candidate));
     Ok(())
 }
@@ -141,7 +180,8 @@ fn main() -> ExitCode {
             generate_request(rest).and_then(|request| generate(&request))
         }
         Some((command, rest)) if command == "compare" => compare_files(rest),
-        _ => Err("a command: generate or compare".to_owned()),
+        Some((command, rest)) if command == "encode" => encode_lines(rest),
+        _ => Err("a command: generate, encode or compare".to_owned()),
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

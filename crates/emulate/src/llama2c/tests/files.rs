@@ -2,12 +2,11 @@
 //! belongs, and every way a file can be wrong is refused where it is
 //! wrong.
 
-use super::*;
+use super::super::*;
 use crate::model::{
     Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Shape, ShapeError,
-    Size, Sizes, Tensor, Token,
+    Size, Sizes, Tensor, TokenId,
 };
-use crate::tokenizer::{Piece, Vocabulary, VocabularyError};
 
 /// Two layers, two heads sharing one key-value head of width two, five
 /// tokens, three positions.
@@ -255,10 +254,10 @@ fn the_writer_refuses_a_table_that_does_not_cover_the_model() {
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
 }
 
-/// A vocabulary of the three specials, three bytes and two merges.
-fn vocabulary() -> Vocabulary {
+/// The pieces of the three specials, a byte and three texts.
+fn small_pieces() -> Pieces {
     let piece = |text: &str, score: f32| Piece { bytes: text.as_bytes().to_vec(), score };
-    Vocabulary::new(
+    Pieces::new(
         vec![
             piece("<unk>", 0.0),
             piece("\n<s>\n", 0.0),
@@ -273,18 +272,18 @@ fn vocabulary() -> Vocabulary {
     .expect("pieces of one to six bytes")
 }
 
-fn tokenizer_file(vocabulary: &Vocabulary) -> Vec<u8> {
+fn tokenizer_file(pieces: &Pieces) -> Vec<u8> {
     let mut bytes = Vec::new();
-    write_tokenizer(vocabulary, &mut bytes).expect("a vocabulary that fits the format");
+    write_tokenizer(pieces, &mut bytes).expect("pieces that fit the format");
     bytes
 }
 
 #[test]
 fn a_tokenizer_reads_back_as_it_was_written() {
-    let vocabulary = vocabulary();
-    let bytes = tokenizer_file(&vocabulary);
-    assert_eq!(bytes.len() as u64, tokenizer_length(&vocabulary));
-    assert_eq!(read_tokenizer(&bytes, 7), Ok(vocabulary));
+    let pieces = small_pieces();
+    let bytes = tokenizer_file(&pieces);
+    assert_eq!(bytes.len() as u64, tokenizer_length(&pieces));
+    assert_eq!(read_tokenizer(&bytes, 7), Ok(pieces));
     assert_eq!(&bytes[..4], &6_i32.to_le_bytes());
     assert_eq!(&bytes[4..8], &0.0_f32.to_le_bytes());
     assert_eq!(&bytes[8..12], &5_i32.to_le_bytes());
@@ -298,7 +297,7 @@ fn refusal(bytes: &[u8]) -> TokenizerError {
 
 #[test]
 fn a_truncated_tokenizer_is_refused_with_the_field_and_the_token() {
-    let bytes = tokenizer_file(&vocabulary());
+    let bytes = tokenizer_file(&small_pieces());
     let truncated = |length: usize| refusal(&bytes[..length]).kind;
     assert_eq!(
         truncated(0),
@@ -313,7 +312,7 @@ fn a_truncated_tokenizer_is_refused_with_the_field_and_the_token() {
         truncated(6),
         TokenizerErrorKind::Truncated {
             field: TokenizerField::Score,
-            token: Some(Token(0)),
+            token: Some(TokenId::new(0)),
             needed: 4,
             remaining: 2
         }
@@ -322,7 +321,7 @@ fn a_truncated_tokenizer_is_refused_with_the_field_and_the_token() {
         truncated(10),
         TokenizerErrorKind::Truncated {
             field: TokenizerField::Length,
-            token: Some(Token(0)),
+            token: Some(TokenId::new(0)),
             needed: 4,
             remaining: 2
         }
@@ -331,7 +330,7 @@ fn a_truncated_tokenizer_is_refused_with_the_field_and_the_token() {
         truncated(14),
         TokenizerErrorKind::Truncated {
             field: TokenizerField::Piece,
-            token: Some(Token(0)),
+            token: Some(TokenId::new(0)),
             needed: 5,
             remaining: 2
         }
@@ -340,18 +339,26 @@ fn a_truncated_tokenizer_is_refused_with_the_field_and_the_token() {
     assert_eq!(error.offset, bytes.len() as u64 - 2);
     assert!(matches!(
         error.kind,
-        TokenizerErrorKind::Truncated { field: TokenizerField::Piece, token: Some(Token(6)), .. }
+        TokenizerErrorKind::Truncated {
+            field: TokenizerField::Piece,
+            token: Some(token),
+            ..
+        } if token == TokenId::new(6)
     ));
     // Fewer tokens than the model's vocabulary is a truncation too.
     assert!(matches!(
         read_tokenizer(&bytes, 8).unwrap_err().kind,
-        TokenizerErrorKind::Truncated { field: TokenizerField::Score, token: Some(Token(7)), .. }
+        TokenizerErrorKind::Truncated {
+            field: TokenizerField::Score,
+            token: Some(token),
+            ..
+        } if token == TokenId::new(7)
     ));
 }
 
 #[test]
 fn bytes_after_the_last_token_are_refused() {
-    let mut bytes = tokenizer_file(&vocabulary());
+    let mut bytes = tokenizer_file(&small_pieces());
     let end = bytes.len() as u64;
     bytes.extend_from_slice(b"xyz");
     assert_eq!(
@@ -359,7 +366,7 @@ fn bytes_after_the_last_token_are_refused() {
         TokenizerError { offset: end, kind: TokenizerErrorKind::TrailingBytes { count: 3 } }
     );
     // More tokens in the file than the model has is the same.
-    let bytes = tokenizer_file(&vocabulary());
+    let bytes = tokenizer_file(&small_pieces());
     assert!(matches!(
         read_tokenizer(&bytes, 6).unwrap_err().kind,
         TokenizerErrorKind::TrailingBytes { count: 10 }
@@ -368,7 +375,7 @@ fn bytes_after_the_last_token_are_refused() {
 
 #[test]
 fn lengths_out_of_range_are_refused_with_the_token() {
-    let bytes = tokenizer_file(&vocabulary());
+    let bytes = tokenizer_file(&small_pieces());
     let mut negative = bytes.clone();
     negative[..4].copy_from_slice(&(-1_i32).to_le_bytes());
     assert_eq!(
@@ -382,7 +389,11 @@ fn lengths_out_of_range_are_refused_with_the_token() {
             refusal(&broken),
             TokenizerError {
                 offset: 8,
-                kind: TokenizerErrorKind::PieceLength { token: Token(0), length, maximum: 6 }
+                kind: TokenizerErrorKind::PieceLength {
+                    token: TokenId::new(0),
+                    length,
+                    maximum: 6
+                }
             }
         );
     }
@@ -393,14 +404,14 @@ fn lengths_out_of_range_are_refused_with_the_token() {
         refusal(&lowered),
         TokenizerError {
             offset: 34,
-            kind: TokenizerErrorKind::PieceLength { token: Token(2), length: 6, maximum: 5 }
+            kind: TokenizerErrorKind::PieceLength { token: TokenId::new(2), length: 6, maximum: 5 }
         }
     );
 }
 
 #[test]
 fn a_score_that_is_not_finite_is_refused_with_its_offset() {
-    let bytes = tokenizer_file(&vocabulary());
+    let bytes = tokenizer_file(&small_pieces());
     // The score of token 1: after the maximum (4) and token 0 (4 + 4 + 5).
     let offset = 17;
     let mut broken = bytes;
@@ -409,25 +420,28 @@ fn a_score_that_is_not_finite_is_refused_with_its_offset() {
         refusal(&broken),
         TokenizerError {
             offset: offset as u64,
-            kind: TokenizerErrorKind::NotFiniteScore { token: Token(1), bits: f32::NAN.to_bits() }
+            kind: TokenizerErrorKind::NotFiniteScore {
+                token: TokenId::new(1),
+                bits: f32::NAN.to_bits()
+            }
         }
     );
     assert!(refusal(&broken).to_string().starts_with("at byte 17: the score of token 1"));
 }
 
 #[test]
-fn a_vocabulary_refuses_what_a_file_could_not_hold() {
+fn pieces_refuse_what_a_file_could_not_hold() {
     let piece = |bytes: &[u8], score| Piece { bytes: bytes.to_vec(), score };
     assert_eq!(
-        Vocabulary::new(vec![piece(b"a", 0.0), piece(b"", 0.0)], 4),
-        Err(VocabularyError::EmptyPiece { token: Token(1) })
+        Pieces::new(vec![piece(b"a", 0.0), piece(b"", 0.0)], 4),
+        Err(PiecesError::EmptyPiece { token: TokenId::new(1) })
     );
     assert_eq!(
-        Vocabulary::new(vec![piece(b"abc", 0.0)], 2),
-        Err(VocabularyError::PieceTooLong { token: Token(0), length: 3, maximum: 2 })
+        Pieces::new(vec![piece(b"abc", 0.0)], 2),
+        Err(PiecesError::PieceTooLong { token: TokenId::new(0), length: 3, maximum: 2 })
     );
     assert_eq!(
-        Vocabulary::new(vec![piece(b"a", f32::INFINITY)], 2),
-        Err(VocabularyError::NotFiniteScore { token: Token(0) })
+        Pieces::new(vec![piece(b"a", f32::INFINITY)], 2),
+        Err(PiecesError::NotFiniteScore { token: TokenId::new(0) })
     );
 }

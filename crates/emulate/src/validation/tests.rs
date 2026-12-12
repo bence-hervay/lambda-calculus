@@ -1,10 +1,14 @@
 //! Files of logits written, read back and refused, and comparisons.
 
 use super::*;
-use crate::model::{Position, Token};
+use crate::model::{Position, TokenId};
 
 fn record(token: u32, position: u32, logits: &[f32]) -> LogitsRecord {
-    LogitsRecord { token: Token(token), position: Position(position), logits: logits.to_vec() }
+    LogitsRecord {
+        token: TokenId::new(token),
+        position: Position(position),
+        logits: logits.to_vec(),
+    }
 }
 
 fn file() -> LogitsFile {
@@ -90,7 +94,7 @@ fn differences_are_measured_in_value_and_in_ulps() {
 #[test]
 fn comparison_stops_where_the_tokens_part() {
     let mut other = file();
-    other.records[1].token = Token(8);
+    other.records[1].token = TokenId::new(8);
     let comparison = compare(&file(), &other).expect("one vocabulary");
     assert_eq!((comparison.records, comparison.first_difference), (1, Some(1)));
     let mut shorter = file();

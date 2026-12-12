@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-use crate::model::Token;
-use crate::tokenizer::VocabularyError;
+use super::pieces::PiecesError;
+use crate::model::TokenId;
 
 /// A part of a tokenizer file.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -35,7 +35,7 @@ pub enum TokenizerErrorKind {
         /// The field.
         field: TokenizerField,
         /// The token it belongs to, for any field but the first.
-        token: Option<Token>,
+        token: Option<TokenId>,
         /// The bytes the field needs.
         needed: u64,
         /// The bytes left.
@@ -50,7 +50,7 @@ pub enum TokenizerErrorKind {
     /// longest.
     PieceLength {
         /// Its token.
-        token: Token,
+        token: TokenId,
         /// What the file says.
         length: i32,
         /// The longest the file allows.
@@ -59,7 +59,7 @@ pub enum TokenizerErrorKind {
     /// A score is not a finite number.
     NotFiniteScore {
         /// Its token.
-        token: Token,
+        token: TokenId,
         /// Its bits.
         bits: u32,
     },
@@ -69,7 +69,7 @@ pub enum TokenizerErrorKind {
         count: u64,
     },
     /// The pieces do not make a vocabulary.
-    Vocabulary(VocabularyError),
+    Pieces(PiecesError),
 }
 
 /// A file that is not a tokenizer in llama2.c's format, and where in it.
@@ -108,7 +108,7 @@ impl fmt::Display for TokenizerError {
             TokenizerErrorKind::TrailingBytes { count } => {
                 write!(formatter, "{count} bytes follow the last token")
             }
-            TokenizerErrorKind::Vocabulary(error) => error.fmt(formatter),
+            TokenizerErrorKind::Pieces(error) => error.fmt(formatter),
         }
     }
 }

@@ -9,7 +9,7 @@
 use std::fmt;
 use std::io::{self, Write};
 
-use crate::model::{Position, Token};
+use crate::model::{Position, TokenId};
 
 /// The mark a file of logits starts with.
 pub const LOGITS_MARK: [u8; 4] = *b"LGTS";
@@ -18,7 +18,7 @@ pub const LOGITS_MARK: [u8; 4] = *b"LGTS";
 #[derive(Clone, PartialEq, Debug)]
 pub struct LogitsRecord {
     /// The token fed at the position.
-    pub token: Token,
+    pub token: TokenId,
     /// The position.
     pub position: Position,
     /// The score of every token for the position after it.
@@ -139,7 +139,7 @@ pub fn read_logits(bytes: &[u8]) -> Result<LogitsFile, LogitsFileError> {
                 value,
             })
         };
-        let token = Token(natural(start)?);
+        let token = TokenId::new(natural(start)?);
         let position = Position(natural(start + 4)?);
         let mut logits = Vec::with_capacity(vocabulary as usize);
         for scored in 0..vocabulary {
@@ -182,7 +182,7 @@ pub fn write_logits(file: &LogitsFile, writer: &mut impl Write) -> io::Result<()
         let signed = |value: u32| {
             i32::try_from(value).map_err(|_| invalid("a token or position does not fit an i32"))
         };
-        writer.write_all(&signed(record.token.0)?.to_le_bytes())?;
+        writer.write_all(&signed(record.token.get())?.to_le_bytes())?;
         writer.write_all(&signed(record.position.0)?.to_le_bytes())?;
         for logit in &record.logits {
             writer.write_all(&logit.to_le_bytes())?;

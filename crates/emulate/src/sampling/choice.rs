@@ -2,7 +2,7 @@
 
 use super::generator::SplitMix64;
 use crate::float::argmax;
-use crate::model::Token;
+use crate::model::TokenId;
 
 /// How the next token is chosen from the scores.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -32,8 +32,8 @@ impl Sampler {
     ///
     /// # Panics
     ///
-    /// Panics if there are no scores, or more than a [`Token`] numbers.
-    pub fn choose(&mut self, scores: &[f32]) -> Token {
+    /// Panics if there are no scores, or more than a [`TokenId`] numbers.
+    pub fn choose(&mut self, scores: &[f32]) -> TokenId {
         let token = match self.choice {
             Choice::Greedy => argmax(scores).expect("a score to choose from"),
             Choice::Temperature(temperature) => {
@@ -55,6 +55,6 @@ impl Sampler {
                 chosen
             }
         };
-        Token(u32::try_from(token).expect("a vocabulary that tokens number"))
+        TokenId::new(u32::try_from(token).expect("a vocabulary that tokens number"))
     }
 }
