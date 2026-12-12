@@ -2,6 +2,7 @@
 //! in a form that no change to the machine's accounting should move.
 
 use std::borrow::Cow;
+use std::fmt;
 use std::ops::RangeInclusive;
 
 use lambda_reduce::{Fuel, MachineConfig, MachineMetrics};
@@ -60,6 +61,57 @@ pub enum Shape {
         /// The pattern that costs most.
         highest: Pattern,
     },
+    /// On every pattern and at every size `k`, at least `low · k^degree`
+    /// and at most `high · k^degree` beta-steps, for the band `low..=high`:
+    /// what can be said of a cost that grows like a polynomial without
+    /// being one, such as Euclid's algorithm on consecutive Fibonacci
+    /// numbers. Lower terms count against the band at small sizes, so such
+    /// a law starts at a size where the leading term dominates.
+    Bounded {
+        /// The degree.
+        degree: u32,
+        /// The least and the greatest multiple of `k^degree`, inclusive.
+        leading: RangeInclusive<u64>,
+    },
+}
+
+/// States the law in words, as `lambda library laws` lists it:
+///
+/// ```
+/// use lambda_library::cost::law::{Pattern, Shape};
+///
+/// let linear = Shape::Polynomial { degree: 1, leading: 12..=20 };
+/// assert_eq!(linear.to_string(), "polynomial of degree 1, leading coefficient 12 to 20");
+/// let between = Shape::Between { lowest: Pattern::Power, highest: Pattern::Ones };
+/// assert_eq!(between.to_string(), "between power(k) and ones(k)");
+/// let bounded = Shape::Bounded { degree: 2, leading: 10..=30 };
+/// assert_eq!(bounded.to_string(), "between 10k^2 and 30k^2");
+/// ```
+impl fmt::Display for Shape {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Polynomial { degree, leading } => {
+                write!(formatter, "polynomial of degree {degree}, leading coefficient ")?;
+                let (least, greatest) = (leading.start(), leading.end());
+                match least == greatest {
+                    true => write!(formatter, "{least}"),
+                    false => write!(formatter, "{least} to {greatest}"),
+                }
+            }
+            Self::Between { lowest, highest } => {
+                write!(formatter, "between {lowest} and {highest}")
+            }
+            Self::Bounded { degree, leading } => {
+                let power = match degree {
+                    0 => String::new(),
+                    1 => "k".to_owned(),
+                    _ => format!("k^{degree}"),
+                };
+                let (least, greatest) = (leading.start(), leading.end());
+                write!(formatter, "between {least}{power} and {greatest}{power}")
+            }
+        }
+    }
 }
 
 /// What a law's term cost at every size, on one pattern.
@@ -113,7 +165,7 @@ impl Growth {
         };
         let needed = match self.shape {
             Shape::Polynomial { degree, .. } => u64::from(degree) + 3,
-            Shape::Between { .. } => 1,
+            Shape::Between { .. } | Shape::Bounded { .. } => 1,
         };
         if sizes < needed {
             return Err(fail(LawFailureKind::TooFewSizes { sizes, needed }));
@@ -143,25 +195,47 @@ impl Growth {
                 };
                 let lower = bound(*lowest, library)?;
                 let upper = bound(*highest, library)?;
-                for series in self.measure_with(library, fuel, machine)? {
-                    let beta_steps = series.beta_steps();
-                    for (offset, &cost) in beta_steps.iter().enumerate() {
-                        let (lowest, highest) = (lower[offset], upper[offset]);
-                        if !(lowest..=highest).contains(&cost) {
-                            let size = series.first + offset as u64;
-                            let input = Input { size, pattern: series.pattern };
-                            return Err(fail(LawFailureKind::Outside {
-                                input,
-                                beta_steps: cost,
-                                lowest,
-                                highest,
-                            }));
-                        }
-                    }
-                }
-                Ok(())
+                let bounds = |offset: usize, _| (lower[offset], upper[offset]);
+                self.check_within(library, fuel, machine, bounds)
+            }
+            Shape::Bounded { degree, leading } => {
+                let bounds = |_, size: u64| {
+                    let scaled = |multiple: u64| {
+                        let power = u128::from(size).saturating_pow(*degree);
+                        u64::try_from(u128::from(multiple).saturating_mul(power))
+                            .unwrap_or(u64::MAX)
+                    };
+                    (scaled(*leading.start()), scaled(*leading.end()))
+                };
+                self.check_within(library, fuel, machine, bounds)
             }
         }
+    }
+
+    /// Checks that every pattern costs, at every size, between the bounds
+    /// that `bounds` gives for the offset of the size from the first and
+    /// for the size.
+    fn check_within(
+        &self,
+        library: &mut Library,
+        fuel: Fuel,
+        machine: MachineConfig,
+        bounds: impl Fn(usize, u64) -> (u64, u64),
+    ) -> Result<(), LawFailure> {
+        for series in self.measure_with(library, fuel, machine)? {
+            for (offset, &cost) in series.beta_steps().iter().enumerate() {
+                let size = series.first + offset as u64;
+                let (lowest, highest) = bounds(offset, size);
+                if !(lowest..=highest).contains(&cost) {
+                    let input = Input { size, pattern: series.pattern };
+                    return Err(LawFailure {
+                        law: self.name.to_string(),
+                        kind: LawFailureKind::Outside { input, beta_steps: cost, lowest, highest },
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// What the law's terms cost on the machine with the options

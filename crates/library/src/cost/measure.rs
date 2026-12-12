@@ -7,7 +7,6 @@ use lambda_reduce::{
 };
 use lambda_syntax::{TextLimit, named};
 use lambda_term::analysis::{Measurements, measure as measure_term};
-use lambda_term::traversal::{FoldMemo, Folded, fold};
 use lambda_term::{TermId, TermStore};
 
 use crate::library::run_machine;
@@ -288,7 +287,7 @@ pub fn measure_with(
     options: MeasureOptions,
 ) -> Result<Measurement, CostError> {
     let mut scratch = TermStore::new();
-    let term = transplant(store, term, &mut scratch);
+    let term = scratch.import(store, term);
     let term_measurements = measure_term(&scratch, term);
 
     // The stepper goes first so that the nodes it reports as created are
@@ -348,16 +347,6 @@ fn step_in_normal_order(
         metrics.substitutions = metrics.substitutions.saturating_add(step.occurrences);
         current = step.term;
     }
-}
-
-/// Copies `term` from one store into another, keeping its sharing.
-fn transplant(source: &TermStore, term: TermId, target: &mut TermStore) -> TermId {
-    let mut copies: FoldMemo<TermId> = FoldMemo::default();
-    fold(source, term, &mut copies, |_, folded| match folded {
-        Folded::Var(index) => target.var(index),
-        Folded::Abs(body) => target.abs(body),
-        Folded::App(function, argument) => target.app(function, argument),
-    })
 }
 
 impl fmt::Display for CostError {

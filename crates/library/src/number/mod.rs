@@ -37,8 +37,11 @@
 //! be asked for a number that does not fit, and answer with a
 //! [`ReferenceOverflow`](crate::reference::ReferenceOverflow).
 
+mod bits;
+mod divisibility;
 mod integer;
 mod natural;
+mod power;
 #[cfg(test)]
 mod tests;
 

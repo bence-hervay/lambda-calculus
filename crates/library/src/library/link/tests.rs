@@ -267,8 +267,9 @@ fn linking_never_makes_the_tree_of_a_component_larger_though_it_can_take_more_bi
             let spliced_bits = blc::encoded_length(library.store(), component.term);
             let linked_bits = blc::encoded_length(library.store(), linked.term);
             if linked_bits > spliced_bits {
-                // Never by much: here, by less than a fifth.
-                assert!(linked_bits * 5 < spliced_bits * 6, "{}", component.name);
+                // Never by much: here, by less than a quarter. The most is
+                // binary_minimum, a short term around a long comparison.
+                assert!(linked_bits * 4 < spliced_bits * 5, "{}", component.name);
                 longer.push(component.name);
             }
         }

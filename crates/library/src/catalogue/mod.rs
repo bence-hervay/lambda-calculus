@@ -73,7 +73,7 @@ pub struct CatalogueEntry {
     pub blc_bits: u64,
 }
 
-/// Every component of a library, in the order of their definitions.
+/// Every component of a library, group by group as the families list them.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Catalogue {
     entries: Vec<CatalogueEntry>,
@@ -119,7 +119,7 @@ impl Catalogue {
         Self { entries }
     }
 
-    /// The entries, in the order of the definitions.
+    /// The entries, group by group.
     #[must_use]
     pub fn entries(&self) -> &[CatalogueEntry] {
         &self.entries
@@ -196,9 +196,11 @@ mod tests {
         let defined: Vec<&str> =
             library.definitions().iter().map(|definition| definition.name.as_str()).collect();
         let listed: Vec<&str> = catalogue.entries().iter().map(|entry| entry.name).collect();
-        assert_eq!(listed, defined, "the catalogue follows the order of the definitions");
+        // Group by group, where the definitions came in the order in which
+        // they build on each other.
         let distinct: HashSet<&str> = listed.iter().copied().collect();
         assert_eq!(distinct.len(), listed.len());
+        assert_eq!(distinct, defined.iter().copied().collect());
         for entry in catalogue.entries() {
             assert_eq!(library.lookup(entry.name), Some(entry.term), "{}", entry.name);
         }
@@ -217,6 +219,8 @@ mod tests {
                 "recursion",
                 "church",
                 "binary",
+                "binary_arithmetic",
+                "binary_bits",
                 "pair",
                 "optional",
                 "list",

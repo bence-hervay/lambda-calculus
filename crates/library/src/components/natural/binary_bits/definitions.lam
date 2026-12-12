@@ -1,0 +1,46 @@
+-- Binary numerals as strings of bits: shifts, the bitwise connectives, the
+-- length, the lowest bits, and equality bit by bit. The numerals are those
+-- of natural/binary, least significant bit first and canonical, and every
+-- operation here returns canonical numerals when given canonical ones.
+
+-- n times 2^c and n divided by 2^c, for a Church numeral c: c zero bits put
+-- in front, or c bits taken away. A zero bit goes in front of a number
+-- that is not zero only, which is asked once.
+binary_shift_left  = λn c. n binary_zero (λr. c _zero_bit n) (λr. c _zero_bit n)
+binary_shift_right = λn c. c binary_halve n
+
+-- The connectives bit by bit. Where both numbers go on, the result goes on
+-- by the bits of the two rests; a zero bit in front of a result that may be
+-- zero goes through binary_double, which leaves zero as it is.
+binary_and = fix (λself a b.
+    a binary_zero
+      (λr. b binary_zero (λs. binary_double (self r s)) (λs. binary_double (self r s)))
+      (λr. b binary_zero (λs. binary_double (self r s)) (λs. binary_double_plus_one (self r s))))
+binary_or = fix (λself a b.
+    a b
+      (λr. b a (λs. _zero_bit (self r s)) (λs. binary_double_plus_one (self r s)))
+      (λr. b a (λs. binary_double_plus_one (self r s)) (λs. binary_double_plus_one (self r s))))
+binary_xor = fix (λself a b.
+    a b
+      (λr. b a (λs. binary_double (self r s)) (λs. binary_double_plus_one (self r s)))
+      (λr. b a (λs. binary_double_plus_one (self r s)) (λs. binary_double (self r s))))
+
+-- The number of bits, as a binary numeral: zero for zero.
+binary_bit_length = fix (λself n.
+    n binary_zero (λr. binary_successor (self r)) (λr. binary_successor (self r)))
+
+-- n mod 2^c for a Church numeral c: the lowest c bits. The numeral c builds
+-- a function that takes c bits off its argument and puts them back in front
+-- of zero.
+binary_low_bits = λn c. c (λnext m. m binary_zero
+                                       (λr. binary_double (next r))
+                                       (λr. binary_double_plus_one (next r)))
+                          (λm. binary_zero)
+                          n
+
+-- Whether two numbers are equal, bit by bit from the lowest: it stops at
+-- the first bit that differs, where a comparison goes on to the end.
+binary_equal_direct = fix (λself a b.
+    a (b true (λs. false) (λs. false))
+      (λr. b false (λs. self r s) (λs. false))
+      (λr. b false (λs. false) (λs. self r s)))

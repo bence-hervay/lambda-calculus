@@ -73,6 +73,7 @@ pub mod typed;
 // Every type of this crate that appears in the signature of something
 // exported here is exported here as well.
 pub use catalogue::{Catalogue, CatalogueEntry, Inventory, InventoryEntry, TermSize};
+pub use components::{BinaryArithmetic, BinaryBits};
 pub use components::{
     BinaryNumerals, Booleans, Checked, ChurchNumerals, Comparisons, ComponentFamily,
     ComponentGroup, Components, CompositeFamily, Composites, DataFamily, FieldMap, FieldSetter,

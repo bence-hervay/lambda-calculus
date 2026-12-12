@@ -161,11 +161,12 @@ mod growth {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
         let laws = components.laws();
         assert!(laws.len() >= 5, "{} laws", laws.len());
-        for law in &laws {
-            if let Err(failure) = law.check(&mut library, FUEL) {
-                panic!("{failure}");
-            }
-        }
+        let failures: Vec<String> = laws
+            .iter()
+            .filter_map(|law| law.check(&mut library, FUEL).err())
+            .map(|failure| failure.to_string())
+            .collect();
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]
@@ -175,11 +176,13 @@ mod growth {
             share_closed_subterms: false,
             collection: CollectionPolicy { minimum_objects: 64, growth_factor: 2 },
         };
-        for law in components.laws() {
-            if let Err(failure) = law.check_with(&mut library, FUEL, machine) {
-                panic!("{failure}");
-            }
-        }
+        let failures: Vec<String> = components
+            .laws()
+            .iter()
+            .filter_map(|law| law.check_with(&mut library, FUEL, machine).err())
+            .map(|failure| failure.to_string())
+            .collect();
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]
@@ -286,6 +289,45 @@ mod growth {
                 .to_string()
                 .starts_with("the law `binary_successor x` does not hold: at ones(k) with k = 6, ")
         );
+    }
+
+    #[test]
+    fn a_shape_states_its_degree_and_band_or_the_patterns_around_it() {
+        let linear = Shape::Polynomial { degree: 1, leading: 12..=20 };
+        assert_eq!(linear.to_string(), "polynomial of degree 1, leading coefficient 12 to 20");
+        let exact = Shape::Polynomial { degree: 2, leading: 3..=3 };
+        assert_eq!(exact.to_string(), "polynomial of degree 2, leading coefficient 3");
+        let between = Shape::Between { lowest: Pattern::Power, highest: Pattern::Random(Seed(7)) };
+        assert_eq!(between.to_string(), "between power(k) and random(k, seed 7)");
+        let bounded = |degree, leading| Shape::Bounded { degree, leading }.to_string();
+        assert_eq!(bounded(0, 4..=40), "between 4 and 40");
+        assert_eq!(bounded(1, 8..=30), "between 8k and 30k");
+        assert_eq!(bounded(2, 10..=30), "between 10k^2 and 30k^2");
+    }
+
+    #[test]
+    fn a_bounded_law_holds_between_two_multiples_of_a_power_of_the_size() {
+        let mut standard = StandardLibrary::new();
+        // 8k + 7 on ones: between 8k and 12k from k = 2 on.
+        let law = successor(&standard, Shape::Bounded { degree: 1, leading: 8..=12 });
+        assert_eq!(law.check(&mut standard.library, FUEL), Ok(()));
+        // Not between 9k and 12k: at k = 8, 71 is below 72.
+        let tight = Growth {
+            sizes: 2..=12,
+            ..successor(&standard, Shape::Bounded { degree: 1, leading: 9..=12 })
+        };
+        let failure = tight.check(&mut standard.library, FUEL).unwrap_err();
+        let input = Input { size: 8, pattern: Pattern::Ones };
+        let kind = LawFailureKind::Outside { input, beta_steps: 71, lowest: 72, highest: 96 };
+        assert_eq!(failure.kind, kind);
+        assert_eq!(
+            failure.to_string(),
+            "the law `binary_successor x` does not hold: on ones(k) with k = 8 it takes 71 \
+             beta-steps, outside 72 to 96"
+        );
+        // A linear cost is no quadratic one from below.
+        let quadratic = successor(&standard, Shape::Bounded { degree: 2, leading: 1..=10 });
+        assert!(quadratic.check(&mut standard.library, FUEL).is_err());
     }
 
     #[test]

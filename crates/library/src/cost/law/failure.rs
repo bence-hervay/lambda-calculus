@@ -60,16 +60,18 @@ pub enum LawFailureKind {
         /// The polynomial the beta-steps are.
         found: Polynomial,
     },
-    /// An input costs less than the cheapest pattern or more than the
-    /// dearest one of the same size.
+    /// An input costs less or more than the law allows at its size: less
+    /// than the cheapest pattern or more than the dearest one of a
+    /// [`Between`](super::Shape::Between) law, or outside the band of a
+    /// [`Bounded`](super::Shape::Bounded) one.
     Outside {
         /// The input.
         input: Input,
         /// Its beta-steps.
         beta_steps: u64,
-        /// The beta-steps of the cheapest pattern at its size.
+        /// The fewest beta-steps the law allows at its size.
         lowest: u64,
-        /// The beta-steps of the dearest pattern at its size.
+        /// The most beta-steps the law allows at its size.
         highest: u64,
     },
     /// The machine shares what a [sharing pair](super::SharingPair) says it

@@ -15,6 +15,8 @@
 //! | [`recursion`] | [`fix`](recursion::fix)           | [`Recursion`]      | the fixed-point combinator               |
 //! | [`natural`]   | [`church`](natural::church)       | [`ChurchNumerals`] | unary arithmetic                         |
 //! |               | [`binary`](natural::binary)       | [`BinaryNumerals`] | binary arithmetic and conversions        |
+//! |               | [`binary_arithmetic`](natural::binary_arithmetic) | [`BinaryArithmetic`] | subtraction, division, powers, divisors |
+//! |               | [`binary_bits`](natural::binary_bits) | [`BinaryBits`] | shifts, connectives, lengths              |
 //! | [`data`]      | [`pair`](data::pair)              | [`Pairs`]          | pairs and projections                    |
 //! |               | [`optional`](data::optional)      | [`Optionals`]      | values that may be missing               |
 //! |               | [`list`](data::list)              | [`Lists`]          | Scott lists, maps, folds and sums        |
@@ -111,6 +113,8 @@ pub use self::logic::boolean::Booleans;
 pub use self::logic::comparison::Comparisons;
 pub use self::natural::NaturalFamily;
 pub use self::natural::binary::BinaryNumerals;
+pub use self::natural::binary_arithmetic::BinaryArithmetic;
+pub use self::natural::binary_bits::BinaryBits;
 pub use self::natural::church::ChurchNumerals;
 pub use self::recursion::RecursionFamily;
 pub use self::recursion::fix::Recursion;

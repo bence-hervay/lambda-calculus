@@ -10,9 +10,11 @@
 //! # Three kinds, kept apart
 //!
 //! * A [`Growth`] law states a **shape**: the degree of the polynomial and
-//!   a band of whole numbers for its leading coefficient, or an order
-//!   between patterns. It holds whatever the machine does internally and
-//!   is never adjusted to it; when one fails, something got slower.
+//!   a band of whole numbers for its leading coefficient, an order between
+//!   patterns, or, for a cost that grows like a polynomial without being
+//!   one, two multiples of a power of `k` that bound it. It holds whatever
+//!   the machine does internally and is never adjusted to it; when one
+//!   fails, something got slower.
 //! * A [`ClosedForm`] is the **exact count** behind a law, in every unit
 //!   the machine counts: `16k + 18` beta-steps, `38k + 51` instructions. It
 //!   moves when the machine does, so the closed forms of the standard

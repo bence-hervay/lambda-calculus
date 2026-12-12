@@ -146,6 +146,8 @@ fn the_listing_covers_the_whole_standard_library() {
             ("recursion", "fix"),
             ("natural", "church"),
             ("natural", "binary"),
+            ("natural", "binary_arithmetic"),
+            ("natural", "binary_bits"),
             ("data", "pair"),
             ("data", "optional"),
             ("data", "list"),
@@ -156,9 +158,14 @@ fn the_listing_covers_the_whole_standard_library() {
         .iter()
         .flat_map(|group| group.components.iter().map(|component| component.name.as_ref()))
         .collect();
-    let defined: Vec<&str> =
+    let mut defined: Vec<&str> =
         library.definitions().iter().map(|definition| definition.name.as_str()).collect();
-    assert_eq!(listed, defined);
+    // The listing goes family by family; the definitions came in the order
+    // in which they build on each other, which crosses families.
+    let mut sorted = listed.clone();
+    sorted.sort_unstable();
+    defined.sort_unstable();
+    assert_eq!(sorted, defined);
     for definition in library.definitions() {
         assert!(library.store().is_closed(definition.term), "{}", definition.name);
     }
@@ -188,26 +195,38 @@ fn a_group_needs_the_groups_it_builds_on() {
 }
 
 #[test]
-fn a_family_loads_its_groups_once_the_families_it_builds_on_are_there() {
+fn a_family_loads_its_groups_once_the_groups_it_builds_on_are_there() {
     let mut library = Library::new();
     let error = NaturalFamily::load(&mut library).unwrap_err();
     assert_eq!(error.file, "natural/church/definitions.lam");
     assert_eq!(error.kind, LoadErrorKind::UnknownName("false".into()));
     assert!(library.definitions().is_empty(), "nothing of the family is left");
 
+    // The families build on each other group by group: the natural
+    // numbers need the pairs and the optional values of the data family,
+    // whose lists need the natural numbers. So the groups the family needs
+    // are loaded first, one by one.
     let mut library = Library::new();
     let logic = LogicFamily::load(&mut library).unwrap();
     RecursionFamily::load(&mut library).unwrap();
+    Pairs::load(&mut library).unwrap();
+    Optionals::load(&mut library).unwrap();
     let natural = NaturalFamily::load(&mut library).unwrap();
-    assert_eq!(natural.listing().len(), 2);
+    assert_eq!(natural.listing().len(), 4);
     assert!(natural.check(&mut library, FUEL).is_ok());
-    // The handles are those the standard library has, at the same places.
-    let (standard, components) = Library::standard();
-    let later = [components.data.listing(), components.composite.listing()].concat();
+    // The handles are the terms the standard library has: the same terms,
+    // though at other places, as the groups came in another order.
+    let (mut standard, components) = Library::standard();
+    let later = [components.data.list.listed(), components.composite.numeric.listed()];
     let later: usize = later.iter().map(|group| group.components.len()).sum();
     assert_eq!(library.definitions().len() + later, standard.definitions().len());
-    assert_eq!(logic.boolean.truth().term(), components.logic.boolean.truth().term());
-    assert_eq!(natural.binary.add().term(), components.natural.binary.add().term());
+    let mut same = |term: lambda_term::TermId| standard.store_mut().import(library.store(), term);
+    assert_eq!(
+        same(logic.boolean.truth().term().term()),
+        components.logic.boolean.truth().term().term()
+    );
+    let divide = natural.binary_arithmetic.divide().term().term();
+    assert_eq!(same(divide), components.natural.binary_arithmetic.divide().term().term());
 }
 
 #[test]
@@ -289,7 +308,7 @@ fn a_standard_library_is_copied_together_with_its_handles() {
         original.components.natural.binary.add().term()
     );
     assert!(copy.components.check(&mut copy.library, Fuel::steps(100_000)).is_ok());
-    assert_eq!(StandardLibrary::default().components.listing().len(), 9);
+    assert_eq!(StandardLibrary::default().components.listing().len(), 11);
 }
 
 #[test]

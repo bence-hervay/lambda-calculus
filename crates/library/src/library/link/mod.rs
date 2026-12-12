@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use lambda_term::traversal::{FoldMemo, Folded, fold};
-use lambda_term::{Depth, Index, Node, TermId, TermStore};
+use lambda_term::traversal::{Folded, tabulate};
+use lambda_term::{Depth, Index, Node, TermId, TermStore, TermTable};
 
 use super::Library;
 
@@ -280,9 +280,9 @@ impl Plan {
         }
         // Whether a term has a bound definition somewhere inside it, or is
         // one: only such terms change.
-        let mut mentions_bound: FoldMemo<bool> = FoldMemo::default();
+        let mut mentions_bound: TermTable<bool> = TermTable::new();
         let mut changes = |store: &TermStore, term: TermId| {
-            fold(store, term, &mut mentions_bound, |term, folded| {
+            tabulate(store, term, &mut mentions_bound, |term, folded| {
                 self.positions.contains_key(&term)
                     || match folded {
                         Folded::Var(_) => false,
@@ -319,7 +319,7 @@ impl Plan {
     fn rewrite(
         &self,
         store: &mut TermStore,
-        mentions_bound: &FoldMemo<bool>,
+        mentions_bound: &TermTable<bool>,
         root: TermId,
         scope: u32,
     ) -> TermId {
@@ -331,7 +331,7 @@ impl Plan {
             if rewritten.contains_key(&(term, depth)) {
                 continue;
             }
-            let unchanged = !mentions_bound.get(&term).copied().unwrap_or(false);
+            let unchanged = !mentions_bound.get(term).copied().unwrap_or(false);
             let result = if unchanged {
                 term
             } else if let Some(&position) = self.positions.get(&term).filter(|_| term != root) {

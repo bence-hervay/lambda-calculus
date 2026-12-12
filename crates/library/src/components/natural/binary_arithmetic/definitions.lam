@@ -1,0 +1,78 @@
+-- Arithmetic on binary numerals beyond adding and multiplying: subtraction,
+-- division with remainder, powers, the greatest common divisor, and the
+-- smaller and the larger of two numbers. The numerals are those of
+-- natural/binary, least significant bit first and canonical, and every
+-- operation here returns canonical numerals when given canonical ones.
+
+-- a - b - borrow, handed to `found`, or `otherwise` when that is below
+-- zero. Whether it is below zero is known only after the last bit, so the
+-- bits of the difference are not built on the way down: each level hands
+-- the next one a continuation that puts its bit in front of the bits above
+-- it, and the last level calls the chain or drops it for `otherwise`.
+_subtract_or = fix (λself borrow a b found otherwise.
+    a (b (borrow otherwise (found binary_zero)) (λs. otherwise) (λs. otherwise))
+      (λr. b (borrow (found (binary_predecessor a)) (found a))
+             (λs. borrow (self true r s (λd. found (binary_double_plus_one d)) otherwise)
+                         (self false r s (λd. found (binary_double d)) otherwise))
+             (λs. borrow (self true r s (λd. found (binary_double d)) otherwise)
+                         (self true r s (λd. found (binary_double_plus_one d)) otherwise)))
+      (λr. b (borrow (found (binary_double r)) (found a))
+             (λs. borrow (self false r s (λd. found (binary_double d)) otherwise)
+                         (self false r s (λd. found (binary_double_plus_one d)) otherwise))
+             (λs. borrow (self true r s (λd. found (binary_double_plus_one d)) otherwise)
+                         (self false r s (λd. found (binary_double d)) otherwise))))
+
+-- The three ways to subtract: hand the difference on or take the other way
+-- out, give zero where the difference would be negative, or say whether
+-- there is one.
+binary_subtract_or      = _subtract_or false
+binary_subtract         = λa b. _subtract_or false a b (λd. d) binary_zero
+binary_subtract_checked = λa b. _subtract_or false a b some none
+
+-- Long division. The recursion runs down the bits of a, and on the way back
+-- up each bit is brought down onto the remainder m; one trial subtraction of
+-- b decides the bit of the quotient q and the remainder that goes on. Only
+-- the lowest bits of a need a trial: the top ones, as many as b has less
+-- one, are a number below b, and they are the remainder the trials start
+-- from. So a division costs a trial per bit of the quotient, each as long
+-- as b, and nothing for the bits of a above it.
+_divide_step = λb q m. _subtract_or false m b
+                         (λd. pair (binary_double_plus_one q) d)
+                         (pair (binary_double q) m)
+
+-- x has a bit for each level that needs a trial, from the bottom; where it
+-- ends, the rest of a is the remainder to start from.
+_divide = fix (λself a b x.
+    (λdown. x (pair binary_zero a) down down)
+    (λy. a (pair binary_zero binary_zero)
+           (λr. self r b y (λq m. _divide_step b q (binary_double m)))
+           (λr. self r b y (λq m. _divide_step b q (binary_double_plus_one m)))))
+
+-- a without as many of its lowest bits as b has: a shifted right by the
+-- length of b.
+_drop_low_bits = fix (λself a b.
+    b a (λs. self (binary_halve a) s) (λs. self (binary_halve a) s))
+
+-- Dividing by zero gives pair 0 a, so that a = b q + m holds for every a
+-- and b.
+binary_divide    = λa b. binary_is_zero b (pair binary_zero a)
+                     (_divide a b (_drop_low_bits a (binary_halve b)))
+binary_quotient  = λa b. first  (binary_divide a b)
+binary_remainder = λa b. second (binary_divide a b)
+
+-- a to the power n by squaring, over the bits of n from the top:
+-- a^(2r) = (a^r)² and a^(2r + 1) = a (a^r)². The square reads its argument
+-- twice, which the machine shares; a goes first into the product, as the
+-- operand with fewer one bits.
+_square = λx. binary_multiply x x
+binary_power = fix (λself a n.
+    n binary_one
+      (λr. _square (self a r))
+      (λr. binary_multiply a (_square (self a r))))
+
+-- Euclid: the divisor of a and b is that of b and the remainder of a by b.
+binary_greatest_common_divisor = fix (λself a b.
+    binary_is_zero b a (self b (binary_remainder a b)))
+
+binary_minimum = λa b. binary_less_or_equal a b a b
+binary_maximum = λa b. binary_less_or_equal a b b a
