@@ -49,9 +49,9 @@
 //!
 //! The laws of the group state memory as well, in objects that survive a
 //! collection over `64k` rounds: lazily, about one object a round for a
-//! negated flag and nine to sixteen for a sum or a flag held in a pair;
-//! strictly, a few dozen to a hundred whatever the number of rounds, and
-//! for `loop_range_strict` a few hundred that grow with the bits of the
+//! negated flag and seven to eleven for a sum or a flag held in a pair;
+//! strictly, a score to a hundred whatever the number of rounds, and for
+//! `loop_range_strict` two to three hundred that grow with the bits of the
 //! bound.
 //!
 //! # What lost

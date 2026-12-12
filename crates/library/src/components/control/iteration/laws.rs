@@ -248,7 +248,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
         // A lazy loop leaves the state as a chain of `not`s, a thunk a
         // round, that only the end forces: about one object a round
         // survives. The machine looks when the heap has doubled, so what it
-        // sees runs from 52 to 65 objects a size (51 to 64 without closed
+        // sees runs from 52 to 63 objects a size (52 to 64 without closed
         // sharing), and the band covers both.
         Growth {
             name: "loop_repeat (64k) not true".into(),
@@ -263,7 +263,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             machine: COLLECTING,
             shape: Shape::Bounded { degree: 1, leading: 45..=72 },
         },
-        // A strict loop forces the state every round, and keeps the same 24
+        // A strict loop forces the state every round, and keeps the same 19
         // objects however many rounds it runs.
         Growth {
             name: "loop_repeat_strict force_boolean (64k) not true".into(),
@@ -283,7 +283,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
         // A loop whose condition reads a countdown every round and whose
         // state also holds a flag that only the end reads: lazily, the flag
         // is a chain of negations, each holding the pair it was made from,
-        // nine objects a round; the same on either machine.
+        // eight to nine objects a round; the same on either machine.
         memory(
             "loop_while (count 64k down) beside a flag negated every round",
             Workload::new(move |library, input| {
@@ -293,7 +293,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             Shape::Bounded { degree: 1, leading: 450..=720 },
         ),
         // Forcing the pair, the countdown and the flag every round keeps
-        // about a hundred objects, 103 to 122 (90 to 103 without closed
+        // about ninety objects, 85 to 104 (71 to 82 without closed
         // sharing).
         memory(
             "loop_while_strict (force_pair force_binary force_boolean) (count 64k down) beside a flag",
@@ -306,7 +306,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             Shape::Bounded { degree: 0, leading: 55..=125 },
         ),
         // The sum of the indices, which only the end reads: a chain of
-        // additions, about sixteen objects a round.
+        // additions, ten to eleven objects a round.
         memory(
             "loop_range (64k) binary_add 0",
             Workload::new(move |library, input| {
@@ -317,8 +317,8 @@ fn growth(loops: &Loops) -> Vec<Growth> {
         ),
         // Forced every round, the sum keeps what its bits and the walk over
         // the bits of the bound take: it grows with the number of bits,
-        // from 216 objects at 128 rounds to 375 at 1024, so the law starts
-        // at 384 rounds, where it is 298 (261 without closed sharing).
+        // from 175 objects at 128 rounds to 255 at 1024, so the law starts
+        // at 384 rounds, where it is 218 (207 without closed sharing).
         Growth {
             sizes: 6..=16,
             ..memory(
@@ -340,7 +340,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             }),
             Shape::Bounded { degree: 1, leading: 320..=570 },
         ),
-        // Forced every element: 92 to 103 objects (77 to 85 without closed
+        // Forced every element: 71 to 84 objects (57 to 63 without closed
         // sharing), and the list made as it is walked keeps nothing behind.
         memory(
             "loop_each_strict force_binary (64k ones, made as they are walked) binary_add 0",
@@ -394,9 +394,10 @@ fn summing(library: &mut Library, input: Input) -> [TermId; 3] {
 }
 
 /// The list of `64k` ones, made by `loop_repeat` as the loop walks it, and
-/// the body and the start of its sum. A list written out in the term would
-/// be part of the input, and the machine keeps every cell of it that it has
-/// met.
+/// the body and the start of its sum. Made so, the input stays small;
+/// written out in the term, the list would keep no more memory, since the
+/// machine keeps no cell that the loop has passed (83 objects against 88
+/// for 2 048 ones, strictly).
 fn ones(library: &mut Library, input: Input) -> [TermId; 3] {
     let prepend = library.parse("cons binary_one").expect("defined");
     let repeat = library.lookup("loop_repeat").expect("defined");

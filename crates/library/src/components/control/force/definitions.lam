@@ -14,7 +14,8 @@ force_boolean = λvalue next. value next next
 -- Every bit, to the end of the numeral. The walk applies itself to itself
 -- for the rest of the bits, five beta-steps a bit, where a closed fix that
 -- passes `next` along takes eight; it is made inside a helper that has only
--- `next` in scope, so that it keeps nothing else alive.
+-- `next` in scope, so that it holds nothing else even on a machine that
+-- keeps all of a closure's scope.
 _force_bits  = λnext. (λs. s s) (λs n. n next (s s) (s s))
 force_binary = λn next. _force_bits next n
 

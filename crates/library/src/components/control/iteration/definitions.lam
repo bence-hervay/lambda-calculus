@@ -10,9 +10,9 @@
 -- one beta-step for the self-application and one for the state, and
 -- nothing is kept from one round to the next. The function is made inside
 -- the loop's own closed definition, where only the condition and the body
--- are in scope: a closure keeps every variable in scope where it is made,
--- and a state in scope there would be kept alive, from its first value on,
--- until the loop ends.
+-- are in scope, so that it holds no state: on a machine that keeps all of
+-- a closure's scope, a state in scope there would be kept alive, from its
+-- first value on, until the loop ends.
 --
 -- The strict loops take a force (see the force group) and force the state
 -- at the start of every round, before anything else looks at it. Without
