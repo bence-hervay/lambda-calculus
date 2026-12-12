@@ -185,6 +185,20 @@ proptest! {
     }
 
     #[test]
+    fn a_dot_product_is_the_sum_of_the_products_of_its_entries(
+        u in prop::collection::vec(-70_000_i64..70_000, 0..6),
+        v in prop::collection::vec(-70_000_i64..70_000, 0..6),
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let dot = components.integer.accumulator.dot();
+        let store = library.store_mut();
+        let applied = dot
+            .apply_to(u.into_iter().map(Integer::from).collect::<Vec<_>>(), store)
+            .apply_to(v.into_iter().map(Integer::from).collect::<Vec<_>>(), store);
+        agrees(&mut library, &applied)?;
+    }
+
+    #[test]
     fn a_prepared_integer_adds_what_the_integer_adds(
         start in -100_000_i64..100_000,
         x in -100_000_i64..100_000,
@@ -199,6 +213,62 @@ proptest! {
         let store = library.store_mut();
         let difference = accumulator.subtract().apply(&into, store).apply_to(Integer::from(x), store);
         agrees(&mut library, &difference)?;
+    }
+}
+
+#[test]
+fn a_multiplier_adds_the_product_whatever_the_signs_and_lengths() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let accumulator = components.integer.accumulator;
+    let long = Integer::from(Natural::from(1_u64) << 41);
+    let mut numbers = bounds();
+    numbers.extend([long.clone(), -long]);
+    let starts = [
+        (&[][..], false, 0),
+        (&[0, 0, 0, 0, 0][..], false, 0),
+        (&[3, 3, 3][..], true, -1),
+        (&[1, 3, 3, 3][..], true, -3),
+        (&[2, 1, 3][..], false, 54),
+    ];
+    for x in [0, 1, -1, 3, -4, 181, -4097].map(Integer::from) {
+        for y in &numbers {
+            for (digits, negative, value) in starts {
+                let store = library.store_mut();
+                let into: Specified<Accumulator> = Specified::new(
+                    Typed::assume(write_digits(digits, negative, store)),
+                    Integer::from(value),
+                );
+                let product = accumulator
+                    .multiplier()
+                    .apply_to(x.clone(), store)
+                    .apply_to(y.clone(), store)
+                    .apply(&into, store);
+                let read = accumulator.value().apply(&product, store);
+                assert_agrees(&mut library, &read);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dot_product_is_as_long_as_the_shorter_vector() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let dot = components.integer.accumulator.dot();
+    let vector =
+        |entries: &[i64]| -> Vec<Integer> { entries.iter().map(|&x| Integer::from(x)).collect() };
+    let cases = [
+        (vector(&[]), vector(&[]), 0),
+        (vector(&[]), vector(&[5, 6]), 0),
+        (vector(&[5, 6]), vector(&[]), 0),
+        (vector(&[3, -2, 0, 7]), vector(&[4, 5]), 2),
+        (vector(&[3, -2]), vector(&[4, 5, 6, 7]), 2),
+        (vector(&[-16_383, 16_383, 1]), vector(&[16_383, 16_383, -1]), -1),
+    ];
+    for (u, v, expected) in cases {
+        let store = library.store_mut();
+        let applied = dot.apply_to(u, store).apply_to(v, store);
+        assert_eq!(applied.reference(), Ok(&Integer::from(expected)));
+        assert_agrees(&mut library, &applied);
     }
 }
 
@@ -244,11 +314,11 @@ fn the_generated_text_is_as_large_as_it_was() {
 }
 
 /// How many definitions the generated text has, the internal ones included.
-const DEFINITIONS: usize = 142;
+const DEFINITIONS: usize = 148;
 /// How long the generated text is, in bytes.
-const TEXT_BYTES: usize = 38_937;
+const TEXT_BYTES: usize = 40_117;
 /// The size on the graph of every component, in the order of the listing.
-const GRAPH_NODES: [usize; 9] = [105, 13, 354, 354, 569, 10, 9, 1356, 3829];
+const GRAPH_NODES: [usize; 11] = [105, 13, 354, 354, 569, 10, 9, 879, 3829, 691, 813];
 
 #[test]
 fn an_accumulator_is_its_integer() {

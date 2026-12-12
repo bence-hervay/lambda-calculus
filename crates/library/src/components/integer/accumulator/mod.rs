@@ -70,6 +70,19 @@
 //! added as integers instead: there is nothing to add up, or too few rows
 //! read the vector to pay for preparing it. Each row is read back once.
 //!
+//! # Products of computed numbers
+//!
+//! A product of two numbers that are both computed, as in attention, has
+//! no weight to compile, but one of the two is usually used many times: a
+//! query against every key, a value against the weight of every position.
+//! [`multiplier`](Accumulators::multiplier) prepares that one once, and
+//! reads the other by its digits, two bits at a time: each digit adds the
+//! multiple of the prepared number it asks for and moves one digit up the
+//! accumulator. A product costs about the bits of one number times the
+//! digits of the other, and nothing in the length of the accumulator.
+//! [`dot`](Accumulators::dot) makes every entry of its first vector a
+//! multiplier once, for every vector it is applied to.
+//!
 //! The text is generated ([`definitions`]): the functions of the sixteen
 //! values and of the four digits differ only in a digit or a carry.
 //!
@@ -135,6 +148,8 @@ pub struct Accumulators {
     subtract_prepared: TermId,
     weight: TermId,
     rows: TermId,
+    multiplier: TermId,
+    dot: TermId,
 }
 
 /// The type of [`Accumulators::rows`]: a matrix of integers, then a
@@ -149,7 +164,7 @@ fn product(matrix: &[Vec<Integer>], vector: &[Integer]) -> Vec<Integer> {
 
 impl Accumulators {
     /// The names of the components, in the order of their definitions.
-    pub const NAMES: [&'static str; 9] = [
+    pub const NAMES: [&'static str; 11] = [
         "accumulator_value",
         "accumulator_zero",
         "accumulator_add",
@@ -159,6 +174,8 @@ impl Accumulators {
         "accumulator_subtract_prepared",
         "accumulator_weight",
         "accumulator_rows",
+        "accumulator_multiplier",
+        "accumulator_dot",
     ];
 
     /// Zero, as the end that stands for zeros.
@@ -218,7 +235,8 @@ impl Accumulators {
 
     /// `acc + w·x`: `accumulator_weight w` is compiled once, by the value
     /// of `w`, into the additions of the multiples of a prepared `x` it
-    /// needs. Past sixteen bits it multiplies integers.
+    /// needs. Past sixteen bits it reads the digits of `w` as it is
+    /// applied, as the [multiplier](Self::multiplier) does.
     #[must_use]
     pub fn weight(&self) -> Specified<Function3<Signed, Prepared, Accumulator, Accumulator>> {
         Specified::new(
@@ -235,6 +253,31 @@ impl Accumulators {
         Specified::new(
             Typed::assume(self.rows),
             binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
+        )
+    }
+
+    /// `acc + x·y`, for two integers as they are: `accumulator_multiplier
+    /// x`, kept, has prepared `x` once, and reads `y` two bits a digit,
+    /// adding the multiple of `x` each digit asks for.
+    #[must_use]
+    pub fn multiplier(&self) -> Specified<Function3<Signed, Signed, Accumulator, Accumulator>> {
+        Specified::new(
+            Typed::assume(self.multiplier),
+            ternary(|x: Integer, y: Integer, accumulator: Integer| accumulator + &x * &y),
+        )
+    }
+
+    /// The dot product of two vectors, as long as the shorter:
+    /// `accumulator_dot u`, kept, has made every entry of `u` a
+    /// [multiplier](Self::multiplier) once, for every vector it is applied
+    /// to.
+    #[must_use]
+    pub fn dot(&self) -> Specified<Function2<List<Signed>, List<Signed>, Signed>> {
+        Specified::new(
+            Typed::assume(self.dot),
+            binary(|u: Vec<Integer>, v: Vec<Integer>| -> Integer {
+                u.iter().zip(&v).map(|(x, y)| x * y).sum()
+            }),
         )
     }
 
@@ -272,7 +315,7 @@ fn prepared_values() -> Vec<Integer> {
 }
 
 /// The weights `accumulator_weight` is checked with: every digit below
-/// sixteen, each level of four bits, and the products past sixteen bits.
+/// sixteen, each level of four bits, and the digits read past sixteen bits.
 fn weight_values() -> Vec<Integer> {
     [0, 1, -1, 2, 3, -5, 15, 16, -17, 255, 256, -1000, 65_535, 65_536, -70_000]
         .map(Integer::from)
@@ -338,8 +381,19 @@ impl ComponentGroup for Accumulators {
     }
 
     fn bind(library: &Library) -> Result<Self, LoadError> {
-        let [value, zero, add, subtract, prepare, add_prepared, subtract_prepared, weight, rows] =
-            bind_definitions(library, &Self::definitions(), Self::NAMES)?;
+        let [
+            value,
+            zero,
+            add,
+            subtract,
+            prepare,
+            add_prepared,
+            subtract_prepared,
+            weight,
+            rows,
+            multiplier,
+            dot,
+        ] = bind_definitions(library, &Self::definitions(), Self::NAMES)?;
         Ok(Self {
             zero,
             add,
@@ -350,6 +404,8 @@ impl ComponentGroup for Accumulators {
             subtract_prepared,
             weight,
             rows,
+            multiplier,
+            dot,
         })
     }
 
@@ -386,6 +442,16 @@ impl ComponentGroup for Accumulators {
                 self.weight,
             ),
             listed(Self::NAMES[8], Rows::signature(), self.rows),
+            listed(
+                Self::NAMES[9],
+                <Function3<Signed, Signed, Accumulator, Accumulator>>::signature(),
+                self.multiplier,
+            ),
+            listed(
+                Self::NAMES[10],
+                <Function2<List<Signed>, List<Signed>, Signed>>::signature(),
+                self.dot,
+            ),
         ]
     }
 
@@ -393,7 +459,8 @@ impl ComponentGroup for Accumulators {
     /// prepared integer through what it adds and takes away; the
     /// operations on prepared integers and the compiled weights with
     /// prepared integers and weights supplied; the rows on supplied
-    /// matrices of every kind.
+    /// matrices of every kind; the multiplier and the dot product on the
+    /// samples of their types.
     fn check_with(
         &self,
         library: &mut Library,
@@ -449,6 +516,8 @@ impl ComponentGroup for Accumulators {
             Ok(sample_matrices().into_iter().map(|m| (Specified::value(m, store),)).collect())
         };
         record(Self::NAMES[8], check_supplied(&self.rows(), matrices, library, fuel, options))?;
+        record(Self::NAMES[9], Checkable::check_with(&self.multiplier(), library, fuel, options))?;
+        record(Self::NAMES[10], Checkable::check_with(&self.dot(), library, fuel, options))?;
         Ok(checked)
     }
 

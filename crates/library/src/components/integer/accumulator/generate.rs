@@ -230,6 +230,22 @@ _compile_rows = λm. _rows0 m (map _compile_row m) (map (λrow. (λcompiled cell
 accumulator_rows = λm. (λrows v. (λcells. map (λrow. row cells v) rows) (_prepare_vector v)) (_compile_rows m)
 ";
 
+/// Products of two numbers that are computed, with one of them used many
+/// times: it is prepared once, and the other is read by its digits.
+const PRODUCTS: &str = "
+-- accumulator_multiplier x y acc is acc + x·y. accumulator_multiplier x,
+-- kept, has prepared x once and reads y as it is, by its digits.
+accumulator_multiplier = λx. x (λy acc. acc)
+    (λm. _multiplier (accumulator_prepare x)) (λm. _multiplier (accumulator_prepare x))
+
+-- The dot product, as long as the shorter vector: accumulator_dot u, kept,
+-- has made every entry of u a multiplier once.
+_dot_step = λT rest v acc. v acc (λy vs. rest vs (T y acc))
+_dot_end  = λv acc. acc
+accumulator_dot = λu. (λD v. accumulator_value (D v _positive_end))
+    (fold (λx rest. _dot_step (accumulator_multiplier x) rest) _dot_end u)
+";
+
 /// The definitions of the accumulator group, as the text of a
 /// [definition file](crate::library::file).
 #[must_use]
@@ -247,6 +263,7 @@ pub fn definitions() -> String {
     text.push_str(PREPARATION);
     weights(&mut text);
     text.push_str(ROWS);
+    text.push_str(PRODUCTS);
     text
 }
 
@@ -411,6 +428,15 @@ fn weights(text: &mut String) {
         text,
         "\n-- `op` applied from the second digit on: sixteen times what it adds.\n\
          _shift = λop acc. {shift}\n\n\
+         -- acc + m·x for a natural m, read two bits a digit, where o1, o2 and o3\n\
+         -- add x, 2x and 3x: a digit adds its multiple and moves one digit up.\n\
+         _times = λo1 o2 o3. fix (λself m acc. m acc\n    \
+         (λr. r acc (λr2. _shift (self r2) acc) (λr2. _shift (self r2) (o2 acc)))\n    \
+         (λr. r (o1 acc) (λr2. _shift (self r2) (o1 acc)) (λr2. _shift (self r2) (o3 acc))))\n\n\
+         -- A prepared x as λy acc. acc + x·y, for an integer y read by its digits.\n\
+         _multiplier = λp. p (λa1 s1 E. E (λa2 s2 a3 s3 v.\n    \
+         (λplus minus. λy acc. y acc (λm. plus m acc) (λm. minus m acc))\n    \
+         (_times a1 a2 a3) (_times s1 s2 s3)))\n\n\
          -- A weight of value v below sixteen, as a function of a prepared\n\
          -- activation's fields and an accumulator.\n\
          _nothing = λa1 s1 E acc. acc\n"
@@ -452,10 +478,10 @@ fn weights(text: &mut String) {
     }
     text.push_str(
         "\n-- A weight by itself: what it adds, found once, as a function of a\n\
-         -- prepared activation and an accumulator. Past sixteen bits it is the\n\
-         -- product of integers, added by name.\n\
+         -- prepared activation and an accumulator. Past sixteen bits its digits\n\
+         -- are read as it is applied.\n\
          _weighed        = λop p acc. p op acc\n\
-         _weight_general = λw p acc. p (λa s e. e (λa2 s2 a3 s3 x. accumulator_add acc (integer_multiply w x)))\n\
+         _weight_general = λw p acc. _multiplier p w acc\n\
          accumulator_weight = λw. w (λp acc. acc)\n    \
          (λm. _plus_level_zero m _weighed (_weight_general w))\n    \
          (λm. _minus_level_zero m _weighed (_weight_general w))\n",

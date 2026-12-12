@@ -219,6 +219,14 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `accumulator_value x (2k bits)` | power(k) | 1 to 12 | 16k + 15 | 43k + 40 | 3k + 4 | 0 |
 | `accumulator_value x (2k bits)` | alternating(k) | 1 to 12 | 16k + 15 | 43k + 40 | 3k + 4 | 0 |
 | `accumulator_value x (2k bits)` | random(k, seed 1) | 1 to 12 | 16k + 15 | 43k + 40 | - | 0 |
+| `accumulator_multiplier 181 y acc (y of 2k bits, acc of 81)` | ones(k) | 1 to 12 | 56k + 463 | 121k + 1242 | 10k + 118 | 0 |
+| `accumulator_multiplier 181 y acc (y of 2k bits, acc of 81)` | alternating(k) | 1 to 12 | 56k + 232 | 121k + 751 | 9k + 71 | 0 |
+| `accumulator_multiplier x 181 acc (x of 2k bits, acc of 81)` | ones(k) | 2 to 12 | 123k + 294 | 260k + 889 | 29k + 69 | 0 |
+| `accumulator_multiplier x 181 acc (x of 2k bits, acc of 81)` | power(k) | 2 to 12 | 123k + 277 | 260k + 854 | 29k + 68 | 0 |
+| `accumulator_multiplier x 181 acc (x of 2k bits, acc of 81)` | alternating(k) | 2 to 12 | 123k + 277 | 260k + 854 | 29k + 68 | 0 |
+| `accumulator_multiplier 181 181 acc (acc of 2k bits)` | power(k) | 10 to 24 | 779 | 6k + 1669 | 185 | 0 |
+| `accumulator_multiplier 181 181 acc (acc of 2k bits)` | alternating(k) | 10 to 24 | 807 | 6k + 1725 | 185 | 0 |
+| `map (accumulator_dot u) (k vectors of 8 entries of 8 bits)` | ones(k) | 1 to 8 | 1834k + 4402 | 3919k + 9266 | 268k + 1062 | 0 |
 | `fixed_multiply_rounded 2k -x x (2k bits)` | ones(k) | 2 to 12 | 68k + 100 | 158k + 227 | 16k + 21 | 0 |
 | `fixed_multiply_rounded k -x x` | power(k) | 2 to 24 | 15k + 65 | 38k + 145 | 4k + 13 | 0 |
 | `fixed_multiply_floored 2k -x x (2k bits)` | ones(k) | 2 to 12 | 68k + 92 | 158k + 210 | 16k + 20 | 0 |

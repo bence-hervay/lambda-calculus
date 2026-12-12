@@ -15,7 +15,7 @@ use super::Accumulators;
 use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
 use crate::number::{Integer, Natural};
 use crate::reference::Specified;
-use crate::typed::{Accumulator, Function2, Prepared, Signed};
+use crate::typed::{Accumulator, Function2, List, Prepared, Signed};
 
 /// Every input pattern, for operations that cost the same on all numbers of
 /// a length.
@@ -84,6 +84,47 @@ fn by_name(
         let store = library.store_mut();
         let into = Specified::<Accumulator>::value(accumulator(input), store);
         operation.apply(&into, store).apply_to(x(input), store).term().term()
+    })
+}
+
+/// `accumulator_multiplier x y acc`, with `x`, `y` and `acc` made of the
+/// input.
+fn multiplied(
+    accumulators: &Accumulators,
+    x: impl Fn(Input) -> Integer + 'static,
+    y: impl Fn(Input) -> Integer + 'static,
+    accumulator: impl Fn(Input) -> Integer + 'static,
+) -> Workload {
+    let multiplier = accumulators.multiplier();
+    Workload::new(move |library, input| {
+        let store = library.store_mut();
+        let into = Specified::<Accumulator>::value(accumulator(input), store);
+        multiplier
+            .apply_to(x(input), store)
+            .apply_to(y(input), store)
+            .apply(&into, store)
+            .term()
+            .term()
+    })
+}
+
+/// `map (accumulator_dot u) [v, …, v]`, `k` copies of `v`: eight entries
+/// each, all 181 in `u` and 181 and −181 by turns in `v`, so that every dot
+/// product is zero and reads back the same.
+fn dots(accumulators: &Accumulators) -> Workload {
+    let dot = accumulators.dot();
+    Workload::new(move |library, input| {
+        let map = library.lookup("map").expect("the standard library has map");
+        let u: Vec<Integer> = vec![Integer::from(EIGHT_BITS); 8];
+        let v: Vec<Integer> = (0..8)
+            .map(|i| Integer::from(if i % 2 == 0 { EIGHT_BITS } else { -EIGHT_BITS }))
+            .collect();
+        let copies = usize::try_from(input.size).expect("a law's size fits a usize");
+        let store = library.store_mut();
+        let kept = dot.apply_to(u, store).term().term();
+        let vectors = Specified::<List<List<Signed>>>::value(vec![v; copies], store).term().term();
+        let mapped = store.app(map, kept);
+        store.app(mapped, vectors)
     })
 }
 
@@ -203,6 +244,58 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             &EVERY_PATTERN,
             1..=12,
             polynomial(1, 12, 20),
+        ),
+        // A product reads y two bits a digit and adds a multiple of x for
+        // every digit that is not zero: on threes (ones), the multiple 3x
+        // at every digit.
+        law(
+            "accumulator_multiplier 181 y acc (y of 2k bits, acc of 81)",
+            multiplied(
+                accumulators,
+                |_| Integer::from(EIGHT_BITS),
+                in_pairs,
+                |_| long_accumulator(),
+            ),
+            &[Pattern::Ones, Pattern::Alternating],
+            1..=12,
+            polynomial(1, 42, 70),
+        ),
+        // Preparing x and adding its multiples: the bits of x. From two
+        // digits, where the carry out of the top of 3x on ones has settled.
+        law(
+            "accumulator_multiplier x 181 acc (x of 2k bits, acc of 81)",
+            multiplied(
+                accumulators,
+                in_pairs,
+                |_| Integer::from(EIGHT_BITS),
+                |_| long_accumulator(),
+            ),
+            &[Pattern::Ones, Pattern::Power, Pattern::Alternating],
+            2..=12,
+            polynomial(1, 92, 154),
+        ),
+        // And nothing in the length of the accumulator, once it is longer
+        // than the product.
+        law(
+            "accumulator_multiplier 181 181 acc (acc of 2k bits)",
+            multiplied(
+                accumulators,
+                |_| Integer::from(EIGHT_BITS),
+                |_| Integer::from(EIGHT_BITS),
+                in_pairs,
+            ),
+            &[Pattern::Power, Pattern::Alternating],
+            10..=24,
+            polynomial(0, 590, 1010),
+        ),
+        // A vector kept as accumulator_dot u is made multipliers once: every
+        // further vector costs its products alone.
+        law(
+            "map (accumulator_dot u) (k vectors of 8 entries of 8 bits)",
+            dots(accumulators),
+            &[Pattern::Ones],
+            1..=8,
+            polynomial(1, 1380, 2290),
         ),
         // A matrix of ternary weights, sixteen rows of k: each column is an
         // activation prepared once and added or taken away by the rows
