@@ -278,14 +278,14 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `a[i] := 1; x := a[i] for i of k bits, lazy` | ones(k) | 2 to 12 | 21k + 113 | 45k + 262 | 4k + 32 | 0 |
 | `counter machine, r1 := r0 + r1 from r0 = k, threaded` | ones(k) | 2 to 12 | 39k + 21 | 85k + 57 | 5k + 7 | 0 |
 | `counter machine, r1 := r0 + r1 from r0 = k, listed` | ones(k) | 2 to 12 | 65k + 50 | 139k + 114 | 8k + 7 | 0 |
-| `model_forward_hard (reversal with its block k times) tokens` | ones(k) | 2 to 6 | 24289k - 671 | 51071k - 1335 | 3123k + 130 | 0 |
-| `model_forward_hard (reversal with its block k times) tokens` | power(k) | 2 to 6 | 24377k - 766 | 51263k - 1565 | 3135k + 123 | 0 |
-| `model_forward_hard (reversal with its block k times) tokens` | alternating(k) | 2 to 6 | 24289k - 693 | 51071k - 1388 | 3123k + 129 | 0 |
-| `model_forward_hard (indirection with its block k times) tokens` | ones(k) | 2 to 6 | 22736k - 671 | 47857k - 1335 | 3006k + 130 | 0 |
-| `model_forward_hard (indirection with its block k times) tokens` | power(k) | 2 to 6 | 23259k - 755 | 48931k - 1552 | 3045k + 124 | 0 |
-| `model_forward_hard (indirection with its block k times) tokens` | alternating(k) | 2 to 6 | 22740k - 693 | 47861k - 1388 | 3006k + 129 | 0 |
-| `model_generate_hard s period 0 n tokens` | ones(k) | 1 to 8 | 12391k + 261 | - | 2034k + 117 | 0 |
-| `model_generate_hard s period 0 n tokens` | alternating(k) | 1 to 8 | 12383k + 259 | - | 2034k + 116 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | ones(k) | 2 to 6 | 24289k - 670 | 51071k - 1332 | 3123k + 131 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | power(k) | 2 to 6 | 24377k - 765 | 51263k - 1562 | 3135k + 124 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | alternating(k) | 2 to 6 | 24289k - 692 | 51071k - 1385 | 3123k + 130 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | ones(k) | 2 to 6 | 22736k - 670 | 47857k - 1332 | 3006k + 131 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | power(k) | 2 to 6 | 23259k - 754 | 48931k - 1549 | 3045k + 125 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | alternating(k) | 2 to 6 | 22740k - 692 | 47861k - 1385 | 3006k + 130 | 0 |
+| `model_generate_hard s period 0 n tokens` | ones(k) | 1 to 8 | 12319k + 335 | - | 2017k + 136 | 0 |
+| `model_generate_hard s period 0 n tokens` | alternating(k) | 1 to 8 | 12315k + 329 | - | 2017k + 135 | 0 |
 | `token_decode doubling (k × aa)` | ones(k) | 1 to 24 | 67k + 21 | 147k + 81 | 5k + 9 | 0 |
 | `token_start doubling (k × a)` | ones(k) | 1 to 24 | 67k + 19 | 142k + 74 | 8k + 5 | 0 |
 | `token_start characters (k × é)` | ones(k) | 1 to 24 | 200k - 7 | 413k + 37 | 17k + 9 | 0 |

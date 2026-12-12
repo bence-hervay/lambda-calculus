@@ -213,7 +213,7 @@ fn the_fold_over_the_blocks_costs_a_few_beta_steps_a_block() {
     // block after the first because the machine shares the closed
     // `model_block_with model_select_hard 2` the blocks are applied with.
     let per_block: Vec<u64> = extra.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    assert_eq!(extra[0], 19, "the fold's extra cost {extra:?}");
+    assert_eq!(extra[0], 20, "the fold's extra cost {extra:?}");
     assert!(per_block.iter().all(|&steps| (6..=FOLD_PER_BLOCK).contains(&steps)), "{extra:?}");
 }
 

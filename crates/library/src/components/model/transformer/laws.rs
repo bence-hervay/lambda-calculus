@@ -121,7 +121,7 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
         // its first that is not zero, and a sum or a rounding costs a few
         // steps a bit: the terms in b still weigh at these sizes, and the
         // count per b² falls by about a seventh from 14 bits to 20: from
-        // 2 154b² to 2 784b², and to 2 912b² on the machine that shares no
+        // 2 171b² to 2 816b², and to 2 946b² on the machine that shares no
         // closed subterm.
         Law::Growth(growth(
             "model_forward_hard s (dense weights, width 4, b bits) tokens",
@@ -131,8 +131,8 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
             Shape::Bounded { degree: 2, leading: 1_600..=3_200 },
         )),
         // From the third copy of the block on, every copy costs what the
-        // third does: an exact count a block for given tokens, 24 289 to
-        // 24 377 (26 545 on the machine that shares no closed subterm).
+        // third does: an exact count a block for given tokens, which the
+        // closed forms give.
         Law::Growth(growth(
             "model_forward_hard (reversal with its block k times) tokens",
             stacked(transformers, Demonstration::Reversal),
@@ -142,8 +142,8 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
         )),
         // The same, with a count a block that depends on which positions
         // the tokens point at: only the value rows selected are computed,
-        // and the output projection of every position. 22 736 to 23 259
-        // (25 343 on the machine that shares no closed subterm).
+        // and the output projection of every position. The closed forms
+        // give the count a block.
         Law::Growth(growth(
             "model_forward_hard (indirection with its block k times) tokens",
             stacked(transformers, Demonstration::Indirection),
@@ -155,7 +155,7 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
         // both n²: the peak on a machine that collects whenever the heap
         // has doubled, from the start. The activations of a position,
         // prepared once, stay alive while every row of the matrix adds
-        // them up: from 294n² to 341n², and to 371n² on the machine that
+        // them up: from 276n² to 342n², and to 351n² on the machine that
         // shares no closed subterm, stated from a width of 8 as the steps
         // are.
         Law::Growth(Growth {
@@ -169,7 +169,7 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
                 Workload::new(by_width),
                 &DENSE_PATTERNS,
                 8..=10,
-                Shape::Bounded { degree: 2, leading: 240..=420 },
+                Shape::Bounded { degree: 2, leading: 240..=410 },
             )
         }),
     ]

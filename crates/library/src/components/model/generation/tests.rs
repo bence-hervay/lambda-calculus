@@ -250,10 +250,52 @@ fn a_step_of_the_loop_costs_one_step_and_about_half_a_pass() {
         .apply_to(std::array::from_fn(|_| window[0].clone()), store);
     let step = beta_steps(&library, step.term().term());
     let pass = beta_steps(&library, pass.term().term());
-    // The step on its own also applies the model to its scale, which the
-    // loop does once for all steps.
-    assert!(slope <= step && step - slope < 100, "a step in the loop {slope}, alone {step}");
+    // The step on its own also makes what the loop makes once for all
+    // steps: the model applied to its scale and to its weights, with the
+    // trie of its embedding. That is under a fiftieth of a step.
+    assert!(
+        slope <= step && 50 * (step - slope) < step,
+        "a step in the loop {slope}, alone {step}"
+    );
     assert!(2 * slope > pass && 3 * slope < 2 * pass, "a step {slope}, a pass {pass}");
+}
+
+#[test]
+fn the_model_is_applied_to_its_weights_once_a_generation() {
+    // `model_generate forward …` against `model_generate (λw t. forward w
+    // t) …`: taken apart, the forward pass is applied to its weights at
+    // every step and makes the trie of its embedding every time. From the
+    // prompt 3 3 3 3 every step costs the same, so what the generation
+    // saves grows by the same amount a step.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let generate = library.lookup("model_generate").expect("the model family is loaded");
+    let forward = library.lookup("model_forward_causal_hard").expect("the model family is loaded");
+    let apart =
+        library.parse("λforward weights tokens. forward weights tokens").expect("it parses");
+    let mut saved = Vec::new();
+    for steps in [2_u64, 4, 6] {
+        let store = library.store_mut();
+        let scale = Church::encode(&SCALE, store).term();
+        let weights = Transformer::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 4>::encode(
+            &Demonstration::Period.weights(),
+            store,
+        )
+        .term();
+        let pad = Binary::encode(&Natural::from(0_u64), store).term();
+        let count = Church::encode(&steps, store).term();
+        let prompt = <List<Binary>>::encode(&naturals([3, 3, 3, 3]), store).term();
+        let once = store.app(forward, scale);
+        let every_step = store.app(apart, once);
+        let [once, every_step] = [once, every_step]
+            .map(|forward| store.app_many(generate, [forward, weights, pad, count, prompt]));
+        assert_eq!(
+            library.normalize(once, FUEL).map(|normal| normal.term),
+            library.normalize(every_step, FUEL).map(|normal| normal.term)
+        );
+        saved.push(beta_steps(&library, every_step) - beta_steps(&library, once));
+    }
+    let [two, four, six] = saved[..] else { unreachable!("three counts") };
+    assert!(two > 0 && four - two == six - four && four - two > 0, "saved {saved:?}");
 }
 
 #[test]

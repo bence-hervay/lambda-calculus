@@ -23,11 +23,14 @@ _model_blocks = λattend s. fix (λself blocks sequence.
     blocks sequence (λblock rest. self rest (_model_block_by attend s block sequence)))
 
 -- The whole model, `λw. w embedding positions blocks unembedding`, from a
--- sequence of tokens to the token chosen at every position.
-_model_forward_by = λattend s weights tokens.
+-- sequence of tokens to the token chosen at every position. Applied to its
+-- weights alone, it makes what it keeps for every sequence, the trie of
+-- the embedding, and nothing that grows with the other weights: a matrix
+-- is read again by every pass.
+_model_forward_by = λattend s weights.
     weights (λembedding positions blocks unembedding.
-    model_unembed unembedding
-        (_model_blocks attend s blocks (model_embed embedding positions tokens)))
+    (λembed tokens. model_unembed unembedding (_model_blocks attend s blocks (embed tokens)))
+    (model_embed embedding positions))
 
 -- The model, every position choosing among all of them by `select`.
 model_forward_with = λselect. _model_forward_by (model_attend_with select)

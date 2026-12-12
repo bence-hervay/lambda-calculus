@@ -9,9 +9,11 @@ _model_zero_row = λrow. map (λx. integer_zero) row
 -- Every token's row of the table plus the row of its position. The table
 -- is read as a trie, so a token costs a step a bit of its number and not
 -- one a row before it; a token past the end of the table has the zero row
--- and is its position alone.
-model_embed = λtable positions tokens.
-    (λrows. zip_with (λtoken position. fixed_vector_add (trie_get token rows) position)
+-- and is its position alone. The trie is made before the tokens are asked
+-- for, so that the embedding of a table, kept and applied to many
+-- sequences, makes it once.
+model_embed = λtable positions.
+    (λrows tokens. zip_with (λtoken position. fixed_vector_add (trie_get token rows) position)
         tokens positions)
     (trie_from_rows (positions nil (λfirst rest. _model_zero_row first)) table)
 

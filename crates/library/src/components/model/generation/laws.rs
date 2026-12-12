@@ -81,8 +81,7 @@ pub(super) fn laws(generation: &Generation) -> Vec<Law> {
         )),
         // Every step from a full window of one token costs the same: n
         // steps are n times one, with no cache of keys and values to make
-        // a later step cheaper: 13 629 to 13 637 a step (14 562 on the
-        // machine that shares no closed subterm).
+        // a later step cheaper. The closed forms give the count a step.
         Law::Growth(growth(
             "model_generate_hard s period 0 n tokens",
             period_steps(generation),

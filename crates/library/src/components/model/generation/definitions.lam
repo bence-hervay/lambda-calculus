@@ -30,14 +30,16 @@ _model_chosen = fix (λself chosen window outputs.
 -- One step of `forward`, a model applied to its scale: the window cut to
 -- its last T tokens and padded to T, the token chosen at the last of them
 -- appended, and the last T kept. An empty window has nothing to continue
--- and stays empty.
-model_generate_step = λforward weights pad window.
+-- and stays empty. The model applied to its weights is made before the
+-- window is asked for, so that every step of a generation uses the same.
+model_generate_step = λforward weights pad.
     weights (λembedding positions blocks unembedding.
-    (λwindow. window nil (λtoken rest.
+    (λmodel window. (λwindow. window nil (λtoken rest.
         _model_last positions (append window (cons
-            (_model_chosen pad window (forward weights (_model_padded pad positions window)))
+            (_model_chosen pad window (model (_model_padded pad positions window)))
             nil))))
-    (_model_last positions window))
+        (_model_last positions window))
+    (forward weights))
 
 -- `steps` steps from the last T tokens of the prompt. Every window is
 -- evaluated in full before the next step reads it, so that a step leaves

@@ -80,8 +80,14 @@
 //! every token moves to a position with another positional row, and
 //! nothing computed before still holds: with absolute positions and a
 //! sliding window there is nothing to cache, and a step costs what the
-//! law says. The other item is the weights: every step makes multipliers
-//! of them again, as the forward pass is applied to them afresh.
+//! law says. The other item is the weights. The forward pass is applied
+//! to them once for the whole generation, and keeps what grows with the
+//! vocabulary and not with the other weights, the trie of the embedding;
+//! a pair of the group's laws states what making it at every step would
+//! cost. Every pass makes the multipliers of its matrices again, on
+//! purpose: kept, they would hold more than ten objects of the heap a
+//! weight, several times what the weights take in the term, which a model
+//! of many weights cannot afford.
 //!
 //! What lost: the lazy [`loop_repeat`](crate::Loops::loop_repeat), which
 //! costs about a hundredth less work but evaluates no window until the
