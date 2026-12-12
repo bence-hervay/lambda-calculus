@@ -11,7 +11,7 @@
 //! | `diagram`  | `lambda diagram` | one picture of one term                              |
 //! | `frames`   | `lambda frames`  | one picture per step of a reduction                  |
 //! | `measure`  | `lambda measure` | sizes of a term, and costs of reducing it            |
-//! | `library`  | `lambda library` | the catalogue, a component, the cost table           |
+//! | `library`  | `lambda library` | the catalogue, a component, the costs and their laws |
 //! | `corpus`   | `lambda corpus`  | the suites, and an engine checked against them       |
 
 pub mod convert;

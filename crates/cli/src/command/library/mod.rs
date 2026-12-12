@@ -3,18 +3,20 @@
 //! | file       | command                | what it does                               |
 //! |------------|------------------------|--------------------------------------------|
 //! | `list.rs`  | `lambda library list`  | every component with its type and its size |
-//! | `show.rs`  | `lambda library show`  | one component as a term                    |
+//! | `show.rs`  | `lambda library show`  | one component as a term, spliced or linked |
 //! | `draw.rs`  | `lambda library draw`  | one component as a diagram                 |
 //! | `costs.rs` | `lambda library costs` | measured costs of arithmetic               |
+//! | `laws.rs`  | `lambda library laws`  | the laws the costs are held to             |
 
 mod costs;
 mod draw;
+mod laws;
 mod list;
 mod show;
 
 use clap::{Args, Subcommand};
 use lambda_library::{Catalogue, Library};
-use lambda_term::{TermId, TermStore};
+use lambda_term::TermId;
 
 use crate::error::Error;
 use crate::help::wrap;
@@ -57,6 +59,9 @@ pub enum Command {
     /// Measure what arithmetic costs on Church and on binary numerals
     #[command(long_about = costs::description())]
     Costs(costs::Arguments),
+    /// List the laws that the costs of the components are held to
+    #[command(long_about = laws::description())]
+    Laws(laws::Arguments),
 }
 
 /// Carries out `lambda library`.
@@ -70,6 +75,7 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
         Command::Show(arguments) => show::run(arguments, streams),
         Command::Draw(arguments) => draw::run(arguments, streams),
         Command::Costs(arguments) => costs::run(arguments, streams),
+        Command::Laws(arguments) => laws::run(arguments, streams),
     }
 }
 
@@ -78,10 +84,11 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
 /// # Errors
 ///
 /// Fails if the library has no component of that name.
-fn component(name: &str) -> Result<(TermStore, TermId), Error> {
+fn component(name: &str) -> Result<(Library, TermId), Error> {
     let (library, components) = Library::standard();
-    match Catalogue::new(&library, &components).entry(name) {
-        Some(entry) => Ok((library.store().clone(), entry.term)),
+    let term = Catalogue::new(&library, &components).entry(name).map(|entry| entry.term);
+    match term {
+        Some(term) => Ok((library, term)),
         None => Err(Error::UnknownComponent(name.to_owned())),
     }
 }

@@ -56,8 +56,8 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
     let output = arguments.output.as_deref();
     // What is wrong with the options is said before the library is built.
     let rendering = arguments.picture.rendering_for(output)?;
-    let (store, term) = component(&arguments.name)?;
+    let (library, term) = component(&arguments.name)?;
     let mut layouter = Layouter::new(arguments.picture.style);
-    diagram::draw(&mut layouter, &store, term, rendering, output, streams)?;
+    diagram::draw(&mut layouter, library.store(), term, rendering, output, streams)?;
     Ok(ExitStatus::Success)
 }

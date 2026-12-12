@@ -60,6 +60,7 @@ fn the_subcommands_are_the_ones_the_documentation_names() {
             "library show",
             "library draw",
             "library costs",
+            "library laws",
             "corpus",
             "corpus list",
             "corpus run"

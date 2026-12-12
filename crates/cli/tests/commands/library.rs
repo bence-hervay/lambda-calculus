@@ -1,19 +1,20 @@
 //! `lambda library`.
 
 use lambda_cli::ExitStatus;
+use lambda_library::Library;
 
 use crate::support::{Scratch, lambda, output, refusal, usage_error};
+
+/// The cells of a line of a table: what lies between runs of two spaces or
+/// more.
+fn columns(line: &str) -> Vec<String> {
+    line.split("  ").filter(|cell| !cell.is_empty()).map(|cell| cell.trim().to_owned()).collect()
+}
 
 #[test]
 fn the_list_has_every_component_with_its_type_and_its_sizes() {
     let list = output(&["library", "list"]);
     let lines: Vec<&str> = list.lines().collect();
-    let columns = |line: &str| -> Vec<String> {
-        line.split("  ")
-            .filter(|cell| !cell.is_empty())
-            .map(|cell| cell.trim().to_owned())
-            .collect()
-    };
     assert_eq!(
         columns(lines[0]),
         ["group", "name", "type", "tree nodes", "graph nodes", "blc bits"]
@@ -72,6 +73,27 @@ fn a_component_is_shown_as_a_term_in_any_format() {
     // What is shown is what the name stands for in named text.
     assert_eq!(
         output(&["convert", "--library", "church_add"]),
+        output(&["library", "show", "church_add"])
+    );
+}
+
+#[test]
+fn a_linked_component_binds_what_it_uses_once_and_means_the_same() {
+    let show = |arguments: &[&str]| {
+        let words: Vec<&str> = ["library", "show", "church_equal"]
+            .into_iter()
+            .chain(arguments.iter().copied())
+            .collect();
+        output(&words)
+    };
+    let (spliced, linked) = (show(&[]), show(&["--linked"]));
+    assert!(linked.starts_with("(λa"), "the uses are bound around the term: {linked}");
+    assert!(linked.len() < spliced.len(), "{linked}");
+    assert!(show(&["--linked", "--to", "blc"]).len() < show(&["--to", "blc"]).len());
+    assert_eq!(output(&["reduce", linked.trim_end()]), output(&["reduce", spliced.trim_end()]));
+    // A component that uses no other is written as it is.
+    assert_eq!(
+        output(&["library", "show", "church_add", "--linked"]),
         output(&["library", "show", "church_add"])
     );
 }
@@ -172,6 +194,24 @@ fn the_cost_table_compares_the_numerals() {
     ));
     assert_eq!(json.matches("\"operation\": ").count(), lines.len() - 1);
     assert!(json.contains("\"normal_order_beta_steps\": null,"), "a dash in text is null in JSON");
+}
+
+#[test]
+fn the_laws_are_those_the_library_states_in_its_order() {
+    let (_, components) = Library::standard();
+    let names: Vec<String> = components.laws().iter().map(|law| law.name.to_string()).collect();
+    let rows: Vec<Vec<String>> = output(&["library", "laws"]).lines().map(columns).collect();
+    assert_eq!(rows[0], ["name", "kind", "inputs", "least size", "greatest size", "statement"]);
+    let listed: Vec<&String> = rows[1..].iter().map(|row| &row[0]).collect();
+    assert_eq!(listed, names.iter().collect::<Vec<_>>());
+    for row in &rows[1..] {
+        assert_eq!((row.len(), row[1].as_str()), (6, "growth"), "{row:?}");
+    }
+    // A law on random inputs says which patterns bound its costs.
+    assert!(rows.iter().any(|row| row[5] == "between power(k) and ones(k)"), "{rows:?}");
+    let json = output(&["library", "laws", "--json"]);
+    assert_eq!(json.matches("\"name\": ").count(), names.len());
+    assert!(json.contains("\n    \"least_size\": 2,\n    \"greatest_size\": 24,\n"), "{json}");
 }
 
 #[test]

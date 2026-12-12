@@ -12,7 +12,14 @@ use crate::term::{FreeVariables, OutputArguments};
 /// What `lambda library show --help` says the command is for.
 #[must_use]
 pub fn description() -> String {
-    wrap("Write one component of the standard library as a term, in any format.")
+    wrap(
+        "Write one component of the standard library as a term, in any format.\n\n\
+         A component that uses others has their terms spliced in wherever it mentions \
+         them: it is what its name stands for in named text with --library. With \
+         --linked, a definition that occurs more than once is written once instead, \
+         bound by a lambda around the term: (λd. term) definition. The linked term has \
+         the same normal form and is often much shorter.",
+    )
 }
 
 /// The command line of `lambda library show`.
@@ -24,6 +31,10 @@ pub struct Arguments {
     /// The name of the component, as `lambda library list` shows it
     #[arg(value_name = "NAME")]
     pub name: String,
+
+    /// Bind the definitions it uses by lambdas around it instead of splicing them in
+    #[arg(long)]
+    pub linked: bool,
 
     /// How and where the term is written.
     #[command(flatten)]
@@ -39,11 +50,16 @@ pub struct Arguments {
 pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
     // The components are closed terms.
     let notation = arguments.output.notation(&FreeVariables::default())?;
-    let (store, term) = component(&arguments.name)?;
+    let (mut library, term) = component(&arguments.name)?;
+    let term = match arguments.linked {
+        true => library.link(term).expect("the definitions of a library are closed terms").term,
+        false => term,
+    };
+    let store = library.store();
     // A term over its limit is refused before the file is touched.
-    notation.check(&store, term)?;
+    notation.check(store, term)?;
     let mut destination = Destination::open(arguments.output.output.as_deref(), streams.output)?;
-    notation.write_line(&store, term, &mut destination)?;
+    notation.write_line(store, term, &mut destination)?;
     destination.finish()?;
     Ok(ExitStatus::Success)
 }
