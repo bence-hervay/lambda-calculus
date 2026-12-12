@@ -173,6 +173,59 @@ with each definition it uses bound once by a λ instead of copied in:
 engine against terms with known normal forms (289 written for this repository
 and 1,197 taken from elsewhere; see [corpus/README.md](corpus/README.md)).
 
+### Programs
+
+The library has a small imperative language (variables that hold numbers,
+assignment, `if`, `while`, blocks that can be left early). A program runs
+natively, and compiles to one closed lambda term that reduces to the store
+the program ends with:
+
+```console
+$ cat gcd.imp
+variables a, b, t
+
+while b != 0 {
+    t := a % b
+    a := b
+    b := t
+}
+
+$ lambda program run gcd.imp a=1071 b=462
+a  21
+b  0
+t  0
+
+run natively
+  step limit   10000000
+  outcome      finished
+  steps        13
+  assignments  9
+  tests        4
+  leaves       0
+
+run as a term
+  assignment         strict
+  fuel               10000000
+  outcome            finished
+  beta steps         2379
+  instructions       5109
+  thunks created     612
+  thunks forced      317
+  collections        0
+  peak survivors     0
+  peak heap objects  3621
+```
+
+`program run` refuses to answer if the two stores differ. `--numbers integer`
+gives the variables signs, `--assignment lazy` leaves a value unevaluated
+until it is read, and `--only native` or `--only term` runs one of the two.
+`program print` writes a program back as the library writes programs, and
+`program term` writes the compiled term (with `--applied a=1071 b=462`, the
+term applied to its starting store: 1,863 nodes and 4,584 bits of binary
+lambda calculus here) in any format, for the other commands to reduce, measure or draw. The
+library's own programs are in
+[crates/library/src/components/control/imperative/programs](crates/library/src/components/control/imperative/programs).
+
 ### Exit status
 
 | status | meaning |
@@ -182,7 +235,7 @@ and 1,197 taken from elsewhere; see [corpus/README.md](corpus/README.md)).
 | 2 | the command line was wrong |
 | 3 | a reduction stopped before it finished |
 | 4 | a file or stream could not be read or written |
-| 5 | a self-test failed: a case of the corpus, or a measurement of the library |
+| 5 | a self-test failed: a case of the corpus, a measurement of the library, or a program whose two runs disagree |
 
 ## The crates
 
@@ -212,7 +265,7 @@ The component library holds closed lambda terms with types, in families:
 | `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts |
 | `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product over naturals, integers and fixed point; tries, tables keyed by binary numerals |
 | `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
-| `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict; statements with sequence, `if` and `while`; blocks that can be left early; stores of variables; a small imperative language over them, compiled to one term and checked against a native interpreter; a counter machine and a stack machine, as threaded code and as instruction lists |
+| `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict; statements with sequence, `if` and `while`; blocks that can be left early; stores of variables; a small imperative language over them, written as text, compiled to one term and checked against a native interpreter; a counter machine and a stack machine, as threaded code and as instruction lists |
 | `model`     | a transformer as one term: embedding through a trie, linear maps, rectifier, residual sums, unembedding by argmax; heads of attention with a hard or a normalised rule; a model of any number of blocks whose weights are one value, and two with weights written by hand (reversal, indirection) |
 
 Each component is defined in a `.lam` file next to a native reference it is
