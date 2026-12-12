@@ -339,16 +339,25 @@ John Tromp's `nf`, a normaliser in C that is not part of this repository
 (`--nf <path>`), on the same terms with the normal forms compared.
 
 Measured that way on 12 December 2026, on one processor of a rented machine
-with nothing else running (Xeon Platinum 8581C, commit 067efe4):
+with nothing else running (Xeon Platinum 8581C, commit 89de72d):
 
-| workload                 | beta-steps  |   time | million beta-steps/s | time of `nf` | machine / `nf` |
-|--------------------------|------------:|-------:|---------------------:|-------------:|---------------:|
-| loop/flip 1000000        |   4,111,129 |  29 ms |                  142 |        27 ms |           1.07 |
-| church/fibonacci 18      |   5,740,874 |  39 ms |                  148 |        31 ms |           1.25 |
-| church/factorial 8       |   6,548,165 |  51 ms |                  128 |      crashes |                |
-| scott/fibonacci 23       |   2,504,823 |  22 ms |                  116 |        57 ms |           0.38 |
-| scott/list-sum 400       | 128,652,540 | 693 ms |                  186 |       964 ms |           0.72 |
-| read-back/power-of-two 20 |  1,048,611 | 100 ms |                   11 |       790 ms |           0.13 |
+| workload                  | beta-steps  |   time | million beta-steps/s | time of `nf` | machine / `nf` |
+|---------------------------|------------:|-------:|---------------------:|-------------:|---------------:|
+| loop/flip 1000000         |   4,111,129 |  30 ms |                  139 |        27 ms |           1.10 |
+| church/fibonacci 18       |   5,740,874 |  41 ms |                  141 |        31 ms |           1.33 |
+| church/factorial 8        |   6,548,165 |  52 ms |                  125 |      crashes |                |
+| scott/fibonacci 23        |   2,504,823 |  19 ms |                  129 |        58 ms |           0.39 |
+| scott/list-sum 400        | 128,652,540 | 743 ms |                  173 |       958 ms |           0.77 |
+| read-back/power-of-two 20 |   1,048,611 |  97 ms |                   11 |       790 ms |           0.12 |
+| model/reversal 40         |   1,215,566 |   9 ms |                  131 |              |                |
+| model/generate 150        |   1,943,906 |  13 ms |                  153 |              |                |
+| model/dense 10            |   1,104,831 |  11 ms |                  103 |              |                |
+
+The `model` rows are the library's transformer: forty passes of the reversing
+model, 150 steps of generation, and one pass of a block of width 10 with
+dense random weights, which is the one that behaves like a trained model:
+its arithmetic branches on bits nobody arranged, and it runs a quarter slower
+for it.
 
 Below 1 the machine is the faster of the two. `nf` is a combinator machine
 and its steps are not beta-steps, so only the times compare; its time for
