@@ -6,9 +6,9 @@ mod instruction;
 
 use lambda_term::TermId;
 
+pub(crate) use self::compile::Compiler;
 #[cfg(test)]
 pub(crate) use self::compile::compile;
-pub(crate) use self::compile::compile_into;
 pub(crate) use self::free_variables::{FreeVariableTable, FreeVariables};
 pub(crate) use self::instruction::{CodeId, GlobalId, Head, HeadKind, Instruction};
 

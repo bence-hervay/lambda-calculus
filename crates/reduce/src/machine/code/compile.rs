@@ -49,27 +49,50 @@ pub(crate) fn compile(
     limit: u32,
 ) -> Result<(Code, CodeId), MachineError> {
     let mut code = Code::default();
-    let entry = compile_into(&mut code, store, root, share_closed_subterms, limit)?;
+    let entry =
+        Compiler::default().compile_into(&mut code, store, root, share_closed_subterms, limit)?;
     Ok((code, entry))
 }
 
-/// [`compile`], into `code`: whatever program it held is replaced, and the
-/// memory it took is used for the new one. Returns the entry point.
-///
-/// # Errors
-///
-/// Those of [`compile`]. `code` is then left holding part of a program,
-/// which must not be run.
-pub(crate) fn compile_into(
+/// Compiles one program after another, keeping the memory of its table of
+/// the subterms compiled so far, which is emptied before every program.
+#[derive(Default)]
+pub(crate) struct Compiler {
+    compiled: FoldMemo<Compiled>,
+}
+
+impl Compiler {
+    /// [`compile`], into `code`: whatever program it held is replaced, and
+    /// the memory it took is used for the new one. Returns the entry point.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`compile`]. `code` is then left holding part of a
+    /// program, which must not be run.
+    pub(crate) fn compile_into(
+        &mut self,
+        code: &mut Code,
+        store: &TermStore,
+        root: TermId,
+        share_closed_subterms: bool,
+        limit: u32,
+    ) -> Result<CodeId, MachineError> {
+        self.compiled.clear();
+        compile_with(code, &mut self.compiled, store, root, share_closed_subterms, limit)
+    }
+}
+
+/// [`Compiler::compile_into`], with the table `memo`, which is empty.
+fn compile_with(
     code: &mut Code,
+    memo: &mut FoldMemo<Compiled>,
     store: &TermStore,
     root: TermId,
     share_closed_subterms: bool,
     limit: u32,
 ) -> Result<CodeId, MachineError> {
     code.clear();
-    let mut memo: FoldMemo<Compiled> = FoldMemo::default();
-    let entry = fold(store, root, &mut memo, |term, folded| {
+    let entry = fold(store, root, memo, |term, folded| {
         let shared_application =
             matches!(folded, Folded::App(..)) && share_closed_subterms && store.is_closed(term);
         let needed = if shared_application { 2 } else { 1 };

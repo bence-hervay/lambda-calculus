@@ -65,7 +65,7 @@ use lambda_term::operations::Shifter;
 use lambda_term::{Depth, Index, StoreId, TermId, TermStore};
 
 use self::capacity::Capacity;
-use self::code::{Code, CodeId, FreeVariableTable, GlobalId};
+use self::code::{Code, CodeId, Compiler, FreeVariableTable, GlobalId};
 use self::collection::Tracing;
 pub use self::error::MachineError;
 use self::frame::Frame;
@@ -98,6 +98,8 @@ pub struct Machine {
     /// The store the term came from, in which the normal form is built.
     store: StoreId,
     code: Code,
+    /// What compiling a term keeps for the next.
+    compiler: Compiler,
     heap: Heap,
     stack: Vec<Frame>,
     control: Control,
@@ -168,6 +170,7 @@ impl Machine {
         let mut machine = Self {
             store: store.identity(),
             code: Code::default(),
+            compiler: Compiler::default(),
             heap: Heap::new(),
             stack: Vec::new(),
             // Set by `load`, like everything that is about the term.
@@ -213,7 +216,7 @@ impl Machine {
                 limit: Depth::new(self.capacity.levels),
             });
         }
-        let entry = code::compile_into(
+        let entry = self.compiler.compile_into(
             &mut self.code,
             store,
             term,
@@ -225,6 +228,8 @@ impl Machine {
         let Self {
             store: identity,
             code,
+            // Empties its table itself.
+            compiler: _,
             heap,
             stack,
             control,
