@@ -2,17 +2,14 @@
 //!
 //! | file       | command              | what it does                                    |
 //! |------------|----------------------|-------------------------------------------------|
-//! | `suite.rs` |                      | the suites of `lambda-corpus` under one roof    |
 //! | `list.rs`  | `lambda corpus list` | the suites and how many cases each has          |
 //! | `run.rs`   | `lambda corpus run`  | an engine checked against the cases of suites   |
 
 mod list;
 mod run;
-mod suite;
 
 use clap::{Args, Subcommand};
 
-pub use self::suite::Suite;
 use crate::error::Error;
 use crate::help::wrap;
 use crate::status::ExitStatus;

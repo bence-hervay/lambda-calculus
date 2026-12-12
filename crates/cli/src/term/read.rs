@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use clap::Args;
-use lambda_syntax::blc::{self, BitPosition, Bits, DecodeError, DecodeErrorKind, DecodeOptions};
+use lambda_syntax::blc::{self, Bits, DecodeError, DecodeErrorKind, DecodeOptions};
 use lambda_syntax::{de_bruijn, named};
 use lambda_term::{TermId, TermStore};
 
@@ -157,12 +157,7 @@ fn parse(
     if shape == Shape::BitBytes {
         let bits = Bits::from_bytes(&bytes);
         return decode(&bits, Padding::Allowed, &mut workspace.store, &options).map_err(|error| {
-            Error::Source(Box::new(InSource {
-                origin,
-                text: None,
-                error: error.into(),
-                offset: None,
-            }))
+            Error::Source(Box::new(InSource { origin, text: None, error: error.into() }))
         });
     }
     let text = match String::from_utf8(bytes) {
@@ -171,27 +166,25 @@ fn parse(
             return Err(Error::NotText { origin, offset: error.utf8_error().valid_up_to() });
         }
     };
-    let parsed: Result<TermId, (lambda_syntax::Error, Option<usize>)> = match shape {
+    let parsed: Result<TermId, lambda_syntax::Error> = match shape {
         Shape::Named => {
             let names = free.names();
             let (store, definitions) = workspace.parts();
             let options = named::ParseOptions { free_variables: &names, definitions };
-            named::parse_with(&text, store, &options).map_err(|error| (error.into(), None))
+            named::parse_with(&text, store, &options).map_err(Into::into)
         }
         Shape::DeBruijn(base) => {
             let options = de_bruijn::ParseOptions { base, free_depth: free.depth() };
-            de_bruijn::parse_with(&text, &mut workspace.store, &options)
-                .map_err(|error| (error.into(), None))
+            de_bruijn::parse_with(&text, &mut workspace.store, &options).map_err(Into::into)
         }
         Shape::BitText | Shape::BitBytes => match Bits::from_text(&text) {
-            Ok(bits) => decode(&bits, Padding::Refused, &mut workspace.store, &options)
-                .map_err(|error| (error.into(), Some(offset_of_bit(&text, error.position)))),
-            Err(error) => Err((error.into(), None)),
+            Ok(bits) => {
+                decode(&bits, Padding::Refused, &mut workspace.store, &options).map_err(Into::into)
+            }
+            Err(error) => Err(error.into()),
         },
     };
-    parsed.map_err(|(error, offset)| {
-        Error::Source(Box::new(InSource { origin, text: Some(text), error, offset }))
-    })
+    parsed.map_err(|error| Error::Source(Box::new(InSource { origin, text: Some(text), error })))
 }
 
 /// Whether zero bits may follow a term to fill its last byte.
@@ -228,36 +221,11 @@ fn decode(
     }
 }
 
-/// The byte of `text` at which its bit at `position` is written: the place
-/// to point at for a problem the decoder counts in bits. A position past
-/// the last bit is where the next bit would have been written.
-fn offset_of_bit(text: &str, position: BitPosition) -> usize {
-    let position = usize::try_from(position.get()).unwrap_or(usize::MAX);
-    text.bytes()
-        .enumerate()
-        .filter(|(_, byte)| matches!(byte, b'0' | b'1'))
-        .nth(position)
-        .map_or(text.trim_end().len(), |(offset, _)| offset)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use lambda_syntax::blc::BitPosition;
 
-    #[test]
-    fn a_bit_is_found_among_the_white_space_around_it() {
-        let text = "00 10\n 0110\n";
-        let offset = |bit: u64| offset_of_bit(text, BitPosition::new(bit));
-        assert_eq!(offset(0), 0);
-        assert_eq!(offset(2), 3);
-        assert_eq!(offset(4), 7);
-        assert_eq!(offset(7), 10);
-        // One past the last bit: where the text ends, not its final line feed.
-        assert_eq!(offset(8), 11);
-        assert_eq!(offset(800), 11);
-        assert_eq!(offset(u64::MAX), 11);
-        assert_eq!(offset_of_bit("", BitPosition::START), 0);
-    }
+    use super::*;
 
     #[test]
     fn padding_is_at_most_seven_zero_bits_and_only_for_packed_bits() {

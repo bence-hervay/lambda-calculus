@@ -1,11 +1,10 @@
 //! `lambda corpus run`: an engine checked against the cases of suites.
 
 use clap::Args;
-use lambda_corpus::{Case, Decoded, Expectation};
+use lambda_corpus::{Case, Decoded, Expectation, SUITES, Suite};
 use lambda_term::TermStore;
 use lambda_term::option::named_option;
 
-use super::suite::Suite;
 use crate::engine::{Ending, Engine, EngineArguments, Task};
 use crate::error::Error;
 use crate::help::{with_default, wrap};
@@ -157,9 +156,9 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
              one: choose a strategy that reduces everywhere"
         )));
     }
-    let suites: Vec<Suite> = match arguments.suites.as_slice() {
-        [] => Suite::all(),
-        names => names.iter().map(|name| Suite::named(name)).collect::<Result<_, _>>()?,
+    let suites: Vec<&Suite> = match arguments.suites.as_slice() {
+        [] => SUITES.iter().collect(),
+        names => names.iter().map(|name| suite(name)).collect::<Result<_, _>>()?,
     };
     let tasks = Tasks {
         normal_form: Task::new(selection, arguments.fuel),
@@ -171,7 +170,7 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
     let mut total = Tally::default();
     for suite in suites {
         let mut tally = Tally::default();
-        for case in suite.cases()? {
+        for case in suite.cases() {
             let case = case?;
             let (verdict, beta_steps) = judge(&case, &tasks)?;
             tally.count(verdict);
@@ -226,6 +225,18 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
         ExitStatus::Unfinished
     } else {
         ExitStatus::Success
+    })
+}
+
+/// The suite with the given name.
+///
+/// # Errors
+///
+/// Fails, listing the names there are, if no suite has that name.
+fn suite(name: &str) -> Result<&'static Suite, Error> {
+    Suite::named(name).ok_or_else(|| Error::UnknownSuite {
+        given: name.to_owned(),
+        known: SUITES.iter().map(Suite::name).collect(),
     })
 }
 
@@ -331,6 +342,16 @@ mod tests {
         // With the fuel of a divergence test it is seen to run that long.
         let source = "case growing\nterm (λx. x x x) (λx. x x x)\ndiverges\n";
         assert_eq!(verdict(source, Selection::Specification), (Verdict::Passed, Some(50)));
+    }
+
+    #[test]
+    fn an_unknown_suite_is_answered_with_the_names_there_are() {
+        assert_eq!(suite("booleans").map(Suite::name).ok(), Some("booleans"));
+        let error = suite("numbers").unwrap_err();
+        assert_eq!(error.status(), ExitStatus::Refused);
+        let message = error.to_string();
+        assert!(message.starts_with("the corpus has no suite `numbers`: expected combinators, "));
+        assert!(message.ends_with(" or strong-reduction-tests"), "{message}");
     }
 
     #[test]

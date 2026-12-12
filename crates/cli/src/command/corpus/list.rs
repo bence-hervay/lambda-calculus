@@ -1,8 +1,8 @@
 //! `lambda corpus list`: the suites and how many cases each has.
 
 use clap::Args;
+use lambda_corpus::SUITES;
 
-use super::suite::Suite;
 use crate::error::Error;
 use crate::help::wrap;
 use crate::report::{JsonWriter, Table, Value};
@@ -32,11 +32,11 @@ pub struct Arguments {
 ///
 /// # Errors
 ///
-/// Fails if a suite does not read, or if the list cannot be written.
+/// Fails if the list cannot be written.
 pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
     let mut table = Table::new(["suite", "cases"]);
-    for suite in Suite::all() {
-        table.push([Value::text(suite.name()), Value::size(suite.case_count()?)]);
+    for suite in &SUITES {
+        table.push([Value::text(suite.name()), Value::size(suite.case_count())]);
     }
     if arguments.json {
         table.write_json(&mut JsonWriter::new(&mut *streams.output))?;

@@ -16,8 +16,6 @@
 use std::fmt;
 use std::io;
 
-use lambda_corpus::external::pairs::PairsError;
-use lambda_corpus::text::ReadError;
 use lambda_diagram::{BitmapError, ExportError, LayoutError};
 use lambda_library::cost::CostError;
 use lambda_syntax::blc::{DecodeError, EncodingTooLong, InvalidBitCharacter};
@@ -97,17 +95,9 @@ pub enum Error {
     },
     /// The cost table of the library could not be measured.
     Cost(CostError),
-    /// A hand-written collection of the corpus is malformed.
-    CorpusText {
-        /// The name of the collection.
-        suite: &'static str,
-        /// The problem, shown in its line.
-        rendered: String,
-    },
-    /// A line of an external suite of the corpus is malformed.
-    CorpusPairs(PairsError),
-    /// A case of the corpus does not decode into terms.
-    CorpusCase(lambda_corpus::DecodeError),
+    /// A suite of the corpus, which is built into the command, does not
+    /// read, or one of its cases does not decode into terms.
+    Corpus(lambda_corpus::Error),
 }
 
 /// A refusal by lambda-syntax together with the text it is about.
@@ -119,9 +109,6 @@ pub struct InSource {
     pub text: Option<String>,
     /// What is wrong with it.
     pub error: lambda_syntax::Error,
-    /// The byte of the text at which a problem counted in bits lies, if
-    /// that was worked out.
-    pub offset: Option<usize>,
 }
 
 impl Error {
@@ -157,10 +144,7 @@ impl Error {
                 ) => ExitStatus::Refused,
             },
             Self::Frame { error, .. } => error.status(),
-            Self::Cost(_)
-            | Self::CorpusText { .. }
-            | Self::CorpusPairs(_)
-            | Self::CorpusCase(_) => ExitStatus::CheckFailed,
+            Self::Cost(_) | Self::Corpus(_) => ExitStatus::CheckFailed,
         }
     }
 
@@ -224,18 +208,14 @@ impl fmt::Display for Error {
                 write_alternatives(formatter, known)
             }
             Self::Cost(error) => write!(formatter, "the cost table could not be measured: {error}"),
-            Self::CorpusText { suite, rendered } => {
-                write!(formatter, "the corpus is damaged: {suite}:{rendered}")
-            }
-            Self::CorpusPairs(error) => write!(formatter, "the corpus is damaged: {error}"),
-            Self::CorpusCase(error) => write!(formatter, "the corpus is damaged: {error}"),
+            Self::Corpus(error) => write!(formatter, "the corpus is damaged: {error}"),
         }
     }
 }
 
 impl fmt::Display for InSource {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { origin, text, error, offset } = self;
+        let Self { origin, text, error } = self;
         write!(formatter, "{origin}:")?;
         match (error, text) {
             // The location, the message and the line, as the parser shows them.
@@ -247,27 +227,15 @@ impl fmt::Display for InSource {
             }
             // The decoder counts in bits; the place is shown where the bit
             // is written.
-            (lambda_syntax::Error::Decode(error), Some(text)) => match offset {
-                Some(offset) => {
-                    let span = span_of_bit(*offset);
-                    write!(formatter, "{}: {error}\n{}", span.location(text), span.excerpt(text))
-                }
-                None => write!(formatter, " {error}"),
-            },
+            (lambda_syntax::Error::Decode(error), Some(text)) => {
+                formatter.write_str(&error.render(text))
+            }
             (error, _) => {
                 formatter.write_str(" ")?;
                 write_syntax(formatter, error)
             }
         }
     }
-}
-
-/// The span of the one-byte character at a byte offset of a text.
-fn span_of_bit(offset: usize) -> lambda_syntax::Span {
-    // A span holds positions below 4 GiB; a bit further into a text than
-    // that is shown at the last position a span can hold.
-    let start = u32::try_from(offset).unwrap_or(u32::MAX - 1);
-    lambda_syntax::Span::new(start, start.saturating_add(1))
 }
 
 /// Writes an error of lambda-syntax, naming the option that moves a limit.
@@ -401,31 +369,31 @@ impl From<CostError> for Error {
     }
 }
 
-impl From<PairsError> for Error {
-    fn from(error: PairsError) -> Self {
-        Self::CorpusPairs(error)
+impl From<lambda_corpus::Error> for Error {
+    fn from(error: lambda_corpus::Error) -> Self {
+        Self::Corpus(error)
+    }
+}
+
+impl From<lambda_corpus::SuiteError> for Error {
+    fn from(error: lambda_corpus::SuiteError) -> Self {
+        Self::Corpus(error.into())
     }
 }
 
 impl From<lambda_corpus::DecodeError> for Error {
     fn from(error: lambda_corpus::DecodeError) -> Self {
-        Self::CorpusCase(error)
-    }
-}
-
-impl Error {
-    /// A hand-written collection of the corpus that does not read.
-    #[must_use]
-    pub fn corpus_text(suite: &'static str, source: &str, error: &ReadError) -> Self {
-        Self::CorpusText { suite, rendered: error.render(source) }
+        Self::Corpus(error.into())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use lambda_corpus::external::pairs::{PairsError, PairsErrorKind};
+    use lambda_corpus::{Suite, SuiteError, SuiteErrorKind};
     use lambda_diagram::{Dimensions, Extent, Height, PixelLimit, SegmentLimit, Style, Width};
     use lambda_syntax::blc::{BitLimit, Bits};
-    use lambda_syntax::{TextLength, TextLimit, named};
+    use lambda_syntax::{LineNumber, TextLength, TextLimit, named};
     use lambda_term::{Index, TermStore};
 
     use super::*;
@@ -438,7 +406,6 @@ mod tests {
             origin: "<argument>".to_owned(),
             text: Some(text.to_owned()),
             error: error.clone().into(),
-            offset: None,
         }));
         assert_eq!(refusal.to_string(), "<argument>:1:7: unbound variable `y`\nλx. x y\n      ^");
         assert_eq!(refusal.status(), ExitStatus::Refused);
@@ -454,7 +421,6 @@ mod tests {
             origin: "bits.txt".to_owned(),
             text: Some(text.to_owned()),
             error: error.into(),
-            offset: None,
         }));
         assert_eq!(refusal.to_string(), "bits.txt:2:3: expected `0` or `1`, found 'x'\n01x0\n  ^");
     }
@@ -570,6 +536,19 @@ mod tests {
             "the standard library has no component `church_ad`; `lambda library list` shows them"
         );
         assert_eq!(Error::usage("no").status(), ExitStatus::Usage);
+    }
+
+    #[test]
+    fn a_damaged_suite_is_named_whatever_its_format() {
+        let suite = *Suite::named("strong-reduction-tests").unwrap();
+        let line = PairsError { line: LineNumber::new(2), kind: PairsErrorKind::FieldCount(1) };
+        let damaged = Error::from(SuiteError { suite, kind: SuiteErrorKind::Pairs(line) });
+        assert_eq!(
+            damaged.to_string(),
+            "the corpus is damaged: strong-reduction-tests: line 2: expected two fields, \
+             a term and its normal form, found 1"
+        );
+        assert_eq!(damaged.status(), ExitStatus::CheckFailed);
     }
 
     #[test]
