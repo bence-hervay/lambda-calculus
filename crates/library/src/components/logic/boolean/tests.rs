@@ -8,7 +8,7 @@ const BOTH: [bool; 2] = [false, true];
 #[test]
 fn the_constants_are_the_encoded_truth_values() {
     let (mut library, components) = Library::standard();
-    let booleans = components.booleans;
+    let booleans = components.logic.boolean;
     assert_eq!(booleans.truth().term(), library.encode::<Boolean>(&true));
     assert_eq!(booleans.falsity().term(), library.encode::<Boolean>(&false));
     assert!(*booleans.truth().reference().unwrap());
@@ -18,7 +18,7 @@ fn the_constants_are_the_encoded_truth_values() {
 #[test]
 fn the_connectives_have_their_truth_tables() {
     let (mut library, components) = Library::standard();
-    let booleans = components.booleans;
+    let booleans = components.logic.boolean;
     for p in BOTH {
         let negated = booleans.not().apply_to(p, library.store_mut());
         assert_eq!(*negated.reference().unwrap(), !p);
@@ -39,7 +39,7 @@ fn the_connectives_have_their_truth_tables() {
 #[test]
 fn the_conditional_chooses_at_every_type() {
     let (mut library, components) = Library::standard();
-    let booleans = components.booleans;
+    let booleans = components.logic.boolean;
     for condition in BOTH {
         let store = library.store_mut();
         let number = booleans
@@ -65,9 +65,9 @@ fn the_branch_that_is_not_chosen_is_never_evaluated() {
     let (mut library, components) = Library::standard();
     let diverging: Typed<Church> = Typed::assume(library.parse("(λx. x x) (λx. x x)").unwrap());
     let three = library.encode::<Church>(&3);
-    let conditional = components.booleans.conditional::<Church>().term();
-    let truth = components.booleans.truth().term();
-    let falsity = components.booleans.falsity().term();
+    let conditional = components.logic.boolean.conditional::<Church>().term();
+    let truth = components.logic.boolean.truth().term();
+    let falsity = components.logic.boolean.falsity().term();
 
     let store = library.store_mut();
     let first = conditional.apply(truth, store).apply(three, store).apply(diverging, store);

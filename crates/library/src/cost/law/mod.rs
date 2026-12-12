@@ -1,0 +1,102 @@
+//! Laws: how the cost of a component grows, stated so that tests can hold
+//! it to them.
+//!
+//! Costs are exact counts, so a law can be exact where the growth is. On
+//! inputs of a regular [`Pattern`] (all ones, a power of two) the
+//! beta-steps of most components are an exact polynomial in the size `k`,
+//! found by taking differences until they vanish: no curve is fitted and
+//! nothing is rounded.
+//!
+//! # Three kinds, kept apart
+//!
+//! * A [`Growth`] law states a **shape**: the degree of the polynomial and
+//!   a band of whole numbers for its leading coefficient, or an order
+//!   between patterns. It holds whatever the machine does internally and
+//!   is never adjusted to it; when one fails, something got slower.
+//! * A [`ClosedForm`] is the **exact count** behind a law, in every unit
+//!   the machine counts: `16k + 18` beta-steps, `38k + 51` instructions. It
+//!   moves when the machine does, so the closed forms of the standard
+//!   library live in one regenerated table, below, and not in tests.
+//! * A [`SharingPair`] pins what the machine does **not** share: two forms
+//!   of one computation, the one against a rule of writing components
+//!   dearer by a stated gap. It is meant to fail on the day the machine
+//!   learns to share the work.
+//!
+//! # Declaring a law
+//!
+//! A law is a value: a name, a [`Workload`] that builds the term for an
+//! input, the patterns and sizes of the inputs, and the [`Shape`].
+//!
+//! ```
+//! use lambda_library::StandardLibrary;
+//! use lambda_library::cost::law::{Growth, LawFailureKind, Pattern, Seed, Shape, Workload};
+//! use lambda_reduce::Fuel;
+//!
+//! let StandardLibrary { mut library, components } = StandardLibrary::new();
+//! // Adding a number of k bits to itself takes a fixed number of
+//! // beta-steps per bit, whatever the bits are.
+//! let law = Growth {
+//!     name: "binary_add x x".into(),
+//!     workload: Workload::diagonal(components.natural.binary.add()),
+//!     patterns: vec![Pattern::Ones, Pattern::Power, Pattern::Random(Seed(1))],
+//!     sizes: 2..=24,
+//!     shape: Shape::Polynomial { degree: 1, leading: 12..=20 },
+//! };
+//! law.check(&mut library, Fuel::steps(100_000))?;
+//!
+//! // Claimed to be quadratic, it is not, and the failure says what it is.
+//! let wrong = Growth { shape: Shape::Polynomial { degree: 2, leading: 1..=20 }, ..law };
+//! let failure = wrong.check(&mut library, Fuel::steps(100_000)).unwrap_err();
+//! assert!(matches!(failure.kind, LawFailureKind::Degree { expected: 2, .. }));
+//! # Ok::<(), lambda_library::cost::law::LawFailure>(())
+//! ```
+//!
+//! A group states its laws in its own table, with a function of its
+//! handles, and so the laws of every group are found without a list of
+//! them anywhere ([`Components::laws`](crate::Components::laws)):
+//!
+//! ```text
+//! component_group! {
+//!     pub struct BinaryNumerals {
+//!         family: "natural",
+//!         group: "binary",
+//!         names: Naming::Prefixed(&["binary"]),
+//!         definitions: include_str!("definitions.lam"),
+//!         laws: laws::laws,      // fn laws(binary: &BinaryNumerals) -> Vec<Growth>
+//!     }
+//!     …
+//! }
+//! ```
+//!
+//! A test checks every law of the standard library, and another the table
+//! of closed forms below.
+//!
+//! # The closed forms of the standard library
+//!
+#![doc = include_str!("closed_forms.md")]
+//!
+//! This is [`ClosedForms::standard`]. After a change that moves the
+//! numbers, regenerate the table and say in the commit why they moved:
+//!
+//! ```sh
+//! cargo run -p lambda-library --example cost_table closed-forms \
+//!     > crates/library/src/cost/law/closed_forms.md
+//! ```
+
+mod closed;
+mod failure;
+mod growth;
+mod pattern;
+mod polynomial;
+mod sharing;
+#[cfg(test)]
+mod tests;
+mod workload;
+
+pub use self::closed::{ClosedForm, ClosedForms};
+pub use self::failure::{LawFailure, LawFailureKind};
+pub use self::growth::{Growth, Series, Shape};
+pub use self::pattern::{Input, Pattern, Seed};
+pub use self::polynomial::{MAXIMUM_DEGREE, Polynomial};
+pub use self::sharing::{Gap, SharingPair};
+pub use self::workload::Workload;

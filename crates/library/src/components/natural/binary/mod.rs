@@ -12,6 +12,7 @@
 //! given canonical ones; the strict decoder of
 //! [`Binary`] is what the tests hold them to.
 
+mod laws;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +32,7 @@ component_group! {
         group: "binary",
         names: Naming::Prefixed(&["binary"]),
         definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
     }
 
     /// The numeral zero: no bits, `λe z o. e`.

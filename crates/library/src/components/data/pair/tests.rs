@@ -9,7 +9,7 @@ use crate::typed::{Boolean, Church, List, Pair, Typed};
 #[test]
 fn a_pair_gives_back_what_it_was_built_from() {
     let (mut library, components) = Library::standard();
-    let pairs = components.pairs;
+    let pairs = components.data.pair;
     let store = library.store_mut();
     let pair = pairs.pair::<Church, Boolean>().apply_to(3, store).apply_to(true, store);
     assert_eq!(*pair.reference().unwrap(), (3, true));
@@ -30,8 +30,8 @@ fn a_projection_does_not_evaluate_the_other_component() {
     let diverging: Typed<Boolean> = Typed::assume(library.parse("(λx. x x) (λx. x x)").unwrap());
     let five = library.encode::<Binary>(&Natural::from(5));
     let store = library.store_mut();
-    let pair = components.pairs.pair().term().apply(five, store).apply(diverging, store);
-    let first = components.pairs.first().term().apply(pair, store);
+    let pair = components.data.pair.pair().term().apply(five, store).apply(diverging, store);
+    let first = components.data.pair.first().term().apply(pair, store);
     assert_eq!(library.evaluate(first, FUEL), Ok(Natural::from(5)));
 }
 
@@ -44,7 +44,7 @@ proptest! {
         list in proptest::collection::vec(any::<bool>(), 0..5),
     ) {
         let (mut library, components) = Library::standard();
-        let pairs = components.pairs;
+        let pairs = components.data.pair;
         let store = library.store_mut();
         let pair =
             pairs.pair::<Binary, List<Boolean>>().apply_to(number, store).apply_to(list, store);

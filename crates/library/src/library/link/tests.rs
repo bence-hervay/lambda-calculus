@@ -233,7 +233,7 @@ fn linking_shrinks_what_a_large_component_takes_to_write_down() {
     // The dot product of binary numerals mentions addition and
     // multiplication, which mention the constructors, and so on.
     let (mut library, components) = Library::standard();
-    let product = components.composites.binary_dot_product().term().term();
+    let product = components.composite.numeric.binary_dot_product().term().term();
     let linked = library.link(product).unwrap();
     assert!(linked.bindings >= 5, "{} bindings", linked.bindings);
     let (spliced_nodes, linked_nodes) =
@@ -273,5 +273,5 @@ fn linking_never_makes_the_tree_of_a_component_larger_though_it_can_take_more_bi
             }
         }
     }
-    assert!(longer.contains(&"binary_compare".to_owned()), "{longer:?}");
+    assert!(longer.contains(&"binary_compare".into()), "{longer:?}");
 }

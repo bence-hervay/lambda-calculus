@@ -3,24 +3,27 @@
 //! Components come in groups, and groups in families, a directory each. A
 //! group consists of [definitions](crate::library::file) with the lambda
 //! terms and a Rust table that gives every definition its type and its
-//! [reference](crate::reference):
+//! [reference](crate::reference). A family is a module that declares which
+//! groups it has, and [`Components`] has one field for each family:
+//! `components.natural.binary` is the group `binary` of the family
+//! `natural`.
 //!
-//! | family        | group                    | handles            | what it provides                                  |
-//! |---------------|--------------------------|--------------------|---------------------------------------------------|
+//! | family        | group                             | handles            | what it provides                         |
+//! |---------------|-----------------------------------|--------------------|------------------------------------------|
 //! | [`logic`]     | [`boolean`](logic::boolean)       | [`Booleans`]       | truth values and connectives             |
 //! |               | [`comparison`](logic::comparison) | [`Comparisons`]    | the three outcomes of a comparison       |
-//! | [`data`]      | [`pair`](data::pair)              | [`Pairs`]          | pairs and projections                    |
-//! |               | [`optional`](data::optional)      | [`Optionals`]      | values that may be missing               |
 //! | [`recursion`] | [`fix`](recursion::fix)           | [`Recursion`]      | the fixed-point combinator               |
 //! | [`natural`]   | [`church`](natural::church)       | [`ChurchNumerals`] | unary arithmetic                         |
 //! |               | [`binary`](natural::binary)       | [`BinaryNumerals`] | binary arithmetic and conversions        |
-//! | [`data`]      | [`list`](data::list)              | [`Lists`]          | Scott lists, maps, folds and sums        |
+//! | [`data`]      | [`pair`](data::pair)              | [`Pairs`]          | pairs and projections                    |
+//! |               | [`optional`](data::optional)      | [`Optionals`]      | values that may be missing               |
+//! |               | [`list`](data::list)              | [`Lists`]          | Scott lists, maps, folds and sums        |
+//! |               | [`tuple`](data::tuple)            | [`Tuples`]         | tuples of `N` fields; generated, loaded on request |
 //! | [`composite`] | [`numeric`](composite::numeric)   | [`Composites`]     | factorial and dot product in both numeral systems |
-//! | [`data`]      | [`tuple`](data::tuple)            | [`Tuples`]         | tuples of `N` fields; generated, loaded on request |
 //!
-//! The groups build on each other in this order. [`Components::load`] loads
-//! all but the generated one into a library, and [`StandardLibrary`] is a
-//! library that has them.
+//! [`Components::load`] loads every group but the generated one into a
+//! library, each after the groups whose definitions it mentions, and
+//! [`StandardLibrary`] is a library that has them.
 //!
 //! A group hands out its components as [`Specified`](crate::reference::Specified)
 //! terms, each a typed handle together with the native function it should
@@ -32,7 +35,7 @@
 //! use lambda_reduce::Fuel;
 //!
 //! let StandardLibrary { mut library, components } = StandardLibrary::new();
-//! let multiply = components.binary.multiply();
+//! let multiply = components.natural.binary.multiply();
 //! let product = multiply
 //!     .apply_to(6, library.store_mut())
 //!     .apply_to(7, library.store_mut());
@@ -51,187 +54,68 @@
 //!
 //! # Adding a group
 //!
-//! A group is declared with [`component_group!`](crate::component_group),
-//! in this crate or in any other: the macro and everything it expands to
-//! are exported. A group whose definitions depend on a parameter writes its
-//! text with a function and implements [`ComponentGroup`] by hand, as
-//! [`data::tuple`] does.
+//! A group is a directory in its family's directory, with three files:
+//!
+//! * `definitions.lam`, the terms;
+//! * `mod.rs`, the table: one [`component_group!`](crate::component_group)
+//!   whose `family` is the family's name and whose `group` is the
+//!   directory's;
+//! * `tests.rs`, what the samples of the types do not cover: edge cases,
+//!   costs and [growth laws](crate::cost::law).
+//!
+//! It is registered by two lines of the family's `mod.rs`: `pub mod name;`,
+//! and a field `name: name::Handles` in the family's
+//! [`component_family!`](crate::component_family). Nothing else names it:
+//! the order of loading follows from what the definitions mention, and the
+//! listing, the checks and the catalogue go through the families. A group
+//! whose definitions depend on a parameter writes its text with a function
+//! and implements [`ComponentGroup`] by hand, as [`data::tuple`] does; it is
+//! loaded on request and is not a field of its family.
+//!
+//! # Adding a family
+//!
+//! A family is a directory here whose `mod.rs` declares its groups with
+//! [`component_family!`](crate::component_family). It is registered by
+//! `pub mod name;` in this module and one line in the list of families in
+//! `standard.rs`, and its struct is exported at the root of the crate, as
+//! every type in an exported signature is. The macros are exported, so
+//! another crate declares groups and families of its own the same way and
+//! loads them with [`ComponentFamily::load`].
 
 pub mod composite;
 pub mod data;
+mod family;
 mod group;
 pub mod logic;
 pub mod natural;
 pub mod recursion;
+mod standard;
 #[cfg(test)]
 mod tests;
 
-use lambda_reduce::Fuel;
-use lambda_term::StoreId;
-
+pub use self::composite::CompositeFamily;
 pub use self::composite::numeric::Composites;
+pub use self::data::DataFamily;
 pub use self::data::list::Lists;
 pub use self::data::optional::Optionals;
 pub use self::data::pair::Pairs;
 pub use self::data::tuple::{FieldMap, FieldSetter, NoSuchField, Tuples};
+pub use self::family::ComponentFamily;
 #[doc(hidden)]
 pub use self::group::expansion;
 pub use self::group::{
-    Checked, ComponentGroup, GroupSource, Listed, ListedGroup, Naming, load_definitions, load_named,
+    Checked, ComponentGroup, GroupSource, Listed, ListedGroup, Naming, bind_definitions, bind_named,
 };
+pub use self::logic::LogicFamily;
 pub use self::logic::boolean::Booleans;
 pub use self::logic::comparison::Comparisons;
+pub use self::natural::NaturalFamily;
 pub use self::natural::binary::BinaryNumerals;
 pub use self::natural::church::ChurchNumerals;
+pub use self::recursion::RecursionFamily;
 pub use self::recursion::fix::Recursion;
-use crate::library::{Library, LoadError};
-use crate::reference::{CheckOptions, Disagreement};
-
-/// The handles of every component that [`Components::load`] loads: the
-/// groups whose definitions stand in files.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Components {
-    /// Truth values and connectives.
-    pub booleans: Booleans,
-    /// The three outcomes of a comparison.
-    pub comparisons: Comparisons,
-    /// Pairs and projections.
-    pub pairs: Pairs,
-    /// Values that may be missing.
-    pub optionals: Optionals,
-    /// The fixed-point combinator.
-    pub recursion: Recursion,
-    /// Unary arithmetic.
-    pub church: ChurchNumerals,
-    /// Binary arithmetic and conversions.
-    pub binary: BinaryNumerals,
-    /// Scott lists.
-    pub lists: Lists,
-    /// Factorial and dot product in both numeral systems.
-    pub composites: Composites,
-    /// The store the components were loaded into.
-    store: StoreId,
-}
-
-impl Components {
-    /// Adds the definitions of every group to `library`, in the order in
-    /// which they build on each other, and returns the handles.
-    ///
-    /// # Errors
-    ///
-    /// Fails if the library already defines one of the names. Nothing is
-    /// added then: the groups that loaded before the one that failed are
-    /// taken back.
-    pub fn load(library: &mut Library) -> Result<Self, LoadError> {
-        let mark = library.mark();
-        let loaded = (|| {
-            Ok(Self {
-                booleans: Booleans::load(library)?,
-                comparisons: Comparisons::load(library)?,
-                pairs: Pairs::load(library)?,
-                optionals: Optionals::load(library)?,
-                recursion: Recursion::load(library)?,
-                church: ChurchNumerals::load(library)?,
-                binary: BinaryNumerals::load(library)?,
-                lists: Lists::load(library)?,
-                composites: Composites::load(library)?,
-                store: library.store().identity(),
-            })
-        })();
-        if loaded.is_err() {
-            library.rollback(mark);
-        }
-        loaded
-    }
-
-    /// The store that holds the components' terms. The handles mean
-    /// something in that store only.
-    #[must_use]
-    pub const fn store(&self) -> StoreId {
-        self.store
-    }
-
-    /// Checks that the components were loaded into `library`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if they were loaded into another one, a copy of the same
-    /// included: a handle is a position in one store.
-    #[track_caller]
-    pub fn assert_loaded_into(&self, library: &Library) {
-        assert!(
-            self.store == library.store().identity(),
-            "the components were loaded into another library; a copy of a library needs its own \
-             (clone a `StandardLibrary` as a whole)"
-        );
-    }
-
-    /// Every component with its type, group by group.
-    #[must_use]
-    pub fn listing(&self) -> Vec<ListedGroup> {
-        vec![
-            self.booleans.listed(),
-            self.comparisons.listed(),
-            self.pairs.listed(),
-            self.optionals.listed(),
-            self.recursion.listed(),
-            self.church.listed(),
-            self.binary.listed(),
-            self.lists.listed(),
-            self.composites.listed(),
-        ]
-    }
-
-    /// Compares every component with its reference on sample inputs.
-    ///
-    /// # Errors
-    ///
-    /// Fails with the first disagreement. Each evaluation may take up to
-    /// `fuel` beta-steps.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the components were loaded into another library.
-    pub fn check(&self, library: &mut Library, fuel: Fuel) -> Result<Vec<Checked>, Disagreement> {
-        self.check_with(library, fuel, CheckOptions::default())
-    }
-
-    /// [`check`](Self::check) with a choice of how the terms are evaluated.
-    ///
-    /// # Errors
-    ///
-    /// Fails with the first disagreement. Each evaluation may take up to
-    /// `fuel` beta-steps.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the components were loaded into another library.
-    pub fn check_with(
-        &self,
-        library: &mut Library,
-        fuel: Fuel,
-        options: CheckOptions,
-    ) -> Result<Vec<Checked>, Disagreement> {
-        self.assert_loaded_into(library);
-        let mut checked = self.booleans.check_with(library, fuel, options)?;
-        checked.extend(self.comparisons.check_with(library, fuel, options)?);
-        checked.extend(self.pairs.check_with(library, fuel, options)?);
-        checked.extend(self.optionals.check_with(library, fuel, options)?);
-        checked.extend(self.recursion.check_with(library, fuel, options)?);
-        checked.extend(self.church.check_with(library, fuel, options)?);
-        checked.extend(self.binary.check_with(library, fuel, options)?);
-        checked.extend(self.lists.check_with(library, fuel, options)?);
-        checked.extend(self.composites.check_with(library, fuel, options)?);
-        Ok(checked)
-    }
-
-    /// The same handles for the store `store`, which must hold the same
-    /// terms at the same positions: a copy of the store they were loaded
-    /// into.
-    fn in_copy(self, store: StoreId) -> Self {
-        Self { store, ..self }
-    }
-}
+pub use self::standard::Components;
+use crate::library::Library;
 
 /// A library with every component of this crate loaded, and the handles of
 /// those components.
@@ -248,7 +132,7 @@ impl Components {
 /// let standard = StandardLibrary::new();
 /// let mut copy = standard.clone();
 /// // The copy is checked with its own handles …
-/// assert!(copy.components.booleans.check(&mut copy.library, Fuel::steps(100)).is_ok());
+/// assert!(copy.components.logic.boolean.check(&mut copy.library, Fuel::steps(100)).is_ok());
 /// // … which are no handles of the original.
 /// assert_ne!(copy.components.store(), standard.components.store());
 /// ```

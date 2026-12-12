@@ -9,7 +9,7 @@ const ALL: [Ordering; 3] = [Ordering::Less, Ordering::Equal, Ordering::Greater];
 #[test]
 fn the_constants_are_the_encoded_comparisons() {
     let (mut library, components) = Library::standard();
-    let comparisons = components.comparisons;
+    let comparisons = components.logic.comparison;
     for (constant, value) in
         [comparisons.less(), comparisons.equal(), comparisons.greater()].iter().zip(ALL)
     {
@@ -21,7 +21,7 @@ fn the_constants_are_the_encoded_comparisons() {
 #[test]
 fn every_question_has_the_right_answer_for_every_comparison() {
     let (mut library, components) = Library::standard();
-    let comparisons = components.comparisons;
+    let comparisons = components.logic.comparison;
     for comparison in ALL {
         for (question, expected) in [
             (comparisons.is_less(), comparison == Ordering::Less),
@@ -40,7 +40,7 @@ fn every_question_has_the_right_answer_for_every_comparison() {
 #[test]
 fn reversing_exchanges_less_and_greater() {
     let (mut library, components) = Library::standard();
-    let reverse = components.comparisons.reverse();
+    let reverse = components.logic.comparison.reverse();
     for comparison in ALL {
         let reversed = reverse.apply_to(comparison, library.store_mut());
         assert_eq!(*reversed.reference().unwrap(), comparison.reverse());

@@ -7,3 +7,13 @@
 
 pub mod binary;
 pub mod church;
+
+crate::component_family! {
+    /// The groups of the natural family.
+    pub struct NaturalFamily in "natural" {
+        /// Unary arithmetic.
+        church: church::ChurchNumerals,
+        /// Binary arithmetic and conversions.
+        binary: binary::BinaryNumerals,
+    }
+}

@@ -37,7 +37,7 @@ fn triangular_step(
 fn the_fixed_point_of_a_step_is_the_recursive_function() {
     let (mut library, components) = Library::standard();
     let step = triangular_step(&mut library);
-    let triangular = components.recursion.fix().apply(&step, library.store_mut());
+    let triangular = components.recursion.fix.fix().apply(&step, library.store_mut());
     for number in [0, 1, 2, 5, 12] {
         let result = triangular.apply_to(number, library.store_mut());
         assert_eq!(*result.reference().unwrap(), number * (number + 1) / 2);
@@ -49,7 +49,7 @@ fn the_fixed_point_of_a_step_is_the_recursive_function() {
 fn a_fixed_point_has_no_normal_form_of_its_own() {
     let (mut library, components) = Library::standard();
     let step = triangular_step(&mut library);
-    let triangular = components.recursion.fix().apply(&step, library.store_mut());
+    let triangular = components.recursion.fix.fix().apply(&step, library.store_mut());
     let fuel = Fuel::steps(5_000);
     assert_eq!(library.normalize(triangular.term().term(), fuel), Err(OutOfFuel { fuel }));
     // The step itself is an ordinary term with a normal form.
@@ -65,7 +65,7 @@ fn a_step_that_ignores_itself_is_its_own_fixed_point() {
             Typed::assume(term),
             binary(|_itself: NativeFunction<Church, Church>, number: u64| number + 1),
         );
-    let successor = components.recursion.fix().apply(&step, library.store_mut());
+    let successor = components.recursion.fix.fix().apply(&step, library.store_mut());
     let result = successor.apply_to(4, library.store_mut());
     assert_eq!(*result.reference().unwrap(), 5);
     assert_agrees(&mut library, &result);
@@ -78,7 +78,7 @@ fn every_level_of_recursion_costs_the_same_number_of_beta_steps() {
     let (mut library, components) = Library::standard();
     let step =
         library.parse("λself n. n binary_zero (λrest. self rest) (λrest. self rest)").unwrap();
-    let fix = components.recursion.fix::<Binary, Binary>().term().term();
+    let fix = components.recursion.fix.fix::<Binary, Binary>().term().term();
     let walk = library.store_mut().app(fix, step);
     let mut beta_steps = Vec::new();
     for bits in [8_u32, 16, 32] {

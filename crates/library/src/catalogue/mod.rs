@@ -41,6 +41,7 @@
 
 mod inventory;
 
+use std::borrow::Cow;
 use std::fmt;
 
 use lambda_syntax::blc;
@@ -48,10 +49,7 @@ use lambda_term::TermId;
 use lambda_term::analysis::measure;
 
 pub use self::inventory::{Inventory, InventoryEntry, TermSize};
-use crate::components::{
-    BinaryNumerals, Booleans, ChurchNumerals, Comparisons, Components, Composites, Lists,
-    Optionals, Pairs, Recursion,
-};
+use crate::components::Components;
 use crate::library::Library;
 use crate::typed::Signature;
 
@@ -91,22 +89,8 @@ impl Catalogue {
     pub fn new(library: &Library, components: &Components) -> Self {
         components.assert_loaded_into(library);
         let store = library.store();
-        // The groups in the order of `Components::listing`, with the names
-        // their tables declare: these entries hold their names without
-        // owning them.
-        let names: [&[&'static str]; 9] = [
-            &Booleans::NAMES,
-            &Comparisons::NAMES,
-            &Pairs::NAMES,
-            &Optionals::NAMES,
-            &Recursion::NAMES,
-            &ChurchNumerals::NAMES,
-            &BinaryNumerals::NAMES,
-            &Lists::NAMES,
-            &Composites::NAMES,
-        ];
         let mut entries = Vec::new();
-        for (group, names) in components.listing().into_iter().zip(names) {
+        for group in components.listing() {
             // This listing keeps the labels it had before the groups were
             // sorted into families; the inventory has both names.
             let label = match (group.family, group.group) {
@@ -114,8 +98,12 @@ impl Catalogue {
                 ("composite", "numeric") => "composite",
                 (_, group) => group,
             };
-            for (listed, &name) in group.components.into_iter().zip(names) {
-                debug_assert_eq!(listed.name, name, "a table lists its rows in order");
+            for listed in group.components {
+                // The entries hold their names without owning them, as the
+                // tables of the groups do.
+                let Cow::Borrowed(name) = listed.name else {
+                    unreachable!("the standard groups are tables, and a table's names are static")
+                };
                 let measurements = measure(store, listed.term);
                 entries.push(CatalogueEntry {
                     group: label,
@@ -226,11 +214,11 @@ mod tests {
             [
                 "boolean",
                 "comparison",
-                "pair",
-                "optional",
                 "recursion",
                 "church",
                 "binary",
+                "pair",
+                "optional",
                 "list",
                 "composite"
             ]

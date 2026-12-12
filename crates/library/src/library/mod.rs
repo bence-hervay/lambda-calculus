@@ -63,6 +63,7 @@ pub mod file;
 mod link;
 mod load;
 mod namespace;
+mod order;
 
 use lambda_syntax::SyntaxError;
 use lambda_syntax::named::{self, Definitions, ParseOptions};

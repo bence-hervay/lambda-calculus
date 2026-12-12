@@ -28,7 +28,7 @@ fn every_component_is_listed_once_with_its_family_and_group() {
             let entry = &inventory.entries()[position];
             assert_eq!(
                 (entry.family, entry.group, entry.name.as_str(), entry.term),
-                (group.family, group.group, component.name.as_str(), component.term)
+                (group.family, group.group, component.name.as_ref(), component.term)
             );
             assert_eq!(entry.signature, component.signature);
             assert_eq!(inventory.entry(&component.name), Some(entry));
@@ -103,7 +103,7 @@ fn the_linked_form_of_a_component_computes_what_the_component_does() {
     let (mut library, components, inventory) = standard();
     let add = inventory.entry("binary_add").unwrap();
     assert!(add.bindings > 0);
-    assert_eq!(add.term, components.binary.add().term().term());
+    assert_eq!(add.term, components.natural.binary.add().term().term());
     let store = library.store_mut();
     let arguments =
         [41_u64, 59].map(|number| Specified::<Binary>::value(number.into(), store).term().term());
@@ -166,7 +166,7 @@ fn a_generated_group_is_listed_with_its_generated_text() {
 #[test]
 fn the_inventory_prints_one_aligned_line_per_component() {
     let (mut library, components) = Library::standard();
-    let groups = [components.booleans.listed()];
+    let groups = [components.logic.boolean.listed()];
     let inventory = Inventory::new(&mut library, &groups);
     assert_eq!(
         inventory.to_string(),

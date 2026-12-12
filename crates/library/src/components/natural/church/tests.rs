@@ -10,16 +10,16 @@ use crate::typed::Church;
 #[test]
 fn the_constants_are_the_encoded_numerals() {
     let (mut library, components) = Library::standard();
-    assert_eq!(components.church.zero().term(), library.encode::<Church>(&0));
-    assert_eq!(components.church.one().term(), library.encode::<Church>(&1));
-    assert_eq!(components.church.zero().reference(), Ok(&0));
-    assert_eq!(components.church.one().reference(), Ok(&1));
+    assert_eq!(components.natural.church.zero().term(), library.encode::<Church>(&0));
+    assert_eq!(components.natural.church.one().term(), library.encode::<Church>(&1));
+    assert_eq!(components.natural.church.zero().reference(), Ok(&0));
+    assert_eq!(components.natural.church.one().reference(), Ok(&1));
 }
 
 #[test]
 fn arithmetic_on_small_numbers_is_exact() {
     let (mut library, components) = Library::standard();
-    let church = components.church;
+    let church = components.natural.church;
     for left in 0..=6_u64 {
         let store = library.store_mut();
         let unary = [
@@ -75,7 +75,7 @@ fn arithmetic_on_small_numbers_is_exact() {
 #[test]
 fn powers_are_canonical_numerals_at_the_edges_too() {
     let (mut library, components) = Library::standard();
-    let power = components.church.power();
+    let power = components.natural.church.power();
     for (base, exponent, expected) in [
         (0_u64, 0_u64, 1_u64),
         (0, 3, 0),
@@ -95,7 +95,7 @@ fn powers_are_canonical_numerals_at_the_edges_too() {
     // not its eta-short form λf. f.
     let one = power.apply_to(7, library.store_mut()).apply_to(0, library.store_mut());
     let normal_form = library.normalize(one.term().term(), FUEL).unwrap().term;
-    assert_eq!(normal_form, components.church.one().term().term());
+    assert_eq!(normal_form, components.natural.church.one().term().term());
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn a_result_beyond_the_native_type_is_an_overflow_of_the_reference_not_a_panic()
     // The large numbers here are applications that are never evaluated:
     // powers of two, and sums of them.
     let (mut library, components) = Library::standard();
-    let church = components.church;
+    let church = components.natural.church;
     let store = library.store_mut();
     let nodes = store.len();
     let half = church.power().apply_to(2, store).apply_to(63, store);
@@ -147,7 +147,7 @@ fn a_result_beyond_the_native_type_is_an_overflow_of_the_reference_not_a_panic()
 #[test]
 fn subtraction_stops_at_zero() {
     let (mut library, components) = Library::standard();
-    let church = components.church;
+    let church = components.natural.church;
     let store = library.store_mut();
     let predecessor = church.predecessor().apply_to(0, store);
     let difference = church.subtract().apply_to(3, store).apply_to(10, store);
@@ -163,7 +163,8 @@ fn comparison_orders_numbers_that_differ_by_one() {
         [(9_u64, 10_u64, Ordering::Less), (10, 10, Ordering::Equal), (11, 10, Ordering::Greater)]
     {
         let store = library.store_mut();
-        let comparison = components.church.compare().apply_to(left, store).apply_to(right, store);
+        let comparison =
+            components.natural.church.compare().apply_to(left, store).apply_to(right, store);
         assert_eq!(*comparison.reference().unwrap(), expected);
         assert_agrees(&mut library, &comparison);
     }
@@ -172,7 +173,7 @@ fn comparison_orders_numbers_that_differ_by_one() {
 #[test]
 fn numerals_of_tens_of_thousands_are_added_and_decremented() {
     let (mut library, components) = Library::standard();
-    let church = components.church;
+    let church = components.natural.church;
     let store = library.store_mut();
     let sum = church.add().apply_to(20_000, store).apply_to(30_000, store);
     let successor = church.successor().apply(&sum, store);
@@ -190,7 +191,7 @@ proptest! {
     #[test]
     fn every_operation_agrees_with_its_reference(left in 0_u64..40, right in 0_u64..40) {
         let (mut library, components) = Library::standard();
-        let church = components.church;
+        let church = components.natural.church;
         let store = library.store_mut();
         let numbers = [
             church.successor().apply_to(left, store),
@@ -221,7 +222,7 @@ proptest! {
     fn powers_agree_with_their_reference(base in 0_u64..6, exponent in 0_u64..5) {
         let (mut library, components) = Library::standard();
         let store = library.store_mut();
-        let power = components.church.power().apply_to(base, store).apply_to(exponent, store);
+        let power = components.natural.church.power().apply_to(base, store).apply_to(exponent, store);
         agrees(&mut library, &power)?;
     }
 
@@ -229,7 +230,7 @@ proptest! {
     fn the_operations_compose(a in 0_u64..12, b in 0_u64..12, c in 0_u64..12) {
         // (a + b) × c − a, and whether it is less than b × c.
         let (mut library, components) = Library::standard();
-        let church = components.church;
+        let church = components.natural.church;
         let store = library.store_mut();
         let sum = church.add().apply_to(a, store).apply_to(b, store);
         let product = church.multiply().apply(&sum, store).apply_to(c, store);

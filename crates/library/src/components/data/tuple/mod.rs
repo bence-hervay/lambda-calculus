@@ -43,7 +43,7 @@ use lambda_reduce::Fuel;
 use lambda_term::{TermId, TermStore};
 
 pub use self::generate::{constructor_name, definitions, getter_name, map_name, setter_name};
-use crate::components::{Checked, ComponentGroup, GroupSource, Listed, Naming, load_named};
+use crate::components::{Checked, ComponentGroup, GroupSource, Listed, Naming, bind_named};
 use crate::library::{Library, LoadError};
 use crate::reference::native::{binary, unary};
 use crate::reference::{
@@ -214,14 +214,9 @@ impl<const N: usize> ComponentGroup for Tuples<N> {
         }
     }
 
-    fn load(library: &mut Library) -> Result<Self, LoadError> {
+    fn bind(library: &Library) -> Result<Self, LoadError> {
         let names = Self::names();
-        let terms = load_named(
-            library,
-            &Self::definitions(),
-            Self::FAMILY,
-            names.iter().map(String::as_str),
-        )?;
+        let terms = bind_named(library, &Self::definitions(), names.iter().map(String::as_str))?;
         let array = |terms: &[TermId]| -> [TermId; N] {
             terms.try_into().unwrap_or_else(|_| unreachable!("one term per position"))
         };
@@ -249,7 +244,7 @@ impl<const N: usize> ComponentGroup for Tuples<N> {
             .into_iter()
             .zip(signatures)
             .zip(terms)
-            .map(|((name, signature), term)| Listed { name, signature, term })
+            .map(|((name, signature), term)| Listed { name: name.into(), signature, term })
             .collect()
     }
 

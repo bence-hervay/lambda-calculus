@@ -1,0 +1,391 @@
+use lambda_reduce::{CollectionPolicy, Fuel, MachineConfig};
+use proptest::prelude::*;
+
+use super::*;
+use crate::StandardLibrary;
+use crate::library::Library;
+use crate::number::Natural;
+use crate::testing::FUEL;
+
+mod polynomials {
+    use super::*;
+
+    fn fit(first: u64, values: &[u64]) -> String {
+        Polynomial::fit(first, values).map_or_else(|| "none".to_owned(), |found| found.to_string())
+    }
+
+    #[test]
+    fn a_fit_finds_the_least_degree_and_the_exact_coefficients() {
+        assert_eq!(fit(2, &[8, 8, 8]), "8");
+        assert_eq!(fit(0, &[0, 0, 0, 0]), "0");
+        assert_eq!(fit(2, &[50, 66, 82, 98]), "16k + 18");
+        assert_eq!(fit(1, &[1, 2, 3, 4]), "k");
+        assert_eq!(fit(0, &[10, 9, 8, 7]), "-k + 10");
+        assert_eq!(fit(1, &[1, 3, 6, 10, 15]), "(k² + k) / 2");
+        assert_eq!(fit(3, &[27, 64, 125, 216, 343, 512]), "k³");
+        assert_eq!(fit(0, &[0, 1, 16, 81, 256, 625, 1296]), "k^4");
+        assert_eq!(fit(1, &[2, 3, 5, 6, 8, 9, 11]), "none", "a staircase is no polynomial");
+        // 14k² + 20k + 7, the beta-steps of squaring k ones.
+        let values: Vec<u64> = (2..=8).map(|k| 14 * k * k + 20 * k + 7).collect();
+        let found = Polynomial::fit(2, &values).unwrap();
+        assert_eq!((found.degree(), found.leading()), (2, (14, 1)));
+        assert_eq!(found.to_string(), "14k² + 20k + 7");
+        assert_eq!(found.at(100), Some(142_007));
+    }
+
+    #[test]
+    fn a_fit_needs_two_values_beyond_those_that_determine_it() {
+        assert_eq!(fit(0, &[]), "none");
+        assert_eq!(fit(0, &[5]), "none");
+        assert_eq!(fit(0, &[5, 5]), "none");
+        assert_eq!(fit(0, &[5, 5, 5]), "5");
+        // Three points determine a parabola and confirm no line.
+        assert_eq!(fit(0, &[0, 1, 4]), "none");
+        assert_eq!(fit(0, &[0, 1, 4, 9]), "none");
+        assert_eq!(fit(0, &[0, 1, 4, 9, 16]), "k²");
+    }
+
+    #[test]
+    fn a_fit_stops_at_the_maximum_degree() {
+        let seventh: Vec<u64> = (0..20_u64).map(|k| k.pow(MAXIMUM_DEGREE + 1)).collect();
+        assert_eq!(Polynomial::fit(0, &seventh), None);
+        let sixth: Vec<u64> = (0..20_u64).map(|k| k.pow(MAXIMUM_DEGREE)).collect();
+        assert_eq!(Polynomial::fit(0, &sixth).map(|found| found.degree()), Some(MAXIMUM_DEGREE));
+        let doubling: Vec<u64> = (0..40).map(|k| 1 << k).collect();
+        assert_eq!(Polynomial::fit(0, &doubling), None);
+    }
+
+    #[test]
+    fn a_leading_coefficient_is_compared_with_its_band_exactly() {
+        // (29k² + k) / 2: the leading coefficient is 14.5.
+        let values: Vec<u64> = (0..8).map(|k| (29 * k * k + k) / 2).collect();
+        let found = Polynomial::fit(0, &values).unwrap();
+        assert_eq!(found.to_string(), "(29k² + k) / 2");
+        assert_eq!(found.leading(), (29, 2));
+        assert!(found.leading_within(&(14..=15)));
+        assert!(!found.leading_within(&(15..=20)));
+        assert!(!found.leading_within(&(10..=14)));
+        assert_eq!(found.at(3), Some(132));
+        assert_eq!(Polynomial::fit(1, &[1, 3, 6, 10, 15]).unwrap().leading(), (1, 2));
+        // A constant is its own leading coefficient.
+        let constant = Polynomial::fit(5, &[8, 8, 8, 8]).unwrap();
+        assert!(constant.leading_within(&(8..=8)));
+        assert!(!constant.leading_within(&(0..=7)));
+    }
+
+    proptest! {
+        #[test]
+        fn a_polynomial_is_found_again_from_its_values(
+            coefficients in proptest::collection::vec(0_u64..1_000, 1..=5),
+            first in 0_u64..40,
+            extra in 2_usize..6,
+        ) {
+            let degree = coefficients.iter().rposition(|&coefficient| coefficient != 0);
+            let count = degree.unwrap_or(0) + 1 + extra;
+            let value = |k: u64| {
+                coefficients.iter().rev().fold(0_u64, |sum, &coefficient| sum * k + coefficient)
+            };
+            let values: Vec<u64> = (first..first + count as u64).map(value).collect();
+            let found = Polynomial::fit(first, &values).expect("a polynomial of low degree");
+            prop_assert_eq!(found.degree() as usize, degree.unwrap_or(0));
+            for k in [0, 1, 7, 1_000] {
+                prop_assert_eq!(found.at(k), Some(i128::from(value(k))));
+            }
+        }
+    }
+}
+
+mod patterns {
+    use super::*;
+
+    #[test]
+    fn a_pattern_has_the_bits_its_name_says() {
+        let number = |pattern: Pattern, size| pattern.natural(size);
+        assert_eq!(number(Pattern::Ones, 4), Natural::from(0b1111_u64));
+        assert_eq!(number(Pattern::Power, 4), Natural::from(0b1000_u64));
+        assert_eq!(number(Pattern::Alternating, 4), Natural::from(0b1010_u64));
+        assert_eq!(number(Pattern::Alternating, 5), Natural::from(0b10101_u64));
+        for pattern in
+            [Pattern::Ones, Pattern::Power, Pattern::Alternating, Pattern::Random(Seed(3))]
+        {
+            assert_eq!(number(pattern, 0), Natural::zero(), "{pattern}");
+            assert_eq!(number(pattern, 1), Natural::one(), "{pattern}");
+            for size in [2, 17, 64, 100] {
+                assert_eq!(number(pattern, size).bit_length(), size, "{pattern}");
+                assert_eq!(pattern.bits(size).len() as u64, size, "{pattern}");
+            }
+        }
+        let input = Input { size: 3, pattern: Pattern::Ones };
+        assert_eq!((input.bits(), input.natural()), (vec![true; 3], Natural::from(7_u64)));
+    }
+
+    #[test]
+    fn random_bits_depend_on_the_seed_and_the_size_and_on_nothing_else() {
+        let random = |seed, size| Pattern::Random(Seed(seed)).natural(size);
+        assert_eq!(random(1, 64), random(1, 64));
+        assert_ne!(random(1, 64), random(2, 64));
+        // Each size draws afresh: the bits of 63 are not those of 64.
+        assert_ne!(random(1, 64) >> 1, random(1, 63));
+        // About half the bits are ones.
+        let ones = Pattern::Random(Seed(1)).bits(1_000).iter().filter(|&&bit| bit).count();
+        assert!((400..=600).contains(&ones), "{ones}");
+    }
+
+    #[test]
+    fn a_pattern_is_written_with_its_size_k() {
+        let names: Vec<String> =
+            [Pattern::Ones, Pattern::Power, Pattern::Alternating, Pattern::Random(Seed(7))]
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+        assert_eq!(names, ["ones(k)", "power(k)", "alternating(k)", "random(k, seed 7)"]);
+    }
+}
+
+mod growth {
+    use super::*;
+
+    /// The successor on ones: a carry through every bit.
+    fn successor(library: &StandardLibrary, shape: Shape) -> Growth {
+        Growth {
+            name: "binary_successor x".into(),
+            workload: Workload::unary(library.components.natural.binary.successor()),
+            patterns: vec![Pattern::Ones],
+            sizes: 2..=12,
+            shape,
+        }
+    }
+
+    #[test]
+    fn every_law_of_the_standard_library_holds() {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let laws = components.laws();
+        assert!(laws.len() >= 5, "{} laws", laws.len());
+        for law in &laws {
+            if let Err(failure) = law.check(&mut library, FUEL) {
+                panic!("{failure}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_laws_hold_on_a_machine_that_shares_no_closed_subterm_and_collects_often() {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let machine = MachineConfig {
+            share_closed_subterms: false,
+            collection: CollectionPolicy { minimum_objects: 64, growth_factor: 2 },
+        };
+        for law in components.laws() {
+            if let Err(failure) = law.check_with(&mut library, FUEL, machine) {
+                panic!("{failure}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_beta_steps_of_a_law_do_not_depend_on_when_the_machine_collects() {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let often = MachineConfig {
+            collection: CollectionPolicy { minimum_objects: 16, growth_factor: 2 },
+            ..MachineConfig::DEFAULT
+        };
+        let laws = components.laws();
+        let usual = ClosedForms::measure(&laws, &mut library, FUEL, MachineConfig::DEFAULT);
+        let collected = ClosedForms::measure(&laws, &mut library, FUEL, often);
+        let beta_steps = |forms: &ClosedForms| -> Vec<Option<Polynomial>> {
+            forms.forms().iter().map(|form| form.beta_steps.clone()).collect()
+        };
+        assert_eq!(beta_steps(&usual.unwrap()), beta_steps(&collected.unwrap()));
+    }
+
+    #[test]
+    fn a_law_that_claims_the_wrong_degree_or_band_fails_and_says_why() {
+        let mut standard = StandardLibrary::new();
+        let law = successor(&standard, Shape::Polynomial { degree: 1, leading: 4..=12 });
+        assert_eq!(law.check(&mut standard.library, FUEL), Ok(()));
+
+        let wrong = successor(&standard, Shape::Polynomial { degree: 2, leading: 4..=12 });
+        let failure = wrong.check(&mut standard.library, FUEL).unwrap_err();
+        assert_eq!(
+            failure.to_string(),
+            "the law `binary_successor x` does not hold: on ones(k) the beta-steps are 8k + 7, \
+             of degree 1, not 2"
+        );
+        let wrong = successor(&standard, Shape::Polynomial { degree: 1, leading: 9..=12 });
+        let failure = wrong.check(&mut standard.library, FUEL).unwrap_err();
+        assert!(matches!(failure.kind, LawFailureKind::Leading { pattern: Pattern::Ones, .. }));
+        assert_eq!(
+            failure.to_string(),
+            "the law `binary_successor x` does not hold: on ones(k) the beta-steps are 8k + 7, \
+             whose leading coefficient is not between 9 and 12"
+        );
+        // On a power of two nothing carries: a constant.
+        let power = Growth {
+            patterns: vec![Pattern::Power],
+            ..successor(&standard, Shape::Polynomial { degree: 0, leading: 1..=20 })
+        };
+        assert_eq!(power.check(&mut standard.library, FUEL), Ok(()));
+    }
+
+    #[test]
+    fn a_law_on_costs_that_are_no_polynomial_fails_as_such() {
+        let mut standard = StandardLibrary::new();
+        let law = Growth {
+            name: "binary_multiply x x".into(),
+            workload: Workload::diagonal(standard.components.natural.binary.multiply()),
+            patterns: vec![Pattern::Random(Seed(1))],
+            sizes: 2..=16,
+            shape: Shape::Polynomial { degree: 2, leading: 1..=20 },
+        };
+        let failure = law.check(&mut standard.library, FUEL).unwrap_err();
+        let LawFailureKind::NotPolynomial { pattern, beta_steps } = &failure.kind else {
+            panic!("{failure}");
+        };
+        assert_eq!((*pattern, beta_steps.len()), (Pattern::Random(Seed(1)), 15));
+        assert!(failure.to_string().contains("are no polynomial in k of degree 6 or less"));
+    }
+
+    #[test]
+    fn a_law_with_too_few_sizes_fails_before_anything_is_measured() {
+        let mut standard = StandardLibrary::new();
+        let law = Growth {
+            sizes: 2..=4,
+            ..successor(&standard, Shape::Polynomial { degree: 1, leading: 4..=12 })
+        };
+        let failure = law.check(&mut standard.library, FUEL).unwrap_err();
+        assert_eq!(failure.kind, LawFailureKind::TooFewSizes { sizes: 3, needed: 4 });
+        assert_eq!(
+            failure.to_string(),
+            "the law `binary_successor x` does not hold: it is measured at 3 size(s) and needs 4"
+        );
+        #[expect(clippy::reversed_empty_ranges, reason = "the empty range is the point")]
+        let law = Growth {
+            sizes: 5..=4,
+            ..successor(
+                &standard,
+                Shape::Between { lowest: Pattern::Power, highest: Pattern::Ones },
+            )
+        };
+        let failure = law.check(&mut standard.library, FUEL).unwrap_err();
+        assert_eq!(failure.kind, LawFailureKind::TooFewSizes { sizes: 0, needed: 1 });
+    }
+
+    #[test]
+    fn a_law_whose_term_runs_out_of_fuel_says_at_which_input() {
+        let mut standard = StandardLibrary::new();
+        let law = successor(&standard, Shape::Polynomial { degree: 1, leading: 4..=12 });
+        let fuel = Fuel::steps(50);
+        let failure = law.check(&mut standard.library, fuel).unwrap_err();
+        let input = Input { size: 6, pattern: Pattern::Ones };
+        assert_eq!(
+            failure.kind,
+            LawFailureKind::Unmeasured { input, error: crate::cost::CostError::OutOfFuel { fuel } }
+        );
+        assert!(
+            failure
+                .to_string()
+                .starts_with("the law `binary_successor x` does not hold: at ones(k) with k = 6, ")
+        );
+    }
+
+    #[test]
+    fn an_input_outside_the_bounds_of_its_patterns_is_reported() {
+        let mut standard = StandardLibrary::new();
+        let between = |standard: &StandardLibrary, lowest, highest| Growth {
+            patterns: vec![Pattern::Alternating, Pattern::Random(Seed(5))],
+            ..successor(standard, Shape::Between { lowest, highest })
+        };
+        let law = between(&standard, Pattern::Power, Pattern::Ones);
+        assert_eq!(law.check(&mut standard.library, FUEL), Ok(()));
+        let backwards = between(&standard, Pattern::Ones, Pattern::Power);
+        let failure = backwards.check(&mut standard.library, FUEL).unwrap_err();
+        let LawFailureKind::Outside { input, beta_steps, lowest, highest } = failure.kind else {
+            panic!("{failure}");
+        };
+        assert_eq!(input, Input { size: 2, pattern: Pattern::Alternating });
+        assert!(lowest > highest, "{lowest} and {highest}");
+        assert!(beta_steps < lowest || beta_steps > highest);
+    }
+}
+
+mod closed_forms {
+    use super::*;
+
+    #[test]
+    fn the_closed_forms_of_the_standard_library_are_those_in_the_documentation() {
+        let forms = ClosedForms::standard().unwrap();
+        assert_eq!(
+            forms.to_string(),
+            include_str!("closed_forms.md"),
+            "regenerate with `cargo run -p lambda-library --example cost_table closed-forms > \
+             crates/library/src/cost/law/closed_forms.md` and say why the numbers moved"
+        );
+        assert_eq!(forms.machine(), MachineConfig::DEFAULT);
+    }
+
+    #[test]
+    fn only_the_polynomial_laws_have_closed_forms_one_per_pattern() {
+        let StandardLibrary { components, .. } = StandardLibrary::new();
+        let laws = components.laws();
+        let polynomial = laws
+            .iter()
+            .filter(|law| matches!(law.shape, Shape::Polynomial { .. }))
+            .map(|law| law.patterns.len())
+            .sum::<usize>();
+        let forms = ClosedForms::standard().unwrap();
+        assert_eq!(forms.forms().len(), polynomial);
+        assert!(laws.iter().any(|law| matches!(law.shape, Shape::Between { .. })));
+        let add = &forms.forms()[0];
+        assert_eq!(
+            (add.law.as_str(), add.pattern, add.sizes.clone()),
+            ("binary_add x x", Pattern::Ones, 2..=24)
+        );
+        assert_eq!(add.beta_steps.as_ref().map(Polynomial::degree), Some(1));
+    }
+}
+
+mod sharing {
+    use super::*;
+
+    /// `binary_multiply n n`, written once and bound, or written twice.
+    fn pair(library: &mut Library, at_least_percent: u64) -> SharingPair {
+        library.define("square_bound", "λn. (λs. binary_add s s) (binary_multiply n n)").unwrap();
+        library
+            .define("square_twice", "λn. binary_add (binary_multiply n n) (binary_multiply n n)")
+            .unwrap();
+        let applied = |name: &'static str| {
+            Workload::new(move |library: &mut Library, input: Input| {
+                let function = library.lookup(name).expect("defined above");
+                let number = library.encode::<crate::typed::number::Binary>(&input.natural());
+                library.store_mut().app(function, number.term())
+            })
+        };
+        SharingPair {
+            rule: "a repeated open subterm is computed once only when it is bound".into(),
+            unshared: applied("square_twice"),
+            shared: applied("square_bound"),
+            input: Input { size: 16, pattern: Pattern::Ones },
+            at_least_percent,
+        }
+    }
+
+    #[test]
+    fn a_repeated_open_subterm_is_computed_twice() {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let gap = pair(&mut library, 180).check(&mut library, FUEL).unwrap();
+        assert!(gap.unshared > gap.shared, "{gap:?}");
+    }
+
+    #[test]
+    fn a_pair_whose_gap_has_closed_fails_and_asks_for_a_second_look() {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let pair = pair(&mut library, 250);
+        let failure = pair.check(&mut library, FUEL).unwrap_err();
+        let LawFailureKind::Shared { unshared, shared, at_least_percent: 250 } = failure.kind
+        else {
+            panic!("{failure}");
+        };
+        assert!(unshared * 100 < shared * 250);
+        assert!(failure.to_string().ends_with("deserve another look"), "{failure}");
+    }
+}

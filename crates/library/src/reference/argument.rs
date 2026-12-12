@@ -15,9 +15,9 @@ use crate::number::{Integer, Natural};
 /// let StandardLibrary { mut library, components } = StandardLibrary::new();
 /// let store = library.store_mut();
 /// // A Church numeral's native value is a `u64` …
-/// let unary = components.church.add().apply_to(2, store).apply_to(3, store);
+/// let unary = components.natural.church.add().apply_to(2, store).apply_to(3, store);
 /// // … and a binary numeral's is a `Natural`.
-/// let binary = components.binary.add().apply_to(2, store).apply_to(3, store);
+/// let binary = components.natural.binary.add().apply_to(2, store).apply_to(3, store);
 /// assert_eq!(unary.reference(), Ok(&5));
 /// assert_eq!(binary.reference(), Ok(&Natural::from(5)));
 /// ```

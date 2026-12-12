@@ -16,7 +16,7 @@
 //! let left: Typed<List<Binary>> = library.encode(&numbers([1, 2, 3]));
 //! let right: Typed<List<Binary>> = library.encode(&numbers([4, 5, 6]));
 //! // … apply a component to them, which only compiles if the types fit …
-//! let dot_product = components.composites.binary_dot_product().term();
+//! let dot_product = components.composite.numeric.binary_dot_product().term();
 //! let applied = dot_product.apply(left, library.store_mut()).apply(right, library.store_mut());
 //! // … and reduce the term, one real beta-step after the other.
 //! assert_eq!(library.evaluate(applied, Fuel::steps(10_000)), Ok(Natural::from(32)));
@@ -36,7 +36,7 @@
 //! | [`library`]                  | [`Library`]: a store, named definitions, definition files, evaluation, linking |
 //! | [`reference`](mod@reference) | [`Specified`]: a term paired with the native function it must match    |
 //! | [`components`]               | the components themselves, a directory per family and per group        |
-//! | [`cost`]                     | what an evaluation costs, and Church against binary numerals           |
+//! | [`cost`]                     | what an evaluation costs, laws of growth, Church against binary        |
 //! | [`catalogue`]                | every component with its type and its size, spliced and linked         |
 //! | [`Error`]                    | the union of the errors of all stages                                  |
 //!
@@ -74,9 +74,10 @@ pub mod typed;
 // exported here is exported here as well.
 pub use catalogue::{Catalogue, CatalogueEntry, Inventory, InventoryEntry, TermSize};
 pub use components::{
-    BinaryNumerals, Booleans, Checked, ChurchNumerals, Comparisons, ComponentGroup, Components,
-    Composites, FieldMap, FieldSetter, GroupSource, Listed, ListedGroup, Lists, Naming,
-    NoSuchField, Optionals, Pairs, Recursion, StandardLibrary, Tuples,
+    BinaryNumerals, Booleans, Checked, ChurchNumerals, Comparisons, ComponentFamily,
+    ComponentGroup, Components, CompositeFamily, Composites, DataFamily, FieldMap, FieldSetter,
+    GroupSource, Listed, ListedGroup, Lists, LogicFamily, Naming, NaturalFamily, NoSuchField,
+    Optionals, Pairs, Recursion, RecursionFamily, StandardLibrary, Tuples,
 };
 pub use cost::{Cost, CostError};
 pub use encoding::{DecodeError, DecodeStep, Encoding, Found};

@@ -57,7 +57,10 @@
 //! * **Laws** are what the tests assert about growth and about Church
 //!   against binary: a doubling, a band, a number from which one is
 //!   cheaper. They hold whatever the machine does internally and are never
-//!   adjusted to it.
+//!   adjusted to it. The module [`law`] is where a group declares its own:
+//!   a degree and a band for the leading coefficient, checked by exact
+//!   finite differences, next to the exact closed forms, which are machine
+//!   counts and regenerated like the table below.
 //!
 //! # What the machine does
 //!
@@ -153,6 +156,7 @@
 //! of the difference.
 
 mod crossover;
+pub mod law;
 mod measure;
 mod table;
 #[cfg(test)]

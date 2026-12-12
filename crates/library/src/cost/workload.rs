@@ -98,9 +98,9 @@ impl Operation {
     ) -> TermId {
         components.assert_loaded_into(library);
         let store = library.store_mut();
-        let church = &components.church;
-        let binary = &components.binary;
-        let composites = &components.composites;
+        let church = &components.natural.church;
+        let binary = &components.natural.binary;
+        let composites = &components.composite.numeric;
         match (self, numerals) {
             (Self::Successor, Numerals::Church) => once(store, church.successor().term(), number),
             (Self::Successor, Numerals::Binary) => once(store, binary.successor().term(), number),

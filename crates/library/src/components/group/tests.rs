@@ -1,6 +1,6 @@
 use lambda_syntax::{LineNumber, Span};
 
-use super::{ComponentGroup, GroupSource, Naming, load_named};
+use super::{ComponentGroup, GroupSource, Naming, bind_named};
 use crate::component_group;
 use crate::library::{Library, LoadErrorKind, Origin};
 use crate::number::{Integer, Natural};
@@ -115,7 +115,7 @@ fn the_listing_gives_every_component_its_signature() {
     let group = Broken::load(&mut library).unwrap();
     let listing = group.listing();
     let described: Vec<(&str, String)> =
-        listing.iter().map(|listed| (listed.name.as_str(), listed.signature.to_string())).collect();
+        listing.iter().map(|listed| (listed.name.as_ref(), listed.signature.to_string())).collect();
     assert_eq!(
         described,
         [("identity", "A → A".to_owned()), ("negation", "Boolean → Boolean".to_owned())]
@@ -283,22 +283,33 @@ fn a_table_that_names_a_missing_definition_does_not_load_and_leaves_nothing() {
 }
 
 #[test]
-fn a_generated_text_is_loaded_by_name_like_a_file() {
+fn a_generated_text_is_bound_by_name_once_it_is_loaded() {
     let source = GroupSource {
         label: "testing/generated(2).lam".into(),
         text: "made_0 = λa. a\nmade_1 = λa b. a\n".into(),
     };
     let mut library = Library::new();
-    let terms = load_named(&mut library, &source, "testing", ["made_1", "made_0"]).unwrap();
+    let error = bind_named(&library, &source, ["made_0"]).unwrap_err();
+    assert_eq!(error.kind, LoadErrorKind::NotDefined { name: "made_0".into() });
+    library.load(&source.file("testing")).unwrap();
+    let terms = bind_named(&library, &source, ["made_1", "made_0"]).unwrap();
     assert_eq!(terms, [library.lookup("made_1").unwrap(), library.lookup("made_0").unwrap()]);
-    let error = load_named(&mut library, &source, "testing", ["made_0"]).unwrap_err();
-    assert!(matches!(error.kind, LoadErrorKind::AlreadyDefined { .. }));
-
-    let mut library = Library::new();
-    let error =
-        load_named(&mut library, &source, "testing", ["made_0", "made_2", "made_1"]).unwrap_err();
+    let error = bind_named(&library, &source, ["made_0", "made_2", "made_1"]).unwrap_err();
     assert_eq!(error.kind, LoadErrorKind::NotDefined { name: "made_2".into() });
-    assert!(library.definitions().is_empty());
+    assert_eq!(error.file, "testing/generated(2).lam");
+}
+
+#[test]
+fn a_name_is_bound_only_to_the_definition_its_own_text_makes() {
+    // The table names `conjunction`, which its text lacks; that someone
+    // else defines the name does not make it the group's component.
+    let mut library = Library::new();
+    library.define("conjunction", "λp q. p q p").unwrap();
+    let error = Incomplete::load(&mut library).unwrap_err();
+    assert_eq!(error.kind, LoadErrorKind::NotDefined { name: "conjunction".into() });
+    assert_eq!(library.definitions().len(), 1, "the group is taken back");
+    let elsewhere = GroupSource { label: "testing/elsewhere.lam".into(), text: "".into() };
+    assert!(bind_named(&library, &elsewhere, ["conjunction"]).is_err());
 }
 
 #[test]

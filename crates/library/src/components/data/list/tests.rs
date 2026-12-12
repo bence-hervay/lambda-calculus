@@ -10,7 +10,7 @@ use crate::typed::{Boolean, Church, List, Pair, Typed};
 #[test]
 fn the_empty_list_is_the_encoded_empty_list() {
     let (mut library, components) = Library::standard();
-    let nil = components.lists.nil::<Binary>();
+    let nil = components.data.list.nil::<Binary>();
     assert_eq!(nil.term(), library.encode::<List<Binary>>(&vec![]));
     assert!(nil.reference().unwrap().is_empty());
 }
@@ -18,7 +18,7 @@ fn the_empty_list_is_the_encoded_empty_list() {
 #[test]
 fn a_list_is_built_and_taken_apart_again() {
     let (mut library, components) = Library::standard();
-    let lists = components.lists;
+    let lists = components.data.list;
     let store = library.store_mut();
     let one = lists.cons::<Binary>().apply_to(30, store).apply(&lists.nil(), store);
     let two = lists.cons().apply_to(20, store).apply(&one, store);
@@ -44,7 +44,7 @@ fn a_list_is_built_and_taken_apart_again() {
 #[test]
 fn the_empty_list_has_no_head_and_an_empty_tail() {
     let (mut library, components) = Library::standard();
-    let lists = components.lists;
+    let lists = components.data.list;
     let store = library.store_mut();
     let nil = lists.nil::<Boolean>();
     let head = lists.head().apply(&nil, store);
@@ -67,21 +67,21 @@ fn the_head_of_a_list_does_not_evaluate_the_rest() {
         Typed::assume(library.parse("(λx. x x) (λx. x x)").unwrap());
     let four = library.encode::<Church>(&4);
     let store = library.store_mut();
-    let list = components.lists.cons().term().apply(four, store).apply(diverging, store);
-    let head = components.lists.head().term().apply(list, store);
+    let list = components.data.list.cons().term().apply(four, store).apply(diverging, store);
+    let head = components.data.list.head().term().apply(list, store);
     assert_eq!(library.evaluate(head, FUEL), Ok(Some(4)));
 }
 
 #[test]
 fn fold_combines_from_the_right() {
     let (mut library, components) = Library::standard();
-    let lists = components.lists;
+    let lists = components.data.list;
     let store = library.store_mut();
     // 9 - (4 - (2 - 0)) = 7 from the right; from the left it would be 0.
     let numbers = Specified::<List<Church>>::value(vec![9, 4, 2], store);
     let folded = lists
         .fold::<Church, Church>()
-        .apply(&components.church.subtract(), store)
+        .apply(&components.natural.church.subtract(), store)
         .apply_to(0, store)
         .apply(&numbers, store);
     assert_eq!(*folded.reference().unwrap(), 7);
@@ -99,21 +99,21 @@ fn fold_combines_from_the_right() {
 #[test]
 fn map_applies_a_component_to_every_element() {
     let (mut library, components) = Library::standard();
-    let lists = components.lists;
+    let lists = components.data.list;
     let store = library.store_mut();
     let numbers =
         Specified::<List<Binary>>::value(naturals([0, 1, 7, 255, 4_000_000_000, u64::MAX]), store);
     let successors = lists
         .map::<Binary, Binary>()
-        .apply(&components.binary.successor(), store)
+        .apply(&components.natural.binary.successor(), store)
         .apply(&numbers, store);
     let parities = lists
         .map::<Binary, Boolean>()
-        .apply(&components.binary.is_odd(), store)
+        .apply(&components.natural.binary.is_odd(), store)
         .apply(&numbers, store);
     let converted = lists
         .map::<Church, Binary>()
-        .apply(&components.binary.from_church(), store)
+        .apply(&components.natural.binary.from_church(), store)
         .apply_to(vec![3, 0, 12], store);
     assert_eq!(successors.reference().unwrap()[..5], [1, 2, 8, 256, 4_000_000_001]);
     assert_eq!(successors.reference().unwrap()[5], Natural::one() << 64);
@@ -127,7 +127,7 @@ fn map_applies_a_component_to_every_element() {
 #[test]
 fn zip_with_is_as_long_as_the_shorter_list() {
     let (mut library, components) = Library::standard();
-    let lists = components.lists;
+    let lists = components.data.list;
     for (left, right, expected) in [
         (vec![1, 2, 3], vec![10, 20, 30], vec![11, 22, 33]),
         (vec![1, 2, 3], vec![10], vec![11]),
@@ -138,7 +138,7 @@ fn zip_with_is_as_long_as_the_shorter_list() {
         let store = library.store_mut();
         let sums = lists
             .zip_with::<Binary, Binary, Binary>()
-            .apply(&components.binary.add(), store)
+            .apply(&components.natural.binary.add(), store)
             .apply_to(left, store)
             .apply_to(right, store);
         assert_eq!(*sums.reference().unwrap(), expected);
@@ -148,7 +148,7 @@ fn zip_with_is_as_long_as_the_shorter_list() {
     let store = library.store_mut();
     let pairs = lists
         .zip_with::<Church, Boolean, Pair<Church, Boolean>>()
-        .apply(&components.pairs.pair(), store)
+        .apply(&components.data.pair.pair(), store)
         .apply_to(vec![1, 2], store)
         .apply_to(vec![true, false], store);
     assert_eq!(*pairs.reference().unwrap(), [(1, true), (2, false)]);
@@ -158,7 +158,7 @@ fn zip_with_is_as_long_as_the_shorter_list() {
 #[test]
 fn sums_add_up_in_both_numeral_systems() {
     let (mut library, components) = Library::standard();
-    let lists = components.lists;
+    let lists = components.data.list;
     for numbers in [vec![], vec![0], vec![5], vec![1, 2, 3, 4], vec![0, 0, 7, 0]] {
         let store = library.store_mut();
         let church = lists.church_sum().apply_to(numbers.clone(), store);
@@ -180,7 +180,7 @@ fn sums_add_up_in_both_numeral_systems() {
     assert_agrees(&mut library, &larger);
     // Two numerals of 2⁶³, as applications that nobody reduces.
     let store = library.store_mut();
-    let half = components.church.power().apply_to(2, store).apply_to(63, store);
+    let half = components.natural.church.power().apply_to(2, store).apply_to(63, store);
     let one = lists.cons::<Church>().apply(&half, store).apply(&lists.nil(), store);
     let two = lists.cons().apply(&half, store).apply(&one, store);
     assert_eq!(lists.church_sum().apply(&one, store).reference(), Ok(&(1 << 63)));
@@ -190,7 +190,7 @@ fn sums_add_up_in_both_numeral_systems() {
 #[test]
 fn lists_of_hundreds_of_elements_are_walked() {
     let (mut library, components) = Library::standard();
-    let lists = components.lists;
+    let lists = components.data.list;
     let numbers: Vec<u64> = (0..400).collect();
     let store = library.store_mut();
     let list = Specified::<List<Binary>>::value(naturals(numbers), store);
@@ -198,8 +198,10 @@ fn lists_of_hundreds_of_elements_are_walked() {
     let appended = lists.append().apply(&list, store).apply(&list, store);
     let doubled_length = lists.length().apply(&appended, store);
     let sum = lists.binary_sum().apply(&list, store);
-    let mapped =
-        lists.map::<Binary, Binary>().apply(&components.binary.double(), store).apply(&list, store);
+    let mapped = lists
+        .map::<Binary, Binary>()
+        .apply(&components.natural.binary.double(), store)
+        .apply(&list, store);
     assert_eq!((*length.reference().unwrap(), *doubled_length.reference().unwrap()), (400, 800));
     assert_eq!(*sum.reference().unwrap(), 399 * 400 / 2);
     assert_agrees(&mut library, &length);
@@ -223,7 +225,7 @@ proptest! {
         element in 0_u64..1_000_000,
     ) {
         let (mut library, components) = Library::standard();
-        let lists = components.lists;
+        let lists = components.data.list;
         let store = library.store_mut();
         let front = Specified::<List<Binary>>::value(naturals(front), store);
         let back = Specified::<List<Binary>>::value(naturals(back), store);
@@ -233,10 +235,10 @@ proptest! {
             lists.tail().apply(&front, store),
             lists.tail().apply(&longer, store),
             lists.map::<Binary, Binary>()
-                .apply(&components.binary.predecessor(), store)
+                .apply(&components.natural.binary.predecessor(), store)
                 .apply(&appended, store),
             lists.zip_with::<Binary, Binary, Binary>()
-                .apply(&components.binary.multiply(), store)
+                .apply(&components.natural.binary.multiply(), store)
                 .apply(&front, store)
                 .apply(&back, store),
             longer.clone(),
@@ -249,7 +251,7 @@ proptest! {
         let sum = lists.binary_sum().apply(&appended, store);
         let comparisons = lists
             .zip_with::<Binary, Binary, Boolean>()
-            .apply(&components.binary.less(), store)
+            .apply(&components.natural.binary.less(), store)
             .apply(&front, store)
             .apply(&back, store);
         prop_assert_eq!(new_head.reference(), Ok(&Some(Natural::from(element))));
@@ -273,14 +275,14 @@ proptest! {
         numbers in proptest::collection::vec(0_u64..30, 0..8),
     ) {
         let (mut library, components) = Library::standard();
-        let lists = components.lists;
+        let lists = components.data.list;
         let store = library.store_mut();
         let list = Specified::<List<Church>>::value(numbers, store);
         let sum = lists.church_sum().apply(&list, store);
         let length = lists.length().apply(&list, store);
         let folded = lists
             .fold::<Church, Church>()
-            .apply(&components.church.subtract(), store)
+            .apply(&components.natural.church.subtract(), store)
             .apply_to(3, store)
             .apply(&list, store);
         agrees(&mut library, &sum)?;
@@ -295,7 +297,7 @@ proptest! {
         third in proptest::collection::vec(any::<bool>(), 0..5),
     ) {
         let (mut library, components) = Library::standard();
-        let append = components.lists.append::<Boolean>();
+        let append = components.data.list.append::<Boolean>();
         let store = library.store_mut();
         let left = append.apply_to(first.clone(), store).apply_to(second.clone(), store);
         let left = append.apply(&left, store).apply_to(third.clone(), store);

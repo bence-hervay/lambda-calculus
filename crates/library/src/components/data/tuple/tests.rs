@@ -17,7 +17,7 @@ fn check_generated<const N: usize>() {
     assert_eq!(listing.len(), 2 * N + 2, "a constructor, N getters, N setters and the map");
     let defined: Vec<&str> =
         library.definitions().iter().map(|definition| definition.name.as_str()).collect();
-    let listed: Vec<&str> = listing.iter().map(|listed| listed.name.as_str()).collect();
+    let listed: Vec<&str> = listing.iter().map(|listed| listed.name.as_ref()).collect();
     assert_eq!(listed, defined, "every generated definition is listed, in order");
     for name in &listed {
         assert!(Tuples::<N>::NAMING.admits(name), "{name}");

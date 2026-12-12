@@ -6,7 +6,7 @@ use lambda_term::Node;
 use super::*;
 use crate::library::{LoadErrorKind, OutOfFuel};
 use crate::number::Natural;
-use crate::reference::TermForm;
+use crate::reference::{CheckOptions, TermForm};
 use crate::testing::{FUEL, unlink};
 use crate::typed::Typed;
 use crate::typed::number::Binary;
@@ -61,42 +61,42 @@ fn contracting_the_bindings_of_a_linked_component_gives_back_the_component() {
 /// Checks that the table of a group and its definitions agree: the same
 /// names in the same order, so that no definition lacks a type and a
 /// reference, and every name formed as the group says its names are.
-fn assert_table_matches_definitions<Group: ComponentGroup>(group: &Group) {
-    let source = Group::definitions();
-    let file = source.file(Group::FAMILY);
+fn assert_table_matches_definitions(group: &ListedGroup) {
+    let file = group.source.file(group.family);
     let entries = file.entries().expect("the built-in definitions are well-formed");
     let defined: Vec<&str> =
         entries.iter().filter(|entry| !entry.is_internal()).map(|entry| entry.name).collect();
-    let listing = group.listing();
-    let listed: Vec<&str> = listing.iter().map(|listed| listed.name.as_str()).collect();
-    assert_eq!(listed, defined, "group `{}`", Group::NAME);
+    let listed: Vec<&str> = group.components.iter().map(|listed| listed.name.as_ref()).collect();
+    assert_eq!(listed, defined, "group `{}`", group.group);
     for name in &listed {
         assert!(
-            Group::NAMING.admits(name),
+            group.naming.admits(name),
             "`{name}` is not a name of the group `{}`, whose names are {:?}",
-            Group::NAME,
-            Group::NAMING
+            group.group,
+            group.naming
         );
     }
-    assert_eq!(group.listed().components, listing);
-    assert_eq!(
-        group.listed().source.label,
-        format!("{}/{}/definitions.lam", Group::FAMILY, Group::NAME)
-    );
+    assert_eq!(group.source.label, format!("{}/{}/definitions.lam", group.family, group.group));
 }
 
 #[test]
 fn every_definition_has_a_line_in_the_table_of_its_group_and_a_name_of_its_group() {
     let (_, components) = Library::standard();
-    assert_table_matches_definitions(&components.booleans);
-    assert_table_matches_definitions(&components.comparisons);
-    assert_table_matches_definitions(&components.pairs);
-    assert_table_matches_definitions(&components.optionals);
-    assert_table_matches_definitions(&components.recursion);
-    assert_table_matches_definitions(&components.church);
-    assert_table_matches_definitions(&components.binary);
-    assert_table_matches_definitions(&components.lists);
-    assert_table_matches_definitions(&components.composites);
+    let listing = components.listing();
+    for group in &listing {
+        assert_table_matches_definitions(group);
+    }
+    // Each family hands out the same listing as its groups do.
+    let by_family: Vec<ListedGroup> = [
+        components.logic.listing(),
+        components.recursion.listing(),
+        components.natural.listing(),
+        components.data.listing(),
+        components.composite.listing(),
+    ]
+    .concat();
+    assert_eq!(by_family, listing);
+    assert_eq!(listing[0], components.logic.boolean.listed());
 }
 
 #[test]
@@ -143,18 +143,18 @@ fn the_listing_covers_the_whole_standard_library() {
         [
             ("logic", "boolean"),
             ("logic", "comparison"),
-            ("data", "pair"),
-            ("data", "optional"),
             ("recursion", "fix"),
             ("natural", "church"),
             ("natural", "binary"),
+            ("data", "pair"),
+            ("data", "optional"),
             ("data", "list"),
             ("composite", "numeric"),
         ]
     );
     let listed: Vec<&str> = listing
         .iter()
-        .flat_map(|group| group.components.iter().map(|component| component.name.as_str()))
+        .flat_map(|group| group.components.iter().map(|component| component.name.as_ref()))
         .collect();
     let defined: Vec<&str> =
         library.definitions().iter().map(|definition| definition.name.as_str()).collect();
@@ -167,9 +167,9 @@ fn the_listing_covers_the_whole_standard_library() {
 #[test]
 fn a_component_points_at_the_nodes_of_the_components_it_mentions() {
     let (library, components) = Library::standard();
-    let add = components.binary.add().term().term();
-    let add_with_carry = components.binary.add_with_carry().term().term();
-    let falsity = components.booleans.falsity().term().term();
+    let add = components.natural.binary.add().term().term();
+    let add_with_carry = components.natural.binary.add_with_carry().term().term();
+    let falsity = components.logic.boolean.falsity().term().term();
     assert_eq!(library.store().node(add), Node::App(add_with_carry, falsity));
     // The whole library, each component containing all it mentions, fits in
     // a few hundred nodes.
@@ -188,6 +188,29 @@ fn a_group_needs_the_groups_it_builds_on() {
 }
 
 #[test]
+fn a_family_loads_its_groups_once_the_families_it_builds_on_are_there() {
+    let mut library = Library::new();
+    let error = NaturalFamily::load(&mut library).unwrap_err();
+    assert_eq!(error.file, "natural/church/definitions.lam");
+    assert_eq!(error.kind, LoadErrorKind::UnknownName("false".into()));
+    assert!(library.definitions().is_empty(), "nothing of the family is left");
+
+    let mut library = Library::new();
+    let logic = LogicFamily::load(&mut library).unwrap();
+    RecursionFamily::load(&mut library).unwrap();
+    let natural = NaturalFamily::load(&mut library).unwrap();
+    assert_eq!(natural.listing().len(), 2);
+    assert!(natural.check(&mut library, FUEL).is_ok());
+    // The handles are those the standard library has, at the same places.
+    let (standard, components) = Library::standard();
+    let later = [components.data.listing(), components.composite.listing()].concat();
+    let later: usize = later.iter().map(|group| group.components.len()).sum();
+    assert_eq!(library.definitions().len() + later, standard.definitions().len());
+    assert_eq!(logic.boolean.truth().term(), components.logic.boolean.truth().term());
+    assert_eq!(natural.binary.add().term(), components.natural.binary.add().term());
+}
+
+#[test]
 fn the_standard_components_cannot_be_loaded_into_a_library_that_has_them() {
     let (mut library, _) = Library::standard();
     let before = library.definitions().len();
@@ -198,8 +221,8 @@ fn the_standard_components_cannot_be_loaded_into_a_library_that_has_them() {
 
 #[test]
 fn loading_the_components_adds_all_of_them_or_none() {
-    // A library that already has a name of the seventh group: the six
-    // groups before it load, and are taken back when the seventh fails.
+    // A library that already has a name of the fifth group to load: the
+    // four before it load, and are taken back when the fifth fails.
     let mut library = Library::new();
     library.define("binary_halve", "λx. x").unwrap();
     let error = Components::load(&mut library).unwrap_err();
@@ -223,7 +246,7 @@ fn loading_the_components_adds_all_of_them_or_none() {
 #[test]
 fn a_recursive_component_has_no_normal_form_but_its_applications_do() {
     let (mut library, components) = Library::standard();
-    let successor = components.binary.successor();
+    let successor = components.natural.binary.successor();
     // Normalising the bare function unfolds the recursion without end …
     let fuel = Fuel::steps(20_000);
     assert_eq!(library.normalize(successor.term().term(), fuel), Err(OutOfFuel { fuel }));
@@ -261,7 +284,10 @@ fn a_standard_library_is_copied_together_with_its_handles() {
     copy.library.define("only_in_the_copy", "not true").unwrap();
     assert_eq!(original.library.lookup("only_in_the_copy"), None);
     // Its handles are the same positions, and work in it.
-    assert_eq!(copy.components.binary.add().term(), original.components.binary.add().term());
+    assert_eq!(
+        copy.components.natural.binary.add().term(),
+        original.components.natural.binary.add().term()
+    );
     assert!(copy.components.check(&mut copy.library, Fuel::steps(100_000)).is_ok());
     assert_eq!(StandardLibrary::default().components.listing().len(), 9);
 }

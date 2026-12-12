@@ -34,7 +34,7 @@ fn the_church_factorial_is_right_up_to_six() {
     let (mut library, components) = Library::standard();
     for (number, expected) in (0..=6).zip(FACTORIALS) {
         let factorial =
-            components.composites.church_factorial().apply_to(number, library.store_mut());
+            components.composite.numeric.church_factorial().apply_to(number, library.store_mut());
         assert_eq!(*factorial.reference().unwrap(), expected);
         assert_agrees(&mut library, &factorial);
     }
@@ -45,7 +45,7 @@ fn the_binary_factorial_is_right_for_every_result_that_fits_in_64_bits() {
     let (mut library, components) = Library::standard();
     for (number, expected) in (0..=20).zip(FACTORIALS) {
         let factorial =
-            components.composites.binary_factorial().apply_to(number, library.store_mut());
+            components.composite.numeric.binary_factorial().apply_to(number, library.store_mut());
         assert_eq!(*factorial.reference().unwrap(), expected);
         assert_agrees(&mut library, &factorial);
     }
@@ -57,13 +57,13 @@ fn the_binary_factorial_goes_on_past_64_bits() {
     // 21! is the first that no machine word holds; 30! has 108 bits.
     for number in [21, 25, 30] {
         let factorial =
-            components.composites.binary_factorial().apply_to(number, library.store_mut());
+            components.composite.numeric.binary_factorial().apply_to(number, library.store_mut());
         let expected: Natural = (1..=number).map(Natural::from).product();
         assert!(expected.bit_length() > 64);
         assert_eq!(factorial.reference(), Ok(&expected));
         assert_agrees(&mut library, &factorial);
     }
-    let thirty = components.composites.binary_factorial().apply_to(30, library.store_mut());
+    let thirty = components.composite.numeric.binary_factorial().apply_to(30, library.store_mut());
     assert_eq!(
         library.evaluate(thirty.term(), FUEL).unwrap().to_string(),
         "265252859812191058636308480000000"
@@ -73,7 +73,8 @@ fn the_binary_factorial_goes_on_past_64_bits() {
 #[test]
 fn the_church_factorial_has_no_reference_past_64_bits_and_says_so() {
     let (mut library, components) = Library::standard();
-    let factorial = components.composites.church_factorial().apply_to(21, library.store_mut());
+    let factorial =
+        components.composite.numeric.church_factorial().apply_to(21, library.store_mut());
     assert_eq!(
         factorial.reference().unwrap_err().to_string(),
         "the reference cannot hold the result in its native type (u64)"
@@ -83,7 +84,7 @@ fn the_church_factorial_has_no_reference_past_64_bits_and_says_so() {
 #[test]
 fn dot_products_are_right_in_both_numeral_systems() {
     let (mut library, components) = Library::standard();
-    let composites = components.composites;
+    let composites = components.composite.numeric;
     for (left, right, expected) in [
         (vec![1, 2, 3], vec![4, 5, 6], 32),
         (vec![], vec![], 0),
@@ -116,7 +117,8 @@ fn a_binary_dot_product_of_large_numbers_fills_64_bits() {
     let store = library.store_mut();
     let vector = naturals([0x7FFF_FFFF; 4]);
     let product = components
-        .composites
+        .composite
+        .numeric
         .binary_dot_product()
         .apply_to(vector.clone(), store)
         .apply_to(vector, store);
@@ -135,7 +137,8 @@ proptest! {
         let (mut library, components) = Library::standard();
         let store = library.store_mut();
         let product = components
-            .composites
+            .composite
+            .numeric
             .binary_dot_product()
             .apply_to(naturals(left), store)
             .apply_to(naturals(right), store);
@@ -150,7 +153,8 @@ proptest! {
         let (mut library, components) = Library::standard();
         let store = library.store_mut();
         let product = components
-            .composites
+            .composite
+            .numeric
             .church_dot_product()
             .apply_to(left, store)
             .apply_to(right, store);

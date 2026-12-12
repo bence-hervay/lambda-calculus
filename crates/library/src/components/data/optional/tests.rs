@@ -10,7 +10,7 @@ use crate::typed::{Boolean, Church, Optional};
 #[test]
 fn nothing_is_the_encoded_empty_optional() {
     let (mut library, components) = Library::standard();
-    let none = components.optionals.none::<Church>();
+    let none = components.data.optional.none::<Church>();
     assert_eq!(none.term(), library.encode::<Optional<Church>>(&None));
     assert_eq!(*none.reference().unwrap(), None);
     assert_agrees(&mut library, &none);
@@ -19,7 +19,7 @@ fn nothing_is_the_encoded_empty_optional() {
 #[test]
 fn an_optional_of_an_optional_keeps_its_levels_apart() {
     let (mut library, components) = Library::standard();
-    let optionals = components.optionals;
+    let optionals = components.data.optional;
     let store = library.store_mut();
     let inner_none = optionals.none::<Boolean>();
     let some_none = optionals.some::<Optional<Boolean>>().apply(&inner_none, store);
@@ -39,7 +39,7 @@ proptest! {
         default in any::<u64>(),
     ) {
         let (mut library, components) = Library::standard();
-        let optionals = components.optionals;
+        let optionals = components.data.optional;
         let store = library.store_mut();
         let content = content.map(Natural::from);
         let optional = Specified::<Optional<Binary>>::value(content.clone(), store);
@@ -51,11 +51,11 @@ proptest! {
         let unwrapped = optionals.unwrap_or().apply(&optional, store).apply_to(default, store);
         let mapped = optionals
             .map::<Binary, Binary>()
-            .apply(&components.binary.successor(), store)
+            .apply(&components.natural.binary.successor(), store)
             .apply(&optional, store);
         let tested = optionals
             .map::<Binary, Boolean>()
-            .apply(&components.binary.is_odd(), store)
+            .apply(&components.natural.binary.is_odd(), store)
             .apply(&optional, store);
         prop_assert_eq!(built.reference(), Ok(&content));
         prop_assert_eq!(mapped.reference(), Ok(&content.map(|number| number.successor())));

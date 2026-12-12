@@ -5,3 +5,13 @@
 
 pub mod boolean;
 pub mod comparison;
+
+crate::component_family! {
+    /// The groups of the logic family.
+    pub struct LogicFamily in "logic" {
+        /// Truth values and connectives.
+        boolean: boolean::Booleans,
+        /// The three outcomes of a comparison.
+        comparison: comparison::Comparisons,
+    }
+}

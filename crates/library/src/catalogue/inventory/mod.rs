@@ -148,7 +148,7 @@ impl Inventory {
                 entries.push(InventoryEntry {
                     family: group.family,
                     group: group.group,
-                    name: listed.name.clone(),
+                    name: listed.name.to_string(),
                     signature: listed.signature.clone(),
                     origin,
                     mentions,

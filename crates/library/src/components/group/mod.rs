@@ -10,7 +10,8 @@ use lambda_reduce::Fuel;
 use lambda_syntax::Span;
 use lambda_term::TermId;
 
-use crate::library::{DefinitionFile, Library, LoadError, LoadErrorKind};
+use crate::cost::law::Growth;
+use crate::library::{Definition, DefinitionFile, Library, LoadError, LoadErrorKind, Origin};
 use crate::reference::{CheckOptions, Disagreement};
 use crate::typed::{ParameterName, Signature, SignatureArgument};
 
@@ -38,11 +39,23 @@ pub trait ComponentGroup: Sized {
     /// what a generator writes.
     fn definitions() -> GroupSource;
 
+    /// The handles of the group's components in a library that has loaded
+    /// its definitions: looks up every name the group declares.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`LoadErrorKind::NotDefined`] if the library lacks one of
+    /// the names: the group declares a component that its text does not
+    /// define, or the text was not loaded.
+    fn bind(library: &Library) -> Result<Self, LoadError>;
+
     /// Adds the group's definitions to `library` and returns the handles of
     /// its components.
     ///
-    /// The groups build on each other; [`Components::load`] loads those of
-    /// this crate in the right order.
+    /// The groups build on each other: the definitions this group mentions
+    /// must be there already. A [family](super::ComponentFamily) loads its
+    /// groups, and [`Components::load`] every group of this crate, in an
+    /// order that sees to it.
     ///
     /// # Errors
     ///
@@ -53,7 +66,11 @@ pub trait ComponentGroup: Sized {
     /// ([`LoadErrorKind::NotDefined`]). Nothing of the group is added then.
     ///
     /// [`Components::load`]: super::Components::load
-    fn load(library: &mut Library) -> Result<Self, LoadError>;
+    fn load(library: &mut Library) -> Result<Self, LoadError> {
+        let mark = library.mark();
+        library.load(&Self::definitions().file(Self::FAMILY))?;
+        Self::bind(library).inspect_err(|_| library.rollback(mark))
+    }
 
     /// Every component of the group with its type, in the order of the
     /// definitions.
@@ -83,12 +100,20 @@ pub trait ComponentGroup: Sized {
         options: CheckOptions,
     ) -> Result<Vec<Checked>, Disagreement>;
 
+    /// The group's [laws of growth](crate::cost::law): how the costs of its
+    /// components grow with their inputs. None, unless the table says
+    /// where they are (`laws: path::to::function` in its header).
+    fn laws(&self) -> Vec<Growth> {
+        Vec::new()
+    }
+
     /// The group as a catalogue lists it: its names, its text and its
     /// components.
     fn listed(&self) -> ListedGroup {
         ListedGroup {
             family: Self::FAMILY,
             group: Self::NAME,
+            naming: Self::NAMING,
             source: Self::definitions(),
             components: self.listing(),
         }
@@ -148,8 +173,9 @@ impl GroupSource {
 /// A component as a catalogue sees it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Listed {
-    /// The name of the definition.
-    pub name: String,
+    /// The name of the definition: borrowed from the table of a group that
+    /// is declared as one, owned where a generator made it up.
+    pub name: Cow<'static, str>,
     /// The type of the component. A component that works at every type has
     /// [`Signature::Parameter`]s in it.
     pub signature: Signature,
@@ -164,6 +190,8 @@ pub struct ListedGroup {
     pub family: &'static str,
     /// The name of the group.
     pub group: &'static str,
+    /// How the names of its definitions are formed.
+    pub naming: Naming,
     /// The text of its definitions.
     pub source: GroupSource,
     /// Its components, in the order of the definitions.
@@ -183,54 +211,54 @@ pub struct Checked {
     pub evaluations: usize,
 }
 
-/// Loads `source` as a file of `family` and returns the terms of the
-/// definitions called `names`, in that order. This is the `load` of a group
-/// that is declared as a table.
+/// The terms of the definitions called `names` that `library` loaded from
+/// `source`, in that order: the `bind` of a group that is declared as a
+/// table.
 ///
 /// # Errors
 ///
-/// Fails if the text does not load, and with
-/// [`LoadErrorKind::NotDefined`] if it loads but lacks one of the names.
-/// The library is left as it was in both cases.
-pub fn load_definitions<const COUNT: usize>(
-    library: &mut Library,
+/// Fails with [`LoadErrorKind::NotDefined`] if one of the names is not
+/// defined by the text of `source`: the library lacks it, or has it from
+/// somewhere else.
+pub fn bind_definitions<const COUNT: usize>(
+    library: &Library,
     source: &GroupSource,
-    family: &str,
     names: [&str; COUNT],
 ) -> Result<[TermId; COUNT], LoadError> {
-    let terms = load_named(library, source, family, names)?;
+    let terms = bind_named(library, source, names)?;
     Ok(terms.try_into().unwrap_or_else(|_| unreachable!("one term is returned for every name")))
 }
 
-/// [`load_definitions`] for a number of names that is only known when the
-/// program runs: the `load` of a generated group.
+/// [`bind_definitions`] for a number of names that is only known when the
+/// program runs: the `bind` of a generated group.
 ///
 /// # Errors
 ///
-/// Fails as [`load_definitions`] does.
-pub fn load_named<'name>(
-    library: &mut Library,
+/// Fails as [`bind_definitions`] does.
+pub fn bind_named<'name>(
+    library: &Library,
     source: &GroupSource,
-    family: &str,
     names: impl IntoIterator<Item = &'name str>,
 ) -> Result<Vec<TermId>, LoadError> {
-    let mark = library.mark();
-    library.load(&source.file(family))?;
-    let mut terms = Vec::new();
-    for name in names {
-        let Some(term) = library.lookup(name) else {
-            library.rollback(mark);
-            let end = u32::try_from(source.text.len()).unwrap_or(u32::MAX);
-            return Err(LoadError {
-                file: source.label.clone().into_owned(),
-                definition: None,
-                kind: LoadErrorKind::NotDefined { name: name.to_owned() },
-                span: Span::new(end, end),
-            });
-        };
-        terms.push(term);
-    }
-    Ok(terms)
+    names
+        .into_iter()
+        .map(|name| {
+            let from_source = |definition: &&Definition| match &definition.origin {
+                Origin::File { file, .. } => *file == source.label,
+                Origin::Direct => false,
+            };
+            let found = library.definition(name).filter(from_source);
+            found.map(|definition| definition.term).ok_or_else(|| {
+                let end = u32::try_from(source.text.len()).unwrap_or(u32::MAX);
+                LoadError {
+                    file: source.label.clone().into_owned(),
+                    definition: None,
+                    kind: LoadErrorKind::NotDefined { name: name.to_owned() },
+                    span: Span::new(end, end),
+                }
+            })
+        })
+        .collect()
 }
 
 /// What the table notation needs of a parameter's name, for the
@@ -257,6 +285,25 @@ pub mod expansion {
                 "a parameter of a component is named by a single capital letter, such as `A`"
             ),
         }
+    }
+
+    /// Whether two names are the same, at compile time: what
+    /// [`component_family!`](crate::component_family) checks the family and
+    /// the name of each of its groups with.
+    #[must_use]
+    pub const fn same_name(first: &str, second: &str) -> bool {
+        let (first, second) = (first.as_bytes(), second.as_bytes());
+        if first.len() != second.len() {
+            return false;
+        }
+        let mut position = 0;
+        while position < first.len() {
+            if first[position] != second[position] {
+                return false;
+            }
+            position += 1;
+        }
+        true
     }
 
     /// The name of a parameter that is written as `identifier`.
@@ -389,6 +436,7 @@ pub mod expansion {
 ///         group: "group",                   the group's name
 ///         names: EXPRESSION,                a `Naming`
 ///         definitions: EXPRESSION,          a `&'static str`, typically `include_str!("definitions.lam")`
+///         laws: EXPRESSION,                 optional: a function from `&NAME` to `Vec<Growth>`
 ///     }
 ///
 ///     ROW+
@@ -399,6 +447,10 @@ pub mod expansion {
 /// PARAMETERS := < PARAMETER, … >            PARAMETER := LETTER | LETTER = TYPE
 /// SIZES      := [ SIZE, … ]                 SIZE      := LETTER = EXPRESSION
 /// ```
+///
+/// The `laws`, if given, are the group's
+/// [laws of growth](crate::cost::law), made from its handles; the
+/// generated `ComponentGroup::laws` returns them, and without them none.
 ///
 /// A `PARAMETER` is a type parameter of the component, bounded by
 /// [`TermType`](crate::typed::TermType); a `SIZE` is a `const` parameter of
@@ -439,8 +491,8 @@ pub mod expansion {
 ///
 ///     /// The text, labelled `example/choice/definitions.lam`.
 ///     fn definitions() -> GroupSource;
-///     /// Loads the text and looks up the four names.
-///     fn load(library: &mut Library) -> Result<Self, LoadError>;
+///     /// Looks up the four names in a library that has loaded the text.
+///     fn bind(library: &Library) -> Result<Self, LoadError>;
 ///     /// A `Listed` per row; `A` is `Parameter<'A'>` and `N` a size parameter.
 ///     fn listing(&self) -> Vec<Listed>;
 ///     /// `Checkable::check_with` per row; `A` is its `= TYPE` or `Church`.
@@ -504,7 +556,8 @@ macro_rules! component_group {
             family: $family:literal,
             group: $group:literal,
             names: $naming:expr,
-            definitions: $text:expr $(,)?
+            definitions: $text:expr
+            $(, laws: $laws:expr)? $(,)?
         }
 
         $(
@@ -572,17 +625,22 @@ macro_rules! component_group {
                 }
             }
 
-            fn load(
-                library: &mut $crate::library::Library,
+            fn bind(
+                library: &$crate::library::Library,
             ) -> ::std::result::Result<Self, $crate::library::LoadError> {
-                let [$($accessor),+] = $crate::components::load_definitions(
+                let [$($accessor),+] = $crate::components::bind_definitions(
                     library,
                     &<Self as $crate::components::ComponentGroup>::definitions(),
-                    $family,
                     Self::NAMES,
                 )?;
                 ::std::result::Result::Ok(Self { $($accessor),+ })
             }
+
+            $(
+                fn laws(&self) -> ::std::vec::Vec<$crate::cost::law::Growth> {
+                    ($laws)(self)
+                }
+            )?
 
             fn listing(&self) -> ::std::vec::Vec<$crate::components::Listed> {
                 ::std::vec![$({
@@ -599,7 +657,7 @@ macro_rules! component_group {
                             $crate::components::expansion::size_placeholder(stringify!($size));
                     )+)?
                     $crate::components::Listed {
-                        name: ::std::string::String::from($definition),
+                        name: ::std::borrow::Cow::Borrowed($definition),
                         signature: $crate::components::expansion::with_size_parameters(
                             <$signature as $crate::typed::TermType>::signature(),
                         ),
