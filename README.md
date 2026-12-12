@@ -330,6 +330,25 @@ lambda reduce --from blc --file generated.blc --metrics  # the window 2 3 1 2
 Every step costs the same, and the objects alive stay bounded however many
 steps it runs; the laws of the generation group state both.
 
+`lambda-emulate` is the way from a released model to that: it reads a
+model's own files, runs it natively in a fixed order of operations, defines
+it in integers, and is to reduce it as terms one component application at a
+time. Today it reads llama2.c's checkpoints and tokenizers; its `f32` pass
+gives the scores of the reference C program bit for bit when that is built
+without reordering or fused multiply-adds, and its tokenizer, which is the
+library's, gives the reference's ids. The model files are not part of this
+repository:
+
+```sh
+cargo run --release -p lambda-emulate --example llama2c -- generate \
+    stories260K.bin tok512.bin --steps 120 --prompt "Once upon a time"
+cargo run --release -p lambda-emulate --example integer_sweep -- stories260K.bin --tokens 10000
+```
+
+The second measures how closely the integer definition, which is what the
+terms compute, follows the float model, width by width. No step of a
+released model runs as a term yet.
+
 ## Benchmarks
 
 ```sh

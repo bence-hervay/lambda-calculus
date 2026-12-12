@@ -161,6 +161,14 @@ cargo fmt --all
   each branch against the whole workspace and brings it onto `main`. A
   problem found in someone else's crate is reported, with a failing test if
   possible, rather than patched in passing.
+* The stash belongs to the repository, not to a working copy: with several
+  working copies, one's `git stash pop` takes another's entry. Do not use
+  it; commit work in progress on your own branch and tidy it before handing
+  over.
+* Released models and their reference programs are downloaded outside the
+  repository and treated as untrusted data: our own readers parse them, and
+  no code of theirs is copied or transliterated in. Tests build the small
+  files they read, the malformed ones included.
 * A breaking change to a public item is made by the owner of that item, in
   one commit that also makes the edit it forces at every call site in the
   other crates, and nothing else there, so that the workspace is green at
