@@ -104,6 +104,28 @@ fn token(text: &str) -> Result<Natural, String> {
     }
 }
 
+/// What `--help` prints: the two forms of the command line and what they
+/// write.
+fn usage() -> String {
+    format!(
+        "usage: model_term [--rule RULE] DEMONSTRATION [T0 T1 T2 T3]\n       \
+         model_term [--rule RULE] generate DEMONSTRATION --steps N [--pad P] [TOKEN ...]\n\n\
+         Writes the model, alone or applied to four tokens, or generating N tokens from \
+         the prompt,\nas one closed term in binary lambda calculus on standard output.\n\n\
+         DEMONSTRATION is {}; RULE is {} (hard unless given);\n\
+         a token is a number from 0 to {}; N is at most {}; the pad is 0 unless given.",
+        Demonstration::NAMES.join(", "),
+        SelectionRule::NAMES.join(" or "),
+        VOCABULARY - 1,
+        Steps::MAXIMUM,
+    )
+}
+
+/// Whether the command line asks for the usage, wherever it does.
+fn asks_for_help(arguments: &[String]) -> bool {
+    arguments.iter().any(|argument| matches!(argument.as_str(), "--help" | "-h"))
+}
+
 /// Reads the command line:
 /// `[--rule RULE] DEMONSTRATION [T0 T1 T2 T3]` or
 /// `[--rule RULE] generate DEMONSTRATION --steps N [--pad P] [TOKEN …]`.
@@ -223,7 +245,12 @@ fn reduces_to(request: &Request) -> Option<String> {
 }
 
 fn main() -> ExitCode {
-    let request = match request(std::env::args().skip(1)) {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if asks_for_help(&arguments) {
+        println!("{}", usage());
+        return ExitCode::SUCCESS;
+    }
+    let request = match request(arguments.into_iter()) {
         Ok(request) => request,
         Err(message) => {
             eprintln!("model_term: {message}");
@@ -310,6 +337,20 @@ mod tests {
         let request = read("--rule normalised generate reversal --pad 9 --steps 0");
         assert_eq!(request.as_ref().map(|request| request.rule), Ok(SelectionRule::Normalised));
         assert_eq!(request.map(|request| request.form), Ok(Form::Generated(padded)));
+    }
+
+    #[test]
+    fn help_is_asked_for_anywhere_on_the_line_and_names_every_choice() {
+        let line =
+            |text: &str| -> Vec<String> { text.split_whitespace().map(str::to_owned).collect() };
+        assert!(asks_for_help(&line("--help")));
+        assert!(asks_for_help(&line("-h")));
+        assert!(asks_for_help(&line("generate period --help")));
+        assert!(!asks_for_help(&line("generate period --steps 2 1 2")));
+        let usage = usage();
+        for name in Demonstration::NAMES.iter().chain(SelectionRule::NAMES.iter()) {
+            assert!(usage.contains(name), "{name}");
+        }
     }
 
     #[test]
