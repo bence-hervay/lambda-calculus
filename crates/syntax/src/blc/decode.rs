@@ -66,6 +66,32 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
+impl DecodeError {
+    /// Formats the error together with the line of `text` on which its bit
+    /// is written: the [location](crate::Span::location), the message with
+    /// the position in bits, and the [excerpt](crate::Span::excerpt), as
+    /// [`SyntaxError::render`](crate::SyntaxError::render) does for the
+    /// other notations.
+    ///
+    /// `text` is what the bits were read from with
+    /// [`Bits::from_text`]; [`BitPosition::span_in`] finds the bit in it.
+    ///
+    /// ```
+    /// use lambda_syntax::blc::{self, Bits};
+    /// use lambda_term::TermStore;
+    ///
+    /// let text = "00 01 10\n   0";
+    /// let error = blc::decode(&Bits::from_text(text)?, &mut TermStore::new()).unwrap_err();
+    /// assert_eq!(error.render(text), "2:5: the term is incomplete at bit 7\n   0\n    ^");
+    /// # Ok::<(), blc::InvalidBitCharacter>(())
+    /// ```
+    #[must_use]
+    pub fn render(&self, text: &str) -> String {
+        let span = self.position.span_in(text);
+        format!("{}: {self}\n{}", span.location(text), span.excerpt(text))
+    }
+}
+
 /// Decodes a closed term that spans the whole bit string.
 ///
 /// # Errors
@@ -238,6 +264,48 @@ mod tests {
             error(DecodeErrorKind::TrailingBits, 4).to_string(),
             "bits remain after the term at bit 4"
         );
+    }
+
+    #[test]
+    fn an_error_is_shown_where_its_bit_is_written() {
+        let rendered = |text: &str| {
+            let bits = Bits::from_text(text).unwrap();
+            decode(&bits, &mut TermStore::new()).unwrap_err().render(text)
+        };
+        assert_eq!(rendered("001"), "1:4: the term is incomplete at bit 3\n001\n   ^");
+        assert_eq!(rendered("00100"), "1:5: bits remain after the term at bit 4\n00100\n    ^");
+        assert_eq!(
+            rendered("00\n 1110\n"),
+            "2:2: index 2 (zero-based) reaches past the 1 binder(s) in scope at bit 2\n 1110\n ^"
+        );
+        // A term that ends too early is shown after its last bit, on the
+        // line of that bit, whatever whitespace follows.
+        assert_eq!(rendered("0000\n01\n\n  "), "2:3: the term is incomplete at bit 6\n01\n  ^");
+        assert_eq!(rendered(""), "1:1: the term is incomplete at bit 0\n\n^");
+        // Without the text, the position in bits is all there is.
+        let error =
+            DecodeError { kind: DecodeErrorKind::UnexpectedEnd, position: BitPosition::new(3) };
+        assert_eq!(error.to_string(), "the term is incomplete at bit 3");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn the_span_of_an_error_holds_the_bit_it_counts(text in "[01 \n]{0,40}") {
+            let bits = Bits::from_text(&text).unwrap();
+            let Err(error) = decode(&bits, &mut TermStore::new()) else {
+                return Ok(());
+            };
+            let span = error.position.span_in(&text);
+            let bits_before = text[..span.start as usize].bytes().filter(|byte| matches!(byte, b'0' | b'1')).count();
+            if error.position < bits.end() {
+                proptest::prop_assert!(matches!(span.text(&text), "0" | "1"));
+                proptest::prop_assert_eq!(bits_before as u64, error.position.get());
+            } else {
+                proptest::prop_assert_eq!(span.text(&text), "");
+                proptest::prop_assert_eq!(bits_before, bits.len());
+                proptest::prop_assert_eq!(span.start as usize, text.trim_end().len());
+            }
+        }
     }
 
     #[test]

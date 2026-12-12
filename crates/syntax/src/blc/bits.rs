@@ -184,6 +184,45 @@ fn position(offset: usize) -> u32 {
     u32::try_from(offset).unwrap_or(u32::MAX)
 }
 
+impl BitPosition {
+    /// Where in `text` the bit at this position is written, for a text the
+    /// bits were read from with [`Bits::from_text`]: the span of its `0` or
+    /// `1`, whatever whitespace stands around and between the bits.
+    ///
+    /// A position past the last bit, such as that of a term that ends too
+    /// early, is the empty span where the next bit would have been written:
+    /// after the last character of the text that is not whitespace.
+    ///
+    /// This is how a problem the decoder counts in bits is shown in the text
+    /// a person wrote; [`DecodeError::render`](super::DecodeError::render)
+    /// does it for a decode error. Like every span of this crate it holds
+    /// positions below 4 GiB, and a bit further into a text than that is
+    /// shown at the last position a span can hold.
+    ///
+    /// ```
+    /// use lambda_syntax::blc::BitPosition;
+    ///
+    /// let text = "0001 1010\n0110\n";
+    /// assert_eq!(BitPosition::new(4).span_in(text).start, 5);
+    /// assert_eq!(BitPosition::new(8).span_in(text).text(text), "0");
+    /// assert_eq!(BitPosition::new(8).span_in(text).location(text).to_string(), "2:1");
+    /// // One past the last bit: the end of the text, its final line feed aside.
+    /// assert_eq!(BitPosition::new(12).span_in(text).start, 14);
+    /// assert!(BitPosition::new(12).span_in(text).text(text).is_empty());
+    /// ```
+    #[must_use]
+    pub fn span_in(self, text: &str) -> Span {
+        let bit = usize::try_from(self.get()).unwrap_or(usize::MAX);
+        // `0` and `1` are single bytes, and no byte of another character
+        // looks like either of them in UTF-8.
+        let written = text.bytes().enumerate().filter(|(_, byte)| matches!(byte, b'0' | b'1'));
+        match written.map(|(offset, _)| offset).nth(bit) {
+            Some(offset) => Span::new(position(offset), position(offset.saturating_add(1))),
+            None => Span::empty(position(text.trim_end().len())),
+        }
+    }
+}
+
 impl fmt::Debug for Bits {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "Bits({})", self.to_text())
@@ -279,6 +318,27 @@ mod tests {
         let moved = InvalidBitCharacter { span: error.span.offset_by(5), ..error };
         assert_eq!(moved.span.text(&file), "o");
         assert_eq!(moved.render(&file), "2:7: expected `0` or `1`, found 'o'\n0011 1o10\n      ^");
+    }
+
+    #[test]
+    fn a_bit_is_found_among_the_whitespace_around_it() {
+        let text = "00 10\n 0110\n";
+        let span = |bit: u64| BitPosition::new(bit).span_in(text);
+        assert_eq!(span(0), Span::new(0, 1));
+        assert_eq!(span(2), Span::new(3, 4));
+        assert_eq!(span(4), Span::new(7, 8));
+        assert_eq!(span(7), Span::new(10, 11));
+        // One past the last bit, and further: where the text ends, not its
+        // final line feed.
+        for past in [8, 9, 800, u64::MAX] {
+            assert_eq!(span(past), Span::empty(11), "bit {past}");
+        }
+        assert_eq!(BitPosition::START.span_in(""), Span::empty(0));
+        assert_eq!(BitPosition::START.span_in(" \n\t"), Span::empty(0));
+        // Whitespace of several bytes counts as one character.
+        let wide = "0\u{2003}1";
+        assert_eq!(BitPosition::new(1).span_in(wide), Span::new(4, 5));
+        assert_eq!(BitPosition::new(1).span_in(wide).location(wide).to_string(), "1:3");
     }
 
     #[test]

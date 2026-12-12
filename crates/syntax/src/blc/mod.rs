@@ -15,6 +15,11 @@
 //! follows. Both read closed terms, and their `_with` forms take
 //! [`DecodeOptions`] that allow free variables.
 //!
+//! A [`DecodeError`] says at which bit a problem lies. For bits that were
+//! read from text with [`Bits::from_text`], [`BitPosition::span_in`] finds
+//! that bit in the text and [`DecodeError::render`] shows it on its line,
+//! as a [`SyntaxError`](crate::SyntaxError) is shown in the other notations.
+//!
 //! # How long an encoding is
 //!
 //! The bits of a subterm are the same wherever it stands, so the length of
