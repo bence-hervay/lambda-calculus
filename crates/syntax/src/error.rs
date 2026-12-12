@@ -6,8 +6,8 @@ use lambda_term::{Depth, Index};
 
 use crate::blc::{DecodeError, EncodingTooLong, InvalidBitCharacter};
 use crate::entries::EntriesError;
-use crate::printer::TextTooLong;
 use crate::source::Span;
+use crate::text::printer::TextTooLong;
 
 /// The error of any stage of the crate: reading text, a file of entries or
 /// bits, and building a text or an encoding within a limit.
@@ -293,7 +293,7 @@ mod tests {
     use super::*;
     use crate::blc::{self, BitLimit, BitPosition, Bits, DecodeErrorKind};
     use crate::entries::{EntriesErrorKind, entries};
-    use crate::printer::{TextLength, TextLimit};
+    use crate::text::printer::{TextLength, TextLimit};
     use crate::{de_bruijn, named};
 
     /// What a function that uses `?` on the result of a stage returns.

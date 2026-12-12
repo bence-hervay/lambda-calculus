@@ -14,8 +14,8 @@
 use lambda_term::{TermId, TermStore};
 
 use crate::error::{SyntaxError, SyntaxErrorKind};
-use crate::lexer::{Lexer, Token, TokenKind};
 use crate::source::Span;
+use crate::text::lexer::{Lexer, Token, TokenKind};
 
 /// The notation-specific parts of the grammar.
 pub(crate) trait Dialect<'source> {

@@ -5,7 +5,7 @@ use std::ops::Range;
 use lambda_term::Depth;
 
 use super::names::NameSupply;
-use crate::printer::ScopeLevel;
+use crate::text::printer::ScopeLevel;
 
 /// The name of every binder a term is printed under or contains, by level.
 ///

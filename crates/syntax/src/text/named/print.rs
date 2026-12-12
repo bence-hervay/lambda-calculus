@@ -7,7 +7,7 @@ use lambda_term::{Index, TermId, TermStore};
 
 use super::scope::Scope;
 use crate::LambdaSymbol;
-use crate::printer::{
+use crate::text::printer::{
     self, Notation, Punctuation, ScopeLevel, Sink, TextLength, TextLimit, TextTooLong,
 };
 

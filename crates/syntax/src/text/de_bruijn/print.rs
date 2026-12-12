@@ -7,7 +7,7 @@ use lambda_term::{Index, TermId, TermStore};
 
 use super::IndexBase;
 use crate::LambdaSymbol;
-use crate::printer::{
+use crate::text::printer::{
     self, Notation, Punctuation, ScopeLevel, Sink, TextLimit, TextTooLong, decimal_length,
     write_decimal,
 };

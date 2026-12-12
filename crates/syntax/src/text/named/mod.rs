@@ -36,4 +36,4 @@ pub use self::print::{
     Bounded, PrintOptions, bounded, bounded_with, print, print_with, print_within,
     print_within_with, printed_length, printed_length_with, write, write_with,
 };
-pub use crate::lexer::is_name;
+pub use crate::text::lexer::is_name;

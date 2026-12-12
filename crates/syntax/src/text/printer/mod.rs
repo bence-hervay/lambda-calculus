@@ -1,6 +1,6 @@
 //! The printer shared by the named and the de Bruijn notation.
 //!
-//! The two notations print the same grammar (see `crate::parser`) with
+//! The two notations print the same grammar (see `crate::text::parser`) with
 //! the same parentheses and differ only in how they write a binder and a
 //! variable, which a `Notation` decides. Everything a notation offers is
 //! built here from two walks:

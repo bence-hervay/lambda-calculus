@@ -8,8 +8,8 @@ use lambda_term::{Depth, Level, TermId, TermStore};
 use rustc_hash::FxHashMap;
 
 use crate::error::{SyntaxError, SyntaxErrorKind};
-use crate::lexer::{Lexer, Token, TokenKind};
-use crate::parser::{self, Dialect};
+use crate::text::lexer::{Lexer, Token, TokenKind};
+use crate::text::parser::{self, Dialect};
 
 /// A source of named closed terms that source text may refer to.
 ///

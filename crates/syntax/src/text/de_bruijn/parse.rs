@@ -4,8 +4,8 @@ use lambda_term::{Depth, TermId, TermStore};
 
 use super::IndexBase;
 use crate::error::{SyntaxError, SyntaxErrorKind, resolve_index};
-use crate::lexer::{Lexer, Token, TokenKind};
-use crate::parser::{self, Dialect};
+use crate::text::lexer::{Lexer, Token, TokenKind};
+use crate::text::parser::{self, Dialect};
 
 /// How de Bruijn text is read.
 ///

@@ -1,6 +1,6 @@
 //! Names for binders that have none.
 
-use crate::printer::write_decimal;
+use crate::text::printer::write_decimal;
 
 /// The letters a generated name starts with, in order.
 const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz";
@@ -173,7 +173,10 @@ pub(super) mod testing {
 
     /// The `position`-th generated name that is not among `reserved`, found
     /// by trying every name in turn: what a supply has to hand out.
-    pub(in crate::named) fn nth_unreserved_name(reserved: &[&str], position: usize) -> String {
+    pub(in crate::text::named) fn nth_unreserved_name(
+        reserved: &[&str],
+        position: usize,
+    ) -> String {
         (0..)
             .map(default_name)
             .filter(|candidate| !reserved.contains(&candidate.as_str()))

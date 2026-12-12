@@ -1,7 +1,7 @@
 //! Pieces of a source text that know where they stand.
 
-use crate::lexer::name_length;
 use crate::source::Span;
+use crate::text::lexer::name_length;
 
 /// A piece of a source text together with its position in that text.
 ///
