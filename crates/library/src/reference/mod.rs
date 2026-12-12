@@ -26,6 +26,18 @@
 //! each group add the interesting edge cases and random inputs of
 //! realistic size.
 //!
+//! # Operations as arguments
+//!
+//! A component that takes operations (`vector_dot_with add multiply zero`)
+//! is a function of many arguments, some of them functions. Its reference
+//! is written with [`native::curried`], which takes any number of
+//! arguments, and the operations it is handed natively are the native
+//! meanings of the operations its term is handed. Because the samples of
+//! a function type are constant functions, which tell little about where
+//! an operation is used, such a component is checked with
+//! [supplied](check_supplied) operations instead: the library's own
+//! components beside their native meanings, and the [`projections`].
+//!
 //! # Where a reference cannot follow
 //!
 //! A term computes with numbers of any size. The references of the binary
@@ -52,6 +64,7 @@ pub mod native;
 mod overflow;
 mod sampled;
 mod specified;
+mod supplied;
 #[cfg(test)]
 mod tests;
 
@@ -60,3 +73,4 @@ pub use self::argument::NativeArgument;
 pub use self::overflow::{IntoReference, ReferenceOverflow};
 pub use self::sampled::Sampled;
 pub use self::specified::Specified;
+pub use self::supplied::{MAXIMUM_SUPPLIED, Supplied, check_supplied, projections};

@@ -97,3 +97,4 @@ pub use typed::{
     NativeFunction, Optional, Pair, Parameter, ParameterName, Represented, Signature,
     SignatureArgument, Signed, TermType, Tuple, Typed, Vector, Word,
 };
+pub use typed::{Function4, Function5};

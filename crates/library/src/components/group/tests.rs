@@ -2,15 +2,18 @@ use lambda_syntax::{LineNumber, Span};
 
 use super::{ComponentGroup, GroupSource, Naming, bind_named};
 use crate::component_group;
+use crate::components::BinaryNumerals;
+use crate::library::LoadError;
 use crate::library::{Library, LoadErrorKind, Origin};
 use crate::number::{Integer, Natural};
 use crate::reference::Checkable;
-use crate::reference::native::{binary, unary};
-use crate::reference::{CheckOptions, DisagreementKind, TermForm};
+use crate::reference::native::{binary, curried, unary};
+use crate::reference::{CheckOptions, DisagreementKind, Specified, TermForm, projections};
 use crate::testing::FUEL;
+use crate::typed::number::Binary;
 use crate::typed::{
-    Boolean, Church, Fixed, Function, Function2, Optional, ParameterName, Signature,
-    SignatureArgument, TermType, Vector, Word,
+    Boolean, Church, Fixed, Function, Function2, Function3, NativeFunction, Optional,
+    ParameterName, Signature, SignatureArgument, TermType, Vector, Word,
 };
 
 component_group! {
@@ -80,6 +83,49 @@ component_group! {
     /// The negative of a fixed-point number, whatever its point.
     negate[S = 4] = "sized_negate": Function<Fixed<S>, Fixed<S>>
         => unary(|number: Integer| -number);
+}
+
+/// An operation on two values of a type.
+type Operation<A> = Function2<A, A, A>;
+
+/// What a function that supplies arguments returns.
+type Supply<S> = Result<Vec<S>, LoadError>;
+
+/// The projections at `A`, each supplied alone.
+fn projected<A: TermType>(library: &mut Library) -> Supply<(Specified<Operation<A>>,)> {
+    let projections = projections::<A>(library.store_mut());
+    Ok(projections.into_iter().map(|projection| (projection,)).collect())
+}
+
+/// The additions of two numbers that a library has, each supplied alone.
+fn additions(library: &mut Library) -> Supply<(Specified<Operation<Binary>>,)> {
+    Ok(vec![(BinaryNumerals::bind(library)?.add(),)])
+}
+
+component_group! {
+    /// A group whose components take an operation, and are checked with
+    /// operations supplied to them.
+    pub struct Operated {
+        family: "testing",
+        group: "operated",
+        names: Naming::Prelude,
+        definitions: "combine = λf a b. f a b\nadded = λf a b. f a b\nswapped = λf a b. f a b\n",
+    }
+
+    /// An operation applied to two values, the first first.
+    combine<A> = "combine": Function3<Function2<A, A, A>, A, A, A>
+        => curried(|f: NativeFunction<A, Function<A, A>>, a, b| f(a)?(b)),
+        checked with projected::<A>;
+
+    /// Checked with the additions of a library, which may lack them.
+    added = "added": Function3<Function2<Binary, Binary, Binary>, Binary, Binary, Binary>
+        => curried(|f: NativeFunction<Binary, Function<Binary, Binary>>, a, b| f(a)?(b)),
+        checked with additions;
+
+    /// Claims to apply the operation the other way round, and does not.
+    swapped<A> = "swapped": Function3<Function2<A, A, A>, A, A, A>
+        => curried(|f: NativeFunction<A, Function<A, A>>, a, b| f(b)?(a)),
+        checked with projected::<A>;
 }
 
 fn parameter(letter: char) -> ParameterName {
@@ -236,6 +282,44 @@ fn checking_names_the_component_that_disagrees_with_its_reference() {
             "`negation`: the term reduces to false, the reference says true"
         );
     }
+}
+
+#[test]
+fn a_row_that_says_so_is_checked_with_the_arguments_it_is_supplied() {
+    let (mut library, _) = Library::standard();
+    let group = Operated::load(&mut library).unwrap();
+    // Wrong only in the order of the arguments, which no constant function
+    // that a sample of a function type is can tell …
+    let swapped = group.swapped::<Church>();
+    let sampled = <Function3<Function2<Church, Church, Church>, Church, Church, Church>>::check(
+        &swapped,
+        &mut library,
+        FUEL,
+    );
+    assert_eq!(sampled, Ok(2 * 5 * 5));
+    // … but the projections it is checked with do.
+    for form in TermForm::ALL {
+        let disagreement = group.check_with(&mut library, FUEL, CheckOptions { form }).unwrap_err();
+        assert_eq!(disagreement.component.as_deref(), Some("swapped"));
+        assert_eq!(
+            disagreement.kind,
+            DisagreementKind::Different { computed: "0".into(), reference: "1".into() }
+        );
+    }
+}
+
+#[test]
+fn a_row_whose_supplied_arguments_are_missing_names_itself() {
+    // The group needs nothing to load, but its second row is checked with
+    // what the binary numerals of a library supply.
+    let mut library = Library::new();
+    let group = Operated::load(&mut library).unwrap();
+    let disagreement = group.check(&mut library, FUEL).unwrap_err();
+    assert_eq!(disagreement.component.as_deref(), Some("added"));
+    assert!(matches!(disagreement.kind, DisagreementKind::Unsupplied(_)), "{disagreement}");
+    assert!(disagreement.to_string().starts_with(
+        "`added`: the arguments it is checked with are not in the library: natural/binary/"
+    ));
 }
 
 #[test]

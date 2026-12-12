@@ -9,7 +9,7 @@ use super::{
     ReferenceOverflow, Sampled, Specified, TermForm,
 };
 use crate::encoding::Encoding;
-use crate::library::{EvaluateError, Library, LinkError, OutOfFuel};
+use crate::library::{EvaluateError, Library, LinkError, LoadError, LoadErrorKind, OutOfFuel};
 use crate::number::{Integer, Natural};
 use crate::testing::{FUEL, assert_agrees, naturals};
 use crate::typed::number::Binary;
@@ -548,5 +548,191 @@ mod arguments {
         assert_agrees(&mut library, &list);
         let six = Specified::<Binary>::value(Natural::from(6), library.store_mut());
         assert_eq!(six.representation().reference(), Ok(&vec![false, true, true]));
+    }
+}
+
+mod supplied {
+    use super::*;
+    use crate::components::{BinaryNumerals, ComponentGroup};
+    use crate::reference::native::curried;
+    use crate::reference::{MAXIMUM_SUPPLIED, Supplied, check_supplied, projections};
+    use crate::typed::{Function3, Function5};
+
+    type Operation<A> = Function2<A, A, A>;
+
+    /// `combine f a b`, which claims to be `f a b`: right if `body` is
+    /// `f a b`, wrong in its order if it is `f b a`.
+    fn combine(
+        library: &mut Library,
+        body: &str,
+    ) -> Specified<Function3<Operation<Binary>, Binary, Binary, Binary>> {
+        let term = library.parse(&format!("λf a b. {body}")).unwrap();
+        Specified::new(
+            Typed::assume(term),
+            curried(|f: NativeFunction<Binary, Function<Binary, Binary>>, a, b| f(a)?(b)),
+        )
+    }
+
+    /// The projections, each as the only supplied argument.
+    fn projected<A: TermType>(
+        library: &mut Library,
+    ) -> Result<Vec<(Specified<Operation<A>>,)>, LoadError> {
+        Ok(projections::<A>(library.store_mut())
+            .into_iter()
+            .map(|projection| (projection,))
+            .collect())
+    }
+
+    #[test]
+    fn the_projections_mean_the_argument_they_keep_at_every_type() {
+        let mut library = Library::new();
+        let [first, second] = projections::<Binary>(library.store_mut());
+        let store = library.store_mut();
+        let kept = [
+            first.apply_to(3, store).apply_to(5, store),
+            second.apply_to(3, store).apply_to(5, store),
+        ];
+        assert_eq!(kept[0].reference(), Ok(&Natural::from(3)));
+        assert_eq!(kept[1].reference(), Ok(&Natural::from(5)));
+        for kept in &kept {
+            assert_agrees(&mut library, kept);
+        }
+        let [first, _] = projections::<List<Boolean>>(library.store_mut());
+        let store = library.store_mut();
+        let list = first.apply_to(vec![true], store).apply_to(vec![], store);
+        assert_agrees(&mut library, &list);
+        // The projections are the booleans, which the library has already.
+        let (library, components) = Library::standard();
+        let mut library = library;
+        let [first, second] = projections::<Church>(library.store_mut());
+        assert_eq!(first.term().term(), components.logic.boolean.truth().term().term());
+        assert_eq!(second.term().term(), components.logic.boolean.falsity().term().term());
+    }
+
+    #[test]
+    fn supplied_arguments_are_applied_in_order_as_terms_and_natively() {
+        let (mut library, components) = Library::standard();
+        let binary = components.natural.binary;
+        let store = library.store_mut();
+        let three = Specified::<Binary>::value(Natural::from(3), store);
+        let four = Specified::<Binary>::value(Natural::from(4), store);
+        let product = (binary.multiply(), three.clone(), four.clone())
+            .apply_to(&combine(&mut library, "f a b"), library.store_mut());
+        assert_eq!(product.reference(), Ok(&Natural::from(12)));
+        assert_agrees(&mut library, &product);
+        let partial =
+            (binary.add(), three).apply_to(&combine(&mut library, "f a b"), library.store_mut());
+        let seven = partial.apply(&four, library.store_mut());
+        assert_eq!(seven.reference(), Ok(&Natural::from(7)));
+        assert_agrees(&mut library, &seven);
+        assert_eq!(MAXIMUM_SUPPLIED, 4);
+    }
+
+    #[test]
+    fn an_operation_applied_the_wrong_way_round_passes_on_samples_and_fails_on_projections() {
+        let mut library = Library::new();
+        let swapped = combine(&mut library, "f b a");
+        // Every sample of a function type is constant, and a constant does
+        // not care about the order of its arguments …
+        let samples = <Function3<Operation<Binary>, Binary, Binary, Binary>>::check(
+            &swapped,
+            &mut library,
+            FUEL,
+        );
+        assert_eq!(samples, Ok(2 * 8 * 8));
+        // … while a projection does.
+        let disagreement = check_supplied(
+            &swapped,
+            projected::<Binary>,
+            &mut library,
+            FUEL,
+            CheckOptions::default(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            disagreement.kind,
+            DisagreementKind::Different { computed: "1".into(), reference: "0".into() }
+        );
+        let right = combine(&mut library, "f a b");
+        let evaluations = check_supplied(
+            &right,
+            projected::<Binary>,
+            &mut library,
+            FUEL,
+            CheckOptions::default(),
+        );
+        assert_eq!(evaluations, Ok(2 * 8 * 8));
+    }
+
+    #[test]
+    fn a_component_of_five_arguments_is_checked_with_the_arithmetic_of_the_library() {
+        let mut library = Library::standard().0;
+        // The dot product of two vectors of two numbers, with the
+        // arithmetic it is handed.
+        let term = library
+            .parse("λadd multiply zero a b. a zero (λx r. r zero (λx' r'. b zero (λy s. s zero (λy' s'. add (multiply x y) (add (multiply x' y') zero)))))")
+            .unwrap();
+        type Dot = Function5<
+            Operation<Binary>,
+            Operation<Binary>,
+            Binary,
+            Vector<Binary, 2>,
+            Vector<Binary, 2>,
+            Binary,
+        >;
+        let dot: Specified<Dot> = Specified::new(
+            Typed::assume(term),
+            curried(
+                |add: NativeFunction<Binary, Function<Binary, Binary>>,
+                 multiply: NativeFunction<Binary, Function<Binary, Binary>>,
+                 zero: Natural,
+                 a: [Natural; 2],
+                 b: [Natural; 2]| {
+                    let mut sum = zero;
+                    for (x, y) in a.into_iter().zip(b).rev() {
+                        sum = add(multiply(x)?(y)?)?(sum)?;
+                    }
+                    Ok(sum)
+                },
+            ),
+        );
+        let supply = |library: &mut Library| {
+            let binary = BinaryNumerals::bind(library)?;
+            let [first, second] = projections(library.store_mut());
+            let five = Specified::value(Natural::from(5), library.store_mut());
+            Ok(vec![
+                (binary.add(), binary.multiply(), binary.zero()),
+                (first.clone(), binary.multiply(), five.clone()),
+                (second.clone(), binary.multiply(), five),
+                (binary.add(), first, binary.zero()),
+                (binary.add(), second, binary.zero()),
+            ])
+        };
+        let vectors = <Vector<Binary, 2>>::samples(library.store_mut()).len();
+        let evaluations = check_supplied(&dot, supply, &mut library, FUEL, CheckOptions::default());
+        assert_eq!(evaluations, Ok(5 * vectors * vectors));
+        // The same check in the linked form.
+        let options = CheckOptions { form: TermForm::Linked };
+        assert!(check_supplied(&dot, supply, &mut library, FUEL, options).is_ok());
+    }
+
+    #[test]
+    fn arguments_that_the_library_lacks_are_reported_and_nothing_is_evaluated() {
+        let mut library = Library::new();
+        let right = combine(&mut library, "f a b");
+        let supply = |library: &mut Library| Ok(vec![(BinaryNumerals::bind(library)?.add(),)]);
+        let disagreement =
+            check_supplied(&right, supply, &mut library, FUEL, CheckOptions::default())
+                .unwrap_err();
+        assert_eq!(disagreement.term, right.term().term());
+        let DisagreementKind::Unsupplied(error) = &disagreement.kind else {
+            panic!("{disagreement}");
+        };
+        assert_eq!(error.file, "natural/binary/definitions.lam");
+        assert_eq!(error.kind, LoadErrorKind::NotDefined { name: "binary_zero".into() });
+        assert!(disagreement.to_string().starts_with(
+            "the arguments it is checked with are not in the library: natural/binary/definitions.lam: \
+             the file does not define `binary_zero`, which its group declares"
+        ));
     }
 }

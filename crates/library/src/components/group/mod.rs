@@ -361,8 +361,11 @@ pub mod expansion {
 ///
 /// ```
 /// use lambda_library::components::{ComponentGroup, Naming};
-/// use lambda_library::reference::native::{binary, unary};
-/// use lambda_library::typed::{Boolean, Church, Function, Function2, Optional, Vector};
+/// use lambda_library::reference::native::{binary, curried, unary};
+/// use lambda_library::reference::projections;
+/// use lambda_library::typed::{
+///     Boolean, Church, Function, Function2, Function3, NativeFunction, Optional, Vector,
+/// };
 /// use lambda_library::{Library, component_group};
 /// use lambda_reduce::Fuel;
 ///
@@ -377,6 +380,7 @@ pub mod expansion {
 /// choice_right = λa b. b
 /// choice_flip  = λc a b. c b a
 /// choice_second = λv. v (λn s. n) (λh t. t (λn s. n) (λh' t' n s. s h'))
+/// choice_apply = λf a b. f a b
 /// ",
 ///     }
 ///
@@ -397,6 +401,19 @@ pub mod expansion {
 ///     /// size, and is checked at 3.
 ///     second<A>[N = 3] = "choice_second": Function<Vector<A, N>, Optional<A>>
 ///         => unary(|vector: [A::Value; N]| vector.into_iter().nth(1));
+///
+///     /// An operation applied to two values, the first first. Checked with
+///     /// the two projections, which tell the order of the arguments apart
+///     /// where the constant functions that a function type's samples are
+///     /// could not.
+///     apply<A> = "choice_apply": Function3<Function2<A, A, A>, A, A, A>
+///         => curried(|operation: NativeFunction<A, Function<A, A>>, first, second| {
+///             operation(first)?(second)
+///         }),
+///         checked with |library: &mut Library| {
+///             let projections = projections::<A>(library.store_mut());
+///             Ok(projections.into_iter().map(|projection| (projection,)).collect())
+///         };
 /// }
 ///
 /// let mut library = Library::new();
@@ -414,7 +431,7 @@ pub mod expansion {
 /// assert_eq!(listing[0].name, "choice_left");
 /// assert_eq!(listing[0].signature.to_string(), "A → A → A");
 /// assert_eq!(listing[3].signature.to_string(), "Vector A N → Optional A");
-/// assert_eq!(Choices::NAMES, ["choice_left", "choice_right", "choice_flip", "choice_second"]);
+/// assert_eq!(Choices::NAMES[..3], ["choice_left", "choice_right", "choice_flip"]);
 ///
 /// // The check of every row against its reference, on sample arguments.
 /// let checked = choices.check(&mut library, Fuel::steps(1_000))?;
@@ -422,6 +439,7 @@ pub mod expansion {
 /// assert_eq!(checked[1].evaluations, 4, "two Boolean samples for each argument");
 /// assert_eq!(checked[1].instantiation[0].1.to_string(), "Boolean");
 /// assert_eq!(checked[3].instantiation.len(), 2, "A = Church and N = 3");
+/// assert_eq!(checked[4].evaluations, 2 * 25, "two projections, five Church samples each");
 /// # let _ = left;
 /// # Ok::<(), lambda_library::Error>(())
 /// ```
@@ -443,9 +461,10 @@ pub mod expansion {
 /// }
 ///
 /// ROW := #[attributes and documentation of the component]
-///        ACCESSOR PARAMETERS? SIZES? = "definition": TYPE => REFERENCE;
+///        ACCESSOR PARAMETERS? SIZES? = "definition": TYPE => REFERENCE CHECK? ;
 /// PARAMETERS := < PARAMETER, … >            PARAMETER := LETTER | LETTER = TYPE
 /// SIZES      := [ SIZE, … ]                 SIZE      := LETTER = EXPRESSION
+/// CHECK      := , checked with EXPRESSION   a function that supplies arguments
 /// ```
 ///
 /// The `laws`, if given, are the group's
@@ -463,6 +482,18 @@ pub mod expansion {
 /// (`<TYPE as TermType>::Value`), for a function typically built with the
 /// helpers of [`reference::native`](crate::reference::native).
 ///
+/// A row is checked on the [samples](crate::reference::Sampled) of its
+/// argument types, unless it says `checked with SUPPLY`. Then `SUPPLY`, a
+/// function from `&mut Library` to `Result<Vec<…>, LoadError>`, hands out
+/// tuples of leading arguments ([`Supplied`](crate::reference::Supplied)),
+/// and the component is checked after it is applied to each tuple, on the
+/// samples of the arguments that remain
+/// ([`check_supplied`](crate::reference::check_supplied)). That is how a
+/// component that takes operations is checked with real ones instead of the
+/// constant functions that are the samples of a function type. The
+/// expression may mention the parameters, which stand for what they are
+/// checked at.
+///
 /// # What is generated
 ///
 /// For the table above:
@@ -470,11 +501,11 @@ pub mod expansion {
 /// ```text
 /// /// Choosing between two values.
 /// #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-/// pub struct Choices { left: TermId, right: TermId, flip: TermId, second: TermId }
+/// pub struct Choices { left: TermId, right: TermId, flip: TermId, second: TermId, apply: TermId }
 ///
 /// impl Choices {
 ///     /// The names of the definitions the table declares, in its order.
-///     pub const NAMES: [&'static str; 4];
+///     pub const NAMES: [&'static str; 5];
 ///
 ///     /// The first of two values. …
 ///     pub fn left<A: TermType>(&self) -> Specified<Function2<A, A, A>>;
@@ -482,6 +513,7 @@ pub mod expansion {
 ///     pub fn flip(&self) -> Specified<Function<Boolean, Boolean>>;
 ///     pub fn second<A: TermType, const N: usize>(&self)
 ///         -> Specified<Function<Vector<A, N>, Optional<A>>>;
+///     pub fn apply<A: TermType>(&self) -> Specified<Function3<Function2<A, A, A>, A, A, A>>;
 /// }
 ///
 /// impl ComponentGroup for Choices {
@@ -491,11 +523,12 @@ pub mod expansion {
 ///
 ///     /// The text, labelled `example/choice/definitions.lam`.
 ///     fn definitions() -> GroupSource;
-///     /// Looks up the four names in a library that has loaded the text.
+///     /// Looks up the five names in a library that has loaded the text.
 ///     fn bind(library: &Library) -> Result<Self, LoadError>;
 ///     /// A `Listed` per row; `A` is `Parameter<'A'>` and `N` a size parameter.
 ///     fn listing(&self) -> Vec<Listed>;
-///     /// `Checkable::check_with` per row; `A` is its `= TYPE` or `Church`.
+///     /// `Checkable::check_with` per row, `check_supplied` for one that says
+///     /// `checked with`; `A` is its `= TYPE` or `Church`.
 ///     fn check_with(&self, library: &mut Library, fuel: Fuel, options: CheckOptions)
 ///         -> Result<Vec<Checked>, Disagreement>;
 /// }
@@ -550,6 +583,18 @@ macro_rules! component_group {
     (@instance) => { $crate::typed::Church };
     (@instance $instance:ty) => { $instance };
 
+    // How a component is checked: on the samples of its argument types, or
+    // after it is supplied with the arguments a row names.
+    (@check $signature:ty, $specified:expr, $library:expr, $fuel:expr, $options:expr) => {
+        <$signature as $crate::reference::Checkable>::check_with(
+            $specified, $library, $fuel, $options,
+        )
+    };
+    (@check $signature:ty, $specified:expr, $library:expr, $fuel:expr, $options:expr,
+        $supply:expr) => {
+        $crate::reference::check_supplied($specified, $supply, $library, $fuel, $options)
+    };
+
     (
         $(#[$group_attribute:meta])*
         $visibility:vis struct $Group:ident {
@@ -565,7 +610,8 @@ macro_rules! component_group {
             $accessor:ident
                 $(<$($parameter:ident $(= $instance:ty)?),+ $(,)?>)?
                 $([$($size:ident = $size_instance:expr),+ $(,)?])?
-                = $definition:literal: $signature:ty => $reference:expr;
+                = $definition:literal: $signature:ty => $reference:expr
+                $(, checked with $supply:expr)?;
         )+
     ) => {
         $(#[$group_attribute])*
@@ -681,8 +727,8 @@ macro_rules! component_group {
                     $($(type $parameter = $crate::component_group!(@instance $($instance)?);)+)?
                     $($(const $size: usize = $size_instance;)+)?
                     let specified: $crate::reference::Specified<$signature> = self.$accessor();
-                    let evaluations = <$signature as $crate::reference::Checkable>::check_with(
-                        &specified, library, fuel, options,
+                    let evaluations = $crate::component_group!(
+                        @check $signature, &specified, library, fuel, options $(, $supply)?
                     )
                     .map_err(|disagreement| disagreement.in_component($definition))?;
                     checked.push($crate::components::Checked {

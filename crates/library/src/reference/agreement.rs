@@ -11,7 +11,7 @@ use super::overflow::ReferenceOverflow;
 use super::sampled::Sampled;
 use super::specified::Specified;
 use crate::encoding::Encoding;
-use crate::library::{EvaluateError, Library, LinkError};
+use crate::library::{EvaluateError, Library, LinkError, LoadError};
 use crate::typed::{Function, TermType};
 
 /// The form in which a term is evaluated when it is checked.
@@ -73,6 +73,10 @@ pub enum DisagreementKind {
     ReferenceOverflow(ReferenceOverflow),
     /// The term was to be checked in its linked form and cannot be linked.
     NotLinked(LinkError),
+    /// The arguments the term was to be [supplied](super::check_supplied)
+    /// with could not be taken from the library: it lacks a component they
+    /// are made of. (Boxed, as [`NoValue`](Self::NoValue) is.)
+    Unsupplied(Box<LoadError>),
 }
 
 impl Disagreement {
@@ -93,7 +97,8 @@ impl Disagreement {
             DisagreementKind::NoValue(error) => error.render(library),
             DisagreementKind::Different { .. }
             | DisagreementKind::ReferenceOverflow(_)
-            | DisagreementKind::NotLinked(_) => self.kind.to_string(),
+            | DisagreementKind::NotLinked(_)
+            | DisagreementKind::Unsupplied(_) => self.kind.to_string(),
         };
         let component =
             self.component.as_ref().map_or_else(String::new, |name| format!("`{name}`: "));
@@ -110,6 +115,12 @@ impl fmt::Display for DisagreementKind {
             }
             Self::ReferenceOverflow(overflow) => write!(formatter, "{overflow}"),
             Self::NotLinked(error) => write!(formatter, "{error}"),
+            Self::Unsupplied(error) => {
+                write!(
+                    formatter,
+                    "the arguments it is checked with are not in the library: {error}"
+                )
+            }
         }
     }
 }

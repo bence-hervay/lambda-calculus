@@ -15,6 +15,14 @@ pub type Function2<A, B, R> = Function<A, Function<B, R>>;
 /// A curried function of three arguments.
 pub type Function3<A, B, C, R> = Function<A, Function2<B, C, R>>;
 
+/// A curried function of four arguments.
+pub type Function4<A, B, C, D, R> = Function<A, Function3<B, C, D, R>>;
+
+/// A curried function of five arguments: what a component that takes
+/// operations and then two operands is, such as the product of two
+/// matrices with the arithmetic of their entries.
+pub type Function5<A, B, C, D, E, R> = Function<A, Function4<B, C, D, E, R>>;
+
 /// A type variable, for writing down the signature of a component that works
 /// at every type: `Function<Parameter<'A'>, Parameter<'A'>>` prints as
 /// `A → A`. It has no values and no terms of its own.
