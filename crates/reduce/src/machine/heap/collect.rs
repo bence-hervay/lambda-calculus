@@ -49,6 +49,7 @@
 use super::Heap;
 use super::list::{Cell, Environment, ListId};
 use super::thunk::{NormalForm, Thunk, ThunkId, Traced};
+use crate::machine::chunked::ChunkedTable;
 use crate::machine::code::{Code, CodeId, FreeVariableTable, FreeVariables};
 
 /// What a collection kept, and what it cost beyond copying it.
@@ -102,8 +103,8 @@ pub(crate) struct Collection<'heap> {
     cells: Vec<CopiedCell>,
     /// The number of times a walk went on past a cell.
     cells_walked: u64,
-    /// Never longer than `thunks`: see [`Heap::normal_forms`].
-    normal_forms: Vec<NormalForm>,
+    /// The normal forms of the copied thunks, by their new positions.
+    normal_forms: ChunkedTable<NormalForm>,
     /// The copied thunks before this position refer only to copies.
     scanned_thunks: usize,
 }
@@ -119,10 +120,10 @@ impl Heap {
     ) -> Collection<'heap> {
         let mut thunks = std::mem::take(&mut self.spare_thunks);
         let mut cells = std::mem::take(&mut self.spare_cells);
-        let mut normal_forms = std::mem::take(&mut self.spare_normal_forms);
+        let normal_forms =
+            std::mem::replace(&mut self.spare_normal_forms, ChunkedTable::new(NormalForm::UNKNOWN));
         thunks.clear();
         cells.clear();
-        normal_forms.clear();
         thunks.extend([Thunk::UNUSED, Thunk::HOLE]);
         // Every walk stops at the empty list.
         cells.push(CopiedCell { cell: Cell::EMPTY_LIST, demanded: FreeVariables::ALL });
@@ -332,14 +333,15 @@ impl Collection<'_> {
         self.heap.spare_cells = self.cells;
         if self.thunks.len() <= self.heap.thunks.len() / Self::MOVED_BACK_UP_TO_ONE_IN {
             refill(&mut self.heap.thunks, &self.thunks);
-            refill(&mut self.heap.normal_forms, &self.normal_forms);
             self.heap.spare_thunks = self.thunks;
-            self.heap.spare_normal_forms = self.normal_forms;
         } else {
             self.heap.spare_thunks = std::mem::replace(&mut self.heap.thunks, self.thunks);
-            self.heap.spare_normal_forms =
-                std::mem::replace(&mut self.heap.normal_forms, self.normal_forms);
         }
+        // Either way the survivors are at the positions they were copied to,
+        // which the new table of normal forms is by.
+        let mut old = std::mem::replace(&mut self.heap.normal_forms, self.normal_forms);
+        old.clear();
+        self.heap.spare_normal_forms = old;
         Collected { objects: self.heap.objects(), cells_walked: self.cells_walked }
     }
 
@@ -357,12 +359,9 @@ impl Collection<'_> {
                 let destination = ThunkId::new(self.thunks.len());
                 self.thunks.push(*old);
                 *old = Thunk::forward_to(destination);
-                let normal_form = self.heap.normal_forms.get(end.position()).copied();
-                if let Some(normal_form) = normal_form.filter(|known| known.is_known()) {
-                    // Thunks are copied to ever higher positions, so the
-                    // new table is still shorter than this one's place.
-                    self.normal_forms.resize(destination.position(), NormalForm::UNKNOWN);
-                    self.normal_forms.push(normal_form);
+                let normal_form = self.heap.normal_forms.get(end.position());
+                if normal_form.is_known() {
+                    self.normal_forms.set(destination.position(), normal_form);
                 }
                 destination
             }
@@ -791,7 +790,10 @@ mod tests {
             assert_eq!(heap.normal_form(thunk), expected, "thunk {position}");
         }
         assert_eq!(indirection, thunks[3]);
-        assert!(heap.normal_forms.len() <= heap.thunks.len());
+        assert!(
+            heap.normal_forms.span()
+                <= heap.thunks.len().next_multiple_of(ChunkedTable::<NormalForm>::CHUNK)
+        );
 
         // A second collection finds them in the table the first one wrote.
         let mut last = thunks[7];

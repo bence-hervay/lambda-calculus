@@ -46,6 +46,7 @@
 //!   ([`Machine::snapshot`]), so a run can be paused, inspected and resumed.
 
 mod capacity;
+mod chunked;
 mod code;
 mod collection;
 mod error;

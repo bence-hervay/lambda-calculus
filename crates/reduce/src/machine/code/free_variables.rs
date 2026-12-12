@@ -3,6 +3,7 @@
 use lambda_term::Index;
 
 use super::{Code, CodeId, Head, HeadKind, Instruction};
+use crate::machine::chunked::ChunkedTable;
 
 /// The de Bruijn indices free in a piece of code, as far as the collector
 /// needs to know them: exactly for the indices below 62, and as one for all
@@ -107,31 +108,33 @@ impl FreeVariables {
 /// instruction, but where a collection needs it, and only that part of it
 /// is allocated: a large program of which little code is still running
 /// costs little.
-#[derive(Default)]
 pub(crate) struct FreeVariableTable {
     /// The number of instructions of the program.
     instructions: usize,
     /// For each instruction, its free variables as an
-    /// [entry](FreeVariables::as_entry), or zero if they are not known yet,
-    /// in chunks of [`CHUNK`](Self::CHUNK) instructions. A chunk is not
-    /// allocated until one of its instructions is found.
-    chunks: Vec<Option<Box<[u64; Self::CHUNK]>>>,
+    /// [entry](FreeVariables::as_entry), or zero if they are not known yet.
+    /// Memory is taken only for the chunks of instructions that have been
+    /// found.
+    entries: ChunkedTable<u64>,
     /// The instructions whose free variables are being found, the last
     /// first.
     pending: Vec<CodeId>,
 }
 
-impl FreeVariableTable {
-    /// The number of instructions whose entries are allocated together.
-    const CHUNK: usize = 1 << 12;
+impl Default for FreeVariableTable {
+    fn default() -> Self {
+        Self { instructions: 0, entries: ChunkedTable::new(0), pending: Vec::new() }
+    }
+}
 
-    /// Makes room for the instructions of `code`, the program this table is
-    /// for: a machine runs one program, so this happens once.
+impl FreeVariableTable {
+    /// Readies the table for the instructions of `code`, the program it is
+    /// for: a machine runs one program, so this forgets something only the
+    /// first time.
     pub(crate) fn prepare(&mut self, code: &Code) {
         if self.instructions != code.len() {
             self.instructions = code.len();
-            self.chunks.clear();
-            self.chunks.resize(code.len().div_ceil(Self::CHUNK), None);
+            self.entries.clear();
         }
     }
 
@@ -140,7 +143,6 @@ impl FreeVariableTable {
     #[cfg(test)]
     pub(crate) fn knowing(free_variables: &[FreeVariables]) -> Self {
         let mut table = Self { instructions: free_variables.len(), ..Self::default() };
-        table.chunks.resize(free_variables.len().div_ceil(Self::CHUNK), None);
         for (position, &free) in free_variables.iter().enumerate() {
             table.record(CodeId::new(position), free);
         }
@@ -165,19 +167,11 @@ impl FreeVariableTable {
     /// The entry for `at`: zero if its free variables have not been found.
     #[inline(always)]
     fn entry(&self, at: CodeId) -> u64 {
-        let position = at.position();
-        match &self.chunks[position / Self::CHUNK] {
-            Some(chunk) => chunk[position % Self::CHUNK],
-            None => 0,
-        }
+        self.entries.get(at.position())
     }
 
     fn record(&mut self, at: CodeId, free: FreeVariables) {
-        let position = at.position();
-        let chunk = self.chunks[position / Self::CHUNK].get_or_insert_with(|| {
-            vec![0; Self::CHUNK].into_boxed_slice().try_into().expect("a chunk's length")
-        });
-        chunk[position % Self::CHUNK] = free.as_entry();
+        self.entries.set(at.position(), free.as_entry());
     }
 
     /// Finds the free variables of `at` and of every instruction it refers
@@ -373,8 +367,7 @@ mod tests {
         let (code, entry) = compile(&store, numeral, false, CodeId::LIMIT).unwrap();
         let mut table = FreeVariableTable::default();
         table.prepare(&code);
-        let allocated =
-            |table: &FreeVariableTable| table.chunks.iter().filter(|chunk| chunk.is_some()).count();
+        let allocated = |table: &FreeVariableTable| table.entries.chunks_in_use();
         assert_eq!(allocated(&table), 0);
         // The first instruction refers to none, and only its chunk is made.
         table.of(&code, CodeId::new(0));
@@ -388,7 +381,7 @@ mod tests {
         };
         // Inside `λf`, the body `λx. …` has `f` free, which takes all of it.
         assert_eq!(table.of(&code, body), set(&[0]));
-        assert!(table.chunks.len() > 200, "{} chunks", table.chunks.len());
-        assert_eq!(allocated(&table), table.chunks.len());
+        assert!(allocated(&table) > 200, "{} chunks", allocated(&table));
+        assert_eq!(allocated(&table) * ChunkedTable::<u64>::CHUNK, table.entries.span());
     }
 }

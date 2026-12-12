@@ -4,9 +4,12 @@
 //! addressed by 32-bit handles. Nothing here is aware of what the machine is
 //! doing; the heap only allocates, reads, writes and collects.
 //!
-//! The normal forms of thunks that have been read back are kept in a third
-//! arena, beside the thunks they belong to, which is only as long as the
-//! last thunk that has one.
+//! The normal forms of thunks that have been read back are kept beside
+//! them, in a table by the thunk's position that takes memory a chunk of
+//! positions at a time, only where a thunk has one. Read-back at the end of
+//! a long run records the normal forms of a few thunks far into the heap,
+//! and an arena as long as the last of them would have been cleared, and
+//! its pages taken from the system, for the sake of a handful of entries.
 //!
 //! What lost: the cells of spines in an arena of their own, which a
 //! collection could copy without the word of demand an environment's cell
@@ -21,6 +24,8 @@ mod thunk;
 
 use lambda_term::{Depth, Index, TermId};
 
+use super::chunked::ChunkedTable;
+
 pub(crate) use self::collect::Collection;
 use self::collect::CopiedCell;
 use self::list::{Cell, ListId};
@@ -33,10 +38,9 @@ pub(crate) struct Heap {
     thunks: Vec<Thunk>,
     cells: Vec<Cell>,
     /// The normal form of the thunk at the same position in `thunks`, for
-    /// the thunks that have one. Shorter than `thunks` as a rule, and empty
-    /// until the first thunk has been read back: a thunk past the end has
-    /// no normal form yet.
-    normal_forms: Vec<NormalForm>,
+    /// the thunks that have one, and [`NormalForm::UNKNOWN`] for the others.
+    /// Nothing is allocated for it until the first thunk has been read back.
+    normal_forms: ChunkedTable<NormalForm>,
     /// The arenas a collection copies the survivors into, kept from one
     /// collection to the next. While no more than half of the heap
     /// survives, the survivors are moved back afterwards and these stay as
@@ -46,7 +50,9 @@ pub(crate) struct Heap {
     /// moved back, since a copied cell carries more than a cell.
     spare_thunks: Vec<Thunk>,
     spare_cells: Vec<CopiedCell>,
-    spare_normal_forms: Vec<NormalForm>,
+    /// The table a collection writes the normal forms of the survivors
+    /// into, empty but for the chunks it keeps for use again.
+    spare_normal_forms: ChunkedTable<NormalForm>,
 }
 
 /// What an environment says about a variable.
@@ -71,10 +77,10 @@ impl Heap {
         Self {
             thunks: vec![Thunk::UNUSED, Thunk::HOLE],
             cells: vec![Cell::EMPTY_LIST],
-            normal_forms: Vec::new(),
+            normal_forms: ChunkedTable::new(NormalForm::UNKNOWN),
             spare_thunks: Vec::new(),
             spare_cells: Vec::new(),
-            spare_normal_forms: Vec::new(),
+            spare_normal_forms: ChunkedTable::new(NormalForm::UNKNOWN),
         }
     }
 
@@ -149,16 +155,12 @@ impl Heap {
     /// The full normal form of a resolved thunk and the depth it was read
     /// back at, if that has happened.
     pub(crate) fn normal_form(&self, thunk: ThunkId) -> Option<(Depth, TermId)> {
-        self.normal_forms.get(thunk.position()).copied().and_then(NormalForm::get)
+        self.normal_forms.get(thunk.position()).get()
     }
 
     /// Caches the full normal form of a resolved thunk.
     pub(crate) fn record_normal_form(&mut self, thunk: ThunkId, depth: Depth, term: TermId) {
-        let position = thunk.position();
-        if self.normal_forms.len() <= position {
-            self.normal_forms.resize(position + 1, NormalForm::UNKNOWN);
-        }
-        self.normal_forms[position] = NormalForm::new(depth, term);
+        self.normal_forms.set(thunk.position(), NormalForm::new(depth, term));
     }
 
     /// The environment that binds one more variable, innermost, to `thunk`.
@@ -364,8 +366,6 @@ mod tests {
         for other in [0, 2, 4, 5] {
             assert_eq!(heap.normal_form(thunks[other]), None, "thunk {other}");
         }
-        // The table ends at the last thunk that has a normal form.
-        assert_eq!(heap.normal_forms.len(), thunks[3].position() + 1);
 
         // A new value for the thunk leaves its normal form alone; a second
         // reading replaces it.
@@ -374,6 +374,21 @@ mod tests {
         assert_eq!(heap.normal_form(thunks[3]), Some((Depth::new(2), term(40))));
         heap.record_normal_form(thunks[3], Depth::new(5), term(42));
         assert_eq!(heap.normal_form(thunks[3]), Some((Depth::new(5), term(42))));
+    }
+
+    #[test]
+    fn a_normal_form_far_into_the_heap_takes_one_chunk_of_the_table() {
+        let term = TermId::from_raw(std::num::NonZeroU32::new(9).unwrap());
+        let mut heap = Heap::new();
+        let chunk = ChunkedTable::<NormalForm>::CHUNK;
+        let count = 50 * chunk;
+        let thunks: Vec<ThunkId> = (0..count).map(|_| variable(&mut heap, 0)).collect();
+        let (last, before) = (thunks[count - 1], thunks[count - 2]);
+        heap.record_normal_form(last, Depth::new(3), term);
+        heap.record_normal_form(before, Depth::new(3), term);
+        assert_eq!(heap.normal_forms.chunks_in_use(), 1);
+        assert_eq!(heap.normal_form(last), Some((Depth::new(3), term)));
+        assert!(thunks[..count - 2].iter().all(|&thunk| heap.normal_form(thunk).is_none()));
     }
 
     #[test]
