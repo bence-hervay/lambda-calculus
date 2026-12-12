@@ -79,9 +79,16 @@ binary_compare_from = fix (λself lower a b.
              (λs. self lower r s)))
 
 binary_compare       = binary_compare_from comparison_equal
-binary_equal         = λa b. is_equal   (binary_compare a b)
 binary_less_or_equal = λa b. is_at_most (binary_compare a b)
 binary_less          = λa b. is_less    (binary_compare a b)
+
+-- Whether two numbers are equal, bit by bit from the lowest: unlike a
+-- comparison, which has to go on to the most significant bit, it stops at
+-- the first bit that differs.
+binary_equal = fix (λself a b.
+    a (b true (λs. false) (λs. false))
+      (λr. b false (λs. self r s) (λs. false))
+      (λr. b false (λs. false) (λs. self r s)))
 
 -- Between the two representations. Counting up to n takes n successors, and
 -- writing n out in unary takes n nodes: both are linear in the number.

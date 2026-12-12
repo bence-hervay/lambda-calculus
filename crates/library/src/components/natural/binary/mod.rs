@@ -101,11 +101,6 @@ component_group! {
         |left: Natural, right: Natural| left.cmp(&right),
     );
 
-    /// Whether two numbers are equal.
-    equal = "binary_equal": Function2<Binary, Binary, Boolean> => binary(
-        |left: Natural, right: Natural| left == right,
-    );
-
     /// Whether the first number is at most the second.
     less_or_equal = "binary_less_or_equal": Function2<Binary, Binary, Boolean> => binary(
         |left: Natural, right: Natural| left <= right,
@@ -114,6 +109,12 @@ component_group! {
     /// Whether the first number is smaller than the second.
     less = "binary_less": Function2<Binary, Binary, Boolean> => binary(
         |left: Natural, right: Natural| left < right,
+    );
+
+    /// Whether two numbers are equal, decided at the lowest bit in which
+    /// they differ.
+    equal = "binary_equal": Function2<Binary, Binary, Boolean> => binary(
+        |left: Natural, right: Natural| left == right,
     );
 
     /// The binary numeral of a Church numeral, by counting up to it.

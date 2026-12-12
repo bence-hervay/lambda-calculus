@@ -10,6 +10,14 @@ Measured on the machine with closed subterms shared, and garbage collected from 
 | `binary_compare x x` | power(k) | 2 to 24 | 13k + 12 | 27k + 33 | 2k + 6 |
 | `binary_compare x x` | alternating(k) | 2 to 24 | 13k + 12 | 27k + 33 | 2k + 6 |
 | `binary_compare x x` | random(k, seed 1) | 2 to 24 | 13k + 12 | 27k + 33 | 2k + 6 |
+| `binary_equal x x` | ones(k) | 2 to 24 | 12k + 11 | 25k + 29 | 2k + 5 |
+| `binary_equal x x` | power(k) | 2 to 24 | 12k + 11 | 25k + 29 | 2k + 5 |
+| `binary_equal x x` | alternating(k) | 2 to 24 | 12k + 11 | 25k + 29 | 2k + 5 |
+| `binary_equal x x` | random(k, seed 1) | 2 to 24 | 12k + 11 | 25k + 29 | 2k + 5 |
+| `binary_equal x (x + 1)` | ones(k) | 2 to 24 | 13 | 32 | 5 |
+| `binary_equal x (x + 1)` | power(k) | 2 to 24 | 13 | 32 | 5 |
+| `binary_equal x (x + 1)` | alternating(k) | 2 to 24 | 13 | 32 | 5 |
+| `binary_equal x (x + 1)` | random(k, seed 1) | 2 to 24 | 13 | 32 | 5 |
 | `binary_multiply x x` | ones(k) | 2 to 24 | 14k² + 20k + 7 | 29k² + 54k + 23 | 3k² + 4k + 10 |
 | `binary_multiply x x` | power(k) | 2 to 24 | 14k + 21 | 38k + 49 | 2k + 11 |
 | `binary_subtract x x` | ones(k) | 2 to 24 | 22k + 19 | 47k + 49 | 6k + 8 |
@@ -54,14 +62,6 @@ Measured on the machine with closed subterms shared, and garbage collected from 
 | `binary_xor x x` | power(k) | 2 to 24 | 16k + 8 | 34k + 23 | 2k + 4 |
 | `binary_xor x x` | alternating(k) | 2 to 24 | 16k + 8 | 34k + 23 | 2k + 4 |
 | `binary_xor x x` | random(k, seed 1) | 2 to 24 | 16k + 8 | 34k + 23 | 2k + 4 |
-| `binary_equal_direct x x` | ones(k) | 2 to 24 | 12k + 11 | 25k + 29 | 2k + 5 |
-| `binary_equal_direct x x` | power(k) | 2 to 24 | 12k + 11 | 25k + 29 | 2k + 5 |
-| `binary_equal_direct x x` | alternating(k) | 2 to 24 | 12k + 11 | 25k + 29 | 2k + 5 |
-| `binary_equal_direct x x` | random(k, seed 1) | 2 to 24 | 12k + 11 | 25k + 29 | 2k + 5 |
-| `binary_equal_direct x (x + 1)` | ones(k) | 2 to 24 | 13 | 32 | 5 |
-| `binary_equal_direct x (x + 1)` | power(k) | 2 to 24 | 13 | 32 | 5 |
-| `binary_equal_direct x (x + 1)` | alternating(k) | 2 to 24 | 13 | 32 | 5 |
-| `binary_equal_direct x (x + 1)` | random(k, seed 1) | 2 to 24 | 13 | 32 | 5 |
 | `reverse x` | ones(k) | 2 to 24 | 10k + 7 | 26k + 20 | 2k + 4 |
 | `reverse x` | alternating(k) | 2 to 24 | 10k + 7 | 26k + 22 | 2k + 4 |
 | `reverse x` | random(k, seed 1) | 2 to 24 | 10k + 7 | - | 2k + 4 |

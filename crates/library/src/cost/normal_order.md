@@ -36,11 +36,11 @@ Normal order was measured at the smaller numbers only, where it finishes within 
 | compare n n           |       4095 | binary   |            168 |           233 |            4 |
 | compare n n           | 4294967295 | binary   |            428 |           593 |            4 |
 | n = n                 |         15 | church   |            654 |           681 |            3 |
-| n = n                 |         15 | binary   |             70 |            93 |            3 |
+| n = n                 |         15 | binary   |             59 |            60 |            3 |
 | n = n                 |        255 | church   |              - |             - |            3 |
-| n = n                 |        255 | binary   |            122 |           165 |            3 |
-| n = n                 |       4095 | binary   |            174 |           237 |            3 |
-| n = n                 | 4294967295 | binary   |            434 |           597 |            3 |
+| n = n                 |        255 | binary   |            107 |           108 |            3 |
+| n = n                 |       4095 | binary   |            155 |           156 |            3 |
+| n = n                 | 4294967295 | binary   |            395 |           396 |            3 |
 | n!                    |          3 | church   |            646 |           688 |           15 |
 | n!                    |          3 | binary   |           3472 |          3851 |           19 |
 | n!                    |          5 | church   |              - |             - |          243 |

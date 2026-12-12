@@ -1,6 +1,5 @@
 //! Binary numerals as strings of bits: shifts by a Church numeral of
-//! places, the bitwise connectives, the length, the lowest bits, and
-//! equality that stops at the first bit that differs.
+//! places, the bitwise connectives, the length and the lowest bits.
 
 mod laws;
 #[cfg(test)]
@@ -12,7 +11,7 @@ use crate::number::Natural;
 use crate::reference::native::binary;
 use crate::reference::native::unary;
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, Church, Function, Function2};
+use crate::typed::{Church, Function, Function2};
 
 component_group! {
     /// Shifts, connectives and lengths of binary numerals.
@@ -58,11 +57,5 @@ component_group! {
     /// `n mod 2^c`: the lowest `c` bits.
     low_bits = "binary_low_bits": Function2<Binary, Church, Binary> => binary(
         |number: Natural, count: u64| number.low_bits(count),
-    );
-
-    /// Whether two numbers are equal, decided at the first bit that
-    /// differs.
-    equal_direct = "binary_equal_direct": Function2<Binary, Binary, Boolean> => binary(
-        |left: Natural, right: Natural| left == right,
     );
 }

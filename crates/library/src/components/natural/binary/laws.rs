@@ -29,6 +29,30 @@ pub(super) fn laws(binary: &BinaryNumerals) -> Vec<Growth> {
             sizes: 2..=24,
             shape: Shape::Polynomial { degree: 1, leading: 8..=16 },
         },
+        // Equal numbers are walked to the end …
+        Growth {
+            name: "binary_equal x x".into(),
+            workload: Workload::diagonal(binary.equal()),
+            patterns: EVERY_PATTERN.to_vec(),
+            sizes: 2..=24,
+            shape: Shape::Polynomial { degree: 1, leading: 9..=15 },
+        },
+        // … and x and x + 1 differ in the lowest bit, where the walk stops.
+        Growth {
+            name: "binary_equal x (x + 1)".into(),
+            workload: Workload::new({
+                let equal = binary.equal();
+                move |library, input| {
+                    let number = input.natural();
+                    let next = number.successor();
+                    let store = library.store_mut();
+                    equal.apply_to(number, store).apply_to(next, store).term().term()
+                }
+            }),
+            patterns: EVERY_PATTERN.to_vec(),
+            sizes: 2..=24,
+            shape: Shape::Polynomial { degree: 0, leading: 9..=17 },
+        },
         // Shift and add: one addition of the whole number per one bit, so
         // squaring k ones is quadratic …
         Growth {

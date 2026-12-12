@@ -100,29 +100,5 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             sizes: 4..=64,
             shape: Shape::Bounded { degree: 1, leading: 8..=30 },
         },
-        // Equal numbers are walked to the end …
-        Growth {
-            name: "binary_equal_direct x x".into(),
-            workload: Workload::diagonal(bits.equal_direct()),
-            patterns: EVERY_PATTERN.to_vec(),
-            sizes: 2..=24,
-            shape: Shape::Polynomial { degree: 1, leading: 8..=20 },
-        },
-        // … and x and x + 1 differ in the lowest bit, where the walk stops.
-        Growth {
-            name: "binary_equal_direct x (x + 1)".into(),
-            workload: Workload::new({
-                let equal = bits.equal_direct();
-                move |library, input| {
-                    let number = input.natural();
-                    let store = library.store_mut();
-                    let next = number.successor();
-                    equal.apply_to(number, store).apply_to(next, store).term().term()
-                }
-            }),
-            patterns: EVERY_PATTERN.to_vec(),
-            sizes: 2..=24,
-            shape: Shape::Polynomial { degree: 0, leading: 4..=40 },
-        },
     ]
 }

@@ -43,15 +43,12 @@ fn the_connectives_are_right_at_the_edges_and_leave_no_leading_zero() {
             let and = bits.and().apply_to(left, store).apply_to(right, store);
             let or = bits.or().apply_to(left, store).apply_to(right, store);
             let xor = bits.xor().apply_to(left, store).apply_to(right, store);
-            let equal = bits.equal_direct().apply_to(left, store).apply_to(right, store);
             assert_eq!(*and.reference().unwrap(), left & right);
             assert_eq!(*or.reference().unwrap(), left | right);
             assert_eq!(*xor.reference().unwrap(), left ^ right);
-            assert_eq!(*equal.reference().unwrap(), left == right);
             assert_agrees(&mut library, &and);
             assert_agrees(&mut library, &or);
             assert_agrees(&mut library, &xor);
-            assert_agrees(&mut library, &equal);
         }
     }
 }
@@ -98,11 +95,6 @@ proptest! {
         for result in &numbers {
             agrees(&mut library, result)?;
         }
-        let store = library.store_mut();
-        let equal = bits.equal_direct().apply_to(left.clone(), store).apply_to(right, store);
-        let same = bits.equal_direct().apply_to(left.clone(), store).apply_to(left, store);
-        agrees(&mut library, &equal)?;
-        agrees(&mut library, &same)?;
     }
 
     #[test]

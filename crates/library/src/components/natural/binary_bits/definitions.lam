@@ -1,7 +1,7 @@
 -- Binary numerals as strings of bits: shifts, the bitwise connectives, the
--- length, the lowest bits, and equality bit by bit. The numerals are those
--- of natural/binary, least significant bit first and canonical, and every
--- operation here returns canonical numerals when given canonical ones.
+-- length and the lowest bits. The numerals are those of natural/binary,
+-- least significant bit first and canonical, and every operation here
+-- returns canonical numerals when given canonical ones.
 
 -- n times 2^c and n divided by 2^c, for a Church numeral c: c zero bits put
 -- in front, or c bits taken away. A zero bit goes in front of a number
@@ -37,10 +37,3 @@ binary_low_bits = λn c. c (λnext m. m binary_zero
                                        (λr. binary_double_plus_one (next r)))
                           (λm. binary_zero)
                           n
-
--- Whether two numbers are equal, bit by bit from the lowest: it stops at
--- the first bit that differs, where a comparison goes on to the end.
-binary_equal_direct = fix (λself a b.
-    a (b true (λs. false) (λs. false))
-      (λr. b false (λs. self r s) (λs. false))
-      (λr. b false (λs. false) (λs. self r s)))

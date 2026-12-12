@@ -36,11 +36,11 @@ The machine ran with closed subterms shared, and garbage collected from 1048576 
 | compare n n           |       4095 | binary   |       168 |          357 |     30 |
 | compare n n           | 4294967295 | binary   |       428 |          897 |     70 |
 | n = n                 |         15 | church   |       654 |         1613 |    302 |
-| n = n                 |         15 | binary   |        70 |          153 |     15 |
+| n = n                 |         15 | binary   |        59 |          129 |     13 |
 | n = n                 |        255 | church   |    133134 |       332573 |  66302 |
-| n = n                 |        255 | binary   |       122 |          261 |     23 |
-| n = n                 |       4095 | binary   |       174 |          369 |     31 |
-| n = n                 | 4294967295 | binary   |       434 |          909 |     71 |
+| n = n                 |        255 | binary   |       107 |          229 |     21 |
+| n = n                 |       4095 | binary   |       155 |          329 |     29 |
+| n = n                 | 4294967295 | binary   |       395 |          829 |     69 |
 | n!                    |          3 | church   |       251 |          602 |     98 |
 | n!                    |          3 | binary   |       229 |          513 |     55 |
 | n!                    |          5 | church   |      8574 |        20776 |   3521 |
