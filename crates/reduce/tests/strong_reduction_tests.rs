@@ -18,8 +18,8 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use lambda_corpus::Expectation;
 use lambda_corpus::external::strong_reduction_tests;
+use lambda_corpus::{Expectation, Suite};
 use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, Outcome, Reducer, Stepper, Strategy};
 use lambda_term::{TermId, TermStore};
 use support::machines::{self, MACHINE_OPTIONS};
@@ -40,6 +40,7 @@ const SPECIFICATION: Limits = Limits { steps: 300, nodes: 600 };
 struct Loaded {
     /// The position of the case in the suite, from zero.
     position: usize,
+    /// The suite and the case, as a failure names them.
     name: String,
     term: TermId,
     normal_form: TermId,
@@ -48,20 +49,20 @@ struct Loaded {
 /// Calls `examine` with every case of the suite in turn, each decoded into
 /// a store of its own, so that the memory in use is that of one case.
 fn for_every_case(mut examine: impl FnMut(&mut TermStore, &Loaded)) {
+    let suite = Suite::named(strong_reduction_tests::NAME).expect("the suite is embedded");
     let mut count = 0;
-    for (position, case) in strong_reduction_tests::cases().enumerate() {
+    for (position, case) in suite.cases().enumerate() {
         let case = case.unwrap_or_else(|error| panic!("{error}"));
+        let name = format!("{}: case {}", case.suite(), case.name());
         let mut store = TermStore::new();
-        let decoded = case.decode(&mut store).unwrap_or_else(|error| panic!("{error}"));
+        let decoded = case.decode(&mut store).unwrap_or_else(|error| panic!("{name}: {error}"));
         let Expectation::NormalForm(normal_form) = decoded.expectation else {
-            panic!("{}: every case of this suite has a normal form", case.name());
+            panic!("{name}: every case of this suite has a normal form");
         };
-        let loaded =
-            Loaded { position, name: case.name().to_owned(), term: decoded.term, normal_form };
-        examine(&mut store, &loaded);
+        examine(&mut store, &Loaded { position, name, term: decoded.term, normal_form });
         count += 1;
     }
-    assert_eq!(count, strong_reduction_tests::CASE_COUNT);
+    assert_eq!(count, suite.case_count());
 }
 
 /// Fails with every collected complaint, if there are any.

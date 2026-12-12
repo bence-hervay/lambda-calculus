@@ -1,5 +1,5 @@
-//! Every engine on every case of the hand-written collections in
-//! `corpus/reductions`.
+//! Every engine on every case of the hand-written suites of the corpus,
+//! the collections in `corpus/reductions`.
 //!
 //! The expectations were written down by hand and are independent of every
 //! engine tested here except the specification, which was used to check
@@ -9,9 +9,11 @@
 //!
 //! * the specification, when the term is small enough for it, arrives at
 //!   the expected form;
-//! * normal order arrives at it too, in as many steps as the specification;
-//! * applicative order arrives at it whenever it finishes, and in the
-//!   `strategies` collection never finishes;
+//! * normal order arrives at it too, in as many steps as the specification,
+//!   unless the case is marked `beyond normal-order`: then applicative order
+//!   must arrive at it instead;
+//! * applicative order arrives at it whenever it finishes, and never
+//!   finishes a case marked `beyond applicative-order`;
 //! * call by name finishes, its steps being the first of normal order's,
 //!   and normal order carries on from its result to the expected form in
 //!   exactly the remaining steps;
@@ -22,12 +24,12 @@
 //!   subterms shared than without.
 //!
 //! For a case that diverges, every engine runs out of fuel and is left
-//! holding a term that is well scoped and can still be reduced.
+//! holding a term that is well scoped and can still be reduced, and the
+//! case has no marks: a mark speaks of a normal form.
 
 mod support;
 
-use lambda_corpus::reductions::{COLLECTIONS, Collection, collection};
-use lambda_corpus::{Case, Expectation};
+use lambda_corpus::{Case, Expectation, Mark, Origin, SUITES, Suite};
 use lambda_reduce::{
     Fuel, MachineOptions, Outcome, Reducer, Reduction, Stepper, StepperMetrics, Strategy,
 };
@@ -56,12 +58,7 @@ const MACHINE_FUEL: u64 = 20_000;
 /// Fuel for a case that is expected to diverge.
 const DIVERGENCE_FUEL: u64 = 500;
 
-/// Cases that normal order cannot finish in any reasonable time, as
-/// (collection, case). Their expectation is confirmed by applicative order
-/// instead, which must then finish.
-const BEYOND_NORMAL_ORDER: [(&str, &str); 1] = [("sharing", "forty duplications")];
-
-/// What a collection added up to.
+/// What a suite added up to.
 #[derive(Default, Debug)]
 struct Tally {
     cases: usize,
@@ -78,7 +75,6 @@ struct Tally {
 
 /// One case under examination.
 struct Examination<'run> {
-    collection: &'static str,
     case: &'run Case,
     store: &'run mut TermStore,
     term: TermId,
@@ -89,7 +85,7 @@ impl Examination<'_> {
     fn fail(&mut self, engine: &str, message: &str) {
         self.tally.failures.push(format!(
             "{}: case `{}` (line {}): {engine}: {message}",
-            self.collection,
+            self.case.suite(),
             self.case.name(),
             self.case.line()
         ));
@@ -129,8 +125,8 @@ impl Examination<'_> {
     }
 
     fn normalizes_to(&mut self, expected: TermId) {
-        let beyond_normal_order =
-            BEYOND_NORMAL_ORDER.contains(&(self.collection, self.case.name()));
+        let beyond_normal_order = self.case.marks().contains(&Mark::BeyondNormalOrder);
+        let beyond_applicative_order = self.case.marks().contains(&Mark::BeyondApplicativeOrder);
 
         let specified = specification::normalize(self.store, self.term, SPECIFICATION);
         if let Some(verdict) = specified {
@@ -156,7 +152,7 @@ impl Examination<'_> {
             }
             (Outcome::OutOfFuel(_), true) => None,
             (Outcome::Finished(_), true) => {
-                self.fail("normal order", "finished a case listed as beyond it");
+                self.fail("normal order", "finished a case marked beyond it");
                 None
             }
             (Outcome::OutOfFuel(_), false) => {
@@ -171,8 +167,8 @@ impl Examination<'_> {
             Outcome::Finished(_) => {
                 self.tally.finished_by_applicative_order += 1;
                 self.expect_normal_form("applicative order", applicative_order.term(), expected);
-                if self.collection == "strategies" {
-                    self.fail("applicative order", "finished a case meant to defeat it");
+                if beyond_applicative_order {
+                    self.fail("applicative order", "finished a case marked beyond it");
                 }
             }
             Outcome::OutOfFuel(_) => {
@@ -267,6 +263,10 @@ impl Examination<'_> {
 
     fn diverges(&mut self) {
         self.tally.diverging += 1;
+        if !self.case.marks().is_empty() {
+            let message = format!("marked {:?}, which speaks of a normal form", self.case.marks());
+            self.fail("the case", &message);
+        }
         let limits = Limits { steps: DIVERGENCE_FUEL, ..SPECIFICATION };
         if let Some(verdict) = specification::normalize(self.store, self.term, limits) {
             let message = format!("found the normal form {}", self.show(verdict.normal_form));
@@ -303,22 +303,18 @@ impl Examination<'_> {
     }
 }
 
-/// Runs every case of a collection through every engine.
-fn examine(name: &'static str) -> Tally {
-    let collection = collection(name).expect("the collection is embedded");
+/// Runs every case of a suite through every engine.
+fn examine(suite: &Suite) -> Tally {
     let mut tally = Tally::default();
-    for case in collection.cases() {
+    for case in suite.cases() {
+        let case = case.unwrap_or_else(|error| panic!("{error}"));
         // A store for each case: no engine profits from another's work.
         let mut store = TermStore::new();
-        let decoded = case.decode(&mut store).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let decoded =
+            case.decode(&mut store).unwrap_or_else(|error| panic!("{}: {error}", case.suite()));
         tally.cases += 1;
-        let mut examination = Examination {
-            collection: name,
-            case: &case,
-            store: &mut store,
-            term: decoded.term,
-            tally: &mut tally,
-        };
+        let mut examination =
+            Examination { case: &case, store: &mut store, term: decoded.term, tally: &mut tally };
         match decoded.expectation {
             Expectation::NormalForm(expected) => examination.normalizes_to(expected),
             Expectation::Diverges => examination.diverges(),
@@ -327,8 +323,9 @@ fn examine(name: &'static str) -> Tally {
     tally
 }
 
-fn check(name: &'static str) {
-    let tally = examine(name);
+fn check(name: &str) {
+    let suite = Suite::named(name).expect("the suite is embedded");
+    let tally = examine(suite);
     // Shown by `cargo test -- --nocapture`.
     println!(
         "{name}: {} cases, {} diverging; the specification confirms {}; applicative order \
@@ -347,11 +344,11 @@ fn check(name: &'static str) {
         tally.failures.len(),
         tally.failures.join("\n")
     );
-    assert!(tally.cases > 0);
+    assert_eq!(tally.cases, suite.case_count());
 }
 
-/// One test for each collection, and one that no collection is left out.
-macro_rules! collections {
+/// One test for each hand-written suite, and one that none is left out.
+macro_rules! suites {
     ($($name:ident),* $(,)?) => {
         $(
             #[test]
@@ -361,15 +358,19 @@ macro_rules! collections {
         )*
 
         #[test]
-        fn every_collection_has_its_test() {
+        fn every_hand_written_suite_has_its_test() {
             let tested = [$(stringify!($name)),*];
-            let embedded: Vec<&str> = COLLECTIONS.iter().map(Collection::name).collect();
-            assert_eq!(tested.as_slice(), embedded.as_slice());
+            let written: Vec<&str> = SUITES
+                .iter()
+                .filter(|suite| suite.origin() == Origin::HandWritten)
+                .map(Suite::name)
+                .collect();
+            assert_eq!(tested.as_slice(), written.as_slice());
         }
     };
 }
 
-collections!(
+suites!(
     combinators,
     booleans,
     numerals,
@@ -382,27 +383,21 @@ collections!(
     divergence,
 );
 
-#[test]
-fn the_cases_beyond_normal_order_exist() {
-    for (collection_name, case_name) in BEYOND_NORMAL_ORDER {
-        let collection = collection(collection_name).expect("the collection is embedded");
-        assert!(
-            collection.cases().iter().any(|case| case.name() == case_name),
-            "{collection_name} has no case `{case_name}`"
-        );
-    }
-}
-
 /// The specification on the cases the default run leaves out, with limits
-/// that reach all of them but the one whose normal form cannot be written
-/// out as a tree.
+/// that reach all of them but those marked beyond normal order, whose
+/// normal forms cannot be written out as trees.
 #[test]
 #[ignore = "the specification needs about half a minute for the largest cases"]
 fn the_specification_confirms_the_largest_cases_too() {
     let limits = Limits { steps: 5_000, nodes: 1_000_000 };
     let mut unconfirmed = Vec::new();
-    for collection in &COLLECTIONS {
-        for case in collection.cases() {
+    let mut beyond_normal_order = Vec::new();
+    for suite in SUITES.iter().filter(|suite| suite.origin() == Origin::HandWritten) {
+        for case in suite.cases() {
+            let case = case.expect("the case reads");
+            if case.marks().contains(&Mark::BeyondNormalOrder) {
+                beyond_normal_order.push((suite.name(), case.name().to_owned()));
+            }
             let mut store = TermStore::new();
             let decoded = case.decode(&mut store).expect("the case decodes");
             let Expectation::NormalForm(expected) = decoded.expectation else {
@@ -412,12 +407,13 @@ fn the_specification_confirms_the_largest_cases_too() {
                 continue;
             }
             match specification::normalize(&mut store, decoded.term, limits) {
-                Some(verdict) => assert_eq!(verdict.normal_form, expected, "{}", case.name()),
-                None => unconfirmed.push((collection.name(), case.name().to_owned())),
+                Some(verdict) => {
+                    assert_eq!(verdict.normal_form, expected, "{}: {}", case.suite(), case.name());
+                }
+                None => unconfirmed.push((suite.name(), case.name().to_owned())),
             }
         }
     }
-    let unconfirmed: Vec<(&str, &str)> =
-        unconfirmed.iter().map(|(collection, case)| (*collection, case.as_str())).collect();
-    assert_eq!(unconfirmed, BEYOND_NORMAL_ORDER);
+    assert!(!beyond_normal_order.is_empty());
+    assert_eq!(unconfirmed, beyond_normal_order);
 }
