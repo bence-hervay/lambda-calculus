@@ -167,6 +167,14 @@ pub struct Measurement {
     /// number of objects the engine keeps means that the engine, or the
     /// allocator under it, takes new memory where it could use again what
     /// it had.
+    ///
+    /// From the second pass on, the count also depends on whether glibc
+    /// gave the heap back to the system when the previous pass's store was
+    /// dropped, which turns on where small allocations happened to land.
+    /// One allocation of 32 KB more in the machine has been seen to flip
+    /// it, doubling the count on read-back with no more memory in use.
+    /// The first pass in a fresh process is the figure that does not
+    /// depend on this: on it, 067efe4 touched 3% more pages than d3e1912.
     pub page_faults: Option<u64>,
 }
 
