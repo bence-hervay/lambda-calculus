@@ -29,7 +29,7 @@ anything, and update it when a principle changes.
 
 4. **No host recursion over terms.** A Church numeral for a million is a
    million nodes deep. Anything that walks a term uses an explicit stack
-   (`traversal::fold` covers the common case). `TermTree` is the only
+   (`traversal::tabulate` covers the common case). `TermTree` is the only
    exception and is for specifications, tests and small examples only.
 
 5. **Three tiers of reduction, each checked against the one before.**
@@ -169,6 +169,19 @@ cargo fmt --all
   which belong to the definitions and not to an engine: no change to
   `lambda-reduce` may move it, and it is regenerated only when a
   definition changes.
+* A component's cost is stated as a law in `lambda_library::cost::law`, and
+  the kind of law says how long it holds. A growth law (the degree of a
+  polynomial and a band for its leading coefficient) holds whatever the
+  machine does inside and is never regenerated. A closed form is an exact
+  count, pinned in `crates/library/src/cost/law/closed_forms.md` and
+  regenerated with a reason, like the cost table
+  (`cargo run -p lambda-library --example cost_table closed-forms`). A
+  sharing pair asserts work the machine repeats today, and is meant to fail
+  the day the machine learns to share it.
+* Inside `lambda-library`, components live under `components/<family>/<group>`.
+  A new group is its own directory plus two lines in its family's module; a
+  new family is one module, one line in `components/standard.rs` and its
+  re-export. Nothing else is edited to register either.
 * Small machinery is written once, in the lowest crate that can hold it:
   reading definition files and showing source excerpts in `lambda-syntax`,
   named options and tables keyed by `TermId` in `lambda-term`. Before
