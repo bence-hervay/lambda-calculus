@@ -178,6 +178,7 @@ mod tests {
             free_variables: free_variables.iter().map(|&name| name.to_owned()).collect(),
             term: term.into(),
             expectation,
+            marks: Vec::new(),
         };
         Case::named("examples".into(), "example".into(), LineNumber::new(7), case)
     }

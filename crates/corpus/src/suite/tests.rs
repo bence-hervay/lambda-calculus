@@ -9,7 +9,7 @@ use lambda_term::TermStore;
 use super::*;
 use crate::external::pairs::{PairsError, PairsErrorKind};
 use crate::text::ReadErrorKind;
-use crate::{Case, CaseError, Error};
+use crate::{Case, CaseError, Error, Mark};
 
 /// A hand-written suite with the given text, for the errors no embedded
 /// suite has.
@@ -124,6 +124,15 @@ fn the_readme_lists_every_hand_written_suite_as_the_code_does() {
         .map(|suite| (suite.name().to_owned(), suite.case_count(), suite.description().to_owned()))
         .collect();
     assert_eq!(readme_rows(), listed);
+}
+
+#[test]
+fn every_case_of_the_strategies_is_marked_beyond_applicative_order_as_the_readme_says() {
+    let strategies = Suite::named("strategies").expect("the suite is embedded");
+    for case in strategies.cases() {
+        let case = case.unwrap_or_else(|error| panic!("{error}"));
+        assert!(case.marks().contains(&Mark::BeyondApplicativeOrder), "{}", case.name());
+    }
 }
 
 #[test]

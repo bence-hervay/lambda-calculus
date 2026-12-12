@@ -4,6 +4,8 @@ use std::fmt;
 
 use lambda_syntax::{LineNumber, Location, Span, SyntaxError, SyntaxErrorKind};
 
+use crate::case::Mark;
+
 /// The words that begin an entry.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
@@ -19,12 +21,14 @@ pub enum Key {
     Normal,
     /// `diverges`: the case expects no normal form.
     Diverges,
+    /// `beyond`: marks a case as beyond a strategy.
+    Beyond,
 }
 
 impl Key {
     /// Every key, in the order the format's documentation lists them.
-    pub const ALL: [Self; 6] =
-        [Self::Let, Self::Case, Self::Free, Self::Term, Self::Normal, Self::Diverges];
+    pub const ALL: [Self; 7] =
+        [Self::Let, Self::Case, Self::Free, Self::Term, Self::Normal, Self::Diverges, Self::Beyond];
 
     /// The key as it is written in a file.
     #[must_use]
@@ -36,6 +40,7 @@ impl Key {
             Self::Term => "term",
             Self::Normal => "normal",
             Self::Diverges => "diverges",
+            Self::Beyond => "beyond",
         }
     }
 
@@ -51,7 +56,7 @@ impl Key {
     pub const fn takes_term(self) -> bool {
         match self {
             Self::Let | Self::Term | Self::Normal => true,
-            Self::Case | Self::Free | Self::Diverges => false,
+            Self::Case | Self::Free | Self::Diverges | Self::Beyond => false,
         }
     }
 }
@@ -84,7 +89,7 @@ pub enum ReadErrorKind {
     OutsideCase(Key),
     /// The same key twice in one case.
     DuplicateKey(Key),
-    /// A `let`, `case` or `free` entry without the name it needs.
+    /// A `let`, `case`, `free` or `beyond` entry without the name it needs.
     MissingName(Key),
     /// A name that the named notation would not read as a single variable.
     InvalidName(String),
@@ -115,6 +120,13 @@ pub enum ReadErrorKind {
     ExpectationNotNormal,
     /// The case expects divergence, but its term is already a normal form.
     NormalTermCannotDiverge,
+    /// `beyond` names no strategy that a case can be marked with.
+    UnknownStrategy(String),
+    /// The same mark twice in one case.
+    DuplicateMark(Mark),
+    /// A mark on a case that expects divergence: a mark says which strategy
+    /// does not reach a normal form, and such a case has none.
+    MarkedDivergence(Mark),
     /// The file contains no case at all.
     NoCases,
 }
@@ -185,6 +197,20 @@ impl fmt::Display for ReadErrorKind {
             Self::NormalTermCannotDiverge => {
                 formatter.write_str("this term is a normal form, so it cannot diverge")
             }
+            Self::UnknownStrategy(name) => {
+                write!(formatter, "no case can be marked beyond `{name}`; expected one of")?;
+                for (position, mark) in Mark::ALL.into_iter().enumerate() {
+                    let separator = if position == 0 { " " } else { ", " };
+                    write!(formatter, "{separator}`{}`", mark.strategy())?;
+                }
+                Ok(())
+            }
+            Self::DuplicateMark(mark) => write!(formatter, "this case is already marked `{mark}`"),
+            Self::MarkedDivergence(mark) => write!(
+                formatter,
+                "`{mark}` marks a normal form that a strategy does not reach, and this case \
+                 expects none"
+            ),
             Self::NoCases => formatter.write_str("the file contains no case"),
         }
     }
@@ -216,6 +242,7 @@ mod tests {
     fn only_term_valued_keys_continue_on_further_lines() {
         let continuing: Vec<Key> = Key::ALL.into_iter().filter(|key| key.takes_term()).collect();
         assert_eq!(continuing, [Key::Let, Key::Term, Key::Normal]);
+        assert!(!Key::Beyond.takes_term());
     }
 
     #[test]
@@ -245,7 +272,7 @@ mod tests {
         assert_eq!(
             ReadErrorKind::UnknownKey("expect".into()).to_string(),
             "unknown key `expect`; expected one of \
-             `let`, `case`, `free`, `term`, `normal`, `diverges`"
+             `let`, `case`, `free`, `term`, `normal`, `diverges`, `beyond`"
         );
     }
 }

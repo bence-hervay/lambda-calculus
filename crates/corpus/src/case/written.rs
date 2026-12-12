@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use lambda_syntax::blc::Bits;
 
-use super::Expectation;
+use super::{Expectation, Mark};
 
 /// A case as its source wrote it.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -34,6 +34,8 @@ pub(crate) struct NamedCase {
     pub(crate) free_variables: Vec<String>,
     pub(crate) term: String,
     pub(crate) expectation: Expectation<String>,
+    /// The marks, in the order of the file.
+    pub(crate) marks: Vec<Mark>,
 }
 
 /// A case in binary lambda calculus. Its terms are closed.

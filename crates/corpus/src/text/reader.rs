@@ -9,7 +9,7 @@ use lambda_term::{TermId, TermStore};
 
 use super::entries::{Entry, Fragment, entries};
 use super::error::{Key, ReadError, ReadErrorKind};
-use crate::case::{Case, Definition, Expectation, NamedCase};
+use crate::case::{Case, Definition, Expectation, Mark, NamedCase};
 
 /// Reads a collection of cases from text in the format this module
 /// documents, as the cases of the suite called `suite`.
@@ -42,6 +42,8 @@ struct OpenCase<'source> {
     term: Option<Fragment<'source>>,
     normal: Option<Fragment<'source>>,
     diverges: bool,
+    /// The marks, each with where its strategy is named.
+    marks: Vec<(Mark, Span)>,
 }
 
 struct Reader<'source> {
@@ -132,6 +134,26 @@ impl<'source> Reader<'source> {
                     Err(ReadError::new(ReadErrorKind::UnexpectedValue(key), value.span()))
                 }
             }
+            Key::Beyond => {
+                let strategy = entry.line.without_comment().trimmed();
+                let case = self.described_case(key, entry)?;
+                if strategy.text.is_empty() {
+                    let after_key = Span::empty(entry.word.span().end);
+                    return Err(ReadError::new(ReadErrorKind::MissingName(key), after_key));
+                }
+                let Some(mark) = Mark::beyond(strategy.text) else {
+                    let kind = ReadErrorKind::UnknownStrategy(strategy.text.to_owned());
+                    return Err(ReadError::new(kind, strategy.span()));
+                };
+                if case.marks.iter().any(|&(marked, _)| marked == mark) {
+                    return Err(ReadError::new(
+                        ReadErrorKind::DuplicateMark(mark),
+                        strategy.span(),
+                    ));
+                }
+                case.marks.push((mark, strategy.span()));
+                Ok(())
+            }
         }
     }
 
@@ -196,6 +218,7 @@ impl<'source> Reader<'source> {
             term: None,
             normal: None,
             diverges: false,
+            marks: Vec::new(),
         });
         Ok(())
     }
@@ -243,6 +266,9 @@ impl<'source> Reader<'source> {
                     let kind = ReadErrorKind::NormalTermCannotDiverge;
                     return Err(ReadError::new(kind, term.trimmed().span()));
                 }
+                if let Some(&(mark, span)) = case.marks.first() {
+                    return Err(ReadError::new(ReadErrorKind::MarkedDivergence(mark), span));
+                }
                 Expectation::Diverges
             }
             (None, false) => {
@@ -259,6 +285,7 @@ impl<'source> Reader<'source> {
             free_variables: free_variables.iter().map(|&name| name.to_owned()).collect(),
             term: term.text.trim().to_owned(),
             expectation,
+            marks: case.marks.iter().map(|&(mark, _)| mark).collect(),
         };
         let suite = Arc::clone(&self.suite);
         self.cases.push(Case::named(suite, case.name.text.to_owned(), case.line, named));

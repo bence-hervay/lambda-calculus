@@ -27,6 +27,6 @@ pub mod reductions;
 pub mod suite;
 pub mod text;
 
-pub use case::{Case, CaseError, CasePart, DecodeCause, Decoded, Expectation};
+pub use case::{Case, CaseError, CasePart, DecodeCause, Decoded, Expectation, Mark};
 pub use error::Error;
 pub use suite::{Cases, Origin, SUITES, Suite, SuiteError, SuiteErrorKind};

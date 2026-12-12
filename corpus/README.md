@@ -31,10 +31,12 @@ In the code, `lambda_corpus::SUITES` lists these suites, then the external
 one; the topic column above is each suite's description, and a test holds
 this table to the code.
 
-Two of the files promise more than their cases say one by one, and the tests
-hold them to it: every term of `strategies.txt` has a normal form that
-applicative order fails to reach, and `divergence.txt` is the only file with
-diverging terms.
+Every case of `strategies.txt` is marked `beyond applicative-order`: it has a
+normal form that applicative order fails to reach. A case that normal order
+cannot finish in a reasonable number of steps, such as one of `sharing.txt`,
+is marked `beyond normal-order`. `divergence.txt` promises more than its
+cases say one by one: it is the only file with diverging terms. The tests
+hold the files to all of this.
 
 ### The format
 
@@ -61,6 +63,11 @@ normal λx. x
 case omega has no normal form
 term (λx. x x) (λx. x x)
 diverges
+
+case applicative order never gets past the argument
+term (λx y. y) ((λx. x x) (λx. x x))
+normal λy. y
+beyond applicative-order
 ```
 
 ```text
@@ -70,12 +77,13 @@ case       := "case" name
               ( "free" NAME+
               | "term" term
               | "normal" term
-              | "diverges" )*                -- in any order
+              | "diverges"
+              | "beyond" STRATEGY )*         -- in any order
 ```
 
 * The file is read line by line. A line that starts with a key (`let`,
-  `case`, `free`, `term`, `normal`, `diverges`) in its first column begins an
-  entry. An indented line continues the term of the `let`, `term` or `normal`
+  `case`, `free`, `term`, `normal`, `diverges`, `beyond`) in its first column
+  begins an entry. An indented line continues the term of the `let`, `term` or `normal`
   entry above it. Blank lines are ignored everywhere.
 * A comment runs from `--` to the end of the line and may stand on a line of
   its own or after anything else.
@@ -98,11 +106,16 @@ case       := "case" name
     stated (`sharing.txt`).
   * `diverges` states that the term has no normal form. A case has `normal`
     or `diverges`, never both and never neither.
+  * `beyond` marks a case whose normal form a strategy does not reach, with
+    the name of the strategy: `normal-order` (it would take more steps than a
+    test can spend) or `applicative-order` (it never gets there). A case may
+    have one of each, and only a case with `normal` may have any. The tests
+    of the engines ask another strategy to confirm such a case.
 
 The reader (`lambda_corpus::text::read`) reports the first problem with its
 line and column and shows the line. Beyond the grammar it rejects a `normal`
-term that contains a redex and a `diverges` case whose term is already
-normal.
+term that contains a redex, a `diverges` case whose term is already normal,
+and a mark on a `diverges` case.
 
 ### How the expectations were established
 

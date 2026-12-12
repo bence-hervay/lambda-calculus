@@ -150,6 +150,7 @@ term dup (dup (dup (dup (dup (dup (dup (dup (dup (dup
        (dup (dup (dup (dup (dup (dup (dup (dup (dup (dup
        I)))))))))))))))))))))))))))))))))))))))
 normal D40
+beyond normal-order
 
 -- Work that doubles when it is copied.
 

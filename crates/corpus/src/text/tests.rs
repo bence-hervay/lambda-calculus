@@ -2,7 +2,7 @@ use lambda_syntax::{LineNumber, Location, Span, SyntaxErrorKind, named};
 use lambda_term::TermStore;
 
 use super::{Key, ReadError, ReadErrorKind};
-use crate::case::{Case, Expectation};
+use crate::case::{Case, Expectation, Mark};
 
 /// Reads `source` as the cases of a suite called `examples`.
 fn read(source: &str) -> Result<Vec<Case>, ReadError> {
@@ -33,6 +33,11 @@ normal λx. x
 case omega has no normal form
 term (λx. x x) (λx. x x)
 diverges
+
+case applicative order never gets past the argument
+term (λx y. y) ((λx. x x) (λx. x x))
+normal λy. y
+beyond applicative-order
 ";
 
 /// Decodes a case into a fresh store and prints its term and expectation.
@@ -74,9 +79,11 @@ mod reading {
                 "K keeps its first argument",
                 "a long term may continue on indented lines",
                 "omega has no normal form",
+                "applicative order never gets past the argument",
             ]
         );
-        assert_eq!(cases.iter().map(|case| case.line().get()).collect::<Vec<_>>(), [6, 10, 15, 20]);
+        let lines: Vec<u32> = cases.iter().map(|case| case.line().get()).collect();
+        assert_eq!(lines, [6, 10, 15, 20, 24]);
         assert!(cases.iter().all(|case| case.suite() == "examples"));
 
         assert_eq!(
@@ -92,6 +99,8 @@ mod reading {
         );
         assert!(cases[3].expects_divergence());
         assert_eq!(printed(&cases[3]), ("(λa. a a) (λa. a a)".to_owned(), Expectation::Diverges));
+        assert_eq!(cases[4].marks(), [Mark::BeyondApplicativeOrder]);
+        assert!(cases[..4].iter().all(|case| case.marks().is_empty()));
     }
 
     #[test]
@@ -209,6 +218,17 @@ normal a -- done
     }
 
     #[test]
+    fn a_case_may_be_marked_beyond_strategies_in_any_place() {
+        let source = "case marked\nbeyond applicative-order -- why\nterm (λx y. y) ((λx. x x) (λx. x x))\n\
+                      normal λy. y\nbeyond normal-order\n\
+                      case plain\nterm λx. x\nnormal λx. x\n";
+        let cases = read(source).unwrap();
+        assert_eq!(cases[0].marks(), [Mark::BeyondApplicativeOrder, Mark::BeyondNormalOrder]);
+        assert_eq!(cases[1].marks(), []);
+        assert_eq!(printed(&cases[0]).1, normal("λa. a"));
+    }
+
+    #[test]
     fn cases_of_one_file_share_their_definitions() {
         let cases = read(EXAMPLE).unwrap();
         let mut store = TermStore::new();
@@ -248,7 +268,7 @@ mod rejecting {
         assert_eq!(
             error.render(source),
             "3:1: unknown key `expect`; expected one of \
-             `let`, `case`, `free`, `term`, `normal`, `diverges`\n\
+             `let`, `case`, `free`, `term`, `normal`, `diverges`, `beyond`\n\
              expect λx. x\n\
              ^^^^^^"
         );
@@ -399,7 +419,7 @@ normal a
 
     #[test]
     fn entries_of_a_case_need_a_case() {
-        for key in [Key::Free, Key::Term, Key::Normal, Key::Diverges] {
+        for key in [Key::Free, Key::Term, Key::Normal, Key::Diverges, Key::Beyond] {
             let source = format!("{key} x\ncase late\nterm λx. x\nnormal λx. x\n");
             let error = read(&source).unwrap_err();
             assert_eq!(error.kind, ReadErrorKind::OutsideCase(key));
@@ -449,6 +469,47 @@ normal a
         let source = "case one\nterm λx. x\nnormal λx. x\ncase\n";
         let error = read(source).unwrap_err();
         assert_eq!(error.render(source), "4:5: expected a name after `case`\ncase\n    ^");
+    }
+
+    #[test]
+    fn a_mark_names_one_known_strategy_once_and_only_where_there_is_a_normal_form() {
+        let unknown = "case c\nterm λx. x\nnormal λx. x\nbeyond call-by-name\n";
+        assert_eq!(
+            error_at(unknown),
+            (ReadErrorKind::UnknownStrategy("call-by-name".into()), "call-by-name")
+        );
+        assert_eq!(
+            read(unknown).unwrap_err().render(unknown),
+            "4:8: no case can be marked beyond `call-by-name`; \
+             expected one of `normal-order`, `applicative-order`\n\
+             beyond call-by-name\n       ^^^^^^^^^^^^"
+        );
+        assert_eq!(
+            error_at("case c\nbeyond\nterm λx. x\nnormal λx. x\n"),
+            (ReadErrorKind::MissingName(Key::Beyond), "")
+        );
+        let twice = "case c\nbeyond normal-order\nterm λx. x\nnormal λx. x\nbeyond normal-order\n";
+        let error = read(twice).unwrap_err();
+        assert_eq!(error.kind, ReadErrorKind::DuplicateMark(Mark::BeyondNormalOrder));
+        assert_eq!(
+            (error.location(twice), error.span.text(twice)),
+            (Location::new(5, 8), "normal-order")
+        );
+        assert_eq!(
+            error_at("case c\nbeyond normal-order\nterm (λx. x x) (λx. x x)\ndiverges\n"),
+            (ReadErrorKind::MarkedDivergence(Mark::BeyondNormalOrder), "normal-order")
+        );
+        assert_eq!(
+            ReadErrorKind::MarkedDivergence(Mark::BeyondApplicativeOrder).to_string(),
+            "`beyond applicative-order` marks a normal form that a strategy does not reach, \
+             and this case expects none"
+        );
+        assert_eq!(
+            error_at(
+                "case c\nterm λx. x\nnormal λx. x\nbeyond normal-order\n  applicative-order\n"
+            ),
+            (ReadErrorKind::UnexpectedContinuation, "applicative-order")
+        );
     }
 
     #[test]
@@ -531,6 +592,9 @@ normal a
             "case c\nterm λx. y\nnormal λx. x\n",
             "case c\nterm λx. x\nnormal (λx. x) (λx. x)\n",
             "case c\nterm λx. x\ndiverges\n",
+            "case c\nterm λx. x\nnormal λx. x\nbeyond nothing\n",
+            "case c\nterm λx. x\nnormal λx. x\nbeyond normal-order\nbeyond normal-order\n",
+            "case c\nterm (λx. x x) (λx. x x)\ndiverges\nbeyond applicative-order\n",
         ];
         let mut kinds = std::collections::HashSet::new();
         for source in sources {

@@ -3,8 +3,8 @@
 -- Every term here has a normal form, and every term contains a part without
 -- one that the result does not depend on. Normal order, and anything else
 -- that evaluates only what is needed, finds the normal form. Applicative
--- order insists on the useless part first and never returns: the tests rely
--- on that being true of every case in this file.
+-- order insists on the useless part first and never returns, which every
+-- case says with `beyond applicative-order`.
 
 let I = λx. x
 let K = λx y. x
@@ -28,36 +28,44 @@ let stail = λl. l I (λh t. t)
 -- An argument that is never used.
 
 case a constant function ignores a diverging argument
+beyond applicative-order
 term (λx. I) Omega
 normal I
 
 case K discards a diverging second argument
+beyond applicative-order
 term K I Omega
 normal I
 
 case a discarded argument may sit under the result's binder
+beyond applicative-order
 term (λx y. y) Omega
 normal λy. y
 
 case a diverging argument is discarded and the result applied
+beyond applicative-order
 free a
 term (λx y. y) Omega a
 normal a
 
 case an argument that grows forever is discarded just the same
+beyond applicative-order
 term K I Grow
 normal I
 
 case discarding happens under a binder too
+beyond applicative-order
 term λz. K z Omega
 normal λz. z
 
 case a diverging argument passed through a redex before it is discarded
+beyond applicative-order
 free a
 term (λx. (λy. a) x) Omega
 normal a
 
 case the divergence is built by one step and discarded by a later one
+beyond applicative-order
 -- (λx k. k I (x x)) omega K = K I (omega omega) = I. While k is unknown the
 -- self-application cannot be discarded, so an eager evaluator runs into it.
 term (λx k. k I (x x)) omega K
@@ -66,27 +74,33 @@ normal I
 -- Choices and data with a diverging part that is not chosen.
 
 case true never looks at the second branch
+beyond applicative-order
 term true I Omega
 normal I
 
 case false never looks at the first branch
+beyond applicative-order
 term false Omega I
 normal I
 
 case zero never applies its function
+beyond applicative-order
 term zero Omega I
 normal I
 
 case fst never looks at the second component
+beyond applicative-order
 term fst (pair I Omega)
 normal I
 
 case snd never looks at the first component
+beyond applicative-order
 free a
 term snd (pair Omega a)
 normal a
 
 case a diverging argument used only in the branch not taken
+beyond applicative-order
 free a
 term (λx. true a x) Omega
 normal a
@@ -94,22 +108,26 @@ normal a
 -- Fixed points: the unfolding must stop when it is no longer needed.
 
 case Y of a constant function, where unfolding eagerly never ends
+beyond applicative-order
 free a
 term Y (K a)
 normal a
 
 case the head of an infinite list
+beyond applicative-order
 -- Y (λself. scons a self) is the list a, a, a, …
 free a
 term shead (Y (λself. scons a self))
 normal a
 
 case the third element of an infinite list
+beyond applicative-order
 free a
 term shead (stail (stail (Y (λself. scons a self))))
 normal a
 
 case a recursion whose base case comes first
+beyond applicative-order
 -- Y (λself b. b one (self b)) true = true one (…) = one
 term Y (λself b. b one (self b)) true
 normal one
@@ -117,11 +135,13 @@ normal one
 -- Needed and useless parts side by side.
 
 case the needed copy of an argument is used and the diverging one dropped
+beyond applicative-order
 free a
 term (λx y. x) (I a) Omega
 normal a
 
 case a diverging part inside an argument of a free variable is cut off before it is reached
+beyond applicative-order
 free a
 term a (K I Omega)
 normal a I

@@ -23,6 +23,11 @@
 //! case omega has no normal form
 //! term (λx. x x) (λx. x x)
 //! diverges
+//!
+//! case applicative order never gets past the argument
+//! term (λx y. y) ((λx. x x) (λx. x x))
+//! normal λy. y
+//! beyond applicative-order
 //! ```
 //!
 //! # Grammar
@@ -34,13 +39,15 @@
 //!               ( "free" NAME+
 //!               | "term" term
 //!               | "normal" term
-//!               | "diverges" )*                -- in any order
+//!               | "diverges"
+//!               | "beyond" STRATEGY )*         -- in any order
 //! ```
 //!
 //! * The file is read line by line. A line that starts with a key (`let`,
-//!   `case`, `free`, `term`, `normal`, `diverges`) in its first column begins
-//!   an entry. An indented line continues the term of the `let`, `term` or
-//!   `normal` entry above it. Blank lines are ignored everywhere.
+//!   `case`, `free`, `term`, `normal`, `diverges`, `beyond`) in its first
+//!   column begins an entry. An indented line continues the term of the
+//!   `let`, `term` or `normal` entry above it. Blank lines are ignored
+//!   everywhere.
 //! * A comment runs from `--` to the end of the line, as in the named
 //!   notation, and may stand on a line of its own or after anything else.
 //! * A `term` is written in the named notation of [`lambda_syntax::named`].
@@ -60,6 +67,10 @@
 //!     compared up to the names of bound variables only: no eta-conversion.
 //!   * `diverges` states that the term has no normal form. A case has either
 //!     `normal` or `diverges`, never both and never neither.
+//!   * `beyond` marks a case whose normal form a strategy does not reach,
+//!     with the name of the strategy: `normal-order` or `applicative-order`
+//!     (see [`Mark`](crate::Mark)). A case may have one of each, and only a
+//!     case with a `normal` entry may have any.
 //!
 //! # What the reader checks
 //!

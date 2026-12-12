@@ -5,6 +5,7 @@
 //! time, each in a fresh store, without ever holding all of it decoded.
 
 mod decode;
+mod mark;
 mod written;
 
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use std::sync::Arc;
 use lambda_syntax::LineNumber;
 
 pub use self::decode::{CaseError, CasePart, DecodeCause, Decoded};
+pub use self::mark::Mark;
 pub(crate) use self::written::{BlcCase, Definition, NamedCase, Written};
 
 /// What reducing a term is expected to lead to.
@@ -100,6 +102,17 @@ impl Case {
     pub fn free_variables(&self) -> &[String] {
         match &self.written {
             Written::Named(case) => &case.free_variables,
+            Written::Blc(_) => &[],
+        }
+    }
+
+    /// What the file says about the case besides its expectation, in the
+    /// order it says it. Empty for most cases, and for every case in binary
+    /// lambda calculus.
+    #[must_use]
+    pub fn marks(&self) -> &[Mark] {
+        match &self.written {
+            Written::Named(case) => &case.marks,
             Written::Blc(_) => &[],
         }
     }
