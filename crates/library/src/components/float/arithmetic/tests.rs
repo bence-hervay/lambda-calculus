@@ -4,10 +4,17 @@ use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::{Config, TestRunner};
 
+use lambda_term::{TermId, TermStore};
+
 use crate::StandardLibrary;
-use crate::components::float::testing::{Binary32, Operation, evaluate, warm_cost};
-use crate::number::Floating;
+use crate::components::FloatArithmetic;
+use crate::components::float::testing::{Binary32, Operation, evaluate, marginal_costs};
+use crate::library::Library;
 use crate::number::float::testing::{any_bits, close_pairs, hard, host32, special_values};
+use crate::number::{FloatParts, Floating, Natural};
+use crate::reference::Specified;
+use crate::testing::{FUEL, agrees as term_agrees};
+use crate::typed::{Float, Function2};
 
 /// The host's operation on two binary32 numbers.
 type HostOperation = fn(f32, f32) -> f32;
@@ -118,85 +125,181 @@ fn ties_carries_and_the_edges_of_the_range_round_as_the_host_does() {
     agrees(&mut standard, bits(0x3F80_0001), bits(0x3F80_0001)).unwrap();
 }
 
+/// An operation applied to the format.
+type Applied = Specified<Function2<Float<24, 8>, Float<24, 8>, Float<24, 8>>>;
+
+/// `count` values drawn from `strategy`.
+fn draw<S: Strategy>(runner: &mut TestRunner, strategy: S, count: usize) -> Vec<S::Value> {
+    (0..count).map(|_| strategy.new_tree(runner).unwrap().current()).collect()
+}
+
+/// A number of the magnitudes in `range`, of either sign.
+fn magnitude(range: std::ops::Range<f32>) -> impl Strategy<Value = Binary32> {
+    (range, any::<bool>())
+        .prop_map(|(value, negative)| Floating::from_f32(if negative { -value } else { value }))
+}
+
+/// Prints the mean, the least and the greatest of the marginal costs of
+/// `terms`.
+fn report(library: &mut Library, name: &str, terms: &[TermId]) {
+    let cold = library.normalize(terms[0], FUEL).unwrap().metrics.beta_steps;
+    let costs = marginal_costs(library, terms[0], &terms[1..]);
+    let mean = costs.iter().sum::<u64>() as f64 / costs.len() as f64;
+    let least = costs.iter().min().unwrap();
+    let greatest = costs.iter().max().unwrap();
+    println!(
+        "{name:40} mean {mean:7.0}  least {least:6}  greatest {greatest:6}  first alone {cold:6}"
+    );
+}
+
 #[test]
-#[ignore = "prints costs while the definitions are worked on"]
+#[ignore = "prints what the operations cost, for the documentation"]
 fn costs() {
-    let mut standard = StandardLibrary::new();
-    let number = |value: f32| Floating::from_f32(value);
-    for (symbol, operation, _) in operations(&standard) {
-        for (left, right) in [
-            (1.5, 2.25),
-            (1.234_567_9, 7.654_321),
-            (-1.234_567_9, 7.654_321),
-            (1.0e-40, 3.0),
-            (1.0e30, 1.0e-30),
-        ] {
-            let (_, _, steps) = evaluate(&mut standard, &operation, number(left), number(right));
-            println!("{left} {symbol} {right}: {steps}");
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let arithmetic = components.float.arithmetic;
+    let conversions = components.float.conversions;
+    let binary = components.natural.binary;
+    let mut runner = TestRunner::deterministic();
+    let count = 300;
+    let random = draw(&mut runner, (any_bits::<24, 8>(), any_bits::<24, 8>()), count);
+    let similar = draw(&mut runner, (magnitude(0.5..2.0), magnitude(0.5..2.0)), count);
+    let steps =
+        draw(&mut runner, (magnitude(1.0..8.0), magnitude(0.01..0.25), magnitude(0.5..2.0)), count);
+    let hard = draw(&mut runner, close_pairs::<24, 8>(), count);
+    let store = library.store_mut();
+    let format = Specified::value((), store);
+    let add = arithmetic.add::<24, 8>().apply(&format, store);
+    let multiply = arithmetic.multiply::<24, 8>().apply(&format, store);
+    let add_product = arithmetic.add_product::<24, 8>().apply(&format, store);
+    let from_bits = conversions.from_bits::<24, 8>().apply(&format, store);
+    let to_bits = conversions.to_bits::<24, 8>().apply(&format, store);
+    let pairs = |store: &mut TermStore, operation: &Applied, pairs: &[(Binary32, Binary32)]| {
+        pairs
+            .iter()
+            .map(|&(left, right)| {
+                operation.apply_to(left, store).apply_to(right, store).term().term()
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut workloads: Vec<(&str, Vec<TermId>)> = vec![
+        ("add, random patterns", pairs(store, &add, &random)),
+        ("add, numbers near one", pairs(store, &add, &similar)),
+        ("add, close exponents, hard significands", pairs(store, &add, &hard)),
+        ("multiply, random patterns", pairs(store, &multiply, &random)),
+        ("multiply, numbers near one", pairs(store, &multiply, &similar)),
+        ("multiply, hard significands", pairs(store, &multiply, &hard)),
+    ];
+    let mut terms = Vec::new();
+    let mut packed = Vec::new();
+    let mut unpack = Vec::new();
+    let mut pack = Vec::new();
+    for &(sum, left, right) in &steps {
+        let step = add_product.apply_to(sum, store).apply_to(left, store).apply_to(right, store);
+        terms.push(step.term().term());
+        let [sum_read, left_read, right_read] = [sum, left, right]
+            .map(|number| from_bits.apply_to(Natural::from(number.to_bits()), store));
+        let result =
+            add_product.apply(&sum_read, store).apply(&left_read, store).apply(&right_read, store);
+        packed.push(to_bits.apply(&result, store).term().term());
+        unpack.push(sum_read.term().term());
+        pack.push(to_bits.apply_to(sum, store).term().term());
+    }
+    workloads.push(("a + w x, unpacked", terms));
+    workloads.push(("a + w x, as bit patterns", packed));
+    workloads.push(("from_bits", unpack));
+    workloads.push(("to_bits", pack));
+    let significands = |pairs: &[(Binary32, Binary32)]| -> Vec<(u64, u64)> {
+        pairs
+            .iter()
+            .filter_map(|(left, right)| match (left.parts(), right.parts()) {
+                (
+                    FloatParts::Finite { significand: first, .. },
+                    FloatParts::Finite { significand: second, .. },
+                ) => Some((first, second)),
+                _ => None,
+            })
+            .collect()
+    };
+    let numerals = significands(&similar);
+    workloads.push((
+        "binary_multiply, 24 bits",
+        numerals
+            .iter()
+            .map(|&(left, right)| {
+                binary.multiply().apply_to(left, store).apply_to(right, store).term().term()
+            })
+            .collect(),
+    ));
+    workloads.push((
+        "binary_add, 24 bits",
+        numerals
+            .iter()
+            .map(|&(left, right)| {
+                binary.add().apply_to(left, store).apply_to(right, store).term().term()
+            })
+            .collect(),
+    ));
+    for (name, terms) in workloads {
+        report(&mut library, name, &terms);
+    }
+}
+
+/// Checks every operation on `left` and `right` in the format of `P` and
+/// `W` against its reference, the specification.
+fn agrees_in_format<const P: usize, const W: usize>(
+    library: &mut Library,
+    arithmetic: FloatArithmetic,
+    left: Floating<P, W>,
+    right: Floating<P, W>,
+) -> Result<(), TestCaseError> {
+    let operations =
+        [arithmetic.add::<P, W>(), arithmetic.subtract::<P, W>(), arithmetic.multiply::<P, W>()];
+    for operation in operations {
+        let store = library.store_mut();
+        let format = Specified::value((), store);
+        let applied = operation.apply(&format, store).apply_to(left, store).apply_to(right, store);
+        term_agrees(library, &applied)?;
+    }
+    Ok(())
+}
+
+/// Checks the operations in the format of `P` and `W` on every pair of
+/// its special values and on random, hard and close pairs.
+fn format_agrees<const P: usize, const W: usize>(cases: u32) {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let arithmetic = components.float.arithmetic;
+    let library = RefCell::new(library);
+    for left in special_values::<P, W>() {
+        for right in special_values::<P, W>() {
+            agrees_in_format(&mut library.borrow_mut(), arithmetic, left, right).unwrap();
         }
     }
-    // Once the format is worked out, on random operands of every
-    // magnitude and on operands of one magnitude, as a dot product has.
-    let mut runner = TestRunner::deterministic();
-    let random: Vec<(Binary32, Binary32)> = (0..200)
-        .map(|_| {
-            let strategy = (any_bits::<24, 8>(), any_bits::<24, 8>());
-            strategy.new_tree(&mut runner).unwrap().current()
+    let mut runner =
+        TestRunner::new(Config { failure_persistence: None, ..Config::with_cases(cases) });
+    let pairs = prop_oneof![
+        (any_bits::<P, W>(), any_bits::<P, W>()),
+        (hard::<P, W>(), hard::<P, W>()),
+        close_pairs::<P, W>(),
+        close_pairs::<P, W>().prop_map(|(left, right)| (right, left)),
+    ];
+    runner
+        .run(&pairs, |(left, right)| {
+            agrees_in_format(&mut library.borrow_mut(), arithmetic, left, right)
         })
-        .collect();
-    let similar: Vec<(Binary32, Binary32)> = (0..200)
-        .map(|_| {
-            let strategy = (0.5_f32..2.0, -2.0_f32..2.0);
-            let (left, right) = strategy.new_tree(&mut runner).unwrap().current();
-            (number(left), number(right))
-        })
-        .collect();
-    for (symbol, operation, _) in operations(&standard) {
-        let random = warm_cost(&mut standard, &operation, &random);
-        let similar = warm_cost(&mut standard, &operation, &similar);
-        println!("warm {symbol}: random {random:.0}, similar {similar:.0}");
-    }
-    // The parts: the operations on numerals a product and a sum use.
-    let significands: Vec<(u64, u64)> = similar
-        .iter()
-        .filter_map(|(left, right)| match (left.parts(), right.parts()) {
-            (
-                crate::number::FloatParts::Finite { significand: first, .. },
-                crate::number::FloatParts::Finite { significand: second, .. },
-            ) => Some((first, second)),
-            _ => None,
-        })
-        .collect();
-    let binary = standard.components.natural.binary;
-    let integers = standard.components.integer.signed;
-    let library = &mut standard.library;
-    let mut average =
-        |build: &dyn Fn(&mut crate::library::Library, u64, u64) -> lambda_term::TermId| {
-            let total: u64 = significands
-                .iter()
-                .map(|&(left, right)| {
-                    let term = build(library, left, right);
-                    library.normalize(term, crate::testing::FUEL).unwrap().metrics.beta_steps
-                })
-                .sum();
-            total as f64 / significands.len() as f64
-        };
-    let multiply = average(&|library, left, right| {
-        let store = library.store_mut();
-        binary.multiply().apply_to(left, store).apply_to(right, store).term().term()
-    });
-    let add = average(&|library, left, right| {
-        let store = library.store_mut();
-        binary.add().apply_to(left, store).apply_to(right, store).term().term()
-    });
-    let difference = average(&|library, left, right| {
-        let store = library.store_mut();
-        integers.difference().apply_to(left >> 16, store).apply_to(right >> 16, store).term().term()
-    });
-    let compare = average(&|library, left, right| {
-        let store = library.store_mut();
-        binary.less().apply_to(left >> 16, store).apply_to(right >> 16, store).term().term()
-    });
-    println!("binary_multiply 24 bits {multiply:.0}, binary_add 24 bits {add:.0}");
-    println!("integer_difference 8 bits {difference:.0}, binary_less 8 bits {compare:.0}");
+        .unwrap_or_else(|failure| panic!("{failure}"));
+}
+
+#[test]
+fn binary16_agrees_with_the_specification() {
+    format_agrees::<11, 5>(400);
+}
+
+#[test]
+fn bfloat16_agrees_with_the_specification() {
+    format_agrees::<8, 8>(400);
+}
+
+#[test]
+fn binary64_agrees_with_the_specification() {
+    format_agrees::<53, 11>(400);
 }

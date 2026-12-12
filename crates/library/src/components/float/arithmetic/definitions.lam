@@ -11,7 +11,7 @@
 -- low half with one and looks at the rest with another.
 
 -- A zero bit in front of a numeral other than zero.
-_zero_bit = λn e z o. z n
+_float_zero_bit = λn e z o. z n
 
 -- A walker of n bits: walker m is λshort long. long (m without its lowest
 -- n bits) if m has at least n bits, and λshort long. short c if it has
@@ -117,7 +117,7 @@ _float_lockstep = λkept. fix (λself a b e r s.
             (λaa. self aa bb (binary_successor e) false (or r s))
             (λaa. self aa bb (binary_successor e) true (or r s))))
 _float_normalize = λsign m e short.
-  short (λstate. state (λq f. binary_is_zero f state (pair (_zero_bit q) (binary_predecessor f))))
+  short (λstate. state (λq f. binary_is_zero f state (pair (_float_zero_bit q) (binary_predecessor f))))
         (pair m e)
         (λq f. _float_finite sign f q)
 _float_sum = λwalker kept sign m e.
@@ -133,8 +133,8 @@ _float_combine = λsum s m t n e.
 _float_add_finite = λsum bounded x y s e m t f n.
   integer_difference e f
     (_float_combine sum s m t n e)
-    (λd. bounded d (λc. _float_combine sum s (c _zero_bit m) t n f) x)
-    (λd. bounded d (λc. _float_combine sum t (c _zero_bit n) s m e) y)
+    (λd. bounded d (λc. _float_combine sum s (c _float_zero_bit m) t n f) x)
+    (λd. bounded d (λc. _float_combine sum t (c _float_zero_bit n) s m e) y)
 
 float_add = λformat. _float_constants format
   (λbp emax emax1 offset lead top half walker dropper bounded.

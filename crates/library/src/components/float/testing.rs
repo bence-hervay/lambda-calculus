@@ -1,7 +1,11 @@
 //! What the tests of the float family have in common.
 
+use lambda_term::TermId;
+
 use crate::StandardLibrary;
 use crate::encoding::Encoding;
+use crate::encoding::list::{CELL, CONSTRUCTORS, EMPTY};
+use crate::library::Library;
 use crate::number::Floating;
 use crate::reference::Specified;
 use crate::testing::FUEL;
@@ -35,32 +39,17 @@ pub(crate) fn evaluate(
     (computed, reference, normalized.metrics.beta_steps)
 }
 
-/// What `operation float32` costs on each pair, in beta-steps, once the
-/// format is worked out: all of them reduced in one list, less one of them
-/// alone, over one fewer than there are.
-pub(crate) fn warm_cost(
-    standard: &mut StandardLibrary,
-    operation: &Operation,
-    pairs: &[(Binary32, Binary32)],
-) -> f64 {
-    use crate::encoding::list::{CELL, CONSTRUCTORS, EMPTY};
-    let library = &mut standard.library;
-    let mut cost = |pairs: &[(Binary32, Binary32)]| {
+/// The beta-steps of each term once what they share is worked out: those
+/// of a list of `first` and the term, less those of `first` alone.
+pub(crate) fn marginal_costs(library: &mut Library, first: TermId, terms: &[TermId]) -> Vec<u64> {
+    let mut cost = |terms: &[TermId]| {
         let store = library.store_mut();
-        let format = Specified::value((), store);
-        let applied = operation.apply(&format, store);
         let mut list = CONSTRUCTORS.construct(EMPTY, &[], store);
-        for &(left, right) in pairs {
-            let element = applied.apply_to(left, store).apply_to(right, store).term().term();
-            list = CONSTRUCTORS.construct(CELL, &[element, list], store);
+        for &term in terms {
+            list = CONSTRUCTORS.construct(CELL, &[term, list], store);
         }
-        library
-            .normalize(list, crate::cost::DEFAULT_FUEL)
-            .expect("the list has a normal form")
-            .metrics
-            .beta_steps
+        library.normalize(list, FUEL).expect("the list has a normal form").metrics.beta_steps
     };
-    let all = cost(pairs);
-    let one = cost(&pairs[..1]);
-    (all - one) as f64 / (pairs.len() - 1) as f64
+    let alone = cost(&[first]);
+    terms.iter().map(|&term| cost(&[first, term]) - alone).collect()
 }

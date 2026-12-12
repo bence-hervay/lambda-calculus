@@ -37,12 +37,7 @@ impl<const P: usize, const W: usize> Encoding for Float<P, W> {
                 CONSTRUCTORS.construct(ZERO, &[sign], store)
             }
             FloatParts::Finite { negative, exponent, significand } => {
-                let fields = [
-                    sign(negative, store).term(),
-                    Binary::encode(&Natural::from(exponent), store).term(),
-                    Binary::encode(&Natural::from(significand), store).term(),
-                ];
-                CONSTRUCTORS.construct(FINITE, &fields, store)
+                finite(negative, &Natural::from(exponent), &Natural::from(significand), store)
             }
             FloatParts::Infinite { negative } => {
                 let sign = sign(negative, store).term();
@@ -102,9 +97,7 @@ impl<const P: usize, const W: usize> Encoding for Float<P, W> {
 /// ([`FloatDefect::OtherFormat`]).
 impl<const P: usize, const W: usize> Encoding for FloatFormat<P, W> {
     fn encode((): &(), store: &mut TermStore) -> Typed<Self> {
-        let precision = Church::encode(&(P as u64), store).term();
-        let exponent_width = Church::encode(&(W as u64), store).term();
-        Typed::assume(FORMAT.construct(0, &[precision, exponent_width], store))
+        Typed::assume(format(P as u64, W as u64, store))
     }
 
     fn decode(store: &TermStore, term: TermId) -> Result<(), DecodeError> {
@@ -165,4 +158,29 @@ impl<const P: usize, const W: usize> Sampled for FloatFormat<P, W> {
     fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
         vec![Specified::value((), store)]
     }
+}
+
+/// The format of precision `precision` and exponent width
+/// `exponent_width`, which need not be those of a type: a law measures
+/// formats of every precision.
+pub(crate) fn format(precision: u64, exponent_width: u64, store: &mut TermStore) -> TermId {
+    let precision = Church::encode(&precision, store).term();
+    let exponent_width = Church::encode(&exponent_width, store).term();
+    FORMAT.construct(0, &[precision, exponent_width], store)
+}
+
+/// The finite number of these fields, in a format the caller has made
+/// them valid for.
+pub(crate) fn finite(
+    negative: bool,
+    exponent: &Natural,
+    significand: &Natural,
+    store: &mut TermStore,
+) -> TermId {
+    let fields = [
+        Boolean::encode(&negative, store).term(),
+        Binary::encode(exponent, store).term(),
+        Binary::encode(significand, store).term(),
+    ];
+    CONSTRUCTORS.construct(FINITE, &fields, store)
 }
