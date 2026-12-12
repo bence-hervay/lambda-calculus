@@ -133,7 +133,7 @@ fn states() -> Vec<Natural> {
 }
 
 /// The first state whose next draw of 24 bits falls in the top run.
-fn redrawn() -> u64 {
+pub(super) fn redrawn() -> u64 {
     let top = MinimalStandard::MODULUS + 1 - (1 << MinimalStandard::CHUNK);
     (1..)
         .find(|&state| state * MinimalStandard::MULTIPLIER % MinimalStandard::MODULUS > top)

@@ -1,0 +1,65 @@
+-- Drawing an index with probability proportional to its weight, and a
+-- token from integer logits by a table of weights at their distances
+-- below the greatest. A number below the total of the weights is drawn by
+-- rejection, as many bits as the total has until they are below it, from
+-- the control family's generator, and the index is the first whose
+-- running sum passes it.
+
+-- The number of bits of a binary numeral, as a Church numeral: the width
+-- of a draw below it.
+_sample_width = fix (λself n f x. n x (λr. f (self r f x)) (λr. f (self r f x)))
+
+-- The sum of the weights, kept evaluated as it goes; a zero adds nothing.
+_sample_total = fix (λself total weights. weights total (λw rest.
+    binary_is_zero w
+      (self total rest)
+      ((λs. force_binary s (self s rest)) (binary_add total w))))
+
+-- A number below `total`, which is not zero, and the state after it, as a
+-- pair: as many bits as the total has, drawn again until they are below it,
+-- which they are at least one draw in two.
+_sample_below = λtotal. (λwidth. fix (λself x.
+    random_bits width x (λr y. binary_less r total (pair r y) (self y))))
+  (_sample_width total)
+
+-- The index of the first weight whose running sum passes `r`, counted from
+-- `index`: `r` is taken down by every weight it is not below. A zero is
+-- passed over without arithmetic.
+_sample_find = fix (λself index r weights. weights index (λw rest.
+    binary_is_zero w
+      (self (binary_successor index) r rest)
+      (binary_less r w index (self (binary_successor index) (binary_subtract r w) rest))))
+
+-- An index drawn from the weights with probability proportional to its
+-- weight, and the state after, as a pair evaluated to the last bit of both;
+-- if every weight is zero, nothing is drawn: the first index, and the state
+-- as it was.
+sample_weighted = λweights x. (λtotal. binary_is_zero total
+      (force_binary x (pair binary_zero x))
+      (_sample_below total x (λr y.
+          (λi. force_binary i (force_binary y (pair i y))) (_sample_find binary_zero r weights))))
+  (_sample_total binary_zero weights)
+
+-- The greatest of the logits after `best`.
+_sample_greatest = fix (λself best logits. logits best (λz rest.
+    integer_less_or_equal z best (self best rest) (self z rest)))
+
+-- The weights of the logits: the table at the distance of each below the
+-- greatest, and zero for a logit at or below `floor`, the greatest less the
+-- table's length, without the distance or the lookup: a comparison is half
+-- of what they cost, and most of a large vocabulary is there.
+_sample_weights = fix (λself trie floor greatest logits. logits nil (λz rest.
+    cons (integer_less_or_equal z floor
+            binary_zero
+            (trie (integer_magnitude (integer_subtract greatest z))))
+      (self trie floor greatest rest)))
+
+-- A token drawn from integer logits by a table of weights, a pair of its
+-- length and a trie from a distance below the greatest logit to a weight,
+-- and the state after, as sample_weighted draws it. A logit as far below
+-- the greatest as the length, or farther, has no weight, whatever the trie
+-- holds there.
+sample_logits = λtable logits. table (λlength trie.
+    (λgreatest. sample_weighted
+        (_sample_weights trie (integer_subtract greatest (integer_from_natural length)) greatest logits))
+      (logits integer_zero _sample_greatest))

@@ -64,6 +64,7 @@ pub mod iteration;
 pub mod machine;
 mod memory;
 pub mod random;
+pub mod sample;
 pub mod state;
 
 pub use self::costs::{MachineCost, ProgramCost, ProgramCosts, RunCost};
@@ -85,5 +86,7 @@ crate::component_family! {
         machine: machine::Machines,
         /// A seeded generator of uniform numbers.
         random: random::Randoms,
+        /// Drawing an index by weights, and a token from logits.
+        sample: sample::Samples,
     }
 }

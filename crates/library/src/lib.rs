@@ -76,6 +76,7 @@ pub use catalogue::{Catalogue, CatalogueEntry, TermSize};
 pub use components::Imperatives;
 pub use components::Machines;
 pub use components::Randoms;
+pub use components::Samples;
 pub use components::Tries;
 pub use components::text::token::{TokenId, Vocabulary};
 pub use components::{Accumulators, FixedPoint, FractionFamily, IntegerFamily, SignedIntegers};
