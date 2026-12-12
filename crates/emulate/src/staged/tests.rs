@@ -15,7 +15,7 @@ use lambda_library::{Natural, SelectionRule, Specified, StandardLibrary};
 use lambda_reduce::Fuel;
 
 use super::*;
-use crate::float::FloatForward;
+use crate::float::{FloatForward, Mathematics};
 use crate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
 use crate::llama2c::{self, BEGINNING, EncodeOptions};
 use crate::model::TokenId;
@@ -212,14 +212,14 @@ fn the_float_pass_with_its_products_reduced_is_the_native_pass_bit_for_bit() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let model = random_model(5);
     let tokens = [3, 11].map(TokenId::new);
-    let mut native = FloatForward::new(&model);
+    let mut native = FloatForward::new_with(&model, Mathematics::Defined);
     let expected: Vec<Vec<u32>> = tokens
         .iter()
         .map(|&token| native.step(token).expect("in range").iter().map(|x| x.to_bits()).collect())
         .collect();
     for (policy, positions) in [(Policy::Compare, 2), (Policy::Lambda, 1)] {
         let mut runner = runner(policy);
-        let mut forward = FloatForward::new(&model);
+        let mut forward = FloatForward::new_with(&model, Mathematics::Defined);
         let mut steps = FloatTermSteps::new(&mut runner, library.store_mut(), &components);
         for (token, expected) in tokens.iter().zip(&expected).take(positions) {
             let logits = forward.step_with(*token, &mut steps).expect("agreeing steps");

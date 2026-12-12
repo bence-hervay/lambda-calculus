@@ -66,8 +66,11 @@
 //! Every operation but four is correctly rounded by IEEE 754, so any two
 //! implementations of this order agree to the bit. The four, `exp`,
 //! `pow`, `cos` and `sin`, come from a [`Mathematics`]: by default the
-//! host's, which reproduces llama2.c on the same platform; the
-//! floating-point family's defined functions when they land. Rust never
+//! host's, which reproduces llama2.c on the same platform. The exact
+//! route, this pass reduced as terms, takes [`Mathematics::Defined`]:
+//! `exp` is the floating-point family's `float32_exp`, a fixed sequence
+//! of binary32 operations, and `pow`, `cos` and `sin`, which only the
+//! rotary angles read, are the host's, constants of the model. Rust never
 //! contracts a product into a sum nor reassociates, so the code below is
 //! this definition as written. A model's weights are finite, so no NaN
 //! arises unless a computation overflows; a comparison of runs should

@@ -51,7 +51,7 @@ struct Generate {
 fn generate_request(arguments: &[String]) -> Result<Generate, String> {
     let [checkpoint, tokenizer, options @ ..] = arguments else {
         return Err("generate CHECKPOINT TOKENIZER [--steps N] [--prompt TEXT] [--temperature T] \
-                    [--seed S] [--logits FILE] [--mathematics host|double]"
+                    [--seed S] [--logits FILE] [--mathematics host|double|defined]"
             .to_owned());
     };
     let mut request = Generate {

@@ -11,7 +11,9 @@
 //!     stories260K.bin tok512.bin --prompt "Once upon a time" --tokens 2 --pass float
 //! ```
 //!
-//! `--pass` is `integer` (the default) or `float`. `--reduce` names the
+//! `--pass` is `integer` (the default) or `float`; the float pass takes
+//! its exponential from `--mathematics`, by default `defined`, the
+//! library's, which has a term. `--reduce` names the
 //! kinds of step that follow `--policy` (by default the products of the
 //! weights, and the tokenizer's two kinds, under `compare`); every other
 //! kind runs natively. A policy is `compare`, `lambda`, `native` or
@@ -23,7 +25,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Instant;
 
-use lambda_emulate::float::FloatForward;
+use lambda_emulate::float::{FloatForward, Mathematics};
 use lambda_emulate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
 use lambda_emulate::llama2c::{
     BEGINNING, EncodeOptions, encode, read_checkpoint, read_tokenizer, vocabulary,
@@ -62,12 +64,13 @@ struct Request {
     reduce: Vec<Step>,
     policy: Policy,
     pass: Pass,
+    mathematics: Mathematics,
 }
 
 fn request(arguments: &[String]) -> Result<Request, String> {
     let [checkpoint, tokenizer, options @ ..] = arguments else {
         return Err("CHECKPOINT TOKENIZER [--prompt TEXT] [--tokens N] [--pass PASS] \
-                    [--reduce STEP,STEP] [--policy POLICY]"
+                    [--mathematics M] [--reduce STEP,STEP] [--policy POLICY]"
             .to_owned());
     };
     let mut request = Request {
@@ -83,6 +86,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         ],
         policy: Policy::Compare,
         pass: Pass::Integer,
+        mathematics: Mathematics::Defined,
     };
     let mut options = options.iter();
     while let Some(option) = options.next() {
@@ -99,6 +103,9 @@ fn request(arguments: &[String]) -> Result<Request, String> {
                     .collect::<Result<_, String>>()?;
             }
             "--pass" => request.pass = value.parse().map_err(|error| format!("{error}"))?,
+            "--mathematics" => {
+                request.mathematics = value.parse().map_err(|error| format!("{error}"))?;
+            }
             "--policy" => request.policy = value.parse().map_err(|error| format!("{error}"))?,
             _ => return Err(format!("`{option}` is not an option")),
         }
@@ -137,8 +144,8 @@ fn run(request: &Request) -> Result<(), String> {
             native: Box::new(IntegerForward::new(&integer)),
         },
         Pass::Float => Passes::Float {
-            staged: Box::new(FloatForward::new(&model)),
-            native: Box::new(FloatForward::new(&model)),
+            staged: Box::new(FloatForward::new_with(&model, request.mathematics)),
+            native: Box::new(FloatForward::new_with(&model, request.mathematics)),
         },
     };
     let mut sampler = Sampler::new(Choice::Greedy, 0);

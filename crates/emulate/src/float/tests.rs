@@ -1,6 +1,9 @@
 //! The operations against arithmetic done by hand, and the forward pass
 //! against its own definition written out for one position.
 
+use lambda_library::{Floating, StandardLibrary};
+use lambda_reduce::Fuel;
+
 use super::*;
 use crate::model::{
     Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Shape, Sizes,
@@ -145,5 +148,29 @@ fn the_two_mathematics_differ_by_at_most_a_unit_in_the_last_place() {
         assert!(ulps(host.power(10_000.0, exponent), double.power(10_000.0, exponent)) <= 1);
     }
     assert_eq!("double".parse(), Ok(Mathematics::Double));
-    assert_eq!(Mathematics::ALL.map(Mathematics::name), ["host", "double"]);
+    assert_eq!(Mathematics::ALL.map(Mathematics::name), ["host", "double", "defined"]);
+}
+
+#[test]
+fn the_defined_exponential_is_the_terms_and_near_the_correctly_rounded_one() {
+    let ulps =
+        |a: f32, b: f32| (i64::from(a.to_bits() as i32) - i64::from(b.to_bits() as i32)).abs();
+    let (defined, double) = (Mathematics::Defined, Mathematics::Double);
+    for step in 0..2_000 {
+        let x = (step as f32 - 1_500.0) / 37.0;
+        assert!(ulps(defined.exp(x), double.exp(x)) <= 3, "exp {x}");
+        // The rotary angles' functions are the host's.
+        assert_eq!(defined.cos(x).to_bits(), Mathematics::Host.cos(x).to_bits());
+        assert_eq!(defined.sin(x).to_bits(), Mathematics::Host.sin(x).to_bits());
+        let exponent = step as f32 / 2_000.0;
+        let power = |mathematics: Mathematics| mathematics.power(10_000.0, exponent).to_bits();
+        assert_eq!(power(defined), power(Mathematics::Host));
+    }
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let exp = components.float.elementary.exp();
+    for x in [-20.0_f32, -1.5, -0.0, 0.25, 3.0, -100.0] {
+        let term = exp.apply_to(Floating::from_f32(x), library.store_mut());
+        let reduced = library.evaluate(term.term(), Fuel::DEFAULT).expect("a float");
+        assert_eq!(reduced.to_f32().to_bits(), defined.exp(x).to_bits(), "exp {x}");
+    }
 }
