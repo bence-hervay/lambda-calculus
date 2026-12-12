@@ -333,8 +333,8 @@ steps it runs; the laws of the generation group state both.
 
 `lambda-emulate` is the way from a released model to that: it reads a
 model's own files, runs it natively in a fixed order of operations, defines
-it in integers, and is to reduce it as terms one component application at a
-time. Today it reads llama2.c's checkpoints and tokenizers; its `f32` pass
+it in integers, and reduces it as terms one component application at a
+time, comparing each with the native pass. Today it reads llama2.c's checkpoints and tokenizers; its `f32` pass
 gives the scores of the reference C program bit for bit when that is built
 without reordering or fused multiply-adds, and its tokenizer, which is the
 library's, gives the reference's ids. The model files are not part of this
