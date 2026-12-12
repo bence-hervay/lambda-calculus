@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use lambda_term::option::UnknownName;
 
 use super::*;
+use crate::StandardLibrary;
 use crate::encoding::Encoding;
 use crate::number::Natural;
 use crate::typed::number::Binary;
@@ -63,7 +64,7 @@ fn a_binary_workload_may_leave_64_bits() {
 #[should_panic(expected = "the components were loaded into another library")]
 fn a_workload_is_not_built_with_the_components_of_another_library() {
     let bench = Bench::new();
-    let (mut other, _) = Library::standard();
+    let StandardLibrary { library: mut other, .. } = StandardLibrary::new();
     let _ = Operation::Add.term(Numerals::Binary, 1, &mut other, &bench.components);
 }
 

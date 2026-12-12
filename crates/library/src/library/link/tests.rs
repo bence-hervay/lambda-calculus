@@ -4,6 +4,7 @@ use lambda_term::analysis::measure;
 use lambda_term::{Depth, Index, Node, TermId};
 
 use super::*;
+use crate::StandardLibrary;
 use crate::library::DefinitionFile;
 use crate::testing::unlink;
 
@@ -232,7 +233,7 @@ fn a_term_a_hundred_thousand_binders_deep_is_linked_without_host_recursion() {
 fn linking_shrinks_what_a_large_component_takes_to_write_down() {
     // The dot product of binary numerals mentions addition and
     // multiplication, which mention the constructors, and so on.
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let product = components.composite.numeric.binary_dot_product().term().term();
     let linked = library.link(product).unwrap();
     assert!(linked.bindings >= 5, "{} bindings", linked.bindings);
@@ -254,7 +255,7 @@ fn linking_never_makes_the_tree_of_a_component_larger_though_it_can_take_more_bi
     // bit for every binder between it and its own, and a bound definition
     // is reached past all the binders of the place that uses it, so a
     // component with few and distant uses can come out a few bits longer.
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let mut longer = Vec::new();
     for group in components.listing() {
         for component in group.components {

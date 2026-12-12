@@ -178,18 +178,3 @@ impl Clone for StandardLibrary {
         Self { library, components }
     }
 }
-
-impl Library {
-    /// A new library with every component of this crate loaded, and the
-    /// handles of those components: the parts of a [`StandardLibrary`].
-    ///
-    /// # Panics
-    ///
-    /// Panics if one of the definition files built into the crate is
-    /// broken, which the crate's tests rule out.
-    #[must_use]
-    pub fn standard() -> (Self, Components) {
-        let StandardLibrary { library, components } = StandardLibrary::new();
-        (library, components)
-    }
-}

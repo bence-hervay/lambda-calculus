@@ -1,6 +1,6 @@
 use proptest::prelude::*;
 
-use crate::library::Library;
+use crate::StandardLibrary;
 use crate::number::Natural;
 use crate::testing::{FUEL, agrees, assert_agrees};
 use crate::typed::number::Binary;
@@ -8,7 +8,7 @@ use crate::typed::{Boolean, Church, List, Pair, Typed};
 
 #[test]
 fn a_pair_gives_back_what_it_was_built_from() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let pairs = components.data.pair;
     let store = library.store_mut();
     let pair = pairs.pair::<Church, Boolean>().apply_to(3, store).apply_to(true, store);
@@ -26,7 +26,7 @@ fn a_pair_gives_back_what_it_was_built_from() {
 
 #[test]
 fn a_projection_does_not_evaluate_the_other_component() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let diverging: Typed<Boolean> = Typed::assume(library.parse("(λx. x x) (λx. x x)").unwrap());
     let five = library.encode::<Binary>(&Natural::from(5));
     let store = library.store_mut();
@@ -43,7 +43,7 @@ proptest! {
         number in any::<u64>(),
         list in proptest::collection::vec(any::<bool>(), 0..5),
     ) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let pairs = components.data.pair;
         let store = library.store_mut();
         let pair =

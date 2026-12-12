@@ -1,7 +1,8 @@
 //! `lambda library list`: every component with its type and its size.
 
 use clap::Args;
-use lambda_library::{Catalogue, CatalogueEntry, Library};
+use lambda_library::StandardLibrary;
+use lambda_library::{Catalogue, CatalogueEntry};
 
 use crate::error::Error;
 use crate::help::wrap;
@@ -45,7 +46,7 @@ pub struct Arguments {
 ///
 /// Fails if the list cannot be written.
 pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
-    let (library, components) = Library::standard();
+    let StandardLibrary { library, components } = StandardLibrary::new();
     let catalogue = Catalogue::new(&library, &components);
     let mut table = Table::new(["group", "name", "type", "tree_nodes", "graph_nodes", "blc_bits"]);
     for entry in catalogue.entries() {

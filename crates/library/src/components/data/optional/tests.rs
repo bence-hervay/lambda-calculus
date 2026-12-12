@@ -1,6 +1,6 @@
 use proptest::prelude::*;
 
-use crate::library::Library;
+use crate::StandardLibrary;
 use crate::number::Natural;
 use crate::reference::Specified;
 use crate::testing::{agrees, assert_agrees};
@@ -9,7 +9,7 @@ use crate::typed::{Boolean, Church, Optional};
 
 #[test]
 fn nothing_is_the_encoded_empty_optional() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let none = components.data.optional.none::<Church>();
     assert_eq!(none.term(), library.encode::<Optional<Church>>(&None));
     assert_eq!(*none.reference().unwrap(), None);
@@ -18,7 +18,7 @@ fn nothing_is_the_encoded_empty_optional() {
 
 #[test]
 fn an_optional_of_an_optional_keeps_its_levels_apart() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let optionals = components.data.optional;
     let store = library.store_mut();
     let inner_none = optionals.none::<Boolean>();
@@ -38,7 +38,7 @@ proptest! {
         content in proptest::option::of(any::<u64>()),
         default in any::<u64>(),
     ) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let optionals = components.data.optional;
         let store = library.store_mut();
         let content = content.map(Natural::from);

@@ -1,6 +1,7 @@
 //! The store a command works in.
 
 use lambda_library::Library;
+use lambda_library::StandardLibrary;
 use lambda_syntax::named::{Definitions, NoDefinitions};
 use lambda_term::TermStore;
 
@@ -28,7 +29,7 @@ impl Workspace {
     /// [definitions](Self::definitions).
     #[must_use]
     pub fn with_standard_library() -> Self {
-        let (library, _) = Library::standard();
+        let StandardLibrary { library, .. } = StandardLibrary::new();
         Self { store: library.store().clone(), library: Some(library) }
     }
 
@@ -71,7 +72,7 @@ mod tests {
 
     #[test]
     fn the_library_s_names_mean_the_same_in_the_copy_of_its_store() {
-        let (library, _) = Library::standard();
+        let StandardLibrary { library, .. } = StandardLibrary::new();
         let mut workspace = Workspace::with_standard_library();
         assert_eq!(workspace.store.len(), library.store().len());
         for definition in library.definitions() {

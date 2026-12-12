@@ -27,6 +27,7 @@ use std::sync::OnceLock;
 use lambda_reduce::{Fuel, MachineMetrics};
 
 use super::*;
+use crate::StandardLibrary;
 use crate::components::Components;
 use crate::library::Library;
 
@@ -41,7 +42,7 @@ impl Bench {
     const FUEL: Fuel = Fuel::steps(5_000_000);
 
     fn new() -> Self {
-        let (library, components) = Library::standard();
+        let StandardLibrary { library, components } = StandardLibrary::new();
         Self { library, components }
     }
 

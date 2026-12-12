@@ -1,15 +1,15 @@
 use proptest::prelude::*;
 
-use crate::library::Library;
 use crate::number::Natural;
 use crate::reference::Specified;
 use crate::testing::{FUEL, agrees, assert_agrees, naturals};
 use crate::typed::number::Binary;
 use crate::typed::{Boolean, Church, List, Pair, Typed};
+use crate::{Library, StandardLibrary};
 
 #[test]
 fn the_empty_list_is_the_encoded_empty_list() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let nil = components.data.list.nil::<Binary>();
     assert_eq!(nil.term(), library.encode::<List<Binary>>(&vec![]));
     assert!(nil.reference().unwrap().is_empty());
@@ -17,7 +17,7 @@ fn the_empty_list_is_the_encoded_empty_list() {
 
 #[test]
 fn a_list_is_built_and_taken_apart_again() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let lists = components.data.list;
     let store = library.store_mut();
     let one = lists.cons::<Binary>().apply_to(30, store).apply(&lists.nil(), store);
@@ -43,7 +43,7 @@ fn a_list_is_built_and_taken_apart_again() {
 
 #[test]
 fn the_empty_list_has_no_head_and_an_empty_tail() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let lists = components.data.list;
     let store = library.store_mut();
     let nil = lists.nil::<Boolean>();
@@ -62,7 +62,7 @@ fn the_empty_list_has_no_head_and_an_empty_tail() {
 
 #[test]
 fn the_head_of_a_list_does_not_evaluate_the_rest() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let diverging: Typed<List<Church>> =
         Typed::assume(library.parse("(λx. x x) (λx. x x)").unwrap());
     let four = library.encode::<Church>(&4);
@@ -74,7 +74,7 @@ fn the_head_of_a_list_does_not_evaluate_the_rest() {
 
 #[test]
 fn fold_combines_from_the_right() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let lists = components.data.list;
     let store = library.store_mut();
     // 9 - (4 - (2 - 0)) = 7 from the right; from the left it would be 0.
@@ -98,7 +98,7 @@ fn fold_combines_from_the_right() {
 
 #[test]
 fn map_applies_a_component_to_every_element() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let lists = components.data.list;
     let store = library.store_mut();
     let numbers =
@@ -126,7 +126,7 @@ fn map_applies_a_component_to_every_element() {
 
 #[test]
 fn zip_with_is_as_long_as_the_shorter_list() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let lists = components.data.list;
     for (left, right, expected) in [
         (vec![1, 2, 3], vec![10, 20, 30], vec![11, 22, 33]),
@@ -157,7 +157,7 @@ fn zip_with_is_as_long_as_the_shorter_list() {
 
 #[test]
 fn sums_add_up_in_both_numeral_systems() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let lists = components.data.list;
     for numbers in [vec![], vec![0], vec![5], vec![1, 2, 3, 4], vec![0, 0, 7, 0]] {
         let store = library.store_mut();
@@ -189,7 +189,7 @@ fn sums_add_up_in_both_numeral_systems() {
 
 #[test]
 fn lists_of_hundreds_of_elements_are_walked() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let lists = components.data.list;
     let numbers: Vec<u64> = (0..400).collect();
     let store = library.store_mut();
@@ -224,7 +224,7 @@ proptest! {
         back in small_numbers(),
         element in 0_u64..1_000_000,
     ) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let lists = components.data.list;
         let store = library.store_mut();
         let front = Specified::<List<Binary>>::value(naturals(front), store);
@@ -274,7 +274,7 @@ proptest! {
     fn church_sums_and_lengths_agree_with_their_reference(
         numbers in proptest::collection::vec(0_u64..30, 0..8),
     ) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let lists = components.data.list;
         let store = library.store_mut();
         let list = Specified::<List<Church>>::value(numbers, store);
@@ -296,7 +296,7 @@ proptest! {
         second in proptest::collection::vec(any::<bool>(), 0..5),
         third in proptest::collection::vec(any::<bool>(), 0..5),
     ) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let append = components.data.list.append::<Boolean>();
         let store = library.store_mut();
         let left = append.apply_to(first.clone(), store).apply_to(second.clone(), store);
@@ -327,7 +327,7 @@ mod extended {
 
     #[test]
     fn reverse_turns_a_list_round() {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let lists = components.data.list;
         for numbers in [vec![], vec![7], vec![1, 2], vec![3, 1, 4, 1, 5, 9, 2, 6]] {
             let store = library.store_mut();
@@ -343,7 +343,7 @@ mod extended {
 
     #[test]
     fn fold_left_combines_from_the_left() {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let lists = components.data.list;
         let store = library.store_mut();
         let numbers = Specified::<List<Church>>::value(vec![2, 4, 9], store);
@@ -381,7 +381,7 @@ mod extended {
 
     #[test]
     fn binary_length_counts_in_binary_past_what_a_church_numeral_would_hold_cheaply() {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let lists = components.data.list;
         for length in [0, 1, 2, 3, 4, 7, 8, 255, 256, 300] {
             let store = library.store_mut();
@@ -403,7 +403,7 @@ mod extended {
     /// with the length.
     #[test]
     fn binary_length_costs_between_twelve_and_eighteen_steps_an_element() {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let length = components.data.list.binary_length::<Boolean>();
         let cost = |elements: u64, library: &mut Library| {
             let list =
@@ -429,7 +429,7 @@ mod extended {
 
     #[test]
     fn index_finds_an_element_or_nothing_past_the_end() {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let lists = components.data.list;
         let numbers = vec![10, 20, 30];
         for position in 0..6 {
@@ -460,7 +460,7 @@ mod extended {
 
     #[test]
     fn index_does_not_evaluate_the_elements_it_passes() {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let diverging: Typed<Church> = Typed::assume(library.parse("(λx. x x) (λx. x x)").unwrap());
         let four = library.encode::<Church>(&4);
         let lists = components.data.list;
@@ -481,7 +481,7 @@ mod extended {
             numbers in small_numbers(),
             position in 0_u64..9,
         ) {
-            let (mut library, components) = Library::standard();
+            let StandardLibrary { mut library, components } = StandardLibrary::new();
             let lists = components.data.list;
             let store = library.store_mut();
             let list = Specified::<List<Binary>>::value(naturals(numbers), store);

@@ -1,6 +1,7 @@
 use lambda_syntax::{LineNumber, Span};
 
 use super::{ComponentGroup, GroupSource, Naming, bind_named};
+use crate::StandardLibrary;
 use crate::component_group;
 use crate::components::BinaryNumerals;
 use crate::library::{Library, LoadErrorKind, Origin};
@@ -282,7 +283,7 @@ fn checking_names_the_component_that_disagrees_with_its_reference() {
 
 #[test]
 fn a_row_that_says_so_is_checked_with_the_arguments_it_is_supplied() {
-    let (mut library, _) = Library::standard();
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let group = Operated::load(&mut library).unwrap();
     // Wrong only in the order of the arguments, which no constant function
     // that a sample of a function type is can tell …

@@ -1,7 +1,7 @@
 //! `lambda library`.
 
 use lambda_cli::ExitStatus;
-use lambda_library::Library;
+use lambda_library::StandardLibrary;
 
 use crate::support::{Scratch, lambda, output, refusal, usage_error};
 
@@ -198,7 +198,7 @@ fn the_cost_table_compares_the_numerals() {
 
 #[test]
 fn the_laws_are_those_the_library_states_in_its_order() {
-    let (_, components) = Library::standard();
+    let StandardLibrary { components, .. } = StandardLibrary::new();
     let names: Vec<String> = components.laws().iter().map(|law| law.name.to_string()).collect();
     let rows: Vec<Vec<String>> = output(&["library", "laws"]).lines().map(columns).collect();
     assert_eq!(rows[0], ["name", "kind", "inputs", "least size", "greatest size", "statement"]);

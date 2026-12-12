@@ -4,6 +4,7 @@ use lambda_term::TermId;
 use proptest::prelude::*;
 
 use super::super::testing::{EDGES, natural, numbers, wide_numbers};
+use crate::StandardLibrary;
 use crate::cost::law::{Input, Pattern, SharingPair, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
@@ -14,14 +15,14 @@ use crate::typed::number::Binary;
 
 #[test]
 fn the_constants_are_the_encoded_numerals() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     assert_eq!(components.natural.binary.zero().term(), library.encode::<Binary>(&Natural::zero()));
     assert_eq!(components.natural.binary.one().term(), library.encode::<Binary>(&Natural::one()));
 }
 
 #[test]
 fn the_operations_on_one_number_are_right_at_the_edges() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let binary = components.natural.binary;
     for number in EDGES {
         let store = library.store_mut();
@@ -56,7 +57,7 @@ fn results_are_canonical_where_a_leading_zero_bit_could_appear() {
     // The decoder rejects a numeral with a leading zero bit, so agreeing
     // with the reference means being canonical. These are the cases in
     // which a careless definition leaves one.
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let binary = components.natural.binary;
     let store = library.store_mut();
     let cases = [
@@ -81,7 +82,7 @@ fn results_are_canonical_where_a_leading_zero_bit_could_appear() {
 
 #[test]
 fn addition_carries_through_every_bit() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let binary = components.natural.binary;
     for (left, right) in [
         (0, 0),
@@ -121,7 +122,7 @@ fn addition_carries_through_every_bit() {
 
 #[test]
 fn multiplication_is_right_at_the_edges() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     for (left, right) in [
         (1, 1),
         (1, 77),
@@ -146,7 +147,7 @@ fn multiplication_is_right_at_the_edges() {
 
 #[test]
 fn comparison_is_decided_by_the_most_significant_difference() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let binary = components.natural.binary;
     for (left, right, expected) in [
         (0, 0, Ordering::Equal),
@@ -194,7 +195,7 @@ fn comparison_is_decided_by_the_most_significant_difference() {
 
 #[test]
 fn conversion_keeps_the_number() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let binary = components.natural.binary;
     for number in [0, 1, 2, 3, 4, 7, 8, 100, 255, 256, 1_000] {
         let store = library.store_mut();
@@ -211,7 +212,7 @@ fn conversion_keeps_the_number() {
 
 #[test]
 fn the_numerals_do_not_stop_at_64_bits() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let binary = components.natural.binary;
     let store = library.store_mut();
     let successor = binary.successor().apply_to(u64::MAX, store);
@@ -235,7 +236,7 @@ fn the_numerals_do_not_stop_at_64_bits() {
 fn a_church_numeral_too_large_for_its_reference_is_an_overflow_not_a_panic() {
     // Nobody reduces a unary numeral of 2⁶⁴ nodes; the reference of the
     // conversion has to say that it cannot follow instead of wrapping.
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let binary = components.natural.binary;
     let store = library.store_mut();
     let too_large = binary.successor().apply_to(u64::MAX, store);
@@ -288,7 +289,7 @@ fn double_repeatedly(
 /// computation of the rest.
 #[test]
 fn a_rest_computed_under_the_binders_of_a_constructor_is_computed_again_by_every_reader() {
-    let (mut library, _) = Library::standard();
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
     // Addition as one would write it first. `λe z o. carry o z (self …)` is
     // a value at once, and the recursive call sits under its binders:
     // whoever takes the sum apart gets a fresh copy of that computation.
@@ -350,7 +351,7 @@ proptest! {
 
     #[test]
     fn operations_on_one_number_agree_with_their_reference(number in numbers()) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let binary = components.natural.binary;
         let store = library.store_mut();
         let numbers = [
@@ -374,7 +375,7 @@ proptest! {
 
     #[test]
     fn addition_agrees_with_its_reference(left in numbers(), right in numbers(), carry: bool) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let store = library.store_mut();
         let sum = components.natural.binary.add().apply_to(left, store).apply_to(right, store);
         let carried = components
@@ -394,7 +395,7 @@ proptest! {
 
     #[test]
     fn multiplication_agrees_with_its_reference(left in numbers(), right in numbers()) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let store = library.store_mut();
         let product = components.natural.binary.multiply().apply_to(left, store).apply_to(right, store);
         prop_assert_eq!(
@@ -410,7 +411,7 @@ proptest! {
         right in numbers(),
         flipped_bit in 0_u32..64,
     ) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let binary = components.natural.binary;
         // Independent numbers seldom share a prefix: also compare a number
         // with itself and with itself but for one bit.
@@ -433,7 +434,7 @@ proptest! {
 
     #[test]
     fn conversions_agree_with_their_reference(number in 0_u64..600) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let store = library.store_mut();
         let to_church = components.natural.binary.to_church().apply_to(number, store);
         let from_church = components.natural.binary.from_church().apply_to(number, store);
@@ -445,7 +446,7 @@ proptest! {
     fn the_operations_compose(a in numbers(), b in numbers(), c in numbers()) {
         // (a + b) × c, compared with a × c + b × c: distributivity, computed
         // by the terms.
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let binary = components.natural.binary;
         let store = library.store_mut();
         let sum = binary.add().apply_to(a, store).apply_to(b, store);
@@ -465,7 +466,7 @@ proptest! {
         right in wide_numbers(),
         carry: bool,
     ) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let binary = components.natural.binary;
         let store = library.store_mut();
         let left = crate::reference::Specified::<Binary>::value(left, store);

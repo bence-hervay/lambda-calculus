@@ -1,5 +1,6 @@
 use lambda_reduce::Fuel;
 
+use crate::StandardLibrary;
 use crate::encoding::Encoding;
 use crate::library::{Library, NormalizeError, OutOfFuel};
 use crate::number::Natural;
@@ -35,7 +36,7 @@ fn triangular_step(
 
 #[test]
 fn the_fixed_point_of_a_step_is_the_recursive_function() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let step = triangular_step(&mut library);
     let triangular = components.recursion.fix.fix().apply(&step, library.store_mut());
     for number in [0, 1, 2, 5, 12] {
@@ -47,7 +48,7 @@ fn the_fixed_point_of_a_step_is_the_recursive_function() {
 
 #[test]
 fn a_fixed_point_has_no_normal_form_of_its_own() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let step = triangular_step(&mut library);
     let triangular = components.recursion.fix.fix().apply(&step, library.store_mut());
     let fuel = Fuel::steps(5_000);
@@ -61,7 +62,7 @@ fn a_fixed_point_has_no_normal_form_of_its_own() {
 
 #[test]
 fn a_step_that_ignores_itself_is_its_own_fixed_point() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let term = library.define("constant_step", "λself. church_successor").unwrap();
     let step: Specified<Function<Function<Church, Church>, Function<Church, Church>>> =
         Specified::new(
@@ -78,7 +79,7 @@ fn a_step_that_ignores_itself_is_its_own_fixed_point() {
 fn every_level_of_recursion_costs_the_same_number_of_beta_steps() {
     // A recursion that does nothing but recurse: walk to the end of a
     // binary numeral, one level per bit.
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let step =
         library.parse("λself n. n binary_zero (λrest. self rest) (λrest. self rest)").unwrap();
     let fix = components.recursion.fix.fix::<Binary, Binary>().term().term();

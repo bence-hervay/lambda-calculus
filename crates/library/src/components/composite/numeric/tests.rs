@@ -1,6 +1,6 @@
 use proptest::prelude::*;
 
-use crate::library::Library;
+use crate::StandardLibrary;
 use crate::number::Natural;
 use crate::testing::{FUEL, agrees, assert_agrees, naturals};
 
@@ -31,7 +31,7 @@ const FACTORIALS: [u64; 21] = [
 #[test]
 fn the_church_factorial_is_right_up_to_six() {
     // 7! already takes 645 661 beta-steps; see the cost table.
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     for (number, expected) in (0..=6).zip(FACTORIALS) {
         let factorial =
             components.composite.numeric.church_factorial().apply_to(number, library.store_mut());
@@ -42,7 +42,7 @@ fn the_church_factorial_is_right_up_to_six() {
 
 #[test]
 fn the_binary_factorial_is_right_for_every_result_that_fits_in_64_bits() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     for (number, expected) in (0..=20).zip(FACTORIALS) {
         let factorial =
             components.composite.numeric.binary_factorial().apply_to(number, library.store_mut());
@@ -53,7 +53,7 @@ fn the_binary_factorial_is_right_for_every_result_that_fits_in_64_bits() {
 
 #[test]
 fn the_binary_factorial_goes_on_past_64_bits() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     // 21! is the first that no machine word holds; 30! has 108 bits.
     for number in [21, 25, 30] {
         let factorial =
@@ -72,7 +72,7 @@ fn the_binary_factorial_goes_on_past_64_bits() {
 
 #[test]
 fn the_church_factorial_has_no_reference_past_64_bits_and_says_so() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let factorial =
         components.composite.numeric.church_factorial().apply_to(21, library.store_mut());
     assert_eq!(
@@ -83,7 +83,7 @@ fn the_church_factorial_has_no_reference_past_64_bits_and_says_so() {
 
 #[test]
 fn dot_products_are_right_in_both_numeral_systems() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let composites = components.composite.numeric;
     for (left, right, expected) in [
         (vec![1, 2, 3], vec![4, 5, 6], 32),
@@ -113,7 +113,7 @@ fn dot_products_are_right_in_both_numeral_systems() {
 
 #[test]
 fn a_binary_dot_product_of_large_numbers_fills_64_bits() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let store = library.store_mut();
     let vector = naturals([0x7FFF_FFFF; 4]);
     let product = components
@@ -134,7 +134,7 @@ proptest! {
         left in proptest::collection::vec(any::<u64>(), 0..6),
         right in proptest::collection::vec(any::<u64>(), 0..6),
     ) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let store = library.store_mut();
         let product = components
             .composite
@@ -150,7 +150,7 @@ proptest! {
         left in proptest::collection::vec(0_u64..12, 0..5),
         right in proptest::collection::vec(0_u64..12, 0..5),
     ) {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let store = library.store_mut();
         let product = components
             .composite

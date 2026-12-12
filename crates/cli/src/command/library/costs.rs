@@ -1,7 +1,7 @@
 //! `lambda library costs`: measured costs of arithmetic.
 
 use clap::Args;
-use lambda_library::Library;
+use lambda_library::StandardLibrary;
 use lambda_library::cost::{Cost, CostTable, Row};
 
 use crate::error::Error;
@@ -54,7 +54,7 @@ pub struct Arguments {
 /// Fails if a measurement does not fit its budget, or if the table cannot
 /// be written.
 pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let costs = CostTable::standard(&mut library, &components)?;
     let mut table = Table::new([
         "operation",

@@ -8,6 +8,7 @@ use super::{
     CheckOptions, Checkable, Disagreement, DisagreementKind, IntoReference, NativeArgument,
     ReferenceOverflow, Sampled, Specified, TermForm,
 };
+use crate::StandardLibrary;
 use crate::encoding::Encoding;
 use crate::library::{EvaluateError, Library, LinkError, LoadErrorKind, NormalizeError, OutOfFuel};
 use crate::number::{Integer, Natural};
@@ -602,7 +603,7 @@ mod supplied {
         let list = first.apply_to(vec![true], store).apply_to(vec![], store);
         assert_agrees(&mut library, &list);
         // The projections are the booleans, which the library has already.
-        let (library, components) = Library::standard();
+        let StandardLibrary { library, components } = StandardLibrary::new();
         let mut library = library;
         let [first, second] = projections::<Church>(library.store_mut());
         assert_eq!(first.term().term(), components.logic.boolean.truth().term().term());
@@ -611,7 +612,7 @@ mod supplied {
 
     #[test]
     fn supplied_arguments_are_applied_in_order_as_terms_and_natively() {
-        let (mut library, components) = Library::standard();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
         let binary = components.natural.binary;
         let store = library.store_mut();
         let three = Specified::<Binary>::value(Natural::from(3), store);
@@ -666,7 +667,7 @@ mod supplied {
 
     #[test]
     fn a_component_of_five_arguments_is_checked_with_the_arithmetic_of_the_library() {
-        let mut library = Library::standard().0;
+        let mut library = StandardLibrary::new().library;
         // The dot product of two vectors of two numbers, with the
         // arithmetic it is handed.
         let term = library

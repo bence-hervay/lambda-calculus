@@ -13,7 +13,7 @@
 
 use std::cmp::Ordering;
 
-use lambda_library::Library;
+use lambda_library::StandardLibrary;
 use lambda_library::cost::{Budget, Numerals, Operation};
 use lambda_term::TermStore;
 
@@ -95,7 +95,7 @@ fn maximum(operation: Operation, numerals: Numerals) -> Size {
 ///
 /// # Panics
 ///
-/// Panics where [`Library::standard`] does: if a definition file built into
+/// Panics where [`StandardLibrary::new`] does: if a definition file built into
 /// the library is broken.
 pub fn problems(
     operation: Operation,
@@ -105,7 +105,7 @@ pub fn problems(
     let expectation = result(operation, numerals, size.get()).ok_or_else(|| {
         WorkloadError::SizeTooLarge { size, maximum: maximum(operation, numerals) }
     })?;
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let term = operation.term(numerals, size.get(), &mut library, &components);
     // The library's store holds every component; the run gets the term only.
     let mut store = TermStore::new();

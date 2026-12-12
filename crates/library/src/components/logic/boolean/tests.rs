@@ -1,4 +1,4 @@
-use crate::library::Library;
+use crate::StandardLibrary;
 use crate::testing::{FUEL, assert_agrees};
 use crate::typed::number::Binary;
 use crate::typed::{Boolean, Church, Typed};
@@ -7,7 +7,7 @@ const BOTH: [bool; 2] = [false, true];
 
 #[test]
 fn the_constants_are_the_encoded_truth_values() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let booleans = components.logic.boolean;
     assert_eq!(booleans.truth().term(), library.encode::<Boolean>(&true));
     assert_eq!(booleans.falsity().term(), library.encode::<Boolean>(&false));
@@ -17,7 +17,7 @@ fn the_constants_are_the_encoded_truth_values() {
 
 #[test]
 fn the_connectives_have_their_truth_tables() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let booleans = components.logic.boolean;
     for p in BOTH {
         let negated = booleans.not().apply_to(p, library.store_mut());
@@ -38,7 +38,7 @@ fn the_connectives_have_their_truth_tables() {
 
 #[test]
 fn the_conditional_chooses_at_every_type() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let booleans = components.logic.boolean;
     for condition in BOTH {
         let store = library.store_mut();
@@ -62,7 +62,7 @@ fn the_conditional_chooses_at_every_type() {
 
 #[test]
 fn the_branch_that_is_not_chosen_is_never_evaluated() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let diverging: Typed<Church> = Typed::assume(library.parse("(λx. x x) (λx. x x)").unwrap());
     let three = library.encode::<Church>(&3);
     let conditional = components.logic.boolean.conditional::<Church>().term();

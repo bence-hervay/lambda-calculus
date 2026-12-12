@@ -15,6 +15,7 @@ mod list;
 mod show;
 
 use clap::{Args, Subcommand};
+use lambda_library::StandardLibrary;
 use lambda_library::{Catalogue, Library};
 use lambda_term::TermId;
 
@@ -85,7 +86,7 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
 ///
 /// Fails if the library has no component of that name.
 fn component(name: &str) -> Result<(Library, TermId), Error> {
-    let (library, components) = Library::standard();
+    let StandardLibrary { library, components } = StandardLibrary::new();
     let term = Catalogue::new(&library, &components).entry(name).map(|entry| entry.term);
     match term {
         Some(term) => Ok((library, term)),

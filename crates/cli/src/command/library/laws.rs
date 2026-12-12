@@ -1,7 +1,7 @@
 //! `lambda library laws`: the laws the costs of the components are held to.
 
 use clap::Args;
-use lambda_library::Library;
+use lambda_library::StandardLibrary;
 use lambda_library::cost::law::Growth;
 
 use crate::error::Error;
@@ -52,7 +52,7 @@ pub struct Arguments {
 ///
 /// Fails if the list cannot be written.
 pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
-    let (_, components) = Library::standard();
+    let StandardLibrary { components, .. } = StandardLibrary::new();
     let mut table =
         Table::new(["name", "kind", "inputs", "least_size", "greatest_size", "statement"]);
     for law in components.laws() {

@@ -2,6 +2,7 @@ use lambda_reduce::Fuel;
 use lambda_syntax::LineNumber;
 
 use super::*;
+use crate::StandardLibrary;
 use crate::components::{ComponentGroup, Components, Tuples};
 use crate::encoding::Encoding;
 use crate::number::Natural;
@@ -10,7 +11,7 @@ use crate::testing::unlink;
 use crate::typed::number::Binary;
 
 fn standard() -> (Library, Components, Inventory) {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let inventory = Inventory::new(&mut library, &components.listing());
     (library, components, inventory)
 }
@@ -142,7 +143,7 @@ fn every_entry_says_where_its_definition_stands_in_the_text_of_its_group() {
 
 #[test]
 fn a_generated_group_is_listed_with_its_generated_text() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let pairs = Tuples::<2>::load(&mut library).unwrap();
     let quadruples = Tuples::<4>::load(&mut library).unwrap();
     let mut groups = components.listing();
@@ -165,7 +166,7 @@ fn a_generated_group_is_listed_with_its_generated_text() {
 
 #[test]
 fn the_inventory_prints_one_aligned_line_per_component() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let groups = [components.logic.boolean.listed()];
     let inventory = Inventory::new(&mut library, &groups);
     assert_eq!(
@@ -191,7 +192,7 @@ logic   boolean  xor    Boolean → Boolean → Boolean          9          18  
 fn groups_of_another_library_are_not_listed() {
     // In a new library the handles of another one point at nothing, or at
     // whatever happens to stand there; here, at a term that is not closed.
-    let (_, components) = Library::standard();
+    let StandardLibrary { components, .. } = StandardLibrary::new();
     let mut other = Library::new();
     let mut groups = components.listing();
     groups[0].components[0].term = other.store_mut().var(lambda_term::Index::ZERO);

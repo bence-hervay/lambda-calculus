@@ -13,7 +13,7 @@ use crate::typed::number::Binary;
 
 #[test]
 fn every_component_agrees_with_its_reference_on_the_samples() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let checked = components.check(&mut library, FUEL).unwrap_or_else(|disagreement| {
         panic!("{}", disagreement.render(&library));
     });
@@ -33,7 +33,7 @@ fn every_component_agrees_with_its_reference_on_the_samples() {
 /// form.
 #[test]
 fn every_component_agrees_with_its_reference_when_it_is_linked() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let spliced = components.check(&mut library, FUEL).unwrap();
     let options = CheckOptions { form: TermForm::Linked };
     let linked =
@@ -45,7 +45,7 @@ fn every_component_agrees_with_its_reference_when_it_is_linked() {
 
 #[test]
 fn contracting_the_bindings_of_a_linked_component_gives_back_the_component() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let mut bindings = 0;
     for group in components.listing() {
         for component in group.components {
@@ -81,7 +81,7 @@ fn assert_table_matches_definitions(group: &ListedGroup) {
 
 #[test]
 fn every_definition_has_a_line_in_the_table_of_its_group_and_a_name_of_its_group() {
-    let (_, components) = Library::standard();
+    let StandardLibrary { components, .. } = StandardLibrary::new();
     for group in &components.listing() {
         assert_table_matches_definitions(group);
     }
@@ -89,7 +89,7 @@ fn every_definition_has_a_line_in_the_table_of_its_group_and_a_name_of_its_group
 
 #[test]
 fn the_families_list_their_groups_in_the_order_of_the_list_of_families() {
-    let (_, components) = Library::standard();
+    let StandardLibrary { components, .. } = StandardLibrary::new();
     let listing = components.listing();
     // The families of the groups, one after the other: each family once,
     // with at least one group, and in the order the families are listed.
@@ -106,7 +106,7 @@ fn the_families_list_their_groups_in_the_order_of_the_list_of_families() {
 
 #[test]
 fn a_group_outside_the_prelude_prefixes_every_name_it_defines() {
-    let (_, components) = Library::standard();
+    let StandardLibrary { components, .. } = StandardLibrary::new();
     let listing = components.listing();
     let mut prefixes = HashSet::new();
     for group in &listing {
@@ -137,7 +137,7 @@ fn a_group_outside_the_prelude_prefixes_every_name_it_defines() {
 
 #[test]
 fn the_listing_covers_the_whole_standard_library_and_names_each_definition_once() {
-    let (library, components) = Library::standard();
+    let StandardLibrary { library, components } = StandardLibrary::new();
     let listing = components.listing();
     let listed: Vec<&str> = listing
         .iter()
@@ -158,7 +158,7 @@ fn the_listing_covers_the_whole_standard_library_and_names_each_definition_once(
 
 #[test]
 fn a_component_points_at_the_nodes_of_the_components_it_mentions() {
-    let (library, components) = Library::standard();
+    let StandardLibrary { library, components } = StandardLibrary::new();
     let add = components.natural.binary.add().term().term();
     let add_with_carry = components.natural.binary.add_with_carry().term().term();
     let falsity = components.logic.boolean.falsity().term().term();
@@ -196,7 +196,7 @@ fn a_family_loads_its_groups_once_the_groups_it_builds_on_are_there() {
     let natural = NaturalFamily::load(&mut library).unwrap();
     assert!(natural.check(&mut library, FUEL).is_ok());
     // The same groups with the same components as in the standard library …
-    let (mut standard, components) = Library::standard();
+    let StandardLibrary { library: mut standard, components } = StandardLibrary::new();
     let described = |listing: Vec<ListedGroup>| -> Vec<(&str, Vec<(String, String)>)> {
         listing
             .into_iter()
@@ -233,7 +233,7 @@ fn a_family_loads_its_groups_once_the_groups_it_builds_on_are_there() {
 
 #[test]
 fn the_standard_components_cannot_be_loaded_into_a_library_that_has_them() {
-    let (mut library, _) = Library::standard();
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let before = library.definitions().len();
     let error = Components::load(&mut library).unwrap_err();
     assert!(matches!(error.kind, LoadErrorKind::AlreadyDefined { .. }));
@@ -266,7 +266,7 @@ fn loading_the_components_adds_all_of_them_or_none() {
 
 #[test]
 fn a_recursive_component_has_no_normal_form_but_its_applications_do() {
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     let successor = components.natural.binary.successor();
     // Normalising the bare function unfolds the recursion without end …
     let fuel = Fuel::steps(20_000);
@@ -284,7 +284,7 @@ fn a_recursive_component_has_no_normal_form_but_its_applications_do() {
 fn the_handles_are_plain_data() {
     fn assert_copy<T: Copy>() {}
     assert_copy::<Components>();
-    let (_, components) = Library::standard();
+    let StandardLibrary { components, .. } = StandardLibrary::new();
     let copy = components;
     assert_eq!(copy, components);
     // One term id per component, and the identity of their store.
@@ -319,8 +319,8 @@ fn a_standard_library_is_copied_together_with_its_handles() {
 #[test]
 #[should_panic(expected = "the components were loaded into another library")]
 fn components_are_not_checked_against_another_library() {
-    let (_, components) = Library::standard();
-    let (mut other, _) = Library::standard();
+    let StandardLibrary { components, .. } = StandardLibrary::new();
+    let StandardLibrary { library: mut other, .. } = StandardLibrary::new();
     let _ = components.check(&mut other, FUEL);
 }
 
@@ -329,7 +329,7 @@ fn components_are_not_checked_against_another_library() {
 fn components_are_not_used_with_a_bare_copy_of_their_library() {
     // The copy has a store of its own. Its terms happen to stand at the
     // same positions today; nothing but the identity of the store says so.
-    let (library, components) = Library::standard();
+    let StandardLibrary { library, components } = StandardLibrary::new();
     let mut copy = library.clone();
     let _ = components.check(&mut copy, FUEL);
 }

@@ -1,9 +1,9 @@
 //! The catalogue: every component with its name, type and size.
 //!
 //! ```
-//! use lambda_library::{Catalogue, Library};
+//! use lambda_library::{Catalogue, StandardLibrary};
 //!
-//! let (library, components) = Library::standard();
+//! let StandardLibrary { library, components } = StandardLibrary::new();
 //! let catalogue = Catalogue::new(&library, &components);
 //! let multiply = catalogue.entry("binary_multiply").unwrap();
 //! assert_eq!(multiply.group, "binary");
@@ -183,9 +183,10 @@ mod tests {
     use lambda_syntax::blc;
 
     use super::*;
+    use crate::StandardLibrary;
 
     fn catalogue() -> (Library, Catalogue) {
-        let (library, components) = Library::standard();
+        let StandardLibrary { library, components } = StandardLibrary::new();
         let catalogue = Catalogue::new(&library, &components);
         (library, catalogue)
     }
@@ -208,7 +209,7 @@ mod tests {
 
     #[test]
     fn the_groups_keep_the_labels_they_had_before_there_were_families() {
-        let (library, components) = Library::standard();
+        let StandardLibrary { library, components } = StandardLibrary::new();
         let catalogue = Catalogue::new(&library, &components);
         let mut labels: Vec<&str> = catalogue.entries().iter().map(|entry| entry.group).collect();
         labels.dedup();
