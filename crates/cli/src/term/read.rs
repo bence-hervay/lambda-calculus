@@ -1,7 +1,7 @@
 //! From an argument, a file or standard input to a term in a store.
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Args;
 use lambda_syntax::blc::{self, Bits, DecodeError, DecodeErrorKind, DecodeOptions};
@@ -13,7 +13,7 @@ use super::free::FreeVariables;
 use super::workspace::Workspace;
 use crate::choice::choice;
 use crate::error::{Error, InSource};
-use crate::stream::STANDARD_STREAM;
+use crate::stream::{STANDARD_STREAM, Source, read_source};
 
 /// Where a term comes from and how it is written: the same options on
 /// every subcommand that takes a term.
@@ -60,13 +60,6 @@ pub struct Loaded {
     pub term: TermId,
     /// The free variables that were declared for it, for printing it back.
     pub free: FreeVariables,
-}
-
-/// The text or bytes of a term, and a name for where they came from.
-struct Source {
-    /// `<argument>`, `<standard input>` or the path of a file.
-    origin: String,
-    bytes: Vec<u8>,
 }
 
 impl InputArguments {
@@ -125,22 +118,8 @@ impl InputArguments {
                 bytes: term.clone().into_bytes(),
             });
         }
-        match &self.file {
-            Some(path) if path.as_os_str() != STANDARD_STREAM => {
-                let origin = path.display().to_string();
-                match std::fs::read(path) {
-                    Ok(bytes) => Ok(Source { origin, bytes }),
-                    Err(error) => Err(Error::Read { origin, error }),
-                }
-            }
-            _ => {
-                let mut bytes = Vec::new();
-                match input.read_to_end(&mut bytes) {
-                    Ok(_) => Ok(Source { origin: "<standard input>".to_owned(), bytes }),
-                    Err(error) => Err(Error::Read { origin: "standard input".to_owned(), error }),
-                }
-            }
-        }
+        let standard = Path::new(STANDARD_STREAM);
+        read_source(self.file.as_deref().unwrap_or(standard), input)
     }
 }
 

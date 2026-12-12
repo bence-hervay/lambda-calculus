@@ -53,6 +53,35 @@ impl Streams<'_> {
     }
 }
 
+/// Bytes that were read, and a name for where they came from.
+pub struct Source {
+    /// `<argument>`, `<standard input>` or the path of a file, as messages
+    /// name it.
+    pub origin: String,
+    /// What was read.
+    pub bytes: Vec<u8>,
+}
+
+/// Reads the whole file at `path`, or standard input for `-`.
+///
+/// # Errors
+///
+/// Fails if it cannot be read, naming it.
+pub fn read_source(path: &Path, input: &mut dyn Read) -> Result<Source, Error> {
+    if path.as_os_str() != STANDARD_STREAM {
+        let origin = path.display().to_string();
+        return match std::fs::read(path) {
+            Ok(bytes) => Ok(Source { origin, bytes }),
+            Err(error) => Err(Error::Read { origin, error }),
+        };
+    }
+    let mut bytes = Vec::new();
+    match input.read_to_end(&mut bytes) {
+        Ok(_) => Ok(Source { origin: "<standard input>".to_owned(), bytes }),
+        Err(error) => Err(Error::Read { origin: "standard input".to_owned(), error }),
+    }
+}
+
 /// Writes a note on the error stream of a run.
 pub fn write_note(error: &mut dyn Write, note: fmt::Arguments<'_>) {
     // If the error stream is gone there is nobody left to tell.

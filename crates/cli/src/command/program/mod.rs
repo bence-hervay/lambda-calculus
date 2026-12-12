@@ -15,7 +15,7 @@ mod term;
 
 use std::fmt;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use clap::{Args, Subcommand};
@@ -28,7 +28,7 @@ use crate::choice::choice;
 use crate::error::Error;
 use crate::help::wrap;
 use crate::status::ExitStatus;
-use crate::stream::{STANDARD_STREAM, Streams};
+use crate::stream::{Source, Streams, read_source};
 
 /// What `lambda program --help` says the command is for.
 #[must_use]
@@ -110,7 +110,7 @@ impl ProgramArguments {
     ///
     /// Fails if it cannot be read, is not UTF-8 text, or is no program.
     fn read<N: Arithmetic>(&self, input: &mut dyn Read) -> Result<NamedProgram<N>, Error> {
-        let (origin, bytes) = read_bytes(&self.file, input)?;
+        let Source { origin, bytes } = read_source(&self.file, input)?;
         let text = match String::from_utf8(bytes) {
             Ok(text) => text,
             Err(error) => {
@@ -126,23 +126,6 @@ impl ProgramArguments {
                     .into())
             }
         }
-    }
-}
-
-/// Reads the whole file at `path`, or standard input for `-`, with a name
-/// for where the bytes came from.
-fn read_bytes(path: &Path, input: &mut dyn Read) -> Result<(String, Vec<u8>), Error> {
-    if path.as_os_str() != STANDARD_STREAM {
-        let origin = path.display().to_string();
-        return match std::fs::read(path) {
-            Ok(bytes) => Ok((origin, bytes)),
-            Err(error) => Err(Error::Read { origin, error }),
-        };
-    }
-    let mut bytes = Vec::new();
-    match input.read_to_end(&mut bytes) {
-        Ok(_) => Ok(("<standard input>".to_owned(), bytes)),
-        Err(error) => Err(Error::Read { origin: "standard input".to_owned(), error }),
     }
 }
 
