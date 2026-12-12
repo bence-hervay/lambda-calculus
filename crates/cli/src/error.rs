@@ -1,0 +1,570 @@
+//! Everything the command can fail with, and how a failure is told.
+//!
+//! One [`Error`] serves the whole crate. The errors of the lower crates
+//! convert into it, so the commands use `?` throughout, and it knows two
+//! things about each failure: the [`ExitStatus`] the process ends with, and
+//! the message a person reads. The message says what was asked for and what
+//! stood in the way; where the failure is in the text of a term it shows
+//! the line and marks the place:
+//!
+//! ```text
+//! error: <argument>:1:7: unbound variable `y`
+//! λx. x y
+//!       ^
+//! ```
+
+use std::fmt;
+use std::io;
+
+use lambda_corpus::external::pairs::PairsError;
+use lambda_corpus::text::ReadError;
+use lambda_diagram::{BitmapError, ExportError, LayoutError};
+use lambda_library::cost::CostError;
+use lambda_syntax::blc::{DecodeError, EncodingTooLong, InvalidBitCharacter};
+use lambda_syntax::{SyntaxError, TextTooLong};
+
+use crate::report::Value;
+use crate::status::ExitStatus;
+
+/// A failure of the command.
+#[derive(Debug)]
+pub enum Error {
+    /// The options do not fit together, in a way that only shows once
+    /// their values are known.
+    Usage(String),
+    /// The text of a term could not be read from where it was said to be.
+    Read {
+        /// Where the text was to come from: a path, or standard input.
+        origin: String,
+        /// What went wrong.
+        error: io::Error,
+    },
+    /// A file or directory could not be created or written.
+    Write {
+        /// The path.
+        target: String,
+        /// What went wrong.
+        error: io::Error,
+    },
+    /// Writing the output failed part of the way.
+    Output(io::Error),
+    /// A term in a text format was given as bytes that are not UTF-8.
+    NotText {
+        /// Where the bytes came from.
+        origin: String,
+        /// The offset of the first byte that is not text.
+        offset: usize,
+    },
+    /// A term was refused where it was read, and the text it was read from
+    /// is at hand to show the place.
+    Source(Box<InSource>),
+    /// A term was refused by lambda-syntax: it does not parse or decode, or
+    /// its text or encoding is longer than a limit.
+    Syntax(lambda_syntax::Error),
+    /// A term has no diagram within the limits, or the picture could not
+    /// be written.
+    Diagram(lambda_diagram::Error),
+    /// One picture of a sequence failed.
+    Frame {
+        /// The number of the frame, counted from zero.
+        frame: usize,
+        /// What went wrong with it.
+        error: Box<Self>,
+    },
+    /// The term is outside what the specification is run on.
+    SpecificationRefused {
+        /// What the term has too many of: `nodes`, `free variables`.
+        what: &'static str,
+        /// How many it has.
+        actual: u64,
+        /// The most the specification is run on.
+        limit: u64,
+    },
+    /// The specification gave up because the term grew.
+    SpecificationOutgrown {
+        /// The beta-steps performed before the term became too large.
+        beta_steps: u64,
+        /// The number of nodes the term has grown to.
+        nodes: u64,
+        /// The most the specification is run on.
+        limit: u64,
+    },
+    /// The specification could not be started.
+    SpecificationUnavailable(io::Error),
+    /// No component of the standard library has this name.
+    UnknownComponent(String),
+    /// No suite of the corpus has this name.
+    UnknownSuite {
+        /// The name that was given.
+        given: String,
+        /// The names of the suites there are.
+        known: Vec<&'static str>,
+    },
+    /// The cost table of the library could not be measured.
+    Cost(CostError),
+    /// A hand-written collection of the corpus is malformed.
+    CorpusText {
+        /// The name of the collection.
+        suite: &'static str,
+        /// The problem, shown in its line.
+        rendered: String,
+    },
+    /// A line of an external suite of the corpus is malformed.
+    CorpusPairs(PairsError),
+    /// A case of the corpus does not decode into terms.
+    CorpusCase(lambda_corpus::DecodeError),
+}
+
+/// A refusal by lambda-syntax together with the text it is about.
+#[derive(Debug)]
+pub struct InSource {
+    /// Where the text came from: `<argument>`, `<standard input>` or a path.
+    pub origin: String,
+    /// The text, if the term was given as text.
+    pub text: Option<String>,
+    /// What is wrong with it.
+    pub error: lambda_syntax::Error,
+    /// The byte of the text at which a problem counted in bits lies, if
+    /// that was worked out.
+    pub offset: Option<usize>,
+}
+
+impl Error {
+    /// A usage error with the given message.
+    #[must_use]
+    pub fn usage(message: impl Into<String>) -> Self {
+        Self::Usage(message.into())
+    }
+
+    /// The status the process ends with after this failure.
+    #[must_use]
+    pub fn status(&self) -> ExitStatus {
+        match self {
+            Self::Usage(_) => ExitStatus::Usage,
+            Self::Read { .. }
+            | Self::Write { .. }
+            | Self::Output(_)
+            | Self::SpecificationUnavailable(_) => ExitStatus::InputOutput,
+            Self::NotText { .. }
+            | Self::Source(_)
+            | Self::Syntax(_)
+            | Self::SpecificationRefused { .. }
+            | Self::UnknownComponent(_)
+            | Self::UnknownSuite { .. } => ExitStatus::Refused,
+            Self::Diagram(error) => match error {
+                lambda_diagram::Error::Export(ExportError::Io(_)) => ExitStatus::InputOutput,
+                lambda_diagram::Error::Layout(_)
+                | lambda_diagram::Error::Bitmap(_)
+                | lambda_diagram::Error::Export(
+                    ExportError::EmptyImage { .. } | ExportError::TooLargeForFormat { .. },
+                ) => ExitStatus::Refused,
+            },
+            Self::Frame { error, .. } => error.status(),
+            Self::SpecificationOutgrown { .. } => ExitStatus::Unfinished,
+            Self::Cost(_)
+            | Self::CorpusText { .. }
+            | Self::CorpusPairs(_)
+            | Self::CorpusCase(_) => ExitStatus::CheckFailed,
+        }
+    }
+
+    /// Whether the failure is that whoever reads the output has stopped
+    /// reading, as `head` does. That is no news to them: nothing is said.
+    #[must_use]
+    pub fn is_closed_pipe(&self) -> bool {
+        match self {
+            Self::Output(error) => error.kind() == io::ErrorKind::BrokenPipe,
+            Self::Diagram(lambda_diagram::Error::Export(ExportError::Io(error))) => {
+                error.kind() == io::ErrorKind::BrokenPipe
+            }
+            Self::Frame { error, .. } => error.is_closed_pipe(),
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Usage(message) => formatter.write_str(message),
+            Self::Read { origin, error } => write!(formatter, "cannot read {origin}: {error}"),
+            Self::Write { target, error } => write!(formatter, "cannot write {target}: {error}"),
+            Self::Output(error) => write!(formatter, "cannot write the output: {error}"),
+            Self::NotText { origin, offset } => {
+                write!(formatter, "{origin}: the term is not UTF-8 text at byte {offset}")
+            }
+            Self::Source(refusal) => refusal.fmt(formatter),
+            Self::Syntax(error) => write_syntax(formatter, error),
+            Self::Diagram(error) => write_diagram(formatter, error),
+            Self::Frame { frame, error } => write!(formatter, "frame {frame}: {error}"),
+            Self::SpecificationRefused { what, actual, limit } => write!(
+                formatter,
+                "the term has {actual} {what}, and the specification is run on at most {limit}; \
+                 the other engines have no such bound"
+            ),
+            Self::SpecificationOutgrown { beta_steps, nodes, limit } => write!(
+                formatter,
+                "the specification stopped after {beta_steps} beta-steps: the term has grown to \
+                 {nodes} nodes, and the specification is run on at most {limit}"
+            ),
+            Self::SpecificationUnavailable(error) => {
+                write!(formatter, "cannot start the specification: {error}")
+            }
+            Self::UnknownComponent(name) => write!(
+                formatter,
+                "the standard library has no component `{name}`; `lambda library list` shows them"
+            ),
+            Self::UnknownSuite { given, known } => {
+                write!(formatter, "the corpus has no suite `{given}`: expected ")?;
+                write_alternatives(formatter, known)
+            }
+            Self::Cost(error) => write!(formatter, "the cost table could not be measured: {error}"),
+            Self::CorpusText { suite, rendered } => {
+                write!(formatter, "the corpus is damaged: {suite}:{rendered}")
+            }
+            Self::CorpusPairs(error) => write!(formatter, "the corpus is damaged: {error}"),
+            Self::CorpusCase(error) => write!(formatter, "the corpus is damaged: {error}"),
+        }
+    }
+}
+
+impl fmt::Display for InSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { origin, text, error, offset } = self;
+        write!(formatter, "{origin}:")?;
+        match (error, text) {
+            // The location, the message and the line, as the parser shows them.
+            (lambda_syntax::Error::Syntax(error), Some(text)) => {
+                formatter.write_str(&error.render(text))
+            }
+            (lambda_syntax::Error::InvalidBitCharacter(error), Some(text)) => {
+                formatter.write_str(&error.render(text))
+            }
+            // The decoder counts in bits; the place is shown where the bit
+            // is written.
+            (lambda_syntax::Error::Decode(error), Some(text)) => match offset {
+                Some(offset) => {
+                    let span = span_of_bit(*offset);
+                    write!(formatter, "{}: {error}\n{}", span.location(text), span.excerpt(text))
+                }
+                None => write!(formatter, " {error}"),
+            },
+            (error, _) => {
+                formatter.write_str(" ")?;
+                write_syntax(formatter, error)
+            }
+        }
+    }
+}
+
+/// The span of the one-byte character at a byte offset of a text.
+fn span_of_bit(offset: usize) -> lambda_syntax::Span {
+    // A span holds positions below 4 GiB; a bit further into a text than
+    // that is shown at the last position a span can hold.
+    let start = u32::try_from(offset).unwrap_or(u32::MAX - 1);
+    lambda_syntax::Span::new(start, start.saturating_add(1))
+}
+
+/// Writes an error of lambda-syntax, naming the option that moves a limit.
+fn write_syntax(formatter: &mut fmt::Formatter<'_>, error: &lambda_syntax::Error) -> fmt::Result {
+    match error {
+        lambda_syntax::Error::TextTooLong(error) => {
+            write!(formatter, "{error}; --text-limit sets the limit")
+        }
+        lambda_syntax::Error::EncodingTooLong(error) => {
+            write!(formatter, "{error}; --bit-limit sets the limit")
+        }
+        other => fmt::Display::fmt(other, formatter),
+    }
+}
+
+/// Writes an error of lambda-diagram. A term is "the term" here, where
+/// lambda-diagram names it by its handle in the store, and a limit comes
+/// with the option that moves it.
+fn write_diagram(formatter: &mut fmt::Formatter<'_>, error: &lambda_diagram::Error) -> fmt::Result {
+    match error {
+        lambda_diagram::Error::Layout(LayoutError::TooManySegments { extent, limit, .. }) => {
+            write!(
+                formatter,
+                "the diagram consists of {} segments, more than the limit of {limit}; \
+                 --segment-limit sets the limit",
+                Value::saturating(extent.segments)
+            )
+        }
+        lambda_diagram::Error::Layout(LayoutError::TooLarge { extent, style, .. }) => write!(
+            formatter,
+            "the diagram is {} pixels wide and {} pixels high, \
+             larger than a diagram of the {style} style can be",
+            Value::saturating(extent.width),
+            extent.height
+        ),
+        lambda_diagram::Error::Layout(LayoutError::OutOfMemory { extent, .. }) => write!(
+            formatter,
+            "the diagram consists of {} segments, more than there is memory for",
+            Value::saturating(extent.segments)
+        ),
+        lambda_diagram::Error::Bitmap(error @ BitmapError::TooManyPixels { .. }) => {
+            write!(formatter, "{error}; --pixel-limit sets the limit")
+        }
+        lambda_diagram::Error::Export(ExportError::Io(error)) => {
+            write!(formatter, "cannot write the picture: {error}")
+        }
+        other => fmt::Display::fmt(other, formatter),
+    }
+}
+
+/// Writes `a, b or c`.
+fn write_alternatives(formatter: &mut fmt::Formatter<'_>, names: &[&str]) -> fmt::Result {
+    for (position, name) in names.iter().enumerate() {
+        let separator = match position {
+            0 => "",
+            last if last + 1 == names.len() => " or ",
+            _ => ", ",
+        };
+        write!(formatter, "{separator}{name}")?;
+    }
+    Ok(())
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read { error, .. }
+            | Self::Write { error, .. }
+            | Self::Output(error)
+            | Self::SpecificationUnavailable(error) => Some(error),
+            Self::Frame { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// An input/output error that carries no name is one of the output: files
+/// are opened, and their failures named, in one place.
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Output(error)
+    }
+}
+
+impl From<lambda_syntax::Error> for Error {
+    fn from(error: lambda_syntax::Error) -> Self {
+        Self::Syntax(error)
+    }
+}
+
+impl From<SyntaxError> for Error {
+    fn from(error: SyntaxError) -> Self {
+        Self::Syntax(error.into())
+    }
+}
+
+impl From<InvalidBitCharacter> for Error {
+    fn from(error: InvalidBitCharacter) -> Self {
+        Self::Syntax(error.into())
+    }
+}
+
+impl From<DecodeError> for Error {
+    fn from(error: DecodeError) -> Self {
+        Self::Syntax(error.into())
+    }
+}
+
+impl From<TextTooLong> for Error {
+    fn from(error: TextTooLong) -> Self {
+        Self::Syntax(error.into())
+    }
+}
+
+impl From<EncodingTooLong> for Error {
+    fn from(error: EncodingTooLong) -> Self {
+        Self::Syntax(error.into())
+    }
+}
+
+impl From<lambda_diagram::Error> for Error {
+    fn from(error: lambda_diagram::Error) -> Self {
+        Self::Diagram(error)
+    }
+}
+
+impl From<LayoutError> for Error {
+    fn from(error: LayoutError) -> Self {
+        Self::Diagram(error.into())
+    }
+}
+
+impl From<BitmapError> for Error {
+    fn from(error: BitmapError) -> Self {
+        Self::Diagram(error.into())
+    }
+}
+
+impl From<ExportError> for Error {
+    fn from(error: ExportError) -> Self {
+        Self::Diagram(error.into())
+    }
+}
+
+impl From<CostError> for Error {
+    fn from(error: CostError) -> Self {
+        Self::Cost(error)
+    }
+}
+
+impl From<PairsError> for Error {
+    fn from(error: PairsError) -> Self {
+        Self::CorpusPairs(error)
+    }
+}
+
+impl From<lambda_corpus::DecodeError> for Error {
+    fn from(error: lambda_corpus::DecodeError) -> Self {
+        Self::CorpusCase(error)
+    }
+}
+
+impl Error {
+    /// A hand-written collection of the corpus that does not read.
+    #[must_use]
+    pub fn corpus_text(suite: &'static str, source: &str, error: &ReadError) -> Self {
+        Self::CorpusText { suite, rendered: error.render(source) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lambda_diagram::{Dimensions, Extent, Height, PixelLimit, SegmentLimit, Style, Width};
+    use lambda_syntax::blc::{BitLimit, Bits};
+    use lambda_syntax::{TextLength, TextLimit, named};
+    use lambda_term::{Index, TermStore};
+
+    use super::*;
+
+    #[test]
+    fn a_syntax_error_is_shown_in_its_line() {
+        let text = "λx. x y";
+        let error = named::parse(text, &mut TermStore::new()).unwrap_err();
+        let refusal = Error::Source(Box::new(InSource {
+            origin: "<argument>".to_owned(),
+            text: Some(text.to_owned()),
+            error: error.clone().into(),
+            offset: None,
+        }));
+        assert_eq!(refusal.to_string(), "<argument>:1:7: unbound variable `y`\nλx. x y\n      ^");
+        assert_eq!(refusal.status(), ExitStatus::Refused);
+        // Without the text there is only the position in bytes.
+        assert_eq!(Error::from(error).to_string(), "unbound variable `y` at bytes 7..8");
+    }
+
+    #[test]
+    fn a_character_that_is_no_bit_is_shown_in_its_line() {
+        let text = "0010\n01x0";
+        let error = Bits::from_text(text).unwrap_err();
+        let refusal = Error::Source(Box::new(InSource {
+            origin: "bits.txt".to_owned(),
+            text: Some(text.to_owned()),
+            error: error.into(),
+            offset: None,
+        }));
+        assert_eq!(refusal.to_string(), "bits.txt:2:3: expected `0` or `1`, found 'x'\n01x0\n  ^");
+    }
+
+    #[test]
+    fn a_limit_error_names_the_option_that_moves_the_limit() {
+        let text = TextTooLong { length: TextLength::Exactly(9), limit: TextLimit::bytes(8) };
+        assert_eq!(
+            Error::from(text).to_string(),
+            "the text of the term is 9 bytes long, more than the limit of 8; \
+             --text-limit sets the limit"
+        );
+        let encoding = EncodingTooLong { length: 9, limit: BitLimit::bits(8) };
+        assert!(Error::from(encoding).to_string().ends_with("; --bit-limit sets the limit"));
+        assert_eq!(Error::from(encoding).status(), ExitStatus::Refused);
+
+        let dimensions = Dimensions::new(Width::new(11), Height::new(9));
+        let pixels = BitmapError::TooManyPixels { dimensions, limit: PixelLimit::pixels(98) };
+        assert_eq!(
+            Error::from(pixels).to_string(),
+            "a bitmap of 11 × 9 pixels, 99 in all, was asked for, more than the limit of 98; \
+             --pixel-limit sets the limit"
+        );
+    }
+
+    #[test]
+    fn a_layout_error_speaks_of_the_term_and_not_of_its_handle() {
+        let term = TermStore::new().var(Index::ZERO);
+        let extent = Extent { width: 11, height: 9, segments: 10 };
+        let segments =
+            LayoutError::TooManySegments { term, extent, limit: SegmentLimit::segments(9) };
+        assert_eq!(
+            Error::from(segments).to_string(),
+            "the diagram consists of 10 segments, more than the limit of 9; \
+             --segment-limit sets the limit"
+        );
+        let saturated = Extent { width: u64::MAX, height: 9, segments: u64::MAX };
+        let large = LayoutError::TooLarge { term, extent: saturated, style: Style::Standard };
+        assert_eq!(
+            Error::from(large).to_string(),
+            "the diagram is at least 18446744073709551615 pixels wide and 9 pixels high, \
+             larger than a diagram of the standard style can be"
+        );
+        assert_eq!(Error::from(large).status(), ExitStatus::Refused);
+    }
+
+    #[test]
+    fn input_and_output_failures_have_a_status_of_their_own() {
+        let missing = || io::Error::from(io::ErrorKind::NotFound);
+        let read = Error::Read { origin: "terms.txt".to_owned(), error: missing() };
+        assert!(read.to_string().starts_with("cannot read terms.txt: "));
+        assert_eq!(read.status(), ExitStatus::InputOutput);
+        let write = Error::Write { target: "out/term.txt".to_owned(), error: missing() };
+        assert!(write.to_string().starts_with("cannot write out/term.txt: "));
+        assert_eq!(write.status(), ExitStatus::InputOutput);
+        assert_eq!(Error::from(missing()).status(), ExitStatus::InputOutput);
+        let export = Error::from(lambda_diagram::Error::from(missing()));
+        assert_eq!(export.status(), ExitStatus::InputOutput);
+        assert!(export.to_string().starts_with("cannot write the picture: "));
+    }
+
+    #[test]
+    fn a_closed_pipe_is_recognised_wherever_it_surfaces() {
+        let closed = || io::Error::from(io::ErrorKind::BrokenPipe);
+        assert!(Error::from(closed()).is_closed_pipe());
+        assert!(Error::from(lambda_diagram::Error::from(closed())).is_closed_pipe());
+        let frame = Error::Frame { frame: 3, error: Box::new(Error::from(closed())) };
+        assert!(frame.is_closed_pipe());
+        assert!(!Error::from(io::Error::from(io::ErrorKind::StorageFull)).is_closed_pipe());
+        assert!(!Error::usage("no").is_closed_pipe());
+    }
+
+    #[test]
+    fn the_remaining_failures_say_what_was_expected() {
+        let suite = Error::UnknownSuite {
+            given: "numbers".to_owned(),
+            known: vec!["combinators", "booleans", "numerals"],
+        };
+        assert_eq!(
+            suite.to_string(),
+            "the corpus has no suite `numbers`: expected combinators, booleans or numerals"
+        );
+        assert_eq!(suite.status(), ExitStatus::Refused);
+        let component = Error::UnknownComponent("church_ad".to_owned());
+        assert_eq!(
+            component.to_string(),
+            "the standard library has no component `church_ad`; `lambda library list` shows them"
+        );
+        let frame = Error::Frame { frame: 3, error: Box::new(component) };
+        assert!(frame.to_string().starts_with("frame 3: the standard library"));
+        assert_eq!(frame.status(), ExitStatus::Refused);
+        assert_eq!(Error::usage("no").status(), ExitStatus::Usage);
+        let outgrown = Error::SpecificationOutgrown { beta_steps: 3, nodes: 2500, limit: 2000 };
+        assert_eq!(outgrown.status(), ExitStatus::Unfinished);
+        assert_eq!(
+            outgrown.to_string(),
+            "the specification stopped after 3 beta-steps: the term has grown to 2500 nodes, \
+             and the specification is run on at most 2000"
+        );
+    }
+}

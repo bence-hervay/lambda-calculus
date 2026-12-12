@@ -1,0 +1,153 @@
+//! `lambda diagram`: draw a term as a Tromp diagram.
+
+use std::path::{Path, PathBuf};
+
+use clap::Args;
+use lambda_term::{TermId, TermStore};
+
+use crate::error::Error;
+use crate::help::wrap;
+use crate::picture::{Extent, Painter, PictureArguments};
+use crate::report::{JsonWriter, Record, Value};
+use crate::status::ExitStatus;
+use crate::stream::{Destination, Streams};
+use crate::term::InputArguments;
+
+/// What `lambda diagram --help` says the command is for.
+#[must_use]
+pub fn description() -> String {
+    wrap(
+        "Draw a term as a Tromp diagram.\n\n\
+         An abstraction is a horizontal line, a variable a vertical line that hangs \
+         from the line of its binder, and an application a link between two variables. \
+         The picture goes to standard output as half blocks, which a terminal shows, or \
+         to a file (--output) in the format its name ends with: .png, .bmp, .pbm, .svg \
+         or .txt. --format names any format for either.\n\n\
+         A term is stored as a graph, and its diagram can be far larger than the term \
+         that was typed. --extent says how large it is without drawing it, at a cost \
+         that does not depend on the answer.",
+    )
+}
+
+/// The command line of `lambda diagram`.
+#[derive(Args, Debug)]
+#[command(after_help = "Example:\n\
+                  \x20\x20$ lambda diagram 'λf x. f (f x)'\n\
+                  \x20\x20▀█▀▀▀█▀▀▀▀▀\n\
+                  \x20\x20▀█▀▀▀█▀▀▀█▀\n\
+                  \x20\x20\x20█   █▀▀▀▀\n\
+                  \x20\x20\x20█▀▀▀▀\n\
+                  \x20\x20\x20▀")]
+pub struct Arguments {
+    /// Where the term comes from.
+    #[command(flatten)]
+    pub input: InputArguments,
+
+    /// How the picture is drawn.
+    #[command(flatten)]
+    pub picture: PictureArguments,
+
+    /// Write the picture to this file instead of standard output
+    #[arg(short, long, value_name = "PATH", help_heading = "Output")]
+    pub output: Option<PathBuf>,
+
+    /// Draw nothing: report the width, the height and the number of segments of the diagram
+    #[arg(
+        long,
+        conflicts_with_all = ["output", "format", "polarity", "scale", "compression"],
+        help_heading = "Output"
+    )]
+    pub extent: bool,
+
+    /// With --extent, report as JSON
+    #[arg(long, requires = "extent", help_heading = "Output")]
+    pub json: bool,
+}
+
+/// Carries out `lambda diagram`.
+///
+/// # Errors
+///
+/// Fails if the term cannot be read, if its diagram is larger than a
+/// limit or a file format allows, or if the picture cannot be written.
+pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
+    let output = arguments.output.as_deref();
+    // What is wrong with the options is said before anything is read.
+    let mut painter = painter(&arguments.picture, output)?;
+    let loaded = arguments.input.load(streams.input)?;
+    let store = &loaded.workspace.store;
+    if arguments.extent {
+        let record = extent_record(painter.extent(store, loaded.term));
+        if arguments.json {
+            record.write_json(&mut JsonWriter::new(&mut *streams.output))?;
+        } else {
+            record.write_text(streams.output, "")?;
+        }
+        return Ok(ExitStatus::Success);
+    }
+    draw(&mut painter, store, loaded.term, output, streams)?;
+    Ok(ExitStatus::Success)
+}
+
+/// A painter of pictures as `arguments` describe them, in the format
+/// they name or else the one the name of the file at `output` suggests.
+///
+/// # Errors
+///
+/// Fails if nothing says which format to write, or if an option is given
+/// that the format has no use for.
+pub fn painter(arguments: &PictureArguments, output: Option<&Path>) -> Result<Painter, Error> {
+    let format = arguments.format_for(output)?;
+    Ok(Painter::new(arguments.style, arguments.rendering(format)?))
+}
+
+/// Draws `term` and writes the picture to the file at `output`, or to the
+/// output stream if there is none.
+///
+/// # Errors
+///
+/// Fails, before the file is touched, if the diagram is larger than a
+/// limit or the file format allows, and fails if the picture cannot be
+/// written.
+pub fn draw(
+    painter: &mut Painter,
+    store: &TermStore,
+    term: TermId,
+    output: Option<&Path>,
+    streams: &mut Streams<'_>,
+) -> Result<(), Error> {
+    let picture = painter.draw(store, term)?;
+    let mut destination = Destination::open(output, streams.output)?;
+    picture.write(&mut destination)?;
+    destination.finish()
+}
+
+/// How large a diagram is, as a report: its width and height in pixels
+/// and the number of its segments. A number too large to count is given
+/// as a lower bound.
+#[must_use]
+pub fn extent_record(extent: Extent) -> Record {
+    let Extent { width, height, segments } = extent;
+    Record::new()
+        .with("width", Value::saturating(width))
+        .with("height", Value::saturating(height))
+        .with("segments", Value::saturating(segments))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_extent_is_reported_with_lower_bounds_where_it_saturates() {
+        let record = extent_record(Extent { width: 13, height: u64::MAX, segments: 7 });
+        assert_eq!(
+            record.fields(),
+            [
+                ("width".to_owned(), Value::Count(13)),
+                ("height".to_owned(), Value::AtLeast(u64::MAX)),
+                ("segments".to_owned(), Value::Count(7)),
+            ]
+        );
+    }
+}

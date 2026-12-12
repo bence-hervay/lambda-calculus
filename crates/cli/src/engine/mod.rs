@@ -1,0 +1,326 @@
+//! Choosing an engine and running it.
+//!
+//! `lambda-reduce` has three engines with three interfaces. This module
+//! gives the commands one: a [`Task`] names an engine by its [`Selection`]
+//! and a [`Fuel`], and [reducing](Task::reduce) with it returns a [`Run`];
+//! a [`Watch`] is shown the term the reduction has reached every so many
+//! beta-steps, which is what traces and frames are made of. All calls into
+//! `lambda-reduce` are made here, so a change to its signatures is a
+//! change to this module alone.
+//!
+//! | file               | what it does                                          |
+//! |--------------------|-------------------------------------------------------|
+//! | `strategy.rs`      | names for the strategies, until `lambda-reduce` has them |
+//! | `observe.rs`       | looking at a reduction while it runs                  |
+//! | `metrics.rs`       | what a run cost, whichever engine ran it              |
+//! | `machine.rs`       | the machine, run in slices and decoded in between     |
+//! | `stepper.rs`       | the stepper, one strategy at a time                   |
+//! | `specification.rs` | the specification, on small terms, on a stack of its own |
+
+mod machine;
+mod metrics;
+mod observe;
+mod specification;
+mod stepper;
+mod strategy;
+
+use clap::Args;
+use lambda_reduce::Strategy;
+pub use lambda_reduce::{Fuel, Outcome};
+use lambda_term::option::named_option;
+use lambda_term::{TermId, TermStore};
+
+pub use self::metrics::{Metrics, SpecificationMetrics};
+pub use self::observe::{Interval, Observation, Observer, Watch};
+pub use self::strategy::StrategyName;
+use crate::choice::choice;
+use crate::error::Error;
+use crate::help::with_default_among;
+use crate::limit::Limit;
+use crate::report::{Record, Value};
+
+/// An engine of `lambda-reduce`, as the command line names it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Engine {
+    /// The fast engine: call by need, with sharing, to full normal form.
+    Machine,
+    /// One beta-step at a time in the order of a strategy; every
+    /// intermediate term is a term of its own.
+    Stepper,
+    /// The textbook definition on trees, in normal order; for small terms.
+    Specification,
+}
+
+named_option! {
+    Engine: "engine" {
+        Machine => "machine",
+        Stepper => "stepper",
+        Specification => "specification",
+    }
+}
+
+impl Engine {
+    /// The fuel a run gets when the user names none: finite, so that a
+    /// term without a normal form comes back, and in proportion to what a
+    /// beta-step of the engine costs.
+    ///
+    /// The numbers are set by the worst case that is easy to type, a term
+    /// that grows at every step, `(λx. x x x) (λx. x x x)`: on it the
+    /// machine takes about a second and 70 MB for a million steps, and the
+    /// stepper, whose every step walks the term down to the redex, three
+    /// seconds for ten thousand. The specification copies the whole tree
+    /// at every step and is kept to small terms anyway.
+    #[must_use]
+    pub const fn default_fuel(self) -> Fuel {
+        match self {
+            Self::Machine => Fuel::steps(1_000_000),
+            Self::Stepper | Self::Specification => Fuel::steps(10_000),
+        }
+    }
+
+    /// The default fuel of every engine, as a help text states it:
+    /// `1000000 for the machine, 10000 for the stepper, …`.
+    #[must_use]
+    pub fn default_fuels() -> String {
+        let defaults: Vec<String> = Self::ALL
+            .iter()
+            .map(|engine| format!("{} for the {engine}", engine.default_fuel().get()))
+            .collect();
+        defaults.join(", ")
+    }
+}
+
+/// The strategy of the stepper when none is asked for: the one that
+/// arrives at the normal form whenever there is one.
+const DEFAULT_STRATEGY: Strategy = Strategy::NormalOrder;
+
+/// Which engine reduces: the same options on every subcommand that runs a
+/// reduction.
+#[derive(Args, Clone, Debug)]
+#[command(next_help_heading = "Reduction")]
+pub struct EngineArguments {
+    /// The engine that reduces the term
+    #[arg(
+        short,
+        long,
+        value_name = "ENGINE",
+        default_value_t = Engine::Machine,
+        value_parser = choice::<Engine>(Engine::NAMES)
+    )]
+    pub engine: Engine,
+
+    /// The order in which the stepper contracts redexes.
+    #[arg(
+        short,
+        long,
+        value_name = "STRATEGY",
+        help = with_default_among(
+            "The order in which the stepper contracts redexes",
+            StrategyName::from(DEFAULT_STRATEGY),
+            StrategyName::NAMES
+        ),
+        hide_possible_values = true,
+        value_parser = choice::<StrategyName>(StrategyName::NAMES)
+    )]
+    pub strategy: Option<StrategyName>,
+}
+
+impl EngineArguments {
+    /// The engine these arguments choose.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a strategy is given for an engine that has only one.
+    pub fn selection(&self) -> Result<Selection, Error> {
+        match (self.engine, self.strategy) {
+            (Engine::Machine, None) => Ok(Selection::Machine),
+            (Engine::Specification, None) => Ok(Selection::Specification),
+            (Engine::Stepper, strategy) => {
+                Ok(Selection::Stepper(strategy.map_or(DEFAULT_STRATEGY, Strategy::from)))
+            }
+            (engine @ (Engine::Machine | Engine::Specification), Some(strategy)) => {
+                Err(Error::usage(format!(
+                    "--strategy {strategy} is for the stepper, and the engine is the {engine}, \
+                     which has one order of its own; add `--engine {}`",
+                    Engine::Stepper
+                )))
+            }
+        }
+    }
+}
+
+/// An engine with everything that decides how it reduces.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Selection {
+    /// The machine, with its default configuration.
+    Machine,
+    /// The stepper, following this strategy.
+    Stepper(Strategy),
+    /// The specification.
+    Specification,
+}
+
+impl Selection {
+    /// Every way to reduce a term there is: the machine, the stepper with
+    /// each strategy, and the specification.
+    #[must_use]
+    pub fn all() -> Vec<Self> {
+        let steppers = Strategy::ALL.into_iter().map(Self::Stepper);
+        [Self::Machine].into_iter().chain(steppers).chain([Self::Specification]).collect()
+    }
+
+    /// The engine.
+    #[must_use]
+    pub const fn engine(self) -> Engine {
+        match self {
+            Self::Machine => Engine::Machine,
+            Self::Stepper(_) => Engine::Stepper,
+            Self::Specification => Engine::Specification,
+        }
+    }
+
+    /// The strategy, if the engine is the stepper.
+    #[must_use]
+    pub fn strategy(self) -> Option<StrategyName> {
+        match self {
+            Self::Stepper(strategy) => Some(strategy.into()),
+            Self::Machine | Self::Specification => None,
+        }
+    }
+
+    /// Whether a run that finishes has arrived at the beta-normal form.
+    /// The stepper's weak strategies stop earlier.
+    #[must_use]
+    pub const fn reaches_normal_forms(self) -> bool {
+        match self {
+            Self::Machine | Self::Specification => true,
+            Self::Stepper(strategy) => strategy.reduces_everywhere(),
+        }
+    }
+
+    /// The fuel a run gets when the user names none: that of the
+    /// [engine](Engine::default_fuel).
+    #[must_use]
+    pub const fn default_fuel(self) -> Fuel {
+        self.engine().default_fuel()
+    }
+}
+
+/// The engine and, for the stepper, its strategy: `machine`,
+/// `stepper normal-order`.
+impl std::fmt::Display for Selection {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.strategy() {
+            Some(strategy) => write!(formatter, "{} {strategy}", self.engine()),
+            None => self.engine().fmt(formatter),
+        }
+    }
+}
+
+/// The fuel a limit of the command line stands for.
+#[must_use]
+pub const fn fuel(limit: Limit) -> Fuel {
+    Fuel::steps(limit.get())
+}
+
+/// The limit of the command line a fuel stands for.
+#[must_use]
+pub const fn fuel_limit(fuel: Fuel) -> Limit {
+    Limit::of(fuel.get())
+}
+
+/// The name of an outcome: `finished` or `out-of-fuel`.
+#[must_use]
+pub const fn outcome_name(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Finished => "finished",
+        Outcome::OutOfFuel => "out-of-fuel",
+    }
+}
+
+/// What a run arrived at and what it cost.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Run {
+    /// The term the run arrived at: its result if it finished, and
+    /// otherwise the term as it stood when the fuel ran out.
+    pub term: TermId,
+    /// How the run ended.
+    pub outcome: Outcome,
+    /// What the run cost.
+    pub metrics: Metrics,
+}
+
+/// What a run is asked to do: which engine reduces, and for how long.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Task {
+    /// The engine, and its strategy if it has one.
+    pub selection: Selection,
+    /// The most beta-steps the run may take.
+    pub fuel: Fuel,
+}
+
+impl Task {
+    /// The task of reducing with `selection`, with the fuel that was asked
+    /// for or else the [default](Engine::default_fuel) of the engine.
+    #[must_use]
+    pub fn new(selection: Selection, asked: Option<Limit>) -> Self {
+        Self { selection, fuel: asked.map_or(selection.default_fuel(), fuel) }
+    }
+
+    /// Reduces `term` until the engine has nothing left to do or the fuel
+    /// is used up, showing `watch` the terms on the way.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the observer does, and if the term is outside what the
+    /// specification is run on or grows out of it.
+    pub fn reduce(
+        &self,
+        store: &mut TermStore,
+        term: TermId,
+        watch: Option<Watch<'_>>,
+    ) -> Result<Run, Error> {
+        match self.selection {
+            Selection::Machine => machine::run(store, term, self.fuel, watch),
+            Selection::Stepper(strategy) => stepper::run(store, term, strategy, self.fuel, watch),
+            Selection::Specification => specification::run(store, term, self.fuel, watch),
+        }
+    }
+
+    /// The task as a report: the engine, its strategy if it has one, and
+    /// the fuel. Unlimited fuel is reported as `unlimited`, which is the
+    /// word text has for it and nothing at all in JSON.
+    #[must_use]
+    pub fn record(&self, unlimited: Value) -> Record {
+        let mut record = Record::new().with("engine", Value::text(self.selection.engine().name()));
+        if let Some(strategy) = self.selection.strategy() {
+            record.push("strategy", Value::text(strategy.name()));
+        }
+        record.with(
+            "fuel",
+            match fuel_limit(self.fuel) {
+                Limit::AtMost(steps) => Value::Count(steps),
+                Limit::Unlimited => unlimited,
+            },
+        )
+    }
+}
+
+/// The beta-steps a slice of a watched run may take: up to the next look,
+/// and no more than are left.
+fn slice(every: Interval, remaining: Fuel) -> Fuel {
+    Fuel::steps(every.get().min(remaining.get()))
+}
+
+/// The fuel that is left after `taken` beta-steps. Unlimited fuel stays
+/// unlimited.
+fn remaining_after(remaining: Fuel, taken: u64) -> Fuel {
+    if remaining == Fuel::UNLIMITED {
+        remaining
+    } else {
+        Fuel::steps(remaining.get().saturating_sub(taken))
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,23 @@
+//! The subcommands, one directory each.
+//!
+//! A subcommand is an `Arguments` struct, which is its command line, and a
+//! `run` function, which carries it out on the streams it is given and
+//! says how the process should exit.
+//!
+//! | directory  | command          | what it does                                         |
+//! |------------|------------------|------------------------------------------------------|
+//! | `convert`  | `lambda convert` | one format to another                                |
+//! | `reduce`   | `lambda reduce`  | reduction, with metrics and a trace                  |
+//! | `diagram`  | `lambda diagram` | one picture of one term                              |
+//! | `frames`   | `lambda frames`  | one picture per step of a reduction                  |
+//! | `measure`  | `lambda measure` | sizes of a term, and costs of reducing it            |
+//! | `library`  | `lambda library` | the catalogue, a component, the cost table           |
+//! | `corpus`   | `lambda corpus`  | the suites, and an engine checked against them       |
+
+pub mod convert;
+pub mod corpus;
+pub mod diagram;
+pub mod frames;
+pub mod library;
+pub mod measure;
+pub mod reduce;
