@@ -166,11 +166,15 @@ cargo fmt --all
   every commit.
 * The cost table in `crates/library/src/cost/table.md` pins the machine's
   beta-step, instruction and thunk counts. A change to `lambda-reduce` is
-  also checked with `cargo test -p lambda-library cost`. If the counts moved
+  also checked with `cargo test -p lambda-library`: the cost tables pin its
+  counts of work, and the laws of memory what it keeps alive. If the counts moved
   on purpose, regenerate the table with
   `cargo run -p lambda-library --example cost_table > crates/library/src/cost/table.md`
   and say why in the commit message.
-  `normal_order.md` beside it holds the counts of normal-order reduction,
+  `components/model/transformer/parts.md` says where the beta-steps of a
+  transformer's forward pass go, part by part, and is regenerated the same
+  way (`cost_table model-parts`).
+  `normal_order.md` beside the cost table holds the counts of normal-order reduction,
   which belong to the definitions and not to an engine: no change to
   `lambda-reduce` may move it, and it is regenerated only when a
   definition changes.

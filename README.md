@@ -213,7 +213,7 @@ The component library holds closed lambda terms with types, in families:
 | `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product over naturals, integers and fixed point; tries, tables keyed by binary numerals |
 | `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
 | `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict; statements with sequence, `if` and `while`; blocks that can be left early; stores of variables; a small imperative language over them, compiled to one term and checked against a native interpreter |
-| `model`     | the parts of a transformer: embedding through a trie, linear maps, rectifier, residual sum, unembedding by argmax; one head of attention with a hard or a normalised rule of selection |
+| `model`     | a transformer as one term: embedding through a trie, linear maps, rectifier, residual sums, unembedding by argmax; heads of attention with a hard or a normalised rule; a model of any number of blocks whose weights are one value, and two with weights written by hand (reversal, indirection) |
 
 Each component is defined in a `.lam` file next to a native reference it is
 tested against, and its cost is stated as a law that the tests hold: adding
@@ -227,6 +227,22 @@ the same way: a strict loop keeps 24 objects alive however long it runs, and
 the lazy one a number that grows with its rounds. `lambda library laws` lists
 them all, group by group, with the sharing pairs that pin the work the
 machine still repeats.
+
+The model family is where the library was heading: a transformer, weights
+included, is one closed lambda term from token ids to token ids.
+
+```sh
+cargo run -q -p lambda-library --example model_term -- reversal 3 1 2 0 > applied.blc
+lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 27,296 beta-steps
+cargo run -q -p lambda-library --example model_term -- reversal > model.blc
+lambda diagram --from blc --file model.blc --output model.png
+```
+
+The reversing model is 4,461 nodes as a tree and 37,694 bits of binary lambda
+calculus. It has no softmax and no layer norm: attention selects with an
+argmax, or with positive parts normalised by their sum, so that every number
+is an exact fixed-point integer and the term agrees with a native forward
+pass on every input.
 
 ## Benchmarks
 
