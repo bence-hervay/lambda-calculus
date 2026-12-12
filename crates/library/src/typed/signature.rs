@@ -4,55 +4,134 @@ use std::fmt;
 
 /// The type of a component, as a value that can be printed and compared.
 ///
-/// A signature mirrors the marker types of this module one to one;
+/// A signature says at run time what a marker type says at compile time;
 /// [`TermType::signature`](super::TermType::signature) turns a marker into
 /// its signature. It prints in the notation of typed functional languages:
-/// `Binary → Binary → Binary`, `(A → B) → List A → List B`.
+/// `Binary → Binary → Binary`, `(A → B) → List A → List B`,
+/// `Vector Binary 4`.
+///
+/// The set of types is open: a signature names a data type instead of
+/// choosing it from a list, so a marker defined in another crate describes
+/// itself exactly as the markers of this one do.
+///
+/// ```
+/// use lambda_library::typed::{Signature, SignatureArgument};
+///
+/// let rows = Signature::data(
+///     "Table",
+///     [SignatureArgument::Type(Signature::named("Binary")), SignatureArgument::Size(16)],
+/// );
+/// let lookup = Signature::function(rows, Signature::named("Binary"));
+/// assert_eq!(lookup.to_string(), "Table Binary 16 → Binary");
+/// assert_eq!(lookup.arity(), 1);
+/// ```
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Signature {
-    /// [`Boolean`](super::Boolean).
-    Boolean,
-    /// [`Comparison`](super::Comparison).
-    Comparison,
-    /// [`Church`](super::Church).
-    Church,
-    /// [`Binary`](super::Binary).
-    Binary,
-    /// [`Pair`](super::Pair) of the two given types.
-    Pair(Box<Signature>, Box<Signature>),
-    /// [`List`](super::List) of the given type.
-    List(Box<Signature>),
-    /// [`Optional`](super::Optional) value of the given type.
-    Optional(Box<Signature>),
-    /// [`Function`](super::Function) from the first type to the second.
-    Function(Box<Signature>, Box<Signature>),
-    /// A type variable ([`Parameter`](super::Parameter)) with its name.
-    Parameter(char),
+    /// A data type: its name and what it is a type *of*. `Boolean` has no
+    /// arguments, `List Binary` has one, `Vector Binary 4` has a type and
+    /// a size.
+    Data {
+        /// The name of the data type, as it is written.
+        name: &'static str,
+        /// Its arguments, in the order they are written.
+        arguments: Vec<SignatureArgument>,
+    },
+    /// A function ([`Function`](super::Function)).
+    Function {
+        /// The type of the argument.
+        from: Box<Signature>,
+        /// The type of the result.
+        to: Box<Signature>,
+    },
+    /// A type variable ([`Parameter`](super::Parameter)).
+    Parameter(ParameterName),
+}
+
+/// One argument of a data type.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum SignatureArgument {
+    /// A type: the `Binary` of `List Binary`.
+    Type(Signature),
+    /// A size that is part of the type: the `4` of `Vector Binary 4`.
+    Size(u64),
+    /// A size that the component leaves open, as a type variable leaves a
+    /// type open: the `N` of `Vector A N → Optional A`.
+    SizeParameter(ParameterName),
+}
+
+/// The name of a type variable: one capital letter from `A` to `Z`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct ParameterName(char);
+
+impl ParameterName {
+    /// The name `letter`, if it is a capital letter from `A` to `Z`.
+    #[must_use]
+    pub const fn new(letter: char) -> Option<Self> {
+        if letter.is_ascii_uppercase() { Some(Self(letter)) } else { None }
+    }
+
+    /// The letter.
+    #[must_use]
+    pub const fn letter(self) -> char {
+        self.0
+    }
+
+    /// The name that an identifier of Rust spells, if the identifier is a
+    /// single capital letter: what a table of components writes for a type
+    /// parameter.
+    #[must_use]
+    pub const fn from_identifier(identifier: &str) -> Option<Self> {
+        match identifier.as_bytes() {
+            [letter] => Self::new(*letter as char),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for ParameterName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
+
+impl fmt::Display for SignatureArgument {
+    /// Writes the argument as it stands on its own: a type without
+    /// parentheses around it.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Type(signature) => write!(formatter, "{signature}"),
+            Self::Size(size) => write!(formatter, "{size}"),
+            Self::SizeParameter(name) => write!(formatter, "{name}"),
+        }
+    }
+}
+
+impl From<Signature> for SignatureArgument {
+    fn from(signature: Signature) -> Self {
+        Self::Type(signature)
+    }
 }
 
 impl Signature {
-    /// The signature of a pair.
+    /// The signature of a data type without arguments, such as `Boolean`.
     #[must_use]
-    pub fn pair(first: Self, second: Self) -> Self {
-        Self::Pair(Box::new(first), Box::new(second))
+    pub const fn named(name: &'static str) -> Self {
+        Self::Data { name, arguments: Vec::new() }
     }
 
-    /// The signature of a list.
+    /// The signature of a data type with arguments, such as `List Binary`.
     #[must_use]
-    pub fn list(element: Self) -> Self {
-        Self::List(Box::new(element))
-    }
-
-    /// The signature of an optional value.
-    #[must_use]
-    pub fn optional(content: Self) -> Self {
-        Self::Optional(Box::new(content))
+    pub fn data(
+        name: &'static str,
+        arguments: impl IntoIterator<Item = SignatureArgument>,
+    ) -> Self {
+        Self::Data { name, arguments: arguments.into_iter().collect() }
     }
 
     /// The signature of a function.
     #[must_use]
-    pub fn function(argument: Self, result: Self) -> Self {
-        Self::Function(Box::new(argument), Box::new(result))
+    pub fn function(from: Self, to: Self) -> Self {
+        Self::Function { from: Box::new(from), to: Box::new(to) }
     }
 
     /// The number of arguments a term of this type takes before it yields
@@ -61,9 +140,9 @@ impl Signature {
     pub fn arity(&self) -> usize {
         let mut arity = 0;
         let mut signature = self;
-        while let Self::Function(_, result) = signature {
+        while let Self::Function { to, .. } = signature {
             arity += 1;
-            signature = result;
+            signature = to;
         }
         arity
     }
@@ -73,39 +152,32 @@ impl Signature {
     /// type, which is written by hand and therefore shallow.
     fn write(&self, formatter: &mut fmt::Formatter<'_>, position: Position) -> fmt::Result {
         let parenthesised = match self {
-            Self::Boolean | Self::Comparison | Self::Church | Self::Binary | Self::Parameter(_) => {
-                false
-            }
-            Self::Pair(..) | Self::List(_) | Self::Optional(_) => position == Position::Operand,
-            Self::Function(..) => position != Position::Result,
+            Self::Parameter(_) => false,
+            Self::Data { arguments, .. } => !arguments.is_empty() && position == Position::Operand,
+            Self::Function { .. } => position != Position::Result,
         };
         if parenthesised {
             formatter.write_str("(")?;
         }
         match self {
-            Self::Boolean => formatter.write_str("Boolean")?,
-            Self::Comparison => formatter.write_str("Comparison")?,
-            Self::Church => formatter.write_str("Church")?,
-            Self::Binary => formatter.write_str("Binary")?,
             Self::Parameter(name) => write!(formatter, "{name}")?,
-            Self::Pair(first, second) => {
-                formatter.write_str("Pair ")?;
-                first.write(formatter, Position::Operand)?;
-                formatter.write_str(" ")?;
-                second.write(formatter, Position::Operand)?;
+            Self::Data { name, arguments } => {
+                formatter.write_str(name)?;
+                for argument in arguments {
+                    formatter.write_str(" ")?;
+                    match argument {
+                        SignatureArgument::Type(signature) => {
+                            signature.write(formatter, Position::Operand)?;
+                        }
+                        SignatureArgument::Size(size) => write!(formatter, "{size}")?,
+                        SignatureArgument::SizeParameter(name) => write!(formatter, "{name}")?,
+                    }
+                }
             }
-            Self::List(element) => {
-                formatter.write_str("List ")?;
-                element.write(formatter, Position::Operand)?;
-            }
-            Self::Optional(content) => {
-                formatter.write_str("Optional ")?;
-                content.write(formatter, Position::Operand)?;
-            }
-            Self::Function(argument, result) => {
-                argument.write(formatter, Position::Argument)?;
+            Self::Function { from, to } => {
+                from.write(formatter, Position::Argument)?;
                 formatter.write_str(" → ")?;
-                result.write(formatter, Position::Result)?;
+                to.write(formatter, Position::Result)?;
             }
         }
         if parenthesised {
@@ -122,7 +194,8 @@ enum Position {
     Result,
     /// To the left of an arrow: a function needs parentheses.
     Argument,
-    /// After `Pair`, `List` or `Optional`: anything but a name needs them.
+    /// After the name of a data type: anything but a single word needs
+    /// them.
     Operand,
 }
 
@@ -134,10 +207,12 @@ impl fmt::Display for Signature {
 
 #[cfg(test)]
 mod tests {
+    use super::super::number::Binary;
     use super::super::{
-        Binary, Boolean, Church, Comparison, Function, List, Optional, Pair, Parameter, TermType,
+        Boolean, Church, Comparison, Fixed, Function, List, Matrix, Optional, Pair, Parameter,
+        TermType, Vector, Word,
     };
-    use super::Signature;
+    use super::{ParameterName, Signature, SignatureArgument};
 
     fn printed<T: TermType>() -> String {
         T::signature().to_string()
@@ -180,6 +255,19 @@ mod tests {
     }
 
     #[test]
+    fn sizes_are_written_after_the_types_they_belong_to() {
+        assert_eq!(printed::<Vector<Binary, 4>>(), "Vector Binary 4");
+        assert_eq!(printed::<Vector<List<Binary>, 0>>(), "Vector (List Binary) 0");
+        assert_eq!(printed::<Matrix<Church, 2, 3>>(), "Vector (Vector Church 3) 2");
+        assert_eq!(
+            printed::<Function<Vector<Binary, 8>, Optional<Vector<Binary, 8>>>>(),
+            "Vector Binary 8 → Optional (Vector Binary 8)"
+        );
+        assert_eq!(printed::<Function<Word<16>, Fixed<8>>>(), "Word 16 → Fixed 8");
+        assert_eq!(printed::<List<Word<8>>>(), "List (Word 8)");
+    }
+
+    #[test]
     fn a_polymorphic_signature_uses_its_parameters_names() {
         type A = Parameter<'A'>;
         type B = Parameter<'B'>;
@@ -191,8 +279,39 @@ mod tests {
 
     #[test]
     fn arity_counts_the_arguments_of_a_curried_function() {
-        assert_eq!(Signature::Church.arity(), 0);
+        assert_eq!(Signature::named("Church").arity(), 0);
         assert_eq!(<Function<Binary, Function<Binary, Binary>>>::signature().arity(), 2);
         assert_eq!(<Function<Function<Church, Church>, List<Church>>>::signature().arity(), 1);
+    }
+
+    #[test]
+    fn a_signature_can_describe_a_type_this_crate_has_never_heard_of() {
+        let key = Signature::named("Key");
+        let table = Signature::data("Table", [key.clone().into(), SignatureArgument::Size(256)]);
+        let lookup = Signature::function(table.clone(), Signature::function(key, table));
+        assert_eq!(lookup.to_string(), "Table Key 256 → Key → Table Key 256");
+        assert_eq!(
+            Signature::data("Stack", [lookup.clone().into()]).to_string(),
+            "Stack (Table Key 256 → Key → Table Key 256)"
+        );
+        assert_ne!(Signature::named("Key"), Signature::named("Table"));
+        assert_ne!(
+            Signature::data("Table", [SignatureArgument::Size(1)]),
+            Signature::data("Table", [SignatureArgument::Size(2)])
+        );
+    }
+
+    #[test]
+    fn a_parameter_name_is_one_capital_letter() {
+        assert_eq!(ParameterName::new('A').map(ParameterName::letter), Some('A'));
+        assert_eq!(ParameterName::new('Z').map(ParameterName::letter), Some('Z'));
+        for letter in ['a', '1', '_', 'É', ' ', 'λ'] {
+            assert_eq!(ParameterName::new(letter), None, "{letter:?}");
+        }
+        assert_eq!(ParameterName::from_identifier("T"), ParameterName::new('T'));
+        for identifier in ["", "t", "TT", "T1", "Élan", "_"] {
+            assert_eq!(ParameterName::from_identifier(identifier), None, "{identifier:?}");
+        }
+        assert_eq!(ParameterName::new('Q').unwrap().to_string(), "Q");
     }
 }

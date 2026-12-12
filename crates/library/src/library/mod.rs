@@ -22,7 +22,9 @@
 //! once however many components mention it. A name is therefore pure
 //! convenience for the author. Nothing in a term records which definitions
 //! it was written with, and every term in a library is an ordinary term that
-//! any engine can print, draw or reduce.
+//! any engine can print, draw or reduce. The library keeps the record
+//! instead: each [`Definition`] lists the definitions its text
+//! [mentions](Definition::mentions), which is what it depends on.
 //!
 //! Definitions are final: a name cannot be redefined, and a definition can
 //! only mention names that exist when it is made, so there is no recursion
@@ -31,11 +33,34 @@
 //!
 //! Whole groups of definitions are kept in [definition files](mod@file) and
 //! added with [`Library::load`]. [`Library::evaluate`] runs a typed term on
-//! the reduction machine and decodes its normal form.
+//! the reduction machine and decodes its normal form, and [`Library::link`]
+//! writes a term with each definition it uses bound once.
+//!
+//! # Names
+//!
+//! A library has one flat namespace, and three rules keep it in order:
+//!
+//! * **A name says what it works on.** The components of this crate come in
+//!   groups, and a name starts with the prefix of its group:
+//!   `binary_add`, `church_add`. Only the *prelude* groups, the small
+//!   vocabulary that everything else is written with, use bare words:
+//!   `true`, `not`, `pair`, `cons`, `map`, `fix`. Which a group is, it
+//!   declares ([`Naming`](crate::components::Naming)), and the tests hold
+//!   every group to its declaration.
+//! * **A leading underscore marks an internal name.** Such a name exists in
+//!   [definition files](mod@file) only, where it is local to its file or
+//!   shared within its family of files. It is never a definition of the
+//!   library: [`Library::lookup`] and [`Library::parse`] do not know it,
+//!   and [`Library::define`] and [`Library::insert`] refuse it
+//!   ([`DefineError::LocalName`]).
+//! * **Loading is all or nothing.** A file that fails to load leaves no
+//!   definition behind, and neither does a set of groups
+//!   ([`Components::load`](crate::components::Components::load)).
 
 mod define;
 mod evaluate;
 pub mod file;
+mod link;
 mod load;
 mod namespace;
 
@@ -44,10 +69,14 @@ use lambda_syntax::named::{self, Definitions, ParseOptions};
 use lambda_term::{TermId, TermStore};
 
 pub use self::define::DefineError;
+pub(crate) use self::evaluate::run_machine;
 pub use self::evaluate::{EvaluateError, Normalized, OutOfFuel};
 pub use self::file::{DefinitionFile, LoadError, LoadErrorKind};
+pub(crate) use self::link::own_nodes;
+pub use self::link::{LinkError, Linked};
+pub(crate) use self::namespace::Mark;
 use self::namespace::Namespace;
-pub use self::namespace::{Definition, Origin};
+pub use self::namespace::{Definition, Mention, Origin};
 use crate::encoding::Encoding;
 use crate::typed::{Function, TermType, Typed};
 
@@ -92,6 +121,29 @@ impl Library {
     #[must_use]
     pub fn definitions(&self) -> &[Definition] {
         self.namespace.all()
+    }
+
+    /// The internal definition `name` of the family `family`: one whose
+    /// name starts with an underscore, made by a
+    /// [definition file](DefinitionFile) of that family.
+    ///
+    /// Internal definitions are helpers that are only correct where their
+    /// users see to it; this is for the tests of a family, which have to
+    /// reach them to say under which conditions they are.
+    #[must_use]
+    pub fn lookup_internal(&self, family: &str, name: &str) -> Option<TermId> {
+        self.namespace.internal(family, name).map(|definition| definition.term)
+    }
+
+    /// What the library defines now, for [`rollback`](Self::rollback).
+    pub(crate) fn mark(&self) -> Mark {
+        self.namespace.mark()
+    }
+
+    /// Forgets every definition made since `mark` was taken. The terms stay
+    /// in the store, which only grows.
+    pub(crate) fn rollback(&mut self, mark: Mark) {
+        self.namespace.rollback(mark);
     }
 
     /// The term a name stands for, asserted to have type `T`. Nothing checks
@@ -157,6 +209,24 @@ mod tests {
         let error = library.parse("identity unknown").unwrap_err();
         assert_eq!(error.kind, SyntaxErrorKind::UnboundVariable("unknown".into()));
         assert_eq!(error.span, Span::new(9, 16));
+    }
+
+    #[test]
+    fn a_direct_definition_records_its_mentions_and_an_inserted_term_has_none() {
+        let mut library = Library::new();
+        let identity = library.define("identity", "λx. x").unwrap();
+        library.define("twice", "λf x. f (f x)").unwrap();
+        let both = library.define("both", "twice identity (λtwice. twice identity)").unwrap();
+        let mentions = &library.definition("both").unwrap().mentions;
+        let names: Vec<&str> = mentions.iter().map(|mention| mention.name.as_str()).collect();
+        assert_eq!(names, ["twice", "identity"]);
+        assert_eq!(mentions[1], Mention { name: "identity".into(), term: identity });
+        assert!(library.definition("identity").unwrap().mentions.is_empty());
+        library.insert("same", both).unwrap();
+        assert!(library.definition("same").unwrap().mentions.is_empty());
+        // A definition that fails records nothing.
+        assert!(library.define("broken", "twice unknown").is_err());
+        assert!(library.definition("broken").is_none());
     }
 
     #[test]

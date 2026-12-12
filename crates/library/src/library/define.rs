@@ -7,7 +7,8 @@ use lambda_syntax::named::{self, ParseOptions};
 use lambda_term::{Depth, TermId};
 
 use super::Library;
-use super::namespace::{Definition, Origin, is_name};
+use super::file::is_internal_name;
+use super::namespace::{Definition, Origin, Recording, is_name};
 
 /// Why a definition was not added to a library.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -15,6 +16,14 @@ pub enum DefineError {
     /// The name is not one the named notation can mention: it must start
     /// with a letter or `_` and continue with letters, digits, `_` or `'`.
     InvalidName {
+        /// The rejected name.
+        name: String,
+    },
+    /// The name starts with an underscore. Such names are internal to a
+    /// definition file or to a family of files, where they stand for helpers
+    /// that are only correct under conditions their users guarantee; a
+    /// library does not hand them out, so it does not take them directly.
+    LocalName {
         /// The rejected name.
         name: String,
     },
@@ -49,14 +58,21 @@ impl Library {
     ///
     /// # Errors
     ///
-    /// Fails if the name is not a valid name or is already defined, and if
-    /// the text is not a closed term.
+    /// Fails if the name is not a valid name, starts with an underscore or
+    /// is already defined, and if the text is not a closed term.
     pub fn define(&mut self, name: &str, source: &str) -> Result<TermId, DefineError> {
         self.check_name_is_free(name)?;
-        let options = ParseOptions { free_variables: &[], definitions: &self.namespace };
+        let recording = Recording::new(&self.namespace);
+        let options = ParseOptions { free_variables: &[], definitions: &recording };
         let term = named::parse_with(source, &mut self.store, &options)
             .map_err(|error| DefineError::Malformed { name: name.into(), error })?;
-        self.namespace.add(Definition { name: name.into(), term, origin: Origin::Direct });
+        let mentions = recording.into_mentions();
+        self.namespace.add(Definition {
+            name: name.into(),
+            term,
+            origin: Origin::Direct,
+            mentions,
+        });
         Ok(term)
     }
 
@@ -65,21 +81,30 @@ impl Library {
     ///
     /// # Errors
     ///
-    /// Fails if the name is not a valid name or is already defined, and if
-    /// the term has free variables.
+    /// Fails if the name is not a valid name, starts with an underscore or
+    /// is already defined, and if the term has free variables.
     pub fn insert(&mut self, name: &str, term: TermId) -> Result<(), DefineError> {
         self.check_name_is_free(name)?;
         if !self.store.is_closed(term) {
             let free_depth = self.store.free_depth(term);
             return Err(DefineError::NotClosed { name: name.into(), free_depth });
         }
-        self.namespace.add(Definition { name: name.into(), term, origin: Origin::Direct });
+        let mentions = Vec::new();
+        self.namespace.add(Definition {
+            name: name.into(),
+            term,
+            origin: Origin::Direct,
+            mentions,
+        });
         Ok(())
     }
 
     fn check_name_is_free(&self, name: &str) -> Result<(), DefineError> {
         if !is_name(name) {
             return Err(DefineError::InvalidName { name: name.into() });
+        }
+        if is_internal_name(name) {
+            return Err(DefineError::LocalName { name: name.into() });
         }
         match self.namespace.get(name) {
             Some(existing) => Err(DefineError::AlreadyDefined {
@@ -95,6 +120,11 @@ impl fmt::Display for DefineError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidName { name } => write!(formatter, "{name:?} is not a valid name"),
+            Self::LocalName { name } => write!(
+                formatter,
+                "`{name}` starts with an underscore, which marks a name that is internal to a \
+                 definition file"
+            ),
             Self::AlreadyDefined { name, previous } => {
                 write!(formatter, "`{name}` is already defined (in {previous})")
             }
@@ -175,6 +205,33 @@ mod tests {
             );
         }
         assert!(library.definitions().is_empty());
+    }
+
+    #[test]
+    fn a_name_with_a_leading_underscore_is_internal_to_files() {
+        let mut library = Library::new();
+        let identity = library.define("identity", "λx. x").unwrap();
+        for name in ["_", "_helper", "__", "_1"] {
+            assert_eq!(
+                library.define(name, "λx. x"),
+                Err(DefineError::LocalName { name: name.into() }),
+                "{name:?}"
+            );
+            assert_eq!(
+                library.insert(name, identity),
+                Err(DefineError::LocalName { name: name.into() }),
+                "{name:?}"
+            );
+            assert_eq!(library.lookup(name), None);
+        }
+        assert_eq!(library.definitions().len(), 1);
+        // An underscore elsewhere in the name is an ordinary letter.
+        assert!(library.define("is_identity", "λx. x").is_ok());
+        assert_eq!(
+            DefineError::LocalName { name: "_helper".into() }.to_string(),
+            "`_helper` starts with an underscore, which marks a name that is internal to a \
+             definition file"
+        );
     }
 
     #[test]

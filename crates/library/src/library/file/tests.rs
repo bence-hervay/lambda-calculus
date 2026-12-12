@@ -1,5 +1,5 @@
 use lambda_syntax::{LineNumber, Span, SyntaxErrorKind};
-use lambda_term::Node;
+use lambda_term::{Node, TermId};
 
 use super::{DefinitionFile, Entry, LoadError, LoadErrorKind};
 use crate::library::{Library, Origin};
@@ -15,7 +15,7 @@ xor   = λp q.
 ";
 
 fn file(text: &str) -> DefinitionFile<'_> {
-    DefinitionFile { name: "test.lam", text }
+    DefinitionFile { name: "test.lam", text, family: None }
 }
 
 /// Loads `text` into a fresh library and returns the error it causes.
@@ -54,7 +54,7 @@ mod reading {
         for entry in &entries {
             let offset = entry.term_offset as usize;
             assert_eq!(&BOOLEANS[offset..offset + entry.term.len()], entry.term);
-            assert!(!entry.is_local());
+            assert!(!entry.is_internal());
         }
     }
 
@@ -137,10 +137,46 @@ mod loading {
     }
 
     #[test]
+    fn a_definition_records_the_definitions_its_text_mentions() {
+        let mut library = Library::new();
+        library.load(&file(BOOLEANS)).unwrap();
+        let text = "_flip = λp q. q p\nnand = λp q. not (p q false) -- not again: not\n\
+                    swapped = λnot. _flip not nand false\n";
+        library.load(&file(text)).unwrap();
+        let flip = library.parse("λp q. q p").unwrap();
+        let mentioned = |name: &str| -> Vec<(String, TermId)> {
+            let definition = library.definition(name).unwrap();
+            definition.mentions.iter().map(|mention| (mention.name.clone(), mention.term)).collect()
+        };
+        let term = |name: &str| library.lookup(name).unwrap();
+        assert_eq!(mentioned("true"), []);
+        assert_eq!(mentioned("xor"), [("not".to_owned(), term("not"))]);
+        // Each once, in the order of their first mention.
+        assert_eq!(
+            mentioned("nand"),
+            [("not".to_owned(), term("not")), ("false".to_owned(), term("false"))]
+        );
+        // A bound variable is no mention, and a local name is recorded as
+        // it is written, though it is gone now.
+        assert_eq!(
+            mentioned("swapped"),
+            [
+                ("_flip".to_owned(), flip),
+                ("nand".to_owned(), term("nand")),
+                ("false".to_owned(), term("false"))
+            ]
+        );
+    }
+
+    #[test]
     fn a_later_file_builds_on_an_earlier_one() {
         let mut library = Library::new();
         library.load(&file(BOOLEANS)).unwrap();
-        let more = DefinitionFile { name: "more.lam", text: "nand = λp q. not (p q false)\n" };
+        let more = DefinitionFile {
+            name: "more.lam",
+            text: "nand = λp q. not (p q false)\n",
+            family: None,
+        };
         let loaded = library.load(&more).unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(
@@ -158,6 +194,7 @@ mod loading {
         let broken = DefinitionFile {
             name: "broken.lam",
             text: "nand = λp q. not (p q false)\nnor = λp q. not (or p q)\n",
+            family: None,
         };
         let error = library.load(&broken).unwrap_err();
         assert_eq!(error.kind, LoadErrorKind::UnknownName("or".into()));
@@ -188,17 +225,22 @@ false = _flip true
         // The helper's term is part of what it helped to define.
         let expected = library.parse("(λf a b. f b a) true").unwrap();
         assert_eq!(library.lookup("false"), Some(expected));
-        assert!(file(WITH_HELPER).entries().unwrap()[0].is_local());
+        assert!(file(WITH_HELPER).entries().unwrap()[0].is_internal());
     }
 
     #[test]
     fn another_file_can_neither_see_nor_clash_with_a_local_name() {
         let mut library = Library::new();
         library.load(&file(WITH_HELPER)).unwrap();
-        let outsider = DefinitionFile { name: "outsider.lam", text: "third = _flip\n" };
+        let outsider =
+            DefinitionFile { name: "outsider.lam", text: "third = _flip\n", family: None };
         let error = library.load(&outsider).unwrap_err();
         assert_eq!(error.kind, LoadErrorKind::UnknownName("_flip".into()));
-        let reuse = DefinitionFile { name: "reuse.lam", text: "_flip = λx. x\nfourth = _flip\n" };
+        let reuse = DefinitionFile {
+            name: "reuse.lam",
+            text: "_flip = λx. x\nfourth = _flip\n",
+            family: None,
+        };
         let loaded = library.load(&reuse).unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].name, "fourth");
@@ -213,6 +255,111 @@ false = _flip true
             LoadErrorKind::AlreadyDefined {
                 previous: Origin::File { file: "test.lam".into(), line: LineNumber::new(1) }
             }
+        );
+    }
+}
+
+mod families {
+    use super::*;
+
+    fn member<'text>(name: &'text str, text: &'text str) -> DefinitionFile<'text> {
+        DefinitionFile { name, text, family: Some("bits") }
+    }
+
+    const CONSTRUCTORS: &str =
+        "_zero_bit = λr e z o. z r\n_one_bit = λr e z o. o r\nend = λe z o. e\n";
+
+    #[test]
+    fn an_internal_name_is_shared_with_the_later_files_of_its_family() {
+        let mut library = Library::new();
+        let loaded = library.load(&member("bits/constructors.lam", CONSTRUCTORS)).unwrap();
+        assert_eq!(loaded.len(), 1, "only `end` is a definition of the library");
+        library.load(&member("bits/numbers.lam", "two = _zero_bit (_one_bit end)\n")).unwrap();
+        let expected = library.parse("(λr e z o. z r) ((λr e z o. o r) end)").unwrap();
+        assert_eq!(library.lookup("two"), Some(expected));
+        let names: Vec<&str> =
+            library.definitions().iter().map(|definition| definition.name.as_str()).collect();
+        assert_eq!(names, ["end", "two"]);
+    }
+
+    #[test]
+    fn an_internal_name_is_reached_through_its_family_and_in_no_other_way() {
+        let mut library = Library::new();
+        library.load(&member("bits/constructors.lam", CONSTRUCTORS)).unwrap();
+        let zero_bit = library.parse("λr e z o. z r").unwrap();
+        assert_eq!(library.lookup_internal("bits", "_zero_bit"), Some(zero_bit));
+        assert_eq!(library.lookup_internal("bits", "_no_such_bit"), None);
+        assert_eq!(library.lookup_internal("bytes", "_zero_bit"), None);
+        assert_eq!(library.lookup_internal("bits", "end"), None, "`end` is not internal");
+        assert_eq!(library.lookup("_zero_bit"), None);
+        assert!(library.definition("_zero_bit").is_none());
+        assert!(library.parse("_zero_bit").is_err());
+        assert!(library.define("uses_it", "_zero_bit").is_err());
+    }
+
+    #[test]
+    fn a_file_of_another_family_or_of_none_does_not_see_an_internal_name() {
+        let mut library = Library::new();
+        library.load(&member("bits/constructors.lam", CONSTRUCTORS)).unwrap();
+        for family in [None, Some("bytes")] {
+            let stranger =
+                DefinitionFile { name: "stranger.lam", text: "four = _zero_bit end\n", family };
+            let error = library.load(&stranger).unwrap_err();
+            assert_eq!(error.kind, LoadErrorKind::UnknownName("_zero_bit".into()), "{family:?}");
+        }
+        // Each may use the name for something of its own.
+        for family in [None, Some("bytes")] {
+            let own = DefinitionFile { name: "own.lam", text: "_zero_bit = λx. x\n", family };
+            assert!(library.load(&own).is_ok(), "{family:?}");
+        }
+        let zero_bit = library.parse("λr e z o. z r").unwrap();
+        assert_eq!(library.lookup_internal("bits", "_zero_bit"), Some(zero_bit));
+        let identity = library.parse("λx. x").unwrap();
+        assert_eq!(library.lookup_internal("bytes", "_zero_bit"), Some(identity));
+    }
+
+    #[test]
+    fn an_internal_name_is_defined_once_in_its_family() {
+        let mut library = Library::new();
+        library.load(&member("bits/constructors.lam", CONSTRUCTORS)).unwrap();
+        let text = "three = _one_bit (_one_bit end)\n_one_bit = λx. x\n";
+        let error = library.load(&member("bits/again.lam", text)).unwrap_err();
+        assert_eq!(error.definition.as_deref(), Some("_one_bit"));
+        assert_eq!(
+            error.kind,
+            LoadErrorKind::AlreadyDefined {
+                previous: Origin::File {
+                    file: "bits/constructors.lam".into(),
+                    line: LineNumber::new(2)
+                }
+            }
+        );
+        assert_eq!(library.lookup("three"), None, "the file left nothing behind");
+    }
+
+    #[test]
+    fn a_failed_load_takes_its_internal_names_back() {
+        let mut library = Library::new();
+        let broken = "_half = λx. x\nwhole = _half _half\nbroken = unknown\n";
+        let error = library.load(&member("bits/broken.lam", broken)).unwrap_err();
+        assert_eq!(error.kind, LoadErrorKind::UnknownName("unknown".into()));
+        assert_eq!(library.lookup_internal("bits", "_half"), None);
+        assert!(library.definitions().is_empty());
+        // The repaired file loads, and may give the name another meaning.
+        let repaired = "_half = λx y. x\nwhole = _half _half\n";
+        library.load(&member("bits/broken.lam", repaired)).unwrap();
+        let half = library.parse("λx y. x").unwrap();
+        assert_eq!(library.lookup_internal("bits", "_half"), Some(half));
+    }
+
+    #[test]
+    fn a_definition_may_not_mention_an_internal_name_of_its_family_before_it_exists() {
+        let mut library = Library::new();
+        let text = "early = _late\n_late = λx. x\n";
+        let error = library.load(&member("bits/order.lam", text)).unwrap_err();
+        assert_eq!(
+            error.kind,
+            LoadErrorKind::DefinedLater { name: "_late".into(), line: LineNumber::new(2) }
         );
     }
 }
@@ -285,7 +432,7 @@ mod rejected {
         let mut library = Library::new();
         library.load(&file(BOOLEANS)).unwrap();
         library.define("nand", "λp q. not (p q false)").unwrap();
-        let again = DefinitionFile { name: "again.lam", text: "\nnot = λp. p\n" };
+        let again = DefinitionFile { name: "again.lam", text: "\nnot = λp. p\n", family: None };
         let error = library.load(&again).unwrap_err();
         assert_eq!(
             error.kind,
@@ -295,7 +442,7 @@ mod rejected {
         );
         assert_eq!(error.file, "again.lam");
         assert_eq!(error.span, Span::new(1, 4));
-        let direct = DefinitionFile { name: "direct.lam", text: "nand = λp. p\n" };
+        let direct = DefinitionFile { name: "direct.lam", text: "nand = λp. p\n", family: None };
         let error = library.load(&direct).unwrap_err();
         assert_eq!(error.kind, LoadErrorKind::AlreadyDefined { previous: Origin::Direct });
         assert_eq!(
@@ -482,6 +629,7 @@ false = λa b. b
             LoadErrorKind::UnknownName("unknown".into()),
             LoadErrorKind::MalformedTerm(SyntaxErrorKind::ExpectedTerm),
             LoadErrorKind::SourceTooLarge,
+            LoadErrorKind::NotDefined { name: "missing".into() },
         ];
         let messages: std::collections::HashSet<String> =
             kinds.iter().map(ToString::to_string).collect();

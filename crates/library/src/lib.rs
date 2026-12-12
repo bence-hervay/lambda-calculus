@@ -6,20 +6,20 @@
 //! normal forms are decoded into ordinary Rust values:
 //!
 //! ```
-//! use lambda_library::Library;
-//! use lambda_library::typed::{Binary, List, Typed};
+//! use lambda_library::{Binary, List, Natural, StandardLibrary, Typed};
 //! use lambda_reduce::Fuel;
 //!
-//! let (mut library, components) = Library::standard();
+//! let StandardLibrary { mut library, components } = StandardLibrary::new();
 //!
 //! // Encode two vectors as Scott lists of binary numerals …
-//! let left: Typed<List<Binary>> = library.encode(&vec![1, 2, 3]);
-//! let right: Typed<List<Binary>> = library.encode(&vec![4, 5, 6]);
+//! let numbers = |numbers: [u64; 3]| numbers.map(Natural::from).to_vec();
+//! let left: Typed<List<Binary>> = library.encode(&numbers([1, 2, 3]));
+//! let right: Typed<List<Binary>> = library.encode(&numbers([4, 5, 6]));
 //! // … apply a component to them, which only compiles if the types fit …
 //! let dot_product = components.composites.binary_dot_product().term();
 //! let applied = dot_product.apply(left, library.store_mut()).apply(right, library.store_mut());
 //! // … and reduce the term, one real beta-step after the other.
-//! assert_eq!(library.evaluate(applied, Fuel::steps(10_000)), Ok(32));
+//! assert_eq!(library.evaluate(applied, Fuel::steps(10_000)), Ok(Natural::from(32)));
 //! ```
 //!
 //! Everything here is an ordinary term in an ordinary
@@ -31,12 +31,13 @@
 //! | module                       | what it is for                                                         |
 //! |------------------------------|------------------------------------------------------------------------|
 //! | [`typed`]                    | markers such as `Binary`, and the handle [`Typed<T>`] that carries one |
+//! | [`number`]                   | [`Natural`] and [`Integer`]: native numbers of any size                |
 //! | [`encoding`]                 | values to terms and back: [`Encoding::encode`], [`Encoding::decode`]   |
-//! | [`library`]                  | [`Library`]: a store, named definitions, definition files, evaluation  |
+//! | [`library`]                  | [`Library`]: a store, named definitions, definition files, evaluation, linking |
 //! | [`reference`](mod@reference) | [`Specified`]: a term paired with the native function it must match    |
-//! | [`components`]               | the components themselves, one directory per group                     |
+//! | [`components`]               | the components themselves, a directory per family and per group        |
 //! | [`cost`]                     | what an evaluation costs, and Church against binary numerals           |
-//! | [`catalogue`]                | every component with its type and size                                 |
+//! | [`catalogue`]                | every component with its type and its size, spliced and linked         |
 //! | [`Error`]                    | the union of the errors of all stages                                  |
 //!
 //! # Two kinds of number
@@ -45,9 +46,9 @@
 //! applies its argument `n` times, and as binary numerals, Scott lists of
 //! bits with the least significant bit first. The first are as large as the
 //! number and the second as large as its logarithm, and the costs follow:
-//! comparing 255 with itself takes 133 134 beta-steps in unary and 116 in
-//! binary. The [`cost`] module measures this for each operation and has the
-//! table.
+//! comparing 255 with itself takes over a thousand times as many beta-steps
+//! in unary as in binary. The [`cost`] module measures this for each
+//! operation and has the table.
 //!
 //! # What is and is not guaranteed
 //!
@@ -63,23 +64,35 @@ pub mod cost;
 pub mod encoding;
 mod error;
 pub mod library;
+pub mod number;
 pub mod reference;
 #[cfg(test)]
 mod testing;
 pub mod typed;
 
-// Every type that appears in the signature of something exported here is
-// exported here as well.
-pub use catalogue::{Catalogue, CatalogueEntry};
+// Every type of this crate that appears in the signature of something
+// exported here is exported here as well.
+pub use catalogue::{Catalogue, CatalogueEntry, Inventory, InventoryEntry, TermSize};
 pub use components::{
-    BinaryNumerals, Booleans, Checked, ChurchNumerals, Comparisons, Components, Composites, Listed,
-    ListedGroup, Lists, Optionals, Pairs, Recursion,
+    BinaryNumerals, Booleans, Checked, ChurchNumerals, Comparisons, ComponentGroup, Components,
+    Composites, FieldMap, FieldSetter, GroupSource, Listed, ListedGroup, Lists, Naming,
+    NoSuchField, Optionals, Pairs, Recursion, StandardLibrary, Tuples,
 };
-pub use encoding::{DecodeError, Encoding};
+pub use cost::{Cost, CostError};
+pub use encoding::{DecodeError, DecodeStep, Encoding, Found};
 pub use error::Error;
 pub use library::{
-    DefineError, Definition, DefinitionFile, EvaluateError, Library, LoadError, Normalized,
-    OutOfFuel,
+    DefineError, Definition, DefinitionFile, EvaluateError, Library, LinkError, Linked, LoadError,
+    LoadErrorKind, Mention, Normalized, Origin, OutOfFuel,
 };
-pub use reference::{Disagreement, Specified};
-pub use typed::{Function, Signature, TermType, Typed};
+pub use number::{Integer, Natural};
+pub use reference::{
+    CheckOptions, Checkable, Disagreement, DisagreementKind, IntoReference, NativeArgument,
+    ReferenceOverflow, Sampled, Specified, TermForm,
+};
+pub use typed::number::Binary;
+pub use typed::{
+    Bits, Boolean, Church, Comparison, Fixed, Function, Function2, Function3, List, Matrix,
+    NativeFunction, Optional, Pair, Parameter, ParameterName, Represented, Signature,
+    SignatureArgument, Signed, TermType, Tuple, Typed, Vector, Word,
+};

@@ -3,9 +3,9 @@
 use lambda_term::{Index, Node, TermId, TermStore};
 
 use super::Encoding;
-use super::error::{DecodeError, Found, Shape, Step};
+use super::error::{DecodeError, DecodeStep, Found};
 use super::scott;
-use crate::typed::{Church, Typed};
+use crate::typed::{Church, TermType, Typed};
 
 /// The number `n` is `λf x. f (f (… x))` with `n` applications of `f`.
 ///
@@ -23,7 +23,7 @@ impl Encoding for Church {
     }
 
     fn decode(store: &TermStore, term: TermId) -> Result<u64, DecodeError> {
-        let wrong = |found| DecodeError::new(Shape::ChurchNumeral, found, term);
+        let wrong = |found| DecodeError::new(Self::signature(), found, term);
         scott::check_is_value(store, term).map_err(wrong)?;
         let (binders, mut body) = scott::strip_binders(store, term);
         if binders != 2 {
@@ -32,17 +32,19 @@ impl Encoding for Church {
         let function = Index::new(1);
         let mut value = 0_u64;
         loop {
-            let malformed = DecodeError::new(Shape::ChurchNumeral, Found::Body, body)
-                .within(Step::Successors(value));
+            let malformed = || {
+                DecodeError::new(Self::signature(), Found::Body, body)
+                    .within(DecodeStep::Successors(value))
+            };
             match store.node(body) {
                 Node::Var(index) if index == Index::ZERO => return Ok(value),
-                Node::Var(_) | Node::Abs(_) => return Err(malformed),
+                Node::Var(_) | Node::Abs(_) => return Err(malformed()),
                 Node::App(applied, rest) => match store.node(applied) {
                     Node::Var(index) if index == function => {
                         value += 1;
                         body = rest;
                     }
-                    Node::Var(_) | Node::Abs(_) | Node::App(..) => return Err(malformed),
+                    Node::Var(_) | Node::Abs(_) | Node::App(..) => return Err(malformed()),
                 },
             }
         }

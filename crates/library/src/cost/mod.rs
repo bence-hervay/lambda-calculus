@@ -4,7 +4,7 @@
 //! # What is measured
 //!
 //! [`measure`] reduces a term to normal form on a private copy and returns
-//! its [`Cost`]:
+//! a [`Measurement`]:
 //!
 //! * **Machine beta-steps** (`machine.beta_steps`): how often the
 //!   call-by-need machine handed an argument to an abstraction. Arguments
@@ -25,62 +25,98 @@
 //!   [stepper](lambda_reduce::stepper) counts its steps and, as
 //!   substitutions, the variable occurrences that the steps replaced by an
 //!   argument. The stepper builds every intermediate term and is slower by
-//!   orders of magnitude, so a [`Budget`] says how far it may go; a
-//!   workload beyond it has no normal-order numbers (`-` in the table).
+//!   orders of magnitude, so [`NormalOrder`] says whether it runs and how
+//!   far it may go, and a [`NormalOrderCost`] says what came of it:
+//!   numbers, or the limit that was reached.
 //! * **Result nodes** (`result.tree_nodes`): the size of the normal form,
 //!   written out as a tree.
 //!
+//! [`measure_with`] takes [`MeasureOptions`]: the options of the machine,
+//! on which its numbers depend, and the limits of normal order.
+//!
 //! Where the machine and the stepper take the same number of beta-steps,
 //! nothing was ever duplicated and sharing made no difference. Where they
-//! differ, the difference is work that sharing saved: the binary factorial
-//! of 3 takes 229 beta-steps on the machine and 3472 in normal order.
+//! differ, the difference is work that sharing saved: for the binary
+//! factorial of 3 it is more than nine steps in ten.
 //!
 //! Every measurement is deterministic. It depends on the definitions of the
 //! components and on how the engines count, and on nothing else.
 //!
-//! # Measured costs
+//! # Two kinds of number, kept apart
 //!
-//! Each [`Operation`] on a number `n`, in both [`Numerals`]:
+//! The numbers of this module change for different reasons, and the tables
+//! and the tests are divided accordingly:
+//!
+//! * What **the machine** did depends on how the machine works. If it
+//!   learns to share more, or counts its instructions differently, these
+//!   numbers move, and the table below is regenerated with the reason
+//!   stated.
+//! * What **normal order** did, and how large the result is, depends on the
+//!   term alone. No change to an engine can move these numbers; only a
+//!   change to a definition can.
+//! * **Laws** are what the tests assert about growth and about Church
+//!   against binary: a doubling, a band, a number from which one is
+//!   cheaper. They hold whatever the machine does internally and are never
+//!   adjusted to it.
+//!
+//! # What the machine does
+//!
+//! Each [`Operation`] on a number `n`, in both [`Numerals`].
 //!
 #![doc = include_str!("table.md")]
 //!
-//! The table is [`CostTable::standard`], printed. A test compares it with
-//! this documentation; after a change that moves the numbers, regenerate it:
+//! This is [`CostTable::standard`], printed with the columns
+//! [`CostColumns::Machine`]. A test compares it with this documentation;
+//! after a change to the machine that moves the numbers, regenerate it and
+//! say in the commit why they moved:
 //!
 //! ```sh
 //! cargo run -p lambda-library --example cost_table > crates/library/src/cost/table.md
 //! ```
 //!
+//! # What normal order does
+//!
+#![doc = include_str!("normal_order.md")]
+//!
+//! The same table with the columns [`CostColumns::NormalOrder`], pinned by
+//! a test of its own. A change to an engine never requires this file to be
+//! regenerated; if the test fails after one, the engine is wrong. After a
+//! change to a definition:
+//!
+//! ```sh
+//! cargo run -p lambda-library --example cost_table normal-order \
+//!     > crates/library/src/cost/normal_order.md
+//! ```
+//!
 //! # What the numbers say
 //!
 //! **Church numerals** do their arithmetic in a handful of beta-steps and
-//! pay for it in the size of the result. The successor takes 3 beta-steps
-//! and addition 6, whatever the number, but `2n + 11` and `4n + 16`
-//! instructions. Multiplication takes `n + 4` beta-steps and about `2n²`
-//! instructions, because its result has `2n² + 3` nodes. What is not built
-//! into the representation is expensive: the predecessor takes `2n + 5`
-//! beta-steps, and comparison, which subtracts by repeated predecessors,
-//! about `2n²`.
+//! pay for it in the size of the result. For every `n` from one on, the
+//! successor takes 3 beta-steps and addition 6, but `2n + 11` and `4n + 16`
+//! instructions. Multiplication takes `n + 4` beta-steps and at least as
+//! many instructions as its result has nodes, which is `2n² + 3`. What is
+//! not built into the representation is expensive: the predecessor takes
+//! `2n + 5` beta-steps, and comparison, which subtracts by repeated
+//! predecessors, grows with the square of the number.
 //!
 //! **Binary numerals** pay per bit. The successor and the predecessor take
 //! 8 beta-steps per bit, comparison 13 and addition 16, so that doubling the
 //! length of a number doubles their cost; shift-and-add multiplication is
-//! quadratic in the length and grows about fourfold. A number of 32 bits is
-//! incremented in 263 beta-steps and squared in 14 983.
+//! quadratic in the length and grows about fourfold.
 //!
 //! From which `n` on the binary numerals are cheaper, as found by
-//! [`crossover`]:
+//! [`crossover`] among the numbers it checks:
 //!
-//! | operation       | fewer beta-steps  | fewer instructions |
-//! | :-------------- | :---------------- | :----------------- |
-//! | `n + 1`         | never (Church: 3) | `n ≥ 64`           |
-//! | `n - 1`         | `n ≥ 17`          | `n ≥ 9`            |
-//! | `n + n`         | never (Church: 6) | `n ≥ 76`           |
-//! | `n × n`         | `n ≥ 1536`        | `n ≥ 16`           |
-//! | `compare n n`   | every `n`         | every `n`          |
-//! | `n = n`         | every `n`         | every `n`          |
-//! | `n!`            | `n ≥ 3`           | `n ≥ 3`            |
-//! | dot product     | `n ≥ 2048`        | `n ≥ 16`           |
+//! | operation       | fewer beta-steps      | fewer instructions |
+//! | :-------------- | :-------------------- | :----------------- |
+//! | `n + 1`         | never (Church: 3)     | `n ≥ 64`           |
+//! | `n - 1`         | `n ≥ 17`              | `n ≥ 9`            |
+//! | `n + n`         | never (Church: 6)     | `n ≥ 76`           |
+//! | `n × n`         | between 1024 and 2048 | `n ≥ 16`           |
+//! | `compare n n`   | every `n`             | every `n`          |
+//! | `n = n`         | every `n`             | every `n`          |
+//! | `n!`            | `n ≥ 3`               | `n ≥ 3`            |
+//! | dot product     | below 4096            | `n ≥ 16`           |
 //!
 //! So binary numerals win everywhere by the measure that tracks running
 //! time, from two-digit numbers on, and they win at once wherever a number
@@ -88,23 +124,24 @@
 //! the Church numerals, whose addition and multiplication merely compose
 //! functions and leave the work to whoever reads the result.
 //!
-//! The crossovers are those of
-//! `cargo run -p lambda-library --example crossovers`, which checks the
-//! [`checked_numbers`] up to each operation's
-//! [`crossover_limit`](Operation::crossover_limit). The two large ones lie
-//! where Church numerals are too big to be measured number by number. They
-//! were confirmed by running the example with the argument `dense`, which
-//! measures the binary operation at every `n` up to 16 384 and compares it
-//! with a formula for the Church numerals: `n + 4` beta-steps for the square
-//! (checked against measurements up to 1024) and `4n + 154` for the dot
-//! product (checked up to 256). The last numbers at which the Church
-//! numerals take no more beta-steps than the binary ones are 1535 and 2047.
+//! Every number in this section is an exact count of the machine as it is
+//! and is asserted by a test (`cost/tests/machine.rs`), so that the prose
+//! cannot drift from the code; the two entries given as ranges lie where
+//! Church numerals are too big to be measured number by number, and are
+//! asserted as ranges (`cost/tests/laws.rs`). The example `crossovers`
+//! prints the searches, and with the argument `dense` narrows those two
+//! down by measuring the binary operation at every `n` up to 16 384 and
+//! comparing it with a formula for the Church numerals that it first checks
+//! against measurements:
+//!
+//! ```sh
+//! cargo run --release -p lambda-library --example crossovers dense
+//! ```
 //!
 //! # A rule for writing components
 //!
 //! The first versions of the binary components were slower by orders of
-//! magnitude: the factorial of 20 took 29 101 531 beta-steps on the machine
-//! instead of 10 958. They built the result of a recursive call in place,
+//! magnitude. They built the result of a recursive call in place,
 //! `λe z o. o (self r)`, which puts the call under the binders of the
 //! constructor. Such a numeral is a value at once, and every time it is
 //! taken apart the call under its binders starts afresh; a number that
@@ -112,8 +149,8 @@
 //! rest to a constructor function as an argument,
 //! `binary_double_plus_one (self r)`, denotes the same numeral and lets the
 //! machine share the rest between all its readers. The tests of the
-//! [binary components](crate::components::binary) keep an example of the
-//! difference.
+//! [binary components](crate::components::natural::binary) keep an example
+//! of the difference.
 
 mod crossover;
 mod measure;
@@ -123,6 +160,9 @@ mod tests;
 mod workload;
 
 pub use self::crossover::{BinaryWins, Crossover, checked_numbers, crossover};
-pub use self::measure::{Budget, Cost, CostError, measure};
-pub use self::table::{CostTable, Row};
-pub use self::workload::{Numerals, Operation, UnknownName};
+pub use self::measure::{
+    Budget, Cost, CostError, DEFAULT_FUEL, MeasureOptions, Measurement, NodeLimit, NormalOrder,
+    NormalOrderCost, measure, measure_with,
+};
+pub use self::table::{CostColumns, CostMarkdown, CostTable, Row};
+pub use self::workload::{Numerals, Operation};

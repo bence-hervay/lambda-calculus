@@ -13,6 +13,8 @@ use std::cmp::Ordering;
 
 use lambda_term::TermTree;
 
+use crate::number::{Integer, Natural};
+
 /// `λa b. a` for true and `λa b. b` for false.
 #[must_use]
 pub fn boolean(value: bool) -> TermTree {
@@ -47,11 +49,51 @@ pub fn church(value: u64) -> TermTree {
 /// zero, `λe z o. z rest` for an even number and `λe z o. o rest` for an
 /// odd one, where `rest` is the numeral of half the number.
 #[must_use]
-pub fn binary(value: u64) -> TermTree {
-    match (value, value % 2) {
-        (0, _) => constructor(3, 0, []),
-        (_, 0) => constructor(3, 1, [binary(value / 2)]),
-        (_, _) => constructor(3, 2, [binary(value / 2)]),
+pub fn binary(value: &Natural) -> TermTree {
+    if value.is_zero() {
+        constructor(3, 0, [])
+    } else if value.is_odd() {
+        constructor(3, 2, [binary(&(value >> 1))])
+    } else {
+        constructor(3, 1, [binary(&(value >> 1))])
+    }
+}
+
+/// A string of bits, least significant first, whatever they are:
+/// `λe z o. e` for none, and `λe z o. z rest` or `λe z o. o rest` for a
+/// zero or a one in front of the rest.
+#[must_use]
+pub fn bits(bits: &[bool]) -> TermTree {
+    match bits {
+        [] => constructor(3, 0, []),
+        [false, rest @ ..] => constructor(3, 1, [self::bits(rest)]),
+        [true, rest @ ..] => constructor(3, 2, [self::bits(rest)]),
+    }
+}
+
+/// The `width` bits of the word for `value`, least significant first, the
+/// zeros on top included.
+///
+/// # Panics
+///
+/// Panics if `value` is not below 2^`width`.
+#[must_use]
+pub fn word(value: &Natural, width: u64) -> TermTree {
+    assert!(value.bit_length() <= width, "{value} has more than {width} bits");
+    let all: Vec<bool> = (0..width).map(|position| value.bit(position)).collect();
+    bits(&all)
+}
+
+/// `λz p n. z` for zero, `λz p n. p m` for a positive number and
+/// `λz p n. n m` for a negative one, where `m` is the binary numeral of
+/// the magnitude.
+#[must_use]
+pub fn signed(value: &Integer) -> TermTree {
+    let magnitude = || binary(&value.magnitude());
+    match value.sign() {
+        Ordering::Equal => constructor(3, 0, []),
+        Ordering::Greater => constructor(3, 1, [magnitude()]),
+        Ordering::Less => constructor(3, 2, [magnitude()]),
     }
 }
 
@@ -83,10 +125,11 @@ pub fn list(elements: &[TermTree]) -> TermTree {
 /// value of the type can be, and in their scope the handler of the given
 /// alternative applied to the fields. The fields are closed, so they need
 /// no adjustment under the binders.
-fn constructor<const FIELDS: usize>(
+#[must_use]
+pub fn constructor(
     alternatives: u32,
     alternative: u32,
-    fields: [TermTree; FIELDS],
+    fields: impl IntoIterator<Item = TermTree>,
 ) -> TermTree {
     // The handler of alternative 0 is bound outermost.
     let handler = TermTree::var(alternatives - 1 - alternative);

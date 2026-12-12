@@ -5,6 +5,7 @@ use proptest::test_runner::TestCaseError;
 
 use crate::encoding::Encoding;
 use crate::library::Library;
+use crate::number::Natural;
 use crate::reference::Specified;
 
 /// The fuel of one evaluation in a test: generous for every legitimate
@@ -28,4 +29,30 @@ pub(crate) fn agrees<T: Encoding>(
     specified
         .check(library, FUEL)
         .map_err(|disagreement| TestCaseError::fail(disagreement.render(library)))
+}
+
+/// Machine numbers as numbers of any size, for a list of binary numerals.
+pub(crate) fn naturals(numbers: impl IntoIterator<Item = u64>) -> Vec<Natural> {
+    numbers.into_iter().map(Natural::from).collect()
+}
+
+/// Contracts the outermost redex of a linked term once for every
+/// definition it binds: what [`Library::link`] promises to be the term that
+/// was linked.
+pub(crate) fn unlink(library: &mut Library, linked: crate::library::Linked) -> lambda_term::TermId {
+    use lambda_term::Node;
+    use lambda_term::operations::Instantiator;
+
+    let mut instantiator = Instantiator::new();
+    let mut term = linked.term;
+    for binding in 0..linked.bindings {
+        let Node::App(function, argument) = library.store().node(term) else {
+            panic!("binding {binding} of a linked term is not an application");
+        };
+        let Node::Abs(body) = library.store().node(function) else {
+            panic!("binding {binding} of a linked term does not bind");
+        };
+        term = instantiator.instantiate(library.store_mut(), body, argument).term;
+    }
+    term
 }

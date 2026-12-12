@@ -2,7 +2,7 @@
 
 use lambda_reduce::Fuel;
 
-use super::measure::{Budget, CostError, measure};
+use super::measure::{CostError, MeasureOptions, measure_with};
 use super::workload::{Numerals, Operation};
 use crate::components::Components;
 use crate::library::Library;
@@ -90,7 +90,6 @@ pub fn crossover(
     limit: u64,
     fuel: Fuel,
 ) -> Result<Crossover, CostError> {
-    let budget = Budget::machine_only(fuel);
     let mut found = Crossover {
         operation,
         beta_steps: BinaryWins::NotYet,
@@ -100,7 +99,8 @@ pub fn crossover(
     for number in checked_numbers(limit) {
         let mut machine = |numerals| {
             let term = operation.term(numerals, number, library, components);
-            measure(library.store(), term, budget).map(|cost| cost.machine)
+            measure_with(library.store(), term, fuel, MeasureOptions::MACHINE_ONLY)
+                .map(|measurement| measurement.machine)
         };
         let church = machine(Numerals::Church)?;
         let binary = machine(Numerals::Binary)?;

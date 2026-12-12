@@ -5,40 +5,24 @@ use std::fmt;
 use lambda_syntax::{TextLimit, named};
 use lambda_term::{Depth, TermId, TermStore};
 
+use crate::typed::Signature;
+
 /// A term that is not the encoding of a value.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DecodeError {
-    /// What the decoder was looking for where it gave up.
-    pub expected: Shape,
+    /// The type of value the decoder was reading where it gave up: the
+    /// type of the whole term, or of a value inside it.
+    pub expected: Signature,
     /// What it found instead.
     pub found: Found,
-    /// The subterm that should have had the expected shape.
+    /// The subterm that should have been a value of the expected type.
     pub term: TermId,
     /// Where that subterm sits inside the value being decoded, from the
     /// outside in. Empty if it is the whole term.
-    pub path: Vec<Step>,
+    pub path: Vec<DecodeStep>,
 }
 
-/// The shapes of term the decoders look for.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Shape {
-    /// `λa b. a` or `λa b. b`.
-    Boolean,
-    /// `λl e g. l`, `λl e g. e` or `λl e g. g`.
-    Comparison,
-    /// `λf x. f (f (… x))`.
-    ChurchNumeral,
-    /// `λe z o. e`, `λe z o. z rest` or `λe z o. o rest`.
-    BinaryNumeral,
-    /// `λs. s first second`.
-    Pair,
-    /// `λn c. n` or `λn c. c head tail`.
-    List,
-    /// `λn s. n` or `λn s. s value`.
-    Optional,
-}
-
-/// What a decoder found in place of the shape it expected.
+/// What a decoder found in place of a value of the type it expected.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Found {
     /// A term that still contains a redex. Decoders read normal forms only.
@@ -78,11 +62,29 @@ pub enum Found {
         /// The largest number of bits that can be decoded.
         limit: u32,
     },
+    /// A sequence of the right form and the wrong length: for example a
+    /// list of three elements where a vector of four was expected.
+    Length {
+        /// The number of elements the type has.
+        expected: u64,
+        /// The number of elements the term has.
+        found: u64,
+    },
+    /// A string of bits of the wrong length for a word.
+    Width {
+        /// The number of bits of the word.
+        expected: u64,
+        /// The number of bits of the term.
+        found: u64,
+    },
+    /// A positive or negative integer whose magnitude is zero. Zero has a
+    /// constructor of its own and no sign.
+    ZeroMagnitude,
 }
 
 /// One step from a value to a value inside it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Step {
+pub enum DecodeStep {
     /// Into the first component of a pair.
     First,
     /// Into the second component of a pair.
@@ -94,21 +96,38 @@ pub enum Step {
     /// To what is left of a list after this many elements.
     Tail(usize),
     /// To what is left of a binary numeral after this many bits.
-    Bits(u32),
+    Bits(u64),
     /// To what is left of a Church numeral after this many applications.
     Successors(u64),
+    /// Into the magnitude of a signed integer.
+    Magnitude,
+    /// Into a field of a constructor: the step of every data type that has
+    /// no step of its own here.
+    Field {
+        /// What the constructor is called, in words fit for a sentence:
+        /// `"node"`, `"leaf"`.
+        constructor: &'static str,
+        /// Which of its fields, counted from zero.
+        position: u32,
+    },
 }
 
 impl DecodeError {
-    /// An error about `term` itself.
-    pub(crate) const fn new(expected: Shape, found: Found, term: TermId) -> Self {
+    /// An error about `term` itself, which should have been a value of
+    /// type `expected`.
+    #[must_use]
+    pub const fn new(expected: Signature, found: Found, term: TermId) -> Self {
         Self { expected, found, term, path: Vec::new() }
     }
 
     /// The same error, seen from one level further out: `step` leads from the
     /// enclosing value to the value this error was about.
+    ///
+    /// A decoder of a compound value calls this on the errors of the
+    /// decoders it delegates to, so that the path reads from the outside
+    /// in.
     #[must_use]
-    pub(crate) fn within(mut self, step: Step) -> Self {
+    pub fn within(mut self, step: DecodeStep) -> Self {
         self.path.insert(0, step);
         self
     }
@@ -121,22 +140,6 @@ impl DecodeError {
         const LONGEST_PRINTED_TERM: TextLimit = TextLimit::bytes(400);
         let term = named::bounded(store, self.term, LONGEST_PRINTED_TERM);
         format!("{self}\n  decoding {term}")
-    }
-}
-
-impl fmt::Display for Shape {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Boolean => "a Church boolean (`λa b. a` or `λa b. b`)",
-            Self::Comparison => "a comparison (`λl e g. l`, `λl e g. e` or `λl e g. g`)",
-            Self::ChurchNumeral => "a Church numeral (`λf x. f (f (… x))`)",
-            Self::BinaryNumeral => {
-                "a binary numeral (`λe z o. e`, `λe z o. z rest` or `λe z o. o rest`)"
-            }
-            Self::Pair => "a pair (`λs. s first second`)",
-            Self::List => "a list (`λn c. n` or `λn c. c head tail`)",
-            Self::Optional => "an optional value (`λn s. n` or `λn s. s value`)",
-        })
     }
 }
 
@@ -162,11 +165,20 @@ impl fmt::Display for Found {
             Self::TooManyBits { limit } => {
                 write!(formatter, "a numeral with more than {limit} bits")
             }
+            Self::Length { expected, found } => {
+                write!(formatter, "{found} element(s) where the type has {expected}")
+            }
+            Self::Width { expected, found } => {
+                write!(formatter, "{found} bit(s) where the word has {expected}")
+            }
+            Self::ZeroMagnitude => {
+                formatter.write_str("a sign on the magnitude zero (zero has no sign)")
+            }
         }
     }
 }
 
-impl fmt::Display for Step {
+impl fmt::Display for DecodeStep {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::First => formatter.write_str("the first component"),
@@ -176,13 +188,17 @@ impl fmt::Display for Step {
             Self::Tail(elements) => write!(formatter, "the tail after {elements} element(s)"),
             Self::Bits(bits) => write!(formatter, "the rest after {bits} bit(s)"),
             Self::Successors(count) => write!(formatter, "the rest after {count} application(s)"),
+            Self::Magnitude => formatter.write_str("the magnitude"),
+            Self::Field { constructor, position } => {
+                write!(formatter, "field {position} of the {constructor}")
+            }
         }
     }
 }
 
 impl fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "expected {}, found {}", self.expected, self.found)?;
+        write!(formatter, "expected a value of type `{}`, found {}", self.expected, self.found)?;
         for (position, step) in self.path.iter().enumerate() {
             formatter.write_str(if position == 0 { ", in " } else { " › " })?;
             write!(formatter, "{step}")?;

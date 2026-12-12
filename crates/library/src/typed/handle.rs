@@ -6,7 +6,8 @@ use std::marker::PhantomData;
 
 use lambda_term::{TermId, TermStore};
 
-use super::marker::{Function, TermType};
+use super::function::Function;
+use super::marker::{Represented, TermType};
 use super::signature::Signature;
 
 /// A term together with the type it is asserted to have.
@@ -89,6 +90,61 @@ impl<T: TermType> Typed<T> {
     }
 }
 
+impl<T: Represented> Typed<T> {
+    /// The same term, seen as a term of the type that represents `T`: a
+    /// vector as the list it is. This forgets a promise and so is always
+    /// right.
+    ///
+    /// ```
+    /// use lambda_library::typed::{Church, List, Typed, Vector};
+    /// use lambda_term::TermStore;
+    ///
+    /// let mut store = TermStore::new();
+    /// let vector: Typed<Vector<Church, 3>> = Typed::encode(&[1, 2, 3], &mut store);
+    /// let list: Typed<List<Church>> = vector.representation();
+    /// assert_eq!(list.term(), vector.term());
+    /// assert_eq!(list.decode(&store), Ok(vec![1, 2, 3]));
+    /// ```
+    #[must_use]
+    pub const fn representation(self) -> Typed<T::Representation> {
+        Typed::assume(self.term)
+    }
+}
+
+impl<R: TermType> Typed<R> {
+    /// Asserts that this term is a term of the more specific type `T`, which
+    /// `R` represents: that this list has three elements, say. Like
+    /// [`assume`](Typed::assume) it checks nothing, but it cannot be used to
+    /// claim a type that has nothing to do with the term's own.
+    ///
+    /// ```
+    /// use lambda_library::typed::{Church, List, Typed, Vector};
+    /// use lambda_term::TermStore;
+    ///
+    /// let mut store = TermStore::new();
+    /// let list: Typed<List<Church>> = Typed::encode(&vec![1, 2, 3], &mut store);
+    /// let vector = list.assume_represents::<Vector<Church, 3>>();
+    /// assert_eq!(vector.decode(&store), Ok([1, 2, 3]));
+    /// // The claim is believed, and found out when the term is decoded.
+    /// let wrong = list.assume_represents::<Vector<Church, 4>>();
+    /// assert!(wrong.decode(&store).is_err());
+    /// ```
+    ///
+    /// A type that `R` does not represent is rejected by the compiler:
+    ///
+    /// ```compile_fail,E0271
+    /// use lambda_library::typed::{Boolean, Church, List, Typed, Vector};
+    ///
+    /// fn nonsense(list: Typed<List<Church>>) -> Typed<Vector<Boolean, 3>> {
+    ///     list.assume_represents()
+    /// }
+    /// ```
+    #[must_use]
+    pub const fn assume_represents<T: Represented<Representation = R>>(self) -> Typed<T> {
+        Typed::assume(self.term)
+    }
+}
+
 impl<A, B> Typed<Function<A, B>> {
     /// The application of this function to `argument`: one new node in
     /// `store`, of the function's result type.
@@ -133,7 +189,8 @@ mod tests {
     use lambda_term::{Index, Node};
 
     use super::*;
-    use crate::typed::{Binary, Boolean, Church, List};
+    use crate::typed::number::Binary;
+    use crate::typed::{Bits, Boolean, Church, List, Vector};
 
     #[test]
     fn a_handle_is_exactly_as_large_as_a_term_id() {
@@ -177,6 +234,21 @@ mod tests {
 
         let result: Typed<Boolean> = partial.apply(number, &mut store);
         assert_eq!(store.node(result.term()), Node::App(partial.term(), identity));
+    }
+
+    #[test]
+    fn a_represented_handle_is_the_same_term_under_another_type() {
+        let mut store = TermStore::new();
+        let variable = store.var(Index::ZERO);
+        let identity = store.abs(variable);
+        let vector: Typed<Vector<Church, 2>> = Typed::assume(identity);
+        let list: Typed<List<Church>> = vector.representation();
+        assert_eq!(list.term(), identity);
+        assert_eq!(list.assume_represents::<Vector<Church, 2>>(), vector);
+        let numeral: Typed<Binary> = Typed::assume(identity);
+        let bits: Typed<Bits> = numeral.representation();
+        assert_eq!(bits.assume_represents::<Binary>(), numeral);
+        assert_eq!(size_of::<Typed<Vector<Church, 2>>>(), size_of::<TermId>());
     }
 
     #[test]

@@ -1,8 +1,6 @@
 //! The same computation in both numeral systems.
 
-use std::fmt;
-use std::str::FromStr;
-
+use lambda_term::option::named_option;
 use lambda_term::{TermId, TermStore};
 
 use crate::components::Components;
@@ -44,50 +42,27 @@ pub enum Operation {
     DotProduct,
 }
 
-impl Numerals {
-    /// Both kinds of numeral.
-    pub const ALL: [Self; 2] = [Self::Church, Self::Binary];
+named_option! {
+    Numerals: "kind of numeral" {
+        Church => "church",
+        Binary => "binary",
+    }
+}
 
-    /// The name of the kind, in lower case: what [`FromStr`] reads and
-    /// `Display` writes.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Church => "church",
-            Self::Binary => "binary",
-        }
+named_option! {
+    Operation: "operation" {
+        Successor => "successor",
+        Predecessor => "predecessor",
+        Add => "add",
+        Multiply => "multiply",
+        Compare => "compare",
+        Equal => "equal",
+        Factorial => "factorial",
+        DotProduct => "dot-product",
     }
 }
 
 impl Operation {
-    /// Every operation, in the order of the cost table.
-    pub const ALL: [Self; 8] = [
-        Self::Successor,
-        Self::Predecessor,
-        Self::Add,
-        Self::Multiply,
-        Self::Compare,
-        Self::Equal,
-        Self::Factorial,
-        Self::DotProduct,
-    ];
-
-    /// The name of the operation, in lower case: what [`FromStr`] reads and
-    /// `Display` writes.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Successor => "successor",
-            Self::Predecessor => "predecessor",
-            Self::Add => "add",
-            Self::Multiply => "multiply",
-            Self::Compare => "compare",
-            Self::Equal => "equal",
-            Self::Factorial => "factorial",
-            Self::DotProduct => "dot-product",
-        }
-    }
-
     /// The length of the vectors of [`Operation::DotProduct`].
     pub const VECTOR_LENGTH: usize = 4;
 
@@ -110,6 +85,10 @@ impl Operation {
     /// the given numerals and applied to the matching component.
     ///
     /// The term is closed and has a normal form; nothing is reduced here.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the components were loaded into another library.
     pub fn term(
         self,
         numerals: Numerals,
@@ -117,6 +96,7 @@ impl Operation {
         library: &mut Library,
         components: &Components,
     ) -> TermId {
+        components.assert_loaded_into(library);
         let store = library.store_mut();
         let church = &components.church;
         let binary = &components.binary;
@@ -155,95 +135,32 @@ impl Operation {
 }
 
 /// `function number`, with the number written in the numerals `T`.
-fn once<T: Encoding<Value = u64>, R>(
+fn once<T: Encoding<Value: From<u64>>, R>(
     store: &mut TermStore,
     function: Typed<Function<T, R>>,
     number: u64,
 ) -> TermId {
-    let number = T::encode(&number, store);
+    let number = T::encode(&number.into(), store);
     function.apply(number, store).term()
 }
 
 /// `function number number`, with the number written in the numerals `T`.
-fn twice<T: Encoding<Value = u64>, R>(
+fn twice<T: Encoding<Value: From<u64>>, R>(
     store: &mut TermStore,
     function: Typed<Function2<T, T, R>>,
     number: u64,
 ) -> TermId {
-    let number = T::encode(&number, store);
+    let number = T::encode(&number.into(), store);
     function.apply(number, store).apply(number, store).term()
 }
 
 /// `function vector vector`, where the vector repeats the number
 /// [`Operation::VECTOR_LENGTH`] times.
-fn on_vectors<T: Encoding<Value = u64>, R>(
+fn on_vectors<T: Encoding<Value: From<u64>>, R>(
     store: &mut TermStore,
     function: Typed<Function2<List<T>, List<T>, R>>,
     number: u64,
 ) -> TermId {
-    let vector = <List<T>>::encode(&vec![number; Operation::VECTOR_LENGTH], store);
+    let vector = <List<T>>::encode(&vec![number.into(); Operation::VECTOR_LENGTH], store);
     function.apply(vector, store).apply(vector, store).term()
 }
-
-impl fmt::Display for Numerals {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.name())
-    }
-}
-
-impl fmt::Display for Operation {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.name())
-    }
-}
-
-/// A name that is not the name of any alternative of an enumeration.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct UnknownName {
-    /// What the name was supposed to name: `"operation"`.
-    pub kind: &'static str,
-    /// The name that was given.
-    pub name: String,
-    /// The names that exist.
-    pub known: Vec<&'static str>,
-}
-
-impl FromStr for Numerals {
-    type Err = UnknownName;
-
-    fn from_str(name: &str) -> Result<Self, UnknownName> {
-        Self::ALL.into_iter().find(|numerals| numerals.name() == name).ok_or_else(|| UnknownName {
-            kind: "kind of numeral",
-            name: name.to_owned(),
-            known: Self::ALL.map(Self::name).to_vec(),
-        })
-    }
-}
-
-impl FromStr for Operation {
-    type Err = UnknownName;
-
-    fn from_str(name: &str) -> Result<Self, UnknownName> {
-        Self::ALL.into_iter().find(|operation| operation.name() == name).ok_or_else(|| {
-            UnknownName {
-                kind: "operation",
-                name: name.to_owned(),
-                known: Self::ALL.map(Self::name).to_vec(),
-            }
-        })
-    }
-}
-
-impl fmt::Display for UnknownName {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "there is no {} called `{}`; the names are {}",
-            self.kind,
-            self.name,
-            self.known.join(", ")
-        )
-    }
-}
-
-impl std::error::Error for UnknownName {}

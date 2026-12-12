@@ -26,6 +26,17 @@
 //! each group add the interesting edge cases and random inputs of
 //! realistic size.
 //!
+//! # Where a reference cannot follow
+//!
+//! A term computes with numbers of any size. The references of the binary
+//! numerals do too ([`Natural`](crate::number::Natural)); those of the
+//! Church numerals count in `u64`, which is more than a unary numeral can
+//! ever be asked for in earnest. Where a native function still cannot hold
+//! its result it returns a [`ReferenceOverflow`], the application has no
+//! reference, and a check of it fails with
+//! [`DisagreementKind::ReferenceOverflow`]. A reference never wraps around
+//! and never panics.
+//!
 //! # Looking ahead
 //!
 //! The pairing is deliberately a plain value. A later version of the
@@ -36,12 +47,16 @@
 //! shortcut trustworthy. Nothing of the kind is implemented yet.
 
 mod agreement;
+mod argument;
 pub mod native;
+mod overflow;
 mod sampled;
 mod specified;
 #[cfg(test)]
 mod tests;
 
-pub use self::agreement::{Checkable, Disagreement, DisagreementKind};
+pub use self::agreement::{CheckOptions, Checkable, Disagreement, DisagreementKind, TermForm};
+pub use self::argument::NativeArgument;
+pub use self::overflow::{IntoReference, ReferenceOverflow};
 pub use self::sampled::Sampled;
 pub use self::specified::Specified;

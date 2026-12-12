@@ -1,10 +1,15 @@
+use std::collections::HashSet;
+
 use lambda_reduce::Fuel;
 use lambda_term::Node;
 
 use super::*;
 use crate::library::{LoadErrorKind, OutOfFuel};
-use crate::testing::FUEL;
-use crate::typed::{Binary, Typed};
+use crate::number::Natural;
+use crate::reference::TermForm;
+use crate::testing::{FUEL, unlink};
+use crate::typed::Typed;
+use crate::typed::number::Binary;
 
 #[test]
 fn every_component_agrees_with_its_reference_on_the_samples() {
@@ -21,54 +26,135 @@ fn every_component_agrees_with_its_reference_on_the_samples() {
     assert!(evaluations > 1_000, "only {evaluations} evaluations");
 }
 
-/// Checks that the table of a group and its definition file agree: the same
-/// names in the same order, so that no definition lacks a type and a
-/// reference.
-fn assert_table_matches_file<Group: ComponentGroup>(group: &Group) {
-    let entries = Group::DEFINITIONS.entries().expect("the built-in file is well-formed");
-    let defined: Vec<&str> =
-        entries.iter().filter(|entry| !entry.is_local()).map(|entry| entry.name).collect();
-    let listed: Vec<&str> = group.listing().iter().map(|listed| listed.name).collect();
-    assert_eq!(listed, defined, "group `{}`", Group::NAME);
-    assert_eq!(Group::DEFINITIONS.name, format!("components/{}/definitions.lam", Group::NAME));
+/// The linked form of a term has the normal form of the term: checked for
+/// every component on every sample, by comparing the linked form with the
+/// same reference the spliced form agrees with. The decoders accept one
+/// term per value, so agreeing with the reference is having that normal
+/// form.
+#[test]
+fn every_component_agrees_with_its_reference_when_it_is_linked() {
+    let (mut library, components) = Library::standard();
+    let spliced = components.check(&mut library, FUEL).unwrap();
+    let options = CheckOptions { form: TermForm::Linked };
+    let linked =
+        components.check_with(&mut library, FUEL, options).unwrap_or_else(|disagreement| {
+            panic!("{}", disagreement.render(&library));
+        });
+    assert_eq!(linked, spliced, "the same components on the same samples");
 }
 
 #[test]
-fn every_definition_has_a_line_in_the_table_of_its_group() {
+fn contracting_the_bindings_of_a_linked_component_gives_back_the_component() {
+    let (mut library, components) = Library::standard();
+    let mut bindings = 0;
+    for group in components.listing() {
+        for component in group.components {
+            let linked = library.link(component.term).unwrap();
+            assert!(library.store().is_closed(linked.term), "{}", component.name);
+            bindings += linked.bindings;
+            assert_eq!(unlink(&mut library, linked), component.term, "{}", component.name);
+        }
+    }
+    assert!(bindings >= 40, "only {bindings} bindings in the whole library");
+}
+
+/// Checks that the table of a group and its definitions agree: the same
+/// names in the same order, so that no definition lacks a type and a
+/// reference, and every name formed as the group says its names are.
+fn assert_table_matches_definitions<Group: ComponentGroup>(group: &Group) {
+    let source = Group::definitions();
+    let file = source.file(Group::FAMILY);
+    let entries = file.entries().expect("the built-in definitions are well-formed");
+    let defined: Vec<&str> =
+        entries.iter().filter(|entry| !entry.is_internal()).map(|entry| entry.name).collect();
+    let listing = group.listing();
+    let listed: Vec<&str> = listing.iter().map(|listed| listed.name.as_str()).collect();
+    assert_eq!(listed, defined, "group `{}`", Group::NAME);
+    for name in &listed {
+        assert!(
+            Group::NAMING.admits(name),
+            "`{name}` is not a name of the group `{}`, whose names are {:?}",
+            Group::NAME,
+            Group::NAMING
+        );
+    }
+    assert_eq!(group.listed().components, listing);
+    assert_eq!(
+        group.listed().source.label,
+        format!("{}/{}/definitions.lam", Group::FAMILY, Group::NAME)
+    );
+}
+
+#[test]
+fn every_definition_has_a_line_in_the_table_of_its_group_and_a_name_of_its_group() {
     let (_, components) = Library::standard();
-    assert_table_matches_file(&components.booleans);
-    assert_table_matches_file(&components.comparisons);
-    assert_table_matches_file(&components.pairs);
-    assert_table_matches_file(&components.optionals);
-    assert_table_matches_file(&components.recursion);
-    assert_table_matches_file(&components.church);
-    assert_table_matches_file(&components.binary);
-    assert_table_matches_file(&components.lists);
-    assert_table_matches_file(&components.composites);
+    assert_table_matches_definitions(&components.booleans);
+    assert_table_matches_definitions(&components.comparisons);
+    assert_table_matches_definitions(&components.pairs);
+    assert_table_matches_definitions(&components.optionals);
+    assert_table_matches_definitions(&components.recursion);
+    assert_table_matches_definitions(&components.church);
+    assert_table_matches_definitions(&components.binary);
+    assert_table_matches_definitions(&components.lists);
+    assert_table_matches_definitions(&components.composites);
+}
+
+#[test]
+fn only_the_prelude_uses_bare_names() {
+    let (_, components) = Library::standard();
+    let listing = components.listing();
+    let prelude: HashSet<(&str, &str)> = HashSet::from([
+        ("logic", "boolean"),
+        ("logic", "comparison"),
+        ("data", "pair"),
+        ("data", "optional"),
+        ("recursion", "fix"),
+        ("data", "list"),
+    ]);
+    for group in &listing {
+        let prefixed = group
+            .components
+            .iter()
+            .filter(|component| {
+                ["church", "binary"].iter().any(|prefix| {
+                    component.name.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('_'))
+                })
+            })
+            .count();
+        if prelude.contains(&(group.family, group.group)) {
+            // The sums of the two kinds of numeral live with the lists
+            // they add up, and say which numerals they are for.
+            let expected = if group.group == "list" { 2 } else { 0 };
+            assert_eq!(prefixed, expected, "{}", group.group);
+        } else {
+            assert_eq!(prefixed, group.components.len(), "{}", group.group);
+        }
+    }
 }
 
 #[test]
 fn the_listing_covers_the_whole_standard_library() {
     let (library, components) = Library::standard();
     let listing = components.listing();
-    let groups: Vec<&str> = listing.iter().map(|group| group.group).collect();
+    let groups: Vec<(&str, &str)> =
+        listing.iter().map(|group| (group.family, group.group)).collect();
     assert_eq!(
         groups,
         [
-            "boolean",
-            "comparison",
-            "pair",
-            "optional",
-            "recursion",
-            "church",
-            "binary",
-            "list",
-            "composite"
+            ("logic", "boolean"),
+            ("logic", "comparison"),
+            ("data", "pair"),
+            ("data", "optional"),
+            ("recursion", "fix"),
+            ("natural", "church"),
+            ("natural", "binary"),
+            ("data", "list"),
+            ("composite", "numeric"),
         ]
     );
     let listed: Vec<&str> = listing
         .iter()
-        .flat_map(|group| group.components.iter().map(|component| component.name))
+        .flat_map(|group| group.components.iter().map(|component| component.name.as_str()))
         .collect();
     let defined: Vec<&str> =
         library.definitions().iter().map(|definition| definition.name.as_str()).collect();
@@ -95,7 +181,7 @@ fn a_group_needs_the_groups_it_builds_on() {
     let mut library = Library::new();
     let error = Comparisons::load(&mut library).unwrap_err();
     assert_eq!(error.kind, LoadErrorKind::UnknownName("true".into()));
-    assert_eq!(error.file, "components/comparison/definitions.lam");
+    assert_eq!(error.file, "logic/comparison/definitions.lam");
     assert!(library.definitions().is_empty());
     Booleans::load(&mut library).unwrap();
     assert!(Comparisons::load(&mut library).is_ok());
@@ -111,6 +197,30 @@ fn the_standard_components_cannot_be_loaded_into_a_library_that_has_them() {
 }
 
 #[test]
+fn loading_the_components_adds_all_of_them_or_none() {
+    // A library that already has a name of the seventh group: the six
+    // groups before it load, and are taken back when the seventh fails.
+    let mut library = Library::new();
+    library.define("binary_halve", "λx. x").unwrap();
+    let error = Components::load(&mut library).unwrap_err();
+    assert_eq!(error.file, "natural/binary/definitions.lam");
+    assert_eq!(error.definition.as_deref(), Some("binary_halve"));
+    assert!(matches!(error.kind, LoadErrorKind::AlreadyDefined { .. }));
+    let names: Vec<&str> =
+        library.definitions().iter().map(|definition| definition.name.as_str()).collect();
+    assert_eq!(names, ["binary_halve"], "nothing of the groups that loaded is left");
+    assert_eq!(library.lookup("true"), None);
+    assert_eq!(library.lookup_internal("natural", "_zero_bit"), None);
+    assert!(library.parse("church_add").is_err());
+
+    // Without the clash everything loads, into the same library.
+    let mut library = Library::new();
+    library.define("unrelated", "λx. x").unwrap();
+    let components = Components::load(&mut library).unwrap();
+    assert!(components.check(&mut library, Fuel::steps(100_000)).is_ok());
+}
+
+#[test]
 fn a_recursive_component_has_no_normal_form_but_its_applications_do() {
     let (mut library, components) = Library::standard();
     let successor = components.binary.successor();
@@ -118,9 +228,9 @@ fn a_recursive_component_has_no_normal_form_but_its_applications_do() {
     let fuel = Fuel::steps(20_000);
     assert_eq!(library.normalize(successor.term().term(), fuel), Err(OutOfFuel { fuel }));
     // … while an application stops at the base case.
-    let seven: Typed<Binary> = library.encode(&7);
+    let seven: Typed<Binary> = library.encode(&Natural::from(7));
     let eight = library.apply(successor.term(), seven);
-    assert_eq!(library.evaluate(eight, fuel), Ok(8));
+    assert_eq!(library.evaluate(eight, fuel), Ok(Natural::from(8)));
 }
 
 #[test]
@@ -130,7 +240,46 @@ fn the_handles_are_plain_data() {
     let (_, components) = Library::standard();
     let copy = components;
     assert_eq!(copy, components);
-    // One term id per component.
+    // One term id per component, and the identity of their store.
     let listed: usize = components.listing().iter().map(|group| group.components.len()).sum();
-    assert_eq!(size_of::<Components>(), listed * size_of::<lambda_term::TermId>());
+    let terms = listed * size_of::<lambda_term::TermId>();
+    assert_eq!(
+        size_of::<Components>(),
+        terms.next_multiple_of(align_of::<lambda_term::StoreId>())
+            + size_of::<lambda_term::StoreId>()
+    );
+}
+
+#[test]
+fn a_standard_library_is_copied_together_with_its_handles() {
+    let original = StandardLibrary::new();
+    let mut copy = original.clone();
+    assert_eq!(copy.components.store(), copy.library.store().identity());
+    assert_ne!(copy.components.store(), original.components.store());
+    // The copy is a library of its own: what is defined in it is not
+    // defined in the original.
+    copy.library.define("only_in_the_copy", "not true").unwrap();
+    assert_eq!(original.library.lookup("only_in_the_copy"), None);
+    // Its handles are the same positions, and work in it.
+    assert_eq!(copy.components.binary.add().term(), original.components.binary.add().term());
+    assert!(copy.components.check(&mut copy.library, Fuel::steps(100_000)).is_ok());
+    assert_eq!(StandardLibrary::default().components.listing().len(), 9);
+}
+
+#[test]
+#[should_panic(expected = "the components were loaded into another library")]
+fn components_are_not_checked_against_another_library() {
+    let (_, components) = Library::standard();
+    let (mut other, _) = Library::standard();
+    let _ = components.check(&mut other, FUEL);
+}
+
+#[test]
+#[should_panic(expected = "the components were loaded into another library")]
+fn components_are_not_used_with_a_bare_copy_of_their_library() {
+    // The copy has a store of its own. Its terms happen to stand at the
+    // same positions today; nothing but the identity of the store says so.
+    let (library, components) = Library::standard();
+    let mut copy = library.clone();
+    let _ = components.check(&mut copy, FUEL);
 }

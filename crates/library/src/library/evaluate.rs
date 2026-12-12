@@ -3,7 +3,7 @@
 use std::fmt;
 
 use lambda_reduce::{Fuel, Machine, MachineConfig, MachineMetrics, Outcome};
-use lambda_term::TermId;
+use lambda_term::{TermId, TermStore};
 
 use super::Library;
 use crate::encoding::{DecodeError, Encoding};
@@ -51,14 +51,24 @@ impl Library {
     ///
     /// Fails if the machine needs more than `fuel` beta-steps.
     pub fn normalize(&mut self, term: TermId, fuel: Fuel) -> Result<Normalized, OutOfFuel> {
-        let mut machine = Machine::new(&self.store, term, MachineConfig::default());
-        match machine.run(&mut self.store, fuel) {
-            Outcome::Finished => Ok(Normalized {
-                term: machine.result().expect("a finished machine has a result"),
-                metrics: *machine.metrics(),
-            }),
-            Outcome::OutOfFuel => Err(OutOfFuel { fuel }),
-        }
+        self.normalize_with(term, fuel, MachineConfig::default())
+    }
+
+    /// [`normalize`](Self::normalize) on a machine with the given options:
+    /// whether it shares closed subterms, and when it collects garbage.
+    /// The normal form is the same whatever they are; what the reduction
+    /// costs is not.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the machine needs more than `fuel` beta-steps.
+    pub fn normalize_with(
+        &mut self,
+        term: TermId,
+        fuel: Fuel,
+        options: MachineConfig,
+    ) -> Result<Normalized, OutOfFuel> {
+        run_machine(&mut self.store, term, fuel, options)
     }
 
     /// Reduces `term` to its normal form and decodes it as a value of the
@@ -76,6 +86,24 @@ impl Library {
         let normalized = self.normalize(term.term(), fuel).map_err(EvaluateError::OutOfFuel)?;
         T::decode(&self.store, normalized.term)
             .map_err(|error| EvaluateError::WrongShape { normal_form: normalized.term, error })
+    }
+}
+
+/// Reduces `term` to its normal form in `store`, on a machine with the
+/// given options. Every run of the machine in this crate goes through here.
+pub(crate) fn run_machine(
+    store: &mut TermStore,
+    term: TermId,
+    fuel: Fuel,
+    options: MachineConfig,
+) -> Result<Normalized, OutOfFuel> {
+    let mut machine = Machine::new(store, term, options);
+    match machine.run(store, fuel) {
+        Outcome::Finished => Ok(Normalized {
+            term: machine.result().expect("a finished machine has a result"),
+            metrics: *machine.metrics(),
+        }),
+        Outcome::OutOfFuel => Err(OutOfFuel { fuel }),
     }
 }
 
@@ -119,8 +147,10 @@ mod tests {
     use lambda_term::Depth;
 
     use super::*;
-    use crate::encoding::{Found, Shape};
-    use crate::typed::{Boolean, Church, List};
+    use lambda_reduce::CollectionPolicy;
+
+    use crate::encoding::Found;
+    use crate::typed::{Boolean, Church, List, Signature, TermType};
 
     const OMEGA: &str = "(λx. x x) (λx. x x)";
 
@@ -143,6 +173,31 @@ mod tests {
         // A normal form costs nothing.
         let again = library.normalize(normalized.term, Fuel::steps(0)).unwrap();
         assert_eq!((again.term, again.metrics.beta_steps), (normalized.term, 0));
+    }
+
+    #[test]
+    fn the_options_of_the_machine_change_the_cost_and_not_the_normal_form() {
+        let mut library = library();
+        // (add two two) is closed and used four times.
+        let term = library.parse("(λn. add (add n n) (add n n)) (add two two)").unwrap();
+        let fuel = Fuel::steps(1_000);
+        let shared = library.normalize(term, fuel).unwrap();
+        assert_eq!(
+            library.normalize_with(term, fuel, MachineConfig::DEFAULT),
+            Ok(shared),
+            "the default options are those of `normalize`"
+        );
+        let stressed =
+            MachineConfig { collection: CollectionPolicy::STRESS, ..MachineConfig::DEFAULT };
+        let collected = library.normalize_with(term, fuel, stressed).unwrap();
+        assert_eq!(collected.term, shared.term);
+        assert_eq!(collected.metrics.beta_steps, shared.metrics.beta_steps);
+        let unshared = MachineConfig { share_closed_subterms: false, ..MachineConfig::DEFAULT };
+        let copied = library.normalize_with(term, fuel, unshared).unwrap();
+        assert_eq!(copied.term, shared.term);
+        // Fuel is counted the same way under every option.
+        let short = Fuel::steps(copied.metrics.beta_steps - 1);
+        assert_eq!(library.normalize_with(term, short, unshared), Err(OutOfFuel { fuel: short }));
     }
 
     #[test]
@@ -189,13 +244,14 @@ mod tests {
             panic!("expected a wrong shape, got {error}");
         };
         assert_eq!(*normal_form, four);
-        assert_eq!(decoding.expected, Shape::Boolean);
+        assert_eq!(decoding.expected, Boolean::signature());
+        assert_eq!(decoding.expected, Signature::named("Boolean"));
         assert_eq!(decoding.found, Found::Fields { alternative: 0, expected: 0, found: 1 });
         assert_eq!(decoding.term, four);
         assert_eq!(
             error.to_string(),
-            "the normal form has the wrong shape: expected a Church boolean (`λa b. a` or \
-             `λa b. b`), found constructor 0 with 1 field(s) where it takes 0"
+            "the normal form has the wrong shape: expected a value of type `Boolean`, found \
+             constructor 0 with 1 field(s) where it takes 0"
         );
         assert_eq!(error.render(&library), format!("{error}\n  decoding λa b. a (a (a (a b)))"));
     }

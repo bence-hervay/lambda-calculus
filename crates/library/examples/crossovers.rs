@@ -17,9 +17,10 @@
 //! ```
 
 use lambda_library::cost::{
-    Budget, CostError, CostTable, Numerals, Operation, checked_numbers, crossover, measure,
+    CostError, CostTable, MeasureOptions, Numerals, Operation, checked_numbers, crossover,
+    measure_with,
 };
-use lambda_library::{Components, Library};
+use lambda_library::{Components, Library, StandardLibrary};
 
 fn main() {
     let dense = match std::env::args().nth(1).as_deref() {
@@ -30,10 +31,10 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let (mut library, components) = Library::standard();
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     for operation in Operation::ALL {
         let limit = operation.crossover_limit();
-        let fuel = CostTable::BUDGET.machine;
+        let fuel = CostTable::FUEL;
         match crossover(&mut library, &components, operation, limit, fuel) {
             Ok(crossover) => println!("{crossover}"),
             Err(error) => println!("`{}`: {error}", operation.formula()),
@@ -98,10 +99,10 @@ fn last_church_win(
     formula: ChurchFormula,
 ) -> Result<u64, CostError> {
     let operation = formula.operation;
-    let budget = Budget::machine_only(CostTable::BUDGET.machine);
     let mut beta_steps = |numerals: Numerals, number: u64| {
         let term = operation.term(numerals, number, library, components);
-        measure(library.store(), term, budget).map(|cost| cost.machine.beta_steps)
+        measure_with(library.store(), term, CostTable::FUEL, MeasureOptions::MACHINE_ONLY)
+            .map(|cost| cost.machine.beta_steps)
     };
     for number in checked_numbers(formula.verified_up_to).into_iter().filter(|&number| number >= 2)
     {

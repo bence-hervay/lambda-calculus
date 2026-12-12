@@ -2,10 +2,14 @@
 
 use std::fmt;
 
-use crate::cost::{CostError, UnknownName};
+use lambda_syntax::SyntaxError;
+use lambda_term::option::UnknownName;
+
+use crate::components::NoSuchField;
+use crate::cost::CostError;
 use crate::encoding::DecodeError;
-use crate::library::{DefineError, EvaluateError, LoadError, OutOfFuel};
-use crate::reference::Disagreement;
+use crate::library::{DefineError, EvaluateError, LinkError, LoadError, OutOfFuel};
+use crate::reference::{Disagreement, ReferenceOverflow};
 
 /// Anything that can go wrong in this crate.
 ///
@@ -29,6 +33,9 @@ use crate::reference::Disagreement;
 /// ```
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Error {
+    /// A text is not a term: it is malformed, or it mentions a name that is
+    /// neither bound nor defined.
+    Syntax(SyntaxError),
     /// A single definition was rejected.
     Define(DefineError),
     /// A definition file was rejected.
@@ -43,6 +50,18 @@ pub enum Error {
     Disagreement(Disagreement),
     /// A name does not name an operation or a kind of numeral.
     UnknownName(UnknownName),
+    /// A term that is not closed cannot be linked.
+    Link(LinkError),
+    /// A native reference could not represent its result.
+    ReferenceOverflow(ReferenceOverflow),
+    /// A tuple was asked for a field it does not have.
+    NoSuchField(NoSuchField),
+}
+
+impl From<SyntaxError> for Error {
+    fn from(error: SyntaxError) -> Self {
+        Self::Syntax(error)
+    }
 }
 
 impl From<DefineError> for Error {
@@ -93,9 +112,28 @@ impl From<UnknownName> for Error {
     }
 }
 
+impl From<LinkError> for Error {
+    fn from(error: LinkError) -> Self {
+        Self::Link(error)
+    }
+}
+
+impl From<ReferenceOverflow> for Error {
+    fn from(error: ReferenceOverflow) -> Self {
+        Self::ReferenceOverflow(error)
+    }
+}
+
+impl From<NoSuchField> for Error {
+    fn from(error: NoSuchField) -> Self {
+        Self::NoSuchField(error)
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Syntax(error) => error.fmt(formatter),
             Self::Define(error) => error.fmt(formatter),
             Self::Load(error) => error.fmt(formatter),
             Self::Evaluate(error) => error.fmt(formatter),
@@ -103,6 +141,9 @@ impl fmt::Display for Error {
             Self::Cost(error) => error.fmt(formatter),
             Self::Disagreement(error) => error.fmt(formatter),
             Self::UnknownName(error) => error.fmt(formatter),
+            Self::Link(error) => error.fmt(formatter),
+            Self::ReferenceOverflow(error) => error.fmt(formatter),
+            Self::NoSuchField(error) => error.fmt(formatter),
         }
     }
 }
@@ -110,6 +151,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(match self {
+            Self::Syntax(error) => error,
             Self::Define(error) => error,
             Self::Load(error) => error,
             Self::Evaluate(error) => error,
@@ -117,6 +159,9 @@ impl std::error::Error for Error {
             Self::Cost(error) => error,
             Self::Disagreement(error) => error,
             Self::UnknownName(error) => error,
+            Self::Link(error) => error,
+            Self::ReferenceOverflow(error) => error,
+            Self::NoSuchField(error) => error,
         })
     }
 }
@@ -128,11 +173,13 @@ mod tests {
     use lambda_reduce::Fuel;
 
     use super::*;
-    use crate::cost::{Budget, Numerals, measure};
+    use crate::components::{ComponentGroup, Tuples};
+    use crate::cost::{MeasureOptions, Numerals, measure_with};
     use crate::encoding::Encoding;
     use crate::library::{DefinitionFile, Library};
     use crate::reference::Specified;
-    use crate::typed::{Boolean, Church, Typed};
+    use crate::reference::native::unary;
+    use crate::typed::{Boolean, Church, Function, Typed};
 
     /// Runs one stage after the other until the one that is asked to fail.
     fn stages(failing: usize) -> Result<(), Error> {
@@ -141,8 +188,9 @@ mod tests {
         let identity = library.define(name, "λx. x")?;
         // λx y. y is the boolean false and the Church numeral zero.
         let text = if failing == 1 { "identity = λx. x" } else { "falsity = λx y. y" };
-        library.load(&DefinitionFile { name: "stages.lam", text })?;
-        let omega = library.parse("(λx. x x) (λx. x x)").expect("the term is well-formed");
+        library.load(&DefinitionFile { name: "stages.lam", text, family: None })?;
+        let omega =
+            library.parse(if failing == 8 { "(λx. x" } else { "(λx. x x) (λx. x x)" })?;
         let fuel = Fuel::steps(50);
         library.normalize(if failing == 2 { omega } else { identity }, fuel)?;
         let falsity = library.lookup("falsity").expect("the file defined it");
@@ -150,17 +198,35 @@ mod tests {
         library.evaluate(Typed::<Boolean>::assume(claimed), fuel)?;
         Church::decode(library.store(), if failing == 4 { identity } else { falsity })?;
         let term = if failing == 5 { omega } else { identity };
-        measure(library.store(), term, Budget::machine_only(fuel))?;
+        measure_with(library.store(), term, fuel, MeasureOptions::MACHINE_ONLY)?;
         Specified::<Boolean>::new(Typed::assume(falsity), failing == 6)
             .check(&mut library, fuel)?;
         (if failing == 7 { "decimal" } else { "binary" }).parse::<Numerals>()?;
+        // λf x. f (x applied to nothing bound outside): an open body.
+        let body = library.parse("λx. x")?;
+        let open = match library.store().node(body) {
+            lambda_term::Node::Abs(inner) if failing == 9 => inner,
+            _ => body,
+        };
+        library.link(open)?;
+        // The successor of the largest number a Church reference holds.
+        let successor = Specified::<Function<Church, Church>>::new(
+            Typed::assume(identity),
+            unary(|number: u64| number.checked_add(1)),
+        );
+        let largest = if failing == 10 { u64::MAX } else { 1 };
+        let largest = Specified::<Church>::new(Typed::assume(identity), largest);
+        successor.apply(&largest, library.store_mut()).reference().map(drop)?;
+        let pairs = Tuples::<2>::load(&mut library)?;
+        pairs.get::<Church>(if failing == 11 { 2 } else { 1 })?;
         Ok(())
     }
 
     #[test]
     fn every_stage_converts_into_the_crate_error() {
-        let kinds: Vec<&str> = (0..=8)
+        let kinds: Vec<&str> = (0..=12)
             .map(|failing| match stages(failing) {
+                Err(Error::Syntax(_)) => "syntax",
                 Err(Error::Define(_)) => "define",
                 Err(Error::Load(_)) => "load",
                 Err(Error::Evaluate(EvaluateError::OutOfFuel(_))) => "out of fuel",
@@ -169,6 +235,9 @@ mod tests {
                 Err(Error::Cost(_)) => "cost",
                 Err(Error::Disagreement(_)) => "disagreement",
                 Err(Error::UnknownName(_)) => "unknown name",
+                Err(Error::Link(_)) => "link",
+                Err(Error::ReferenceOverflow(_)) => "reference overflow",
+                Err(Error::NoSuchField(_)) => "no such field",
                 Ok(()) => "fine",
             })
             .collect();
@@ -183,6 +252,10 @@ mod tests {
                 "cost",
                 "disagreement",
                 "unknown name",
+                "syntax",
+                "link",
+                "reference overflow",
+                "no such field",
                 "fine"
             ]
         );
@@ -190,7 +263,7 @@ mod tests {
 
     #[test]
     fn the_crate_error_reads_like_the_error_it_wraps() {
-        for failing in 0..8 {
+        for failing in 0..12 {
             let error = stages(failing).unwrap_err();
             let source = error.source().expect("every alternative wraps an error");
             assert_eq!(error.to_string(), source.to_string(), "stage {failing}");

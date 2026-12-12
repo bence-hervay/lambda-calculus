@@ -10,6 +10,7 @@ publish.workspace = true
 lambda-reduce.workspace = true
 lambda-syntax.workspace = true
 lambda-term.workspace = true
+num-bigint.workspace = true
 
 [dev-dependencies]
 lambda-term = { workspace = true, features = ["testing"] }

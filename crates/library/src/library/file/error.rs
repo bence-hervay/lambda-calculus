@@ -52,6 +52,13 @@ pub enum LoadErrorKind {
     MalformedTerm(SyntaxErrorKind),
     /// The file is larger than 4 GiB.
     SourceTooLarge,
+    /// The file lacks a definition that the group it belongs to declares: a
+    /// component with a type and a reference, and no term. The position is
+    /// the end of the file, where the definition is missing.
+    NotDefined {
+        /// The name the group declares.
+        name: String,
+    },
 }
 
 impl LoadError {
@@ -98,6 +105,9 @@ impl fmt::Display for LoadErrorKind {
             ),
             Self::MalformedTerm(kind) => write!(formatter, "{kind}"),
             Self::SourceTooLarge => formatter.write_str("the file exceeds 4 GiB"),
+            Self::NotDefined { name } => {
+                write!(formatter, "the file does not define `{name}`, which its group declares")
+            }
         }
     }
 }

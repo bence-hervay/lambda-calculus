@@ -5,16 +5,27 @@
 //! list. Whoever assembles a program out of components still has to know
 //! which is meant, so this module lets Rust keep track of it:
 //!
-//! * a **marker** ([`Boolean`], [`Church`], [`Binary`], [`Comparison`],
-//!   [`Pair`], [`List`], [`Optional`], [`Function`]) is a zero-sized type
-//!   that names a meaning. It is never instantiated;
+//! * a **marker** is a zero-sized type that names a meaning. It is never
+//!   instantiated. The markers come in families, a module each: [`logic`]
+//!   ([`Boolean`], [`Comparison`]), [`number`] ([`Church`],
+//!   [`Binary`](number::Binary), [`Bits`], [`Word`], [`Signed`], [`Fixed`]), [`data`] ([`Pair`], [`List`],
+//!   [`Optional`], [`Vector`], [`Matrix`], [`Tuple`]) and [`function`] ([`Function`],
+//!   [`Parameter`]). Each is also exported here, except that the name
+//!   `Binary` still belongs to the [64-bit view](Binary) of the numerals;
 //! * a **handle** [`Typed<T>`] is a [`TermId`](lambda_term::TermId) that
 //!   carries a marker. It is `Copy` and exactly as large as the bare handle;
 //! * [`Typed::apply`] is the only way to combine handles, and it only accepts
 //!   an argument of the type the function expects, so an ill-typed assembly
 //!   does not compile;
 //! * a [`Signature`] is the same information at run time, for catalogues and
-//!   error messages: it prints like `Binary → Binary → Binary`.
+//!   error messages: it prints like `Binary → Binary → Binary`;
+//! * a type can be a more specific reading of another one ([`Represented`]):
+//!   a vector is a list of a known length.
+//!
+//! The set of markers is open. Another crate declares its own by
+//! implementing [`TermType`], and an [`Encoding`](crate::encoding::Encoding)
+//! if the type has canonical terms; nothing in this crate lists the types
+//! that exist.
 //!
 //! # What a type promises
 //!
@@ -26,17 +37,26 @@
 //! a native function and tested against it.
 //!
 //! Every marker also names the native Rust type its terms stand for
-//! ([`TermType::Value`]): `u64` for a numeral, `Vec` for a list, a closure for
-//! a function. Converting between the two is the business of
+//! ([`TermType::Value`]): a number for a numeral, `Vec` for a list, a closure
+//! for a function. Converting between the two is the business of
 //! [`encoding`](crate::encoding).
 
+pub mod data;
+pub mod function;
 mod handle;
+mod legacy;
+pub mod logic;
 mod marker;
+pub mod number;
 mod signature;
+#[cfg(test)]
+mod tests;
 
+pub use self::data::{List, Matrix, Optional, Pair, Tuple, Vector};
+pub use self::function::{Function, Function2, Function3, Parameter};
 pub use self::handle::Typed;
-pub use self::marker::{
-    Binary, Boolean, Church, Comparison, Function, Function2, Function3, List, NativeFunction,
-    Optional, Pair, Parameter, TermType,
-};
-pub use self::signature::Signature;
+pub use self::legacy::Binary;
+pub use self::logic::{Boolean, Comparison};
+pub use self::marker::{NativeFunction, Represented, TermType};
+pub use self::number::{Bits, Church, Fixed, Signed, Word};
+pub use self::signature::{ParameterName, Signature, SignatureArgument};

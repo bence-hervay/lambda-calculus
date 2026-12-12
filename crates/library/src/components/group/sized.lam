@@ -1,0 +1,12 @@
+-- A group for the tests of the table notation: components whose types have
+-- parameters, for types and for sizes. It is loaded into an empty library,
+-- so the lists, optionals, booleans and integers are written out.
+
+sized_first    = λv. v (λn s. n) (λh t n s. s h)
+sized_reversed = λv. v (λn c. n)
+                   (λa r. r (λn c. n)
+                     (λb s. s (λn c. n)
+                       (λd t n c. c d (λn c. c b (λn c. c a (λn c. n))))))
+sized_constant = λa b. a
+sized_is_odd   = λw. w (λa b. b) (λr a b. b) (λr a b. a)
+sized_negate   = λx. x (λz p n. z) (λm z p n. n m) (λm z p n. p m)

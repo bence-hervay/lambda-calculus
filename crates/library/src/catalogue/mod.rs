@@ -27,6 +27,19 @@
 //! The sizes are those of the *definitions*. A component built with a
 //! fixed-point combinator has no normal form, so there is no smaller
 //! "reduced" size to report for it.
+//!
+//! # The inventory
+//!
+//! [`Inventory`] lists any set of groups, generated ones and those of other
+//! crates included, and reports every component in two forms: *spliced*, as
+//! above, and [*linked*](Library::link), with each definition it uses bound
+//! once. Next to them it gives the size of the definition's own text, in
+//! which each definition it mentions is one word, and the names it
+//! mentions. It also keeps the text of every group. [`Catalogue`] is the
+//! earlier, shorter view of the groups of this crate, which the inventory
+//! will replace under its name.
+
+mod inventory;
 
 use std::fmt;
 
@@ -34,7 +47,11 @@ use lambda_syntax::blc;
 use lambda_term::TermId;
 use lambda_term::analysis::measure;
 
-use crate::components::Components;
+pub use self::inventory::{Inventory, InventoryEntry, TermSize};
+use crate::components::{
+    BinaryNumerals, Booleans, ChurchNumerals, Comparisons, Components, Composites, Lists,
+    Optionals, Pairs, Recursion,
+};
 use crate::library::Library;
 use crate::typed::Signature;
 
@@ -66,16 +83,43 @@ pub struct Catalogue {
 
 impl Catalogue {
     /// Lists `components`, whose terms live in `library`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the components were loaded into another library.
     #[must_use]
     pub fn new(library: &Library, components: &Components) -> Self {
+        components.assert_loaded_into(library);
         let store = library.store();
+        // The groups in the order of `Components::listing`, with the names
+        // their tables declare: these entries hold their names without
+        // owning them.
+        let names: [&[&'static str]; 9] = [
+            &Booleans::NAMES,
+            &Comparisons::NAMES,
+            &Pairs::NAMES,
+            &Optionals::NAMES,
+            &Recursion::NAMES,
+            &ChurchNumerals::NAMES,
+            &BinaryNumerals::NAMES,
+            &Lists::NAMES,
+            &Composites::NAMES,
+        ];
         let mut entries = Vec::new();
-        for group in components.listing() {
-            for listed in group.components {
+        for (group, names) in components.listing().into_iter().zip(names) {
+            // This listing keeps the labels it had before the groups were
+            // sorted into families; the inventory has both names.
+            let label = match (group.family, group.group) {
+                ("recursion", "fix") => "recursion",
+                ("composite", "numeric") => "composite",
+                (_, group) => group,
+            };
+            for (listed, &name) in group.components.into_iter().zip(names) {
+                debug_assert_eq!(listed.name, name, "a table lists its rows in order");
                 let measurements = measure(store, listed.term);
                 entries.push(CatalogueEntry {
-                    group: group.group,
-                    name: listed.name,
+                    group: label,
+                    name,
                     signature: listed.signature,
                     term: listed.term,
                     nodes: measurements.tree_nodes,
@@ -170,6 +214,27 @@ mod tests {
         for entry in catalogue.entries() {
             assert_eq!(library.lookup(entry.name), Some(entry.term), "{}", entry.name);
         }
+    }
+
+    #[test]
+    fn the_groups_keep_the_labels_they_had_before_there_were_families() {
+        let (_, catalogue) = catalogue();
+        let mut labels: Vec<&str> = catalogue.entries().iter().map(|entry| entry.group).collect();
+        labels.dedup();
+        assert_eq!(
+            labels,
+            [
+                "boolean",
+                "comparison",
+                "pair",
+                "optional",
+                "recursion",
+                "church",
+                "binary",
+                "list",
+                "composite"
+            ]
+        );
     }
 
     #[test]

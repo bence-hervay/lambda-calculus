@@ -5,10 +5,21 @@ use lambda_term::testing::closed_trees;
 use lambda_term::{Depth, TermId, TermStore, TermTree};
 use proptest::prelude::*;
 
-use super::scott::{self, Fields};
+use super::binary::{CONSTRUCTORS, ONE_BIT, ZERO_BIT};
+use super::scott::{self, Constructors};
 use super::specification;
-use super::{BINARY_BITS, DecodeError, Encoding, Found, Shape, Step};
-use crate::typed::{Binary, Boolean, Church, Comparison, List, Optional, Pair, Typed};
+use super::{BINARY_BITS, DecodeError, DecodeStep, Encoding, Found};
+use crate::number::Natural;
+use crate::typed::number::Binary;
+use crate::typed::{
+    Bits, Boolean, Church, Comparison, List, Matrix, Optional, Pair, Represented, Signature,
+    TermType, Tuple, Typed, Vector, Word,
+};
+
+/// A machine number as a number of any size.
+fn natural(number: u64) -> Natural {
+    Natural::from(number)
+}
 
 fn parse(store: &mut TermStore, source: &str) -> TermId {
     let options = named::ParseOptions { free_variables: &["free"], ..Default::default() };
@@ -46,9 +57,9 @@ fn decode_error<T: Encoding>(source: &str) -> (TermStore, DecodeError) {
 #[track_caller]
 fn assert_rejects<T: Encoding>(
     source: &str,
-    expected: Shape,
+    expected: Signature,
     found: Found,
-    path: &[Step],
+    path: &[DecodeStep],
     at: &str,
 ) {
     let (mut store, error) = decode_error::<T>(source);
@@ -81,12 +92,12 @@ mod canonical_terms {
 
     #[test]
     fn binary_numerals_list_their_bits_from_the_least_significant() {
-        assert_encodes_as::<Binary>(0, "λe z o. e");
-        assert_encodes_as::<Binary>(1, "λe z o. o (λe z o. e)");
-        assert_encodes_as::<Binary>(2, "λe z o. z (λe z o. o (λe z o. e))");
-        assert_encodes_as::<Binary>(6, "λe z o. z (λe z o. o (λe z o. o (λe z o. e)))");
+        assert_encodes_as::<Binary>(natural(0), "λe z o. e");
+        assert_encodes_as::<Binary>(natural(1), "λe z o. o (λe z o. e)");
+        assert_encodes_as::<Binary>(natural(2), "λe z o. z (λe z o. o (λe z o. e))");
+        assert_encodes_as::<Binary>(natural(6), "λe z o. z (λe z o. o (λe z o. o (λe z o. e)))");
         assert_encodes_as::<Binary>(
-            13,
+            natural(13),
             "λe z o. o (λe z o. z (λe z o. o (λe z o. o (λe z o. e))))",
         );
     }
@@ -102,7 +113,7 @@ mod canonical_terms {
             "λn c. c (λa b. a) (λn c. c (λa b. b) (λn c. n))",
         );
         assert_encodes_as::<List<Pair<Binary, Optional<Boolean>>>>(
-            vec![(1, Some(false)), (0, None)],
+            vec![(natural(1), Some(false)), (natural(0), None)],
             "λn c. c (λs. s (λe z o. o (λe z o. e)) (λn s. s (λa b. b)))
                   (λn c. c (λs. s (λe z o. e) (λn s. n)) (λn c. n))",
         );
@@ -124,8 +135,8 @@ mod canonical_terms {
     #[test]
     fn handles_encode_and_decode_through_their_type() {
         let mut store = TermStore::new();
-        let six: Typed<Binary> = Typed::encode(&6, &mut store);
-        assert_eq!(six.decode(&store), Ok(6));
+        let six: Typed<Binary> = Typed::encode(&natural(6), &mut store);
+        assert_eq!(six.decode(&store), Ok(natural(6)));
         let list: Typed<List<Church>> = Typed::encode(&vec![3, 0], &mut store);
         assert_eq!(list.decode(&store), Ok(vec![3, 0]));
     }
@@ -143,8 +154,14 @@ mod specified {
             (specification::comparison(Ordering::Equal), "λl e g. e"),
             (specification::church(0), "λf x. x"),
             (specification::church(3), "λf x. f (f (f x))"),
-            (specification::binary(0), "λe z o. e"),
-            (specification::binary(6), "λe z o. z (λe z o. o (λe z o. o (λe z o. e)))"),
+            (specification::binary(&natural(0)), "λe z o. e"),
+            (specification::binary(&natural(6)), "λe z o. z (λe z o. o (λe z o. o (λe z o. e)))"),
+            (specification::word(&natural(1), 2), "λe z o. o (λe z o. z (λe z o. e))"),
+            (specification::signed(&crate::number::Integer::from(0)), "λz p n. z"),
+            (
+                specification::signed(&crate::number::Integer::from(-1)),
+                "λz p n. n (λe z o. o (λe z o. e))",
+            ),
             (
                 specification::pair(specification::boolean(true), specification::church(1)),
                 "λs. s (λa b. a) (λf x. f x)",
@@ -172,7 +189,7 @@ mod sizes {
     fn a_church_numeral_is_as_large_as_its_number_and_a_binary_one_as_its_logarithm() {
         let mut store = TermStore::new();
         for (number, bits) in [(0_u64, 0), (1, 1), (255, 8), (256, 9), (u64::MAX, 64)] {
-            let binary = Binary::encode(&number, &mut store).term();
+            let binary = Binary::encode(&natural(number), &mut store).term();
             // Four nodes for the end, and five for every bit.
             assert_eq!(measure(&store, binary).tree_nodes, 4 + 5 * bits, "{number}");
         }
@@ -194,18 +211,31 @@ mod sizes {
     #[test]
     fn a_long_list_is_built_and_read_without_recursion() {
         let mut store = TermStore::new();
-        let numbers: Vec<u64> = (0..200_000).collect();
+        let numbers: Vec<Natural> = (0..200_000).map(natural).collect();
         let list = <List<Binary>>::encode(&numbers, &mut store);
         assert_eq!(list.decode(&store), Ok(numbers));
     }
 
     #[test]
-    fn the_largest_binary_numeral_has_every_bit() {
+    fn a_binary_numeral_has_as_many_bits_as_its_number_needs() {
         let mut store = TermStore::new();
-        let largest = Binary::encode(&u64::MAX, &mut store);
-        assert_eq!(largest.decode(&store), Ok(u64::MAX));
-        let top_bit = Binary::encode(&(1 << 63), &mut store);
-        assert_eq!(top_bit.decode(&store), Ok(1 << 63));
+        for number in [natural(u64::MAX), natural(1 << 63), Natural::one() << 64] {
+            let numeral = Binary::encode(&number, &mut store);
+            assert_eq!(numeral.decode(&store), Ok(number));
+        }
+        // A number of ten thousand bits, a hundred and fifty machine words.
+        let huge = (Natural::one() << 10_000).predecessor();
+        let numeral = Binary::encode(&huge, &mut store);
+        assert_eq!(measure(&store, numeral.term()).tree_nodes, 4 + 5 * 10_000);
+        assert_eq!(numeral.decode(&store), Ok(huge));
+    }
+
+    #[test]
+    fn a_numeral_of_a_million_bits_is_built_and_read_without_recursion() {
+        let mut store = TermStore::new();
+        let number = Natural::one() << 1_000_000;
+        let numeral = Binary::encode(&number, &mut store);
+        assert_eq!(numeral.decode(&store).map(|decoded| decoded.bit_length()), Ok(1_000_001));
     }
 }
 
@@ -215,103 +245,140 @@ mod rejected {
     #[test]
     fn a_term_that_is_not_normal_is_not_decoded() {
         let source = "(λx. x) (λa b. a)";
-        assert_rejects::<Boolean>(source, Shape::Boolean, Found::Redex, &[], source);
-        assert_rejects::<Church>(source, Shape::ChurchNumeral, Found::Redex, &[], source);
-        assert_rejects::<Binary>(source, Shape::BinaryNumeral, Found::Redex, &[], source);
-        assert_rejects::<List<Church>>(source, Shape::List, Found::Redex, &[], source);
+        assert_rejects::<Boolean>(source, Boolean::signature(), Found::Redex, &[], source);
+        assert_rejects::<Church>(source, Church::signature(), Found::Redex, &[], source);
+        assert_rejects::<Binary>(source, Binary::signature(), Found::Redex, &[], source);
+        let list = <List<Church>>::signature();
+        assert_rejects::<List<Church>>(source, list, Found::Redex, &[], source);
+        let tuple = <Tuple<Church, 2>>::signature();
+        assert_rejects::<Tuple<Church, 2>>(source, tuple, Found::Redex, &[], source);
     }
 
     #[test]
     fn a_term_with_free_variables_is_not_a_value() {
         let open = Found::FreeVariables { free_depth: Depth::new(1) };
-        assert_rejects::<Boolean>("free", Shape::Boolean, open, &[], "free");
-        assert_rejects::<Church>("λf x. free", Shape::ChurchNumeral, open, &[], "λf x. free");
-        assert_rejects::<Comparison>("λl e. free", Shape::Comparison, open, &[], "λl e. free");
+        assert_rejects::<Boolean>("free", Boolean::signature(), open, &[], "free");
+        assert_rejects::<Church>("λf x. free", Church::signature(), open, &[], "λf x. free");
+        assert_rejects::<Comparison>(
+            "λl e. free",
+            Comparison::signature(),
+            open,
+            &[],
+            "λl e. free",
+        );
     }
 
     #[test]
     fn booleans_and_comparisons_have_a_fixed_number_of_alternatives() {
         let one = Found::Binders { expected: 2, found: 1 };
-        assert_rejects::<Boolean>("λa. a", Shape::Boolean, one, &[], "λa. a");
+        assert_rejects::<Boolean>("λa. a", Boolean::signature(), one, &[], "λa. a");
         let three = Found::Binders { expected: 2, found: 3 };
-        assert_rejects::<Boolean>("λa b c. a", Shape::Boolean, three, &[], "λa b c. a");
+        assert_rejects::<Boolean>("λa b c. a", Boolean::signature(), three, &[], "λa b c. a");
         let two = Found::Binders { expected: 3, found: 2 };
-        assert_rejects::<Comparison>("λa b. a", Shape::Comparison, two, &[], "λa b. a");
+        assert_rejects::<Comparison>("λa b. a", Comparison::signature(), two, &[], "λa b. a");
         let applied = Found::Fields { alternative: 0, expected: 0, found: 1 };
-        assert_rejects::<Boolean>("λa b. a b", Shape::Boolean, applied, &[], "λa b. a b");
+        assert_rejects::<Boolean>("λa b. a b", Boolean::signature(), applied, &[], "λa b. a b");
     }
 
     #[test]
     fn the_eta_short_numeral_one_is_not_a_church_numeral() {
         let found = Found::Binders { expected: 2, found: 1 };
-        assert_rejects::<Church>("λf. f", Shape::ChurchNumeral, found, &[], "λf. f");
+        assert_rejects::<Church>("λf. f", Church::signature(), found, &[], "λf. f");
         // … although it behaves like one: applied to f and x it gives f x.
     }
 
     #[test]
     fn a_church_numeral_applies_its_first_argument_and_nothing_else() {
         let body = Found::Body;
-        let numeral = Shape::ChurchNumeral;
+        let numeral = Church::signature;
         // The path says after how many applications the body went wrong; the
         // term is what was found there, in the scope of f and x.
         let (store, error) = decode_error::<Church>("λf x. f (f (x f))");
-        assert_eq!((error.expected, error.found), (numeral, body));
-        assert_eq!(error.path, [Step::Successors(2)]);
+        assert_eq!((error.expected, error.found), (numeral(), body));
+        assert_eq!(error.path, [DecodeStep::Successors(2)]);
         assert_eq!(named::print(&store, error.term), "b a", "x f, with generated names");
 
         let (_, error) = decode_error::<Church>("λf x. f");
-        assert_eq!((error.found, error.path), (body, vec![Step::Successors(0)]));
+        assert_eq!((error.found, error.path), (body, vec![DecodeStep::Successors(0)]));
         let (_, error) = decode_error::<Church>("λf x. x x");
-        assert_eq!((error.found, error.path), (body, vec![Step::Successors(0)]));
+        assert_eq!((error.found, error.path), (body, vec![DecodeStep::Successors(0)]));
         let (_, error) = decode_error::<Church>("λf x. f x x");
-        assert_eq!((error.found, error.path), (body, vec![Step::Successors(0)]));
+        assert_eq!((error.found, error.path), (body, vec![DecodeStep::Successors(0)]));
         let (_, error) = decode_error::<Church>("λf x. f (λy. y)");
-        assert_eq!((error.found, error.path), (body, vec![Step::Successors(1)]));
+        assert_eq!((error.found, error.path), (body, vec![DecodeStep::Successors(1)]));
         let three = Found::Binders { expected: 2, found: 3 };
-        assert_rejects::<Church>("λf x y. f x", numeral, three, &[], "λf x y. f x");
+        assert_rejects::<Church>("λf x y. f x", numeral(), three, &[], "λf x y. f x");
     }
 
     #[test]
     fn a_binary_numeral_with_a_leading_zero_bit_is_not_canonical() {
-        let numeral = Shape::BinaryNumeral;
+        let numeral = Binary::signature;
         let end = "λe z o. e";
         // 0: a single zero bit.
         let source = "λe z o. z (λe z o. e)";
-        assert_rejects::<Binary>(source, numeral, Found::LeadingZeroBit, &[Step::Bits(1)], end);
+        assert_rejects::<Binary>(
+            source,
+            numeral(),
+            Found::LeadingZeroBit,
+            &[DecodeStep::Bits(1)],
+            end,
+        );
         // 010 read from the most significant bit: 2 with a zero in front.
         let source = "λe z o. z (λe z o. o (λe z o. z (λe z o. e)))";
-        assert_rejects::<Binary>(source, numeral, Found::LeadingZeroBit, &[Step::Bits(3)], end);
+        assert_rejects::<Binary>(
+            source,
+            numeral(),
+            Found::LeadingZeroBit,
+            &[DecodeStep::Bits(3)],
+            end,
+        );
     }
 
     #[test]
     fn a_binary_numeral_must_be_bits_all_the_way() {
-        let numeral = Shape::BinaryNumeral;
+        let numeral = Binary::signature;
         let two = Found::Binders { expected: 3, found: 2 };
-        assert_rejects::<Binary>("λa b. a", numeral, two, &[], "λa b. a");
+        assert_rejects::<Binary>("λa b. a", numeral(), two, &[], "λa b. a");
         let source = "λe z o. o (λe z o. z (λa b. a))";
-        assert_rejects::<Binary>(source, numeral, two, &[Step::Bits(2)], "λa b. a");
+        assert_rejects::<Binary>(source, numeral(), two, &[DecodeStep::Bits(2)], "λa b. a");
         let no_rest = Found::Fields { alternative: 2, expected: 1, found: 0 };
-        assert_rejects::<Binary>("λe z o. o", numeral, no_rest, &[], "λe z o. o");
+        assert_rejects::<Binary>("λe z o. o", numeral(), no_rest, &[], "λe z o. o");
         let end_with_rest = Found::Fields { alternative: 0, expected: 0, found: 1 };
-        assert_rejects::<Binary>("λe z o. e e", numeral, end_with_rest, &[], "λe z o. e e");
+        assert_rejects::<Binary>("λe z o. e e", numeral(), end_with_rest, &[], "λe z o. e e");
         // The rest of a numeral is a numeral of its own and cannot mention
         // the binders of the bit in front of it.
         let (_, error) = decode_error::<Binary>("λe z o. o e");
         assert_eq!(error.found, Found::FreeVariables { free_depth: Depth::new(3) });
-        assert_eq!(error.path, [Step::Bits(1)]);
+        assert_eq!(error.path, [DecodeStep::Bits(1)]);
     }
 
     #[test]
-    fn a_binary_numeral_with_more_bits_than_the_value_type_is_too_large() {
+    fn the_64_bit_view_of_a_binary_numeral_stops_at_64_bits() {
+        type Word = crate::typed::Binary;
         let mut store = TermStore::new();
-        let largest = Binary::encode(&u64::MAX, &mut store).term();
+        let largest = Word::encode(&u64::MAX, &mut store).term();
+        assert_eq!(largest, Binary::encode(&natural(u64::MAX), &mut store).term());
+        assert_eq!(Word::decode(&store, largest), Ok(u64::MAX));
         // One more one bit in front: 2⁶⁵ - 1.
-        let too_large = scott::construct(3, 2, Fields::One(largest), &mut store);
-        let error = Binary::decode(&store, too_large).unwrap_err();
-        assert_eq!(error.expected, Shape::BinaryNumeral);
+        let too_large = CONSTRUCTORS.construct(ONE_BIT, &[largest], &mut store);
+        let error = Word::decode(&store, too_large).unwrap_err();
+        assert_eq!(error.expected, Word::signature());
         assert_eq!(error.found, Found::TooManyBits { limit: BINARY_BITS });
-        assert_eq!(error.path, [Step::Bits(64)]);
+        assert_eq!(error.path, [DecodeStep::Bits(64)]);
         assert_eq!(BINARY_BITS, 64);
+        assert_eq!(
+            error.to_string(),
+            "expected a value of type `Binary`, found a numeral with more than 64 bits, in the \
+             rest after 64 bit(s)"
+        );
+        // The numerals themselves go on.
+        assert_eq!(Binary::decode(&store, too_large), Ok((Natural::one() << 65).predecessor()));
+        // Like them, the view takes no leading zero bit.
+        let padded = CONSTRUCTORS.construct(ZERO_BIT, &[too_large], &mut store);
+        assert!(Word::decode(&store, padded).is_err());
+        let zero = Word::encode(&0, &mut store).term();
+        let padded_zero = CONSTRUCTORS.construct(ZERO_BIT, &[zero], &mut store);
+        assert_eq!(Word::decode(&store, padded_zero).unwrap_err().found, Found::LeadingZeroBit);
     }
 
     #[test]
@@ -319,34 +386,36 @@ mod rejected {
         let one = Found::Binders { expected: 2, found: 1 };
         assert_rejects::<Pair<Boolean, Church>>(
             "λs. s (λa b. a) (λf. f)",
-            Shape::ChurchNumeral,
+            Church::signature(),
             one,
-            &[Step::Second],
+            &[DecodeStep::Second],
             "λf. f",
         );
         assert_rejects::<Pair<Boolean, Church>>(
             "λs. s (λa. a) (λf x. x)",
-            Shape::Boolean,
+            Boolean::signature(),
             one,
-            &[Step::First],
+            &[DecodeStep::First],
             "λa. a",
         );
         assert_rejects::<Optional<Boolean>>(
             "λn s. s (λa. a)",
-            Shape::Boolean,
+            Boolean::signature(),
             one,
-            &[Step::Content],
+            &[DecodeStep::Content],
             "λa. a",
         );
         let lone = Found::Fields { alternative: 0, expected: 2, found: 1 };
-        assert_rejects::<Pair<Boolean, Boolean>>("λs. s s", Shape::Pair, lone, &[], "λs. s s");
+        let pair = <Pair<Boolean, Boolean>>::signature();
+        assert_rejects::<Pair<Boolean, Boolean>>("λs. s s", pair, lone, &[], "λs. s s");
         let empty = Found::Fields { alternative: 1, expected: 1, found: 0 };
-        assert_rejects::<Optional<Boolean>>("λn s. s", Shape::Optional, empty, &[], "λn s. s");
+        let optional = <Optional<Boolean>>::signature();
+        assert_rejects::<Optional<Boolean>>("λn s. s", optional, empty, &[], "λn s. s");
         // A component that mentions the pair's own binder is not a value.
         let (_, error) = decode_error::<Pair<Boolean, Boolean>>("λs. s s (λa b. a)");
-        assert_eq!(error.expected, Shape::Boolean);
+        assert_eq!(error.expected, Boolean::signature());
         assert_eq!(error.found, Found::FreeVariables { free_depth: Depth::new(1) });
-        assert_eq!(error.path, [Step::First]);
+        assert_eq!(error.path, [DecodeStep::First]);
     }
 
     #[test]
@@ -356,28 +425,34 @@ mod rejected {
         let truth = "(λa b. a)";
         assert_rejects::<List<Boolean>>(
             &format!("λn c. c {truth} (λn c. c (λa. a) {nil})"),
-            Shape::Boolean,
+            Boolean::signature(),
             one,
-            &[Step::Element(1)],
+            &[DecodeStep::Element(1)],
             "λa. a",
         );
         assert_rejects::<List<Boolean>>(
             &format!("λn c. c {truth} (λn c. c {truth} (λx. x))"),
-            Shape::List,
+            <List<Boolean>>::signature(),
             one,
-            &[Step::Tail(2)],
+            &[DecodeStep::Tail(2)],
             "λx. x",
         );
         assert_rejects::<List<Pair<Church, Optional<Binary>>>>(
             &format!("λn c. c (λs. s (λf x. x) (λn s. s (λe z o. z (λe z o. e)))) {nil}"),
-            Shape::BinaryNumeral,
+            Binary::signature(),
             Found::LeadingZeroBit,
-            &[Step::Element(0), Step::Second, Step::Content, Step::Bits(1)],
+            &[DecodeStep::Element(0), DecodeStep::Second, DecodeStep::Content, DecodeStep::Bits(1)],
             "λe z o. e",
         );
         let no_tail = Found::Fields { alternative: 1, expected: 2, found: 1 };
         let source = format!("λn c. c {truth}");
-        assert_rejects::<List<Boolean>>(&source, Shape::List, no_tail, &[], &source);
+        assert_rejects::<List<Boolean>>(
+            &source,
+            <List<Boolean>>::signature(),
+            no_tail,
+            &[],
+            &source,
+        );
     }
 
     #[test]
@@ -387,8 +462,8 @@ mod rejected {
         );
         assert_eq!(
             error.to_string(),
-            "expected a Church numeral (`λf x. f (f (… x))`), found a term with 1 leading \
-             abstraction(s) where the encoding has 2, in element 1 › the second component"
+            "expected a value of type `Church`, found a term with 1 leading abstraction(s) where \
+             the encoding has 2, in element 1 › the second component"
         );
         assert_eq!(
             error.render(&store),
@@ -399,40 +474,28 @@ mod rejected {
         let (_, error) = decode_error::<Binary>("λe z o. z (λe z o. e)");
         assert_eq!(
             error.to_string(),
-            "expected a binary numeral (`λe z o. e`, `λe z o. z rest` or `λe z o. o rest`), \
-             found a numeral whose most significant bit is zero (not canonical), in the rest \
-             after 1 bit(s)"
+            "expected a value of type `Binary`, found a numeral whose most significant bit is \
+             zero (not canonical), in the rest after 1 bit(s)"
         );
         let (_, error) = decode_error::<Boolean>("(λx. x) (λa b. a)");
         assert_eq!(
             error.to_string(),
-            "expected a Church boolean (`λa b. a` or `λa b. b`), found a term that is not in \
-             normal form"
+            "expected a value of type `Boolean`, found a term that is not in normal form"
         );
     }
 
     #[test]
-    fn every_shape_and_step_has_a_description() {
-        let shapes = [
-            Shape::Boolean,
-            Shape::Comparison,
-            Shape::ChurchNumeral,
-            Shape::BinaryNumeral,
-            Shape::Pair,
-            Shape::List,
-            Shape::Optional,
-        ];
-        for shape in shapes {
-            assert!(shape.to_string().contains('`'), "{shape:?} shows its form");
-        }
+    fn every_step_and_finding_has_a_description() {
         let steps = [
-            (Step::First, "the first component"),
-            (Step::Second, "the second component"),
-            (Step::Content, "the content of the optional"),
-            (Step::Element(3), "element 3"),
-            (Step::Tail(2), "the tail after 2 element(s)"),
-            (Step::Bits(5), "the rest after 5 bit(s)"),
-            (Step::Successors(7), "the rest after 7 application(s)"),
+            (DecodeStep::First, "the first component"),
+            (DecodeStep::Second, "the second component"),
+            (DecodeStep::Content, "the content of the optional"),
+            (DecodeStep::Element(3), "element 3"),
+            (DecodeStep::Tail(2), "the tail after 2 element(s)"),
+            (DecodeStep::Bits(5), "the rest after 5 bit(s)"),
+            (DecodeStep::Successors(7), "the rest after 7 application(s)"),
+            (DecodeStep::Magnitude, "the magnitude"),
+            (DecodeStep::Field { constructor: "node", position: 1 }, "field 1 of the node"),
         ];
         for (step, description) in steps {
             assert_eq!(step.to_string(), description);
@@ -445,6 +508,9 @@ mod rejected {
             Found::Body,
             Found::LeadingZeroBit,
             Found::TooManyBits { limit: 64 },
+            Found::Length { expected: 3, found: 2 },
+            Found::Width { expected: 3, found: 2 },
+            Found::ZeroMagnitude,
         ];
         let descriptions: std::collections::HashSet<String> =
             found.iter().map(ToString::to_string).collect();
@@ -461,21 +527,402 @@ mod rejected {
     }
 }
 
+mod bit_strings {
+    use super::*;
+
+    #[test]
+    fn a_string_of_bits_is_a_numeral_that_may_end_in_zero_bits() {
+        assert_encodes_as::<Bits>(vec![], "λe z o. e");
+        assert_encodes_as::<Bits>(vec![false], "λe z o. z (λe z o. e)");
+        assert_encodes_as::<Bits>(
+            vec![true, false, false],
+            "λe z o. o (λe z o. z (λe z o. z (λe z o. e)))",
+        );
+    }
+
+    #[test]
+    fn a_canonical_numeral_is_the_string_of_its_bits() {
+        let mut store = TermStore::new();
+        for number in [0, 1, 2, 6, 13, u64::MAX] {
+            let numeral = Binary::encode(&natural(number), &mut store);
+            let bits = Binary::represent(natural(number));
+            assert_eq!(Bits::encode(&bits, &mut store).term(), numeral.term(), "{number}");
+            // The handle of the numeral is a handle of its bits …
+            let seen_as_bits: Typed<Bits> = numeral.representation();
+            assert_eq!(seen_as_bits.decode(&store), Ok(bits));
+        }
+        // … but not every string of bits is a numeral.
+        let padded = Bits::encode(&vec![true, false], &mut store);
+        let error = Binary::decode(&store, padded.term()).unwrap_err();
+        assert_eq!(error.found, Found::LeadingZeroBit);
+        assert_eq!(error.path, [DecodeStep::Bits(2)]);
+    }
+
+    #[test]
+    fn a_string_of_bits_must_be_bits_all_the_way() {
+        let two = Found::Binders { expected: 3, found: 2 };
+        let source = "λe z o. z (λe z o. z (λa b. a))";
+        assert_rejects::<Bits>(source, Bits::signature(), two, &[DecodeStep::Bits(2)], "λa b. a");
+        let (_, error) = decode_error::<Bits>("λe z o. z");
+        assert_eq!(error.found, Found::Fields { alternative: 1, expected: 1, found: 0 });
+    }
+}
+
+mod vectors {
+    use super::*;
+
+    #[test]
+    fn a_vector_is_the_list_of_its_elements() {
+        assert_encodes_as::<Vector<Boolean, 0>>([], "λn c. n");
+        assert_encodes_as::<Vector<Boolean, 2>>(
+            [true, false],
+            "λn c. c (λa b. a) (λn c. c (λa b. b) (λn c. n))",
+        );
+        let mut store = TermStore::new();
+        let vector = <Vector<Church, 3>>::encode(&[4, 0, 2], &mut store);
+        let list = <List<Church>>::encode(&vec![4, 0, 2], &mut store);
+        assert_eq!(vector.term(), list.term());
+        assert_eq!(vector.representation(), list);
+        assert_eq!(<Vector<Church, 3>>::represent([4, 0, 2]), vec![4, 0, 2]);
+    }
+
+    #[test]
+    fn a_matrix_is_the_list_of_its_rows() {
+        let mut store = TermStore::new();
+        let matrix = <Matrix<Church, 2, 3>>::encode(&[[1, 2, 3], [4, 5, 6]], &mut store);
+        let rows = <List<List<Church>>>::encode(&vec![vec![1, 2, 3], vec![4, 5, 6]], &mut store);
+        assert_eq!(matrix.term(), rows.term());
+        assert_eq!(matrix.decode(&store), Ok([[1, 2, 3], [4, 5, 6]]));
+        assert_eq!(<Matrix<Church, 2, 3>>::signature().to_string(), "Vector (Vector Church 3) 2");
+        // The same term is no matrix of three rows, nor one of two columns.
+        let error = <Matrix<Church, 3, 3>>::decode(&store, rows.term()).unwrap_err();
+        assert_eq!(error.found, Found::Length { expected: 3, found: 2 });
+        assert_eq!(error.path, []);
+        let error = <Matrix<Church, 2, 2>>::decode(&store, rows.term()).unwrap_err();
+        assert_eq!(error.found, Found::Length { expected: 2, found: 3 });
+        assert_eq!(error.path, [DecodeStep::Element(0)]);
+    }
+
+    #[test]
+    fn a_list_of_another_length_is_not_the_vector() {
+        let two = "λn c. c (λa b. a) (λn c. c (λa b. b) (λn c. n))";
+        for (expected, found) in [(1, 2), (3, 2)] {
+            let length = Found::Length { expected, found };
+            if expected == 1 {
+                let vector = <Vector<Boolean, 1>>::signature();
+                assert_rejects::<Vector<Boolean, 1>>(two, vector, length, &[], two);
+            } else {
+                let vector = <Vector<Boolean, 3>>::signature();
+                assert_rejects::<Vector<Boolean, 3>>(two, vector, length, &[], two);
+            }
+        }
+        let (_, error) = decode_error::<Vector<Boolean, 3>>(two);
+        assert_eq!(
+            error.to_string(),
+            "expected a value of type `Vector Boolean 3`, found 2 element(s) where the type has 3"
+        );
+        // What is wrong inside is reported as for the list.
+        let (_, error) = decode_error::<Vector<Boolean, 1>>("λn c. c (λa. a) (λn c. n)");
+        assert_eq!(error.expected, Boolean::signature());
+        assert_eq!(error.path, [DecodeStep::Element(0)]);
+        let (_, error) = decode_error::<Vector<Boolean, 1>>("λn c. c (λa b. a) (λx. x)");
+        assert_eq!(error.expected, <Vector<Boolean, 1>>::signature());
+        assert_eq!(error.path, [DecodeStep::Tail(1)]);
+    }
+}
+
+mod words {
+    use super::*;
+
+    #[test]
+    fn a_word_has_all_its_bits_the_zeros_on_top_included() {
+        assert_encodes_as::<Word<0>>(natural(0), "λe z o. e");
+        assert_encodes_as::<Word<3>>(natural(0), "λe z o. z (λe z o. z (λe z o. z (λe z o. e)))");
+        assert_encodes_as::<Word<4>>(
+            natural(2),
+            "λe z o. z (λe z o. o (λe z o. z (λe z o. z (λe z o. e))))",
+        );
+        assert_encodes_as::<Word<2>>(natural(3), "λe z o. o (λe z o. o (λe z o. e))");
+        let mut store = TermStore::new();
+        let wide = Natural::from(u64::MAX).successor();
+        let word = <Word<65>>::encode(&wide, &mut store);
+        assert_eq!(word.decode(&store), Ok(wide));
+    }
+
+    #[test]
+    fn a_word_is_the_string_of_its_bits_and_a_numeral_only_if_its_top_bit_is_one() {
+        let mut store = TermStore::new();
+        let word = <Word<4>>::encode(&natural(5), &mut store);
+        let bits: Typed<Bits> = word.representation();
+        assert_eq!(bits.decode(&store), Ok(vec![true, false, true, false]));
+        assert_eq!(<Word<4>>::represent(natural(5)), vec![true, false, true, false]);
+        assert_eq!(Binary::decode(&store, word.term()).unwrap_err().found, Found::LeadingZeroBit);
+        let full = <Word<3>>::encode(&natural(5), &mut store);
+        assert_eq!(full.term(), Binary::encode(&natural(5), &mut store).term());
+    }
+
+    #[test]
+    fn a_string_of_another_length_is_not_the_word() {
+        let two_bits = "λe z o. z (λe z o. o (λe z o. e))";
+        let width = |expected, found| Found::Width { expected, found };
+        assert_rejects::<Word<3>>(two_bits, <Word<3>>::signature(), width(3, 2), &[], two_bits);
+        assert_rejects::<Word<1>>(two_bits, <Word<1>>::signature(), width(1, 2), &[], two_bits);
+        let (_, error) = decode_error::<Word<3>>(two_bits);
+        assert_eq!(
+            error.to_string(),
+            "expected a value of type `Word 3`, found 2 bit(s) where the word has 3"
+        );
+        // What is wrong inside is reported as for any string of bits.
+        let (_, error) = decode_error::<Word<2>>("λe z o. z (λe z o. o (λa b. a))");
+        assert_eq!(error.found, Found::Binders { expected: 3, found: 2 });
+        assert_eq!(error.path, [DecodeStep::Bits(2)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a word of 3 bit(s) holds the numbers below 2^3, and 8 is not one")]
+    fn a_number_too_large_for_the_word_is_a_programming_error() {
+        let mut store = TermStore::new();
+        let _ = <Word<3>>::encode(&natural(8), &mut store);
+    }
+}
+
+mod signed_integers {
+    use super::*;
+    use crate::number::Integer;
+    use crate::typed::{Fixed, Signed};
+
+    fn integer(number: i64) -> Integer {
+        Integer::from(number)
+    }
+
+    #[test]
+    fn an_integer_is_zero_or_a_sign_and_a_magnitude() {
+        assert_encodes_as::<Signed>(integer(0), "λz p n. z");
+        assert_encodes_as::<Signed>(integer(1), "λz p n. p (λe z o. o (λe z o. e))");
+        assert_encodes_as::<Signed>(
+            integer(-6),
+            "λz p n. n (λe z o. z (λe z o. o (λe z o. o (λe z o. e))))",
+        );
+        let mut store = TermStore::new();
+        let large = -Integer::from(Natural::from(u64::MAX).power(3));
+        let term = Signed::encode(&large, &mut store);
+        assert_eq!(term.decode(&store), Ok(large));
+    }
+
+    #[test]
+    fn a_fixed_point_number_is_the_integer_that_counts_its_units() {
+        // 1.5 with eight digits after the point is 384 units of 2⁻⁸.
+        let mut store = TermStore::new();
+        let one_and_a_half = <Fixed<8>>::encode(&integer(384), &mut store);
+        let integer_term = Signed::encode(&integer(384), &mut store);
+        assert_eq!(one_and_a_half.term(), integer_term.term());
+        assert_eq!(one_and_a_half.representation(), integer_term);
+        assert_eq!(<Fixed<8>>::represent(integer(-3)), integer(-3));
+        assert_eq!(<Fixed<8>>::signature().to_string(), "Fixed 8");
+        let (_, error) = decode_error::<Fixed<4>>("λz p n. p (λe z o. e)");
+        assert_eq!(error.expected, <Fixed<4>>::signature());
+        assert_eq!(error.found, Found::ZeroMagnitude);
+    }
+
+    #[test]
+    fn zero_has_no_sign() {
+        let signed_zero = "λz p n. n (λe z o. e)";
+        let signature = Signed::signature();
+        assert_rejects::<Signed>(signed_zero, signature, Found::ZeroMagnitude, &[], signed_zero);
+        let (_, error) = decode_error::<Signed>("λz p n. p (λe z o. e)");
+        assert_eq!(
+            error.to_string(),
+            "expected a value of type `Signed`, found a sign on the magnitude zero (zero has no \
+             sign)"
+        );
+    }
+
+    #[test]
+    fn the_magnitude_is_a_canonical_numeral() {
+        let padded = "λz p n. p (λe z o. o (λe z o. z (λe z o. e)))";
+        let (_, error) = decode_error::<Signed>(padded);
+        assert_eq!(error.expected, Binary::signature());
+        assert_eq!(error.found, Found::LeadingZeroBit);
+        assert_eq!(error.path, [DecodeStep::Magnitude, DecodeStep::Bits(2)]);
+        let fields = Found::Fields { alternative: 1, expected: 1, found: 2 };
+        let (_, error) = decode_error::<Signed>("λz p n. p (λe z o. e) (λe z o. e)");
+        assert_eq!((error.found, error.path), (fields, vec![]));
+        let (_, error) = decode_error::<Signed>("λz p. z");
+        assert_eq!(error.found, Found::Binders { expected: 3, found: 2 });
+    }
+}
+
+mod tuples {
+    use super::*;
+
+    #[test]
+    fn a_tuple_hands_all_its_fields_to_one_handler() {
+        assert_encodes_as::<Tuple<Church, 0>>([], "λs. s");
+        assert_encodes_as::<Tuple<Church, 1>>([2], "λs. s (λf x. f (f x))");
+        assert_encodes_as::<Tuple<Boolean, 3>>(
+            [true, false, true],
+            "λs. s (λa b. a) (λa b. b) (λa b. a)",
+        );
+        // A tuple of two is the pair of the same fields.
+        let mut store = TermStore::new();
+        let tuple = <Tuple<Church, 2>>::encode(&[1, 2], &mut store);
+        let pair = <Pair<Church, Church>>::encode(&(1, 2), &mut store);
+        assert_eq!(tuple.term(), pair.term());
+    }
+
+    #[test]
+    fn a_tuple_has_exactly_its_number_of_fields() {
+        let source = "λs. s (λa b. a) (λa b. b)";
+        let fields = Found::Fields { alternative: 0, expected: 3, found: 2 };
+        let tuple = <Tuple<Boolean, 3>>::signature();
+        assert_rejects::<Tuple<Boolean, 3>>(source, tuple, fields, &[], source);
+        let fields = Found::Fields { alternative: 0, expected: 1, found: 2 };
+        let tuple = <Tuple<Boolean, 1>>::signature();
+        assert_rejects::<Tuple<Boolean, 1>>(source, tuple, fields, &[], source);
+        let binders = Found::Binders { expected: 1, found: 2 };
+        let tuple = <Tuple<Boolean, 0>>::signature();
+        assert_rejects::<Tuple<Boolean, 0>>("λa b. a", tuple, binders, &[], "λa b. a");
+    }
+
+    #[test]
+    fn an_error_inside_a_tuple_names_the_field() {
+        let (store, error) =
+            decode_error::<Tuple<Church, 3>>("λs. s (λf x. x) (λf x. f x) (λf. f)");
+        assert_eq!(error.expected, Church::signature());
+        assert_eq!(error.path, [DecodeStep::Field { constructor: "tuple", position: 2 }]);
+        assert_eq!(
+            error.render(&store),
+            "expected a value of type `Church`, found a term with 1 leading abstraction(s) where \
+             the encoding has 2, in field 2 of the tuple\n  decoding λa. a"
+        );
+        // A field cannot mention the binder of its tuple.
+        let (_, error) = decode_error::<Tuple<Church, 1>>("λs. s s");
+        assert_eq!(error.found, Found::FreeVariables { free_depth: Depth::new(1) });
+    }
+}
+
+mod constructors {
+    use super::*;
+
+    const LIST: Constructors<'static> = Constructors::new(&[0, 2]);
+
+    #[test]
+    fn constructors_know_their_number_and_their_fields() {
+        assert_eq!(LIST.count(), 2);
+        assert_eq!((LIST.field_count(0), LIST.field_count(1)), (0, 2));
+        assert_eq!((CONSTRUCTORS.count(), CONSTRUCTORS.field_count(ONE_BIT)), (3, 1));
+    }
+
+    #[test]
+    fn a_value_is_built_and_taken_apart_by_the_same_constructors() {
+        let mut store = TermStore::new();
+        let empty = LIST.construct(0, &[], &mut store);
+        let cell = LIST.construct(1, &[empty, empty], &mut store);
+        assert_eq!(named::print(&store, cell), "λa b. b (λc d. c) (λc d. c)");
+        // The buffer is reused: what it held before is gone.
+        let mut fields = vec![cell; 5];
+        assert_eq!(LIST.inspect(&store, cell, &mut fields), Ok(1));
+        assert_eq!(fields, [empty, empty]);
+        assert_eq!(LIST.inspect(&store, empty, &mut fields), Ok(0));
+        assert!(fields.is_empty());
+    }
+
+    #[test]
+    fn inspection_says_what_it_found_instead_of_a_value() {
+        let mut store = TermStore::new();
+        let mut fields = Vec::new();
+        let mut inspect = |source: &str| {
+            let term = parse(&mut store, source);
+            let result = LIST.inspect(&store, term, &mut fields);
+            assert!(result.is_ok() || fields.is_empty(), "{source}: no fields with an error");
+            result
+        };
+        assert_eq!(inspect("(λx. x) (λn c. n)"), Err(Found::Redex));
+        assert_eq!(inspect("λn c. free"), Err(Found::FreeVariables { free_depth: Depth::new(1) }));
+        assert_eq!(inspect("λn. n"), Err(Found::Binders { expected: 2, found: 1 }));
+        assert_eq!(inspect("λn c d. n"), Err(Found::Binders { expected: 2, found: 3 }));
+        assert_eq!(
+            inspect("λn c. c n"),
+            Err(Found::Fields { alternative: 1, expected: 2, found: 1 })
+        );
+        assert_eq!(
+            inspect("λn c. n c c"),
+            Err(Found::Fields { alternative: 0, expected: 0, found: 2 })
+        );
+        // The fields of a value are not checked: decoding them finds out.
+        assert_eq!(inspect("λn c. c n (λx. c)"), Ok(1));
+    }
+
+    #[test]
+    #[should_panic(expected = "a data type has at least one constructor")]
+    fn a_data_type_without_constructors_is_a_programming_error() {
+        let _ = Constructors::new(&[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "there is no constructor 2")]
+    fn a_constructor_that_does_not_exist_is_a_programming_error() {
+        let _ = LIST.construct(2, &[], &mut TermStore::new());
+    }
+
+    #[test]
+    #[should_panic(expected = "constructor 1 takes 2 field(s), not 1")]
+    fn the_wrong_number_of_fields_is_a_programming_error() {
+        let mut store = TermStore::new();
+        let empty = LIST.construct(0, &[], &mut store);
+        let _ = LIST.construct(1, &[empty], &mut store);
+    }
+
+    #[test]
+    #[should_panic(expected = "the fields of a value must be closed")]
+    fn a_field_that_is_not_closed_is_a_programming_error() {
+        let mut store = TermStore::new();
+        let open = parse(&mut store, "free");
+        let _ = LIST.construct(1, &[open, open], &mut store);
+    }
+
+    #[test]
+    fn the_helpers_of_a_decoder_are_there_for_encodings_that_are_not_sums() {
+        let mut store = TermStore::new();
+        let numeral = parse(&mut store, "λf x. f (f x)");
+        assert_eq!(scott::check_is_value(&store, numeral), Ok(()));
+        let (binders, body) = scott::strip_binders(&store, numeral);
+        assert_eq!(binders, 2);
+        // The free variables are named from the outermost binder inwards.
+        assert_eq!(named::print(&store, body), "a (a b)", "f (f x), with generated names");
+        let redex = parse(&mut store, "(λx. x) (λx. x)");
+        assert_eq!(scott::check_is_value(&store, redex), Err(Found::Redex));
+    }
+}
+
 /// A value of the most nested type the properties use.
 type Nested = List<Pair<Binary, Optional<List<Boolean>>>>;
 
-fn nested_values() -> impl Strategy<Value = <Nested as crate::typed::TermType>::Value> {
+/// Numbers of every length up to 200 bits.
+fn naturals() -> impl Strategy<Value = Natural> {
+    proptest::collection::vec(any::<bool>(), 0..200).prop_map(Natural::from_bits)
+}
+
+fn nested_values() -> impl Strategy<Value = <Nested as TermType>::Value> {
     let flags = proptest::collection::vec(any::<bool>(), 0..4);
-    let element = (any::<u64>(), proptest::option::of(flags));
+    let element = (naturals(), proptest::option::of(flags));
     proptest::collection::vec(element, 0..6)
 }
 
 proptest! {
     #[test]
-    fn numbers_survive_both_numeral_systems(number in any::<u64>(), small in 0_u64..2_000) {
+    fn numbers_survive_both_numeral_systems(
+        number in naturals(),
+        word in any::<u64>(),
+        small in 0_u64..2_000,
+    ) {
         let mut store = TermStore::new();
         let binary = Binary::encode(&number, &mut store);
         prop_assert_eq!(binary.decode(&store), Ok(number));
+        // The 64-bit view writes and reads the same numerals.
+        let narrow = <crate::typed::Binary>::encode(&word, &mut store);
+        prop_assert_eq!(narrow.term(), Binary::encode(&natural(word), &mut store).term());
+        prop_assert_eq!(narrow.decode(&store), Ok(word));
         let church = Church::encode(&small, &mut store);
         prop_assert_eq!(church.decode(&store), Ok(small));
     }
@@ -515,7 +962,7 @@ proptest! {
                         flags.iter().map(|&flag| specification::boolean(flag)).collect();
                     specification::list(&flags)
                 });
-                specification::pair(specification::binary(*number), specification::optional(flags))
+                specification::pair(specification::binary(number), specification::optional(flags))
             })
             .collect();
         let specified = store.insert_tree(&specification::list(&elements));
@@ -525,6 +972,14 @@ proptest! {
         prop_assert_eq!(Church::encode(&number, &mut store).term(), specified);
         let specified = store.insert_tree(&specification::comparison(ordering));
         prop_assert_eq!(Comparison::encode(&ordering, &mut store).term(), specified);
+
+        let first = value.first().map_or_else(Natural::zero, |(number, _)| number.clone());
+        let negative = value.len() % 2 == 1;
+        let integer = crate::number::Integer::from_sign_and_magnitude(negative, first.clone());
+        let specified = store.insert_tree(&specification::signed(&integer));
+        prop_assert_eq!(crate::typed::Signed::encode(&integer, &mut store).term(), specified);
+        let specified = store.insert_tree(&specification::word(&first, 200));
+        prop_assert_eq!(<Word<200>>::encode(&first, &mut store).term(), specified);
     }
 
     /// Decoding is strict: whatever term a decoder accepts is exactly the
@@ -545,8 +1000,16 @@ proptest! {
         check::<Church>(&mut store, term)?;
         check::<Binary>(&mut store, term)?;
         check::<Pair<Boolean, Church>>(&mut store, term)?;
+        check::<crate::typed::Binary>(&mut store, term)?;
         check::<Optional<Binary>>(&mut store, term)?;
         check::<List<Boolean>>(&mut store, term)?;
+        check::<Vector<Boolean, 2>>(&mut store, term)?;
+        check::<Tuple<Boolean, 2>>(&mut store, term)?;
+        check::<Tuple<Church, 0>>(&mut store, term)?;
+        check::<Word<0>>(&mut store, term)?;
+        check::<Word<2>>(&mut store, term)?;
+        check::<crate::typed::Signed>(&mut store, term)?;
+        check::<crate::typed::Fixed<3>>(&mut store, term)?;
         check::<Nested>(&mut store, term)?;
     }
 }
