@@ -1,0 +1,64 @@
+-- Conversions of floats. A bit pattern is read as a binary numeral, least
+-- significant bit first: the p − 1 bits of the fraction, then the w bits
+-- of the biased exponent, then the sign. IEEE 754 clause 3.4.
+
+-- A zero bit below a numeral, which is zero if the numeral is.
+_float_zero_below = λn. n binary_zero (λr e z o. z n) (λr e z o. z n)
+
+-- A reader of n bits: reader m k is k build rest, where rest is m without
+-- its lowest n bits and build top is the numeral of those n bits below
+-- top.
+_float_reader = λn. n (λinner m k.
+    m (inner binary_zero (λbuild rest. k (λtop. _float_zero_below (build top)) rest))
+      (λr. inner r (λbuild rest. k (λtop. _float_zero_below (build top)) rest))
+      (λr. inner r (λbuild rest. k (λtop e z o. o (build top)) rest)))
+  (λm k. k (λtop. top) m)
+
+-- A replacer of n bits: replacer m top is the numeral of the lowest n
+-- bits of m below top t, where t is m without them. A numeral of a float
+-- is canonical as it is built: top t is zero only if t is.
+_float_replacer = λn. n (λinner m top.
+    m ((λu. binary_is_zero u binary_zero (λe z o. z (inner binary_zero (λt. u)))) (top binary_zero))
+      (λr e z o. z (inner r top))
+      (λr e z o. o (inner r top)))
+  (λm top. top m)
+
+-- The rest of a pattern past its exponent: nothing for a positive number,
+-- a one for a negative one, and more for a pattern too wide for the format.
+_float_sign_of = λrest k wide. rest (k false) (λr. wide) (λr. r (k true) (λt. wide) (λt. wide))
+
+-- The number of the sign s, the biased exponent b and the fraction below
+-- top, for a format whose largest biased exponent is ones.
+_float_unpack = λones s b fraction.
+  binary_is_zero b
+    ((λm. binary_is_zero m (_float_zero s) (_float_finite s binary_zero m)) (fraction binary_zero))
+    (binary_equal b ones
+      (binary_is_zero (fraction binary_zero) (_float_infinite s) float_nan)
+      (_float_finite s (binary_predecessor b) (fraction binary_one)))
+
+-- The number of a bit pattern. Every pattern of a NaN gives the NaN, and
+-- so does a pattern wider than the format.
+float_from_bits = λformat. format (λp w.
+  (λfraction exponent ones b.
+    fraction b (λsignificand high. exponent high (λbiased rest.
+      _float_sign_of rest (λs. _float_unpack ones s (biased binary_zero) significand) float_nan)))
+  (_float_reader (church_predecessor p))
+  (_float_reader w)
+  (binary_predecessor (binary_shift_left binary_one w)))
+
+-- The bit pattern of a number: the significand's bits but its top one,
+-- below the biased exponent (one more than e, or the top bit itself at
+-- e = 0, where a significand of fewer than p bits is a subnormal one's),
+-- below the sign.
+float_to_bits = λformat. format (λp w.
+  (λfraction exponent infinity sign.
+    λx. x (λs. s sign binary_zero)
+          (λs e m. fraction m (λtop.
+            (λbiased. s (exponent biased (λt. binary_one)) biased)
+            (binary_is_zero e top (binary_successor e))))
+          (λs. s (binary_add infinity sign) infinity)
+          (binary_add infinity (binary_shift_left binary_one (church_predecessor (church_predecessor p)))))
+  (_float_replacer (church_predecessor p))
+  (_float_replacer w)
+  (binary_shift_left (binary_predecessor (binary_shift_left binary_one w)) (church_predecessor p))
+  (binary_shift_left (binary_shift_left binary_one w) (church_predecessor p)))

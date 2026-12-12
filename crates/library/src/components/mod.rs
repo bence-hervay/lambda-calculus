@@ -31,6 +31,7 @@
 //! | [`fraction`]  | [`fixed`](fraction::fixed)        | [`FixedPoint`]     | fixed-point numbers, scaled integers     |
 //! | [`float`]     | [`formats`](float::formats)       | [`FloatFormats`]   | float formats, constructors and signs    |
 //! |               | [`arithmetic`](float::arithmetic) | [`FloatArithmetic`] | correctly rounded sums and products     |
+//! |               | [`conversions`](float::conversions) | [`FloatConversions`] | bit patterns                         |
 //! | [`control`]   | [`force`](control::force)         | [`Forces`]         | evaluating a value before going on       |
 //! |               | [`iteration`](control::iteration) | [`Loops`]          | loops of every kind, lazy and strict     |
 //! |               | [`state`](control::state)         | [`Statements`]     | statements, and stores of variables      |
@@ -141,6 +142,7 @@ pub use self::data::vector::Vectors;
 pub use self::family::ComponentFamily;
 pub use self::float::FloatFamily;
 pub use self::float::arithmetic::FloatArithmetic;
+pub use self::float::conversions::FloatConversions;
 pub use self::float::formats::FloatFormats;
 pub use self::fraction::FractionFamily;
 pub use self::fraction::fixed::FixedPoint;

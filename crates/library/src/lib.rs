@@ -92,7 +92,7 @@ pub use components::{
 pub use components::{ControlFamily, Forces, Loops};
 pub use components::{Escapes, Statements};
 pub use components::{FixedPoint, FractionFamily, IntegerFamily, SignedIntegers};
-pub use components::{FloatArithmetic, FloatFamily, FloatFormats};
+pub use components::{FloatArithmetic, FloatConversions, FloatFamily, FloatFormats};
 pub use components::{ForwardPass, Generation, Generator};
 pub use components::{Matrices, Vectors};
 pub use cost::{CostError, Measurement};
