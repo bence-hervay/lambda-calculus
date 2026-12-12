@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use lambda_reduce::MachineConfig;
+use lambda_reduce::MachineOptions;
 use lambda_reduce::machine::CollectionPolicy;
 
 use super::*;
@@ -42,7 +42,7 @@ pub(crate) fn sample() -> Report {
             .with(Counter::ThunksCreated, 3_000_013)
             .with(Counter::ThunksForced, 2_000_000)
             .with(Counter::Collections, 6)
-            .with(Counter::PeakLiveObjects, 38)
+            .with(Counter::PeakSurvivors, 38)
             .with(Counter::PeakHeapObjects, 1_048_576),
         // The first repetition waited, the third had company, the second
         // was left alone.
@@ -88,7 +88,7 @@ pub(crate) fn sample() -> Report {
                 warm_up: 1,
                 repetitions: Repetitions::Count(3),
                 minimum_time: Duration::from_millis(10),
-                machine: MachineConfig {
+                machine: MachineOptions {
                     share_closed_subterms: true,
                     collection: CollectionPolicy { minimum_objects: 1 << 20, growth_factor: 3 },
                 },
@@ -166,7 +166,7 @@ side-by-side/flip/normal-order     2000       4   2.5000     2.5500     4.0%    
 church/fibonacci                      6  FAILED
 ";
     let expected_work = "\
-workload                           size  terms  beta-steps  instructions     thunks  collections  peak live  substitutions  nodes created  page faults
+workload                           size  terms  beta-steps  instructions     thunks  collections  survivors  substitutions  nodes created  page faults
 ------------------------------  -------  -----  ----------  ------------  ---------  -----------  ---------  -------------  -------------  -----------
 loop/flip                       1000000      1   4,000,000    10,000,000  3,000,013            6         38              -              -       12,345
 side-by-side/flip/normal-order     2000      2      10,556             -          -            -          -         12,555         26,172            -
@@ -299,7 +299,7 @@ fn json_has_every_number_of_the_report() {
         "thunks-created": 3000013,
         "thunks-forced": 2000000,
         "collections": 6,
-        "peak-live-objects": 38,
+        "peak-survivors": 38,
         "peak-heap-objects": 1048576
       },
       "per_second": {

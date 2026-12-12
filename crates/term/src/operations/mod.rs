@@ -9,6 +9,6 @@ mod rewrite;
 mod scratch;
 mod shift;
 
-pub use self::instantiate::{Instantiation, Instantiator};
+pub use self::instantiate::{IndexOverflow, Instantiation, Instantiator};
 pub use self::scratch::ScratchMap;
 pub use self::shift::{ShiftError, Shifter};

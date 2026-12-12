@@ -278,8 +278,8 @@ impl Machine {
         tracer.forget_unmentioned();
 
         self.metrics.collections += 1;
-        self.metrics.peak_live_objects = self.metrics.peak_live_objects.max(live);
-        self.collection_threshold = self.config.collection.next_threshold(live);
+        self.metrics.peak_survivors = self.metrics.peak_survivors.max(live);
+        self.collection_threshold = self.options.collection.next_threshold(live);
     }
 }
 

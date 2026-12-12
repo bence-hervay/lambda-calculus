@@ -59,6 +59,9 @@ pub enum Error {
     /// A term was refused by lambda-syntax: it does not parse or decode, or
     /// its text or encoding is longer than a limit.
     Syntax(lambda_syntax::Error),
+    /// A term, or one on the way to its normal form, does not fit the
+    /// engine that was reducing it.
+    Reduce(lambda_reduce::Error),
     /// A term has no diagram within the limits, or the picture could not
     /// be written.
     Diagram(lambda_diagram::Error),
@@ -130,6 +133,7 @@ impl Error {
             Self::NotText { .. }
             | Self::Source(_)
             | Self::Syntax(_)
+            | Self::Reduce(_)
             | Self::SpecificationRefused { .. }
             | Self::UnknownComponent(_)
             | Self::UnknownSuite { .. } => ExitStatus::Refused,
@@ -175,6 +179,7 @@ impl fmt::Display for Error {
             }
             Self::Source(refusal) => refusal.fmt(formatter),
             Self::Syntax(error) => write_syntax(formatter, error),
+            Self::Reduce(error) => error.fmt(formatter),
             Self::Diagram(error) => write_diagram(formatter, error),
             Self::Frame { frame, directory, error } => {
                 write!(formatter, "frame {frame}: {error}; ")?;
@@ -336,6 +341,24 @@ impl From<TextTooLong> for Error {
 impl From<EncodingTooLong> for Error {
     fn from(error: EncodingTooLong) -> Self {
         Self::Syntax(error.into())
+    }
+}
+
+impl From<lambda_reduce::Error> for Error {
+    fn from(error: lambda_reduce::Error) -> Self {
+        Self::Reduce(error)
+    }
+}
+
+impl From<lambda_reduce::StepError> for Error {
+    fn from(error: lambda_reduce::StepError) -> Self {
+        Self::Reduce(error.into())
+    }
+}
+
+impl From<lambda_reduce::MachineError> for Error {
+    fn from(error: lambda_reduce::MachineError) -> Self {
+        Self::Reduce(error.into())
     }
 }
 

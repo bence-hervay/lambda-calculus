@@ -11,10 +11,10 @@ fn a_discarded_diverging_argument_decides_between_the_strategies() {
     for strategy in [Strategy::ApplicativeOrder, Strategy::CallByValue] {
         let mut store = TermStore::new();
         let term = parse(&mut store, &source);
-        let reduction = Stepper::new(strategy).reduce(&mut store, term, Fuel::steps(250));
-        assert_eq!(reduction.outcome, Outcome::OutOfFuel, "{strategy:?}");
+        let reduction = Stepper::new(strategy).reduce(&mut store, term, Fuel::steps(250)).unwrap();
+        assert!(!reduction.is_finished(), "{strategy:?}");
         assert_eq!(reduction.metrics.beta_steps, 250, "{strategy:?}");
-        assert_eq!(reduction.term, term, "{strategy:?}: the term never changes");
+        assert_eq!(reduction.term(), term, "{strategy:?}: the term never changes");
         assert_eq!(reduction.finished(), None);
     }
 }
@@ -43,9 +43,10 @@ fn the_full_strategies_stop_only_at_normal_forms() {
             assert!(strategy.reduces_everywhere());
             let mut store = TermStore::new();
             let term = parse(&mut store, source);
-            let reduction = Stepper::new(strategy).reduce(&mut store, term, Fuel::steps(100));
-            assert_eq!(reduction.outcome, Outcome::Finished);
-            assert!(store.is_normal(reduction.term), "{strategy:?} on {source}");
+            let reduction =
+                Stepper::new(strategy).reduce(&mut store, term, Fuel::steps(100)).unwrap();
+            assert!(reduction.is_finished());
+            assert!(store.is_normal(reduction.term()), "{strategy:?} on {source}");
         }
     }
     assert_reduces(Strategy::NormalOrder, &sources[2], 2, "λc. c c (λd. d a)");
@@ -101,14 +102,13 @@ fn call_by_value_goes_left_to_right() {
     let mut store = TermStore::new();
     let term = parse(&mut store, &format!("{IDENTITY} a ({IDENTITY} b) ({IDENTITY} a)"));
     let mut contracted = Vec::new();
-    let reduction = Stepper::new(Strategy::CallByValue).reduce_observed(
-        &mut store,
-        term,
-        Fuel::steps(10),
-        |store, step| contracted.push(print(store, step.redex)),
-    );
+    let reduction = Stepper::new(Strategy::CallByValue)
+        .reduce_observed(&mut store, term, Fuel::steps(10), |store, step| {
+            contracted.push(print(store, step.redex));
+        })
+        .unwrap();
     assert_eq!(contracted, ["(λc. c) a", "(λc. c) b", "(λc. c) a"]);
-    assert_eq!(print(&store, reduction.term), "a b a");
+    assert_eq!(print(&store, reduction.term()), "a b a");
 }
 
 #[test]
@@ -126,24 +126,27 @@ fn what_a_weak_strategy_returns_is_its_notion_of_a_value() {
         let mut store = TermStore::new();
         let term = parse(&mut store, source);
 
-        let by_name = Stepper::new(Strategy::CallByName).reduce(&mut store, term, Fuel::steps(100));
-        assert_eq!(by_name.outcome, Outcome::Finished, "{source}");
-        assert!(Strategy::CallByName.is_normal_form(&store, by_name.term), "{source}");
+        let by_name =
+            Stepper::new(Strategy::CallByName).reduce(&mut store, term, Fuel::steps(100)).unwrap();
+        assert!(by_name.is_finished(), "{source}");
+        assert!(Strategy::CallByName.is_normal_form(&store, by_name.term()), "{source}");
 
         let by_value =
-            Stepper::new(Strategy::CallByValue).reduce(&mut store, term, Fuel::steps(100));
-        assert_eq!(by_value.outcome, Outcome::Finished, "{source}");
-        assert!(Strategy::CallByValue.is_normal_form(&store, by_value.term), "{source}");
+            Stepper::new(Strategy::CallByValue).reduce(&mut store, term, Fuel::steps(100)).unwrap();
+        assert!(by_value.is_finished(), "{source}");
+        assert!(Strategy::CallByValue.is_normal_form(&store, by_value.term()), "{source}");
         // Every such term is also in weak head normal form.
-        assert!(Strategy::CallByName.is_normal_form(&store, by_value.term), "{source}");
+        assert!(Strategy::CallByName.is_normal_form(&store, by_value.term()), "{source}");
 
         // Neither result need be normal, but both normalise to what the
         // term normalises to.
-        let normal = Stepper::new(Strategy::NormalOrder).reduce(&mut store, term, Fuel::steps(100));
+        let normal =
+            Stepper::new(Strategy::NormalOrder).reduce(&mut store, term, Fuel::steps(100)).unwrap();
         for weak in [by_name, by_value] {
-            strictly_weak += usize::from(store.has_redex(weak.term));
-            let finished =
-                Stepper::new(Strategy::NormalOrder).reduce(&mut store, weak.term, Fuel::steps(100));
+            strictly_weak += usize::from(store.has_redex(weak.term()));
+            let finished = Stepper::new(Strategy::NormalOrder)
+                .reduce(&mut store, weak.term(), Fuel::steps(100))
+                .unwrap();
             assert_eq!(finished.finished(), normal.finished(), "{source}");
         }
     }

@@ -20,9 +20,9 @@ use std::time::{Duration, Instant};
 
 use lambda_corpus::Expectation;
 use lambda_corpus::external::strong_reduction_tests;
-use lambda_reduce::{Fuel, MachineConfig, MachineMetrics, Outcome, Reducer, Stepper, Strategy};
+use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, Outcome, Reducer, Stepper, Strategy};
 use lambda_term::{TermId, TermStore};
-use support::machines::{self, CONFIGURATIONS};
+use support::machines::{self, MACHINE_OPTIONS};
 use support::specification::{self, Limits};
 
 /// More fuel than the machine needs for any case: the longest takes 118,499
@@ -70,9 +70,12 @@ fn assert_none(failures: &[String]) {
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// The position of a configuration in [`CONFIGURATIONS`].
-fn position_of(config: MachineConfig) -> usize {
-    CONFIGURATIONS.iter().position(|listed| *listed == config).expect("the configuration is listed")
+/// The position of a configuration in [`MACHINE_OPTIONS`].
+fn position_of(options: MachineOptions) -> usize {
+    MACHINE_OPTIONS
+        .iter()
+        .position(|listed| *listed == options)
+        .expect("the configuration is listed")
 }
 
 #[test]
@@ -80,20 +83,20 @@ fn the_machine_finds_every_normal_form_under_every_configuration() {
     let mut failures = Vec::new();
     let mut names = Vec::new();
     // By configuration, then by case.
-    let mut metrics: [Vec<MachineMetrics>; CONFIGURATIONS.len()] = Default::default();
-    let mut times: [Vec<Duration>; CONFIGURATIONS.len()] = Default::default();
+    let mut metrics: [Vec<MachineMetrics>; MACHINE_OPTIONS.len()] = Default::default();
+    let mut times: [Vec<Duration>; MACHINE_OPTIONS.len()] = Default::default();
     for_every_case(|store, case| {
         names.push(case.name.clone());
-        for (number, config) in CONFIGURATIONS.into_iter().enumerate() {
+        for (number, options) in MACHINE_OPTIONS.into_iter().enumerate() {
             let started = Instant::now();
-            let reduction = machines::normalize(store, case.term, config, MACHINE_FUEL);
+            let reduction = machines::normalize(store, case.term, options, MACHINE_FUEL);
             times[number].push(started.elapsed());
             metrics[number].push(reduction.metrics);
             if reduction.finished() != Some(case.normal_form) {
                 failures.push(format!(
                     "{}: {}: {:?}, and not with the expected form",
                     case.name,
-                    machines::name(config),
+                    machines::name(options),
                     reduction.outcome
                 ));
             }
@@ -102,10 +105,10 @@ fn the_machine_finds_every_normal_form_under_every_configuration() {
     assert_none(&failures);
 
     // Shown by `cargo test -- --nocapture`.
-    for (number, config) in CONFIGURATIONS.into_iter().enumerate() {
+    for (number, options) in MACHINE_OPTIONS.into_iter().enumerate() {
         println!(
             "{}: {} beta-steps, {} instructions, {} collections, {:?}",
-            machines::name(config),
+            machines::name(options),
             metrics[number].iter().map(|metrics| metrics.beta_steps).sum::<u64>(),
             metrics[number].iter().map(|metrics| metrics.instructions).sum::<u64>(),
             metrics[number].iter().map(|metrics| metrics.collections).sum::<u64>(),
@@ -114,7 +117,7 @@ fn the_machine_finds_every_normal_form_under_every_configuration() {
     }
     let mut slowest: Vec<usize> = (0..names.len()).collect();
     slowest.sort_by_key(|&case| std::cmp::Reverse(times[0][case]));
-    println!("the slowest cases of the {}:", machines::name(CONFIGURATIONS[0]));
+    println!("the slowest cases of the {}:", machines::name(MACHINE_OPTIONS[0]));
     for &case in slowest.iter().take(10) {
         println!(
             "  {}: {} beta-steps, {} instructions, {:?}",
@@ -124,10 +127,10 @@ fn the_machine_finds_every_normal_form_under_every_configuration() {
 
     // Settings change cost in an orderly way: sharing closed subterms never
     // adds a beta-step, and when memory is reclaimed changes no work at all.
-    for (number, config) in CONFIGURATIONS.into_iter().enumerate() {
-        let unshared = position_of(MachineConfig { share_closed_subterms: false, ..config });
+    for (number, options) in MACHINE_OPTIONS.into_iter().enumerate() {
+        let unshared = position_of(MachineOptions { share_closed_subterms: false, ..options });
         let relaxed =
-            position_of(MachineConfig { collection: CONFIGURATIONS[0].collection, ..config });
+            position_of(MachineOptions { collection: MACHINE_OPTIONS[0].collection, ..options });
         for (case, name) in names.iter().enumerate() {
             let spent = metrics[number][case];
             if spent.beta_steps > metrics[unshared][case].beta_steps {
@@ -143,7 +146,8 @@ fn the_machine_finds_every_normal_form_under_every_configuration() {
     }
     assert_none(&failures);
     // The suite is not so small that the collector would never run.
-    let stressed = position_of(MachineConfig { share_closed_subterms: true, ..CONFIGURATIONS[2] });
+    let stressed =
+        position_of(MachineOptions { share_closed_subterms: true, ..MACHINE_OPTIONS[2] });
     assert!(metrics[stressed].iter().map(|metrics| metrics.collections).sum::<u64>() > 1_000);
 }
 
@@ -161,11 +165,12 @@ fn check_normal_order(
             failures.push(format!("{}: the specification finds another normal form", case.name));
         }
     }
-    let reduction = Stepper::new(Strategy::NormalOrder).reduce(store, case.term, Fuel::steps(fuel));
+    let reduction =
+        Stepper::new(Strategy::NormalOrder).reduce(store, case.term, Fuel::steps(fuel)).unwrap();
     let steps = reduction.metrics.beta_steps;
     match reduction.outcome {
-        Outcome::Finished => {
-            if reduction.term != case.normal_form {
+        Outcome::Finished(_) => {
+            if reduction.term() != case.normal_form {
                 failures.push(format!("{}: normal order finds another normal form", case.name));
             }
             if specified.is_some_and(|verdict| verdict.beta_steps != steps) {
@@ -175,26 +180,26 @@ fn check_normal_order(
                 ));
             }
             // The machine must manage on the fuel that was enough here.
-            for config in CONFIGURATIONS {
-                let machine = machines::normalize(store, case.term, config, steps);
+            for options in MACHINE_OPTIONS {
+                let machine = machines::normalize(store, case.term, options, steps);
                 if machine.finished() != Some(case.normal_form) {
                     failures.push(format!(
                         "{}: {} needs more than normal order's {steps} beta-steps",
                         case.name,
-                        machines::name(config)
+                        machines::name(options)
                     ));
                 }
             }
             true
         }
-        Outcome::OutOfFuel => {
+        Outcome::OutOfFuel(_) => {
             if specified.is_some() {
                 failures.push(format!(
                     "{}: normal order is out of fuel where the specification finished",
                     case.name
                 ));
             }
-            if !store.is_closed(reduction.term) || !store.has_redex(reduction.term) {
+            if !store.is_closed(reduction.term()) || !store.has_redex(reduction.term()) {
                 failures.push(format!(
                     "{}: normal order stopped at a term it could not go on from",
                     case.name
@@ -236,41 +241,41 @@ fn a_paused_machine_holds_a_term_that_normalises_to_the_same_form() {
     let mut failures = Vec::new();
     let mut pauses = 0_u64;
     for_every_case(|store, case| {
-        for (number, config) in CONFIGURATIONS.into_iter().enumerate() {
+        for (number, options) in MACHINE_OPTIONS.into_iter().enumerate() {
             // Every case under the default configuration, and a different
             // third of them under each of the others.
             if number != 0 && case.position % 3 != number - 1 {
                 continue;
             }
-            let whole = machines::normalize(store, case.term, config, MACHINE_FUEL);
+            let whole = machines::normalize(store, case.term, options, MACHINE_FUEL);
             let steps = whole.metrics.beta_steps;
             // Two pauses, a third and two thirds of the way.
             let slice = steps / 3 + 1;
             let (machine, outcome) = machines::run_in_slices(
                 store,
                 case.term,
-                config,
+                options,
                 &[slice],
                 MACHINE_FUEL,
                 |store, machine| {
                     pauses += 1;
-                    let reached = machine.snapshot(store);
+                    let reached = machine.snapshot(store).unwrap().term;
                     if !store.is_closed(reached) {
                         failures.push(format!("{}: a pause shows an open term", case.name));
                     }
                     let resumed =
-                        machines::normalize(store, reached, CONFIGURATIONS[0], MACHINE_FUEL);
+                        machines::normalize(store, reached, MACHINE_OPTIONS[0], MACHINE_FUEL);
                     if resumed.finished() != Some(case.normal_form) {
                         failures.push(format!(
                             "{}: {} paused after {} beta-steps at a term with another normal form",
                             case.name,
-                            machines::name(config),
+                            machines::name(options),
                             machine.metrics().beta_steps
                         ));
                     }
                 },
             );
-            if outcome != Outcome::Finished || machine.result() != Some(case.normal_form) {
+            if outcome.finished() != Some(case.normal_form) {
                 failures.push(format!("{}: a paused run does not arrive", case.name));
             }
             if machine.metrics().beta_steps != steps {

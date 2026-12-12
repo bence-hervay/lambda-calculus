@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use lambda_reduce::{Fuel, Machine, MachineConfig, MachineMetrics, Outcome};
+use lambda_reduce::{Fuel, Machine, MachineError, MachineMetrics, MachineOptions, Outcome};
 use lambda_term::{TermId, TermStore};
 
 use super::Library;
@@ -26,11 +26,20 @@ pub struct OutOfFuel {
     pub fuel: Fuel,
 }
 
+/// Why a term could not be normalised.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NormalizeError {
+    /// The reduction did not finish within its fuel.
+    OutOfFuel(OutOfFuel),
+    /// The term, or its normal form, does not fit the machine.
+    Machine(MachineError),
+}
+
 /// Why a term could not be evaluated to a value.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum EvaluateError {
-    /// The reduction did not finish within its fuel.
-    OutOfFuel(OutOfFuel),
+    /// The reduction did not finish.
+    Normalize(NormalizeError),
     /// The reduction finished, but its result is not an encoded value of the
     /// expected type: the term was not what its type claimed.
     WrongShape {
@@ -49,9 +58,10 @@ impl Library {
     ///
     /// # Errors
     ///
-    /// Fails if the machine needs more than `fuel` beta-steps.
-    pub fn normalize(&mut self, term: TermId, fuel: Fuel) -> Result<Normalized, OutOfFuel> {
-        self.normalize_with(term, fuel, MachineConfig::default())
+    /// Fails if the machine needs more than `fuel` beta-steps, or if the
+    /// term or its normal form does not fit the machine.
+    pub fn normalize(&mut self, term: TermId, fuel: Fuel) -> Result<Normalized, NormalizeError> {
+        self.normalize_with(term, fuel, MachineOptions::default())
     }
 
     /// [`normalize`](Self::normalize) on a machine with the given options:
@@ -61,13 +71,13 @@ impl Library {
     ///
     /// # Errors
     ///
-    /// Fails if the machine needs more than `fuel` beta-steps.
+    /// Fails where [`normalize`](Self::normalize) does.
     pub fn normalize_with(
         &mut self,
         term: TermId,
         fuel: Fuel,
-        options: MachineConfig,
-    ) -> Result<Normalized, OutOfFuel> {
+        options: MachineOptions,
+    ) -> Result<Normalized, NormalizeError> {
         run_machine(&mut self.store, term, fuel, options)
     }
 
@@ -83,7 +93,7 @@ impl Library {
         term: Typed<T>,
         fuel: Fuel,
     ) -> Result<T::Value, EvaluateError> {
-        let normalized = self.normalize(term.term(), fuel).map_err(EvaluateError::OutOfFuel)?;
+        let normalized = self.normalize(term.term(), fuel).map_err(EvaluateError::Normalize)?;
         T::decode(&self.store, normalized.term)
             .map_err(|error| EvaluateError::WrongShape { normal_form: normalized.term, error })
     }
@@ -95,15 +105,12 @@ pub(crate) fn run_machine(
     store: &mut TermStore,
     term: TermId,
     fuel: Fuel,
-    options: MachineConfig,
-) -> Result<Normalized, OutOfFuel> {
-    let mut machine = Machine::new(store, term, options);
-    match machine.run(store, fuel) {
-        Outcome::Finished => Ok(Normalized {
-            term: machine.result().expect("a finished machine has a result"),
-            metrics: *machine.metrics(),
-        }),
-        Outcome::OutOfFuel => Err(OutOfFuel { fuel }),
+    options: MachineOptions,
+) -> Result<Normalized, NormalizeError> {
+    let mut machine = Machine::new(store, term, options).map_err(NormalizeError::Machine)?;
+    match machine.run(store, fuel).map_err(NormalizeError::Machine)? {
+        Outcome::Finished(term) => Ok(Normalized { term, metrics: *machine.metrics() }),
+        Outcome::OutOfFuel(()) => Err(NormalizeError::OutOfFuel(OutOfFuel { fuel })),
     }
 }
 
@@ -113,7 +120,7 @@ impl EvaluateError {
     #[must_use]
     pub fn render(&self, library: &Library) -> String {
         match self {
-            Self::OutOfFuel(_) => self.to_string(),
+            Self::Normalize(_) => self.to_string(),
             Self::WrongShape { error, .. } => {
                 format!("the normal form has the wrong shape: {}", error.render(library.store()))
             }
@@ -130,7 +137,7 @@ impl fmt::Display for OutOfFuel {
 impl fmt::Display for EvaluateError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::OutOfFuel(out_of_fuel) => write!(formatter, "{out_of_fuel}"),
+            Self::Normalize(error) => write!(formatter, "{error}"),
             Self::WrongShape { error, .. } => {
                 write!(formatter, "the normal form has the wrong shape: {error}")
             }
@@ -138,7 +145,18 @@ impl fmt::Display for EvaluateError {
     }
 }
 
+impl fmt::Display for NormalizeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutOfFuel(out_of_fuel) => write!(formatter, "{out_of_fuel}"),
+            Self::Machine(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
 impl std::error::Error for OutOfFuel {}
+
+impl std::error::Error for NormalizeError {}
 
 impl std::error::Error for EvaluateError {}
 
@@ -183,21 +201,24 @@ mod tests {
         let fuel = Fuel::steps(1_000);
         let shared = library.normalize(term, fuel).unwrap();
         assert_eq!(
-            library.normalize_with(term, fuel, MachineConfig::DEFAULT),
+            library.normalize_with(term, fuel, MachineOptions::DEFAULT),
             Ok(shared),
             "the default options are those of `normalize`"
         );
         let stressed =
-            MachineConfig { collection: CollectionPolicy::STRESS, ..MachineConfig::DEFAULT };
+            MachineOptions { collection: CollectionPolicy::STRESS, ..MachineOptions::DEFAULT };
         let collected = library.normalize_with(term, fuel, stressed).unwrap();
         assert_eq!(collected.term, shared.term);
         assert_eq!(collected.metrics.beta_steps, shared.metrics.beta_steps);
-        let unshared = MachineConfig { share_closed_subterms: false, ..MachineConfig::DEFAULT };
+        let unshared = MachineOptions { share_closed_subterms: false, ..MachineOptions::DEFAULT };
         let copied = library.normalize_with(term, fuel, unshared).unwrap();
         assert_eq!(copied.term, shared.term);
         // Fuel is counted the same way under every option.
         let short = Fuel::steps(copied.metrics.beta_steps - 1);
-        assert_eq!(library.normalize_with(term, short, unshared), Err(OutOfFuel { fuel: short }));
+        assert_eq!(
+            library.normalize_with(term, short, unshared),
+            Err(NormalizeError::OutOfFuel(OutOfFuel { fuel: short }))
+        );
     }
 
     #[test]
@@ -216,9 +237,12 @@ mod tests {
         let mut library = library();
         let omega = library.parse(OMEGA).unwrap();
         let fuel = Fuel::steps(1_000);
-        assert_eq!(library.normalize(omega, fuel), Err(OutOfFuel { fuel }));
+        assert_eq!(
+            library.normalize(omega, fuel),
+            Err(NormalizeError::OutOfFuel(OutOfFuel { fuel }))
+        );
         let error = library.evaluate(Typed::<Boolean>::assume(omega), fuel).unwrap_err();
-        assert_eq!(error, EvaluateError::OutOfFuel(OutOfFuel { fuel }));
+        assert_eq!(error, EvaluateError::Normalize(NormalizeError::OutOfFuel(OutOfFuel { fuel })));
         assert_eq!(error.to_string(), "no normal form within 1000 beta-steps");
         assert_eq!(error.render(&library), "no normal form within 1000 beta-steps");
     }
@@ -230,7 +254,10 @@ mod tests {
         let needed = library.normalize(term, Fuel::UNLIMITED).unwrap().metrics.beta_steps;
         assert!(library.normalize(term, Fuel::steps(needed)).is_ok());
         let short = Fuel::steps(needed - 1);
-        assert_eq!(library.normalize(term, short), Err(OutOfFuel { fuel: short }));
+        assert_eq!(
+            library.normalize(term, short),
+            Err(NormalizeError::OutOfFuel(OutOfFuel { fuel: short }))
+        );
     }
 
     #[test]

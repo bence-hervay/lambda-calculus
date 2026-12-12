@@ -197,7 +197,7 @@ mod tests {
                 let mut stepper = Stepper::new(strategy);
                 // Every term on the way, and the one the strategy ends at.
                 loop {
-                    let step = stepper.step(&mut store, term);
+                    let step = stepper.step(&mut store, term).unwrap();
                     assert_eq!(
                         strategy.is_normal_form(&store, term),
                         step.is_none(),

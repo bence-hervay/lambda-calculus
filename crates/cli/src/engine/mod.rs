@@ -10,7 +10,6 @@
 //!
 //! | file               | what it does                                          |
 //! |--------------------|-------------------------------------------------------|
-//! | `strategy.rs`      | names for the strategies, until `lambda-reduce` has them |
 //! | `ending.rs`        | how a run ended, whichever engine ran it              |
 //! | `observe.rs`       | looking at a reduction while it runs                  |
 //! | `metrics.rs`       | what a run cost, whichever engine ran it              |
@@ -24,7 +23,6 @@ mod metrics;
 mod observe;
 mod specification;
 mod stepper;
-mod strategy;
 
 use clap::Args;
 pub use lambda_reduce::Fuel;
@@ -35,7 +33,6 @@ use lambda_term::{TermId, TermStore};
 pub use self::ending::Ending;
 pub use self::metrics::{Metrics, SpecificationMetrics};
 pub use self::observe::{Interval, Observation, Observer, Watch};
-pub use self::strategy::StrategyName;
 use crate::choice::choice;
 use crate::error::Error;
 use crate::help::with_default_among;
@@ -119,13 +116,13 @@ pub struct EngineArguments {
         value_name = "STRATEGY",
         help = with_default_among(
             "The order in which the stepper contracts redexes",
-            StrategyName::from(DEFAULT_STRATEGY),
-            StrategyName::NAMES
+            DEFAULT_STRATEGY,
+            Strategy::NAMES
         ),
         hide_possible_values = true,
-        value_parser = choice::<StrategyName>(StrategyName::NAMES)
+        value_parser = choice::<Strategy>(Strategy::NAMES)
     )]
-    pub strategy: Option<StrategyName>,
+    pub strategy: Option<Strategy>,
 }
 
 impl EngineArguments {
@@ -139,7 +136,7 @@ impl EngineArguments {
             (Engine::Machine, None) => Ok(Selection::Machine),
             (Engine::Specification, None) => Ok(Selection::Specification),
             (Engine::Stepper, strategy) => {
-                Ok(Selection::Stepper(strategy.map_or(DEFAULT_STRATEGY, Strategy::from)))
+                Ok(Selection::Stepper(strategy.unwrap_or(DEFAULT_STRATEGY)))
             }
             (engine @ (Engine::Machine | Engine::Specification), Some(strategy)) => {
                 Err(Error::usage(format!(
@@ -184,9 +181,9 @@ impl Selection {
 
     /// The strategy, if the engine is the stepper.
     #[must_use]
-    pub fn strategy(self) -> Option<StrategyName> {
+    pub const fn strategy(self) -> Option<Strategy> {
         match self {
-            Self::Stepper(strategy) => Some(strategy.into()),
+            Self::Stepper(strategy) => Some(strategy),
             Self::Machine | Self::Specification => None,
         }
     }

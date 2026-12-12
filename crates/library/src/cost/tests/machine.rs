@@ -35,7 +35,7 @@ fn the_documented_table_names_the_options_of_the_machine() {
          on, then whenever the heap has grown 3-fold."
     );
     assert!(include_str!("../table.md").starts_with(&conditions));
-    assert_eq!(CostTable::OPTIONS.machine, lambda_reduce::MachineConfig::DEFAULT);
+    assert_eq!(CostTable::OPTIONS.machine, lambda_reduce::MachineOptions::DEFAULT);
 }
 
 /// The numbers the documentation of the module quotes in its prose.

@@ -36,7 +36,7 @@ mod tests {
 
     use super::*;
     use crate::fuel::Fuel;
-    use crate::reduction::{Outcome, Reducer};
+    use crate::reduction::Reducer;
     use crate::stepper::{Stepper, Strategy};
 
     fn parse(store: &mut TermStore, source: &str) -> TermId {
@@ -49,8 +49,9 @@ mod tests {
     fn metrics(source: &str, strategy: Strategy) -> StepperMetrics {
         let mut store = TermStore::new();
         let term = parse(&mut store, source);
-        let reduction = Stepper::new(strategy).reduce(&mut store, term, Fuel::steps(1_000));
-        assert_eq!(reduction.outcome, Outcome::Finished, "{source}");
+        let reduction =
+            Stepper::new(strategy).reduce(&mut store, term, Fuel::steps(1_000)).unwrap();
+        assert!(reduction.is_finished(), "{source}");
         reduction.metrics
     }
 
@@ -128,12 +129,12 @@ mod tests {
         let term = parse(&mut store, "(λf x. f (f x)) (λf x. f (f x))");
         let mut stepper = Stepper::new(Strategy::NormalOrder);
         let before = store.len();
-        let first = stepper.reduce(&mut store, term, Fuel::steps(1_000));
+        let first = stepper.reduce(&mut store, term, Fuel::steps(1_000)).unwrap();
         assert_eq!(first.metrics.nodes_created, (store.len() - before) as u64);
         assert!(first.metrics.nodes_created > 0);
         // Every term of the second run exists already.
-        let second = stepper.reduce(&mut store, term, Fuel::steps(1_000));
-        assert_eq!(second.term, first.term);
+        let second = stepper.reduce(&mut store, term, Fuel::steps(1_000)).unwrap();
+        assert_eq!(second.term(), first.term());
         assert_eq!(second.metrics.beta_steps, first.metrics.beta_steps);
         assert_eq!(second.metrics.substitutions, first.metrics.substitutions);
         assert_eq!(second.metrics.nodes_created, 0);
@@ -155,8 +156,8 @@ mod tests {
         let outer = store.abs(inner);
         let term = store.app(outer, argument);
         let reduction =
-            Stepper::new(Strategy::NormalOrder).reduce(&mut store, term, Fuel::steps(10));
-        assert_eq!(reduction.outcome, Outcome::Finished);
+            Stepper::new(Strategy::NormalOrder).reduce(&mut store, term, Fuel::steps(10)).unwrap();
+        assert!(reduction.is_finished());
         assert_eq!(reduction.metrics.beta_steps, 2);
         assert_eq!(reduction.metrics.substitutions, u64::MAX);
     }

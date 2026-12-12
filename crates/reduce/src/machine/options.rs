@@ -3,7 +3,7 @@
 /// How a [`Machine`](super::Machine) runs. The settings change cost, never
 /// results.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct MachineConfig {
+pub struct MachineOptions {
     /// Evaluate every closed application at most once, wherever and however
     /// often it occurs.
     ///
@@ -30,7 +30,7 @@ pub struct CollectionPolicy {
     pub growth_factor: usize,
 }
 
-impl MachineConfig {
+impl MachineOptions {
     /// Closed subterms shared, memory reclaimed by the
     /// [default policy](CollectionPolicy::DEFAULT).
     pub const DEFAULT: Self =
@@ -38,7 +38,7 @@ impl MachineConfig {
 }
 
 /// The [default](Self::DEFAULT) settings.
-impl Default for MachineConfig {
+impl Default for MachineOptions {
     fn default() -> Self {
         Self::DEFAULT
     }
@@ -72,11 +72,11 @@ mod tests {
 
     #[test]
     fn the_defaults_are_the_constants() {
-        assert_eq!(MachineConfig::default(), MachineConfig::DEFAULT);
+        assert_eq!(MachineOptions::default(), MachineOptions::DEFAULT);
         assert_eq!(CollectionPolicy::default(), CollectionPolicy::DEFAULT);
         assert_eq!(
-            MachineConfig::DEFAULT,
-            MachineConfig {
+            MachineOptions::DEFAULT,
+            MachineOptions {
                 share_closed_subterms: true,
                 collection: CollectionPolicy { minimum_objects: 1 << 20, growth_factor: 3 },
             }

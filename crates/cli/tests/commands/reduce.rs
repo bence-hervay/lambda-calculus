@@ -202,7 +202,7 @@ fn the_metrics_go_to_standard_error_and_the_output_is_the_term_alone() {
          thunks created     1\n\
          thunks forced      1\n\
          collections        0\n\
-         peak live objects  0\n\
+         peak survivors     0\n\
          peak heap objects  …\n"
     );
 }
@@ -467,6 +467,44 @@ fn the_specification_is_kept_to_small_terms() {
          the other engines have no such bound\n"
     );
     assert_eq!(output(&["reduce", &large]), "λa. a\n");
+}
+
+#[test]
+fn a_free_variable_as_far_out_as_the_machine_numbers_is_reduced_and_one_further_is_refused() {
+    // The outermost of 2^29 free variables: the machine numbers exactly
+    // that many binders, and costs nothing for the ones the term does not
+    // refer to.
+    let arguments = ["reduce", "--from", "de-bruijn-0", "--free-depth", "536870912", "536870911"];
+    assert_eq!(output(&arguments), "a\n");
+    // One binder further, it is refused with the figures, not a panic.
+    assert_eq!(
+        refusal(&["reduce", "--from", "de-bruijn-0", "--free-depth", "536870913", "536870912"]),
+        "error: the free variables of the term refer to 536870913 binders, more than the \
+         536870912 the machine numbers\n"
+    );
+    // A term that refers to none of the binders beyond is not.
+    let near = ["reduce", "--from", "de-bruijn-0", "--free-depth", "536870913", "0"];
+    assert_eq!(output(&near), "a\n");
+}
+
+#[test]
+fn an_index_that_cannot_be_moved_under_a_binder_is_refused_with_a_message() {
+    // (λ λ 1) v → λ v, and v is already at the largest index there is.
+    let message = refusal(&[
+        "reduce",
+        "-e",
+        "stepper",
+        "--from",
+        "de-bruijn-0",
+        "--free-depth",
+        "2147483647",
+        "(λ λ 1) 2147483646",
+    ]);
+    assert_eq!(
+        message,
+        "error: the redex cannot be contracted: free variable 2147483646 of the argument cannot \
+         be moved under 1 binders: its index would pass the index limit of 2147483646\n"
+    );
 }
 
 /// What a run of the specification on `(λx. x x x) (λx. x x x)` says on

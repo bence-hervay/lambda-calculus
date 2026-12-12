@@ -1,7 +1,7 @@
 use lambda_reduce::Fuel;
 
 use crate::encoding::Encoding;
-use crate::library::{Library, OutOfFuel};
+use crate::library::{Library, NormalizeError, OutOfFuel};
 use crate::number::Natural;
 use crate::reference::native::binary;
 use crate::reference::{ReferenceOverflow, Specified};
@@ -51,7 +51,10 @@ fn a_fixed_point_has_no_normal_form_of_its_own() {
     let step = triangular_step(&mut library);
     let triangular = components.recursion.fix.fix().apply(&step, library.store_mut());
     let fuel = Fuel::steps(5_000);
-    assert_eq!(library.normalize(triangular.term().term(), fuel), Err(OutOfFuel { fuel }));
+    assert_eq!(
+        library.normalize(triangular.term().term(), fuel),
+        Err(NormalizeError::OutOfFuel(OutOfFuel { fuel }))
+    );
     // The step itself is an ordinary term with a normal form.
     assert!(library.normalize(step.term().term(), fuel).is_ok());
 }

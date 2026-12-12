@@ -12,10 +12,12 @@
 //!
 //! | module       | contents                                                    |
 //! |--------------|-------------------------------------------------------------|
+//! | `error`      | [`StepError`], a step that could not be taken               |
 //! | `locate`     | the cursor that moves from each redex to the next           |
 //! | `metrics`    | [`StepperMetrics`], what a run cost                         |
 //! | `strategy`   | [`Strategy`], which redex goes first                        |
 
+mod error;
 mod locate;
 mod metrics;
 mod strategy;
@@ -25,9 +27,11 @@ mod tests;
 use lambda_term::operations::{Instantiation, Instantiator};
 use lambda_term::{Node, TermId, TermStore};
 
+pub use self::error::{StepError, StepErrorKind};
 use self::locate::Locator;
 pub use self::metrics::StepperMetrics;
 pub use self::strategy::Strategy;
+use crate::error::Error;
 use crate::fuel::Fuel;
 use crate::reduction::{Outcome, Reducer, Reduction};
 
@@ -97,37 +101,47 @@ impl Stepper {
     /// Performs one step on `term`, or returns `None` if the strategy has no
     /// redex left to contract.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if the step would raise a free variable past
+    /// Returns a [`StepError`] if the step would raise a free variable past
     /// [`Index::MAX`](lambda_term::Index::MAX). An argument that moves under
     /// binders has its free variables renumbered by their number, so this
     /// takes a term that already refers to a binder about 2^31 levels out.
-    pub fn step(&mut self, store: &mut TermStore, term: TermId) -> Option<Step> {
+    pub fn step(&mut self, store: &mut TermStore, term: TermId) -> Result<Option<Step>, StepError> {
         self.locator.start(store, term);
-        let redex = self.locator.next(store, self.strategy)?;
-        let instantiation = self.contract(store, redex);
+        let Some(redex) = self.locator.next(store, self.strategy) else {
+            return Ok(None);
+        };
+        let instantiation =
+            self.contract(store, redex).map_err(|kind| StepError { term, redex, kind })?;
         let term = self.locator.whole(store);
-        Some(Step {
+        Ok(Some(Step {
             term,
             redex,
             contractum: instantiation.term,
             occurrences: instantiation.occurrences,
-        })
+        }))
     }
 
     /// Contracts the redex the locator is at and leaves the contractum in
-    /// its place.
-    fn contract(&mut self, store: &mut TermStore, redex: TermId) -> Instantiation {
+    /// its place. On an error the locator is where it was, at the redex.
+    fn contract(
+        &mut self,
+        store: &mut TermStore,
+        redex: TermId,
+    ) -> Result<Instantiation, StepErrorKind> {
         let Node::App(function, argument) = store.node(redex) else {
             unreachable!("a located redex is an application");
         };
         let Node::Abs(body) = store.node(function) else {
             unreachable!("a located redex applies an abstraction");
         };
-        let instantiation = self.instantiator.instantiate(store, body, argument);
+        let instantiation = self
+            .instantiator
+            .instantiate(store, body, argument)
+            .map_err(StepErrorKind::IndexOverflow)?;
         self.locator.replace(instantiation.term);
-        instantiation
+        Ok(instantiation)
     }
 
     /// Reduces `term`, calling `observe` after every step with the store and
@@ -137,17 +151,18 @@ impl Stepper {
     /// [`reduce`](Reducer::reduce) does not do: see
     /// [what a step costs](Self#what-a-step-costs).
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics where [`step`](Self::step) does.
+    /// Returns a [`StepError`] where [`step`](Self::step) does, with the
+    /// whole term as it stood before the step that could not be taken.
     pub fn reduce_observed(
         &mut self,
         store: &mut TermStore,
         term: TermId,
         fuel: Fuel,
         mut observe: impl FnMut(&TermStore, &Step),
-    ) -> Reduction<StepperMetrics> {
-        self.run(store, term, fuel, Some(&mut observe)).0
+    ) -> Result<Reduction<StepperMetrics, TermId>, StepError> {
+        Ok(self.run(store, term, fuel, Some(&mut observe))?.0)
     }
 
     /// Reduces `term`, with or without someone who is shown every step, and
@@ -158,19 +173,24 @@ impl Stepper {
         term: TermId,
         fuel: Fuel,
         mut observe: Option<Observer<'_>>,
-    ) -> (Reduction<StepperMetrics>, Search) {
+    ) -> Result<(Reduction<StepperMetrics, TermId>, Search), StepError> {
         let nodes_before = store.len();
         let mut metrics = StepperMetrics::default();
         self.locator.start(store, term);
-        let outcome = loop {
+        let finished = loop {
             let Some(redex) = self.locator.next(store, self.strategy) else {
-                break Outcome::Finished;
+                break true;
             };
             // Out of fuel only if there was still something to do.
             if metrics.beta_steps == fuel.get() {
-                break Outcome::OutOfFuel;
+                break false;
             }
-            let instantiation = self.contract(store, redex);
+            let instantiation = match self.contract(store, redex) {
+                Ok(instantiation) => instantiation,
+                Err(kind) => {
+                    return Err(StepError { term: self.locator.whole(store), redex, kind });
+                }
+            };
             metrics.beta_steps += 1;
             metrics.substitutions = metrics.substitutions.saturating_add(instantiation.occurrences);
             if let Some(observe) = observe.as_mut() {
@@ -185,19 +205,23 @@ impl Stepper {
         };
         let term = self.locator.whole(store);
         metrics.nodes_created = (store.len() - nodes_before) as u64;
-        (Reduction { term, outcome, metrics }, Search { moves: self.locator.moves() })
+        let outcome = if finished { Outcome::Finished(term) } else { Outcome::OutOfFuel(term) };
+        Ok((Reduction { outcome, metrics }, Search { moves: self.locator.moves() }))
     }
 }
 
+/// A run that runs out of fuel leaves the term it reached, which costs
+/// nothing to hand back: the stepper's state is a term.
 impl Reducer for Stepper {
     type Metrics = StepperMetrics;
+    type Paused = TermId;
 
     fn reduce(
         &mut self,
         store: &mut TermStore,
         term: TermId,
         fuel: Fuel,
-    ) -> Reduction<StepperMetrics> {
-        self.run(store, term, fuel, None).0
+    ) -> Result<Reduction<StepperMetrics, TermId>, Error> {
+        Ok(self.run(store, term, fuel, None)?.0)
     }
 }

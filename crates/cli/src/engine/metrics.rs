@@ -47,7 +47,7 @@ impl Metrics {
                 thunks_created,
                 thunks_forced,
                 collections,
-                peak_live_objects,
+                peak_survivors,
                 peak_heap_objects,
             }) => Record::new()
                 .with("beta_steps", Value::Count(beta_steps))
@@ -55,7 +55,7 @@ impl Metrics {
                 .with("thunks_created", Value::Count(thunks_created))
                 .with("thunks_forced", Value::Count(thunks_forced))
                 .with("collections", Value::Count(collections))
-                .with("peak_live_objects", Value::size(peak_live_objects))
+                .with("peak_survivors", Value::size(peak_survivors))
                 .with("peak_heap_objects", Value::size(peak_heap_objects)),
             Self::Stepper(StepperMetrics { beta_steps, substitutions, nodes_created }) => {
                 Record::new()

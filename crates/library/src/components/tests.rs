@@ -4,7 +4,7 @@ use lambda_reduce::Fuel;
 use lambda_term::Node;
 
 use super::*;
-use crate::library::{LoadErrorKind, OutOfFuel};
+use crate::library::{LoadErrorKind, NormalizeError, OutOfFuel};
 use crate::number::Natural;
 use crate::reference::{CheckOptions, TermForm};
 use crate::testing::{FUEL, unlink};
@@ -270,7 +270,10 @@ fn a_recursive_component_has_no_normal_form_but_its_applications_do() {
     let successor = components.natural.binary.successor();
     // Normalising the bare function unfolds the recursion without end …
     let fuel = Fuel::steps(20_000);
-    assert_eq!(library.normalize(successor.term().term(), fuel), Err(OutOfFuel { fuel }));
+    assert_eq!(
+        library.normalize(successor.term().term(), fuel),
+        Err(NormalizeError::OutOfFuel(OutOfFuel { fuel }))
+    );
     // … while an application stops at the base case.
     let seven: Typed<Binary> = library.encode(&Natural::from(7));
     let eight = library.apply(successor.term(), seven);

@@ -23,8 +23,8 @@ pub enum Counter {
     ThunksForced,
     /// Garbage collections of the machine.
     Collections,
-    /// The most heap objects of the machine that survived a collection.
-    PeakLiveObjects,
+    /// The most heap objects of the machine that survived one collection.
+    PeakSurvivors,
     /// The most heap objects the machine held at any one time.
     PeakHeapObjects,
 }
@@ -52,7 +52,7 @@ impl Counter {
         Self::ThunksCreated,
         Self::ThunksForced,
         Self::Collections,
-        Self::PeakLiveObjects,
+        Self::PeakSurvivors,
         Self::PeakHeapObjects,
     ];
 
@@ -67,7 +67,7 @@ impl Counter {
             Self::ThunksCreated => "thunks-created",
             Self::ThunksForced => "thunks-forced",
             Self::Collections => "collections",
-            Self::PeakLiveObjects => "peak-live-objects",
+            Self::PeakSurvivors => "peak-survivors",
             Self::PeakHeapObjects => "peak-heap-objects",
         }
     }
@@ -80,7 +80,7 @@ impl Counter {
                 CounterKind::Work
             }
             Self::ThunksCreated | Self::ThunksForced | Self::Collections => CounterKind::Event,
-            Self::PeakLiveObjects | Self::PeakHeapObjects => CounterKind::Peak,
+            Self::PeakSurvivors | Self::PeakHeapObjects => CounterKind::Peak,
         }
     }
 
@@ -141,7 +141,7 @@ impl From<MachineMetrics> for Counts {
             thunks_created,
             thunks_forced,
             collections,
-            peak_live_objects,
+            peak_survivors,
             peak_heap_objects,
         } = metrics;
         Self::default()
@@ -150,7 +150,7 @@ impl From<MachineMetrics> for Counts {
             .with(Counter::ThunksCreated, thunks_created)
             .with(Counter::ThunksForced, thunks_forced)
             .with(Counter::Collections, collections)
-            .with(Counter::PeakLiveObjects, peak_live_objects as u64)
+            .with(Counter::PeakSurvivors, peak_survivors as u64)
             .with(Counter::PeakHeapObjects, peak_heap_objects as u64)
     }
 }
@@ -188,7 +188,7 @@ mod tests {
             thunks_created: 3,
             thunks_forced: 4,
             collections: 5,
-            peak_live_objects: 6,
+            peak_survivors: 6,
             peak_heap_objects: 7,
         });
         let values: Vec<Option<u64>> =
@@ -208,16 +208,16 @@ mod tests {
         let mut total = Counts::default()
             .with(Counter::BetaSteps, 10)
             .with(Counter::Collections, 1)
-            .with(Counter::PeakLiveObjects, 50);
+            .with(Counter::PeakSurvivors, 50);
         let other = Counts::default()
             .with(Counter::BetaSteps, 5)
             .with(Counter::Collections, 2)
-            .with(Counter::PeakLiveObjects, 20)
+            .with(Counter::PeakSurvivors, 20)
             .with(Counter::Instructions, 7);
         total.absorb(&other);
         assert_eq!(total.get(Counter::BetaSteps), Some(15));
         assert_eq!(total.get(Counter::Collections), Some(3));
-        assert_eq!(total.get(Counter::PeakLiveObjects), Some(50));
+        assert_eq!(total.get(Counter::PeakSurvivors), Some(50));
         assert_eq!(total.get(Counter::Instructions), Some(7), "kept by only one of the two");
         assert_eq!(total.get(Counter::Substitutions), None);
 

@@ -11,7 +11,7 @@ fn a_free_depth_beyond_the_numbering_is_refused_before_anything_is_built() {
     // One node, as if under 2^31 - 1 binders.
     let mut store = TermStore::new();
     let term = store.var(Index::MAX);
-    let refused = Machine::with_capacity(&store, term, MachineConfig::DEFAULT, REPRESENTABLE);
+    let refused = Machine::with_capacity(&store, term, MachineOptions::DEFAULT, REPRESENTABLE);
     assert_eq!(
         refused.err(),
         Some(MachineError::TooManyBinders {
@@ -30,12 +30,12 @@ fn the_first_free_depth_that_does_not_fit_is_refused() {
     let last = store.var(Index::new((1 << 29) - 1));
     assert_eq!(store.free_depth(last), Depth::new(1 << 29));
     let mut machine =
-        Machine::with_capacity(&store, last, MachineConfig::DEFAULT, REPRESENTABLE).unwrap();
-    assert_eq!(machine.advance(&mut store, Fuel::steps(0)), Ok(Outcome::Finished));
+        Machine::with_capacity(&store, last, MachineOptions::DEFAULT, REPRESENTABLE).unwrap();
+    assert!(machine.run(&mut store, Fuel::steps(0)).unwrap().is_finished());
     assert_eq!(machine.result(), Some(last));
 
     let beyond = store.var(Index::new(1 << 29));
-    let refused = Machine::with_capacity(&store, beyond, MachineConfig::DEFAULT, REPRESENTABLE);
+    let refused = Machine::with_capacity(&store, beyond, MachineOptions::DEFAULT, REPRESENTABLE);
     assert_eq!(
         refused.err(),
         Some(MachineError::TooManyBinders {
@@ -47,19 +47,22 @@ fn the_first_free_depth_that_does_not_fit_is_refused() {
 }
 
 #[test]
-#[should_panic(
-    expected = "refer to 2147483647 binders, more than the 536870912 the machine numbers"
-)]
-fn the_public_constructor_panics_with_the_message_of_the_error() {
+fn the_constructor_returns_the_error_and_its_message_says_what_was_asked_for() {
     let mut store = TermStore::new();
     let term = store.var(Index::MAX);
-    let _ = Machine::new(&store, term, MachineConfig::default());
+    let error = Machine::new(&store, term, MachineOptions::default()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("refer to 2147483647 binders, more than the 536870912 the machine numbers"),
+        "{error}"
+    );
 }
 
 #[test]
 fn the_binders_outside_a_term_cost_nothing_until_they_are_referred_to() {
     // (λx. λy. x) v, for a v ten million binders out and for one next door.
-    let objects = |index: u32, config: MachineConfig| {
+    let objects = |index: u32, options: MachineOptions| {
         let mut store = TermStore::new();
         let free = store.var(Index::new(index));
         let outer = store.var(Index::new(1));
@@ -68,17 +71,17 @@ fn the_binders_outside_a_term_cost_nothing_until_they_are_referred_to() {
         let free_under_binder = store.var(Index::new(index + 1));
         let expected = store.abs(free_under_binder);
 
-        let mut machine = Machine::new(&store, term, config);
+        let mut machine = Machine::new(&store, term, options).unwrap();
         assert_eq!(machine.heap.objects(), 0, "nothing stands for the binders outside");
-        assert_eq!(machine.run(&mut store, Fuel::steps(5)), Outcome::Finished);
-        assert_eq!(machine.result(), Some(expected), "{config:?}");
+        assert!(machine.run(&mut store, Fuel::steps(5)).unwrap().is_finished());
+        assert_eq!(machine.result(), Some(expected), "{options:?}");
         machine.metrics().peak_heap_objects
     };
-    for config in configurations() {
-        let near = objects(0, config);
-        let far = objects(9_999_999, config);
-        assert_eq!(near, far, "{config:?}");
-        assert!(far <= 8, "{far} objects for a term of six nodes under {config:?}");
+    for options in machine_options() {
+        let near = objects(0, options);
+        let far = objects(9_999_999, options);
+        assert_eq!(near, far, "{options:?}");
+        assert!(far <= 8, "{far} objects for a term of six nodes under {options:?}");
     }
 }
 
@@ -102,10 +105,10 @@ fn a_free_variable_is_found_wherever_the_environment_ends() {
     // the term as the head: it was `2` under two binders and is `0` under
     // none.
     let expected = store.app(zero, two);
-    for config in configurations() {
-        let reduction = Normalizer { config }.reduce(&mut store, term, Fuel::steps(10));
-        assert_eq!(reduction.finished(), Some(expected), "{config:?}");
-        assert_eq!(reduction.metrics.beta_steps, 2, "{config:?}");
+    for options in machine_options() {
+        let reduction = reduced(options, &mut store, term, Fuel::steps(10));
+        assert_eq!(reduction.finished(), Some(expected), "{options:?}");
+        assert_eq!(reduction.metrics.beta_steps, 2, "{options:?}");
     }
 }
 
@@ -124,20 +127,22 @@ fn free_variables_are_read_back_under_the_binders_of_the_normal_form() {
         let term = parse(&mut store, source);
         let expected = Stepper::new(Strategy::NormalOrder)
             .reduce(&mut store, term, Fuel::steps(100))
+            .unwrap()
             .finished()
             .expect("the stepper finishes");
-        for config in configurations() {
+        for options in machine_options() {
             // Paused after every step, with a snapshot each time: decoding
             // meets the free variables in every kind of state.
-            let mut machine = Machine::new(&store, term, config);
-            while machine.run(&mut store, Fuel::steps(1)) == Outcome::OutOfFuel {
-                let snapshot = machine.snapshot(&mut store);
+            let mut machine = Machine::new(&store, term, options).unwrap();
+            while !machine.run(&mut store, Fuel::steps(1)).unwrap().is_finished() {
+                let snapshot = machine.snapshot(&mut store).unwrap().term;
                 let resumed = Stepper::new(Strategy::NormalOrder)
                     .reduce(&mut store, snapshot, Fuel::steps(100))
+                    .unwrap()
                     .finished();
-                assert_eq!(resumed, Some(expected), "{source} under {config:?}");
+                assert_eq!(resumed, Some(expected), "{source} under {options:?}");
             }
-            assert_eq!(machine.result(), Some(expected), "{source} under {config:?}");
+            assert_eq!(machine.result(), Some(expected), "{source} under {options:?}");
         }
     }
 }
@@ -153,8 +158,8 @@ fn free_variables_far_apart_keep_their_indices() {
     let applied = store.app(identity, far);
     let term = store.app(applied, near);
     let expected = store.app(far, near);
-    for config in configurations() {
-        let reduction = Normalizer { config }.reduce(&mut store, term, Fuel::steps(5));
-        assert_eq!(reduction.finished(), Some(expected), "{config:?}");
+    for options in machine_options() {
+        let reduction = reduced(options, &mut store, term, Fuel::steps(5));
+        assert_eq!(reduction.finished(), Some(expected), "{options:?}");
     }
 }

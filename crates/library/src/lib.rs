@@ -85,7 +85,7 @@ pub use encoding::{DecodeError, DecodeStep, Encoding, Found};
 pub use error::Error;
 pub use library::{
     DefineError, Definition, DefinitionFile, EvaluateError, Library, LinkError, Linked, LoadError,
-    LoadErrorKind, Mention, Normalized, Origin, OutOfFuel,
+    LoadErrorKind, Mention, NormalizeError, Normalized, Origin, OutOfFuel,
 };
 pub use number::{Integer, Natural};
 pub use reference::{

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use lambda_reduce::MachineConfig;
+use lambda_reduce::MachineOptions;
 
 use super::Repetitions;
 use crate::workload::Size;
@@ -36,7 +36,7 @@ pub struct MeasureOptions {
     /// the clock's resolution and the cost of reading it do not show.
     pub minimum_time: Duration,
     /// How the machine is configured for the workloads that run on it.
-    pub machine: MachineConfig,
+    pub machine: MachineOptions,
 }
 
 impl MeasureOptions {
@@ -50,7 +50,7 @@ impl MeasureOptions {
             warm_up: 0,
             repetitions: Repetitions::Count(1),
             minimum_time: Duration::ZERO,
-            machine: MachineConfig::default(),
+            machine: MachineOptions::default(),
         }
     }
 }
@@ -65,7 +65,7 @@ impl Default for MeasureOptions {
             warm_up: 1,
             repetitions: Repetitions::DEFAULT,
             minimum_time: Duration::from_millis(10),
-            machine: MachineConfig::default(),
+            machine: MachineOptions::default(),
         }
     }
 }

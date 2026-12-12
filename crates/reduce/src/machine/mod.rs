@@ -23,7 +23,7 @@
 //! Closed subterms mean the same thing wherever they occur, so the machine
 //! keeps one thunk for each: a closed abstraction is a constant that is never
 //! copied, and a closed application is a computation that runs at most once
-//! (if [`MachineConfig::share_closed_subterms`] is on). Such a shared
+//! (if [`MachineOptions::share_closed_subterms`] is on). Such a shared
 //! computation is kept only for as long as code that can still run refers to
 //! it, so that a finished loop does not hold on to everything it unfolded.
 //!
@@ -39,11 +39,11 @@
 mod capacity;
 mod code;
 mod collection;
-mod config;
 mod error;
 mod frame;
 mod heap;
 mod metrics;
+mod options;
 mod run;
 mod snapshot;
 #[cfg(test)]
@@ -57,12 +57,14 @@ use lambda_term::{Depth, Index, StoreId, TermId, TermStore};
 use self::capacity::Capacity;
 use self::code::{Code, CodeId, GlobalId};
 use self::collection::Tracing;
-pub use self::config::{CollectionPolicy, MachineConfig};
-use self::error::MachineError;
+pub use self::error::MachineError;
 use self::frame::Frame;
 use self::heap::{Environment, Heap, Spine, ThunkId, Value};
 pub use self::metrics::MachineMetrics;
+pub use self::options::{CollectionPolicy, MachineOptions};
 use self::snapshot::Decoder;
+pub use self::snapshot::Snapshot;
+use crate::error::Error;
 use crate::fuel::Fuel;
 use crate::reduction::{Outcome, Reducer, Reduction};
 
@@ -107,7 +109,7 @@ pub struct Machine {
     shifter: Shifter,
     /// What decoding a snapshot keeps between snapshots.
     decoder: Decoder,
-    config: MachineConfig,
+    options: MachineOptions,
     capacity: Capacity,
     /// The heap size at which the next collection happens.
     collection_threshold: usize,
@@ -123,33 +125,31 @@ impl Machine {
     /// they are: its memory is in proportion to the size of the term as a
     /// graph, and then to what the run allocates.
     ///
-    /// # Panics
-    ///
-    /// Panics if the free depth of the term is more than 2^29, or if it
-    /// compiles to more than 2^29 instructions (one for every distinct
-    /// subterm, and one more for every closed application that is shared).
-    /// The machine numbers the binders it works under, those outside the
-    /// term and those it enters while reading back, in 29 bits;
-    /// [`run`](Self::run) panics if reading back takes it past that number.
-    #[must_use]
-    pub fn new(store: &TermStore, term: TermId, config: MachineConfig) -> Self {
-        Self::with_capacity(store, term, config, Capacity::REPRESENTABLE)
-            .unwrap_or_else(|error| panic!("{error}"))
-    }
-
-    /// [`new`](Self::new), for a machine that has room for `capacity` only.
-    ///
     /// # Errors
     ///
-    /// Returns [`MachineError::TooManyBinders`] if the free variables of the
-    /// term refer to more binders than the capacity has levels, and
-    /// [`MachineError::ProgramTooLarge`] if the term needs more instructions
-    /// than it has. Both are found by measuring the term as a graph, before
-    /// anything is built in proportion to what was measured.
+    /// Returns [`MachineError::TooManyBinders`] if the free depth of the term
+    /// is more than 2^29, and [`MachineError::ProgramTooLarge`] if it
+    /// compiles to more than 2^29 instructions (one for every distinct
+    /// subterm, and one more for every closed application that is shared).
+    /// Both are found by measuring the term as a graph, before anything is
+    /// built in proportion to what was measured. The machine numbers the
+    /// binders it works under, those outside the term and those it enters
+    /// while reading back, in 29 bits; [`run`](Self::run) reports it if
+    /// reading back takes it past that number.
+    pub fn new(
+        store: &TermStore,
+        term: TermId,
+        options: MachineOptions,
+    ) -> Result<Self, MachineError> {
+        Self::with_capacity(store, term, options, Capacity::REPRESENTABLE)
+    }
+
+    /// [`new`](Self::new), for a machine that has room for `capacity` only:
+    /// the limits of the errors are those of the capacity.
     pub(crate) fn with_capacity(
         store: &TermStore,
         term: TermId,
-        config: MachineConfig,
+        options: MachineOptions,
         capacity: Capacity,
     ) -> Result<Self, MachineError> {
         let free_depth = store.free_depth(term);
@@ -161,7 +161,7 @@ impl Machine {
             });
         }
         let (code, entry) =
-            code::compile(store, term, config.share_closed_subterms, capacity.instructions)?;
+            code::compile(store, term, options.share_closed_subterms, capacity.instructions)?;
         Ok(Self {
             store: store.identity(),
             globals: vec![None; code.global_count()],
@@ -175,9 +175,9 @@ impl Machine {
             depth: free_depth,
             shifter: Shifter::new(),
             decoder: Decoder::default(),
-            config,
+            options,
             capacity,
-            collection_threshold: config.collection.next_threshold(0),
+            collection_threshold: options.collection.next_threshold(0),
             metrics: MachineMetrics::default(),
         })
     }
@@ -249,52 +249,78 @@ impl fmt::Debug for Machine {
             .field("depth", &self.depth)
             .field("stack", &self.stack.len())
             .field("heap", &self.heap.objects())
-            .field("config", &self.config)
+            .field("options", &self.options)
             .field("metrics", &self.metrics)
             .finish_non_exhaustive()
     }
 }
 
-/// Normalises terms with a fresh [`Machine`] each, and so panics where
-/// [`Machine::new`] does.
+/// Normalises terms with a fresh [`Machine`] each.
+///
+/// A run that runs out of fuel hands back the machine, paused: its
+/// [`snapshot`](Machine::snapshot) is the term it reached, and
+/// [`run`](Machine::run) goes on from there. Nothing is spent on either
+/// unless the caller asks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Normalizer {
-    /// The configuration every machine is created with.
-    pub config: MachineConfig,
+    /// The options every machine is created with.
+    pub options: MachineOptions,
 }
 
 impl Normalizer {
-    /// A normalizer whose machines are created with `config`.
+    /// A normalizer whose machines are created with `options`.
     #[must_use]
-    pub const fn new(config: MachineConfig) -> Self {
-        Self { config }
+    pub const fn new(options: MachineOptions) -> Self {
+        Self { options }
     }
 }
 
 impl Reducer for Normalizer {
     type Metrics = MachineMetrics;
+    type Paused = Machine;
 
     fn reduce(
         &mut self,
         store: &mut TermStore,
         term: TermId,
         fuel: Fuel,
-    ) -> Reduction<MachineMetrics> {
-        let mut machine = Machine::new(store, term, self.config);
-        let outcome = machine.run(store, fuel);
-        let term = match outcome {
-            Outcome::Finished => machine.result().expect("a finished machine has a result"),
-            Outcome::OutOfFuel => machine.snapshot(store),
-        };
-        Reduction { term, outcome, metrics: *machine.metrics() }
+    ) -> Result<Reduction<MachineMetrics, Machine>, Error> {
+        Ok(normalize_with(store, term, fuel, self.options)?)
     }
 }
 
-/// Normalises `term` with the default configuration.
+/// Normalises `term` with the [default options](MachineOptions::DEFAULT).
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics where [`Machine::new`] does.
-pub fn normalize(store: &mut TermStore, term: TermId, fuel: Fuel) -> Reduction<MachineMetrics> {
-    Normalizer::default().reduce(store, term, fuel)
+/// Returns a [`MachineError`] where [`Machine::new`] and [`Machine::run`]
+/// do.
+pub fn normalize(
+    store: &mut TermStore,
+    term: TermId,
+    fuel: Fuel,
+) -> Result<Reduction<MachineMetrics, Machine>, MachineError> {
+    normalize_with(store, term, fuel, MachineOptions::DEFAULT)
+}
+
+/// Normalises `term` with a machine made with `options`.
+///
+/// # Errors
+///
+/// Returns a [`MachineError`] where [`Machine::new`] and [`Machine::run`]
+/// do.
+pub fn normalize_with(
+    store: &mut TermStore,
+    term: TermId,
+    fuel: Fuel,
+    options: MachineOptions,
+) -> Result<Reduction<MachineMetrics, Machine>, MachineError> {
+    let mut machine = Machine::new(store, term, options)?;
+    let ran = machine.run(store, fuel)?;
+    let metrics = *machine.metrics();
+    let outcome = match ran {
+        Outcome::Finished(term) => Outcome::Finished(term),
+        Outcome::OutOfFuel(()) => Outcome::OutOfFuel(machine),
+    };
+    Ok(Reduction { outcome, metrics })
 }

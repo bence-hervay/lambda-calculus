@@ -11,7 +11,7 @@ use lambda_term::Depth;
 /// valid input can reach, so they are reported, not panicked over: the first
 /// by a single variable with a large enough index.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum MachineError {
+pub enum MachineError {
     /// The term stands under more binders than the machine numbers, or
     /// reading its normal form back led under more.
     TooManyBinders {

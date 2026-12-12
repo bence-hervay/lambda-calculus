@@ -1,4 +1,4 @@
-use lambda_reduce::{CollectionPolicy, Fuel, MachineConfig};
+use lambda_reduce::{CollectionPolicy, Fuel, MachineOptions};
 use proptest::prelude::*;
 
 use super::*;
@@ -172,7 +172,7 @@ mod growth {
     #[test]
     fn the_laws_hold_on_a_machine_that_shares_no_closed_subterm_and_collects_often() {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
-        let machine = MachineConfig {
+        let machine = MachineOptions {
             share_closed_subterms: false,
             collection: CollectionPolicy { minimum_objects: 64, growth_factor: 2 },
         };
@@ -188,12 +188,12 @@ mod growth {
     #[test]
     fn the_beta_steps_of_a_law_do_not_depend_on_when_the_machine_collects() {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
-        let often = MachineConfig {
+        let often = MachineOptions {
             collection: CollectionPolicy { minimum_objects: 16, growth_factor: 2 },
-            ..MachineConfig::DEFAULT
+            ..MachineOptions::DEFAULT
         };
         let laws = components.laws();
-        let usual = ClosedForms::measure(&laws, &mut library, FUEL, MachineConfig::DEFAULT);
+        let usual = ClosedForms::measure(&laws, &mut library, FUEL, MachineOptions::DEFAULT);
         let collected = ClosedForms::measure(&laws, &mut library, FUEL, often);
         let beta_steps = |forms: &ClosedForms| -> Vec<Option<Polynomial>> {
             forms.forms().iter().map(|form| form.beta_steps.clone()).collect()
@@ -362,7 +362,7 @@ mod closed_forms {
             "regenerate with `cargo run -p lambda-library --example cost_table closed-forms > \
              crates/library/src/cost/law/closed_forms.md` and say why the numbers moved"
         );
-        assert_eq!(forms.machine(), MachineConfig::DEFAULT);
+        assert_eq!(forms.machine(), MachineOptions::DEFAULT);
     }
 
     #[test]

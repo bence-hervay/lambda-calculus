@@ -25,13 +25,14 @@ pub enum Ending {
 }
 
 impl Ending {
-    /// The stable, machine-readable name of the ending: `finished`,
-    /// `out-of-fuel`, `outgrown`.
+    /// The stable, machine-readable name of the ending: `finished` and
+    /// `out-of-fuel`, the [names](Outcome::name) `lambda-reduce` gives
+    /// them, and `outgrown`.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Finished => "finished",
-            Self::OutOfFuel => "out-of-fuel",
+            Self::Finished => Outcome::<()>::FINISHED_NAME,
+            Self::OutOfFuel => Outcome::<()>::OUT_OF_FUEL_NAME,
             Self::Outgrown { .. } => "outgrown",
         }
     }
@@ -69,11 +70,11 @@ impl Ending {
     }
 }
 
-impl From<Outcome> for Ending {
-    fn from(outcome: Outcome) -> Self {
+impl<Paused> From<Outcome<Paused>> for Ending {
+    fn from(outcome: Outcome<Paused>) -> Self {
         match outcome {
-            Outcome::Finished => Self::Finished,
-            Outcome::OutOfFuel => Self::OutOfFuel,
+            Outcome::Finished(_) => Self::Finished,
+            Outcome::OutOfFuel(_) => Self::OutOfFuel,
         }
     }
 }
@@ -87,8 +88,10 @@ mod tests {
         assert_eq!(Ending::Finished.name(), "finished");
         assert_eq!(Ending::OutOfFuel.name(), "out-of-fuel");
         assert_eq!(Ending::Outgrown { nodes: 2_500, limit: 2_000 }.name(), "outgrown");
-        assert_eq!(Ending::from(Outcome::Finished), Ending::Finished);
-        assert_eq!(Ending::from(Outcome::OutOfFuel), Ending::OutOfFuel);
+        let mut store = lambda_term::TermStore::new();
+        let term = store.var(lambda_term::Index::ZERO);
+        assert_eq!(Ending::from(Outcome::<()>::Finished(term)), Ending::Finished);
+        assert_eq!(Ending::from(Outcome::OutOfFuel(())), Ending::OutOfFuel);
     }
 
     #[test]

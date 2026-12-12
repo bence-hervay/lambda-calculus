@@ -1,6 +1,6 @@
 //! The machine, run in slices and decoded in between.
 
-use lambda_reduce::{Machine, MachineConfig, Outcome};
+use lambda_reduce::{Machine, MachineOptions, Outcome};
 use lambda_term::{TermId, TermStore};
 
 use super::{Fuel, Metrics, Observation, Run, Watch, remaining_after, slice};
@@ -18,24 +18,24 @@ pub(super) fn run(
     fuel: Fuel,
     watch: Option<Watch<'_>>,
 ) -> Result<Run, Error> {
-    let mut machine = Machine::new(store, term, MachineConfig::default());
+    let mut machine = Machine::new(store, term, MachineOptions::default())?;
     let Some(Watch { every, observer }) = watch else {
-        let outcome = machine.run(store, fuel);
-        return Ok(finished(&mut machine, store, outcome));
+        let outcome = machine.run(store, fuel)?;
+        return finished(&mut machine, store, outcome);
     };
     observer.observe(store, &Observation { beta_steps: 0, term, redex: None })?;
     let mut remaining = fuel;
     loop {
         let before = machine.metrics().beta_steps;
-        let outcome = machine.run(store, slice(every, remaining));
+        let outcome = machine.run(store, slice(every, remaining))?;
         let beta_steps = machine.metrics().beta_steps;
         remaining = remaining_after(remaining, beta_steps - before);
-        let run = finished(&mut machine, store, outcome);
+        let run = finished(&mut machine, store, outcome)?;
         // Without a beta-step since the last look there is nothing new to see.
         if beta_steps > before {
             observer.observe(store, &Observation { beta_steps, term: run.term, redex: None })?;
         }
-        if outcome == Outcome::Finished || remaining.get() == 0 {
+        if outcome.is_finished() || remaining.get() == 0 {
             return Ok(run);
         }
     }
@@ -43,10 +43,10 @@ pub(super) fn run(
 
 /// What the machine has arrived at: its result, or the term its paused
 /// state stands for.
-fn finished(machine: &mut Machine, store: &mut TermStore, outcome: Outcome) -> Run {
-    let term = match machine.result() {
-        Some(result) => result,
-        None => machine.snapshot(store),
+fn finished(machine: &mut Machine, store: &mut TermStore, outcome: Outcome) -> Result<Run, Error> {
+    let term = match outcome {
+        Outcome::Finished(result) => result,
+        Outcome::OutOfFuel(()) => machine.snapshot(store)?.term,
     };
-    Run { term, ending: outcome.into(), metrics: Metrics::Machine(*machine.metrics()) }
+    Ok(Run { term, ending: outcome.into(), metrics: Metrics::Machine(*machine.metrics()) })
 }

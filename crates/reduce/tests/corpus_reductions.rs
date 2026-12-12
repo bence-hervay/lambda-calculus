@@ -29,11 +29,11 @@ mod support;
 use lambda_corpus::reductions::{COLLECTIONS, Collection, collection};
 use lambda_corpus::{Case, Expectation};
 use lambda_reduce::{
-    Fuel, MachineConfig, Outcome, Reducer, Reduction, Stepper, StepperMetrics, Strategy,
+    Fuel, MachineOptions, Outcome, Reducer, Reduction, Stepper, StepperMetrics, Strategy,
 };
 use lambda_term::{TermId, TermStore};
 use support::describe::describe;
-use support::machines::{self, CONFIGURATIONS};
+use support::machines::{self, MACHINE_OPTIONS};
 use support::specification::{self, Limits};
 
 /// What the specification is asked to do in the default run. It copies the
@@ -72,7 +72,7 @@ struct Tally {
     normal_order_steps: u64,
     /// Beta-steps of the machine, by configuration, over the cases normal
     /// order finished.
-    machine_steps: [u64; CONFIGURATIONS.len()],
+    machine_steps: [u64; MACHINE_OPTIONS.len()],
     failures: Vec<String>,
 }
 
@@ -99,8 +99,13 @@ impl Examination<'_> {
         describe(self.store, term, self.case.free_variables())
     }
 
-    fn step(&mut self, strategy: Strategy, from: TermId, fuel: u64) -> Reduction<StepperMetrics> {
-        Stepper::new(strategy).reduce(self.store, from, Fuel::steps(fuel))
+    fn step(
+        &mut self,
+        strategy: Strategy,
+        from: TermId,
+        fuel: u64,
+    ) -> Reduction<StepperMetrics, TermId> {
+        Stepper::new(strategy).reduce(self.store, from, Fuel::steps(fuel)).unwrap()
     }
 
     /// Records a failure unless `term` is the expected normal form.
@@ -137,8 +142,8 @@ impl Examination<'_> {
         let fuel = if beyond_normal_order { EAGER_FUEL } else { NORMAL_ORDER_FUEL };
         let normal_order = self.step(Strategy::NormalOrder, self.term, fuel);
         let normal_order_steps = match (normal_order.outcome, beyond_normal_order) {
-            (Outcome::Finished, false) => {
-                self.expect_normal_form("normal order", normal_order.term, expected);
+            (Outcome::Finished(_), false) => {
+                self.expect_normal_form("normal order", normal_order.term(), expected);
                 let steps = normal_order.metrics.beta_steps;
                 if specified.is_some_and(|verdict| verdict.beta_steps != steps) {
                     self.fail(
@@ -149,12 +154,12 @@ impl Examination<'_> {
                 self.tally.normal_order_steps += steps;
                 Some(steps)
             }
-            (Outcome::OutOfFuel, true) => None,
-            (Outcome::Finished, true) => {
+            (Outcome::OutOfFuel(_), true) => None,
+            (Outcome::Finished(_), true) => {
                 self.fail("normal order", "finished a case listed as beyond it");
                 None
             }
-            (Outcome::OutOfFuel, false) => {
+            (Outcome::OutOfFuel(_), false) => {
                 self.fail("normal order", &format!("ran out of fuel after {fuel} steps"));
                 None
             }
@@ -163,14 +168,14 @@ impl Examination<'_> {
         // Applicative order.
         let applicative_order = self.step(Strategy::ApplicativeOrder, self.term, EAGER_FUEL);
         match applicative_order.outcome {
-            Outcome::Finished => {
+            Outcome::Finished(_) => {
                 self.tally.finished_by_applicative_order += 1;
-                self.expect_normal_form("applicative order", applicative_order.term, expected);
+                self.expect_normal_form("applicative order", applicative_order.term(), expected);
                 if self.collection == "strategies" {
                     self.fail("applicative order", "finished a case meant to defeat it");
                 }
             }
-            Outcome::OutOfFuel => {
+            Outcome::OutOfFuel(_) => {
                 if beyond_normal_order {
                     self.fail("applicative order", "no stepper confirms the expectation");
                 }
@@ -182,14 +187,18 @@ impl Examination<'_> {
         if let Some(steps) = normal_order_steps {
             let by_name = self.step(Strategy::CallByName, self.term, steps);
             match by_name.outcome {
-                Outcome::Finished => {
-                    let rest = self.step(Strategy::NormalOrder, by_name.term, steps);
-                    self.expect_normal_form("normal order after call by name", rest.term, expected);
+                Outcome::Finished(_) => {
+                    let rest = self.step(Strategy::NormalOrder, by_name.term(), steps);
+                    self.expect_normal_form(
+                        "normal order after call by name",
+                        rest.term(),
+                        expected,
+                    );
                     if by_name.metrics.beta_steps + rest.metrics.beta_steps != steps {
                         self.fail("call by name", "is not a prefix of normal order");
                     }
                 }
-                Outcome::OutOfFuel => {
+                Outcome::OutOfFuel(_) => {
                     self.fail("call by name", "took more steps than normal order");
                 }
             }
@@ -197,38 +206,42 @@ impl Examination<'_> {
 
         // Call by value, which like applicative order may not finish.
         let by_value = self.step(Strategy::CallByValue, self.term, EAGER_FUEL);
-        if by_value.outcome == Outcome::Finished {
+        if by_value.is_finished() {
             self.tally.finished_by_call_by_value += 1;
             let finisher = if beyond_normal_order {
                 Strategy::ApplicativeOrder
             } else {
                 Strategy::NormalOrder
             };
-            let rest = self.step(finisher, by_value.term, NORMAL_ORDER_FUEL);
+            let rest = self.step(finisher, by_value.term(), NORMAL_ORDER_FUEL);
             match rest.outcome {
-                Outcome::Finished => {
-                    self.expect_normal_form("call by value, then normalised", rest.term, expected);
+                Outcome::Finished(_) => {
+                    self.expect_normal_form(
+                        "call by value, then normalised",
+                        rest.term(),
+                        expected,
+                    );
                 }
-                Outcome::OutOfFuel => {
+                Outcome::OutOfFuel(_) => {
                     self.fail("call by value", "returned a term that does not normalise in time");
                 }
             }
         }
 
         // The machine.
-        let mut steps_by_configuration = [0; CONFIGURATIONS.len()];
-        for (position, config) in CONFIGURATIONS.into_iter().enumerate() {
-            let engine = machines::name(config);
+        let mut steps_by_configuration = [0; MACHINE_OPTIONS.len()];
+        for (position, options) in MACHINE_OPTIONS.into_iter().enumerate() {
+            let engine = machines::name(options);
             let fuel = normal_order_steps.unwrap_or(MACHINE_FUEL);
-            let reduction = machines::normalize(self.store, self.term, config, fuel);
+            let reduction = machines::normalize(self.store, self.term, options, fuel);
             match reduction.outcome {
-                Outcome::Finished => {
-                    self.expect_normal_form(&engine, reduction.term, expected);
-                    if !self.store.is_normal(reduction.term) {
+                Outcome::Finished(_) => {
+                    self.expect_normal_form(&engine, reduction.term(), expected);
+                    if !self.store.is_normal(reduction.term()) {
                         self.fail(&engine, "returned a term that is not normal");
                     }
                 }
-                Outcome::OutOfFuel => {
+                Outcome::OutOfFuel(_) => {
                     self.fail(
                         &engine,
                         &format!(
@@ -242,12 +255,12 @@ impl Examination<'_> {
                 self.tally.machine_steps[position] += reduction.metrics.beta_steps;
             }
         }
-        for (position, config) in CONFIGURATIONS.into_iter().enumerate() {
-            let unshared = MachineConfig { share_closed_subterms: false, ..config };
+        for (position, options) in MACHINE_OPTIONS.into_iter().enumerate() {
+            let unshared = MachineOptions { share_closed_subterms: false, ..options };
             let unshared_position =
-                CONFIGURATIONS.iter().position(|other| *other == unshared).expect("listed");
+                MACHINE_OPTIONS.iter().position(|other| *other == unshared).expect("listed");
             if steps_by_configuration[position] > steps_by_configuration[unshared_position] {
-                self.fail(&machines::name(config), "took more beta-steps than without sharing");
+                self.fail(&machines::name(options), "took more beta-steps than without sharing");
             }
         }
     }
@@ -263,29 +276,29 @@ impl Examination<'_> {
             let engine = format!("{strategy:?}");
             let reduction = self.step(strategy, self.term, DIVERGENCE_FUEL);
             match (reduction.outcome, strategy.reduces_everywhere()) {
-                (Outcome::OutOfFuel, _) => {
+                (Outcome::OutOfFuel(_), _) => {
                     if reduction.metrics.beta_steps != DIVERGENCE_FUEL {
                         self.fail(&engine, "stopped before the fuel was used up");
                     }
                 }
                 // A weak strategy may stop at a value that has no normal form.
-                (Outcome::Finished, false) => {}
-                (Outcome::Finished, true) => self.fail(&engine, "finished"),
+                (Outcome::Finished(_), false) => {}
+                (Outcome::Finished(_), true) => self.fail(&engine, "finished"),
             }
-            self.expect_unfinished_term(&engine, reduction.term);
+            self.expect_unfinished_term(&engine, reduction.term());
         }
-        for config in CONFIGURATIONS {
-            let engine = machines::name(config);
-            let reduction = machines::normalize(self.store, self.term, config, DIVERGENCE_FUEL);
+        for options in MACHINE_OPTIONS {
+            let engine = machines::name(options);
+            let reduction = machines::normalize(self.store, self.term, options, DIVERGENCE_FUEL);
             match reduction.outcome {
-                Outcome::OutOfFuel => {
+                Outcome::OutOfFuel(_) => {
                     if reduction.metrics.beta_steps != DIVERGENCE_FUEL {
                         self.fail(&engine, "stopped before the fuel was used up");
                     }
                 }
-                Outcome::Finished => self.fail(&engine, "finished"),
+                Outcome::Finished(_) => self.fail(&engine, "finished"),
             }
-            self.expect_unfinished_term(&engine, reduction.term);
+            self.expect_unfinished_term(&engine, reduction.term());
         }
     }
 }

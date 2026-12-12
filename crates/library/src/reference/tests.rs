@@ -9,7 +9,7 @@ use super::{
     ReferenceOverflow, Sampled, Specified, TermForm,
 };
 use crate::encoding::Encoding;
-use crate::library::{EvaluateError, Library, LinkError, LoadErrorKind, OutOfFuel};
+use crate::library::{EvaluateError, Library, LinkError, LoadErrorKind, NormalizeError, OutOfFuel};
 use crate::number::{Integer, Natural};
 use crate::testing::{FUEL, assert_agrees, naturals};
 use crate::typed::number::Binary;
@@ -112,7 +112,9 @@ mod specified {
         let disagreement = looping.check(&mut library, fuel).unwrap_err();
         assert_eq!(
             disagreement.kind,
-            DisagreementKind::NoValue(Box::new(EvaluateError::OutOfFuel(OutOfFuel { fuel })))
+            DisagreementKind::NoValue(Box::new(EvaluateError::Normalize(
+                NormalizeError::OutOfFuel(OutOfFuel { fuel })
+            )))
         );
         assert_eq!(disagreement.to_string(), "no normal form within 500 beta-steps");
 

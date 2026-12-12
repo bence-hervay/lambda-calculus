@@ -6,7 +6,6 @@ use lambda_term::{TermId, TermStore};
 
 use super::{Fuel, Interval, Metrics, Observation, Run, Watch, remaining_after, slice};
 use crate::error::Error;
-use lambda_reduce::Outcome;
 
 /// Runs the stepper on `term` in the order of `strategy`.
 ///
@@ -23,9 +22,9 @@ pub(super) fn run(
 ) -> Result<Run, Error> {
     let mut stepper = Stepper::new(strategy);
     let Some(Watch { every, observer }) = watch else {
-        let reduction = stepper.reduce(store, term, fuel);
+        let reduction = stepper.reduce(store, term, fuel)?;
         return Ok(Run {
-            term: reduction.term,
+            term: reduction.term(),
             ending: reduction.outcome.into(),
             metrics: Metrics::Stepper(reduction.metrics),
         });
@@ -39,21 +38,21 @@ pub(super) fn run(
         let reduction =
             stepper.reduce_observed(store, current, slice(every, remaining), |_, step| {
                 last = Some(*step);
-            });
+            })?;
         let taken = reduction.metrics.beta_steps;
         metrics.beta_steps += taken;
         metrics.substitutions =
             metrics.substitutions.saturating_add(reduction.metrics.substitutions);
         metrics.nodes_created += reduction.metrics.nodes_created;
         remaining = remaining_after(remaining, taken);
-        current = reduction.term;
+        current = reduction.term();
         // Without a beta-step since the last look there is nothing new to see.
         if taken > 0 {
             let redex = last.filter(|_| every == Interval::EVERY_STEP).map(|step| step.redex);
             let observation = Observation { beta_steps: metrics.beta_steps, term: current, redex };
             observer.observe(store, &observation)?;
         }
-        if reduction.outcome == Outcome::Finished || remaining.get() == 0 {
+        if reduction.is_finished() || remaining.get() == 0 {
             return Ok(Run {
                 term: current,
                 ending: reduction.outcome.into(),

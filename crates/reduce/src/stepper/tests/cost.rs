@@ -15,9 +15,10 @@ fn run(
     strategy: Strategy,
     store: &mut TermStore,
     term: TermId,
-) -> (Reduction<StepperMetrics>, Search) {
-    let (reduction, search) = Stepper::new(strategy).run(store, term, Fuel::UNLIMITED, None);
-    assert_eq!(reduction.outcome, Outcome::Finished, "{strategy}");
+) -> (Reduction<StepperMetrics, TermId>, Search) {
+    let (reduction, search) =
+        Stepper::new(strategy).run(store, term, Fuel::UNLIMITED, None).unwrap();
+    assert!(reduction.is_finished(), "{strategy}");
     (reduction, search)
 }
 
@@ -50,7 +51,7 @@ fn applicative_order_does_not_go_back_to_the_bottom_for_every_step() {
         let term = nested_identities(&mut store, count);
         let free = store.var(Index::new(1));
         let (reduction, search) = run(Strategy::ApplicativeOrder, &mut store, term);
-        assert_eq!(reduction.term, free);
+        assert_eq!(reduction.term(), free);
         assert_eq!(reduction.metrics.beta_steps, u64::from(count));
         search.moves
     };
@@ -79,21 +80,18 @@ fn a_run_builds_the_term_it_ends_with_and_an_observed_run_every_term_on_the_way(
     // with a changed subterm is a new term at every node above it: a node
     // for each ancestor, each step. That is what seeing every term costs.
     let mut shown = 0;
-    let observed = Stepper::new(Strategy::ApplicativeOrder).reduce_observed(
-        &mut store,
-        term,
-        Fuel::UNLIMITED,
-        |store, step| {
+    let observed = Stepper::new(Strategy::ApplicativeOrder)
+        .reduce_observed(&mut store, term, Fuel::UNLIMITED, |store, step| {
             shown += 1;
             assert_eq!(store.free_depth(step.term), store.free_depth(term));
-        },
-    );
+        })
+        .unwrap();
     assert_eq!(shown, count);
     assert!(observed.metrics.nodes_created >= count * count / 2, "{:?}", observed.metrics);
 
     // The two runs differ in nothing else.
-    assert_eq!(print(&store, observed.term), print(&unobserved_store, unobserved.term));
-    assert_eq!(observed.outcome, unobserved.outcome);
+    assert_eq!(print(&store, observed.term()), print(&unobserved_store, unobserved.term()));
+    assert_eq!(observed.is_finished(), unobserved.is_finished(), "the terms are in two stores");
     assert_eq!(observed.metrics.beta_steps, unobserved.metrics.beta_steps);
     assert_eq!(observed.metrics.substitutions, unobserved.metrics.substitutions);
 }
@@ -128,7 +126,7 @@ fn the_weak_strategies_stay_at_the_head() {
         let chain = store.app_many(identity, std::iter::repeat_n(identity, COUNT as usize));
         let term = store.app(chain, free);
         let (reduction, search) = run(strategy, &mut store, term);
-        assert_eq!(reduction.term, free, "{strategy}");
+        assert_eq!(reduction.term(), free, "{strategy}");
         assert_eq!(reduction.metrics.beta_steps, u64::from(COUNT) + 1, "{strategy}");
         assert!(search.moves <= 3 * u64::from(COUNT), "{strategy}: {search:?}");
         assert!(reduction.metrics.nodes_created <= 3 * u64::from(COUNT), "{strategy}");
@@ -148,7 +146,7 @@ fn call_by_value_goes_along_the_arguments_once() {
     let term = store.app_many(head, std::iter::repeat_n(argument, COUNT as usize));
     let (reduction, search) = run(Strategy::CallByValue, &mut store, term);
     assert_eq!(reduction.metrics.beta_steps, u64::from(COUNT));
-    assert!(Strategy::NormalOrder.is_normal_form(&store, reduction.term));
+    assert!(Strategy::NormalOrder.is_normal_form(&store, reduction.term()));
     assert!(search.moves <= 5 * u64::from(COUNT), "{search:?}");
     assert!(reduction.metrics.nodes_created <= 3 * u64::from(COUNT), "{:?}", reduction.metrics);
 }
@@ -164,7 +162,7 @@ fn a_single_step_costs_the_depth_of_its_redex() {
     let mut stepper = Stepper::new(Strategy::ApplicativeOrder);
     let before = store.len();
     let mut steps = 0;
-    while let Some(step) = stepper.step(&mut store, term) {
+    while let Some(step) = stepper.step(&mut store, term).unwrap() {
         term = step.term;
         steps += 1;
     }
@@ -187,17 +185,15 @@ fn the_nodes_a_run_creates_are_the_contracta_and_the_terms_someone_is_shown() {
     let mut store = TermStore::new();
     let term = parse(&mut store, source);
     let mut unobserved_store = store.clone();
-    let unobserved =
-        Stepper::new(Strategy::NormalOrder).reduce(&mut unobserved_store, term, Fuel::UNLIMITED);
+    let unobserved = Stepper::new(Strategy::NormalOrder)
+        .reduce(&mut unobserved_store, term, Fuel::UNLIMITED)
+        .unwrap();
     let mut shown = 0;
-    let observed = Stepper::new(Strategy::NormalOrder).reduce_observed(
-        &mut store,
-        term,
-        Fuel::UNLIMITED,
-        |_, _| shown += 1,
-    );
-    assert_eq!(print(&store, observed.term), "λc d. c (c (c (c d)))");
-    assert_eq!(print(&unobserved_store, unobserved.term), print(&store, observed.term));
+    let observed = Stepper::new(Strategy::NormalOrder)
+        .reduce_observed(&mut store, term, Fuel::UNLIMITED, |_, _| shown += 1)
+        .unwrap();
+    assert_eq!(print(&store, observed.term()), "λc d. c (c (c (c d)))");
+    assert_eq!(print(&unobserved_store, unobserved.term()), print(&store, observed.term()));
     assert_eq!((unobserved.metrics.beta_steps, observed.metrics.beta_steps), (6, 6));
     assert_eq!((unobserved.metrics.substitutions, observed.metrics.substitutions), (10, 10));
     assert_eq!(shown, 6);

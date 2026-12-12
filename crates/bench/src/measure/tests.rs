@@ -199,13 +199,13 @@ fn rates_are_work_per_second_of_the_fastest_repetition() {
     let counts = Counts::default()
         .with(Counter::BetaSteps, 1_000)
         .with(Counter::Collections, 4)
-        .with(Counter::PeakLiveObjects, 100);
+        .with(Counter::PeakSurvivors, 100);
     let measurement =
         Measurement { times, rounds: 1, terms: 1, counts, disturbances: vec![], page_faults: None };
     assert_eq!(measurement.per_second(Counter::BetaSteps), Some(4_000.0));
     assert_eq!(measurement.per_second(Counter::Instructions), None, "not counted");
     assert_eq!(measurement.per_second(Counter::Collections), None, "not work");
-    assert_eq!(measurement.per_second(Counter::PeakLiveObjects), None, "not work");
+    assert_eq!(measurement.per_second(Counter::PeakSurvivors), None, "not work");
 
     let instant = Measurement { times: Times::new(vec![Duration::ZERO]).unwrap(), ..measurement };
     assert_eq!(instant.per_second(Counter::BetaSteps), None);

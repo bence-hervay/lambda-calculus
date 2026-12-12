@@ -3,7 +3,7 @@
 //! | module            | contents                                                   |
 //! |-------------------|------------------------------------------------------------|
 //! | [`describe`]      | terms as text for failure messages, whatever their size    |
-//! | [`machines`]      | the machine configurations every result must hold under    |
+//! | [`machines`]      | the machine options every result must hold under          |
 //! | [`small_stack`]   | running a test where host recursion fails loudly           |
 //! | [`specification`] | the specification's verdict on a term of a store           |
 

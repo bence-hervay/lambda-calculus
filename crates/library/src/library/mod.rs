@@ -71,7 +71,7 @@ use lambda_term::{TermId, TermStore};
 
 pub use self::define::DefineError;
 pub(crate) use self::evaluate::run_machine;
-pub use self::evaluate::{EvaluateError, Normalized, OutOfFuel};
+pub use self::evaluate::{EvaluateError, NormalizeError, Normalized, OutOfFuel};
 pub use self::file::{DefinitionFile, LoadError, LoadErrorKind};
 pub(crate) use self::link::own_nodes;
 pub use self::link::{LinkError, Linked};

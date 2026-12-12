@@ -297,7 +297,7 @@ mod sharing {
     fn a_machine_that_does_not_share_closed_subterms_never_takes_fewer_steps() {
         let mut bench = Bench::new();
         let unshared = MeasureOptions {
-            machine: lambda_reduce::MachineConfig {
+            machine: lambda_reduce::MachineOptions {
                 share_closed_subterms: false,
                 ..MeasureOptions::DEFAULT.machine
             },

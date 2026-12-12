@@ -17,7 +17,7 @@ use lambda_term::{TermId, TermStore};
 
 use super::{Step, Stepper, StepperMetrics, Strategy};
 use crate::fuel::Fuel;
-use crate::reduction::{Outcome, Reducer, Reduction};
+use crate::reduction::{Reducer, Reduction};
 
 const IDENTITY: &str = "(λi. i)";
 const OMEGA: &str = "((λw. w w) (λw. w w))";
@@ -43,11 +43,15 @@ fn print(store: &TermStore, term: TermId) -> String {
 }
 
 /// Reduces `source` and returns the run together with its result as text.
-fn reduce(source: &str, strategy: Strategy, fuel: u64) -> (Reduction<StepperMetrics>, String) {
+fn reduce(
+    source: &str,
+    strategy: Strategy,
+    fuel: u64,
+) -> (Reduction<StepperMetrics, TermId>, String) {
     let mut store = TermStore::new();
     let term = parse(&mut store, source);
-    let reduction = Stepper::new(strategy).reduce(&mut store, term, Fuel::steps(fuel));
-    (reduction, print(&store, reduction.term))
+    let reduction = Stepper::new(strategy).reduce(&mut store, term, Fuel::steps(fuel)).unwrap();
+    (reduction, print(&store, reduction.term()))
 }
 
 /// Checks that `strategy` takes `source` to `expected` in exactly `steps`
@@ -55,7 +59,7 @@ fn reduce(source: &str, strategy: Strategy, fuel: u64) -> (Reduction<StepperMetr
 #[track_caller]
 fn assert_reduces(strategy: Strategy, source: &str, steps: u64, expected: &str) {
     let (reduction, result) = reduce(source, strategy, 1_000);
-    assert_eq!(reduction.outcome, Outcome::Finished, "{strategy:?} on {source}");
+    assert!(reduction.is_finished(), "{strategy:?} on {source}");
     assert_eq!(result, expected, "{strategy:?} on {source}");
     assert_eq!(reduction.metrics.beta_steps, steps, "{strategy:?} on {source}");
 }

@@ -441,7 +441,7 @@ fn the_next_term_of_a_reduction_costs_what_the_step_created() {
     assert_eq!(measured_before, measure_term(&store, redex).distinct_nodes as u64);
 
     let nodes_before = store.len();
-    let contractum = Instantiator::new().instantiate(&mut store, xxx, argument).term;
+    let contractum = Instantiator::new().instantiate(&mut store, xxx, argument).unwrap().term;
     let nodes_created = (store.len() - nodes_before) as u64;
     assert!(nodes_created <= 2, "the step built {nodes_created} nodes");
 

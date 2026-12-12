@@ -19,9 +19,12 @@ pub struct MachineMetrics {
     pub thunks_forced: u64,
     /// The number of garbage collections.
     pub collections: u64,
-    /// The largest number of heap objects that survived a collection.
-    pub peak_live_objects: usize,
-    /// The largest number of heap objects allocated at any one time.
+    /// The largest number of heap objects that survived one collection:
+    /// the most that was found reachable, at the moments the machine looked.
+    /// Zero if no collection ran, whatever the run allocated.
+    pub peak_survivors: usize,
+    /// The largest number of heap objects allocated at any one time,
+    /// reachable or not.
     pub peak_heap_objects: usize,
 }
 

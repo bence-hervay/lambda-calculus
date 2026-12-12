@@ -57,6 +57,13 @@ pub enum Failure {
         /// The beta-steps the engine was allowed.
         fuel: Fuel,
     },
+    /// The term, or one on the way, does not fit the engine.
+    Refused {
+        /// The problem that was refused.
+        problem: String,
+        /// The limit of the engine that it reached.
+        error: lambda_reduce::Error,
+    },
     /// The engine finished with the wrong result.
     WrongResult {
         /// The problem with the wrong result.
@@ -105,6 +112,9 @@ impl fmt::Display for Failure {
             Self::Build(error) => write!(formatter, "the workload cannot be built: {error}"),
             Self::OutOfFuel { problem, fuel } => {
                 write!(formatter, "`{problem}` has no normal form within {} beta-steps", fuel.get())
+            }
+            Self::Refused { problem, error } => {
+                write!(formatter, "`{problem}` is refused: {error}")
             }
             Self::WrongResult { problem, mismatch } => {
                 write!(formatter, "`{problem}` has the wrong result: {mismatch}")

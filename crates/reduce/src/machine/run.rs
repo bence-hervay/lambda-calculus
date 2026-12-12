@@ -19,30 +19,19 @@ impl Machine {
     /// `run` again continues where it stopped. The normal form is built in
     /// `store`.
     ///
-    /// # Panics
-    ///
-    /// Panics if `store` is not the store the machine was created from, and
-    /// if reading the normal form back takes the machine under more than
-    /// 2^29 binders, those its free variables refer to included.
-    pub fn run(&mut self, store: &mut TermStore, fuel: Fuel) -> Outcome {
-        self.advance(store, fuel).unwrap_or_else(|error| panic!("{error}"))
-    }
-
-    /// [`run`](Self::run), reporting a limit of the machine instead of
-    /// panicking.
-    ///
     /// # Errors
     ///
     /// Returns [`MachineError::TooManyBinders`] when reading the normal form
-    /// back would take the machine under more binders than it has levels
-    /// for. The machine is then in the state before the transition that
-    /// needed the level: its metrics count what was done, a snapshot shows
-    /// the term reached, and running again returns the same error.
-    pub(crate) fn advance(
-        &mut self,
-        store: &mut TermStore,
-        fuel: Fuel,
-    ) -> Result<Outcome, MachineError> {
+    /// back would take the machine under more than 2^29 binders, those its
+    /// free variables refer to included. The machine is then in the state
+    /// before the transition that needed the level: its metrics count what
+    /// was done, a snapshot shows the term reached, and running again
+    /// returns the same error.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `store` is not the store the machine was created from.
+    pub fn run(&mut self, store: &mut TermStore, fuel: Fuel) -> Result<Outcome, MachineError> {
         self.assert_store(store);
         let outcome = self.transitions(store, fuel);
         // The heap shrinks only in a collection, which notes its size first.
@@ -101,7 +90,7 @@ impl Machine {
                                 // comes back to it.
                                 self.metrics.instructions -= 1;
                                 self.control = Control::Evaluate { code, environment };
-                                return Ok(Outcome::OutOfFuel);
+                                return Ok(Outcome::OutOfFuel(()));
                             }
                             self.stack.pop();
                             environment = self.beta(environment, argument, body);
@@ -117,7 +106,7 @@ impl Machine {
                                 // Not executed, as above.
                                 self.metrics.instructions -= 1;
                                 self.control = Control::Evaluate { code, environment };
-                                return Ok(Outcome::OutOfFuel);
+                                return Ok(Outcome::OutOfFuel(()));
                             }
                             self.stack.pop();
                             environment = self.beta(Environment::EMPTY, argument, body);
@@ -160,7 +149,7 @@ impl Machine {
                         Value::Closure { body, environment } => {
                             if self.metrics.beta_steps == limit {
                                 self.control = control;
-                                return Ok(Outcome::OutOfFuel);
+                                return Ok(Outcome::OutOfFuel(()));
                             }
                             self.stack.pop();
                             let environment = self.beta(environment, argument, body);
@@ -228,9 +217,9 @@ impl Machine {
                         unreachable!("evaluation frames are consumed before read-back resumes")
                     }
                 },
-                Control::Halted(_) => {
+                Control::Halted(term) => {
                     self.control = control;
-                    return Ok(Outcome::Finished);
+                    return Ok(Outcome::Finished(term));
                 }
             }
         }

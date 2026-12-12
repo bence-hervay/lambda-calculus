@@ -8,7 +8,7 @@ use lambda_term::option::UnknownName;
 use crate::components::NoSuchField;
 use crate::cost::CostError;
 use crate::encoding::DecodeError;
-use crate::library::{DefineError, EvaluateError, LinkError, LoadError, OutOfFuel};
+use crate::library::{DefineError, EvaluateError, LinkError, LoadError, NormalizeError, OutOfFuel};
 use crate::reference::{Disagreement, ReferenceOverflow};
 
 /// Anything that can go wrong in this crate.
@@ -84,7 +84,13 @@ impl From<EvaluateError> for Error {
 
 impl From<OutOfFuel> for Error {
     fn from(error: OutOfFuel) -> Self {
-        Self::Evaluate(EvaluateError::OutOfFuel(error))
+        Self::Evaluate(EvaluateError::Normalize(NormalizeError::OutOfFuel(error)))
+    }
+}
+
+impl From<NormalizeError> for Error {
+    fn from(error: NormalizeError) -> Self {
+        Self::Evaluate(EvaluateError::Normalize(error))
     }
 }
 
@@ -229,7 +235,12 @@ mod tests {
                 Err(Error::Syntax(_)) => "syntax",
                 Err(Error::Define(_)) => "define",
                 Err(Error::Load(_)) => "load",
-                Err(Error::Evaluate(EvaluateError::OutOfFuel(_))) => "out of fuel",
+                Err(Error::Evaluate(EvaluateError::Normalize(NormalizeError::OutOfFuel(_)))) => {
+                    "out of fuel"
+                }
+                Err(Error::Evaluate(EvaluateError::Normalize(NormalizeError::Machine(_)))) => {
+                    "machine"
+                }
                 Err(Error::Evaluate(EvaluateError::WrongShape { .. })) => "wrong shape",
                 Err(Error::Decode(_)) => "decode",
                 Err(Error::Cost(_)) => "cost",

@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use lambda_reduce::{Fuel, MachineConfig};
+use lambda_reduce::{Fuel, MachineOptions};
 
 use super::{Input, LawFailure, LawFailureKind, Workload};
 use crate::cost::{MeasureOptions, NormalOrder, measure_with};
@@ -50,7 +50,7 @@ impl SharingPair {
     /// Fails if a form cannot be measured within `fuel`, and if the gap is
     /// smaller than the pair says ([`LawFailureKind::Shared`]).
     pub fn check(&self, library: &mut Library, fuel: Fuel) -> Result<Gap, LawFailure> {
-        self.check_with(library, fuel, MachineConfig::DEFAULT)
+        self.check_with(library, fuel, MachineOptions::DEFAULT)
     }
 
     /// [`check`](Self::check) on a machine with the options `machine`.
@@ -62,7 +62,7 @@ impl SharingPair {
         &self,
         library: &mut Library,
         fuel: Fuel,
-        machine: MachineConfig,
+        machine: MachineOptions,
     ) -> Result<Gap, LawFailure> {
         let fail = |kind| LawFailure { law: self.rule.to_string(), kind };
         let options = MeasureOptions { machine, normal_order: NormalOrder::Skipped };

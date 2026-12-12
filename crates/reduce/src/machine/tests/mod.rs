@@ -21,23 +21,24 @@ mod snapshots;
 use lambda_syntax::named;
 use lambda_term::{TermId, TermStore};
 
-use super::snapshot::Snapshot;
-use super::{CollectionPolicy, Machine, MachineConfig, Normalizer, normalize};
+use super::{
+    CollectionPolicy, Machine, MachineMetrics, MachineOptions, Normalizer, Snapshot, normalize,
+};
 use crate::fuel::Fuel;
-use crate::reduction::{Outcome, Reducer};
+use crate::reduction::{Outcome, Reducer, Reduction};
 
 const IDENTITY: &str = "(λx. x)";
 const OMEGA: &str = "((λx. x x) (λx. x x))";
 
 /// Every combination of settings; results must never depend on them.
-fn configurations() -> [MachineConfig; 4] {
+fn machine_options() -> [MachineOptions; 4] {
     let relaxed = CollectionPolicy::DEFAULT;
     let stress = CollectionPolicy::STRESS;
     [
-        MachineConfig { share_closed_subterms: true, collection: relaxed },
-        MachineConfig { share_closed_subterms: false, collection: relaxed },
-        MachineConfig { share_closed_subterms: true, collection: stress },
-        MachineConfig { share_closed_subterms: false, collection: stress },
+        MachineOptions { share_closed_subterms: true, collection: relaxed },
+        MachineOptions { share_closed_subterms: false, collection: relaxed },
+        MachineOptions { share_closed_subterms: true, collection: stress },
+        MachineOptions { share_closed_subterms: false, collection: stress },
     ]
 }
 
@@ -51,19 +52,55 @@ fn parse(store: &mut TermStore, source: &str) -> TermId {
 /// Normalises `source` under every configuration and checks the result.
 #[track_caller]
 fn assert_normalizes(source: &str, expected: &str) {
-    for config in configurations() {
+    for options in machine_options() {
         let mut store = TermStore::new();
         let term = parse(&mut store, source);
         let expected_term = parse(&mut store, expected);
-        let reduction = Normalizer { config }.reduce(&mut store, term, Fuel::steps(1_000_000));
-        assert_eq!(reduction.outcome, Outcome::Finished, "{source} under {config:?}");
+        let reduction = reduced(options, &mut store, term, Fuel::steps(1_000_000));
+        assert!(reduction.is_finished(), "{source} under {options:?}");
         assert_eq!(
-            named::print(&store, reduction.term),
+            named::print(&store, reduction.term()),
             named::print(&store, expected_term),
-            "{source} under {config:?}"
+            "{source} under {options:?}"
         );
-        assert!(store.is_normal(reduction.term));
+        assert!(store.is_normal(reduction.term()));
     }
+}
+
+/// A run of a fresh machine with `options` that ends at the term it
+/// reached: the normal form, or the snapshot where the fuel ran out.
+#[track_caller]
+fn reduced(
+    options: MachineOptions,
+    store: &mut TermStore,
+    term: TermId,
+    fuel: Fuel,
+) -> Reduction<MachineMetrics, TermId> {
+    let reduction = Normalizer { options }.reduce(store, term, fuel).unwrap();
+    let outcome = match reduction.outcome {
+        Outcome::Finished(term) => Outcome::Finished(term),
+        Outcome::OutOfFuel(mut machine) => {
+            Outcome::OutOfFuel(machine.snapshot(store).unwrap().term)
+        }
+    };
+    Reduction { outcome, metrics: reduction.metrics }
+}
+
+/// [`reduced`] with the default options, through [`normalize`].
+#[track_caller]
+fn normalized(
+    store: &mut TermStore,
+    term: TermId,
+    fuel: Fuel,
+) -> Reduction<MachineMetrics, TermId> {
+    let reduction = normalize(store, term, fuel).unwrap();
+    let outcome = match reduction.outcome {
+        Outcome::Finished(term) => Outcome::Finished(term),
+        Outcome::OutOfFuel(mut machine) => {
+            Outcome::OutOfFuel(machine.snapshot(store).unwrap().term)
+        }
+    };
+    Reduction { outcome, metrics: reduction.metrics }
 }
 
 fn church(number: u32) -> String {

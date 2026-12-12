@@ -4,7 +4,7 @@
 use std::fmt;
 use std::ops::RangeInclusive;
 
-use lambda_reduce::{Fuel, MachineConfig};
+use lambda_reduce::{Fuel, MachineOptions};
 
 use super::{Growth, LawFailure, Pattern, Polynomial, Shape};
 use crate::StandardLibrary;
@@ -43,7 +43,7 @@ pub struct ClosedForm {
 /// ```
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ClosedForms {
-    machine: MachineConfig,
+    machine: MachineOptions,
     forms: Vec<ClosedForm>,
 }
 
@@ -59,7 +59,7 @@ impl ClosedForms {
         laws: &[Growth],
         library: &mut Library,
         fuel: Fuel,
-        machine: MachineConfig,
+        machine: MachineOptions,
     ) -> Result<Self, LawFailure> {
         let mut forms = Vec::new();
         for law in laws {
@@ -93,12 +93,12 @@ impl ClosedForms {
     /// [`DEFAULT_FUEL`].
     pub fn standard() -> Result<Self, LawFailure> {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
-        Self::measure(&components.laws(), &mut library, DEFAULT_FUEL, MachineConfig::DEFAULT)
+        Self::measure(&components.laws(), &mut library, DEFAULT_FUEL, MachineOptions::DEFAULT)
     }
 
     /// The options of the machine the forms were measured on.
     #[must_use]
-    pub const fn machine(&self) -> MachineConfig {
+    pub const fn machine(&self) -> MachineOptions {
         self.machine
     }
 

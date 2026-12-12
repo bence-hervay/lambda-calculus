@@ -1,9 +1,11 @@
 //! Replacing a bound variable by a term: the heart of beta-reduction.
 
+use std::fmt;
+
 use super::rewrite::{FreeVariableRewriter, Rewritten};
 use super::scratch::ScratchMap;
-use super::shift::Shifter;
-use crate::binding::Index;
+use super::shift::{ShiftError, Shifter};
+use crate::binding::{Depth, Index};
 use crate::store::{TermId, TermStore};
 
 /// The result of instantiating an abstraction body.
@@ -16,6 +18,36 @@ pub struct Instantiation {
     /// as a tree. Saturates at `u64::MAX`.
     pub occurrences: u64,
 }
+
+/// Why a body could not be instantiated: a free variable of the argument
+/// would have to be raised past [`Index::MAX`] to be put in place.
+///
+/// An argument that is moved under binders has its free variables
+/// renumbered by their number, so this takes an argument that already
+/// refers to a binder about 2^31 levels out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct IndexOverflow {
+    /// The free variable, as seen from the root of the argument.
+    pub index: Index,
+    /// The number of binders of the body the argument had to be moved
+    /// under, at the occurrence where it did not fit.
+    pub binders: Depth,
+}
+
+impl fmt::Display for IndexOverflow {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "free variable {} of the argument cannot be moved under {} binders: its index would \
+             pass the index limit of {}",
+            self.index.get(),
+            self.binders.get(),
+            Index::MAX.get()
+        )
+    }
+}
+
+impl std::error::Error for IndexOverflow {}
 
 /// Instantiates abstraction bodies, reusing its scratch buffers between calls.
 #[derive(Default)]
@@ -40,36 +72,47 @@ impl Instantiator {
     /// other free variables of `body` drop by one because the abstraction is
     /// gone.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if renumbering `argument` would exceed
-    /// [`Index::MAX`](crate::Index::MAX).
+    /// Returns [`IndexOverflow`] if renumbering `argument` for an occurrence
+    /// would take one of its free variables past
+    /// [`Index::MAX`](crate::Index::MAX). Nothing observable in the store
+    /// has changed then, and the instantiator is ready for the next call.
     pub fn instantiate(
         &mut self,
         store: &mut TermStore,
         body: TermId,
         argument: TermId,
-    ) -> Instantiation {
+    ) -> Result<Instantiation, IndexOverflow> {
         self.raised_arguments.start_over();
         let Self { rewriter, shifter, raised_arguments } = self;
-        let rewritten = rewriter
-            .rewrite(store, body, |store, index, binders| {
-                if index.get() > binders.get() {
-                    let lowered = store.var(Index::new(index.get() - 1));
-                    return Ok::<_, std::convert::Infallible>(Rewritten {
-                        term: lowered,
-                        weight: 0,
-                    });
-                }
-                let raised = *raised_arguments.entry(binders.get()).or_insert_with(|| {
-                    shifter
+        let rewritten = rewriter.rewrite(store, body, |store, index, binders| {
+            if index.get() > binders.get() {
+                let lowered = store.var(Index::new(index.get() - 1));
+                return Ok::<_, IndexOverflow>(Rewritten { term: lowered, weight: 0 });
+            }
+            let raised = match raised_arguments.get(&binders.get()) {
+                Some(&raised) => raised,
+                None => {
+                    let raised = shifter
                         .shift(store, argument, i64::from(binders.get()))
-                        .expect("argument stays within the index limit")
-                });
-                Ok(Rewritten { term: raised, weight: 1 })
-            })
-            .unwrap_or_else(|never| match never {});
-        Instantiation { term: rewritten.term, occurrences: rewritten.weight }
+                        .map_err(|error| overflow(error, binders))?;
+                    raised_arguments.insert(binders.get(), raised);
+                    raised
+                }
+            };
+            Ok(Rewritten { term: raised, weight: 1 })
+        })?;
+        Ok(Instantiation { term: rewritten.term, occurrences: rewritten.weight })
+    }
+}
+
+/// The error for an argument that could not be raised by `binders`. Raising
+/// cannot lower anything, so it fails only by overflow.
+fn overflow(error: ShiftError, binders: Depth) -> IndexOverflow {
+    match error {
+        ShiftError::Overflow { index } => IndexOverflow { index, binders },
+        ShiftError::Underflow { .. } => unreachable!("raising a term lowers none of its variables"),
     }
 }
 
@@ -83,7 +126,7 @@ mod tests {
         let mut store = TermStore::new();
         let body = store.insert_tree(body);
         let argument = store.insert_tree(argument);
-        let result = Instantiator::new().instantiate(&mut store, body, argument);
+        let result = Instantiator::new().instantiate(&mut store, body, argument).unwrap();
         (store.extract_tree(result.term), result.occurrences)
     }
 
@@ -134,7 +177,7 @@ mod tests {
             body = store.app(body, body);
         }
         let argument = store.insert_tree(&TermTree::abs(TermTree::var(0)));
-        let result = Instantiator::new().instantiate(&mut store, body, argument);
+        let result = Instantiator::new().instantiate(&mut store, body, argument).unwrap();
         assert_eq!(result.occurrences, u64::MAX, "2^70 occurrences saturate the counter");
 
         let mut expected = argument;
@@ -166,7 +209,7 @@ mod tests {
         let mut instantiator = Instantiator::new();
         let large = body_using_its_variable_at_every_depth(&mut store, BINDERS);
         let free = store.var(Index::new(3));
-        let instantiation = instantiator.instantiate(&mut store, large, free);
+        let instantiation = instantiator.instantiate(&mut store, large, free).unwrap();
         assert_eq!(instantiation.occurrences, u64::from(BINDERS) - 1);
         let grown = instantiator.raised_arguments.capacity();
         assert!(grown >= BINDERS as usize - 1, "one raised argument for every depth");
@@ -177,12 +220,67 @@ mod tests {
         // from then on each wipes a small one.
         let variable = store.var(Index::ZERO);
         let identity = store.abs(variable);
-        assert_eq!(instantiator.instantiate(&mut store, variable, identity).term, identity);
+        assert_eq!(
+            instantiator.instantiate(&mut store, variable, identity).unwrap().term,
+            identity
+        );
         assert_eq!(instantiator.raised_arguments.capacity(), grown);
         for _ in 0..3 {
-            assert_eq!(instantiator.instantiate(&mut store, variable, identity).term, identity);
+            assert_eq!(
+                instantiator.instantiate(&mut store, variable, identity).unwrap().term,
+                identity
+            );
             let slots = instantiator.raised_arguments.capacity();
             assert!((1..=Table::SLOTS_ALWAYS_KEPT).contains(&slots), "{slots} slots");
         }
+    }
+
+    #[test]
+    fn an_argument_that_cannot_be_raised_is_reported_and_the_next_call_is_unaffected() {
+        // (λ. λ. 1) v with v at the largest index: v has to go under one
+        // binder of the body, and there is no index left for it.
+        let mut store = TermStore::new();
+        let last = store.var(Index::MAX);
+        let outer = store.var(Index::new(1));
+        let body = store.abs(outer);
+        let mut instantiator = Instantiator::new();
+        let error = instantiator.instantiate(&mut store, body, last).unwrap_err();
+        assert_eq!(error, IndexOverflow { index: Index::MAX, binders: Depth::new(1) });
+        assert_eq!(
+            error.to_string(),
+            "free variable 2147483646 of the argument cannot be moved under 1 binders: its index \
+             would pass the index limit of 2147483646"
+        );
+
+        // The same body and an argument one below: it just fits. And an
+        // argument that is not moved at all fits at any index.
+        let below = store.var(Index::new(Index::MAX.get() - 1));
+        let instantiation = instantiator.instantiate(&mut store, body, below).unwrap();
+        assert_eq!(
+            store.extract_tree(instantiation.term),
+            TermTree::abs(TermTree::Var(Index::MAX))
+        );
+        let variable = store.var(Index::ZERO);
+        let unmoved = instantiator.instantiate(&mut store, variable, last).unwrap();
+        assert_eq!(unmoved, Instantiation { term: last, occurrences: 1 });
+
+        // A body that uses the argument at two depths, where only the deeper
+        // one overflows, fails as a whole; the same instantiator then
+        // gives the right term for a small argument.
+        let bound = store.var(Index::ZERO);
+        let deeper = store.var(Index::new(2));
+        let inner = store.abs_many(2, deeper);
+        let both = store.app(bound, inner);
+        let error = instantiator.instantiate(&mut store, both, below).unwrap_err();
+        assert_eq!(error, IndexOverflow { index: below_index(), binders: Depth::new(2) });
+        let small = store.var(Index::new(4));
+        let result = instantiator.instantiate(&mut store, both, small).unwrap();
+        let expected =
+            TermTree::app(TermTree::var(4), TermTree::abs(TermTree::abs(TermTree::var(6))));
+        assert_eq!((store.extract_tree(result.term), result.occurrences), (expected, 2));
+    }
+
+    fn below_index() -> Index {
+        Index::new(Index::MAX.get() - 1)
     }
 }

@@ -43,7 +43,7 @@ const OMEGA: &str = "(λx. x x) (λx. x x)";
 #[test]
 fn the_selections_are_the_machine_every_strategy_and_the_specification() {
     let all = Selection::all();
-    assert_eq!(all.len(), StrategyName::ALL.len() + 2);
+    assert_eq!(all.len(), Strategy::ALL.len() + 2);
     assert_eq!(all.first(), Some(&Selection::Machine));
     assert_eq!(all.last(), Some(&Selection::Specification));
     let names: Vec<String> = all.iter().map(ToString::to_string).collect();
@@ -73,11 +73,11 @@ fn a_strategy_is_refused_for_an_engine_that_has_one_order() {
         Selection::Stepper(Strategy::NormalOrder)
     );
     assert_eq!(
-        arguments(Engine::Stepper, Some(StrategyName::CallByValue)).selection().unwrap(),
+        arguments(Engine::Stepper, Some(Strategy::CallByValue)).selection().unwrap(),
         Selection::Stepper(Strategy::CallByValue)
     );
     for engine in [Engine::Machine, Engine::Specification] {
-        let error = arguments(engine, Some(StrategyName::NormalOrder)).selection().unwrap_err();
+        let error = arguments(engine, Some(Strategy::NormalOrder)).selection().unwrap_err();
         assert_eq!(error.status(), ExitStatus::Usage);
         assert_eq!(
             error.to_string(),

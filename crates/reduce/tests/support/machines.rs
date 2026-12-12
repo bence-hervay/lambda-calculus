@@ -1,40 +1,70 @@
-//! The machine configurations every result must hold under.
+//! The machine options every result must hold under.
 
-use lambda_reduce::machine::{CollectionPolicy, Machine, Normalizer};
-use lambda_reduce::{Fuel, MachineConfig, MachineMetrics, Outcome, Reducer, Reduction};
+use lambda_reduce::machine::{CollectionPolicy, Machine, normalize_with};
+use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, Outcome, Reduction};
 use lambda_term::{TermId, TermStore};
 
 /// Closed-subterm sharing on and off, each with the default collection
 /// policy and with a collection as often as possible. Settings change cost,
 /// never results, so every test of a result runs under all four.
-pub const CONFIGURATIONS: [MachineConfig; 4] = [
-    MachineConfig::DEFAULT,
-    MachineConfig { share_closed_subterms: false, collection: CollectionPolicy::DEFAULT },
-    MachineConfig { share_closed_subterms: true, collection: CollectionPolicy::STRESS },
-    MachineConfig { share_closed_subterms: false, collection: CollectionPolicy::STRESS },
+pub const MACHINE_OPTIONS: [MachineOptions; 4] = [
+    MachineOptions::DEFAULT,
+    MachineOptions { share_closed_subterms: false, collection: CollectionPolicy::DEFAULT },
+    MachineOptions { share_closed_subterms: true, collection: CollectionPolicy::STRESS },
+    MachineOptions { share_closed_subterms: false, collection: CollectionPolicy::STRESS },
 ];
 
 /// A configuration in words, for failure messages.
-pub fn name(config: MachineConfig) -> String {
-    let sharing = if config.share_closed_subterms { "sharing" } else { "not sharing" };
-    let collection = if config.collection == CollectionPolicy::STRESS {
+pub fn name(options: MachineOptions) -> String {
+    let sharing = if options.share_closed_subterms { "sharing" } else { "not sharing" };
+    let collection = if options.collection == CollectionPolicy::STRESS {
         "collecting as often as possible".to_owned()
-    } else if config.collection == CollectionPolicy::DEFAULT {
+    } else if options.collection == CollectionPolicy::DEFAULT {
         "collecting by default".to_owned()
     } else {
-        format!("collecting by {:?}", config.collection)
+        format!("collecting by {:?}", options.collection)
     };
     format!("machine ({sharing} closed subterms, {collection})")
 }
 
-/// Normalises `term` with a fresh machine.
+/// Normalises `term` with a fresh machine. A run that runs out of fuel
+/// ends at the machine's snapshot, so that its term can be compared with
+/// the stepper's.
+///
+/// # Panics
+///
+/// Panics if the term does not fit the machine: the tests that use this
+/// give it terms that do.
+#[track_caller]
 pub fn normalize(
     store: &mut TermStore,
     term: TermId,
-    config: MachineConfig,
+    options: MachineOptions,
     fuel: u64,
-) -> Reduction<MachineMetrics> {
-    Normalizer { config }.reduce(store, term, Fuel::steps(fuel))
+) -> Reduction<MachineMetrics, TermId> {
+    let reduction = normalize_with(store, term, Fuel::steps(fuel), options)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let outcome = match reduction.outcome {
+        Outcome::Finished(term) => Outcome::Finished(term),
+        Outcome::OutOfFuel(mut machine) => {
+            let snapshot = machine.snapshot(store).unwrap_or_else(|error| panic!("{error}"));
+            Outcome::OutOfFuel(snapshot.term)
+        }
+    };
+    Reduction { outcome, metrics: reduction.metrics }
+}
+
+/// A fresh machine for `term`, which has to fit it.
+#[track_caller]
+pub fn machine(store: &TermStore, term: TermId, options: MachineOptions) -> Machine {
+    Machine::new(store, term, options).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Runs `machine` for `fuel` more steps, which have to stay within its
+/// limits.
+#[track_caller]
+pub fn run(machine: &mut Machine, store: &mut TermStore, fuel: Fuel) -> Outcome {
+    machine.run(store, fuel).unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// The normal form of `term`, if a fresh machine finds it within `fuel`
@@ -47,14 +77,10 @@ pub fn normalize(
 pub fn normal_form(
     store: &mut TermStore,
     term: TermId,
-    config: MachineConfig,
+    options: MachineOptions,
     fuel: u64,
 ) -> Option<TermId> {
-    let mut machine = Machine::new(store, term, config);
-    match machine.run(store, Fuel::steps(fuel)) {
-        Outcome::Finished => machine.result(),
-        Outcome::OutOfFuel => None,
-    }
+    run(&mut machine(store, term, options), store, Fuel::steps(fuel)).finished()
 }
 
 /// Runs a fresh machine on `term` in slices of fuel taken from `slices` in
@@ -65,23 +91,23 @@ pub fn normal_form(
 pub fn run_in_slices(
     store: &mut TermStore,
     term: TermId,
-    config: MachineConfig,
+    options: MachineOptions,
     slices: &[u64],
     fuel: u64,
     mut at_pause: impl FnMut(&mut TermStore, &mut Machine),
 ) -> (Machine, Outcome) {
     assert!(slices.iter().any(|&slice| slice > 0), "some slice must make progress");
-    let mut machine = Machine::new(store, term, config);
+    let mut machine = machine(store, term, options);
     let mut granted = 0;
     for &slice in slices.iter().cycle() {
         let slice = slice.min(fuel - granted);
         granted += slice;
-        match machine.run(store, Fuel::steps(slice)) {
-            Outcome::Finished => return (machine, Outcome::Finished),
-            Outcome::OutOfFuel => {
+        match run(&mut machine, store, Fuel::steps(slice)) {
+            Outcome::Finished(result) => return (machine, Outcome::Finished(result)),
+            Outcome::OutOfFuel(()) => {
                 assert_eq!(machine.metrics().beta_steps, granted, "a slice is used up exactly");
                 if granted == fuel {
-                    return (machine, Outcome::OutOfFuel);
+                    return (machine, Outcome::OutOfFuel(()));
                 }
                 at_pause(store, &mut machine);
             }

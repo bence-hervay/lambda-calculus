@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use lambda_reduce::machine::Normalizer;
-use lambda_reduce::{MachineConfig, Outcome, Reducer, Reduction, Stepper, Strategy};
-use lambda_term::TermStore;
+use lambda_reduce::{MachineOptions, Reducer, Reduction, Stepper, Strategy};
+use lambda_term::{TermId, TermStore};
 
 use super::{Counts, Failure, memory};
 use crate::workload::{Engine, Problem};
@@ -36,7 +36,7 @@ pub(super) enum Watch {
 pub(super) fn pass(
     engine: Engine,
     problems: &[Problem],
-    machine: MachineConfig,
+    machine: MachineOptions,
     watch: Watch,
 ) -> Result<Pass, Failure> {
     let mut total = Pass {
@@ -50,26 +50,21 @@ pub(super) fn pass(
     for problem in problems {
         let mut store = problem.store.clone();
         let faults_before = total.page_faults.and_then(|_| memory::page_faults());
-        let (time, outcome, term, counts) = match engine {
-            Engine::Machine => timed(&mut Normalizer { config: machine }, &mut store, problem),
+        let (time, finished, counts) = match engine {
+            Engine::Machine => timed(&mut Normalizer::new(machine), &mut store, problem),
             Engine::NormalOrder => {
                 timed(&mut Stepper::new(Strategy::NormalOrder), &mut store, problem)
             }
-        };
+        }
+        .map_err(|error| Failure::Refused { problem: problem.name.clone(), error })?;
         let faults = faults_before.zip(memory::page_faults());
         total.page_faults = total
             .page_faults
             .zip(faults)
             .map(|(total, (before, after))| total + after.saturating_sub(before));
-        match outcome {
-            Outcome::Finished => {}
-            Outcome::OutOfFuel => {
-                return Err(Failure::OutOfFuel {
-                    problem: problem.name.clone(),
-                    fuel: problem.fuel,
-                });
-            }
-        }
+        let Some(term) = finished else {
+            return Err(Failure::OutOfFuel { problem: problem.name.clone(), fuel: problem.fuel });
+        };
         problem
             .expectation
             .check(&mut store, term)
@@ -80,19 +75,22 @@ pub(super) fn pass(
     Ok(total)
 }
 
-/// Runs `reducer` on the problem's term in `store`. Only the reduction is
-/// inside the timed part.
+/// Runs `reducer` on the problem's term in `store`, and returns the time,
+/// the result if the run finished, and the counts. Only the reduction is
+/// inside the timed part: what a run that ran out of fuel leaves behind is
+/// dropped after the clock has stopped.
 fn timed<R>(
     reducer: &mut R,
     store: &mut TermStore,
     problem: &Problem,
-) -> (Duration, Outcome, lambda_term::TermId, Counts)
+) -> Result<(Duration, Option<TermId>, Counts), lambda_reduce::Error>
 where
     R: Reducer,
     Counts: From<R::Metrics>,
 {
     let started = Instant::now();
-    let Reduction { term, outcome, metrics } = reducer.reduce(store, problem.term, problem.fuel);
+    let reduction = reducer.reduce(store, problem.term, problem.fuel)?;
     let time = started.elapsed();
-    (time, outcome, term, Counts::from(metrics))
+    let Reduction { outcome, metrics } = reduction;
+    Ok((time, outcome.finished(), Counts::from(metrics)))
 }

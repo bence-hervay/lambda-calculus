@@ -52,7 +52,10 @@ pub(crate) fn unlink(library: &mut Library, linked: crate::library::Linked) -> l
         let Node::Abs(body) = library.store().node(function) else {
             panic!("binding {binding} of a linked term does not bind");
         };
-        term = instantiator.instantiate(library.store_mut(), body, argument).term;
+        term = instantiator
+            .instantiate(library.store_mut(), body, argument)
+            .unwrap_or_else(|error| panic!("binding {binding} of a linked term: {error}"))
+            .term;
     }
     term
 }

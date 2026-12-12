@@ -23,8 +23,8 @@ use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
+use lambda_reduce::Reducer;
 use lambda_reduce::machine::Normalizer;
-use lambda_reduce::{Outcome, Reducer};
 use lambda_term::{Index, TermId, TermStore};
 
 pub use self::notation::{FIRST_UNREADABLE_INDEX, NotationError};
@@ -368,13 +368,15 @@ fn run_reference(
 /// one the machine arrives at, once both are eta-reduced.
 fn agree(problem: &Problem, printed: &[u8], options: MeasureOptions) -> Agreement {
     let mut store = problem.store.clone();
-    let reduction =
-        Normalizer { config: options.machine }.reduce(&mut store, problem.term, problem.fuel);
+    let reduction = Normalizer::new(options.machine).reduce(&mut store, problem.term, problem.fuel);
     // The harness measured this problem and checked its result: it
     // finishes.
-    assert_eq!(reduction.outcome, Outcome::Finished, "{} finished when measured", problem.name);
+    let normal_form = reduction
+        .ok()
+        .and_then(|reduction| reduction.finished())
+        .unwrap_or_else(|| panic!("{} finished when it was measured", problem.name));
     let mut compared = TermStore::new();
-    let ours = eta::eta_reduced(&store, reduction.term, &mut compared);
+    let ours = eta::eta_reduced(&store, normal_form, &mut compared);
     if let Some(index) = eta::largest_index(&compared, ours)
         && index >= FIRST_UNREADABLE_INDEX
     {

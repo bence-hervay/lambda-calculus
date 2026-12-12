@@ -707,7 +707,8 @@ mod tests {
                     );
                     let Node::App(function, argument) = store.node(redex) else { unreachable!() };
                     let Node::Abs(body) = store.node(function) else { unreachable!() };
-                    let contractum = instantiator.instantiate(&mut store, body, argument).term;
+                    let contractum =
+                        instantiator.instantiate(&mut store, body, argument).unwrap().term;
                     resumed.replace(contractum);
                     steps += 1;
                 }

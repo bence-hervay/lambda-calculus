@@ -3,13 +3,14 @@
 use std::fmt;
 
 use lambda_reduce::{
-    CollectionPolicy, Fuel, MachineConfig, MachineMetrics, Stepper, StepperMetrics, Strategy,
+    CollectionPolicy, Fuel, MachineMetrics, MachineOptions, StepError, Stepper, StepperMetrics,
+    Strategy,
 };
 use lambda_syntax::{TextLimit, named};
 use lambda_term::analysis::{Measurements, measure as measure_term};
 use lambda_term::{TermId, TermStore};
 
-use crate::library::run_machine;
+use crate::library::{NormalizeError, run_machine};
 
 /// A limit on the number of nodes an operation may add to a store.
 ///
@@ -81,7 +82,7 @@ impl Default for NormalOrder {
 pub struct MeasureOptions {
     /// The options of the machine. The counts of a measurement are those of
     /// a machine with these options and of no other.
-    pub machine: MachineConfig,
+    pub machine: MachineOptions,
     /// Whether, and how far, the term is also reduced in normal order.
     pub normal_order: NormalOrder,
 }
@@ -90,11 +91,11 @@ impl MeasureOptions {
     /// The machine as it is by default, and normal order within its
     /// default limits.
     pub const DEFAULT: Self =
-        Self { machine: MachineConfig::DEFAULT, normal_order: NormalOrder::DEFAULT };
+        Self { machine: MachineOptions::DEFAULT, normal_order: NormalOrder::DEFAULT };
 
     /// The machine as it is by default, and nothing else.
     pub const MACHINE_ONLY: Self =
-        Self { machine: MachineConfig::DEFAULT, normal_order: NormalOrder::Skipped };
+        Self { machine: MachineOptions::DEFAULT, normal_order: NormalOrder::Skipped };
 }
 
 impl Default for MeasureOptions {
@@ -105,10 +106,10 @@ impl Default for MeasureOptions {
 
 /// The options of the machine in words, for the header of a table of costs
 /// measured with them.
-pub(super) fn describe_machine(options: MachineConfig) -> String {
+pub(super) fn describe_machine(options: MachineOptions) -> String {
     // Taken apart in full: an option this sentence does not mention is an
     // option the table would not name.
-    let MachineConfig {
+    let MachineOptions {
         share_closed_subterms,
         collection: CollectionPolicy { minimum_objects, growth_factor },
     } = options;
@@ -225,7 +226,7 @@ impl Budget {
                 nodes: NodeLimit::nodes(self.normal_order_nodes),
             }
         };
-        (self.machine, MeasureOptions { machine: MachineConfig::DEFAULT, normal_order })
+        (self.machine, MeasureOptions { machine: MachineOptions::DEFAULT, normal_order })
     }
 }
 
@@ -257,6 +258,8 @@ pub enum CostError {
         /// The normal form of the stepper, likewise.
         normal_order: String,
     },
+    /// The term, or one on the way, does not fit an engine.
+    Reduce(lambda_reduce::Error),
 }
 
 /// Measures the reduction of `term` to normal form, with the default
@@ -292,10 +295,16 @@ pub fn measure_with(
 
     // The stepper goes first so that the nodes it reports as created are
     // not ones the machine left behind.
-    let (stepped_to, normal_order) = step_in_normal_order(&mut scratch, term, options.normal_order);
+    let (stepped_to, normal_order) = step_in_normal_order(&mut scratch, term, options.normal_order)
+        .map_err(|error| CostError::Reduce(error.into()))?;
 
-    let normalized = run_machine(&mut scratch, term, fuel, options.machine)
-        .map_err(|out_of_fuel| CostError::OutOfFuel { fuel: out_of_fuel.fuel })?;
+    let normalized =
+        run_machine(&mut scratch, term, fuel, options.machine).map_err(|error| match error {
+            NormalizeError::OutOfFuel(out_of_fuel) => {
+                CostError::OutOfFuel { fuel: out_of_fuel.fuel }
+            }
+            NormalizeError::Machine(error) => CostError::Reduce(error.into()),
+        })?;
     if let Some(stepped_to) = stepped_to
         && stepped_to != normalized.term
     {
@@ -320,9 +329,9 @@ fn step_in_normal_order(
     store: &mut TermStore,
     term: TermId,
     limits: NormalOrder,
-) -> (Option<TermId>, NormalOrderCost) {
+) -> Result<(Option<TermId>, NormalOrderCost), StepError> {
     let NormalOrder::Within { fuel, nodes } = limits else {
-        return (None, NormalOrderCost::Skipped);
+        return Ok((None, NormalOrderCost::Skipped));
     };
     let nodes_before = store.len();
     let mut stepper = Stepper::new(Strategy::NormalOrder);
@@ -332,16 +341,16 @@ fn step_in_normal_order(
         let nodes_created = store.len() - nodes_before;
         metrics.nodes_created = nodes_created as u64;
         if store.is_normal(current) {
-            return (Some(current), NormalOrderCost::Measured(metrics));
+            return Ok((Some(current), NormalOrderCost::Measured(metrics)));
         }
         if metrics.beta_steps == fuel.get() {
-            return (None, NormalOrderCost::OutOfFuel { fuel });
+            return Ok((None, NormalOrderCost::OutOfFuel { fuel }));
         }
         if nodes_created > nodes.get() {
-            return (None, NormalOrderCost::TooLarge { limit: nodes });
+            return Ok((None, NormalOrderCost::TooLarge { limit: nodes }));
         }
         let step = stepper
-            .step(store, current)
+            .step(store, current)?
             .expect("a term that is not normal has a redex to contract");
         metrics.beta_steps += 1;
         metrics.substitutions = metrics.substitutions.saturating_add(step.occurrences);
@@ -360,6 +369,7 @@ impl fmt::Display for CostError {
                 "the machine and the stepper reached different normal forms: {machine} on the \
                  machine, {normal_order} in normal order"
             ),
+            Self::Reduce(error) => write!(formatter, "{error}"),
         }
     }
 }

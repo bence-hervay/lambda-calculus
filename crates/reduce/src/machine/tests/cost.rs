@@ -3,9 +3,9 @@ use super::*;
 fn beta_steps(source: &str, share_closed_subterms: bool) -> u64 {
     let mut store = TermStore::new();
     let term = parse(&mut store, source);
-    let config = MachineConfig { share_closed_subterms, ..MachineConfig::default() };
-    let reduction = Normalizer { config }.reduce(&mut store, term, Fuel::steps(1_000_000));
-    assert_eq!(reduction.outcome, Outcome::Finished);
+    let options = MachineOptions { share_closed_subterms, ..MachineOptions::default() };
+    let reduction = reduced(options, &mut store, term, Fuel::steps(1_000_000));
+    assert!(reduction.is_finished());
     reduction.metrics.beta_steps
 }
 
@@ -51,9 +51,9 @@ fn a_normal_form_shared_under_binders_is_read_back_once() {
     let mut store = TermStore::new();
     let work = format!("({} (λw. w) a)", church(64));
     let term = parse(&mut store, &format!("λa. (λx. p x (λb. x)) {work}"));
-    let reduction = normalize(&mut store, term, Fuel::UNLIMITED);
+    let reduction = normalized(&mut store, term, Fuel::UNLIMITED);
     let expected = parse(&mut store, "λa. p a (λb. a)");
-    assert_eq!(reduction.term, expected);
+    assert_eq!(reduction.term(), expected);
     assert!(reduction.metrics.beta_steps < 80, "{:?}", reduction.metrics);
 }
 
@@ -61,8 +61,8 @@ fn a_normal_form_shared_under_binders_is_read_back_once() {
 fn metrics_describe_the_run() {
     let mut store = TermStore::new();
     let term = parse(&mut store, &format!("(λx. x x) ({IDENTITY} {IDENTITY})"));
-    let config = MachineConfig { share_closed_subterms: false, ..MachineConfig::default() };
-    let reduction = Normalizer { config }.reduce(&mut store, term, Fuel::UNLIMITED);
+    let options = MachineOptions { share_closed_subterms: false, ..MachineOptions::default() };
+    let reduction = reduced(options, &mut store, term, Fuel::UNLIMITED);
     let metrics = reduction.metrics;
     assert_eq!(metrics.beta_steps, 3);
     assert_eq!(metrics.thunks_created, 1, "only `I I` needs suspending");

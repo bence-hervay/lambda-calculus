@@ -100,7 +100,7 @@ reduction by the machine
   thunks created     1
   thunks forced      1
   collections        0
-  peak live objects  0
+  peak survivors     0
   peak heap objects  …
 
 reduction by the stepper normal-order

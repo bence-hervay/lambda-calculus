@@ -48,15 +48,15 @@ struct Decoded {
     depth: Depth,
 }
 
-/// A snapshot and what it cost to take.
+/// The term a machine has reached, and what it cost to take.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     /// The term the machine has reached.
-    pub(crate) term: TermId,
+    pub term: TermId,
     /// The number of decoding tasks performed: about one for every piece
     /// of the machine's state that the term is made of, each decoded once
     /// however often and at however many depths it is used.
-    pub(crate) effort: u64,
+    pub effort: u64,
 }
 
 /// The state of one decoding pass. A machine keeps it from one snapshot to
@@ -108,27 +108,16 @@ impl Machine {
     /// state, because the state shares what the tree repeats; in the store it
     /// stays shared.
     ///
-    /// # Panics
-    ///
-    /// Panics if `store` is not the store the machine was created from, and
-    /// if the term is more than 2^29 binders deep, those its free variables
-    /// refer to included.
-    pub fn snapshot(&mut self, store: &mut TermStore) -> TermId {
-        self.take_snapshot(store).unwrap_or_else(|error| panic!("{error}")).term
-    }
-
-    /// The [`snapshot`](Self::snapshot) and what it cost, reporting a limit
-    /// of the machine instead of panicking.
-    ///
     /// # Errors
     ///
-    /// Returns [`MachineError::TooManyBinders`] if decoding leads under more
-    /// binders than the machine has levels for. The machine is as it was
-    /// before the call, and can run on.
-    pub(crate) fn take_snapshot(
-        &mut self,
-        store: &mut TermStore,
-    ) -> Result<Snapshot, MachineError> {
+    /// Returns [`MachineError::TooManyBinders`] if the term is more than
+    /// 2^29 binders deep, those its free variables refer to included. The
+    /// machine is as it was before the call, and can run on.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `store` is not the store the machine was created from.
+    pub fn snapshot(&mut self, store: &mut TermStore) -> Result<Snapshot, MachineError> {
         self.assert_store(store);
         let mark = self.heap.mark();
         let mut decoder = std::mem::take(&mut self.decoder);

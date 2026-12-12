@@ -38,8 +38,8 @@ fn digits_name(digit: u64) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use lambda_reduce::Fuel;
     use lambda_reduce::machine::normalize;
-    use lambda_reduce::{Fuel, Outcome};
 
     use super::*;
     use crate::workload::terms::Builder;
@@ -62,9 +62,9 @@ mod tests {
             let mut builder = Builder::new().unwrap();
             let term = builder.parse(&church_numeral(number)).unwrap();
             let mut store = builder.into_store();
-            let reduction = normalize(&mut store, term, Fuel::UNLIMITED);
-            assert_eq!(reduction.outcome, Outcome::Finished);
-            assert_eq!(Church::decode(&store, reduction.term), Ok(number), "{number}");
+            let reduction = normalize(&mut store, term, Fuel::UNLIMITED).unwrap();
+            let result = reduction.finished().expect("the numeral is finished");
+            assert_eq!(Church::decode(&store, result), Ok(number), "{number}");
         }
     }
 }

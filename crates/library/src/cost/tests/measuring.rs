@@ -1,7 +1,7 @@
 //! How a measurement behaves: what it reports, what it leaves alone, and
 //! what happens at each of its limits.
 
-use lambda_reduce::{CollectionPolicy, MachineConfig, StepperMetrics};
+use lambda_reduce::{CollectionPolicy, MachineOptions, StepperMetrics};
 use lambda_term::TermId;
 use lambda_term::analysis::measure as measure_term;
 
@@ -147,17 +147,18 @@ fn the_options_of_the_machine_reach_the_machine() {
     // evaluates it once.
     let (library, term) =
         library_with("(λn. n (n (λx. x))) ((λa b. b) (λx. x x) (λf x. f (f (f x))))");
-    let options = |machine: MachineConfig| MeasureOptions { machine, ..MeasureOptions::DEFAULT };
+    let options = |machine: MachineOptions| MeasureOptions { machine, ..MeasureOptions::DEFAULT };
     let shared = measure(library.store(), term, DEFAULT).unwrap();
     let default = measure_with(library.store(), term, DEFAULT, MeasureOptions::DEFAULT).unwrap();
     assert_eq!(default, shared, "`measure` uses the default options");
-    let unshared = MachineConfig { share_closed_subterms: false, ..MachineConfig::DEFAULT };
+    let unshared = MachineOptions { share_closed_subterms: false, ..MachineOptions::DEFAULT };
     let copied = measure_with(library.store(), term, DEFAULT, options(unshared)).unwrap();
     assert_eq!(copied.result, shared.result);
     assert_eq!(copied.normal_order, shared.normal_order, "the stepper is not the machine");
     assert_ne!(copied.machine, shared.machine, "the option made a difference");
     // When the machine collects garbage changes none of the counts.
-    let stressed = MachineConfig { collection: CollectionPolicy::STRESS, ..MachineConfig::DEFAULT };
+    let stressed =
+        MachineOptions { collection: CollectionPolicy::STRESS, ..MachineOptions::DEFAULT };
     let collected = measure_with(library.store(), term, DEFAULT, options(stressed)).unwrap();
     assert_eq!(
         (collected.machine.beta_steps, collected.machine.instructions),
@@ -173,7 +174,7 @@ fn the_defaults_let_the_machine_go_much_further_than_the_stepper() {
     };
     assert_eq!(MeasureOptions::default(), MeasureOptions::DEFAULT);
     assert_eq!(MeasureOptions::DEFAULT.normal_order, NormalOrder::default());
-    assert_eq!(MeasureOptions::DEFAULT.machine, MachineConfig::DEFAULT);
+    assert_eq!(MeasureOptions::DEFAULT.machine, MachineOptions::DEFAULT);
     assert_eq!(MeasureOptions::MACHINE_ONLY.normal_order, NormalOrder::Skipped);
     assert!(DEFAULT_FUEL.get() >= 100 * fuel.get());
     assert_eq!(nodes, NodeLimit::DEFAULT);

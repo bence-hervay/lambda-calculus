@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::ops::RangeInclusive;
 
-use lambda_reduce::{Fuel, MachineConfig, MachineMetrics};
+use lambda_reduce::{Fuel, MachineMetrics, MachineOptions};
 
 use super::{Input, LawFailure, LawFailureKind, Pattern, Polynomial, Workload};
 use crate::cost::{MeasureOptions, NormalOrder, measure_with};
@@ -140,7 +140,7 @@ impl Growth {
     ///
     /// Fails with what does not hold, as [`check_with`](Self::check_with).
     pub fn check(&self, library: &mut Library, fuel: Fuel) -> Result<(), LawFailure> {
-        self.check_with(library, fuel, MachineConfig::DEFAULT)
+        self.check_with(library, fuel, MachineOptions::DEFAULT)
     }
 
     /// Measures the law on a machine with the options `machine` and checks
@@ -156,7 +156,7 @@ impl Growth {
         &self,
         library: &mut Library,
         fuel: Fuel,
-        machine: MachineConfig,
+        machine: MachineOptions,
     ) -> Result<(), LawFailure> {
         let fail = |kind| LawFailure { law: self.name.to_string(), kind };
         let sizes = match self.sizes.is_empty() {
@@ -219,7 +219,7 @@ impl Growth {
         &self,
         library: &mut Library,
         fuel: Fuel,
-        machine: MachineConfig,
+        machine: MachineOptions,
         bounds: impl Fn(usize, u64) -> (u64, u64),
     ) -> Result<(), LawFailure> {
         for series in self.measure_with(library, fuel, machine)? {
@@ -248,7 +248,7 @@ impl Growth {
         &self,
         library: &mut Library,
         fuel: Fuel,
-        machine: MachineConfig,
+        machine: MachineOptions,
     ) -> Result<Vec<Series>, LawFailure> {
         self.patterns.iter().map(|&pattern| self.series(library, pattern, fuel, machine)).collect()
     }
@@ -259,7 +259,7 @@ impl Growth {
         library: &mut Library,
         pattern: Pattern,
         fuel: Fuel,
-        machine: MachineConfig,
+        machine: MachineOptions,
     ) -> Result<Series, LawFailure> {
         let options = MeasureOptions { machine, normal_order: NormalOrder::Skipped };
         let mut costs = Vec::new();

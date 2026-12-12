@@ -11,16 +11,27 @@
 //!
 //! [`Stepper`] and the machine's [`Normalizer`] implement [`Reducer`], so
 //! tests, measurements and benchmarks can treat them alike.
+//!
+//! A run ends in one of three ways. It finishes, with the term the
+//! strategy stops at; it runs out of fuel, and hands back what it can be
+//! continued from ([`Outcome::OutOfFuel`]); or the term reaches a limit
+//! of the engine, which is an [`Error`]: an index past
+//! [`Index::MAX`](lambda_term::Index::MAX) for the stepper, more binders or
+//! instructions than the machine numbers. Running out of memory is none of
+//! these, and panics like any failed allocation.
 
+mod error;
 pub mod fuel;
 pub mod machine;
 pub mod reduction;
 pub mod specification;
 pub mod stepper;
 
+pub use error::Error;
 pub use fuel::Fuel;
 pub use machine::{
-    CollectionPolicy, Machine, MachineConfig, MachineMetrics, Normalizer, normalize,
+    CollectionPolicy, Machine, MachineError, MachineMetrics, MachineOptions, Normalizer, Snapshot,
+    normalize, normalize_with,
 };
 pub use reduction::{BetaSteps, Outcome, Reducer, Reduction};
-pub use stepper::{Step, Stepper, StepperMetrics, Strategy};
+pub use stepper::{Step, StepError, StepErrorKind, Stepper, StepperMetrics, Strategy};
