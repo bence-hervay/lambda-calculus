@@ -58,8 +58,9 @@
 //! both binary numerals. The components each take the vocabulary first:
 //!
 //! * `token_decode v tokens` is the list of the bytes of every token, one
-//!   token after another. A number that is no token of the vocabulary has
-//!   no bytes, where [`specification::decode`] rejects it.
+//!   token after another: [`specification::decode_total`]. A number that
+//!   is no token of the vocabulary has no bytes, where
+//!   [`specification::decode`] rejects it.
 //! * `token_encode v bytes` is [`specification::encode`]: the token of the
 //!   whole byte string if the vocabulary takes the shortcut and merging
 //!   would not make the same token, and otherwise the tokens it starts as,
@@ -144,10 +145,14 @@ component_group! {
         laws: laws::laws,
     }
 
-    /// The bytes of every token, one token after another; a number that
-    /// is no token of the vocabulary has none.
+    /// The bytes of every token, one token after another. A number that
+    /// is no token of the vocabulary has none, where
+    /// [`specification::decode`] rejects it: the reference is
+    /// [`specification::decode_total`].
     decode = "token_decode": Function2<Tokenizer, List<Token>, List<Byte>>
-        => binary(|vocabulary: Rc<Vocabulary>, tokens: Vec<TokenId>| bytes_of(&vocabulary, &tokens)),
+        => binary(|vocabulary: Rc<Vocabulary>, tokens: Vec<TokenId>| {
+            specification::decode_total(&vocabulary, &tokens)
+        }),
         checked with checks::token_lists;
     /// The tokens a byte string starts as, before any merge.
     start = "token_start": Function2<Tokenizer, List<Byte>, List<Token>>
@@ -161,13 +166,4 @@ component_group! {
     encode = "token_encode": Function2<Tokenizer, List<Byte>, List<Token>>
         => binary(|vocabulary: Rc<Vocabulary>, bytes: Vec<u8>| specification::encode(&vocabulary, &bytes)),
         checked with checks::byte_lists;
-}
-
-/// The bytes of `tokens`, none for a number that is no token.
-fn bytes_of(vocabulary: &Vocabulary, tokens: &[TokenId]) -> Vec<u8> {
-    tokens
-        .iter()
-        .filter_map(|&token| vocabulary.entry(token))
-        .flat_map(|entry| entry.bytes().iter().copied())
-        .collect()
 }

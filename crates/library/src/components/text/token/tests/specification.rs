@@ -1,4 +1,4 @@
-use super::super::specification::{DecodeError, decode, encode};
+use super::super::specification::{DecodeError, decode, decode_total, encode};
 use super::super::{Entry, Rank, Shortcut, Start, TokenId, Vocabulary};
 use super::trainer::{PARAGRAPHS, train_on_bytes, train_on_characters};
 use super::{on_bytes, samples};
@@ -118,6 +118,15 @@ fn a_token_the_vocabulary_does_not_have_cannot_be_decoded() {
         error.to_string(),
         "token 256 at position 1 is not one of the 256 tokens of the vocabulary"
     );
+}
+
+#[test]
+fn the_total_decoding_gives_no_bytes_for_a_token_the_vocabulary_does_not_have() {
+    let vocabulary = on_bytes(&[b"hello"], Shortcut::Never);
+    let tokens = [0x21, 256, 257, 0x21, u32::MAX, 256].map(TokenId::new);
+    assert_eq!(decode_total(&vocabulary, &tokens), b"!hello!hello");
+    let known = [256, 0x3F].map(TokenId::new);
+    assert_eq!(decode_total(&vocabulary, &known), decode(&vocabulary, &known).unwrap());
 }
 
 #[test]

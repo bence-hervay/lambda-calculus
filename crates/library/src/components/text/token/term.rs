@@ -15,7 +15,8 @@ use crate::typed::{Tokenizer, Typed};
 /// The term of a vocabulary would take more nodes than the limit allows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TooManyNodes {
-    /// The most nodes the term takes.
+    /// An upper bound on the nodes the term adds to a store, as
+    /// [`Vocabulary::term_nodes`] counts them.
     pub nodes: usize,
     /// The limit.
     pub limit: NodeLimit,
@@ -35,11 +36,11 @@ impl fmt::Display for TooManyNodes {
 impl std::error::Error for TooManyNodes {}
 
 impl Vocabulary {
-    /// The most nodes that [`vocabulary_term`] adds to a store: every node
-    /// it asks the store for, counted on the vocabulary without making
-    /// any. The store holds each distinct node once, so the term adds
-    /// fewer: about half as many for a vocabulary of a hundred thousand
-    /// tokens, whose term repeats many of its nodes.
+    /// An upper bound on the nodes that [`vocabulary_term`] adds to a
+    /// store: every node it asks the store for, counted on the vocabulary
+    /// without making any. The store holds each distinct node once, so the
+    /// term adds fewer: about half as many for a vocabulary of a hundred
+    /// thousand tokens, whose term repeats many of its nodes.
     #[must_use]
     pub fn term_nodes(&self) -> usize {
         let mut count = Count(0);
@@ -72,8 +73,8 @@ impl Vocabulary {
 ///
 /// # Errors
 ///
-/// Fails with [`TooManyNodes`], having made nothing, if the term may take
-/// more nodes than `limit`.
+/// Fails with [`TooManyNodes`], having made nothing, if the upper bound
+/// on the nodes the term adds is more than `limit`.
 pub fn vocabulary_term(
     vocabulary: &Rc<Vocabulary>,
     store: &mut TermStore,

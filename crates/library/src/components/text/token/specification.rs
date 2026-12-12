@@ -112,6 +112,19 @@ pub fn decode(vocabulary: &Vocabulary, tokens: &[TokenId]) -> Result<Vec<u8>, De
     Ok(bytes)
 }
 
+/// The bytes of `tokens` as [`decode`] gives them, except that a number
+/// that is no token of the vocabulary has no bytes, where [`decode`]
+/// rejects it: a decoding of every list of numbers, which is what the term
+/// `token_decode` does.
+#[must_use]
+pub fn decode_total(vocabulary: &Vocabulary, tokens: &[TokenId]) -> Vec<u8> {
+    tokens
+        .iter()
+        .filter_map(|&token| vocabulary.entry(token))
+        .flat_map(|entry| entry.bytes().iter().copied())
+        .collect()
+}
+
 /// A token that the vocabulary does not have.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct DecodeError {
