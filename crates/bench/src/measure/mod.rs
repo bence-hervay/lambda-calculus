@@ -35,7 +35,7 @@ mod times;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use lambda_reduce::Fuel;
+use lambda_reduce::{Fuel, ReadBackLimit};
 
 pub use self::conditions::{Conditions, LoadAverage, Profile};
 pub use self::counts::{Counter, CounterKind, Counts};
@@ -60,6 +60,14 @@ pub enum Failure {
         problem: String,
         /// The beta-steps the engine was allowed.
         fuel: Fuel,
+    },
+    /// The machine did not finish reading a term's normal form back within
+    /// the steps it is allowed by default.
+    OutOfReadBack {
+        /// The problem that did not finish.
+        problem: String,
+        /// The steps of reading back the machine was allowed.
+        limit: ReadBackLimit,
     },
     /// The term, or one on the way, does not fit the engine.
     Refused {
@@ -117,6 +125,10 @@ impl fmt::Display for Failure {
             Self::OutOfFuel { problem, fuel } => {
                 write!(formatter, "`{problem}` has no normal form within {} beta-steps", fuel.get())
             }
+            Self::OutOfReadBack { problem, limit } => write!(
+                formatter,
+                "`{problem}` has a normal form too large to read back in {limit} steps"
+            ),
             Self::Refused { problem, error } => {
                 write!(formatter, "`{problem}` is refused: {error}")
             }

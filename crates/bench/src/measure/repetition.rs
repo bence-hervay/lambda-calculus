@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use lambda_reduce::machine::{Machine, Normalizer, normalize_with};
 use lambda_reduce::{
-    Fuel, MachineMetrics, MachineOptions, ReadBackLimit, Reducer, Reduction, Stepper, Strategy,
+    Fuel, MachineMetrics, MachineOptions, Outcome, ReadBackLimit, Reducer, Reduction, Stepper,
+    Strategy,
 };
 use lambda_term::{TermId, TermStore};
 
@@ -86,7 +87,7 @@ pub(super) fn pass(
     for problem in problems {
         let mut store = problem.store.clone();
         let faults_before = total.page_faults.and_then(|_| memory::page_faults());
-        let (time, finished, counts) = match engine {
+        let (time, ended, counts) = match engine {
             Engine::Machine => match &mut machines.kept {
                 Some(normalizer) => timed(normalizer, &mut store, problem),
                 None => timed(&mut FreshMachine(machines.options), &mut store, problem),
@@ -101,9 +102,7 @@ pub(super) fn pass(
             .page_faults
             .zip(faults)
             .map(|(total, (before, after))| total + after.saturating_sub(before));
-        let Some(term) = finished else {
-            return Err(Failure::OutOfFuel { problem: problem.name.clone(), fuel: problem.fuel });
-        };
+        let term = finished(problem, ended)?;
         problem
             .expectation
             .check(&mut store, term)
@@ -114,15 +113,29 @@ pub(super) fn pass(
     Ok(total)
 }
 
+/// The result of a run of `problem` that ended so, or why there is none.
+fn finished(problem: &Problem, ended: Outcome) -> Result<TermId, Failure> {
+    match ended {
+        Outcome::Finished(term) => Ok(term),
+        Outcome::OutOfFuel(()) => {
+            Err(Failure::OutOfFuel { problem: problem.name.clone(), fuel: problem.fuel })
+        }
+        Outcome::OutOfReadBack(()) => Err(Failure::OutOfReadBack {
+            problem: problem.name.clone(),
+            limit: ReadBackLimit::DEFAULT,
+        }),
+    }
+}
+
 /// Runs `reducer` on the problem's term in `store`, and returns the time,
-/// the result if the run finished, and the counts. Only the reduction is
-/// inside the timed part: what a run that ran out of fuel leaves behind is
-/// dropped after the clock has stopped.
+/// how the run ended and the counts. Only the reduction is inside the
+/// timed part: what a run that stopped leaves behind is dropped after the
+/// clock has stopped.
 fn timed<R>(
     reducer: &mut R,
     store: &mut TermStore,
     problem: &Problem,
-) -> Result<(Duration, Option<TermId>, Counts), lambda_reduce::Error>
+) -> Result<(Duration, Outcome, Counts), lambda_reduce::Error>
 where
     R: Reducer,
     Counts: From<R::Metrics>,
@@ -131,12 +144,49 @@ where
     let reduction = reducer.reduce(store, problem.term, problem.fuel)?;
     let time = started.elapsed();
     let Reduction { outcome, metrics } = reduction;
-    Ok((time, outcome.finished(), Counts::from(metrics)))
+    let ended = match outcome {
+        Outcome::Finished(term) => Outcome::Finished(term),
+        Outcome::OutOfFuel(_) => Outcome::OutOfFuel(()),
+        Outcome::OutOfReadBack(_) => Outcome::OutOfReadBack(()),
+    };
+    Ok((time, ended, Counts::from(metrics)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_that_stopped_is_a_failure_that_says_at_which_limit() {
+        let mut store = TermStore::new();
+        let term = store.var(lambda_term::Index::ZERO);
+        // The problem itself is never run.
+        let problem = Problem {
+            name: "a variable".to_owned(),
+            store,
+            term,
+            fuel: Fuel::steps(3),
+            expectation: crate::workload::Expectation::ChurchNumeral(0),
+        };
+        assert_eq!(finished(&problem, Outcome::Finished(term)), Ok(term));
+        let out_of_fuel = finished(&problem, Outcome::OutOfFuel(())).unwrap_err();
+        assert_eq!(
+            out_of_fuel,
+            Failure::OutOfFuel { problem: "a variable".to_owned(), fuel: Fuel::steps(3) }
+        );
+        let out_of_read_back = finished(&problem, Outcome::OutOfReadBack(())).unwrap_err();
+        assert_eq!(
+            out_of_read_back,
+            Failure::OutOfReadBack {
+                problem: "a variable".to_owned(),
+                limit: ReadBackLimit::DEFAULT
+            }
+        );
+        assert_eq!(
+            out_of_read_back.to_string(),
+            "`a variable` has a normal form too large to read back in 50000000 steps"
+        );
+    }
 
     #[test]
     fn only_a_kept_memory_has_a_machine_of_its_own_between_runs() {

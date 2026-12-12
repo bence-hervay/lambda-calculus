@@ -39,6 +39,7 @@ pub(crate) fn sample() -> Report {
         counts: Counts::default()
             .with(Counter::BetaSteps, 4_000_000)
             .with(Counter::Instructions, 10_000_000)
+            .with(Counter::ReadBackSteps, 7_000_001)
             .with(Counter::ThunksCreated, 3_000_013)
             .with(Counter::ThunksForced, 2_000_000)
             .with(Counter::Collections, 6)
@@ -167,10 +168,10 @@ side-by-side/flip/normal-order     2000       4   2.5000     2.5500     4.0%    
 church/fibonacci                      6  FAILED
 ";
     let expected_work = "\
-workload                           size  terms  beta-steps  instructions     thunks  collections  survivors  substitutions  nodes created  page faults
-------------------------------  -------  -----  ----------  ------------  ---------  -----------  ---------  -------------  -------------  -----------
-loop/flip                       1000000      1   4,000,000    10,000,000  3,000,013            6         38              -              -       12,345
-side-by-side/flip/normal-order     2000      2      10,556             -          -            -          -         12,555         26,172            -
+workload                           size  terms  beta-steps  instructions  read-back     thunks  collections  survivors  substitutions  nodes created  page faults
+------------------------------  -------  -----  ----------  ------------  ---------  ---------  -----------  ---------  -------------  -------------  -----------
+loop/flip                       1000000      1   4,000,000    10,000,000  7,000,001  3,000,013            6         38              -              -       12,345
+side-by-side/flip/normal-order     2000      2      10,556             -          -          -            -          -         12,555         26,172            -
 church/fibonacci                      6  FAILED
 ";
     assert!(text.contains(expected_times), "{text}");
@@ -304,6 +305,7 @@ fn json_has_every_number_of_the_report() {
       "counts": {
         "beta-steps": 4000000,
         "instructions": 10000000,
+        "read-back-steps": 7000001,
         "thunks-created": 3000013,
         "thunks-forced": 2000000,
         "collections": 6,
@@ -312,7 +314,8 @@ fn json_has_every_number_of_the_report() {
       },
       "per_second": {
         "beta-steps": 100000000.0,
-        "instructions": 250000000.0
+        "instructions": 250000000.0,
+        "read-back-steps": 175000025.0
       }
     },
     {

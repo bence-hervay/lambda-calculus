@@ -12,6 +12,9 @@ pub enum Counter {
     BetaSteps,
     /// Instructions the machine executed while evaluating.
     Instructions,
+    /// Steps the machine took reading normal forms back, each building at
+    /// most one node of the store.
+    ReadBackSteps,
     /// Variable occurrences the stepper replaced by an argument: its
     /// beta-steps weighted by how often each copied the argument.
     Substitutions,
@@ -44,9 +47,10 @@ pub enum CounterKind {
 
 impl Counter {
     /// Every counter, in the order reports list them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::BetaSteps,
         Self::Instructions,
+        Self::ReadBackSteps,
         Self::Substitutions,
         Self::NodesCreated,
         Self::ThunksCreated,
@@ -62,6 +66,7 @@ impl Counter {
         match self {
             Self::BetaSteps => "beta-steps",
             Self::Instructions => "instructions",
+            Self::ReadBackSteps => "read-back-steps",
             Self::Substitutions => "substitutions",
             Self::NodesCreated => "nodes-created",
             Self::ThunksCreated => "thunks-created",
@@ -76,9 +81,11 @@ impl Counter {
     #[must_use]
     pub const fn kind(self) -> CounterKind {
         match self {
-            Self::BetaSteps | Self::Instructions | Self::Substitutions | Self::NodesCreated => {
-                CounterKind::Work
-            }
+            Self::BetaSteps
+            | Self::Instructions
+            | Self::ReadBackSteps
+            | Self::Substitutions
+            | Self::NodesCreated => CounterKind::Work,
             Self::ThunksCreated | Self::ThunksForced | Self::Collections => CounterKind::Event,
             Self::PeakSurvivors | Self::PeakHeapObjects => CounterKind::Peak,
         }
@@ -140,7 +147,7 @@ impl From<MachineMetrics> for Counts {
             instructions,
             thunks_created,
             thunks_forced,
-            read_back_steps: _,
+            read_back_steps,
             collections,
             peak_survivors,
             peak_heap_objects,
@@ -148,6 +155,7 @@ impl From<MachineMetrics> for Counts {
         Self::default()
             .with(Counter::BetaSteps, beta_steps)
             .with(Counter::Instructions, instructions)
+            .with(Counter::ReadBackSteps, read_back_steps)
             .with(Counter::ThunksCreated, thunks_created)
             .with(Counter::ThunksForced, thunks_forced)
             .with(Counter::Collections, collections)
@@ -195,14 +203,15 @@ mod tests {
         });
         let values: Vec<Option<u64>> =
             Counter::ALL.iter().map(|&counter| machine.get(counter)).collect();
-        let expected = [Some(1), Some(2), None, None, Some(3), Some(4), Some(5), Some(6), Some(7)];
+        let expected =
+            [Some(1), Some(2), Some(8), None, None, Some(3), Some(4), Some(5), Some(6), Some(7)];
         assert_eq!(values, expected);
 
         let stepper =
             Counts::from(StepperMetrics { beta_steps: 1, substitutions: 2, nodes_created: 3 });
         let values: Vec<Option<u64>> =
             Counter::ALL.iter().map(|&counter| stepper.get(counter)).collect();
-        assert_eq!(values, [Some(1), None, Some(2), Some(3), None, None, None, None, None]);
+        assert_eq!(values, [Some(1), None, None, Some(2), Some(3), None, None, None, None, None]);
     }
 
     #[test]

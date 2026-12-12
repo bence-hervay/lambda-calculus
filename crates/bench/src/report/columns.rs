@@ -96,7 +96,7 @@ pub(super) const TIMES: [Column; 9] = [
 
 /// What one run of each workload did, in the engine's own units, and the
 /// new memory it took.
-pub(super) const WORK: [Column; 11] = [
+pub(super) const WORK: [Column; 12] = [
     WORKLOAD,
     SIZE,
     Column {
@@ -113,6 +113,11 @@ pub(super) const WORK: [Column; 11] = [
         heading: "instructions",
         alignment: Alignment::Right,
         cell: |_, measurement| count(measurement, Counter::Instructions),
+    },
+    Column {
+        heading: "read-back",
+        alignment: Alignment::Right,
+        cell: |_, measurement| count(measurement, Counter::ReadBackSteps),
     },
     Column {
         heading: "thunks",
@@ -166,8 +171,10 @@ pub(super) const LEGEND: [&str; 8] = [
     "A beta-step of the machine binds an argument once and shares it; a beta-step of the \
      stepper rewrites the term and copies the argument to every occurrence. They are not \
      the same unit.",
-    "Counts are per pass and are the same for every pass. `survivors` is the most objects \
-     that survived one collection, so it is zero when nothing was collected.",
+    "Counts are per pass and are the same for every pass. `read-back` is the machine's steps \
+     of reading normal forms back, each of which builds at most one node of the store. \
+     `survivors` is the most objects that survived one collection, so it is zero when \
+     nothing was collected.",
     "`page faults` is the number of memory pages the engine touched in one pass that the \
      process did not have yet, counted in the last pass before the timed ones. Each is cleared \
      by the system first, at the price of many beta-steps: a large count is time spent on \
