@@ -1,0 +1,26 @@
+-- Unary numerals as data: zero is λz s. z and the successor of n is
+-- λz s. s n. A numeral is taken apart in one step, so the predecessor is
+-- free and a walk over two numbers stops at the end of the shorter one.
+-- Every operation applies a constructor to the computation of the rest,
+-- so a reader of the result shares that computation with every other.
+
+unary_zero = λz s. z
+unary_one  = λz s. s unary_zero
+
+unary_successor   = λn z s. s n
+unary_predecessor = λn. n unary_zero (λp. p)
+unary_is_zero     = λn. n true (λp. false)
+
+unary_add      = fix (λself m n. m n (λp. unary_successor (self p n)))
+unary_multiply = fix (λself m n. m unary_zero (λp. unary_add n (self p n)))
+
+-- Both numbers lose a unit until the second is used up; a first number
+-- used up before it leaves zero.
+unary_subtract = fix (λself m n. n m (λq. m unary_zero (λp. self p q)))
+
+unary_less_or_equal = fix (λself m n. m true (λp. n false (λq. self p q)))
+unary_less          = λm n. not (unary_less_or_equal n m)
+unary_equal         = fix (λself m n. m (unary_is_zero n) (λp. n false (λq. self p q)))
+unary_compare       = fix (λself m n.
+    m (n comparison_equal (λq. comparison_less))
+      (λp. n comparison_greater (λq. self p q)))

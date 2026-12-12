@@ -39,16 +39,15 @@ pub fn description() -> String {
                   \x20\x20$ lambda library laws --json | head -11\n\
                   \x20\x20[\n\
                   \x20\x20\x20\x20{\n\
-                  \x20\x20\x20\x20\x20\x20\"group\": \"binary\",\n\
-                  \x20\x20\x20\x20\x20\x20\"key\": \"binary_add x x\",\n\
+                  \x20\x20\x20\x20\x20\x20\"group\": \"church\",\n\
+                  \x20\x20\x20\x20\x20\x20\"key\": \"church_less_or_equal k k\",\n\
                   \x20\x20\x20\x20\x20\x20\"kind\": \"growth\",\n\
-                  \x20\x20\x20\x20\x20\x20\"inputs\": \"ones(k), power(k), alternating(k), \
-                  random(k, seed 1)\",\n\
-                  \x20\x20\x20\x20\x20\x20\"least_size\": 2,\n\
-                  \x20\x20\x20\x20\x20\x20\"greatest_size\": 24,\n\
+                  \x20\x20\x20\x20\x20\x20\"inputs\": \"ones(k)\",\n\
+                  \x20\x20\x20\x20\x20\x20\"least_size\": 1,\n\
+                  \x20\x20\x20\x20\x20\x20\"greatest_size\": 48,\n\
                   \x20\x20\x20\x20\x20\x20\"unit\": \"beta-steps\",\n\
                   \x20\x20\x20\x20\x20\x20\"statement\": \"polynomial of degree 1, leading \
-                  coefficient 12 to 20\"\n\
+                  coefficient 3 to 5\"\n\
                   \x20\x20\x20\x20},")]
 pub struct Arguments {
     /// Report as JSON

@@ -46,8 +46,8 @@
 //! applies its argument `n` times, and as binary numerals, Scott lists of
 //! bits with the least significant bit first. The first are as large as the
 //! number and the second as large as its logarithm, and the costs follow:
-//! comparing 255 with itself takes over a thousand times as many beta-steps
-//! in unary as in binary. The [`cost`] module measures this for each
+//! comparing 255 with itself takes almost eighteen times as many
+//! beta-steps in unary as in binary, and the gap grows with the number. The [`cost`] module measures this for each
 //! operation and has the table.
 //!
 //! # What is and is not guaranteed
@@ -76,7 +76,7 @@ pub use catalogue::{Catalogue, CatalogueEntry, TermSize};
 pub use components::Imperatives;
 pub use components::Tries;
 pub use components::{Attention, Head, HeadWeights, Layers, ModelFamily, Selection};
-pub use components::{BinaryArithmetic, BinaryBits, BinaryText};
+pub use components::{BinaryArithmetic, BinaryBits, BinaryText, UnaryNumerals};
 pub use components::{
     BinaryNumerals, Booleans, Checked, ChurchNumerals, Comparisons, ComponentFamily,
     ComponentGroup, Components, CompositeFamily, Composites, DataFamily, FieldMap, FieldSetter,
@@ -105,7 +105,7 @@ pub use typed::number::Binary;
 pub use typed::{
     Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, Function, Function2, Function3, List,
     Matrix, NativeFunction, Optional, Pair, Parameter, ParameterName, Represented, Signature,
-    SignatureArgument, Signed, TermType, Tuple, Typed, Vector, Word,
+    SignatureArgument, Signed, TermType, Tuple, Typed, Unary, Vector, Word,
 };
 pub use typed::{Escapable, Statement};
 pub use typed::{Function4, Function5};

@@ -8,6 +8,7 @@
 //! | [`Boolean`]                  | `true`, `false`      | `λa b. a`, `λa b. b`                      |
 //! | [`Comparison`]               | less, equal, greater | `λl e g. l`, `λl e g. e`, `λl e g. g`     |
 //! | [`Church`]                   | 3                    | `λf x. f (f (f x))`                       |
+//! | [`Unary`]                    | 2                    | `λz s. s (λz s. s (λz s. z))`             |
 //! | [`Binary`]                   | 6 = 110₂             | `λe z o. z (λe z o. o (λe z o. o (λe z o. e)))` |
 //! | [`Pair<A, B>`](Pair)         | (a, b)               | `λs. s a b`                               |
 //! | [`List<A>`](List)            | \[a, b\]             | `λn c. c a (λn c. c b (λn c. n))`         |
@@ -85,6 +86,7 @@ pub mod specification;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tuple;
+mod unary;
 mod vector;
 mod word;
 
@@ -98,7 +100,7 @@ use crate::typed::number::Binary;
 #[cfg(doc)]
 use crate::typed::{
     Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, List, Optional, Pair, Signed, Tuple,
-    Vector, Word,
+    Unary, Vector, Word,
 };
 use crate::typed::{TermType, Typed};
 

@@ -14,6 +14,7 @@
 //! |               | [`comparison`](logic::comparison) | [`Comparisons`]    | the three outcomes of a comparison       |
 //! | [`recursion`] | [`fix`](recursion::fix)           | [`Recursion`]      | the fixed-point combinator               |
 //! | [`natural`]   | [`church`](natural::church)       | [`ChurchNumerals`] | unary arithmetic                         |
+//! |               | [`unary`](natural::unary)         | [`UnaryNumerals`]  | unary numerals as data                   |
 //! |               | [`binary`](natural::binary)       | [`BinaryNumerals`] | binary arithmetic and conversions        |
 //! |               | [`binary_arithmetic`](natural::binary_arithmetic) | [`BinaryArithmetic`] | subtraction, division, powers, divisors |
 //! |               | [`binary_bits`](natural::binary_bits) | [`BinaryBits`] | shifts, connectives, lengths              |
@@ -149,6 +150,7 @@ pub use self::natural::binary_arithmetic::BinaryArithmetic;
 pub use self::natural::binary_bits::BinaryBits;
 pub use self::natural::binary_text::BinaryText;
 pub use self::natural::church::ChurchNumerals;
+pub use self::natural::unary::UnaryNumerals;
 pub use self::recursion::RecursionFamily;
 pub use self::recursion::fix::Recursion;
 pub use self::standard::Components;

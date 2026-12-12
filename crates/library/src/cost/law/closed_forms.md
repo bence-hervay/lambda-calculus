@@ -4,6 +4,16 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 
 | law | input | sizes | beta-steps | instructions | thunks | peak-survivors |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| `church_less_or_equal k k` | ones(k) | 1 to 48 | 4k + 7 | 10k + 18 | 2k + 1 | 0 |
+| `church_equal k k` | ones(k) | 1 to 48 | 8k + 20 | 20k + 45 | 4k + 2 | 0 |
+| `church_compare k k` | ones(k) | 1 to 48 | 8k + 20 | 20k + 45 | 4k + 1 | 0 |
+| `church_subtract k k` | ones(k) | 1 to 48 | 5k + 13 | 12k + 32 | 2k + 4 | 0 |
+| `unary_add k k` | ones(k) | 1 to 24 | 8k + 7 | 24k + 20 | 2k + 4 | 0 |
+| `unary_multiply k k` | ones(k) | 1 to 24 | 6k² + 13k + 10 | 16k² + 29k + 27 | k² + 3k + 6 | 0 |
+| `unary_subtract k k` | ones(k) | 1 to 24 | 10k + 7 | 21k + 20 | k + 4 | 0 |
+| `unary_less_or_equal k k` | ones(k) | 1 to 24 | 10k + 7 | 21k + 20 | k + 4 | 0 |
+| `unary_equal k k` | ones(k) | 1 to 24 | 10k + 10 | 21k + 27 | 2k + 5 | 0 |
+| `unary_compare k k` | ones(k) | 1 to 24 | 10k + 9 | 21k + 26 | 2k + 5 | 0 |
 | `binary_add x x` | ones(k) | 2 to 24 | 16k + 18 | 38k + 51 | 4k + 9 | 0 |
 | `binary_add x x` | power(k) | 2 to 24 | 16k + 18 | 38k + 51 | 4k + 9 | 0 |
 | `binary_add x x` | alternating(k) | 2 to 24 | 16k + 18 | 38k + 51 | 4k + 9 | 0 |

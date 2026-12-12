@@ -101,13 +101,15 @@ mod growth {
     }
 
     #[test]
-    fn church_comparison_is_quadratic() {
+    fn church_comparison_is_linear() {
+        // The numerals race each other; through a subtraction it was
+        // quadratic.
         let mut bench = Bench::new();
         for operation in [Operation::Compare, Operation::Equal] {
             let costs =
-                [32, 64].map(|number| bench.beta_steps(operation, Numerals::Church, number));
+                [256, 512].map(|number| bench.beta_steps(operation, Numerals::Church, number));
             let growth = ratio(costs[1], costs[0]);
-            assert!((3.5..=4.5).contains(&growth), "{operation}: {growth}");
+            assert!((1.9..=2.1).contains(&growth), "{operation}: {growth}");
         }
     }
 }
@@ -116,18 +118,19 @@ mod church_against_binary {
     use super::*;
 
     #[test]
-    fn binary_comparison_is_cheaper_for_every_number() {
+    fn binary_comparison_is_cheaper_from_a_few_units_on() {
         let mut bench = Bench::new();
         for operation in [Operation::Compare, Operation::Equal] {
             let found = bench.crossover(operation, 63);
-            assert_eq!(found.beta_steps, BinaryWins::From(0), "{operation}");
-            assert_eq!(found.instructions, BinaryWins::From(0), "{operation}");
+            assert!(matches!(found.beta_steps, BinaryWins::From(0..=4)), "{operation}: {found}");
+            assert!(matches!(found.instructions, BinaryWins::From(0..=4)), "{operation}: {found}");
             assert_eq!(found.checked_up_to, 63);
         }
-        // And by a wide margin soon: three orders of magnitude at 255.
+        // And by an order of magnitude at 255, where a race of 255 steps
+        // meets a walk of 8 bits.
         let church = bench.beta_steps(Operation::Compare, Numerals::Church, 255);
         let binary = bench.beta_steps(Operation::Compare, Numerals::Binary, 255);
-        assert!(church > 1_000 * binary, "church {church}, binary {binary}");
+        assert!(church > 10 * binary, "church {church}, binary {binary}");
     }
 
     #[test]

@@ -2,17 +2,20 @@
 //!
 //! A Church numeral is its own loop, which makes the arithmetic short to
 //! write and free of recursion. The price is that everything is linear in
-//! the numbers or worse: the numeral for `n` has `n` nodes, the predecessor
-//! takes `n` steps, and a comparison takes a subtraction. See
-//! [`cost`](crate::cost) for measurements against the binary numerals.
+//! the numbers or worse: the numeral for `n` has `n` nodes and the
+//! predecessor takes `n` steps. Comparing races the two numerals, linear
+//! in the smaller; subtracting goes through a [unary](super::unary)
+//! numeral, which loses a unit in one step. See [`cost`](crate::cost) for
+//! measurements against the binary numerals.
 
+mod laws;
 #[cfg(test)]
 mod tests;
 
 use crate::component_group;
 use crate::components::Naming;
 use crate::reference::native::{binary, unary};
-use crate::typed::{Boolean, Church, Comparison, Function, Function2};
+use crate::typed::{Boolean, Church, Comparison, Function, Function2, Unary};
 
 component_group! {
     /// Arithmetic and comparisons on Church numerals.
@@ -21,6 +24,7 @@ component_group! {
         group: "church",
         names: Naming::Prefixed(&["church"]),
         definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
     }
 
     /// The numeral zero: `λf x. x`.
@@ -56,6 +60,12 @@ component_group! {
 
     /// Whether a number is zero.
     is_zero = "church_is_zero": Function<Church, Boolean> => unary(|number: u64| number == 0);
+
+    /// The same number as a unary numeral, which can be taken apart.
+    to_unary = "church_to_unary": Function<Church, Unary> => unary(|number: u64| number);
+
+    /// The same number as a Church numeral.
+    from_unary = "church_from_unary": Function<Unary, Church> => unary(|number: u64| number);
 
     /// The previous number; the predecessor of zero is zero.
     predecessor = "church_predecessor": Function<Church, Church> => unary(

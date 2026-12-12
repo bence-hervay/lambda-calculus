@@ -180,8 +180,8 @@ fn a_group_needs_the_groups_it_builds_on() {
 fn a_family_loads_its_groups_once_the_groups_it_builds_on_are_there() {
     let mut library = Library::new();
     let error = NaturalFamily::load(&mut library).unwrap_err();
-    assert_eq!(error.file, "natural/church/definitions.lam");
-    assert_eq!(error.kind, LoadErrorKind::UnknownName("false".into()));
+    assert_eq!(error.file, "natural/unary/definitions.lam");
+    assert_eq!(error.kind, LoadErrorKind::UnknownName("true".into()));
     assert!(library.definitions().is_empty(), "nothing of the family is left");
 
     // The families build on each other group by group: the natural

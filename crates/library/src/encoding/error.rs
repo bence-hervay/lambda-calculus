@@ -101,6 +101,8 @@ pub enum DecodeStep {
     Bits(u64),
     /// To what is left of a Church numeral after this many applications.
     Successors(u64),
+    /// To what is left of a unary numeral after this many successors.
+    Units(u64),
     /// Into the magnitude of a signed integer.
     Magnitude,
     /// Into a field of a constructor: the step of every data type that has
@@ -190,6 +192,7 @@ impl fmt::Display for DecodeStep {
             Self::Tail(elements) => write!(formatter, "the tail after {elements} element(s)"),
             Self::Bits(bits) => write!(formatter, "the rest after {bits} bit(s)"),
             Self::Successors(count) => write!(formatter, "the rest after {count} application(s)"),
+            Self::Units(count) => write!(formatter, "the rest after {count} successor(s)"),
             Self::Magnitude => formatter.write_str("the magnitude"),
             Self::Field { constructor, position } => {
                 write!(formatter, "field {position} of the {constructor}")

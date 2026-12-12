@@ -29,13 +29,13 @@ Normal order was measured at the smaller numbers only, where it finishes within 
 | n × n                 |        255 | binary   |           2106 |          3484 |           84 |
 | n × n                 |       4095 | binary   |              - |             - |          124 |
 | n × n                 | 4294967295 | binary   |              - |             - |          324 |
-| compare n n           |         15 | church   |            654 |           680 |            4 |
+| compare n n           |         15 | church   |            140 |           194 |            4 |
 | compare n n           |         15 | binary   |             64 |            89 |            4 |
 | compare n n           |        255 | church   |              - |             - |            4 |
 | compare n n           |        255 | binary   |            116 |           161 |            4 |
 | compare n n           |       4095 | binary   |            168 |           233 |            4 |
 | compare n n           | 4294967295 | binary   |            428 |           593 |            4 |
-| n = n                 |         15 | church   |            654 |           681 |            3 |
+| n = n                 |         15 | church   |            140 |           195 |            3 |
 | n = n                 |         15 | binary   |             59 |            60 |            3 |
 | n = n                 |        255 | church   |              - |             - |            3 |
 | n = n                 |        255 | binary   |            107 |           108 |            3 |

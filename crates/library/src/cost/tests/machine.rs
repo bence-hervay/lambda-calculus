@@ -59,12 +59,14 @@ fn the_numbers_quoted_in_the_documentation_are_measured() {
         );
     }
     // "Multiplication takes n + 4 beta-steps"; "the predecessor takes
-    // 2n + 5".
+    // 2n + 5"; "comparison … takes 8n + 20".
     for number in [1, 2, 3, 10, 100, 500] {
         let multiply = bench.beta_steps(Operation::Multiply, Numerals::Church, number);
         assert_eq!(multiply, number + 4, "church {number} × {number}. {HOW_TO_UPDATE}");
         let predecessor = bench.beta_steps(Operation::Predecessor, Numerals::Church, number);
         assert_eq!(predecessor, 2 * number + 5, "church {number} - 1. {HOW_TO_UPDATE}");
+        let compare = bench.beta_steps(Operation::Compare, Numerals::Church, number);
+        assert_eq!(compare, 8 * number + 20, "church compare {number} {number}. {HOW_TO_UPDATE}");
     }
     // "The successor and the predecessor take 8 beta-steps per bit,
     // comparison 13 and addition 16."
@@ -113,7 +115,7 @@ fn the_crossovers_quoted_in_the_documentation_are_found() {
         (Operation::Predecessor, 1_023, BinaryWins::From(17), BinaryWins::From(9)),
         (Operation::Add, 1_023, BinaryWins::NotYet, BinaryWins::From(76)),
         (Operation::Multiply, 255, BinaryWins::NotYet, BinaryWins::From(16)),
-        (Operation::Compare, 63, BinaryWins::From(0), BinaryWins::From(0)),
+        (Operation::Compare, 63, BinaryWins::From(3), BinaryWins::From(3)),
         (Operation::Equal, 63, BinaryWins::From(0), BinaryWins::From(0)),
         (Operation::Factorial, 6, BinaryWins::From(3), BinaryWins::From(3)),
         (Operation::DotProduct, 63, BinaryWins::NotYet, BinaryWins::From(16)),

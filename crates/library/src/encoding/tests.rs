@@ -465,6 +465,7 @@ mod rejected {
             (DecodeStep::Tail(2), "the tail after 2 element(s)"),
             (DecodeStep::Bits(5), "the rest after 5 bit(s)"),
             (DecodeStep::Successors(7), "the rest after 7 application(s)"),
+            (DecodeStep::Units(4), "the rest after 4 successor(s)"),
             (DecodeStep::Magnitude, "the magnitude"),
             (DecodeStep::Field { constructor: "node", position: 1 }, "field 1 of the node"),
         ];
@@ -655,6 +656,30 @@ mod words {
     fn a_number_too_large_for_the_word_is_a_programming_error() {
         let mut store = TermStore::new();
         let _ = <Word<3>>::encode(&natural(8), &mut store);
+    }
+}
+
+mod unary_numerals {
+    use super::*;
+    use crate::typed::Unary;
+
+    #[test]
+    fn a_unary_numeral_is_zero_or_a_successor() {
+        assert_encodes_as::<Unary>(0, "λz s. z");
+        assert_encodes_as::<Unary>(2, "λz s. s (λz s. s (λz s. z))");
+        let mut store = TermStore::new();
+        let large = Unary::encode(&100_000, &mut store);
+        assert_eq!(large.decode(&store), Ok(100_000));
+    }
+
+    #[test]
+    fn a_unary_numeral_says_where_it_goes_wrong() {
+        let (_, error) = decode_error::<Unary>("λz s. s (λz s. s (λz s. s))");
+        assert_eq!(error.found, Found::Fields { alternative: 1, expected: 1, found: 0 });
+        assert_eq!(error.path, [DecodeStep::Units(2)]);
+        let (_, error) = decode_error::<Unary>("λf x. f x");
+        assert_eq!(error.expected, Unary::signature());
+        assert!(error.path.is_empty());
     }
 }
 

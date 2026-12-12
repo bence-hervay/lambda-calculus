@@ -17,11 +17,23 @@ church_power = λm n f x. n m f x
 
 church_is_zero = λn. n (λx. false) true
 
--- The predecessor of zero is zero, and subtraction stops at zero.
-church_predecessor = λn f x. n (λg h. h (g f)) (λu. x) (λu. u)
-church_subtract    = λm n. n church_predecessor m
+-- A unary numeral as data, and back: what a Church numeral cannot do, the
+-- numeral it makes can (taking a unit off costs one step, not n).
+church_to_unary   = λn. n unary_successor unary_zero
+church_from_unary = fix (λself u. u church_zero (λp. church_successor (self p)))
 
-church_less_or_equal = λm n. church_is_zero (church_subtract m n)
+-- The predecessor of zero is zero, and subtraction stops at zero. Taking n
+-- units off m one Church predecessor at a time would cost m steps for each
+-- of them; taken off m as a unary numeral, each costs one.
+church_predecessor = λn f x. n (λg h. h (g f)) (λu. x) (λu. u)
+church_subtract    = λm n. church_from_unary (n unary_predecessor (church_to_unary m))
+
+-- The two numerals race (Tromp): m wraps λx. true and n wraps λx. false in
+-- as many 1-tuples λx f. f x as they count, and each tuple opened hands
+-- the race to the other. Whoever runs out of tuples first has the smaller
+-- number, in 4 min(m, n) + 3 steps, and nothing is built.
+_tuple1 = λx f. f x
+church_less_or_equal = λm n. m _tuple1 (λx. true) (n _tuple1 (λx. false))
 church_less          = λm n. not (church_less_or_equal n m)
 church_equal         = λm n. and (church_less_or_equal m n) (church_less_or_equal n m)
 church_compare       = λm n. church_less_or_equal m n

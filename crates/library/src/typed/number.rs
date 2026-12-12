@@ -4,6 +4,7 @@
 //! | marker          | value                                  | term                                        |
 //! |-----------------|----------------------------------------|---------------------------------------------|
 //! | [`Church`]      | `u64`                                  | `λf x. f (f (… x))`                         |
+//! | [`Unary`]       | `u64`                                  | `λz s. s (λz s. s (… (λz s. z)))`           |
 //! | [`Binary`]      | [`Natural`], a number of any size      | the bits, least significant first           |
 //! | [`Bits`]        | `Vec<bool>`, least significant first   | the same, with any bits whatsoever          |
 //! | [`Word<N>`]     | [`Natural`] below 2ᴺ                   | exactly `N` bits, zeros on top included     |
@@ -40,6 +41,17 @@ use crate::number::{Integer, Natural};
 /// The native value is a `u64`: a numeral that does not fit one would not
 /// fit any memory either.
 pub struct Church(());
+
+/// A natural number in unary, as data: `λz s. z` is zero and `λz s. s n`
+/// the successor of `n`, a Scott numeral.
+///
+/// A [`Church`] numeral is its own loop and cannot be taken apart; a unary
+/// numeral is taken apart in one step, so its predecessor is free and a
+/// comparison stops at the smaller number. It is the unary number to keep
+/// as data: an index, a small counter.
+///
+/// The native value is a `u64`, as for a Church numeral.
+pub struct Unary(());
 
 /// A natural number in binary: a list of bits, least significant first, built
 /// from the three constructors `λe z o. e` (no more bits), `λe z o. z rest`
@@ -104,6 +116,14 @@ impl TermType for Church {
 
     fn signature() -> Signature {
         Signature::named("Church")
+    }
+}
+
+impl TermType for Unary {
+    type Value = u64;
+
+    fn signature() -> Signature {
+        Signature::named("Unary")
     }
 }
 

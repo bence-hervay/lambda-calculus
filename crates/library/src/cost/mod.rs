@@ -99,8 +99,8 @@
 //! instructions. Multiplication takes `n + 4` beta-steps and at least as
 //! many instructions as its result has nodes, which is `2n² + 3`. What is
 //! not built into the representation is expensive: the predecessor takes
-//! `2n + 5` beta-steps, and comparison, which subtracts by repeated
-//! predecessors, grows with the square of the number.
+//! `2n + 5` beta-steps, and comparison, which races the two numerals
+//! against each other, `8n + 20`.
 //!
 //! **Binary numerals** pay per bit. The successor and the predecessor take
 //! 8 beta-steps per bit, comparison 13 and addition 16, so that doubling the
@@ -116,14 +116,14 @@
 //! | `n - 1`         | `n ≥ 17`              | `n ≥ 9`            |
 //! | `n + n`         | never (Church: 6)     | `n ≥ 76`           |
 //! | `n × n`         | between 1024 and 2048 | `n ≥ 16`           |
-//! | `compare n n`   | every `n`             | every `n`          |
+//! | `compare n n`   | `n ≥ 3`               | `n ≥ 3`            |
 //! | `n = n`         | every `n`             | every `n`          |
 //! | `n!`            | `n ≥ 3`               | `n ≥ 3`            |
 //! | dot product     | below 4096            | `n ≥ 16`           |
 //!
 //! So binary numerals win everywhere by the measure that tracks running
-//! time, from two-digit numbers on, and they win at once wherever a number
-//! is inspected rather than only built. Counting beta-steps alone flatters
+//! time, from two-digit numbers on, and from three on wherever a number is
+//! inspected rather than only built. Counting beta-steps alone flatters
 //! the Church numerals, whose addition and multiplication merely compose
 //! functions and leave the work to whoever reads the result.
 //!
