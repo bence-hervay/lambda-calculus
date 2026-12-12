@@ -179,7 +179,7 @@ mod tests {
             term: term.into(),
             expectation,
         };
-        Case::named("example".into(), LineNumber::new(7), case)
+        Case::named("examples".into(), "example".into(), LineNumber::new(7), case)
     }
 
     #[test]
@@ -235,6 +235,7 @@ mod tests {
     fn a_blc_case_decodes_both_fields() {
         // (λx. x) (λx. x)  and  λx. x
         let case = Case::blc(
+            "suite".into(),
             "suite:3".into(),
             LineNumber::new(3),
             BlcCase {
@@ -254,6 +255,7 @@ mod tests {
     #[test]
     fn blc_that_does_not_decode_names_the_case_the_part_and_the_bit() {
         let incomplete = Case::blc(
+            "suite".into(),
             "suite:12".into(),
             LineNumber::new(12),
             BlcCase { term: bits("0001"), expectation: Expectation::NormalForm(bits("0010")) },
@@ -275,6 +277,7 @@ mod tests {
         );
 
         let open_normal_form = Case::blc(
+            "suite".into(),
             "suite:13".into(),
             LineNumber::new(13),
             BlcCase { term: bits("0010"), expectation: Expectation::NormalForm(bits("00110")) },
@@ -288,6 +291,7 @@ mod tests {
         );
 
         let trailing = Case::blc(
+            "suite".into(),
             "suite:14".into(),
             LineNumber::new(14),
             BlcCase { term: bits("00100"), expectation: Expectation::Diverges },

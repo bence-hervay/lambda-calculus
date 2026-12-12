@@ -66,7 +66,7 @@ impl Collection {
     /// every collection, so that is a bug in the corpus, not a condition to
     /// handle; [`cases`](Self::cases) is the convenient way to say so.
     pub fn read(&self) -> Result<Vec<Case>, ReadError> {
-        text::read(self.source)
+        text::read(self.source, self.name)
     }
 
     /// The cases of the collection, in the order of its file.

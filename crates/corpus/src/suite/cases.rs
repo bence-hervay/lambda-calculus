@@ -34,7 +34,7 @@ enum State {
 impl Cases {
     pub(super) fn of(suite: Suite) -> Self {
         let state = match suite.content {
-            Content::Written(source) => match text::read(source) {
+            Content::Written(source) => match text::read(source, suite.name) {
                 Ok(cases) => State::Read(cases.into_iter()),
                 Err(error) => State::Unreadable(Some(error)),
             },

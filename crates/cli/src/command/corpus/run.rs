@@ -290,7 +290,8 @@ mod tests {
 
     /// The verdict on the one case `source` describes.
     fn verdict(source: &str, selection: Selection) -> (Verdict, Option<u64>) {
-        let cases = text::read(source).unwrap_or_else(|error| panic!("{}", error.render(source)));
+        let cases = text::read(source, "examples")
+            .unwrap_or_else(|error| panic!("{}", error.render(source)));
         let [case] = cases.as_slice() else { panic!("one case, not {}", cases.len()) };
         judge(case, &tasks(selection)).unwrap()
     }
@@ -331,7 +332,7 @@ mod tests {
         };
         for expectation in ["normal λx. x", "diverges"] {
             let source = format!("case growing\nterm (λx. x x x) (λx. x x x)\n{expectation}\n");
-            let cases = text::read(&source).unwrap();
+            let cases = text::read(&source, "examples").unwrap();
             let [case] = cases.as_slice() else { panic!("one case, not {}", cases.len()) };
             assert_eq!(
                 judge(case, &grows).unwrap(),

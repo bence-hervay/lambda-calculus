@@ -12,7 +12,7 @@ use super::error::{Key, ReadError, ReadErrorKind};
 use crate::case::{Case, Definition, Expectation, NamedCase};
 
 /// Reads a collection of cases from text in the format this module
-/// documents.
+/// documents, as the cases of the suite called `suite`.
 ///
 /// The cases come back in the order of the file. Each can be decoded into
 /// any store, any number of times; the reader has already checked that this
@@ -22,8 +22,8 @@ use crate::case::{Case, Definition, Expectation, NamedCase};
 ///
 /// Fails on the first problem in the file. The error carries the position;
 /// [`ReadError::render`] shows it with the offending line.
-pub fn read(source: &str) -> Result<Vec<Case>, ReadError> {
-    let mut reader = Reader::new(source);
+pub fn read(source: &str, suite: &str) -> Result<Vec<Case>, ReadError> {
+    let mut reader = Reader::new(source, suite);
     for entry in entries(source)? {
         reader.entry(entry)?;
     }
@@ -46,6 +46,8 @@ struct OpenCase<'source> {
 
 struct Reader<'source> {
     source: &'source str,
+    /// The name of the suite, which every case shares.
+    suite: Arc<str>,
     /// Where every term is parsed once, to check it.
     scratch: TermStore,
     definitions: Vec<Definition>,
@@ -61,9 +63,10 @@ struct Reader<'source> {
 }
 
 impl<'source> Reader<'source> {
-    fn new(source: &'source str) -> Self {
+    fn new(source: &'source str, suite: &str) -> Self {
         Self {
             source,
+            suite: Arc::from(suite),
             scratch: TermStore::new(),
             definitions: Vec::new(),
             defined: HashMap::new(),
@@ -257,7 +260,8 @@ impl<'source> Reader<'source> {
             term: term.text.trim().to_owned(),
             expectation,
         };
-        self.cases.push(Case::named(case.name.text.to_owned(), case.line, named));
+        let suite = Arc::clone(&self.suite);
+        self.cases.push(Case::named(suite, case.name.text.to_owned(), case.line, named));
         Ok(())
     }
 

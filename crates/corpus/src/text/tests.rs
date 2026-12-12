@@ -1,8 +1,13 @@
 use lambda_syntax::{LineNumber, Location, Span, SyntaxErrorKind, named};
 use lambda_term::TermStore;
 
-use super::{Key, ReadError, ReadErrorKind, read};
+use super::{Key, ReadError, ReadErrorKind};
 use crate::case::{Case, Expectation};
+
+/// Reads `source` as the cases of a suite called `examples`.
+fn read(source: &str) -> Result<Vec<Case>, ReadError> {
+    super::read(source, "examples")
+}
 
 /// The example of the module documentation.
 const EXAMPLE: &str = "\
@@ -72,6 +77,7 @@ mod reading {
             ]
         );
         assert_eq!(cases.iter().map(|case| case.line().get()).collect::<Vec<_>>(), [6, 10, 15, 20]);
+        assert!(cases.iter().all(|case| case.suite() == "examples"));
 
         assert_eq!(
             printed(&cases[0]),

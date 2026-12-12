@@ -70,7 +70,7 @@ fn suites_are_found_by_name() {
 }
 
 #[test]
-fn every_suite_yields_as_many_cases_as_it_counts() {
+fn every_suite_yields_as_many_cases_as_it_counts_and_each_knows_its_suite() {
     for suite in &SUITES {
         let mut cases = suite.cases();
         assert_eq!(cases.suite(), suite);
@@ -78,6 +78,7 @@ fn every_suite_yields_as_many_cases_as_it_counts() {
         let mut count = 0;
         for case in &mut cases {
             let case = case.unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(case.suite(), suite.name(), "{}", case.name());
             assert!(names.insert(case.name().to_owned()), "{}: {}", suite.name(), case.name());
             count += 1;
         }
@@ -146,6 +147,7 @@ fn an_external_suite_reports_a_bad_line_and_goes_on() {
     assert_eq!(cases.len(), 3);
     assert_eq!(cases[0].as_ref().map(Case::name), Ok("broken:1"));
     assert_eq!(cases[2].as_ref().map(Case::name), Ok("broken:3"));
+    assert_eq!(cases[2].as_ref().map(Case::suite), Ok("broken"));
     let error = cases[1].clone().unwrap_err();
     assert_eq!(
         error.kind,

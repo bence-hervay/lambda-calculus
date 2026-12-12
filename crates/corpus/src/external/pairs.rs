@@ -17,6 +17,7 @@
 
 use std::fmt;
 use std::io::{self, BufRead, BufReader};
+use std::sync::Arc;
 
 use flate2::bufread::GzDecoder;
 use lambda_syntax::blc::Bits;
@@ -103,7 +104,7 @@ impl std::error::Error for PairsError {}
 /// line; an input that fails yields one error and ends the iteration.
 #[derive(Debug)]
 pub struct BlcPairs<Input> {
-    suite: String,
+    suite: Arc<str>,
     input: Input,
     /// The line that is being read, or that is read next.
     line: LineNumber,
@@ -116,7 +117,7 @@ pub struct BlcPairs<Input> {
 impl<Input: BufRead> BlcPairs<Input> {
     /// Reads the suite called `suite` from `input`. Each case is named
     /// `<suite>:<line>`.
-    pub fn new(suite: impl Into<String>, input: Input) -> Self {
+    pub fn new(suite: impl Into<Arc<str>>, input: Input) -> Self {
         Self {
             suite: suite.into(),
             input,
@@ -136,7 +137,8 @@ impl<Input: BufRead> BlcPairs<Input> {
         let term = self.bits(Field::Term, term)?;
         let normal_form = self.bits(Field::NormalForm, normal_form)?;
         let case = BlcCase { term, expectation: Expectation::NormalForm(normal_form) };
-        Ok(Case::blc(format!("{}:{}", self.suite, self.line), self.line, case))
+        let name = format!("{}:{}", self.suite, self.line);
+        Ok(Case::blc(Arc::clone(&self.suite), name, self.line, case))
     }
 
     /// Reads one field of the current line, of which `text` must be a part.
@@ -161,7 +163,7 @@ impl<'bytes> BlcPairs<BufReader<GzDecoder<&'bytes [u8]>>> {
     /// Reads the suite called `suite` from gzip-compressed bytes,
     /// decompressing only as far as the iteration has got.
     #[must_use]
-    pub fn from_gzip(suite: impl Into<String>, compressed: &'bytes [u8]) -> Self {
+    pub fn from_gzip(suite: impl Into<Arc<str>>, compressed: &'bytes [u8]) -> Self {
         Self::new(suite, BufReader::new(GzDecoder::new(compressed)))
     }
 }

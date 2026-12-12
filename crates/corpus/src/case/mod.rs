@@ -7,6 +7,8 @@
 mod decode;
 mod written;
 
+use std::sync::Arc;
+
 use lambda_syntax::LineNumber;
 
 pub use self::decode::{CaseError, CasePart, DecodeCause, Decoded};
@@ -48,23 +50,35 @@ impl<Term> Expectation<Term> {
 /// into a store.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Case {
+    suite: Arc<str>,
     name: String,
     line: LineNumber,
     written: Written,
 }
 
 impl Case {
-    /// A case written in the named notation, starting on `line` of its file.
-    pub(crate) fn named(name: String, line: LineNumber, case: NamedCase) -> Self {
-        Self { name, line, written: Written::Named(case) }
+    /// A case of `suite` written in the named notation, starting on `line`
+    /// of its file.
+    pub(crate) fn named(suite: Arc<str>, name: String, line: LineNumber, case: NamedCase) -> Self {
+        Self { suite, name, line, written: Written::Named(case) }
     }
 
-    /// A case written in binary lambda calculus on `line` of its file.
-    pub(crate) fn blc(name: String, line: LineNumber, case: BlcCase) -> Self {
-        Self { name, line, written: Written::Blc(case) }
+    /// A case of `suite` written in binary lambda calculus on `line` of its
+    /// file.
+    pub(crate) fn blc(suite: Arc<str>, name: String, line: LineNumber, case: BlcCase) -> Self {
+        Self { suite, name, line, written: Written::Blc(case) }
     }
 
-    /// The name of the case, unique within its collection.
+    /// The name of the suite the case belongs to: that of a
+    /// [`Suite`](crate::Suite) for the cases of the embedded suites, and
+    /// otherwise the one given to [`text::read`](crate::text::read) or to
+    /// [`BlcPairs`](crate::external::pairs::BlcPairs).
+    #[must_use]
+    pub fn suite(&self) -> &str {
+        &self.suite
+    }
+
+    /// The name of the case, unique within its suite.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
