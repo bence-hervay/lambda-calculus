@@ -25,10 +25,12 @@
 //!
 //! [`reversal`], [`indirection`] and [`period`] are models whose weights
 //! are written by hand, each checked on every input of its task under both
-//! rules. [`dense_weights`] draws the dense models the laws below measure,
-//! for any width, bits and pattern, so that a benchmark can build exactly
-//! the same model. The example `model_term` writes any of them as one closed term
-//! in binary lambda calculus, alone or applied to tokens.
+//! rules; the example `model_term` writes any of them as one closed term in
+//! binary lambda calculus, alone or applied to tokens. [`neighbour_sum`]
+//! is written by hand too, with two heads, for a task that one head of
+//! hard attention cannot do. [`dense_weights`] draws the dense models the
+//! laws below measure, for any width, bits and pattern, so that a
+//! benchmark can build exactly the same model.
 //!
 //! ```
 //! use lambda_library::components::model::transformer::{DEMONSTRATION_SCALE, reversal};
@@ -133,6 +135,7 @@ mod demonstration;
 pub(in crate::components::model) mod dense;
 pub(in crate::components::model) mod laws;
 pub(in crate::components::model) mod native;
+mod neighbours;
 mod parts;
 #[cfg(test)]
 mod tests;
@@ -144,6 +147,9 @@ pub use self::demonstration::{
 };
 pub use self::dense::{DENSE_BITS, dense_tokens, dense_weights};
 pub use self::native::SelectionRule;
+pub use self::neighbours::{
+    NeighbourSumModel, NeighbourSumWeights, neighbour_sum, neighbour_sum_task,
+};
 pub use self::parts::{Part, PartCost, PassCosts};
 pub use self::weights::{
     Block, BlockWeights, FeedForward, FeedForwardWeights, Transformer, Weights,

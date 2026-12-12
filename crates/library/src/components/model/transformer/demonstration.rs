@@ -48,7 +48,7 @@ pub type DemonstrationWeights = Weights<4, 4, 12, 4, 4>;
 pub type DemonstrationModel = Transformer<DEMONSTRATION_SCALE, 4, 4, 12, 4, 4>;
 
 /// One, at [`DEMONSTRATION_SCALE`].
-const ONE: i64 = 1 << DEMONSTRATION_SCALE;
+pub(super) const ONE: i64 = 1 << DEMONSTRATION_SCALE;
 
 /// Where the token at a position is held.
 const TOKEN: usize = 0;
@@ -63,7 +63,9 @@ fn one_hot<const D: usize>(entries: &[usize]) -> [Integer; D] {
 }
 
 /// The rows `row(0)`, `row(1)`, … of a matrix.
-fn rows<const D: usize, const M: usize>(row: impl Fn(usize) -> Vec<usize>) -> [[Integer; D]; M] {
+pub(super) fn rows<const D: usize, const M: usize>(
+    row: impl Fn(usize) -> Vec<usize>,
+) -> [[Integer; D]; M] {
     std::array::from_fn(|index| one_hot(&row(index)))
 }
 

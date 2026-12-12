@@ -26,9 +26,15 @@
 //! the heads' outputs side by side, `D` rows of `K` columns a head, with
 //! one rounding. Nothing is shared between heads but the sequence they
 //! are given: each computes its own queries, keys, values and scores, and
-//! the cost of a layer is the sum of its heads' and of the sums. One head,
-//! [`attention_with`](Attention::attention_with) and its rules, is a layer
-//! that has only it, which costs a case of a list and no addition more.
+//! the cost of a layer is the sum of its heads' and of the sums: a law of
+//! the group in the number of dense heads, which a test pins head by
+//! head, adding what a head adds to what the others add costing under a
+//! sixtieth of the head. Not even a head given twice
+//! is shared, which a sharing pair of the group pins: it costs twice what
+//! it costs once with its output projection doubled, which adds the same.
+//! One head, [`attention_with`](Attention::attention_with) and its rules,
+//! is the layer that has only it, and costs five beta-steps more than that
+//! layer, for making the list of one.
 //!
 //! There is no softmax: an exponential is a series that a term would have
 //! to sum to some precision on every score, and the hard rule is the limit
@@ -94,6 +100,7 @@
 //! trained weights come in.
 
 pub(crate) mod head;
+mod laws;
 pub(crate) mod native;
 #[cfg(test)]
 mod tests;
@@ -122,6 +129,7 @@ component_group! {
         group: "attention",
         names: Naming::Prefixed(&["model"]),
         definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
     }
 
     /// `model_scores queries keys`: entry `(i, j)` is the exact dot product

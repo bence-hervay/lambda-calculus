@@ -6,6 +6,7 @@ use proptest::prelude::*;
 use super::{Head, HeadWeights};
 use crate::components::model::attention;
 use crate::components::model::layer::tests::{integers, tokens};
+use crate::cost::law::Seed;
 use crate::encoding::Encoding;
 use crate::encoding::list::{CELL, CONSTRUCTORS, EMPTY};
 use crate::number::Integer;
@@ -417,4 +418,98 @@ proptest! {
             prop_assert_eq!(&one[..=position], &other[..=position]);
         }
     }
+}
+
+/// The beta-steps of a term on the machine of the laws.
+fn beta_steps(library: &crate::library::Library, term: TermId) -> u64 {
+    let options = crate::cost::MeasureOptions::MACHINE_ONLY;
+    crate::cost::measure_with(library.store(), term, FUEL, options)
+        .expect("it terminates")
+        .machine
+        .beta_steps
+}
+
+/// `model_multi_head_hard` on the sequence drawn for the laws and on the
+/// heads given, with its reference.
+fn dense_heads(
+    library: &mut crate::library::Library,
+    attention: attention::Attention,
+    heads: Vec<super::laws::DenseHead>,
+) -> Specified<Matrix<Fixed<{ super::laws::BITS as usize }>, 4, 4>> {
+    let (sequence, _) = super::laws::drawn(crate::cost::law::Pattern::Random(Seed(1)), 0);
+    let store = library.store_mut();
+    attention
+        .multi_head_hard::<{ super::laws::BITS as usize }, 4, 4, 4>()
+        .apply_to(super::laws::BITS, store)
+        .apply_to(heads, store)
+        .apply_to(sequence, store)
+}
+
+#[test]
+fn two_heads_cost_what_each_costs_alone_and_the_sum_of_what_they_add() {
+    // Nothing is shared between two heads but the sequence: what the
+    // second adds to the cost of the first is its own cost, less the
+    // rounding and the taking apart of the list a layer pays once, plus
+    // the sum of two matrices.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let attention = components.model.attention;
+    let (_, heads) = super::laws::drawn(crate::cost::law::Pattern::Random(Seed(1)), 3);
+    let mut cost = |heads: &[super::laws::DenseHead]| {
+        let layer = dense_heads(&mut library, attention, heads.to_vec());
+        assert_agrees(&mut library, &layer);
+        beta_steps(&library, layer.term().term())
+    };
+    let alone = [0, 1, 2].map(|index| cost(&heads[index..=index]));
+    // Each pair costs under a hundredth more than its two heads alone.
+    let mut extras = Vec::new();
+    for (one, other) in [(0, 1), (1, 2), (0, 2)] {
+        let pair = cost(&[heads[one].clone(), heads[other].clone()]);
+        let extra = pair.checked_sub(alone[one] + alone[other]).expect("no work is shared");
+        assert!(0 < extra && 50 * extra < pair, "{one} and {other}: {pair}, {alone:?}");
+        extras.push(extra);
+    }
+    // Three heads are three alone and two sums.
+    let all = cost(&heads);
+    let extra = all - alone.iter().sum::<u64>();
+    let most = extras.iter().max().expect("three pairs");
+    assert!(extra > *most && extra < 2 * most, "{all}: {extra} more, against {extras:?}");
+    // No heads add nothing: every entry of what they add is zero.
+    let none = dense_heads(&mut library, attention, Vec::new());
+    assert_eq!(none.reference(), Ok(&integers([[0; 4]; 4])));
+    assert_agrees(&mut library, &none);
+}
+
+#[test]
+fn a_head_given_twice_adds_what_it_adds_once_with_its_output_doubled() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let attention = components.model.attention;
+    for seed in [1, 2] {
+        let (_, heads) = super::laws::drawn(crate::cost::law::Pattern::Random(Seed(seed)), 1);
+        let head = heads[0].clone();
+        let twice = dense_heads(&mut library, attention, vec![head.clone(), head.clone()]);
+        let doubled = dense_heads(&mut library, attention, vec![super::laws::doubled(head)]);
+        assert_eq!(twice.reference(), doubled.reference());
+        assert_agrees(&mut library, &twice);
+        assert_agrees(&mut library, &doubled);
+    }
+}
+
+#[test]
+fn one_head_is_the_layer_of_that_head_alone() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let attention = components.model.attention;
+    let (sequence, heads) = super::laws::drawn(crate::cost::law::Pattern::Random(Seed(1)), 1);
+    let layer = dense_heads(&mut library, attention, heads.clone());
+    let store = library.store_mut();
+    let alone = attention
+        .attention_hard::<{ super::laws::BITS as usize }, 4, 4, 4>()
+        .apply_to(super::laws::BITS, store)
+        .apply_to(heads[0].clone(), store)
+        .apply_to(sequence, store);
+    assert_eq!(alone.reference(), layer.reference());
+    assert_agrees(&mut library, &alone);
+    // Five beta-steps for making the list of one.
+    let (alone, layer) =
+        (beta_steps(&library, alone.term().term()), beta_steps(&library, layer.term().term()));
+    assert_eq!(alone, layer + 5);
 }

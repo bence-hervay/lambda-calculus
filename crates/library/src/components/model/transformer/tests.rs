@@ -92,6 +92,43 @@ fn the_period_model_is_the_same_with_the_causal_mask() {
 }
 
 #[test]
+fn the_neighbour_sum_adds_the_tokens_on_either_side_of_every_position() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let weights = super::neighbour_sum();
+    for rule in SelectionRule::ALL {
+        let store = library.store_mut();
+        let model = components
+            .model
+            .transformer
+            .forward::<DEMONSTRATION_SCALE, 4, 4, 20, 4, 16>(rule)
+            .apply_to(DEMONSTRATION_SCALE as u64, store)
+            .apply_to(weights.clone(), store);
+        for input in Demonstration::inputs() {
+            let expected = super::neighbour_sum_task(&input);
+            assert_eq!(weights.forward::<DEMONSTRATION_SCALE>(rule, &input), expected);
+            let applied = model.apply_to(input.clone(), library.store_mut());
+            assert_eq!(applied.reference(), Ok(&expected), "{rule}, {input:?}");
+            assert_agrees(&mut library, &applied);
+        }
+    }
+    assert_eq!(super::neighbour_sum_task(&tokens([1, 2, 3, 3])), tokens([1, 0, 1, 0]));
+}
+
+#[test]
+fn without_either_head_the_neighbour_sum_outputs_token_0_everywhere() {
+    // Without a head, the block it writes stays empty, no hidden unit
+    // fires, and every position outputs token 0.
+    for kept in 0..2 {
+        let mut weights = super::neighbour_sum();
+        weights.blocks[0].heads.remove(1 - kept);
+        for input in Demonstration::inputs() {
+            let output = weights.forward::<DEMONSTRATION_SCALE>(SelectionRule::Hard, &input);
+            assert_eq!(output, tokens([0; 4]), "head {kept} kept, {input:?}");
+        }
+    }
+}
+
+#[test]
 fn the_tasks_mean_what_their_names_say() {
     let input = tokens([2, 0, 3, 3]);
     assert_eq!(Demonstration::Reversal.task(&input), tokens([3, 3, 0, 2]));
