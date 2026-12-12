@@ -28,8 +28,8 @@ fixed_to_integer_rounded = λs x. integer_shift_right_rounded x s
 -- to bring it back. The same rescaling brings back a sum of such products,
 -- which a dot product can add up exactly and round once.
 fixed_rescale_rounded  = λs i. integer_shift_right_rounded i s
-fixed_multiply_rounded = λs a b. integer_shift_right_rounded (integer_multiply a b) s
-fixed_multiply_floored = λs a b. integer_shift_right_floored (integer_multiply a b) s
+fixed_multiply_rounded = λs a. (λm b. integer_shift_right_rounded (m b) s) (integer_multiply a)
+fixed_multiply_floored = λs a. (λm b. integer_shift_right_floored (m b) s) (integer_multiply a)
 
 -- a / b at scale s is a · 2^s / b as integers. Dividing by zero gives zero,
 -- as it does for the integers.

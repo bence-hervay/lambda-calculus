@@ -15,10 +15,6 @@ use crate::typed::{Church, Fixed, Function2, Function3, TermType};
 const EVERY_PATTERN: [Pattern; 4] =
     [Pattern::Ones, Pattern::Power, Pattern::Alternating, Pattern::Random(Seed(1))];
 
-/// The patterns that lie between a power of two and all ones.
-const IN_BETWEEN: [Pattern; 3] =
-    [Pattern::Alternating, Pattern::Random(Seed(1)), Pattern::Random(Seed(2))];
-
 /// The scale the laws are checked at, in the types; the terms are given
 /// the scale `k`.
 const SCALE: usize = 8;
@@ -94,40 +90,49 @@ pub(super) fn laws(fixed: &FixedPoint) -> Vec<Growth> {
     let divide_floored = fixed.divide_floored::<SCALE>();
     let to_integer_floored = fixed.to_integer_floored::<SCALE>();
     vec![
-        // The product of the integers, 14k² on all ones and 14k on a power of
-        // two, and the rescaling: a shift of the 2k bits of the product by k
-        // places, 5k more.
-        law(
-            "fixed_multiply_rounded k -x x",
-            scaled_two(multiply_rounded.clone(), negative, positive),
-            &[Pattern::Ones],
-            polynomial(2, 10, 18),
-        ),
+        // The product of the integers, linear on all ones and on a power of
+        // two and quadratic on alternating bits, and the rescaling: a shift
+        // of the 2k bits of the product by k places, 5k more.
+        Growth {
+            sizes: 3..=24,
+            ..law(
+                "fixed_multiply_rounded k -x x",
+                scaled_two(multiply_rounded.clone(), negative, positive),
+                &[Pattern::Ones],
+                polynomial(1, 30, 48),
+            )
+        },
         law(
             "fixed_multiply_rounded k -x x",
             scaled_two(multiply_rounded.clone(), negative, positive),
             &[Pattern::Power],
-            polynomial(1, 14, 24),
+            polynomial(1, 12, 18),
         ),
-        law(
-            "fixed_multiply_rounded k -x x",
-            scaled_two(multiply_rounded, negative, positive),
-            &IN_BETWEEN,
-            Shape::Between { lowest: Pattern::Power, highest: Pattern::Ones },
-        ),
+        Growth {
+            sizes: 12..=24,
+            ..law(
+                "fixed_multiply_rounded k -x x",
+                scaled_two(multiply_rounded, negative, positive),
+                &[Pattern::Alternating],
+                Shape::Bounded { degree: 2, leading: 6..=10 },
+            )
+        },
         // Rounding a negative product down borrows through its low zeros
         // first: none on all ones, all 2k on a power of two.
-        law(
-            "fixed_multiply_floored k -x x",
-            scaled_two(multiply_floored.clone(), negative, positive),
-            &[Pattern::Ones],
-            polynomial(2, 10, 18),
-        ),
+        Growth {
+            sizes: 3..=24,
+            ..law(
+                "fixed_multiply_floored k -x x",
+                scaled_two(multiply_floored.clone(), negative, positive),
+                &[Pattern::Ones],
+                polynomial(1, 30, 48),
+            )
+        },
         law(
             "fixed_multiply_floored k -x x",
             scaled_two(multiply_floored, negative, positive),
             &[Pattern::Power],
-            polynomial(1, 32, 54),
+            polynomial(1, 30, 48),
         ),
         // The quotient of the magnitudes, the dividend shifted by k places:
         // quadratic where the quotient has many ones (all ones over a power

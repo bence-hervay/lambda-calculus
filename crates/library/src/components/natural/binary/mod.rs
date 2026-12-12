@@ -2,11 +2,17 @@
 //!
 //! A binary numeral has one constructor per bit, so its size is the
 //! logarithm of the number, and so is the cost of adding, comparing or
-//! decrementing; multiplication by shift-and-add is quadratic in the number
-//! of bits. Walking the bits takes explicit recursion, so most of these
-//! components are built with [`fix`](crate::components::recursion) and have no normal
-//! form on their own. See [`cost`](crate::cost) for measurements against
-//! the Church numerals.
+//! decrementing. Multiplication reads the bits of its first number as
+//! signed digits and costs an addition or a subtraction of the second for
+//! each that is not zero, about a third of the bits: quadratic in the
+//! number of bits, but linear in a run of ones. It reads the first number
+//! before it asks for the second, so `binary_multiply a`, kept and applied
+//! to many numbers, reads `a` once; and the shorter or sparser number is
+//! the cheaper one to put first. Walking the bits takes explicit
+//! recursion, so most of these components are built with
+//! [`fix`](crate::components::recursion) and have no normal form on their
+//! own. See [`cost`](crate::cost) for measurements against the Church
+//! numerals.
 //!
 //! Every operation returns a canonical numeral (no leading zero bits) when
 //! given canonical ones; the strict decoder of

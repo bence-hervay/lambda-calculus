@@ -30,8 +30,8 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `binary_equal x (x + 1)` | power(k) | 2 to 24 | 13 | 32 | 5 | 0 |
 | `binary_equal x (x + 1)` | alternating(k) | 2 to 24 | 13 | 32 | 5 | 0 |
 | `binary_equal x (x + 1)` | random(k, seed 1) | 2 to 24 | 13 | 32 | 5 | 0 |
-| `binary_multiply x x` | ones(k) | 2 to 24 | 14k² + 20k + 7 | 29k² + 54k + 23 | 3k² + 4k + 10 | 0 |
-| `binary_multiply x x` | power(k) | 2 to 24 | 14k + 21 | 38k + 49 | 2k + 11 | 0 |
+| `binary_multiply x x` | ones(k) | 3 to 24 | 34k + 54 | 84k + 124 | 10k + 16 | 0 |
+| `binary_multiply x x` | power(k) | 2 to 24 | 10k + 12 | 31k + 26 | 3k + 3 | 0 |
 | `binary_subtract x x` | ones(k) | 2 to 24 | 22k + 19 | 47k + 49 | 6k + 8 | 0 |
 | `binary_subtract x x` | power(k) | 2 to 24 | 22k + 19 | 47k + 49 | 6k + 8 | 0 |
 | `binary_subtract x x` | alternating(k) | 2 to 24 | 22k + 19 | 47k + 49 | 6k + 8 | 0 |
@@ -44,8 +44,8 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `binary_divide x(2k) x(k)` | power(k) | 2 to 16 | 78k + 67 | 170k + 163 | 15k + 22 | 0 |
 | `binary_quotient x 1` | ones(k) | 2 to 24 | 57k + 42 | 126k + 100 | 13k + 18 | 0 |
 | `binary_quotient x 1` | power(k) | 2 to 24 | 43k + 60 | 95k + 140 | 7k + 24 | 0 |
-| `binary_power 1 x` | ones(k) | 2 to 24 | 61k + 17 | 131k + 49 | 13k + 10 | 0 |
-| `binary_power 1 x` | power(k) | 2 to 24 | 35k + 43 | 75k + 105 | 7k + 16 | 0 |
+| `binary_power 1 x` | ones(k) | 2 to 24 | 47k + 11 | 101k + 34 | 7k + 6 | 0 |
+| `binary_power 1 x` | power(k) | 2 to 24 | 28k + 30 | 60k + 75 | 4k + 9 | 0 |
 | `binary_minimum x x` | ones(k) | 2 to 24 | 13k + 22 | 31k + 54 | 2k + 7 | 0 |
 | `binary_minimum x x` | power(k) | 2 to 24 | 13k + 22 | 31k + 54 | 2k + 7 | 0 |
 | `binary_minimum x x` | alternating(k) | 2 to 24 | 13k + 22 | 31k + 54 | 2k + 7 | 0 |
@@ -87,15 +87,15 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `vector_dot_with same same true x x` | alternating(k) | 2 to 24 | 24k + 10 | 53k + 28 | 7k + 6 | 0 |
 | `vector_dot_with same same true x x` | random(k, seed 1) | 2 to 24 | 24k + 10 | 53k + 28 | 7k + 6 | 0 |
 | `vector_argmax_with before x` | ones(k) | 2 to 24 | 16k + 1 | 34k + 7 | 4k | 0 |
-| `binary_vector_dot x x (2 entries)` | ones(k) | 2 to 16 | 28k² + 66k + 58 | 58k² + 153k + 139 | 6k² + 13k + 25 | 0 |
+| `binary_vector_dot x x (2 entries)` | ones(k) | 3 to 16 | 94k + 157 | 213k + 354 | 25k + 40 | 0 |
 | `binary_vector_argmax x (4 entries)` | ones(k) | 2 to 16 | 35k + 99 | 71k + 219 | 4k + 25 | 0 |
 | `binary_vector_argmax x (4 entries)` | alternating(k) | 2 to 16 | 35k + 99 | - | 4k + 25 | 0 |
 | `binary_vector_argmax x (4 entries)` | random(k, seed 1) | 2 to 16 | 35k + 99 | - | 4k + 25 | 0 |
-| `integer_vector_dot x x (2 entries)` | ones(k) | 2 to 16 | 28k² + 66k + 89 | 58k² + 153k + 207 | 6k² + 13k + 25 | 0 |
+| `integer_vector_dot x x (2 entries)` | ones(k) | 3 to 16 | 94k + 190 | 213k + 428 | 25k + 42 | 0 |
 | `integer_vector_argmax x (4 entries)` | ones(k) | 2 to 16 | 13k + 113 | 27k + 245 | 2k + 26 | 0 |
 | `integer_vector_argmax x (4 entries)` | alternating(k) | 2 to 16 | 13k + 113 | 27k + 245 | 2k + 26 | 0 |
 | `integer_vector_argmax x (4 entries)` | random(k, seed 1) | 2 to 16 | 13k + 113 | 27k + 245 | 2k + 26 | 0 |
-| `fixed_vector_dot k x x (2 entries)` | ones(k) | 3 to 16 | 28k² + 71k + 128 | 58k² + 160k + 290 | 6k² + 14k + 30 | 0 |
+| `fixed_vector_dot k x x (2 entries)` | ones(k) | 3 to 16 | 99k + 229 | 220k + 511 | 26k + 47 | 0 |
 | `fixed_vector_positive_part x` | ones(k) | 2 to 24 | 15k + 7 | 41k + 27 | 3k + 4 | 0 |
 | `fixed_vector_positive_part x` | alternating(k) | 2 to 24 | 15k + 7 | - | 3k + 4 | 0 |
 | `fixed_vector_positive_part x` | random(k, seed 1) | 2 to 24 | 15k + 7 | - | 3k + 4 | 0 |
@@ -117,12 +117,12 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `matrix_multiply_with same same true x x` | ones(k) | 2 to 9 | 22k³ + 25k² + 28k + 26 | 48k³ + 60k² + 69k + 66 | 6k³ + 4k² + 9k + 13 | 0 |
 | `matrix_multiply_with same same true x x` | alternating(k) | 2 to 9 | 22k³ + 25k² + 28k + 26 | 48k³ + 60k² + 69k + 66 | 6k³ + 4k² + 9k + 13 | 0 |
 | `matrix_multiply_with same same true x x` | random(k, seed 1) | 2 to 9 | 22k³ + 25k² + 28k + 26 | 48k³ + 60k² + 69k + 66 | 6k³ + 4k² + 9k + 13 | 0 |
-| `binary_matrix_apply x v (2 × 2)` | ones(k) | 2 to 16 | 56k² + 126k + 129 | 116k² + 291k + 306 | 12k² + 23k + 43 | 0 |
-| `binary_matrix_multiply x x (2 × 2)` | ones(k) | 2 to 16 | 112k² + 246k + 322 | 232k² + 567k + 752 | 24k² + 43k + 91 | 0 |
-| `integer_matrix_apply x v (2 × 2)` | ones(k) | 2 to 16 | 56k² + 126k + 191 | 116k² + 291k + 442 | 12k² + 23k + 43 | 0 |
-| `integer_matrix_multiply x x (2 × 2)` | ones(k) | 2 to 16 | 112k² + 246k + 446 | 232k² + 567k + 1024 | 24k² + 43k + 91 | 0 |
-| `fixed_matrix_apply k x v (2 × 2)` | ones(k) | 3 to 16 | 56k² + 136k + 285 | 116k² + 305k + 643 | 12k² + 25k + 56 | 0 |
-| `fixed_matrix_multiply k x x (2 × 2)` | ones(k) | 3 to 16 | 112k² + 266k + 651 | 232k² + 595k + 1462 | 24k² + 47k + 119 | 0 |
+| `binary_matrix_apply x v (2 × 2)` | ones(k) | 3 to 16 | 178k + 396 | 401k + 887 | 45k + 84 | 0 |
+| `binary_matrix_multiply x x (2 × 2)` | ones(k) | 3 to 16 | 298k + 720 | 673k + 1619 | 77k + 148 | 0 |
+| `integer_matrix_apply x v (2 × 2)` | ones(k) | 3 to 16 | 178k + 462 | 401k + 1035 | 45k + 88 | 0 |
+| `integer_matrix_multiply x x (2 × 2)` | ones(k) | 3 to 16 | 298k + 828 | 673k + 1863 | 77k + 152 | 0 |
+| `fixed_matrix_apply k x v (2 × 2)` | ones(k) | 3 to 16 | 188k + 557 | 415k + 1239 | 47k + 102 | 0 |
+| `fixed_matrix_multiply k x x (2 × 2)` | ones(k) | 3 to 16 | 318k + 1033 | 701k + 2301 | 81k + 180 | 0 |
 | `trie_get x (trie_constant true)` | ones(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
 | `trie_get x (trie_constant true)` | power(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
 | `trie_get x (trie_constant true)` | alternating(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
@@ -159,8 +159,8 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `integer_difference x x` | power(k) | 2 to 24 | 23k + 23 | 49k + 57 | 7k + 10 | 0 |
 | `integer_difference x x` | alternating(k) | 2 to 24 | 23k + 23 | 49k + 57 | 7k + 10 | 0 |
 | `integer_difference x x` | random(k, seed 1) | 2 to 24 | 23k + 23 | 49k + 57 | 7k + 10 | 0 |
-| `integer_multiply -x x` | ones(k) | 2 to 24 | 14k² + 20k + 18 | 29k² + 54k + 50 | 3k² + 4k + 11 | 0 |
-| `integer_multiply -x x` | power(k) | 2 to 24 | 14k + 32 | 38k + 76 | 2k + 12 | 0 |
+| `integer_multiply -x x` | ones(k) | 3 to 24 | 34k + 66 | 84k + 154 | 10k + 18 | 0 |
+| `integer_multiply -x x` | power(k) | 2 to 24 | 10k + 24 | 31k + 56 | 3k + 5 | 0 |
 | `integer_compare -x -x` | ones(k) | 2 to 24 | 13k + 22 | 27k + 53 | 2k + 7 | 0 |
 | `integer_compare -x -x` | power(k) | 2 to 24 | 13k + 22 | 27k + 53 | 2k + 7 | 0 |
 | `integer_compare -x -x` | alternating(k) | 2 to 24 | 13k + 22 | 27k + 53 | 2k + 7 | 0 |
@@ -199,10 +199,10 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `integer_shift_right_rounded -x k` | random(k, seed 1) | 2 to 24 | 5k + 44 | 11k + 108 | k + 9 | 0 |
 | `integer_shift_right_floored -x k` | ones(k) | 2 to 24 | 5k + 31 | 11k + 80 | k + 8 | 0 |
 | `integer_shift_right_floored -x k` | power(k) | 2 to 24 | 13k + 20 | 29k + 56 | 3k + 6 | 0 |
-| `fixed_multiply_rounded k -x x` | ones(k) | 2 to 24 | 14k² + 25k + 55 | 29k² + 61k + 129 | 3k² + 5k + 16 | 0 |
-| `fixed_multiply_rounded k -x x` | power(k) | 2 to 24 | 19k + 72 | 45k + 162 | 3k + 19 | 0 |
-| `fixed_multiply_floored k -x x` | ones(k) | 2 to 24 | 14k² + 25k + 50 | 29k² + 61k + 119 | 3k² + 5k + 17 | 0 |
-| `fixed_multiply_floored k -x x` | power(k) | 2 to 24 | 43k + 32 | 99k + 74 | 9k + 12 | 0 |
+| `fixed_multiply_rounded k -x x` | ones(k) | 3 to 24 | 39k + 104 | 91k + 236 | 11k + 24 | 0 |
+| `fixed_multiply_rounded k -x x` | power(k) | 2 to 24 | 15k + 65 | 38k + 145 | 4k + 13 | 0 |
+| `fixed_multiply_floored k -x x` | ones(k) | 3 to 24 | 39k + 96 | 91k + 219 | 11k + 23 | 0 |
+| `fixed_multiply_floored k -x x` | power(k) | 2 to 24 | 39k + 25 | 92k + 57 | 10k + 6 | 0 |
 | `fixed_divide_rounded k -ones(k) x` | power(k) | 2 to 24 | (39k² + 113k + 318) / 2 | 41k² + 127k + 357 | 5k² + 12k + 37 | 0 |
 | `fixed_divide_rounded k -ones(k) x` | ones(k) | 2 to 24 | 79k + 156 | 173k + 352 | 16k + 38 | 0 |
 | `fixed_divide_floored k -ones(k) x` | power(k) | 2 to 24 | (39k² + 113k + 232) / 2 | 41k² + 127k + 263 | 5k² + 12k + 28 | 0 |

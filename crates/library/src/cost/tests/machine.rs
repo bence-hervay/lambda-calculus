@@ -95,6 +95,9 @@ fn the_machine_takes_the_normal_order_steps_where_nothing_is_duplicated() {
         (Operation::Predecessor, Numerals::Binary, 256),
         (Operation::Add, Numerals::Binary, 255),
         (Operation::Compare, Numerals::Binary, 255),
+        // A run of ones is one subtraction and one addition, and the
+        // multiplier hands every number to one of them only.
+        (Operation::Multiply, Numerals::Binary, 255),
     ] {
         let cost = bench.both(operation, numerals, number);
         let normal_order = cost.normal_order.measured().expect("the workload is small");
@@ -114,7 +117,7 @@ fn the_crossovers_quoted_in_the_documentation_are_found() {
         (Operation::Successor, 1_023, BinaryWins::NotYet, BinaryWins::From(64)),
         (Operation::Predecessor, 1_023, BinaryWins::From(17), BinaryWins::From(9)),
         (Operation::Add, 1_023, BinaryWins::NotYet, BinaryWins::From(76)),
-        (Operation::Multiply, 255, BinaryWins::NotYet, BinaryWins::From(16)),
+        (Operation::Multiply, 255, BinaryWins::NotYet, BinaryWins::From(15)),
         (Operation::Compare, 63, BinaryWins::From(3), BinaryWins::From(3)),
         (Operation::Equal, 63, BinaryWins::From(0), BinaryWins::From(0)),
         (Operation::Factorial, 6, BinaryWins::From(3), BinaryWins::From(3)),

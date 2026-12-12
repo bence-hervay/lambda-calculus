@@ -1,11 +1,15 @@
 //! How the costs of the binary numerals grow with the number of bits.
 
 use lambda_reduce::MachineOptions;
+use lambda_term::Index;
 
 use super::BinaryNumerals;
 use crate::cost::law::{Growth, Input, Law, Pattern, Seed, Shape, SharingPair, Unit, Workload};
 use crate::library::Library;
+use crate::number::Natural;
+use crate::reference::Specified;
 use crate::typed::number::{Binary, Church};
+use crate::typed::{Function2, List};
 
 /// Every input pattern on which an operation that walks the bits once
 /// costs the same.
@@ -17,6 +21,7 @@ const EVERY_PATTERN: [Pattern; 4] =
 pub(super) fn laws(binary: &BinaryNumerals) -> Vec<Law> {
     let mut laws: Vec<Law> = growth(binary).into_iter().map(Law::from).collect();
     laws.push(Law::Sharing(constructor_applied_to_the_rest()));
+    laws.push(Law::Sharing(multiplier_kept()));
     laws
 }
 
@@ -60,6 +65,64 @@ fn constructor_applied_to_the_rest() -> SharingPair {
         unit: Unit::BetaSteps,
         machine: MachineOptions::DEFAULT,
         at_least_percent: 2_000,
+    }
+}
+
+/// How many products of random pairs a law takes together.
+const RANDOM_PAIRS: u64 = 16;
+
+/// `λf. f (multiply x₁ y₁) … (multiply x₁₆ y₁₆)`, every product of which
+/// normalising computes, of [`RANDOM_PAIRS`] pairs of numbers of the
+/// input's size. The numbers are drawn from seeds of their own that follow
+/// the input's, so that the cost is that of typical products and not of
+/// the digits of one number; for an input of a fixed pattern every number
+/// is the input.
+fn random_products(multiply: Specified<Function2<Binary, Binary, Binary>>) -> Workload {
+    Workload::new(move |library, input| {
+        let number = |index: u64| match input.pattern {
+            Pattern::Random(Seed(seed)) => {
+                Pattern::Random(Seed(seed * 2 * RANDOM_PAIRS + index)).natural(input.size)
+            }
+            Pattern::Ones | Pattern::Power | Pattern::Alternating => input.natural(),
+        };
+        let store = library.store_mut();
+        let mut body = store.var(Index::ZERO);
+        for pair in 0..RANDOM_PAIRS {
+            let product = multiply
+                .apply_to(number(2 * pair), store)
+                .apply_to(number(2 * pair + 1), store)
+                .term()
+                .term();
+            body = store.app(body, product);
+        }
+        store.abs(body)
+    })
+}
+
+/// The rule the multiplication is written for: `binary_multiply a`, kept
+/// and applied to many numbers, reads the digits of `a` once. Applied
+/// afresh to `a` for every number, under the binder of the number, it
+/// reads them again for every one, which for a factor of 24 ones and
+/// eight small numbers costs more than half as much again.
+fn multiplier_kept() -> SharingPair {
+    let products_with = |function: &'static str| {
+        Workload::new(move |library: &mut Library, input: Input| {
+            let function =
+                library.parse(function).expect("the group and the list group are defined");
+            let factor = library.encode::<Binary>(&input.natural()).term();
+            let numbers: Vec<Natural> = (1..=8).map(Natural::from).collect();
+            let numbers = library.encode::<List<Binary>>(&numbers).term();
+            library.store_mut().app_many(function, [factor, numbers])
+        })
+    };
+    SharingPair {
+        rule: "what does not depend on a binder is computed outside it".into(),
+        unshared: products_with("λa l. map (λb. binary_multiply a b) l"),
+        shared: products_with("λa l. map (binary_multiply a) l"),
+        input: Input { size: 24, pattern: Pattern::Ones },
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
+        at_least_percent: 160,
     }
 }
 
@@ -116,18 +179,22 @@ fn growth(binary: &BinaryNumerals) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 0, leading: 9..=17 },
         },
-        // Shift and add: one addition of the whole number per one bit, so
-        // squaring k ones is quadratic …
+        // The bits of the first number are read as signed digits, and every
+        // digit that is not zero costs an addition or a subtraction of the
+        // second. A run of ones is one subtraction and one addition, so
+        // squaring k ones is linear, where shift and add, an addition for
+        // every one bit, took 14k² + 20k + 7 …
         Growth {
             name: "binary_multiply x x".into(),
             workload: Workload::diagonal(binary.multiply()),
             patterns: vec![Pattern::Ones],
-            sizes: 2..=24,
+            sizes: 3..=24,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 2, leading: 10..=18 },
+            shape: Shape::Polynomial { degree: 1, leading: 26..=42 },
         },
-        // … and squaring a power of two, with a single one bit, is linear.
+        // … a power of two, a single digit, costs the walk over its bits,
+        // where shift and add took 14k + 21 …
         Growth {
             name: "binary_multiply x x".into(),
             workload: Workload::diagonal(binary.multiply()),
@@ -135,21 +202,34 @@ fn growth(binary: &BinaryNumerals) -> Vec<Growth> {
             sizes: 2..=24,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 10..=18 },
+            shape: Shape::Polynomial { degree: 1, leading: 8..=12 },
         },
-        // Every other number lies in between.
+        // … alternating bits have as many digits as there can be, half the
+        // bits, and cost a quadratic number, as they did by shift and add.
+        // Below twelve bits the walk still shows …
         Growth {
             name: "binary_multiply x x".into(),
             workload: Workload::diagonal(binary.multiply()),
-            patterns: vec![
-                Pattern::Alternating,
-                Pattern::Random(Seed(1)),
-                Pattern::Random(Seed(2)),
-            ],
-            sizes: 1..=24,
+            patterns: vec![Pattern::Alternating],
+            sizes: 12..=24,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Between { lowest: Pattern::Power, highest: Pattern::Ones },
+            shape: Shape::Bounded { degree: 2, leading: 6..=10 },
+        },
+        // … and random numbers have about a third of their bits as digits.
+        // What one product costs depends on the runs of one number, so the
+        // law takes sixteen of random pairs together: 4.7k² to 5.8k² each
+        // (5.5k² to 6.7k² on the machine that shares no closed subterm),
+        // where shift and add took 7.0k² to 8.0k², above the band at every
+        // size.
+        Growth {
+            name: "binary_multiply x y (16 random pairs)".into(),
+            workload: random_products(binary.multiply()),
+            patterns: vec![Pattern::Random(Seed(1)), Pattern::Random(Seed(2))],
+            sizes: 16..=32,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Bounded { degree: 2, leading: 64..=108 },
         },
     ]
 }

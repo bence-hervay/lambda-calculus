@@ -31,7 +31,7 @@ mod polynomials {
         assert_eq!(fit(3, &[27, 64, 125, 216, 343, 512]), "k³");
         assert_eq!(fit(0, &[0, 1, 16, 81, 256, 625, 1296]), "k^4");
         assert_eq!(fit(1, &[2, 3, 5, 6, 8, 9, 11]), "none", "a staircase is no polynomial");
-        // 14k² + 20k + 7, the beta-steps of squaring k ones.
+        // 14k² + 20k + 7, the beta-steps of squaring k ones by shift and add.
         let values: Vec<u64> = (2..=8).map(|k| 14 * k * k + 20 * k + 7).collect();
         let found = Polynomial::fit(2, &values).unwrap();
         assert_eq!((found.degree(), found.leading()), (2, (14, 1)));
@@ -522,7 +522,7 @@ mod sharing {
             rule: "a repeated open subterm is computed once only when it is bound".into(),
             unshared: applied("square_twice"),
             shared: applied("square_bound"),
-            input: Input { size: 16, pattern: Pattern::Ones },
+            input: Input { size: 24, pattern: Pattern::Alternating },
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
             at_least_percent,

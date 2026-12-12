@@ -104,8 +104,10 @@
 //!
 //! **Binary numerals** pay per bit. The successor and the predecessor take
 //! 8 beta-steps per bit, comparison 13 and addition 16, so that doubling the
-//! length of a number doubles their cost; shift-and-add multiplication is
-//! quadratic in the length and grows about fourfold.
+//! length of a number doubles their cost. Multiplication costs an addition
+//! or a subtraction for every signed digit of the first number, of which
+//! there are about a third of its bits: it is quadratic in the length and
+//! grows about fourfold, but linear in a run of ones.
 //!
 //! From which `n` on the binary numerals are cheaper, as found by
 //! [`crossover`] among the numbers it checks:
@@ -115,7 +117,7 @@
 //! | `n + 1`         | never (Church: 3)     | `n ≥ 64`           |
 //! | `n - 1`         | `n ≥ 17`              | `n ≥ 9`            |
 //! | `n + n`         | never (Church: 6)     | `n ≥ 76`           |
-//! | `n × n`         | between 1024 and 2048 | `n ≥ 16`           |
+//! | `n × n`         | between 923 and 1024  | `n ≥ 15`           |
 //! | `compare n n`   | `n ≥ 3`               | `n ≥ 3`            |
 //! | `n = n`         | every `n`             | every `n`          |
 //! | `n!`            | `n ≥ 3`               | `n ≥ 3`            |

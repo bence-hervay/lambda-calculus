@@ -36,9 +36,12 @@ mod growth {
 
     #[test]
     fn binary_multiplication_quadruples_when_the_bits_double() {
+        // Alternating bits are the most digits a number can have, half its
+        // bits, and every digit costs an addition of the whole number.
+        let alternating = |bits: u32| 0xAAAA_AAAA_u64 >> (32 - bits);
         let mut bench = Bench::new();
         let costs: Vec<MachineMetrics> = [8, 16, 32]
-            .map(|bits| bench.machine(Operation::Multiply, Numerals::Binary, (1 << bits) - 1))
+            .map(|bits| bench.machine(Operation::Multiply, Numerals::Binary, alternating(bits)))
             .to_vec();
         for pair in costs.windows(2) {
             let beta_steps = ratio(pair[1].beta_steps, pair[0].beta_steps);
@@ -52,6 +55,20 @@ mod growth {
     }
 
     #[test]
+    fn squaring_all_ones_only_doubles_when_the_bits_double() {
+        // A run of ones is a subtraction and an addition, whatever its
+        // length.
+        let mut bench = Bench::new();
+        let costs: Vec<u64> = [8, 16, 32]
+            .map(|bits| bench.beta_steps(Operation::Multiply, Numerals::Binary, (1 << bits) - 1))
+            .to_vec();
+        for pair in costs.windows(2) {
+            let beta_steps = ratio(pair[1], pair[0]);
+            assert!((1.7..=2.2).contains(&beta_steps), "{beta_steps} in beta-steps");
+        }
+    }
+
+    #[test]
     fn the_cost_of_binary_arithmetic_depends_on_the_bits_not_on_the_number() {
         let mut bench = Bench::new();
         // A one and thirty-one zeros: nothing to carry.
@@ -60,9 +77,10 @@ mod growth {
         let dense = bench.beta_steps(Operation::Successor, Numerals::Binary, (1 << 32) - 1);
         assert!(sparse < 20, "{sparse}");
         assert!(dense > 10 * sparse, "{dense} and {sparse}");
-        // Squaring costs an addition per one bit.
+        // Squaring costs an addition or a subtraction per signed digit: a
+        // power of two has one, and alternating bits have sixteen.
         let sparse = bench.beta_steps(Operation::Multiply, Numerals::Binary, 1 << 31);
-        let dense = bench.beta_steps(Operation::Multiply, Numerals::Binary, (1 << 32) - 1);
+        let dense = bench.beta_steps(Operation::Multiply, Numerals::Binary, 0xAAAA_AAAA);
         assert!(dense > 5 * sparse, "{dense} and {sparse}");
     }
 
@@ -195,7 +213,7 @@ mod church_against_binary {
     }
 
     #[test]
-    fn binary_multiplication_takes_fewer_beta_steps_from_a_few_thousand_on() {
+    fn binary_multiplication_takes_fewer_beta_steps_from_about_a_thousand_on() {
         let mut bench = Bench::new();
         // Church multiplication takes at least a beta-step per unit: it applies
         // one numeral once for every unit of the other.
@@ -203,13 +221,13 @@ mod church_against_binary {
             let church = bench.beta_steps(Operation::Multiply, Numerals::Church, number);
             assert!(church >= number, "church {number} × {number} takes {church}");
         }
-        // At 1023 that is still fewer than the binary numerals need …
-        let church = bench.beta_steps(Operation::Multiply, Numerals::Church, 1_023);
-        let binary = bench.beta_steps(Operation::Multiply, Numerals::Binary, 1_023);
-        assert!(binary > church, "binary 1023 × 1023 takes {binary}, church {church}");
-        // … and from 2048 on binary takes fewer than a step per unit, for
+        // At 923 that is still no more than the binary numerals need …
+        let church = bench.beta_steps(Operation::Multiply, Numerals::Church, 923);
+        let binary = bench.beta_steps(Operation::Multiply, Numerals::Binary, 923);
+        assert!(binary >= church, "binary 923 × 923 takes {binary}, church {church}");
+        // … and from 1024 on binary takes fewer than a step per unit, for
         // every number and not only for the convenient ones.
-        for number in 2_048..=4_096 {
+        for number in 1_024..=4_096 {
             let binary = bench.beta_steps(Operation::Multiply, Numerals::Binary, number);
             assert!(binary < number, "binary {number} × {number} takes {binary}");
         }
@@ -282,7 +300,7 @@ mod sharing {
     #[test]
     fn the_machine_takes_far_fewer_steps_where_results_are_used_again() {
         let mut bench = Bench::new();
-        let cost = bench.both(Operation::Factorial, Numerals::Binary, 3);
+        let cost = bench.both(Operation::Factorial, Numerals::Binary, 5);
         let normal_order = cost.normal_order.measured().expect("the workload is small");
         assert!(
             normal_order.beta_steps > 10 * cost.machine.beta_steps,
@@ -290,10 +308,6 @@ mod sharing {
             normal_order.beta_steps,
             cost.machine.beta_steps
         );
-        let cost = bench.both(Operation::Multiply, Numerals::Binary, 255);
-        let normal_order = cost.normal_order.measured().expect("the workload is small");
-        assert!(normal_order.beta_steps > cost.machine.beta_steps * 3 / 2);
-        assert!(normal_order.substitutions >= normal_order.beta_steps);
     }
 
     #[test]

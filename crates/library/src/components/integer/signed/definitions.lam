@@ -85,11 +85,14 @@ integer_predecessor = λi.
     (λa. integer_from_natural (binary_predecessor a))
     (λa. _negative (binary_successor a))
 
--- The product of the magnitudes, with the sign the two signs give.
-integer_multiply = λi j.
-  i integer_zero
-    (λa. j integer_zero (λb. _positive (binary_multiply a b)) (λb. _negative (binary_multiply a b)))
-    (λa. j integer_zero (λb. _negative (binary_multiply a b)) (λb. _positive (binary_multiply a b)))
+-- The product of the magnitudes, with the sign the two signs give. The
+-- first number is taken apart before the second is asked for, so that
+-- integer_multiply i, kept, is a multiplier by i that has read i once
+-- (see binary_multiply).
+integer_multiply = λi.
+  i (λj. integer_zero)
+    (λa. (λm j. j integer_zero (λb. _positive (m b)) (λb. _negative (m b))) (binary_multiply a))
+    (λa. (λm j. j integer_zero (λb. _negative (m b)) (λb. _positive (m b))) (binary_multiply a))
 
 -- Different signs decide at once; two negative numbers compare as their
 -- magnitudes the other way round.

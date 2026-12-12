@@ -44,11 +44,22 @@
 //! [vectors](super::vector), and the `church_`, `binary_` and `integer_`
 //! forms apply them to the operations of a number system.
 //!
+//! The binary and integer forms first turn every entry of the left matrix
+//! into the multiplication by it. Their multiplications read the first
+//! number before they ask for the second, so `integer_matrix_apply m`,
+//! kept and applied to many vectors, as a layer of a model applies its
+//! weights to every position, reads every entry of `m` once and not once
+//! a vector: a layer of eight positions of width eight with entries of
+//! four or seven bits takes a tenth fewer steps for it. The `_with` forms
+//! and the Church ones do not, since a multiplication that does nothing
+//! until it has both numbers would gain nothing for the few steps an
+//! entry the multipliers cost.
+//!
 //! The `fixed_` forms take the scale `s` first and are the integer forms
 //! with every entry rescaled once, by a map over the result: each entry is
 //! the exact dot product of its row and column rounded, which by design is
 //! not the sum of rounded products. At the scale `k`, on the entries of
-//! the laws, that is `10k + 94` beta-steps more than the integer form for
+//! the laws, that is `10k + 95` beta-steps more than the integer form for
 //! a `2 × 2` matrix times a vector and `20k + 205` for the product of two:
 //! the rescales, and from 6 to 16 steps an entry for the map.
 //!
@@ -58,7 +69,7 @@
 //! a vector `10n² + 17n + 19` with `n²` multiplications and additions, and
 //! a product `10n³ + 25n² + 28n + 26` with `n³` of each. The time goes to
 //! the entries: with binary numerals of eight bits a multiplication alone
-//! costs some six hundred steps.
+//! costs some five hundred steps.
 //!
 //! What lost: the research's product, `13n³ + 31n² + 30n + 36` steps of
 //! plumbing as it said, hands the operations on at every step of every dot

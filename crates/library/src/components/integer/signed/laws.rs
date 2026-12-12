@@ -14,7 +14,7 @@ use crate::typed::{Church, Function, Function2, Signed, TermType};
 const EVERY_PATTERN: [Pattern; 4] =
     [Pattern::Ones, Pattern::Power, Pattern::Alternating, Pattern::Random(Seed(1))];
 
-/// The patterns that lie between a power of two and all ones.
+/// The patterns that lie between all ones and a power of two.
 const IN_BETWEEN: [Pattern; 3] =
     [Pattern::Alternating, Pattern::Random(Seed(1)), Pattern::Random(Seed(2))];
 
@@ -133,26 +133,33 @@ pub(super) fn laws(integers: &SignedIntegers) -> Vec<Growth> {
             &EVERY_PATTERN,
             polynomial(1, 17, 29),
         ),
-        // The product of the magnitudes: quadratic on all ones, linear on a
-        // power of two, and in between on the rest.
-        law(
-            "integer_multiply -x x",
-            applied(multiply.clone(), negative, positive),
-            &[Pattern::Ones],
-            polynomial(2, 10, 18),
-        ),
+        // The product of the magnitudes, as binary_multiply's laws state
+        // it: linear on all ones and on a power of two, and quadratic on
+        // alternating bits, which have the most digits.
+        Growth {
+            sizes: 3..=24,
+            ..law(
+                "integer_multiply -x x",
+                applied(multiply.clone(), negative, positive),
+                &[Pattern::Ones],
+                polynomial(1, 26, 42),
+            )
+        },
         law(
             "integer_multiply -x x",
             applied(multiply.clone(), negative, positive),
             &[Pattern::Power],
-            polynomial(1, 10, 18),
+            polynomial(1, 8, 12),
         ),
-        law(
-            "integer_multiply -x x",
-            applied(multiply, negative, positive),
-            &IN_BETWEEN,
-            Shape::Between { lowest: Pattern::Power, highest: Pattern::Ones },
-        ),
+        Growth {
+            sizes: 12..=24,
+            ..law(
+                "integer_multiply -x x",
+                applied(multiply, negative, positive),
+                &[Pattern::Alternating],
+                Shape::Bounded { degree: 2, leading: 6..=10 },
+            )
+        },
         // One sign: the magnitudes compared, to the end for equal ones;
         // two signs decide at once.
         law(

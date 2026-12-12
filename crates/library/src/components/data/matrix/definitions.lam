@@ -34,14 +34,37 @@ matrix_multiply_with = λadd multiply zero a b.
     (vector_dot_with add multiply zero)
     (matrix_transpose b)
 
+-- The same two for a multiplication that reads its first operand before
+-- it asks for the second, as the binary and the integer ones do. Every
+-- entry of the left matrix is turned into the multiplication by it once,
+-- before anything else is asked for, and every row of multipliers is
+-- applied entry by entry. The product of m with a vector, kept and applied
+-- to many vectors, then reads every entry of m once and not once a
+-- vector. Where the multiplication does nothing until it has both
+-- operands, as the Church one does, the multipliers would cost a few
+-- steps an entry and save none.
+_matrix_multipliers = λmultiply m. map (map multiply) m
+_matrix_applied_dot = λadd zero. vector_dot_with add (λf x. f x) zero
+
+_matrix_apply_staged_with = λadd multiply zero m.
+    (λdot rows v. map (λrow. dot row v) rows)
+    (_matrix_applied_dot add zero)
+    (_matrix_multipliers multiply m)
+
+_matrix_multiply_staged_with = λadd multiply zero a b.
+    (λdot columns. map (λrow. map (dot row) columns) (_matrix_multipliers multiply a))
+    (_matrix_applied_dot add zero)
+    (matrix_transpose b)
+
 church_matrix_apply    = matrix_apply_with church_add church_multiply church_zero
-binary_matrix_apply    = matrix_apply_with binary_add binary_multiply binary_zero
+binary_matrix_apply    = _matrix_apply_staged_with binary_add binary_multiply binary_zero
 church_matrix_multiply = matrix_multiply_with church_add church_multiply church_zero
-binary_matrix_multiply = matrix_multiply_with binary_add binary_multiply binary_zero
-integer_matrix_apply    = matrix_apply_with integer_add integer_multiply integer_zero
-integer_matrix_multiply = matrix_multiply_with integer_add integer_multiply integer_zero
+binary_matrix_multiply = _matrix_multiply_staged_with binary_add binary_multiply binary_zero
+integer_matrix_apply    = _matrix_apply_staged_with integer_add integer_multiply integer_zero
+integer_matrix_multiply = _matrix_multiply_staged_with integer_add integer_multiply integer_zero
 
 -- Fixed point, at the scale s: every entry is a dot product of integers,
--- rounded once.
-fixed_matrix_apply    = λs m v. map (fixed_rescale_rounded s) (integer_matrix_apply m v)
+-- rounded once. The product with a vector keeps the multipliers of m, as
+-- the integers' does.
+fixed_matrix_apply    = λs m. (λapply v. map (fixed_rescale_rounded s) (apply v)) (integer_matrix_apply m)
 fixed_matrix_multiply = λs a b. matrix_map (fixed_rescale_rounded s) (integer_matrix_multiply a b)

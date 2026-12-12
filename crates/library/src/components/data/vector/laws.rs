@@ -219,10 +219,12 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Between { lowest: Pattern::Ones, highest: Pattern::Power },
         },
-        // Two entries of k bits: two multiplications of k-bit numbers and
+        // Two entries of k ones: two multiplications of k ones, each a
+        // subtraction and an addition (see the laws of binary_multiply), and
         // the sum of their products. With more entries the carries of the
-        // sums of all ones follow no polynomial. The machine that shares
-        // no closed subterm takes 32k².
+        // sums of all ones follow no polynomial. The machine that shares no
+        // closed subterm takes 100k. The law starts at three bits, since
+        // 3 = 11 is multiplied by an addition alone.
         Growth {
             name: "binary_vector_dot x x (2 entries)".into(),
             workload: Workload::new(move |library, input| {
@@ -230,10 +232,10 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
                 applied(library.store_mut(), binary_dot, &[vector, vector])
             }),
             patterns: vec![Pattern::Ones],
-            sizes: 2..=16,
+            sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 2, leading: 21..=35 },
+            shape: Shape::Polynomial { degree: 1, leading: 71..=117 },
         },
         // Three comparisons of k-bit numbers. The machine that shares no
         // closed subterm takes 39k.
@@ -252,7 +254,7 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
         // The same with signed integers, the second entry negated: two
         // multiplications of k-bit magnitudes, each with its sign, and the
         // sum of their products. The signs add a constant; the machine
-        // that shares no closed subterm takes 32k².
+        // that shares no closed subterm takes 100k.
         Growth {
             name: "integer_vector_dot x x (2 entries)".into(),
             workload: Workload::new(move |library, input| {
@@ -260,10 +262,10 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
                 applied(library.store_mut(), integer_dot, &[vector, vector])
             }),
             patterns: vec![Pattern::Ones],
-            sizes: 2..=16,
+            sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 2, leading: 21..=35 },
+            shape: Shape::Polynomial { degree: 1, leading: 71..=117 },
         },
         // Three comparisons of integers of both signs, by turns: the sign
         // decides two of them, and only the one between two positive
@@ -281,10 +283,9 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             shape: Shape::Polynomial { degree: 1, leading: 10..=16 },
         },
         // At the scale k, the integer dot product above and the rescaling
-        // of its sum, a shift of its 2k + 1 bits by k places: 5k + 39 more,
-        // so that the leading coefficient is the integers'. The sum of all
-        // ones rounds down from three bits on, and up at two, which costs
-        // a carry; the law starts at three.
+        // of its sum, a shift of its 2k + 1 bits by k places: 5k + 39 more.
+        // The sum of all ones rounds down from three bits on, and up at
+        // two, which costs a carry; the law starts at three.
         Growth {
             name: "fixed_vector_dot k x x (2 entries)".into(),
             workload: Workload::new(move |library, input| {
@@ -297,7 +298,7 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 2, leading: 21..=35 },
+            shape: Shape::Polynomial { degree: 1, leading: 75..=123 },
         },
         // The walk of `map` and the positive part, which looks at the sign
         // alone: fifteen beta-steps an entry, positive or negative.

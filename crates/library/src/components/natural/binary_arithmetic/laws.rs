@@ -174,8 +174,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
         },
         // Squaring and multiplying run once per bit of the exponent, and on
         // a base of one each costs the same: a step per bit, dearer for a
-        // one bit. The machine shares much of it: without closed subterms
-        // shared, 79k on ones and 44k on powers where it takes 61k and 35k,
+        // one bit. The machine shares some of it: without closed subterms
+        // shared, 53k on ones and 31k on powers where it takes 47k and 28k,
         // and the bands cover both.
         Growth {
             name: "binary_power 1 x".into(),
@@ -184,7 +184,7 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             sizes: 2..=24,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 45..=91 },
+            shape: Shape::Polynomial { degree: 1, leading: 36..=58 },
         },
         Growth {
             name: "binary_power 1 x".into(),
@@ -193,7 +193,7 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             sizes: 2..=24,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 26..=52 },
+            shape: Shape::Polynomial { degree: 1, leading: 21..=35 },
         },
         Growth {
             name: "binary_power 1 x".into(),
