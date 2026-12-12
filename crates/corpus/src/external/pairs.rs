@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(error.part, CasePart::NormalForm);
         assert_eq!(
             error.to_string(),
-            "case `suite:2` (line 2): the normal form does not decode: \
+            "suite: case `suite:2` (line 2): the normal form does not decode: \
              the term is incomplete at bit 2"
         );
     }

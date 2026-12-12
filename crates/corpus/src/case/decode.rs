@@ -42,6 +42,8 @@ pub enum DecodeCause {
 /// A case that could not be read into a store, and where the problem is.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CaseError {
+    /// The name of the suite the case belongs to.
+    pub suite: String,
     /// The name of the case.
     pub case: String,
     /// The line of its source on which the case starts.
@@ -71,10 +73,15 @@ impl fmt::Display for DecodeCause {
     }
 }
 
+/// The suite's name, then the case and the problem, as a
+/// [`SuiteError`](crate::SuiteError) starts with the suite's name.
 impl fmt::Display for CaseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { case, line, part, cause } = self;
-        write!(formatter, "case `{case}` (line {line}): the {part} does not decode: {cause}")
+        let Self { suite, case, line, part, cause } = self;
+        write!(
+            formatter,
+            "{suite}: case `{case}` (line {line}): the {part} does not decode: {cause}"
+        )
     }
 }
 
@@ -98,6 +105,7 @@ impl Case {
             Written::Blc(case) => decode_blc(case, store),
         };
         decoded.map_err(|(part, cause)| CaseError {
+            suite: self.suite.to_string(),
             case: self.name.clone(),
             line: self.line,
             part,
@@ -262,7 +270,7 @@ mod tests {
             BlcCase { term: bits("0001"), expectation: Expectation::NormalForm(bits("0010")) },
         );
         let error = incomplete.decode(&mut TermStore::new()).unwrap_err();
-        assert_eq!(error.case, "suite:12");
+        assert_eq!((error.suite.as_str(), error.case.as_str()), ("suite", "suite:12"));
         assert_eq!(error.line, LineNumber::new(12));
         assert_eq!(error.part, CasePart::Term);
         assert_eq!(
@@ -274,7 +282,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "case `suite:12` (line 12): the term does not decode: the term is incomplete at bit 4"
+            "suite: case `suite:12` (line 12): the term does not decode: the term is incomplete at bit 4"
         );
 
         let open_normal_form = Case::blc(
@@ -287,7 +295,7 @@ mod tests {
         assert_eq!(error.part, CasePart::NormalForm);
         assert_eq!(
             error.to_string(),
-            "case `suite:13` (line 13): the normal form does not decode: \
+            "suite: case `suite:13` (line 13): the normal form does not decode: \
              index 1 (zero-based) reaches past the 1 binder(s) in scope at bit 2"
         );
 
@@ -320,7 +328,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "case `example` (line 7): the definition `K` does not decode: \
+            "examples: case `example` (line 7): the definition `K` does not decode: \
              unbound variable `y` at bytes 5..6"
         );
 

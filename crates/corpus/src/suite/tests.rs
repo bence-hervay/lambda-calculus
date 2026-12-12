@@ -201,7 +201,9 @@ fn both_stages_fail_into_the_crate_error() {
     };
     assert_eq!(case, "broken:2");
     let error = decode_all(&undecodable).unwrap_err();
-    assert!(error.to_string().starts_with("case `broken:2` (line 2): the term does not decode"));
+    assert!(
+        error.to_string().starts_with("broken: case `broken:2` (line 2): the term does not decode")
+    );
 }
 
 #[test]
