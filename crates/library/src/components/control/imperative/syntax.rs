@@ -17,6 +17,7 @@ use std::fmt;
 use std::ops;
 
 use super::arithmetic::Arithmetic;
+use super::value::Kind;
 use crate::components::control::state::store::{NoSuchVariable, StoreLayout, Variable};
 use crate::number::Natural;
 
@@ -69,12 +70,16 @@ impl Relation {
     }
 }
 
-/// What a value is computed from: numbers, variables and operations.
+/// What a value is computed from: numbers, variables, elements of arrays
+/// and operations.
 pub enum Expression<N: Arithmetic> {
     /// A number.
     Constant(N::Value),
     /// The value a variable holds.
     Read(Variable),
+    /// The element of an array at the index the expression computes: zero
+    /// at or past the array's length, and below zero.
+    Element(Variable, Box<Expression<N>>),
     /// An operation on the values of two expressions.
     Operation(Operator, Box<Expression<N>>, Box<Expression<N>>),
     /// An operation on the value of one expression.
@@ -98,6 +103,12 @@ impl<N: Arithmetic> Expression<N> {
     #[must_use]
     pub const fn read(variable: Variable) -> Self {
         Self::Read(variable)
+    }
+
+    /// `array[index]`.
+    #[must_use]
+    pub fn element(array: Variable, index: Self) -> Self {
+        Self::Element(array, Box::new(index))
     }
 
     /// `left operator right`.
@@ -124,6 +135,7 @@ impl<N: Arithmetic> Clone for Expression<N> {
         match self {
             Self::Constant(value) => Self::Constant(value.clone()),
             Self::Read(variable) => Self::Read(*variable),
+            Self::Element(array, index) => Self::Element(*array, index.clone()),
             Self::Operation(operator, left, right) => {
                 Self::Operation(*operator, left.clone(), right.clone())
             }
@@ -137,6 +149,9 @@ impl<N: Arithmetic> PartialEq for Expression<N> {
         match (self, other) {
             (Self::Constant(value), Self::Constant(other)) => value == other,
             (Self::Read(variable), Self::Read(other)) => variable == other,
+            (Self::Element(array, index), Self::Element(other, other_index)) => {
+                array == other && index == other_index
+            }
             (
                 Self::Operation(operator, left, right),
                 Self::Operation(other, other_left, other_right),
@@ -144,7 +159,14 @@ impl<N: Arithmetic> PartialEq for Expression<N> {
             (Self::Unary(operator, operand), Self::Unary(other, other_operand)) => {
                 operator == other && operand == other_operand
             }
-            (Self::Constant(_) | Self::Read(_) | Self::Operation(..) | Self::Unary(..), _) => false,
+            (
+                Self::Constant(_)
+                | Self::Read(_)
+                | Self::Element(..)
+                | Self::Operation(..)
+                | Self::Unary(..),
+                _,
+            ) => false,
         }
     }
 }
@@ -154,6 +176,9 @@ impl<N: Arithmetic> fmt::Debug for Expression<N> {
         match self {
             Self::Constant(value) => formatter.debug_tuple("Constant").field(value).finish(),
             Self::Read(variable) => formatter.debug_tuple("Read").field(variable).finish(),
+            Self::Element(array, index) => {
+                formatter.debug_tuple("Element").field(array).field(index).finish()
+            }
             Self::Operation(operator, left, right) => {
                 formatter.debug_tuple("Operation").field(operator).field(left).field(right).finish()
             }
@@ -356,12 +381,17 @@ impl fmt::Display for BlockIndex {
 /// What a program does to the store.
 ///
 /// A step of a program, which its running time is counted in, is an
-/// assignment, a test of an `if` or a `while`, or a leave.
+/// assignment, to a variable or to an element of an array, a test of an
+/// `if` or a `while`, or a leave.
 pub enum Command<N: Arithmetic> {
     /// Nothing.
     Skip,
     /// The variable takes the value of the expression.
     Assign(Variable, Expression<N>),
+    /// The element of the array at the index the first expression computes
+    /// takes the value of the second, and the array grows to hold it; an
+    /// index below zero changes nothing.
+    AssignElement(Variable, Expression<N>, Expression<N>),
     /// The commands one after the other.
     Sequence(Vec<Command<N>>),
     /// The first command if the test passes, and the second if it fails.
@@ -380,6 +410,16 @@ impl<N: Arithmetic> Command<N> {
     #[must_use]
     pub const fn assign(variable: Variable, expression: Expression<N>) -> Self {
         Self::Assign(variable, expression)
+    }
+
+    /// `array[index] := expression`.
+    #[must_use]
+    pub const fn assign_element(
+        array: Variable,
+        index: Expression<N>,
+        expression: Expression<N>,
+    ) -> Self {
+        Self::AssignElement(array, index, expression)
     }
 
     /// The commands one after the other.
@@ -423,7 +463,7 @@ impl<N: Arithmetic> Command<N> {
     /// zero if it leaves none of them.
     pub(super) fn reach(&self) -> u32 {
         match self {
-            Self::Skip | Self::Assign(..) => 0,
+            Self::Skip | Self::Assign(..) | Self::AssignElement(..) => 0,
             Self::Sequence(commands) => commands.iter().map(Self::reach).max().unwrap_or(0),
             Self::If(_, then, otherwise) => then.reach().max(otherwise.reach()),
             Self::While(_, body) => body.reach(),
@@ -438,6 +478,9 @@ impl<N: Arithmetic> Clone for Command<N> {
         match self {
             Self::Skip => Self::Skip,
             Self::Assign(variable, expression) => Self::Assign(*variable, expression.clone()),
+            Self::AssignElement(array, index, expression) => {
+                Self::AssignElement(*array, index.clone(), expression.clone())
+            }
             Self::Sequence(commands) => Self::Sequence(commands.clone()),
             Self::If(test, then, otherwise) => {
                 Self::If(test.clone(), then.clone(), otherwise.clone())
@@ -456,6 +499,10 @@ impl<N: Arithmetic> PartialEq for Command<N> {
             (Self::Assign(variable, expression), Self::Assign(other, other_expression)) => {
                 variable == other && expression == other_expression
             }
+            (
+                Self::AssignElement(array, index, expression),
+                Self::AssignElement(other, other_index, other_expression),
+            ) => array == other && index == other_index && expression == other_expression,
             (Self::Sequence(commands), Self::Sequence(other)) => commands == other,
             (Self::If(test, then, otherwise), Self::If(other, other_then, other_otherwise)) => {
                 test == other && then == other_then && otherwise == other_otherwise
@@ -468,6 +515,7 @@ impl<N: Arithmetic> PartialEq for Command<N> {
             (
                 Self::Skip
                 | Self::Assign(..)
+                | Self::AssignElement(..)
                 | Self::Sequence(_)
                 | Self::If(..)
                 | Self::While(..)
@@ -486,6 +534,12 @@ impl<N: Arithmetic> fmt::Debug for Command<N> {
             Self::Assign(variable, expression) => {
                 formatter.debug_tuple("Assign").field(variable).field(expression).finish()
             }
+            Self::AssignElement(array, index, expression) => formatter
+                .debug_tuple("AssignElement")
+                .field(array)
+                .field(index)
+                .field(expression)
+                .finish(),
             Self::Sequence(commands) => formatter.debug_tuple("Sequence").field(commands).finish(),
             Self::If(test, then, otherwise) => {
                 formatter.debug_tuple("If").field(test).field(then).field(otherwise).finish()
@@ -506,38 +560,82 @@ impl<N: Arithmetic> fmt::Debug for Command<N> {
 pub const MAXIMUM_NESTING: usize = 256;
 
 /// A command over a store of a given layout, in which every variable is
-/// one of the store's, every leave leaves a block of the program, and
-/// nothing nests deeper than [`MAXIMUM_NESTING`].
+/// one of the store's and is used as what it holds, a number or an array,
+/// every leave leaves a block of the program, and nothing nests deeper
+/// than [`MAXIMUM_NESTING`].
 pub struct Program<N: Arithmetic, L: StoreLayout> {
     layout: L,
+    /// What each variable holds, in order.
+    kinds: Vec<Kind>,
     body: Command<N>,
 }
 
 impl<N: Arithmetic, L: StoreLayout> Program<N, L> {
-    /// The program that runs `body` on stores of `layout`.
+    /// The program that runs `body` on stores of `layout`, every variable
+    /// of which holds a number.
     ///
     /// # Errors
     ///
     /// Fails if `body` nests deeper than [`MAXIMUM_NESTING`], reads or
-    /// assigns a variable the layout does not have, or leaves a block it is
-    /// not inside: a program that would jump outside itself.
+    /// assigns a variable the layout does not have, indexes a variable, or
+    /// leaves a block it is not inside: a program that would jump outside
+    /// itself.
     pub fn new(layout: L, body: Command<N>) -> Result<Self, ProgramError> {
-        check(&body, layout.variables())?;
-        Ok(Self { layout, body })
+        Self::with_arrays(layout, [], body)
     }
 
-    /// The program of a body that its reader has checked as [`new`](Self::new)
-    /// does, with positions to report what is wrong: the parser of the
-    /// text form. The check is made again in a build with debug assertions.
-    pub(super) fn checked(layout: L, body: Command<N>) -> Self {
-        debug_assert_eq!(check(&body, layout.variables()), Ok(()), "a checked program");
-        Self { layout, body }
+    /// The program that runs `body` on stores of `layout`, in which the
+    /// variables `arrays` hold arrays and the others numbers.
+    ///
+    /// # Errors
+    ///
+    /// Fails where [`new`](Self::new) does, if an array is not a variable
+    /// of the layout, and if `body` uses an array as a number or a number
+    /// as an array.
+    pub fn with_arrays(
+        layout: L,
+        arrays: impl IntoIterator<Item = Variable>,
+        body: Command<N>,
+    ) -> Result<Self, ProgramError> {
+        let variables = layout.variables();
+        let mut kinds = vec![Kind::Number; variables];
+        for array in arrays {
+            check_variable(array, variables)?;
+            kinds[array.position()] = Kind::Array;
+        }
+        check(&body, &kinds)?;
+        Ok(Self { layout, kinds, body })
+    }
+
+    /// The program of a body that its reader has checked as
+    /// [`with_arrays`](Self::with_arrays) does, with positions to report
+    /// what is wrong: the parser of the text form. The check is made again
+    /// in a build with debug assertions.
+    pub(super) fn checked(layout: L, kinds: Vec<Kind>, body: Command<N>) -> Self {
+        debug_assert_eq!(kinds.len(), layout.variables(), "a kind for every variable");
+        debug_assert_eq!(check(&body, &kinds), Ok(()), "a checked program");
+        Self { layout, kinds, body }
     }
 
     /// The layout of the stores the program runs on.
     #[must_use]
     pub const fn layout(&self) -> &L {
         &self.layout
+    }
+
+    /// What each variable holds, in order.
+    #[must_use]
+    pub fn kinds(&self) -> &[Kind] {
+        &self.kinds
+    }
+
+    /// The variables that hold arrays, in order.
+    pub fn arrays(&self) -> impl Iterator<Item = Variable> + '_ {
+        self.kinds
+            .iter()
+            .enumerate()
+            .filter(|(_, kind)| **kind == Kind::Array)
+            .map(|(position, _)| Variable::new(position))
     }
 
     /// The command the program runs.
@@ -549,13 +647,13 @@ impl<N: Arithmetic, L: StoreLayout> Program<N, L> {
 
 impl<N: Arithmetic, L: StoreLayout> Clone for Program<N, L> {
     fn clone(&self) -> Self {
-        Self { layout: self.layout.clone(), body: self.body.clone() }
+        Self { layout: self.layout.clone(), kinds: self.kinds.clone(), body: self.body.clone() }
     }
 }
 
 impl<N: Arithmetic, L: StoreLayout> PartialEq for Program<N, L> {
     fn eq(&self, other: &Self) -> bool {
-        self.layout == other.layout && self.body == other.body
+        self.layout == other.layout && self.kinds == other.kinds && self.body == other.body
     }
 }
 
@@ -564,6 +662,7 @@ impl<N: Arithmetic, L: StoreLayout> fmt::Debug for Program<N, L> {
         formatter
             .debug_struct("Program")
             .field("layout", &self.layout)
+            .field("kinds", &self.kinds)
             .field("body", &self.body)
             .finish()
     }
@@ -574,6 +673,15 @@ impl<N: Arithmetic, L: StoreLayout> fmt::Debug for Program<N, L> {
 pub enum ProgramError {
     /// The command reads or assigns a variable the store does not have.
     NoSuchVariable(NoSuchVariable),
+    /// The command uses an array as a number, or a number as an array.
+    WrongKind {
+        /// The variable.
+        variable: Variable,
+        /// What it holds.
+        holds: Kind,
+        /// What the command uses it as.
+        used_as: Kind,
+    },
     /// The commands, tests and expressions nest deeper than
     /// [`MAXIMUM_NESTING`].
     TooDeep {
@@ -595,6 +703,13 @@ impl fmt::Display for ProgramError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoSuchVariable(error) => error.fmt(formatter),
+            Self::WrongKind { variable, holds, used_as } => write!(
+                formatter,
+                "variable {} holds {}, and is used as {}",
+                variable.position(),
+                holds.described(),
+                used_as.described()
+            ),
             Self::TooDeep { depth, maximum } => write!(
                 formatter,
                 "the program nests {depth} deep, and its walks recurse no deeper than {maximum} \
@@ -613,7 +728,7 @@ impl std::error::Error for ProgramError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::NoSuchVariable(error) => Some(error),
-            Self::TooDeep { .. } | Self::LeavesOutside { .. } => None,
+            Self::WrongKind { .. } | Self::TooDeep { .. } | Self::LeavesOutside { .. } => None,
         }
     }
 }
@@ -633,6 +748,18 @@ fn check_variable(variable: Variable, variables: usize) -> Result<(), ProgramErr
     }
 }
 
+/// Checks that `variable` is one of the variables whose kinds are `kinds`,
+/// and holds what it is used as.
+fn check_use(variable: Variable, kinds: &[Kind], used_as: Kind) -> Result<(), ProgramError> {
+    check_variable(variable, kinds.len())?;
+    let holds = kinds[variable.position()];
+    if holds == used_as {
+        Ok(())
+    } else {
+        Err(ProgramError::WrongKind { variable, holds, used_as })
+    }
+}
+
 /// A node of a program: a command, a test or an expression.
 enum Node<'program, N: Arithmetic> {
     Command(&'program Command<N>),
@@ -640,11 +767,11 @@ enum Node<'program, N: Arithmetic> {
     Expression(&'program Expression<N>),
 }
 
-/// Checks that every variable of `body` is one of `variables`, that every
-/// leave leaves a block around it, and that it nests no deeper than
-/// [`MAXIMUM_NESTING`]. The walk keeps its own stack, so that it measures
-/// a tree of any depth.
-fn check<N: Arithmetic>(body: &Command<N>, variables: usize) -> Result<(), ProgramError> {
+/// Checks that every variable of `body` is one of those whose kinds are
+/// `kinds` and is used as what it holds, that every leave leaves a block
+/// around it, and that it nests no deeper than [`MAXIMUM_NESTING`]. The
+/// walk keeps its own stack, so that it measures a tree of any depth.
+fn check<N: Arithmetic>(body: &Command<N>, kinds: &[Kind]) -> Result<(), ProgramError> {
     // The nodes still to visit, each with its depth (the body is at one)
     // and the number of blocks around it.
     let mut stack = vec![(Node::Command(body), 1_usize, 0_u32)];
@@ -657,7 +784,11 @@ fn check<N: Arithmetic>(body: &Command<N>, variables: usize) -> Result<(), Progr
         match node {
             Node::Expression(expression) => match expression {
                 Expression::Constant(_) => {}
-                Expression::Read(variable) => found = check_variable(*variable, variables),
+                Expression::Read(variable) => found = check_use(*variable, kinds, Kind::Number),
+                Expression::Element(array, index) => {
+                    found = check_use(*array, kinds, Kind::Array);
+                    stack.push((Node::Expression(index), below, blocks));
+                }
                 Expression::Operation(_, left, right) => {
                     stack.push((Node::Expression(right), below, blocks));
                     stack.push((Node::Expression(left), below, blocks));
@@ -681,8 +812,13 @@ fn check<N: Arithmetic>(body: &Command<N>, variables: usize) -> Result<(), Progr
             Node::Command(command) => match command {
                 Command::Skip => {}
                 Command::Assign(variable, expression) => {
-                    found = check_variable(*variable, variables);
+                    found = check_use(*variable, kinds, Kind::Number);
                     stack.push((Node::Expression(expression), below, blocks));
+                }
+                Command::AssignElement(array, index, expression) => {
+                    found = check_use(*array, kinds, Kind::Array);
+                    stack.push((Node::Expression(expression), below, blocks));
+                    stack.push((Node::Expression(index), below, blocks));
                 }
                 Command::Sequence(commands) => {
                     for command in commands.iter().rev() {

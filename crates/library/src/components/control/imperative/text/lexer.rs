@@ -13,6 +13,7 @@ pub const MAXIMUM_DIGITS: usize = 1000;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Keyword {
     Variables,
+    Arrays,
     If,
     Else,
     While,
@@ -30,8 +31,9 @@ pub(super) enum Keyword {
 
 impl Keyword {
     /// Every keyword.
-    pub(super) const ALL: [Self; 14] = [
+    pub(super) const ALL: [Self; 15] = [
         Self::Variables,
+        Self::Arrays,
         Self::If,
         Self::Else,
         Self::While,
@@ -51,6 +53,7 @@ impl Keyword {
     pub(super) const fn word(self) -> &'static str {
         match self {
             Self::Variables => "variables",
+            Self::Arrays => "arrays",
             Self::If => "if",
             Self::Else => "else",
             Self::While => "while",
@@ -110,6 +113,10 @@ pub(super) enum TokenKind {
     OpenParenthesis,
     /// `)`.
     CloseParenthesis,
+    /// `[`.
+    OpenBracket,
+    /// `]`.
+    CloseBracket,
     /// `{`.
     OpenBrace,
     /// `}`.
@@ -218,6 +225,8 @@ pub(super) fn tokens_within(source: &str, longest: usize) -> Result<Vec<Token>, 
             '≥' => single(TokenKind::GreaterOrEqual),
             '(' => single(TokenKind::OpenParenthesis),
             ')' => single(TokenKind::CloseParenthesis),
+            '[' => single(TokenKind::OpenBracket),
+            ']' => single(TokenKind::CloseBracket),
             '{' => single(TokenKind::OpenBrace),
             '}' => single(TokenKind::CloseBrace),
             ',' => single(TokenKind::Comma),

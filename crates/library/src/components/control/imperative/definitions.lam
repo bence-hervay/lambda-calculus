@@ -17,3 +17,40 @@ imperative_assign = λset expression store. set (expression store) store
 -- variable := expression, with the value forced before the new store is
 -- made, so that nothing of it stays suspended.
 imperative_assign_strict = λforce set expression store. (λvalue. force value (set value store)) (expression store)
+
+-- Arrays. An array is the pair of a trie of its elements, each at the key
+-- of its index, and its length: one more than the largest index it was
+-- given an element at, which reading it out needs, since a trie has an
+-- element at every key and no end. `key index none some` is `some` of the
+-- key of an index, or `none` for an index below zero, which is outside
+-- every array. An index at or past the length reads the trie's default.
+
+-- array[index], with the getter of the array's variable, and `zero` for
+-- an index outside the array.
+imperative_element = λkey zero get index store.
+    key (index store) zero (λk. get store (λtrie length. trie k))
+
+-- The length of an array of length `length` once the key `k` is written.
+_imperative_length = λk length. binary_less k length length (binary_successor k)
+
+-- array[index] := expression, with the getter and the setter of the
+-- array's variable. The value, the nodes below the root of the new trie
+-- and the new length are left suspended, as an assignment leaves its
+-- value. An index outside the array leaves the store as it was.
+imperative_write = λkey get set index expression store.
+    key (index store) store (λk. get store (λtrie length.
+        set (pair (trie_set k (expression store) trie) (_imperative_length k length)) store))
+
+-- The same, with the value forced by `force`, the new trie built down to
+-- the key and the new length forced before the new store is made, so that
+-- nothing of the write stays suspended.
+imperative_write_strict = λforce key get set index expression store.
+    key (index store) store (λk. (λvalue. force value (get store (λtrie length.
+        (λtrie length. trie_force trie (force_binary length (set (pair trie length) store)))
+            (trie_set_strict k value trie) (_imperative_length k length))))
+        (expression store))
+
+-- The elements of an array below its length, as a list: an array read
+-- out, which has a normal form where the trie has none.
+imperative_elements = λarray. array (λtrie length. fix (λself k.
+    binary_less k length (cons (trie k) (self (binary_successor k))) nil) binary_zero)

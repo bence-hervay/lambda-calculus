@@ -12,16 +12,20 @@
 //! }
 //! ```
 //!
-//! A program names its variables first, after `variables`; the first is
-//! the variable at position zero of the store, and a program without
-//! variables leaves the line out. Its commands follow, one after another,
+//! A program names its variables first: those that hold numbers after
+//! `variables`, and those that hold [arrays](super::ArrayValue) after
+//! `arrays`, in lines of either in any order. The first name is the
+//! variable at position zero of the store, and a program without
+//! variables leaves the lines out. Its commands follow, one after another,
 //! each followed by a `;` if the writer likes: line breaks and blanks
 //! only separate the words. A comment runs from `#` to the end of the
 //! line.
 //!
 //! ```text
-//! program     = [ "variables" name { "," name } [ ";" ] ] { command [ ";" ] }
+//! program     = { declaration } { command [ ";" ] }
+//! declaration = ( "variables" | "arrays" ) name { "," name } [ ";" ]
 //! command     = name ":=" expression
+//!             | name "[" expression "]" ":=" expression
 //!             | "if" test body [ "else" ( body | "if" … ) ]
 //!             | "while" test body
 //!             | "block" body
@@ -38,7 +42,7 @@
 //! relation    = "=" | "!=" | "<" | "<=" | ">" | ">="
 //! expression  = term { ( "+" | "-" ) term }
 //! term        = factor { ( "*" | "/" | "%" ) factor }
-//! factor      = number | "-" number | name
+//! factor      = number | "-" number | name | name "[" expression "]"
 //!             | ( "halve" | "double" ) "(" expression ")"
 //!             | "(" expression ")"
 //! ```
@@ -47,7 +51,11 @@
 //!   none of the words of the grammar. A number is decimal digits; a minus
 //!   sign before one makes it negative where the numbers are
 //!   [integers](crate::typed::number::Signed).
-//! * `x := e` [assigns](Command::Assign) the value of `e` to `x`. Braces
+//! * `x := e` [assigns](Command::Assign) the value of `e` to `x`, and
+//!   `a[i] := e` [to the element](Command::AssignElement) of the array
+//!   `a` at the index `i`; `a[i]` is that [element](Expression::Element),
+//!   zero where none was given. A name that holds an array stands only
+//!   before `[`, and one that holds a number never does. Braces
 //!   around commands make them one; a body of none is
 //!   [`skip`](Command::Skip), and `if` without `else` does nothing
 //!   otherwise.
@@ -73,14 +81,15 @@
 //! ```
 //! use lambda_library::StandardLibrary;
 //! use lambda_library::components::control::imperative::{self, StepLimit, text};
+//! use lambda_library::number::Natural;
 //! use lambda_library::typed::number::Binary;
 //! use lambda_reduce::Fuel;
 //!
 //! let source = "variables a, b, t\nwhile b != 0 { t := a % b; a := b; b := t }\n";
 //! let program = text::parse::<Binary>(source)?;
-//! let start = program.start([("a", 1071_u64.into()), ("b", 462_u64.into())])?;
+//! let start = program.start([("a", Natural::from(1071_u64)), ("b", Natural::from(462_u64))])?;
 //! let native = imperative::interpret(program.program(), &start, StepLimit::DEFAULT)?;
-//! assert_eq!(native.store.values()[0], 21);
+//! assert_eq!(native.store.values()[0].number(), Some(&Natural::from(21_u64)));
 //!
 //! let StandardLibrary { mut library, .. } = StandardLibrary::new();
 //! let run = imperative::execute(program.program(), &mut library, &start, Fuel::DEFAULT)?;
@@ -96,11 +105,13 @@ mod parser;
 mod printer;
 #[cfg(test)]
 mod tests;
+mod values;
 
 pub use self::error::{Expected, ParseError, ParseErrorKind};
 pub use self::lexer::MAXIMUM_DIGITS;
 pub use self::names::{InputError, NameError, NamedProgram, Names, WrongNumberOfNames};
 pub use self::printer::{print, write};
+pub use self::values::{NotAnArray, parse_array, print_array, write_array};
 
 use super::arithmetic::Arithmetic;
 #[cfg(doc)]

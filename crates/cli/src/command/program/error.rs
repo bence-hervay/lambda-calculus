@@ -3,7 +3,7 @@
 use std::fmt;
 
 use lambda_library::components::control::imperative::text::{
-    InputError, ParseError, ParseErrorKind,
+    InputError, NotAnArray, ParseError, ParseErrorKind,
 };
 use lambda_library::components::control::imperative::{ExecuteError, Numbers};
 use lambda_library::number::NotANumber;
@@ -30,8 +30,26 @@ pub enum ProgramError {
         /// What is wrong with it.
         error: NotANumber,
     },
-    /// A value is given to a variable the program does not have, or twice.
+    /// A value given to a variable that holds an array is no array of
+    /// numbers of the program.
+    Array {
+        /// The variable it was given to.
+        name: String,
+        /// What is wrong with it.
+        error: NotAnArray,
+    },
+    /// A value is given to a variable the program does not have, or twice,
+    /// or a number to an array.
     Input(InputError),
+    /// An array of the end store is longer than the command writes.
+    ArrayTooLong {
+        /// The variable that holds it.
+        name: String,
+        /// Its length, in decimal.
+        length: String,
+        /// The most elements the command writes of an array.
+        maximum: u64,
+    },
     /// The program ended with another store as a term than natively: the
     /// compiler or the interpreter is wrong.
     Disagreement {
@@ -65,9 +83,12 @@ impl ProgramError {
     #[must_use]
     pub const fn status(&self) -> ExitStatus {
         match self {
-            Self::NotText { .. } | Self::Parse(_) | Self::Value { .. } | Self::Input(_) => {
-                ExitStatus::Refused
-            }
+            Self::NotText { .. }
+            | Self::Parse(_)
+            | Self::Value { .. }
+            | Self::Array { .. }
+            | Self::Input(_)
+            | Self::ArrayTooLong { .. } => ExitStatus::Refused,
             Self::Disagreement { .. } => ExitStatus::CheckFailed,
             Self::Execute(error) => match error {
                 // The library is built into the command, and a compiled
@@ -107,7 +128,17 @@ impl fmt::Display for ProgramError {
                 let negative = error.given.starts_with('-') && error.expected == "natural number";
                 if negative { formatter.write_str(NEGATIVE) } else { Ok(()) }
             }
+            Self::Array { name, error } => {
+                write!(formatter, "the value given to `{name}`: {error}")?;
+                let negative = error.given.contains('-') && error.numbers == "natural numbers";
+                if negative { formatter.write_str(NEGATIVE) } else { Ok(()) }
+            }
             Self::Input(error) => error.fmt(formatter),
+            Self::ArrayTooLong { name, length, maximum } => write!(
+                formatter,
+                "`{name}` ends as an array of {length} elements, and the command writes arrays \
+                 of at most {maximum}"
+            ),
             Self::Disagreement { name, natively, as_term } => write!(
                 formatter,
                 "the program ends with {name} = {natively} natively and with {name} = {as_term} \

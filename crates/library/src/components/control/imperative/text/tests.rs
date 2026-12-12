@@ -6,8 +6,8 @@ use super::lexer::tokens_within;
 use super::*;
 use crate::StandardLibrary;
 use crate::components::control::imperative::{
-    BlockIndex, Command, ExecuteError, Expression, MAXIMUM_NESTING, Program, ProgramError,
-    StepLimit, Test, execute, interpret, programs,
+    ArrayValue, BlockIndex, Command, ExecuteError, Expression, Kind, MAXIMUM_NESTING, Program,
+    ProgramError, SlotValue, StepLimit, Test, execute, interpret, programs,
 };
 use crate::components::control::state::store::{TupleTree, Variable};
 use crate::library::{Library, NormalizeError};
@@ -23,6 +23,12 @@ fn error(source: &str) -> ParseError {
 fn failure(source: &str) -> (ParseErrorKind, &str) {
     let error = error(source);
     (error.kind, error.span.text(source))
+}
+
+/// [`failure`] for a source made on the spot.
+fn failure_of(source: &str) -> (ParseErrorKind, String) {
+    let (kind, text) = failure(source);
+    (kind, text.to_owned())
 }
 
 fn expected(what: Expected) -> ParseErrorKind {
@@ -212,6 +218,32 @@ mod reading {
     }
 
     #[test]
+    fn arrays_are_declared_beside_the_variables_and_indexed_in_brackets() {
+        let source = "variables n\narrays a, b\nvariables m\na[n] := b[a[1]] + m; m := a[0]";
+        let program = parse::<Binary>(source).unwrap();
+        let kinds = [Kind::Number, Kind::Array, Kind::Array, Kind::Number];
+        assert_eq!(program.program().kinds(), kinds);
+        let element = |array, index| Expression::element(variable(array), index);
+        let expected = Command::sequence([
+            Command::assign_element(
+                variable(1),
+                read(0),
+                element(2, element(1, number(1))) + read(3),
+            ),
+            Command::assign(variable(3), element(1, number(0))),
+        ]);
+        assert_eq!(program.program().body(), &expected);
+        // The declarations are written a line for every run of one kind.
+        assert_eq!(
+            print(&program),
+            "variables n\narrays a, b\nvariables m\n\na[n] := b[a[1]] + m\nm := a[0]\n"
+        );
+        // A program of arrays alone, and an element in a test.
+        let program = parse::<Binary>("arrays a; if a[0] < a[1] { a[0] := a[1] }").unwrap();
+        assert_eq!(program.program().kinds(), [Kind::Array]);
+    }
+
+    #[test]
     fn a_program_may_have_no_variables_and_no_commands() {
         for source in ["", "  # nothing\n", "skip", "variables a"] {
             let program = parse::<Binary>(source).unwrap();
@@ -219,7 +251,7 @@ mod reading {
         }
         assert_eq!(parse::<Binary>("").unwrap().names().len(), 0);
         let program = parse::<Binary>("").unwrap();
-        let start = program.start([]).unwrap();
+        let start = program.start::<Natural>([]).unwrap();
         assert_eq!(interpret(program.program(), &start, StepLimit::DEFAULT).unwrap().store, start);
     }
 
@@ -341,6 +373,51 @@ mod malformed {
     }
 
     #[test]
+    fn an_array_is_only_indexed_and_a_number_never() {
+        let kind = |name: &str, holds, used_as| ParseErrorKind::WrongKind {
+            name: name.to_owned(),
+            holds,
+            used_as,
+        };
+        let numbers_and_an_array = "variables n\narrays a\n";
+        let refused = |commands: &str| failure_of(&format!("{numbers_and_an_array}{commands}"));
+        assert_eq!(refused("a := 1"), (kind("a", Kind::Array, Kind::Number), "a".to_owned()));
+        assert_eq!(refused("n := a + 1"), (kind("a", Kind::Array, Kind::Number), "a".to_owned()));
+        assert_eq!(refused("n[0] := 1"), (kind("n", Kind::Number, Kind::Array), "n".to_owned()));
+        assert_eq!(
+            refused("n := 1 + n[0]"),
+            (kind("n", Kind::Number, Kind::Array), "n".to_owned())
+        );
+        let error = error(&format!("{numbers_and_an_array}a := 1"));
+        assert_eq!(
+            error.render(&format!("{numbers_and_an_array}a := 1")),
+            "3:1: `a` holds an array, and is used here as a number\na := 1\n^"
+        );
+        // A name is declared once, as a number or as an array.
+        assert_eq!(
+            failure("variables a\narrays a"),
+            (ParseErrorKind::DuplicateVariable("a".to_owned()), "a")
+        );
+    }
+
+    #[test]
+    fn an_index_is_an_expression_and_a_bracket_is_closed() {
+        let source = "variables n\narrays a\nn := a[n";
+        assert_eq!(failure(source), (ParseErrorKind::UnclosedBracket, "["));
+        assert_eq!(
+            failure("variables n\narrays a\nn := a[n)"),
+            (expected(Expected::CloseBracket), ")")
+        );
+        assert_eq!(
+            failure("variables n\narrays a\nn := a[]"),
+            (expected(Expected::Expression), "]")
+        );
+        assert_eq!(failure("variables n\narrays a\na[0] 1"), (expected(Expected::Assign), "1"));
+        assert_eq!(failure("arrays"), (expected(Expected::Name), ""));
+        assert_eq!(failure("variables arrays"), (expected(Expected::Name), "arrays"));
+    }
+
+    #[test]
     fn a_body_is_braces_and_a_brace_is_closed() {
         assert_eq!(failure("variables a\nwhile a < 1 a := 1"), (expected(Expected::Body), "a"));
         assert_eq!(failure("variables a\nif a < 1"), (expected(Expected::Body), ""));
@@ -436,7 +513,13 @@ mod malformed {
             ParseErrorKind::Expected(Expected::Command),
             ParseErrorKind::UnclosedBrace,
             ParseErrorKind::UnclosedParenthesis,
+            ParseErrorKind::UnclosedBracket,
             ParseErrorKind::UnknownVariable("b".to_owned()),
+            ParseErrorKind::WrongKind {
+                name: "a".to_owned(),
+                holds: Kind::Array,
+                used_as: Kind::Number,
+            },
             ParseErrorKind::DuplicateVariable("a".to_owned()),
             ParseErrorKind::NegativeNatural,
             ParseErrorKind::LeavesOutside { block: Natural::from(2_u64), blocks: 1 },
@@ -453,6 +536,7 @@ mod malformed {
             Expected::Expression,
             Expected::OpenParenthesis,
             Expected::CloseParenthesis,
+            Expected::CloseBracket,
             Expected::Assign,
             Expected::Name,
             Expected::Number,
@@ -591,7 +675,7 @@ mod printing {
 
     /// The texts of the programs, beside the group, and the programs the
     /// library builds.
-    fn programs<N: Arithmetic>() -> [(&'static str, Program<N, TupleTree>); 6] {
+    fn programs<N: Arithmetic>() -> [(&'static str, Program<N, TupleTree>); 7] {
         [
             (include_str!("../programs/factorial.imp"), programs::factorial()),
             (
@@ -605,6 +689,7 @@ mod printing {
             ),
             (include_str!("../programs/sum_of_squares.imp"), programs::sum_of_squares()),
             (include_str!("../programs/primes_below.imp"), programs::primes_below()),
+            (include_str!("../programs/sieve.imp"), programs::sieve()),
         ]
     }
 
@@ -697,17 +782,26 @@ mod printing {
         assert_eq!(program.to_string(), print(&program));
     }
 
-    /// Any expression over `variables` variables, `depth` deep at most.
+    /// The positions of the variables of `kinds` that hold `kind`.
+    fn positions(kinds: &[Kind], kind: Kind) -> Vec<usize> {
+        (0..kinds.len()).filter(|&position| kinds[position] == kind).collect()
+    }
+
+    /// Any expression over variables of `kinds`, of which the first holds a
+    /// number, `depth` deep at most.
     fn expressions<N: Arithmetic>(
-        variables: usize,
+        kinds: &[Kind],
         constants: BoxedStrategy<N::Value>,
     ) -> BoxedStrategy<Expression<N>> {
+        let numbers = positions(kinds, Kind::Number);
+        let arrays = positions(kinds, Kind::Array);
         let leaf = prop_oneof![
             constants.prop_map(Expression::Constant),
-            (0..variables).prop_map(|position| Expression::read(Variable::new(position))),
+            prop::sample::select(numbers)
+                .prop_map(|position| Expression::read(Variable::new(position))),
         ];
-        leaf.prop_recursive(5, 32, 2, |inner| {
-            prop_oneof![
+        leaf.prop_recursive(5, 32, 2, move |inner| {
+            let operations = prop_oneof![
                 (0..5_usize, inner.clone(), inner.clone()).prop_map(|(operator, left, right)| {
                     match operator {
                         0 => left + right,
@@ -717,10 +811,16 @@ mod printing {
                         _ => left % right,
                     }
                 }),
-                (any::<bool>(), inner).prop_map(|(halve, operand)| {
+                (any::<bool>(), inner.clone()).prop_map(|(halve, operand)| {
                     if halve { operand.halve() } else { operand.double() }
                 }),
-            ]
+            ];
+            if arrays.is_empty() {
+                return operations.boxed();
+            }
+            let elements = (prop::sample::select(arrays.clone()), inner)
+                .prop_map(|(array, index)| Expression::element(Variable::new(array), index));
+            prop_oneof![operations, elements].boxed()
         })
         .boxed()
     }
@@ -747,14 +847,25 @@ mod printing {
     }
 
     fn commands<N: Arithmetic>(
-        variables: usize,
+        kinds: &[Kind],
         expressions: BoxedStrategy<Expression<N>>,
         tests: BoxedStrategy<Test<N>>,
     ) -> BoxedStrategy<Command<N>> {
+        let assignments =
+            (prop::sample::select(positions(kinds, Kind::Number)), expressions.clone())
+                .prop_map(|(position, value)| Command::assign(Variable::new(position), value));
+        let arrays = positions(kinds, Kind::Array);
+        let assignments = if arrays.is_empty() {
+            assignments.boxed()
+        } else {
+            let writes = (prop::sample::select(arrays), expressions.clone(), expressions).prop_map(
+                |(array, index, value)| Command::assign_element(Variable::new(array), index, value),
+            );
+            prop_oneof![assignments, writes].boxed()
+        };
         let leaf = prop_oneof![
             Just(Command::Skip),
-            (0..variables, expressions)
-                .prop_map(|(position, value)| Command::assign(Variable::new(position), value)),
+            assignments,
             (0..3_u32).prop_map(|block| Command::leave(BlockIndex::new(block))),
         ];
         leaf.prop_recursive(4, 24, 4, move |inner| {
@@ -788,7 +899,10 @@ mod printing {
             }
             Command::While(test, body) => Command::While(test, within(body, blocks)),
             Command::Block(body) => Command::Block(within(body, blocks + 1)),
-            command @ (Command::Skip | Command::Assign(..) | Command::Leave(_)) => command,
+            command @ (Command::Skip
+            | Command::Assign(..)
+            | Command::AssignElement(..)
+            | Command::Leave(_)) => command,
         }
     }
 
@@ -796,13 +910,25 @@ mod printing {
         constants: fn() -> BoxedStrategy<N::Value>,
     ) -> impl Strategy<Value = NamedProgram<N>> {
         let names = prop::sample::subsequence(vec!["a", "b2", "_c", "élan", "x_y", "Z"], 1..=6);
-        names.prop_flat_map(move |names| {
+        let declared = names.prop_flat_map(|names| {
+            // The first variable holds a number, and any other may hold an
+            // array.
+            let arrays = prop::collection::vec(any::<bool>(), names.len() - 1);
+            (Just(names), arrays)
+        });
+        declared.prop_flat_map(move |(names, arrays)| {
+            let kinds: Vec<Kind> = std::iter::once(Kind::Number)
+                .chain(arrays.iter().map(|&array| if array { Kind::Array } else { Kind::Number }))
+                .collect();
             let variables = names.len();
-            let expressions = expressions::<N>(variables, constants());
+            let expressions = expressions::<N>(&kinds, constants());
             let tests = tests(expressions.clone());
-            commands(variables, expressions, tests).prop_map(move |body| {
+            let arrays: Vec<Variable> =
+                positions(&kinds, Kind::Array).into_iter().map(Variable::new).collect();
+            commands(&kinds, expressions, tests).prop_map(move |body| {
                 let body = leaving_only_blocks_around(body, 0);
-                let program = Program::new(TupleTree::new(variables), body).unwrap();
+                let layout = TupleTree::new(variables);
+                let program = Program::with_arrays(layout, arrays.clone(), body).unwrap();
                 let names = Names::new(names.iter().map(|&name| name.to_owned()).collect());
                 NamedProgram::new(program, names.unwrap()).unwrap()
             })
@@ -810,8 +936,11 @@ mod printing {
     }
 
     /// Words to make texts of, most of them the language's.
-    const WORDS: [&str; 34] = [
+    const WORDS: [&str; 37] = [
         "variables",
+        "arrays",
+        "[",
+        "]",
         "a",
         "b",
         ",",
@@ -872,8 +1001,9 @@ mod printing {
             let source = words.join(" ");
             match parse::<Signed>(&source) {
                 Ok(program) => {
-                    let body = program.program().body().clone();
-                    prop_assert!(Program::new(*program.program().layout(), body).is_ok());
+                    let (checked, body) = (program.program(), program.program().body().clone());
+                    let arrays = checked.arrays();
+                    prop_assert!(Program::with_arrays(*checked.layout(), arrays, body).is_ok());
                     let printed = print(&program);
                     let again = parse::<Signed>(&printed).unwrap();
                     prop_assert_eq!(print(&again), printed);
@@ -902,7 +1032,7 @@ mod running {
     fn a_program_starts_on_the_values_named_and_zero_elsewhere() {
         let program = parse::<Binary>(include_str!("../programs/factorial.imp")).unwrap();
         let start = program.start([("n", Natural::from(5_u64))]).unwrap();
-        assert_eq!(start.values(), [Natural::from(5_u64), Natural::zero()]);
+        assert_eq!(start.values(), [Natural::from(5_u64).into(), Natural::zero().into()]);
         assert_eq!(
             program.start([("m", Natural::zero())]),
             Err(InputError::NoSuchVariable("m".to_owned()))
@@ -912,19 +1042,20 @@ mod running {
             Err(InputError::Twice("n".to_owned()))
         );
         let end = interpret(program.program(), &start, StepLimit::DEFAULT).unwrap();
-        assert_eq!(end.store.values()[1], 120);
+        assert_eq!(end.store.values()[1].number(), Some(&Natural::from(120_u64)));
     }
 
     #[test]
     fn every_program_runs_as_a_term_to_the_store_it_runs_to_natively() {
         let StandardLibrary { mut library, .. } = StandardLibrary::new();
-        let inputs: [(&str, &[(&str, u64)]); 6] = [
+        let inputs: [(&str, &[(&str, u64)]); 7] = [
             ("factorial", &[("n", 6)]),
             ("greatest_common_divisor", &[("a", 84), ("b", 36)]),
             ("collatz_steps", &[("n", 7)]),
             ("collatz_steps_by_division", &[("n", 7)]),
             ("sum_of_squares", &[("n", 5)]),
             ("primes_below", &[("n", 20)]),
+            ("sieve", &[("n", 30)]),
         ];
         let texts = [
             include_str!("../programs/factorial.imp"),
@@ -933,6 +1064,7 @@ mod running {
             include_str!("../programs/collatz_steps_by_division.imp"),
             include_str!("../programs/sum_of_squares.imp"),
             include_str!("../programs/primes_below.imp"),
+            include_str!("../programs/sieve.imp"),
         ];
         for ((name, inputs), text) in inputs.into_iter().zip(texts) {
             let program = parse::<Binary>(text).unwrap();
@@ -956,6 +1088,57 @@ mod running {
         let fuel = Fuel::steps(100);
         let error = execute(program.program(), &mut library, &start, fuel).unwrap_err();
         assert!(matches!(error, ExecuteError::Run(NormalizeError::OutOfFuel(_))), "{error}");
+    }
+
+    #[test]
+    fn an_array_is_given_to_a_program_by_name_and_starts_empty_otherwise() {
+        let program = parse::<Binary>(include_str!("../programs/sieve.imp")).unwrap();
+        let start = program.start([("n", SlotValue::Number(Natural::from(9_u64)))]).unwrap();
+        assert_eq!(start.values()[4], SlotValue::Array(ArrayValue::new()));
+        let given = ArrayValue::from_elements([Natural::from(1_u64)]);
+        let start = program.start([("composite", SlotValue::Array(given.clone()))]).unwrap();
+        assert_eq!(start.values()[4], SlotValue::Array(given.clone()));
+        assert_eq!(
+            program.start([("composite", SlotValue::Number(Natural::zero()))]),
+            Err(InputError::WrongKind {
+                name: "composite".to_owned(),
+                holds: Kind::Array,
+                given: Kind::Number
+            })
+        );
+        let error = program.start([("n", SlotValue::Array(given))]).unwrap_err();
+        assert_eq!(error.to_string(), "`n` holds a number, and is given an array");
+    }
+
+    #[test]
+    fn an_array_is_read_as_a_program_writes_one() {
+        let array =
+            |values: &[u64]| ArrayValue::from_elements(values.iter().map(|&v| Natural::from(v)));
+        assert_eq!(parse_array::<Binary>("[3, 1, 2]"), Ok(array(&[3, 1, 2])));
+        assert_eq!(parse_array::<Binary>(" [ 3,1 ,2 ] "), Ok(array(&[3, 1, 2])));
+        assert_eq!(parse_array::<Binary>("[]"), Ok(array(&[])));
+        assert_eq!(parse_array::<Binary>("[ ]"), Ok(array(&[])));
+        for text in ["", "3", "[3", "3]", "[3,]", "[,]", "[-1]", "[a]", "[[1]]"] {
+            let error = parse_array::<Binary>(text).unwrap_err();
+            assert_eq!(error, NotAnArray { numbers: "natural numbers", given: text.to_owned() });
+        }
+        assert_eq!(
+            parse_array::<Signed>("[1, -2]").map(|array| print_array::<Signed>(&array)),
+            Ok("[1, -2]".to_owned())
+        );
+        assert_eq!(parse_array::<Signed>("[x]").unwrap_err().numbers, "whole numbers");
+        assert_eq!(
+            NotAnArray { numbers: "natural numbers", given: "3".to_owned() }.to_string(),
+            "\"3\" is not an array of natural numbers: they stand in brackets, separated by \
+             commas, as in [3, 1, 2]"
+        );
+        // An array is written as long as it is, its zeros included.
+        let mut sparse = array(&[]);
+        sparse.set(Natural::from(3_u64), Natural::from(5_u64));
+        assert_eq!(print_array::<Binary>(&sparse), "[0, 0, 0, 5]");
+        let mut text = String::new();
+        write_array::<Binary>(&array(&[7]), &mut text).unwrap();
+        assert_eq!(text, "[7]");
     }
 
     #[test]

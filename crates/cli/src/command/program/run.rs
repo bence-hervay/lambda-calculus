@@ -1,6 +1,7 @@
 //! `lambda program run`: a program run natively and as a term, and the two
 //! ends compared.
 
+use std::fmt;
 use std::io::{self, Write};
 
 use clap::Args;
@@ -8,7 +9,7 @@ use lambda_library::StandardLibrary;
 use lambda_library::components::control::imperative::text::{self, NamedProgram, Names};
 use lambda_library::components::control::imperative::{
     Arithmetic, Assignment, CompileOptions, ExecuteError, ExecuteOptions, Execution,
-    Interpretation, Numbers, StepLimit, execute_with, interpret,
+    Interpretation, Numbers, SlotValue, StepLimit, execute_with, interpret,
 };
 use lambda_library::components::control::state::store::{StoreValue, TupleTree};
 use lambda_library::typed::number::{Binary, Signed};
@@ -31,12 +32,14 @@ use crate::stream::Streams;
 pub fn description() -> String {
     wrap(
         "Run a program natively and as a lambda term, and compare the stores they end with.\n\n\
-         The program starts on a store in which every variable is zero, except those given \
-         a value as NAME=VALUE. Natively, the library's interpreter carries it out a step \
+         The program starts on a store in which every variable is zero and every array \
+         has no elements, except those given a value as NAME=VALUE, an array as \
+         NAME=[3,1,2]. Natively, the library's interpreter carries it out a step \
          at a time: an assignment, a test or a leave. As a term, the program is compiled \
          to one closed lambda term, applied to the start store as a term, and reduced on \
          the machine; the store it reduces to is read back.\n\n\
-         The output is the end store, a variable a line, and then what each run took: the \
+         The output is the end store, a variable a line and an array as its elements, and \
+         then what each run took: the \
          steps of the native run, and the beta-steps and the rest of the machine's metrics \
          of the run as a term. If the two runs end with different stores, nothing is \
          written and the exit status is 5. A program need not end, so the native run has \
@@ -120,6 +123,63 @@ named_option! {
 /// The name of the outcome of a native run that reached its limit.
 const OUT_OF_STEPS: &str = "out-of-steps";
 
+/// The most elements of an array that the end store is written with.
+const MAXIMUM_ELEMENTS: u64 = 1 << 20;
+
+/// What a variable of the end store holds, as text.
+enum Held {
+    /// A number in decimal.
+    Number(String),
+    /// The elements of an array, each in decimal.
+    Array(Vec<String>),
+}
+
+impl Held {
+    /// What `value` is, as text.
+    ///
+    /// # Errors
+    ///
+    /// Fails if it is an array of more than [`MAXIMUM_ELEMENTS`] elements.
+    fn of<N: Arithmetic>(name: &str, value: &SlotValue<N::Value>) -> Result<Self, ProgramError> {
+        match value {
+            SlotValue::Number(number) => Ok(Self::Number(text::print_value::<N>(number))),
+            SlotValue::Array(array) => {
+                let length = array.length();
+                if u64::try_from(length).map_or(true, |length| length > MAXIMUM_ELEMENTS) {
+                    return Err(ProgramError::ArrayTooLong {
+                        name: name.to_owned(),
+                        length: length.to_string(),
+                        maximum: MAXIMUM_ELEMENTS,
+                    });
+                }
+                Ok(Self::Array(
+                    array.elements().map(|element| text::print_value::<N>(&element)).collect(),
+                ))
+            }
+        }
+    }
+
+    /// `value` as a message names it: as text, or as the length of an
+    /// array too long to write.
+    fn described<N: Arithmetic>(value: &SlotValue<N::Value>) -> String {
+        match (Self::of::<N>("", value), value) {
+            (Ok(held), _) => held.to_string(),
+            (Err(_), SlotValue::Array(array)) => format!("an array of {} elements", array.length()),
+            (Err(_), SlotValue::Number(number)) => text::print_value::<N>(number),
+        }
+    }
+}
+
+/// A number in decimal, and an array as its elements in brackets.
+impl fmt::Display for Held {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Number(number) => formatter.write_str(number),
+            Self::Array(elements) => write!(formatter, "[{}]", elements.join(", ")),
+        }
+    }
+}
+
 /// Carries out `lambda program run`.
 ///
 /// # Errors
@@ -178,7 +238,7 @@ fn run_with<N: Arithmetic>(
 /// The native run: its end, or the limit it reached.
 fn natively<N: Arithmetic>(
     program: &NamedProgram<N>,
-    start: &StoreValue<N::Value, TupleTree>,
+    start: &StoreValue<SlotValue<N::Value>, TupleTree>,
     steps: Limit,
 ) -> Result<Interpretation<N::Value, TupleTree>, StepLimit> {
     let limit = StepLimit::steps(steps.get());
@@ -192,7 +252,7 @@ fn natively<N: Arithmetic>(
 /// Fails if the term does not fit the machine, or its end is not a store.
 fn as_term<N: Arithmetic>(
     program: &NamedProgram<N>,
-    start: &StoreValue<N::Value, TupleTree>,
+    start: &StoreValue<SlotValue<N::Value>, TupleTree>,
     arguments: &Arguments,
 ) -> Result<Result<Execution<N::Value, TupleTree>, OutOfFuel>, Error> {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
@@ -222,8 +282,9 @@ impl<N: Arithmetic> Runs<N> {
     ///
     /// # Errors
     ///
-    /// Fails if both ended, with different stores.
-    fn end(&self, names: &Names) -> Result<Option<Vec<String>>, Error> {
+    /// Fails if both ended, with different stores, or an array of the store
+    /// is longer than the command writes.
+    fn end(&self, names: &Names) -> Result<Option<Vec<Held>>, Error> {
         let native = match &self.native {
             Some(Ok(interpretation)) => Some(interpretation.store.values()),
             Some(Err(_)) | None => None,
@@ -237,21 +298,26 @@ impl<N: Arithmetic> Runs<N> {
             if let Some(((natively, as_term), name)) = differing {
                 return Err(ProgramError::Disagreement {
                     name: name.to_owned(),
-                    natively: text::print_value::<N>(natively),
-                    as_term: text::print_value::<N>(as_term),
+                    natively: Held::described::<N>(natively),
+                    as_term: Held::described::<N>(as_term),
                 }
                 .into());
             }
         }
-        let values = native.or(term);
-        Ok(values.map(|values| values.iter().map(text::print_value::<N>).collect()))
+        let Some(values) = native.or(term) else { return Ok(None) };
+        let held: Result<Vec<Held>, ProgramError> = values
+            .iter()
+            .zip(names.iter())
+            .map(|(value, name)| Held::of::<N>(name, value))
+            .collect();
+        Ok(Some(held?))
     }
 }
 
 /// What `lambda program run` reports.
 struct Report<'run, N: Arithmetic> {
     names: &'run Names,
-    end: Option<Vec<String>>,
+    end: Option<Vec<Held>>,
     runs: &'run Runs<N>,
     arguments: &'run Arguments,
 }
@@ -336,8 +402,9 @@ impl<N: Arithmetic> Report<'_, N> {
     }
 
     /// Writes the report as one JSON document: the numbers, the end store
-    /// as an object of decimal strings, or `null`, and each run that was
-    /// asked for as an object with its metrics, `null` if it did not end.
+    /// as an object of decimal strings and arrays of them, or `null`, and
+    /// each run that was asked for as an object with its metrics, `null` if
+    /// it did not end.
     fn write_json(&self, writer: &mut dyn Write) -> io::Result<()> {
         let mut json = JsonWriter::new(writer);
         json.begin_object()?;
@@ -349,7 +416,16 @@ impl<N: Arithmetic> Report<'_, N> {
                 json.begin_object()?;
                 for (name, value) in self.names.iter().zip(values) {
                     json.key(name)?;
-                    json.string(value)?;
+                    match value {
+                        Held::Number(number) => json.string(number)?,
+                        Held::Array(elements) => {
+                            json.begin_array()?;
+                            for element in elements {
+                                json.string(element)?;
+                            }
+                            json.end_array()?;
+                        }
+                    }
                 }
                 json.end_object()?;
             }

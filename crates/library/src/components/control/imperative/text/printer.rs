@@ -8,6 +8,7 @@ use std::fmt::{self, Write};
 
 use super::super::arithmetic::Arithmetic;
 use super::super::syntax::{Command, Expression, Operator, Relation, Test, UnaryOperator};
+use super::super::value::Kind;
 use super::names::{NamedProgram, Names};
 use crate::components::control::state::store::Variable;
 
@@ -17,24 +18,36 @@ pub fn print<N: Arithmetic>(program: &NamedProgram<N>) -> String {
     program.to_string()
 }
 
-/// Writes the program as text: the variables after `variables`, and then
-/// a command a line, the body of a command in braces and indented by four
-/// spaces. Parentheses stand only where the precedence of the operators
-/// needs them, and the text [parses](super::parse) to the same program.
+/// Writes the program as text: the variables after `variables` and the
+/// arrays after `arrays`, a line for every run of either in the order of
+/// the store, and then a command a line, the body of a command in braces
+/// and indented by four spaces. Parentheses stand only where the
+/// precedence of the operators needs them, and the text
+/// [parses](super::parse) to the same program.
 ///
 /// # Errors
 ///
 /// Fails if the writer does.
 pub fn write<N: Arithmetic>(program: &NamedProgram<N>, out: &mut impl Write) -> fmt::Result {
     let names = program.names();
-    if !names.is_empty() {
-        out.write_str("variables ")?;
-        for (position, name) in names.iter().enumerate() {
-            if position > 0 {
-                out.write_str(", ")?;
+    let kinds = program.program().kinds();
+    let mut declared = None;
+    for (name, kind) in names.iter().zip(kinds) {
+        if declared == Some(*kind) {
+            out.write_str(", ")?;
+        } else {
+            if declared.is_some() {
+                out.write_char('\n')?;
             }
-            out.write_str(name)?;
+            out.write_str(match kind {
+                Kind::Number => "variables ",
+                Kind::Array => "arrays ",
+            })?;
+            declared = Some(*kind);
         }
+        out.write_str(name)?;
+    }
+    if declared.is_some() {
         out.write_char('\n')?;
     }
     // The commands of the body, one a line: those of a sequence of two or
@@ -77,7 +90,10 @@ const fn expression_precedence<N: Arithmetic>(expression: &Expression<N>) -> Pre
     match expression {
         Expression::Operation(Operator::Add | Operator::Subtract, ..) => Precedence::Sum,
         Expression::Operation(..) => Precedence::Product,
-        Expression::Constant(_) | Expression::Read(_) | Expression::Unary(..) => Precedence::Atom,
+        Expression::Constant(_)
+        | Expression::Read(_)
+        | Expression::Element(..)
+        | Expression::Unary(..) => Precedence::Atom,
     }
 }
 
@@ -119,6 +135,11 @@ impl<W: Write> Printer<'_, W> {
             Command::Skip => self.out.write_str("skip"),
             Command::Assign(variable, expression) => {
                 self.name(*variable)?;
+                self.out.write_str(" := ")?;
+                self.expression(expression, Precedence::Or)
+            }
+            Command::AssignElement(array, index, expression) => {
+                self.element(*array, index)?;
                 self.out.write_str(" := ")?;
                 self.expression(expression, Precedence::Or)
             }
@@ -234,6 +255,14 @@ impl<W: Write> Printer<'_, W> {
         self.expression(right, Precedence::Or)
     }
 
+    /// `array[index]`.
+    fn element<N: Arithmetic>(&mut self, array: Variable, index: &Expression<N>) -> fmt::Result {
+        self.name(array)?;
+        self.out.write_char('[')?;
+        self.expression(index, Precedence::Or)?;
+        self.out.write_char(']')
+    }
+
     /// `function(argument)`.
     fn call<N: Arithmetic>(&mut self, function: &str, argument: &Expression<N>) -> fmt::Result {
         write!(self.out, "{function}(")?;
@@ -262,6 +291,7 @@ impl<W: Write> Printer<'_, W> {
                 write!(self.out, "{magnitude}")?;
             }
             Expression::Read(variable) => self.name(*variable)?,
+            Expression::Element(array, index) => self.element(*array, index)?,
             Expression::Operation(operator, left, right) => {
                 // Left-associative: an operand of the same precedence
                 // needs parentheses on the right only.

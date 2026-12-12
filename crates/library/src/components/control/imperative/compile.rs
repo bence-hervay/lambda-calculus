@@ -7,11 +7,13 @@ use lambda_term::{Index, TermId, TermStore};
 use super::Imperatives;
 use super::arithmetic::{Arithmetic, Operations};
 use super::syntax::{Command, Expression, Program, Test};
+use super::value::Slot;
 use crate::components::control::escape::Escapes;
 use crate::components::control::state::Statements;
-use crate::components::control::state::store::{Store, StoreLayout};
+use crate::components::control::state::store::{Store, StoreLayout, Variable};
 use crate::components::{Booleans, ComponentGroup};
 use crate::library::{Library, LoadError};
+use crate::number::Natural;
 use crate::typed::control::Statement;
 use crate::typed::{Boolean, Typed};
 
@@ -21,12 +23,16 @@ pub enum Assignment {
     /// The value is evaluated in full, with the force of the
     /// [arithmetic](Arithmetic), before the store is replaced: a loop keeps
     /// no more memory however long it runs, at the price of the force,
-    /// which walks every bit of the value.
+    /// which walks every bit of the value. A write to an element of an
+    /// array builds the new trie down to the element and evaluates the new
+    /// length as well.
     #[default]
     Strict,
     /// The value is stored unevaluated, and computed as far as whoever
     /// reads it looks: cheaper in beta-steps, but a value that is only read
-    /// at the end keeps every assignment to it alive until then.
+    /// at the end keeps every assignment to it alive until then. A write to
+    /// an element of an array leaves the new trie below its root and the
+    /// new length unevaluated as well.
     Lazy,
 }
 
@@ -49,6 +55,10 @@ impl CompileOptions {
     pub const DEFAULT: Self = Self { assignment: Assignment::Strict };
 }
 
+/// A program as a term: a statement on the stores of its layout, whose
+/// variables hold numbers of type `N` or arrays of them.
+pub type Compiled<N, L> = Typed<Statement<Store<Slot<N>, L>>>;
+
 /// The program as a statement on its stores, with
 /// [the default options](CompileOptions::DEFAULT).
 ///
@@ -60,7 +70,7 @@ impl CompileOptions {
 pub fn compile<N: Arithmetic, L: StoreLayout>(
     program: &Program<N, L>,
     library: &mut Library,
-) -> Result<Typed<Statement<Store<N, L>>>, LoadError> {
+) -> Result<Compiled<N, L>, LoadError> {
     compile_with(program, library, CompileOptions::DEFAULT)
 }
 
@@ -81,10 +91,11 @@ pub fn compile_with<N: Arithmetic, L: StoreLayout>(
     program: &Program<N, L>,
     library: &mut Library,
     options: CompileOptions,
-) -> Result<Typed<Statement<Store<N, L>>>, LoadError> {
+) -> Result<Compiled<N, L>, LoadError> {
     let parts = Parts::<N>::bind(library)?;
-    let mut compiler =
-        Compiler { parts, layout: program.layout(), options, store: library.store_mut() };
+    let store = library.store_mut();
+    let zero = N::encode(&N::Value::from(Natural::zero()), store).term();
+    let mut compiler = Compiler { parts, layout: program.layout(), options, zero, store };
     let term = compiler.direct(program.body());
     Ok(Typed::assume(term))
 }
@@ -116,6 +127,8 @@ struct Compiler<'program, 'store, N: Arithmetic, L: StoreLayout> {
     parts: Parts<N>,
     layout: &'program L,
     options: CompileOptions,
+    /// The number zero, which an array has outside its indices.
+    zero: TermId,
     store: &'store mut TermStore,
 }
 
@@ -132,10 +145,15 @@ impl<N: Arithmetic, L: StoreLayout> Compiler<'_, '_, N, L> {
                 let value = N::encode(value, self.store).term();
                 self.store.abs(value)
             }
-            Expression::Read(variable) => self
-                .layout
-                .getter(*variable, self.store)
-                .expect("a program reads its own variables"),
+            Expression::Read(variable) => self.getter(*variable),
+            Expression::Element(array, index) => {
+                // imperative_element key zero get index
+                let element = self.parts.imperatives.element::<State, State, State>().term().term();
+                let key = self.parts.operations.key.term().term();
+                let get = self.getter(*array);
+                let index = self.expression(index);
+                self.store.app_many(element, [key, self.zero, get, index])
+            }
             Expression::Operation(operator, left, right) => {
                 let operation = self.parts.operations.operation(*operator).term().term();
                 self.apply2(operation, left, right)
@@ -145,6 +163,16 @@ impl<N: Arithmetic, L: StoreLayout> Compiler<'_, '_, N, L> {
                 self.apply(operation, operand)
             }
         }
+    }
+
+    /// The getter of a variable of the program.
+    fn getter(&mut self, variable: Variable) -> TermId {
+        self.layout.getter(variable, self.store).expect("a program reads its own variables")
+    }
+
+    /// The setter of a variable of the program.
+    fn setter(&mut self, variable: Variable) -> TermId {
+        self.layout.setter(variable, self.store).expect("a program assigns its own variables")
     }
 
     /// `imperative_apply operation operand`.
@@ -200,10 +228,7 @@ impl<N: Arithmetic, L: StoreLayout> Compiler<'_, '_, N, L> {
         match command {
             Command::Skip => statements.skip::<State>().term().term(),
             Command::Assign(variable, expression) => {
-                let setter = self
-                    .layout
-                    .setter(*variable, self.store)
-                    .expect("a program assigns its own variables");
+                let setter = self.setter(*variable);
                 let expression = self.expression(expression);
                 match self.options.assignment {
                     Assignment::Lazy => {
@@ -215,6 +240,25 @@ impl<N: Arithmetic, L: StoreLayout> Compiler<'_, '_, N, L> {
                             self.parts.imperatives.assign_strict::<State, State>().term().term();
                         let force = self.parts.operations.force.term().term();
                         self.store.app_many(assign, [force, setter, expression])
+                    }
+                }
+            }
+            Command::AssignElement(array, index, expression) => {
+                let key = self.parts.operations.key.term().term();
+                let get = self.getter(*array);
+                let set = self.setter(*array);
+                let index = self.expression(index);
+                let expression = self.expression(expression);
+                let imperatives = self.parts.imperatives;
+                match self.options.assignment {
+                    Assignment::Lazy => {
+                        let write = imperatives.write::<State, State, State>().term().term();
+                        self.store.app_many(write, [key, get, set, index, expression])
+                    }
+                    Assignment::Strict => {
+                        let write = imperatives.write_strict::<State, State, State>().term().term();
+                        let force = self.parts.operations.force.term().term();
+                        self.store.app_many(write, [force, key, get, set, index, expression])
                     }
                 }
             }
@@ -302,7 +346,9 @@ impl<N: Arithmetic, L: StoreLayout> Compiler<'_, '_, N, L> {
             }
             Command::Block(body) => self.block(body),
             Command::Leave(block) => self.store.var(Index::new(block.get())),
-            Command::Skip | Command::Assign(..) => unreachable!("leaves no block"),
+            Command::Skip | Command::Assign(..) | Command::AssignElement(..) => {
+                unreachable!("leaves no block")
+            }
         }
     }
 

@@ -1,0 +1,18 @@
+# The number of primes below n, into c, by the sieve of Eratosthenes: each
+# prime marks its multiples, from its square on, as composite.
+variables n, c, p, m
+arrays composite
+
+c := 0
+p := 2
+while p < n {
+    if composite[p] = 0 {
+        c := c + 1
+        m := p * p
+        while m < n {
+            composite[m] := 1
+            m := m + p
+        }
+    }
+    p := p + 1
+}

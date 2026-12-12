@@ -8,7 +8,10 @@
 //! halves and doubles; a [test](Test) compares, asks for parity, and
 //! combines tests with not, and, or. Its variables hold numbers of one
 //! [`Arithmetic`]: natural numbers as [`Binary`] numerals, or
-//! [`Signed`](crate::typed::number::Signed) integers.
+//! [`Signed`](crate::typed::number::Signed) integers; or, where the program
+//! [declares](Program::with_arrays) them so, [arrays](ArrayValue) of such
+//! numbers, read and written an element at a time at indices the program
+//! computes.
 //!
 //! A program has two meanings that are checked against each other.
 //! [`interpret`] runs it natively, step by step, and is the
@@ -20,9 +23,10 @@
 //! variable is its getter and a number `value` is `λstore. value`, and an
 //! operation applies its component with `imperative_apply2`.
 //!
-//! [`programs`] has five programs to run: the factorial, the greatest
-//! common divisor, the steps of a Collatz sequence, a sum of squares and
-//! the primes below a bound.
+//! [`programs`] has six programs to run: the factorial, the greatest
+//! common divisor, the steps of a Collatz sequence, a sum of squares, and
+//! the primes below a bound, by trial division and by the sieve of
+//! Eratosthenes.
 //!
 //! A person writes a program in its [text form](text), which
 //! [`text::parse`] reads, with names for its variables, and
@@ -42,7 +46,7 @@
 //!
 //! ```
 //! use lambda_library::StandardLibrary;
-//! use lambda_library::components::control::imperative::{self, StepLimit};
+//! use lambda_library::components::control::imperative::{self, SlotValue, StepLimit};
 //! use lambda_library::components::control::state::store::{StoreLayout, StoreValue};
 //! use lambda_library::encoding::Encoding;
 //! use lambda_library::number::Natural;
@@ -52,19 +56,20 @@
 //! let StandardLibrary { mut library, .. } = StandardLibrary::new();
 //! // n in variable 0, n! into variable 1.
 //! let program = imperative::programs::factorial::<Binary>();
-//! let start = StoreValue::new(*program.layout(), vec![Natural::from(10), Natural::zero()])?;
+//! let numbers = |values: [u64; 2]| values.map(|value| SlotValue::Number(Natural::from(value)));
+//! let start = StoreValue::new(*program.layout(), numbers([10, 0]).to_vec())?;
 //! // Natively …
 //! let end = imperative::interpret(&program, &start, StepLimit::DEFAULT)?;
-//! assert_eq!(end.store.values()[1], Natural::from(3_628_800));
+//! assert_eq!(end.store.values(), numbers([0, 3_628_800]));
 //! assert_eq!(end.metrics.steps(), 32);
 //! // … and as a term, which ends with the same store.
 //! let compiled = imperative::compile(&program, &mut library)?;
-//! let mut store_of = |values: &[Natural]| {
-//!     let values: Vec<_> =
-//!         values.iter().map(|value| Binary::encode(value, library.store_mut()).term()).collect();
+//! let mut store_of = |values: [u64; 2]| {
+//!     let values =
+//!         values.map(|value| Binary::encode(&Natural::from(value), library.store_mut()).term());
 //!     program.layout().construct_terms(&values, library.store_mut())
 //! };
-//! let (before, after) = (store_of(start.values())?, store_of(end.store.values())?);
+//! let (before, after) = (store_of([10, 0])?, store_of([0, 3_628_800])?);
 //! let run = library.store_mut().app(compiled.term(), before);
 //! assert_eq!(library.normalize(run, Fuel::DEFAULT)?.term, after);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
@@ -80,6 +85,20 @@
 //! and a round of a countdown, its arithmetic included, as a band. A strict
 //! assignment costs more than a lazy one by the force, which walks every
 //! bit of the value; entering a block and leaving it costs two beta-steps.
+//!
+//! # Arrays
+//!
+//! An array is a [trie](crate::components::data::trie) of its elements and
+//! its length, a pair in its variable of the store: an element is read
+//! with `imperative_element`, which looks its index up as a key, and
+//! written with `imperative_write`, lazily, or `imperative_write_strict`,
+//! which builds the new trie down to the element and evaluates the value
+//! and the new length. Reading at or past the length gives zero, as the
+//! trie gives its default where nothing was written; an integer below
+//! zero is the index of no element, which reads zero and is written to in
+//! vain. The length is what the array is read out by: a trie has no normal
+//! form, so [`execute`] reads every array of the end store out to the list
+//! of its elements before the store is normalized.
 //!
 //! A program that leaves no block is built of `state` alone. Only the parts
 //! that contain a leave are built of `escape`, which costs two beta-steps a
@@ -127,9 +146,10 @@ mod syntax;
 #[cfg(test)]
 mod tests;
 pub mod text;
+mod value;
 
 pub use self::arithmetic::{Arithmetic, Decision, Operation, Operations, UnaryOperation};
-pub use self::compile::{Assignment, CompileOptions, compile, compile_with};
+pub use self::compile::{Assignment, CompileOptions, Compiled, compile, compile_with};
 pub use self::execute::{
     ExecuteError, ExecuteOptions, Execution, applied, applied_with, execute, execute_with,
 };
@@ -139,13 +159,20 @@ pub use self::syntax::{
     BlockIndex, Command, Expression, MAXIMUM_NESTING, Operator, Program, ProgramError, Relation,
     Test, UnaryOperator,
 };
+pub use self::value::{Array, ArrayValue, Kind, Slot, SlotValue};
+
+use std::rc::Rc;
 
 use crate::component_group;
 use crate::components::Naming;
-use crate::reference::native::curried;
+use crate::number::Natural;
+use crate::reference::ReferenceOverflow;
+use crate::reference::native::{curried, unary};
 use crate::typed::control::{Force, Statement};
 use crate::typed::number::Binary;
-use crate::typed::{Function, Function2, Function3, Function4, NativeFunction};
+use crate::typed::{
+    Function, Function2, Function3, Function4, Function5, List, NativeFunction, Optional, TermType,
+};
 
 component_group! {
     /// The combinators a program is compiled to, beside those of `state`
@@ -194,4 +221,76 @@ component_group! {
             set(expression(state.clone())?)?(state)
         }),
         checked with checks::strict_assignments;
+
+    /// `imperative_element key zero get index`: the expression
+    /// `array[index]`, for the getter `get` of the array's variable. `key`
+    /// is the key of the trie at an index, or nothing for an index below
+    /// zero, where the element is `zero`.
+    element<I = Binary, A = Binary, S = Binary> = "imperative_element"
+        : Function5<Function<I, Optional<Binary>>, A, Function<S, Array<A>>, Function<S, I>, S, A>
+        => curried(|key: NativeFunction<I, Optional<Binary>>, zero: A::Value, get: NativeFunction<S, Array<A>>, index: NativeFunction<S, I>, state: S::Value| {
+            match key(index(state.clone())?)? {
+                None => Ok(zero),
+                Some(key) => {
+                    let (trie, _length) = get(state)?;
+                    trie(key)
+                }
+            }
+        }),
+        checked with checks::elements;
+
+    /// `imperative_write key get set index expression`: the statement
+    /// `array[index] := expression`, for the getter and the setter of the
+    /// array's variable, which leaves the value and the new trie below its
+    /// root unevaluated. An index without a key changes nothing.
+    write<I = Binary, A = Binary, S = Binary> = "imperative_write"
+        : Function5<Function<I, Optional<Binary>>, Function<S, Array<A>>, Function2<Array<A>, S, S>, Function<S, I>, Function<S, A>, Statement<S>>
+        => curried(|key: NativeFunction<I, Optional<Binary>>, get: NativeFunction<S, Array<A>>, set: NativeFunction<Array<A>, Function<S, S>>, index: NativeFunction<S, I>, expression: NativeFunction<S, A>, state: S::Value| {
+            written::<I, A, S>(&key, &get, &set, &index, &expression, state)
+        }),
+        checked with checks::writes;
+
+    /// `imperative_write_strict force key get set index expression`: the
+    /// same, with the value forced by `force`, the trie built down to the
+    /// key and the length evaluated before the store is replaced.
+    write_strict<I = Binary, A = Binary, S = Binary> = "imperative_write_strict"
+        : Function<Force<A>, Function5<Function<I, Optional<Binary>>, Function<S, Array<A>>, Function2<Array<A>, S, S>, Function<S, I>, Function<S, A>, Statement<S>>>
+        => curried(|_force: (), key: NativeFunction<I, Optional<Binary>>, get: NativeFunction<S, Array<A>>, set: NativeFunction<Array<A>, Function<S, S>>, index: NativeFunction<S, I>, expression: NativeFunction<S, A>, state: S::Value| {
+            written::<I, A, S>(&key, &get, &set, &index, &expression, state)
+        }),
+        checked with checks::strict_writes;
+
+    /// `imperative_elements array`: the elements of the array below its
+    /// length, as a list: the array read out.
+    elements<A = Binary> = "imperative_elements": Function<Array<A>, List<A>>
+        => unary(|(trie, length): (NativeFunction<Binary, A>, Natural)| {
+            let mut elements = Vec::new();
+            let mut index = Natural::zero();
+            while index < length {
+                elements.push(trie(index.clone())?);
+                index = index.successor();
+            }
+            Ok::<_, ReferenceOverflow>(elements)
+        }),
+        checked with checks::read_out;
+}
+
+/// The store after `array[index] := expression` natively, for the
+/// meanings of the arguments of [`Imperatives::write`].
+fn written<I: TermType, A: TermType, S: TermType>(
+    key: &NativeFunction<I, Optional<Binary>>,
+    get: &NativeFunction<S, Array<A>>,
+    set: &NativeFunction<Array<A>, Function<S, S>>,
+    index: &NativeFunction<S, I>,
+    expression: &NativeFunction<S, A>,
+    state: S::Value,
+) -> Result<S::Value, ReferenceOverflow> {
+    let Some(key) = key(index(state.clone())?)? else { return Ok(state) };
+    let (trie, length) = get(state.clone())?;
+    let value = expression(state.clone())?;
+    let length = if key < length { length } else { key.successor() };
+    let written = key.clone();
+    let trie: NativeFunction<Binary, A> =
+        Rc::new(move |at: Natural| if at == written { Ok(value.clone()) } else { trie(at) });
+    set((trie, length))?(state)
 }

@@ -4,6 +4,7 @@ use std::fmt;
 
 use lambda_syntax::Span;
 
+use super::super::value::Kind;
 use crate::number::Natural;
 
 /// A problem in the text of a program, and where it is.
@@ -51,8 +52,9 @@ impl std::error::Error for ParseError {}
 /// What the parser expected where it found something else.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Expected {
-    /// A command: an assignment, `if`, `while`, `block`, `leave`, `skip`
-    /// or commands in braces; inside braces, a command or the `}`.
+    /// A command: an assignment, to a variable or to an element of an
+    /// array, `if`, `while`, `block`, `leave`, `skip` or commands in
+    /// braces; inside braces, a command or the `}`.
     Command,
     /// `{` and the commands of a body.
     Body,
@@ -62,14 +64,16 @@ pub enum Expected {
     /// A relation between two expressions: `=`, `!=`, `<`, `<=`, `>`,
     /// `>=`.
     Relation,
-    /// An expression: a number, a variable, `halve`, `double`, or an
-    /// expression in parentheses.
+    /// An expression: a number, a variable, an element of an array,
+    /// `halve`, `double`, or an expression in parentheses.
     Expression,
     /// `(`.
     OpenParenthesis,
     /// `)`.
     CloseParenthesis,
-    /// `:=` after the variable of an assignment.
+    /// `]`.
+    CloseBracket,
+    /// `:=` after the variable or the element of an assignment.
     Assign,
     /// The name of a variable.
     Name,
@@ -87,6 +91,7 @@ impl fmt::Display for Expected {
             Self::Expression => "an expression",
             Self::OpenParenthesis => "`(`",
             Self::CloseParenthesis => "`)`",
+            Self::CloseBracket => "`]`",
             Self::Assign => "`:=`",
             Self::Name => "the name of a variable",
             Self::Number => "a number",
@@ -118,8 +123,20 @@ pub enum ParseErrorKind {
     UnclosedBrace,
     /// A `(` without its `)`. The span is that of the `(`.
     UnclosedParenthesis,
+    /// A `[` without its `]`. The span is that of the `[`.
+    UnclosedBracket,
     /// A name that no variable of the program has.
     UnknownVariable(String),
+    /// An array used as a number, or a number as an array: an array read
+    /// or assigned as a whole, or a number indexed.
+    WrongKind {
+        /// The name of the variable.
+        name: String,
+        /// What it holds, as the program declares.
+        holds: Kind,
+        /// What it is used as.
+        used_as: Kind,
+    },
     /// A variable named a second time among the variables.
     DuplicateVariable(String),
     /// A negative number where the numbers are natural.
@@ -156,7 +173,14 @@ impl fmt::Display for ParseErrorKind {
             Self::Expected(expected) => write!(formatter, "expected {expected}"),
             Self::UnclosedBrace => formatter.write_str("this `{` is never closed"),
             Self::UnclosedParenthesis => formatter.write_str("this `(` is never closed"),
+            Self::UnclosedBracket => formatter.write_str("this `[` is never closed"),
             Self::UnknownVariable(name) => write!(formatter, "no variable is called `{name}`"),
+            Self::WrongKind { name, holds, used_as } => write!(
+                formatter,
+                "`{name}` holds {}, and is used here as {}",
+                holds.described(),
+                used_as.described()
+            ),
             Self::DuplicateVariable(name) => {
                 write!(formatter, "the variable `{name}` is named twice")
             }

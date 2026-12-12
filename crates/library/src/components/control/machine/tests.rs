@@ -7,7 +7,7 @@ use lambda_term::TermId;
 use super::*;
 use crate::StandardLibrary;
 use crate::components::control::imperative::{
-    self, Arithmetic, Expression, Operator, OutOfSteps, StepLimit, UnaryOperator,
+    self, Arithmetic, Expression, Operator, OutOfSteps, SlotValue, StepLimit, UnaryOperator,
 };
 use crate::components::control::state::store::{
     NoSuchVariable, Store, StoreLayout, StoreValue, TupleTree, Variable,
@@ -269,10 +269,12 @@ fn the_stack_machine_evaluates_an_expression_as_the_imperative_language_does() {
     for (v0, v1) in [(0_u64, 0_u64), (1, 9), (3, 40), (8, 100)] {
         let values = vec![Natural::from(v0), Natural::from(v1), Natural::from(77_u64)];
         let run = run_stack(&mut library, &program, values.clone());
-        let start = StoreValue::new(layout, values).expect("three values");
+        let start = StoreValue::new(layout, values.into_iter().map(SlotValue::Number).collect())
+            .expect("three values");
         let interpreted =
             imperative::interpret(&assignment, &start, StepLimit::DEFAULT).expect("it ends");
-        assert_eq!(run.memory, interpreted.store, "v0 = {v0}, v1 = {v1}");
+        let numbers = interpreted.store.values().iter().map(SlotValue::number);
+        assert!(run.memory.values().iter().map(Some).eq(numbers), "v0 = {v0}, v1 = {v1}");
     }
     let program =
         stack::Program::evaluating(layout, &expression::<Signed>(), result).expect("a program");
@@ -280,10 +282,12 @@ fn the_stack_machine_evaluates_an_expression_as_the_imperative_language_does() {
     for (v0, v1) in [(-5_i64, 0_i64), (2, -9), (-3, 40)] {
         let values = vec![Integer::from(v0), Integer::from(v1), Integer::from(77)];
         let run = run_stack(&mut library, &program, values.clone());
-        let start = StoreValue::new(layout, values).expect("three values");
+        let start = StoreValue::new(layout, values.into_iter().map(SlotValue::Number).collect())
+            .expect("three values");
         let interpreted =
             imperative::interpret(&assignment, &start, StepLimit::DEFAULT).expect("it ends");
-        assert_eq!(run.memory, interpreted.store, "v0 = {v0}, v1 = {v1}");
+        let numbers = interpreted.store.values().iter().map(SlotValue::number);
+        assert!(run.memory.values().iter().map(Some).eq(numbers), "v0 = {v0}, v1 = {v1}");
     }
 }
 

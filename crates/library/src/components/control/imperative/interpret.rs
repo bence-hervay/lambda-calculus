@@ -6,7 +6,9 @@ use std::fmt;
 
 use super::arithmetic::Arithmetic;
 use super::syntax::{Command, Expression, Operator, Program, Relation, Test, UnaryOperator};
-use crate::components::control::state::store::{StoreLayout, StoreValue};
+use super::value::{ArrayValue, SlotValue};
+use crate::components::control::state::store::{StoreLayout, StoreValue, Variable};
+use crate::number::Natural;
 
 /// The number of steps a native run is allowed to take: assignments,
 /// tests and leaves.
@@ -75,8 +77,8 @@ impl ProgramMetrics {
 /// run took.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Interpretation<V, L> {
-    /// The values of the variables at the end.
-    pub store: StoreValue<V, L>,
+    /// What the variables hold at the end.
+    pub store: StoreValue<SlotValue<V>, L>,
     /// The steps the program took.
     pub metrics: ProgramMetrics,
 }
@@ -104,10 +106,12 @@ impl std::error::Error for OutOfSteps {}
 ///
 /// # Panics
 ///
-/// Panics if the store is of another layout than the program's.
+/// Panics if the store is of another layout than the program's, or a
+/// variable holds a number where the program declares an array or the
+/// reverse.
 pub fn interpret<N: Arithmetic, L: StoreLayout>(
     program: &Program<N, L>,
-    store: &StoreValue<N::Value, L>,
+    store: &StoreValue<SlotValue<N::Value>, L>,
     limit: StepLimit,
 ) -> Result<Interpretation<N::Value, L>, OutOfSteps> {
     interpret_evaluating(program, store, limit, &mut Natively)
@@ -153,11 +157,15 @@ impl<N: Arithmetic> Evaluate<N> for Natively {
 /// [`interpret`] with the operations and relations computed by `evaluate`.
 pub(super) fn interpret_evaluating<N: Arithmetic, L: StoreLayout>(
     program: &Program<N, L>,
-    store: &StoreValue<N::Value, L>,
+    store: &StoreValue<SlotValue<N::Value>, L>,
     limit: StepLimit,
     evaluate: &mut impl Evaluate<N>,
 ) -> Result<Interpretation<N::Value, L>, OutOfSteps> {
     assert!(store.layout() == program.layout(), "a store of the program's layout");
+    assert!(
+        store.values().iter().map(SlotValue::kind).eq(program.kinds().iter().copied()),
+        "a store whose variables hold what the program declares"
+    );
     let mut run = Run {
         values: store.values().to_vec(),
         metrics: ProgramMetrics::default(),
@@ -183,7 +191,7 @@ enum Flow {
 
 /// A native run in progress.
 struct Run<'evaluate, N: Arithmetic, E> {
-    values: Vec<N::Value>,
+    values: Vec<SlotValue<N::Value>>,
     metrics: ProgramMetrics,
     limit: StepLimit,
     evaluate: &'evaluate mut E,
@@ -199,11 +207,34 @@ impl<N: Arithmetic, E: Evaluate<N>> Run<'_, N, E> {
         Ok(())
     }
 
+    /// The number `variable` holds.
+    fn number(&self, variable: Variable) -> &N::Value {
+        match &self.values[variable.position()] {
+            SlotValue::Number(value) => value,
+            SlotValue::Array(_) => unreachable!("a checked program reads a number as a number"),
+        }
+    }
+
+    /// The array `variable` holds.
+    fn array(&mut self, variable: Variable) -> &mut ArrayValue<N::Value> {
+        match &mut self.values[variable.position()] {
+            SlotValue::Array(array) => array,
+            SlotValue::Number(_) => unreachable!("a checked program indexes an array"),
+        }
+    }
+
     /// The value of an expression.
     fn value(&mut self, expression: &Expression<N>) -> N::Value {
         match expression {
             Expression::Constant(value) => value.clone(),
-            Expression::Read(variable) => self.values[variable.position()].clone(),
+            Expression::Read(variable) => self.number(*variable).clone(),
+            Expression::Element(array, index) => {
+                let index = self.value(index);
+                match key::<N>(&index) {
+                    Some(key) => self.array(*array).get(&key),
+                    None => N::Value::from(Natural::zero()),
+                }
+            }
             Expression::Operation(operator, left, right) => {
                 let left = self.value(left);
                 let right = self.value(right);
@@ -241,7 +272,16 @@ impl<N: Arithmetic, E: Evaluate<N>> Run<'_, N, E> {
             Command::Assign(variable, expression) => {
                 self.step(|metrics| &mut metrics.assignments)?;
                 let value = self.value(expression);
-                self.values[variable.position()] = value;
+                self.values[variable.position()] = SlotValue::Number(value);
+                Ok(Flow::Next)
+            }
+            Command::AssignElement(array, index, expression) => {
+                self.step(|metrics| &mut metrics.assignments)?;
+                let index = self.value(index);
+                let value = self.value(expression);
+                if let Some(key) = key::<N>(&index) {
+                    self.array(*array).set(key, value);
+                }
                 Ok(Flow::Next)
             }
             Command::Sequence(commands) => {
@@ -276,4 +316,11 @@ impl<N: Arithmetic, E: Evaluate<N>> Run<'_, N, E> {
             }
         }
     }
+}
+
+/// The index of an array that a number is: the number itself, or nothing
+/// for a number below zero, which is outside every array.
+fn key<N: Arithmetic>(index: &N::Value) -> Option<Natural> {
+    let (negative, magnitude) = N::sign_and_magnitude(index);
+    (!negative).then_some(magnitude)
 }

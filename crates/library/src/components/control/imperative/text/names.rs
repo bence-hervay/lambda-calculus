@@ -4,9 +4,9 @@ use std::fmt;
 
 use super::super::arithmetic::Arithmetic;
 use super::super::syntax::Program;
+use super::super::value::{Kind, SlotValue};
 use super::lexer::{Keyword, continues_name, starts_name};
 use crate::components::control::state::store::{StoreLayout, StoreValue, TupleTree, Variable};
-use crate::number::Natural;
 
 /// The names of the variables of a program, the name of the variable at
 /// each position in turn: distinct, each a letter or `_` followed by
@@ -145,31 +145,43 @@ impl<N: Arithmetic> NamedProgram<N> {
     }
 
     /// The store to start the program on: each variable named in `inputs`
-    /// holds the value given, and every other holds zero.
+    /// holds the value given, a number or an array, and every other holds
+    /// zero or the array of no elements.
     ///
     /// # Errors
     ///
-    /// Fails at the first name that is no variable of the program, or
-    /// that is given a value twice.
-    pub fn start<'name>(
+    /// Fails at the first name that is no variable of the program, that is
+    /// given a value twice, or that is given a number where it holds an
+    /// array or the reverse.
+    pub fn start<'name, V: Into<SlotValue<N::Value>>>(
         &self,
-        inputs: impl IntoIterator<Item = (&'name str, N::Value)>,
-    ) -> Result<StoreValue<N::Value, TupleTree>, InputError> {
+        inputs: impl IntoIterator<Item = (&'name str, V)>,
+    ) -> Result<StoreValue<SlotValue<N::Value>, TupleTree>, InputError> {
         let layout = *self.program.layout();
-        let mut values: Vec<Option<N::Value>> = vec![None; layout.variables()];
+        let kinds = self.program.kinds();
+        let mut values: Vec<Option<SlotValue<N::Value>>> = vec![None; layout.variables()];
         for (name, value) in inputs {
             let variable = self
                 .names
                 .variable(name)
                 .ok_or_else(|| InputError::NoSuchVariable(name.to_owned()))?;
+            let value = value.into();
+            let holds = kinds[variable.position()];
+            if value.kind() != holds {
+                let given = value.kind();
+                return Err(InputError::WrongKind { name: name.to_owned(), holds, given });
+            }
             let place = &mut values[variable.position()];
             if place.is_some() {
                 return Err(InputError::Twice(name.to_owned()));
             }
             *place = Some(value);
         }
-        let zero = || N::Value::from(Natural::zero());
-        let values = values.into_iter().map(|value| value.unwrap_or_else(zero)).collect();
+        let values = values
+            .into_iter()
+            .zip(kinds)
+            .map(|(value, kind)| value.unwrap_or_else(|| SlotValue::empty(*kind)))
+            .collect();
         Ok(StoreValue::new(layout, values).expect("a value for every variable"))
     }
 }
@@ -232,6 +244,16 @@ pub enum InputError {
     NoSuchVariable(String),
     /// Two values are given for one variable.
     Twice(String),
+    /// A number is given for a variable that holds an array, or the
+    /// reverse.
+    WrongKind {
+        /// The name of the variable.
+        name: String,
+        /// What it holds.
+        holds: Kind,
+        /// What it is given.
+        given: Kind,
+    },
 }
 
 impl fmt::Display for InputError {
@@ -239,6 +261,12 @@ impl fmt::Display for InputError {
         match self {
             Self::NoSuchVariable(name) => write!(formatter, "the program has no variable `{name}`"),
             Self::Twice(name) => write!(formatter, "`{name}` is given a value twice"),
+            Self::WrongKind { name, holds, given } => write!(
+                formatter,
+                "`{name}` holds {}, and is given {}",
+                holds.described(),
+                given.described()
+            ),
         }
     }
 }

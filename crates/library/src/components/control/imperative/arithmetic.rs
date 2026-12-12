@@ -7,7 +7,7 @@ use lambda_term::{Index, TermId};
 
 use super::syntax::{Operator, Relation, UnaryOperator};
 use crate::components::{
-    BinaryArithmetic, BinaryNumerals, Booleans, ComponentGroup, Forces, SignedIntegers,
+    BinaryArithmetic, BinaryNumerals, Booleans, ComponentGroup, Forces, Optionals, SignedIntegers,
 };
 use crate::encoding::Encoding;
 use crate::library::{Library, LoadError};
@@ -16,7 +16,7 @@ use crate::reference::Specified;
 use crate::reference::native::unary;
 use crate::typed::control::Force;
 use crate::typed::number::{Binary, Signed};
-use crate::typed::{Boolean, Church, Function, Function2, Typed};
+use crate::typed::{Boolean, Church, Function, Function2, Optional, Typed};
 
 /// A kind of number that the variables of a program hold: the native
 /// meaning of each [`Operator`] and [`UnaryOperator`] and of parity, and
@@ -65,7 +65,8 @@ pub type Decision<N> = Specified<Function2<N, N, Boolean>>;
 pub type UnaryOperation<N> = Specified<Function<N, N>>;
 
 /// The components of an [`Arithmetic`]: one for each [`Operator`] and
-/// [`Relation`], and the force that evaluates a number in full.
+/// [`Relation`], the force that evaluates a number in full, and the key of
+/// a trie at an index of an array.
 pub struct Operations<N: Arithmetic> {
     /// [`Operator::Add`].
     pub add: Operation<N>,
@@ -93,6 +94,9 @@ pub struct Operations<N: Arithmetic> {
     pub is_zero: Specified<Function<N, Boolean>>,
     /// The force of the numbers, which a strict assignment applies.
     pub force: Specified<Force<N>>,
+    /// The key of the trie of an array at an index: the index as a
+    /// natural number, or nothing for an index below zero.
+    pub key: Specified<Function<N, Optional<Binary>>>,
 }
 
 impl<N: Arithmetic> Operations<N> {
@@ -187,6 +191,7 @@ impl Arithmetic for Binary {
             is_odd: numerals.is_odd(),
             is_zero: numerals.is_zero(),
             force: Forces::bind(library)?.binary(),
+            key: Optionals::bind(library)?.some(),
         })
     }
 }
@@ -265,6 +270,7 @@ impl Arithmetic for Signed {
             is_odd: Specified::new(is_odd, unary(|value: Integer| value.magnitude().is_odd())),
             is_zero: Specified::new(is_zero, unary(|value: Integer| value.is_zero())),
             force: Forces::bind(library)?.integer(),
+            key: integers.to_natural(),
         })
     }
 }

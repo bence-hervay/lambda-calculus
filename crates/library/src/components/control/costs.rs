@@ -6,7 +6,8 @@ use lambda_reduce::{Fuel, MachineOptions};
 use lambda_term::TermId;
 
 use super::imperative::{
-    self, Arithmetic, Assignment, CompileOptions, ExecuteError, ExecuteOptions, StepLimit,
+    self, Arithmetic, Assignment, CompileOptions, ExecuteError, ExecuteOptions, SlotValue,
+    StepLimit,
 };
 use super::machine::{self, Form, counter, stack};
 use super::memory::COLLECTING;
@@ -111,7 +112,8 @@ fn imperative_costs<N: Arithmetic>(library: &mut Library) -> Result<Vec<ProgramC
     ];
     let mut costs = Vec::with_capacity(cases.len());
     for (name, program, start) in cases {
-        let start = StoreValue::new(*program.layout(), values(start)).expect("a value a variable");
+        let start = values(start).into_iter().map(SlotValue::Number).collect();
+        let start = StoreValue::new(*program.layout(), start).expect("a value a variable");
         let native = imperative::interpret(&program, &start, StepLimit::DEFAULT)
             .expect("the programs of the tables end");
         let mut cost = |assignment| -> Result<RunCost, CostError> {

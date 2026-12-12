@@ -33,6 +33,12 @@ pub enum ProgramError {
         /// The instructions of the program.
         instructions: usize,
     },
+    /// The expression a stack program is to evaluate reads an element of
+    /// an array, and the memory of the machine holds numbers only.
+    ReadsArray {
+        /// The array.
+        array: Variable,
+    },
 }
 
 impl fmt::Display for ProgramError {
@@ -50,6 +56,12 @@ impl fmt::Display for ProgramError {
                 "instruction {at} goes on at {target}, and the program has {instructions} \
                  instructions (addresses count from zero)"
             ),
+            Self::ReadsArray { array } => write!(
+                formatter,
+                "the expression reads an element of the array at variable {}, and the \
+                 machine's memory holds numbers only",
+                array.position()
+            ),
         }
     }
 }
@@ -58,7 +70,10 @@ impl std::error::Error for ProgramError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::NoSuchVariable { error, .. } => Some(error),
-            Self::Empty | Self::TooLong { .. } | Self::NoSuchAddress { .. } => None,
+            Self::Empty
+            | Self::TooLong { .. }
+            | Self::NoSuchAddress { .. }
+            | Self::ReadsArray { .. } => None,
         }
     }
 }

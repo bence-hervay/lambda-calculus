@@ -17,15 +17,27 @@ use crate::typed::number::{Binary, Signed};
 /// Enough beta-steps for every program the tests compile.
 const FUEL: Fuel = Fuel::steps(50_000_000);
 
-/// The store of `layout` holding `values`, as a term.
+/// The store of `layout` holding the numbers `values`, as a term.
 fn store_term<N: Arithmetic>(
     library: &mut Library,
     layout: &TupleTree,
-    values: &[N::Value],
+    values: &[SlotValue<N::Value>],
 ) -> TermId {
-    let values: Vec<TermId> =
-        values.iter().map(|value| N::encode(value, library.store_mut()).term()).collect();
+    let values: Vec<TermId> = values
+        .iter()
+        .map(|value| N::encode(number_of(value), library.store_mut()).term())
+        .collect();
     layout.construct_terms(&values, library.store_mut()).expect("one value for every variable")
+}
+
+/// The number a variable holds.
+fn number_of<V>(value: &SlotValue<V>) -> &V {
+    value.number().expect("a store of numbers")
+}
+
+/// Variables that hold the numbers `values`.
+fn numbers<V>(values: Vec<V>) -> Vec<SlotValue<V>> {
+    values.into_iter().map(SlotValue::Number).collect()
 }
 
 /// The value of the variable at `position`.
@@ -50,7 +62,8 @@ fn run<N: Arithmetic>(
     program: &Program<N, TupleTree>,
     values: Vec<N::Value>,
 ) -> Vec<N::Value> {
-    let start = StoreValue::new(*program.layout(), values).expect("a value for every variable");
+    let start =
+        StoreValue::new(*program.layout(), numbers(values)).expect("a value for every variable");
     let native = interpret(program, &start, StepLimit::DEFAULT).expect("the program ends");
     let expected = store_term::<N>(library, program.layout(), native.store.values());
     for assignment in Assignment::ALL {
@@ -67,7 +80,7 @@ fn run<N: Arithmetic>(
             native.store.values()
         );
     }
-    native.store.values().to_vec()
+    native.store.values().iter().map(|value| number_of(value).clone()).collect()
 }
 
 #[test]
@@ -226,7 +239,7 @@ fn a_leave_goes_on_after_the_block_it_names() {
     assert_eq!(end, [one.clone(), zero.clone(), one.clone(), one.clone()]);
     let end = run(&mut library, &program(1), zeros());
     assert_eq!(end, [one.clone(), zero.clone(), zero, one]);
-    let start = StoreValue::new(TupleTree::new(4), zeros()).unwrap();
+    let start = StoreValue::new(TupleTree::new(4), numbers(zeros())).unwrap();
     let metrics = interpret(&program(1), &start, StepLimit::DEFAULT).unwrap().metrics;
     assert_eq!(metrics, ProgramMetrics { assignments: 2, tests: 0, leaves: 1 });
 }
@@ -316,7 +329,7 @@ fn a_native_run_stops_at_its_limit_and_a_compiled_one_runs_out_of_fuel() {
         assign::<Binary>(0, read(0) + number(1)),
     );
     let program = Program::new(layout, forever).unwrap();
-    let start = StoreValue::new(layout, vec![Natural::zero()]).unwrap();
+    let start = StoreValue::new(layout, numbers(vec![Natural::zero()])).unwrap();
     let error = interpret(&program, &start, StepLimit::steps(1000)).unwrap_err();
     assert_eq!(error, OutOfSteps { limit: StepLimit::steps(1000) });
     assert_eq!(error.to_string(), "the program did not end within 1000 steps");
@@ -344,7 +357,7 @@ fn a_native_run_stops_at_its_limit_and_a_compiled_one_runs_out_of_fuel() {
 #[should_panic(expected = "a store of the program's layout")]
 fn a_store_of_another_layout_is_a_broken_contract() {
     let program = Program::new(TupleTree::new(2), assign::<Binary>(0, number(1))).unwrap();
-    let store = StoreValue::new(TupleTree::new(3), vec![Natural::zero(); 3]).unwrap();
+    let store = StoreValue::new(TupleTree::new(3), numbers(vec![Natural::zero(); 3])).unwrap();
     let _ = interpret(&program, &store, StepLimit::DEFAULT);
 }
 
@@ -405,7 +418,8 @@ fn costs<N: Arithmetic>(
     program: &Program<N, TupleTree>,
     values: Vec<N::Value>,
 ) -> (u64, u64, u64) {
-    let start = StoreValue::new(*program.layout(), values).expect("a value for every variable");
+    let start =
+        StoreValue::new(*program.layout(), numbers(values)).expect("a value for every variable");
     let operations = N::operations(library).expect("standard");
     let mut measured = Measured { library, operations, beta_steps: 0 };
     let native =
@@ -494,4 +508,192 @@ fn a_program_nests_no_deeper_than_the_maximum_and_runs_at_it() {
     }
     let error = Program::new(layout, blocks).unwrap_err();
     assert_eq!(error, ProgramError::TooDeep { depth: 300, maximum: 256 });
+}
+
+mod arrays {
+    use super::*;
+    use crate::components::control::machine::{self, stack};
+
+    /// Runs `program` on `start` natively and, compiled each way, as a term
+    /// whose arrays are read out; checks that all agree and returns what
+    /// the variables hold at the end.
+    fn run<N: Arithmetic>(
+        library: &mut Library,
+        program: &Program<N, TupleTree>,
+        start: Vec<SlotValue<N::Value>>,
+    ) -> Vec<SlotValue<N::Value>> {
+        let start = StoreValue::new(*program.layout(), start).expect("a value for every variable");
+        let native = interpret(program, &start, StepLimit::DEFAULT).expect("the program ends");
+        for assignment in Assignment::ALL {
+            let options = ExecuteOptions {
+                compile: CompileOptions { assignment },
+                machine: lambda_reduce::MachineOptions::DEFAULT,
+            };
+            let executed = execute_with(program, library, &start, FUEL, options).expect("it ends");
+            assert_eq!(executed.store, native.store, "{assignment} {program:?} on {start:?}");
+        }
+        native.store.values().to_vec()
+    }
+
+    /// The array of the natural numbers `elements`.
+    fn array(elements: &[u64]) -> SlotValue<Natural> {
+        SlotValue::Array(ArrayValue::from_elements(elements.iter().map(|&value| value.into())))
+    }
+
+    /// The natural number `value`, held by a variable.
+    fn held(value: u64) -> SlotValue<Natural> {
+        SlotValue::Number(value.into())
+    }
+
+    /// `a[i]`, for the array at `position`.
+    fn element<N: Arithmetic>(position: usize, index: Expression<N>) -> Expression<N> {
+        Expression::element(Variable::new(position), index)
+    }
+
+    /// `a[i] := e`, for the array at `position`.
+    fn write<N: Arithmetic>(
+        position: usize,
+        index: Expression<N>,
+        value: Expression<N>,
+    ) -> Command<N> {
+        Command::assign_element(Variable::new(position), index, value)
+    }
+
+    /// The program of `body` over a number at position 0 and an array at 1.
+    fn over_an_array<N: Arithmetic>(body: Command<N>) -> Program<N, TupleTree> {
+        Program::with_arrays(TupleTree::new(2), [Variable::new(1)], body).expect("a program")
+    }
+
+    #[test]
+    fn the_sieve_counts_the_primes_and_marks_the_composites() {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let library = &mut library;
+        let start = |n: u64| vec![held(n), held(9), held(9), held(9), array(&[])];
+        for (n, count) in [(0, 0), (2, 0), (3, 1), (10, 4), (30, 10)] {
+            let end = run(library, &programs::sieve::<Binary>(), start(n));
+            assert_eq!(end[1], held(count), "primes below {n}");
+        }
+        let end = run(library, &programs::sieve::<Binary>(), start(12));
+        // The array is as long as the largest composite below 12 needs.
+        assert_eq!(end[4], array(&[0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1]));
+        let integers = |n: i64| {
+            let i = |value: i64| SlotValue::Number(Integer::from(value));
+            vec![i(n), i(0), i(0), i(0), SlotValue::Array(ArrayValue::new())]
+        };
+        for (n, count) in [(-4, 0), (10, 4), (30, 10)] {
+            let end = run(library, &programs::sieve::<Signed>(), integers(n));
+            assert_eq!(end[1], SlotValue::Number(Integer::from(count)), "primes below {n}");
+        }
+    }
+
+    #[test]
+    fn an_element_never_written_reads_zero_and_a_write_lengthens_the_array() {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let library = &mut library;
+        // v0 := a[5], past the end of the array.
+        let past = over_an_array(assign::<Binary>(0, element(1, number(5))));
+        assert_eq!(run(library, &past, vec![held(9), array(&[1, 2])]), [held(0), array(&[1, 2])]);
+        // a[4] := 7, and a zero written lengthens the array as well.
+        let far = over_an_array(Command::sequence([
+            write::<Binary>(1, number(4), number(7)),
+            write(1, number(6), number(0)),
+            assign(0, element(1, number(4)) + element(1, number(1))),
+        ]));
+        let end = run(library, &far, vec![held(0), array(&[3, 2])]);
+        assert_eq!(end, [held(9), array(&[3, 2, 0, 0, 7, 0, 0])]);
+        // An element computed from others: a[a[0]] := a[1] + 1.
+        let nested = over_an_array(write::<Binary>(
+            1,
+            element(1, number(0)),
+            element(1, number(1)) + number(1),
+        ));
+        assert_eq!(run(library, &nested, vec![held(0), array(&[2, 5])])[1], array(&[2, 5, 6]));
+    }
+
+    #[test]
+    fn an_index_below_zero_reads_zero_and_is_written_in_vain() {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let library = &mut library;
+        let i = |value: i64| Integer::from(value);
+        let constant = |value: i64| Expression::<Signed>::constant(i(value));
+        let program = over_an_array(Command::sequence([
+            write(1, constant(-1), constant(5)),
+            write(1, constant(1), constant(-5)),
+            assign(0, element(1, constant(-1)) + element(1, constant(1))),
+        ]));
+        let start = vec![SlotValue::Number(i(3)), SlotValue::Array(ArrayValue::new())];
+        let end = run(library, &program, start);
+        let expected = ArrayValue::from_elements([i(0), i(-5)]);
+        assert_eq!(end, [SlotValue::Number(i(-5)), SlotValue::Array(expected)]);
+    }
+
+    #[test]
+    fn a_sparse_array_is_given_to_a_program_element_by_element() {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let library = &mut library;
+        let mut sparse = ArrayValue::new();
+        sparse.set(Natural::from(1000_u64), Natural::from(4_u64));
+        sparse.set(Natural::from(3_u64), Natural::from(1_u64));
+        let program = over_an_array(Command::sequence([
+            assign::<Binary>(0, element(1, number(1000)) + element(1, number(3))),
+            write(1, number(3), number(0)),
+        ]));
+        // Read out, the array is a thousand and one elements long.
+        let end = run(library, &program, vec![held(0), SlotValue::Array(sparse)]);
+        assert_eq!(end[0], held(5));
+        let array = end[1].array().expect("an array");
+        assert_eq!(array.length(), &Natural::from(1001_u64));
+        assert_eq!(array.written().count(), 1);
+    }
+
+    #[test]
+    fn an_array_used_as_a_number_or_a_number_as_an_array_is_refused() {
+        let layout = TupleTree::new(2);
+        let (number_variable, array) = (Variable::new(0), Variable::new(1));
+        let refused = |body: Command<Binary>, variable, holds, used_as| {
+            assert_eq!(
+                Program::with_arrays(layout, [array], body),
+                Err(ProgramError::WrongKind { variable, holds, used_as })
+            );
+        };
+        refused(assign(1, number(0)), array, Kind::Array, Kind::Number);
+        refused(assign(0, read(1)), array, Kind::Array, Kind::Number);
+        refused(write(0, number(0), number(1)), number_variable, Kind::Number, Kind::Array);
+        refused(assign(0, element(0, number(0))), number_variable, Kind::Number, Kind::Array);
+        // A program of numbers only indexes none of them.
+        let error = Program::new(layout, write::<Binary>(1, number(0), number(1))).unwrap_err();
+        assert_eq!(error.to_string(), "variable 1 holds a number, and is used as an array");
+        // An array must be a variable of the store.
+        let outside = Program::<Binary, _>::with_arrays(layout, [Variable::new(2)], Command::Skip);
+        assert_eq!(
+            outside,
+            Err(ProgramError::NoSuchVariable(
+                crate::components::control::state::store::NoSuchVariable {
+                    variable: Variable::new(2),
+                    variables: 2,
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn the_stack_machine_refuses_to_evaluate_an_element() {
+        let expression = element::<Binary>(1, number(0)) + number(1);
+        let error = stack::Program::evaluating(TupleTree::new(2), &expression, Variable::new(0))
+            .unwrap_err();
+        assert_eq!(error, machine::ProgramError::ReadsArray { array: Variable::new(1) });
+        assert_eq!(
+            error.to_string(),
+            "the expression reads an element of the array at variable 1, and the machine's \
+             memory holds numbers only"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a store whose variables hold what the program declares")]
+    fn a_number_where_the_program_declares_an_array_is_a_broken_contract() {
+        let program = over_an_array(assign::<Binary>(0, number(1)));
+        let store = StoreValue::new(TupleTree::new(2), vec![held(0), held(0)]).unwrap();
+        let _ = interpret(&program, &store, StepLimit::DEFAULT);
+    }
 }

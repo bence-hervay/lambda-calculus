@@ -1,5 +1,6 @@
-//! Five programs to run, each over numbers of any [`Arithmetic`] and over
-//! a store of the [default layout](TupleTree::new) for its variables.
+//! Six programs to run, each over numbers of any [`Arithmetic`] and over
+//! a store of the [default layout](TupleTree::new) for its variables; the
+//! sieve keeps an array besides.
 //!
 //! Each says which variables hold its input and its result; the others
 //! start with any value, which the program sets before it reads. Beside
@@ -205,4 +206,49 @@ pub fn primes_below<N: Arithmetic>() -> Program<N, TupleTree> {
             ),
         ]),
     )
+}
+
+/// The number of primes below variable 0, into variable 1, by the sieve of
+/// Eratosthenes: each prime marks its multiples, from its square on, in
+/// the array of variable 4, which starts with no elements:
+///
+/// ```text
+/// c := 0; p := 2;
+/// while p < n {
+///     if composite[p] = 0 {
+///         c := c + 1; m := p · p;
+///         while m < n { composite[m] := 1; m := m + p }
+///     }
+///     p := p + 1
+/// }
+/// ```
+#[must_use]
+pub fn sieve<N: Arithmetic>() -> Program<N, TupleTree> {
+    let (n, c, p, m) = (0, 1, 2, 3);
+    let composite = Variable::new(4);
+    let mark = Command::while_loop(
+        Test::less(read(m), read(n)),
+        Command::sequence([
+            Command::assign_element(composite, read(m), number(1)),
+            assign(m, read(m) + read(p)),
+        ]),
+    );
+    let prime =
+        Command::sequence([assign(c, read(c) + number(1)), assign(m, read(p) * read(p)), mark]);
+    let body = Command::sequence([
+        assign(c, number(0)),
+        assign(p, number(2)),
+        Command::while_loop(
+            Test::less(read(p), read(n)),
+            Command::sequence([
+                Command::when(
+                    Test::equal(Expression::element(composite, read(p)), number(0)),
+                    prime,
+                ),
+                assign(p, read(p) + number(1)),
+            ]),
+        ),
+    ]);
+    Program::with_arrays(TupleTree::new(5), [composite], body)
+        .expect("the programs of this module are programs")
 }

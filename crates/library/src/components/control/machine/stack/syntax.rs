@@ -118,15 +118,16 @@ impl<N: Arithmetic, L: StoreLayout> Program<N, L> {
     ///
     /// # Errors
     ///
-    /// Fails if the expression reads a variable the layout does not have,
-    /// if `result` is not one of its variables, or if the program would be
-    /// longer than [`MAXIMUM_INSTRUCTIONS`](super::super::MAXIMUM_INSTRUCTIONS).
+    /// Fails if the expression reads a variable the layout does not have
+    /// or an element of an array, if `result` is not one of its variables,
+    /// or if the program would be longer than
+    /// [`MAXIMUM_INSTRUCTIONS`](super::super::MAXIMUM_INSTRUCTIONS).
     pub fn evaluating(
         layout: L,
         expression: &Expression<N>,
         result: Variable,
     ) -> Result<Self, ProgramError> {
-        let mut instructions = postfix(expression);
+        let mut instructions = postfix(expression)?;
         instructions.extend([Instruction::Store(result), Instruction::Halt]);
         Self::new(layout, instructions)
     }
@@ -166,9 +167,10 @@ impl<N: Arithmetic, L: StoreLayout> fmt::Debug for Program<N, L> {
     }
 }
 
-/// The instructions that push the value of `expression`. The walk keeps
-/// its own stack, so that an expression of any depth is compiled.
-fn postfix<N: Arithmetic>(expression: &Expression<N>) -> Vec<Instruction<N>> {
+/// The instructions that push the value of `expression`, or the first
+/// element of an array it reads. The walk keeps its own stack, so that an
+/// expression of any depth is compiled.
+fn postfix<N: Arithmetic>(expression: &Expression<N>) -> Result<Vec<Instruction<N>>, ProgramError> {
     /// An expression still to compile, or an instruction to emit once the
     /// operands before it are.
     enum Visit<'expression, N: Arithmetic> {
@@ -186,6 +188,9 @@ fn postfix<N: Arithmetic>(expression: &Expression<N>) -> Vec<Instruction<N>> {
             Visit::Expression(Expression::Read(variable)) => {
                 instructions.push(Instruction::Load(*variable));
             }
+            Visit::Expression(Expression::Element(array, _)) => {
+                return Err(ProgramError::ReadsArray { array: *array });
+            }
             Visit::Expression(Expression::Operation(operator, left, right)) => {
                 visits.push(Visit::Emit(Instruction::Operate(*operator)));
                 visits.push(Visit::Expression(right));
@@ -197,5 +202,5 @@ fn postfix<N: Arithmetic>(expression: &Expression<N>) -> Vec<Instruction<N>> {
             }
         }
     }
-    instructions
+    Ok(instructions)
 }

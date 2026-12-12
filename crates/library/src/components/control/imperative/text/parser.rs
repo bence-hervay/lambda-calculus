@@ -1,7 +1,7 @@
 //! Reading the text of a program.
 //!
-//! The parser descends recursively, one level for every bracket, `not`,
-//! body and `else if` it is inside, and refuses to go deeper than
+//! The parser descends recursively, one level for every bracket (round or
+//! square), `not`, body and `else if` it is inside, and refuses to go deeper than
 //! [`MAXIMUM_NESTING`]. It works out the depth of what it builds as it
 //! goes, so that it refuses a program [`Program::new`] would refuse, and
 //! says where.
@@ -15,6 +15,7 @@ use super::super::syntax::{
     BlockIndex, Command, Expression, MAXIMUM_NESTING, Operator, Program, Relation, Test,
     UnaryOperator,
 };
+use super::super::value::Kind;
 use super::error::{Expected, ParseError, ParseErrorKind};
 use super::lexer::{Keyword, Token, TokenKind};
 use super::names::{NamedProgram, Names};
@@ -33,6 +34,7 @@ pub(super) fn program<N: Arithmetic>(
         tests,
         position: 0,
         names: Vec::new(),
+        kinds: Vec::new(),
         blocks: 0,
         nesting: 0,
         arithmetic: PhantomData,
@@ -94,6 +96,8 @@ struct Parser<'source, N> {
     position: usize,
     /// The variables, in order.
     names: Vec<String>,
+    /// What each variable holds.
+    kinds: Vec<Kind>,
     /// The blocks around the command being read.
     blocks: u32,
     /// The brackets, `not`s, bodies and `else if`s around the token being
@@ -107,22 +111,28 @@ type Part<T> = (T, Height);
 
 impl<N: Arithmetic> Parser<'_, N> {
     fn program(&mut self) -> Result<NamedProgram<N>, ParseError> {
-        if self.peek() == TokenKind::Keyword(Keyword::Variables) {
+        loop {
+            let kind = match self.peek() {
+                TokenKind::Keyword(Keyword::Variables) => Kind::Number,
+                TokenKind::Keyword(Keyword::Arrays) => Kind::Array,
+                _ => break,
+            };
             self.advance();
-            self.variables()?;
+            self.declarations(kind)?;
         }
         let commands = self.commands(None)?;
         let end = self.current().span;
         let (body, _) = self.sequence(commands, end)?;
         let names = Names::new(std::mem::take(&mut self.names))
             .expect("the parser reads names that Names accepts");
-        let program = Program::checked(TupleTree::new(names.len()), body);
+        let kinds = std::mem::take(&mut self.kinds);
+        let program = Program::checked(TupleTree::new(names.len()), kinds, body);
         Ok(NamedProgram::new(program, names).expect("a name for every variable"))
     }
 
-    /// The names after `variables`, separated by commas, and an optional
-    /// `;`.
-    fn variables(&mut self) -> Result<(), ParseError> {
+    /// The names after `variables` or `arrays`, separated by commas, and an
+    /// optional `;`: variables that hold what `kind` says.
+    fn declarations(&mut self, kind: Kind) -> Result<(), ParseError> {
         loop {
             let token = self.current();
             if token.kind != TokenKind::Name {
@@ -134,6 +144,7 @@ impl<N: Arithmetic> Parser<'_, N> {
                 return Err(ParseError::new(kind, token.span));
             }
             self.names.push(name.to_owned());
+            self.kinds.push(kind);
             self.advance();
             if self.peek() != TokenKind::Comma {
                 break;
@@ -196,14 +207,29 @@ impl<N: Arithmetic> Parser<'_, N> {
             TokenKind::Name => {
                 let variable = self.variable(token)?;
                 self.advance();
+                let index = if self.peek() == TokenKind::OpenBracket {
+                    self.used_as(token, variable, Kind::Array)?;
+                    Some(self.index()?)
+                } else {
+                    self.used_as(token, variable, Kind::Number)?;
+                    None
+                };
                 let assign = self.current();
                 if assign.kind != TokenKind::Assign {
                     return Err(self.expected(Expected::Assign));
                 }
                 self.advance();
                 let (value, value_height) = self.expression()?;
-                let height = self.above([value_height], assign.span)?;
-                Ok((Command::Assign(variable, value), height))
+                match index {
+                    None => {
+                        let height = self.above([value_height], assign.span)?;
+                        Ok((Command::Assign(variable, value), height))
+                    }
+                    Some((index, index_height)) => {
+                        let height = self.above([index_height, value_height], assign.span)?;
+                        Ok((Command::AssignElement(variable, index, value), height))
+                    }
+                }
             }
             TokenKind::Keyword(Keyword::If) => self.conditional(),
             TokenKind::Keyword(Keyword::While) => {
@@ -416,8 +442,8 @@ impl<N: Arithmetic> Parser<'_, N> {
         }
     }
 
-    /// A number, a variable, `halve(…)`, `double(…)`, or an expression in
-    /// parentheses.
+    /// A number, a variable, an element of an array, `halve(…)`,
+    /// `double(…)`, or an expression in parentheses.
     fn factor(&mut self) -> Result<Part<Expression<N>>, ParseError> {
         let token = self.current();
         match token.kind {
@@ -442,7 +468,15 @@ impl<N: Arithmetic> Parser<'_, N> {
             TokenKind::Name => {
                 let variable = self.variable(token)?;
                 self.advance();
-                Ok((Expression::Read(variable), Height::LEAF))
+                if self.peek() == TokenKind::OpenBracket {
+                    self.used_as(token, variable, Kind::Array)?;
+                    let (index, index_height) = self.index()?;
+                    let height = self.above([index_height], token.span)?;
+                    Ok((Expression::Element(variable, Box::new(index)), height))
+                } else {
+                    self.used_as(token, variable, Kind::Number)?;
+                    Ok((Expression::Read(variable), Height::LEAF))
+                }
             }
             TokenKind::Keyword(keyword @ (Keyword::Halve | Keyword::Double)) => {
                 self.advance();
@@ -478,6 +512,24 @@ impl<N: Arithmetic> Parser<'_, N> {
         let argument = self.expression()?;
         self.close(open.span)?;
         Ok(argument)
+    }
+
+    /// `[`, an expression, `]`: the index of an element.
+    fn index(&mut self) -> Result<Part<Expression<N>>, ParseError> {
+        let open = self.current();
+        debug_assert_eq!(open.kind, TokenKind::OpenBracket, "an index starts with `[`");
+        self.advance();
+        self.enter(open.span)?;
+        let index = self.expression()?;
+        match self.peek() {
+            TokenKind::CloseBracket => {
+                self.advance();
+                self.nesting -= 1;
+                Ok(index)
+            }
+            TokenKind::End => Err(ParseError::new(ParseErrorKind::UnclosedBracket, open.span)),
+            _ => Err(self.expected(Expected::CloseBracket)),
+        }
     }
 
     /// The `)` of the `(` at `open`, and one level less.
@@ -525,6 +577,18 @@ impl<N: Arithmetic> Parser<'_, N> {
         self.names.iter().position(|known| known == name).map(Variable::new).ok_or_else(|| {
             ParseError::new(ParseErrorKind::UnknownVariable(name.to_owned()), token.span)
         })
+    }
+
+    /// Checks that the variable a name token names holds what it is used
+    /// as.
+    fn used_as(&self, token: Token, variable: Variable, used_as: Kind) -> Result<(), ParseError> {
+        let holds = self.kinds[variable.position()];
+        if holds == used_as {
+            Ok(())
+        } else {
+            let name = self.text(token.span).to_owned();
+            Err(ParseError::new(ParseErrorKind::WrongKind { name, holds, used_as }, token.span))
+        }
     }
 
     /// The number a number token spells.

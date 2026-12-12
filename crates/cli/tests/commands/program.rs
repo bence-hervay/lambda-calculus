@@ -6,6 +6,7 @@ use lambda_library::StandardLibrary;
 use lambda_library::components::control::imperative::{
     Assignment, CompileOptions, ExecuteOptions, execute_with, text,
 };
+use lambda_library::number::Natural;
 use lambda_library::typed::number::Binary;
 use lambda_reduce::{Fuel, MachineMetrics, MachineOptions};
 use proptest::prelude::*;
@@ -27,7 +28,8 @@ fn program(name: &str) -> String {
 /// with `assignment`, as the library itself runs it.
 fn machine_metrics(source: &str, inputs: &[(&str, u64)], assignment: Assignment) -> MachineMetrics {
     let program = text::parse::<Binary>(source).unwrap();
-    let start = program.start(inputs.iter().map(|&(name, value)| (name, value.into()))).unwrap();
+    let start =
+        program.start(inputs.iter().map(|&(name, value)| (name, Natural::from(value)))).unwrap();
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let options =
         ExecuteOptions { compile: CompileOptions { assignment }, machine: MachineOptions::DEFAULT };
@@ -245,6 +247,68 @@ fn a_value_that_is_no_number_or_names_no_variable_is_refused() {
     assert!(message.contains("[possible values: native, term]"), "{message}");
     let message = usage_error(&["program", "term", &path, "n=1"]);
     assert!(message.contains("--applied"), "{message}");
+}
+
+#[test]
+fn an_array_ends_as_its_elements_and_starts_as_given() {
+    let report = output(&["program", "run", &program("sieve.imp"), "n=12"]);
+    assert!(
+        report.starts_with(
+            "n          12\nc          5\np          12\nm          121\n\
+             composite  [0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1]\n\nrun natively\n"
+        ),
+        "{report}"
+    );
+    let arguments = ["program", "run", &program("sieve.imp"), "n=6", "--json", "--only", "native"];
+    let json = output(&arguments);
+    assert!(
+        json.contains("    \"composite\": [\n      \"0\",\n      \"0\",\n      \"0\",\n      \"0\",\n      \"1\"\n    ]\n  },"),
+        "{json}"
+    );
+    // An array given on the command line, read past its end and written
+    // past it.
+    let source = "variables s\narrays a\ns := a[0] + a[2] + a[9]\na[4] := s\n";
+    let arguments = ["program", "run", "-", "a=[3, 1, 2]", "--numbers", "integer"];
+    let report = lambda_reading(&arguments, source.as_bytes()).succeeded();
+    assert!(report.starts_with("s  5\na  [3, 1, 2, 0, 5]\n\n"), "{report}");
+    let arguments = ["program", "term", "-", "--applied", "a=[]"];
+    assert!(!lambda_reading(&arguments, source.as_bytes()).succeeded().is_empty());
+}
+
+#[test]
+fn an_array_that_is_not_one_or_too_long_to_write_is_refused() {
+    let source = "variables s\narrays a\ns := a[0]\n";
+    let refused = |input: &str, numbers: &str| {
+        let arguments = ["program", "run", "-", input, "--numbers", numbers];
+        lambda_reading(&arguments, source.as_bytes()).failed(ExitStatus::Refused)
+    };
+    assert_eq!(
+        refused("a=[1,x]", "natural"),
+        "error: the value given to `a`: \"[1,x]\" is not an array of natural numbers: they \
+         stand in brackets, separated by commas, as in [3, 1, 2]\n"
+    );
+    assert_eq!(
+        refused("a=[-1]", "natural"),
+        "error: the value given to `a`: \"[-1]\" is not an array of natural numbers: they \
+         stand in brackets, separated by commas, as in [3, 1, 2]; --numbers integer reads \
+         negative numbers\n"
+    );
+    assert_eq!(
+        refused("a=7", "integer"),
+        "error: the value given to `a`: \"7\" is not an array of whole numbers: they stand in \
+         brackets, separated by commas, as in [3, 1, 2]\n"
+    );
+    assert_eq!(
+        refused("s=[7]", "integer"),
+        "error: the value given to `s`: \"[7]\" is not a whole number in decimal notation\n"
+    );
+    let far = "arrays a\na[2000000] := 1\n";
+    let arguments = ["program", "run", "-", "--only", "native"];
+    assert_eq!(
+        lambda_reading(&arguments, far.as_bytes()).failed(ExitStatus::Refused),
+        "error: `a` ends as an array of 2000001 elements, and the command writes arrays of at \
+         most 1048576\n"
+    );
 }
 
 #[test]

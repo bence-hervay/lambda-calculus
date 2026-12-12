@@ -20,7 +20,7 @@ use std::str::FromStr;
 
 use clap::{Args, Subcommand};
 use lambda_library::components::control::imperative::text::{self, NamedProgram};
-use lambda_library::components::control::imperative::{Arithmetic, Numbers};
+use lambda_library::components::control::imperative::{Arithmetic, Kind, Numbers, SlotValue};
 use lambda_library::components::control::state::store::{StoreValue, TupleTree};
 
 pub use self::error::{InProgram, ProgramError};
@@ -40,6 +40,8 @@ pub fn description() -> String {
          \x20 variables n, r\n\
          \x20 r := 1\n\
          \x20 while n != 0 { r := r * n; n := n - 1 }\n\n\
+         Variables named after `arrays` hold arrays of numbers, read and written an \
+         element at a time, a[i] and a[i] := e; an element never written is zero.\n\n\
          The library runs a program natively, and compiles it to one closed lambda term \
          on a store of all its variables, which the machine reduces to the store the \
          program ends with. The numbers are natural numbers or integers, as --numbers \
@@ -129,7 +131,8 @@ impl ProgramArguments {
     }
 }
 
-/// A value given to a variable on the command line: `NAME=VALUE`.
+/// A value given to a variable on the command line: `NAME=VALUE`, where
+/// the value of an array is its elements in brackets, `a=[3,1,2]`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Input {
     /// The name of the variable.
@@ -156,24 +159,33 @@ impl fmt::Display for Input {
 }
 
 /// The store `program` starts on: every variable named in `inputs` holds
-/// the value given, and every other zero.
+/// the value given, and every other zero or the array of no elements.
 ///
 /// # Errors
 ///
-/// Fails at the first value that is no number of `N`, and then at the
-/// first name that is no variable of the program or is given twice.
+/// Fails at the first value that is no number of `N`, or no array of them
+/// where the variable holds an array, and then at the first name that is
+/// no variable of the program or is given twice.
 fn start<N: Arithmetic>(
     program: &NamedProgram<N>,
     inputs: &[Input],
-) -> Result<StoreValue<N::Value, TupleTree>, Error> {
+) -> Result<StoreValue<SlotValue<N::Value>, TupleTree>, Error> {
     let mut values = Vec::with_capacity(inputs.len());
     for input in inputs {
-        match text::parse_value::<N>(&input.value) {
-            Ok(value) => values.push((input.name.as_str(), value)),
-            Err(error) => {
-                return Err(ProgramError::Value { name: input.name.clone(), error }.into());
-            }
-        }
+        // A name of no variable is read as a number, and refused below.
+        let variable = program.names().variable(&input.name);
+        let kind = variable
+            .map_or(Kind::Number, |variable| program.program().kinds()[variable.position()]);
+        let name = input.name.clone();
+        let value = match kind {
+            Kind::Number => text::parse_value::<N>(&input.value)
+                .map(SlotValue::Number)
+                .map_err(|error| ProgramError::Value { name, error }),
+            Kind::Array => text::parse_array::<N>(&input.value)
+                .map(SlotValue::Array)
+                .map_err(|error| ProgramError::Array { name, error }),
+        };
+        values.push((input.name.as_str(), value?));
     }
     program.start(values).map_err(|error| ProgramError::Input(error).into())
 }
