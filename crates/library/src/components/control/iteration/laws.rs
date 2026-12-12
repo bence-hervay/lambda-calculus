@@ -8,10 +8,11 @@
 //! not matter to a loop, only their number: the lists the loops walk are
 //! lists of the bits, and a count is the size itself.
 
+use lambda_reduce::MachineOptions;
 use lambda_term::{Index, TermId, TermStore};
 
 use super::Loops;
-use crate::cost::law::{Growth, Input, Pattern, Shape, Workload};
+use crate::cost::law::{Growth, Input, Pattern, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::typed::{Boolean, Church, List};
@@ -98,6 +99,8 @@ fn linear(
         workload,
         patterns: SIZE_ONLY.to_vec(),
         sizes: 2..=24,
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
         shape: Shape::Polynomial { degree: 1, leading },
     }
 }

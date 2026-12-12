@@ -3,7 +3,7 @@
 use std::fmt;
 use std::ops::RangeInclusive;
 
-use super::{Input, Pattern, Polynomial};
+use super::{Input, Pattern, Polynomial, Unit};
 use crate::cost::CostError;
 
 /// A law that does not hold, and where.
@@ -34,30 +34,36 @@ pub enum LawFailureKind {
         /// Why it could not.
         error: CostError,
     },
-    /// The beta-steps on one pattern are no polynomial of a degree up to
+    /// The counts on one pattern are no polynomial of a degree up to
     /// [`MAXIMUM_DEGREE`](super::MAXIMUM_DEGREE).
     NotPolynomial {
         /// The pattern.
         pattern: Pattern,
-        /// The beta-steps, size by size.
-        beta_steps: Vec<u64>,
+        /// What the law counts.
+        unit: Unit,
+        /// The counts, size by size.
+        counts: Vec<u64>,
     },
-    /// The beta-steps grow with another degree than the law says.
+    /// The counts grow with another degree than the law says.
     Degree {
         /// The pattern.
         pattern: Pattern,
+        /// What the law counts.
+        unit: Unit,
         /// The degree of the law.
         expected: u32,
-        /// The polynomial the beta-steps are.
+        /// The polynomial the counts are.
         found: Polynomial,
     },
     /// The leading coefficient lies outside the band of the law.
     Leading {
         /// The pattern.
         pattern: Pattern,
+        /// What the law counts.
+        unit: Unit,
         /// The band of the law.
         band: RangeInclusive<u64>,
-        /// The polynomial the beta-steps are.
+        /// The polynomial the counts are.
         found: Polynomial,
     },
     /// An input costs less or more than the law allows at its size: less
@@ -67,11 +73,13 @@ pub enum LawFailureKind {
     Outside {
         /// The input.
         input: Input,
-        /// Its beta-steps.
-        beta_steps: u64,
-        /// The fewest beta-steps the law allows at its size.
+        /// What the law counts.
+        unit: Unit,
+        /// Its count.
+        count: u64,
+        /// The least count the law allows at its size.
         lowest: u64,
-        /// The most beta-steps the law allows at its size.
+        /// The greatest count the law allows at its size.
         highest: u64,
     },
     /// The machine shares what a [sharing pair](super::SharingPair) says it
@@ -98,28 +106,26 @@ impl fmt::Display for LawFailure {
             LawFailureKind::Unmeasured { input, error } => {
                 write!(formatter, "at {} with k = {}, {error}", input.pattern, input.size)
             }
-            LawFailureKind::NotPolynomial { pattern, beta_steps } => write!(
+            LawFailureKind::NotPolynomial { pattern, unit, counts } => write!(
                 formatter,
-                "on {pattern} the beta-steps {beta_steps:?} are no polynomial in k of degree {} \
-                 or less",
+                "on {pattern} the {unit} {counts:?} are no polynomial in k of degree {} or less",
                 super::MAXIMUM_DEGREE
             ),
-            LawFailureKind::Degree { pattern, expected, found } => write!(
+            LawFailureKind::Degree { pattern, unit, expected, found } => write!(
                 formatter,
-                "on {pattern} the beta-steps are {found}, of degree {}, not {expected}",
+                "on {pattern} the {unit} are {found}, of degree {}, not {expected}",
                 found.degree()
             ),
-            LawFailureKind::Leading { pattern, band, found } => write!(
+            LawFailureKind::Leading { pattern, unit, band, found } => write!(
                 formatter,
-                "on {pattern} the beta-steps are {found}, whose leading coefficient is not \
-                 between {} and {}",
+                "on {pattern} the {unit} are {found}, whose leading coefficient is not between \
+                 {} and {}",
                 band.start(),
                 band.end()
             ),
-            LawFailureKind::Outside { input, beta_steps, lowest, highest } => write!(
+            LawFailureKind::Outside { input, unit, count, lowest, highest } => write!(
                 formatter,
-                "on {} with k = {} it takes {beta_steps} beta-steps, outside {lowest} to \
-                 {highest}",
+                "on {} with k = {} the {unit} are {count}, outside {lowest} to {highest}",
                 input.pattern, input.size
             ),
             LawFailureKind::Shared { unshared, shared, at_least_percent } => write!(

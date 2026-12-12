@@ -1,7 +1,9 @@
 //! How the cost of forcing grows with the value forced.
 
+use lambda_reduce::MachineOptions;
+
 use super::Forces;
-use crate::cost::law::{Growth, Pattern, Seed, Shape, Workload};
+use crate::cost::law::{Growth, Pattern, Seed, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::typed::number::Binary;
 use crate::typed::{Boolean, Church, List};
@@ -29,6 +31,8 @@ pub(super) fn laws(forces: &Forces) -> Vec<Growth> {
                 Pattern::Random(Seed(1)),
             ],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 4..=6 },
         },
         // A walk over the cells, six beta-steps a cell and four for the
@@ -43,6 +47,8 @@ pub(super) fn laws(forces: &Forces) -> Vec<Growth> {
             }),
             patterns: vec![Pattern::Ones, Pattern::Alternating],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 8..=12 },
         },
     ]

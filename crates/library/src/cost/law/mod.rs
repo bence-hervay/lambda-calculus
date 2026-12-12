@@ -14,7 +14,7 @@
 //!   patterns, or, for a cost that grows like a polynomial without being
 //!   one, two multiples of a power of `k` that bound it. It holds whatever
 //!   the machine does internally and is never adjusted to it; when one
-//!   fails, something got slower.
+//!   fails, something got slower or keeps more.
 //! * A [`ClosedForm`] is the **exact count** behind a law, in every unit
 //!   the machine counts: `16k + 18` beta-steps, `38k + 51` instructions. It
 //!   moves when the machine does, so the closed forms of the standard
@@ -27,12 +27,15 @@
 //! # Declaring a law
 //!
 //! A law is a value: a name, a [`Workload`] that builds the term for an
-//! input, the patterns and sizes of the inputs, and the [`Shape`].
+//! input, the patterns and sizes of the inputs, the [`Unit`] it counts in,
+//! the machine it runs on, and the [`Shape`].
 //!
 //! ```
 //! use lambda_library::StandardLibrary;
-//! use lambda_library::cost::law::{Growth, LawFailureKind, Pattern, Seed, Shape, Workload};
-//! use lambda_reduce::Fuel;
+//! use lambda_library::cost::law::{
+//!     Growth, LawFailureKind, Pattern, Seed, Shape, Unit, Workload,
+//! };
+//! use lambda_reduce::{Fuel, MachineOptions};
 //!
 //! let StandardLibrary { mut library, components } = StandardLibrary::new();
 //! // Adding a number of k bits to itself takes a fixed number of
@@ -42,6 +45,8 @@
 //!     workload: Workload::diagonal(components.natural.binary.add()),
 //!     patterns: vec![Pattern::Ones, Pattern::Power, Pattern::Random(Seed(1))],
 //!     sizes: 2..=24,
+//!     unit: Unit::BetaSteps,
+//!     machine: MachineOptions::DEFAULT,
 //!     shape: Shape::Polynomial { degree: 1, leading: 12..=20 },
 //! };
 //! law.check(&mut library, Fuel::steps(100_000))?;
@@ -53,6 +58,14 @@
 //! # Ok::<(), lambda_library::cost::law::LawFailure>(())
 //! ```
 //!
+//! Most laws count the work in beta-steps, on the default machine. A law of
+//! memory counts [peak survivors](Unit::PeakSurvivors) instead, on a
+//! machine that collects at its sizes: the default one collects nothing
+//! below a million objects, and sees no memory at all in a small run. The
+//! machine looks only when it collects, so memory is a staircase rather
+//! than a polynomial, and a law of it is [`Bounded`](Shape::Bounded): flat
+//! is degree 0, and memory that grows with the size is degree 1.
+//!
 //! # How wide a band is
 //!
 //! A band is there to fail when the component gets slower, and it should
@@ -63,7 +76,8 @@
 //! law each, so that no band has to cover two of them. A law holds on
 //! every machine the tests check it on, the one that shares no closed
 //! subterm included, so where that machine takes more the band covers both
-//! and says so beside it. A [`Bounded`](Shape::Bounded) law has to cover
+//! and says so beside it. A law of memory keeps its own collection policy
+//! there: what it counts is what that policy sees. A [`Bounded`](Shape::Bounded) law has to cover
 //! the cost per `k^d` at every size, which lower terms make wider at small
 //! sizes; such a law starts at a size where its band can still meet the
 //! rule, and says beside it what the cost spans.
@@ -108,6 +122,7 @@ mod polynomial;
 mod sharing;
 #[cfg(test)]
 mod tests;
+mod unit;
 mod workload;
 
 pub use self::closed::{ClosedForm, ClosedForms};
@@ -116,4 +131,5 @@ pub use self::growth::{Growth, Series, Shape};
 pub use self::pattern::{Input, Pattern, Seed};
 pub use self::polynomial::{MAXIMUM_DEGREE, Polynomial};
 pub use self::sharing::{Gap, SharingPair};
+pub use self::unit::Unit;
 pub use self::workload::Workload;

@@ -152,6 +152,8 @@ mod growth {
             workload: Workload::unary(library.components.natural.binary.successor()),
             patterns: vec![Pattern::Ones],
             sizes: 2..=12,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape,
         }
     }
@@ -171,11 +173,10 @@ mod growth {
 
     #[test]
     fn every_band_of_the_standard_library_fails_a_cost_half_again_as_high() {
-        // The top of a band is below one and a half times what the default
+        // The top of a band is below one and a half times what the law's
         // machine measures: the leading coefficient of a polynomial, and
         // the cost per k^d at every size of a bounded law.
         let StandardLibrary { mut library, components } = StandardLibrary::new();
-        let machine = ClosedForms::standard().unwrap().machine();
         let below_half_again = |top: u64, numerator: i128, denominator: i128| {
             2 * i128::from(top) * denominator < 3 * numerator
         };
@@ -187,8 +188,8 @@ mod growth {
                 }
                 Shape::Between { .. } => continue,
             };
-            for series in law.measure_with(&mut library, FUEL, machine).unwrap() {
-                let steps = series.beta_steps();
+            for series in law.measure(&mut library, FUEL).unwrap() {
+                let steps = series.counts(law.unit);
                 let holds = match law.shape {
                     Shape::Polynomial { .. } => {
                         let (numerator, denominator) =
@@ -209,15 +210,22 @@ mod growth {
 
     #[test]
     fn the_laws_hold_on_a_machine_that_shares_no_closed_subterm_and_collects_often() {
+        // A law of work holds whenever the machine collects; a law of
+        // memory counts what its own policy sees, and keeps it.
         let StandardLibrary { mut library, components } = StandardLibrary::new();
-        let machine = MachineOptions {
-            share_closed_subterms: false,
-            collection: CollectionPolicy { minimum_objects: 64, growth_factor: 2 },
-        };
+        let often = CollectionPolicy { minimum_objects: 64, growth_factor: 2 };
         let failures: Vec<String> = components
             .laws()
-            .iter()
-            .filter_map(|law| law.check_with(&mut library, FUEL, machine).err())
+            .into_iter()
+            .map(|law| {
+                let collection = match law.unit {
+                    Unit::BetaSteps | Unit::Instructions | Unit::Thunks => often,
+                    Unit::PeakSurvivors => law.machine.collection,
+                };
+                let machine = MachineOptions { share_closed_subterms: false, collection };
+                Growth { machine, ..law }
+            })
+            .filter_map(|law| law.check(&mut library, FUEL).err())
             .map(|failure| failure.to_string())
             .collect();
         assert!(failures.is_empty(), "{failures:#?}");
@@ -226,17 +234,19 @@ mod growth {
     #[test]
     fn the_beta_steps_of_a_law_do_not_depend_on_when_the_machine_collects() {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
-        let often = MachineOptions {
-            collection: CollectionPolicy { minimum_objects: 16, growth_factor: 2 },
-            ..MachineOptions::DEFAULT
-        };
-        let laws = components.laws();
-        let usual = ClosedForms::measure(&laws, &mut library, FUEL, MachineOptions::DEFAULT);
-        let collected = ClosedForms::measure(&laws, &mut library, FUEL, often);
-        let beta_steps = |forms: &ClosedForms| -> Vec<Option<Polynomial>> {
-            forms.forms().iter().map(|form| form.beta_steps.clone()).collect()
-        };
-        assert_eq!(beta_steps(&usual.unwrap()), beta_steps(&collected.unwrap()));
+        let often = CollectionPolicy { minimum_objects: 16, growth_factor: 2 };
+        for law in components.laws() {
+            let collected = Growth {
+                machine: MachineOptions { collection: often, ..law.machine },
+                ..law.clone()
+            };
+            let beta_steps = |law: &Growth, library: &mut Library| -> Vec<Vec<u64>> {
+                let measured = law.measure(library, FUEL).unwrap();
+                measured.iter().map(|series| series.counts(Unit::BetaSteps)).collect()
+            };
+            let usual = beta_steps(&law, &mut library);
+            assert_eq!(usual, beta_steps(&collected, &mut library), "{}", law.name);
+        }
     }
 
     #[test]
@@ -269,6 +279,60 @@ mod growth {
     }
 
     #[test]
+    fn a_law_counts_in_its_unit_on_its_machine() {
+        let mut standard = StandardLibrary::new();
+        // The successor on ones: 8k + 7 beta-steps, and some twenty
+        // instructions a bit.
+        let counted =
+            |standard: &StandardLibrary, unit, shape| Growth { unit, ..successor(standard, shape) };
+        let instructions = counted(
+            &standard,
+            Unit::Instructions,
+            Shape::Polynomial { degree: 1, leading: 15..=30 },
+        );
+        assert_eq!(instructions.check(&mut standard.library, FUEL), Ok(()));
+        // The default machine collects nothing in so small a run, and so
+        // sees no memory at all; one that collects at every chance does.
+        let memory = counted(
+            &standard,
+            Unit::PeakSurvivors,
+            Shape::Polynomial { degree: 0, leading: 0..=0 },
+        );
+        assert_eq!(memory.check(&mut standard.library, FUEL), Ok(()));
+        let machine =
+            MachineOptions { collection: CollectionPolicy::STRESS, ..MachineOptions::DEFAULT };
+        let collected = Growth { machine, ..memory };
+        let failure = collected.check(&mut standard.library, FUEL).unwrap_err();
+        assert!(
+            failure.to_string().starts_with(
+                "the law `binary_successor x` does not hold: on ones(k) the peak-survivors "
+            ),
+            "{failure}"
+        );
+        let survivors =
+            collected.measure(&mut standard.library, FUEL).unwrap()[0].counts(Unit::PeakSurvivors);
+        assert!(survivors.iter().all(|&count| count > 0), "{survivors:?}");
+    }
+
+    #[test]
+    fn a_unit_is_named_and_read_back() {
+        assert_eq!(Unit::NAMES, ["beta-steps", "instructions", "thunks", "peak-survivors"]);
+        for unit in Unit::ALL {
+            assert_eq!(unit.name().parse(), Ok(unit));
+        }
+        assert!("survivors".parse::<Unit>().is_err());
+        let metrics = lambda_reduce::MachineMetrics {
+            beta_steps: 1,
+            instructions: 2,
+            thunks_created: 3,
+            thunks_forced: 30,
+            peak_survivors: 4,
+            ..lambda_reduce::MachineMetrics::default()
+        };
+        assert_eq!(Unit::ALL.map(|unit| unit.count(&metrics)), [1, 2, 3, 4]);
+    }
+
+    #[test]
     fn a_law_on_costs_that_are_no_polynomial_fails_as_such() {
         let mut standard = StandardLibrary::new();
         let law = Growth {
@@ -276,13 +340,18 @@ mod growth {
             workload: Workload::diagonal(standard.components.natural.binary.multiply()),
             patterns: vec![Pattern::Random(Seed(1))],
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 1..=20 },
         };
         let failure = law.check(&mut standard.library, FUEL).unwrap_err();
-        let LawFailureKind::NotPolynomial { pattern, beta_steps } = &failure.kind else {
+        let LawFailureKind::NotPolynomial { pattern, unit, counts } = &failure.kind else {
             panic!("{failure}");
         };
-        assert_eq!((*pattern, beta_steps.len()), (Pattern::Random(Seed(1)), 15));
+        assert_eq!(
+            (*pattern, *unit, counts.len()),
+            (Pattern::Random(Seed(1)), Unit::BetaSteps, 15)
+        );
         assert!(failure.to_string().contains("are no polynomial in k of degree 6 or less"));
     }
 
@@ -356,12 +425,13 @@ mod growth {
         };
         let failure = tight.check(&mut standard.library, FUEL).unwrap_err();
         let input = Input { size: 8, pattern: Pattern::Ones };
-        let kind = LawFailureKind::Outside { input, beta_steps: 71, lowest: 72, highest: 96 };
+        let unit = Unit::BetaSteps;
+        let kind = LawFailureKind::Outside { input, unit, count: 71, lowest: 72, highest: 96 };
         assert_eq!(failure.kind, kind);
         assert_eq!(
             failure.to_string(),
-            "the law `binary_successor x` does not hold: on ones(k) with k = 8 it takes 71 \
-             beta-steps, outside 72 to 96"
+            "the law `binary_successor x` does not hold: on ones(k) with k = 8 the beta-steps \
+             are 71, outside 72 to 96"
         );
         // A linear cost is no quadratic one from below.
         let quadratic = successor(&standard, Shape::Bounded { degree: 2, leading: 1..=10 });
@@ -379,12 +449,12 @@ mod growth {
         assert_eq!(law.check(&mut standard.library, FUEL), Ok(()));
         let backwards = between(&standard, Pattern::Ones, Pattern::Power);
         let failure = backwards.check(&mut standard.library, FUEL).unwrap_err();
-        let LawFailureKind::Outside { input, beta_steps, lowest, highest } = failure.kind else {
+        let LawFailureKind::Outside { input, count, lowest, highest, .. } = failure.kind else {
             panic!("{failure}");
         };
         assert_eq!(input, Input { size: 2, pattern: Pattern::Alternating });
         assert!(lowest > highest, "{lowest} and {highest}");
-        assert!(beta_steps < lowest || beta_steps > highest);
+        assert!(count < lowest || count > highest);
     }
 }
 
@@ -400,7 +470,7 @@ mod closed_forms {
             "regenerate with `cargo run -p lambda-library --example cost_table closed-forms > \
              crates/library/src/cost/law/closed_forms.md` and say why the numbers moved"
         );
-        assert_eq!(forms.machine(), MachineOptions::DEFAULT);
+        assert_eq!(forms.machines(), [MachineOptions::DEFAULT]);
     }
 
     #[test]

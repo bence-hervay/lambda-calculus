@@ -7,10 +7,12 @@
 //! Against the size of the entries, the length is fixed and the entries
 //! are binary numerals of the input's size.
 
+use lambda_reduce::MachineOptions;
+
 use lambda_term::{Index, TermId, TermStore};
 
 use super::Vectors;
-use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Workload};
+use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::{Integer, Natural};
@@ -157,6 +159,8 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             }),
             patterns: ANY_ENTRIES.to_vec(),
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 18..=30 },
         },
         // All ones: the first entry is the greatest and no position is
@@ -171,6 +175,8 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             }),
             patterns: vec![Pattern::Ones],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 12..=20 },
         },
         // A power of two: the greatest entry is the last, and every
@@ -187,6 +193,8 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             }),
             patterns: vec![Pattern::Power],
             sizes: 4..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 1, leading: 19..=31 },
         },
         // Any other entries cost between the two.
@@ -204,6 +212,8 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
                 Pattern::Random(Seed(2)),
             ],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Between { lowest: Pattern::Ones, highest: Pattern::Power },
         },
         // Two entries of k bits: two multiplications of k-bit numbers and
@@ -218,6 +228,8 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             }),
             patterns: vec![Pattern::Ones],
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 21..=35 },
         },
         // Three comparisons of k-bit numbers. The machine that shares no
@@ -230,6 +242,8 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             }),
             patterns: ANY_ENTRIES.to_vec(),
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 27..=44 },
         },
         // The same with signed integers, the second entry negated: two
@@ -244,6 +258,8 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             }),
             patterns: vec![Pattern::Ones],
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 21..=35 },
         },
         // Three comparisons of integers of both signs, by turns: the sign
@@ -257,6 +273,8 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             }),
             patterns: ANY_ENTRIES.to_vec(),
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 10..=16 },
         },
     ]

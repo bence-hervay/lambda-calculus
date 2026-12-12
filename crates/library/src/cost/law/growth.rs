@@ -7,12 +7,12 @@ use std::ops::RangeInclusive;
 
 use lambda_reduce::{Fuel, MachineMetrics, MachineOptions};
 
-use super::{Input, LawFailure, LawFailureKind, Pattern, Polynomial, Workload};
+use super::{Input, LawFailure, LawFailureKind, Pattern, Polynomial, Unit, Workload};
 use crate::cost::{MeasureOptions, NormalOrder, measure_with};
 use crate::library::Library;
 
 /// A law of growth: on inputs of every size in a range and of the given
-/// patterns, the machine's beta-steps grow as the [`Shape`] says.
+/// patterns, a count of the machine grows as the [`Shape`] says.
 ///
 /// A law states a shape, not numbers: a degree and a band for the leading
 /// coefficient, or an order between patterns. The exact numbers are
@@ -33,11 +33,19 @@ pub struct Growth {
     /// The sizes it is measured at, consecutive so that their differences
     /// can be taken.
     pub sizes: RangeInclusive<u64>,
-    /// How the beta-steps grow.
+    /// What is counted: beta-steps for the work of a component, peak
+    /// survivors for the memory it keeps.
+    pub unit: Unit,
+    /// The machine the law is measured on. A law of work runs on
+    /// [`MachineOptions::DEFAULT`]. A law of memory needs a collection
+    /// policy that collects at its sizes, because the default one collects
+    /// nothing below a million objects.
+    pub machine: MachineOptions,
+    /// How the count grows.
     pub shape: Shape,
 }
 
-/// How the beta-steps of a [`Growth`] law grow with the size `k`.
+/// How the count of a [`Growth`] law grows with the size `k`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Shape {
     /// On every pattern, exactly a polynomial in `k` of this degree, whose
@@ -52,7 +60,7 @@ pub enum Shape {
         /// coefficient that is a fraction is compared exactly.
         leading: RangeInclusive<u64>,
     },
-    /// On every pattern and at every size, no fewer beta-steps than on
+    /// On every pattern and at every size, a count no less than on
     /// `lowest` and no more than on `highest`: what a law on random
     /// inputs, whose costs are no polynomial, can say.
     Between {
@@ -62,11 +70,12 @@ pub enum Shape {
         highest: Pattern,
     },
     /// On every pattern and at every size `k`, at least `low · k^degree`
-    /// and at most `high · k^degree` beta-steps, for the band `low..=high`:
-    /// what can be said of a cost that grows like a polynomial without
-    /// being one, such as Euclid's algorithm on consecutive Fibonacci
-    /// numbers. Lower terms count against the band at small sizes, so such
-    /// a law starts at a size where the leading term dominates.
+    /// and at most `high · k^degree`, for the band `low..=high`: what can
+    /// be said of a cost that grows like a polynomial without being one,
+    /// such as Euclid's algorithm on consecutive Fibonacci numbers, or the
+    /// memory a machine sees only when it collects. Lower terms count
+    /// against the band at small sizes, so such a law starts at a size
+    /// where the leading term dominates.
     Bounded {
         /// The degree.
         degree: u32,
@@ -126,38 +135,24 @@ pub struct Series {
 }
 
 impl Series {
-    /// The beta-steps, size by size.
+    /// The counts in `unit`, size by size.
     #[must_use]
-    pub fn beta_steps(&self) -> Vec<u64> {
-        self.costs.iter().map(|cost| cost.beta_steps).collect()
+    pub fn counts(&self, unit: Unit) -> Vec<u64> {
+        self.costs.iter().map(|cost| unit.count(cost)).collect()
     }
 }
 
 impl Growth {
-    /// Measures the law on the default machine and checks it.
-    ///
-    /// # Errors
-    ///
-    /// Fails with what does not hold, as [`check_with`](Self::check_with).
-    pub fn check(&self, library: &mut Library, fuel: Fuel) -> Result<(), LawFailure> {
-        self.check_with(library, fuel, MachineOptions::DEFAULT)
-    }
-
-    /// Measures the law on a machine with the options `machine` and checks
-    /// it. Each term may take up to `fuel` beta-steps. `library` is the one
-    /// the workload builds its terms in.
+    /// Measures the law on its machine and checks it. Each term may take up
+    /// to `fuel` beta-steps. `library` is the one the workload builds its
+    /// terms in.
     ///
     /// # Errors
     ///
     /// Fails if a term cannot be measured, if the law has too few sizes for
     /// its degree, and with the first pattern on which the shape does not
     /// hold.
-    pub fn check_with(
-        &self,
-        library: &mut Library,
-        fuel: Fuel,
-        machine: MachineOptions,
-    ) -> Result<(), LawFailure> {
+    pub fn check(&self, library: &mut Library, fuel: Fuel) -> Result<(), LawFailure> {
         let fail = |kind| LawFailure { law: self.name.to_string(), kind };
         let sizes = match self.sizes.is_empty() {
             true => 0,
@@ -170,33 +165,39 @@ impl Growth {
         if sizes < needed {
             return Err(fail(LawFailureKind::TooFewSizes { sizes, needed }));
         }
+        let unit = self.unit;
         match &self.shape {
             Shape::Polynomial { degree, leading } => {
-                for series in self.measure_with(library, fuel, machine)? {
+                for series in self.measure(library, fuel)? {
                     let pattern = series.pattern;
-                    let beta_steps = series.beta_steps();
-                    let Some(found) = Polynomial::fit(series.first, &beta_steps) else {
-                        return Err(fail(LawFailureKind::NotPolynomial { pattern, beta_steps }));
+                    let counts = series.counts(unit);
+                    let Some(found) = Polynomial::fit(series.first, &counts) else {
+                        return Err(fail(LawFailureKind::NotPolynomial { pattern, unit, counts }));
                     };
                     if found.degree() != *degree {
                         let expected = *degree;
-                        return Err(fail(LawFailureKind::Degree { pattern, expected, found }));
+                        return Err(fail(LawFailureKind::Degree {
+                            pattern,
+                            unit,
+                            expected,
+                            found,
+                        }));
                     }
                     if !found.leading_within(leading) {
                         let band = leading.clone();
-                        return Err(fail(LawFailureKind::Leading { pattern, band, found }));
+                        return Err(fail(LawFailureKind::Leading { pattern, unit, band, found }));
                     }
                 }
                 Ok(())
             }
             Shape::Between { lowest, highest } => {
                 let bound = |pattern: Pattern, library: &mut Library| {
-                    self.series(library, pattern, fuel, machine).map(|series| series.beta_steps())
+                    self.series(library, pattern, fuel).map(|series| series.counts(unit))
                 };
                 let lower = bound(*lowest, library)?;
                 let upper = bound(*highest, library)?;
                 let bounds = |offset: usize, _| (lower[offset], upper[offset]);
-                self.check_within(library, fuel, machine, bounds)
+                self.check_within(library, fuel, bounds)
             }
             Shape::Bounded { degree, leading } => {
                 let bounds = |_, size: u64| {
@@ -207,7 +208,7 @@ impl Growth {
                     };
                     (scaled(*leading.start()), scaled(*leading.end()))
                 };
-                self.check_within(library, fuel, machine, bounds)
+                self.check_within(library, fuel, bounds)
             }
         }
     }
@@ -219,18 +220,18 @@ impl Growth {
         &self,
         library: &mut Library,
         fuel: Fuel,
-        machine: MachineOptions,
         bounds: impl Fn(usize, u64) -> (u64, u64),
     ) -> Result<(), LawFailure> {
-        for series in self.measure_with(library, fuel, machine)? {
-            for (offset, &cost) in series.beta_steps().iter().enumerate() {
+        let unit = self.unit;
+        for series in self.measure(library, fuel)? {
+            for (offset, &count) in series.counts(unit).iter().enumerate() {
                 let size = series.first + offset as u64;
                 let (lowest, highest) = bounds(offset, size);
-                if !(lowest..=highest).contains(&cost) {
+                if !(lowest..=highest).contains(&count) {
                     let input = Input { size, pattern: series.pattern };
                     return Err(LawFailure {
                         law: self.name.to_string(),
-                        kind: LawFailureKind::Outside { input, beta_steps: cost, lowest, highest },
+                        kind: LawFailureKind::Outside { input, unit, count, lowest, highest },
                     });
                 }
             }
@@ -238,19 +239,14 @@ impl Growth {
         Ok(())
     }
 
-    /// What the law's terms cost on the machine with the options
-    /// `machine`, pattern by pattern.
+    /// What the law's terms cost on its machine, pattern by pattern, in
+    /// every unit.
     ///
     /// # Errors
     ///
     /// Fails if a term cannot be measured.
-    pub fn measure_with(
-        &self,
-        library: &mut Library,
-        fuel: Fuel,
-        machine: MachineOptions,
-    ) -> Result<Vec<Series>, LawFailure> {
-        self.patterns.iter().map(|&pattern| self.series(library, pattern, fuel, machine)).collect()
+    pub fn measure(&self, library: &mut Library, fuel: Fuel) -> Result<Vec<Series>, LawFailure> {
+        self.patterns.iter().map(|&pattern| self.series(library, pattern, fuel)).collect()
     }
 
     /// The costs on one pattern.
@@ -259,9 +255,8 @@ impl Growth {
         library: &mut Library,
         pattern: Pattern,
         fuel: Fuel,
-        machine: MachineOptions,
     ) -> Result<Series, LawFailure> {
-        let options = MeasureOptions { machine, normal_order: NormalOrder::Skipped };
+        let options = MeasureOptions { machine: self.machine, normal_order: NormalOrder::Skipped };
         let mut costs = Vec::new();
         for size in self.sizes.clone() {
             let input = Input { size, pattern };

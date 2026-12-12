@@ -1,8 +1,10 @@
 //! How the costs of the operations on bits grow with the number of bits
 //! `k`, or with the number of places.
 
+use lambda_reduce::MachineOptions;
+
 use super::BinaryBits;
-use crate::cost::law::{Growth, Pattern, Seed, Shape, Workload};
+use crate::cost::law::{Growth, Pattern, Seed, Shape, Unit, Workload};
 use crate::reference::Specified;
 use crate::typed::number::Binary;
 use crate::typed::{Church, Function2};
@@ -35,6 +37,8 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: by_places(bits.shift_left()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 1..=1 },
         },
         // A halving per place.
@@ -43,6 +47,8 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: by_places(bits.shift_right()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 3..=7 },
         },
         // A step per bit kept; a zero bit is dearer than a one, because
@@ -52,6 +58,8 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: by_places(low_bits.clone()),
             patterns: vec![Pattern::Ones],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 5..=9 },
         },
         Growth {
@@ -59,6 +67,8 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: by_places(low_bits.clone()),
             patterns: vec![Pattern::Power],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 9..=15 },
         },
         Growth {
@@ -66,6 +76,8 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: by_places(low_bits),
             patterns: MIXED.to_vec(),
             sizes: 1..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Between { lowest: Pattern::Ones, highest: Pattern::Power },
         },
         // The connectives walk both numbers once. `and` puts a zero bit
@@ -75,6 +87,8 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: Workload::diagonal(and.clone()),
             patterns: vec![Pattern::Ones],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 9..=17 },
         },
         Growth {
@@ -82,6 +96,8 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: Workload::diagonal(and.clone()),
             patterns: vec![Pattern::Power],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 13..=23 },
         },
         Growth {
@@ -89,6 +105,8 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: Workload::diagonal(and),
             patterns: MIXED.to_vec(),
             sizes: 1..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Between { lowest: Pattern::Ones, highest: Pattern::Power },
         },
         Growth {
@@ -96,6 +114,8 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: Workload::diagonal(bits.or()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 9..=17 },
         },
         Growth {
@@ -103,6 +123,8 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: Workload::diagonal(bits.xor()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 12..=20 },
         },
         // Counting the bits by successors: a carry now and then, so the
@@ -114,6 +136,8 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: Workload::unary(bits.bit_length()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 4..=64,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 1, leading: 12..=25 },
         },
     ]

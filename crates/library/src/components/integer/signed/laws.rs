@@ -1,8 +1,10 @@
 //! How the costs of the integers grow with the number of bits `k` of their
 //! magnitudes.
 
+use lambda_reduce::MachineOptions;
+
 use super::SignedIntegers;
-use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Workload};
+use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
 use crate::number::Integer;
 use crate::reference::Specified;
 use crate::typed::{Church, Function, Function2, Signed, TermType};
@@ -61,9 +63,18 @@ fn by_places(
     })
 }
 
-/// A law on every pattern in `patterns`.
+/// A law of the beta-steps on every pattern in `patterns`, on the default
+/// machine.
 fn law(name: &'static str, workload: Workload, patterns: &[Pattern], shape: Shape) -> Growth {
-    Growth { name: name.into(), workload, patterns: patterns.to_vec(), sizes: 2..=24, shape }
+    Growth {
+        name: name.into(),
+        workload,
+        patterns: patterns.to_vec(),
+        sizes: 2..=24,
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
+        shape,
+    }
 }
 
 /// A polynomial law of degree `degree` with the band `low..=high`.

@@ -9,13 +9,15 @@
 //! vector). Against the size of the entries, the matrices are `2 × 2` and
 //! the entries binary numerals of the input's size.
 
+use lambda_reduce::MachineOptions;
+
 use lambda_term::TermId;
 
 use super::Matrices;
 use crate::components::data::vector::laws::{
     ANY_ENTRIES, applied, booleans, integers, negation, numerals, same, signed_pair, two_numbers,
 };
-use crate::cost::law::{Growth, Input, Pattern, Shape, Workload};
+use crate::cost::law::{Growth, Input, Pattern, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::typed::number::Binary;
@@ -69,6 +71,8 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
             }),
             patterns: ANY_ENTRIES.to_vec(),
             sizes: 2..=12,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 11..=18 },
         },
         // Three steps of `not` an entry.
@@ -82,6 +86,8 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
             }),
             patterns: ANY_ENTRIES.to_vec(),
             sizes: 2..=12,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 9..=14 },
         },
         Growth {
@@ -94,6 +100,8 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
             }),
             patterns: ANY_ENTRIES.to_vec(),
             sizes: 2..=12,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 15..=24 },
         },
         // Ten steps of plumbing an entry, and the two operations.
@@ -109,6 +117,8 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
             }),
             patterns: ANY_ENTRIES.to_vec(),
             sizes: 2..=12,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 17..=28 },
         },
         // Ten steps of plumbing for every multiplication, and the two
@@ -124,6 +134,8 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
             }),
             patterns: ANY_ENTRIES.to_vec(),
             sizes: 2..=9,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 3, leading: 17..=28 },
         },
         // Four multiplications of k-bit numbers; 64k² on the machine that
@@ -137,6 +149,8 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
             }),
             patterns: vec![Pattern::Ones],
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 42..=70 },
         },
         // Eight multiplications of k-bit numbers; 128k² on the machine that
@@ -149,6 +163,8 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
             }),
             patterns: vec![Pattern::Ones],
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 84..=140 },
         },
         // The same with signed integers, the negative ones off the
@@ -163,6 +179,8 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
             }),
             patterns: vec![Pattern::Ones],
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 42..=70 },
         },
         Growth {
@@ -173,6 +191,8 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
             }),
             patterns: vec![Pattern::Ones],
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 84..=140 },
         },
     ]

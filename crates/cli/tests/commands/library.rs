@@ -2,6 +2,7 @@
 
 use lambda_cli::ExitStatus;
 use lambda_library::StandardLibrary;
+use lambda_library::cost::law::Unit;
 
 use crate::support::{Scratch, lambda, output, refusal, usage_error};
 
@@ -201,17 +202,28 @@ fn the_laws_are_those_the_library_states_in_its_order() {
     let StandardLibrary { components, .. } = StandardLibrary::new();
     let names: Vec<String> = components.laws().iter().map(|law| law.name.to_string()).collect();
     let rows: Vec<Vec<String>> = output(&["library", "laws"]).lines().map(columns).collect();
-    assert_eq!(rows[0], ["name", "kind", "inputs", "least size", "greatest size", "statement"]);
+    let header = ["name", "kind", "inputs", "least size", "greatest size", "unit", "statement"];
+    assert_eq!(rows[0], header);
     let listed: Vec<&String> = rows[1..].iter().map(|row| &row[0]).collect();
     assert_eq!(listed, names.iter().collect::<Vec<_>>());
     for row in &rows[1..] {
-        assert_eq!((row.len(), row[1].as_str()), (6, "growth"), "{row:?}");
+        assert_eq!((row.len(), row[1].as_str()), (7, "growth"), "{row:?}");
+        assert!(Unit::NAMES.contains(&row[5].as_str()), "{row:?}");
     }
+    // The units are those of the laws, in their order.
+    let units: Vec<&str> = components.laws().iter().map(|law| law.unit.name()).collect();
+    assert_eq!(rows[1..].iter().map(|row| row[5].as_str()).collect::<Vec<_>>(), units);
+    assert_eq!(rows[1][5], "beta-steps");
     // A law on random inputs says which patterns bound its costs.
-    assert!(rows.iter().any(|row| row[5] == "between power(k) and ones(k)"), "{rows:?}");
+    assert!(rows.iter().any(|row| row[6] == "between power(k) and ones(k)"), "{rows:?}");
     let json = output(&["library", "laws", "--json"]);
     assert_eq!(json.matches("\"name\": ").count(), names.len());
-    assert!(json.contains("\n    \"least_size\": 2,\n    \"greatest_size\": 24,\n"), "{json}");
+    assert!(
+        json.contains(
+            "\n    \"least_size\": 2,\n    \"greatest_size\": 24,\n    \"unit\": \"beta-steps\",\n"
+        ),
+        "{json}"
+    );
 }
 
 #[test]

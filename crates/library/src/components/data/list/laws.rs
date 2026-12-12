@@ -4,8 +4,10 @@
 //! list of length `k` for the size `k`. Nothing here looks at the elements,
 //! and every pattern of them costs the same.
 
+use lambda_reduce::MachineOptions;
+
 use super::Lists;
-use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Workload};
+use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::reference::projections;
@@ -35,6 +37,8 @@ pub(super) fn laws(lists: &Lists) -> Vec<Growth> {
             }),
             patterns: ANY_ELEMENTS.to_vec(),
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 8..=12 },
         },
         // With an operation that keeps the accumulator and costs two steps:
@@ -55,6 +59,8 @@ pub(super) fn laws(lists: &Lists) -> Vec<Growth> {
             }),
             patterns: ANY_ELEMENTS.to_vec(),
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 8..=14 },
         },
         // The last element: a tail for every position before it.
@@ -68,6 +74,8 @@ pub(super) fn laws(lists: &Lists) -> Vec<Growth> {
             }),
             patterns: ANY_ELEMENTS.to_vec(),
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 4..=6 },
         },
         // A binary successor per element: twelve steps, and six more for
@@ -82,6 +90,8 @@ pub(super) fn laws(lists: &Lists) -> Vec<Growth> {
             }),
             patterns: ANY_ELEMENTS.to_vec(),
             sizes: 2..=64,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 1, leading: 14..=23 },
         },
     ]

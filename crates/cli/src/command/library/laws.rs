@@ -15,9 +15,11 @@ use crate::stream::Streams;
 pub fn description() -> String {
     wrap(
         "List the laws that the costs of the standard library are held to.\n\n\
-         A law of growth says how the beta-steps of the machine grow with the size k \
-         of the input: as a polynomial in k of a given degree whose leading coefficient \
-         lies in a band, or between what two patterns of input cost. An input of size k \
+         A law of growth says how a count of the machine grows with the size k of the \
+         input: as a polynomial in k of a given degree whose leading coefficient lies in \
+         a band, between what two patterns of input cost, or between two multiples of a \
+         power of k. The unit says what is counted: beta-steps for work, peak-survivors \
+         for the memory a run keeps, on a machine that collects often enough to see it. An input of size k \
          is a number of k bits: ones(k) is 2^k − 1, power(k) is 2^(k−1), \
          alternating(k) is 0b1010…, and random(k, seed s) has bits drawn at random. The \
          tests of the library check every law on every size from the least to the \
@@ -28,7 +30,7 @@ pub fn description() -> String {
 /// The command line of `lambda library laws`.
 #[derive(Args, Debug)]
 #[command(after_help = "Example:\n\
-                  \x20\x20$ lambda library laws --json | head -9\n\
+                  \x20\x20$ lambda library laws --json | head -10\n\
                   \x20\x20[\n\
                   \x20\x20\x20\x20{\n\
                   \x20\x20\x20\x20\x20\x20\"name\": \"binary_add x x\",\n\
@@ -37,6 +39,7 @@ pub fn description() -> String {
                   random(k, seed 1)\",\n\
                   \x20\x20\x20\x20\x20\x20\"least_size\": 2,\n\
                   \x20\x20\x20\x20\x20\x20\"greatest_size\": 24,\n\
+                  \x20\x20\x20\x20\x20\x20\"unit\": \"beta-steps\",\n\
                   \x20\x20\x20\x20\x20\x20\"statement\": \"polynomial of degree 1, leading \
                   coefficient 12 to 20\"\n\
                   \x20\x20\x20\x20},")]
@@ -54,9 +57,11 @@ pub struct Arguments {
 pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
     let StandardLibrary { components, .. } = StandardLibrary::new();
     let mut table =
-        Table::new(["name", "kind", "inputs", "least_size", "greatest_size", "statement"]);
+        Table::new(["name", "kind", "inputs", "least_size", "greatest_size", "unit", "statement"]);
     for law in components.laws() {
-        let Growth { name, workload: _, patterns, sizes, shape } = law;
+        // The machine a law runs on is the default one for a law of work,
+        // and for a law of memory one that collects; the unit says which.
+        let Growth { name, workload: _, patterns, sizes, unit, machine: _, shape } = law;
         let inputs: Vec<String> = patterns.iter().map(ToString::to_string).collect();
         table.push([
             Value::text(name),
@@ -67,6 +72,7 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
             Value::text(inputs.join(", ")),
             Value::Count(*sizes.start()),
             Value::Count(*sizes.end()),
+            Value::text(unit.name()),
             Value::text(shape.to_string()),
         ]);
     }

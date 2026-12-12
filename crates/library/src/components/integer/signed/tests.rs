@@ -6,7 +6,7 @@ use proptest::prelude::*;
 use super::laws::{applied, negative, positive};
 use crate::StandardLibrary;
 use crate::components::natural::testing::{EDGES, wide_numbers};
-use crate::cost::law::{Growth, Input, Pattern, Seed, Series, Shape, Workload};
+use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
 use crate::library::Library;
 use crate::number::{Integer, Natural};
 use crate::testing::{FUEL, agrees, assert_agrees};
@@ -303,10 +303,12 @@ fn beta_steps(
         workload,
         patterns,
         sizes,
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
         shape: Shape::Between { lowest: Pattern::Ones, highest: Pattern::Ones },
     };
-    let series = measured.measure_with(library, FUEL, MachineOptions::DEFAULT).unwrap();
-    series.iter().map(Series::beta_steps).collect()
+    let series = measured.measure(library, FUEL).unwrap();
+    series.iter().map(|one| one.counts(Unit::BetaSteps)).collect()
 }
 
 #[test]

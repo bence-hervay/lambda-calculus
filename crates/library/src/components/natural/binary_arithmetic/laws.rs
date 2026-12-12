@@ -1,8 +1,10 @@
 //! How the costs of subtraction, division and the rest grow with the
 //! number of bits `k`.
 
+use lambda_reduce::MachineOptions;
+
 use super::BinaryArithmetic;
-use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Workload};
+use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
 use crate::number::Natural;
 use crate::reference::Specified;
 use crate::typed::Function2;
@@ -58,6 +60,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: Workload::diagonal(subtract.clone()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 16..=28 },
         },
         // Below zero: the whole walk, and the bits built so far dropped.
@@ -66,6 +70,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(subtract.clone(), Input::natural, ones),
             patterns: vec![Pattern::Power, Pattern::Alternating],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 12..=22 },
         },
         // Taking one from a power of two borrows through every bit …
@@ -74,6 +80,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(subtract.clone(), Input::natural, |_| Natural::one()),
             patterns: vec![Pattern::Power],
             sizes: 3..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 6..=10 },
         },
         // … and from an odd number not at all: the rest of the difference is
@@ -83,6 +91,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(subtract, Input::natural, |_| Natural::one()),
             patterns: vec![Pattern::Ones],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 0, leading: 33..=55 },
         },
         // Long division of 2k bits by k: a trial subtraction of k bits for
@@ -92,6 +102,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(divide.clone(), twice_as_long, Input::natural),
             patterns: vec![Pattern::Ones],
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 5..=10 },
         },
         // … where a power of two fails each trial at once …
@@ -100,6 +112,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(divide.clone(), twice_as_long, Input::natural),
             patterns: vec![Pattern::Power],
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 58..=98 },
         },
         // … and on other numbers the cost is quadratic without being a
@@ -113,6 +127,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(divide.clone(), twice_as_long, Input::natural),
             patterns: vec![Pattern::Alternating],
             sizes: 20..=32,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 2, leading: 7..=14 },
         },
         // … and random quotients have more one bits, so more trials
@@ -123,6 +139,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(divide, twice_as_long, Input::natural),
             patterns: vec![Pattern::Random(Seed(1)), Pattern::Random(Seed(2))],
             sizes: 16..=32,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 2, leading: 13..=27 },
         },
         // Dividing by one: a trial per bit, each a single bit long, and one
@@ -132,6 +150,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(quotient.clone(), Input::natural, |_| Natural::one()),
             patterns: vec![Pattern::Ones],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 42..=72 },
         },
         Growth {
@@ -139,6 +159,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(quotient.clone(), Input::natural, |_| Natural::one()),
             patterns: vec![Pattern::Power],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 32..=54 },
         },
         Growth {
@@ -146,6 +168,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(quotient, Input::natural, |_| Natural::one()),
             patterns: IN_BETWEEN.to_vec(),
             sizes: 1..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Between { lowest: Pattern::Power, highest: Pattern::Ones },
         },
         // Squaring and multiplying run once per bit of the exponent, and on
@@ -158,6 +182,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(power.clone(), |_| Natural::one(), Input::natural),
             patterns: vec![Pattern::Ones],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 45..=91 },
         },
         Growth {
@@ -165,6 +191,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(power.clone(), |_| Natural::one(), Input::natural),
             patterns: vec![Pattern::Power],
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 26..=52 },
         },
         Growth {
@@ -172,6 +200,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: applied(power, |_| Natural::one(), Input::natural),
             patterns: IN_BETWEEN.to_vec(),
             sizes: 1..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Between { lowest: Pattern::Power, highest: Pattern::Ones },
         },
         // Euclid on consecutive Fibonacci numbers takes k divisions with a
@@ -192,6 +222,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             }),
             patterns: vec![Pattern::Ones],
             sizes: 16..=48,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 2, leading: 11..=23 },
         },
         // The smaller and the larger: one comparison.
@@ -200,6 +232,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: Workload::diagonal(arithmetic.minimum()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 9..=17 },
         },
         Growth {
@@ -207,6 +241,8 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             workload: Workload::diagonal(arithmetic.maximum()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 9..=17 },
         },
     ]
