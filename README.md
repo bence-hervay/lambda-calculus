@@ -210,7 +210,7 @@ The component library holds closed lambda terms with types, in families:
 | `recursion` | fixed points                                                               |
 | `natural`   | Church numerals; binary numerals with add, subtract, multiply, divide, power, gcd, shifts and bitwise operations |
 | `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts |
-| `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product |
+| `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product over naturals, integers and fixed point; tries, tables keyed by binary numerals |
 | `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
 | `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict; statements with sequence, `if` and `while`; blocks that can be left early; stores of variables |
 
@@ -224,7 +224,8 @@ that binary arithmetic takes time in the length of a number where Church
 arithmetic takes time in its value. A law names its unit, so memory is stated
 the same way: a strict loop keeps 24 objects alive however long it runs, and
 the lazy one a number that grows with its rounds. `lambda library laws` lists
-them all.
+them all, group by group, with the sharing pairs that pin the work the
+machine still repeats.
 
 ## Benchmarks
 
