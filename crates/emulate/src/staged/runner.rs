@@ -9,7 +9,7 @@ use lambda_term::{Importer, TermStore};
 
 use super::error::{SavedApplication, StagedError, StepDisagreement};
 use super::policy::{Policies, Policy};
-use super::report::{ProductShape, Report};
+use super::report::{ProductShape, Report, Work};
 use super::step::Step;
 use crate::sampling::SplitMix64;
 
@@ -141,9 +141,8 @@ impl Runner {
     /// One step of kind `step`: `application` builds its term in the
     /// step's store, the component applied to the canonical terms of its
     /// inputs, and `native` computes its result natively. Which of them
-    /// run, the policy says. `shape` is the shape of the step if it is a
-    /// product of a matrix and a vector, whose scalar operations are a
-    /// multiplication and an addition a product of two numbers.
+    /// run, the policy says. `work` is how much work the step is, for the
+    /// report: its shape if it is a product of a matrix and a vector.
     ///
     /// # Errors
     ///
@@ -154,12 +153,12 @@ impl Runner {
         &mut self,
         library: &TermStore,
         step: Step,
-        shape: Option<ProductShape>,
+        work: Work,
         application: impl FnOnce(&mut StepStore<'_>) -> Typed<B>,
         native: impl FnOnce() -> Result<B::Value, ReferenceOverflow>,
     ) -> Result<B::Value, StagedError> {
         let policy = self.policy(step);
-        let operations = shape.map_or(0, |shape| shape.products().saturating_mul(2));
+        let (operations, shape) = (work.operations(), work.shape());
         let report = self.report.get_mut(step);
         let index = report.steps;
         report.steps += 1;
@@ -246,7 +245,7 @@ impl Runner {
         self.run(
             library,
             step,
-            None,
+            Work::Operations(0),
             |building| {
                 let function = building.import(function.term());
                 let argument = building.encode::<A>(input);

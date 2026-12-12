@@ -7,7 +7,7 @@ use lambda_library::{Components, Float32, FloatFormat, Floating, Function3, List
 use lambda_term::TermStore;
 
 use super::error::StagedError;
-use super::report::ProductShape;
+use super::report::{ProductShape, Work};
 use super::runner::Runner;
 use super::step::Step;
 use crate::float::{FloatProduct, FloatSteps};
@@ -50,7 +50,7 @@ impl FloatSteps for FloatTermSteps<'_> {
         let products = self.runner.run(
             self.library,
             product.step,
-            Some(shape),
+            Work::Product(shape),
             |building| {
                 let matrix: Vec<Vec<Floating<24, 8>>> = (0..shape.rows)
                     .map(|row| {

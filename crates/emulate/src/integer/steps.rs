@@ -1,6 +1,7 @@
 //! How the integer pass has its steps computed: natively, or by a runner
 //! that reduces some of them as terms.
 
+use super::arithmetic::{reciprocal, square_root};
 use super::error::IntegerError;
 use crate::staged::Step;
 
@@ -78,7 +79,8 @@ impl Product<'_> {
 }
 
 /// Computes the steps of an integer pass: the exact products of matrices
-/// and vectors, which have terms, and every other step natively.
+/// and vectors, the square roots and the reciprocals, which have terms,
+/// and every other step natively.
 pub trait Steps {
     /// What can go wrong, a step of the pass itself included.
     type Error: From<IntegerError>;
@@ -89,6 +91,22 @@ pub trait Steps {
     ///
     /// Fails as the computer of the steps may.
     fn product(&mut self, product: Product<'_>, output: &mut Vec<i128>) -> Result<(), Self::Error>;
+
+    /// `⌊√value⌋`, as [`square_root`](super::square_root): a step of
+    /// [`Step::SquareRoot`].
+    ///
+    /// # Errors
+    ///
+    /// Fails as the computer of the steps may.
+    fn square_root(&mut self, value: u128) -> Result<u128, Self::Error>;
+
+    /// `2^bits / divisor` rounded, a half up, as
+    /// [`reciprocal`](super::reciprocal): a step of [`Step::Reciprocal`].
+    ///
+    /// # Errors
+    ///
+    /// Fails as the computer of the steps may.
+    fn reciprocal(&mut self, divisor: u128, bits: u32) -> Result<u128, Self::Error>;
 
     /// `compute`, natively: a step of kind `step` that is `operations`
     /// scalar operations as the definition writes it (every
@@ -114,6 +132,14 @@ impl Steps for NativeSteps {
         output.clear();
         output.extend(product.native());
         Ok(())
+    }
+
+    fn square_root(&mut self, value: u128) -> Result<u128, IntegerError> {
+        Ok(square_root(value))
+    }
+
+    fn reciprocal(&mut self, divisor: u128, bits: u32) -> Result<u128, IntegerError> {
+        Ok(reciprocal(divisor, bits))
     }
 
     fn native<R>(&mut self, _step: Step, _operations: u64, compute: impl FnOnce() -> R) -> R {

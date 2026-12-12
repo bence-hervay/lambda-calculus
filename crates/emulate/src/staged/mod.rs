@@ -65,7 +65,7 @@ pub use self::error::{SavedApplication, StagedError, StepDisagreement};
 pub use self::float::FloatTermSteps;
 pub use self::integer::IntegerTermSteps;
 pub use self::policy::{Policies, Policy, UnknownPolicy};
-pub use self::report::{ProductShape, Report, ShapeCost, StepReport};
+pub use self::report::{ProductShape, Report, ShapeCost, StepReport, Work};
 pub use self::runner::{RunOptions, Runner, StepStore};
 pub use self::step::Step;
 pub use self::text::TokenSteps;

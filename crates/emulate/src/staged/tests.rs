@@ -190,11 +190,15 @@ fn the_integer_pass_with_its_products_reduced_is_the_native_pass() {
         for step in Step::ALL {
             let kind = report.get(step);
             match step {
-                Step::WeightProduct | Step::Scores | Step::WeightedValues => {
+                Step::WeightProduct
+                | Step::Scores
+                | Step::WeightedValues
+                | Step::SquareRoot
+                | Step::Reciprocal => {
                     assert_eq!(kind.reduced, kind.steps, "{step}");
                     let compared = if policy == Policy::Compare { kind.steps } else { 0 };
                     assert_eq!(kind.compared, compared, "{step}");
-                    assert!(kind.products > 0 && kind.beta_steps > 0, "{step}");
+                    assert!(kind.steps > 0 && kind.beta_steps > 0, "{step}");
                 }
                 Step::Embedding
                 | Step::Normalisation
@@ -206,6 +210,10 @@ fn the_integer_pass_with_its_products_reduced_is_the_native_pass() {
                 _ => assert_eq!(kind.steps, 0, "{step}"),
             }
         }
+        // Per token: a root and a reciprocal a normalisation, two a layer
+        // and the last; a reciprocal a head of every layer.
+        assert_eq!(report.get(Step::SquareRoot).steps, 3 * (2 * 2 + 1));
+        assert_eq!(report.get(Step::Reciprocal).steps, 3 * (2 * 2 + 1 + 2 * 4));
         // Per token: seven weight matrices a layer of two, and the classifier.
         assert_eq!(report.get(Step::WeightProduct).steps, 3 * (2 * 7 + 1));
         let classifier = ProductShape { rows: 20, columns: 16 };
@@ -223,8 +231,9 @@ fn the_integer_pass_with_its_products_reduced_is_the_native_pass() {
         assert!(counts.windows(2).all(|pair| pair[0] >= pair[1]), "{counts:?}");
         let products = report.get(Step::WeightProduct);
         assert_eq!(products.operations, 2 * products.products);
-        let reduced: u64 = kinds.iter().map(|&step| report.get(step).products).sum();
-        assert_eq!(report.operations() - report.unreduced_operations(), 2 * reduced);
+        let products: u64 = kinds.iter().map(|&step| report.get(step).products).sum();
+        let single = report.get(Step::SquareRoot).steps + report.get(Step::Reciprocal).steps;
+        assert_eq!(report.operations() - report.unreduced_operations(), 2 * products + single);
     }
 }
 

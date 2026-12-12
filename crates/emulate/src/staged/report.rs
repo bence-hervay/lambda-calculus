@@ -71,6 +71,37 @@ impl ProductShape {
     }
 }
 
+/// How much work a step is: a product of a matrix and a vector of a shape,
+/// or a number of scalar operations.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Work {
+    /// A product of a matrix and a vector: a multiplication and an addition
+    /// a product of two numbers.
+    Product(ProductShape),
+    /// So many scalar operations; none where they are not counted.
+    Operations(u64),
+}
+
+impl Work {
+    /// The scalar operations.
+    #[must_use]
+    pub const fn operations(self) -> u64 {
+        match self {
+            Self::Product(shape) => shape.products().saturating_mul(2),
+            Self::Operations(operations) => operations,
+        }
+    }
+
+    /// The shape, for a product.
+    #[must_use]
+    pub const fn shape(self) -> Option<ProductShape> {
+        match self {
+            Self::Product(shape) => Some(shape),
+            Self::Operations(_) => None,
+        }
+    }
+}
+
 /// What the reduced steps of one kind and one shape cost.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct ShapeCost {
@@ -155,6 +186,12 @@ impl Report {
     }
 }
 
+/// A time in seconds, or in milliseconds below a second.
+fn time(duration: Duration) -> String {
+    let seconds = duration.as_secs_f64();
+    if seconds >= 1.0 { format!("{seconds:.3} s") } else { format!("{:.3} ms", seconds * 1e3) }
+}
+
 /// `part` of `whole` in per cent, or nothing of nothing.
 fn share(part: f64, whole: f64) -> String {
     if whole > 0.0 { format!("{:.1}%", 100.0 * part / whole) } else { String::new() }
@@ -172,11 +209,11 @@ impl fmt::Display for Report {
         )?;
         writeln!(formatter, "|---|---|---|---|---|---|---|---|---|---|---|")?;
         for (step, report) in self.kinds() {
-            let native = report.native_time.as_secs_f64();
+            let native = time(report.native_time);
             if !step.has_term() {
                 writeln!(
                     formatter,
-                    "| {step} | {} | native only: no term yet | | | {} | | | | | {native:.3} s |",
+                    "| {step} | {} | native only: no term yet | | | {} | | | | | {native} |",
                     report.steps, report.operations
                 )?;
                 continue;
@@ -186,7 +223,7 @@ impl fmt::Display for Report {
                 .map_or_else(String::new, |value| format!("{value:.1}"));
             writeln!(
                 formatter,
-                "| {step} | {} | {} | {} | {} | {} | {} | {a_product} | {} | {:.3} s | {native:.3} s |",
+                "| {step} | {} | {} | {} | {} | {} | {} | {a_product} | {} | {} | {native} |",
                 report.steps,
                 report.reduced,
                 report.compared,
@@ -194,12 +231,12 @@ impl fmt::Display for Report {
                 report.operations,
                 report.beta_steps,
                 report.peak_nodes,
-                report.reduction_time.as_secs_f64(),
+                time(report.reduction_time),
             )?;
         }
         let unreduced = self.unreduced();
         let operations = self.operations() as f64;
-        let time: f64 =
+        let native_seconds: f64 =
             unreduced.iter().map(|(_, report)| report.unreduced_time.as_secs_f64()).sum();
         if !unreduced.is_empty() {
             writeln!(
@@ -213,10 +250,11 @@ impl fmt::Display for Report {
                 let why = if step.has_term() { "its policy" } else { "no term yet" };
                 writeln!(
                     formatter,
-                    "| {step} | {} | {} | {seconds:.3} s | {} | {why} |",
+                    "| {step} | {} | {} | {} | {} | {why} |",
                     report.unreduced_operations,
                     share(report.unreduced_operations as f64, operations),
-                    share(seconds, time)
+                    time(report.unreduced_time),
+                    share(seconds, native_seconds)
                 )?;
             }
         }

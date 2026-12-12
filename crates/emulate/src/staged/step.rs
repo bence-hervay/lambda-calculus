@@ -17,8 +17,14 @@ pub enum Step {
     Unembed,
     /// The integer pass's row of the embedding.
     Embedding,
-    /// A root-mean-square normalisation.
+    /// A root-mean-square normalisation, but for its square root and its
+    /// reciprocal where they are steps of their own.
     Normalisation,
+    /// The integer square root of a normalisation's sum of squares.
+    SquareRoot,
+    /// A rounded reciprocal: of a normalisation's root, or of the sum of a
+    /// head's powers.
+    Reciprocal,
     /// An exact product of a weight matrix and a vector.
     WeightProduct,
     /// A product of a weight matrix and a vector of floats, every dot
@@ -32,9 +38,8 @@ pub enum Step {
     /// The scores of a head: its cached keys times its query, exactly in
     /// integers and as a loop of floats.
     Scores,
-    /// A head's weights from its scores: in integers its powers and the
-    /// reciprocal of their sum, in floats the scores scaled and their
-    /// softmax.
+    /// A head's weights from its scores: in integers its powers and their
+    /// sum, in floats the scores scaled and their softmax.
     Softmax,
     /// The sum of a head's values weighted by its powers or its weights.
     WeightedValues,
@@ -54,6 +59,8 @@ named_option! {
         Unembed => "unembed",
         Embedding => "embedding",
         Normalisation => "normalisation",
+        SquareRoot => "square-root",
+        Reciprocal => "reciprocal",
         WeightProduct => "weight-product",
         FloatWeightProduct => "float-weight-product",
         Rescale => "rescale",
@@ -77,6 +84,8 @@ impl Step {
             | Self::Embed
             | Self::Block
             | Self::Unembed
+            | Self::SquareRoot
+            | Self::Reciprocal
             | Self::WeightProduct
             | Self::FloatWeightProduct
             | Self::Scores

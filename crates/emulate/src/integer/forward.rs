@@ -1,6 +1,6 @@
 //! The integer model run forward, one position at a time.
 
-use super::arithmetic::{reciprocal, round_shift, square_root};
+use super::arithmetic::round_shift;
 use super::error::{IntegerError, Quantity};
 use super::magnitudes::Magnitudes;
 use super::matrix::IntegerMatrix;
@@ -166,9 +166,7 @@ impl<'model> IntegerForward<'model> {
         let hidden_shift = i64::from(options.gate.0 + options.up.0) - i64::from(options.hidden.0);
         for ((layer, keys), values) in model.layers.iter().zip(&mut self.keys).zip(&mut self.values)
         {
-            steps.native(Step::Normalisation, count(4 * width + 2), || {
-                normalise(model, &scratch.stream, &mut scratch.normalised, magnitudes)
-            })?;
+            normalise(steps, model, &scratch.stream, &mut scratch.normalised, magnitudes)?;
             let matrices = [
                 (&layer.query, &mut scratch.query, Quantity::Query),
                 (&layer.key, &mut scratch.key, Quantity::Key),
@@ -207,10 +205,12 @@ impl<'model> IntegerForward<'model> {
                 };
                 steps.product(scores, &mut scratch.scores)?;
                 // The greatest score, then a difference, a shift, a lookup
-                // and a sum a score, and one reciprocal.
-                let reciprocal = steps.native(Step::Softmax, count(5 * positions + 1), || {
-                    softmax(model, &scratch.scores, exponent_shift, &mut scratch.powers, magnitudes)
+                // and a sum a score; then the sum's reciprocal.
+                let sum = steps.native(Step::Softmax, count(5 * positions), || {
+                    softmax(&scratch.scores, exponent_shift, model, &mut scratch.powers, magnitudes)
                 });
+                let bits = options.power.0 + options.attention_reciprocal_bits;
+                let reciprocal = to_i128(steps.reciprocal(sum, bits)?)?;
                 // The values of the head turned on their side: a row an
                 // entry, a column a position.
                 scratch.gathered.clear();
@@ -249,9 +249,7 @@ impl<'model> IntegerForward<'model> {
             steps.native(Step::Residual, count(width), || {
                 add(&mut scratch.stream, &scratch.added, magnitudes)
             })?;
-            steps.native(Step::Normalisation, count(4 * width + 2), || {
-                normalise(model, &scratch.stream, &mut scratch.normalised, magnitudes)
-            })?;
+            normalise(steps, model, &scratch.stream, &mut scratch.normalised, magnitudes)?;
             let normalised = &scratch.normalised;
             apply(
                 steps,
@@ -293,9 +291,7 @@ impl<'model> IntegerForward<'model> {
                 add(&mut scratch.stream, &scratch.added, magnitudes)
             })?;
         }
-        steps.native(Step::Normalisation, count(4 * width + 2), || {
-            normalise(model, &scratch.stream, &mut scratch.normalised, magnitudes)
-        })?;
+        normalise(steps, model, &scratch.stream, &mut scratch.normalised, magnitudes)?;
         let (classifier, normalised) = (&model.classifier, &scratch.normalised);
         apply(
             steps,
@@ -335,16 +331,15 @@ fn apply<S: Steps>(
     Ok(())
 }
 
-/// The powers of one head's scores and the reciprocal of their sum:
-/// `d = ⟦max z − z⟧`, `e = table(d)`, `ρ = recip(Σ e)`.
+/// The powers of one head's scores and their sum: `d = ⟦max z − z⟧`,
+/// `e = table(d)`, `Σ e`.
 fn softmax(
-    model: &IntegerModel,
     scores: &[i128],
     exponent_shift: i64,
+    model: &IntegerModel,
     powers: &mut Vec<i64>,
     magnitudes: &mut Magnitudes,
-) -> i128 {
-    let options = model.options();
+) -> u128 {
     let greatest = scores.iter().copied().max().unwrap_or(0);
     powers.clear();
     let mut sum = 0_i128;
@@ -356,8 +351,14 @@ fn softmax(
         sum += i128::from(power);
         powers.push(power);
     }
-    let sum = u128::try_from(sum).unwrap_or_else(|_| unreachable!("powers are not negative"));
-    reciprocal(sum, options.power.0 + options.attention_reciprocal_bits) as i128
+    u128::try_from(sum).unwrap_or_else(|_| unreachable!("powers are not negative"))
+}
+
+/// A reciprocal as the signed integer it multiplies. A reciprocal at
+/// `bits` is at most `2^bits` and always fits; one that a term computed
+/// wrongly may not, and is refused rather than wrapped.
+fn to_i128(value: u128) -> Result<i128, IntegerError> {
+    i128::try_from(value).map_err(|_| IntegerError::TooLarge { quantity: Quantity::Root })
 }
 
 /// `stream += added`, entry by entry.
@@ -371,28 +372,38 @@ fn add(stream: &mut [i64], added: &[i64], magnitudes: &mut Magnitudes) -> Result
 
 /// The root-mean-square normalisation: `r = ⌊√(Σ x² + ε)⌋`, one
 /// reciprocal `ι = round(2^N / r)`, and every entry
-/// `round(x · ι / 2^(N − normalised))`.
-fn normalise(
+/// `round(x · ι / 2^(N − normalised))`. The sum of squares and the scaling
+/// are steps of [`Step::Normalisation`], each two operations an entry; the
+/// root and the reciprocal are steps of their own.
+fn normalise<S: Steps>(
+    steps: &mut S,
     model: &IntegerModel,
     stream: &[i64],
     output: &mut [i64],
     magnitudes: &mut Magnitudes,
-) -> Result<(), IntegerError> {
+) -> Result<(), S::Error> {
     let options = model.options();
     let too_large = IntegerError::TooLarge { quantity: Quantity::Root };
-    let mut sum = u128::try_from(model.epsilon).map_err(|_| too_large)?;
-    for &x in stream {
-        let square = u128::from(x.unsigned_abs()) * u128::from(x.unsigned_abs());
-        sum = sum.checked_add(square).ok_or(too_large)?;
-    }
-    let root = square_root(sum);
+    let entries = 2 * stream.len() as u64;
+    let sum = steps.native(Step::Normalisation, entries + 1, || {
+        let mut sum = u128::try_from(model.epsilon).map_err(|_| too_large)?;
+        for &x in stream {
+            let square = u128::from(x.unsigned_abs()) * u128::from(x.unsigned_abs());
+            sum = sum.checked_add(square).ok_or(too_large)?;
+        }
+        Ok::<u128, IntegerError>(sum)
+    })?;
+    let root = steps.square_root(sum)?;
     magnitudes.note(Quantity::Root, i128::try_from(root).unwrap_or(i128::MAX));
-    let inverse = reciprocal(root, options.norm_reciprocal_bits) as i128;
+    let inverse = to_i128(steps.reciprocal(root, options.norm_reciprocal_bits)?)?;
     let places = i64::from(options.norm_reciprocal_bits) - i64::from(options.normalised.0);
-    for (out, &x) in output.iter_mut().zip(stream) {
-        *out = stored(shift(i128::from(x) * inverse, places), Quantity::Normalised)?;
-    }
-    magnitudes.note_all(Quantity::Normalised, output);
+    steps.native(Step::Normalisation, entries, || {
+        for (out, &x) in output.iter_mut().zip(stream) {
+            *out = stored(shift(i128::from(x) * inverse, places), Quantity::Normalised)?;
+        }
+        magnitudes.note_all(Quantity::Normalised, output);
+        Ok::<(), IntegerError>(())
+    })?;
     Ok(())
 }
 
