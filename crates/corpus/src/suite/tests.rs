@@ -154,8 +154,8 @@ fn an_external_suite_reports_a_bad_line_and_goes_on() {
     let suite = pairs("0010 0010\n0010\n0100100010 0010\n");
     let cases: Vec<Result<Case, SuiteError>> = suite.cases().collect();
     assert_eq!(cases.len(), 3);
-    assert_eq!(cases[0].as_ref().map(Case::name), Ok("broken:1"));
-    assert_eq!(cases[2].as_ref().map(Case::name), Ok("broken:3"));
+    assert_eq!(cases[0].as_ref().map(Case::name), Ok("1"));
+    assert_eq!(cases[2].as_ref().map(Case::name), Ok("3"));
     assert_eq!(cases[2].as_ref().map(Case::suite), Ok("broken"));
     let error = cases[1].clone().unwrap_err();
     assert_eq!(
@@ -199,11 +199,9 @@ fn both_stages_fail_into_the_crate_error() {
     let Err(Error::Case(CaseError { case, .. })) = decode_all(&undecodable) else {
         panic!("the second case does not decode");
     };
-    assert_eq!(case, "broken:2");
+    assert_eq!(case, "2");
     let error = decode_all(&undecodable).unwrap_err();
-    assert!(
-        error.to_string().starts_with("broken: case `broken:2` (line 2): the term does not decode")
-    );
+    assert!(error.to_string().starts_with("broken: case `2` (line 2): the term does not decode"));
 }
 
 #[test]

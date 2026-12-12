@@ -245,7 +245,7 @@ mod tests {
         // (λx. x) (λx. x)  and  λx. x
         let case = Case::blc(
             "suite".into(),
-            "suite:3".into(),
+            "3".into(),
             LineNumber::new(3),
             BlcCase {
                 term: bits("0100100010"),
@@ -265,12 +265,12 @@ mod tests {
     fn blc_that_does_not_decode_names_the_case_the_part_and_the_bit() {
         let incomplete = Case::blc(
             "suite".into(),
-            "suite:12".into(),
+            "12".into(),
             LineNumber::new(12),
             BlcCase { term: bits("0001"), expectation: Expectation::NormalForm(bits("0010")) },
         );
         let error = incomplete.decode(&mut TermStore::new()).unwrap_err();
-        assert_eq!((error.suite.as_str(), error.case.as_str()), ("suite", "suite:12"));
+        assert_eq!((error.suite.as_str(), error.case.as_str()), ("suite", "12"));
         assert_eq!(error.line, LineNumber::new(12));
         assert_eq!(error.part, CasePart::Term);
         assert_eq!(
@@ -282,12 +282,12 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "suite: case `suite:12` (line 12): the term does not decode: the term is incomplete at bit 4"
+            "suite: case `12` (line 12): the term does not decode: the term is incomplete at bit 4"
         );
 
         let open_normal_form = Case::blc(
             "suite".into(),
-            "suite:13".into(),
+            "13".into(),
             LineNumber::new(13),
             BlcCase { term: bits("0010"), expectation: Expectation::NormalForm(bits("00110")) },
         );
@@ -295,13 +295,13 @@ mod tests {
         assert_eq!(error.part, CasePart::NormalForm);
         assert_eq!(
             error.to_string(),
-            "suite: case `suite:13` (line 13): the normal form does not decode: \
+            "suite: case `13` (line 13): the normal form does not decode: \
              index 1 (zero-based) reaches past the 1 binder(s) in scope at bit 2"
         );
 
         let trailing = Case::blc(
             "suite".into(),
-            "suite:14".into(),
+            "14".into(),
             LineNumber::new(14),
             BlcCase { term: bits("00100"), expectation: Expectation::Diverges },
         );

@@ -10,7 +10,7 @@
 use crate::Case;
 use crate::external::pairs::{BlcPairs, PairsError};
 
-/// The name of the suite. Its cases are named `strong-reduction-tests:<line>`.
+/// The name of the suite. Its cases are named by the number of their line.
 pub const NAME: &str = "strong-reduction-tests";
 
 /// The number of cases in the suite.
@@ -45,7 +45,7 @@ mod tests {
         for (position, case) in cases().enumerate() {
             let case = case.unwrap_or_else(|error| panic!("{NAME}: {error}"));
             assert_eq!(case.line().get() as usize, position + 1);
-            assert_eq!(case.name(), format!("{NAME}:{}", position + 1));
+            assert_eq!((case.suite(), case.name()), (NAME, (position + 1).to_string().as_str()));
             count += 1;
         }
         assert_eq!(count, CASE_COUNT);

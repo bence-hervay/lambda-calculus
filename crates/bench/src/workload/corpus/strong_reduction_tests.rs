@@ -90,10 +90,7 @@ mod tests {
     fn each_case_is_a_problem_of_its_own_named_after_its_line() {
         let problems = problems(Size::new(3)).unwrap();
         let names: Vec<&str> = problems.iter().map(|problem| problem.name.as_str()).collect();
-        assert_eq!(
-            names,
-            ["strong-reduction-tests:1", "strong-reduction-tests:2", "strong-reduction-tests:3"]
-        );
+        assert_eq!(names, ["1", "2", "3"]);
         for problem in &problems {
             let Expectation::NormalForm(reference) = &problem.expectation else {
                 panic!("a case is checked against its normal form");

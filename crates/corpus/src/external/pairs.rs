@@ -115,8 +115,8 @@ pub struct BlcPairs<Input> {
 }
 
 impl<Input: BufRead> BlcPairs<Input> {
-    /// Reads the suite called `suite` from `input`. Each case is named
-    /// `<suite>:<line>`.
+    /// Reads the suite called `suite` from `input`. Each case is named by
+    /// the number of its line, `17`, and [`Case::suite`] gives the suite.
     pub fn new(suite: impl Into<Arc<str>>, input: Input) -> Self {
         Self {
             suite: suite.into(),
@@ -137,8 +137,7 @@ impl<Input: BufRead> BlcPairs<Input> {
         let term = self.bits(Field::Term, term)?;
         let normal_form = self.bits(Field::NormalForm, normal_form)?;
         let case = BlcCase { term, expectation: Expectation::NormalForm(normal_form) };
-        let name = format!("{}:{}", self.suite, self.line);
-        Ok(Case::blc(Arc::clone(&self.suite), name, self.line, case))
+        Ok(Case::blc(Arc::clone(&self.suite), self.line.to_string(), self.line, case))
     }
 
     /// Reads one field of the current line, of which `text` must be a part.
@@ -221,12 +220,12 @@ mod tests {
     }
 
     #[test]
-    fn each_line_is_a_case_named_after_the_suite_and_the_line() {
+    fn each_line_is_a_case_of_the_suite_named_after_its_line() {
         let text = format!("{IDENTITY_APPLIED} {IDENTITY}\n{IDENTITY} {IDENTITY}\n");
         let cases: Vec<Case> = read(&text).into_iter().collect::<Result<_, _>>().unwrap();
         assert_eq!(cases.len(), 2);
-        assert_eq!(cases[0].name(), "suite:1");
-        assert_eq!(cases[1].name(), "suite:2");
+        assert_eq!(cases[0].name(), "1");
+        assert_eq!((cases[1].suite(), cases[1].name()), ("suite", "2"));
         assert_eq!(cases[1].line(), LineNumber::new(2));
         assert!(!cases[0].expects_divergence());
 
@@ -252,14 +251,11 @@ mod tests {
         cases.line = LineNumber::new(u32::MAX - 1);
         let last = LineNumber::new(u32::MAX);
         let first = cases.next().unwrap().unwrap();
-        assert_eq!(
-            (first.name(), first.line()),
-            ("suite:4294967294", LineNumber::new(u32::MAX - 1))
-        );
+        assert_eq!((first.name(), first.line()), ("4294967294", LineNumber::new(u32::MAX - 1)));
         let second = cases.next().unwrap().unwrap_err();
         assert_eq!(second.line, last);
         let third = cases.next().unwrap().unwrap();
-        assert_eq!((third.name(), third.line()), ("suite:4294967295", last));
+        assert_eq!((third.name(), third.line()), ("4294967295", last));
         assert!(cases.next().is_none());
     }
 
@@ -274,7 +270,7 @@ mod tests {
             kind: PairsErrorKind::FieldCount(found),
         };
         assert_eq!(cases[0], Err(error(1, 1)));
-        assert_eq!(cases[1].as_ref().map(Case::name), Ok("suite:2"));
+        assert_eq!(cases[1].as_ref().map(Case::name), Ok("2"));
         assert_eq!(cases[2], Err(error(3, 0)));
         assert_eq!(cases[3], Err(error(4, 3)));
         assert_eq!(
@@ -311,7 +307,7 @@ mod tests {
         let error = first.decode(&mut TermStore::new()).unwrap_err();
         assert_eq!(
             (error.case.as_str(), error.line, &error.part),
-            ("suite:1", LineNumber::FIRST, &CasePart::Term)
+            ("1", LineNumber::FIRST, &CasePart::Term)
         );
         assert_eq!(
             error.cause,
@@ -326,7 +322,7 @@ mod tests {
         assert_eq!(error.part, CasePart::NormalForm);
         assert_eq!(
             error.to_string(),
-            "suite: case `suite:2` (line 2): the normal form does not decode: \
+            "suite: case `2` (line 2): the normal form does not decode: \
              the term is incomplete at bit 2"
         );
     }
@@ -338,7 +334,7 @@ mod tests {
         let cases: Vec<Case> =
             BlcPairs::from_gzip("suite", &compressed).collect::<Result<_, _>>().unwrap();
         assert_eq!(cases.len(), 50);
-        assert_eq!(cases[49].name(), "suite:50");
+        assert_eq!(cases[49].name(), "50");
         assert_eq!(cases, read(&text).into_iter().collect::<Result<Vec<_>, _>>().unwrap());
     }
 
