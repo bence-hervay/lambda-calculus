@@ -10,6 +10,17 @@ use super::{Control, Machine};
 use crate::fuel::Fuel;
 use crate::reduction::Outcome;
 
+/// Where [`Machine::resume`] has left a value.
+enum Resumption {
+    /// It was applied: evaluation goes on with this code.
+    Evaluate { code: CodeId, environment: Environment },
+    /// What waits for it is not evaluation's to handle: a neutral value
+    /// applied to an argument, or read-back.
+    Elsewhere,
+    /// It is to be applied, and there is no fuel left for the beta-step.
+    OutOfFuel,
+}
+
 impl Machine {
     /// Runs until the term is normal or `fuel` more beta-steps have been
     /// performed.
@@ -61,10 +72,20 @@ impl Machine {
                                     code = delayed;
                                     environment = captured;
                                 }
-                                ThunkState::Evaluated(value) => {
-                                    control = Control::Continue(value);
-                                    continue 'machine;
-                                }
+                                ThunkState::Evaluated(value) => match self.resume(value, limit) {
+                                    Resumption::Evaluate { code: body, environment: bound } => {
+                                        code = body;
+                                        environment = bound;
+                                    }
+                                    Resumption::Elsewhere => {
+                                        control = Control::Continue(value);
+                                        continue 'machine;
+                                    }
+                                    Resumption::OutOfFuel => {
+                                        self.control = Control::Continue(value);
+                                        return Ok(Outcome::OutOfFuel(()));
+                                    }
+                                },
                             }
                         }
                         Instruction::Global(global) => {
@@ -74,16 +95,40 @@ impl Machine {
                                     code = delayed;
                                     environment = captured;
                                 }
-                                ThunkState::Evaluated(value) => {
-                                    control = Control::Continue(value);
-                                    continue 'machine;
-                                }
+                                ThunkState::Evaluated(value) => match self.resume(value, limit) {
+                                    Resumption::Evaluate { code: body, environment: bound } => {
+                                        code = body;
+                                        environment = bound;
+                                    }
+                                    Resumption::Elsewhere => {
+                                        control = Control::Continue(value);
+                                        continue 'machine;
+                                    }
+                                    Resumption::OutOfFuel => {
+                                        self.control = Control::Continue(value);
+                                        return Ok(Outcome::OutOfFuel(()));
+                                    }
+                                },
                             }
                         }
                         Instruction::Abstraction { body } => {
                             let Some(&Frame::Argument(argument)) = self.stack.last() else {
-                                control = Control::Continue(Value::Closure { body, environment });
-                                continue 'machine;
+                                let value = Value::Closure { body, environment };
+                                match self.resume(value, limit) {
+                                    Resumption::Evaluate { code: next, environment: bound } => {
+                                        code = next;
+                                        environment = bound;
+                                        continue;
+                                    }
+                                    Resumption::Elsewhere => {
+                                        control = Control::Continue(value);
+                                        continue 'machine;
+                                    }
+                                    Resumption::OutOfFuel => {
+                                        self.control = Control::Continue(value);
+                                        return Ok(Outcome::OutOfFuel(()));
+                                    }
+                                }
                             };
                             if self.metrics.beta_steps == limit {
                                 // Not executed: it is counted when the run
@@ -98,9 +143,23 @@ impl Machine {
                         }
                         Instruction::ClosedAbstraction { body } => {
                             let Some(&Frame::Argument(argument)) = self.stack.last() else {
-                                let environment = Environment::EMPTY;
-                                control = Control::Continue(Value::Closure { body, environment });
-                                continue 'machine;
+                                let value =
+                                    Value::Closure { body, environment: Environment::EMPTY };
+                                match self.resume(value, limit) {
+                                    Resumption::Evaluate { code: next, environment: bound } => {
+                                        code = next;
+                                        environment = bound;
+                                        continue;
+                                    }
+                                    Resumption::Elsewhere => {
+                                        control = Control::Continue(value);
+                                        continue 'machine;
+                                    }
+                                    Resumption::OutOfFuel => {
+                                        self.control = Control::Continue(value);
+                                        return Ok(Outcome::OutOfFuel(()));
+                                    }
+                                }
                             };
                             if self.metrics.beta_steps == limit {
                                 // Not executed, as above.
@@ -140,34 +199,36 @@ impl Machine {
                         }
                     }
                 },
-                Control::Continue(value) => match self.stack.last().copied() {
-                    Some(Frame::Update(thunk)) => {
-                        self.stack.pop();
-                        self.heap.update(thunk, value);
+                Control::Continue(value) => match self.resume(value, limit) {
+                    Resumption::Evaluate { code, environment } => {
+                        control = Control::Evaluate { code, environment };
                     }
-                    Some(Frame::Argument(argument)) => match value {
-                        Value::Closure { body, environment } => {
-                            if self.metrics.beta_steps == limit {
-                                self.control = control;
-                                return Ok(Outcome::OutOfFuel(()));
-                            }
-                            self.stack.pop();
-                            let environment = self.beta(environment, argument, body);
-                            control = Control::Evaluate { code: body, environment };
-                        }
-                        Value::Neutral { level, spine } => {
+                    Resumption::OutOfFuel => {
+                        self.control = control;
+                        return Ok(Outcome::OutOfFuel(()));
+                    }
+                    Resumption::Elsewhere => match (self.stack.last().copied(), value) {
+                        (Some(Frame::Argument(argument)), Value::Neutral { level, spine }) => {
                             self.stack.pop();
                             let spine = self.heap.push_argument(spine, argument);
                             control = Control::Continue(Value::Neutral { level, spine });
                         }
+                        (
+                            Some(
+                                Frame::Abstraction
+                                | Frame::SpineFunction(_)
+                                | Frame::CacheNormalForm(_),
+                            )
+                            | None,
+                            _,
+                        ) => control = Control::Normalize(value),
+                        (Some(Frame::Argument(_) | Frame::Update(_)), _) => {
+                            unreachable!("a closure is applied and an update made by resuming")
+                        }
+                        (Some(Frame::SpineArgument(_)), _) => {
+                            unreachable!("spine arguments are consumed before evaluation resumes")
+                        }
                     },
-                    Some(
-                        Frame::Abstraction | Frame::SpineFunction(_) | Frame::CacheNormalForm(_),
-                    )
-                    | None => control = Control::Normalize(value),
-                    Some(Frame::SpineArgument(_)) => {
-                        unreachable!("spine arguments are consumed before evaluation resumes")
-                    }
                 },
                 Control::Normalize(value) => match value {
                     Value::Closure { body, environment } => {
@@ -221,6 +282,42 @@ impl Machine {
                     self.control = control;
                     return Ok(Outcome::Finished(term));
                 }
+            }
+        }
+    }
+
+    /// Hands a weak head normal form to the frames of evaluation that wait
+    /// for it: stores it in every thunk whose update is on top of the stack
+    /// and, if it is a closure and an argument comes next, performs the
+    /// beta-step. Anything else is left on the stack for the caller to
+    /// handle, with the value.
+    ///
+    /// This is what [`Control::Continue`] does to these frames, done
+    /// without leaving evaluation: a variable bound to a function, or a
+    /// function that has just been built, goes straight on to its body. It
+    /// changes no state that the long way round would not change, in the
+    /// same order, so a run that stops for fuel here stops where the other
+    /// would have.
+    #[inline(always)]
+    fn resume(&mut self, value: Value, limit: u64) -> Resumption {
+        loop {
+            match self.stack.last().copied() {
+                Some(Frame::Update(thunk)) => {
+                    self.stack.pop();
+                    self.heap.update(thunk, value);
+                }
+                Some(Frame::Argument(argument)) => {
+                    let Value::Closure { body, environment } = value else {
+                        return Resumption::Elsewhere;
+                    };
+                    if self.metrics.beta_steps == limit {
+                        return Resumption::OutOfFuel;
+                    }
+                    self.stack.pop();
+                    let environment = self.beta(environment, argument, body);
+                    return Resumption::Evaluate { code: body, environment };
+                }
+                Some(_) | None => return Resumption::Elsewhere,
             }
         }
     }
