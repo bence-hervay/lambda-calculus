@@ -244,7 +244,7 @@ impl PassCosts {
         let crate::StandardLibrary { mut library, components } = crate::StandardLibrary::new();
         let weights = Demonstration::Reversal.weights();
         let tokens = [3, 1, 2, 0].map(Natural::from);
-        Self::measure::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>(
+        Self::measure::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 4>(
             &mut library,
             &components,
             SelectionRule::Hard,

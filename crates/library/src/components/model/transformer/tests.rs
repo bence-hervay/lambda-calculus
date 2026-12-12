@@ -37,7 +37,7 @@ fn demonstrated(
 ) -> Specified<Function<Vector<Binary, 4>, Vector<Binary, 4>>> {
     let store = library.store_mut();
     transformers
-        .forward::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>(rule)
+        .forward::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 4>(rule)
         .apply_to(DEMONSTRATION_SCALE as u64, store)
         .apply_to(demonstration.weights(), store)
 }
@@ -109,19 +109,20 @@ fn the_fold_over_the_blocks_costs_a_few_beta_steps_a_block() {
     let input = tokens([2, 0, 3, 1]);
     let mut extra = Vec::new();
     for count in 0..4 {
-        // Blocks that differ only in a hidden bias that a zero output
-        // matrix ignores: no two of them are the same term.
+        // Blocks that differ in one hidden bias, so that no two of them are
+        // the same term: what they compute does not matter here, only that
+        // the fold and the composition compute the same.
         let blocks = (0..count)
             .map(|bias| {
                 let mut block = reversal.blocks[0].clone();
-                block.feed_forward.hidden_bias = [Integer::from(bias)];
+                block.feed_forward.hidden_bias[0] = Integer::from(-4 - bias);
                 block
             })
             .collect();
         let weights = Weights { blocks, ..reversal.clone() };
         let store = library.store_mut();
         let folded = transformer
-            .forward_hard::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>()
+            .forward_hard::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 4>()
             .apply_to(DEMONSTRATION_SCALE as u64, store)
             .apply_to(weights.clone(), store)
             .apply_to(input.clone(), store);
@@ -132,7 +133,7 @@ fn the_fold_over_the_blocks_costs_a_few_beta_steps_a_block() {
             .apply_to(input.clone(), store);
         for block in &weights.blocks {
             sequence = transformer
-                .block_with::<DEMONSTRATION_SCALE, 4, 12, 4, 1>()
+                .block_with::<DEMONSTRATION_SCALE, 4, 12, 4, 4>()
                 .apply(&rule, store)
                 .apply_to(DEMONSTRATION_SCALE as u64, store)
                 .apply_to(block.clone(), store)
@@ -305,7 +306,7 @@ fn the_parts_of_the_reversal_pass_are_those_in_the_documentation() {
 fn the_parts_are_measured_on_models_of_one_block_only() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let weights = Weights { blocks: Vec::new(), ..Demonstration::Reversal.weights() };
-    let _ = super::PassCosts::measure::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>(
+    let _ = super::PassCosts::measure::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 4>(
         &mut library,
         &components,
         SelectionRule::Hard,

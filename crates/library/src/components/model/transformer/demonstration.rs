@@ -2,8 +2,8 @@
 //! attention solves.
 //!
 //! Both have the same shape, [`DemonstrationWeights`]: four tokens, four
-//! positions, keys of width four, one block whose feed-forward layer is
-//! zero, at the scale [`DEMONSTRATION_SCALE`], where one is
+//! positions, keys of width four, hidden layers of width four and one
+//! block, at the scale [`DEMONSTRATION_SCALE`], where one is
 //! `ONE` = 2² = 4. A position of width twelve has three blocks of four
 //! entries, each holding one-hot vectors of one kind:
 //!
@@ -18,6 +18,16 @@
 //! the other two blocks as they were; and the unembedding reads the third
 //! block only. What a demonstration chooses is which position every
 //! position selects, through its queries and keys.
+//!
+//! The feed-forward layer keeps every entry of the third block at `ONE` or
+//! below: hidden unit `t` is `relu(out_t − ONE)`, the excess of entry
+//! `OUTPUT + t` over one, and the output takes it back off that entry. One
+//! block finds the third block empty and leaves its `ONE` in place; a
+//! second copy of the block writes the same token again, to `2·ONE`, and
+//! the layer brings it back to `ONE`. So the block can be stacked any
+//! number of times, every copy after the first computing exactly what the
+//! second does, and the cost of a model of `L` copies is a polynomial in
+//! `L` from `L = 2`: a [law](crate::cost::law) of the group.
 
 use lambda_term::option::named_option;
 
@@ -29,11 +39,11 @@ use crate::number::{Integer, Natural};
 pub const DEMONSTRATION_SCALE: usize = 2;
 
 /// The shape of the demonstrations: four tokens, four positions of width
-/// twelve, keys of width four, a hidden layer of width one.
-pub type DemonstrationWeights = Weights<4, 4, 12, 4, 1>;
+/// twelve, keys of width four, hidden layers of width four.
+pub type DemonstrationWeights = Weights<4, 4, 12, 4, 4>;
 
 /// The type of a demonstration's term, at [`DEMONSTRATION_SCALE`].
-pub type DemonstrationModel = Transformer<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>;
+pub type DemonstrationModel = Transformer<DEMONSTRATION_SCALE, 4, 4, 12, 4, 4>;
 
 /// One, at [`DEMONSTRATION_SCALE`].
 const ONE: i64 = 1 << DEMONSTRATION_SCALE;
@@ -57,22 +67,25 @@ fn rows<const D: usize, const M: usize>(row: impl Fn(usize) -> Vec<usize>) -> [[
 
 /// The weights both demonstrations share, with the queries and keys given:
 /// every token and position one-hot in its block, a value that copies the
-/// token block into the output block, a feed-forward layer of zeros, and
-/// an unembedding that reads the output block.
+/// token block into the output block, a feed-forward layer that keeps the
+/// output block at one or below, and an unembedding that reads the output
+/// block.
 fn demonstration(query: [[Integer; 12]; 4], key: [[Integer; 12]; 4]) -> DemonstrationWeights {
     let value =
         rows(|entry| if entry >= OUTPUT { vec![TOKEN + entry - OUTPUT] } else { Vec::new() });
-    let zero = || Integer::zero();
+    let output = std::array::from_fn(|entry| {
+        std::array::from_fn(|unit| Integer::from(if entry == OUTPUT + unit { -ONE } else { 0 }))
+    });
     Weights {
         embedding: rows(|token| vec![TOKEN + token]),
         positions: rows(|position| vec![POSITION + position]),
         blocks: vec![BlockWeights {
             attention: HeadWeights { query, key, value },
             feed_forward: FeedForwardWeights {
-                hidden: [std::array::from_fn(|_| zero())],
-                hidden_bias: [zero()],
-                output: std::array::from_fn(|_| [zero()]),
-                output_bias: std::array::from_fn(|_| zero()),
+                hidden: rows(|unit| vec![OUTPUT + unit]),
+                hidden_bias: std::array::from_fn(|_| Integer::from(-ONE)),
+                output,
+                output_bias: std::array::from_fn(|_| Integer::zero()),
             },
         }],
         unembedding: rows(|token| vec![OUTPUT + token]),

@@ -80,7 +80,7 @@ fn main() -> ExitCode {
     let model = components
         .model
         .transformer
-        .forward::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>(rule)
+        .forward::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 4>(rule)
         .apply_to(DEMONSTRATION_SCALE as u64, store)
         .apply_to(weights.clone(), store);
     let term = match &tokens {

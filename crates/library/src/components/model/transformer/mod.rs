@@ -32,7 +32,7 @@
 //! let model = components
 //!     .model
 //!     .transformer
-//!     .forward_hard::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>()
+//!     .forward_hard::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 4>()
 //!     .apply_to(DEMONSTRATION_SCALE as u64, store)
 //!     .apply_to(reversal(), store);
 //! let reversed = model.apply_to([3, 1, 2, 0].map(Natural::from), store);
@@ -51,13 +51,13 @@
 //!
 #![doc = include_str!("parts.md")]
 //!
-//! The three projections and the unembedding, products of a matrix of
-//! weights and a vector, take three quarters of the pass; the products of
-//! queries and keys a sixteenth. Most weights of the demonstration are
-//! zero, and a product whose first operand is zero is decided without
-//! reading the second, so what is counted is mostly the walk over the
-//! entries and the sums. After a change to the machine or to a definition
-//! that moves the numbers, regenerate the table and say why they moved:
+//! The six products of a matrix of weights and the sequence take six
+//! sevenths of the pass; the products of queries and keys a twentieth.
+//! Most weights of the demonstration are zero, and a product whose first
+//! operand is zero is decided without reading the second, so what is
+//! counted is mostly the walk over the entries and the sums. After a
+//! change to the machine or to a definition that moves the numbers,
+//! regenerate the table and say why they moved:
 //!
 //! ```sh
 //! cargo run -p lambda-library --example cost_table model-parts \
