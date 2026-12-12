@@ -116,6 +116,7 @@ pub mod recursion;
 mod standard;
 #[cfg(test)]
 mod tests;
+pub mod text;
 
 pub use self::composite::CompositeFamily;
 pub use self::composite::numeric::Composites;
