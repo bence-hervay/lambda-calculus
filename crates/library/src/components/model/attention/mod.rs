@@ -67,7 +67,7 @@ use crate::components::{ComponentGroup, Naming};
 use crate::library::Library;
 use crate::number::Integer;
 use crate::reference::native::{binary, curried, ternary};
-use crate::reference::{Specified, Supply};
+use crate::reference::{ReferenceOverflow, Specified, Supply};
 use crate::typed::{Church, Fixed, Function2, Function3, Function4, Matrix};
 use crate::typed::{Signed, TermType, Vector};
 
@@ -108,6 +108,33 @@ component_group! {
         => ternary(|scale: u64, scores: [Integer; T], values: [[Integer; D]; T]| {
             native::select_normalised(scale, &scores, &values)
         });
+
+    /// `model_attend_with select s scores values`: for every row of the
+    /// scores, the row `select` chooses from the values.
+    attend_with[S = 4, T = 2, D = 2] = "model_attend_with":
+        Function4<
+            Selection<S, T, D>,
+            Church,
+            Matrix<Signed, T, T>,
+            Matrix<Fixed<S>, T, D>,
+            Matrix<Fixed<S>, T, D>,
+        >
+        => curried(
+            |select: <Selection<S, T, D> as TermType>::Value,
+             scale: u64,
+             scores: [[Integer; T]; T],
+             values: [[Integer; D]; T]| {
+                let mut received = Vec::with_capacity(T);
+                for row in scores {
+                    received.push(select(scale)?(row)?(values.clone())?);
+                }
+                Ok::<_, ReferenceOverflow>(
+                    <[[Integer; D]; T]>::try_from(received)
+                        .unwrap_or_else(|_| unreachable!("one row a position")),
+                )
+            },
+        ),
+        checked with selections;
 
     /// `model_attention_with select s head sequence`: what `select` gives
     /// every position of the sequence.
@@ -156,7 +183,9 @@ component_group! {
 
 /// The rules [`attention_with`](Attention::attention_with) is checked
 /// with: both of the group's.
-fn selections(library: &mut Library) -> Supply<(Specified<Selection<4, 2, 2>>,)> {
+pub(in crate::components::model) fn selections(
+    library: &mut Library,
+) -> Supply<(Specified<Selection<4, 2, 2>>,)> {
     let attention = Attention::bind(library)?;
     Ok(vec![(attention.select_hard(),), (attention.select_normalised(),)])
 }

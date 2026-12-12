@@ -49,11 +49,15 @@ model_select_normalised = λs scores values.
             _model_weighted_sum (map (integer_multiply w) v) ws vs))))
     (_model_normalise s scores)
 
+-- What every position receives: the row `select` chooses from the values
+-- by the position's row of scores.
+model_attend_with = λselect s scores values. map (λrow. select s row values) scores
+
 -- The head on a sequence: every position's query is scored against every
 -- key, and the rule chooses from the values what the position receives.
 -- The keys and the values are computed once and shared by all positions.
 model_attention_with = λselect s head sequence. head (λquery key value.
-    (λqueries keys values. map (λscores. select s scores values) (model_scores queries keys))
+    (λqueries keys values. model_attend_with select s (model_scores queries keys) values)
     (model_project s query sequence)
     (model_project s key sequence)
     (model_project s value sequence))

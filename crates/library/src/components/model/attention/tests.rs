@@ -145,7 +145,7 @@ fn a_head_whose_value_has_a_row_too_many_is_reported_at_its_value() {
     let projection = <Matrix<Fixed<4>, 1, 2>>::encode(&integers([[1, 2]]), &mut store).term();
     let tall = <Matrix<Fixed<4>, 3, 2>>::encode(&integers([[1, 2], [3, 4], [5, 6]]), &mut store);
     let fields = [projection, projection, tall.term()];
-    let term = super::head::CONSTRUCTORS.construct(0, &fields, &mut store);
+    let term = super::head::RECORD.construct(fields, &mut store);
     let error = <Head<4, 2, 1>>::decode(&store, term).unwrap_err();
     assert_eq!(error.found, Found::Length { expected: 2, found: 3 });
     assert_eq!(error.path, [DecodeStep::Field { constructor: "head", position: 2 }]);

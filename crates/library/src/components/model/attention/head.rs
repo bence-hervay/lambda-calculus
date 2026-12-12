@@ -3,8 +3,8 @@
 
 use lambda_term::{TermId, TermStore};
 
-use crate::encoding::scott::Constructors;
-use crate::encoding::{DecodeError, DecodeStep, Encoding};
+use crate::components::model::record::Record;
+use crate::encoding::{DecodeError, Encoding};
 use crate::number::Integer;
 use crate::reference::{Sampled, Specified};
 use crate::typed::{Fixed, Matrix, Signature, SignatureArgument, TermType, Typed};
@@ -48,8 +48,8 @@ impl<const S: usize, const D: usize, const K: usize> TermType for Head<S, D, K> 
     }
 }
 
-/// The single constructor of a head, with its three matrices.
-pub(super) const CONSTRUCTORS: Constructors<'static> = Constructors::new(&[3]);
+/// A head is a record of its three matrices.
+pub(super) const RECORD: Record<3> = Record::new("head");
 
 /// `λh. h query key value`, each matrix encoded as a
 /// [`Matrix`] of [`Fixed`] numbers.
@@ -58,26 +58,15 @@ impl<const S: usize, const D: usize, const K: usize> Encoding for Head<S, D, K> 
         let query = <Matrix<Fixed<S>, K, D>>::encode(&value.query, store).term();
         let key = <Matrix<Fixed<S>, K, D>>::encode(&value.key, store).term();
         let projected = <Matrix<Fixed<S>, D, D>>::encode(&value.value, store).term();
-        Typed::assume(CONSTRUCTORS.construct(0, &[query, key, projected], store))
+        Typed::assume(RECORD.construct([query, key, projected], store))
     }
 
     fn decode(store: &TermStore, term: TermId) -> Result<HeadWeights<D, K>, DecodeError> {
-        let mut fields = Vec::new();
-        CONSTRUCTORS
-            .inspect(store, term, &mut fields)
-            .map_err(|found| DecodeError::new(Self::signature(), found, term))?;
-        let [query, key, projected] = fields[..] else {
-            unreachable!("inspection checked the constructor against its field count");
-        };
-        let within = |position: u32| {
-            move |error: DecodeError| {
-                error.within(DecodeStep::Field { constructor: "head", position })
-            }
-        };
+        let fields = RECORD.fields(store, term, Self::signature())?;
         Ok(HeadWeights {
-            query: <Matrix<Fixed<S>, K, D>>::decode(store, query).map_err(within(0))?,
-            key: <Matrix<Fixed<S>, K, D>>::decode(store, key).map_err(within(1))?,
-            value: <Matrix<Fixed<S>, D, D>>::decode(store, projected).map_err(within(2))?,
+            query: RECORD.field::<Matrix<Fixed<S>, K, D>>(store, &fields, 0)?,
+            key: RECORD.field::<Matrix<Fixed<S>, K, D>>(store, &fields, 1)?,
+            value: RECORD.field::<Matrix<Fixed<S>, D, D>>(store, &fields, 2)?,
         })
     }
 }

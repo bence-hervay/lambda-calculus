@@ -12,6 +12,7 @@
 
 pub mod attention;
 pub mod layer;
+mod record;
 
 crate::component_family! {
     /// The groups of the model family.
