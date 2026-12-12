@@ -35,7 +35,7 @@ proptest! {
         let term = store.insert_tree(&tree);
         for base in [IndexBase::Zero, IndexBase::One] {
             let text = de_bruijn::print(&store, term, base);
-            let options = de_bruijn::ParseOptions { base, free_variables: Depth::new(2) };
+            let options = de_bruijn::ParseOptions { base, free_depth: Depth::new(2) };
             prop_assert_eq!(de_bruijn::parse_with(&text, &mut store, &options), Ok(term), "text: {}", text);
         }
     }
@@ -53,8 +53,11 @@ proptest! {
 
         // Bytes pad the last byte with zeros, so only a prefix decode applies.
         let from_bytes = blc::Bits::from_bytes(bits.as_bytes());
-        let decoded = blc::decode_prefix(&from_bytes, &mut store, &blc::DecodeOptions::default());
-        prop_assert_eq!(decoded, Ok((term, bits.len())));
+        let decoded = blc::decode_prefix(&from_bytes, &mut store);
+        prop_assert_eq!(decoded, Ok((term, bits.end())));
+        let mut padding = from_bytes.after(bits.end());
+        prop_assert!(padding.len() < 8);
+        prop_assert!(padding.all(|bit| !bit));
     }
 
     #[test]
@@ -63,10 +66,10 @@ proptest! {
     ) {
         let bits: blc::Bits = raw.iter().copied().collect();
         let mut store = TermStore::new();
-        if let Ok((term, consumed)) = blc::decode_prefix(&bits, &mut store, &blc::DecodeOptions::default()) {
+        if let Ok((term, end)) = blc::decode_prefix(&bits, &mut store) {
             let reencoded = blc::encode(&store, term);
-            prop_assert_eq!(reencoded.len(), consumed);
-            prop_assert!(reencoded.iter().eq(bits.iter().take(consumed)));
+            prop_assert_eq!(reencoded.end(), end);
+            prop_assert!(reencoded.iter().eq(bits.iter().take(reencoded.len())));
         }
     }
 }

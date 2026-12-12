@@ -7,6 +7,8 @@
 mod decode;
 mod written;
 
+use lambda_syntax::LineNumber;
+
 pub use self::decode::{CasePart, DecodeCause, DecodeError, Decoded};
 pub(crate) use self::written::{BlcCase, Definition, NamedCase, Written};
 
@@ -47,18 +49,18 @@ impl<Term> Expectation<Term> {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Case {
     name: String,
-    line: usize,
+    line: LineNumber,
     written: Written,
 }
 
 impl Case {
     /// A case written in the named notation, starting on `line` of its file.
-    pub(crate) fn named(name: String, line: usize, case: NamedCase) -> Self {
+    pub(crate) fn named(name: String, line: LineNumber, case: NamedCase) -> Self {
         Self { name, line, written: Written::Named(case) }
     }
 
     /// A case written in binary lambda calculus on `line` of its file.
-    pub(crate) fn blc(name: String, line: usize, case: BlcCase) -> Self {
+    pub(crate) fn blc(name: String, line: LineNumber, case: BlcCase) -> Self {
         Self { name, line, written: Written::Blc(case) }
     }
 
@@ -68,9 +70,9 @@ impl Case {
         &self.name
     }
 
-    /// The line of its source on which the case starts, counted from one.
+    /// The line of its source on which the case starts.
     #[must_use]
-    pub fn line(&self) -> usize {
+    pub fn line(&self) -> LineNumber {
         self.line
     }
 

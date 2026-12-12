@@ -2,39 +2,16 @@
 //!
 //! Every test file is a crate of its own and uses a part of this module, so
 //! each of them would otherwise warn about the rest.
-#![allow(dead_code, reason = "each test file uses a different part")]
+#![allow(dead_code, unused_imports, reason = "each test file uses a different part")]
 
 use lambda_diagram::{Bitmap, Column, Dimensions, Height, Pixel, Row, Style, Width};
 use lambda_term::{Index, TermId, TermStore};
 
-// Terms.
-
-/// The Church numeral `λf x. f (f (… (f x)))` with `count` applications.
-pub fn church_numeral(store: &mut TermStore, count: u32) -> TermId {
-    let function = store.var(Index::new(1));
-    let mut body = store.var(Index::ZERO);
-    for _ in 0..count {
-        body = store.app(function, body);
-    }
-    store.abs_many(2, body)
-}
-
-/// `count` abstractions around the variable bound by the outermost: a tower
-/// three pixels wide.
-pub fn tower(store: &mut TermStore, count: u32) -> TermId {
-    let variable = store.var(Index::new(count - 1));
-    store.abs_many(count, variable)
-}
-
-/// `λx. t` where `t` is `x` doubled `doublings` times by `t ↦ t t`: a tree
-/// of 2^`doublings` variables in a graph of `doublings + 2` nodes.
-pub fn doubled(store: &mut TermStore, doublings: u32) -> TermId {
-    let mut term = store.var(Index::ZERO);
-    for _ in 0..doublings {
-        term = store.app(term, term);
-    }
-    store.abs(term)
-}
+// Terms. A Church numeral is a staircase, a tower of abstractions is three
+// pixels wide, and a doubled term is the largest diagram for its graph.
+// Those three, and the small stack to run a test on, are the ones every
+// crate tests with.
+pub use lambda_term::testing::{church_numeral, doubled, tower, with_small_stack};
 
 /// `x x x … x` under one abstraction: a spine of `applications`
 /// applications nested to the left.
@@ -195,18 +172,7 @@ fn unpack(
     })
 }
 
-// Running.
-
-/// Runs `test` on a thread with a deliberately small stack, so that any
-/// recursion proportional to the input fails loudly.
-pub fn with_small_stack(test: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new()
-        .stack_size(256 * 1024)
-        .spawn(test)
-        .expect("thread spawns")
-        .join()
-        .expect("test passes on a small stack");
-}
+// Writing.
 
 /// A writer that keeps nothing and counts what it is given.
 #[derive(Default)]

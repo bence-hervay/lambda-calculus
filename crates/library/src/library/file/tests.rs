@@ -1,4 +1,4 @@
-use lambda_syntax::{Span, SyntaxErrorKind};
+use lambda_syntax::{LineNumber, Span, SyntaxErrorKind};
 use lambda_term::Node;
 
 use super::{DefinitionFile, Entry, LoadError, LoadErrorKind};
@@ -42,7 +42,7 @@ mod reading {
         let entries = file(BOOLEANS).entries().unwrap();
         let names: Vec<&str> = entries.iter().map(|entry| entry.name).collect();
         assert_eq!(names, ["true", "false", "not", "xor"]);
-        let lines: Vec<usize> = entries.iter().map(|entry| entry.line).collect();
+        let lines: Vec<u32> = entries.iter().map(|entry| entry.line.get()).collect();
         assert_eq!(lines, [3, 4, 5, 6]);
         assert_eq!(entries[0].term, " λa b. a");
         assert_eq!(entries[0].name_span, span_of(BOOLEANS, "true"));
@@ -119,7 +119,10 @@ mod loading {
         assert_eq!(loaded, library.definitions());
         let names: Vec<&str> = loaded.iter().map(|definition| definition.name.as_str()).collect();
         assert_eq!(names, ["true", "false", "not", "xor"]);
-        assert_eq!(loaded[3].origin, Origin::File { file: "test.lam".into(), line: 6 });
+        assert_eq!(
+            loaded[3].origin,
+            Origin::File { file: "test.lam".into(), line: LineNumber::new(6) }
+        );
         let expected = library.parse("λp q. p ((λp. p (λa b. b) (λa b. a)) q) q").unwrap();
         assert_eq!(library.lookup("xor"), Some(expected));
     }
@@ -140,7 +143,10 @@ mod loading {
         let more = DefinitionFile { name: "more.lam", text: "nand = λp q. not (p q false)\n" };
         let loaded = library.load(&more).unwrap();
         assert_eq!(loaded.len(), 1);
-        assert_eq!(loaded[0].origin, Origin::File { file: "more.lam".into(), line: 1 });
+        assert_eq!(
+            loaded[0].origin,
+            Origin::File { file: "more.lam".into(), line: LineNumber::new(1) }
+        );
         assert_eq!(library.definitions().len(), 5);
     }
 
@@ -205,7 +211,7 @@ false = _flip true
         assert_eq!(
             error.kind,
             LoadErrorKind::AlreadyDefined {
-                previous: Origin::File { file: "test.lam".into(), line: 1 }
+                previous: Origin::File { file: "test.lam".into(), line: LineNumber::new(1) }
             }
         );
     }
@@ -262,7 +268,7 @@ mod rejected {
                 file: "test.lam".into(),
                 definition: Some("true".into()),
                 kind: LoadErrorKind::AlreadyDefined {
-                    previous: Origin::File { file: "test.lam".into(), line: 1 }
+                    previous: Origin::File { file: "test.lam".into(), line: LineNumber::new(1) }
                 },
                 span: Span::new(33, 37),
             }
@@ -284,7 +290,7 @@ mod rejected {
         assert_eq!(
             error.kind,
             LoadErrorKind::AlreadyDefined {
-                previous: Origin::File { file: "test.lam".into(), line: 5 }
+                previous: Origin::File { file: "test.lam".into(), line: LineNumber::new(5) }
             }
         );
         assert_eq!(error.file, "again.lam");
@@ -308,7 +314,10 @@ mod rejected {
             LoadError {
                 file: "test.lam".into(),
                 definition: Some("not".into()),
-                kind: LoadErrorKind::DefinedLater { name: "false".into(), line: 4 },
+                kind: LoadErrorKind::DefinedLater {
+                    name: "false".into(),
+                    line: LineNumber::new(4)
+                },
                 span: span_of(text, "false"),
             }
         );
@@ -468,7 +477,7 @@ false = λa b. b
             LoadErrorKind::MissingEquals,
             LoadErrorKind::UnexpectedIndentation,
             LoadErrorKind::AlreadyDefined { previous: Origin::Direct },
-            LoadErrorKind::DefinedLater { name: "later".into(), line: 9 },
+            LoadErrorKind::DefinedLater { name: "later".into(), line: LineNumber::new(9) },
             LoadErrorKind::DefinedByItself,
             LoadErrorKind::UnknownName("unknown".into()),
             LoadErrorKind::MalformedTerm(SyntaxErrorKind::ExpectedTerm),

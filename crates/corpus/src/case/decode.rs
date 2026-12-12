@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use lambda_syntax::named::{self, ParseOptions};
-use lambda_syntax::{SyntaxError, blc};
+use lambda_syntax::{LineNumber, SyntaxError, blc};
 use lambda_term::{TermId, TermStore};
 
 use super::{BlcCase, Case, Expectation, NamedCase, Written};
@@ -44,8 +44,8 @@ pub enum DecodeCause {
 pub struct DecodeError {
     /// The name of the case.
     pub case: String,
-    /// The line of its source on which the case starts, counted from one.
-    pub line: usize,
+    /// The line of its source on which the case starts.
+    pub line: LineNumber,
     /// The part of the case that is malformed.
     pub part: CasePart,
     /// What is wrong with it.
@@ -149,7 +149,7 @@ fn decode_blc(case: &BlcCase, store: &mut TermStore) -> Result<Decoded, (CasePar
 mod tests {
     use std::sync::Arc;
 
-    use lambda_syntax::blc::{Bits, DecodeErrorKind};
+    use lambda_syntax::blc::{BitPosition, Bits, DecodeErrorKind};
     use lambda_syntax::{Span, SyntaxErrorKind};
 
     use super::*;
@@ -179,7 +179,7 @@ mod tests {
             term: term.into(),
             expectation,
         };
-        Case::named("example".into(), 7, case)
+        Case::named("example".into(), LineNumber::new(7), case)
     }
 
     #[test]
@@ -191,7 +191,7 @@ mod tests {
             Expectation::NormalForm("λy. b"),
         );
         assert_eq!(case.name(), "example");
-        assert_eq!(case.line(), 7);
+        assert_eq!(case.line(), LineNumber::new(7));
         assert_eq!(case.free_variables(), ["a", "b"]);
         assert!(!case.expects_divergence());
 
@@ -236,7 +236,7 @@ mod tests {
         // (λx. x) (λx. x)  and  λx. x
         let case = Case::blc(
             "suite:3".into(),
-            3,
+            LineNumber::new(3),
             BlcCase {
                 term: bits("0100100010"),
                 expectation: Expectation::NormalForm(bits("0010")),
@@ -255,18 +255,18 @@ mod tests {
     fn blc_that_does_not_decode_names_the_case_the_part_and_the_bit() {
         let incomplete = Case::blc(
             "suite:12".into(),
-            12,
+            LineNumber::new(12),
             BlcCase { term: bits("0001"), expectation: Expectation::NormalForm(bits("0010")) },
         );
         let error = incomplete.decode(&mut TermStore::new()).unwrap_err();
         assert_eq!(error.case, "suite:12");
-        assert_eq!(error.line, 12);
+        assert_eq!(error.line, LineNumber::new(12));
         assert_eq!(error.part, CasePart::Term);
         assert_eq!(
             error.cause,
             DecodeCause::Blc(blc::DecodeError {
                 kind: DecodeErrorKind::UnexpectedEnd,
-                position: 4
+                position: BitPosition::new(4)
             })
         );
         assert_eq!(
@@ -276,7 +276,7 @@ mod tests {
 
         let open_normal_form = Case::blc(
             "suite:13".into(),
-            13,
+            LineNumber::new(13),
             BlcCase { term: bits("0010"), expectation: Expectation::NormalForm(bits("00110")) },
         );
         let error = open_normal_form.decode(&mut TermStore::new()).unwrap_err();
@@ -289,13 +289,16 @@ mod tests {
 
         let trailing = Case::blc(
             "suite:14".into(),
-            14,
+            LineNumber::new(14),
             BlcCase { term: bits("00100"), expectation: Expectation::Diverges },
         );
         let error = trailing.decode(&mut TermStore::new()).unwrap_err();
         assert_eq!(
             error.cause,
-            DecodeCause::Blc(blc::DecodeError { kind: DecodeErrorKind::TrailingBits, position: 4 })
+            DecodeCause::Blc(blc::DecodeError {
+                kind: DecodeErrorKind::TrailingBits,
+                position: BitPosition::new(4)
+            })
         );
     }
 

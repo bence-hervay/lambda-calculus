@@ -9,7 +9,11 @@
 //! | `1`ⁿ`0`, n ≥ 1  | the variable bound by the n-th enclosing lambda |
 //!
 //! The encoding is self-delimiting: a decoder knows where a term ends without
-//! being told its length.
+//! being told its length. [`decode`] reads a term that takes up all of the
+//! bits, and [`decode_prefix`] one that is followed by something else and
+//! says where it ends, as a [`BitPosition`]; [`Bits::after`] is what
+//! follows. Both read closed terms, and their `_with` forms take
+//! [`DecodeOptions`] that allow free variables.
 //!
 //! # How long an encoding is
 //!
@@ -23,9 +27,14 @@ mod bits;
 mod decode;
 mod encode;
 mod limit;
+mod position;
 mod sink;
 
 pub use self::bits::{Bits, InvalidBitCharacter};
-pub use self::decode::{DecodeError, DecodeErrorKind, DecodeOptions, decode, decode_prefix};
+pub use self::decode::{
+    DecodeError, DecodeErrorKind, DecodeOptions, decode, decode_prefix, decode_prefix_with,
+    decode_with,
+};
 pub use self::encode::{encode, encode_within, encoded_length, write, write_text};
 pub use self::limit::{BitLimit, EncodingTooLong};
+pub use self::position::BitPosition;

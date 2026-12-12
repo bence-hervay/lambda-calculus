@@ -7,18 +7,8 @@
 use lambda_syntax::blc::{self, BitLimit, EncodingTooLong};
 use lambda_syntax::de_bruijn::{self, IndexBase};
 use lambda_syntax::{LambdaSymbol, TextLength, TextLimit, TextTooLong, named};
+use lambda_term::testing::{doubled_term, with_small_stack};
 use lambda_term::{Index, TermId, TermStore};
-
-/// Runs `test` on a thread with a deliberately small stack, so that any
-/// recursion proportional to the term fails loudly.
-fn with_small_stack(test: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new()
-        .stack_size(256 * 1024)
-        .spawn(test)
-        .expect("thread spawns")
-        .join()
-        .expect("test passes on a small stack");
-}
 
 const NESTING: u32 = 200_000;
 
@@ -131,10 +121,8 @@ fn a_term_too_large_to_write_is_measured_and_refused_by_every_format() {
         // applied to itself, the result applied to itself, and so on 50
         // times. 81 nodes in the store, 2⁵⁰ variables written out.
         let mut store = TermStore::new();
-        let mut term = store.var(Index::new(29));
-        for _ in 0..50 {
-            term = store.app(term, term);
-        }
+        let variable = store.var(Index::new(29));
+        let term = doubled_term(&mut store, variable, 50);
         let term = store.abs_many(30, term);
         let variables: u64 = 1 << 50;
 

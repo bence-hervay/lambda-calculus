@@ -180,10 +180,8 @@ impl<'source> Reader<'source> {
             return Err(ReadError::new(ReadErrorKind::MissingName(Key::Case), after_key));
         }
         if let Some(&first) = self.case_lines.get(name.text) {
-            let kind = ReadErrorKind::DuplicateCase {
-                name: name.text.to_owned(),
-                first_line: line_as_usize(first),
-            };
+            let kind =
+                ReadErrorKind::DuplicateCase { name: name.text.to_owned(), first_line: first };
             return Err(ReadError::new(kind, name.span()));
         }
         self.case_lines.insert(name.text, entry.starts_on);
@@ -259,7 +257,7 @@ impl<'source> Reader<'source> {
             term: term.text.trim().to_owned(),
             expectation,
         };
-        self.cases.push(Case::named(case.name.text.to_owned(), line_as_usize(case.line), named));
+        self.cases.push(Case::named(case.name.text.to_owned(), case.line, named));
         Ok(())
     }
 
@@ -293,9 +291,4 @@ impl<'source> Reader<'source> {
             Err(ReadError::new(kind, name.span()))
         }
     }
-}
-
-/// A line number as the cases and errors of this crate carry it.
-fn line_as_usize(line: LineNumber) -> usize {
-    line.get() as usize
 }

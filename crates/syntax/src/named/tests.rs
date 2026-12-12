@@ -1,21 +1,10 @@
 use std::collections::HashMap;
 
+use lambda_term::testing::{abs, app, var};
 use lambda_term::{TermId, TermStore, TermTree};
 
 use super::{NoDefinitions, ParseOptions, PrintOptions, parse, parse_with, print, print_with};
 use crate::{LambdaSymbol, Span, SyntaxError, SyntaxErrorKind};
-
-fn var(index: u32) -> TermTree {
-    TermTree::var(index)
-}
-
-fn abs(body: TermTree) -> TermTree {
-    TermTree::abs(body)
-}
-
-fn app(function: TermTree, argument: TermTree) -> TermTree {
-    TermTree::app(function, argument)
-}
 
 fn parse_tree(source: &str) -> Result<TermTree, SyntaxError> {
     let mut store = TermStore::new();

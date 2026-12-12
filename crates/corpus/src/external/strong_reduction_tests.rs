@@ -44,7 +44,7 @@ mod tests {
         let mut count = 0;
         for (position, case) in cases().enumerate() {
             let case = case.unwrap_or_else(|error| panic!("{NAME}: {error}"));
-            assert_eq!(case.line(), position + 1);
+            assert_eq!(case.line().get() as usize, position + 1);
             assert_eq!(case.name(), format!("{NAME}:{}", position + 1));
             count += 1;
         }

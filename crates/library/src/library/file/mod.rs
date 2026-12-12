@@ -49,8 +49,8 @@ mod error;
 #[cfg(test)]
 mod tests;
 
-use lambda_syntax::Span;
 use lambda_syntax::entries::{self, EntriesErrorKind};
+use lambda_syntax::{LineNumber, Span};
 
 pub use self::error::{LoadError, LoadErrorKind};
 
@@ -75,8 +75,8 @@ pub struct Entry<'text> {
     pub term: &'text str,
     /// The offset in the file at which [`term`](Self::term) starts.
     pub term_offset: u32,
-    /// The line on which the definition starts, counted from one.
-    pub line: usize,
+    /// The line on which the definition starts.
+    pub line: LineNumber,
 }
 
 impl Entry<'_> {
@@ -137,7 +137,7 @@ impl<'text> DefinitionFile<'text> {
             name_span: name.span(),
             term: term.text,
             term_offset: term.offset,
-            line: entry.line().get() as usize,
+            line: entry.line(),
         })
     }
 

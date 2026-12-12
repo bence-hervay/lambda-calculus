@@ -2,16 +2,20 @@
 
 use std::fmt;
 
-use lambda_term::{Depth, Index, TermId, TermStore};
+use lambda_term::{Depth, TermId, TermStore};
 
 use super::bits::Bits;
+use super::position::BitPosition;
+use crate::error::{IndexProblem, UnboundIndex, resolve_index};
 
 /// How a bit string is read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct DecodeOptions {
-    /// How many free variables the term may use. Zero accepts closed terms
-    /// only, which is what a binary lambda calculus program must be.
-    pub free_variables: Depth,
+    /// The largest [free depth](TermStore::free_depth) the term may have:
+    /// variables may reach this far past the binders in the bits. Zero
+    /// accepts closed terms only, which is what a binary lambda calculus
+    /// program must be.
+    pub free_depth: Depth,
 }
 
 /// A problem in a bit string, and the bit at which it was found.
@@ -19,8 +23,10 @@ pub struct DecodeOptions {
 pub struct DecodeError {
     /// What is wrong.
     pub kind: DecodeErrorKind,
-    /// The offset of the bit at which the problem was detected.
-    pub position: usize,
+    /// The bit at which the problem was detected: the first bit of the
+    /// variable for a problem with an index, and the bit that is missing or
+    /// left over otherwise.
+    pub position: BitPosition,
 }
 
 /// The ways a bit string can fail to be a term.
@@ -28,27 +34,29 @@ pub struct DecodeError {
 pub enum DecodeErrorKind {
     /// The bits end in the middle of a term.
     UnexpectedEnd,
-    /// A variable that reaches past all enclosing binders.
-    UnboundVariable {
-        /// The index, zero-based.
-        index: u32,
-        /// The number of binders in scope where it occurs.
-        binders: u32,
-    },
-    /// A variable index too large to represent.
+    /// A variable whose index reaches past all enclosing binders.
+    UnboundIndex(UnboundIndex),
+    /// A variable whose index would be larger than
+    /// [`Index::MAX`](lambda_term::Index::MAX).
     IndexTooLarge,
     /// A complete term was read, but bits remain after it.
     TrailingBits,
+}
+
+impl From<IndexProblem> for DecodeErrorKind {
+    fn from(problem: IndexProblem) -> Self {
+        match problem {
+            IndexProblem::TooLarge => Self::IndexTooLarge,
+            IndexProblem::Unbound(unbound) => Self::UnboundIndex(unbound),
+        }
+    }
 }
 
 impl fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.kind {
             DecodeErrorKind::UnexpectedEnd => formatter.write_str("the term is incomplete")?,
-            DecodeErrorKind::UnboundVariable { index, binders } => write!(
-                formatter,
-                "index {index} (zero-based) reaches past the {binders} binder(s) in scope"
-            )?,
+            DecodeErrorKind::UnboundIndex(unbound) => unbound.fmt(formatter)?,
             DecodeErrorKind::IndexTooLarge => formatter.write_str("index is too large")?,
             DecodeErrorKind::TrailingBits => formatter.write_str("bits remain after the term")?,
         }
@@ -64,11 +72,26 @@ impl std::error::Error for DecodeError {}
 ///
 /// Fails if the bits are not exactly one closed term.
 pub fn decode(bits: &Bits, store: &mut TermStore) -> Result<TermId, DecodeError> {
-    let (term, consumed) = decode_prefix(bits, store, &DecodeOptions::default())?;
-    if consumed == bits.len() {
+    decode_with(bits, store, &DecodeOptions::default())
+}
+
+/// Decodes a term that spans the whole bit string, as specified by
+/// `options`.
+///
+/// # Errors
+///
+/// Fails if the bits are not exactly one term, and if a variable reaches
+/// further past its binders than the options allow.
+pub fn decode_with(
+    bits: &Bits,
+    store: &mut TermStore,
+    options: &DecodeOptions,
+) -> Result<TermId, DecodeError> {
+    let (term, end) = decode_prefix_with(bits, store, options)?;
+    if end == bits.end() {
         Ok(term)
     } else {
-        Err(DecodeError { kind: DecodeErrorKind::TrailingBits, position: consumed })
+        Err(DecodeError { kind: DecodeErrorKind::TrailingBits, position: end })
     }
 }
 
@@ -82,25 +105,39 @@ enum Unfinished {
     Argument { function: TermId },
 }
 
-/// Decodes the term at the start of the bit string and returns it together
-/// with the number of bits it occupies. Whatever follows is left to the
-/// caller: padding, or the input of a program.
+/// Decodes the closed term at the start of the bit string and returns it
+/// together with the position at which it ends: the number of bits it
+/// occupies. Whatever follows is left to the caller: the padding of the
+/// last byte of a file, or the input of a program.
 ///
 /// # Errors
 ///
-/// Fails if the bits do not start with a complete, well-scoped term.
+/// Fails if the bits do not start with a complete closed term.
 pub fn decode_prefix(
     bits: &Bits,
     store: &mut TermStore,
+) -> Result<(TermId, BitPosition), DecodeError> {
+    decode_prefix_with(bits, store, &DecodeOptions::default())
+}
+
+/// Decodes the term at the start of the bit string as specified by
+/// `options`, and returns it together with the position at which it ends.
+///
+/// # Errors
+///
+/// Fails if the bits do not start with a complete term, and if a variable
+/// reaches further past its binders than the options allow.
+pub fn decode_prefix_with(
+    bits: &Bits,
+    store: &mut TermStore,
     options: &DecodeOptions,
-) -> Result<(TermId, usize), DecodeError> {
+) -> Result<(TermId, BitPosition), DecodeError> {
     let mut position = 0;
-    let mut binders = options.free_variables.get();
+    let mut binders = options.free_depth.get();
     let mut unfinished: Vec<Unfinished> = Vec::new();
+    let error_at = |kind, offset: usize| DecodeError { kind, position: BitPosition::at(offset) };
     let read = |position: &mut usize| {
-        let bit = bits
-            .get(*position)
-            .ok_or(DecodeError { kind: DecodeErrorKind::UnexpectedEnd, position: *position })?;
+        let bit = bits.get(*position).ok_or(error_at(DecodeErrorKind::UnexpectedEnd, *position))?;
         *position += 1;
         Ok::<bool, DecodeError>(bit)
     };
@@ -118,23 +155,16 @@ pub fn decode_prefix(
         // A variable: the ones seen so far, up to the closing zero.
         let mut ones: u32 = 1;
         while read(&mut position)? {
-            ones = ones
-                .checked_add(1)
-                .ok_or(DecodeError { kind: DecodeErrorKind::IndexTooLarge, position: start })?;
+            ones = ones.checked_add(1).ok_or(error_at(DecodeErrorKind::IndexTooLarge, start))?;
         }
-        let raw = ones - 1;
-        if raw >= binders {
-            let kind = DecodeErrorKind::UnboundVariable { index: raw, binders };
-            return Err(DecodeError { kind, position: start });
-        }
-        let index = Index::try_new(raw)
-            .ok_or(DecodeError { kind: DecodeErrorKind::IndexTooLarge, position: start })?;
+        let index =
+            resolve_index(ones - 1, binders).map_err(|problem| error_at(problem.into(), start))?;
 
         // A finished term completes the constructs waiting for it.
         let mut term = store.var(index);
         loop {
             match unfinished.pop() {
-                None => return Ok((term, position)),
+                None => return Ok((term, BitPosition::at(position))),
                 Some(Unfinished::Abstraction) => {
                     binders -= 1;
                     term = store.abs(term);
@@ -151,7 +181,7 @@ pub fn decode_prefix(
 
 #[cfg(test)]
 mod tests {
-    use lambda_term::TermTree;
+    use lambda_term::{Index, TermTree};
 
     use super::*;
 
@@ -160,8 +190,17 @@ mod tests {
         decode(&Bits::from_text(text).unwrap(), &mut store).map(|term| store.extract_tree(term))
     }
 
-    fn error(kind: DecodeErrorKind, position: usize) -> DecodeError {
-        DecodeError { kind, position }
+    fn error(kind: DecodeErrorKind, position: u64) -> DecodeError {
+        DecodeError { kind, position: BitPosition::new(position) }
+    }
+
+    /// The complaint about `index`, counted from zero, under `binders`
+    /// binders.
+    fn unbound(index: u32, binders: u32) -> DecodeErrorKind {
+        DecodeErrorKind::UnboundIndex(UnboundIndex {
+            index: Index::new(index),
+            binders: Depth::new(binders),
+        })
     }
 
     #[test]
@@ -186,7 +225,6 @@ mod tests {
 
     #[test]
     fn variables_must_be_bound() {
-        let unbound = |index, binders| DecodeErrorKind::UnboundVariable { index, binders };
         assert_eq!(decode_text("10"), Err(error(unbound(0, 0), 0)));
         assert_eq!(decode_text("00110"), Err(error(unbound(1, 1), 2)));
         // The binder of the function does not scope over the argument.
@@ -206,22 +244,61 @@ mod tests {
     fn a_prefix_decode_reports_how_much_it_read() {
         let mut store = TermStore::new();
         let bits = Bits::from_text("0010 110").unwrap();
-        let (term, consumed) = decode_prefix(&bits, &mut store, &DecodeOptions::default()).unwrap();
+        let (term, end) = decode_prefix(&bits, &mut store).unwrap();
         assert_eq!(store.extract_tree(term), TermTree::abs(TermTree::var(0)));
-        assert_eq!(consumed, 4);
+        assert_eq!(end, BitPosition::new(4));
+        assert!(end < bits.end());
+        // The plain form is the form with the default options.
+        let options = DecodeOptions::default();
+        assert_eq!(options.free_depth, Depth::ZERO);
+        assert_eq!(decode_prefix_with(&bits, &mut store, &options), Ok((term, end)));
+        // A prefix must be a closed term too.
+        let open = Bits::from_text("10 0010").unwrap();
+        assert_eq!(decode_prefix(&open, &mut store), Err(error(unbound(0, 0), 0)));
     }
 
     #[test]
     fn free_variables_are_accepted_when_allowed() {
         let mut store = TermStore::new();
-        let options = DecodeOptions { free_variables: Depth::new(2) };
+        let options = DecodeOptions { free_depth: Depth::new(2) };
         let bits = Bits::from_text("0110110").unwrap();
-        let (term, consumed) = decode_prefix(&bits, &mut store, &options).unwrap();
+        let (term, end) = decode_prefix_with(&bits, &mut store, &options).unwrap();
         assert_eq!(store.extract_tree(term), TermTree::app(TermTree::var(0), TermTree::var(1)));
-        assert_eq!(consumed, 7);
+        assert_eq!(end, bits.end());
+        // The index just past the allowance, and the same under a binder.
+        let past = Bits::from_text("1110").unwrap();
+        assert_eq!(decode_prefix_with(&past, &mut store, &options), Err(error(unbound(2, 2), 0)));
+        let past = Bits::from_text("0011110").unwrap();
+        assert_eq!(decode_prefix_with(&past, &mut store, &options), Err(error(unbound(3, 3), 2)));
+    }
+
+    #[test]
+    fn a_whole_string_decode_takes_the_same_options() {
+        let mut store = TermStore::new();
+        let options = DecodeOptions { free_depth: Depth::new(2) };
+        // λ. 2 0: the outer of the two free variables applied to the bound one.
+        let bits = Bits::from_text("00 01 1110 10").unwrap();
+        let term = decode_with(&bits, &mut store, &options).unwrap();
         assert_eq!(
-            decode_prefix(&Bits::from_text("1110").unwrap(), &mut store, &options),
-            Err(error(DecodeErrorKind::UnboundVariable { index: 2, binders: 2 }, 0))
+            store.extract_tree(term),
+            TermTree::abs(TermTree::app(TermTree::var(2), TermTree::var(0)))
+        );
+        assert_eq!(store.free_depth(term), Depth::new(2));
+        // What the options do not allow is refused as by the plain form.
+        assert_eq!(decode(&bits, &mut store), Err(error(unbound(2, 1), 4)));
+        let closed = DecodeOptions::default();
+        assert_eq!(decode_with(&bits, &mut store, &closed), decode(&bits, &mut store));
+        let deeper = Bits::from_text("00 01 11110 10").unwrap();
+        assert_eq!(decode_with(&deeper, &mut store, &options), Err(error(unbound(3, 3), 4)));
+        // And the whole string must still be one term.
+        let trailing = Bits::from_text("110 10").unwrap();
+        assert_eq!(
+            decode_with(&trailing, &mut store, &options),
+            Err(error(DecodeErrorKind::TrailingBits, 3))
+        );
+        assert_eq!(
+            decode_with(&Bits::from_text("01 110").unwrap(), &mut store, &options),
+            Err(error(DecodeErrorKind::UnexpectedEnd, 5))
         );
     }
 }

@@ -4,19 +4,9 @@
 use lambda_syntax::de_bruijn::{self, IndexBase};
 use lambda_syntax::{blc, named};
 use lambda_term::analysis::measure;
+use lambda_term::testing::with_small_stack;
 use lambda_term::{Depth, TermStore};
 use proptest::prelude::*;
-
-/// Runs `test` on a thread with a deliberately small stack, so that any
-/// recursion proportional to the input fails loudly.
-fn with_small_stack(test: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new()
-        .stack_size(256 * 1024)
-        .spawn(test)
-        .expect("thread spawns")
-        .join()
-        .expect("test passes on a small stack");
-}
 
 const NESTING: usize = 200_000;
 
@@ -95,7 +85,7 @@ proptest! {
         let named_options = named::ParseOptions { free_variables: &["a"], ..Default::default() };
         let named_result = named::parse_with(&source, &mut store, &named_options);
         let nameless_options =
-            de_bruijn::ParseOptions { base: IndexBase::Zero, free_variables: Depth::new(1) };
+            de_bruijn::ParseOptions { base: IndexBase::Zero, free_depth: Depth::new(1) };
         let nameless_result = de_bruijn::parse_with(&source, &mut store, &nameless_options);
         for error in [named_result.err(), nameless_result.err()].into_iter().flatten() {
             prop_assert!(error.span.start <= error.span.end);
@@ -119,9 +109,12 @@ proptest! {
         let bits = blc::Bits::from_bytes(&bytes);
         let mut store = TermStore::new();
         let _ = blc::decode(&bits, &mut store);
-        let options = blc::DecodeOptions { free_variables: Depth::new(3) };
-        if let Err(error) = blc::decode_prefix(&bits, &mut store, &options) {
-            prop_assert!(error.position <= bits.len());
+        let options = blc::DecodeOptions { free_depth: Depth::new(3) };
+        if let Err(error) = blc::decode_prefix_with(&bits, &mut store, &options) {
+            prop_assert!(error.position <= bits.end());
+        }
+        if let Err(error) = blc::decode_with(&bits, &mut store, &options) {
+            prop_assert!(error.position <= bits.end());
         }
     }
 }

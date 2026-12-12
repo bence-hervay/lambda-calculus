@@ -156,6 +156,7 @@ fn emit<S: BitSink>(store: &TermStore, term: TermId, sink: &mut S) -> Result<(),
 
 #[cfg(test)]
 mod tests {
+    use lambda_term::testing::{doubled_term, small_trees};
     use lambda_term::{Index, TermTree};
 
     use super::*;
@@ -187,30 +188,8 @@ mod tests {
     #[test]
     fn length_is_computed_without_writing_out_shared_subterms() {
         let mut store = TermStore::new();
-        let mut term = store.var(Index::ZERO);
-        for _ in 0..80 {
-            term = store.app(term, term);
-        }
+        let term = doubled_variable(&mut store, 80);
         assert_eq!(encoded_length(&store, term), u64::MAX);
-    }
-
-    /// Every tree of exactly `nodes` nodes whose variables have an index
-    /// below `binders + 2`: closed terms and terms with free variables.
-    fn trees_of_size(nodes: usize, binders: u32) -> Vec<TermTree> {
-        if nodes == 1 {
-            return (0..binders + 2).map(TermTree::var).collect();
-        }
-        let mut found: Vec<TermTree> =
-            trees_of_size(nodes - 1, binders + 1).into_iter().map(TermTree::abs).collect();
-        for function_nodes in 1..nodes - 1 {
-            let arguments = trees_of_size(nodes - 1 - function_nodes, binders);
-            for function in trees_of_size(function_nodes, binders) {
-                for argument in &arguments {
-                    found.push(TermTree::app(function.clone(), argument.clone()));
-                }
-            }
-        }
-        found
     }
 
     /// The encoding as the definition gives it, on a tree.
@@ -232,7 +211,8 @@ mod tests {
 
     #[test]
     fn every_small_term_is_encoded_as_defined_by_every_encoder() {
-        let trees: Vec<TermTree> = (1..=8).flat_map(|nodes| trees_of_size(nodes, 0)).collect();
+        // Closed terms and terms with free variables.
+        let trees = small_trees(8, 2);
         assert!(trees.len() > 5_000, "only {} trees", trees.len());
         for tree in &trees {
             let mut store = TermStore::new();
@@ -268,16 +248,16 @@ mod tests {
 
     /// A variable applied to itself, the result applied to itself, and so
     /// on: `2^doublings` variables in `doublings + 1` nodes.
-    fn doubled(store: &mut TermStore, doublings: u32) -> TermId {
+    fn doubled_variable(store: &mut TermStore, doublings: u32) -> TermId {
         let variable = store.var(Index::ZERO);
-        (0..doublings).fold(variable, |term, _| store.app(term, term))
+        doubled_term(store, variable, doublings)
     }
 
     #[test]
     fn an_encoding_larger_than_one_chunk_is_written_whole() {
         // 2¹⁶ variables of two bits and 2¹⁶ − 1 applications of two.
         let mut store = TermStore::new();
-        let term = doubled(&mut store, 16);
+        let term = doubled_variable(&mut store, 16);
         let bits = encode(&store, term);
         assert_eq!(bits.len(), 4 * (1 << 16) - 2);
         assert_eq!(written(|writer| write(&store, term, writer)), bits.as_bytes());
@@ -287,7 +267,7 @@ mod tests {
     #[test]
     fn an_encoding_far_too_long_to_build_is_refused_at_once() {
         let mut store = TermStore::new();
-        let term = doubled(&mut store, 40);
+        let term = doubled_variable(&mut store, 40);
         let length = 4 * (1 << 40) - 2;
         assert_eq!(encoded_length(&store, term), length);
         let limit = BitLimit::DEFAULT;
@@ -295,7 +275,7 @@ mod tests {
 
         // And one whose length does not fit 64 bits, under the largest
         // limit that is one.
-        let term = doubled(&mut store, 80);
+        let term = doubled_variable(&mut store, 80);
         let limit = BitLimit::bits(u64::MAX - 1);
         assert_eq!(
             encode_within(&store, term, limit),
@@ -317,7 +297,7 @@ mod tests {
         let mut store = TermStore::new();
         // Smaller than one chunk of the writer, and larger than several.
         for doublings in [0, 3, 18] {
-            let term = doubled(&mut store, doublings);
+            let term = doubled_variable(&mut store, doublings);
             assert_eq!(write(&store, term, Full).unwrap_err().kind(), io::ErrorKind::StorageFull);
             let error = write_text(&store, term, Full).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::StorageFull);

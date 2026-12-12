@@ -1,5 +1,6 @@
 //! Ranges of bytes.
 
+use super::column::ColumnNumber;
 use super::excerpt::{boundary_at_or_before, excerpt};
 use super::line::LineNumber;
 use super::location::Location;
@@ -52,8 +53,8 @@ impl Span {
         let before = &source[..boundary_at_or_before(source, self.start as usize)];
         let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
         Location {
-            line: before.matches('\n').count() + 1,
-            column: before[line_start..].chars().count() + 1,
+            line: LineNumber::after_newlines(before.matches('\n').count()),
+            column: ColumnNumber::after_characters(before[line_start..].chars().count()),
         }
     }
 
@@ -102,18 +103,18 @@ mod tests {
     fn locations_count_lines_and_characters() {
         let source = "λx. x\n  λy. z";
         let z = u32::try_from(source.find('z').unwrap()).unwrap();
-        assert_eq!(Span::new(z, z + 1).location(source), Location { line: 2, column: 7 });
-        assert_eq!(Span::empty(0).location(source), Location { line: 1, column: 1 });
+        assert_eq!(Span::new(z, z + 1).location(source), Location::new(2, 7));
+        assert_eq!(Span::empty(0).location(source), Location::new(1, 1));
         assert_eq!(Span::new(z, z + 1).location(source).to_string(), "2:7");
     }
 
     #[test]
     fn a_span_that_does_not_fit_is_located_where_it_would_start() {
         let source = "λx.\nx";
-        assert_eq!(Span::new(99, 100).location(source), Location { line: 2, column: 2 });
+        assert_eq!(Span::new(99, 100).location(source), Location::new(2, 2));
         // An offset inside the two bytes of the lambda is no position at
         // all; it is read as the position of the character it is in.
-        assert_eq!(Span::new(1, 2).location(source), Location { line: 1, column: 1 });
+        assert_eq!(Span::new(1, 2).location(source), Location::new(1, 1));
     }
 
     #[test]
@@ -122,7 +123,7 @@ mod tests {
         for start in 0..=source.len() + 2 {
             let span = Span::empty(u32::try_from(start).unwrap());
             let line = span.line(source);
-            assert_eq!(line.get() as usize, span.location(source).line, "at byte {start}");
+            assert_eq!(line, span.location(source).line, "at byte {start}");
         }
         assert_eq!(Span::empty(0).line(""), LineNumber::FIRST);
     }

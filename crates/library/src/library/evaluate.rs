@@ -197,7 +197,7 @@ mod tests {
             "the normal form has the wrong shape: expected a Church boolean (`λa b. a` or \
              `λa b. b`), found constructor 0 with 1 field(s) where it takes 0"
         );
-        assert_eq!(error.render(&library), format!("{error}\n  the term is λa b. a (a (a (a b)))"));
+        assert_eq!(error.render(&library), format!("{error}\n  decoding λa b. a (a (a (a b)))"));
     }
 
     #[test]

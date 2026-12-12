@@ -41,6 +41,16 @@
 //! wanted for and answers with a [`TextLength`]: exact if the text fits the
 //! limit, and otherwise exact or a lower bound, whichever is cheap.
 //!
+//! # Errors
+//!
+//! Every stage has an error of its own, which says precisely what that
+//! stage can refuse: [`SyntaxError`] for text in either notation,
+//! [`entries::EntriesError`] for the layout of a file of entries,
+//! [`blc::InvalidBitCharacter`] and [`blc::DecodeError`] for bits, and
+//! [`TextTooLong`] and [`blc::EncodingTooLong`] for an output past its
+//! limit. [`Error`] is any of them, for code that runs several stages in a
+//! row and wants to use `?` throughout.
+//!
 //! # Pieces of a larger text
 //!
 //! Formats that hold many terms, such as files of definitions, are read with
@@ -60,9 +70,9 @@ mod parser;
 mod printer;
 pub mod source;
 
-pub use error::{SyntaxError, SyntaxErrorKind};
+pub use error::{Error, SyntaxError, SyntaxErrorKind, UnboundIndex};
 pub use printer::{TextLength, TextLimit, TextTooLong};
-pub use source::{LineNumber, Location, Span};
+pub use source::{ColumnNumber, LineNumber, Location, Span};
 
 /// How printers write the lambda symbol. Parsers accept both forms.
 ///

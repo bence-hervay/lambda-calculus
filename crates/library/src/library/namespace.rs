@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use lambda_syntax::LineNumber;
 use lambda_syntax::named::Definitions;
 use lambda_term::TermId;
 
@@ -23,8 +24,8 @@ pub enum Origin {
     File {
         /// The name of the file.
         file: String,
-        /// The line on which the definition starts, counted from one.
-        line: usize,
+        /// The line on which the definition starts.
+        line: LineNumber,
     },
     /// In a call of [`Library::define`](super::Library::define) or
     /// [`Library::insert`](super::Library::insert).
@@ -162,7 +163,8 @@ mod tests {
 
     #[test]
     fn origins_print_as_positions() {
-        let origin = Origin::File { file: "boolean/definitions.lam".into(), line: 7 };
+        let line = LineNumber::new(7);
+        let origin = Origin::File { file: "boolean/definitions.lam".into(), line };
         assert_eq!(origin.to_string(), "boolean/definitions.lam:7");
         assert_eq!(Origin::Direct.to_string(), "a direct definition");
     }

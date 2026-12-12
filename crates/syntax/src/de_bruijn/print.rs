@@ -13,12 +13,24 @@ use crate::printer::{
 };
 
 /// How a term is printed in the de Bruijn notation.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+///
+/// There is no default, because there is no default [`IndexBase`]:
+/// [`PrintOptions::new`] gives the options of [`print()`] for a base.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct PrintOptions {
     /// The number that denotes the innermost binder.
     pub base: IndexBase,
     /// How to write the lambda symbol.
     pub lambda: LambdaSymbol,
+}
+
+impl PrintOptions {
+    /// The options [`print()`] writes with: indices in this base, and the
+    /// default lambda symbol.
+    #[must_use]
+    pub fn new(base: IndexBase) -> Self {
+        Self { base, lambda: LambdaSymbol::default() }
+    }
 }
 
 /// Prints a term with the given index base. The output parses back to the
@@ -30,7 +42,7 @@ pub struct PrintOptions {
 /// in memory.
 #[must_use]
 pub fn print(store: &TermStore, term: TermId, base: IndexBase) -> String {
-    print_with(store, term, &with_base(base))
+    print_with(store, term, &PrintOptions::new(base))
 }
 
 /// Prints a term as specified by `options`.
@@ -53,7 +65,7 @@ pub fn print_with(store: &TermStore, term: TermId, options: &PrintOptions) -> St
 /// depends on how deep its binder is.
 #[must_use]
 pub fn printed_length(store: &TermStore, term: TermId, base: IndexBase) -> u64 {
-    printed_length_with(store, term, &with_base(base))
+    printed_length_with(store, term, &PrintOptions::new(base))
 }
 
 /// The number of bytes [`print_with`] produces for `term` with these
@@ -76,7 +88,7 @@ pub fn print_within(
     base: IndexBase,
     limit: TextLimit,
 ) -> Result<String, TextTooLong> {
-    print_within_with(store, term, &with_base(base), limit)
+    print_within_with(store, term, &PrintOptions::new(base), limit)
 }
 
 /// Prints a term as specified by `options` if its text is no longer than
@@ -110,7 +122,7 @@ pub fn write(
     base: IndexBase,
     writer: impl io::Write,
 ) -> io::Result<()> {
-    write_with(store, term, &with_base(base), writer)
+    write_with(store, term, &PrintOptions::new(base), writer)
 }
 
 /// Writes the text [`print_with`] produces for `term` with these options to
@@ -126,11 +138,6 @@ pub fn write_with(
     writer: impl io::Write,
 ) -> io::Result<()> {
     printer::write_to(store, term, &mut NamelessNotation::new(store, term, options), writer)
-}
-
-/// The options that differ from the default in the index base only.
-fn with_base(base: IndexBase) -> PrintOptions {
-    PrintOptions { base, lambda: LambdaSymbol::default() }
 }
 
 /// The de Bruijn notation as the printer sees it: a binder is written as

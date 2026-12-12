@@ -2,7 +2,7 @@
 //! the printed texts.
 
 use lambda_term::analysis::measure as measure_term;
-use lambda_term::testing::trees;
+use lambda_term::testing::{doubled_term, small_trees, trees};
 use lambda_term::{Index, TermId, TermStore, TermTree};
 use proptest::prelude::*;
 
@@ -35,31 +35,6 @@ fn name_lists() -> Vec<Vec<String>> {
         // Nearly all names of two bytes as well: `y9`, `z9`, `a10`, …
         letters(258),
     ]
-}
-
-/// Every tree of exactly `nodes` nodes that is well-scoped under `binders`
-/// binders.
-fn trees_of_size(nodes: usize, binders: u32) -> Vec<TermTree> {
-    if nodes == 1 {
-        return (0..binders).map(TermTree::var).collect();
-    }
-    let mut found: Vec<TermTree> =
-        trees_of_size(nodes - 1, binders + 1).into_iter().map(TermTree::abs).collect();
-    for function_nodes in 1..nodes - 1 {
-        let arguments = trees_of_size(nodes - 1 - function_nodes, binders);
-        for function in trees_of_size(function_nodes, binders) {
-            for argument in &arguments {
-                found.push(TermTree::app(function.clone(), argument.clone()));
-            }
-        }
-    }
-    found
-}
-
-/// Every tree of at most `nodes` nodes with at most `free_variables` free
-/// variables.
-fn small_trees(nodes: usize, free_variables: u32) -> Vec<TermTree> {
-    (1..=nodes).flat_map(|size| trees_of_size(size, free_variables)).collect()
 }
 
 /// The refusal of a text of exactly `length` bytes.
@@ -157,19 +132,6 @@ mod small_terms {
     use super::*;
 
     #[test]
-    fn the_enumeration_is_complete_for_the_sizes_that_can_be_counted_by_hand() {
-        // Closed: λ. 0, then λ λ. 0 and λ λ. 1, then seven of four nodes.
-        let closed: Vec<usize> = (1..=4).map(|nodes| trees_of_size(nodes, 0).len()).collect();
-        assert_eq!(closed, [0, 1, 2, 4]);
-        let open: Vec<usize> = (1..=3).map(|nodes| trees_of_size(nodes, 2).len()).collect();
-        assert_eq!(open, [2, 3, 8]);
-        let all = small_trees(6, 2);
-        assert!(all.iter().all(|tree| tree.size() <= 6 && tree.free_depth().get() <= 2));
-        let distinct: std::collections::HashSet<&TermTree> = all.iter().collect();
-        assert_eq!(distinct.len(), all.len());
-    }
-
-    #[test]
     fn every_small_term_prints_as_specified_in_the_named_notation() {
         let name_lists = name_lists();
         let trees = small_trees(8, 2);
@@ -251,18 +213,6 @@ mod small_terms {
 mod large_terms {
     use super::*;
 
-    /// `λ … λ. body` with `binders` lambdas.
-    fn tower(store: &mut TermStore, binders: u32, body: TermId) -> TermId {
-        store.abs_many(binders, body)
-    }
-
-    /// A variable applied to itself, the result applied to itself, and so
-    /// on: a graph of `doublings + 1` nodes and a tree of `2^doublings`
-    /// leaves.
-    fn doubled(store: &mut TermStore, variable: TermId, doublings: u32) -> TermId {
-        (0..doublings).fold(variable, |term, _| store.app(term, term))
-    }
-
     #[test]
     fn names_of_every_length_are_measured_as_they_are_printed() {
         // Towers just below, at and above each step at which names gain a
@@ -274,7 +224,7 @@ mod large_terms {
             let outermost = store.var(Index::new(binders - 1));
             let middle = store.var(Index::new(binders / 2));
             let body = store.app_many(outermost, [middle, innermost]);
-            let term = tower(&mut store, binders, body);
+            let term = store.abs_many(binders, body);
             assert_lengths_are_those_of_the_texts(&store, term, &[]);
         }
     }
@@ -284,7 +234,7 @@ mod large_terms {
         for (index, binders) in [(0, 30), (29, 30), (30, 30), (300, 2), (2_700, 300)] {
             let mut store = TermStore::new();
             let variable = store.var(Index::new(index));
-            let term = tower(&mut store, binders, variable);
+            let term = store.abs_many(binders, variable);
             for names in [&[][..], &["x", "longer"], &["a", "b", "c1"]] {
                 assert_lengths_are_those_of_the_texts(&store, term, names);
             }
@@ -305,7 +255,7 @@ mod large_terms {
             term = store.app(deeper, term);
         }
         assert_lengths_are_those_of_the_texts(&store, term, &[]);
-        let under_binders = tower(&mut store, 20, term);
+        let under_binders = store.abs_many(20, term);
         assert_lengths_are_those_of_the_texts(&store, under_binders, &[]);
         let names: Vec<String> = (3..25).map(default_name).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -319,7 +269,7 @@ mod large_terms {
         // for each of the 2³⁹ − 1 arguments that are applications.
         let mut store = TermStore::new();
         let variable = store.var(Index::ZERO);
-        let term = doubled(&mut store, variable, 40);
+        let term = doubled_term(&mut store, variable, 40);
         let length = 3 * (1 << 40) - 3;
         let limit = TextLimit::DEFAULT;
         assert_eq!(named::printed_length(&store, term, limit), TextLength::Exactly(length));
@@ -337,11 +287,11 @@ mod large_terms {
         );
         // An index of two digits.
         let ten = store.var(Index::new(10));
-        let term = doubled(&mut store, ten, 40);
+        let term = doubled_term(&mut store, ten, 40);
         assert_eq!(de_bruijn::printed_length(&store, term, IndexBase::Zero), length + (1 << 40));
         assert_eq!(de_bruijn::printed_length(&store, term, IndexBase::One), length + (1 << 40));
         let nine = store.var(Index::new(9));
-        let term = doubled(&mut store, nine, 40);
+        let term = doubled_term(&mut store, nine, 40);
         assert_eq!(de_bruijn::printed_length(&store, term, IndexBase::Zero), length);
         assert_eq!(de_bruijn::printed_length(&store, term, IndexBase::One), length + (1 << 40));
     }
@@ -352,8 +302,8 @@ mod large_terms {
         let variable = store.var(Index::ZERO);
         let identity = store.abs(variable);
         for leaf in [variable, identity] {
-            let term = doubled(&mut store, leaf, 80);
-            let under_binders = tower(&mut store, 30, term);
+            let term = doubled_term(&mut store, leaf, 80);
+            let under_binders = store.abs_many(30, term);
             for term in [term, under_binders] {
                 for limit in [TextLimit::UNLIMITED, TextLimit::DEFAULT] {
                     let length = named::printed_length(&store, term, limit);
@@ -376,7 +326,7 @@ mod large_terms {
         // 61 doublings: 3 · 2⁶¹ − 3 bytes, which fits; 63 do not.
         let mut store = TermStore::new();
         let variable = store.var(Index::ZERO);
-        let term = doubled(&mut store, variable, 61);
+        let term = doubled_term(&mut store, variable, 61);
         let twice = store.app(term, term);
         let four_times = store.app(twice, twice);
         let measured = |term| named::printed_length(&store, term, TextLimit::UNLIMITED);
@@ -404,11 +354,11 @@ mod large_terms {
 
         // The doubled variable, and the same under binders of two bytes.
         let variable = store.var(Index::ZERO);
-        let term = doubled(&mut store, variable, 40);
+        let term = doubled_term(&mut store, variable, 40);
         let notation = named::NamedNotation::new(&store, term, &options);
         let measured = measure(&store, term, &notation, TextLimit::UNLIMITED);
         assert_eq!((measured.distinct_subterms, measured.revisited_for_names), (41, 0));
-        let deep = tower(&mut store, 40, term);
+        let deep = store.abs_many(40, term);
         let notation = named::NamedNotation::new(&store, deep, &options);
         let measured = measure(&store, deep, &notation, TextLimit::UNLIMITED);
         assert_eq!(measured.distinct_subterms, 41 + 40);
@@ -431,7 +381,7 @@ mod large_terms {
             term = store.app(deeper, term);
         }
         let term = store.abs_many(300, term);
-        let options = de_bruijn::PrintOptions::default();
+        let options = de_bruijn::PrintOptions::new(IndexBase::Zero);
         let notation = de_bruijn::NamelessNotation::new(&store, term, &options);
         let measured = measure(&store, term, &notation, TextLimit::UNLIMITED);
         assert_eq!(measured.revisited_for_names, 0);
@@ -453,7 +403,7 @@ mod large_terms {
         let variable = store.var(Index::ZERO);
         let small = store.abs(variable);
         // Larger than one chunk of the writer, and small.
-        let large = doubled(&mut store, small, 14);
+        let large = doubled_term(&mut store, small, 14);
         for term in [small, large] {
             let error = named::write(&store, term, Full).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);

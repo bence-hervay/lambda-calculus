@@ -116,7 +116,7 @@ mod specified {
             panic!("expected a wrong shape, got {disagreement}");
         };
         assert_eq!(*normal_form, identity);
-        assert!(disagreement.render(&library).contains("the term is λa. a"));
+        assert!(disagreement.render(&library).contains("\n  decoding λa. a\n  evaluating "));
         assert!(disagreement.render(&library).ends_with("evaluating λa. a"));
     }
 

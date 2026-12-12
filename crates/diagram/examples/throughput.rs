@@ -40,6 +40,7 @@ use lambda_diagram::{
     SegmentLimit, Style, draw_with, layout_with,
 };
 use lambda_term::analysis::measure;
+use lambda_term::testing::{church_numeral, doubled, tower};
 use lambda_term::{Index, TermId, TermStore};
 
 /// How often each measurement is repeated.
@@ -51,31 +52,6 @@ const SEGMENTS: SegmentLimit = SegmentLimit::segments(1 << 26);
 /// The most pixels a bitmap may have here: eight times the default, so
 /// that a picture of a quarter of it can be enlarged twofold.
 const PIXELS: PixelLimit = PixelLimit::pixels(1 << 31);
-
-/// `λf x. f (f (… (f x)))` with `count` applications.
-fn church_numeral(store: &mut TermStore, count: u32) -> TermId {
-    let function = store.var(Index::new(1));
-    let mut body = store.var(Index::ZERO);
-    for _ in 0..count {
-        body = store.app(function, body);
-    }
-    store.abs_many(2, body)
-}
-
-/// `count` abstractions around the variable bound by the outermost.
-fn tower(store: &mut TermStore, count: u32) -> TermId {
-    let variable = store.var(Index::new(count - 1));
-    store.abs_many(count, variable)
-}
-
-/// `λx. t` where `t` is `x` doubled `doublings` times by `t ↦ t t`.
-fn doubled(store: &mut TermStore, doublings: u32) -> TermId {
-    let mut term = store.var(Index::ZERO);
-    for _ in 0..doublings {
-        term = store.app(term, term);
-    }
-    store.abs(term)
-}
 
 /// A closed term of about `nodes` nodes whose shape is decided by a fixed
 /// pseudo-random sequence: abstractions, applications and variables mixed,

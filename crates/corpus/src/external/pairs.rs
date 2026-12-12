@@ -8,6 +8,9 @@
 //! whitespace, the term first. Lines are read one at a time, so the memory
 //! in use is that of the longest line, whatever the size of the suite.
 //!
+//! Lines are numbered as [`LineNumber`]s, which end at `u32::MAX`: in a
+//! suite of more lines than that, every later line carries that number.
+//!
 //! The reader checks only what it can check without building terms: the
 //! number of fields and their characters. Whether the bits are a term is
 //! found out when a case is [decoded](crate::Case::decode).
@@ -17,6 +20,7 @@ use std::io::{self, BufRead, BufReader};
 
 use flate2::bufread::GzDecoder;
 use lambda_syntax::blc::Bits;
+use lambda_syntax::{ColumnNumber, LineNumber};
 
 use crate::case::{BlcCase, Case, Expectation};
 
@@ -32,8 +36,8 @@ pub enum Field {
 /// A line of a suite that cannot be read, and which line it is.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PairsError {
-    /// The line, counted from one.
-    pub line: usize,
+    /// The line.
+    pub line: LineNumber,
     /// What is wrong with it.
     pub kind: PairsErrorKind,
 }
@@ -57,8 +61,8 @@ pub enum PairsErrorKind {
         field: Field,
         /// The offending character.
         character: char,
-        /// Its column in the line, counted in characters from one.
-        column: usize,
+        /// Its column in the line.
+        column: ColumnNumber,
     },
 }
 
@@ -101,8 +105,8 @@ impl std::error::Error for PairsError {}
 pub struct BlcPairs<Input> {
     suite: String,
     input: Input,
-    /// The number of lines read so far.
-    line: usize,
+    /// The line that is being read, or that is read next.
+    line: LineNumber,
     /// The text of the current line, reused between lines.
     text: String,
     /// Set once the input has ended or failed.
@@ -113,7 +117,13 @@ impl<Input: BufRead> BlcPairs<Input> {
     /// Reads the suite called `suite` from `input`. Each case is named
     /// `<suite>:<line>`.
     pub fn new(suite: impl Into<String>, input: Input) -> Self {
-        Self { suite: suite.into(), input, line: 0, text: String::new(), finished: false }
+        Self {
+            suite: suite.into(),
+            input,
+            line: LineNumber::FIRST,
+            text: String::new(),
+            finished: false,
+        }
     }
 
     /// Turns the current line into a case.
@@ -132,12 +142,16 @@ impl<Input: BufRead> BlcPairs<Input> {
     /// Reads one field of the current line, of which `text` must be a part.
     fn bits(&self, field: Field, text: &str) -> Result<Bits, PairsErrorKind> {
         Bits::from_text(text).map_err(|error| {
+            // The error is positioned in the field; the column is that of
+            // the line. A span holds positions below 4 GiB, and so the
+            // column of a character further into a line than that is the
+            // last one a span can point at.
             let field_start = text.as_ptr() as usize - self.text.as_ptr() as usize;
-            let before = &self.text[..field_start + error.offset];
+            let in_line = error.span.offset_by(u32::try_from(field_start).unwrap_or(u32::MAX));
             PairsErrorKind::InvalidBit {
                 field,
                 character: error.character,
-                column: before.chars().count() + 1,
+                column: in_line.location(&self.text).column,
             }
         })
     }
@@ -160,7 +174,7 @@ impl<Input: BufRead> Iterator for BlcPairs<Input> {
             return None;
         }
         self.text.clear();
-        self.line += 1;
+        let line = self.line;
         let case = match self.input.read_line(&mut self.text) {
             Ok(0) => {
                 self.finished = true;
@@ -172,7 +186,8 @@ impl<Input: BufRead> Iterator for BlcPairs<Input> {
                 Err(PairsErrorKind::Input { kind: error.kind(), message: error.to_string() })
             }
         };
-        Some(case.map_err(|kind| PairsError { line: self.line, kind }))
+        self.line = line.next();
+        Some(case.map_err(|kind| PairsError { line, kind }))
     }
 }
 
@@ -182,7 +197,7 @@ mod tests {
 
     use flate2::Compression;
     use flate2::write::GzEncoder;
-    use lambda_syntax::blc::{self, DecodeErrorKind};
+    use lambda_syntax::blc::{self, BitPosition, DecodeErrorKind};
     use lambda_syntax::named;
     use lambda_term::TermStore;
 
@@ -210,7 +225,7 @@ mod tests {
         assert_eq!(cases.len(), 2);
         assert_eq!(cases[0].name(), "suite:1");
         assert_eq!(cases[1].name(), "suite:2");
-        assert_eq!(cases[1].line(), 2);
+        assert_eq!(cases[1].line(), LineNumber::new(2));
         assert!(!cases[0].expects_divergence());
 
         let mut store = TermStore::new();
@@ -228,12 +243,34 @@ mod tests {
     }
 
     #[test]
+    fn lines_past_the_last_number_there_is_all_carry_that_number() {
+        let text = format!("{IDENTITY} {IDENTITY}\n{IDENTITY}\n{IDENTITY} {IDENTITY}\n");
+        let mut cases = BlcPairs::new("suite", text.as_bytes());
+        // As if all but the last two numbers had been used up.
+        cases.line = LineNumber::new(u32::MAX - 1);
+        let last = LineNumber::new(u32::MAX);
+        let first = cases.next().unwrap().unwrap();
+        assert_eq!(
+            (first.name(), first.line()),
+            ("suite:4294967294", LineNumber::new(u32::MAX - 1))
+        );
+        let second = cases.next().unwrap().unwrap_err();
+        assert_eq!(second.line, last);
+        let third = cases.next().unwrap().unwrap();
+        assert_eq!((third.name(), third.line()), ("suite:4294967295", last));
+        assert!(cases.next().is_none());
+    }
+
+    #[test]
     fn a_line_without_exactly_two_fields_is_reported_and_skipped() {
         let text =
             format!("{IDENTITY}\n{IDENTITY} {IDENTITY}\n\n{IDENTITY} {IDENTITY} {IDENTITY}\n");
         let cases = read(&text);
         assert_eq!(cases.len(), 4);
-        let error = |line, found| PairsError { line, kind: PairsErrorKind::FieldCount(found) };
+        let error = |line, found| PairsError {
+            line: LineNumber::new(line),
+            kind: PairsErrorKind::FieldCount(found),
+        };
         assert_eq!(cases[0], Err(error(1, 1)));
         assert_eq!(cases[1].as_ref().map(Case::name), Ok("suite:2"));
         assert_eq!(cases[2], Err(error(3, 0)));
@@ -249,8 +286,12 @@ mod tests {
         let cases = read("0010 0010\n00x0 0010\n0010 00λ2\n");
         assert!(cases[0].is_ok());
         let invalid = |line, field, character, column| PairsError {
-            line,
-            kind: PairsErrorKind::InvalidBit { field, character, column },
+            line: LineNumber::new(line),
+            kind: PairsErrorKind::InvalidBit {
+                field,
+                character,
+                column: ColumnNumber::new(column),
+            },
         };
         assert_eq!(cases[1], Err(invalid(2, Field::Term, 'x', 3)));
         assert_eq!(cases[2], Err(invalid(3, Field::NormalForm, 'λ', 8)));
@@ -266,12 +307,15 @@ mod tests {
         let cases = read("0100100 0010\n0010 00\n");
         let first = cases[0].as_ref().expect("the line itself is well-formed");
         let error = first.decode(&mut TermStore::new()).unwrap_err();
-        assert_eq!((error.case.as_str(), error.line, &error.part), ("suite:1", 1, &CasePart::Term));
+        assert_eq!(
+            (error.case.as_str(), error.line, &error.part),
+            ("suite:1", LineNumber::FIRST, &CasePart::Term)
+        );
         assert_eq!(
             error.cause,
             DecodeCause::Blc(blc::DecodeError {
                 kind: DecodeErrorKind::UnexpectedEnd,
-                position: 7
+                position: BitPosition::new(7)
             })
         );
 
@@ -335,7 +379,7 @@ mod tests {
             }
         };
         assert!(complete > 100 && complete < 2_000, "{complete} lines survived");
-        assert_eq!(error.line, complete + 1);
+        assert_eq!(error.line, LineNumber::new(complete + 1));
         let PairsErrorKind::Input { kind, message } = &error.kind else {
             panic!("expected an input error, got {error:?}");
         };
@@ -352,7 +396,7 @@ mod tests {
     fn bytes_that_are_not_gzip_at_all_are_an_input_error_on_the_first_line() {
         let mut cases = BlcPairs::from_gzip("suite", b"0010 0010\n");
         let error = cases.next().unwrap().unwrap_err();
-        assert_eq!(error.line, 1);
+        assert_eq!(error.line, LineNumber::FIRST);
         assert!(matches!(error.kind, PairsErrorKind::Input { .. }), "{error:?}");
         assert!(cases.next().is_none());
     }
@@ -362,7 +406,7 @@ mod tests {
         let mut cases = BlcPairs::new("suite", &b"0010 0010\n\xff\xfe 0010\n"[..]);
         assert!(cases.next().unwrap().is_ok());
         let error = cases.next().unwrap().unwrap_err();
-        assert_eq!(error.line, 2);
+        assert_eq!(error.line, LineNumber::new(2));
         assert!(
             matches!(&error.kind, PairsErrorKind::Input { kind, .. } if *kind == io::ErrorKind::InvalidData),
             "{error:?}"

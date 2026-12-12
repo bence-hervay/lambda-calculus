@@ -392,7 +392,7 @@ mod rejected {
         );
         assert_eq!(
             error.render(&store),
-            format!("{error}\n  the term is λa. a"),
+            format!("{error}\n  decoding λa. a"),
             "the offending subterm is shown"
         );
 
@@ -457,7 +457,7 @@ mod rejected {
         let numeral = Church::encode(&500, &mut store).term();
         let error = Boolean::decode(&store, numeral).unwrap_err();
         assert_eq!(error.found, Found::Fields { alternative: 0, expected: 0, found: 1 });
-        assert!(error.render(&store).ends_with("\n  the term has 1003 nodes"));
+        assert!(error.render(&store).ends_with("\n  decoding a term of 1003 nodes"));
     }
 }
 

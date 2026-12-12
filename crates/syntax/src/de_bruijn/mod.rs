@@ -7,8 +7,11 @@
 //! atom        := INDEX | "(" term ")"
 //! ```
 //!
-//! Both conventions for the innermost binder are in use, so every entry point
-//! takes an explicit [`IndexBase`].
+//! Both conventions for the innermost binder are in use, and which of them a
+//! text follows is part of what format the text is in, not a preference. No
+//! base is therefore the default: the plain entry points take an
+//! [`IndexBase`] as a required argument, and the options of the `_with`
+//! forms carry one and have no `Default`.
 //!
 //! # How long a text is
 //!
@@ -35,11 +38,11 @@ pub use self::print::{
 /// The number written for a variable bound by the innermost lambda.
 ///
 /// Each base has a [name](Self::name), which is that number, `0` or `1`: it
-/// is what `Display` writes and `FromStr` reads.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+/// is what `Display` writes and `FromStr` reads. Neither is the default:
+/// the base says which of two formats a text is in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IndexBase {
     /// The innermost binder is `0`, as in most implementations.
-    #[default]
     Zero,
     /// The innermost binder is `1`, as in de Bruijn's paper and in binary
     /// lambda calculus.

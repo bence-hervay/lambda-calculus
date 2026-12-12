@@ -3,7 +3,6 @@
 use std::fmt;
 
 use lambda_syntax::{TextLimit, named};
-use lambda_term::analysis::measure;
 use lambda_term::{Depth, TermId, TermStore};
 
 /// A term that is not the encoding of a value.
@@ -115,17 +114,13 @@ impl DecodeError {
     }
 
     /// Formats the error together with the offending subterm, or with its
-    /// size if it is too large to be worth reading.
+    /// size if it is too large to be worth reading: a second line that says
+    /// `decoding λa. a`, or `decoding a term of 1003 nodes`.
     #[must_use]
     pub fn render(&self, store: &TermStore) -> String {
         const LONGEST_PRINTED_TERM: TextLimit = TextLimit::bytes(400);
         let term = named::bounded(store, self.term, LONGEST_PRINTED_TERM);
-        if term.is_printed() {
-            format!("{self}\n  the term is {term}")
-        } else {
-            let size = measure(store, self.term).tree_nodes;
-            format!("{self}\n  the term has {size} nodes")
-        }
+        format!("{self}\n  decoding {term}")
     }
 }
 

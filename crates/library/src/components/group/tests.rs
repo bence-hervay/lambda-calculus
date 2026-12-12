@@ -1,3 +1,5 @@
+use lambda_syntax::LineNumber;
+
 use super::{ComponentGroup, component_group};
 use crate::library::{Library, LoadErrorKind, Origin};
 use crate::reference::DisagreementKind;
@@ -38,7 +40,7 @@ fn the_table_generates_the_group_and_its_accessors() {
     assert_eq!((identity.reference())(7), 7);
     assert_eq!(
         library.definition("negation").unwrap().origin,
-        Origin::File { file: "components/group/broken.lam".into(), line: 6 }
+        Origin::File { file: "components/group/broken.lam".into(), line: LineNumber::new(6) }
     );
     assert_eq!(library.lookup("_identity"), None, "local definitions stay in the file");
 }
@@ -82,7 +84,10 @@ fn a_group_cannot_be_loaded_twice() {
     assert_eq!(
         error.kind,
         LoadErrorKind::AlreadyDefined {
-            previous: Origin::File { file: "components/group/broken.lam".into(), line: 5 }
+            previous: Origin::File {
+                file: "components/group/broken.lam".into(),
+                line: LineNumber::new(5)
+            }
         }
     );
     assert_eq!(library.definitions().len(), 2);

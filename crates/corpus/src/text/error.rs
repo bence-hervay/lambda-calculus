@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use lambda_syntax::{Location, Span, SyntaxError, SyntaxErrorKind};
+use lambda_syntax::{LineNumber, Location, Span, SyntaxError, SyntaxErrorKind};
 
 /// The words that begin an entry.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -99,7 +99,7 @@ pub enum ReadErrorKind {
         /// The name both cases carry.
         name: String,
         /// The line on which the earlier case starts.
-        first_line: usize,
+        first_line: LineNumber,
     },
     /// A case without a `term` entry.
     MissingTerm,
@@ -230,7 +230,7 @@ mod tests {
             y - 11,
         );
         assert_eq!(syntax.render(source), "2:12: unbound variable `y`\nterm λx. x y\n           ^");
-        assert_eq!(syntax.location(source), Location { line: 2, column: 12 });
+        assert_eq!(syntax.location(source), Location::new(2, 12));
         assert_eq!(syntax.to_string(), format!("unbound variable `y` at bytes {y}..{}", y + 1));
 
         let own = ReadError::new(ReadErrorKind::MissingExpectation, Span::new(0, 8));

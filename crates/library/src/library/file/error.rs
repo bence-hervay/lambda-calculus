@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use lambda_syntax::{Span, SyntaxErrorKind};
+use lambda_syntax::{LineNumber, Span, SyntaxErrorKind};
 
 use crate::library::namespace::Origin;
 
@@ -39,8 +39,8 @@ pub enum LoadErrorKind {
     DefinedLater {
         /// The name mentioned too early.
         name: String,
-        /// The line on which it is defined, counted from one.
-        line: usize,
+        /// The line on which it is defined.
+        line: LineNumber,
     },
     /// The term mentions the very name it defines. Names are not recursive;
     /// a recursive function needs a fixed-point combinator.

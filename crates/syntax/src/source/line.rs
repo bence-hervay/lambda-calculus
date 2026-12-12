@@ -14,10 +14,24 @@ impl LineNumber {
     /// The first line of a text.
     pub const FIRST: Self = Self(NonZeroU32::MIN);
 
+    /// The line with this number.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `number` is zero: lines are counted from one. Use
+    /// [`LineNumber::try_new`] for a number that is not known to be one.
+    #[must_use]
+    pub const fn new(number: u32) -> Self {
+        match Self::try_new(number) {
+            Some(line) => line,
+            None => panic!("lines are counted from one"),
+        }
+    }
+
     /// The line with this number, or `None` for zero: lines are counted from
     /// one.
     #[must_use]
-    pub const fn new(number: u32) -> Option<Self> {
+    pub const fn try_new(number: u32) -> Option<Self> {
         match NonZeroU32::new(number) {
             Some(number) => Some(Self(number)),
             None => None,
@@ -58,17 +72,25 @@ mod tests {
     #[test]
     fn lines_are_counted_from_one() {
         assert_eq!(LineNumber::FIRST.get(), 1);
-        assert_eq!(LineNumber::new(0), None);
-        assert_eq!(LineNumber::new(1), Some(LineNumber::FIRST));
-        assert_eq!(LineNumber::new(7).map(LineNumber::get), Some(7));
-        assert_eq!(LineNumber::FIRST.next().get(), 2);
+        assert_eq!(LineNumber::new(1), LineNumber::FIRST);
+        assert_eq!(LineNumber::new(7).get(), 7);
+        assert_eq!(LineNumber::try_new(0), None);
+        assert_eq!(LineNumber::try_new(1), Some(LineNumber::FIRST));
+        assert_eq!(LineNumber::try_new(u32::MAX).map(LineNumber::get), Some(u32::MAX));
+        assert_eq!(LineNumber::FIRST.next(), LineNumber::new(2));
         assert_eq!(LineNumber::FIRST.next().to_string(), "2");
         assert!(LineNumber::FIRST < LineNumber::FIRST.next());
     }
 
     #[test]
+    #[should_panic(expected = "lines are counted from one")]
+    fn there_is_no_line_zero() {
+        let _ = LineNumber::new(0);
+    }
+
+    #[test]
     fn the_last_line_number_is_its_own_successor() {
-        let last = LineNumber::new(u32::MAX).unwrap();
+        let last = LineNumber::new(u32::MAX);
         assert_eq!(last.next(), last);
         assert_eq!(LineNumber::after_newlines(0), LineNumber::FIRST);
         assert_eq!(LineNumber::after_newlines(41).get(), 42);

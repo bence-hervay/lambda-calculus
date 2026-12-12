@@ -1,5 +1,4 @@
-use lambda_syntax::source::Location;
-use lambda_syntax::{Span, SyntaxErrorKind, named};
+use lambda_syntax::{LineNumber, Location, Span, SyntaxErrorKind, named};
 use lambda_term::TermStore;
 
 use super::{Key, ReadError, ReadErrorKind, read};
@@ -72,7 +71,7 @@ mod reading {
                 "omega has no normal form",
             ]
         );
-        assert_eq!(cases.iter().map(Case::line).collect::<Vec<_>>(), [6, 10, 15, 20]);
+        assert_eq!(cases.iter().map(|case| case.line().get()).collect::<Vec<_>>(), [6, 10, 15, 20]);
 
         assert_eq!(
             printed(&cases[0]),
@@ -239,7 +238,7 @@ mod rejecting {
         let source = "case one\nterm λx. x\nexpect λx. x\n";
         let error = read(source).unwrap_err();
         assert_eq!(error.kind, ReadErrorKind::UnknownKey("expect".into()));
-        assert_eq!(error.location(source), Location { line: 3, column: 1 });
+        assert_eq!(error.location(source), Location::new(3, 1));
         assert_eq!(
             error.render(source),
             "3:1: unknown key `expect`; expected one of \
@@ -300,9 +299,12 @@ normal λy. y
         let error = read(source).unwrap_err();
         assert_eq!(
             error.kind,
-            ReadErrorKind::DuplicateCase { name: "same name".into(), first_line: 1 }
+            ReadErrorKind::DuplicateCase {
+                name: "same name".into(),
+                first_line: LineNumber::FIRST
+            }
         );
-        assert_eq!(error.location(source), Location { line: 5, column: 8 });
+        assert_eq!(error.location(source), Location::new(5, 8));
         assert_eq!(error.span.text(source), "same name");
         assert_eq!(error.kind.to_string(), "a case named `same name` already starts on line 1");
     }
@@ -319,7 +321,7 @@ normal a
 ";
         let error = read(source).unwrap_err();
         assert_eq!(error.kind, ReadErrorKind::Syntax(SyntaxErrorKind::UnboundVariable("z".into())));
-        assert_eq!(error.location(source), Location { line: 5, column: 15 });
+        assert_eq!(error.location(source), Location::new(5, 15));
         assert_eq!(
             error.render(source),
             "5:15: unbound variable `z`\nterm I (λy. y z) a\n              ^"
@@ -331,7 +333,7 @@ normal a
         let source = "case broken\nterm (λx. x)\n       (λy. y\nnormal λx. x\n";
         let error = read(source).unwrap_err();
         assert_eq!(error.kind, ReadErrorKind::Syntax(SyntaxErrorKind::UnclosedParenthesis));
-        assert_eq!(error.location(source), Location { line: 3, column: 8 });
+        assert_eq!(error.location(source), Location::new(3, 8));
         assert_eq!(error.render(source), "3:8: this `(` is never closed\n       (λy. y\n       ^");
     }
 
@@ -350,7 +352,7 @@ normal a
         let source = "case empty\nterm\nnormal λx. x\n";
         let error = read(source).unwrap_err();
         assert_eq!(error.kind, ReadErrorKind::Syntax(SyntaxErrorKind::ExpectedTerm));
-        assert_eq!(error.location(source), Location { line: 2, column: 5 });
+        assert_eq!(error.location(source), Location::new(2, 5));
     }
 
     #[test]
@@ -368,7 +370,7 @@ normal a
         let source = "case one\nfree a\nterm a\nnormal a\ncase two\nterm λx. a\nnormal λx. a\n";
         let error = read(source).unwrap_err();
         assert_eq!(error.kind, ReadErrorKind::Syntax(SyntaxErrorKind::UnboundVariable("a".into())));
-        assert_eq!(error.location(source), Location { line: 6, column: 10 });
+        assert_eq!(error.location(source), Location::new(6, 10));
     }
 
     #[test]
@@ -421,7 +423,7 @@ normal a
             let error = read(source).unwrap_err();
             assert_eq!(error.kind, ReadErrorKind::DuplicateKey(key));
             assert_eq!(error.span.text(source), key.as_str());
-            assert_eq!(error.location(source), Location { line: 3, column: 1 });
+            assert_eq!(error.location(source), Location::new(3, 1));
         }
     }
 
@@ -472,7 +474,7 @@ normal a
         let source = "let I = λx. x\nlet K = λx y. x\nlet I = λy. y\n";
         let error = read(source).unwrap_err();
         assert_eq!(error.kind, ReadErrorKind::DuplicateDefinition("I".into()));
-        assert_eq!(error.location(source), Location { line: 3, column: 5 });
+        assert_eq!(error.location(source), Location::new(3, 5));
     }
 
     #[test]
@@ -480,7 +482,7 @@ normal a
         let source = "case c\nfree a b a\nterm a\nnormal a\n";
         let error = read(source).unwrap_err();
         assert_eq!(error.kind, ReadErrorKind::DuplicateFreeVariable("a".into()));
-        assert_eq!(error.location(source), Location { line: 2, column: 10 });
+        assert_eq!(error.location(source), Location::new(2, 10));
     }
 
     #[test]

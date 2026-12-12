@@ -113,7 +113,7 @@ impl std::error::Error for DefineError {}
 
 #[cfg(test)]
 mod tests {
-    use lambda_syntax::{Span, SyntaxErrorKind};
+    use lambda_syntax::{LineNumber, Span, SyntaxErrorKind};
     use lambda_term::{Index, Node};
 
     use super::*;
@@ -229,7 +229,7 @@ mod tests {
         assert_eq!(invalid.to_string(), "\"a b\" is not a valid name");
         let taken = DefineError::AlreadyDefined {
             name: "not".into(),
-            previous: Origin::File { file: "boolean.lam".into(), line: 4 },
+            previous: Origin::File { file: "boolean.lam".into(), line: LineNumber::new(4) },
         };
         assert_eq!(taken.to_string(), "`not` is already defined (in boolean.lam:4)");
         let open = DefineError::NotClosed { name: "f".into(), free_depth: Depth::new(2) };

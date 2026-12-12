@@ -58,7 +58,7 @@ mod splitting {
         assert_eq!(xor.head().span(), span_of(source, "xor = λp q."));
         assert_eq!(xor.body().span(), span_of(source, "p (not q)\n      q"));
         assert_eq!(xor.whole().span(), span_of(source, "xor = λp q.\n    p (not q)\n      q"));
-        assert_eq!(xor.line(), LineNumber::new(2).unwrap());
+        assert_eq!(xor.line(), LineNumber::new(2));
         // An entry that nothing continues has an empty body at its end.
         let last = entries[1];
         assert_eq!(

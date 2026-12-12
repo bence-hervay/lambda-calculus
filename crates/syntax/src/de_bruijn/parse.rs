@@ -1,29 +1,43 @@
 //! Parsing the de Bruijn notation.
 
-use lambda_term::{Depth, Index, TermId, TermStore};
+use lambda_term::{Depth, TermId, TermStore};
 
 use super::IndexBase;
-use crate::error::{SyntaxError, SyntaxErrorKind};
+use crate::error::{SyntaxError, SyntaxErrorKind, resolve_index};
 use crate::lexer::{Lexer, Token, TokenKind};
 use crate::parser::{self, Dialect};
 
 /// How de Bruijn text is read.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+///
+/// There is no default, because there is no default [`IndexBase`]:
+/// [`ParseOptions::new`] gives the options of [`parse`] for a base.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ParseOptions {
     /// The number that denotes the innermost binder.
     pub base: IndexBase,
-    /// How many free variables the term may use: indices may reach this far
-    /// past the binders in the text. Zero accepts closed terms only.
-    pub free_variables: Depth,
+    /// The largest [free depth](TermStore::free_depth) the term may have:
+    /// indices may reach this far past the binders in the text. Zero accepts
+    /// closed terms only.
+    pub free_depth: Depth,
 }
 
-/// Parses a closed term.
+impl ParseOptions {
+    /// The options [`parse`] reads with: indices in this base, and closed
+    /// terms only.
+    #[must_use]
+    pub const fn new(base: IndexBase) -> Self {
+        Self { base, free_depth: Depth::ZERO }
+    }
+}
+
+/// Parses a closed term whose indices are written in the given base.
 ///
 /// # Errors
 ///
-/// Fails on malformed text and on any index that reaches past its binders.
+/// Fails on malformed text, on any index that reaches past its binders, and
+/// on a number too large to be an index.
 pub fn parse(source: &str, store: &mut TermStore, base: IndexBase) -> Result<TermId, SyntaxError> {
-    parse_with(source, store, &ParseOptions { base, free_variables: Depth::ZERO })
+    parse_with(source, store, &ParseOptions::new(base))
 }
 
 /// Parses a term as specified by `options`.
@@ -31,13 +45,13 @@ pub fn parse(source: &str, store: &mut TermStore, base: IndexBase) -> Result<Ter
 /// # Errors
 ///
 /// Fails on malformed text and on any index that reaches past its binders by
-/// more than the allowed number of free variables.
+/// more than the allowed free depth.
 pub fn parse_with(
     source: &str,
     store: &mut TermStore,
     options: &ParseOptions,
 ) -> Result<TermId, SyntaxError> {
-    let mut dialect = Nameless { base: options.base, binders: options.free_variables.get() };
+    let mut dialect = Nameless { base: options.base, binders: options.free_depth.get() };
     parser::parse(source, store, &mut dialect)
 }
 
@@ -73,10 +87,7 @@ impl<'source> Dialect<'source> for Nameless {
         let raw = written
             .checked_sub(self.base.offset())
             .ok_or_else(|| error(SyntaxErrorKind::IndexBelowBase))?;
-        if raw >= self.binders {
-            return Err(error(SyntaxErrorKind::UnboundIndex { index: raw, binders: self.binders }));
-        }
-        let index = Index::try_new(raw).ok_or_else(|| error(SyntaxErrorKind::IndexTooLarge))?;
+        let index = resolve_index(raw, self.binders).map_err(|problem| error(problem.into()))?;
         Ok(store.var(index))
     }
 }
