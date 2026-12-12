@@ -5,13 +5,16 @@ use std::num::NonZeroU32;
 use lambda_term::{Depth, Level, TermId};
 
 use super::list::{Environment, ListId, Spine};
-use crate::machine::code::CodeId;
+use crate::machine::code::{CodeId, FreeVariables, Reach};
 
 /// Handle to a thunk on the heap.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct ThunkId(NonZeroU32);
 
 impl ThunkId {
+    /// The thunk that a binding no code can look up any more is bound to.
+    pub(super) const HOLE: Self = Self(NonZeroU32::MIN);
+
     pub(super) fn new(position: usize) -> Self {
         let raw = u32::try_from(position).ok().and_then(NonZeroU32::new);
         Self(raw.expect("heap holds between 1 and 2^32 - 1 thunks"))
@@ -59,6 +62,18 @@ pub(super) enum Contents {
     State(ThunkState),
     /// Whatever the other thunk holds.
     Indirection(ThunkId),
+}
+
+/// What a collection follows from a thunk it has copied.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Traced {
+    /// Code, in an environment of which it uses these bindings: those of a
+    /// delayed computation, or of a closure's body outside its binder.
+    Code { code: CodeId, environment: ListId, uses: FreeVariables },
+    /// A spine, every argument of which is needed.
+    Spine(ListId),
+    /// Nothing: the thunk is being evaluated, or is the hole.
+    Nothing,
 }
 
 /// A thunk in eight bytes.
@@ -115,10 +130,24 @@ const TAG_NEUTRAL: u32 = 2;
 const TAG_INDIRECTION: u32 = 3;
 /// Left behind by the collector where a thunk used to be.
 const TAG_FORWARDED: u32 = 4;
+/// The thunk is being evaluated: what it stands for is the work in progress
+/// above its update on the stack, and until the update it holds nothing.
+const TAG_EVALUATING: u32 = 5;
+/// What a binding is bound to once no code can look it up: see
+/// [`ThunkId::HOLE`].
+const TAG_HOLE: u32 = 6;
 
 impl Thunk {
     /// Fills slot zero of the heap, which no handle refers to.
     pub(super) const UNUSED: Self = Self { tagged: TAG_FORWARDED, link: 0 };
+
+    /// A thunk being evaluated. It refers to no code and to the empty list,
+    /// so that the collector keeps nothing for it.
+    pub(super) const EVALUATING: Self = Self { tagged: TAG_EVALUATING, link: 0 };
+
+    /// The thunk at [`ThunkId::HOLE`]. It refers to nothing, and nothing
+    /// ever reads it.
+    pub(super) const HOLE: Self = Self { tagged: TAG_HOLE, link: 0 };
 
     pub(super) fn new(state: ThunkState) -> Self {
         let (tagged, link) = pack(state);
@@ -170,7 +199,10 @@ impl Thunk {
                 level: Level::new(payload),
                 spine: Spine::from_list(list),
             }),
-            _ => unreachable!("indirections are resolved and forwarding ends with collection"),
+            _ => unreachable!(
+                "indirections are resolved, a thunk being evaluated is read from its update, \
+                 no code looks up a hole, and forwarding ends with collection"
+            ),
         }
     }
 
@@ -179,21 +211,27 @@ impl Thunk {
         (self.tagged, self.link) = pack(state);
     }
 
-    /// The code this thunk will run or, for a closure, can run. Neutral
-    /// values and indirections refer to no code.
-    pub(super) fn code(self) -> Option<CodeId> {
-        match self.tagged & TAG_MASK {
-            TAG_DELAYED | TAG_CLOSURE => Some(CodeId::from_raw(self.tagged >> TAG_BITS)),
-            _ => None,
-        }
-    }
-
-    /// The environment or spine this thunk refers to. An indirection refers
-    /// to a thunk instead and has none.
-    pub(super) fn list(self) -> Option<ListId> {
-        match self.indirection() {
-            Some(_) => None,
-            None => Some(ListId::from_raw(self.link)),
+    /// What a collection follows from this thunk, which it has copied.
+    pub(super) fn traced(self, reach: &[Reach]) -> Traced {
+        // A collection asks this of every thunk it copies, so the tags are
+        // tested one by one, the commonest first, rather than through a
+        // table of jumps.
+        let tag = self.tagged & TAG_MASK;
+        let list = ListId::from_raw(self.link);
+        if tag == TAG_NEUTRAL {
+            Traced::Spine(list)
+        } else if tag == TAG_DELAYED || tag == TAG_CLOSURE {
+            let code = CodeId::from_raw(self.tagged >> TAG_BITS);
+            let free_variables = reach[code.position()].free_variables;
+            let uses =
+                if tag == TAG_CLOSURE { free_variables.under_binder() } else { free_variables };
+            Traced::Code { code, environment: list, uses }
+        } else {
+            debug_assert!(
+                tag == TAG_EVALUATING || tag == TAG_HOLE,
+                "indirections and forwarding markers are never copied"
+            );
+            Traced::Nothing
         }
     }
 
@@ -283,8 +321,33 @@ mod tests {
         thunk.redirect(ThunkId::new(12));
         assert_eq!(thunk.indirection(), Some(ThunkId::new(12)));
         assert_eq!(thunk.forwarded(), None);
-        assert_eq!(thunk.list(), None);
-        assert_eq!(thunk.code(), None);
+    }
+
+    #[test]
+    fn a_thunk_being_evaluated_refers_to_nothing() {
+        let thunk = Thunk::EVALUATING;
+        assert_eq!(thunk.traced(&[]), Traced::Nothing);
+        assert_eq!(thunk.indirection(), None);
+        assert_eq!(thunk.forwarded(), None);
+    }
+
+    #[test]
+    fn a_collection_follows_what_a_thunk_uses_of_its_list() {
+        let used = FreeVariables::variable(lambda_term::Index::new(2));
+        let reach = [Reach { free_variables: used, computation: false }];
+        let code = CodeId::from_raw(0);
+        let list = ListId::from_raw(7);
+        let environment = Environment::from_list(list);
+        let delayed = Thunk::new(ThunkState::Delayed { code, environment });
+        assert_eq!(delayed.traced(&reach), Traced::Code { code, environment: list, uses: used });
+        let closure = Thunk::new(ThunkState::Evaluated(Value::Closure { body: code, environment }));
+        let outside = FreeVariables::variable(lambda_term::Index::new(1));
+        assert_eq!(closure.traced(&reach), Traced::Code { code, environment: list, uses: outside });
+        let spine = Spine::from_list(list);
+        let neutral =
+            Thunk::new(ThunkState::Evaluated(Value::Neutral { level: Level::new(3), spine }));
+        assert_eq!(neutral.traced(&reach), Traced::Spine(list));
+        assert_eq!(Thunk::HOLE.traced(&reach), Traced::Nothing);
     }
 
     #[test]

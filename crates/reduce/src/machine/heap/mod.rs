@@ -19,6 +19,7 @@ use self::list::{Cell, ListId};
 pub(crate) use self::list::{Environment, Spine};
 use self::thunk::{Contents, NormalForm, Thunk};
 pub(crate) use self::thunk::{TAG_BITS, ThunkId, ThunkState, Value};
+use super::code::FreeVariables;
 
 /// The heap of a machine.
 pub(crate) struct Heap {
@@ -38,6 +39,9 @@ pub(crate) struct Heap {
     spare_thunks: Vec<Thunk>,
     spare_cells: Vec<Cell>,
     spare_normal_forms: Vec<NormalForm>,
+    /// What a collection has demanded of the list from each cell it copied,
+    /// kept from one collection to the next like the spare arenas.
+    spare_demands: Vec<FreeVariables>,
 }
 
 /// What an environment says about a variable.
@@ -60,18 +64,20 @@ pub(crate) struct HeapMark {
 impl Heap {
     pub(crate) fn new() -> Self {
         Self {
-            thunks: vec![Thunk::UNUSED],
+            thunks: vec![Thunk::UNUSED, Thunk::HOLE],
             cells: vec![Cell::EMPTY_LIST],
             normal_forms: Vec::new(),
             spare_thunks: Vec::new(),
             spare_cells: Vec::new(),
             spare_normal_forms: Vec::new(),
+            spare_demands: Vec::new(),
         }
     }
 
-    /// The number of objects allocated and not yet reclaimed.
+    /// The number of objects allocated and not yet reclaimed: all but the
+    /// two thunks and the cell that every heap has.
     pub(crate) fn objects(&self) -> usize {
-        self.thunks.len() + self.cells.len() - 2
+        self.thunks.len() + self.cells.len() - 3
     }
 
     /// Creates a thunk in the given state.
@@ -123,6 +129,21 @@ impl Heap {
                 (resolved, self.state(resolved))
             }
         }
+    }
+
+    /// Marks a resolved thunk whose update is on the stack as being
+    /// evaluated, after which it holds nothing until the update: the code
+    /// and environment it was delayed with have been the evaluation's since
+    /// it started, and what the thunk stands for meanwhile is the work in
+    /// progress above its update.
+    ///
+    /// Nothing can need the thunk's value before the update: its evaluation
+    /// cannot reach it, because what a thunk's code and environment reach
+    /// was all made before the thunk, or by evaluations that start from
+    /// there.
+    pub(crate) fn start_evaluating(&mut self, thunk: ThunkId) {
+        debug_assert_eq!(self.thunks[thunk.position()].indirection(), None, "resolved");
+        self.thunks[thunk.position()] = Thunk::EVALUATING;
     }
 
     /// The state of a resolved thunk.

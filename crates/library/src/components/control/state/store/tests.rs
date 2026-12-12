@@ -288,7 +288,10 @@ fn a_replacement_built_with_a_closed_constructor_keeps_none_of_the_old_store() {
     }
     let [closed, written_in_place] = [&peaks[0], &peaks[1]];
     assert!(closed[1] <= closed[0] + 100 && closed[1] < 600, "closed constructor: {closed:?}");
-    assert!(written_in_place[1] >= 4_000, "written in place: {written_in_place:?}");
+    assert!(
+        written_in_place[1] <= written_in_place[0] + 100 && written_in_place[1] < 600,
+        "written in place: {written_in_place:?}"
+    );
 }
 
 #[test]

@@ -10,9 +10,13 @@
 //!
 //! Code that cannot reach a shared computation is not followed, which keeps
 //! a collection cheap; so the constants only such code mentions are never
-//! found. They are kept regardless: a constant that reaches no computation
-//! holds on to nothing, and its thunk may carry a normal form that took any
-//! number of beta-steps to find.
+//! found. They do not need to be. A constant that reaches no computation
+//! holds on to nothing, and making its thunk again at its next mention
+//! costs no beta-step: it is kept only while something else keeps its
+//! thunk, or while the thunk carries a normal form, which may have taken
+//! any number of beta-steps to find. A constant the program mentions once,
+//! such as a cell of a list written out in it, is dropped once the run has
+//! passed it.
 
 use super::Machine;
 use super::code::{Code, CodeId, GlobalId, GlobalKind, Head, HeadKind, Instruction};
@@ -104,13 +108,14 @@ impl<'machine> GlobalTracer<'machine> {
         Self { code, globals, created, tracing }
     }
 
-    /// Keeps every plain constant that has a thunk.
+    /// Decides which plain constants to keep, once everything else has been
+    /// traced: those whose thunk survives anyway, and those whose thunk
+    /// carries a normal form. The others are forgotten, to be made again,
+    /// for free, if they are mentioned again.
     ///
-    /// No code that mentions only such constants is ever followed, so
-    /// nothing else would keep them; and keeping one costs one thunk,
-    /// because its code has nothing to keep alive in turn. Losing it would
-    /// lose the normal form cached for its thunk, to be computed again,
-    /// beta-step for beta-step, at the next mention after every collection.
+    /// Whether live code mentions a plain constant is not known, because no
+    /// code that mentions only such constants is ever followed, so marks
+    /// left by [`mention`](Self::mention) are overruled here.
     fn keep_plain_constants(&mut self, collection: &mut Collection<'_>) {
         for &global in self.created.iter() {
             self.tracing.visit();
@@ -119,8 +124,14 @@ impl<'machine> GlobalTracer<'machine> {
                     let thunk = self.globals[global.position()]
                         .as_mut()
                         .expect("a global on the list of created ones has a thunk");
-                    collection.thunk(thunk);
-                    self.tracing.mentioned[global.position()] = self.tracing.epoch;
+                    let keep =
+                        collection.kept(*thunk).is_some() || collection.has_normal_form(*thunk);
+                    self.tracing.mentioned[global.position()] = if keep {
+                        collection.thunk(thunk);
+                        self.tracing.epoch
+                    } else {
+                        Epoch::NEVER
+                    };
                 }
                 // Kept if live code mentions them: see `mention`.
                 GlobalKind::ConstantReachingComputation | GlobalKind::SharedComputation => {}
@@ -214,8 +225,8 @@ impl<'machine> GlobalTracer<'machine> {
         self.tracing.visit();
         let body = self.code.global_body(global);
         match (self.code.global_kind(global), &mut self.globals[global.position()]) {
-            // Kept by `keep_plain_constants` if it has a thunk, and its
-            // code leads to nothing that needs keeping.
+            // Decided by `keep_plain_constants`, and its code leads to
+            // nothing that needs keeping.
             (GlobalKind::PlainConstant, _) => {}
             // The collector will report the code of the thunk it keeps:
             // what the computation has still to run, and no longer what it
@@ -264,8 +275,26 @@ impl Machine {
     #[inline(never)]
     fn collect(&mut self, next: CodeId, environment: &mut Environment) {
         self.metrics.peak_heap_objects = self.metrics.peak_heap_objects.max(self.heap.objects());
-        let mut collection = self.heap.collect();
-        collection.environment(environment);
+        // A thunk whose update is on the stack is being evaluated, and still
+        // holds the code and environment it was delayed with. Kept, they
+        // would keep everything they mention for as long as the evaluation
+        // runs, which for the program itself is the whole run. The thunks
+        // are marked here, before anything is traced, rather than when they
+        // are entered: that would cost every evaluation a store, and only a
+        // collection can tell the difference.
+        for frame in &self.stack {
+            match *frame {
+                Frame::Update(thunk) => self.heap.start_evaluating(thunk),
+                Frame::Argument(_)
+                | Frame::SpineArgument(_)
+                | Frame::CacheNormalForm(_)
+                | Frame::Abstraction
+                | Frame::SpineFunction(_) => {}
+            }
+        }
+        let reach = self.code.reach();
+        let mut collection = self.heap.collect(reach);
+        collection.environment(environment, reach[next.position()].free_variables);
         for frame in &mut self.stack {
             match frame {
                 Frame::Argument(thunk)
@@ -281,9 +310,10 @@ impl Machine {
             &mut self.created_globals,
             &mut self.tracing,
         );
-        tracer.keep_plain_constants(&mut collection);
         tracer.follow(next, &mut collection);
-        let live = collection.finish(|code, collection| tracer.follow(code, collection));
+        collection.trace(|code, collection| tracer.follow(code, collection));
+        tracer.keep_plain_constants(&mut collection);
+        let live = collection.finish(|code, collection| tracer.follow(code, collection)).objects;
         tracer.forget_unmentioned();
 
         self.metrics.collections += 1;

@@ -18,7 +18,11 @@
 //!   The normal form is written straight into the term store.
 //!
 //! Both modes keep their pending work on an explicit stack, so the host
-//! stack stays flat, and memory is reclaimed by a copying collector.
+//! stack stays flat, and memory is reclaimed by a copying collector. A
+//! closure or suspended computation refers to every binding in scope where
+//! it was made, but keeps through a collection only those its code can
+//! look up: a value that has been replaced, or a counter a loop has passed
+//! on, is not held by what was made beside it.
 //!
 //! Closed subterms mean the same thing wherever they occur, so the machine
 //! keeps one thunk for each: a closed abstraction is a constant that is never
@@ -26,6 +30,11 @@
 //! (if [`MachineOptions::share_closed_subterms`] is on). Such a shared
 //! computation is kept only for as long as code that can still run refers to
 //! it, so that a finished loop does not hold on to everything it unfolded.
+//! A constant that leads to no computation is kept only while its thunk is
+//! in use or carries the normal form found for it; otherwise its thunk is
+//! made again, at no cost in beta-steps, when it is next mentioned. A list
+//! written out in the program is thus dropped cell by cell as a walk passes
+//! it, like a list the program builds.
 //!
 //! # Guarantees
 //!

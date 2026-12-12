@@ -143,7 +143,7 @@ pub(super) fn laws(statements: &Statements) -> Vec<Growth> {
         negating(
             "loop_repeat_strict (force v0) (64k) (v0 := not v0) in a store of six",
             true,
-            Shape::Bounded { degree: 0, leading: 45..=70 },
+            Shape::Bounded { degree: 0, leading: 30..=55 },
         ),
     ]
 }

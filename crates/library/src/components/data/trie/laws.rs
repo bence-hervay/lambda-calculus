@@ -193,7 +193,7 @@ pub(super) fn laws(tries: &Tries) -> Vec<Growth> {
         memory_law(
             "trie_force and trie_set_strict 45 false, 64k times",
             set_strict,
-            Shape::Bounded { degree: 0, leading: 180..=300 },
+            Shape::Bounded { degree: 0, leading: 70..=115 },
         ),
     ]
 }

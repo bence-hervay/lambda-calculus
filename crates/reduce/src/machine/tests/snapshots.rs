@@ -60,6 +60,36 @@ fn every_intermediate_snapshot_is_a_term_with_the_same_normal_form() {
 }
 
 #[test]
+fn a_thunk_being_evaluated_is_shown_as_its_work_in_progress_wherever_it_is_used() {
+    // The argument is used twice. Its first use evaluates it while the
+    // second waits below on the stack: both show how far it has come.
+    let source = "(λx. x x) ((λa. a) ((λb. b) (λy. y)))";
+    let expected = [
+        source,
+        "(λa. a) ((λb. b) (λy. y)) ((λa. a) ((λb. b) (λy. y)))",
+        "(λb. b) (λy. y) ((λb. b) (λy. y))",
+        "(λy. y) (λy. y)",
+        "λy. y",
+    ];
+    for options in machine_options() {
+        let mut store = TermStore::new();
+        let term = parse(&mut store, source);
+        let mut machine = Machine::new(&store, term, options).unwrap();
+        for (step, &expected) in expected.iter().enumerate() {
+            let snapshot = machine.snapshot(&mut store).unwrap().term;
+            let expected = parse(&mut store, expected);
+            assert_eq!(
+                named::print(&store, snapshot),
+                named::print(&store, expected),
+                "after {step} beta-steps under {options:?}"
+            );
+            let _ = machine.run(&mut store, Fuel::steps(1)).unwrap();
+        }
+        assert_eq!(machine.result(), Some(parse(&mut store, "λy. y")));
+    }
+}
+
+#[test]
 fn taking_a_snapshot_does_not_disturb_the_run() {
     let source = format!("{} {}", church(5), church(2));
     let mut store = TermStore::new();

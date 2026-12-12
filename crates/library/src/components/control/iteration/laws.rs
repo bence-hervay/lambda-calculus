@@ -278,7 +278,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             sizes: 2..=16,
             unit: Unit::PeakSurvivors,
             machine: COLLECTING,
-            shape: Shape::Bounded { degree: 0, leading: 18..=30 },
+            shape: Shape::Bounded { degree: 0, leading: 14..=24 },
         },
         // A loop whose condition reads a countdown every round and whose
         // state also holds a flag that only the end reads: lazily, the flag
@@ -303,7 +303,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
                     library.parse("force_pair force_binary force_boolean").expect("defined");
                 library.store_mut().app_many(while_strict, [force, condition, step, start])
             }),
-            Shape::Bounded { degree: 0, leading: 85..=150 },
+            Shape::Bounded { degree: 0, leading: 55..=125 },
         ),
         // The sum of the indices, which only the end reads: a chain of
         // additions, about sixteen objects a round.
@@ -313,7 +313,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
                 let [bound, add, zero] = summing(library, input);
                 library.store_mut().app_many(range, [bound, add, zero])
             }),
-            Shape::Bounded { degree: 1, leading: 800..=1300 },
+            Shape::Bounded { degree: 1, leading: 460..=900 },
         ),
         // Forced every round, the sum keeps what its bits and the walk over
         // the bits of the bound take: it grows with the number of bits,
@@ -328,7 +328,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
                     let force = library.lookup("force_binary").expect("defined");
                     library.store_mut().app_many(range_strict, [force, bound, add, zero])
                 }),
-                Shape::Bounded { degree: 0, leading: 250..=440 },
+                Shape::Bounded { degree: 0, leading: 150..=320 },
             )
         },
         // The sum of a list of ones, which only the end reads.
@@ -338,7 +338,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
                 let [list, add, zero] = ones(library, input);
                 library.store_mut().app_many(each_binary, [list, add, zero])
             }),
-            Shape::Bounded { degree: 1, leading: 600..=1000 },
+            Shape::Bounded { degree: 1, leading: 320..=570 },
         ),
         // Forced every element: 92 to 103 objects (77 to 85 without closed
         // sharing), and the list made as it is walked keeps nothing behind.
@@ -349,7 +349,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
                 let force = library.lookup("force_binary").expect("defined");
                 library.store_mut().app_many(each_binary_strict, [force, list, add, zero])
             }),
-            Shape::Bounded { degree: 0, leading: 75..=130 },
+            Shape::Bounded { degree: 0, leading: 45..=105 },
         ),
     ]
 }

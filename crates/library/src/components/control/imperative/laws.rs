@@ -193,7 +193,7 @@ pub(super) fn laws(_imperatives: &Imperatives) -> Vec<Growth> {
             "while v0 ≠ 0 { v0 := v0 − 1; v1 := v1 } from 64k, strict",
             keeping,
             Assignment::Strict,
-            bounded(0, 130..=230),
+            bounded(0, 90..=200),
         ),
     ]
 }

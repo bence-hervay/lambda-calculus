@@ -268,7 +268,7 @@ fn lazy_writes_in_a_forced_loop_keep_objects_each_and_strict_writes_keep_none() 
         let machine = MachineOptions { share_closed_subterms, ..COLLECTING };
         let [few, many] = [128, 1024].map(|writes| peak(set, writes, machine));
         let per_write = (many - few) / (1024 - 128);
-        assert!((10..=30).contains(&per_write), "{few} and {many} objects");
+        assert!((5..=16).contains(&per_write), "{few} and {many} objects");
         let [few, many] = [128, 1024].map(|writes| peak(set_strict, writes, machine));
         assert_eq!(few, many);
         assert!(few < 400, "{few} objects");

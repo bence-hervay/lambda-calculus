@@ -93,6 +93,18 @@ fn a_collection_does_not_lose_the_normal_form_of_a_closed_abstraction() {
     // of b mentions it again, with collections in between.
     let source = format!("(λb. b b (b b)) (λc. p (λd. {IDENTITY} d))");
     assert_normalizes(&source, "p (λd. d) (p (λd. d))");
+    // It reaches no computation, so a collection keeps it only for the
+    // normal form its thunk carries.
+    let mut store = TermStore::new();
+    let term = parse(&mut store, &source);
+    let machine = Machine::new(&store, term, MachineOptions::default()).unwrap();
+    let constant = parse(&mut store, &format!("λd. {IDENTITY} d"));
+    let kinds: Vec<_> = (0..machine.code.global_count())
+        .map(crate::machine::code::GlobalId::new)
+        .filter(|&global| machine.code.source(machine.code.global_body(global)) == constant)
+        .map(|global| machine.code.global_kind(global))
+        .collect();
+    assert_eq!(kinds, [crate::machine::code::GlobalKind::PlainConstant]);
     for share_closed_subterms in [true, false] {
         let relaxed =
             MachineOptions { share_closed_subterms, collection: CollectionPolicy::default() };
@@ -101,6 +113,23 @@ fn a_collection_does_not_lose_the_normal_form_of_a_closed_abstraction() {
         assert_eq!(work(&source, relaxed).0, 4);
         assert_eq!(work(&source, stressed), work(&source, relaxed));
     }
+}
+
+#[test]
+fn a_constant_whose_normal_form_was_found_is_kept_when_nothing_else_holds_it() {
+    // λd. I d is read back, with one beta-step, before the second use of b
+    // mentions it again. In between, twenty rounds of work give the
+    // collector every chance to drop it, and nothing but the table of
+    // constants refers to it.
+    let source = format!("(λb. b b ({} {IDENTITY} b b)) (λc. p (λd. {IDENTITY} d))", church(20));
+    assert_normalizes(&source, "p (λd. d) (p (λd. d))");
+    let relaxed = MachineOptions::default();
+    let stressed = MachineOptions { collection: CollectionPolicy::STRESS, ..relaxed };
+    let mut store = TermStore::new();
+    let term = parse(&mut store, &source);
+    let collections = reduced(stressed, &mut store, term, Fuel::UNLIMITED).metrics.collections;
+    assert!(collections > 5, "{collections} collections");
+    assert_eq!(work(&source, stressed), work(&source, relaxed));
 }
 
 #[test]
@@ -194,4 +223,101 @@ fn the_peak_of_the_heap_is_counted_whether_or_not_a_collection_ran() {
     assert!(collected.peak_heap_objects < finished.peak_heap_objects / 4, "{collected:?}");
     assert!((1..=collected.peak_heap_objects).contains(&collected.peak_survivors));
     assert_eq!(collected.beta_steps, finished.beta_steps);
+}
+
+/// A walk to the end of a Scott list, letting go of each cell as it
+/// passes it: `(λs. s s) (λs l. l I (λh t. s s t))`.
+const WALK: &str = "((λs. s s) (λs l. l (λa. a) (λh t. s s t)))";
+
+/// A list of `cells` cells built by the program, `n (cons true) nil` with
+/// `n` a Church numeral.
+fn built_list(cells: u32) -> String {
+    format!("({} (λt n c. c (λa b. a) t) (λn c. n))", church(cells))
+}
+
+/// The most objects that survived a collection while `source` was
+/// normalised, on a machine that collects from 256 objects on.
+fn peak_survivors(source: &str) -> usize {
+    let options = MachineOptions {
+        share_closed_subterms: true,
+        collection: CollectionPolicy { minimum_objects: 256, growth_factor: 2 },
+    };
+    let mut store = TermStore::new();
+    let term = parse(&mut store, source);
+    let reduction = reduced(options, &mut store, term, Fuel::UNLIMITED);
+    assert!(reduction.is_finished(), "{source}");
+    assert!(reduction.metrics.collections > 10, "{:?}", reduction.metrics);
+    reduction.metrics.peak_survivors
+}
+
+#[test]
+fn a_thunk_being_evaluated_keeps_nothing_its_code_mentions() {
+    // The program is closed, so it is one shared thunk, evaluated from the
+    // first step to the last. Its code mentions the list, whose head would
+    // hold every cell the walk has built if the thunk kept its code while
+    // it ran.
+    let short = peak_survivors(&format!("{WALK} {}", built_list(500)));
+    let long = peak_survivors(&format!("{WALK} {}", built_list(4_000)));
+    assert!(long < 32, "{long} objects survived at 4000 cells");
+    assert!(long <= short + 4, "{short} objects survived at 500 cells, {long} at 4000");
+}
+
+/// A list of `cells` cells written out in the program. Each cell is a
+/// closed term, so a constant of its own.
+fn written_list(cells: usize) -> String {
+    let mut list = "(λn c. c (λa b. a) ".repeat(cells);
+    list.push_str("(λn c. n)");
+    list.push_str(&")".repeat(cells));
+    list
+}
+
+#[test]
+fn a_constant_the_run_has_passed_is_not_kept() {
+    // The walk makes a thunk for each cell it comes to, and lets go of it
+    // when it moves on. Nothing about the cell is worth keeping: it is
+    // made again, for free, if it is ever mentioned again.
+    let short = peak_survivors(&format!("{WALK} {}", written_list(500)));
+    let long = peak_survivors(&format!("{WALK} {}", written_list(4_000)));
+    assert!(long < 32, "{long} objects survived at 4000 cells");
+    assert!(long <= short + 4, "{short} objects survived at 500 cells, {long} at 4000");
+}
+
+#[test]
+fn a_closure_keeps_only_the_bindings_its_code_can_look_up() {
+    // A loop over a Scott numeral that the program builds. Inside the loop
+    // the numeral it started from is still in scope, as `n` outside the
+    // loop's own counter, but no code mentions it after the start. Every
+    // closure the body makes is made in that scope, and the numeral's
+    // first cell holds every cell built after it.
+    let counting = |rounds| {
+        format!(
+            "(λforce n f. (λs. s s) (λs n x. n x (λp. (λy. force y (s s p y)) (f x))) n) \
+             (λv k. v k k) ({} (λp z s. s p) (λz s. z)) (λp. p (λa b. b) (λa b. a)) (λa b. a)",
+            church(rounds)
+        )
+    };
+    let short = peak_survivors(&counting(1_000));
+    let long = peak_survivors(&counting(8_000));
+    assert!(long < 40, "{long} objects survived at 8000 rounds");
+    assert!(long <= short + 4, "{short} objects survived at 1000 rounds, {long} at 8000");
+}
+
+#[test]
+fn a_record_written_out_in_place_keeps_nothing_of_the_one_it_replaces() {
+    // `set t x = t (λv0 v1 v2 v3 f. f x v1 v2 v3)` sets the first field of
+    // a record of four. The new record is made where the old one, `t`, and
+    // its old first field are in scope, though it mentions neither. Run
+    // strictly, each record would otherwise hold the one before it.
+    let set = "(λt x. t (λv0 v1 v2 v3 f. f x v1 v2 v3))";
+    let not = "(λp. p (λa b. b) (λa b. a))";
+    let flip_first = format!("(λt. {set} t (t (λv0 v1 v2 v3. {not} v0)))");
+    let force_first = "(λt k. t (λv0 v1 v2 v3. v0 k k))";
+    let repeat_strict = "(λforce n f. n (λcontinue x. force x (continue (f x))) (λx. x))";
+    let start = "(λf. f (λa b. a) (λa b. a) (λa b. a) (λa b. a))";
+    let flipping =
+        |rounds| format!("{repeat_strict} {force_first} {} {flip_first} {start}", church(rounds));
+    let short = peak_survivors(&flipping(1_000));
+    let long = peak_survivors(&flipping(8_000));
+    assert!(long < 48, "{long} objects survived at 8000 rounds");
+    assert!(long <= short + 4, "{short} objects survived at 1000 rounds, {long} at 8000");
 }
