@@ -1,0 +1,260 @@
+//! The integer operations against the library's native integers, the
+//! tables against their formulas, and the integer pass against the float
+//! pass it approximates.
+
+use lambda_library::Integer;
+
+use super::*;
+use crate::model::{
+    Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Shape, Sizes, Token,
+};
+use crate::sampling::SplitMix64;
+
+#[test]
+fn the_rounding_shift_is_the_librarys() {
+    let mut generator = SplitMix64::new(7);
+    let mut values: Vec<i128> = (-40..=40).collect();
+    values.extend((0..200).map(|_| i128::from(generator.next_u64() as i64 >> 3)));
+    for value in values {
+        for shift in 0..12 {
+            let library = Integer::from(value as i64).shift_right_rounded(u64::from(shift));
+            assert_eq!(
+                Integer::from(round_shift(value, shift) as i64),
+                library,
+                "{value} >> {shift}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_reciprocal_is_the_librarys_rounded_quotient() {
+    for divisor in (1..300).chain([1 << 15, (1 << 20) + 3, 999_999]) {
+        for bits in [0, 1, 8, 16, 30] {
+            let library =
+                Integer::from(1_i64 << bits).divide_rounded(&Integer::from(divisor as i64));
+            assert_eq!(Some(Integer::from(reciprocal(divisor, bits) as i64)), library);
+        }
+    }
+    assert_eq!(reciprocal(0, 16), 0);
+}
+
+#[test]
+fn the_square_root_is_the_floor_of_the_root() {
+    for value in (0..2_000_u128).chain([u128::MAX, u128::MAX - 1, 1 << 100, (1 << 100) - 1]) {
+        let root = square_root(value);
+        assert!(root * root <= value, "{value}");
+        assert!((root + 1).checked_mul(root + 1).is_none_or(|square| square > value), "{value}");
+    }
+    let mut generator = SplitMix64::new(3);
+    for _ in 0..1_000 {
+        let value = u128::from(generator.next_u64()) << (generator.next_u64() % 60);
+        let root = square_root(value);
+        assert!(root * root <= value && (root + 1) * (root + 1) > value, "{value}");
+    }
+}
+
+#[test]
+fn a_multiplier_has_exactly_its_bits_and_is_the_nearest() {
+    for factor in [1e-9, 0.001, 0.37, 0.5, 1.0, 1.5, 3.999_999, 234.5] {
+        for bits in [8, 12, 16] {
+            let multiplier = Multiplier::of(factor, bits);
+            assert_eq!(64 - multiplier.multiplier.leading_zeros(), bits, "{factor} at {bits}");
+            let error = (multiplier.factor() - factor).abs() / factor;
+            assert!(error <= 2_f64.powi(-(bits as i32)), "{factor} at {bits}: {error}");
+        }
+    }
+    assert_eq!(Multiplier::of(0.0, 16), Multiplier { multiplier: 0, shift: 0 });
+    // A factor too large for sixteen bits at shift zero keeps all of them.
+    assert_eq!(Multiplier::of(70_000.4, 16), Multiplier { multiplier: 70_000, shift: 0 });
+    assert_eq!(rescale(10, Multiplier { multiplier: 3, shift: 2 }), 8, "30 / 4 = 7.5 → 8");
+}
+
+#[test]
+fn a_row_is_quantised_by_its_own_step() {
+    let matrix = FloatMatrix::new(3, 3, vec![0.5, -1.0, 0.25, 0.0, 0.0, 0.0, 3.0, 0.1, -1.4])
+        .expect("3 × 3");
+    let ternary = IntegerMatrix::quantise(
+        &matrix,
+        matrix::Quantisation { columns: None, bits: 2, factor: 1.0, multiplier_bits: 16 },
+    );
+    assert_eq!(ternary.row(0), [1, -1, 0], "0.5 is half a step, rounded away from zero");
+    assert_eq!(ternary.row(1), [0, 0, 0]);
+    assert_eq!(ternary.multiplier(1), Multiplier::default());
+    assert_eq!(ternary.row(2), [1, 0, 0]);
+    let wide = IntegerMatrix::quantise(
+        &matrix,
+        matrix::Quantisation {
+            columns: Some(&[1.0, 2.0, 1.0]),
+            bits: 8,
+            factor: 1.0,
+            multiplier_bits: 16,
+        },
+    );
+    assert_eq!(wide.row(0), [32, -127, 16]);
+    assert!((wide.multiplier(0).factor() - 2.0 / 127.0).abs() < 1e-6);
+    let mut output = [0; 3];
+    wide.apply(&[127, 0, 0], &mut output, Quantity::Query).expect("small");
+    assert_eq!(output[0], 64, "row 0 · (127, 0, 0) = 32 · 127 at a step of 2/127");
+}
+
+#[test]
+fn the_power_table_halves_every_two_to_the_exponent() {
+    let table = PowerTable::new(Fraction(4), Fraction(10));
+    assert_eq!(table.get(0), 1 << 10);
+    assert_eq!(table.get(16), 1 << 9);
+    assert_eq!(table.get(32), 1 << 8);
+    assert_eq!(table.get(8), (1024.0 * 0.5_f64.sqrt()).round() as i64);
+    assert_eq!(table.len(), 11 * 16 + 2);
+    assert_eq!(table.get(11 * 16), 1, "2^(10 − 11) is a half, rounded away from zero");
+    assert_eq!(table.get(11 * 16 + 1), 0);
+    assert_eq!(table.get(u64::MAX), 0);
+    assert!((1..table.len()).all(|d| table.get(d as u64) <= table.get(d as u64 - 1)));
+}
+
+#[test]
+fn the_gate_table_is_silu_inside_and_its_limits_outside() {
+    let table = GateTable::new(Fraction(8));
+    let silu = |g: i64| {
+        let x = g as f64 / 256.0;
+        (256.0 * x / (1.0 + (-x).exp())).round() as i64
+    };
+    for g in [-4096, -4095, -300, -1, 0, 1, 77, 256, 4095] {
+        assert_eq!(table.get(g), silu(g), "{g}");
+    }
+    assert_eq!((table.get(-4097), table.get(-1 << 40)), (0, 0));
+    assert_eq!((table.get(4096), table.get(1 << 40)), (4096, 1 << 40));
+    // The formula agrees at the edges, so the limits change nothing.
+    assert_eq!((silu(-4097), silu(4096)), (0, 4096));
+}
+
+#[test]
+fn a_rotary_row_is_the_rounded_cosine_and_sine() {
+    assert_eq!(rotary_row(0, 2, 10_000.0, Fraction(14)), [(1 << 14, 0), (1 << 14, 0)]);
+    let row = rotary_row(3, 2, 10_000.0, Fraction(14));
+    let one = 16_384.0_f64;
+    assert_eq!(row[0], ((one * 3_f64.cos()).round() as i64, (one * 3_f64.sin()).round() as i64));
+    let angle = 3.0 / 100.0;
+    assert_eq!(
+        row[1],
+        ((one * f64::cos(angle)).round() as i64, (one * f64::sin(angle)).round() as i64)
+    );
+}
+
+/// A random model of a small shape with weights of about the size trained
+/// ones have.
+fn random_model(seed: u64) -> FloatModel {
+    let shape = Shape::new(Sizes {
+        width: 16,
+        hidden: 24,
+        layers: 2,
+        heads: 4,
+        key_value_heads: 2,
+        vocabulary: 20,
+        context: 12,
+    })
+    .expect("fits");
+    let mut generator = SplitMix64::new(seed);
+    let mut draw = |rows: usize, columns: usize, size: f64| {
+        let entries = (0..rows * columns)
+            .map(|_| ((generator.next_unit() * 2.0 - 1.0) * size) as f32)
+            .collect();
+        FloatMatrix::new(rows, columns, entries).expect("rows × columns")
+    };
+    let layers = (0..2)
+        .map(|_| LayerWeights {
+            attention_norm: draw(1, 16, 1.0).entries().iter().map(|x| 1.0 + x / 2.0).collect(),
+            query: draw(16, 16, 0.5),
+            key: draw(8, 16, 0.5),
+            value: draw(8, 16, 0.5),
+            output: draw(16, 16, 0.3),
+            feed_forward_norm: draw(1, 16, 1.0).entries().iter().map(|x| 1.0 + x / 2.0).collect(),
+            gate: draw(24, 16, 0.4),
+            up: draw(24, 16, 0.4),
+            down: draw(16, 24, 0.3),
+        })
+        .collect();
+    let weights = FloatWeights {
+        embedding: draw(20, 16, 1.0),
+        layers,
+        final_norm: vec![1.0; 16],
+        classifier: Classifier::Tied,
+    };
+    FloatModel::new(shape, Constants::LLAMA, weights).expect("weights that fit")
+}
+
+#[test]
+fn the_integer_pass_follows_the_float_pass_closely_at_wide_widths() {
+    let model = random_model(11);
+    let wide = QuantiseOptions {
+        weight_bits: 16,
+        classifier_bits: 16,
+        multiplier_bits: 24,
+        residual: Fraction(20),
+        normalised: Fraction(20),
+        norm_reciprocal_bits: 50,
+        query: Fraction(16),
+        key: Fraction(16),
+        value: Fraction(20),
+        rotary: Fraction(24),
+        exponent: Fraction(16),
+        power: Fraction(24),
+        attention_reciprocal_bits: 24,
+        attended: Fraction(20),
+        gate: Fraction(16),
+        up: Fraction(20),
+        hidden: Fraction(20),
+        logits: Fraction(20),
+    };
+    let integer = IntegerModel::quantise(&model, wide).expect("fits");
+    let mut float_forward = crate::FloatForward::new(&model);
+    let mut integer_forward = IntegerForward::new(&integer);
+    for token in [1, 5, 19, 0, 7, 7, 3, 12, 2, 9, 4, 18] {
+        let expected = float_forward.step(Token(token)).expect("in range").to_vec();
+        let found = integer_forward.step(Token(token)).expect("in range");
+        for (e, f) in expected.iter().zip(found) {
+            let f = *f as f64 / 2_f64.powi(20);
+            assert!(
+                (f64::from(*e) - f).abs() < 2e-3 * (1.0 + f64::from(e.abs())),
+                "{e} against {f}"
+            );
+        }
+    }
+    assert_eq!(
+        integer_forward.step(Token(0)).map(<[i64]>::to_vec),
+        Err(IntegerError::ContextFull { context: 12 })
+    );
+}
+
+#[test]
+fn a_step_past_the_vocabulary_changes_nothing_and_a_reset_starts_again() {
+    let model = random_model(5);
+    let integer = IntegerModel::quantise(&model, QuantiseOptions::DEFAULT).expect("fits");
+    let mut forward = IntegerForward::new(&integer);
+    assert_eq!(
+        forward.step(Token(20)).map(<[i64]>::to_vec),
+        Err(IntegerError::TokenOutOfRange { token: Token(20), vocabulary: 20 })
+    );
+    let first = forward.step(Token(3)).expect("in range").to_vec();
+    forward.step(Token(4)).expect("in range");
+    forward.reset();
+    assert_eq!(forward.step(Token(3)).expect("in range"), first);
+    assert!(forward.magnitudes().bits(Quantity::Residual) > 0);
+}
+
+#[test]
+fn a_quantity_too_large_for_the_native_pass_is_refused_by_name() {
+    let model = random_model(5);
+    let huge = QuantiseOptions { residual: Fraction(64), ..QuantiseOptions::DEFAULT };
+    assert_eq!(
+        IntegerModel::quantise(&model, huge),
+        Err(IntegerError::TooLarge { quantity: Quantity::Residual })
+    );
+    // Values that outgrow an i64 as the pass makes them.
+    let wide = QuantiseOptions { value: Fraction(62), ..QuantiseOptions::DEFAULT };
+    let integer = IntegerModel::quantise(&model, wide).expect("an embedding within an i64");
+    assert_eq!(
+        IntegerForward::new(&integer).step(Token(1)).map(<[i64]>::to_vec),
+        Err(IntegerError::TooLarge { quantity: Quantity::Value })
+    );
+}

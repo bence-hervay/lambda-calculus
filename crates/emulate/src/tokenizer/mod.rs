@@ -11,6 +11,11 @@
 //! bytes, and groups a stray continuation byte by itself, which a `&str`
 //! cannot hold. Two pieces that are the same bytes are one piece to the
 //! encoder, the first token's; llama2.c's binary search finds either.
+//!
+//! This is a prototype. The tokenizer belongs to the control family of
+//! `lambda-library`, whose native `encode` and `decode` are the
+//! specification; when they land, this module gives way to them, built
+//! from the vocabulary [`llama2c`](crate::llama2c) reads.
 
 mod decode;
 mod encode;

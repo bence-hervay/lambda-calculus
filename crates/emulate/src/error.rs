@@ -3,6 +3,7 @@
 use std::fmt;
 
 use crate::float::ForwardError;
+use crate::integer::IntegerError;
 use crate::llama2c::{CheckpointError, TokenizerError};
 use crate::tokenizer::{EncodeError, TokenOutOfRange};
 use crate::validation::{DifferentVocabularies, LogitsFileError};
@@ -21,6 +22,8 @@ pub enum Error {
     Decode(TokenOutOfRange),
     /// A forward pass cannot take a step.
     Forward(ForwardError),
+    /// An integer forward pass cannot take a step.
+    Integer(IntegerError),
     /// A file of logits is malformed.
     LogitsFile(LogitsFileError),
     /// Two files of logits cannot be compared.
@@ -35,6 +38,7 @@ impl fmt::Display for Error {
             Self::Encode(error) => error.fmt(formatter),
             Self::Decode(error) => error.fmt(formatter),
             Self::Forward(error) => error.fmt(formatter),
+            Self::Integer(error) => error.fmt(formatter),
             Self::LogitsFile(error) => error.fmt(formatter),
             Self::DifferentVocabularies(error) => error.fmt(formatter),
         }
@@ -62,6 +66,7 @@ from_stage! {
     Encode(EncodeError),
     Decode(TokenOutOfRange),
     Forward(ForwardError),
+    Integer(IntegerError),
     LogitsFile(LogitsFileError),
     DifferentVocabularies(DifferentVocabularies),
 }

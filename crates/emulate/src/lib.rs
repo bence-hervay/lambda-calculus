@@ -17,10 +17,12 @@
 //!
 //! | module         | what it is for                                                        |
 //! |----------------|-----------------------------------------------------------------------|
+//! | [`agreement`]  | teacher forcing: how closely an integer model follows the float one   |
 //! | [`model`]      | a Llama-style model: [`Shape`], [`Token`], [`Position`], weights in `f32` |
 //! | [`llama2c`]    | llama2.c's checkpoint and tokenizer files, read and written           |
 //! | [`tokenizer`]  | sentencepiece's byte-pair encoding as llama2.c runs it                |
 //! | [`float`]      | the forward pass in `f32`, one position at a time                     |
+//! | [`integer`]    | the model defined in integers: what the terms compute                 |
 //! | [`sampling`]   | choosing the next token, greedily or at a temperature                 |
 //! | [`validation`] | files of logits from a reference implementation, and comparing them   |
 //! | [`Error`]      | the union of the errors of all stages                                 |
@@ -49,8 +51,10 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+pub mod agreement;
 mod error;
 pub mod float;
+pub mod integer;
 pub mod llama2c;
 pub mod model;
 pub mod sampling;

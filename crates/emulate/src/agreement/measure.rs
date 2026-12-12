@@ -1,0 +1,140 @@
+//! How far an integer model's distributions are from the float model's,
+//! position by position on given text.
+
+use std::fmt;
+
+use crate::Error;
+use crate::float::FloatForward;
+use crate::integer::{IntegerForward, IntegerModel, Magnitudes};
+use crate::model::{FloatModel, Token};
+
+/// What teacher forcing on some text found: both models are fed the same
+/// tokens, and at every position their distributions over the next token
+/// are compared.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Agreement {
+    /// Positions compared.
+    pub positions: u64,
+    /// Positions where both models' greatest score is at the same token.
+    pub same_choice: u64,
+    /// The sum over positions of the Kullback-Leibler divergence of the
+    /// integer model's distribution from the float model's, in nats.
+    pub divergence: f64,
+    /// The largest divergence at one position.
+    pub largest_divergence: f64,
+    /// The sum of the float model's negative log-likelihood of the token
+    /// that follows, where one does.
+    pub float_loss: f64,
+    /// The same for the integer model.
+    pub integer_loss: f64,
+    /// Positions with a following token.
+    pub predicted: u64,
+    /// The largest magnitude of every quantity of the integer pass.
+    pub magnitudes: Magnitudes,
+}
+
+impl Agreement {
+    /// The fraction of positions with the same greatest token.
+    #[must_use]
+    pub fn same_choice_rate(&self) -> f64 {
+        self.same_choice as f64 / self.positions.max(1) as f64
+    }
+
+    /// The mean divergence a position, in nats.
+    #[must_use]
+    pub fn mean_divergence(&self) -> f64 {
+        self.divergence / self.positions.max(1) as f64
+    }
+
+    /// The two models' mean losses a predicted token, in nats.
+    #[must_use]
+    pub fn mean_losses(&self) -> (f64, f64) {
+        let count = self.predicted.max(1) as f64;
+        (self.float_loss / count, self.integer_loss / count)
+    }
+}
+
+impl fmt::Display for Agreement {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (float, integer) = self.mean_losses();
+        write!(
+            formatter,
+            "{} positions: the same choice at {:.2} %, divergence {:.5} nats a position \
+             (largest {:.3}), loss {float:.4} → {integer:.4} nats a token",
+            self.positions,
+            100.0 * self.same_choice_rate(),
+            self.mean_divergence(),
+            self.largest_divergence,
+        )
+    }
+}
+
+/// The log-probabilities of `scores` divided by `2^fraction`, in `f64`.
+fn log_probabilities(scores: impl Iterator<Item = f64>, into: &mut Vec<f64>) {
+    into.clear();
+    into.extend(scores);
+    let greatest = into.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let total: f64 = into.iter().map(|score| (score - greatest).exp()).sum();
+    let normaliser = greatest + total.ln();
+    for score in into.iter_mut() {
+        *score -= normaliser;
+    }
+}
+
+/// The first position of the greatest of `scores`.
+fn first_greatest<T: PartialOrd + Copy>(scores: &[T]) -> usize {
+    let mut best = 0;
+    for (position, score) in scores.iter().enumerate() {
+        if *score > scores[best] {
+            best = position;
+        }
+    }
+    best
+}
+
+/// Feeds every sequence to both models and compares them at every
+/// position.
+///
+/// # Errors
+///
+/// Fails if a sequence has a token past the vocabulary or more tokens
+/// than the context, or if the integer pass outgrows its integers.
+pub fn teacher_forced(
+    float: &FloatModel,
+    integer: &IntegerModel,
+    sequences: &[Vec<Token>],
+) -> Result<Agreement, Error> {
+    let mut agreement = Agreement::default();
+    let mut float_forward = FloatForward::new(float);
+    let mut integer_forward = IntegerForward::new(integer);
+    let unit = 2_f64.powi(integer.options().logits.0 as i32);
+    let (mut expected, mut found) = (Vec::new(), Vec::new());
+    for sequence in sequences {
+        float_forward.reset();
+        integer_forward.reset();
+        for (position, &token) in sequence.iter().enumerate() {
+            let float_scores = float_forward.step(token)?;
+            let integer_scores = integer_forward.step(token)?;
+            agreement.positions += 1;
+            if first_greatest(float_scores) == first_greatest(integer_scores) {
+                agreement.same_choice += 1;
+            }
+            log_probabilities(float_scores.iter().map(|&score| f64::from(score)), &mut expected);
+            log_probabilities(integer_scores.iter().map(|&score| score as f64 / unit), &mut found);
+            let divergence: f64 = expected
+                .iter()
+                .zip(&found)
+                .map(|(&p, &q)| if p == f64::NEG_INFINITY { 0.0 } else { p.exp() * (p - q) })
+                .sum();
+            agreement.divergence += divergence;
+            agreement.largest_divergence = agreement.largest_divergence.max(divergence);
+            if let Some(next) = sequence.get(position + 1) {
+                agreement.predicted += 1;
+                agreement.float_loss -= expected[next.index()];
+                agreement.integer_loss -= found[next.index()];
+            }
+        }
+    }
+    agreement.magnitudes = *integer_forward.magnitudes();
+    Ok(agreement)
+}
