@@ -1,36 +1,79 @@
 -- Arithmetic on floats: the sum, the difference and the product, each
 -- rounded to the nearest number of the format, a tie to the even
--- significand. The numbers are those of float/format.
+-- significand. The numbers are those of float/formats.
+--
+-- A significand is a binary numeral, least significant bit first, so an
+-- operation finds where its exact result begins only by walking it. Each
+-- format therefore builds, once, walkers of its precision unrolled into a
+-- chain of closures (from the Church numeral p), which look at a bit in
+-- four beta-steps: a sum walks its exact result once against such a
+-- walker, and a product, whose length is known to within a bit, drops its
+-- low half with one and looks at the rest with another.
+
+-- A zero bit in front of a numeral other than zero.
+_zero_bit = λn e z o. z n
+
+-- A walker of n bits: walker m is λshort long. long (m without its lowest
+-- n bits) if m has at least n bits, and λshort long. short c if it has
+-- n − c, c > 0, with c a Church numeral.
+_float_walker = λn. first (n (λinner. inner (λwalk count.
+    (λmore. pair (λm. m (λshort long. short more) walk walk) more) (church_successor count)))
+  (pair (λm short long. long m) church_zero))
+
+-- A dropper of n bits: dropper m is pair (m without its lowest n bits)
+-- (whether one of them was a one). The bits choose between two chains of
+-- closures, one that has seen only zeros and one that has seen a one.
+_float_dropper = λn. first (n (λinner. inner (λclean dirty.
+    pair (λm. m (pair binary_zero false) clean dirty) (λm. m (pair binary_zero true) dirty dirty)))
+  (pair (λm. pair m false) (λm. pair m true)))
+
+-- k (the Church numeral d) for a numeral d of at most n bits (n a Church
+-- numeral), and other for a longer one.
+_float_bounded = λn. n (λinner d k other.
+    d (k church_zero)
+      (λr. inner r (λc. k (church_double c)) other)
+      (λr. inner r (λc. k (church_successor (church_double c))) other))
+  (λd k other. d (k church_zero) (λr. other) (λr. other))
 
 -- What a format's operations need of it, worked out from its precision p
--- and exponent width w once for each operation it is given to, and handed
--- to k:
+-- and exponent width w once for each operation it is given to:
 --
 --   bp      the precision, as a binary numeral
---   emax    the largest exponent, 2^w − 3
+--   emax    the largest exponent, 2^w − 3, and emax1 one more
 --   offset  what the exponents of a product lose, 2^(w−1) + p − 3: the
---           unit of a product of m · 2^(e − L) and n · 2^(f − L) is at
---           e + f − offset
+--           unit of the exact product of m · 2^(e − L) and n · 2^(f − L)
+--           is at e + f − offset
+--   lead    2^(w−1) − 2, offset less p − 1: the exponent of a product
+--           whose significand has the bits of the exact product's top p
 --   top     2^p, one past the largest significand
 --   half    2^(p−1), the smallest significand of full precision
---   reach   p + 2: an operand whose exponent is this much below the
---           other's is too small to change the other's rounding
+--   walker  a walker of p bits
+--   dropper a dropper of p − 2 bits
+--   bounded a bounded conversion for differences of exponents of as
+--           many bits as p + 2 has: past p + 2, an operand is too small
+--           to change the other's rounding
 _float_constants = λformat k. format (λp w.
   (λbp two_w top three.
-     k bp
-       (binary_subtract two_w three)
-       (binary_subtract (binary_add (binary_halve two_w) bp) three)
-       top
-       (binary_halve top)
-       (binary_successor (binary_successor bp)))
+     (λemax offset.
+        k bp emax (binary_successor emax) offset
+          (binary_subtract offset (binary_predecessor bp))
+          top (binary_halve top)
+          (_float_walker p)
+          (_float_dropper (church_predecessor (church_predecessor p)))
+          (_float_bounded (binary_to_church (binary_bit_length (binary_successor (binary_successor bp))))))
+     (binary_subtract two_w three)
+     (binary_subtract (binary_add (binary_halve two_w) bp) three))
   (binary_from_church p)
   (binary_shift_left binary_one w)
   (binary_shift_left binary_one p)
   (binary_double_plus_one binary_one))
 
--- m without its lowest c bits, rounded to the nearest and a tie to even,
--- for a Church numeral c of at least one: r is the last bit dropped and s
--- whether one was dropped before it.
+-- The general rounding, for whatever the fast paths leave: ±m · 2^(E − L)
+-- for a numeral m other than zero and an integer E, the exponent of m's
+-- unit, which may be below zero. The result has the exponent
+-- T = E + (bits of m) − p if that is not below zero, and zero otherwise,
+-- and m is shifted by the difference to it, to the right with rounding or
+-- to the left.
 _float_drop_step = λnext m r s.
   m (next binary_zero false (or r s))
     (λrest. next rest false (or r s))
@@ -38,19 +81,11 @@ _float_drop_step = λnext m r s.
 _float_drop_last = λq r s. r (or s (binary_is_odd q) (binary_successor q) q) q
 _float_shift_right_nearest = λc m. c _float_drop_step _float_drop_last m false false
 
--- A rounded significand q at the exponent e: zero, the next power of two
--- if rounding carried out of the precision, or an infinity past the
--- largest exponent.
 _float_checked = λemax s e q. binary_less emax e (_float_infinite s) (_float_finite s e q)
 _float_finish = λemax top half s e q.
   binary_is_zero q (_float_zero s)
     (binary_equal q top (_float_checked emax s (binary_successor e) half) (_float_checked emax s e q))
 
--- ±m · 2^(E − L) rounded, for a numeral m other than zero and an integer E
--- (the exponent of m's unit, which may be below zero). The result has the
--- exponent T = E + (bits of m) − p if that is not below zero, and the
--- exponent zero otherwise; m is shifted by the difference to that
--- exponent, to the right with rounding or to the left.
 _float_round = λbp emax top half s m E.
   (λT. (λTc. (λk. _float_finish emax top half s (integer_magnitude Tc)
                     (k m
@@ -60,44 +95,94 @@ _float_round = λbp emax top half s m E.
        (integer_positive_part T))
   (integer_add E (integer_difference (binary_bit_length m) bp))
 
--- ±m ± n at the exponent E, for the signs s and t: m is the operand with
--- the greater exponent, shifted to the exponent of the other.
-_float_combine = λround s m t n E.
+-- The kept bits a of a result at the exponent e, rounded by the last bit
+-- dropped, r, and whether one was dropped before it, s: up if r is a one
+-- and s or a's lowest bit is. Rounding up all ones gives 2^p, which is
+-- 2^(p−1) at the next exponent. check sees to the largest exponent.
+_float_kept = λtop half check sign a e r s.
+  (λq. binary_equal q top (check sign (binary_successor e) half) (check sign e q))
+  (r (or s (binary_is_odd a) (binary_successor a) a) a)
+
+-- The exact sum m at the exponent e of its unit, rounded. Walking m
+-- against the walker finds its length: with p bits or more, the bits past
+-- the first p are walked in step with m, each dropping a bit of m and
+-- adding one to the exponent; with fewer, m is shifted up to p bits, but
+-- not to an exponent below zero.
+_float_lockstep = λkept. fix (λself a b e r s.
+  b (kept a e r s)
+    (λbb. a float_nan
+            (λaa. self aa bb (binary_successor e) false (or r s))
+            (λaa. self aa bb (binary_successor e) true (or r s)))
+    (λbb. a float_nan
+            (λaa. self aa bb (binary_successor e) false (or r s))
+            (λaa. self aa bb (binary_successor e) true (or r s))))
+_float_normalize = λsign m e short.
+  short (λstate. state (λq f. binary_is_zero f state (pair (_zero_bit q) (binary_predecessor f))))
+        (pair m e)
+        (λq f. _float_finite sign f q)
+_float_sum = λwalker kept sign m e.
+  walker m (_float_normalize sign m e) (λb. _float_lockstep (kept sign) m b e false false)
+
+-- ±m ± n at the exponent e of their units, for the signs s and t: m is
+-- the operand of the greater exponent, shifted to the other's.
+_float_combine = λsum s m t n e.
   xor s t
-    (integer_difference m n (_float_zero false)
-       (λd. round s d (integer_from_natural E))
-       (λd. round t d (integer_from_natural E)))
-    (round s (binary_add m n) (integer_from_natural E))
+    (integer_difference m n float_zero (λd. sum s d e) (λd. sum t d e))
+    (sum s (binary_add m n) e)
 
--- The sum of two finite numbers other than zero. The operand of the
--- greater exponent is shifted onto the other's, unless the other is out of
--- its reach and the sum rounds to it.
-_float_add_finite = λround reach x y s e m t f n.
+_float_add_finite = λsum bounded x y s e m t f n.
   integer_difference e f
-    (_float_combine round s m t n e)
-    (λd. binary_less d reach (_float_combine round s (binary_shift_left m (binary_to_church d)) t n f) x)
-    (λd. binary_less d reach (_float_combine round t (binary_shift_left n (binary_to_church d)) s m e) y)
+    (_float_combine sum s m t n e)
+    (λd. bounded d (λc. _float_combine sum s (c _zero_bit m) t n f) x)
+    (λd. bounded d (λc. _float_combine sum t (c _zero_bit n) s m e) y)
 
-float_add = λformat. _float_constants format (λbp emax offset top half reach.
-  (λround x y.
-    x (λs. y (λt. _float_zero (and s t)) (λt f n. y) (λt. y) float_nan)
-      (λs e m. y (λt. x) (λt f n. _float_add_finite round reach x y s e m t f n) (λt. y) float_nan)
-      (λs. y (λt. x) (λt f n. x) (λt. xor s t float_nan x) float_nan)
-      float_nan)
-  (_float_round bp emax top half))
+float_add = λformat. _float_constants format
+  (λbp emax emax1 offset lead top half walker dropper bounded.
+    (λsum x y.
+      x (λs. y (λt. _float_zero (and s t)) (λt f n. y) (λt. y) float_nan)
+        (λs e m. y (λt. x) (λt f n. _float_add_finite sum bounded x y s e m t f n) (λt. y) float_nan)
+        (λs. y (λt. x) (λt f n. x) (λt. xor s t float_nan x) float_nan)
+        float_nan)
+    (_float_sum walker
+       (_float_kept top half (λsign e q. binary_equal e emax1 (_float_infinite sign) (_float_finite sign e q)))))
 
 float_subtract = λformat. (λadd x y. add x (float_negate y)) (float_add format)
 
-float_multiply = λformat. _float_constants format (λbp emax offset top half reach.
-  (λround x y.
-    x (λs. y (λt. _float_zero (xor s t)) (λt f n. _float_zero (xor s t)) (λt. float_nan) float_nan)
-      (λs e m. y (λt. _float_zero (xor s t))
-                 (λt f n. round (xor s t) (binary_multiply m n) (integer_difference (binary_add e f) offset))
-                 (λt. _float_infinite (xor s t))
-                 float_nan)
-      (λs. y (λt. float_nan) (λt f n. _float_infinite (xor s t)) (λt. _float_infinite (xor s t)) float_nan)
-      float_nan)
-  (_float_round bp emax top half))
+-- The product of two significands of p bits has 2p − 1 or 2p. The lowest
+-- p − 2 are dropped, the next is the round bit, and the rest has p bits,
+-- or p + 1 and one more to drop. Its exponent is e + f − lead, or one more.
+_float_product_rest = λwalker kept sign d r g s.
+  walker r (λc. float_nan) (λb. b
+    (kept sign r d g s)
+    (λbb. r float_nan (λq. kept sign q (binary_successor d) false (or g s))
+                      (λq. kept sign q (binary_successor d) true (or g s)))
+    (λbb. r float_nan (λq. kept sign q (binary_successor d) false (or g s))
+                      (λq. kept sign q (binary_successor d) true (or g s))))
+_float_product = λwalker dropper kept sign d m.
+  dropper m (λrest s. rest float_nan
+    (λr. _float_product_rest walker kept sign d r false s)
+    (λr. _float_product_rest walker kept sign d r true s))
+
+_float_multiply_finite = λround product lead offset s e m t f n.
+  (λsign mn ef.
+    (λslow. binary_is_zero e slow (binary_is_zero f slow
+      (integer_difference ef lead (product sign binary_zero mn) (λd. product sign d mn) (λd. slow))))
+    (round sign mn (integer_difference ef offset)))
+  (xor s t) (binary_multiply m n) (binary_add e f)
+
+float_multiply = λformat. _float_constants format
+  (λbp emax emax1 offset lead top half walker dropper bounded.
+    (λround product x y.
+      x (λs. y (λt. _float_zero (xor s t)) (λt f n. _float_zero (xor s t)) (λt. float_nan) float_nan)
+        (λs e m. y (λt. _float_zero (xor s t))
+                   (λt f n. _float_multiply_finite round product lead offset s e m t f n)
+                   (λt. _float_infinite (xor s t))
+                   float_nan)
+        (λs. y (λt. float_nan) (λt f n. _float_infinite (xor s t)) (λt. _float_infinite (xor s t)) float_nan)
+        float_nan)
+    (_float_round bp emax top half)
+    (_float_product walker dropper
+       (_float_kept top half (λsign e q. binary_less emax e (_float_infinite sign) (_float_finite sign e q)))))
 
 -- a + x · y, the product rounded and then the sum: the step of a dot
 -- product as a loop does it.

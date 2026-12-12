@@ -34,3 +34,33 @@ pub(crate) fn evaluate(
         .unwrap_or_else(|error| panic!("{left:?}, {right:?}: {}", error.render(library.store())));
     (computed, reference, normalized.metrics.beta_steps)
 }
+
+/// What `operation float32` costs on each pair, in beta-steps, once the
+/// format is worked out: all of them reduced in one list, less one of them
+/// alone, over one fewer than there are.
+pub(crate) fn warm_cost(
+    standard: &mut StandardLibrary,
+    operation: &Operation,
+    pairs: &[(Binary32, Binary32)],
+) -> f64 {
+    use crate::encoding::list::{CELL, CONSTRUCTORS, EMPTY};
+    let library = &mut standard.library;
+    let mut cost = |pairs: &[(Binary32, Binary32)]| {
+        let store = library.store_mut();
+        let format = Specified::value((), store);
+        let applied = operation.apply(&format, store);
+        let mut list = CONSTRUCTORS.construct(EMPTY, &[], store);
+        for &(left, right) in pairs {
+            let element = applied.apply_to(left, store).apply_to(right, store).term().term();
+            list = CONSTRUCTORS.construct(CELL, &[element, list], store);
+        }
+        library
+            .normalize(list, crate::cost::DEFAULT_FUEL)
+            .expect("the list has a normal form")
+            .metrics
+            .beta_steps
+    };
+    let all = cost(pairs);
+    let one = cost(&pairs[..1]);
+    (all - one) as f64 / (pairs.len() - 1) as f64
+}

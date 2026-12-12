@@ -1,10 +1,11 @@
 use std::cell::RefCell;
 
 use proptest::prelude::*;
+use proptest::strategy::ValueTree;
 use proptest::test_runner::{Config, TestRunner};
 
 use crate::StandardLibrary;
-use crate::components::float::testing::{Binary32, Operation, evaluate};
+use crate::components::float::testing::{Binary32, Operation, evaluate, warm_cost};
 use crate::number::Floating;
 use crate::number::float::testing::{any_bits, close_pairs, hard, host32, special_values};
 
@@ -50,7 +51,8 @@ fn every_pair_of_special_values_agrees_with_the_host() {
 /// Runs `cases` cases of `strategy` through [`agrees`], on one library.
 fn agrees_on<S: Strategy<Value = (Binary32, Binary32)>>(strategy: S, cases: u32) {
     let standard = RefCell::new(StandardLibrary::new());
-    let mut runner = TestRunner::new(Config::with_cases(cases));
+    let mut runner =
+        TestRunner::new(Config { failure_persistence: None, ..Config::with_cases(cases) });
     runner
         .run(&strategy, |(left, right)| agrees(&mut standard.borrow_mut(), left, right))
         .unwrap_or_else(|failure| panic!("{failure}"));
@@ -133,4 +135,68 @@ fn costs() {
             println!("{left} {symbol} {right}: {steps}");
         }
     }
+    // Once the format is worked out, on random operands of every
+    // magnitude and on operands of one magnitude, as a dot product has.
+    let mut runner = TestRunner::deterministic();
+    let random: Vec<(Binary32, Binary32)> = (0..200)
+        .map(|_| {
+            let strategy = (any_bits::<24, 8>(), any_bits::<24, 8>());
+            strategy.new_tree(&mut runner).unwrap().current()
+        })
+        .collect();
+    let similar: Vec<(Binary32, Binary32)> = (0..200)
+        .map(|_| {
+            let strategy = (0.5_f32..2.0, -2.0_f32..2.0);
+            let (left, right) = strategy.new_tree(&mut runner).unwrap().current();
+            (number(left), number(right))
+        })
+        .collect();
+    for (symbol, operation, _) in operations(&standard) {
+        let random = warm_cost(&mut standard, &operation, &random);
+        let similar = warm_cost(&mut standard, &operation, &similar);
+        println!("warm {symbol}: random {random:.0}, similar {similar:.0}");
+    }
+    // The parts: the operations on numerals a product and a sum use.
+    let significands: Vec<(u64, u64)> = similar
+        .iter()
+        .filter_map(|(left, right)| match (left.parts(), right.parts()) {
+            (
+                crate::number::FloatParts::Finite { significand: first, .. },
+                crate::number::FloatParts::Finite { significand: second, .. },
+            ) => Some((first, second)),
+            _ => None,
+        })
+        .collect();
+    let binary = standard.components.natural.binary;
+    let integers = standard.components.integer.signed;
+    let library = &mut standard.library;
+    let mut average =
+        |build: &dyn Fn(&mut crate::library::Library, u64, u64) -> lambda_term::TermId| {
+            let total: u64 = significands
+                .iter()
+                .map(|&(left, right)| {
+                    let term = build(library, left, right);
+                    library.normalize(term, crate::testing::FUEL).unwrap().metrics.beta_steps
+                })
+                .sum();
+            total as f64 / significands.len() as f64
+        };
+    let multiply = average(&|library, left, right| {
+        let store = library.store_mut();
+        binary.multiply().apply_to(left, store).apply_to(right, store).term().term()
+    });
+    let add = average(&|library, left, right| {
+        let store = library.store_mut();
+        binary.add().apply_to(left, store).apply_to(right, store).term().term()
+    });
+    let difference = average(&|library, left, right| {
+        let store = library.store_mut();
+        integers.difference().apply_to(left >> 16, store).apply_to(right >> 16, store).term().term()
+    });
+    let compare = average(&|library, left, right| {
+        let store = library.store_mut();
+        binary.less().apply_to(left >> 16, store).apply_to(right >> 16, store).term().term()
+    });
+    println!("binary_multiply 24 bits {multiply:.0}, binary_add 24 bits {add:.0}");
+    println!("integer_difference 8 bits {difference:.0}, binary_less 8 bits {compare:.0}");
 }
