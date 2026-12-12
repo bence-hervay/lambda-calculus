@@ -7,8 +7,8 @@ use super::BinaryArithmetic;
 use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
 use crate::number::Natural;
 use crate::reference::Specified;
-use crate::typed::Function2;
 use crate::typed::number::Binary;
+use crate::typed::{Function, Function2};
 
 /// Every input pattern, for operations that cost the same on all numbers of
 /// a length.
@@ -32,6 +32,14 @@ fn applied<B: crate::typed::TermType + 'static>(
     })
 }
 
+/// `binary_square_root v`, with `v` the input on twice its bits.
+fn rooted(square_root: Specified<Function<Binary, Binary>>) -> Workload {
+    Workload::new(move |library, input| {
+        let v = input.pattern.natural(2 * input.size);
+        square_root.apply_to(v, library.store_mut()).term().term()
+    })
+}
+
 /// The Fibonacci numbers `F(k + 1)` and `F(k)`, with `F(1) = F(2) = 1`:
 /// the pair on which Euclid's algorithm takes the most steps for its size.
 fn fibonacci(index: u64) -> (Natural, Natural) {
@@ -50,6 +58,7 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
     let divide = arithmetic.divide();
     let quotient = arithmetic.quotient();
     let power = arithmetic.power();
+    let square_root = arithmetic.square_root();
     let ones = |input: Input| Pattern::Ones.natural(input.size);
     let twice_as_long = |input: Input| input.pattern.natural(2 * input.size);
     vec![
@@ -244,6 +253,31 @@ pub(super) fn laws(arithmetic: &BinaryArithmetic) -> Vec<Growth> {
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 9..=17 },
+        },
+        // A bit of the root for every two bits of v, each by a trial
+        // subtraction as long as the root found so far: 17k²/2 and lower
+        // terms on ones, where every trial succeeds alike.
+        Growth {
+            name: "binary_square_root x (2k bits)".into(),
+            workload: rooted(square_root.clone()),
+            patterns: vec![Pattern::Ones],
+            sizes: 2..=20,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Polynomial { degree: 2, leading: 6..=11 },
+        },
+        // Where the trials fail and succeed by turns the count is no
+        // polynomial; from 12 pairs of bits the lower terms weigh little:
+        // from 11.6k² to 15k², and to 16.3k² on the machine that shares no
+        // closed subterm.
+        Growth {
+            name: "binary_square_root x (2k bits), trials of both outcomes".into(),
+            workload: rooted(square_root),
+            patterns: IN_BETWEEN.to_vec(),
+            sizes: 12..=20,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Bounded { degree: 2, leading: 9..=17 },
         },
     ]
 }

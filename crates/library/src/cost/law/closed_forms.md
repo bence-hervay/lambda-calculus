@@ -54,6 +54,7 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `binary_maximum x x` | power(k) | 2 to 24 | 13k + 22 | 31k + 54 | 2k + 7 | 0 |
 | `binary_maximum x x` | alternating(k) | 2 to 24 | 13k + 22 | 31k + 54 | 2k + 7 | 0 |
 | `binary_maximum x x` | random(k, seed 1) | 2 to 24 | 13k + 22 | 31k + 54 | 2k + 7 | 0 |
+| `binary_square_root x (2k bits)` | ones(k) | 2 to 20 | (17k² + 159k - 10) / 2 | 18k² + 175k - 1 | (5k² + 43k + 10) / 2 | 0 |
 | `binary_shift_left x k` | ones(k) | 2 to 24 | k + 8 | 11k + 21 | k + 1 | 0 |
 | `binary_shift_left x k` | power(k) | 2 to 24 | k + 8 | 11k + 21 | k + 1 | 0 |
 | `binary_shift_left x k` | alternating(k) | 2 to 24 | k + 8 | 11k + 21 | k + 1 | 0 |

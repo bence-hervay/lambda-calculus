@@ -173,6 +173,29 @@ fn the_minimum_and_the_maximum_pick_one_of_the_two() {
 }
 
 /// The beta-steps of the definition `name` applied to two numbers.
+#[test]
+fn square_roots_are_right_below_four_thousand_and_beside_every_square() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let square_root = components.natural.binary_arithmetic.square_root();
+    let mut numbers: Vec<Natural> = (0..4096_u64).map(Natural::from).collect();
+    for bits in [7_u64, 12, 20, 31, 32, 33, 40, 41, 64] {
+        for root in [
+            (Natural::one() << bits).predecessor(),
+            Natural::one() << bits,
+            (Natural::one() << bits).successor(),
+        ] {
+            let square = &root * &root;
+            numbers.extend([square.predecessor(), square.clone(), &square + &root + &root]);
+        }
+    }
+    for v in numbers {
+        let root = square_root.apply_to(v.clone(), library.store_mut());
+        let r = root.reference().unwrap().clone();
+        assert!(&r * &r <= v && v < r.successor() * r.successor(), "{v}");
+        assert_agrees(&mut library, &root);
+    }
+}
+
 fn beta_steps(library: &mut Library, name: &str, left: &Natural, right: &Natural) -> u64 {
     let function = library.lookup(name).expect("the definition exists");
     let left = library.encode::<Binary>(left).term();
@@ -271,6 +294,13 @@ proptest! {
         prop_assert_eq!(&quotient * &right + &remainder, left);
         prop_assert!(right.is_zero() || remainder < right);
         agrees(&mut library, &divided)?;
+    }
+
+    #[test]
+    fn a_square_root_of_a_wide_number_is_its_root_rounded_down(v in wide_numbers()) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let root = components.natural.binary_arithmetic.square_root().apply_to(v, library.store_mut());
+        agrees(&mut library, &root)?;
     }
 
     #[test]

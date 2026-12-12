@@ -76,3 +76,24 @@ binary_greatest_common_divisor = fix (λself a b.
 
 binary_minimum = λa b. binary_less_or_equal a b a b
 binary_maximum = λa b. binary_less_or_equal a b b a
+
+-- The square root, rounded down, a bit of the root at a time as in long
+-- division: the recursion runs down the bits of v two at a time, and on
+-- the way back up each pair is brought down onto the remainder r of the
+-- root q above it. One trial subtraction of 4q + 1 from 4r plus the pair
+-- decides the next bit of the root, and leaves the remainder that goes on.
+-- A trial is as long as the root so far, so a root costs the square of the
+-- bits of v, a quarter as much as dividing by a number of half its bits.
+_root_step = λabove low high. above (λq r.
+    (λm. _subtract_or false m (binary_double_plus_one (binary_double q))
+           (λd. pair (binary_double_plus_one q) d)
+           (pair (binary_double q) m))
+    (low binary_double_plus_one binary_double (high binary_double_plus_one binary_double r)))
+_root = fix (λself v. v (pair binary_zero binary_zero)
+    (λr. r (pair binary_zero binary_zero)
+           (λs. _root_step (self s) false false)
+           (λs. _root_step (self s) false true))
+    (λr. r (pair binary_one binary_zero)
+           (λs. _root_step (self s) true false)
+           (λs. _root_step (self s) true true)))
+binary_square_root = λv. first (_root v)

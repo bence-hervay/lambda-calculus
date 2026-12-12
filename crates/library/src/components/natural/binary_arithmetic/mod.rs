@@ -1,6 +1,7 @@
 //! Arithmetic on binary numerals beyond adding and multiplying:
 //! subtraction in three forms, division with remainder, powers, the
-//! greatest common divisor, the minimum and the maximum.
+//! greatest common divisor, the minimum and the maximum, and the square
+//! root rounded down.
 //!
 //! Subtraction is written in continuation-passing style
 //! ([`subtract_or`](BinaryArithmetic::subtract_or)): whether `a - b` is
@@ -26,7 +27,8 @@ use crate::typed::{Function, Function2, NativeFunction, Optional, Pair};
 const LARGEST_POWER_BITS: u64 = 1 << 20;
 
 component_group! {
-    /// Subtraction, division, powers and divisors of binary numerals.
+    /// Subtraction, division, powers, divisors and square roots of binary
+    /// numerals.
     pub struct BinaryArithmetic {
         family: "natural",
         group: "binary_arithmetic",
@@ -99,5 +101,10 @@ component_group! {
     /// The larger of two numbers.
     maximum = "binary_maximum": Function2<Binary, Binary, Binary> => binary(
         |left: Natural, right: Natural| left.max(right),
+    );
+    /// The square root, rounded down: the largest `r` with `r² ≤ v`, a bit
+    /// of `r` for every two bits of `v`, each found by a trial subtraction.
+    square_root = "binary_square_root": Function<Binary, Binary> => unary(
+        |v: Natural| v.square_root(),
     );
 }

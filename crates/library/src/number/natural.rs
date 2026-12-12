@@ -144,6 +144,19 @@ impl Natural {
         Self(self.0.pow(exponent))
     }
 
+    /// The square root, rounded down: the largest `r` with `r² ≤ self`.
+    ///
+    /// ```
+    /// use lambda_library::number::Natural;
+    ///
+    /// assert_eq!(Natural::from(99).square_root(), Natural::from(9));
+    /// assert_eq!(Natural::from(100).square_root(), Natural::from(10));
+    /// ```
+    #[must_use]
+    pub fn square_root(&self) -> Self {
+        Self(self.0.sqrt())
+    }
+
     /// The digits behind the number.
     pub(super) fn digits(&self) -> &BigUint {
         &self.0
