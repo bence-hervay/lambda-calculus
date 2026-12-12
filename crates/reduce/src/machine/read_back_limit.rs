@@ -13,6 +13,12 @@ use std::fmt;
 /// not shared as a tree. Every step of reading back adds at most one node
 /// to the store, so this limit bounds the time reading back takes, the
 /// memory it keeps and how much the store grows, together.
+///
+/// A run never goes past its limit: a transition is taken whole or not at
+/// all. Taking a neutral value apart takes one step more than it has
+/// arguments, all at once, so a run continued with fewer steps than that
+/// stops where it stood. Moving a normal form keeps what it has built, so a
+/// run stopped inside a move gets on with every step it is given.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ReadBackLimit(u64);
 
