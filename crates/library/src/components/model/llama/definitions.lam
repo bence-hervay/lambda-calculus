@@ -46,18 +46,20 @@ model_llama_rotate = λt row. fix (λself angles x.
 -- distances below the greatest, shifted by d, read in the table of
 -- powers, zero past it; one reciprocal of the powers' sum at f; and every
 -- entry of the values weighted by the powers, times the reciprocal,
--- shifted by o.
+-- shifted by o. The query and the powers are each made multipliers once,
+-- for the dot products of the scores and of the weighted sums.
 model_llama_attend = λd powers f o query keys values.
   (λtable scores. (λgreatest.
     (λweights. (λscale.
         map (λsum. _model_llama_shift (scale sum) o)
-          (integer_matrix_apply (matrix_transpose values) (map integer_from_natural weights)))
+          ((λdot. map dot (matrix_transpose values))
+            (accumulator_dot (map integer_from_natural weights))))
       (integer_multiply (integer_from_natural (_model_llama_reciprocal f (binary_sum weights)))))
     (map (λz. table (_model_llama_magnitude (_model_llama_shift (integer_subtract greatest z) d)))
       scores))
     (scores integer_zero (fold integer_maximum)))
   (trie_from_list binary_zero powers)
-  (integer_matrix_apply keys query)
+  (map (accumulator_dot query) keys)
 
 -- The gate function by its table: zero below −limit, the gate itself at
 -- limit and above, and the entry at g + limit between.

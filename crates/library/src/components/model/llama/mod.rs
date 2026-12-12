@@ -49,6 +49,7 @@
 //! reach.
 
 mod forward;
+mod laws;
 pub mod native;
 mod shape;
 mod tables;
@@ -100,6 +101,7 @@ crate::component_group! {
         group: "llama",
         names: Naming::Prefixed(&["model"]),
         definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
     }
 
     /// `model_llama_rescale z r`: `⟦z · m⟧_s` for the rescaling `r` of the
