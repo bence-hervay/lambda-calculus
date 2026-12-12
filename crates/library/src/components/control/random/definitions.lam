@@ -19,6 +19,17 @@ _random_thirty_one  = λf x. f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (
 -- 2^24, which a draw of 24 bits adds to see whether it lies in the top run.
 _random_top = binary_shift_left binary_one _random_twenty_four
 
+-- The arithmetic of a fixed width that the generator does, each in a
+-- helper of its own, so that words of a fixed width can take it over: the
+-- product of the multiplier and a state, below 2^47 and so a product of
+-- 64-bit words that never wraps; the low c bits of a number, which is
+-- what wrapping at a width keeps; the bits from c up, a shift to the
+-- right; and the sum of two numbers below 2^32, which never wraps either.
+_random_product = λx. binary_multiply _random_multiplier x
+_random_low     = λn c. binary_low_bits n c
+_random_high    = λn c. binary_shift_right n c
+_random_add     = λa b. binary_add a b
+
 -- The modulus, 2^31 − 1.
 _random_modulus = binary_predecessor (binary_shift_left binary_one _random_thirty_one)
 
@@ -28,25 +39,25 @@ random_seed = λs. (λr. binary_is_zero r binary_one r) (binary_remainder s _ran
 
 -- s modulo 2^31 − 1, for s below twice it: s + 1 reaches 2^31 exactly when
 -- s reaches the modulus, and its low 31 bits are then s less the modulus.
-_random_reduce = λs. (λt. binary_is_zero (binary_shift_right t _random_thirty_one)
+_random_reduce = λs. (λt. binary_is_zero (_random_high t _random_thirty_one)
                               s
-                              (binary_low_bits t _random_thirty_one))
+                              (_random_low t _random_thirty_one))
                      (binary_successor s)
 
 -- The next state, for a state below 2^31. As 2^31 is one more than the
 -- modulus, the product h 2^31 + l is h + l modulo it, which is below twice
 -- the modulus because the product is below 2^47.
-random_next = λx. (λp. _random_reduce (binary_add (binary_low_bits p _random_thirty_one)
-                                                  (binary_shift_right p _random_thirty_one)))
-                  (binary_multiply _random_multiplier x)
+random_next = λx. (λp. _random_reduce (_random_add (_random_low p _random_thirty_one)
+                                                    (_random_high p _random_thirty_one)))
+                  (_random_product x)
 
 -- 24 uniform bits and the state after them, as a pair. The next state less
 -- one is a number from 0 to 2^31 − 3; below 127 · 2^24 it gives its low 24
 -- bits, each 24 bits for 127 of its values, and in the 2^24 − 2 above it
 -- the generator draws again, one draw in about 128.
 _random_draw = fix (λself x.
-    (λy. (λv. binary_is_zero (binary_shift_right (binary_add v _random_top) _random_thirty_one)
-                  (pair (binary_low_bits v _random_twenty_four) y)
+    (λy. (λv. binary_is_zero (_random_high (_random_add v _random_top) _random_thirty_one)
+                  (pair (_random_low v _random_twenty_four) y)
                   (self y))
          (binary_predecessor y))
     (random_next x))
@@ -59,10 +70,10 @@ _random_chunks = fix (λself r x.
       (pair binary_zero x)
       (_random_draw x (λlow y.
           self (binary_subtract r _random_chunk) y (λhigh z.
-              pair (binary_add low (binary_shift_left high _random_twenty_four)) z))))
+              pair (_random_add low (binary_shift_left high _random_twenty_four)) z))))
 
 -- A uniform number of w bits, for a Church numeral w, and the next state,
 -- as a pair, both evaluated to their last bit: the low w bits of one draw
 -- of 24 bits for every 24 bits of w and one for the rest.
 random_bits = λw x. _random_chunks (binary_from_church w) x (λu y.
-    (λv. force_binary v (force_binary y (pair v y))) (binary_low_bits u w))
+    (λv. force_binary v (force_binary y (pair v y))) (_random_low u w))

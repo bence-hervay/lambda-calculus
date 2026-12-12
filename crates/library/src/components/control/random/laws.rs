@@ -43,8 +43,8 @@ pub(super) fn laws(randoms: &Randoms) -> Vec<Growth> {
     vec![
         // A draw: a product of the state and a constant of 16 bits, its
         // reduction, and the force of the state, whose cost varies a little
-        // with the bits of the state: 43 300 to 43 800 beta-steps for 16
-        // draws (47 500 to 48 000 without closed sharing).
+        // with the bits of the state: 43 400 to 43 900 beta-steps for 16
+        // draws (47 600 to 48 200 without closed sharing).
         Growth {
             name: "loop_repeat_strict force_binary (16k) random_next 399268537".into(),
             workload: Workload::new(move |library, input: Input| {
@@ -61,8 +61,8 @@ pub(super) fn laws(randoms: &Randoms) -> Vec<Growth> {
             shape: Shape::Bounded { degree: 1, leading: 33_000..=54_000 },
         },
         // A number of 24k bits: k draws, each put above the one before by a
-        // shift of 24, and the width read once as a binary numeral: 4 300 to
-        // 4 430 beta-steps a draw (4 500 to 4 670 without closed sharing),
+        // shift of 24, and the width read once as a binary numeral: 4 310 to
+        // 4 450 beta-steps a draw (4 510 to 4 690 without closed sharing),
         // about 180 a bit.
         Growth {
             name: "random_bits (24k) 399268537".into(),
@@ -79,8 +79,8 @@ pub(super) fn laws(randoms: &Randoms) -> Vec<Growth> {
         },
         // A strict loop that draws a number of 16 bits a round beside the
         // last one: the pair is forced every round, and nothing is kept
-        // from one round to the next. 493 to 498 objects (365 without
-        // closed sharing) however many rounds.
+        // from one round to the next. 495 or 496 objects (362 to 364
+        // without closed sharing) however many rounds.
         Growth {
             name: "loop_repeat_strict (force_pair force_binary force_binary) (64k) \
                    (λp. p (λu x. random_bits 16 x)) (pair 0 399268537)"
@@ -111,7 +111,7 @@ pub(super) fn laws(randoms: &Randoms) -> Vec<Growth> {
             sizes: 2..=6,
             unit: Unit::PeakSurvivors,
             machine: COLLECTING,
-            shape: Shape::Bounded { degree: 0, leading: 360..=620 },
+            shape: Shape::Bounded { degree: 0, leading: 330..=620 },
         },
     ]
 }

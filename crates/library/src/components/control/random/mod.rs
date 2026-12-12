@@ -20,7 +20,9 @@
 //!   bits of the width and one for the rest: a draw takes the low 24 bits
 //!   of the state less one, and draws again in the top run of states that
 //!   holds fewer than 2²⁴ of them, about one draw in 128, so that every
-//!   number of `w` bits is exactly as likely as every other.
+//!   number of `w` bits is exactly as likely as every other. A sampler
+//!   that needs a number of 32 bits a token takes `random_bits 32`, two
+//!   draws.
 //!
 //! ```
 //! use lambda_library::typed::number::Binary;
@@ -35,6 +37,12 @@
 //! ```
 //!
 //! # What it costs
+//!
+//! The arithmetic of a fixed width is done by four helpers, so that words
+//! of a fixed width can take it over: `_random_product`, the product of
+//! the multiplier and a state, below 2⁴⁷; `_random_low` and
+//! `_random_high`, the bits of a number below a width and from it up; and
+//! `_random_add`, a sum below 2³². The product is most of a draw.
 //!
 //! A draw multiplies a state of 31 bits by a constant of 16 and reduces
 //! the product, which takes a few thousand beta-steps; a number of `w`
@@ -106,7 +114,7 @@ component_group! {
         checked with |library: &mut Library| {
             let store = library.store_mut();
             let mut supply = Vec::new();
-            for width in [0, 1, 8, 24, 25, 50] {
+            for width in [0, 1, 8, 24, 25, 32, 50] {
                 for state in states() {
                     supply.push((Specified::value(width, store), Specified::value(state, store)));
                 }
