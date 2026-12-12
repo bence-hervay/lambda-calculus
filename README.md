@@ -234,16 +234,18 @@ included, is one closed lambda term from token ids to token ids.
 
 ```sh
 cargo run -q -p lambda-library --example model_term -- reversal 3 1 2 0 > applied.blc
-lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 29,999 beta-steps
+lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 34,735 beta-steps
 cargo run -q -p lambda-library --example model_term -- reversal > model.blc
 lambda diagram --from blc --file model.blc --output model.png
 ```
 
-The reversing model is 4,679 nodes as a tree and 39,400 bits of binary lambda
-calculus. It has no softmax and no layer norm: attention selects with an
-argmax, or with positive parts normalised by their sum, so that every number
-is an exact fixed-point integer and the term agrees with a native forward
-pass on every input.
+The reversing model is 5,161 nodes as a tree and 45,833 bits of binary lambda
+calculus, and a block of width 8 with dense random 4-bit weights takes
+878,628 beta-steps a pass, 97% of them in its eight matrix products. It has
+no softmax and no layer norm: attention selects with an argmax, or with
+positive parts normalised by their sum, so that every number is an exact
+fixed-point integer and the term agrees with a native forward pass on every
+input.
 
 ## Benchmarks
 
