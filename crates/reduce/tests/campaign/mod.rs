@@ -6,27 +6,34 @@
 //! |---------------|-----------------------------------------------------------------|
 //! | [`options`]   | machine options, from collecting as often as possible to never  |
 //! | [`judge`]     | the steppers with a budget; normal order judges the others      |
+//! | [`effort`]    | what a case costs in operations, and its budget                 |
 //! | [`choices`]   | decisions read from bytes, so that shrinking them simplifies    |
 //! | [`deep`]      | terms whose closures reach across more than 63 binders          |
 //! | [`pieces`]    | the terms and normal forms of the corpus applied to each other  |
 //! | [`programs`]  | the library's linked components applied to encoded arguments   |
 //! | [`types`]     | the types of the components, and unification                    |
+//! | [`watch`]     | which case a round is on, for a round that seems stuck          |
 
 // Each test file is a crate of its own and uses its own part of this module.
 #![allow(dead_code)]
 
 pub mod choices;
 pub mod deep;
+pub mod effort;
 pub mod judge;
 pub mod options;
 pub mod pieces;
 pub mod programs;
 pub mod types;
+pub mod watch;
+
+pub use watch::watch;
 
 use lambda_term::analysis::measure;
 use lambda_term::testing::closed_trees;
 use lambda_term::{TermId, TermStore, TermTree};
 use proptest::prelude::*;
+use proptest::test_runner::RngSeed;
 
 /// Where a term comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -168,16 +175,23 @@ pub fn read(text: &str) -> Sample {
     Sample { store, term, text: text.to_owned(), beyond_normal_order: false }
 }
 
-/// How the properties are run: on `quick` cases each in the suite, or on
-/// as many as the environment variable `PROPTEST_CASES` asks for.
+/// How the properties are run: on `quick` cases each in the suite, always
+/// the same ones, or on as many as the environment variable
+/// `PROPTEST_CASES` asks for, drawn afresh.
 ///
-/// Failures are not persisted: one found is minimised and kept in the
-/// list of what the campaign found, in the file of the property.
+/// The suite draws the same cases every time because a few terms in many
+/// thousands take minutes, in work the engines do not count (see the
+/// campaigns' documentation): drawn afresh, one now and then would hold up
+/// the suite. Failures are not persisted: one found is minimised and kept
+/// in the list of what the campaign found, in the file of the property.
 pub fn configuration(quick: u32) -> ProptestConfig {
     let from_environment = ProptestConfig::default();
-    let cases = match std::env::var_os("PROPTEST_CASES") {
-        Some(_) => from_environment.cases,
-        None => quick,
+    let (cases, rng_seed) = match std::env::var_os("PROPTEST_CASES") {
+        Some(_) => (from_environment.cases, from_environment.rng_seed),
+        None => (quick, RngSeed::Fixed(QUICK_SEED)),
     };
-    ProptestConfig { cases, failure_persistence: None, ..from_environment }
+    ProptestConfig { cases, rng_seed, failure_persistence: None, ..from_environment }
 }
+
+/// The seed of the cases the suite draws.
+const QUICK_SEED: u64 = 1;

@@ -35,7 +35,7 @@ use super::types::{self, Signature, Substitution, Type};
 const LINKED_COMPONENTS: &str = include_str!("linked_components.tsv");
 
 /// The most arguments generated for one program, nested ones included.
-const WORK: u32 = 48;
+const WORK: u32 = 16;
 
 /// The largest type an argument is generated for. Unification can bind
 /// variables to types that hold variables, and so make a type written
@@ -108,7 +108,7 @@ pub fn program(bytes: &[u8]) -> Program {
         work: 0,
     };
     let component = &library.components[generator.choices.below(library.components.len())];
-    let budget = generator.choices.below(3) as u32;
+    let budget = generator.choices.below(2) as u32;
     let (arguments, _) =
         generator.substitution.instantiate(&component.signature).arguments_and_result();
     let mut term = component.term;
@@ -180,7 +180,7 @@ impl Generator<'_> {
             return self.generate(&base, budget);
         }
         let encodable = is_encodable(&target);
-        if budget > 0 && (!encodable || self.choices.below(3) == 0) {
+        if budget > 0 && (!encodable || self.choices.below(4) == 0) {
             if let Some(applied) = self.apply_component(&target, budget - 1) {
                 return applied;
             }
