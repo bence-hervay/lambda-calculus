@@ -57,14 +57,14 @@
 //!
 //! A [step](Generation::generate_step) of a dense model of width `n` costs
 //! a band times `n³`: the keys and the values of every position are
-//! computed again, while the queries, the feed-forward layer and the
-//! unembedding are computed at the last position only, as nothing else is
-//! read. At width 8 a step costs 245 115 beta-steps, against 796 078 for
-//! the whole pass of the causal model and 878 629 for the unmasked one.
-//! `n` steps of the period model from a window of one token are exactly
-//! `n` steps, 16 326 beta-steps each, about 55 % of the 29 529 of a whole
-//! pass. At its peak the strict loop holds about 1 400 objects whatever the
-//! number of steps.
+//! computed again, while the queries, the heads' output, the feed-forward
+//! layer and the unembedding are computed at the last position only, as
+//! nothing else is read. At width 8 a step costs 29 hundredths of the
+//! whole pass of the causal model, which costs nine tenths of the unmasked
+//! one. `n` steps of the period model from a window of one token are
+//! exactly `n` steps, each about 55 hundredths of a whole pass. At its
+//! peak the strict loop holds about two thousand objects whatever the
+//! number of steps. The laws of the group state these with their bands.
 //!
 //! # Sharing
 //!

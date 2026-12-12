@@ -127,7 +127,7 @@ fn the_fold_over_the_blocks_costs_a_few_beta_steps_a_block() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let layers = components.model.layer;
     let transformer = components.model.transformer;
-    let rule = components.model.attention.select_hard::<DEMONSTRATION_SCALE, 4, 12>();
+    let rule = components.model.attention.select_hard::<DEMONSTRATION_SCALE, 4, 4>();
     let reversal = Demonstration::Reversal.weights();
     let input = tokens([2, 0, 3, 1]);
     let mut extra = Vec::new();
@@ -200,9 +200,10 @@ fn a_feed_forward_layer_with_a_bias_too_short_is_reported_where_it_lies() {
     let head = HeadWeights::<3, 1> {
         query: integers([[1, 0, 0]]),
         key: integers([[0, 1, 0]]),
-        value: integers([[1, 0, 0], [0, 1, 0], [0, 0, 1]]),
+        value: integers([[0, 0, 1]]),
+        output: integers([[1], [0], [0]]),
     };
-    let head = <crate::Head<4, 3, 1>>::encode(&head, &mut store).term();
+    let heads = <List<crate::Head<4, 3, 1>>>::encode(&vec![head], &mut store).term();
     let layer = FeedForwardWeights::<3, 1> {
         hidden: integers([[1, 2, 3]]),
         hidden_bias: [Integer::from(0)],
@@ -210,12 +211,12 @@ fn a_feed_forward_layer_with_a_bias_too_short_is_reported_where_it_lies() {
         output_bias: [1, 2, 3].map(Integer::from),
     };
     let layer = <FeedForward<4, 3, 1>>::encode(&layer, &mut store).term();
-    let good = super::weights::BLOCK.construct([head, layer], &mut store);
+    let good = super::weights::BLOCK.construct([heads, layer], &mut store);
     let signature = FeedForward::<4, 3, 1>::signature();
     let mut fields = super::weights::FEED_FORWARD.fields(&store, layer, signature).unwrap();
     fields[3] = <Vector<Fixed<4>, 2>>::encode(&[1, 2].map(Integer::from), &mut store).term();
     let short = super::weights::FEED_FORWARD.construct(fields, &mut store);
-    let bad = super::weights::BLOCK.construct([head, short], &mut store);
+    let bad = super::weights::BLOCK.construct([heads, short], &mut store);
     let blocks = <List<Block<4, 3, 1, 1>>>::encode(&Vec::new(), &mut store).term();
     let list = crate::encoding::list::CONSTRUCTORS;
     let blocks = list.construct(crate::encoding::list::CELL, &[bad, blocks], &mut store);
@@ -245,20 +246,29 @@ fn a_model_that_is_not_a_record_of_four_is_refused() {
     assert!(error.path.is_empty());
 }
 
-/// The weights of a block from machine numbers.
-fn block(
+/// The weights of a head from machine numbers.
+fn head(
     query: [[i64; 3]; 2],
     key: [[i64; 3]; 2],
-    value: [[i64; 3]; 3],
+    value: [[i64; 3]; 2],
+    output: [[i64; 2]; 3],
+) -> HeadWeights<3, 2> {
+    HeadWeights {
+        query: integers(query),
+        key: integers(key),
+        value: integers(value),
+        output: integers(output),
+    }
+}
+
+/// The weights of a block from machine numbers.
+fn block(
+    heads: Vec<HeadWeights<3, 2>>,
     hidden: [[i64; 3]; 2],
     output: [[i64; 2]; 3],
 ) -> BlockWeights<3, 2, 2> {
     BlockWeights {
-        attention: HeadWeights {
-            query: integers(query),
-            key: integers(key),
-            value: integers(value),
-        },
+        heads,
         feed_forward: FeedForwardWeights {
             hidden: integers(hidden),
             hidden_bias: [3, -5].map(Integer::from),
@@ -280,8 +290,9 @@ proptest! {
     fn a_model_of_two_blocks_agrees_with_its_reference_under_both_rules(
         embedding in matrix::<3, 4>(),
         positions in matrix::<3, 3>(),
-        first in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
-        second in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        first in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 2>(), matrix::<2, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        second in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 2>(), matrix::<2, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        other in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 2>(), matrix::<2, 3>()),
         unembedding in matrix::<3, 4>(),
         input in proptest::array::uniform3(0_u64..5),
     ) {
@@ -290,8 +301,12 @@ proptest! {
             embedding: integers(embedding),
             positions: integers(positions),
             blocks: vec![
-                block(first.0, first.1, first.2, first.3, first.4),
-                block(second.0, second.1, second.2, second.3, second.4),
+                block(vec![head(first.0, first.1, first.2, first.3)], first.4, first.5),
+                block(
+                    vec![head(second.0, second.1, second.2, second.3), head(other.0, other.1, other.2, other.3)],
+                    second.4,
+                    second.5,
+                ),
             ],
             unembedding: integers(unembedding),
         };
@@ -317,8 +332,9 @@ proptest! {
     fn a_causal_model_of_two_blocks_agrees_with_its_reference_under_both_rules(
         embedding in matrix::<3, 4>(),
         positions in matrix::<3, 3>(),
-        first in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
-        second in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        first in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 2>(), matrix::<2, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        second in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 2>(), matrix::<2, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        other in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 2>(), matrix::<2, 3>()),
         unembedding in matrix::<3, 4>(),
         input in proptest::array::uniform3(0_u64..5),
     ) {
@@ -327,8 +343,12 @@ proptest! {
             embedding: integers(embedding),
             positions: integers(positions),
             blocks: vec![
-                block(first.0, first.1, first.2, first.3, first.4),
-                block(second.0, second.1, second.2, second.3, second.4),
+                block(vec![head(first.0, first.1, first.2, first.3)], first.4, first.5),
+                block(
+                    vec![head(second.0, second.1, second.2, second.3), head(other.0, other.1, other.2, other.3)],
+                    second.4,
+                    second.5,
+                ),
             ],
             unembedding: integers(unembedding),
         };
@@ -351,8 +371,9 @@ proptest! {
     fn a_causal_model_chooses_at_a_position_without_the_tokens_after_it(
         embedding in matrix::<3, 4>(),
         positions in matrix::<3, 3>(),
-        first in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
-        second in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        first in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 2>(), matrix::<2, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        second in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 2>(), matrix::<2, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        other in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 2>(), matrix::<2, 3>()),
         unembedding in matrix::<3, 4>(),
         input in proptest::array::uniform3(0_u64..4),
         later in proptest::array::uniform3(0_u64..4),
@@ -362,8 +383,12 @@ proptest! {
             embedding: integers(embedding),
             positions: integers(positions),
             blocks: vec![
-                block(first.0, first.1, first.2, first.3, first.4),
-                block(second.0, second.1, second.2, second.3, second.4),
+                block(vec![head(first.0, first.1, first.2, first.3)], first.4, first.5),
+                block(
+                    vec![head(second.0, second.1, second.2, second.3), head(other.0, other.1, other.2, other.3)],
+                    second.4,
+                    second.5,
+                ),
             ],
             unembedding: integers(unembedding),
         };
@@ -429,7 +454,12 @@ fn a_dense_model_has_every_weight_between_a_half_and_one_and_runs_on_its_first_t
         let block = &weights.blocks[0];
         let matrices = [&weights.embedding, &weights.positions, &weights.unembedding]
             .into_iter()
-            .chain([&block.attention.query, &block.attention.key, &block.attention.value])
+            .chain(
+                block
+                    .heads
+                    .iter()
+                    .flat_map(|head| [&head.query, &head.key, &head.value, &head.output]),
+            )
             .chain([&block.feed_forward.hidden, &block.feed_forward.output]);
         let all: Vec<&Integer> = matrices
             .flatten()
@@ -437,7 +467,7 @@ fn a_dense_model_has_every_weight_between_a_half_and_one_and_runs_on_its_first_t
             .chain(&block.feed_forward.hidden_bias)
             .chain(&block.feed_forward.output_bias)
             .collect();
-        assert_eq!(all.len(), 8 * 64 + 2 * 8);
+        assert_eq!(all.len(), 9 * 64 + 2 * 8);
         // At the scale of the bits, a half is 8 and one is 16.
         let magnitudes = all.iter().map(|weight| {
             if weight < &&Integer::zero() { -(*weight).clone() } else { (*weight).clone() }
@@ -474,10 +504,11 @@ fn the_dense_models_of_the_laws_are_the_ones_whose_parts_are_documented() {
     }
 }
 
-/// The forward pass of one block written out with its matrix products
-/// given by `apply`, which is `matrix_apply_with integer_add multiply
-/// integer_zero` for the `multiply` given: the model's own pass, but for
-/// the weights being made into multipliers afresh for every position.
+/// The forward pass of one block of one head written out with its matrix
+/// products given by `apply`, which is `matrix_apply_with integer_add
+/// multiply integer_zero` for the `multiply` given: the model's own pass,
+/// but for the weights being made into multipliers afresh for every
+/// position.
 fn written_out(multiply: &str) -> String {
     format!(
         "(λapply.
@@ -489,17 +520,19 @@ fn written_out(multiply: &str) -> String {
                   (fix (λself blocks sequence.
                       blocks sequence (λb rest. self rest (block s b sequence)))
                     blocks (model_embed embedding positions tokens))))
-            (λs b sequence. b (λhead layer. head (λquery key value.
+            (λs b sequence. b (λheads layer. heads sequence (λhead others.
+              head (λquery key value projection.
               layer (λhidden hidden_bias output output_bias.
                 (λmixed. model_residual mixed
                     (linear s output output_bias
                       (model_positive_part (linear s hidden hidden_bias mixed))))
                 (model_residual sequence
-                  ((λqueries keys values.
-                      model_attend_with model_select_hard s (model_scores queries keys) values)
-                    (project s query sequence)
-                    (project s key sequence)
-                    (project s value sequence))))))))
+                  (project s projection
+                    ((λqueries keys values.
+                        model_attend_with model_select_hard s (model_scores queries keys) values)
+                      (project s query sequence)
+                      (project s key sequence)
+                      (project s value sequence))))))))))
            (λs weights bias sequence.
               map (λx. fixed_vector_add x bias) (project s weights sequence)))
           (λs weights. map (λv. map (fixed_rescale_rounded s) (apply weights v))))
@@ -544,9 +577,11 @@ fn a_weight_is_the_first_operand_of_its_products_and_made_a_multiplier_once() {
             beta_steps(&library, weight_first.term().term()),
             beta_steps(&library, entry_first.term().term()),
         );
-        // Powers of two: 522 667, 578 488 and 757 576 beta-steps. Random
-        // weights of four bits: 878 629, 971 595 and 985 335, as the
-        // entries of the sequence have few more bits than the weights.
+        // On powers of two the staged form costs 85 hundredths of the form
+        // with the weights first, and the form with the entries first 131
+        // hundredths of it; on random weights of four bits 87 and 107
+        // hundredths, as the entries of the sequence have few more bits
+        // than the weights.
         assert!(100 * staged <= 92 * weight_first, "{pattern}: {staged} and {weight_first}");
         assert!(weight_first < entry_first, "{pattern}: {weight_first} and {entry_first}");
         if pattern == Pattern::Power {
@@ -557,9 +592,9 @@ fn a_weight_is_the_first_operand_of_its_products_and_made_a_multiplier_once() {
 
 #[test]
 fn weights_with_one_one_bit_cost_three_fifths_of_dense_random_ones() {
-    // 427 791 beta-steps on powers of two, 689 762 on random weights of the
-    // same four bits, 62.0 %: the products are most of the pass, and a power
-    // of two is one digit to add where a random weight has two or three.
+    // Powers of two cost 59 hundredths of random weights of the same four
+    // bits: the products are most of the pass, and a power of two is one
+    // digit to add where a random weight has two or three.
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let mut cost = |pattern| {
         let model = dense(&mut library, components.model.transformer, pattern);

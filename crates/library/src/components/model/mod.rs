@@ -2,7 +2,7 @@
 //!
 //! [`layer`] has what a token becomes on the way in, the linear maps, the
 //! rectifier and the residual sum, and the token chosen on the way out;
-//! [`attention`] has one head of attention with its rules of selection;
+//! [`attention`] has heads of attention with their rules of selection;
 //! [`transformer`] puts them together into a model whose weights are one
 //! value, and has three models with weights written by hand;
 //! [`generation`] runs a model one token after another.
@@ -25,7 +25,7 @@ crate::component_family! {
     pub struct ModelFamily in "model" {
         /// The layers a transformer is made of.
         layer: layer::Layers,
-        /// One head of attention.
+        /// Heads of attention.
         attention: attention::Attention,
         /// A whole model, from tokens to tokens.
         transformer: transformer::Transformers,

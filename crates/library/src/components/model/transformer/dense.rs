@@ -1,6 +1,6 @@
 //! The dense models: one block in which every shape is the same width `N`
-//! (tokens, positions, the width of a position, of a key and of the hidden
-//! layer), with every weight drawn. They are what the laws of
+//! (tokens, positions, the width of a position, of a key and value and of
+//! the hidden layer), with every weight drawn. They are what the laws of
 //! the group measure in the width and in the bits, what
 //! [`PassCosts::dense`](super::PassCosts::dense) takes apart, and what a
 //! benchmark should build to measure the same model.
@@ -54,16 +54,17 @@ use crate::typed::{List, Signed};
 /// at these bits, drawn on `Pattern::Random(Seed(1))`.
 pub const DENSE_BITS: u64 = 4;
 
-/// How many weights a dense model of width `width` has: eight matrices of
+/// How many weights a dense model of width `width` has: nine matrices of
 /// `width × width` and two vectors of `width`.
 const fn count(width: u64) -> u64 {
-    8 * width * width + 2 * width
+    9 * width * width + 2 * width
 }
 
 /// The weights of the dense model of width `N` with weights of `bits`
 /// bits, drawn on `pattern` in the order of the record: the embedding, the
-/// positions, the head's query, key and value, the feed-forward layer's
-/// two matrices, the unembedding, and the two biases last.
+/// positions, the head's query, key, value and output projection, the
+/// feed-forward layer's two matrices, the unembedding, and the two biases
+/// last.
 ///
 /// # Panics
 ///
@@ -77,6 +78,7 @@ pub fn dense_weights<const N: usize>(bits: u64, pattern: Pattern) -> Weights<N, 
     let query = array(draws.matrix(width, width));
     let key = array(draws.matrix(width, width));
     let value = array(draws.matrix(width, width));
+    let projection = array(draws.matrix(width, width));
     let hidden = array(draws.matrix(width, width));
     let output = array(draws.matrix(width, width));
     let unembedding = array(draws.matrix(width, width));
@@ -86,7 +88,7 @@ pub fn dense_weights<const N: usize>(bits: u64, pattern: Pattern) -> Weights<N, 
         embedding,
         positions,
         blocks: vec![BlockWeights {
-            attention: HeadWeights { query, key, value },
+            heads: vec![HeadWeights { query, key, value, output: projection }],
             feed_forward: FeedForwardWeights { hidden, hidden_bias, output, output_bias },
         }],
         unembedding,
@@ -125,16 +127,18 @@ pub(in crate::components::model) fn dense_model(
     let query = matrix(store, width, width);
     let key = matrix(store, width, width);
     let value = matrix(store, width, width);
+    let projection = matrix(store, width, width);
     let hidden = matrix(store, width, width);
     let output = matrix(store, width, width);
     let unembedding = matrix(store, width, width);
     let hidden_bias = <List<Signed>>::encode(&draws.vector(width), store).term();
     let output_bias = <List<Signed>>::encode(&draws.vector(width), store).term();
-    let head = HEAD.construct([query, key, value], store);
+    let head = HEAD.construct([query, key, value, projection], store);
     let layer = FEED_FORWARD.construct([hidden, hidden_bias, output, output_bias], store);
-    let block = BLOCK.construct([head, layer], store);
-    // The list of the one block.
+    // The list of the one head, and that of the one block.
     let empty = list::CONSTRUCTORS.construct(list::EMPTY, &[], store);
+    let heads = list::CONSTRUCTORS.construct(list::CELL, &[head, empty], store);
+    let block = BLOCK.construct([heads, layer], store);
     let blocks = list::CONSTRUCTORS.construct(list::CELL, &[block, empty], store);
     MODEL.construct([embedding, positions, blocks, unembedding], store)
 }

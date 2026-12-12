@@ -35,9 +35,22 @@ fn omega(store: &mut TermStore) -> TermId {
 fn head<const D: usize, const K: usize>(
     query: [[i64; D]; K],
     key: [[i64; D]; K],
-    value: [[i64; D]; D],
+    value: [[i64; D]; K],
+    output: [[i64; K]; D],
 ) -> HeadWeights<D, K> {
-    HeadWeights { query: integers(query), key: integers(key), value: integers(value) }
+    HeadWeights {
+        query: integers(query),
+        key: integers(key),
+        value: integers(value),
+        output: integers(output),
+    }
+}
+
+/// A head whose query reads the first entry of a position and whose key
+/// the second, both at scale 4, and whose value and output projection
+/// are the identity: a position receives the whole position it selects.
+fn reading_first_and_second() -> HeadWeights<2, 2> {
+    head([[16, 0], [0, 0]], [[0, 16], [0, 0]], [[16, 0], [0, 16]], [[16, 0], [0, 16]])
 }
 
 #[test]
@@ -122,9 +135,9 @@ fn scores_are_the_exact_products_of_queries_and_keys() {
 }
 
 #[test]
-fn a_head_is_its_three_matrices_and_reads_back_as_written() {
+fn a_head_is_its_four_matrices_and_reads_back_as_written() {
     let mut store = TermStore::new();
-    let weights = head([[1, -2]], [[0, 3]], [[4, 0], [-5, 6]]);
+    let weights = head([[1, -2]], [[0, 3]], [[4, 0]], [[-5], [6]]);
     let term = <Head<4, 2, 1>>::encode(&weights, &mut store).term();
     assert_eq!(<Head<4, 2, 1>>::decode(&store, term), Ok(weights));
 }
@@ -135,7 +148,7 @@ fn a_constructor_of_two_fields_is_no_head() {
     let matrix = <Matrix<Fixed<4>, 1, 2>>::encode(&integers([[1, 2]]), &mut store).term();
     let pair = crate::encoding::pair::CONSTRUCTORS.construct(0, &[matrix, matrix], &mut store);
     let error = <Head<4, 2, 1>>::decode(&store, pair).unwrap_err();
-    assert_eq!(error.found, Found::Fields { alternative: 0, expected: 3, found: 2 });
+    assert_eq!(error.found, Found::Fields { alternative: 0, expected: 4, found: 2 });
     assert!(error.path.is_empty());
 }
 
@@ -144,10 +157,11 @@ fn a_head_whose_value_has_a_row_too_many_is_reported_at_its_value() {
     let mut store = TermStore::new();
     let projection = <Matrix<Fixed<4>, 1, 2>>::encode(&integers([[1, 2]]), &mut store).term();
     let tall = <Matrix<Fixed<4>, 3, 2>>::encode(&integers([[1, 2], [3, 4], [5, 6]]), &mut store);
-    let fields = [projection, projection, tall.term()];
+    let output = <Matrix<Fixed<4>, 2, 1>>::encode(&integers([[1], [2]]), &mut store).term();
+    let fields = [projection, projection, tall.term(), output];
     let term = super::head::RECORD.construct(fields, &mut store);
     let error = <Head<4, 2, 1>>::decode(&store, term).unwrap_err();
-    assert_eq!(error.found, Found::Length { expected: 2, found: 3 });
+    assert_eq!(error.found, Found::Length { expected: 1, found: 3 });
     assert_eq!(error.path, [DecodeStep::Field { constructor: "head", position: 2 }]);
 }
 
@@ -156,7 +170,7 @@ fn a_head_whose_value_has_a_row_too_many_is_reported_at_its_value() {
 fn attend(
     heads: attention::Attention,
     store: &mut TermStore,
-    rule: &Specified<attention::Selection<4, 3, 3>>,
+    rule: &Specified<attention::Selection<4, 3, 2>>,
     weights: HeadWeights<3, 2>,
     sequence: &Specified<Matrix<Fixed<4>, 3, 3>>,
 ) -> Specified<Matrix<Fixed<4>, 3, 3>> {
@@ -175,14 +189,15 @@ proptest! {
     fn a_head_agrees_with_its_reference_under_both_rules(
         query in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
         key in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
-        value in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
+        value in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        projection in proptest::array::uniform3(proptest::array::uniform2(-40_i64..40)),
         sequence in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
     ) {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
         let heads = components.model.attention;
         let store = library.store_mut();
         let sequence = Specified::<Matrix<Fixed<4>, 3, 3>>::value(integers(sequence), store);
-        let weights = head(query, key, value);
+        let weights = head(query, key, value, projection);
         let hard = heads
             .attention_hard::<4, 3, 3, 2>()
             .apply_to(4, store)
@@ -203,7 +218,8 @@ proptest! {
         positions in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
         query in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
         key in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
-        value in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
+        value in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        projection in proptest::array::uniform3(proptest::array::uniform2(-40_i64..40)),
         hidden in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
         output in proptest::array::uniform3(proptest::array::uniform2(-40_i64..40)),
         unembedding in proptest::array::uniform4(proptest::array::uniform3(-40_i64..40)),
@@ -213,7 +229,7 @@ proptest! {
         // and a hidden layer of two, at scale 4, with the hard rule.
         let StandardLibrary { mut library, components } = StandardLibrary::new();
         let layers = components.model.layer;
-        let rule = components.model.attention.select_hard::<4, 3, 3>();
+        let rule = components.model.attention.select_hard::<4, 3, 2>();
         let store = library.store_mut();
         let embedded = layers
             .embed::<4, 4, 3, 3>()
@@ -221,7 +237,7 @@ proptest! {
             .apply_to(integers(positions), store)
             .apply_to(tokens(input), store);
         let attended =
-            attend(components.model.attention, store, &rule, head(query, key, value), &embedded);
+            attend(components.model.attention, store, &rule, head(query, key, value, projection), &embedded);
         let mixed = layers.residual::<4, 3, 3>().apply(&embedded, store).apply(&attended, store);
         let widened = layers
             .linear::<4, 2, 3, 3>()
@@ -250,11 +266,11 @@ fn every_position_receives_the_value_of_the_key_its_query_scores_highest() {
     // the second key highest and receive its value, the second row itself.
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let store = library.store_mut();
-    let weights = head([[16, 0]], [[0, 16]], [[16, 0], [0, 16]]);
+    let weights = reading_first_and_second();
     let attended = components
         .model
         .attention
-        .attention_hard::<4, 2, 2, 1>()
+        .attention_hard::<4, 2, 2, 2>()
         .apply_to(4, store)
         .apply_to(weights, store)
         .apply_to(integers([[16, -8], [4, 20]]), store);
@@ -314,19 +330,20 @@ fn a_causal_position_receives_the_best_of_itself_and_the_positions_before_it() {
     // causal mask, and keeps itself; the others are their own best.
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let store = library.store_mut();
-    let weights = head([[0, 16, 0]], [[0, 16, 0]], [[16, 0, 0], [0, 16, 0], [0, 0, 16]]);
+    let identity = [[16, 0, 0], [0, 16, 0], [0, 0, 16]];
+    let weights = head([[0, 16, 0]; 3], [[0, 16, 0]; 3], identity, identity);
     let sequence = integers([[16, 4, 0], [32, -4, 0], [48, 8, 0]]);
     let causal = components
         .model
         .attention
-        .attention_causal_hard::<4, 3, 3, 1>()
+        .attention_causal_hard::<4, 3, 3, 3>()
         .apply_to(4, store)
         .apply_to(weights.clone(), store)
         .apply_to(sequence.clone(), store);
     let unmasked = components
         .model
         .attention
-        .attention_hard::<4, 3, 3, 1>()
+        .attention_hard::<4, 3, 3, 3>()
         .apply_to(4, store)
         .apply_to(weights, store)
         .apply_to(sequence, store);
@@ -345,14 +362,15 @@ proptest! {
     fn a_causal_head_agrees_with_its_reference_under_both_rules(
         query in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
         key in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
-        value in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
+        value in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        projection in proptest::array::uniform3(proptest::array::uniform2(-40_i64..40)),
         sequence in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
     ) {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
         let heads = components.model.attention;
         let store = library.store_mut();
         let sequence = Specified::<Matrix<Fixed<4>, 3, 3>>::value(integers(sequence), store);
-        let weights = head(query, key, value);
+        let weights = head(query, key, value, projection);
         let hard = heads
             .attention_causal_hard::<4, 3, 3, 2>()
             .apply_to(4, store)
@@ -371,20 +389,21 @@ proptest! {
     fn what_a_causal_position_receives_does_not_depend_on_the_positions_after_it(
         query in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
         key in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
-        value in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
+        value in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        projection in proptest::array::uniform3(proptest::array::uniform2(-40_i64..40)),
         sequence in proptest::array::uniform4(proptest::array::uniform3(-40_i64..40)),
         later in proptest::array::uniform4(proptest::array::uniform3(-40_i64..40)),
         position in 0_usize..4,
     ) {
         // The sequence with every row after `position` replaced.
-        let weights = head(query, key, value);
+        let weights = head(query, key, value, projection);
         let first = integers(sequence);
         let mut second = first.clone();
         for (row, replacement) in second.iter_mut().zip(integers(later)).skip(position + 1) {
             *row = replacement;
         }
         for rule in [true, false] {
-            let select = |scores: &[Integer], values: &[[Integer; 3]]| {
+            let select = |scores: &[Integer], values: &[[Integer; 2]]| {
                 Ok(if rule {
                     attention::native::select_hard(scores, values)
                 } else {

@@ -66,12 +66,12 @@ pub(super) fn laws(generation: &Generation) -> Vec<Law> {
     };
     vec![
         // The keys and the values of every position are computed again,
-        // n² products a position; the query, the feed-forward layer and the
-        // unembedding only at the last, which is all a step reads. The
-        // terms in n² weigh about eight times the cube's coefficient, so
-        // the law is stated from a width of 10, where they are under half:
-        // from 321n³ to 351n³, and to 382n³ on the machine that shares no
-        // closed subterm.
+        // n² products a position; the query, the head's output, the
+        // feed-forward layer and the unembedding only at the last, which is
+        // all a step reads. The terms in n² weigh about eight times the
+        // cube's coefficient, so the law is stated from a width of 10, where
+        // they are under half: from 348n³ to 378n³, and to 412n³ on the
+        // machine that shares no closed subterm.
         Law::Growth(growth(
             "model_generate_step (model_forward_causal_hard s) (dense weights, width n, 4 bits) 0 tokens",
             Workload::new(dense_step),
@@ -81,18 +81,19 @@ pub(super) fn laws(generation: &Generation) -> Vec<Law> {
         )),
         // Every step from a full window of one token costs the same: n
         // steps are n times one, with no cache of keys and values to make
-        // a later step cheaper: 12 941 to 12 949 a step (13 813 on the
+        // a later step cheaper: 13 629 to 13 637 a step (14 562 on the
         // machine that shares no closed subterm).
         Law::Growth(growth(
             "model_generate_hard s period 0 n tokens",
             period_steps(generation),
             &CONSTANT_PROMPTS,
             1..=8,
-            Shape::Polynomial { degree: 1, leading: 9_700..=16_200 },
+            Shape::Polynomial { degree: 1, leading: 10_000..=18_000 },
         )),
         // The strict loop evaluates every window before the next step reads
         // it, so a step leaves the window behind and nothing else: what is
-        // alive at once does not grow with the steps.
+        // alive at once does not grow with the steps: from 1 816 to 2 019
+        // objects.
         Law::Growth(Growth {
             unit: Unit::PeakSurvivors,
             machine: MachineOptions {
@@ -104,7 +105,7 @@ pub(super) fn laws(generation: &Generation) -> Vec<Law> {
                 period_steps(generation),
                 &CONSTANT_PROMPTS,
                 1..=16,
-                Shape::Bounded { degree: 0, leading: 900..=1_800 },
+                Shape::Bounded { degree: 0, leading: 1_400..=2_400 },
             )
         }),
     ]

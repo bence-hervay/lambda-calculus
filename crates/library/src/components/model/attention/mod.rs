@@ -1,12 +1,13 @@
-//! One head of attention: every position scores every position, and a
-//! rule of selection decides what it receives from them.
+//! Heads of attention: every position scores every position, and a rule
+//! of selection decides what it receives from them.
 //!
 //! A [`Head`] holds three matrices that project every position of a
-//! sequence to its query, its key and its value. The scores of a position
-//! are the exact dot products of its query with every key
-//! ([`scores`](Attention::scores)), integers of twice the scale that are
-//! never rounded. The rule is a parameter of
-//! [`attention_with`](Attention::attention_with), of the type
+//! sequence to its query, its key and its value, all of width `K`, and an
+//! output projection that takes what a position receives back to the
+//! width `D` of a position. The scores of a position are the exact dot
+//! products of its query with every key ([`scores`](Attention::scores)),
+//! integers of twice the scale that are never rounded. The rule is a
+//! parameter of [`attention_with`](Attention::attention_with), of the type
 //! [`Selection`], and there are two:
 //!
 //! * [`select_hard`](Attention::select_hard): the value of the position
@@ -17,6 +18,18 @@
 //!   where the sum is zero; the values weighted by them and added up
 //!   exactly, every entry rounded once.
 //!
+//! A layer has any number of heads, a [`List`] of them
+//! ([`multi_head_with`](Attention::multi_head_with) and its rules). Every
+//! head scores, selects and projects on its own; what the heads add to a
+//! position is added up exactly, and every entry is rounded once at the
+//! end, so that their output projections together are one projection of
+//! the heads' outputs side by side, `D` rows of `K` columns a head, with
+//! one rounding. Nothing is shared between heads but the sequence they
+//! are given: each computes its own queries, keys, values and scores, and
+//! the cost of a layer is the sum of its heads' and of the sums. One head,
+//! [`attention_with`](Attention::attention_with) and its rules, is a layer
+//! that has only it, which costs a case of a list and no addition more.
+//!
 //! There is no softmax: an exponential is a series that a term would have
 //! to sum to some precision on every score, and the hard rule is the limit
 //! of a softmax whose scores are scaled up without bound. There is no layer
@@ -25,18 +38,18 @@
 //!
 //! Unmasked, a position attends to every position, its own and the later
 //! ones included. A decoder masks the later ones:
-//! [`attention_causal_hard`](Attention::attention_causal_hard) and
+//! [`attention_causal_hard`](Attention::attention_causal_hard),
 //! [`attention_causal_normalised`](Attention::attention_causal_normalised)
-//! let every position choose among itself and the positions before it, so
-//! that what it receives does not depend on anything after it. The mask
-//! cuts row `i` of the scores to its first `i + 1` entries
-//! ([`causal_scores`](Attention::causal_scores)) before the rule reads
-//! it; both rules walk the values with the scores and stop where the
-//! scores stop, so the scores against later positions are never computed
-//! and their values never read. The mask is a way for the head to attend,
-//! not a rule: a rule of selection is handed a row of scores against every
-//! position, while under the mask the rows are of every length from one
-//! to `T`.
+//! and their counterparts for many heads let every position choose among
+//! itself and the positions before it, so that what it receives does not
+//! depend on anything after it. The mask cuts row `i` of the scores to
+//! its first `i + 1` entries ([`causal_scores`](Attention::causal_scores))
+//! before the rule reads it; both rules walk the values with the scores
+//! and stop where the scores stop, so the scores against later positions
+//! are never computed and their values never read. The mask is a way for
+//! the head to attend, not a rule: a rule of selection is handed a row of
+//! scores against every position, while under the mask the rows are of
+//! every length from one to `T`.
 //!
 //! ```
 //! use lambda_library::number::Integer;
@@ -46,17 +59,19 @@
 //! let StandardLibrary { mut library, components } = StandardLibrary::new();
 //! let units = |rows: [[i64; 2]; 2]| rows.map(|row| row.map(Integer::from));
 //! // At scale 4, where 16 is one: the query reads the first entry of a
-//! // position, the key the second, and the value is the position itself.
+//! // position, the key the second, and the value and the output projection
+//! // leave the position as it is.
 //! let head = HeadWeights {
-//!     query: [[16, 0]].map(|row| row.map(Integer::from)),
-//!     key: [[0, 16]].map(|row| row.map(Integer::from)),
+//!     query: units([[16, 0], [0, 0]]),
+//!     key: units([[0, 16], [0, 0]]),
 //!     value: units([[16, 0], [0, 16]]),
+//!     output: units([[16, 0], [0, 16]]),
 //! };
 //! let store = library.store_mut();
 //! let attended = components
 //!     .model
 //!     .attention
-//!     .attention_hard::<4, 2, 2, 1>()
+//!     .attention_hard::<4, 2, 2, 2>()
 //!     .apply_to(4, store)
 //!     .apply_to(head, store)
 //!     .apply_to(units([[16, -8], [4, 20]]), store);
@@ -68,10 +83,15 @@
 //!
 //! What lost: rounding the scores to the scale before selecting, which
 //! costs a shift a score and changes neither rule except by making ties;
-//! and, in the normalised rule's sum, multiplying by a weight inside the
-//! walk over the entries of its row, which reads the weight again for
-//! every entry: 150 beta-steps more on a normalised pass of the reversal
-//! model.
+//! in the normalised rule's sum, multiplying by a weight inside the walk
+//! over the entries of its row, which reads the weight again for every
+//! entry (about four thousandths of a normalised pass of the reversal
+//! model, measured when a head had no output projection); and folding a head's
+//! output projection into its value, a `D × D` matrix, as this group once
+//! did: it rounds once less and changes nothing under the hard rule, but
+//! costs `D²` products a row selected against `2·K·D`, as much at two
+//! heads of half the width and more beyond, and it is not the shape that
+//! trained weights come in.
 
 pub(crate) mod head;
 pub(crate) mod native;
@@ -96,7 +116,7 @@ pub type Selection<const S: usize, const T: usize, const D: usize> =
     Function3<Church, Vector<Signed, T>, Matrix<Fixed<S>, T, D>, Vector<Fixed<S>, D>>;
 
 component_group! {
-    /// One head of attention.
+    /// Heads of attention.
     pub struct Attention {
         family: "model",
         group: "attention",
@@ -161,25 +181,76 @@ component_group! {
         Function<Matrix<Signed, T, T>, Vector<List<Signed>, T>>
         => unary(|scores: [[Integer; T]; T]| native::causal_scores(&scores));
 
-    /// `model_attention_with select s head sequence`: what `select` gives
-    /// every position of the sequence.
-    attention_with[S = 4, T = 2, D = 2, K = 1] = "model_attention_with":
+    /// `model_multi_head_with select s heads sequence`: what the heads add
+    /// to every position, added up exactly and rounded once, `select`
+    /// choosing from the values of each.
+    multi_head_with[S = 4, T = 2, D = 2, K = 2] = "model_multi_head_with":
         Function4<
-            Selection<S, T, D>,
+            Selection<S, T, K>,
+            Church,
+            List<Head<S, D, K>>,
+            Matrix<Fixed<S>, T, D>,
+            Matrix<Fixed<S>, T, D>,
+        >
+        => curried(
+            |select: <Selection<S, T, K> as TermType>::Value,
+             scale: u64,
+             heads: Vec<HeadWeights<D, K>>,
+             sequence: [[Integer; D]; T]| {
+                native::heads(supplied::<S, T, K>(select, scale), Mask::Unmasked, scale, &heads, &sequence)
+            },
+        ),
+        checked with selections;
+
+    /// `model_multi_head_hard s heads sequence`: the heads with the hard
+    /// rule.
+    multi_head_hard[S = 4, T = 2, D = 2, K = 1] = "model_multi_head_hard":
+        Function3<Church, List<Head<S, D, K>>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
+        => ternary(|scale: u64, heads: Vec<HeadWeights<D, K>>, sequence: [[Integer; D]; T]| {
+            native::heads(hard::<K>, Mask::Unmasked, scale, &heads, &sequence)
+        });
+
+    /// `model_multi_head_normalised s heads sequence`: the heads with the
+    /// normalised rule.
+    multi_head_normalised[S = 4, T = 2, D = 2, K = 1] = "model_multi_head_normalised":
+        Function3<Church, List<Head<S, D, K>>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
+        => ternary(|scale: u64, heads: Vec<HeadWeights<D, K>>, sequence: [[Integer; D]; T]| {
+            native::heads(normalised::<K>(scale), Mask::Unmasked, scale, &heads, &sequence)
+        });
+
+    /// `model_multi_head_causal_hard s heads sequence`: the heads with the
+    /// hard rule under the causal mask.
+    multi_head_causal_hard[S = 4, T = 3, D = 2, K = 1] = "model_multi_head_causal_hard":
+        Function3<Church, List<Head<S, D, K>>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
+        => ternary(|scale: u64, heads: Vec<HeadWeights<D, K>>, sequence: [[Integer; D]; T]| {
+            native::heads(hard::<K>, Mask::Causal, scale, &heads, &sequence)
+        });
+
+    /// `model_multi_head_causal_normalised s heads sequence`: the heads
+    /// with the normalised rule under the causal mask.
+    multi_head_causal_normalised[S = 4, T = 3, D = 2, K = 1] =
+        "model_multi_head_causal_normalised":
+        Function3<Church, List<Head<S, D, K>>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
+        => ternary(|scale: u64, heads: Vec<HeadWeights<D, K>>, sequence: [[Integer; D]; T]| {
+            native::heads(normalised::<K>(scale), Mask::Causal, scale, &heads, &sequence)
+        });
+
+    /// `model_attention_with select s head sequence`: what the head adds to
+    /// every position of the sequence, `select` choosing from the values.
+    attention_with[S = 4, T = 2, D = 2, K = 2] = "model_attention_with":
+        Function4<
+            Selection<S, T, K>,
             Church,
             Head<S, D, K>,
             Matrix<Fixed<S>, T, D>,
             Matrix<Fixed<S>, T, D>,
         >
         => curried(
-            |select: <Selection<S, T, D> as TermType>::Value,
+            |select: <Selection<S, T, K> as TermType>::Value,
              scale: u64,
              head: HeadWeights<D, K>,
              sequence: [[Integer; D]; T]| {
-                let rule = |scores: &[Integer], values: &[[Integer; D]]| {
-                    select(scale)?(all_positions(scores))?(all_positions(values))
-                };
-                native::attention(rule, Mask::Unmasked, scale, &head, &sequence)
+                native::attention(supplied::<S, T, K>(select, scale), Mask::Unmasked, scale, &head, &sequence)
             },
         ),
         checked with selections;
@@ -188,7 +259,7 @@ component_group! {
     attention_hard[S = 4, T = 2, D = 2, K = 1] = "model_attention_hard":
         Function3<Church, Head<S, D, K>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
         => ternary(|scale: u64, head: HeadWeights<D, K>, sequence: [[Integer; D]; T]| {
-            let rule = |scores: &[Integer], values: &[[Integer; D]]| {
+            let rule = |scores: &[Integer], values: &[[Integer; K]]| {
                 Ok(native::select_hard(scores, values))
             };
             native::attention(rule, Mask::Unmasked, scale, &head, &sequence)
@@ -199,7 +270,7 @@ component_group! {
     attention_normalised[S = 4, T = 2, D = 2, K = 1] = "model_attention_normalised":
         Function3<Church, Head<S, D, K>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
         => ternary(|scale: u64, head: HeadWeights<D, K>, sequence: [[Integer; D]; T]| {
-            let rule = |scores: &[Integer], values: &[[Integer; D]]| {
+            let rule = |scores: &[Integer], values: &[[Integer; K]]| {
                 Ok(native::select_normalised(scale, scores, values))
             };
             native::attention(rule, Mask::Unmasked, scale, &head, &sequence)
@@ -211,7 +282,7 @@ component_group! {
     attention_causal_hard[S = 4, T = 3, D = 2, K = 1] = "model_attention_causal_hard":
         Function3<Church, Head<S, D, K>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
         => ternary(|scale: u64, head: HeadWeights<D, K>, sequence: [[Integer; D]; T]| {
-            let rule = |scores: &[Integer], values: &[[Integer; D]]| {
+            let rule = |scores: &[Integer], values: &[[Integer; K]]| {
                 Ok(native::select_hard(scores, values))
             };
             native::attention(rule, Mask::Causal, scale, &head, &sequence)
@@ -224,11 +295,39 @@ component_group! {
         "model_attention_causal_normalised":
         Function3<Church, Head<S, D, K>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
         => ternary(|scale: u64, head: HeadWeights<D, K>, sequence: [[Integer; D]; T]| {
-            let rule = |scores: &[Integer], values: &[[Integer; D]]| {
+            let rule = |scores: &[Integer], values: &[[Integer; K]]| {
                 Ok(native::select_normalised(scale, scores, values))
             };
             native::attention(rule, Mask::Causal, scale, &head, &sequence)
         });
+}
+
+/// The hard rule, natively.
+#[expect(clippy::unnecessary_wraps, reason = "the shape every rule has")]
+fn hard<const K: usize>(
+    scores: &[Integer],
+    values: &[[Integer; K]],
+) -> Result<[Integer; K], ReferenceOverflow> {
+    Ok(native::select_hard(scores, values))
+}
+
+/// The normalised rule at the scale `scale`, natively.
+fn normalised<const K: usize>(
+    scale: u64,
+) -> impl Fn(&[Integer], &[[Integer; K]]) -> Result<[Integer; K], ReferenceOverflow> {
+    move |scores, values| Ok(native::select_normalised(scale, scores, values))
+}
+
+/// A rule handed to a component as an argument, at the scale `scale`, as
+/// a native function. It is only ever handed the scores of an unmasked
+/// head.
+pub(in crate::components::model) fn supplied<const S: usize, const T: usize, const K: usize>(
+    select: <Selection<S, T, K> as TermType>::Value,
+    scale: u64,
+) -> impl Fn(&[Integer], &[[Integer; K]]) -> Result<[Integer; K], ReferenceOverflow> {
+    move |scores, values| {
+        select(scale)?(all_positions::<_, T>(scores))?(all_positions::<_, T>(values))
+    }
 }
 
 /// The scores or the values of every position, as the array a rule handed

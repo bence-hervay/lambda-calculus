@@ -1,9 +1,9 @@
 //! Models whose weights are written by hand, for tasks one head of hard
 //! attention solves.
 //!
-//! All three have the same shape, [`DemonstrationWeights`]: four tokens, four
-//! positions, keys of width four, hidden layers of width four and one
-//! block, at the scale [`DEMONSTRATION_SCALE`], where one is
+//! All three have the same shape, [`DemonstrationWeights`]: four tokens,
+//! four positions, one head with queries, keys and values of width four,
+//! hidden layers of width four and one block, at the scale [`DEMONSTRATION_SCALE`], where one is
 //! `ONE` = 2² = 4. A position of width twelve has three blocks of four
 //! entries, each holding one-hot vectors of one kind:
 //!
@@ -13,7 +13,9 @@
 //! | 4 to 7  | the position, put there by the positional rows         |
 //! | 8 to 11 | the token the position will output, put there by the head |
 //!
-//! The head's value copies the first block of the position it selects into
+//! The head's value is the first block of a position, and its output
+//! projection writes what a position receives into the third block, so
+//! that the head copies the first block of the position it selects into
 //! the third block of the position that selects; the residual sum keeps
 //! the other two blocks as they were; and the unembedding reads the third
 //! block only. What a demonstration chooses is which position every
@@ -65,26 +67,28 @@ fn rows<const D: usize, const M: usize>(row: impl Fn(usize) -> Vec<usize>) -> [[
     std::array::from_fn(|index| one_hot(&row(index)))
 }
 
-/// The weights both demonstrations share, with the queries and keys given:
-/// every token and position one-hot in its block, a value that copies the
-/// token block into the output block, a feed-forward layer that keeps the
-/// output block at one or below, and an unembedding that reads the output
-/// block.
+/// The weights the demonstrations share, with the queries and keys given:
+/// every token and position one-hot in its block, a value that is the
+/// token block and an output projection that writes it into the output
+/// block, a feed-forward layer that keeps the output block at one or
+/// below, and an unembedding that reads the output block.
 fn demonstration(query: [[Integer; 12]; 4], key: [[Integer; 12]; 4]) -> DemonstrationWeights {
-    let value =
-        rows(|entry| if entry >= OUTPUT { vec![TOKEN + entry - OUTPUT] } else { Vec::new() });
-    let output = std::array::from_fn(|entry| {
+    let value = rows(|entry| vec![TOKEN + entry]);
+    let projection = std::array::from_fn(|entry| {
+        std::array::from_fn(|unit| Integer::from(if entry == OUTPUT + unit { ONE } else { 0 }))
+    });
+    let capped = std::array::from_fn(|entry| {
         std::array::from_fn(|unit| Integer::from(if entry == OUTPUT + unit { -ONE } else { 0 }))
     });
     Weights {
         embedding: rows(|token| vec![TOKEN + token]),
         positions: rows(|position| vec![POSITION + position]),
         blocks: vec![BlockWeights {
-            attention: HeadWeights { query, key, value },
+            heads: vec![HeadWeights { query, key, value, output: projection }],
             feed_forward: FeedForwardWeights {
                 hidden: rows(|unit| vec![OUTPUT + unit]),
                 hidden_bias: std::array::from_fn(|_| Integer::from(-ONE)),
-                output,
+                output: capped,
                 output_bias: std::array::from_fn(|_| Integer::zero()),
             },
         }],

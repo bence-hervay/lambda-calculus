@@ -8,12 +8,12 @@ model_feed_forward = λs layer sequence. layer (λhidden hidden_bias output outp
     model_linear s output output_bias
         (model_positive_part (model_linear s hidden hidden_bias sequence)))
 
--- A block, `λb. b head feed_forward`: the head's selections added to the
+-- A block, `λb. b heads feed_forward`: what the heads add to the
 -- sequence, then the feed-forward layer's output added to that. `attend`
--- makes of the head's scores and values what every position receives.
-_model_block_by = λattend s block sequence. block (λhead feed_forward.
+-- makes of a head's scores and values what every position receives.
+_model_block_by = λattend s block sequence. block (λheads feed_forward.
     (λmixed. model_residual mixed (model_feed_forward s feed_forward mixed))
-    (model_residual sequence (_model_attention_by attend s head sequence)))
+    (model_residual sequence (_model_heads_by attend s heads sequence)))
 
 -- The block, every position choosing among all of them by `select`.
 model_block_with = λselect. _model_block_by (model_attend_with select)

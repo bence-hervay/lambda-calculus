@@ -7,16 +7,16 @@
 //! of the pass is computed, and a pass costs about the cube of the width in
 //! products of two numbers.
 
-use lambda_library::components::model::transformer::{BlockWeights, FeedForwardWeights, Weights};
+use lambda_library::components::model::transformer::{DENSE_BITS, dense_tokens, dense_weights};
 use lambda_library::cost::law::{Pattern, Seed};
-use lambda_library::{HeadWeights, Integer, Natural, StandardLibrary};
+use lambda_library::{Natural, StandardLibrary};
 
 use super::{problem, spelled};
 use crate::workload::{Engine, Family, Problem, Size, Workload, WorkloadError};
 
 /// The binary digits of a weight after the point, which is the scale of
 /// the model: every weight lies strictly between −1 and 1.
-pub const SCALE: usize = 4;
+pub const SCALE: usize = DENSE_BITS as usize;
 
 /// The narrowest model.
 pub const MINIMUM_WIDTH: Size = Size::new(1);
@@ -28,73 +28,18 @@ pub const MAXIMUM_WIDTH: Size = Size::new(12);
 /// Where the weights are drawn from.
 const SEED: Seed = Seed(1);
 
-/// Weights drawn one after the other: a sign and then [`SCALE`] binary
-/// digits each, the most significant first, from a random pattern.
-struct Draws {
-    bits: std::vec::IntoIter<bool>,
-}
-
-impl Draws {
-    /// Enough bits for `weights` weights.
-    fn new(weights: usize) -> Self {
-        let size = u64::try_from(weights * (SCALE + 1)).expect("a few thousand bits");
-        // A pattern's top bit is always a one: it is left out.
-        let mut bits = Pattern::Random(SEED).bits(size + 1);
-        bits.pop();
-        Self { bits: bits.into_iter() }
-    }
-
-    fn bit(&mut self) -> bool {
-        self.bits.next().expect("as many weights are drawn as were asked for")
-    }
-
-    fn weight(&mut self) -> Integer {
-        let negative = self.bit();
-        let magnitude =
-            (0..SCALE).fold(0_i64, |magnitude, _| 2 * magnitude + i64::from(self.bit()));
-        Integer::from(if negative { -magnitude } else { magnitude })
-    }
-
-    fn vector<const N: usize>(&mut self) -> [Integer; N] {
-        std::array::from_fn(|_| self.weight())
-    }
-
-    fn matrix<const M: usize, const N: usize>(&mut self) -> [[Integer; N]; M] {
-        std::array::from_fn(|_| self.vector())
-    }
-}
-
-/// The weights of the model of width `N`: eight square matrices and two
-/// biases, in the order the model lists them.
-fn weights<const N: usize>() -> Weights<N, N, N, N, N> {
-    let mut draws = Draws::new(8 * N * N + 2 * N);
-    let embedding = draws.matrix();
-    let positions = draws.matrix();
-    let attention =
-        HeadWeights { query: draws.matrix(), key: draws.matrix(), value: draws.matrix() };
-    let (hidden, hidden_bias) = (draws.matrix(), draws.vector());
-    let (output, output_bias) = (draws.matrix(), draws.vector());
-    let feed_forward = FeedForwardWeights { hidden, hidden_bias, output, output_bias };
-    Weights {
-        embedding,
-        positions,
-        blocks: vec![BlockWeights { attention, feed_forward }],
-        unembedding: draws.matrix(),
-    }
-}
-
 /// A forward pass of the model of width `N` on the tokens 0 to `N − 1`,
 /// with the hard rule.
 fn pass<const N: usize>() -> Problem {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
-    let tokens: [Natural; N] = std::array::from_fn(|token| Natural::from(token as u64));
+    let tokens: [Natural; N] = dense_tokens::<N>();
     let store = library.store_mut();
     let pass = components
         .model
         .transformer
         .forward_hard::<SCALE, N, N, N, N, N>()
         .apply_to(SCALE as u64, store)
-        .apply_to(weights::<N>(), store)
+        .apply_to(dense_weights::<N>(DENSE_BITS, Pattern::Random(SEED)), store)
         .apply_to(tokens.clone(), store);
     let name = format!("a pass of the dense model of width {N} on {}", spelled(&tokens));
     let reference = pass.reference().map(<[Natural; N]>::as_slice);
@@ -152,28 +97,6 @@ pub fn workload() -> Workload {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_weights_are_dense_and_below_one() {
-        let weights = weights::<8>();
-        let block = &weights.blocks[0];
-        let all: Vec<&Integer> = [&weights.embedding, &weights.positions, &weights.unembedding]
-            .into_iter()
-            .chain([&block.attention.query, &block.attention.key, &block.attention.value])
-            .chain([&block.feed_forward.hidden, &block.feed_forward.output])
-            .flatten()
-            .flatten()
-            .chain(&block.feed_forward.hidden_bias)
-            .chain(&block.feed_forward.output_bias)
-            .collect();
-        assert_eq!(all.len(), 8 * 64 + 2 * 8);
-        let one = Integer::from(1_i64 << SCALE);
-        assert!(all.iter().all(|&weight| *weight < one && -weight.clone() < one));
-        let zeros = all.iter().filter(|&&weight| *weight == Integer::zero()).count();
-        assert!(zeros < all.len() / 8, "{zeros} zeros among {} weights", all.len());
-        let negative = all.iter().filter(|&&weight| *weight < Integer::zero()).count();
-        assert!((all.len() / 3..all.len() * 2 / 3).contains(&negative), "{negative} negative");
-    }
 
     #[test]
     fn a_width_outside_the_types_is_refused() {

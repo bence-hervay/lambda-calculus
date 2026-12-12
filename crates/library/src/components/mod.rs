@@ -36,7 +36,7 @@
 //! |               | [`imperative`](control::imperative) | [`Imperatives`] | a small imperative language, compiled and run natively |
 //! |               | [`machine`](control::machine)     | [`Machines`]       | a counter machine and a stack machine, threaded and listed |
 //! | [`model`]     | [`layer`](model::layer)           | [`Layers`]         | embedding, linear maps, rectifier, residual sum, unembedding |
-//! |               | [`attention`](model::attention)   | [`Attention`]      | one head of attention and its rules of selection |
+//! |               | [`attention`](model::attention)   | [`Attention`]      | heads of attention and their rules of selection  |
 //! |               | [`transformer`](model::transformer) | [`Transformers`] | a whole model from tokens to tokens, its weights as one value |
 //! |               | [`generation`](model::generation) | [`Generation`]     | a model generating one token after another, in a window |
 //!

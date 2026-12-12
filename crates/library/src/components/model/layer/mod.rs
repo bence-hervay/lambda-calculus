@@ -25,7 +25,8 @@
 //! an entry and can only turn an order into a tie; and applying
 //! `integer_matrix_apply weights` to each position inside the walk over
 //! them, which makes the weights into multipliers again for every
-//! position: 2 007 beta-steps more on a pass of the reversal model.
+//! position: about a sixteenth more on a pass of the reversal model,
+//! measured when the choice was made.
 
 pub(crate) mod native;
 #[cfg(test)]

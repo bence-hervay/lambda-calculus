@@ -85,15 +85,16 @@ pub(crate) fn select_normalised<const D: usize>(
     })
 }
 
-/// The head on a sequence: every position's scores against the keys the
-/// mask lets it look at, and what `select` makes of them and the values
-/// of the same positions.
+/// What one head adds to every position, exactly, at twice the scale: its
+/// output projection applied to what `select` makes of every position's
+/// scores against the keys the mask lets it look at and the values of the
+/// same positions.
 ///
 /// # Errors
 ///
 /// Fails where `select` does.
-pub(crate) fn attention<const T: usize, const D: usize, const K: usize>(
-    select: impl Fn(&[Integer], &[[Integer; D]]) -> Result<[Integer; D], ReferenceOverflow>,
+pub(crate) fn head_output<const T: usize, const D: usize, const K: usize>(
+    select: &impl Fn(&[Integer], &[[Integer; K]]) -> Result<[Integer; K], ReferenceOverflow>,
     mask: Mask,
     scale: u64,
     head: &HeadWeights<D, K>,
@@ -103,10 +104,51 @@ pub(crate) fn attention<const T: usize, const D: usize, const K: usize>(
     let keys = project(scale, &head.key, sequence);
     let values = project(scale, &head.value, sequence);
     let rows = scores(&queries, &keys);
-    let mut selected = Vec::with_capacity(T);
+    let mut added = Vec::with_capacity(T);
     for (position, row) in rows.iter().enumerate() {
         let visible = mask.visible(position, T);
-        selected.push(select(&row[..visible], &values[..visible])?);
+        let received = select(&row[..visible], &values[..visible])?;
+        added.push(head.output.each_ref().map(|weights| dot(weights, &received)));
     }
-    Ok(selected.try_into().unwrap_or_else(|_| unreachable!("one row a position")))
+    Ok(added.try_into().unwrap_or_else(|_| unreachable!("one row a position")))
+}
+
+/// The heads on a sequence: what each adds to every position, added up
+/// exactly and rounded once. No heads add nothing.
+///
+/// # Errors
+///
+/// Fails where `select` does.
+pub(crate) fn heads<const T: usize, const D: usize, const K: usize>(
+    select: impl Fn(&[Integer], &[[Integer; K]]) -> Result<[Integer; K], ReferenceOverflow>,
+    mask: Mask,
+    scale: u64,
+    heads: &[HeadWeights<D, K>],
+    sequence: &Sequence<T, D>,
+) -> Result<Sequence<T, D>, ReferenceOverflow> {
+    let mut sum: Sequence<T, D> = std::array::from_fn(|_| std::array::from_fn(|_| Integer::zero()));
+    for head in heads {
+        let added = head_output(&select, mask, scale, head, sequence)?;
+        for (total, row) in sum.iter_mut().zip(added) {
+            for (entry, addend) in total.iter_mut().zip(row) {
+                *entry = &*entry + &addend;
+            }
+        }
+    }
+    Ok(sum.map(|row| row.map(|entry| entry.shift_right_rounded(scale))))
+}
+
+/// One head on a sequence: the heads of a layer that has only it.
+///
+/// # Errors
+///
+/// Fails where `select` does.
+pub(crate) fn attention<const T: usize, const D: usize, const K: usize>(
+    select: impl Fn(&[Integer], &[[Integer; K]]) -> Result<[Integer; K], ReferenceOverflow>,
+    mask: Mask,
+    scale: u64,
+    head: &HeadWeights<D, K>,
+    sequence: &Sequence<T, D>,
+) -> Result<Sequence<T, D>, ReferenceOverflow> {
+    heads(select, mask, scale, std::slice::from_ref(head), sequence)
 }

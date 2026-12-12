@@ -35,17 +35,18 @@ pub struct FeedForwardWeights<const D: usize, const H: usize> {
     pub output_bias: [Integer; D],
 }
 
-/// The weights of one block: a head of attention and a feed-forward layer,
-/// as numbers of scale `S`. The term is `λb. b head feed_forward`, and the
-/// native value a [`BlockWeights`].
+/// The weights of one block: heads of attention and a feed-forward layer,
+/// as numbers of scale `S`. The term is `λb. b heads feed_forward`, the
+/// heads a [`List`] of [`Head`]s, and the native value a [`BlockWeights`].
 pub struct Block<const S: usize, const D: usize, const K: usize, const H: usize>(());
 
-/// The weights of one block: the head of attention, then the feed-forward
-/// layer, each added to what it was given.
+/// The weights of one block: the heads of attention, then the feed-forward
+/// layer, each added to what it was given. The number of heads is data,
+/// not a type.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct BlockWeights<const D: usize, const K: usize, const H: usize> {
-    /// The head of attention.
-    pub attention: HeadWeights<D, K>,
+    /// The heads of attention, whose outputs are added up.
+    pub heads: Vec<HeadWeights<D, K>>,
     /// The feed-forward layer.
     pub feed_forward: FeedForwardWeights<D, H>,
 }
@@ -108,7 +109,7 @@ impl<const S: usize, const V: usize, const T: usize, const D: usize, const K: us
 
 /// A feed-forward layer is a record of its two matrices and two biases.
 pub(super) const FEED_FORWARD: Record<4> = Record::new("feed-forward layer");
-/// A block is a record of its head and its feed-forward layer.
+/// A block is a record of its list of heads and its feed-forward layer.
 pub(super) const BLOCK: Record<2> = Record::new("block");
 /// A model is a record of its embedding, positions, blocks and
 /// unembedding.
@@ -141,7 +142,7 @@ impl<const S: usize, const D: usize, const K: usize, const H: usize> Encoding
 {
     fn encode(value: &BlockWeights<D, K, H>, store: &mut TermStore) -> Typed<Self> {
         let fields = [
-            <Head<S, D, K>>::encode(&value.attention, store).term(),
+            <List<Head<S, D, K>>>::encode(&value.heads, store).term(),
             <FeedForward<S, D, H>>::encode(&value.feed_forward, store).term(),
         ];
         Typed::assume(BLOCK.construct(fields, store))
@@ -150,7 +151,7 @@ impl<const S: usize, const D: usize, const K: usize, const H: usize> Encoding
     fn decode(store: &TermStore, term: TermId) -> Result<BlockWeights<D, K, H>, DecodeError> {
         let fields = BLOCK.fields(store, term, Self::signature())?;
         Ok(BlockWeights {
-            attention: BLOCK.field::<Head<S, D, K>>(store, &fields, 0)?,
+            heads: BLOCK.field::<List<Head<S, D, K>>>(store, &fields, 0)?,
             feed_forward: BLOCK.field::<FeedForward<S, D, H>>(store, &fields, 1)?,
         })
     }
@@ -212,16 +213,18 @@ impl<const S: usize, const D: usize, const H: usize> Sampled for FeedForward<S, 
     }
 }
 
-/// The samples of heads and of feed-forward layers, paired in order.
+/// Blocks of one head, of two heads and of none, with the samples of
+/// feed-forward layers in order.
 impl<const S: usize, const D: usize, const K: usize, const H: usize> Sampled for Block<S, D, K, H> {
     fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
         let heads = values(&<Head<S, D, K>>::samples(store));
         let layers = values(&<FeedForward<S, D, H>>::samples(store));
-        heads
+        let lists = [0..1, 1..3, 0..0].map(|range| heads.get(range).unwrap_or_default().to_vec());
+        lists
             .into_iter()
             .zip(layers)
-            .map(|(attention, feed_forward)| {
-                Specified::value(BlockWeights { attention, feed_forward }, store)
+            .map(|(heads, feed_forward)| {
+                Specified::value(BlockWeights { heads, feed_forward }, store)
             })
             .collect()
     }

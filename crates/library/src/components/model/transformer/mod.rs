@@ -10,8 +10,11 @@
 //! term that names every definition once. [`Weights::forward`] computes
 //! the same natively.
 //!
-//! A block is the head of attention added to what it was given, then the
-//! feed-forward layer `W₂ relu(W₁ x + b₁) + b₂` added to that. There is no
+//! A block is what its heads of attention add, added to what it was given,
+//! then the feed-forward layer `W₂ relu(W₁ x + b₁) + b₂` added to that.
+//! The heads are a list in the block's weights, so that the number of
+//! heads is data, as the number of blocks is, and may differ from block
+//! to block. There is no
 //! softmax and no layer norm, for the reasons the
 //! [attention group](super::attention) gives.
 //! [`forward_causal_hard`](Transformers::forward_causal_hard) and
@@ -83,39 +86,43 @@
 //!
 //! # Laws
 //!
-//! On dense random weights of 4 bits, a pass through a model in which
-//! every shape is `n` (tokens, positions, widths) costs between 1 200 and
-//! 2 300 beta-steps for every `n³` from `n = 3` to 8: it is the sum of the
+//! The laws of the group state these, each with its band; the counts
+//! move whenever the arithmetic beneath them does, and the tables above
+//! and the [closed forms](crate::cost::law) are generated, so what follows
+//! gives the shapes and the ratios. On dense random weights of 4 bits, a
+//! pass through a model in which every shape is `n` (tokens, positions,
+//! widths) costs a band times `n³` from `n = 3` to 8: it is the sum of the
 //! parts above, and each of the eight products among them is `n³`
-//! products of two numbers. At its peak it keeps between 95 and 180
-//! objects alive for every `n²` from `n = 5` to 8, the order of the number
-//! of weights. At width 4, a pass costs between 1 800 and 3 500
-//! beta-steps for every `b²` as the weights have `b` bits from 14 to 20: a
-//! product adds its second operand once for every signed digit of its
-//! first that is not zero, and a sum or a rounding costs a few steps a
-//! bit. Those terms in `b` still weigh at these sizes: the count per `b²`
-//! falls by about an eighth from 14 bits to 20. The demonstrations with
-//! their block stacked `k` times cost exactly a polynomial of degree 1 in
-//! `k` from `k = 2`, pinned among the [closed forms](crate::cost::law):
-//! 41 302 beta-steps a block for the reversal (41 368 on the tokens
-//! 0 0 0 2), and for the indirection between 32 264 and 35 282, depending
-//! on how many value rows the tokens select.
+//! products of two numbers. At its peak it keeps a band times `n²`
+//! objects alive from `n = 5` to 8, the order of the number of weights.
+//! At width 4, a pass costs a band times `b²` as the weights have `b`
+//! bits from 14 to 20: a product adds its second operand once for every
+//! signed digit of its first that is not zero, and a sum or a rounding
+//! costs a few steps a bit. Those terms in `b` still weigh at these
+//! sizes: the count per `b²` falls by about a seventh from 14 bits to 20.
+//! The demonstrations with their block stacked `k` times cost exactly a
+//! polynomial of degree 1 in `k` from `k = 2`, pinned among the closed
+//! forms; a block of the indirection costs from 92 to 95 hundredths of
+//! one of the reversal, depending on how many value rows the tokens
+//! select.
 //!
 //! # The cheap wins
 //!
 //! A product reads its first operand into signed digits and adds the
 //! second once for every digit that is not zero, and does nothing more
-//! when the first is zero; `integer_matrix_apply m`, kept, has read all of
-//! `m` so. Hence a weight is the first operand of every product it is in,
-//! every matrix of weights is made into multipliers once for all the
+//! when the first is zero; `integer_matrix_apply m`, kept, has compiled
+//! every row of `m` into a function that holds a multiplier for each of
+//! its weights. Hence a weight is the first operand of every product it is
+//! in, every matrix of weights is made into multipliers once for all the
 //! positions, and weights with few digits make a model cheaper. On
-//! weights that are powers of two, a dense model of width 8 costs 522 667
-//! beta-steps against 878 629 on random weights of the same 4 bits, 41
-//! hundredths less, and 61 hundredths less at 8 bits. With its weights
-//! made into multipliers afresh for every position, the model of powers
-//! costs 578 488, and with the entries first as well 757 576; on random
-//! weights 971 595 and 985 335, as the entries of that sequence have few
-//! more bits than the weights. Tests pin these.
+//! weights that are powers of two, a dense model of width 8 costs about
+//! three fifths of what it costs on random weights of the same 4 bits, and
+//! two fifths at 8 bits. With its weights made into multipliers afresh for
+//! every position, the model costs about a sixth more on powers of two and
+//! a seventh more on random weights; with the entries first as well,
+//! another three tenths on powers of two but only seven hundredths on
+//! random weights, as the entries of that sequence have few more bits than
+//! the weights. Tests pin these.
 //!
 //! What lost: composing the blocks when the term is built. It saves the
 //! fold over the list of blocks at most 10 beta-steps a block, and taking
@@ -142,7 +149,7 @@ pub use self::weights::{
     Block, BlockWeights, FeedForward, FeedForwardWeights, Transformer, Weights,
 };
 use super::attention::native::Mask;
-use super::attention::{Selection, all_positions, selections};
+use super::attention::{Selection, selections, supplied};
 use crate::component_group;
 use crate::components::Naming;
 use crate::number::{Integer, Natural};
@@ -170,42 +177,42 @@ component_group! {
             native::feed_forward(scale, &layer, &sequence)
         });
 
-    /// `model_block_with select s block sequence`: the head's selections
-    /// added to the sequence, then the feed-forward layer added to that.
-    block_with[S = 4, T = 2, D = 2, K = 1, H = 2] = "model_block_with":
+    /// `model_block_with select s block sequence`: what the heads add to
+    /// the sequence, then the feed-forward layer added to that.
+    block_with[S = 4, T = 2, D = 2, K = 2, H = 2] = "model_block_with":
         Function4<
-            Selection<S, T, D>,
+            Selection<S, T, K>,
             Church,
             Block<S, D, K, H>,
             Matrix<Fixed<S>, T, D>,
             Matrix<Fixed<S>, T, D>,
         >
         => curried(
-            |select: <Selection<S, T, D> as TermType>::Value,
+            |select: <Selection<S, T, K> as TermType>::Value,
              scale: u64,
              block: BlockWeights<D, K, H>,
              sequence: [[Integer; D]; T]| {
-                native::block(&rule::<S, T, D>(select, scale), Mask::Unmasked, scale, &block, &sequence)
+                native::block(&supplied::<S, T, K>(select, scale), Mask::Unmasked, scale, &block, &sequence)
             },
         ),
         checked with selections;
 
     /// `model_forward_with select s weights tokens`: the token the model
     /// chooses at every position.
-    forward_with[S = 4, V = 3, T = 2, D = 2, K = 1, H = 2] = "model_forward_with":
+    forward_with[S = 4, V = 3, T = 2, D = 2, K = 2, H = 2] = "model_forward_with":
         Function4<
-            Selection<S, T, D>,
+            Selection<S, T, K>,
             Church,
             Transformer<S, V, T, D, K, H>,
             Vector<Binary, T>,
             Vector<Binary, T>,
         >
         => curried(
-            |select: <Selection<S, T, D> as TermType>::Value,
+            |select: <Selection<S, T, K> as TermType>::Value,
              scale: u64,
              weights: Weights<V, T, D, K, H>,
              tokens: [Natural; T]| {
-                native::forward(&rule::<S, T, D>(select, scale), Mask::Unmasked, scale, &weights, &tokens)
+                native::forward(&supplied::<S, T, K>(select, scale), Mask::Unmasked, scale, &weights, &tokens)
             },
         ),
         checked with selections;
@@ -301,15 +308,4 @@ fn forward<const V: usize, const T: usize, const D: usize, const K: usize, const
     tokens: &[Natural; T],
 ) -> Result<[Natural; T], ReferenceOverflow> {
     native::forward(&native::rule(rule, scale), mask, scale, weights, tokens)
-}
-
-/// A rule handed to a component as an argument, as a native function. It
-/// is only ever handed the scores of an unmasked head.
-fn rule<const S: usize, const T: usize, const D: usize>(
-    select: <Selection<S, T, D> as TermType>::Value,
-    scale: u64,
-) -> impl native::Rule<D> {
-    move |scores: &[Integer], values: &[[Integer; D]]| {
-        select(scale)?(all_positions::<_, T>(scores))?(all_positions::<_, T>(values))
-    }
 }

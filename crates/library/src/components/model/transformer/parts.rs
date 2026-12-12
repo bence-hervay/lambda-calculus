@@ -35,7 +35,10 @@ pub enum Part {
     Scores,
     /// The rule of selection, applied to every position's scores.
     Selection,
-    /// The selections added to the embedded sequence.
+    /// The head's output projection, applied to what every position
+    /// receives.
+    HeadOutput,
+    /// What the head adds, added to the embedded sequence.
     AttentionSum,
     /// The hidden layer of the feed-forward layer.
     Hidden,
@@ -60,6 +63,7 @@ named_option! {
         Values => "values",
         Scores => "scores",
         Selection => "selection",
+        HeadOutput => "head output",
         AttentionSum => "attention sum",
         Hidden => "hidden layer",
         Rectifier => "rectifier",
@@ -81,7 +85,8 @@ impl Part {
             Self::Values => "a matrix of weights applied to the positions selected",
             Self::Scores => "every query times every key, exactly",
             Self::Selection => "the rule on every position's row of scores",
-            Self::AttentionSum => "the selections added to the sequence",
+            Self::HeadOutput => "the output projection of what every position receives",
+            Self::AttentionSum => "what the head adds, added to the sequence",
             Self::Hidden => "a matrix of weights and a bias on every position",
             Self::Rectifier => "the positive part of the hidden layer",
             Self::Output => "a matrix of weights and a bias on every position",
@@ -129,6 +134,7 @@ enum Stage {
     Values,
     Scores,
     Selected,
+    Projected,
     Mixed,
     Hidden,
     Rectified,
@@ -165,7 +171,7 @@ impl PassCosts {
     ///
     /// # Panics
     ///
-    /// Panics if the model has not exactly one block.
+    /// Panics if the model has not exactly one block of exactly one head.
     pub fn measure<
         const S: usize,
         const V: usize,
@@ -182,6 +188,7 @@ impl PassCosts {
         fuel: Fuel,
     ) -> Result<Self, CostError> {
         assert_eq!(weights.blocks.len(), 1, "the parts are those of a model of one block");
+        assert_eq!(weights.blocks[0].heads.len(), 1, "the parts are those of a block of one head");
         let measure = |term: TermId, library: &Library| -> Result<i64, CostError> {
             let measured = measure_with(library.store(), term, fuel, MeasureOptions::MACHINE_ONLY)?;
             Ok(i64::try_from(measured.machine.beta_steps).unwrap_or(i64::MAX))
@@ -200,6 +207,7 @@ impl PassCosts {
         let values = saved(Stage::Values)?;
         let scores = saved(Stage::Scores)?;
         let selected = saved(Stage::Selected)?;
+        let projected = saved(Stage::Projected)?;
         let mixed = saved(Stage::Mixed)?;
         let hidden = saved(Stage::Hidden)?;
         let rectified = saved(Stage::Rectified)?;
@@ -223,7 +231,8 @@ impl PassCosts {
             (Part::Values, values),
             (Part::Scores, scores - queries - keys),
             (Part::Selection, selected - scores - values),
-            (Part::AttentionSum, mixed - selected - embedded),
+            (Part::HeadOutput, projected - selected),
+            (Part::AttentionSum, mixed - projected - embedded),
             (Part::Hidden, hidden),
             (Part::Rectifier, rectified - hidden),
             (Part::Output, output - rectified),
@@ -319,10 +328,11 @@ impl PassCosts {
         let layers = components.model.layer;
         let heads = components.model.attention;
         let block = &weights.blocks[0];
+        let head = &block.heads[0];
         let scale = S as u64;
         let select = match rule {
-            SelectionRule::Hard => heads.select_hard::<S, T, D>(),
-            SelectionRule::Normalised => heads.select_normalised::<S, T, D>(),
+            SelectionRule::Hard => heads.select_hard::<S, T, K>(),
+            SelectionRule::Normalised => heads.select_normalised::<S, T, K>(),
         };
         let store = library.store_mut();
         let embedded = layers
@@ -340,28 +350,29 @@ impl PassCosts {
                 .apply(&embedded, store);
             stage(library, projected, this, given)
         };
-        let queries = project(library, block.attention.query.clone(), Stage::Queries);
-        let keys = project(library, block.attention.key.clone(), Stage::Keys);
-        let store = library.store_mut();
-        let values = layers
-            .project::<S, D, D, T>()
-            .apply_to(scale, store)
-            .apply_to(block.attention.value.clone(), store)
-            .apply(&embedded, store);
-        let values = stage(library, values, Stage::Values, given);
+        let queries = project(library, head.query.clone(), Stage::Queries);
+        let keys = project(library, head.key.clone(), Stage::Keys);
+        let values = project(library, head.value.clone(), Stage::Values);
         let store = library.store_mut();
         let scores = heads.scores::<S, T, K>().apply(&queries, store).apply(&keys, store);
         let scores = stage(library, scores, Stage::Scores, given);
         let store = library.store_mut();
         let selected = heads
-            .attend_with::<S, T, D>()
+            .attend_with::<S, T, K>()
             .apply(&select, store)
             .apply_to(scale, store)
             .apply(&scores, store)
             .apply(&values, store);
         let selected = stage(library, selected, Stage::Selected, given);
         let store = library.store_mut();
-        let mixed = layers.residual::<S, T, D>().apply(&embedded, store).apply(&selected, store);
+        let projected = layers
+            .project::<S, D, K, T>()
+            .apply_to(scale, store)
+            .apply_to(head.output.clone(), store)
+            .apply(&selected, store);
+        let projected = stage(library, projected, Stage::Projected, given);
+        let store = library.store_mut();
+        let mixed = layers.residual::<S, T, D>().apply(&embedded, store).apply(&projected, store);
         let mixed = stage(library, mixed, Stage::Mixed, given);
         let layer = &block.feed_forward;
         let store = library.store_mut();

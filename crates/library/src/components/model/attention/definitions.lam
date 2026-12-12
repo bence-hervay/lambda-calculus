@@ -1,6 +1,7 @@
--- One head of attention, on fixed-point numbers of scale s. A head is
--- `λh. h query key value`, the three matrices that project every position
--- to its query, its key and its value.
+-- Heads of attention, on fixed-point numbers of scale s. A head is
+-- `λh. h query key value output`: the three matrices that project every
+-- position to its query, its key and its value, and the output projection
+-- that takes what a position receives back to the width of a position.
 
 -- Row i holds the dot products of query i with every key: the product of
 -- the queries and the transposed keys, without the transposition, since a
@@ -70,26 +71,47 @@ model_causal_scores = _model_causal_rows (λr. r nil (λh t. cons h nil))
 _model_attend_causal_with = λselect s scores values.
     model_attend_with select s (model_causal_scores scores) values
 
--- The head on a sequence: every position's query is scored against every
--- key, and `attend` makes of the scores and the values what every
--- position receives. The keys and the values are computed once and
--- shared by all positions.
-_model_attention_by = λattend s head sequence. head (λquery key value.
-    (λqueries keys values. attend s (model_scores queries keys) values)
+-- What one head adds to every position, exactly, at scale 2s: every
+-- position's query is scored against every key, `attend` makes of the
+-- scores and the values what every position receives, and the output
+-- projection is applied to that. The keys and the values are computed
+-- once and shared by all positions, and so are the multipliers of the
+-- output projection.
+_model_head_by = λattend s head sequence. head (λquery key value output.
+    (λqueries keys values.
+        map (integer_matrix_apply output) (attend s (model_scores queries keys) values))
     (model_project s query sequence)
     (model_project s key sequence)
     (model_project s value sequence))
 
--- The head, every position choosing among all of them by `select`.
-model_attention_with = λselect. _model_attention_by (model_attend_with select)
+-- The heads on a sequence: what each adds, added up exactly, and every
+-- entry rounded once at the end. No heads add nothing.
+_model_heads_by = λattend s heads sequence.
+    heads (map (map (λx. integer_zero)) sequence) (λfirst rest.
+    map (map (fixed_rescale_rounded s))
+        (fold (λhead sum. matrix_zip_with integer_add (_model_head_by attend s head sequence) sum)
+            (_model_head_by attend s first sequence)
+            rest))
+
+-- The heads, every position choosing among all of them by `select`.
+model_multi_head_with = λselect. _model_heads_by (model_attend_with select)
+
+model_multi_head_hard       = model_multi_head_with model_select_hard
+model_multi_head_normalised = model_multi_head_with model_select_normalised
+
+-- The heads with the causal mask: every position chooses among itself and
+-- the positions before it, so that what it receives does not depend on
+-- anything after it.
+model_multi_head_causal_hard =
+    _model_heads_by (_model_attend_causal_with model_select_hard)
+model_multi_head_causal_normalised =
+    _model_heads_by (_model_attend_causal_with model_select_normalised)
+
+-- One head: the heads of a layer that has only it.
+model_attention_with = λselect s head. model_multi_head_with select s (cons head nil)
 
 model_attention_hard       = model_attention_with model_select_hard
 model_attention_normalised = model_attention_with model_select_normalised
 
--- The head with the causal mask: every position chooses among itself and
--- the positions before it, so that what it receives does not depend on
--- anything after it.
-model_attention_causal_hard =
-    _model_attention_by (_model_attend_causal_with model_select_hard)
-model_attention_causal_normalised =
-    _model_attention_by (_model_attend_causal_with model_select_normalised)
+model_attention_causal_hard       = λs head. model_multi_head_causal_hard s (cons head nil)
+model_attention_causal_normalised = λs head. model_multi_head_causal_normalised s (cons head nil)
