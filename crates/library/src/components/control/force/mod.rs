@@ -35,7 +35,7 @@ use crate::library::Library;
 use crate::reference::native::{binary, unary};
 use crate::typed::control::Force;
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, Function, Function2, List, Optional, Pair};
+use crate::typed::{Boolean, Function, Function2, List, Optional, Pair, Signed};
 
 component_group! {
     /// Forces for the data types of the standard library.
@@ -55,6 +55,10 @@ component_group! {
 
     /// Evaluates every bit of a binary numeral.
     binary = "force_binary": Force<Binary> => ();
+
+    /// Evaluates the sign and every bit of the magnitude of a signed
+    /// integer.
+    integer = "force_integer": Force<Signed> => ();
 
     /// Forces both components of a pair, the first first, each with its
     /// own force.

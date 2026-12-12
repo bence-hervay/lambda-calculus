@@ -18,6 +18,9 @@ force_boolean = λvalue next. value next next
 _force_bits  = λnext. (λs. s s) (λs n. n next (s s) (s s))
 force_binary = λn next. _force_bits next n
 
+-- The sign, and every bit of the magnitude of a signed integer.
+force_integer = λinteger next. integer next (λm. force_binary m next) (λm. force_binary m next)
+
 -- Both components, each with its own force.
 force_pair = λfirst second pair next. pair (λa b. first a (second b next))
 

@@ -1,11 +1,11 @@
 use crate::StandardLibrary;
 use crate::library::Library;
-use crate::number::Natural;
+use crate::number::{Integer, Natural};
 use crate::reference::{Checkable, Specified};
 use crate::testing::FUEL;
 use crate::typed::control::Force;
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, Church, List, Optional, Pair, TermType, Typed};
+use crate::typed::{Boolean, Church, Function, List, Optional, Pair, Signed, TermType, Typed};
 
 /// `force value 7`, which is 7 if forcing the value comes to an end.
 fn forced<S: TermType>(
@@ -52,6 +52,44 @@ fn forcing_a_numeral_evaluates_its_last_bit() {
     // Forced to the end, it never comes back.
     let strictly = forced(&mut library, &forces.binary(), number);
     assert!(library.evaluate(strictly, FUEL).is_err());
+}
+
+#[test]
+fn forcing_an_integer_evaluates_its_sign_and_every_bit_of_its_magnitude() {
+    // ±(2 · (2 · Ω + 1)): the sign is there, the third bit never comes.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let forces = components.control.force;
+    let numerals = components.natural.binary;
+    let top = diverging::<Binary>(&mut library);
+    let store = library.store_mut();
+    let middle = numerals.double_plus_one().term().apply(top, store);
+    let magnitude = numerals.double().term().apply(middle, store);
+    for sign in ["λm z p n. p m", "λm z p n. n m"] {
+        let sign: Typed<Function<Binary, Signed>> = Typed::assume(library.parse(sign).unwrap());
+        let number = sign.apply(magnitude, library.store_mut());
+        let lazily = forced(&mut library, &forces.nothing(), number);
+        assert_eq!(library.evaluate(lazily, FUEL), Ok(7));
+        let strictly = forced(&mut library, &forces.integer(), number);
+        assert!(library.evaluate(strictly, FUEL).is_err());
+    }
+    // Zero has no magnitude to force, and the rest costs what forcing the
+    // magnitude costs and six beta-steps more: two to take the integer and
+    // what follows, three for its constructor, one for the magnitude.
+    let zero = library.encode::<Signed>(&Integer::zero());
+    let result = forced(&mut library, &forces.integer(), zero);
+    assert_eq!(library.evaluate(result, FUEL), Ok(7));
+    let beta_steps = |library: &mut Library, term: Typed<Church>| {
+        library.normalize(term.term(), FUEL).unwrap().metrics.beta_steps
+    };
+    for value in [1_i64, -1, 6, -1_000_001, 1 << 40] {
+        let integer = library.encode::<Signed>(&Integer::from(value));
+        let magnitude = library.encode::<Binary>(&Natural::from(value.unsigned_abs()));
+        let of_integer = forced(&mut library, &forces.integer(), integer);
+        let of_magnitude = forced(&mut library, &forces.binary(), magnitude);
+        let difference =
+            beta_steps(&mut library, of_integer) - beta_steps(&mut library, of_magnitude);
+        assert_eq!(difference, 6, "{value}");
+    }
 }
 
 #[test]
