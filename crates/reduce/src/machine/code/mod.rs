@@ -6,7 +6,7 @@ mod instruction;
 use lambda_term::TermId;
 
 pub(crate) use self::compile::compile;
-pub(crate) use self::instruction::{CodeId, GlobalId, Instruction};
+pub(crate) use self::instruction::{CodeId, GlobalId, Head, HeadKind, Instruction};
 
 /// What a global is to the collector, which decides how it is kept alive.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,18 +93,26 @@ impl Code {
             GlobalKind::PlainConstant => false,
             GlobalKind::ConstantReachingComputation | GlobalKind::SharedComputation => true,
         };
+        let reaches_head = |head: Head| match head.kind() {
+            HeadKind::Code(function) => reaches(function),
+            HeadKind::Variable(_) => false,
+        };
         let reaches_computation = match instruction {
             Instruction::Variable(_) => false,
             Instruction::Global(global) => reaches_global(global),
             Instruction::Abstraction { body } | Instruction::ClosedAbstraction { body } => {
                 reaches(body)
             }
-            Instruction::Apply { function, argument } => reaches(function) || reaches(argument),
-            Instruction::ApplyVariable { function, .. } => reaches(function),
-            Instruction::ApplyGlobal { function, argument } => {
-                reaches(function) || reaches_global(argument)
+            Instruction::Apply { function, argument } => {
+                reaches_head(function) || reaches(argument)
             }
-            Instruction::ApplyAbstraction { function, body } => reaches(function) || reaches(body),
+            Instruction::ApplyVariable { function, .. } => reaches_head(function),
+            Instruction::ApplyGlobal { function, argument } => {
+                reaches_head(function) || reaches_global(argument)
+            }
+            Instruction::ApplyAbstraction { function, body } => {
+                reaches_head(function) || reaches(body)
+            }
         };
         let code = CodeId::new(self.instructions.len());
         self.instructions.push(instruction);

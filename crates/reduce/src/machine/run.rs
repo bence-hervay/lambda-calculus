@@ -2,7 +2,7 @@
 
 use lambda_term::{Index, TermId, TermStore};
 
-use super::code::{CodeId, GlobalId, Instruction};
+use super::code::{CodeId, GlobalId, HeadKind, Instruction};
 use super::error::MachineError;
 use super::frame::Frame;
 use super::heap::{Binding, Environment, Spine, ThunkId, ThunkState, Value};
@@ -58,59 +58,12 @@ impl Machine {
             match control {
                 Control::Evaluate { mut code, mut environment } => loop {
                     self.metrics.instructions += 1;
-                    match self.code.instruction(code) {
-                        Instruction::Variable(index) => {
-                            let thunk = match self.heap.lookup(environment, index) {
-                                Binding::Bound(thunk) => thunk,
-                                Binding::Outside(index) => {
-                                    control = Control::Continue(self.free_variable(index));
-                                    continue 'machine;
-                                }
-                            };
-                            match self.enter(thunk) {
-                                ThunkState::Delayed { code: delayed, environment: captured } => {
-                                    code = delayed;
-                                    environment = captured;
-                                }
-                                ThunkState::Evaluated(value) => match self.resume(value, limit) {
-                                    Resumption::Evaluate { code: body, environment: bound } => {
-                                        code = body;
-                                        environment = bound;
-                                    }
-                                    Resumption::Elsewhere => {
-                                        control = Control::Continue(value);
-                                        continue 'machine;
-                                    }
-                                    Resumption::OutOfFuel => {
-                                        self.control = Control::Continue(value);
-                                        return Ok(Outcome::OutOfFuel(()));
-                                    }
-                                },
-                            }
-                        }
-                        Instruction::Global(global) => {
-                            let thunk = self.global(global);
-                            match self.enter(thunk) {
-                                ThunkState::Delayed { code: delayed, environment: captured } => {
-                                    code = delayed;
-                                    environment = captured;
-                                }
-                                ThunkState::Evaluated(value) => match self.resume(value, limit) {
-                                    Resumption::Evaluate { code: body, environment: bound } => {
-                                        code = body;
-                                        environment = bound;
-                                    }
-                                    Resumption::Elsewhere => {
-                                        control = Control::Continue(value);
-                                        continue 'machine;
-                                    }
-                                    Resumption::OutOfFuel => {
-                                        self.control = Control::Continue(value);
-                                        return Ok(Outcome::OutOfFuel(()));
-                                    }
-                                },
-                            }
-                        }
+                    // An instruction either goes on with other code, or
+                    // ends by evaluating a thunk: a variable's, its own or
+                    // that of the function it applies, or a global's.
+                    let binding = match self.code.instruction(code) {
+                        Instruction::Variable(index) => self.heap.lookup(environment, index),
+                        Instruction::Global(global) => Binding::Bound(self.global(global)),
                         Instruction::Abstraction { body } => {
                             let Some(&Frame::Argument(argument)) = self.stack.last() else {
                                 let value = Value::Closure { body, environment };
@@ -140,6 +93,7 @@ impl Machine {
                             self.stack.pop();
                             environment = self.beta(environment, argument, body);
                             code = body;
+                            continue;
                         }
                         Instruction::ClosedAbstraction { body } => {
                             let Some(&Frame::Argument(argument)) = self.stack.last() else {
@@ -170,13 +124,20 @@ impl Machine {
                             self.stack.pop();
                             environment = self.beta(Environment::EMPTY, argument, body);
                             code = body;
+                            continue;
                         }
                         Instruction::Apply { function, argument } => {
                             let delayed = ThunkState::Delayed { code: argument, environment };
                             let thunk = self.heap.allocate(delayed);
                             self.metrics.thunks_created += 1;
                             self.stack.push(Frame::Argument(thunk));
-                            code = function;
+                            match function.kind() {
+                                HeadKind::Code(function) => {
+                                    code = function;
+                                    continue;
+                                }
+                                HeadKind::Variable(index) => self.head(environment, index),
+                            }
                         }
                         Instruction::ApplyVariable { function, argument } => {
                             let thunk = match self.heap.lookup(environment, argument) {
@@ -184,19 +145,64 @@ impl Machine {
                                 Binding::Outside(index) => self.free_variable_thunk(index),
                             };
                             self.stack.push(Frame::Argument(thunk));
-                            code = function;
+                            match function.kind() {
+                                HeadKind::Code(function) => {
+                                    code = function;
+                                    continue;
+                                }
+                                HeadKind::Variable(index) => self.head(environment, index),
+                            }
                         }
                         Instruction::ApplyGlobal { function, argument } => {
                             let thunk = self.global(argument);
                             self.stack.push(Frame::Argument(thunk));
-                            code = function;
+                            match function.kind() {
+                                HeadKind::Code(function) => {
+                                    code = function;
+                                    continue;
+                                }
+                                HeadKind::Variable(index) => self.head(environment, index),
+                            }
                         }
                         Instruction::ApplyAbstraction { function, body } => {
                             let closure = Value::Closure { body, environment };
                             let thunk = self.heap.allocate(ThunkState::Evaluated(closure));
                             self.stack.push(Frame::Argument(thunk));
-                            code = function;
+                            match function.kind() {
+                                HeadKind::Code(function) => {
+                                    code = function;
+                                    continue;
+                                }
+                                HeadKind::Variable(index) => self.head(environment, index),
+                            }
                         }
+                    };
+                    let thunk = match binding {
+                        Binding::Bound(thunk) => thunk,
+                        Binding::Outside(index) => {
+                            control = Control::Continue(self.free_variable(index));
+                            continue 'machine;
+                        }
+                    };
+                    match self.enter(thunk) {
+                        ThunkState::Delayed { code: delayed, environment: captured } => {
+                            code = delayed;
+                            environment = captured;
+                        }
+                        ThunkState::Evaluated(value) => match self.resume(value, limit) {
+                            Resumption::Evaluate { code: body, environment: bound } => {
+                                code = body;
+                                environment = bound;
+                            }
+                            Resumption::Elsewhere => {
+                                control = Control::Continue(value);
+                                continue 'machine;
+                            }
+                            Resumption::OutOfFuel => {
+                                self.control = Control::Continue(value);
+                                return Ok(Outcome::OutOfFuel(()));
+                            }
+                        },
                     }
                 },
                 Control::Continue(value) => match self.resume(value, limit) {
@@ -284,6 +290,15 @@ impl Machine {
                 }
             }
         }
+    }
+
+    /// Looks up the variable an application applies. This is the
+    /// variable's own instruction, run without a dispatch of its own, and
+    /// it is counted as one.
+    #[inline(always)]
+    fn head(&mut self, environment: Environment, index: Index) -> Binding {
+        self.metrics.instructions += 1;
+        self.heap.lookup(environment, index)
     }
 
     /// Hands a weak head normal form to the frames of evaluation that wait

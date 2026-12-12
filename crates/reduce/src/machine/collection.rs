@@ -15,7 +15,7 @@
 //! number of beta-steps to find.
 
 use super::Machine;
-use super::code::{Code, CodeId, GlobalId, GlobalKind, Instruction};
+use super::code::{Code, CodeId, GlobalId, GlobalKind, Head, HeadKind, Instruction};
 use super::frame::Frame;
 use super::heap::{Collection, Environment, ThunkId};
 
@@ -167,6 +167,15 @@ impl<'machine> GlobalTracer<'machine> {
         }
     }
 
+    /// Leaves the function of an application to be followed later, if it is
+    /// code that has to be. A variable leads to no code.
+    fn queue_head(&mut self, head: Head) {
+        match head.kind() {
+            HeadKind::Code(function) => self.queue(function),
+            HeadKind::Variable(_) => {}
+        }
+    }
+
     /// Follows `code`, which has just been claimed, and all it leads to.
     #[inline(never)]
     fn follow_claimed(&mut self, code: CodeId, collection: &mut Collection<'_>) {
@@ -180,16 +189,16 @@ impl<'machine> GlobalTracer<'machine> {
                     self.queue(body);
                 }
                 Instruction::Apply { function, argument } => {
-                    self.queue(function);
+                    self.queue_head(function);
                     self.queue(argument);
                 }
-                Instruction::ApplyVariable { function, .. } => self.queue(function),
+                Instruction::ApplyVariable { function, .. } => self.queue_head(function),
                 Instruction::ApplyGlobal { function, argument } => {
-                    self.queue(function);
+                    self.queue_head(function);
                     self.mention(argument, collection);
                 }
                 Instruction::ApplyAbstraction { function, body } => {
-                    self.queue(function);
+                    self.queue_head(function);
                     self.queue(body);
                 }
             }

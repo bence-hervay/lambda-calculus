@@ -8,9 +8,9 @@
 //! the work done so far.
 
 use lambda_term::operations::ScratchMap;
-use lambda_term::{Depth, TermId, TermStore};
+use lambda_term::{Depth, Index, TermId, TermStore};
 
-use super::code::{CodeId, GlobalId, Instruction};
+use super::code::{CodeId, GlobalId, Head, HeadKind, Instruction};
 use super::error::MachineError;
 use super::frame::Frame;
 use super::heap::{Binding, Environment, Spine, ThunkId, ThunkState, Value};
@@ -233,12 +233,7 @@ impl Machine {
         decoder.tasks.push(Task::RememberCode(key, depth));
         match self.code.instruction(code) {
             Instruction::Variable(index) => {
-                decoder.tasks.push(match self.heap.lookup(environment, index) {
-                    Binding::Bound(thunk) => Task::Thunk { thunk, depth },
-                    Binding::Outside(index) => {
-                        Task::Value { value: self.free_variable(index), depth }
-                    }
-                });
+                decoder.tasks.push(self.variable_task(environment, index, depth));
             }
             Instruction::Global(global) => {
                 let task = self.global_task(global, depth);
@@ -254,29 +249,40 @@ impl Machine {
             Instruction::Apply { function, argument } => {
                 decoder.tasks.push(Task::BuildApplication);
                 decoder.tasks.push(Task::Code { code: argument, environment, depth });
-                decoder.tasks.push(Task::Code { code: function, environment, depth });
+                decoder.tasks.push(self.head_task(environment, function, depth));
             }
             Instruction::ApplyVariable { function, argument } => {
                 decoder.tasks.push(Task::BuildApplication);
-                decoder.tasks.push(match self.heap.lookup(environment, argument) {
-                    Binding::Bound(thunk) => Task::Thunk { thunk, depth },
-                    Binding::Outside(index) => {
-                        Task::Value { value: self.free_variable(index), depth }
-                    }
-                });
-                decoder.tasks.push(Task::Code { code: function, environment, depth });
+                decoder.tasks.push(self.variable_task(environment, argument, depth));
+                decoder.tasks.push(self.head_task(environment, function, depth));
             }
             Instruction::ApplyGlobal { function, argument } => {
                 let task = self.global_task(argument, depth);
                 decoder.tasks.push(Task::BuildApplication);
                 decoder.tasks.push(task);
-                decoder.tasks.push(Task::Code { code: function, environment, depth });
+                decoder.tasks.push(self.head_task(environment, function, depth));
             }
             Instruction::ApplyAbstraction { function, body } => {
                 decoder.tasks.push(Task::BuildApplication);
                 decoder.tasks.push(Task::Closure { body, environment, depth });
-                decoder.tasks.push(Task::Code { code: function, environment, depth });
+                decoder.tasks.push(self.head_task(environment, function, depth));
             }
+        }
+    }
+
+    /// The task that decodes the variable with this index.
+    fn variable_task(&self, environment: Environment, index: Index, depth: Depth) -> Task {
+        match self.heap.lookup(environment, index) {
+            Binding::Bound(thunk) => Task::Thunk { thunk, depth },
+            Binding::Outside(index) => Task::Value { value: self.free_variable(index), depth },
+        }
+    }
+
+    /// The task that decodes the function of an application.
+    fn head_task(&self, environment: Environment, head: Head, depth: Depth) -> Task {
+        match head.kind() {
+            HeadKind::Code(code) => Task::Code { code, environment, depth },
+            HeadKind::Variable(index) => self.variable_task(environment, index, depth),
         }
     }
 

@@ -3,7 +3,7 @@
 use lambda_term::traversal::{FoldMemo, Folded, fold};
 use lambda_term::{TermId, TermStore};
 
-use super::{Code, CodeId, GlobalId, Instruction};
+use super::{Code, CodeId, GlobalId, Head, Instruction};
 use crate::machine::error::MachineError;
 
 /// How a compiled subterm is referred to from the term around it.
@@ -71,7 +71,10 @@ pub(crate) fn compile(
                 Compiled { code: code.emit(instruction, term), global: None }
             }
             Folded::App(function, argument) => {
-                let function = function.code;
+                let function = match code.instruction(function.code) {
+                    Instruction::Variable(index) => Head::variable(index),
+                    _ => Head::code(function.code),
+                };
                 let instruction = match (argument.global, code.instruction(argument.code)) {
                     (Some(global), _) => Instruction::ApplyGlobal { function, argument: global },
                     (None, Instruction::Variable(index)) => {

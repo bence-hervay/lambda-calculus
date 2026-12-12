@@ -43,13 +43,57 @@ impl GlobalId {
     }
 }
 
+/// What an application applies, in one word: the code of its function or,
+/// when the function is a variable, the variable's index.
+///
+/// A variable is what most applications apply (`f x`, `k false`), and
+/// evaluating it is one look-up. An application that names its variable
+/// does that look-up itself, instead of dispatching to the variable's own
+/// instruction to do it: the machine passes through the same states and
+/// counts the same instructions, with one dispatch fewer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Head(u32);
+
+/// A [`Head`] taken apart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum HeadKind {
+    /// Evaluate this code.
+    Code(CodeId),
+    /// Evaluate the variable with this index.
+    Variable(Index),
+}
+
+impl Head {
+    /// Marks a variable. Code positions are below 2^29 and indices below
+    /// 2^31, so the top bit is free in both.
+    const VARIABLE: u32 = 1 << 31;
+
+    pub(crate) const fn code(code: CodeId) -> Self {
+        Self(code.to_raw())
+    }
+
+    pub(crate) const fn variable(index: Index) -> Self {
+        Self(index.get() | Self::VARIABLE)
+    }
+
+    #[inline]
+    pub(crate) const fn kind(self) -> HeadKind {
+        if self.0 & Self::VARIABLE == 0 {
+            HeadKind::Code(CodeId::from_raw(self.0))
+        } else {
+            HeadKind::Variable(Index::new(self.0 & !Self::VARIABLE))
+        }
+    }
+}
+
 /// One instruction: how to evaluate one node of the term.
 ///
 /// There is one instruction per shape of node, plus variants that record
 /// what the compiler already knows: an application says what kind of argument
 /// it has, so the machine need not suspend a computation when the argument is
-/// already available, and an abstraction says whether it is closed, so the
-/// machine need not keep an environment alive that the body cannot use.
+/// already available, and whether its function is a variable (its
+/// [`Head`]); an abstraction says whether it is closed, so the machine need
+/// not keep an environment alive that the body cannot use.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Instruction {
     /// Evaluate a variable: look it up in the environment.
@@ -63,11 +107,32 @@ pub(crate) enum Instruction {
     /// environment is dropped, because the body cannot refer to it.
     ClosedAbstraction { body: CodeId },
     /// Apply to an argument that must be suspended.
-    Apply { function: CodeId, argument: CodeId },
+    Apply { function: Head, argument: CodeId },
     /// Apply to a variable: pass on what the variable is bound to.
-    ApplyVariable { function: CodeId, argument: Index },
+    ApplyVariable { function: Head, argument: Index },
     /// Apply to a closed subterm: pass on the program-wide thunk.
-    ApplyGlobal { function: CodeId, argument: GlobalId },
+    ApplyGlobal { function: Head, argument: GlobalId },
     /// Apply to an abstraction with free variables, which is a value already.
-    ApplyAbstraction { function: CodeId, body: CodeId },
+    ApplyAbstraction { function: Head, body: CodeId },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_head_is_a_code_position_or_an_index_and_never_both() {
+        for position in [0, 1, CodeId::LIMIT - 1] {
+            let code = CodeId::from_raw(position);
+            assert_eq!(Head::code(code).kind(), HeadKind::Code(code));
+        }
+        for index in [Index::ZERO, Index::new(1), Index::MAX] {
+            assert_eq!(Head::variable(index).kind(), HeadKind::Variable(index));
+        }
+    }
+
+    #[test]
+    fn an_instruction_is_twelve_bytes() {
+        assert_eq!(size_of::<Instruction>(), 12);
+    }
 }
