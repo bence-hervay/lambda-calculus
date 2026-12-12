@@ -17,7 +17,7 @@ pub const NAME: &str = "strong-reduction-tests";
 pub const CASE_COUNT: usize = 1_197;
 
 /// The suite as vendored: gzip-compressed lines of two fields.
-static COMPRESSED: &[u8] = include_bytes!(concat!(
+pub(crate) static COMPRESSED: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../corpus/external/strong-reduction-tests/cases.txt.gz"
 ));

@@ -9,14 +9,24 @@
 //!
 //! | module         | contents                                                       |
 //! |----------------|----------------------------------------------------------------|
+//! | [`suite`]      | every suite, hand-written or external, under one type          |
 //! | [`case`]       | cases, expectations and decoding them into a store             |
 //! | [`text`]       | the line-oriented format hand-written collections are kept in  |
 //! | [`reductions`] | the hand-written collections of `corpus/reductions`, embedded  |
 //! | [`external`]   | third-party suites of `corpus/external`, embedded and streamed |
+//!
+//! [`SUITES`] is the place to start: each [`Suite`] has a name, a
+//! description and a number of cases, and yields its cases one at a time
+//! whatever its source. [`Error`] is the error of reading a suite or
+//! decoding one of its cases, for code that does both.
 
 pub mod case;
+mod error;
 pub mod external;
 pub mod reductions;
+pub mod suite;
 pub mod text;
 
 pub use case::{Case, CasePart, DecodeCause, DecodeError, Decoded, Expectation};
+pub use error::Error;
+pub use suite::{Cases, Origin, SUITES, Suite, SuiteError, SuiteErrorKind};
