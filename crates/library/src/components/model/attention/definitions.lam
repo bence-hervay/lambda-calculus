@@ -34,21 +34,22 @@ _model_normalise = λs scores.
         (fold integer_add integer_zero positive))
     (map integer_positive_part scores)
 
--- The rest of a weighted sum of rows: the sum so far, exact at scale 2s,
--- then the weights and the rows left. The weight is the first operand of
--- every product, made into a multiplier once for its whole row.
-_model_weighted_sum = fix (λself sum weights values.
-    weights sum (λw ws.
-    values sum (λv vs.
-    (λmultiply. self (zip_with (λa x. integer_add a (multiply x)) sum v) ws vs)
-        (integer_multiply w))))
+-- The rest of a weighted sum of rows: the sums so far, exact at scale 2s
+-- in the accumulator, then the weights and the rows left. Every weight is
+-- made a multiplier once for its whole row, whose entries it reads by
+-- their digits.
+_model_weighted_sum = fix (λself sums weights values.
+    weights sums (λw ws.
+    values sums (λv vs.
+    (λmultiply. self (zip_with (λa x. multiply x a) sums v) ws vs)
+        (accumulator_multiplier w))))
 
 -- The rows of the values, each times its weight, added up exactly and
 -- rounded once an entry.
 model_select_normalised = λs scores values.
-    (λweights. map (fixed_rescale_rounded s)
+    (λweights. map (λa. fixed_rescale_rounded s (accumulator_value a))
         (weights nil (λw ws. values nil (λv vs.
-            _model_weighted_sum (map (integer_multiply w) v) ws vs))))
+            _model_weighted_sum (map (λx. accumulator_zero) v) weights values))))
     (_model_normalise s scores)
 
 -- What every position receives: the row `select` chooses from the values

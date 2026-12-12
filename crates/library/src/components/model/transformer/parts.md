@@ -38,23 +38,23 @@ A model of one block of width 8 with dense random weights of 4 bits (seed 1) at 
 | plumbing | taking the weights apart, the fold over the blocks | 113 | 0.0 % |
 | total | | 607721 | 100 % |
 
-The same model generating with the cache of keys and values, its last step after the tokens 0 to 6: the token it chooses read at the last position, the keys and the values of the seven before it kept, with the hard rule. Every product is the accumulator's, made for the one vector it meets.
+The same model generating with the cache of keys and values, its last step after the tokens 0 to 6: the token it chooses read at the last position, the keys and the values of the seven before it kept, with the hard rule. Every product of weights is the accumulator's, made for the one vector it meets, and the scores are its dot products, the query made a multiplier once.
 
 | part | what it computes | beta-steps | share |
 |------|------------------|-----------:|------:|
-| embedding | a lookup in the trie of rows, plus the positional row | 814 | 0.8 % |
-| key | a matrix of weights applied to the new position | 10185 | 10.6 % |
-| value | a matrix of weights applied to the new position | 10220 | 10.7 % |
+| embedding | a lookup in the trie of rows, plus the positional row | 814 | 0.9 % |
+| key | a matrix of weights applied to the new position | 10185 | 10.9 % |
+| value | a matrix of weights applied to the new position | 10222 | 10.9 % |
 | push | the key and the value appended to the cache, evaluated | 834 | 0.9 % |
-| query | a matrix of weights applied to the new position | 10226 | 10.7 % |
-| scores | the query times every key kept, exactly | 13990 | 14.6 % |
-| selection | the rule on the scores and the values kept | 758 | 0.8 % |
-| head output | the output projection of what the position receives | 10635 | 11.1 % |
+| query | a matrix of weights applied to the new position | 10238 | 10.9 % |
+| scores | the query times every key kept, exactly | 11840 | 12.6 % |
+| selection | the rule on the scores and the values kept | 756 | 0.8 % |
+| head output | the output projection of what the position receives | 10635 | 11.4 % |
 | attention sum | what the head adds, rounded and added to the position | 1167 | 1.2 % |
-| hidden layer | a matrix of weights and a bias on the position | 12312 | 12.9 % |
+| hidden layer | a matrix of weights and a bias on the position | 12312 | 13.2 % |
 | rectifier | the positive part of the hidden layer | 104 | 0.1 % |
-| output layer | a matrix of weights and a bias on the position | 9246 | 9.7 % |
+| output layer | a matrix of weights and a bias on the position | 9246 | 9.9 % |
 | feed-forward sum | the output added to the position | 936 | 1.0 % |
-| unembedding | a logit a token, and their argmax | 14007 | 14.6 % |
-| plumbing | taking the weights and the caches apart, the loop, the forcing | 346 | 0.4 % |
-| total | | 95780 | 100 % |
+| unembedding | a logit a token, and their argmax | 14007 | 15.0 % |
+| plumbing | taking the weights and the caches apart, the loop, the forcing | 327 | 0.3 % |
+| total | | 93623 | 100 % |

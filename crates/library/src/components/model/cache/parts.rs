@@ -169,7 +169,7 @@ struct Values {
 const EMBED: &str = "λtable row token. fixed_vector_add \
     (trie_get token (trie_from_rows (map (λx. integer_zero) row) table)) row";
 const PROJECT: &str = "λs m x. map (fixed_rescale_rounded s) (integer_matrix_apply m x)";
-const SCORES: &str = "λcache q. cache (λkeys values. integer_matrix_apply keys q)";
+const SCORES: &str = "λcache q. cache (λkeys values. map (accumulator_dot q) keys)";
 const SELECT: &str = "λselect s scores cache. cache (λkeys values. select s scores values)";
 const MIX: &str = "λs x o. fixed_vector_add x (map (fixed_rescale_rounded s) o)";
 const LINEAR: &str = "λs m b x. fixed_vector_add \

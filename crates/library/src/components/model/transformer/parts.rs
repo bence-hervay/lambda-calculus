@@ -309,7 +309,8 @@ impl PassCosts {
              The same model generating with the cache of keys and values, its last step \
              after the tokens 0 to 6: the token it chooses read at the last position, the \
              keys and the values of the seven before it kept, with the hard rule. Every \
-             product is the accumulator's, made for the one vector it meets.\n\n{}",
+             product of weights is the accumulator's, made for the one vector it meets, and \
+             the scores are its dot products, the query made a multiplier once.\n\n{}",
             Self::reversal()?,
             Self::dense()?,
             StepCosts::dense()?,

@@ -22,9 +22,10 @@ _model_cache_product = integer_matrix_apply
 _model_cache_project = λs m x. map (fixed_rescale_rounded s) (_model_cache_product m x)
 
 -- What a query receives from a cache: the exact dot products of the query
--- with the keys, and what `select` makes of them and the values.
+-- with the keys, the query made a multiplier once for all of them, and
+-- what `select` makes of them and the values.
 model_cache_attend_with = λselect s cache query. cache (λkeys values.
-    select s (_model_cache_product keys query) values)
+    select s (map (accumulator_dot query) keys) values)
 
 -- The sum of a list of vectors, or `zero` if there are none.
 _model_cache_sum = λzero vectors. vectors zero (λfirst rest. fold (zip_with integer_add) first rest)

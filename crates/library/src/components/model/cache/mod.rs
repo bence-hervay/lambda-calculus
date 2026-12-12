@@ -36,13 +36,22 @@
 //! test checks on every prompt of the demonstrations; the reference is
 //! that generation with its steps cut there.
 //!
-//! Every product at a step, of a matrix of weights or of the keys kept, is
-//! the [accumulator](crate::components::integer::accumulator)'s
+//! Every product of a matrix of weights at a step is the
+//! [accumulator](crate::components::integer::accumulator)'s
 //! ([`integer_matrix_apply`](crate::Matrices::integer_apply)), made for
 //! the one vector it meets: on a matrix of eight rows or more its compiled
 //! rows and prepared vector cost about two thirds of the plain product
 //! even once. A step meets every matrix once, so nothing is kept for the
-//! next, and a model holds only its caches from one step to the next.
+//! next, and a model holds only its caches from one step to the next. The
+//! scores are the accumulator's dot products (`accumulator_dot`), the
+//! query made a multiplier once for all the keys, and the normalised rule
+//! adds up its weighted rows in the accumulator, every weight made a
+//! multiplier once for its row (`accumulator_multiplier`). A key read by
+//! its digits against the prepared query is much the work of a key
+//! compiled as a row and run on the query once, so the scores cost a
+//! little less than compiled rows, the most on few keys; the weighted sums
+//! gain on wide heads, and on narrow ones the division of every weight is
+//! most of the rule.
 //!
 //! # Where the time goes
 //!
