@@ -9,6 +9,7 @@
 //! | [`pauses`]         | that pausing changes nothing that is counted            |
 //! | [`memory`]         | collection, and what the peak figures mean              |
 //! | [`snapshots`]      | the term a paused machine stands for, and its cost      |
+//! | [`worker`]         | that a normalizer's runs do not depend on those before  |
 
 mod cost;
 mod free_variables;
@@ -17,6 +18,7 @@ mod memory;
 mod pauses;
 mod results;
 mod snapshots;
+mod worker;
 
 use lambda_syntax::named;
 use lambda_term::{TermId, TermStore};
@@ -76,7 +78,7 @@ fn reduced(
     term: TermId,
     fuel: Fuel,
 ) -> Reduction<MachineMetrics, TermId> {
-    let reduction = Normalizer { options }.reduce(store, term, fuel).unwrap();
+    let reduction = Normalizer::new(options).reduce(store, term, fuel).unwrap();
     let outcome = match reduction.outcome {
         Outcome::Finished(term) => Outcome::Finished(term),
         Outcome::OutOfFuel(mut machine) => {

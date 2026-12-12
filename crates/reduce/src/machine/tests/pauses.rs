@@ -69,10 +69,10 @@ fn a_machine_describes_where_it_stands_in_a_few_words() {
 }
 
 #[test]
-fn a_normalizer_is_made_of_the_configuration_of_its_machines() {
+fn a_normalizer_is_made_of_the_configuration_of_its_machine() {
     let options = MachineOptions { share_closed_subterms: false, ..MachineOptions::DEFAULT };
-    assert_eq!(Normalizer::new(options), Normalizer { options });
-    assert_eq!(Normalizer::new(MachineOptions::DEFAULT), Normalizer::default());
+    assert_eq!(Normalizer::new(options).options(), options);
+    assert_eq!(Normalizer::default().options(), MachineOptions::DEFAULT);
 }
 
 #[test]

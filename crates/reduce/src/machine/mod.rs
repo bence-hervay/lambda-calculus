@@ -165,35 +165,99 @@ impl Machine {
         options: MachineOptions,
         capacity: Capacity,
     ) -> Result<Self, MachineError> {
-        let free_depth = store.free_depth(term);
-        if free_depth.get() > capacity.levels {
-            return Err(MachineError::TooManyBinders {
-                free: free_depth,
-                entered: Depth::ZERO,
-                limit: Depth::new(capacity.levels),
-            });
-        }
-        let (code, entry) =
-            code::compile(store, term, options.share_closed_subterms, capacity.instructions)?;
-        Ok(Self {
+        let mut machine = Self {
             store: store.identity(),
-            globals: vec![None; code.global_count()],
+            code: Code::default(),
+            heap: Heap::new(),
+            stack: Vec::new(),
+            // Set by `load`, like everything that is about the term.
+            control: Control::Evaluate {
+                code: CodeId::from_raw(0),
+                environment: Environment::EMPTY,
+            },
+            free_depth: Depth::ZERO,
+            depth: Depth::ZERO,
+            globals: Vec::new(),
             created_globals: Vec::new(),
             tracing: Tracing::default(),
             free_variables: FreeVariableTable::default(),
-            code,
-            heap: Heap::new(),
-            stack: Vec::new(),
-            control: Control::Evaluate { code: entry, environment: Environment::EMPTY },
-            free_depth,
-            depth: free_depth,
             shifter: Shifter::new(),
             decoder: Decoder::default(),
             options,
             capacity,
-            collection_threshold: options.collection.next_threshold(0),
+            collection_threshold: 0,
             metrics: MachineMetrics::default(),
-        })
+        };
+        machine.load(store, term)?;
+        Ok(machine)
+    }
+
+    /// Loads `term`, of `store`, in place of what the machine held, and
+    /// prepares to normalise it as [`new`](Self::new) does, with the same
+    /// options and capacity. Nothing about the last term or the last run is
+    /// kept, only the memory they took: the arenas of the heap and the
+    /// stack, the arrays of the program, and the tables of the globals, of
+    /// the collector's marks and of free variables.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`new`](Self::new). If the term has too many free
+    /// variables, nothing has changed; if its program is too large, the
+    /// machine holds part of it and has to be loaded again before it runs.
+    pub(crate) fn load(&mut self, store: &TermStore, term: TermId) -> Result<(), MachineError> {
+        let outside = store.free_depth(term);
+        if outside.get() > self.capacity.levels {
+            return Err(MachineError::TooManyBinders {
+                free: outside,
+                entered: Depth::ZERO,
+                limit: Depth::new(self.capacity.levels),
+            });
+        }
+        let entry = code::compile_into(
+            &mut self.code,
+            store,
+            term,
+            self.options.share_closed_subterms,
+            self.capacity.instructions,
+        )?;
+        // Every field is named, so that one added later has to be decided
+        // on here too.
+        let Self {
+            store: identity,
+            code,
+            heap,
+            stack,
+            control,
+            free_depth,
+            depth,
+            globals,
+            created_globals,
+            tracing,
+            free_variables,
+            // Scratch space for one call, which keeps nothing about a term.
+            shifter: _,
+            // Starts over at every snapshot.
+            decoder: _,
+            // Fixed when the machine was made.
+            options: _,
+            capacity: _,
+            collection_threshold,
+            metrics,
+        } = self;
+        *identity = store.identity();
+        heap.clear();
+        stack.clear();
+        *control = Control::Evaluate { code: entry, environment: Environment::EMPTY };
+        *free_depth = outside;
+        *depth = outside;
+        globals.clear();
+        globals.resize(code.global_count(), None);
+        created_globals.clear();
+        tracing.forget();
+        free_variables.forget();
+        *collection_threshold = self.options.collection.next_threshold(0);
+        *metrics = MachineMetrics::default();
+        Ok(())
     }
 
     /// The normal form, once [`run`](Self::run) has returned
@@ -211,6 +275,16 @@ impl Machine {
     #[must_use]
     pub fn metrics(&self) -> &MachineMetrics {
         &self.metrics
+    }
+
+    /// Where the arrays of the machine are and how much each can hold, to
+    /// tell whether a run allocated any of them anew.
+    #[cfg(test)]
+    fn memory(&self) -> Vec<(usize, usize)> {
+        let mut memory = self.heap.arenas().to_vec();
+        memory.extend(self.code.arenas());
+        memory.extend([arena(&self.stack), arena(&self.globals), arena(&self.created_globals)]);
+        memory
     }
 
     /// The value of a variable that no environment binds: one of the
@@ -244,6 +318,12 @@ impl Machine {
     }
 }
 
+/// Where `vector` keeps its elements, and how many it has room for.
+#[cfg(test)]
+pub(crate) fn arena<T>(vector: &Vec<T>) -> (usize, usize) {
+    (vector.as_ptr().addr(), vector.capacity())
+}
+
 /// A short account of where the machine stands: what it is doing, how far
 /// it is into the normal form and what it has done. The code, heap and
 /// stack can be millions of entries and are left out.
@@ -269,23 +349,85 @@ impl fmt::Debug for Machine {
     }
 }
 
-/// Normalises terms with a fresh [`Machine`] each.
+/// Normalises terms one after another in the same memory: the worker that
+/// [`normalize_with`] makes for a single term.
+///
+/// A normalizer is made once with its options and loads every term into
+/// the same [`Machine`]. Before each run it forgets all that the last one
+/// left: the program, the contents of the heap and of the stack, the thunks
+/// of the shared closed subterms, the collector's marks, the free variables
+/// it found, the metrics and the size at which it collects next. It keeps
+/// the memory they took. So a run gives the normal form, and the metrics, a
+/// fresh machine would give, whatever ran before it and in whatever store,
+/// and it allocates in memory the process has already been given instead
+/// of having every page of its heap made afresh by the system.
+///
+/// A normalizer holds on to as much memory as the largest run it has made
+/// needed, until it is dropped.
 ///
 /// A run that runs out of fuel hands back the machine, paused: its
 /// [`snapshot`](Machine::snapshot) is the term it reached, and
 /// [`run`](Machine::run) goes on from there. Nothing is spent on either
-/// unless the caller asks.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+/// unless the caller asks. The machine takes its memory with it, and the
+/// normalizer's next run starts in new memory.
+#[derive(Debug, Default)]
 pub struct Normalizer {
-    /// The options every machine is created with.
-    pub options: MachineOptions,
+    options: MachineOptions,
+    /// The machine of the last run, unless it was handed back paused.
+    machine: Option<Machine>,
 }
 
 impl Normalizer {
-    /// A normalizer whose machines are created with `options`.
+    /// A normalizer whose machine is made with `options`.
     #[must_use]
     pub const fn new(options: MachineOptions) -> Self {
-        Self { options }
+        Self { options, machine: None }
+    }
+
+    /// The options of the machine.
+    #[must_use]
+    pub const fn options(&self) -> MachineOptions {
+        self.options
+    }
+
+    /// Normalises `term`, as [`normalize_with`] does with this normalizer's
+    /// options, in the memory of the runs before.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MachineError`] where [`Machine::new`] and [`Machine::run`]
+    /// do. The normalizer can go on with another term.
+    pub fn normalize(
+        &mut self,
+        store: &mut TermStore,
+        term: TermId,
+        fuel: Fuel,
+    ) -> Result<Reduction<MachineMetrics, Machine>, MachineError> {
+        let mut machine = match self.machine.take() {
+            Some(mut machine) => match machine.load(store, term) {
+                Ok(()) => machine,
+                Err(error) => {
+                    self.machine = Some(machine);
+                    return Err(error);
+                }
+            },
+            None => Machine::new(store, term, self.options)?,
+        };
+        let ran = machine.run(store, fuel);
+        let metrics = *machine.metrics();
+        match ran {
+            Ok(Outcome::Finished(term)) => {
+                self.machine = Some(machine);
+                Ok(Reduction { outcome: Outcome::Finished(term), metrics })
+            }
+            Ok(Outcome::OutOfFuel(())) => {
+                Ok(Reduction { outcome: Outcome::OutOfFuel(machine), metrics })
+            }
+            Err(error) => {
+                self.machine = Some(machine);
+                Err(error)
+            }
+        }
     }
 }
 
@@ -299,7 +441,7 @@ impl Reducer for Normalizer {
         term: TermId,
         fuel: Fuel,
     ) -> Result<Reduction<MachineMetrics, Machine>, Error> {
-        Ok(normalize_with(store, term, fuel, self.options)?)
+        Ok(self.normalize(store, term, fuel)?)
     }
 }
 
@@ -317,7 +459,8 @@ pub fn normalize(
     normalize_with(store, term, fuel, MachineOptions::DEFAULT)
 }
 
-/// Normalises `term` with a machine made with `options`.
+/// Normalises `term` with a machine made with `options`: a
+/// [`Normalizer`] used once.
 ///
 /// # Errors
 ///
@@ -329,12 +472,5 @@ pub fn normalize_with(
     fuel: Fuel,
     options: MachineOptions,
 ) -> Result<Reduction<MachineMetrics, Machine>, MachineError> {
-    let mut machine = Machine::new(store, term, options)?;
-    let ran = machine.run(store, fuel)?;
-    let metrics = *machine.metrics();
-    let outcome = match ran {
-        Outcome::Finished(term) => Outcome::Finished(term),
-        Outcome::OutOfFuel(()) => Outcome::OutOfFuel(machine),
-    };
-    Ok(Reduction { outcome, metrics })
+    Normalizer::new(options).normalize(store, term, fuel)
 }

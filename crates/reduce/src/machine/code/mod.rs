@@ -6,7 +6,9 @@ mod instruction;
 
 use lambda_term::TermId;
 
+#[cfg(test)]
 pub(crate) use self::compile::compile;
+pub(crate) use self::compile::compile_into;
 pub(crate) use self::free_variables::{FreeVariableTable, FreeVariables};
 pub(crate) use self::instruction::{CodeId, GlobalId, Head, HeadKind, Instruction};
 
@@ -48,6 +50,31 @@ pub(crate) struct Code {
 }
 
 impl Code {
+    /// Forgets the program and keeps the memory it took, for the next.
+    fn clear(&mut self) {
+        let Self { instructions, sources, globals, global_kinds, reaches_computation, missing } =
+            self;
+        instructions.clear();
+        sources.clear();
+        globals.clear();
+        global_kinds.clear();
+        reaches_computation.clear();
+        *missing = 0;
+    }
+
+    /// Where the arrays of the program are and how much each can hold.
+    #[cfg(test)]
+    pub(crate) fn arenas(&self) -> [(usize, usize); 5] {
+        use crate::machine::arena;
+        [
+            arena(&self.instructions),
+            arena(&self.sources),
+            arena(&self.globals),
+            arena(&self.global_kinds),
+            arena(&self.reaches_computation),
+        ]
+    }
+
     pub(crate) fn instruction(&self, code: CodeId) -> Instruction {
         self.instructions[code.position()]
     }

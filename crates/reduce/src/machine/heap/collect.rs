@@ -111,8 +111,7 @@ pub(crate) struct Collection<'heap> {
 
 impl Heap {
     /// Starts a collection of a heap whose thunks run `code`, whose free
-    /// variables `free_variables` gives. The table must have been
-    /// [prepared](FreeVariableTable::prepare) for the code.
+    /// variables `free_variables` gives.
     pub(crate) fn collect<'heap>(
         &'heap mut self,
         code: &'heap Code,

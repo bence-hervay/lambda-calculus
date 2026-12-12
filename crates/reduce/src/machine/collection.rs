@@ -56,11 +56,21 @@ pub(super) struct Tracing {
 }
 
 impl Tracing {
+    /// Forgets the program the marks are about, to be about a new one. The
+    /// memory is kept for it.
+    pub(super) fn forget(&mut self) {
+        self.followed.clear();
+        self.mentioned.clear();
+        self.pending.clear();
+        self.epoch = Epoch::NEVER;
+    }
+
     /// Starts a collection of a machine that runs `code`.
     fn begin(&mut self, code: &Code) {
         if self.followed.len() != code.len() || self.epoch.0 == u32::MAX {
-            // The first collection, or the marks have run out of numbers
-            // after four thousand million collections: start from none.
+            // The first collection of this program, or the marks have run
+            // out of numbers after four thousand million collections: start
+            // from none.
             self.followed.clear();
             self.followed.resize(code.len(), Epoch::NEVER);
             self.mentioned.clear();
@@ -275,7 +285,6 @@ impl Machine {
     #[inline(never)]
     fn collect(&mut self, next: CodeId, environment: &mut Environment) {
         self.metrics.peak_heap_objects = self.metrics.peak_heap_objects.max(self.heap.objects());
-        self.free_variables.prepare(&self.code);
         let mut collection = self.heap.collect(&self.code, &mut self.free_variables);
         collection.environment(environment, next);
         // A thunk whose update is on the stack is being evaluated, and still

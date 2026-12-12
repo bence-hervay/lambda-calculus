@@ -108,9 +108,10 @@ impl FreeVariables {
 /// instruction, but where a collection needs it, and only that part of it
 /// is allocated: a large program of which little code is still running
 /// costs little.
+///
+/// The table is about one program, and a machine that is loaded with
+/// another [forgets](Self::forget) it.
 pub(crate) struct FreeVariableTable {
-    /// The number of instructions of the program.
-    instructions: usize,
     /// For each instruction, its free variables as an
     /// [entry](FreeVariables::as_entry), or zero if they are not known yet.
     /// Memory is taken only for the chunks of instructions that have been
@@ -123,34 +124,31 @@ pub(crate) struct FreeVariableTable {
 
 impl Default for FreeVariableTable {
     fn default() -> Self {
-        Self { instructions: 0, entries: ChunkedTable::new(0), pending: Vec::new() }
+        Self { entries: ChunkedTable::new(0), pending: Vec::new() }
     }
 }
 
 impl FreeVariableTable {
-    /// Readies the table for the instructions of `code`, the program it is
-    /// for: a machine runs one program, so this forgets something only the
-    /// first time.
-    pub(crate) fn prepare(&mut self, code: &Code) {
-        if self.instructions != code.len() {
-            self.instructions = code.len();
-            self.entries.clear();
-        }
+    /// Forgets all it has found, to be about a new program. The memory is
+    /// kept for it.
+    pub(crate) fn forget(&mut self) {
+        self.entries.clear();
+        self.pending.clear();
     }
 
     /// A table that knows the free variables of the code at every position
     /// already, for tests of what uses the table.
     #[cfg(test)]
     pub(crate) fn knowing(free_variables: &[FreeVariables]) -> Self {
-        let mut table = Self { instructions: free_variables.len(), ..Self::default() };
+        let mut table = Self::default();
         for (position, &free) in free_variables.iter().enumerate() {
             table.record(CodeId::new(position), free);
         }
         table
     }
 
-    /// The free variables of `at`, an instruction of `code`. The table must
-    /// have been [prepared](Self::prepare) for `code`.
+    /// The free variables of `at`, an instruction of `code`, the program the
+    /// table is about.
     #[inline(always)]
     pub(crate) fn of(&mut self, code: &Code, at: CodeId) -> FreeVariables {
         match FreeVariables::from_entry(self.entry(at)) {
@@ -319,9 +317,7 @@ mod tests {
                 // Asked from the last instruction down, most are found on the
                 // way to others; asked from the first up, each is found alone.
                 let mut downwards = FreeVariableTable::default();
-                downwards.prepare(&code);
                 let mut upwards = FreeVariableTable::default();
-                upwards.prepare(&code);
                 for (position, &free) in expected.iter().enumerate().rev() {
                     let at = CodeId::new(position);
                     assert_eq!(downwards.of(&code, at), free, "{tree:?} at {position}");
@@ -347,7 +343,6 @@ mod tests {
             panic!("compiled to {:?}", code.instruction(entry));
         };
         let mut table = FreeVariableTable::default();
-        table.prepare(&code);
         let found = |table: &FreeVariableTable| {
             (0..code.len()).filter(|&position| table.known(CodeId::new(position)).is_some()).count()
         };
@@ -366,7 +361,6 @@ mod tests {
         let numeral = store.abs_many(2, body);
         let (code, entry) = compile(&store, numeral, false, CodeId::LIMIT).unwrap();
         let mut table = FreeVariableTable::default();
-        table.prepare(&code);
         let allocated = |table: &FreeVariableTable| table.entries.chunks_in_use();
         assert_eq!(allocated(&table), 0);
         // The first instruction refers to none, and only its chunk is made.
@@ -383,5 +377,24 @@ mod tests {
         assert_eq!(table.of(&code, body), set(&[0]));
         assert!(allocated(&table) > 200, "{} chunks", allocated(&table));
         assert_eq!(allocated(&table) * ChunkedTable::<u64>::CHUNK, table.entries.span());
+    }
+
+    #[test]
+    fn a_table_that_forgot_its_program_finds_the_next_one_afresh() {
+        use TermTree as T;
+        // `λ. λ. 0` and `λ. λ. 1` compile to as many instructions, and the
+        // inner abstraction, the second of them, has nothing free in the
+        // first program and the outer variable in the second.
+        let mut store = TermStore::new();
+        let first = store.insert_tree(&T::abs(T::abs(T::var(0))));
+        let second = store.insert_tree(&T::abs(T::abs(T::var(1))));
+        let (first, _) = compile(&store, first, false, CodeId::LIMIT).unwrap();
+        let (second, _) = compile(&store, second, false, CodeId::LIMIT).unwrap();
+        assert_eq!(first.len(), second.len());
+        let inner = CodeId::new(1);
+        let mut table = FreeVariableTable::default();
+        assert_eq!(table.of(&first, inner), FreeVariables::NONE);
+        table.forget();
+        assert_eq!(table.of(&second, inner), set(&[0]));
     }
 }

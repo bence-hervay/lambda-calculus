@@ -41,6 +41,7 @@ impl Compiled {
 /// Returns [`MachineError::ProgramTooLarge`] if the term needs more than
 /// `limit` instructions. The number it needs is still worked out, on the
 /// graph, but no more than `limit` instructions are ever built.
+#[cfg(test)]
 pub(crate) fn compile(
     store: &TermStore,
     root: TermId,
@@ -48,6 +49,25 @@ pub(crate) fn compile(
     limit: u32,
 ) -> Result<(Code, CodeId), MachineError> {
     let mut code = Code::default();
+    let entry = compile_into(&mut code, store, root, share_closed_subterms, limit)?;
+    Ok((code, entry))
+}
+
+/// [`compile`], into `code`: whatever program it held is replaced, and the
+/// memory it took is used for the new one. Returns the entry point.
+///
+/// # Errors
+///
+/// Those of [`compile`]. `code` is then left holding part of a program,
+/// which must not be run.
+pub(crate) fn compile_into(
+    code: &mut Code,
+    store: &TermStore,
+    root: TermId,
+    share_closed_subterms: bool,
+    limit: u32,
+) -> Result<CodeId, MachineError> {
+    code.clear();
     let mut memo: FoldMemo<Compiled> = FoldMemo::default();
     let entry = fold(store, root, &mut memo, |term, folded| {
         let shared_application =
@@ -102,7 +122,7 @@ pub(crate) fn compile(
         let instructions = (code.len() as u64).saturating_add(code.missing);
         return Err(MachineError::ProgramTooLarge { instructions, limit });
     }
-    Ok((code, entry.code))
+    Ok(entry.code)
 }
 
 #[cfg(test)]

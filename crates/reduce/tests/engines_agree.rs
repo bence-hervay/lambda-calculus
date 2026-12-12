@@ -465,7 +465,7 @@ proptest! {
                 Outcome::OutOfFuel(()) => by_hand.snapshot(&mut store).unwrap().term,
             };
 
-            let mut reducer = Normalizer { options };
+            let mut reducer = Normalizer::new(options);
             let reduced = Reducer::reduce(&mut reducer, &mut store, term, Fuel::steps(FUEL)).unwrap();
             prop_assert_eq!(&reduced.metrics, by_hand.metrics(), "{:?}", options);
             let reduced_to = match reduced.outcome {
@@ -477,13 +477,13 @@ proptest! {
                 }
             };
             prop_assert_eq!(reduced_to, reached, "{:?}", options);
-            // The reducer starts afresh every time.
+            // The reducer forgets every run before the next.
             let again = reducer.reduce(&mut store, term, Fuel::steps(FUEL)).unwrap();
             prop_assert_eq!(again.metrics, reduced.metrics);
             prop_assert_eq!(again.finished(), outcome.finished());
         }
         let default = machine::normalize(&mut store, term, Fuel::steps(FUEL)).unwrap();
-        let configured = Normalizer { options: MachineOptions::default() }
+        let configured = Normalizer::new(MachineOptions::default())
             .reduce(&mut store, term, Fuel::steps(FUEL)).unwrap();
         prop_assert_eq!(default.metrics, configured.metrics);
         prop_assert_eq!(default.finished(), configured.finished());

@@ -74,6 +74,7 @@ pub(crate) struct HeapMark {
 
 impl Heap {
     pub(crate) fn new() -> Self {
+        // What `clear` leaves.
         Self {
             thunks: vec![Thunk::UNUSED, Thunk::HOLE],
             cells: vec![Cell::EMPTY_LIST],
@@ -82,6 +83,27 @@ impl Heap {
             spare_cells: Vec::new(),
             spare_normal_forms: ChunkedTable::new(NormalForm::UNKNOWN),
         }
+    }
+
+    /// Empties the heap for a new run and keeps its memory, the arenas a
+    /// collection copies into included, so that the run allocates where the
+    /// last one did.
+    pub(crate) fn clear(&mut self) {
+        self.thunks.clear();
+        self.thunks.extend([Thunk::UNUSED, Thunk::HOLE]);
+        self.cells.clear();
+        self.cells.push(Cell::EMPTY_LIST);
+        self.normal_forms.clear();
+    }
+
+    /// Where the arenas are and how much each can hold. The arena a
+    /// collection copies thunks into may become the heap's, so those two
+    /// are given in order of address.
+    #[cfg(test)]
+    pub(crate) fn arenas(&self) -> [(usize, usize); 4] {
+        use crate::machine::arena;
+        let (first, second) = (arena(&self.thunks), arena(&self.spare_thunks));
+        [first.min(second), first.max(second), arena(&self.cells), arena(&self.spare_cells)]
     }
 
     /// The number of objects allocated and not yet reclaimed: all but the
