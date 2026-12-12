@@ -8,6 +8,7 @@ The programs of the imperative language on natural numbers, in steps natively, a
 | Collatz steps of 27, by division | 446 | 113040 | 123421 | 2971 | 331 |
 | sum of squares to 1000 | 3003 | 837629 | 1025260 | 36983 | 353 |
 | primes below 100 | 1052 | 152459 | 162970 | 848 | 363 |
+| primes below 1000, by the sieve | 7728 | 1257720 | 1530453 | 103916 | 15347 |
 
 The programs of the imperative language on integers, in steps natively, and as terms in beta-steps and in objects kept:
 
@@ -19,6 +20,7 @@ The programs of the imperative language on integers, in steps natively, and as t
 | Collatz steps of 27, by division | 446 | 119971 | 131680 | 3191 | 330 |
 | sum of squares to 1000 | 3003 | 881628 | 1081261 | 36993 | 361 |
 | primes below 100 | 1052 | 167079 | 179890 | 934 | 362 |
+| primes below 1000, by the sieve | 7728 | 1323435 | 1621082 | 104992 | 15503 |
 
 The programs of the machines, natively in instructions carried out, and as terms in beta-steps, with the beta-steps an instruction after them, and in objects kept:
 

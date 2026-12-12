@@ -6,8 +6,8 @@ use lambda_reduce::{Fuel, MachineOptions};
 use lambda_term::TermId;
 
 use super::imperative::{
-    self, Arithmetic, Assignment, CompileOptions, ExecuteError, ExecuteOptions, SlotValue,
-    StepLimit,
+    self, Arithmetic, ArrayValue, Assignment, CompileOptions, ExecuteError, ExecuteOptions, Kind,
+    SlotValue, StepLimit,
 };
 use super::machine::{self, Form, counter, stack};
 use super::memory::COLLECTING;
@@ -102,33 +102,45 @@ fn values<V: From<Natural>>(values: &[u64]) -> Vec<V> {
 /// of `N`.
 fn imperative_costs<N: Arithmetic>(library: &mut Library) -> Result<Vec<ProgramCost>, CostError> {
     use imperative::programs;
-    let cases: [(&'static str, imperative::Program<N, TupleTree>, &[u64]); 6] = [
+    let cases: [(&'static str, imperative::Program<N, TupleTree>, &[u64]); 7] = [
         ("factorial of 20", programs::factorial(), &[20, 0]),
         ("gcd of 832040 and 514229", programs::greatest_common_divisor(), &[832_040, 514_229, 0]),
         ("Collatz steps of 27", programs::collatz_steps(), &[27, 0]),
         ("Collatz steps of 27, by division", programs::collatz_steps_by_division(), &[27, 0]),
         ("sum of squares to 1000", programs::sum_of_squares(), &[1000, 0, 0]),
         ("primes below 100", programs::primes_below(), &[100, 0, 0, 0]),
+        ("primes below 1000, by the sieve", programs::sieve(), &[1000, 0, 0, 0]),
     ];
     let mut costs = Vec::with_capacity(cases.len());
     for (name, program, start) in cases {
-        let start = values(start).into_iter().map(SlotValue::Number).collect();
+        // The numbers in order, and every array without elements.
+        let mut numbers = values(start).into_iter();
+        let start = program
+            .kinds()
+            .iter()
+            .map(|kind| match kind {
+                Kind::Number => SlotValue::Number(numbers.next().expect("a value a number")),
+                Kind::Array => SlotValue::Array(ArrayValue::new()),
+            })
+            .collect();
         let start = StoreValue::new(*program.layout(), start).expect("a value a variable");
         let native = imperative::interpret(&program, &start, StepLimit::DEFAULT)
             .expect("the programs of the tables end");
+        // A run as a term, and again on a machine that collects at every
+        // chance, which sees the most objects that survive: both read the
+        // arrays of the end store out.
+        let mut execute = |assignment, machine| -> Result<_, CostError> {
+            let options = ExecuteOptions { compile: CompileOptions { assignment }, machine };
+            match imperative::execute_with(&program, library, &start, Fuel::DEFAULT, options) {
+                Ok(execution) => Ok(execution),
+                Err(ExecuteError::Run(error)) => Err(cost_error(error)),
+                Err(error) => panic!("{name}: {error}"),
+            }
+        };
         let mut cost = |assignment| -> Result<RunCost, CostError> {
-            let compile = CompileOptions { assignment };
-            let options = ExecuteOptions { compile, machine: MachineOptions::DEFAULT };
-            let execution =
-                match imperative::execute_with(&program, library, &start, Fuel::DEFAULT, options) {
-                    Ok(execution) => execution,
-                    Err(ExecuteError::Run(error)) => return Err(cost_error(error)),
-                    Err(error) => panic!("{name}: {error}"),
-                };
+            let execution = execute(assignment, MachineOptions::DEFAULT)?;
             assert_eq!(execution.store, native.store, "{name} ends alike either way");
-            let term = imperative::applied_with(&program, library, &start, compile)
-                .expect("the standard library has every component");
-            let peak_survivors = memory(library, term)?;
+            let peak_survivors = execute(assignment, COLLECTING)?.metrics.peak_survivors;
             Ok(RunCost { beta_steps: execution.metrics.beta_steps, peak_survivors })
         };
         let lazy = cost(Assignment::Lazy)?;

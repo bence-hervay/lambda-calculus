@@ -242,6 +242,8 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `k copies of v1 := v0, lazy` | ones(k) | 2 to 12 | 10k + 7 | 22k + 29 | 3k + 2 | 0 |
 | `k copies of v1 := v0, strict` | ones(k) | 2 to 12 | 26k + 2 | 56k + 19 | 6k + 3 | 0 |
 | `k copies of if v0 = 0 { v1 := v0 }, lazy` | ones(k) | 2 to 12 | 29k + 16 | 64k + 54 | 8k + 10 | 0 |
+| `a[i] := 1; x := a[i] for i of k bits, strict` | ones(k) | 2 to 12 | 33k + 197 | 71k + 445 | 7k + 58 | 0 |
+| `a[i] := 1; x := a[i] for i of k bits, lazy` | ones(k) | 2 to 12 | 21k + 113 | 45k + 262 | 4k + 32 | 0 |
 | `counter machine, r1 := r0 + r1 from r0 = k, threaded` | ones(k) | 2 to 12 | 39k + 21 | 85k + 57 | 5k + 7 | 0 |
 | `counter machine, r1 := r0 + r1 from r0 = k, listed` | ones(k) | 2 to 12 | 65k + 50 | 139k + 114 | 8k + 7 | 0 |
 | `model_forward_hard (reversal with its block k times) tokens` | ones(k) | 2 to 6 | 30302k - 4363 | 65644k - 9521 | 5202k - 584 | 0 |

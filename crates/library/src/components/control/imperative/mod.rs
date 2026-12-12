@@ -86,20 +86,6 @@
 //! assignment costs more than a lazy one by the force, which walks every
 //! bit of the value; entering a block and leaving it costs two beta-steps.
 //!
-//! # Arrays
-//!
-//! An array is a [trie](crate::components::data::trie) of its elements and
-//! its length, a pair in its variable of the store: an element is read
-//! with `imperative_element`, which looks its index up as a key, and
-//! written with `imperative_write`, lazily, or `imperative_write_strict`,
-//! which builds the new trie down to the element and evaluates the value
-//! and the new length. Reading at or past the length gives zero, as the
-//! trie gives its default where nothing was written; an integer below
-//! zero is the index of no element, which reads zero and is written to in
-//! vain. The length is what the array is read out by: a trie has no normal
-//! form, so [`execute`] reads every array of the end store out to the list
-//! of its elements before the store is normalized.
-//!
 //! A program that leaves no block is built of `state` alone. Only the parts
 //! that contain a leave are built of `escape`, which costs two beta-steps a
 //! statement more, and every part inside them that leaves nothing is made
@@ -112,6 +98,29 @@
 //! where the numbers are large, because a lazy program evaluates the bits
 //! no test looks at only once, at the end; a test holds the lazy programs
 //! to their arithmetic and 21 beta-steps a step.
+//!
+//! # Arrays
+//!
+//! An array is a [trie](crate::components::data::trie) of its elements and
+//! its length, a pair in its variable of the store: an element is read
+//! with `imperative_element`, which looks its index up as a key, and
+//! written with `imperative_write`, lazily, or `imperative_write_strict`,
+//! which builds the new trie down to the element and evaluates the value
+//! and the new length. Reading at or past the length gives zero, as the
+//! trie gives its default where nothing was written; an integer below
+//! zero is the index of no element, which reads zero and is written to in
+//! vain. The length is what the array is read out by: a trie has no normal
+//! form, so [`execute`] reads every array of the end store out to the list
+//! of its elements before the store is normalized, and counts that reading
+//! in what the run cost.
+//!
+//! A write and a read of an element walk the trie down the bits of the
+//! index, so the laws of the group state their cost as exact counts linear
+//! in those bits, lazy and strict, among
+//! [the closed forms](crate::cost::law#the-closed-forms-of-the-standard-library).
+//! What a strict sieve keeps alive grows with its bound, by a band of the
+//! laws; a lazy one keeps far more, as lazy assignments do, which the
+//! [tables of the family](super#what-programs-cost) show beside it.
 //!
 //! # What lost
 //!

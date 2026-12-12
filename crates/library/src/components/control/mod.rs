@@ -28,8 +28,9 @@
 //! natively and as terms. A term's beta-steps are counted on the default
 //! machine, and the memory it keeps is the most objects that survive a
 //! collection on a machine that collects whenever its heap has doubled.
-//! The tables are measured, and a test holds them to what the library
-//! measures:
+//! A program with arrays reads them out of its end store as a term, and
+//! both counts include that reading. The tables are measured, and a test
+//! holds them to what the library measures:
 //!
 #![doc = include_str!("costs.md")]
 //!
@@ -37,7 +38,8 @@
 //! says little about it. Lazy assignment takes fewer beta-steps on every
 //! program, and keeps memory that grows with the run wherever a value is
 //! only read at the end, as the sum of the squares and the counts of the
-//! Collatz steps are; strict assignment keeps it flat. Integers cost a
+//! Collatz steps are; strict assignment keeps it flat, but for the array
+//! of the sieve, which grows with its bound either way. Integers cost a
 //! little more than natural numbers, and most where a program halves and
 //! asks for parity, which is cheap on a binary numeral and dearer on its
 //! sign and magnitude. Of the machines, the countdown keeps the same

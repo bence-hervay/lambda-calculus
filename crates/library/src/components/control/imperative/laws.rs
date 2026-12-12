@@ -6,15 +6,23 @@
 //! as one tuple. The laws of memory are stated as the
 //! [family's](super::super::memory) are: `64k` rounds, on a machine that
 //! collects at every chance.
+//!
+//! The laws of arrays write an element and read it back at an index of `k`
+//! bits, all ones, whose successor carries through every bit, in an array
+//! of no elements; and run the sieve of Eratosthenes, whose array grows
+//! with its bound.
 
 use lambda_reduce::MachineOptions;
 use lambda_term::TermId;
 
 use super::Imperatives;
 use super::compile::{Assignment, CompileOptions, compile_with};
+use super::execute::applied_with;
+use super::programs;
 use super::syntax::{BlockIndex, Command, Expression, Program, Test};
+use super::value::{ArrayValue, SlotValue};
 use crate::components::control::memory::{COLLECTING, ROUNDS_PER_SIZE};
-use crate::components::control::state::store::{StoreLayout, TupleTree, Variable};
+use crate::components::control::state::store::{StoreLayout, StoreValue, TupleTree, Variable};
 use crate::cost::law::{Growth, Input, Pattern, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
@@ -137,6 +145,79 @@ fn keeping(k: u64) -> (Command<Binary>, u64) {
     (Command::while_loop(Test::not_equal(read(0), number(0)), body), k)
 }
 
+/// The index of all ones, whose successor carries through every bit.
+const ONES: [Pattern; 1] = [Pattern::Ones];
+
+/// The term that reads `variable` of the store `program` ends with, run
+/// from `start` compiled as `assignment` says.
+fn read_after(
+    library: &mut Library,
+    program: &Program<Binary, TupleTree>,
+    start: Vec<SlotValue<Natural>>,
+    assignment: Assignment,
+    variable: Variable,
+) -> TermId {
+    let start = StoreValue::new(*program.layout(), start).expect("a value for every variable");
+    let run = applied_with(program, library, &start, CompileOptions { assignment })
+        .expect("the standard library has every part of a program");
+    let store = library.store_mut();
+    let getter = program.layout().getter(variable, store).expect("a variable of the program");
+    store.app(getter, run)
+}
+
+/// A law in beta-steps of `a[i] := 1; x := a[i]`, for `i` in `v0` and `x`
+/// in `v1` of a store whose `v3` holds an array of no elements, read back
+/// through `x`.
+fn write_and_read(name: &'static str, assignment: Assignment, shape: Shape) -> Growth {
+    Growth {
+        name: name.into(),
+        workload: Workload::new(move |library, input: Input| {
+            let array = Variable::new(3);
+            let body = Command::sequence([
+                Command::assign_element(array, read(0), number(1)),
+                assign(1, Expression::element(array, read(0))),
+            ]);
+            let program = Program::with_arrays(TupleTree::new(4), [array], body)
+                .expect("the commands of the laws are programs");
+            let index = Natural::from_bits(input.bits());
+            let zero = || SlotValue::Number(Natural::zero());
+            let start =
+                vec![SlotValue::Number(index), zero(), zero(), SlotValue::Array(ArrayValue::new())];
+            read_after(library, &program, start, assignment, Variable::new(1))
+        }),
+        patterns: ONES.to_vec(),
+        sizes: 2..=12,
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
+        shape,
+    }
+}
+
+/// A law in peak survivors of the primes below `16k` counted by the sieve,
+/// compiled as `assignment` says, read back through the count. The sizes
+/// start at four, past those at which what the library keeps anyway
+/// outweighs the array.
+fn sieve_memory(name: &'static str, assignment: Assignment, shape: Shape) -> Growth {
+    Growth {
+        name: name.into(),
+        workload: Workload::new(move |library, input: Input| {
+            let program = programs::sieve::<Binary>();
+            let zero = || SlotValue::Number(Natural::zero());
+            let bound = SlotValue::Number(Natural::from(SIEVE_BOUND_PER_SIZE * input.size));
+            let start = vec![bound, zero(), zero(), zero(), SlotValue::Array(ArrayValue::new())];
+            read_after(library, &program, start, assignment, Variable::new(1))
+        }),
+        patterns: SIZE_ONLY.to_vec(),
+        sizes: 4..=12,
+        unit: Unit::PeakSurvivors,
+        machine: COLLECTING,
+        shape,
+    }
+}
+
+/// The bound of the sieve for each unit of size.
+const SIEVE_BOUND_PER_SIZE: u64 = 16;
+
 /// The laws of the group.
 pub(super) fn laws(_imperatives: &Imperatives) -> Vec<Growth> {
     let exactly = |leading| Shape::Polynomial { degree: 1, leading };
@@ -196,5 +277,24 @@ pub(super) fn laws(_imperatives: &Imperatives) -> Vec<Growth> {
             Assignment::Strict,
             bounded(0, 90..=200),
         ),
+        // A write and a read walk the trie down the bits of the index, and
+        // the write compares the index with the length and takes its
+        // successor; strictly, the write also builds the trie it leaves
+        // and forces the value and the length. The closed forms are
+        // pinned, and closed sharing saves nothing here.
+        write_and_read(
+            "a[i] := 1; x := a[i] for i of k bits, strict",
+            Assignment::Strict,
+            exactly(25..=41),
+        ),
+        write_and_read(
+            "a[i] := 1; x := a[i] for i of k bits, lazy",
+            Assignment::Lazy,
+            exactly(16..=26),
+        ),
+        // The trie of the composites holds a node or two an index, and a
+        // strict write leaves no thunk behind: a dozen objects or so for
+        // every number below the bound.
+        sieve_memory("the sieve below 16k, strict", Assignment::Strict, bounded(1, 165..=275)),
     ]
 }
