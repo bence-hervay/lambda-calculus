@@ -3,16 +3,18 @@
 use lambda_term::TermStore;
 use proptest::prelude::*;
 
+use super::laws::{DENSE_BITS, dense_forward, dense_tokens, dense_weights};
 use super::{
     Block, BlockWeights, DEMONSTRATION_SCALE, Demonstration, DemonstrationModel, FeedForward,
     FeedForwardWeights, SelectionRule, Transformer, Weights,
 };
 use crate::components::model::attention::HeadWeights;
 use crate::components::model::layer::tests::{integers, tokens};
+use crate::cost::law::{Pattern, Seed};
 use crate::cost::{MeasureOptions, measure_with};
 use crate::encoding::Encoding;
 use crate::library::Library;
-use crate::number::Integer;
+use crate::number::{Integer, Natural};
 use crate::reference::Specified;
 use crate::testing::{FUEL, agrees, assert_agrees};
 use crate::typed::number::Binary;
@@ -294,7 +296,7 @@ fn the_parts_of_the_reversal_pass_are_those_in_the_documentation() {
     assert_eq!(u64::try_from(parts), Ok(costs.total), "the parts add up to the pass");
     assert!(costs.parts.iter().all(|cost| cost.beta_steps >= 0), "{costs:?}");
     assert_eq!(
-        costs.to_string(),
+        super::PassCosts::documentation().unwrap(),
         include_str!("parts.md"),
         "regenerate with `cargo run -p lambda-library --example cost_table model-parts > \
          crates/library/src/components/model/transformer/parts.md` and say why the numbers moved"
@@ -314,4 +316,126 @@ fn the_parts_are_measured_on_models_of_one_block_only() {
         &tokens([0, 1, 2, 3]),
         FUEL,
     );
+}
+
+/// The dense model of width 8 whose weights are drawn by `pattern`, as the
+/// group's own function applied to typed weights and tokens.
+fn dense(
+    library: &mut Library,
+    transformers: super::Transformers,
+    pattern: Pattern,
+) -> Specified<Vector<Binary, 8>> {
+    let tokens: [Natural; 8] = dense_tokens(8).try_into().unwrap();
+    let store = library.store_mut();
+    transformers
+        .forward::<{ DENSE_BITS as usize }, 8, 8, 8, 8, 8>(SelectionRule::Hard)
+        .apply_to(DENSE_BITS, store)
+        .apply_to(dense_weights::<8>(DENSE_BITS, pattern), store)
+        .apply_to(tokens, store)
+}
+
+#[test]
+fn the_dense_models_of_the_laws_are_the_ones_whose_parts_are_documented() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    for pattern in [Pattern::Random(Seed(1)), Pattern::Random(Seed(2)), Pattern::Power] {
+        let typed = dense(&mut library, components.model.transformer, pattern);
+        let built = dense_forward(&mut library, 8, DENSE_BITS, pattern);
+        assert_eq!(typed.term().term(), built, "{pattern}");
+        assert_agrees(&mut library, &typed);
+    }
+}
+
+/// The forward pass of one block written out with its matrix products
+/// given by `apply`, which is `matrix_apply_with integer_add multiply
+/// integer_zero` for the `multiply` given: the model's own pass, but for
+/// the weights being made into multipliers afresh for every position.
+fn written_out(multiply: &str) -> String {
+    format!(
+        "(λapply.
+          (λproject.
+           (λlinear.
+            (λblock.
+              λs weights tokens. weights (λembedding positions blocks unembedding.
+                map (λrow. integer_vector_argmax (apply unembedding row))
+                  (fix (λself blocks sequence.
+                      blocks sequence (λb rest. self rest (block s b sequence)))
+                    blocks (model_embed embedding positions tokens))))
+            (λs b sequence. b (λhead layer. head (λquery key value.
+              layer (λhidden hidden_bias output output_bias.
+                (λmixed. model_residual mixed
+                    (linear s output output_bias
+                      (model_positive_part (linear s hidden hidden_bias mixed))))
+                (model_residual sequence
+                  ((λqueries keys values.
+                      model_attend_with model_select_hard s (model_scores queries keys) values)
+                    (project s query sequence)
+                    (project s key sequence)
+                    (project s value sequence))))))))
+           (λs weights bias sequence.
+              map (λx. fixed_vector_add x bias) (project s weights sequence)))
+          (λs weights. map (λv. map (fixed_rescale_rounded s) (apply weights v))))
+         (matrix_apply_with integer_add ({multiply}) integer_zero)"
+    )
+}
+
+/// The pass of [`written_out`] on the scale, weights and tokens `model`
+/// applies its function to, meaning what the model means.
+fn written_out_pass(
+    library: &mut Library,
+    model: &Specified<Vector<Binary, 8>>,
+    multiply: &str,
+) -> Specified<Vector<Binary, 8>> {
+    use lambda_term::Node;
+    let pass = library.parse(&written_out(multiply)).unwrap();
+    let store = library.store_mut();
+    let Node::App(function, tokens) = store.node(model.term().term()) else { unreachable!() };
+    let Node::App(function, weights) = store.node(function) else { unreachable!() };
+    let Node::App(_, scale) = store.node(function) else { unreachable!() };
+    let applied = store.app(pass, scale);
+    let applied = store.app(applied, weights);
+    let applied = store.app(applied, tokens);
+    Specified::new(Typed::assume(applied), model.reference().unwrap().clone())
+}
+
+#[test]
+fn a_weight_is_the_first_operand_of_its_products_and_made_a_multiplier_once() {
+    // A product reads its first operand into signed digits and adds the
+    // second once for every digit that is not zero: a weight that is a
+    // power of two is better first than the entry it scales, and better
+    // still made into a multiplier once for all the positions.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    for pattern in [Pattern::Power, Pattern::Random(Seed(1))] {
+        let model = dense(&mut library, components.model.transformer, pattern);
+        let weight_first = written_out_pass(&mut library, &model, "integer_multiply");
+        let entry_first = written_out_pass(&mut library, &model, "λa b. integer_multiply b a");
+        assert_agrees(&mut library, &weight_first);
+        assert_agrees(&mut library, &entry_first);
+        let staged = beta_steps(&library, model.term().term());
+        let (weight_first, entry_first) = (
+            beta_steps(&library, weight_first.term().term()),
+            beta_steps(&library, entry_first.term().term()),
+        );
+        // Powers of two: 522 666, 578 488 and 757 576 beta-steps. Random
+        // weights of four bits: 878 628, 971 595 and 985 335, as the
+        // entries of the sequence have few more bits than the weights.
+        assert!(100 * staged <= 92 * weight_first, "{pattern}: {staged} and {weight_first}");
+        assert!(weight_first < entry_first, "{pattern}: {weight_first} and {entry_first}");
+        if pattern == Pattern::Power {
+            assert!(100 * entry_first >= 125 * weight_first, "{entry_first} and {weight_first}");
+        }
+    }
+}
+
+#[test]
+fn weights_with_one_one_bit_cost_three_fifths_of_dense_random_ones() {
+    // 522 666 beta-steps on powers of two, 878 628 on random weights of the
+    // same four bits: the products are most of the pass, and a power of two
+    // is one digit to add where a random weight has two or three.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let mut cost = |pattern| {
+        let model = dense(&mut library, components.model.transformer, pattern);
+        beta_steps(&library, model.term().term())
+    };
+    let (powers, random) = (cost(Pattern::Power), cost(Pattern::Random(Seed(1))));
+    assert!(100 * powers <= 62 * random, "{powers} against {random}");
 }

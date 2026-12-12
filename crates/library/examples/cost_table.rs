@@ -22,7 +22,8 @@
 //!     > crates/library/src/cost/law/closed_forms.md
 //! ```
 //!
-//! Where the beta-steps of the reversal model's forward pass go, which the
+//! Where the beta-steps of a forward pass go, through the reversal model
+//! and through a dense model of width 8, which the
 //! documentation of `lambda_library::components::model::transformer`
 //! includes and which moves with the machine:
 //!
@@ -49,8 +50,8 @@ fn main() {
         return;
     }
     if argument.as_deref() == Some("model-parts") {
-        match PassCosts::reversal() {
-            Ok(costs) => print!("{costs}"),
+        match PassCosts::documentation() {
+            Ok(tables) => print!("{tables}"),
             Err(error) => {
                 eprintln!("the forward pass could not be measured: {error}");
                 std::process::exit(1);

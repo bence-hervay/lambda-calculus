@@ -43,26 +43,72 @@
 //!
 //! # Where the time goes
 //!
-//! One forward pass of the [reversal](reversal) model on the tokens
-//! 3 1 2 0, with the hard rule, on the default machine ([`PassCosts`]: a
-//! part's beta-steps are those the pass no longer takes when the part's
-//! result is handed to it as a value, less those of the parts that only
-//! feed it):
+//! [`PassCosts`] takes one forward pass apart: a part's beta-steps are
+//! those the pass no longer takes when the part's result is handed to it
+//! as a value, less those of the parts that only feed it. The pass computes
+//! only what it uses, so a value row no position selects, or an entry a
+//! weight of zero multiplies, costs nothing and is counted nowhere; the
+//! parts add up to the total. On the default machine:
 //!
 #![doc = include_str!("parts.md")]
 //!
-//! The six products of a matrix of weights and the sequence take six
-//! sevenths of the pass; the products of queries and keys a twentieth.
-//! Most weights of the demonstration are zero, and a product whose first
-//! operand is zero is decided without reading the second, so what is
-//! counted is mostly the walk over the entries and the sums. After a
-//! change to the machine or to a definition that moves the numbers,
-//! regenerate the table and say why they moved:
+//! In the reversal model most weights are zero, and a product whose first
+//! operand is zero is decided without reading the second: what is counted
+//! is mostly the walk over the entries and the sums. In the dense model
+//! the seven products of a matrix with the sequence and the scores take 97
+//! hundredths of the pass. Each is up to 512 products of two numbers, and
+//! each of those costs between 180 and 300 beta-steps with its share of
+//! the sum and of the rounding. The values cost less, as only the rows
+//! some position selects are computed, and so does the output layer, whose
+//! entries the rectifier has made zero in part; the scores, whose first
+//! operands are computed keys rather than weights, and the hidden layer
+//! and the unembedding, which read the sequence after a sum, cost most.
+//! That is the cost of a dot product of fixed-point numbers, and the place
+//! where a cheaper multiplication pays.
+//!
+//! After a change to the machine or to a definition that moves the tables,
+//! regenerate them and say why they moved:
 //!
 //! ```sh
 //! cargo run -p lambda-library --example cost_table model-parts \
 //!     > crates/library/src/components/model/transformer/parts.md
 //! ```
+//!
+//! # Laws
+//!
+//! On dense random weights of 4 bits, a pass through a model in which
+//! every shape is `n` (tokens, positions, widths) costs between 1 200 and
+//! 2 300 beta-steps for every `n³` from `n = 3` to 8: it is the sum of the
+//! parts above, and each of the eight products among them is `n³`
+//! products of two numbers. At its peak it keeps between 95 and 180
+//! objects alive for every `n²` from `n = 5` to 8, the order of the number
+//! of weights. At width 4, a pass costs between 1 800 and 3 500
+//! beta-steps for every `b²` as the weights have `b` bits from 14 to 20: a
+//! product adds its second operand once for every signed digit of its
+//! first that is not zero, and a sum or a rounding costs a few steps a
+//! bit. Those terms in `b` still weigh at these sizes: the count per `b²`
+//! falls by about an eighth from 14 bits to 20. The demonstrations with
+//! their block stacked `k` times cost exactly a polynomial of degree 1 in
+//! `k` from `k = 2`, pinned among the [closed forms](crate::cost::law):
+//! 41 303 beta-steps a block for the reversal (41 369 on the tokens
+//! 0 0 0 2), and for the indirection between 32 265 and 35 283, depending
+//! on how many value rows the tokens select.
+//!
+//! # The cheap wins
+//!
+//! A product reads its first operand into signed digits and adds the
+//! second once for every digit that is not zero, and does nothing more
+//! when the first is zero; `integer_matrix_apply m`, kept, has read all of
+//! `m` so. Hence a weight is the first operand of every product it is in,
+//! every matrix of weights is made into multipliers once for all the
+//! positions, and weights with few digits make a model cheaper. On
+//! weights that are powers of two, a dense model of width 8 costs 522 666
+//! beta-steps against 878 628 on random weights of the same 4 bits, 41
+//! hundredths less, and 61 hundredths less at 8 bits. With its weights
+//! made into multipliers afresh for every position, the model of powers
+//! costs 578 488, and with the entries first as well 757 576; on random
+//! weights 971 595 and 985 335, as the entries of that sequence have few
+//! more bits than the weights. Tests pin these.
 //!
 //! What lost: composing the blocks when the term is built. It saves the
 //! fold over the list of blocks at most 10 beta-steps a block, and taking
@@ -70,6 +116,7 @@
 //! part of the term's type.
 
 mod demonstration;
+mod laws;
 mod native;
 mod parts;
 #[cfg(test)]
@@ -101,6 +148,7 @@ component_group! {
         group: "transformer",
         names: Naming::Prefixed(&["model"]),
         definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
     }
 
     /// `model_feed_forward s layer sequence`: `W₂ relu(W₁ x + b₁) + b₂` for

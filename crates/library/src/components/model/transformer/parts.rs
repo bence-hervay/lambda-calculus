@@ -7,9 +7,11 @@ use lambda_term::TermId;
 use lambda_term::option::named_option;
 
 use super::demonstration::{DEMONSTRATION_SCALE, Demonstration};
+use super::laws::{DENSE_BITS, dense_tokens, dense_weights};
 use super::native::SelectionRule;
 use super::weights::Weights;
 use crate::components::Components;
+use crate::cost::law::{Pattern, Seed};
 use crate::cost::{CostError, MeasureOptions, measure_with};
 use crate::encoding::Encoding;
 use crate::library::Library;
@@ -252,6 +254,48 @@ impl PassCosts {
             &tokens,
             Fuel::steps(10_000_000),
         )
+    }
+
+    /// The pass of the dense model of width 8 that the laws of the group
+    /// measure: eight tokens, eight positions of width 8, keys and a
+    /// hidden layer of width 8, every weight drawn at random with 4 bits
+    /// (seed 1) at scale 4, on the tokens 0 to 7, with the hard rule.
+    ///
+    /// # Errors
+    ///
+    /// Fails if an evaluation takes more than ten million beta-steps,
+    /// which would be a defect.
+    pub fn dense() -> Result<Self, CostError> {
+        let crate::StandardLibrary { mut library, components } = crate::StandardLibrary::new();
+        let weights = dense_weights::<8>(DENSE_BITS, Pattern::Random(Seed(1)));
+        let tokens: [Natural; 8] = dense_tokens(8)
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("eight tokens for eight positions"));
+        Self::measure::<{ DENSE_BITS as usize }, 8, 8, 8, 8, 8>(
+            &mut library,
+            &components,
+            SelectionRule::Hard,
+            &weights,
+            &tokens,
+            Fuel::steps(10_000_000),
+        )
+    }
+
+    /// The tables the documentation of the transformer group shows: the
+    /// pass of the [reversal](Self::reversal) model and that of the
+    /// [dense](Self::dense) one, each under a sentence that says which.
+    ///
+    /// # Errors
+    ///
+    /// Fails as measuring either does.
+    pub fn documentation() -> Result<String, CostError> {
+        Ok(format!(
+            "The reversal model on the tokens 3 1 2 0, with the hard rule:\n\n{}\n\
+             A model of one block of width 8 with dense random weights of 4 bits \
+             (seed 1) at scale 4, on the tokens 0 to 7, with the hard rule:\n\n{}",
+            Self::reversal()?,
+            Self::dense()?,
+        ))
     }
 
     /// The pass composed of the components of a model of one block, with

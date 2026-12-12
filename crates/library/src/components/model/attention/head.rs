@@ -49,7 +49,7 @@ impl<const S: usize, const D: usize, const K: usize> TermType for Head<S, D, K> 
 }
 
 /// A head is a record of its three matrices.
-pub(super) const RECORD: Record<3> = Record::new("head");
+pub(in crate::components::model) const RECORD: Record<3> = Record::new("head");
 
 /// `λh. h query key value`, each matrix encoded as a
 /// [`Matrix`] of [`Fixed`] numbers.

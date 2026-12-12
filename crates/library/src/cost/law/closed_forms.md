@@ -244,3 +244,9 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `k copies of if v0 = 0 { v1 := v0 }, lazy` | ones(k) | 2 to 12 | 33k + 16 | 72k + 54 | 8k + 10 | 0 |
 | `counter machine, r1 := r0 + r1 from r0 = k, threaded` | ones(k) | 2 to 12 | 43k + 21 | 93k + 57 | 5k + 7 | 0 |
 | `counter machine, r1 := r0 + r1 from r0 = k, listed` | ones(k) | 2 to 12 | 69k + 50 | 147k + 114 | 8k + 7 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | ones(k) | 2 to 6 | 41303k - 6969 | 87688k - 14740 | 5316k - 634 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | power(k) | 2 to 6 | 41369k - 7064 | 87832k - 14970 | 5325k - 641 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | alternating(k) | 2 to 6 | 41303k - 6991 | 87688k - 14793 | 5316k - 635 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | ones(k) | 2 to 6 | 32265k - 1521 | 68568k - 3220 | 4266k - 58 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | power(k) | 2 to 6 | 35283k - 3421 | 74944k - 7277 | 4616k - 256 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | alternating(k) | 2 to 6 | 32269k - 1543 | 68572k - 3273 | 4266k - 59 | 0 |
