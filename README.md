@@ -229,6 +229,12 @@ else: the report says which repetitions were disturbed.
 cargo test --workspace --all-features      # the tests alone
 ```
 
+`scripts/cross-check-tromp.py` compares the command with John Tromp's own
+tool, which is not part of this repository: on every component of the library
+it checks that his binary encoding is decoded and encoded again unchanged, and
+that the diagram is the same in both styles, pixel for pixel. The script says
+how to build his tool.
+
 Read [AGENTS.md](AGENTS.md) first: it records the principles (one canonical
 representation, faithful at every step, types carry the meaning, no host
 recursion over terms, three tiers of reduction, tests cover the failures,
