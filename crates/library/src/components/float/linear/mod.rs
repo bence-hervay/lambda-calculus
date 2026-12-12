@@ -12,10 +12,13 @@
 //! starts at zero and adds `w[i] * x[i]` in order, compiled without
 //! contracting the two operations into one.
 //!
-//! The first operand is compiled: `float_vector_dot format w` and
-//! `float_matrix_apply format m`, applied once and kept, have made every
-//! weight into its multiplication, which walks the weight's significand
-//! once, and reuse that for every vector they are given.
+//! A multiplication prepares its left operand once and reads the right one
+//! by its bits (see [`arithmetic`](super::arithmetic)), so the operand used
+//! most is the one prepared: `float_matrix_apply format m x` prepares every
+//! entry of `x` once for all the rows of `m`, and `float_vector_dot format
+//! w`, applied once and kept, has prepared every entry of `w` for every
+//! vector it is given. Products of floats are the same either way round,
+//! so this changes no result.
 
 mod laws;
 #[cfg(test)]

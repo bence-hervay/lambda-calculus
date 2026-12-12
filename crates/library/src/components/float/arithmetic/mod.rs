@@ -11,9 +11,9 @@
 //! operations costs in each format, every operation after the format is
 //! worked out. `float_multiply format x` prepares the significand of `x`
 //! once in the accumulator (`accumulator_multiplier`) and works out its
-//! exponent less the bias once: kept, as a weight compiled into a row is,
-//! it multiplies every further number by reading that number's significand
-//! two bits at a time. In binary32 the product of the significands and
+//! exponent less the bias once: kept, as an entry of a vector is for every
+//! row of a matrix, it multiplies every further number by reading that
+//! number's significand two bits at a time. In binary32 the product of the significands and
 //! reading it back are then about three quarters of a product, and the
 //! exponent and the walk that rounds are the rest. Used once, preparing
 //! costs about what it saves, and more than that in the formats of 16 bits

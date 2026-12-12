@@ -1,10 +1,10 @@
 //! What products of matrices with vectors cost in binary32: a `k × k`
-//! matrix times one vector, its rows compiled on the way, and the same
-//! matrix compiled once and applied to `k` vectors, where every product
-//! after the first reuses the compiled rows.
+//! matrix times a vector, and a matrix of `k` rows of eight entries times
+//! a vector, whose entries are prepared once for all the rows, so that
+//! every row costs its eight products and sums alone.
 
 use lambda_reduce::MachineOptions;
-use lambda_term::{Index, TermId, TermStore};
+use lambda_term::{TermId, TermStore};
 
 use super::FloatLinear;
 use crate::components::float::operands::{RANDOM, dot_steps};
@@ -17,48 +17,31 @@ use crate::typed::{Float, List};
 /// Numbers of binary32.
 type Numbers = Vec<Floating<24, 8>>;
 
-/// A `k × k` matrix of weights and `vectors` vectors of activations,
-/// drawn from the bits of the input as the steps of a dot product are.
-fn operands(input: Input, vectors: u64) -> (Vec<Numbers>, Vec<Numbers>) {
-    let size = usize::try_from(input.size).expect("a law's size fits");
-    let steps = dot_steps::<24, 8>(Input { size: input.size * (input.size + vectors), ..input });
-    let (weights, activations) = steps.split_at(size * size);
-    let matrix = weights.chunks(size).map(|row| row.iter().map(|step| step.0).collect()).collect();
-    let vectors =
-        activations.chunks(size).map(|vector| vector.iter().map(|step| step.1).collect()).collect();
-    (matrix, vectors)
-}
-
 /// The term of a list of numbers.
 fn list(numbers: &Numbers, store: &mut TermStore) -> TermId {
     List::<Float<24, 8>>::encode(numbers, store).term()
 }
 
-/// `(λproduct. [product v₁, …, product v_j]) (float_matrix_apply float32 m)`
-/// for a `k × k` matrix `m` and `j = vectors(k)` vectors: the product of
-/// `m` bound once, by a binding, and applied to every vector.
-fn applied(matrix_apply: TermId, vectors: fn(u64) -> u64) -> Workload {
+/// `float_matrix_apply float32 m v` for a matrix of `rows(k)` rows and
+/// `columns(k)` columns of weights and a vector of activations, drawn
+/// from the bits of the input as the steps of a dot product are.
+fn applied(matrix_apply: TermId, rows: fn(u64) -> u64, columns: fn(u64) -> u64) -> Workload {
     Workload::new(move |library, input| {
         let cons = library.lookup("cons").expect("the standard library has lists");
         let nil = library.lookup("nil").expect("the standard library has lists");
-        let (matrix, activations) = operands(input, vectors(input.size));
+        let (row_count, column_count) = (rows(input.size), columns(input.size));
+        let steps = dot_steps::<24, 8>(Input { size: (row_count + 1) * column_count, ..input });
+        let columns = usize::try_from(column_count).expect("a law's size fits");
+        let (weights, activations) = steps.split_at(steps.len() - columns);
         let store = library.store_mut();
-        let mut rows = nil;
-        for row in matrix.iter().rev() {
-            let row = list(row, store);
-            rows = store.app_many(cons, [row, rows]);
+        let mut matrix = nil;
+        for row in weights.chunks(columns).rev() {
+            let row = list(&row.iter().map(|step| step.0).collect(), store);
+            matrix = store.app_many(cons, [row, matrix]);
         }
-        let product = store.var(Index::ZERO);
-        let mut results = nil;
-        for vector in &activations {
-            let vector = list(vector, store);
-            let result = store.app(product, vector);
-            results = store.app_many(cons, [result, results]);
-        }
+        let vector = list(&activations.iter().map(|step| step.1).collect(), store);
         let format = format(24, 8, store);
-        let compiled = store.app_many(matrix_apply, [format, rows]);
-        let body = store.abs(results);
-        store.app(body, compiled)
+        store.app_many(matrix_apply, [format, matrix, vector])
     })
 }
 
@@ -81,19 +64,19 @@ pub(super) fn laws(linear: &FloatLinear) -> Vec<Growth> {
     vec![
         law(
             "float_matrix_apply, a k × k matrix times a vector in binary32",
-            applied(matrix_apply, |_| 1),
+            applied(matrix_apply, |size| size, |size| size),
             2,
-            2720,
-            4890,
+            1930,
+            3540,
         ),
         Growth {
-            sizes: 3..=7,
+            sizes: 4..=24,
             ..law(
-                "float_matrix_apply, a k × k matrix compiled once times k vectors in binary32",
-                applied(matrix_apply, |size| size),
-                3,
-                1960,
-                3600,
+                "float_matrix_apply, k rows of eight times a vector in binary32",
+                applied(matrix_apply, |size| size, |_| 8),
+                1,
+                14_780,
+                28_500,
             )
         },
     ]

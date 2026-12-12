@@ -2,22 +2,21 @@
 -- plain loop: the sum starts at +0, and each product is rounded and then
 -- added and the sum rounded, in index order.
 
--- A row compiled into its dot product: row sum v adds the product of each
--- entry of the row with the entry of v at its place to sum, from the
--- first. Each entry is made into its multiplication once, when the
--- compiled row is first applied, and kept.
-_float_row = λadd multiply. fix (λself row.
-  row (λsum v. sum)
-      (λw rest. (λtimes next sum v. v sum (λx xs. next (add sum (times x)) xs))
-                (multiply w) (self rest)))
+-- _float_dot add sum row xs adds to sum the product of each entry of row
+-- with the entry of xs at its place, from the first, where every entry of
+-- xs has been made into its multiplication already: a product of floats
+-- is the same either way round, so x · w is w · x.
+_float_dot = λadd. fix (λself sum row xs.
+  row sum (λw ws. xs sum (λtimes rest. self (add sum (times w)) ws rest)))
 
--- The dot product of a row and a vector: float_vector_dot format w,
--- applied once and kept, is w compiled.
-float_vector_dot = λformat.
-  (λrow w. row w float_zero) (_float_row (float_add format) (float_multiply format))
+-- The dot product of two vectors: float_vector_dot format w, applied once
+-- and kept, has made every entry of w into its multiplication.
+float_vector_dot = λformat. (λadd multiply w.
+    (λws v. _float_dot add float_zero v ws) (map multiply w))
+  (float_add format) (float_multiply format)
 
--- A matrix, as a list of rows, times a vector: every row compiled once,
--- the first time the product is applied, for every vector after it.
-float_matrix_apply = λformat.
-  (λrow m. (λrows v. map (λcompiled. compiled float_zero v) rows) (map row m))
-  (_float_row (float_add format) (float_multiply format))
+-- A matrix, as a list of rows, times a vector: every entry of the vector
+-- is made into its multiplication once, for every row.
+float_matrix_apply = λformat. (λadd multiply m v.
+    (λxs. map (λrow. _float_dot add float_zero row xs) m) (map multiply v))
+  (float_add format) (float_multiply format)
