@@ -1,9 +1,11 @@
 //! The float family: IEEE 754 binary floating point as terms, bit for bit.
 //!
 //! [`formats`] has the formats and the constructors of a number,
-//! [`arithmetic`] the sum, the difference and the product, [`conversions`]
-//! bit patterns, [`comparison`] comparisons and the smaller and the larger
-//! of two, [`linear`] dot products and products of matrices with vectors. Every name starts with `float` (`float_add`), but for the
+//! [`arithmetic`] sums, differences, products, quotients, square roots and
+//! scalings by powers of two, [`conversions`] bit patterns, [`comparison`]
+//! comparisons and the smaller and the larger of two, [`linear`] dot
+//! products and products of matrices with vectors, [`elementary`] the
+//! exponential. Every name starts with `float` (`float_add`), but for the
 //! format `bfloat16`.
 //!
 //! # A float as a term
@@ -94,6 +96,7 @@
 pub mod arithmetic;
 pub mod comparison;
 pub mod conversions;
+pub mod elementary;
 pub mod formats;
 pub mod linear;
 mod operands;
@@ -113,5 +116,7 @@ crate::component_family! {
         comparison: comparison::FloatComparisons,
         /// Dot products and products of matrices with vectors.
         linear: linear::FloatLinear,
+        /// Elementary functions.
+        elementary: elementary::FloatElementary,
     }
 }

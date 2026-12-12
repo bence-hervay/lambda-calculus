@@ -270,6 +270,22 @@ float_square_root = λformat. _float_constants format
         float_nan)
     (_float_round bp emax top half))
 
+-- x · 2^n for an integer n (IEEE 754 scaleB): a normal number whose new
+-- exponent is in the range keeps its significand, and anything else is
+-- rounded in the general way.
+float_scale_b = λformat. _float_constants format
+  (λbp emax emax1 offset lead top half walker dropper bounded.
+    (λround x n.
+      x _float_zero
+        (λs e m. (λE. binary_is_zero e (round s m E)
+                        (E (round s m E)
+                           (λf. binary_less emax f (_float_infinite s) (_float_finite s f m))
+                           (λf. round s m E)))
+                 (integer_add (integer_from_natural e) n))
+        _float_infinite
+        float_nan)
+    (_float_round bp emax top half))
+
 -- a + x · y, the product rounded and then the sum: the step of a dot
 -- product as a loop does it.
 float_add_product = λformat. (λadd multiply a x y. add a (multiply x y)) (float_add format) (float_multiply format)

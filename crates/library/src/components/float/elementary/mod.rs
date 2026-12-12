@@ -1,0 +1,40 @@
+//! Elementary functions of floats, each a fixed algorithm built from the
+//! format's own operations, so that its native reference is the same
+//! sequence of operations and the term equals it bit for bit.
+//!
+//! `float32_exp` is the exponential of binary32 by the algorithm of
+//! [`exponential`](crate::number::float::exponential): four
+//! multiplications, five additions, a table of 1024 entries and a scaling
+//! by a power of two. It is not correctly rounded, and differs from the
+//! host's `expf` by up to three units in the last place on some inputs.
+
+mod generate;
+mod laws;
+#[cfg(test)]
+mod tests;
+
+use std::sync::LazyLock;
+
+use crate::component_group;
+use crate::components::Naming;
+use crate::number::Floating;
+use crate::reference::native::unary;
+use crate::typed::{Float, Function};
+
+/// The text of the group, its table written from the native one.
+static DEFINITIONS: LazyLock<String> = LazyLock::new(generate::definitions);
+
+component_group! {
+    /// Elementary functions.
+    pub struct FloatElementary {
+        family: "float",
+        group: "elementary",
+        names: Naming::Prefixed(&["float"]),
+        definitions: DEFINITIONS.as_str(),
+        laws: laws::laws,
+    }
+
+    /// `eˣ` in binary32, by the fixed algorithm of the module.
+    exp = "float32_exp": Function<Float<24, 8>, Float<24, 8>>
+        => unary(|x: Floating<24, 8>| x.exp());
+}

@@ -49,6 +49,7 @@
 //! against the host's `f32` and `f64`, which are correctly rounded, and is
 //! the reference for the formats the host lacks.
 
+pub mod exponential;
 pub mod specification;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -445,6 +446,13 @@ impl<const P: usize, const W: usize> Floating<P, W> {
         }
     }
 
+    /// `self · 2^scale`, rounded where it falls among the subnormals or past
+    /// the largest number (IEEE 754 scaleB).
+    #[must_use]
+    pub fn scale_b(self, scale: i64) -> Self {
+        specification::scale_b(self, scale)
+    }
+
     /// The square root, rounded to the nearest, ties to even: the NaN
     /// below zero, and −0 for −0.
     #[must_use]
@@ -527,6 +535,14 @@ impl<const P: usize, const W: usize> Neg for Floating<P, W> {
 }
 
 impl Floating<24, 8> {
+    /// `eˣ` by the fixed sequence of binary32 operations of
+    /// [`exponential`]: within a few units in the last place of the true
+    /// value, and exactly what the term `float32_exp` computes.
+    #[must_use]
+    pub fn exp(self) -> Self {
+        exponential::exp(self)
+    }
+
     /// The number of a host `f32`, whatever NaN it is.
     #[must_use]
     pub const fn from_f32(value: f32) -> Self {

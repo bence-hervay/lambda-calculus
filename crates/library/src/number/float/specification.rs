@@ -231,6 +231,24 @@ fn integer_square_root(number: &Natural) -> Natural {
     root
 }
 
+/// `number · 2^scale` (IEEE 754 scaleB, clause 5.3.3), rounded where it
+/// falls among the subnormals or past the largest number.
+#[must_use]
+pub fn scale_b<const P: usize, const W: usize>(
+    number: Floating<P, W>,
+    scale: i64,
+) -> Floating<P, W> {
+    match number.parts() {
+        FloatParts::NotANumber | FloatParts::Zero { .. } | FloatParts::Infinite { .. } => number,
+        FloatParts::Finite { .. } => {
+            let Some((value, unit)) = exact_value(number) else {
+                unreachable!("the number is finite and not zero")
+            };
+            round(value.is_negative(), &value.magnitude(), unit.saturating_add(scale))
+        }
+    }
+}
+
 /// The number in another format, rounded if it has no exact counterpart
 /// there.
 #[must_use]

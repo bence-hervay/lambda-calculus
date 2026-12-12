@@ -94,7 +94,8 @@ pub use components::{
 pub use components::{ControlFamily, Forces, Loops};
 pub use components::{Escapes, Statements};
 pub use components::{
-    FloatArithmetic, FloatComparisons, FloatConversions, FloatFamily, FloatFormats, FloatLinear,
+    FloatArithmetic, FloatComparisons, FloatConversions, FloatElementary, FloatFamily,
+    FloatFormats, FloatLinear,
 };
 pub use components::{ForwardPass, Generation, Generator};
 pub use components::{Matrices, Vectors};

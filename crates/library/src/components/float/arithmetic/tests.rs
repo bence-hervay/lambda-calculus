@@ -330,3 +330,32 @@ fn bfloat16_agrees_with_the_specification() {
 fn binary64_agrees_with_the_specification() {
     format_agrees::<53, 11>(400);
 }
+
+#[test]
+fn scaling_by_a_power_of_two_rounds_once_as_the_host_does() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let scale_b = components.float.arithmetic.scale_b::<24, 8>();
+    for number in special_values::<24, 8>() {
+        for scale in [-400, -300, -150, -149, -127, -24, -1, 0, 1, 24, 127, 254, 300, 400] {
+            // The product in binary64 is exact, and rounding it to binary32
+            // is the one rounding scaleB makes.
+            let exact = f64::from(number.to_f32()) * 2.0_f64.powi(scale);
+            let expected = host32(exact as f32);
+            let store = library.store_mut();
+            let format = Specified::value((), store);
+            let applied = scale_b.apply(&format, store).apply_to(number, store);
+            let applied = applied.apply_to(crate::number::Integer::from(i64::from(scale)), store);
+            assert_eq!(applied.reference(), Ok(&expected), "{number:?} · 2^{scale}");
+            crate::testing::assert_agrees(&mut library, &applied);
+        }
+    }
+}
+
+#[test]
+fn the_group_checks() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    assert!(
+        crate::components::ComponentGroup::check(&components.float.arithmetic, &mut library, FUEL)
+            .is_ok()
+    );
+}

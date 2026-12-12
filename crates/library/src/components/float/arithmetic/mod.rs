@@ -24,9 +24,9 @@ mod tests;
 
 use crate::component_group;
 use crate::components::Naming;
-use crate::number::Floating;
+use crate::number::{Floating, Integer};
 use crate::reference::native::{binary, curried, ternary};
-use crate::typed::{Float, FloatFormat, Function2, Function3, Function4};
+use crate::typed::{Float, FloatFormat, Function2, Function3, Function4, Signed};
 
 component_group! {
     /// Sums, differences, products, quotients and square roots of floats.
@@ -65,6 +65,16 @@ component_group! {
     square_root[P = 24, W = 8] = "float_square_root":
         Function2<FloatFormat<P, W>, Float<P, W>, Float<P, W>>
         => binary(|(): (), number: Floating<P, W>| number.square_root());
+
+    /// `x · 2^n` for an integer `n` (IEEE 754 scaleB), rounded where it
+    /// falls among the subnormals or past the largest number.
+    scale_b[P = 24, W = 8] = "float_scale_b":
+        Function3<FloatFormat<P, W>, Float<P, W>, Signed, Float<P, W>>
+        => ternary(|(): (), number: Floating<P, W>, scale: Integer| {
+            let scale = i64::try_from(&scale)
+                .unwrap_or(if scale.is_negative() { i64::MIN } else { i64::MAX });
+            number.scale_b(scale)
+        });
 
     /// `a + x · y` with two roundings, the product's and then the sum's:
     /// the step of a dot product as a loop does it.

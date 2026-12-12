@@ -1,0 +1,31 @@
+-- The exponential of binary32, by the algorithm of number::float::exponential
+-- and with its constants: every step one operation of binary32, rounded.
+--
+--   z = INVERSE · x,  t = z + SHIFT,  k = t − SHIFT,
+--   r = (x − HIGH · k) − LOW · k,  p = 1 + r,
+--   e^x = (TABLE[k mod 1024] · p) · 2^⌊k/1024⌋
+--
+-- t lies between 2^23 and 2^24, so its significand is 3 · 2^22 + k: its
+-- lowest ten bits are k mod 1024, and the rest, less 3 · 2^12, is
+-- ⌊k/1024⌋. The multiplications by the constants and by every entry of
+-- the table are compiled once, when float32_exp is first used.
+float32_exp = (λadd multiply scale.
+  (λsubtract table inverse high low.
+    λx. x (λs. _float32_one)
+          (λs e m. binary_less _float32_large e
+                     (s float_zero float_infinity)
+                     ((λt. (λk. (λr. t (λs. float_nan)
+                                       (λs f n. table n (λentry rest.
+                                          scale (entry (add _float32_one r))
+                                                (integer_difference rest _float32_bias)))
+                                       (λs. float_nan)
+                                       float_nan)
+                                 (subtract (subtract x (high k)) (low k)))
+                           (subtract t _float32_shift))
+                      (add (inverse x) _float32_shift)))
+          (λs. s float_zero float_infinity)
+          float_nan)
+  (λa b. add a (float_negate b))
+  (_float32_exp_table multiply)
+  (multiply _float32_inverse) (multiply _float32_high) (multiply _float32_low))
+  (float_add float32) (float_multiply float32) (float_scale_b float32)
