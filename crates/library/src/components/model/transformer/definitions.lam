@@ -9,21 +9,36 @@ model_feed_forward = λs layer sequence. layer (λhidden hidden_bias output outp
         (model_positive_part (model_linear s hidden hidden_bias sequence)))
 
 -- A block, `λb. b head feed_forward`: the head's selections added to the
--- sequence, then the feed-forward layer's output added to that.
-model_block_with = λselect s block sequence. block (λhead feed_forward.
+-- sequence, then the feed-forward layer's output added to that. `attend`
+-- makes of the head's scores and values what every position receives.
+_model_block_by = λattend s block sequence. block (λhead feed_forward.
     (λmixed. model_residual mixed (model_feed_forward s feed_forward mixed))
-    (model_residual sequence (model_attention_with select s head sequence)))
+    (model_residual sequence (_model_attention_by attend s head sequence)))
+
+-- The block, every position choosing among all of them by `select`.
+model_block_with = λselect. _model_block_by (model_attend_with select)
 
 -- The blocks, the first applied first, each to what the one before made.
-_model_blocks = λselect s. fix (λself blocks sequence.
-    blocks sequence (λblock rest. self rest (model_block_with select s block sequence)))
+_model_blocks = λattend s. fix (λself blocks sequence.
+    blocks sequence (λblock rest. self rest (_model_block_by attend s block sequence)))
 
 -- The whole model, `λw. w embedding positions blocks unembedding`, from a
 -- sequence of tokens to the token chosen at every position.
-model_forward_with = λselect s weights tokens.
+_model_forward_by = λattend s weights tokens.
     weights (λembedding positions blocks unembedding.
     model_unembed unembedding
-        (_model_blocks select s blocks (model_embed embedding positions tokens)))
+        (_model_blocks attend s blocks (model_embed embedding positions tokens)))
+
+-- The model, every position choosing among all of them by `select`.
+model_forward_with = λselect. _model_forward_by (model_attend_with select)
 
 model_forward_hard       = model_forward_with model_select_hard
 model_forward_normalised = model_forward_with model_select_normalised
+
+-- The model with the causal mask: every position chooses among itself and
+-- the positions before it, so the token chosen at a position does not
+-- depend on the tokens after it.
+model_forward_causal_hard =
+    _model_forward_by (_model_attend_causal_with model_select_hard)
+model_forward_causal_normalised =
+    _model_forward_by (_model_attend_causal_with model_select_normalised)

@@ -54,14 +54,42 @@ model_select_normalised = λs scores values.
 -- by the position's row of scores.
 model_attend_with = λselect s scores values. map (λrow. select s row values) scores
 
+-- The scores a causal head looks at: row i cut to its first i + 1
+-- entries, the scores against the position itself and the ones before
+-- it. Every row is cut by a taker that takes one entry more than the one
+-- before, so no numeral is counted, and the scores against later
+-- positions are never computed.
+_model_causal_rows = fix (λself take rows. rows nil (λrow rest.
+    cons (take row) (self (λr. r nil (λh t. cons h (take t))) rest)))
+model_causal_scores = _model_causal_rows (λr. r nil (λh t. cons h nil))
+
+-- What every position receives under the causal mask: the row `select`
+-- chooses by the scores against the position and the ones before it.
+-- Both rules walk the values with the scores and stop where the scores
+-- stop, so the values of later positions are never read.
+_model_attend_causal_with = λselect s scores values.
+    model_attend_with select s (model_causal_scores scores) values
+
 -- The head on a sequence: every position's query is scored against every
--- key, and the rule chooses from the values what the position receives.
--- The keys and the values are computed once and shared by all positions.
-model_attention_with = λselect s head sequence. head (λquery key value.
-    (λqueries keys values. model_attend_with select s (model_scores queries keys) values)
+-- key, and `attend` makes of the scores and the values what every
+-- position receives. The keys and the values are computed once and
+-- shared by all positions.
+_model_attention_by = λattend s head sequence. head (λquery key value.
+    (λqueries keys values. attend s (model_scores queries keys) values)
     (model_project s query sequence)
     (model_project s key sequence)
     (model_project s value sequence))
 
+-- The head, every position choosing among all of them by `select`.
+model_attention_with = λselect. _model_attention_by (model_attend_with select)
+
 model_attention_hard       = model_attention_with model_select_hard
 model_attention_normalised = model_attention_with model_select_normalised
+
+-- The head with the causal mask: every position chooses among itself and
+-- the positions before it, so that what it receives does not depend on
+-- anything after it.
+model_attention_causal_hard =
+    _model_attention_by (_model_attend_causal_with model_select_hard)
+model_attention_causal_normalised =
+    _model_attention_by (_model_attend_causal_with model_select_normalised)

@@ -261,3 +261,141 @@ fn every_position_receives_the_value_of_the_key_its_query_scores_highest() {
     assert_eq!(attended.reference(), Ok(&integers([[4, 20], [4, 20]])));
     assert_agrees(&mut library, &attended);
 }
+
+#[test]
+fn causal_scores_keep_every_position_and_the_ones_before_it() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let store = library.store_mut();
+    let scores = [[1, 2, 3], [4, 5, 6], [7, 8, 9]].map(|row| row.map(Integer::from));
+    let cut = components.model.attention.causal_scores::<3>().apply_to(scores, store);
+    let expected = [vec![1], vec![4, 5], vec![7, 8, 9]]
+        .map(|row| row.into_iter().map(Integer::from).collect::<Vec<_>>());
+    assert_eq!(cut.reference(), Ok(&expected));
+    assert_agrees(&mut library, &cut);
+}
+
+#[test]
+fn causal_scores_never_compute_a_score_against_a_later_position() {
+    // Every score above the diagonal has no normal form.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let store = library.store_mut();
+    let entry = |value: i64, store: &mut TermStore| {
+        <crate::typed::Signed>::encode(&Integer::from(value), store).term()
+    };
+    let rows: Vec<TermId> = (0..3)
+        .map(|row| {
+            let entries: Vec<TermId> = (0..3)
+                .map(
+                    |column| {
+                        if column <= row { entry(10 * row + column, store) } else { omega(store) }
+                    },
+                )
+                .collect();
+            list_of(&entries, store)
+        })
+        .collect();
+    let scores = list_of(&rows, store);
+    let cut = components
+        .model
+        .attention
+        .causal_scores::<3>()
+        .term()
+        .apply(Typed::<Matrix<crate::typed::Signed, 3, 3>>::assume(scores), store);
+    let expected = [vec![0], vec![10, 11], vec![20, 21, 22]]
+        .map(|row| row.into_iter().map(Integer::from).collect::<Vec<_>>());
+    assert_eq!(library.evaluate(cut, FUEL), Ok(expected));
+}
+
+#[test]
+fn a_causal_position_receives_the_best_of_itself_and_the_positions_before_it() {
+    // Every query and every key is the second entry of its position, at
+    // scale 4, and every value the whole position. Position 0 scores
+    // highest against position 2, which it may not look at under the
+    // causal mask, and keeps itself; the others are their own best.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let store = library.store_mut();
+    let weights = head([[0, 16, 0]], [[0, 16, 0]], [[16, 0, 0], [0, 16, 0], [0, 0, 16]]);
+    let sequence = integers([[16, 4, 0], [32, -4, 0], [48, 8, 0]]);
+    let causal = components
+        .model
+        .attention
+        .attention_causal_hard::<4, 3, 3, 1>()
+        .apply_to(4, store)
+        .apply_to(weights.clone(), store)
+        .apply_to(sequence.clone(), store);
+    let unmasked = components
+        .model
+        .attention
+        .attention_hard::<4, 3, 3, 1>()
+        .apply_to(4, store)
+        .apply_to(weights, store)
+        .apply_to(sequence, store);
+    let row = |entries: [i64; 3]| entries.map(Integer::from);
+    let [first, second, third] = [row([16, 4, 0]), row([32, -4, 0]), row([48, 8, 0])];
+    assert_eq!(causal.reference(), Ok(&[first, second.clone(), third.clone()]));
+    assert_eq!(unmasked.reference(), Ok(&[third.clone(), second, third]));
+    assert_agrees(&mut library, &causal);
+    assert_agrees(&mut library, &unmasked);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(16))]
+
+    #[test]
+    fn a_causal_head_agrees_with_its_reference_under_both_rules(
+        query in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        key in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        value in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
+        sequence in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let heads = components.model.attention;
+        let store = library.store_mut();
+        let sequence = Specified::<Matrix<Fixed<4>, 3, 3>>::value(integers(sequence), store);
+        let weights = head(query, key, value);
+        let hard = heads
+            .attention_causal_hard::<4, 3, 3, 2>()
+            .apply_to(4, store)
+            .apply_to(weights.clone(), store)
+            .apply(&sequence, store);
+        let normalised = heads
+            .attention_causal_normalised::<4, 3, 3, 2>()
+            .apply_to(4, store)
+            .apply_to(weights, store)
+            .apply(&sequence, store);
+        agrees(&mut library, &hard)?;
+        agrees(&mut library, &normalised)?;
+    }
+
+    #[test]
+    fn what_a_causal_position_receives_does_not_depend_on_the_positions_after_it(
+        query in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        key in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        value in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
+        sequence in proptest::array::uniform4(proptest::array::uniform3(-40_i64..40)),
+        later in proptest::array::uniform4(proptest::array::uniform3(-40_i64..40)),
+        position in 0_usize..4,
+    ) {
+        // The sequence with every row after `position` replaced.
+        let weights = head(query, key, value);
+        let first = integers(sequence);
+        let mut second = first.clone();
+        for (row, replacement) in second.iter_mut().zip(integers(later)).skip(position + 1) {
+            *row = replacement;
+        }
+        for rule in [true, false] {
+            let select = |scores: &[Integer], values: &[[Integer; 3]]| {
+                Ok(if rule {
+                    attention::native::select_hard(scores, values)
+                } else {
+                    attention::native::select_normalised(4, scores, values)
+                })
+            };
+            let mask = attention::native::Mask::Causal;
+            let [one, other] = [&first, &second].map(|sequence| {
+                attention::native::attention(select, mask, 4, &weights, sequence).unwrap()
+            });
+            prop_assert_eq!(&one[..=position], &other[..=position]);
+        }
+    }
+}

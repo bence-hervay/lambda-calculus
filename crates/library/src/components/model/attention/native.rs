@@ -15,17 +15,44 @@ pub(crate) fn scores<const T: usize, const U: usize, const K: usize>(
     queries.each_ref().map(|query| keys.each_ref().map(|key| dot(key, query)))
 }
 
-/// The row of `values` at the first greatest score.
+/// Which positions every position of a head may look at.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Mask {
+    /// All of them.
+    Unmasked,
+    /// The position itself and the ones before it.
+    Causal,
+}
+
+impl Mask {
+    /// How many positions, from the first, the position `position` of
+    /// `positions` may look at.
+    pub(crate) const fn visible(self, position: usize, positions: usize) -> usize {
+        match self {
+            Self::Unmasked => positions,
+            Self::Causal => position + 1,
+        }
+    }
+}
+
+/// Every row of `scores` cut to the scores a causal head looks at: row `i`
+/// to its first `i + 1` entries.
+pub(crate) fn causal_scores<const T: usize>(scores: &[[Integer; T]; T]) -> [Vec<Integer>; T] {
+    std::array::from_fn(|position| scores[position][..=position].to_vec())
+}
+
+/// The row of `values` at the first greatest score, the values taken in
+/// order with the scores.
 ///
 /// # Panics
 ///
-/// Panics if there are no positions: there is nothing to select from, and
+/// Panics if there are no scores: there is nothing to select from, and
 /// the term gives the empty row, which is no row of width `D`.
-pub(crate) fn select_hard<const T: usize, const D: usize>(
-    scores: &[Integer; T],
-    values: &Sequence<T, D>,
+pub(crate) fn select_hard<const D: usize>(
+    scores: &[Integer],
+    values: &[[Integer; D]],
 ) -> [Integer; D] {
-    assert!(T > 0, "a selection needs at least one position");
+    assert!(!scores.is_empty(), "a selection needs at least one position");
     values[first_greatest(scores)].clone()
 }
 
@@ -36,18 +63,21 @@ pub(crate) fn select_hard<const T: usize, const D: usize>(
 /// # Panics
 ///
 /// Panics if there are no positions, as [`select_hard`] does.
-pub(crate) fn select_normalised<const T: usize, const D: usize>(
+pub(crate) fn select_normalised<const D: usize>(
     scale: u64,
-    scores: &[Integer; T],
-    values: &Sequence<T, D>,
+    scores: &[Integer],
+    values: &[[Integer; D]],
 ) -> [Integer; D] {
-    assert!(T > 0, "a selection needs at least one position");
-    let positive = scores
-        .each_ref()
-        .map(|score| if score.is_negative() { Integer::zero() } else { score.clone() });
+    assert!(!scores.is_empty(), "a selection needs at least one position");
+    let positive: Vec<Integer> = scores
+        .iter()
+        .map(|score| if score.is_negative() { Integer::zero() } else { score.clone() })
+        .collect();
     let sum: Integer = positive.iter().cloned().sum();
-    let weights = positive
-        .map(|part| part.shift_left(scale).divide_rounded(&sum).unwrap_or_else(Integer::zero));
+    let weights: Vec<Integer> = positive
+        .into_iter()
+        .map(|part| part.shift_left(scale).divide_rounded(&sum).unwrap_or_else(Integer::zero))
+        .collect();
     std::array::from_fn(|entry| {
         let total: Integer =
             weights.iter().zip(values).map(|(weight, row)| weight * &row[entry]).sum();
@@ -55,14 +85,16 @@ pub(crate) fn select_normalised<const T: usize, const D: usize>(
     })
 }
 
-/// The head on a sequence: every position's scores against all keys, and
-/// what `select` makes of them and the values.
+/// The head on a sequence: every position's scores against the keys the
+/// mask lets it look at, and what `select` makes of them and the values
+/// of the same positions.
 ///
 /// # Errors
 ///
 /// Fails where `select` does.
 pub(crate) fn attention<const T: usize, const D: usize, const K: usize>(
-    select: impl Fn(&[Integer; T], &Sequence<T, D>) -> Result<[Integer; D], ReferenceOverflow>,
+    select: impl Fn(&[Integer], &[[Integer; D]]) -> Result<[Integer; D], ReferenceOverflow>,
+    mask: Mask,
     scale: u64,
     head: &HeadWeights<D, K>,
     sequence: &Sequence<T, D>,
@@ -72,8 +104,9 @@ pub(crate) fn attention<const T: usize, const D: usize, const K: usize>(
     let values = project(scale, &head.value, sequence);
     let rows = scores(&queries, &keys);
     let mut selected = Vec::with_capacity(T);
-    for row in &rows {
-        selected.push(select(row, &values)?);
+    for (position, row) in rows.iter().enumerate() {
+        let visible = mask.visible(position, T);
+        selected.push(select(&row[..visible], &values[..visible])?);
     }
     Ok(selected.try_into().unwrap_or_else(|_| unreachable!("one row a position")))
 }

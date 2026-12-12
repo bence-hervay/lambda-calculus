@@ -14,8 +14,8 @@ The reversal model on the tokens 3 1 2 0, with the hard rule:
 | output layer | a matrix of weights and a bias on every position | 3263 | 9.5 % |
 | feed-forward sum | the output added to the sequence | 810 | 2.3 % |
 | unembedding | a logit a token at every position, and their argmax | 4882 | 14.2 % |
-| plumbing | taking the weights apart, the fold over the blocks | 56 | 0.2 % |
-| total | | 34492 | 100 % |
+| plumbing | taking the weights apart, the fold over the blocks | 57 | 0.2 % |
+| total | | 34493 | 100 % |
 
 A model of one block of width 8 with dense random weights of 4 bits (seed 1) at scale 4, on the tokens 0 to 7, with the hard rule:
 
@@ -33,5 +33,5 @@ A model of one block of width 8 with dense random weights of 4 bits (seed 1) at 
 | output layer | a matrix of weights and a bias on every position | 94142 | 10.7 % |
 | feed-forward sum | the output added to the sequence | 7886 | 0.9 % |
 | unembedding | a logit a token at every position, and their argmax | 150981 | 17.2 % |
-| plumbing | taking the weights apart, the fold over the blocks | 56 | 0.0 % |
-| total | | 878628 | 100 % |
+| plumbing | taking the weights apart, the fold over the blocks | 57 | 0.0 % |
+| total | | 878629 | 100 % |

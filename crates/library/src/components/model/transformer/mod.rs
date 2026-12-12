@@ -13,7 +13,12 @@
 //! A block is the head of attention added to what it was given, then the
 //! feed-forward layer `W₂ relu(W₁ x + b₁) + b₂` added to that. There is no
 //! softmax and no layer norm, for the reasons the
-//! [attention group](super::attention) gives; the attention is not masked.
+//! [attention group](super::attention) gives.
+//! [`forward_causal_hard`](Transformers::forward_causal_hard) and
+//! [`forward_causal_normalised`](Transformers::forward_causal_normalised)
+//! mask the attention of every block, so that the token chosen at a
+//! position does not depend on the tokens after it: what a decoder that
+//! generates one token after another needs.
 //!
 //! [`reversal`] and [`indirection`] are models whose weights are written
 //! by hand, each checked on every input of its task under both rules. The
@@ -90,8 +95,8 @@
 //! falls by about an eighth from 14 bits to 20. The demonstrations with
 //! their block stacked `k` times cost exactly a polynomial of degree 1 in
 //! `k` from `k = 2`, pinned among the [closed forms](crate::cost::law):
-//! 41 303 beta-steps a block for the reversal (41 369 on the tokens
-//! 0 0 0 2), and for the indirection between 32 265 and 35 283, depending
+//! 41 302 beta-steps a block for the reversal (41 368 on the tokens
+//! 0 0 0 2), and for the indirection between 32 264 and 35 282, depending
 //! on how many value rows the tokens select.
 //!
 //! # The cheap wins
@@ -102,8 +107,8 @@
 //! `m` so. Hence a weight is the first operand of every product it is in,
 //! every matrix of weights is made into multipliers once for all the
 //! positions, and weights with few digits make a model cheaper. On
-//! weights that are powers of two, a dense model of width 8 costs 522 666
-//! beta-steps against 878 628 on random weights of the same 4 bits, 41
+//! weights that are powers of two, a dense model of width 8 costs 522 667
+//! beta-steps against 878 629 on random weights of the same 4 bits, 41
 //! hundredths less, and 61 hundredths less at 8 bits. With its weights
 //! made into multipliers afresh for every position, the model of powers
 //! costs 578 488, and with the entries first as well 757 576; on random
@@ -112,7 +117,7 @@
 //!
 //! What lost: composing the blocks when the term is built. It saves the
 //! fold over the list of blocks at most 10 beta-steps a block, and taking
-//! the record of weights apart 18 once, but makes the number of blocks
+//! the record of weights apart 19 once, but makes the number of blocks
 //! part of the term's type.
 
 mod demonstration;
@@ -132,10 +137,12 @@ pub use self::parts::{Part, PartCost, PassCosts};
 pub use self::weights::{
     Block, BlockWeights, FeedForward, FeedForwardWeights, Transformer, Weights,
 };
-use super::attention::{Selection, selections};
+use super::attention::native::Mask;
+use super::attention::{Selection, all_positions, selections};
 use crate::component_group;
 use crate::components::Naming;
 use crate::number::{Integer, Natural};
+use crate::reference::ReferenceOverflow;
 use crate::reference::Specified;
 use crate::reference::native::{curried, ternary};
 use crate::typed::number::Binary;
@@ -174,7 +181,7 @@ component_group! {
              scale: u64,
              block: BlockWeights<D, K, H>,
              sequence: [[Integer; D]; T]| {
-                native::block(&rule::<S, T, D>(select, scale), scale, &block, &sequence)
+                native::block(&rule::<S, T, D>(select, scale), Mask::Unmasked, scale, &block, &sequence)
             },
         ),
         checked with selections;
@@ -194,7 +201,7 @@ component_group! {
              scale: u64,
              weights: Weights<V, T, D, K, H>,
              tokens: [Natural; T]| {
-                native::forward(&rule::<S, T, D>(select, scale), scale, &weights, &tokens)
+                native::forward(&rule::<S, T, D>(select, scale), Mask::Unmasked, scale, &weights, &tokens)
             },
         ),
         checked with selections;
@@ -203,7 +210,7 @@ component_group! {
     forward_hard[S = 4, V = 3, T = 2, D = 2, K = 1, H = 2] = "model_forward_hard":
         Function3<Church, Transformer<S, V, T, D, K, H>, Vector<Binary, T>, Vector<Binary, T>>
         => ternary(|scale: u64, weights: Weights<V, T, D, K, H>, tokens: [Natural; T]| {
-            native::forward(&native::rule(SelectionRule::Hard, scale), scale, &weights, &tokens)
+            forward(SelectionRule::Hard, Mask::Unmasked, scale, &weights, &tokens)
         });
 
     /// `model_forward_normalised s weights tokens`: the model with the
@@ -211,7 +218,25 @@ component_group! {
     forward_normalised[S = 4, V = 3, T = 2, D = 2, K = 1, H = 2] = "model_forward_normalised":
         Function3<Church, Transformer<S, V, T, D, K, H>, Vector<Binary, T>, Vector<Binary, T>>
         => ternary(|scale: u64, weights: Weights<V, T, D, K, H>, tokens: [Natural; T]| {
-            native::forward(&native::rule(SelectionRule::Normalised, scale), scale, &weights, &tokens)
+            forward(SelectionRule::Normalised, Mask::Unmasked, scale, &weights, &tokens)
+        });
+
+    /// `model_forward_causal_hard s weights tokens`: the model with the hard
+    /// rule and the causal mask, the token at every position chosen from
+    /// that position and the ones before it.
+    forward_causal_hard[S = 4, V = 3, T = 3, D = 2, K = 1, H = 2] = "model_forward_causal_hard":
+        Function3<Church, Transformer<S, V, T, D, K, H>, Vector<Binary, T>, Vector<Binary, T>>
+        => ternary(|scale: u64, weights: Weights<V, T, D, K, H>, tokens: [Natural; T]| {
+            forward(SelectionRule::Hard, Mask::Causal, scale, &weights, &tokens)
+        });
+
+    /// `model_forward_causal_normalised s weights tokens`: the model with
+    /// the normalised rule and the causal mask.
+    forward_causal_normalised[S = 4, V = 3, T = 3, D = 2, K = 1, H = 2] =
+        "model_forward_causal_normalised":
+        Function3<Church, Transformer<S, V, T, D, K, H>, Vector<Binary, T>, Vector<Binary, T>>
+        => ternary(|scale: u64, weights: Weights<V, T, D, K, H>, tokens: [Natural; T]| {
+            forward(SelectionRule::Normalised, Mask::Causal, scale, &weights, &tokens)
         });
 }
 
@@ -238,14 +263,49 @@ impl Transformers {
             SelectionRule::Normalised => self.forward_normalised(),
         }
     }
+
+    /// The model with the heads selecting by `rule` under the causal mask:
+    /// [`forward_causal_hard`](Self::forward_causal_hard) or
+    /// [`forward_causal_normalised`](Self::forward_causal_normalised).
+    #[must_use]
+    pub fn forward_causal<
+        const S: usize,
+        const V: usize,
+        const T: usize,
+        const D: usize,
+        const K: usize,
+        const H: usize,
+    >(
+        self,
+        rule: SelectionRule,
+    ) -> Specified<
+        Function3<Church, Transformer<S, V, T, D, K, H>, Vector<Binary, T>, Vector<Binary, T>>,
+    > {
+        match rule {
+            SelectionRule::Hard => self.forward_causal_hard(),
+            SelectionRule::Normalised => self.forward_causal_normalised(),
+        }
+    }
 }
 
-/// A rule handed to a component as an argument, as a native function.
+/// The whole model with one of the group's rules and a mask, natively.
+fn forward<const V: usize, const T: usize, const D: usize, const K: usize, const H: usize>(
+    rule: SelectionRule,
+    mask: Mask,
+    scale: u64,
+    weights: &Weights<V, T, D, K, H>,
+    tokens: &[Natural; T],
+) -> Result<[Natural; T], ReferenceOverflow> {
+    native::forward(&native::rule(rule, scale), mask, scale, weights, tokens)
+}
+
+/// A rule handed to a component as an argument, as a native function. It
+/// is only ever handed the scores of an unmasked head.
 fn rule<const S: usize, const T: usize, const D: usize>(
     select: <Selection<S, T, D> as TermType>::Value,
     scale: u64,
-) -> impl native::Rule<T, D> {
-    move |scores: &[Integer; T], values: &[[Integer; D]; T]| {
-        select(scale)?(scores.clone())?(values.clone())
+) -> impl native::Rule<D> {
+    move |scores: &[Integer], values: &[[Integer; D]]| {
+        select(scale)?(all_positions::<_, T>(scores))?(all_positions::<_, T>(values))
     }
 }

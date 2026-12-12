@@ -4,7 +4,9 @@
 use lambda_term::option::named_option;
 
 use super::weights::{BlockWeights, FeedForwardWeights, Weights};
-use crate::components::model::attention::native::{attention, select_hard, select_normalised};
+use crate::components::model::attention::native::{
+    Mask, attention, select_hard, select_normalised,
+};
 use crate::components::model::layer::native::{
     Sequence, embed, linear, positive_part, residual, unembed,
 };
@@ -12,14 +14,14 @@ use crate::number::{Integer, Natural};
 use crate::reference::ReferenceOverflow;
 
 /// A rule of selection, as a native function: from a position's scores and
-/// the values, the row the position receives.
-pub(crate) trait Rule<const T: usize, const D: usize>:
-    Fn(&[Integer; T], &Sequence<T, D>) -> Result<[Integer; D], ReferenceOverflow>
+/// the values of the positions it looks at, the row the position receives.
+pub(crate) trait Rule<const D: usize>:
+    Fn(&[Integer], &[[Integer; D]]) -> Result<[Integer; D], ReferenceOverflow>
 {
 }
 
-impl<F, const T: usize, const D: usize> Rule<T, D> for F where
-    F: Fn(&[Integer; T], &Sequence<T, D>) -> Result<[Integer; D], ReferenceOverflow>
+impl<F, const D: usize> Rule<D> for F where
+    F: Fn(&[Integer], &[[Integer; D]]) -> Result<[Integer; D], ReferenceOverflow>
 {
 }
 
@@ -40,12 +42,13 @@ pub(crate) fn feed_forward<const T: usize, const D: usize, const H: usize>(
 ///
 /// Fails where `select` does.
 pub(crate) fn block<const T: usize, const D: usize, const K: usize, const H: usize>(
-    select: &impl Rule<T, D>,
+    select: &impl Rule<D>,
+    mask: Mask,
     scale: u64,
     weights: &BlockWeights<D, K, H>,
     sequence: &Sequence<T, D>,
 ) -> Result<Sequence<T, D>, ReferenceOverflow> {
-    let attended = attention(select, scale, &weights.attention, sequence)?;
+    let attended = attention(select, mask, scale, &weights.attention, sequence)?;
     let mixed = residual(sequence, &attended);
     Ok(residual(&mixed, &feed_forward(scale, &weights.feed_forward, &mixed)))
 }
@@ -63,14 +66,15 @@ pub(crate) fn forward<
     const K: usize,
     const H: usize,
 >(
-    select: &impl Rule<T, D>,
+    select: &impl Rule<D>,
+    mask: Mask,
     scale: u64,
     weights: &Weights<V, T, D, K, H>,
     tokens: &[Natural; T],
 ) -> Result<[Natural; T], ReferenceOverflow> {
     let mut sequence = embed(&weights.embedding, &weights.positions, tokens);
     for weights in &weights.blocks {
-        sequence = block(select, scale, weights, &sequence)?;
+        sequence = block(select, mask, scale, weights, &sequence)?;
     }
     Ok(unembed(&weights.unembedding, &sequence))
 }
@@ -114,18 +118,36 @@ impl<const V: usize, const T: usize, const D: usize, const K: usize, const H: us
         tokens: &[Natural; T],
     ) -> [Natural; T] {
         let scale = S as u64;
-        forward(&self::rule(rule, scale), scale, self, tokens)
+        forward(&self::rule(rule, scale), Mask::Unmasked, scale, self, tokens)
+            .unwrap_or_else(|_| unreachable!("the native rules do not overflow"))
+    }
+
+    /// The same with the causal mask, every position choosing among itself
+    /// and the positions before it: exactly what the term
+    /// [`forward_causal_hard`](crate::Transformers::forward_causal_hard) or
+    /// [`forward_causal_normalised`](crate::Transformers::forward_causal_normalised)
+    /// gives. The token chosen at a position does not depend on the
+    /// tokens after it.
+    ///
+    /// # Panics
+    ///
+    /// As [`forward`](Self::forward).
+    #[must_use]
+    pub fn forward_causal<const S: usize>(
+        &self,
+        rule: SelectionRule,
+        tokens: &[Natural; T],
+    ) -> [Natural; T] {
+        let scale = S as u64;
+        forward(&self::rule(rule, scale), Mask::Causal, scale, self, tokens)
             .unwrap_or_else(|_| unreachable!("the native rules do not overflow"))
     }
 }
 
 /// One of the rules of the [attention group](crate::Attention), as a
 /// native function.
-pub(super) fn rule<const T: usize, const D: usize>(
-    rule: SelectionRule,
-    scale: u64,
-) -> impl Rule<T, D> {
-    move |scores: &[Integer; T], values: &Sequence<T, D>| {
+pub(super) fn rule<const D: usize>(rule: SelectionRule, scale: u64) -> impl Rule<D> {
+    move |scores: &[Integer], values: &[[Integer; D]]| {
         Ok(match rule {
             SelectionRule::Hard => select_hard(scores, values),
             SelectionRule::Normalised => select_normalised(scale, scores, values),

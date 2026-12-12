@@ -22,8 +22,21 @@
 //! of a softmax whose scores are scaled up without bound. There is no layer
 //! norm either: it divides by a square root, which costs a search, and with
 //! integers that cannot overflow there is no range to keep the numbers in.
-//! A position attends to every position, its own and the later ones
-//! included: a decoder would mask the later ones.
+//!
+//! Unmasked, a position attends to every position, its own and the later
+//! ones included. A decoder masks the later ones:
+//! [`attention_causal_hard`](Attention::attention_causal_hard) and
+//! [`attention_causal_normalised`](Attention::attention_causal_normalised)
+//! let every position choose among itself and the positions before it, so
+//! that what it receives does not depend on anything after it. The mask
+//! cuts row `i` of the scores to its first `i + 1` entries
+//! ([`causal_scores`](Attention::causal_scores)) before the rule reads
+//! it; both rules walk the values with the scores and stop where the
+//! scores stop, so the scores against later positions are never computed
+//! and their values never read. The mask is a way for the head to attend,
+//! not a rule: a rule of selection is handed a row of scores against every
+//! position, while under the mask the rows are of every length from one
+//! to `T`.
 //!
 //! ```
 //! use lambda_library::number::Integer;
@@ -66,13 +79,14 @@ pub(crate) mod native;
 mod tests;
 
 pub use self::head::{Head, HeadWeights};
+use self::native::Mask;
 use crate::component_group;
 use crate::components::{ComponentGroup, Naming};
 use crate::library::Library;
 use crate::number::Integer;
-use crate::reference::native::{binary, curried, ternary};
+use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{ReferenceOverflow, Specified, Supply};
-use crate::typed::{Church, Fixed, Function2, Function3, Function4, Matrix};
+use crate::typed::{Church, Fixed, Function, Function2, Function3, Function4, List, Matrix};
 use crate::typed::{Signed, TermType, Vector};
 
 /// A rule of selection: from the scale, a position's scores against every
@@ -140,6 +154,13 @@ component_group! {
         ),
         checked with selections;
 
+    /// `model_causal_scores scores`: row `i` of the scores cut to its first
+    /// `i + 1` entries, the scores against the position and the ones
+    /// before it.
+    causal_scores[T = 3] = "model_causal_scores":
+        Function<Matrix<Signed, T, T>, Vector<List<Signed>, T>>
+        => unary(|scores: [[Integer; T]; T]| native::causal_scores(&scores));
+
     /// `model_attention_with select s head sequence`: what `select` gives
     /// every position of the sequence.
     attention_with[S = 4, T = 2, D = 2, K = 1] = "model_attention_with":
@@ -155,10 +176,10 @@ component_group! {
              scale: u64,
              head: HeadWeights<D, K>,
              sequence: [[Integer; D]; T]| {
-                let rule = |scores: &[Integer; T], values: &[[Integer; D]; T]| {
-                    select(scale)?(scores.clone())?(values.clone())
+                let rule = |scores: &[Integer], values: &[[Integer; D]]| {
+                    select(scale)?(all_positions(scores))?(all_positions(values))
                 };
-                native::attention(rule, scale, &head, &sequence)
+                native::attention(rule, Mask::Unmasked, scale, &head, &sequence)
             },
         ),
         checked with selections;
@@ -167,10 +188,10 @@ component_group! {
     attention_hard[S = 4, T = 2, D = 2, K = 1] = "model_attention_hard":
         Function3<Church, Head<S, D, K>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
         => ternary(|scale: u64, head: HeadWeights<D, K>, sequence: [[Integer; D]; T]| {
-            let rule = |scores: &[Integer; T], values: &[[Integer; D]; T]| {
+            let rule = |scores: &[Integer], values: &[[Integer; D]]| {
                 Ok(native::select_hard(scores, values))
             };
-            native::attention(rule, scale, &head, &sequence)
+            native::attention(rule, Mask::Unmasked, scale, &head, &sequence)
         });
 
     /// `model_attention_normalised s head sequence`: the head with the
@@ -178,11 +199,50 @@ component_group! {
     attention_normalised[S = 4, T = 2, D = 2, K = 1] = "model_attention_normalised":
         Function3<Church, Head<S, D, K>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
         => ternary(|scale: u64, head: HeadWeights<D, K>, sequence: [[Integer; D]; T]| {
-            let rule = |scores: &[Integer; T], values: &[[Integer; D]; T]| {
+            let rule = |scores: &[Integer], values: &[[Integer; D]]| {
                 Ok(native::select_normalised(scale, scores, values))
             };
-            native::attention(rule, scale, &head, &sequence)
+            native::attention(rule, Mask::Unmasked, scale, &head, &sequence)
         });
+
+    /// `model_attention_causal_hard s head sequence`: the head with the
+    /// hard rule, every position choosing among itself and the positions
+    /// before it.
+    attention_causal_hard[S = 4, T = 3, D = 2, K = 1] = "model_attention_causal_hard":
+        Function3<Church, Head<S, D, K>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
+        => ternary(|scale: u64, head: HeadWeights<D, K>, sequence: [[Integer; D]; T]| {
+            let rule = |scores: &[Integer], values: &[[Integer; D]]| {
+                Ok(native::select_hard(scores, values))
+            };
+            native::attention(rule, Mask::Causal, scale, &head, &sequence)
+        });
+
+    /// `model_attention_causal_normalised s head sequence`: the head with
+    /// the normalised rule, every position weighing itself and the
+    /// positions before it.
+    attention_causal_normalised[S = 4, T = 3, D = 2, K = 1] =
+        "model_attention_causal_normalised":
+        Function3<Church, Head<S, D, K>, Matrix<Fixed<S>, T, D>, Matrix<Fixed<S>, T, D>>
+        => ternary(|scale: u64, head: HeadWeights<D, K>, sequence: [[Integer; D]; T]| {
+            let rule = |scores: &[Integer], values: &[[Integer; D]]| {
+                Ok(native::select_normalised(scale, scores, values))
+            };
+            native::attention(rule, Mask::Causal, scale, &head, &sequence)
+        });
+}
+
+/// The scores or the values of every position, as the array a rule handed
+/// to a component as an argument takes.
+///
+/// # Panics
+///
+/// Panics unless there is one a position: such a rule is only ever handed
+/// the scores of an unmasked head.
+pub(in crate::components::model) fn all_positions<E: Clone, const T: usize>(
+    entries: &[E],
+) -> [E; T] {
+    <[E; T]>::try_from(entries.to_vec())
+        .unwrap_or_else(|_| unreachable!("an unmasked head looks at every position"))
 }
 
 /// The rules [`attention_with`](Attention::attention_with) is checked

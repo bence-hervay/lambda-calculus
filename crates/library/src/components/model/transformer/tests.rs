@@ -155,7 +155,7 @@ fn the_fold_over_the_blocks_costs_a_few_beta_steps_a_block() {
     // block after the first because the machine shares the closed
     // `model_block_with model_select_hard 2` the blocks are applied with.
     let per_block: Vec<u64> = extra.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    assert_eq!(extra[0], 18, "the fold's extra cost {extra:?}");
+    assert_eq!(extra[0], 19, "the fold's extra cost {extra:?}");
     assert!(per_block.iter().all(|&steps| (6..=FOLD_PER_BLOCK).contains(&steps)), "{extra:?}");
 }
 
@@ -289,6 +289,73 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(12))]
+
+    #[test]
+    fn a_causal_model_of_two_blocks_agrees_with_its_reference_under_both_rules(
+        embedding in matrix::<3, 4>(),
+        positions in matrix::<3, 3>(),
+        first in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        second in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        unembedding in matrix::<3, 4>(),
+        input in proptest::array::uniform3(0_u64..5),
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let weights = Weights::<4, 3, 3, 2, 2> {
+            embedding: integers(embedding),
+            positions: integers(positions),
+            blocks: vec![
+                block(first.0, first.1, first.2, first.3, first.4),
+                block(second.0, second.1, second.2, second.3, second.4),
+            ],
+            unembedding: integers(unembedding),
+        };
+        for rule in SelectionRule::ALL {
+            let store = library.store_mut();
+            let chosen = components
+                .model
+                .transformer
+                .forward_causal::<4, 4, 3, 3, 2, 2>(rule)
+                .apply_to(4, store)
+                .apply_to(weights.clone(), store)
+                .apply_to(tokens(input), store);
+            let expected = weights.forward_causal::<4>(rule, &tokens(input));
+            prop_assert_eq!(chosen.reference(), Ok(&expected));
+            agrees(&mut library, &chosen)?;
+        }
+    }
+
+    #[test]
+    fn a_causal_model_chooses_at_a_position_without_the_tokens_after_it(
+        embedding in matrix::<3, 4>(),
+        positions in matrix::<3, 3>(),
+        first in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        second in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        unembedding in matrix::<3, 4>(),
+        input in proptest::array::uniform3(0_u64..4),
+        later in proptest::array::uniform3(0_u64..4),
+        position in 0_usize..3,
+    ) {
+        let weights = Weights::<4, 3, 3, 2, 2> {
+            embedding: integers(embedding),
+            positions: integers(positions),
+            blocks: vec![
+                block(first.0, first.1, first.2, first.3, first.4),
+                block(second.0, second.1, second.2, second.3, second.4),
+            ],
+            unembedding: integers(unembedding),
+        };
+        let mut changed = input;
+        changed[position + 1..].copy_from_slice(&later[position + 1..]);
+        for rule in SelectionRule::ALL {
+            let [one, other] = [input, changed]
+                .map(|input| weights.forward_causal::<4>(rule, &tokens(input)));
+            prop_assert_eq!(&one[..=position], &other[..=position]);
+        }
+    }
+}
+
 #[test]
 fn the_parts_of_the_reversal_pass_are_those_in_the_documentation() {
     let costs = super::PassCosts::reversal().unwrap();
@@ -415,8 +482,8 @@ fn a_weight_is_the_first_operand_of_its_products_and_made_a_multiplier_once() {
             beta_steps(&library, weight_first.term().term()),
             beta_steps(&library, entry_first.term().term()),
         );
-        // Powers of two: 522 666, 578 488 and 757 576 beta-steps. Random
-        // weights of four bits: 878 628, 971 595 and 985 335, as the
+        // Powers of two: 522 667, 578 488 and 757 576 beta-steps. Random
+        // weights of four bits: 878 629, 971 595 and 985 335, as the
         // entries of the sequence have few more bits than the weights.
         assert!(100 * staged <= 92 * weight_first, "{pattern}: {staged} and {weight_first}");
         assert!(weight_first < entry_first, "{pattern}: {weight_first} and {entry_first}");
@@ -428,7 +495,7 @@ fn a_weight_is_the_first_operand_of_its_products_and_made_a_multiplier_once() {
 
 #[test]
 fn weights_with_one_one_bit_cost_three_fifths_of_dense_random_ones() {
-    // 522 666 beta-steps on powers of two, 878 628 on random weights of the
+    // 522 667 beta-steps on powers of two, 878 629 on random weights of the
     // same four bits: the products are most of the pass, and a power of two
     // is one digit to add where a random weight has two or three.
     let StandardLibrary { mut library, components } = StandardLibrary::new();
