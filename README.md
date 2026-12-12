@@ -1,0 +1,216 @@
+# lambda-calculus
+
+A toolkit for the pure untyped lambda calculus, written in Rust: parse and
+print terms, convert between formats, reduce them to normal form, measure what
+that costs, draw them as Tromp diagrams, and build large terms out of reusable,
+typed components. The long-term goal is to assemble something as large as a
+tiny transformer as one real lambda term and still run it.
+
+Every term lives in one representation, a hash-consed store of de Bruijn
+nodes; every format converts to or from it, and whatever an engine is doing,
+its state can be read back as an actual lambda term. The principles the code
+is built on are in [AGENTS.md](AGENTS.md).
+
+## The `lambda` command
+
+```sh
+cargo build --release -p lambda-cli      # the program is target/release/lambda
+lambda --help                            # every subcommand has --help with an example
+```
+
+A term is given as an argument, in a file (`--file`) or on standard input, in
+named notation, with de Bruijn indices, or in binary lambda calculus.
+
+### Convert
+
+```console
+$ lambda convert --to blc 'λf x. f (f x)'
+0000011100111010
+
+$ lambda convert --from blc --to de-bruijn-1 0000011100111010
+λ λ 2 (2 1)
+```
+
+The formats are `named`, `de-bruijn-0`, `de-bruijn-1`, `blc` (the characters
+`0` and `1`) and `blc-bytes` (packed). `\` can be typed for `λ`. A term is
+stored as a graph and its text can be exponentially larger, so output has a
+size limit (`--text-limit`, `--bit-limit`) that is checked before anything is
+written.
+
+### Reduce
+
+Three engines, each checked against the one before: the `specification` is the
+textbook definition, the `stepper` contracts one redex at a time in the order
+of a strategy and shows every intermediate term, and the `machine` is the fast
+one, a call-by-need machine that shares the work on every argument and reads
+its state back as a term.
+
+```console
+$ lambda reduce --engine stepper --trace '(λx. x x) ((λy. y) (λz. z))'
+0: (λa. a a) ((λa. a) (λa. a))
+   redex (λa. a a) ((λa. a) (λa. a))
+1: (λa. a) (λa. a) ((λa. a) (λa. a))
+   redex (λa. a) (λa. a)
+2: (λa. a) ((λa. a) (λa. a))
+   redex (λa. a) ((λa. a) (λa. a))
+3: (λa. a) (λa. a)
+   redex (λa. a) (λa. a)
+4: λa. a
+```
+
+Reduction need not end, so every run has fuel, a number of beta-steps. A run
+that uses it up writes the term it had reached and exits with status 3:
+
+```console
+$ lambda reduce --fuel 50 '(λx. x x) (λx. x x)'
+(λa. a a) (λa. a a)
+note: out of fuel after 50 beta-steps: the reduction is not finished, and the term written is the one it had reached; --fuel sets the limit
+```
+
+`--library` lets a term use the names of the component library, `--metrics`
+reports what the run cost, and `--json` writes one document with both:
+
+```console
+$ lambda reduce --library --to de-bruijn-0 'church_add (λf x. f (f x)) (λf x. f (f (f x)))'
+λ λ 1 (1 (1 (1 (1 0))))
+```
+
+### Draw
+
+A [Tromp diagram](https://tromp.github.io/cl/diagrams.html) draws an
+abstraction as a horizontal line, a variable as a vertical line hanging from
+its binder, and an application as a link between two variables.
+
+```console
+$ lambda diagram 'λf x. f (f x)'
+▀█▀▀▀█▀▀▀▀▀
+▀█▀▀▀█▀▀▀█▀
+ █   █▀▀▀▀
+ █▀▀▀▀
+ ▀
+
+$ lambda diagram --library --scale 4 -o add.png binary_add
+$ lambda diagram --library --extent binary_multiply
+width     479
+height    73
+segments  541
+```
+
+Pictures are one bit per pixel, lines one pixel thick. The formats are `png`,
+`bmp`, `pbm` (raw) and `plain-pbm`, `svg`, and `blocks` and `ascii` for a
+terminal; `--scale K` turns every pixel into a K × K square, `--style` chooses
+between Tromp's two ways of drawing applications, and `--polarity` chooses
+white lines on black (the default) or black on white. In a PBM file a `1` is a
+black pixel, so `--polarity dark-on-light --format plain-pbm` writes the plane
+with `1` on the lines and `0` on the background. The size of a diagram is
+worked out on the stored graph before anything is drawn (`--extent`), and
+checked against `--pixel-limit`.
+
+`frames` draws a reduction, one picture per step, numbered, optionally all on
+one canvas so that they line up as an animation:
+
+```console
+$ lambda frames --engine stepper --directory frames --same-size --scale 8 '(λf x. f (f x)) (λf x. f (f x))'
+directory   frames
+format      png
+frames      7
+beta steps  6
+outcome     finished
+width       35
+height      21
+```
+
+### Measure
+
+```console
+$ lambda measure --library binary_add
+tree nodes         276
+graph nodes        86
+variables          89
+height             28
+free depth         0
+normal form        no
+named bytes        618
+de bruijn 0 bytes  594
+de bruijn 1 bytes  594
+blc bits           679
+blc bytes          85
+diagram width      355
+diagram height     57
+diagram segments   397
+```
+
+With `--reduce` the term is also reduced on every engine and each run's counts
+are reported.
+
+### Library and corpus
+
+```console
+$ lambda library list | head -4
+group       name                    type                                       tree nodes  graph nodes  blc bits
+boolean     true                    Boolean                                             3            3         7
+boolean     false                   Boolean                                             3            3         6
+boolean     if                      Boolean → A → A → A                                 8            8        19
+
+$ lambda library show church_add
+λa b c d. a c (b c d)
+
+$ lambda corpus run numerals recursion --engine stepper
+suite      cases  passed  failed  unfinished
+numerals      44      44       0           0
+recursion     24      24       0           0
+total         68      68       0           0
+```
+
+`library costs` measures arithmetic on Church and on binary numerals in
+beta-steps, and `corpus run` checks an engine against terms with known normal
+forms (289 written for this repository and 1,197 taken from elsewhere; see
+[corpus/README.md](corpus/README.md)).
+
+### Exit status
+
+| status | meaning |
+|---|---|
+| 0 | success |
+| 1 | the input was refused: a malformed term, an unknown name, or a result over a limit |
+| 2 | the command line was wrong |
+| 3 | a reduction ran out of fuel before it finished |
+| 4 | a file or stream could not be read or written |
+| 5 | a self-test failed: a case of the corpus, or a measurement of the library |
+
+## The crates
+
+Each depends only on the ones above it.
+
+| crate            | directory         | purpose                                             |
+|------------------|-------------------|-----------------------------------------------------|
+| `lambda-term`    | `crates/term`     | the store, binders, tables by term, instantiation   |
+| `lambda-syntax`  | `crates/syntax`   | text formats and binary lambda calculus             |
+| `lambda-corpus`  | `crates/corpus`   | collections of terms with known normal forms        |
+| `lambda-reduce`  | `crates/reduce`   | specification, stepper and machine                  |
+| `lambda-diagram` | `crates/diagram`  | Tromp diagrams: layout, bitmap, export              |
+| `lambda-library` | `crates/library`  | typed reusable components and their encodings       |
+| `lambda-cli`     | `crates/cli`      | the `lambda` command                                |
+| `lambda-bench`   | `crates/bench`    | throughput workloads and reports                    |
+
+The crates are documented in their sources; `cargo doc --workspace --no-deps
+--open` builds the reference.
+
+The component library holds closed lambda terms with types: booleans, pairs,
+optionals, lists, Church numerals, binary numerals, and what computes with
+them. Each component is defined in a `.lam` file next to a native reference it
+is tested against, and its cost in beta-steps can be measured, which is how
+the library shows that binary arithmetic takes time in the length of a number
+where Church arithmetic takes time in its value.
+
+## Working on it
+
+```sh
+./scripts/check.sh                         # format, lints and tests; run before every commit
+cargo test --workspace --all-features      # the tests alone
+```
+
+Read [AGENTS.md](AGENTS.md) first: it records the principles (one canonical
+representation, faithful at every step, types carry the meaning, no host
+recursion over terms, three tiers of reduction, tests cover the failures,
+measure then optimise) and the conventions every crate shares.
