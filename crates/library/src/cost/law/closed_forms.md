@@ -147,18 +147,18 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `integer_add -x -x (2k bits)` | power(k) | 1 to 12 | 22k + 28 | 54k + 76 | 2k + 10 | 0 |
 | `integer_add -x -x (2k bits)` | alternating(k) | 1 to 12 | 22k + 28 | 54k + 76 | 4k + 8 | 0 |
 | `integer_add -x -x (2k bits)` | random(k, seed 1) | 1 to 12 | 22k + 28 | 54k + 76 | - | 0 |
-| `integer_add x -x` | ones(k) | 2 to 24 | 23k + 33 | 49k + 77 | 7k + 10 | 0 |
-| `integer_add x -x` | power(k) | 2 to 24 | 23k + 33 | 49k + 77 | 7k + 10 | 0 |
-| `integer_add x -x` | alternating(k) | 2 to 24 | 23k + 33 | 49k + 77 | 7k + 10 | 0 |
-| `integer_add x -x` | random(k, seed 1) | 2 to 24 | 23k + 33 | 49k + 77 | 7k + 10 | 0 |
-| `integer_subtract x x` | ones(k) | 2 to 24 | 23k + 40 | 49k + 92 | 7k + 11 | 0 |
-| `integer_subtract x x` | power(k) | 2 to 24 | 23k + 40 | 49k + 92 | 7k + 11 | 0 |
-| `integer_subtract x x` | alternating(k) | 2 to 24 | 23k + 40 | 49k + 92 | 7k + 11 | 0 |
-| `integer_subtract x x` | random(k, seed 1) | 2 to 24 | 23k + 40 | 49k + 92 | 7k + 11 | 0 |
-| `integer_difference x x` | ones(k) | 2 to 24 | 23k + 23 | 49k + 57 | 7k + 10 | 0 |
-| `integer_difference x x` | power(k) | 2 to 24 | 23k + 23 | 49k + 57 | 7k + 10 | 0 |
-| `integer_difference x x` | alternating(k) | 2 to 24 | 23k + 23 | 49k + 57 | 7k + 10 | 0 |
-| `integer_difference x x` | random(k, seed 1) | 2 to 24 | 23k + 23 | 49k + 57 | 7k + 10 | 0 |
+| `integer_add x -x (2k bits)` | ones(k) | 1 to 12 | 27k + 29 | 55k + 69 | 5k + 7 | 0 |
+| `integer_add x -x (2k bits)` | power(k) | 1 to 12 | 27k + 29 | 55k + 69 | 5k + 7 | 0 |
+| `integer_add x -x (2k bits)` | alternating(k) | 1 to 12 | 27k + 29 | 55k + 69 | 5k + 7 | 0 |
+| `integer_add x -x (2k bits)` | random(k, seed 1) | 1 to 12 | 27k + 29 | 55k + 69 | 5k + 7 | 0 |
+| `integer_subtract x x (2k bits)` | ones(k) | 1 to 12 | 27k + 36 | 55k + 84 | 5k + 8 | 0 |
+| `integer_subtract x x (2k bits)` | power(k) | 1 to 12 | 27k + 36 | 55k + 84 | 5k + 8 | 0 |
+| `integer_subtract x x (2k bits)` | alternating(k) | 1 to 12 | 27k + 36 | 55k + 84 | 5k + 8 | 0 |
+| `integer_subtract x x (2k bits)` | random(k, seed 1) | 1 to 12 | 27k + 36 | 55k + 84 | 5k + 8 | 0 |
+| `integer_difference x x (2k bits)` | ones(k) | 1 to 12 | 27k + 19 | 55k + 49 | 5k + 7 | 0 |
+| `integer_difference x x (2k bits)` | power(k) | 1 to 12 | 27k + 19 | 55k + 49 | 5k + 7 | 0 |
+| `integer_difference x x (2k bits)` | alternating(k) | 1 to 12 | 27k + 19 | 55k + 49 | 5k + 7 | 0 |
+| `integer_difference x x (2k bits)` | random(k, seed 1) | 1 to 12 | 27k + 19 | 55k + 49 | 5k + 7 | 0 |
 | `integer_multiply -x x` | ones(k) | 3 to 24 | 34k + 66 | 84k + 154 | 10k + 18 | 0 |
 | `integer_multiply -x x` | power(k) | 2 to 24 | 10k + 24 | 31k + 56 | 3k + 5 | 0 |
 | `integer_compare -x -x` | ones(k) | 2 to 24 | 13k + 22 | 27k + 53 | 2k + 7 | 0 |
@@ -244,11 +244,11 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `k copies of if v0 = 0 { v1 := v0 }, lazy` | ones(k) | 2 to 12 | 29k + 16 | 64k + 54 | 8k + 10 | 0 |
 | `counter machine, r1 := r0 + r1 from r0 = k, threaded` | ones(k) | 2 to 12 | 39k + 21 | 85k + 57 | 5k + 7 | 0 |
 | `counter machine, r1 := r0 + r1 from r0 = k, listed` | ones(k) | 2 to 12 | 65k + 50 | 139k + 114 | 8k + 7 | 0 |
-| `model_forward_hard (reversal with its block k times) tokens` | ones(k) | 2 to 6 | 30526k - 4464 | 66124k - 9729 | 5282k - 609 | 0 |
-| `model_forward_hard (reversal with its block k times) tokens` | power(k) | 2 to 6 | 30592k - 4559 | 66268k - 9959 | 5291k - 616 | 0 |
-| `model_forward_hard (reversal with its block k times) tokens` | alternating(k) | 2 to 6 | 30526k - 4486 | 66124k - 9782 | 5282k - 610 | 0 |
-| `model_forward_hard (indirection with its block k times) tokens` | ones(k) | 2 to 6 | 24620k - 1104 | 53268k - 2385 | 4232k - 33 | 0 |
-| `model_forward_hard (indirection with its block k times) tokens` | power(k) | 2 to 6 | 26594k - 2308 | 57556k - 5050 | 4582k - 231 | 0 |
-| `model_forward_hard (indirection with its block k times) tokens` | alternating(k) | 2 to 6 | 24624k - 1126 | 53272k - 2438 | 4232k - 34 | 0 |
-| `model_generate_hard s period 0 n tokens` | ones(k) | 1 to 8 | 12980k + 221 | - | 2358k + 95 | 0 |
-| `model_generate_hard s period 0 n tokens` | alternating(k) | 1 to 8 | 12972k + 219 | - | 2358k + 94 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | ones(k) | 2 to 6 | 30302k - 4363 | 65644k - 9521 | 5202k - 584 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | power(k) | 2 to 6 | 30368k - 4458 | 65788k - 9751 | 5211k - 591 | 0 |
+| `model_forward_hard (reversal with its block k times) tokens` | alternating(k) | 2 to 6 | 30302k - 4385 | 65644k - 9574 | 5202k - 585 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | ones(k) | 2 to 6 | 24396k - 1003 | 52788k - 2177 | 4152k - 8 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | power(k) | 2 to 6 | 26370k - 2207 | 57076k - 4842 | 4502k - 206 | 0 |
+| `model_forward_hard (indirection with its block k times) tokens` | alternating(k) | 2 to 6 | 24400k - 1025 | 52792k - 2230 | 4152k - 9 | 0 |
+| `model_generate_hard s period 0 n tokens` | ones(k) | 1 to 8 | 12949k + 214 | - | 2344k + 92 | 0 |
+| `model_generate_hard s period 0 n tokens` | alternating(k) | 1 to 8 | 12941k + 212 | - | 2344k + 91 | 0 |

@@ -71,7 +71,7 @@ pub(super) fn laws(generation: &Generation) -> Vec<Law> {
         // unembedding only at the last, which is all a step reads. The
         // terms in n² weigh about eight times the cube's coefficient, so
         // the law is stated from a width of 10, where they are under half:
-        // from 362n³ to 396n³, and to 444n³ on the machine that shares no
+        // from 329n³ to 360n³, and to 398n³ on the machine that shares no
         // closed subterm.
         Law::Growth(growth(
             "model_generate_step (model_forward_causal_hard s) (dense weights, width n, 4 bits) 0 tokens",
@@ -82,7 +82,7 @@ pub(super) fn laws(generation: &Generation) -> Vec<Law> {
         )),
         // Every step from a full window of one token costs the same: n
         // steps are n times one, with no cache of keys and values to make
-        // a later step cheaper: 12 972 to 12 980 a step (13 851 on the
+        // a later step cheaper: 12 941 to 12 949 a step (13 813 on the
         // machine that shares no closed subterm).
         Law::Growth(growth(
             "model_generate_hard s period 0 n tokens",

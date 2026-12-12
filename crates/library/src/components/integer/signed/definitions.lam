@@ -16,6 +16,10 @@ integer_zero = λz p n. z
 _positive = λm z p n. p m
 _negative = λm z p n. n m
 
+-- A zero bit in front of a numeral that is not zero, as the binary
+-- numerals write it, whose own is private to them.
+_zero_bit = λn e z o. z n
+
 -- Between naturals and integers.
 integer_from_natural         = λm. m integer_zero (λr. _positive m) (λr. _positive m)
 integer_from_negated_natural = λm. m integer_zero (λr. _negative m) (λr. _negative m)
@@ -28,46 +32,120 @@ integer_absolute      = λi. i integer_zero (λm. i) _positive
 integer_sign          = λi. i comparison_equal (λm. comparison_greater) (λm. comparison_less)
 integer_positive_part = λi. i integer_zero (λm. i) (λm. integer_zero)
 
--- a - b for two naturals, in one pass. `lower` is how the bits below the
--- ones still to be looked at compare: it is the borrow of a - b when they
--- are less and of b - a when they are greater. Which of the two is not
--- negative is known only at the most significant bit, so the walk grows
--- two continuations, one that writes the bits of a - b and one that writes
--- those of b - a, and runs the one the last bit chooses: `positive (a - b)`
--- when a is at least b, zero only when they are equal, and `negative
--- (b - a)` otherwise, never zero.
-_difference = fix (λself lower a b positive negative.
-  a (b (lower (negative binary_zero) (positive binary_zero) (positive binary_zero))
-       (λs. negative (lower b b (binary_predecessor b)))
-       (λs. negative (lower b b (binary_predecessor b))))
-    (λr. b (positive (lower (binary_predecessor a) a a))
-           (λs. lower (self comparison_less r s
-                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double d)))
-                      (self comparison_equal r s
-                         (λd. positive (binary_double d)) (λd. negative (binary_double d)))
-                      (self comparison_greater r s
-                         (λd. positive (binary_double d)) (λd. negative (binary_double_plus_one d))))
-           (λs. lower (self comparison_less r s
-                         (λd. positive (binary_double d)) (λd. negative (binary_double_plus_one d)))
-                      (self comparison_less r s
-                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double_plus_one d)))
-                      (self comparison_less r s
-                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double d)))))
-    (λr. b (positive (lower (binary_predecessor a) a a))
-           (λs. lower (self comparison_greater r s
-                         (λd. positive (binary_double d)) (λd. negative (binary_double_plus_one d)))
-                      (self comparison_greater r s
-                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double_plus_one d)))
-                      (self comparison_greater r s
-                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double d))))
-           (λs. lower (self comparison_less r s
-                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double d)))
-                      (self comparison_equal r s
-                         (λd. positive (binary_double d)) (λd. negative (binary_double d)))
-                      (self comparison_greater r s
-                         (λd. positive (binary_double d)) (λd. negative (binary_double_plus_one d))))))
+-- a - b for two naturals, in one pass, two bits a step. How the bits below
+-- the ones still to be looked at compare is which of the three functions
+-- is called next: it is the borrow of a - b when they are below and of
+-- b - a when they are above. Which of the two is not negative is known
+-- only at the most significant bit, so the walk grows two continuations,
+-- one that writes the bits of a - b and one that writes those of b - a,
+-- and runs the one the last bit chooses: `positive (a - b)` when a is at
+-- least b, zero only when they are equal, and `negative (b - a)`
+-- otherwise, never zero. Each step takes two bits of a and b apart before
+-- it makes a call, as the addition of naturals does.
+--
+-- The difference of two equal numbers of 2k bits takes 27k + 19
+-- beta-steps. What lost: one bit a step, with the comparison of the lower
+-- bits as an argument that chose among three calls, 46k + 23.
+_difference_below = λbelow same above a b positive negative.
+  a (b (negative binary_zero) (λs. negative b) (λs. negative b))
+    (λr. b (positive (binary_predecessor a))
+      (λs. r (s (negative binary_zero) (λss. negative (_zero_bit s)) (λss. negative (_zero_bit s)))
+          (λrr. s (positive (binary_double_plus_one (binary_predecessor r)))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (_zero_bit (binary_double_plus_one d)))))
+          (λrr. s (positive (binary_double_plus_one (binary_predecessor r)))
+                  (λss. above below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (_zero_bit (binary_double_plus_one d))))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))))))
+      (λs. r (s (negative binary_one) (λss. negative (binary_double_plus_one s)) (λss. negative (binary_double_plus_one s)))
+          (λrr. s (positive (binary_double (binary_predecessor r)))
+                  (λss. below below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d))))
+                  (λss. below below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (binary_double_plus_one (binary_double_plus_one d)))))
+          (λrr. s (positive (binary_double (binary_predecessor r)))
+                  (λss. above below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (binary_double_plus_one (binary_double_plus_one d))))
+                  (λss. below below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d)))))))
+    (λr. b (positive (binary_predecessor a))
+      (λs. r (s (positive binary_zero) (λss. negative (binary_double_plus_one (binary_predecessor s))) (λss. negative (binary_double_plus_one (binary_predecessor s))))
+          (λrr. s (positive (_zero_bit r))
+                  (λss. above below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (binary_double_plus_one (binary_double_plus_one d))))
+                  (λss. below below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d)))))
+          (λrr. s (positive (_zero_bit r))
+                  (λss. above below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d))))
+                  (λss. above below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (binary_double_plus_one (binary_double_plus_one d))))))
+      (λs. r (s (negative binary_zero) (λss. negative (_zero_bit s)) (λss. negative (_zero_bit s)))
+          (λrr. s (positive (binary_double_plus_one (binary_predecessor r)))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (_zero_bit (binary_double_plus_one d)))))
+          (λrr. s (positive (binary_double_plus_one (binary_predecessor r)))
+                  (λss. above below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (_zero_bit (binary_double_plus_one d))))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d))))))))
+_difference_same = λbelow same above a b positive negative.
+  a (b (positive binary_zero) (λs. negative b) (λs. negative b))
+    (λr. b (positive a)
+      (λs. r (s (positive binary_zero) (λss. negative (_zero_bit s)) (λss. negative (_zero_bit s)))
+          (λrr. s (positive (_zero_bit r))
+                  (λss. same below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))))
+                  (λss. below below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (_zero_bit (binary_double_plus_one d)))))
+          (λrr. s (positive (_zero_bit r))
+                  (λss. above below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (_zero_bit (binary_double_plus_one d))))
+                  (λss. same below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))))))
+      (λs. r (s (negative binary_one) (λss. negative (binary_double_plus_one s)) (λss. negative (binary_double_plus_one s)))
+          (λrr. s (positive (binary_double_plus_one (binary_predecessor r)))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d))))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (binary_double_plus_one (binary_double_plus_one d)))))
+          (λrr. s (positive (binary_double_plus_one (binary_predecessor r)))
+                  (λss. above below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (binary_double_plus_one (binary_double_plus_one d))))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d)))))))
+    (λr. b (positive a)
+      (λs. r (s (positive binary_one) (λss. negative (binary_double_plus_one (binary_predecessor s))) (λss. negative (binary_double_plus_one (binary_predecessor s))))
+          (λrr. s (positive (binary_double_plus_one r))
+                  (λss. above below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (binary_double_plus_one (binary_double_plus_one d))))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d)))))
+          (λrr. s (positive (binary_double_plus_one r))
+                  (λss. above below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d))))
+                  (λss. above below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (binary_double_plus_one (binary_double_plus_one d))))))
+      (λs. r (s (positive binary_zero) (λss. negative (_zero_bit s)) (λss. negative (_zero_bit s)))
+          (λrr. s (positive (_zero_bit r))
+                  (λss. same below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))))
+                  (λss. below below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (_zero_bit (binary_double_plus_one d)))))
+          (λrr. s (positive (_zero_bit r))
+                  (λss. above below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (_zero_bit (binary_double_plus_one d))))
+                  (λss. same below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d))))))))
+_difference_above = λbelow same above a b positive negative.
+  a (b (positive binary_zero) (λs. negative (binary_predecessor b)) (λs. negative (binary_predecessor b)))
+    (λr. b (positive a)
+      (λs. r (s (positive binary_zero) (λss. negative (binary_double_plus_one (binary_predecessor s))) (λss. negative (binary_double_plus_one (binary_predecessor s))))
+          (λrr. s (positive (_zero_bit r))
+                  (λss. above below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (binary_double_plus_one (binary_double_plus_one d))))
+                  (λss. below below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d)))))
+          (λrr. s (positive (_zero_bit r))
+                  (λss. above below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d))))
+                  (λss. above below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (binary_double_plus_one (binary_double_plus_one d))))))
+      (λs. r (s (negative binary_zero) (λss. negative (_zero_bit s)) (λss. negative (_zero_bit s)))
+          (λrr. s (positive (binary_double_plus_one (binary_predecessor r)))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (_zero_bit (binary_double_plus_one d)))))
+          (λrr. s (positive (binary_double_plus_one (binary_predecessor r)))
+                  (λss. above below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (_zero_bit (binary_double_plus_one d))))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d))))))))
+    (λr. b (positive a)
+      (λs. r (s (positive binary_one) (λss. negative (binary_double (binary_predecessor s))) (λss. negative (binary_double (binary_predecessor s))))
+          (λrr. s (positive (binary_double_plus_one r))
+                  (λss. above below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (_zero_bit (binary_double_plus_one d))))
+                  (λss. below below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d))))))
+          (λrr. s (positive (binary_double_plus_one r))
+                  (λss. above below same above rr ss (λd. positive (binary_double_plus_one (binary_double_plus_one d))) (λd. negative (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))))
+                  (λss. above below same above rr ss (λd. positive (binary_double_plus_one (binary_double d))) (λd. negative (_zero_bit (binary_double_plus_one d))))))
+      (λs. r (s (positive binary_zero) (λss. negative (binary_double_plus_one (binary_predecessor s))) (λss. negative (binary_double_plus_one (binary_predecessor s))))
+          (λrr. s (positive (_zero_bit r))
+                  (λss. above below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (binary_double_plus_one (binary_double_plus_one d))))
+                  (λss. below below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d)))))
+          (λrr. s (positive (_zero_bit r))
+                  (λss. above below same above rr ss (λd. positive (_zero_bit (binary_double_plus_one d))) (λd. negative (binary_double_plus_one (binary_double d))))
+                  (λss. above below same above rr ss (λd. positive (d binary_zero (λt. _zero_bit (_zero_bit d)) (λt. _zero_bit (_zero_bit d)))) (λd. negative (binary_double_plus_one (binary_double_plus_one d)))))))
 
-integer_difference = λa b. _difference comparison_equal a b integer_from_natural _negative
+integer_difference = λa b.
+  _difference_same _difference_below _difference_same _difference_above a b
+    integer_from_natural _negative
 
 -- Same signs add the magnitudes; different signs take their difference.
 integer_add = λi j.

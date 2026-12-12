@@ -123,31 +123,49 @@ pub(super) fn laws(integers: &SignedIntegers) -> Vec<Growth> {
                 polynomial(1, 17, 27),
             )
         },
-        // Two signs: the difference of the magnitudes in one pass, 23k
-        // where subtracting naturals takes 22k, for the second continuation
-        // it grows.
-        law(
-            "integer_add x -x",
-            applied(add, positive, negative),
-            &EVERY_PATTERN,
-            polynomial(1, 17, 29),
-        ),
-        law(
-            "integer_subtract x x",
-            applied(integers.subtract(), positive, positive),
-            &EVERY_PATTERN,
-            polynomial(1, 17, 29),
-        ),
-        law(
-            "integer_difference x x",
-            Workload::new(move |library, input| {
-                let store = library.store_mut();
-                let number = input.natural();
-                difference.apply_to(number.clone(), store).apply_to(number, store).term().term()
-            }),
-            &EVERY_PATTERN,
-            polynomial(1, 17, 29),
-        ),
+        // Two signs: the difference of the magnitudes in one pass, two
+        // bits a step as for the sum of naturals, so the size counts pairs
+        // of bits: 27k for k pairs, where subtracting naturals, one bit a
+        // step, takes 44k.
+        Growth {
+            sizes: 1..=12,
+            ..law(
+                "integer_add x -x (2k bits)",
+                applied(
+                    add,
+                    |input| positive(input.in_pairs()),
+                    |input| negative(input.in_pairs()),
+                ),
+                &EVERY_PATTERN,
+                polynomial(1, 20, 34),
+            )
+        },
+        Growth {
+            sizes: 1..=12,
+            ..law(
+                "integer_subtract x x (2k bits)",
+                applied(
+                    integers.subtract(),
+                    |input| positive(input.in_pairs()),
+                    |input| positive(input.in_pairs()),
+                ),
+                &EVERY_PATTERN,
+                polynomial(1, 20, 34),
+            )
+        },
+        Growth {
+            sizes: 1..=12,
+            ..law(
+                "integer_difference x x (2k bits)",
+                Workload::new(move |library, input| {
+                    let store = library.store_mut();
+                    let number = input.in_pairs().natural();
+                    difference.apply_to(number.clone(), store).apply_to(number, store).term().term()
+                }),
+                &EVERY_PATTERN,
+                polynomial(1, 20, 34),
+            )
+        },
         // The product of the magnitudes, as binary_multiply's laws state
         // it: linear on all ones and on a power of two, and quadratic on
         // alternating bits, which have the most digits.
