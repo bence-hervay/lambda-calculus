@@ -379,8 +379,6 @@ fn a_file_that_is_no_report_is_an_error_that_names_it_and_says_where() {
 /// line.
 #[cfg(unix)]
 fn stand_in(name: &str, answer: &str, then: &str) -> String {
-    use std::os::unix::fs::PermissionsExt;
-
     let path = scratch_file(name);
     let script = format!(
         "#!/bin/sh\n\
@@ -393,9 +391,32 @@ fn stand_in(name: &str, answer: &str, then: &str) -> String {
          echo 'steps 42 time 3ms steps/s 14M #GC 0 HP 0' >&2\n\
          {then}\n"
     );
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&path, &script);
     path.to_str().unwrap().to_owned()
+}
+
+/// Writes `script` to `path` and makes it executable, through a shell of
+/// its own rather than from this process.
+///
+/// A file this process held open for writing can be held still by a child
+/// that another test thread forked meanwhile, until that child runs its
+/// own program, and running the file before then fails with "Text file
+/// busy". A file that only another process ever had open cannot be in
+/// that state once the process has ended.
+#[cfg(unix)]
+fn write_executable(path: &std::path::Path, script: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut writer = Command::new("sh")
+        .arg("-c")
+        .arg(r#"cat > "$0" && chmod 755 "$0""#)
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writer.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+    assert!(writer.wait().unwrap().success(), "{} was not written", path.display());
 }
 
 /// Two times two in the notation of `nf`, eta-reduced: λ λ 1 (1 (1 (1 0))).
@@ -459,11 +480,7 @@ fn a_reference_that_fails_on_a_term_is_reported_and_the_rest_goes_on() {
 #[test]
 fn a_reference_that_is_not_nf_is_an_error_and_nothing_is_measured() {
     let impostor = scratch_file("nf_impostor");
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(&impostor, "#!/bin/sh\ncat >/dev/null\necho hello\n").unwrap();
-        std::fs::set_permissions(&impostor, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    write_executable(&impostor, "#!/bin/sh\ncat >/dev/null\necho hello\n");
     let impostor = impostor.to_str().unwrap().to_owned();
     let ran = run_on(vec![square("church/square", 4)], &["--reference", &impostor, "--quick"]);
     let error = ran.status.unwrap_err();

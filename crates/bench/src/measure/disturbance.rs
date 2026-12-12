@@ -79,18 +79,21 @@ pub(super) struct Observer {
 impl Observer {
     /// Starts observing, on the thread that is about to do the work.
     pub(super) fn start() -> Self {
+        // The clock starts before the readings and stops after them, so
+        // that whatever they count happened within the time it measures.
+        let started = Instant::now();
         let others_runnable = scheduler::others_runnable();
         let thread = scheduler::thread_times();
         let machine = scheduler::machine_ran();
-        Self { started: Instant::now(), thread, machine, others_runnable }
+        Self { started, thread, machine, others_runnable }
     }
 
     /// What went on since the start.
     pub(super) fn finish(self) -> Disturbance {
-        let elapsed = self.started.elapsed();
         let thread = self.thread.zip(scheduler::thread_times());
         let machine = self.machine.zip(scheduler::machine_ran());
         let others_runnable = self.others_runnable.zip(scheduler::others_runnable());
+        let elapsed = self.started.elapsed();
         disturbance(elapsed, thread, machine, others_runnable)
     }
 }
@@ -242,6 +245,11 @@ mod tests {
         let disturbance = observer.finish();
         assert!(sum > 0);
         assert!(disturbance.elapsed > Duration::ZERO);
-        assert!(disturbance.waited.is_none_or(|waited| waited <= disturbance.elapsed * 2));
+        // The waiting counted lies between the clock's start and stop,
+        // however long the thread was kept waiting. The scheduler keeps
+        // its own clock, which may differ from the one of `Instant` by a
+        // little: far less than a millisecond.
+        let within = disturbance.elapsed + Duration::from_millis(1);
+        assert!(disturbance.waited.is_none_or(|waited| waited <= within), "{disturbance:?}");
     }
 }
