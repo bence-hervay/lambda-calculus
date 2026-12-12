@@ -1,0 +1,103 @@
+-- Machines: a counter machine and a stack machine, each in two forms. In
+-- the threaded form a program is compiled to closures, one for each
+-- instruction, and every instruction is handed the code that runs the
+-- machine from each instruction it may go on with. In the listed form a
+-- program is a list of instructions, data, and one term runs it: it
+-- fetches an instruction, takes it apart and hands it the same code. The
+-- instructions of both forms are the components below; the closures and
+-- the lists are put together in Rust (see the group's module).
+--
+-- Every run goes round by applying a function to itself, made inside a
+-- closed definition where only the program is in scope, as the loops of
+-- the iteration group do.
+
+-- ======================================================================
+-- The counter machine (Minsky). Its registers are the variables of a
+-- store, each holding a Scott unary numeral (zero is λz s. z, the
+-- successor of n is λz s. s n), and a register is named by the getter and
+-- the setter of its variable. Code is a statement on the registers: the
+-- registers at the end of the run.
+
+-- The successor of a unary numeral: a closed constructor, so that a new
+-- numeral holds the one before it and nothing else.
+_counter_successor = λn z s. s n
+
+-- r := r + 1, and then next.
+counter_increment = λget set next registers.
+    next (set (_counter_successor (get registers)) registers)
+
+-- If r is zero, otherwise; else r := r - 1, and then next.
+counter_decrement = λget set next otherwise registers.
+    get registers (otherwise registers) (λp. next (set p registers))
+
+-- The end of the run: the registers as they are.
+counter_halt = λregisters. registers
+
+-- The listed form. An instruction is built of one of three constructors,
+--   increment  λi d h. i get set next
+--   decrement  λi d h. d get set next otherwise
+--   halt       λi d h. h
+-- with the addresses as Church numerals, and `counter_run program address`
+-- is the code from the instruction at the address: fetching it walks the
+-- list as far as the address, and an address past the end halts.
+counter_run = λprogram. (λs. s s) (λs address.
+    address tail program counter_halt (λinstruction rest.
+      instruction
+        (λget set next. counter_increment get set (s s next))
+        (λget set next otherwise. counter_decrement get set (s s next) (s s otherwise))
+        counter_halt))
+
+-- ======================================================================
+-- The stack machine. Its memory is a store of variables holding numbers,
+-- and its stack a list of numbers with the top in front. Code is a
+-- function of the stack and the memory that is the memory at the end of
+-- the run, and an instruction is handed the code that follows it. An
+-- instruction that finds fewer values on the stack than it takes ends the
+-- run, as halt does.
+
+-- Pushes a number.
+stack_push = λvalue following stack memory. following (cons value stack) memory
+
+-- Pushes the value of a variable, read by its getter.
+stack_load = λget following stack memory. following (cons (get memory) stack) memory
+
+-- Pops a value into a variable, replaced by its setter.
+stack_store = λset following stack memory.
+    stack memory (λvalue below. following below (set value memory))
+
+-- Pops b and then a, and pushes `operation a b`.
+stack_operate = λoperation following stack memory.
+    stack memory (λb below. below memory (λa lower.
+      following (cons (operation a b) lower) memory))
+
+-- Pops a and pushes `operation a`.
+stack_apply = λoperation following stack memory.
+    stack memory (λa below. following (cons (operation a) below) memory)
+
+-- Pops a value, and goes on with target if the test holds of it and with
+-- following if not.
+stack_jump_if = λtest target following stack memory.
+    stack memory (λvalue below. test value (target below memory) (following below memory))
+
+-- The end of the run: the memory as it is.
+stack_halt = λstack memory. memory
+
+-- The listed form. An instruction is built of one of eight constructors,
+--   push value, load get, store set, operate operation, apply operation,
+--   jump_if test target, jump target, halt
+-- in this order, with the targets as Church numerals. The position in the
+-- program is the rest of the list from there, so that the next
+-- instruction is at hand, and a jump walks from the start as far as its
+-- target. `stack_run program code` is the code of the instructions in
+-- `code`, the rest of `program`; running off the end halts.
+stack_run = λprogram. (λs. s s) (λs code.
+    code stack_halt (λinstruction following.
+      instruction
+        (λvalue. stack_push value (s s following))
+        (λget. stack_load get (s s following))
+        (λset. stack_store set (s s following))
+        (λoperation. stack_operate operation (s s following))
+        (λoperation. stack_apply operation (s s following))
+        (λtest target. stack_jump_if test (s s (target tail program)) (s s following))
+        (λtarget. s s (target tail program))
+        stack_halt))

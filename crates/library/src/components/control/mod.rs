@@ -9,11 +9,24 @@
 //! variables they change; [`escape`] has statements that can leave early.
 //! [`imperative`] is a small imperative language over such stores, whose
 //! programs are compiled to those statements and run natively as well.
+//! [`machine`] has a counter machine and a stack machine, whose programs
+//! are compiled to closures or run as data by one term.
+//!
+//! The imperative language shows that the library is Turing-complete in
+//! the way a programmer would: any program of structured commands and
+//! unbounded `while` loops over the natural numbers, a language that
+//! computes every computable function, becomes a term that ends with the
+//! store the native interpreter ends with. The counter machine shows it
+//! with the least that suffices: Minsky's increment and
+//! decrement-or-jump are enough for every computable function, and
+//! `counter_run` is one term that runs any such program handed to it as
+//! data, as far as memory allows.
 
 pub mod escape;
 pub mod force;
 pub mod imperative;
 pub mod iteration;
+pub mod machine;
 mod memory;
 pub mod state;
 
@@ -30,5 +43,7 @@ crate::component_family! {
         escape: escape::Escapes,
         /// The combinators of a small imperative language.
         imperative: imperative::Imperatives,
+        /// A counter machine and a stack machine.
+        machine: machine::Machines,
     }
 }

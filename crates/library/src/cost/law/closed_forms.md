@@ -242,3 +242,5 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `k copies of v1 := v0, lazy` | ones(k) | 2 to 12 | 14k + 7 | 30k + 29 | 3k + 2 | 0 |
 | `k copies of v1 := v0, strict` | ones(k) | 2 to 12 | 30k + 2 | 64k + 19 | 6k + 3 | 0 |
 | `k copies of if v0 = 0 { v1 := v0 }, lazy` | ones(k) | 2 to 12 | 33k + 16 | 72k + 54 | 8k + 10 | 0 |
+| `counter machine, r1 := r0 + r1 from r0 = k, threaded` | ones(k) | 2 to 12 | 43k + 21 | 93k + 57 | 5k + 7 | 0 |
+| `counter machine, r1 := r0 + r1 from r0 = k, listed` | ones(k) | 2 to 12 | 69k + 50 | 147k + 114 | 8k + 7 | 0 |

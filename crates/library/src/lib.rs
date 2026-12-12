@@ -74,6 +74,7 @@ pub mod typed;
 // exported here is exported here as well.
 pub use catalogue::{Catalogue, CatalogueEntry, TermSize};
 pub use components::Imperatives;
+pub use components::Machines;
 pub use components::Tries;
 pub use components::{Attention, Head, HeadWeights, Layers, ModelFamily, Selection};
 pub use components::{BinaryArithmetic, BinaryBits, BinaryText, UnaryNumerals};

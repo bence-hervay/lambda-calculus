@@ -34,6 +34,7 @@
 //! |               | [`state`](control::state)         | [`Statements`]     | statements, and stores of variables      |
 //! |               | [`escape`](control::escape)       | [`Escapes`]        | statements that can leave early          |
 //! |               | [`imperative`](control::imperative) | [`Imperatives`] | a small imperative language, compiled and run natively |
+//! |               | [`machine`](control::machine)     | [`Machines`]       | a counter machine and a stack machine, threaded and listed |
 //! | [`model`]     | [`layer`](model::layer)           | [`Layers`]         | embedding, linear maps, rectifier, residual sum, unembedding |
 //! |               | [`attention`](model::attention)   | [`Attention`]      | one head of attention and its rules of selection |
 //! |               | [`transformer`](model::transformer) | [`Transformers`] | a whole model from tokens to tokens, its weights as one value |
@@ -120,6 +121,7 @@ pub use self::control::ControlFamily;
 pub use self::control::force::Forces;
 pub use self::control::imperative::Imperatives;
 pub use self::control::iteration::Loops;
+pub use self::control::machine::Machines;
 pub use self::control::{escape::Escapes, state::Statements};
 pub use self::data::DataFamily;
 pub use self::data::list::Lists;
