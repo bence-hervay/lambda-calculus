@@ -116,6 +116,18 @@ impl<N: Arithmetic, L: StoreLayout> Program<N, L> {
     /// into `result` and halts: the expression in postfix, a push or a load
     /// for every number and variable and an operation after its operands.
     ///
+    /// An element of an array is refused because the memory holds numbers
+    /// only. Reading one would take a memory of slots, as the store of the
+    /// imperative language is, and an instruction that pops an index and
+    /// pushes the element: natively a look-up in the array, and as a term
+    /// `imperative_element` with the arithmetic's key, in a
+    /// `stack_load_element` beside `stack_load`, with a constructor of its
+    /// own in the listed form and a case in the threaded one. Checking a
+    /// program would check that it loads elements only from arrays, as the
+    /// imperative language does; writing an element would be the same
+    /// again with `imperative_write_strict`. The trie and the arithmetic
+    /// would stay as they are.
+    ///
     /// # Errors
     ///
     /// Fails if the expression reads a variable the layout does not have

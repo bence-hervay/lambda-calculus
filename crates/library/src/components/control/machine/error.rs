@@ -34,7 +34,9 @@ pub enum ProgramError {
         instructions: usize,
     },
     /// The expression a stack program is to evaluate reads an element of
-    /// an array, and the memory of the machine holds numbers only.
+    /// an array, and the memory of the machine holds numbers only;
+    /// [`stack::Program::evaluating`](super::stack::Program::evaluating)
+    /// says what lifting that would take.
     ReadsArray {
         /// The array.
         array: Variable,
