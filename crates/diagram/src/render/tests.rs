@@ -1,0 +1,549 @@
+//! The whole way from a term to a file, checked against its stages, its
+//! limits and what it costs.
+
+use std::io;
+
+use lambda_term::testing::{church_numeral, doubled, tower, trees};
+use lambda_term::{Index, TermId, TermStore};
+use proptest::prelude::*;
+
+use super::*;
+use crate::bitmap::{Bitmap, BitmapError, PixelLimit};
+use crate::diagram::Style;
+use crate::export::png::Compression;
+use crate::export::{
+    BitmapEncoding, ExportError, ExportOptions, Polarity, RasterFormat, bmp, pbm, png, svg, text,
+};
+use crate::geometry::{Position, Scale};
+use crate::layout::{
+    DrawOptions, LayoutError, LayoutMetrics, LayoutOptions, SegmentLimit, draw_with, layout_with,
+};
+use crate::testing::{FailingWriter, dimensions};
+
+/// `λx. x`: 3 × 3 pixels, two segments.
+fn identity(store: &mut TermStore) -> TermId {
+    let x = store.var(Index::ZERO);
+    store.abs(x)
+}
+
+/// `K = λx y. x`: 3 × 5 pixels, three segments.
+fn k(store: &mut TermStore) -> TermId {
+    let x = store.var(Index::new(1));
+    store.abs_many(2, x)
+}
+
+fn style_of(alternative: bool) -> Style {
+    if alternative { Style::Alternative } else { Style::Standard }
+}
+
+fn rendered(store: &TermStore, term: TermId, options: RenderOptions) -> Vec<u8> {
+    let mut file = Vec::new();
+    render_with(store, term, options, &mut file).unwrap();
+    file
+}
+
+fn written(picture: &Picture) -> Vec<u8> {
+    let mut file = Vec::new();
+    picture.write(&mut file).unwrap();
+    file
+}
+
+/// The file of `term` in `format`, made by calling the stages one by one
+/// with their defaults.
+fn by_stages(store: &TermStore, term: TermId, style: Style, format: PictureFormat) -> Vec<u8> {
+    let bitmap = draw_with(store, term, DrawOptions { style, ..DrawOptions::default() }).unwrap();
+    let mut file = Vec::new();
+    match format {
+        PictureFormat::Pbm => pbm::write_raw(&bitmap, &mut file).unwrap(),
+        PictureFormat::PlainPbm => pbm::write_plain(&bitmap, &mut file).unwrap(),
+        PictureFormat::Bmp => bmp::write(&bitmap, &mut file).unwrap(),
+        PictureFormat::Png => png::write(&bitmap, &mut file).unwrap(),
+        PictureFormat::Blocks => text::write_blocks(&bitmap, &mut file).unwrap(),
+        PictureFormat::Ascii => text::write_ascii(&bitmap, &mut file).unwrap(),
+        PictureFormat::Svg => {
+            let options = LayoutOptions { style, ..LayoutOptions::default() };
+            svg::write(&layout_with(store, term, options).unwrap(), &mut file).unwrap();
+        }
+    }
+    file
+}
+
+/// The renderings of every format that is made from a bitmap, with a limit
+/// of `pixels` pixels.
+fn bitmap_renderings(pixels: u64) -> impl Iterator<Item = Rendering> {
+    PictureFormat::ALL.into_iter().filter_map(move |format| {
+        Rendering::of(format).with_pixel_limit(PixelLimit::pixels(pixels))
+    })
+}
+
+fn svg_within(segments: u64) -> Rendering {
+    Rendering::Svg { export: ExportOptions::default(), limit: SegmentLimit::segments(segments) }
+}
+
+// One call, and its stages.
+
+#[test]
+fn the_one_shot_form_writes_k_in_every_format() {
+    let mut store = TermStore::new();
+    let term = k(&mut store);
+    for format in PictureFormat::ALL {
+        let mut file = Vec::new();
+        render(&store, term, format, &mut file).unwrap();
+        assert_eq!(file, by_stages(&store, term, Style::Standard, format), "{format}");
+        assert_eq!(file, rendered(&store, term, RenderOptions::of(format)), "{format}");
+        assert!(!file.is_empty(), "{format}");
+    }
+    let mut ascii = Vec::new();
+    render(&store, term, PictureFormat::Ascii, &mut ascii).unwrap();
+    assert_eq!(ascii, b"___\n_|_\n |\n");
+}
+
+proptest! {
+    #[test]
+    fn a_rendering_writes_what_the_stages_of_its_format_write(
+        tree in trees(40, 2),
+        alternative in any::<bool>(),
+    ) {
+        let mut store = TermStore::new();
+        let term = store.insert_tree(&tree);
+        let style = style_of(alternative);
+        // One worker for every format: what it remembers changes nothing.
+        let mut layouter = Layouter::new(style);
+        for format in PictureFormat::ALL {
+            let expected = by_stages(&store, term, style, format);
+            let options = RenderOptions { style, rendering: Rendering::of(format) };
+            prop_assert_eq!(&rendered(&store, term, options), &expected, "{}", format);
+            let mut file = Vec::new();
+            layouter.render(&store, term, options.rendering, &mut file).unwrap();
+            prop_assert_eq!(&file, &expected, "the worker, {}", format);
+            let picture = layouter.picture(&store, term, options.rendering).unwrap();
+            prop_assert_eq!(&written(&picture), &expected, "the picture, {}", format);
+        }
+    }
+}
+
+#[test]
+fn the_options_of_a_rendering_reach_the_file() {
+    let mut store = TermStore::new();
+    let term = church_numeral(&mut store, 2);
+    let export = ExportOptions { polarity: Polarity::DarkOnLight, scale: Scale::new(3).unwrap() };
+    let style = Style::Alternative;
+    let bitmap = draw_with(&store, term, DrawOptions { style, ..DrawOptions::default() }).unwrap();
+
+    let png_rendering = Rendering::Bitmap {
+        encoding: BitmapEncoding::Png { export, compression: Compression::Fast },
+        limit: PixelLimit::DEFAULT,
+    };
+    let mut expected = Vec::new();
+    png::write_with(&bitmap, export, Compression::Fast, &mut expected).unwrap();
+    assert_eq!(rendered(&store, term, RenderOptions { style, rendering: png_rendering }), expected);
+
+    let svg_rendering = Rendering::Svg { export, limit: SegmentLimit::DEFAULT };
+    let diagram =
+        layout_with(&store, term, LayoutOptions { style, ..LayoutOptions::default() }).unwrap();
+    let mut expected = Vec::new();
+    svg::write_with(&diagram, export, &mut expected).unwrap();
+    assert_eq!(rendered(&store, term, RenderOptions { style, rendering: svg_rendering }), expected);
+}
+
+#[test]
+fn a_picture_knows_its_format_its_size_and_what_it_is_made_from() {
+    let mut store = TermStore::new();
+    let term = k(&mut store);
+    let mut layouter = Layouter::new(Style::Standard);
+    for format in PictureFormat::ALL {
+        let picture = layouter.picture(&store, term, Rendering::of(format)).unwrap();
+        assert_eq!(picture.format(), format);
+        assert_eq!(picture.dimensions(), dimensions(3, 5), "{format}");
+        // Pixels or segments, never both.
+        assert_eq!(picture.bitmap().is_some(), format != PictureFormat::Svg, "{format}");
+        assert_eq!(picture.segments().is_some(), format == PictureFormat::Svg, "{format}");
+    }
+    let png = layouter.picture(&store, term, Rendering::of(PictureFormat::Png)).unwrap();
+    assert_eq!(png.bitmap(), Some(&layouter.draw(&store, term, PixelLimit::DEFAULT).unwrap()));
+    assert_eq!(format!("{png:?}"), "Picture { format: Png, width: 3, height: 5, lit_pixels: 9 }");
+    let svg = layouter.picture(&store, term, Rendering::of(PictureFormat::Svg)).unwrap();
+    let diagram = layouter.layout(&store, term, SegmentLimit::DEFAULT).unwrap();
+    assert_eq!(svg.segments(), Some(diagram.segments()));
+    assert_eq!(format!("{svg:?}"), "Picture { format: Svg, width: 3, height: 5, segments: 3 }");
+}
+
+// The limits, each met exactly and passed by one.
+
+#[test]
+fn a_bitmap_of_exactly_the_pixel_limit_is_made_and_one_pixel_more_is_refused() {
+    let mut store = TermStore::new();
+    let term = k(&mut store);
+    let mut layouter = Layouter::new(Style::Standard);
+    for rendering in bitmap_renderings(15) {
+        let picture = layouter.picture(&store, term, rendering).unwrap();
+        assert_eq!(picture.dimensions().pixel_count(), 15);
+    }
+    for rendering in bitmap_renderings(14) {
+        let mut file = Vec::new();
+        let error = layouter.render(&store, term, rendering, &mut file).unwrap_err();
+        assert!(
+            matches!(error, Error::Bitmap(BitmapError::TooManyPixels { dimensions: asked, limit })
+                if asked == dimensions(3, 5) && limit == PixelLimit::pixels(14)),
+            "{error}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "a bitmap of 3 × 5 pixels, 15 in all, was asked for, more than the limit of 14"
+        );
+        assert!(file.is_empty(), "nothing is written for a picture that is refused");
+    }
+}
+
+#[test]
+fn a_diagram_of_exactly_the_segment_limit_is_made_and_one_segment_more_is_refused() {
+    let mut store = TermStore::new();
+    let term = k(&mut store);
+    let mut layouter = Layouter::new(Style::Standard);
+    let picture = layouter.picture(&store, term, svg_within(3)).unwrap();
+    assert_eq!(picture.segments().map(<[_]>::len), Some(3));
+
+    let mut file = Vec::new();
+    let error = layouter.render(&store, term, svg_within(2), &mut file).unwrap_err();
+    assert!(
+        matches!(&error, Error::Layout(LayoutError::TooManySegments { term: refused, limit, .. })
+            if *refused == term && *limit == SegmentLimit::segments(2)),
+        "{error}"
+    );
+    assert_eq!(error.to_string(), "the diagram consists of 3 segments, more than the limit of 2");
+    assert!(file.is_empty());
+}
+
+#[test]
+fn a_term_shared_into_an_astronomical_tree_is_refused_at_once_in_every_format() {
+    let mut store = TermStore::new();
+    let term = doubled(&mut store, 200);
+    let mut layouter = Layouter::new(Style::Standard);
+    for format in PictureFormat::ALL {
+        let mut file = Vec::new();
+        let error = layouter.render(&store, term, Rendering::of(format), &mut file).unwrap_err();
+        match format {
+            PictureFormat::Svg => assert!(
+                matches!(error, Error::Layout(LayoutError::TooManySegments { .. })),
+                "{error}"
+            ),
+            _ => assert!(matches!(error, Error::Layout(LayoutError::TooLarge { .. })), "{error}"),
+        }
+        assert!(file.is_empty(), "{format}");
+    }
+    // Every subterm was measured once, for the first format, and nothing
+    // was placed or drawn.
+    let expected = LayoutMetrics { subterms_measured: 202, ..LayoutMetrics::default() };
+    assert_eq!(layouter.metrics(), expected);
+}
+
+#[test]
+fn what_the_format_cannot_hold_is_refused_before_the_bitmap_is_asked_for() {
+    // 2^30 variables are 2^32 − 1 pixels across: a picture, with far more
+    // pixels than the limit, and wider than a PNG image can say. The
+    // format is checked first, on the dimensions alone.
+    let mut store = TermStore::new();
+    let wide = doubled(&mut store, 30);
+    let mut layouter = Layouter::new(Style::Standard);
+    let mut file = Vec::new();
+    let png = Rendering::of(PictureFormat::Png);
+    let error = layouter.render(&store, wide, png, &mut file).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::Export(ExportError::TooLargeForFormat { format: RasterFormat::Png, .. })
+        ),
+        "{error}"
+    );
+    assert!(file.is_empty());
+    // A portable bitmap can say any size, so there the limit speaks.
+    let pbm = Rendering::of(PictureFormat::Pbm);
+    let error = layouter.render(&store, wide, pbm, &mut file).unwrap_err();
+    assert!(matches!(error, Error::Bitmap(BitmapError::TooManyPixels { .. })), "{error}");
+    assert_eq!(layouter.metrics().bitmap_bytes_written, 0);
+    assert_eq!(layouter.metrics().nodes_placed, 0);
+
+    // A small picture enlarged past what the format can say.
+    let term = k(&mut store);
+    let enlarged = png.with_scale(Scale::new(u32::MAX).unwrap()).unwrap();
+    let error = layouter.picture(&store, term, enlarged).unwrap_err();
+    assert!(
+        matches!(error, Error::Export(ExportError::TooLargeForFormat { dimensions: asked, .. })
+            if asked == dimensions(3, 5)),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_failing_writer_is_reported_in_every_format() {
+    let mut store = TermStore::new();
+    let term = k(&mut store);
+    for format in PictureFormat::ALL {
+        let error = render(&store, term, format, FailingWriter::after(2)).unwrap_err();
+        assert!(
+            matches!(&error, Error::Export(ExportError::Io(inner))
+                if inner.kind() == io::ErrorKind::StorageFull),
+            "{format}: {error}"
+        );
+    }
+}
+
+// A canvas for several terms.
+
+#[test]
+fn a_canvas_is_blank_and_as_large_as_the_widest_and_the_highest_diagram() {
+    let mut store = TermStore::new();
+    let wide = church_numeral(&mut store, 2); // 11 × 9
+    let high = tower(&mut store, 6); // 3 × 13
+    let mut layouter = Layouter::new(Style::Standard);
+    assert_eq!(layouter.dimensions(&store, wide), Ok(dimensions(11, 9)));
+    assert_eq!(layouter.dimensions(&store, high), Ok(dimensions(3, 13)));
+    for format in PictureFormat::ALL {
+        let canvas = layouter.canvas(&store, [wide, high], Rendering::of(format)).unwrap();
+        assert_eq!(canvas.format(), format);
+        assert_eq!(canvas.dimensions(), dimensions(11, 13), "{format}");
+        match (canvas.bitmap(), canvas.segments()) {
+            (Some(bitmap), None) => assert_eq!(bitmap.lit_pixel_count(), 0),
+            (None, Some(segments)) => assert!(segments.is_empty()),
+            other => panic!("pixels or segments, not {other:?}"),
+        }
+        // The order of the terms does not matter, nor does a term twice.
+        let again = layouter.canvas(&store, [high, wide, high], Rendering::of(format)).unwrap();
+        assert_eq!(again, canvas);
+    }
+}
+
+#[test]
+fn a_canvas_costs_one_step_for_every_distinct_subterm_and_places_nothing() {
+    let mut store = TermStore::new();
+    let two = church_numeral(&mut store, 2);
+    let three = church_numeral(&mut store, 3);
+    let mut layouter = Layouter::new(Style::Standard);
+    let rendering = Rendering::of(PictureFormat::Pbm);
+    layouter.canvas(&store, [two, three], rendering).unwrap();
+    // `f`, `x`, `f x`, `f (f x)` and the two abstractions of the numeral
+    // two; one application and two abstractions more for three.
+    let expected = LayoutMetrics { subterms_measured: 9, ..LayoutMetrics::default() };
+    assert_eq!(layouter.metrics(), expected);
+    // Terms the worker knows cost nothing.
+    layouter.canvas(&store, [three, two, three], rendering).unwrap();
+    assert_eq!(layouter.metrics(), expected);
+}
+
+#[test]
+fn a_canvas_for_no_terms_has_no_pixels() {
+    let store = TermStore::new();
+    let mut layouter = Layouter::new(Style::Standard);
+    for format in PictureFormat::ALL {
+        let canvas = layouter.canvas(&store, [], Rendering::of(format));
+        match format {
+            // Neither format has an image without pixels.
+            PictureFormat::Png | PictureFormat::Bmp => {
+                let error = canvas.unwrap_err();
+                assert!(matches!(error, Error::Export(ExportError::EmptyImage { .. })), "{error}");
+            }
+            _ => assert_eq!(canvas.unwrap().dimensions(), dimensions(0, 0), "{format}"),
+        }
+    }
+    let blocks = layouter.canvas(&store, [], Rendering::of(PictureFormat::Blocks)).unwrap();
+    assert_eq!(written(&blocks), b"");
+}
+
+#[test]
+fn a_canvas_of_exactly_the_pixel_limit_is_made_and_one_pixel_more_is_refused() {
+    let mut store = TermStore::new();
+    let wide = church_numeral(&mut store, 2); // 11 × 9
+    let high = tower(&mut store, 6); // 3 × 13
+    let mut layouter = Layouter::new(Style::Standard);
+    // Either diagram alone is smaller than the canvas of both: 11 × 13.
+    for rendering in bitmap_renderings(143) {
+        assert!(layouter.canvas(&store, [wide, high], rendering).is_ok());
+    }
+    for rendering in bitmap_renderings(142) {
+        assert!(layouter.canvas(&store, [wide], rendering).is_ok());
+        assert!(layouter.canvas(&store, [high], rendering).is_ok());
+        let error = layouter.canvas(&store, [wide, high], rendering).unwrap_err();
+        assert!(
+            matches!(error, Error::Bitmap(BitmapError::TooManyPixels { dimensions: asked, limit })
+                if asked == dimensions(11, 13) && limit == PixelLimit::pixels(142)),
+            "{error}"
+        );
+    }
+    // Segments are counted when a diagram is shown, not for the canvas.
+    assert!(layouter.canvas(&store, [wide, high], svg_within(0)).is_ok());
+}
+
+#[test]
+fn a_canvas_is_refused_for_the_first_term_that_has_no_picture_and_for_what_the_format_cannot_hold()
+{
+    let mut store = TermStore::new();
+    let small = k(&mut store);
+    let wide = doubled(&mut store, 30);
+    let astronomical = doubled(&mut store, 200);
+    let mut layouter = Layouter::new(Style::Standard);
+    for format in PictureFormat::ALL {
+        let rendering = Rendering::of(format);
+        let error = layouter.canvas(&store, [small, astronomical, wide], rendering).unwrap_err();
+        assert!(
+            matches!(&error, Error::Layout(LayoutError::TooLarge { term, .. })
+                if *term == astronomical),
+            "{format}: {error}"
+        );
+    }
+    let png = Rendering::of(PictureFormat::Png);
+    let error = layouter.canvas(&store, [small, wide], png).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::Export(ExportError::TooLargeForFormat { format: RasterFormat::Png, .. })
+        ),
+        "{error}"
+    );
+    // A canvas of segments is no more than its size.
+    let canvas = layouter.canvas(&store, [small, wide], Rendering::of(PictureFormat::Svg)).unwrap();
+    assert_eq!(canvas.dimensions(), dimensions(u32::MAX, 63));
+}
+
+// One term after another on a canvas.
+
+proptest! {
+    #[test]
+    fn a_term_redrawn_on_a_canvas_is_its_diagram_in_the_corner_of_a_blank_canvas(
+        frames in proptest::collection::vec(trees(30, 2), 1..5),
+        alternative in any::<bool>(),
+    ) {
+        let mut store = TermStore::new();
+        let terms: Vec<TermId> = frames.iter().map(|tree| store.insert_tree(tree)).collect();
+        let style = style_of(alternative);
+        let mut layouter = Layouter::new(style);
+
+        let rendering = Rendering::of(PictureFormat::Pbm);
+        let mut picture = layouter.canvas(&store, terms.iter().copied(), rendering).unwrap();
+        let size = picture.dimensions();
+        for &term in &terms {
+            layouter.redraw(&store, term, &mut picture).unwrap();
+            // Nothing is left of the frame before: the canvas is what a
+            // fresh one shows.
+            let mut expected = Bitmap::new(size, PixelLimit::DEFAULT).unwrap();
+            layouter.draw_onto(&store, term, &mut expected, Position::ORIGIN).unwrap();
+            prop_assert_eq!(picture.bitmap(), Some(&expected));
+            prop_assert_eq!(picture.dimensions(), size);
+            let mut file = Vec::new();
+            pbm::write_raw(&expected, &mut file).unwrap();
+            prop_assert_eq!(written(&picture), file);
+        }
+
+        let rendering = Rendering::of(PictureFormat::Svg);
+        let mut picture = layouter.canvas(&store, terms.iter().copied(), rendering).unwrap();
+        for &term in &terms {
+            layouter.redraw(&store, term, &mut picture).unwrap();
+            let diagram = layouter.layout(&store, term, SegmentLimit::DEFAULT).unwrap();
+            prop_assert_eq!(picture.segments(), Some(diagram.segments()));
+            prop_assert_eq!(picture.dimensions(), size);
+            let mut file = Vec::new();
+            svg::write_on(&diagram, size, ExportOptions::default(), &mut file).unwrap();
+            prop_assert_eq!(written(&picture), file);
+        }
+    }
+}
+
+#[test]
+fn a_picture_as_large_as_its_term_can_be_redrawn_with_that_term() {
+    let mut store = TermStore::new();
+    let term = church_numeral(&mut store, 3);
+    let mut layouter = Layouter::new(Style::Standard);
+    for format in PictureFormat::ALL {
+        let original = layouter.picture(&store, term, Rendering::of(format)).unwrap();
+        let mut picture = original.clone();
+        layouter.redraw(&store, term, &mut picture).unwrap();
+        assert_eq!(picture, original, "{format}");
+    }
+}
+
+#[test]
+fn redrawing_a_bitmap_keeps_its_memory() {
+    let mut store = TermStore::new();
+    let two = church_numeral(&mut store, 2);
+    let three = church_numeral(&mut store, 3);
+    let mut layouter = Layouter::new(Style::Standard);
+    let rendering = Rendering::of(PictureFormat::Png);
+    let mut picture = layouter.canvas(&store, [two, three], rendering).unwrap();
+    let pixels =
+        |picture: &Picture| picture.bitmap().expect("made from a bitmap").as_bytes().as_ptr();
+    let memory = pixels(&picture);
+    for term in [three, two, three] {
+        layouter.redraw(&store, term, &mut picture).unwrap();
+        assert_eq!(pixels(&picture), memory);
+    }
+}
+
+#[test]
+fn a_term_that_does_not_fit_the_picture_is_refused_and_the_picture_stays_as_it_was() {
+    let mut store = TermStore::new();
+    let small = identity(&mut store); // 3 × 3
+    let larger = k(&mut store); // 3 × 5
+    let mut layouter = Layouter::new(Style::Standard);
+    for format in PictureFormat::ALL {
+        let mut picture = layouter.picture(&store, small, Rendering::of(format)).unwrap();
+        let before = picture.clone();
+        let error = layouter.redraw(&store, larger, &mut picture).unwrap_err();
+        match format {
+            PictureFormat::Svg => assert!(
+                matches!(error, Error::Export(ExportError::DoesNotFit { picture, canvas })
+                    if picture == dimensions(3, 5) && canvas == dimensions(3, 3)),
+                "{error}"
+            ),
+            _ => assert!(
+                matches!(error, Error::Bitmap(BitmapError::DoesNotFit { picture, origin, canvas })
+                    if picture == dimensions(3, 5)
+                        && origin == Position::ORIGIN
+                        && canvas == dimensions(3, 3)),
+                "{format}: {error}"
+            ),
+        }
+        assert_eq!(picture, before, "{format}");
+    }
+}
+
+#[test]
+fn a_term_without_a_picture_is_refused_and_the_picture_stays_as_it_was() {
+    let mut store = TermStore::new();
+    let small = identity(&mut store);
+    let astronomical = doubled(&mut store, 200);
+    let mut layouter = Layouter::new(Style::Standard);
+    for format in PictureFormat::ALL {
+        let mut picture = layouter.picture(&store, small, Rendering::of(format)).unwrap();
+        let before = picture.clone();
+        let error = layouter.redraw(&store, astronomical, &mut picture).unwrap_err();
+        assert!(
+            matches!(&error, Error::Layout(LayoutError::TooLarge { term, .. })
+                if *term == astronomical),
+            "{format}: {error}"
+        );
+        assert_eq!(picture, before, "{format}");
+    }
+}
+
+#[test]
+fn segments_are_redrawn_within_the_limit_the_picture_was_made_with() {
+    let mut store = TermStore::new();
+    let two_segments = identity(&mut store);
+    let three_segments = k(&mut store);
+    let mut layouter = Layouter::new(Style::Standard);
+    let mut picture =
+        layouter.canvas(&store, [two_segments, three_segments], svg_within(2)).unwrap();
+    layouter.redraw(&store, two_segments, &mut picture).unwrap();
+    let before = picture.clone();
+    let error = layouter.redraw(&store, three_segments, &mut picture).unwrap_err();
+    assert!(
+        matches!(&error, Error::Layout(LayoutError::TooManySegments { term, limit, .. })
+            if *term == three_segments && *limit == SegmentLimit::segments(2)),
+        "{error}"
+    );
+    assert_eq!(picture, before);
+    // One segment more allowed and the same canvas shows it.
+    let mut picture =
+        layouter.canvas(&store, [two_segments, three_segments], svg_within(3)).unwrap();
+    layouter.redraw(&store, three_segments, &mut picture).unwrap();
+    assert_eq!(picture.segments().map(<[_]>::len), Some(3));
+}

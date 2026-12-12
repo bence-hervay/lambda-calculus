@@ -18,8 +18,7 @@ fn plain_pbm_size(file: &[u8]) -> (u32, u32) {
 fn every_term_of_the_reduction_becomes_a_numbered_picture() {
     let scratch = Scratch::new("frames-stepper");
     let directory = scratch.path("frames");
-    let report =
-        output(&["frames", "--engine", "stepper", "--directory", &directory, "(λx. x x) (λy. y)"]);
+    let report = output(&["frames", "--directory", &directory, "(λx. x x) (λy. y)"]);
     assert_eq!(
         report,
         format!(
@@ -38,8 +37,7 @@ fn every_term_of_the_reduction_becomes_a_numbered_picture() {
 fn a_frame_is_the_diagram_of_the_term_at_that_step() {
     let scratch = Scratch::new("frames-are-diagrams");
     let directory = scratch.path("frames");
-    let arguments =
-        ["frames", "-e", "stepper", "-d", &directory, "--format", "plain-pbm", "(λx. x x) (λy. y)"];
+    let arguments = ["frames", "-d", &directory, "--format", "plain-pbm", "(λx. x x) (λy. y)"];
     lambda(&arguments).succeeded();
     // The steps are (λa. a a) (λa. a), then (λa. a) (λa. a), then λa. a.
     for (number, term) in ["(λx. x x) (λy. y)", "(λx. x) (λy. y)", "λx. x"].into_iter().enumerate()
@@ -51,10 +49,61 @@ fn a_frame_is_the_diagram_of_the_term_at_that_step() {
 }
 
 #[test]
+fn the_stepper_in_normal_order_reduces_unless_another_engine_is_named() {
+    // Shared work shows the difference: the stepper contracts the argument
+    // once for every copy of it, the machine once.
+    let shared = "(λx. x x) ((λy. y) (λy. y))";
+    let scratch = Scratch::new("frames-default-engine");
+    let report = |name: &str, engine: &[&str]| {
+        let directory = scratch.path(name);
+        let arguments: Vec<&str> = ["frames", "-d", &directory, "--format", "ascii"]
+            .into_iter()
+            .chain(engine.iter().copied())
+            .chain([shared])
+            .collect();
+        output(&arguments).replace(&directory, "<directory>")
+    };
+    let default = report("default", &[]);
+    assert!(default.contains("frames      5\nbeta steps  4\n"), "{default}");
+    assert_eq!(default, report("stepper", &["--engine", "stepper"]));
+    assert_eq!(default, report("normal", &["-e", "stepper", "-s", "normal-order"]));
+    // A strategy alone is a strategy of the stepper.
+    assert_eq!(default, report("strategy", &["--strategy", "normal-order"]));
+    let machine = report("machine", &["--engine", "machine"]);
+    assert!(machine.contains("frames      4\nbeta steps  3\n"), "{machine}");
+    // Frame by frame, the default is the trace of the stepper.
+    for (number, term) in [
+        "(λa. a a) ((λa. a) (λa. a))",
+        "(λa. a) (λa. a) ((λa. a) (λa. a))",
+        "(λa. a) ((λa. a) (λa. a))",
+        "(λa. a) (λa. a)",
+        "λa. a",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let frame = String::from_utf8(scratch.read(&format!("default/frame-{number:06}.txt")));
+        let diagram = output(&["diagram", "--format", "ascii", term]);
+        assert_eq!(frame.as_deref(), Ok(diagram.as_str()), "frame {number}");
+    }
+}
+
+#[test]
 fn the_machine_draws_a_frame_every_so_many_beta_steps() {
     let scratch = Scratch::new("frames-machine");
     let directory = scratch.path("frames");
-    let arguments = ["frames", "-d", &directory, "--every", "4", "--format", "plain-pbm", TWO_TWO];
+    let arguments = [
+        "frames",
+        "--engine",
+        "machine",
+        "-d",
+        &directory,
+        "--every",
+        "4",
+        "--format",
+        "plain-pbm",
+        TWO_TWO,
+    ];
     assert_eq!(
         output(&arguments),
         format!(
@@ -203,7 +252,14 @@ fn a_frame_over_the_pixel_limit_is_refused_with_its_number() {
         lambda(&["frames", "-e", "stepper", "-d", &directory, "--pixel-limit", "253", TWO_TWO]);
     let message = run.failed(ExitStatus::Refused);
     assert!(message.starts_with("error: frame 1: a bitmap of "), "{message}");
-    assert!(message.ends_with("more than the limit of 253; --pixel-limit sets the limit\n"));
+    // The frame that was written stays, and the message says where it is.
+    assert!(
+        message.ends_with(&format!(
+            "more than the limit of 253; --pixel-limit sets the limit; \
+             the frame before it was written to {directory} and is kept\n"
+        )),
+        "{message}"
+    );
     assert_eq!(scratch.files("frames"), ["frame-000000.png"]);
 
     let shared = scratch.path("shared");
@@ -220,18 +276,124 @@ fn a_frame_over_the_pixel_limit_is_refused_with_its_number() {
     ]);
     let message = run.failed(ExitStatus::Refused);
     assert!(message.starts_with("error: a bitmap of "), "the canvas is refused: {message}");
-    assert!(scratch.files("shared").is_empty(), "before any frame is written");
+    assert!(
+        !std::path::Path::new(&shared).exists(),
+        "before any frame is written or the directory made"
+    );
 }
 
 #[test]
-fn a_shared_canvas_is_for_pixels() {
-    let scratch = Scratch::new("frames-svg-canvas");
+fn a_later_frame_that_is_refused_leaves_the_frames_before_it() {
+    let scratch = Scratch::new("frames-kept");
     let directory = scratch.path("frames");
-    assert_eq!(
-        usage_error(&["frames", "-d", &directory, "--format", "svg", "--same-size", TWO_TWO]),
-        "error: --same-size draws on a canvas of pixels, and a picture in svg is as large as \
-         its diagram\n"
+    // Church two applied to itself grows from 9 segments to more than 30.
+    let run =
+        lambda(&["frames", "-d", &directory, "--format", "svg", "--segment-limit", "30", TWO_TWO]);
+    let message = run.failed(ExitStatus::Refused);
+    let written = scratch.files("frames");
+    assert!(written.len() >= 2, "{written:?}");
+    assert!(
+        message.starts_with(&format!("error: frame {}: the diagram consists of ", written.len())),
+        "{message}"
     );
+    assert!(
+        message.ends_with(&format!(
+            "more than the limit of 30; --segment-limit sets the limit; \
+             the {} frames before it were written to {directory} and are kept\n",
+            written.len()
+        )),
+        "{message}"
+    );
+    for file in written {
+        assert!(scratch.read(&format!("frames/{file}")).ends_with(b"</svg>\n"), "{file}");
+    }
+}
+
+/// The value of the attribute `name` of the `<svg>` element of a file.
+fn svg_attribute<'file>(file: &'file str, name: &str) -> &'file str {
+    let start = file.find(&format!(" {name}=\"")).expect("the attribute is there") + name.len() + 3;
+    &file[start..start + file[start..].find('"').expect("the value is closed")]
+}
+
+#[test]
+fn frames_of_the_same_size_share_a_canvas_in_svg_too() {
+    let scratch = Scratch::new("frames-svg-canvas");
+    let own = scratch.path("own");
+    let shared = scratch.path("shared");
+    lambda(&["frames", "-d", &own, "--format", "svg", "--scale", "3", TWO_TWO]).succeeded();
+    let report = lambda(&[
+        "frames",
+        "-d",
+        &shared,
+        "--format",
+        "svg",
+        "--scale",
+        "3",
+        "--same-size",
+        TWO_TWO,
+    ])
+    .succeeded();
+    let read = |directory: &str, file: &str| {
+        String::from_utf8(scratch.read(&format!("{directory}/{file}"))).expect("SVG is text")
+    };
+    let files = scratch.files("own");
+    assert_eq!(files, scratch.files("shared"));
+    assert_eq!(files.len(), 7);
+    let boxes: Vec<String> =
+        files.iter().map(|file| svg_attribute(&read("own", file), "viewBox").to_owned()).collect();
+    let side = |index: usize| -> u32 {
+        boxes
+            .iter()
+            .map(|view| {
+                view.split(' ').nth(index).expect("four numbers").parse().expect("a number")
+            })
+            .max()
+            .expect("there are frames")
+    };
+    let (width, height) = (side(2), side(3));
+    assert!(boxes.iter().any(|view| *view != format!("0 0 {width} {height}")), "{boxes:?}");
+    assert!(report.contains(&format!("width       {width}\nheight      {height}\n")), "{report}");
+    for file in &files {
+        let (own, shared) = (read("own", file), read("shared", file));
+        // Every frame has the canvas of the largest, at the scale asked for.
+        assert_eq!(svg_attribute(&shared, "viewBox"), format!("0 0 {width} {height}"), "{file}");
+        assert_eq!(svg_attribute(&shared, "width"), (3 * width).to_string(), "{file}");
+        assert_eq!(svg_attribute(&shared, "height"), (3 * height).to_string(), "{file}");
+        // And on it the lines of its own diagram, where they were.
+        let lines = |file: &str| -> Vec<String> {
+            file.lines().filter(|line| line.starts_with("<line ")).map(str::to_owned).collect()
+        };
+        assert_eq!(lines(&shared), lines(&own), "{file}");
+        assert!(!lines(&shared).is_empty());
+    }
+}
+
+#[test]
+fn a_run_of_the_specification_that_outgrows_it_draws_the_term_it_had_reached() {
+    let scratch = Scratch::new("frames-outgrown");
+    let directory = scratch.path("frames");
+    let run = lambda(&[
+        "frames",
+        "-e",
+        "specification",
+        "-d",
+        &directory,
+        "--every",
+        "200",
+        "--format",
+        "pbm",
+        "(λx. x x x) (λx. x x x)",
+    ]);
+    assert_eq!(run.status, ExitStatus::Unfinished);
+    assert!(run.text().contains("frames      3\nbeta steps  283\noutcome     outgrown\n"));
+    assert_eq!(
+        run.error,
+        "note: the specification stopped after 283 beta-steps: the next term has 2001 nodes, \
+         and it is run on at most 2000; the reduction is not finished, and the last frame is \
+         the term it had reached\n"
+    );
+    // The start, the term after 200 beta-steps, and the term it stopped at.
+    assert_eq!(scratch.files("frames").len(), 3);
 }
 
 #[test]
@@ -251,7 +413,8 @@ fn the_options_of_the_reduction_and_the_picture_are_checked() {
     let directory = scratch.path("frames");
     let zero = usage_error(&["frames", "-d", &directory, "--every", "0", TWO_TWO]);
     assert!(zero.contains("is not a number of beta-steps of at least 1"), "{zero}");
-    let strategy = usage_error(&["frames", "-d", &directory, "-s", "call-by-name", TWO_TWO]);
+    let strategy =
+        usage_error(&["frames", "-d", &directory, "-e", "machine", "-s", "call-by-name", TWO_TWO]);
     assert!(strategy.contains("--strategy call-by-name is for the stepper"), "{strategy}");
     let compression = usage_error(&[
         "frames",
@@ -263,7 +426,10 @@ fn the_options_of_the_reduction_and_the_picture_are_checked() {
         "fast",
         TWO_TWO,
     ]);
-    assert_eq!(compression, "error: --compression is for png, and the format is bmp\n");
+    assert_eq!(compression, "error: --compression is not for the format bmp: it is for png\n");
+    // The frames are png unless another format is named: no segments to bound.
+    let segments = usage_error(&["frames", "-d", &directory, "--segment-limit", "9", TWO_TWO]);
+    assert_eq!(segments, "error: --segment-limit is not for the format png: it is for svg\n");
     assert!(
         usage_error(&["frames", "-d", &directory, "--format", "txt", TWO_TWO])
             .contains("possible values")

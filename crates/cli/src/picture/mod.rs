@@ -1,22 +1,22 @@
 //! Pictures of terms as the command line asks for them.
 //!
-//! The subcommands that draw (`diagram`, `frames`, `library draw`) share
-//! the options of a picture ([`PictureArguments`]) and one way of turning
-//! a term into a file ([`Painter`]). All calls into `lambda-diagram` are
-//! made here.
+//! Making a picture and writing it is the work of `lambda-diagram`: a
+//! [`Layouter`] makes the [`Picture`] of a term as a [`Rendering`] says,
+//! in any [`PictureFormat`]. What is left here is the command line: the
+//! options the subcommands that draw (`diagram`, `frames`,
+//! `library draw`) share, the rendering those options ask for, and the
+//! format that the name of a file stands for. The names of
+//! `lambda-diagram` that the commands use are re-exported here.
 //!
 //! | file           | what it does                                              |
 //! |----------------|-----------------------------------------------------------|
-//! | `format.rs`    | the picture formats, their names and file extensions      |
-//! | `arguments.rs` | the options of a picture, and which of them a format takes |
-//! | `painter.rs`   | from a term to the bytes of a picture                     |
+//! | `arguments.rs` | the options of a picture, and the rendering they ask for  |
+//! | `file_name.rs` | the format a file name stands for                         |
 
 mod arguments;
-mod format;
-mod painter;
+mod file_name;
 
-pub use lambda_diagram::{Dimensions, Extent, Style};
+pub use lambda_diagram::{Dimensions, Extent, Layouter, Picture, PictureFormat, Rendering, Style};
 
-pub use self::arguments::{BitmapFile, PictureArguments, Rendering};
-pub use self::format::PictureFormat;
-pub use self::painter::{Canvas, Painter, Picture, extent};
+pub use self::arguments::PictureArguments;
+pub use self::file_name::format_of_path;

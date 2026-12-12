@@ -1,14 +1,12 @@
-//! The options of a picture, and which of them a format takes.
+//! The options of a picture, and the rendering they ask for.
 
 use std::path::Path;
 
 use clap::Args;
 use lambda_diagram::export::png::Compression;
-use lambda_diagram::{
-    ExportOptions, PixelLimit, Polarity, RasterFormat, Scale, SegmentLimit, Style,
-};
+use lambda_diagram::{PictureFormat, PixelLimit, Polarity, Rendering, Scale, SegmentLimit, Style};
 
-use super::format::{PictureFormat, TextualFormat};
+use super::file_name::format_of_path;
 use crate::choice::choice;
 use crate::error::Error;
 use crate::help::{with_default, with_default_among};
@@ -16,6 +14,10 @@ use crate::limit::Limit;
 
 /// How a picture is drawn and written: the same options on every
 /// subcommand that draws.
+///
+/// An option that only some formats take has no default here: it is
+/// `None` unless it was given, so that giving it for a format that has no
+/// use for it can be [refused](Self::rendering).
 #[derive(Args, Clone, Debug)]
 #[command(next_help_heading = "Picture")]
 pub struct PictureArguments {
@@ -72,13 +74,27 @@ pub struct PictureArguments {
     )]
     pub compression: Option<Compression>,
 
-    /// The most pixels a picture may have before it is enlarged, or `unlimited`
-    #[arg(long, value_name = "PIXELS", default_value_t = Limit::of(PixelLimit::DEFAULT.get()))]
-    pub pixel_limit: Limit,
+    /// The most pixels a picture may have before it is enlarged, or `unlimited`.
+    #[arg(
+        long,
+        value_name = "PIXELS",
+        help = with_default(
+            "The most pixels a picture may have before it is enlarged, or `unlimited`",
+            Limit::of(PixelLimit::DEFAULT.get())
+        )
+    )]
+    pub pixel_limit: Option<Limit>,
 
-    /// The most line segments an SVG picture may have, or `unlimited`
-    #[arg(long, value_name = "SEGMENTS", default_value_t = Limit::of(SegmentLimit::DEFAULT.get()))]
-    pub segment_limit: Limit,
+    /// The most line segments an SVG picture may have, or `unlimited`.
+    #[arg(
+        long,
+        value_name = "SEGMENTS",
+        help = with_default(
+            "The most line segments an SVG picture may have, or `unlimited`",
+            Limit::of(SegmentLimit::DEFAULT.get())
+        )
+    )]
+    pub segment_limit: Option<Limit>,
 }
 
 /// Reads a scale: a whole number of at least one.
@@ -87,43 +103,6 @@ fn parse_scale(text: &str) -> Result<Scale, String> {
     digits.then(|| text.parse().ok().and_then(Scale::new)).flatten().ok_or_else(|| {
         format!("{text:?} is not a scale: expected a whole number from 1 to {}", u32::MAX)
     })
-}
-
-/// A picture format with the options it takes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Rendering {
-    /// A picture made from the pixels of a bitmap.
-    Bitmap {
-        /// How the bitmap is written.
-        file: BitmapFile,
-        /// The largest bitmap that is drawn.
-        limit: PixelLimit,
-    },
-    /// Vector graphics, one line per segment of the diagram.
-    Svg {
-        /// Colours and nominal scale.
-        export: ExportOptions,
-        /// The largest diagram that is laid out.
-        limit: SegmentLimit,
-    },
-}
-
-/// A way of writing a bitmap.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum BitmapFile {
-    /// Pixels in a file.
-    Raster {
-        /// The file format.
-        format: RasterFormat,
-        /// Colours and scale.
-        export: ExportOptions,
-        /// How hard the file is compressed; PNG only.
-        compression: Compression,
-    },
-    /// Unicode half blocks, which have neither colours nor a scale.
-    Blocks,
-    /// Underscores and bars, likewise.
-    Ascii,
 }
 
 impl PictureArguments {
@@ -137,8 +116,8 @@ impl PictureArguments {
     pub fn format_for(&self, output: Option<&Path>) -> Result<PictureFormat, Error> {
         match (self.format, output) {
             (Some(format), _) => Ok(format),
-            (None, None) => Ok(PictureFormat::Textual(TextualFormat::Blocks)),
-            (None, Some(path)) => PictureFormat::of_path(path).ok_or_else(|| {
+            (None, None) => Ok(PictureFormat::Blocks),
+            (None, Some(path)) => format_of_path(path).ok_or_else(|| {
                 Error::usage(format!(
                     "the name {} does not say which format to write; add --format",
                     path.display()
@@ -147,55 +126,77 @@ impl PictureArguments {
         }
     }
 
-    /// The given format with those of these options that it takes.
+    /// The rendering of a picture that goes to `output`: its
+    /// [format](Self::format_for) with the [options](Self::rendering) that
+    /// were given.
     ///
     /// # Errors
     ///
-    /// Fails if an option is given that the format has no use for: it
+    /// Fails if nothing says which format to write, or if an option was
+    /// given that the format has no use for.
+    pub fn rendering_for(&self, output: Option<&Path>) -> Result<Rendering, Error> {
+        self.rendering(self.format_for(output)?)
+    }
+
+    /// The given format with those of these options that were given: what
+    /// `lambda-diagram` is asked to make.
+    ///
+    /// Which format takes which option is not written down here: every
+    /// option is offered to the rendering, which takes it or does not.
+    ///
+    /// # Errors
+    ///
+    /// Fails if an option was given that the format has no use for: it
     /// would be ignored, and the picture would not be what was asked for.
     pub fn rendering(&self, format: PictureFormat) -> Result<Rendering, Error> {
-        let inapplicable = |option: &str, takers: &str| {
-            Error::usage(format!("{option} is for {takers}, and the format is {format}"))
-        };
-        if self.compression.is_some() && format != PictureFormat::Raster(RasterFormat::Png) {
-            return Err(inapplicable("--compression", "png"));
-        }
-        if format.is_plain_text() {
-            if self.polarity.is_some() {
-                return Err(inapplicable("--polarity", "the formats that have colours"));
-            }
-            if self.scale.is_some() {
-                return Err(inapplicable("--scale", "the formats that have pixels to enlarge"));
-            }
-        }
-        let export = ExportOptions {
-            polarity: self.polarity.unwrap_or_default(),
-            scale: self.scale.unwrap_or_default(),
-        };
-        let limit = PixelLimit::pixels(self.pixel_limit.get());
-        Ok(match format {
-            PictureFormat::Raster(format) => {
-                let compression = self.compression.unwrap_or_default();
-                Rendering::Bitmap {
-                    file: BitmapFile::Raster { format, export, compression },
-                    limit,
-                }
-            }
-            PictureFormat::Textual(TextualFormat::Svg) => {
-                Rendering::Svg { export, limit: SegmentLimit::segments(self.segment_limit.get()) }
-            }
-            PictureFormat::Textual(TextualFormat::Blocks) => {
-                Rendering::Bitmap { file: BitmapFile::Blocks, limit }
-            }
-            PictureFormat::Textual(TextualFormat::Ascii) => {
-                Rendering::Bitmap { file: BitmapFile::Ascii, limit }
-            }
-        })
+        let &Self { format: _, style: _, polarity, scale, compression, pixel_limit, segment_limit } =
+            self;
+        let pixel_limit = pixel_limit.map(|limit| PixelLimit::pixels(limit.get()));
+        let segment_limit = segment_limit.map(|limit| SegmentLimit::segments(limit.get()));
+        let rendering = Rendering::of(format);
+        let rendering = given("--polarity", polarity, rendering, Rendering::with_polarity)?;
+        let rendering = given("--scale", scale, rendering, Rendering::with_scale)?;
+        let rendering =
+            given("--compression", compression, rendering, Rendering::with_compression)?;
+        let rendering =
+            given("--pixel-limit", pixel_limit, rendering, Rendering::with_pixel_limit)?;
+        given("--segment-limit", segment_limit, rendering, Rendering::with_segment_limit)
     }
+}
+
+/// `rendering` with the `setting` of `option`, if one was given.
+///
+/// # Errors
+///
+/// Fails if a setting was given and the format of the rendering does not
+/// take it; the message names the formats that do.
+fn given<Setting: Copy>(
+    option: &str,
+    setting: Option<Setting>,
+    rendering: Rendering,
+    with: impl Fn(Rendering, Setting) -> Option<Rendering>,
+) -> Result<Rendering, Error> {
+    let Some(setting) = setting else {
+        return Ok(rendering);
+    };
+    with(rendering, setting).ok_or_else(|| {
+        let takers: Vec<&str> = PictureFormat::ALL
+            .into_iter()
+            .filter(|&format| with(Rendering::of(format), setting).is_some())
+            .map(PictureFormat::name)
+            .collect();
+        Error::usage(format!(
+            "{option} is not for the format {}: it is for {}",
+            rendering.format(),
+            takers.join(", ")
+        ))
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use lambda_diagram::{BitmapEncoding, ExportOptions};
+
     use super::*;
     use crate::status::ExitStatus;
 
@@ -206,9 +207,18 @@ mod tests {
             polarity: None,
             scale: None,
             compression: None,
-            pixel_limit: Limit::of(PixelLimit::DEFAULT.get()),
-            segment_limit: Limit::of(SegmentLimit::DEFAULT.get()),
+            pixel_limit: None,
+            segment_limit: None,
         }
+    }
+
+    /// The names of the formats that `arguments` can be rendered in.
+    fn takers(arguments: &PictureArguments) -> Vec<&'static str> {
+        PictureFormat::ALL
+            .into_iter()
+            .filter(|&format| arguments.rendering(format).is_ok())
+            .map(PictureFormat::name)
+            .collect()
     }
 
     #[test]
@@ -224,14 +234,11 @@ mod tests {
 
     #[test]
     fn the_format_is_what_was_asked_for_or_what_the_file_name_says() {
-        let png = PictureFormat::Raster(RasterFormat::Png);
-        let blocks = PictureFormat::Textual(TextualFormat::Blocks);
-        let svg = PictureFormat::Textual(TextualFormat::Svg);
-        assert_eq!(arguments().format_for(None).unwrap(), blocks);
-        assert_eq!(arguments().format_for(Some(Path::new("two.png"))).unwrap(), png);
-        let asked = PictureArguments { format: Some(svg), ..arguments() };
-        assert_eq!(asked.format_for(Some(Path::new("two.png"))).unwrap(), svg);
-        assert_eq!(asked.format_for(None).unwrap(), svg);
+        assert_eq!(arguments().format_for(None).unwrap(), PictureFormat::Blocks);
+        assert_eq!(arguments().format_for(Some(Path::new("two.png"))).unwrap(), PictureFormat::Png);
+        let asked = PictureArguments { format: Some(PictureFormat::Svg), ..arguments() };
+        assert_eq!(asked.format_for(Some(Path::new("two.png"))).unwrap(), PictureFormat::Svg);
+        assert_eq!(asked.format_for(None).unwrap(), PictureFormat::Svg);
         let error = arguments().format_for(Some(Path::new("two.picture"))).unwrap_err();
         assert_eq!(error.status(), ExitStatus::Usage);
         assert_eq!(
@@ -241,49 +248,59 @@ mod tests {
     }
 
     #[test]
-    fn every_format_gets_the_options_it_takes_and_their_defaults() {
-        let export = ExportOptions::default();
-        let compression = Compression::default();
-        let limit = PixelLimit::DEFAULT;
+    fn without_options_every_format_is_rendered_with_its_defaults() {
         for format in PictureFormat::ALL {
-            let expected = match format {
-                PictureFormat::Raster(format) => Rendering::Bitmap {
-                    file: BitmapFile::Raster { format, export, compression },
-                    limit,
-                },
-                PictureFormat::Textual(TextualFormat::Svg) => {
-                    Rendering::Svg { export, limit: SegmentLimit::DEFAULT }
-                }
-                PictureFormat::Textual(TextualFormat::Blocks) => {
-                    Rendering::Bitmap { file: BitmapFile::Blocks, limit }
-                }
-                PictureFormat::Textual(TextualFormat::Ascii) => {
-                    Rendering::Bitmap { file: BitmapFile::Ascii, limit }
-                }
-            };
-            assert_eq!(arguments().rendering(format).unwrap(), expected, "{format}");
+            assert_eq!(arguments().rendering(format).unwrap(), Rendering::of(format), "{format}");
         }
     }
 
     #[test]
-    fn an_option_a_format_cannot_use_is_refused() {
+    fn an_option_is_taken_by_the_formats_that_have_a_use_for_it_and_refused_for_the_others() {
+        let coloured = ["pbm", "plain-pbm", "bmp", "png", "svg"];
         let scale = PictureArguments { scale: Scale::new(4), ..arguments() };
+        assert_eq!(takers(&scale), coloured);
         let polarity = PictureArguments { polarity: Some(Polarity::DarkOnLight), ..arguments() };
+        assert_eq!(takers(&polarity), coloured);
         let compression = PictureArguments { compression: Some(Compression::Fast), ..arguments() };
-        for format in PictureFormat::ALL {
-            assert_eq!(scale.rendering(format).is_ok(), !format.is_plain_text(), "{format}");
-            assert_eq!(polarity.rendering(format).is_ok(), !format.is_plain_text(), "{format}");
-            assert_eq!(compression.rendering(format).is_ok(), format.name() == "png", "{format}");
+        assert_eq!(takers(&compression), ["png"]);
+        // A limit that would bound nothing is refused like the others,
+        // also when it is the default or no limit at all.
+        for limit in [Limit::AtMost(1000), Limit::of(PixelLimit::DEFAULT.get()), Limit::Unlimited] {
+            let pixels = PictureArguments { pixel_limit: Some(limit), ..arguments() };
+            assert_eq!(takers(&pixels), ["pbm", "plain-pbm", "bmp", "png", "blocks", "ascii"]);
+            let segments = PictureArguments { segment_limit: Some(limit), ..arguments() };
+            assert_eq!(takers(&segments), ["svg"]);
         }
-        let blocks = PictureFormat::Textual(TextualFormat::Blocks);
-        let error = scale.rendering(blocks).unwrap_err();
-        assert_eq!(error.status(), ExitStatus::Usage);
+    }
+
+    #[test]
+    fn a_refusal_names_the_option_the_format_and_the_formats_the_option_is_for() {
+        let message = |arguments: PictureArguments, format| {
+            let error = arguments.rendering(format).unwrap_err();
+            assert_eq!(error.status(), ExitStatus::Usage);
+            error.to_string()
+        };
+        let scale = PictureArguments { scale: Scale::new(4), ..arguments() };
         assert_eq!(
-            error.to_string(),
-            "--scale is for the formats that have pixels to enlarge, and the format is blocks"
+            message(scale, PictureFormat::Blocks),
+            "--scale is not for the format blocks: it is for pbm, plain-pbm, bmp, png, svg"
         );
-        let error = compression.rendering(blocks).unwrap_err();
-        assert_eq!(error.to_string(), "--compression is for png, and the format is blocks");
+        let compression = PictureArguments { compression: Some(Compression::Fast), ..arguments() };
+        assert_eq!(
+            message(compression, PictureFormat::Svg),
+            "--compression is not for the format svg: it is for png"
+        );
+        let pixels = PictureArguments { pixel_limit: Some(Limit::AtMost(9)), ..arguments() };
+        assert_eq!(
+            message(pixels, PictureFormat::Svg),
+            "--pixel-limit is not for the format svg: \
+             it is for pbm, plain-pbm, bmp, png, blocks, ascii"
+        );
+        let segments = PictureArguments { segment_limit: Some(Limit::Unlimited), ..arguments() };
+        assert_eq!(
+            message(segments, PictureFormat::Png),
+            "--segment-limit is not for the format png: it is for svg"
+        );
     }
 
     #[test]
@@ -292,27 +309,32 @@ mod tests {
             polarity: Some(Polarity::DarkOnLight),
             scale: Scale::new(8),
             compression: Some(Compression::Fast),
-            pixel_limit: Limit::AtMost(1000),
-            segment_limit: Limit::Unlimited,
+            pixel_limit: Some(Limit::AtMost(1000)),
             ..arguments()
         };
         let export =
             ExportOptions { polarity: Polarity::DarkOnLight, scale: Scale::new(8).unwrap() };
         assert_eq!(
-            given.rendering(PictureFormat::Raster(RasterFormat::Png)).unwrap(),
+            given.rendering(PictureFormat::Png).unwrap(),
             Rendering::Bitmap {
-                file: BitmapFile::Raster {
-                    format: RasterFormat::Png,
-                    export,
-                    compression: Compression::Fast
-                },
+                encoding: BitmapEncoding::Png { export, compression: Compression::Fast },
                 limit: PixelLimit::pixels(1000)
             }
         );
-        let svg = PictureArguments { compression: None, ..given };
+        let svg = PictureArguments {
+            compression: None,
+            pixel_limit: None,
+            segment_limit: Some(Limit::Unlimited),
+            ..given
+        };
         assert_eq!(
-            svg.rendering(PictureFormat::Textual(TextualFormat::Svg)).unwrap(),
+            svg.rendering(PictureFormat::Svg).unwrap(),
             Rendering::Svg { export, limit: SegmentLimit::UNLIMITED }
+        );
+        let blocks = PictureArguments { pixel_limit: Some(Limit::Unlimited), ..arguments() };
+        assert_eq!(
+            blocks.rendering(PictureFormat::Blocks).unwrap(),
+            Rendering::Bitmap { encoding: BitmapEncoding::Blocks, limit: PixelLimit::UNLIMITED }
         );
     }
 }

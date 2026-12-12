@@ -4,7 +4,7 @@ use lambda_term::analysis;
 
 use crate::command::diagram::extent_record;
 use crate::limit::Limit;
-use crate::picture::{Style, extent};
+use crate::picture::{Layouter, Style};
 use crate::report::{Record, Value};
 use crate::term::{Loaded, format_sizes};
 
@@ -26,7 +26,7 @@ pub(super) fn measure(loaded: &Loaded, style: Style, limit: Limit) -> Record {
     for (key, value) in format_sizes(store, term, &loaded.free, limit) {
         record.push(key, value);
     }
-    for (key, value) in extent_record(extent(store, term, style)).fields() {
+    for (key, value) in extent_record(Layouter::new(style).extent(store, term)).fields() {
         record.push(format!("diagram_{key}"), value.clone());
     }
     record

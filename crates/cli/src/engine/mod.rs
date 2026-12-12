@@ -11,12 +11,14 @@
 //! | file               | what it does                                          |
 //! |--------------------|-------------------------------------------------------|
 //! | `strategy.rs`      | names for the strategies, until `lambda-reduce` has them |
+//! | `ending.rs`        | how a run ended, whichever engine ran it              |
 //! | `observe.rs`       | looking at a reduction while it runs                  |
 //! | `metrics.rs`       | what a run cost, whichever engine ran it              |
 //! | `machine.rs`       | the machine, run in slices and decoded in between     |
 //! | `stepper.rs`       | the stepper, one strategy at a time                   |
 //! | `specification.rs` | the specification, on small terms, on a stack of its own |
 
+mod ending;
 mod machine;
 mod metrics;
 mod observe;
@@ -25,11 +27,12 @@ mod stepper;
 mod strategy;
 
 use clap::Args;
+pub use lambda_reduce::Fuel;
 use lambda_reduce::Strategy;
-pub use lambda_reduce::{Fuel, Outcome};
 use lambda_term::option::named_option;
 use lambda_term::{TermId, TermStore};
 
+pub use self::ending::Ending;
 pub use self::metrics::{Metrics, SpecificationMetrics};
 pub use self::observe::{Interval, Observation, Observer, Watch};
 pub use self::strategy::StrategyName;
@@ -229,25 +232,26 @@ pub const fn fuel_limit(fuel: Fuel) -> Limit {
     Limit::of(fuel.get())
 }
 
-/// The name of an outcome: `finished` or `out-of-fuel`.
-#[must_use]
-pub const fn outcome_name(outcome: Outcome) -> &'static str {
-    match outcome {
-        Outcome::Finished => "finished",
-        Outcome::OutOfFuel => "out-of-fuel",
-    }
-}
-
 /// What a run arrived at and what it cost.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Run {
     /// The term the run arrived at: its result if it finished, and
-    /// otherwise the term as it stood when the fuel ran out.
+    /// otherwise the term as it stood when the run stopped.
     pub term: TermId,
     /// How the run ended.
-    pub outcome: Outcome,
+    pub ending: Ending,
     /// What the run cost.
     pub metrics: Metrics,
+}
+
+impl Run {
+    /// What the user is told about a run that did not finish, or `None`
+    /// for one that did. `reached` says where the term the run had
+    /// reached is to be found: `the last frame is the term it had reached`.
+    #[must_use]
+    pub fn note(&self, reached: &str) -> Option<String> {
+        self.ending.note(self.metrics.beta_steps(), reached)
+    }
 }
 
 /// What a run is asked to do: which engine reduces, and for how long.
@@ -273,7 +277,8 @@ impl Task {
     /// # Errors
     ///
     /// Fails if the observer does, and if the term is outside what the
-    /// specification is run on or grows out of it.
+    /// specification is run on. A term that grows out of it is no error
+    /// but an [ending](Ending::Outgrown).
     pub fn reduce(
         &self,
         store: &mut TermStore,

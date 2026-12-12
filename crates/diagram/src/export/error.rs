@@ -30,6 +30,14 @@ pub enum ExportError {
         /// The factor it was to be enlarged by.
         scale: Scale,
     },
+    /// The picture was to be written on a canvas it does not lie wholly
+    /// inside. Nothing was written.
+    DoesNotFit {
+        /// The size of the picture that was to be written.
+        picture: Dimensions,
+        /// The size of the canvas it was to be written on.
+        canvas: Dimensions,
+    },
 }
 
 impl fmt::Display for ExportError {
@@ -48,6 +56,10 @@ impl fmt::Display for ExportError {
                 ScaledDimensions::of(*dimensions, *scale),
                 format.capacity()
             ),
+            Self::DoesNotFit { picture, canvas } => write!(
+                formatter,
+                "a picture of {picture} pixels does not fit a canvas of {canvas} pixels"
+            ),
         }
     }
 }
@@ -56,7 +68,9 @@ impl std::error::Error for ExportError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
-            Self::EmptyImage { .. } | Self::TooLargeForFormat { .. } => None,
+            Self::EmptyImage { .. } | Self::TooLargeForFormat { .. } | Self::DoesNotFit { .. } => {
+                None
+            }
         }
     }
 }
@@ -104,6 +118,17 @@ mod tests {
             "a picture of 1 × 2147483647 pixels at scale 1 is 1 × 2147483647 pixels, and a bmp \
              file holds at most 2147483647 pixels a side and 4294967295 bytes in all"
         );
+    }
+
+    #[test]
+    fn a_picture_too_large_for_its_canvas_says_both_sizes() {
+        let error =
+            ExportError::DoesNotFit { picture: dimensions(11, 9), canvas: dimensions(11, 7) };
+        assert_eq!(
+            error.to_string(),
+            "a picture of 11 × 9 pixels does not fit a canvas of 11 × 7 pixels"
+        );
+        assert!(error.source().is_none());
     }
 
     #[test]

@@ -66,6 +66,26 @@ pub fn usage_error(arguments: &[&str]) -> String {
     lambda(arguments).failed(ExitStatus::Usage)
 }
 
+/// `report` with the count on every `peak heap objects` line replaced by
+/// `…`.
+///
+/// How many objects the machine's heap held at its fullest is the
+/// machine's own figure: `lambda-reduce` measures it and pins it. The
+/// command reports it, and the tests here pin the report around it.
+pub fn without_peak_heap(report: &str) -> String {
+    const LABEL: &str = "peak heap objects  ";
+    report
+        .lines()
+        .map(|line| match line.split_once(LABEL) {
+            Some((before, count)) => {
+                assert!(count.parse::<u64>().is_ok(), "a count follows the label: {line}");
+                format!("{before}{LABEL}…\n")
+            }
+            None => format!("{line}\n"),
+        })
+        .collect()
+}
+
 /// A directory of its own for one test, under the target directory of the
 /// build and empty when the test starts.
 pub struct Scratch {

@@ -267,6 +267,7 @@ impl IndexOperator<TermId> for Footprints {
 #[cfg(test)]
 mod tests {
     use lambda_term::TermTree;
+    use lambda_term::testing::{abs, app, doubled_term, var};
 
     use super::*;
 
@@ -280,25 +281,11 @@ mod tests {
         footprint
     }
 
-    /// `x` doubled `doublings` times by `t ↦ t t`: 2^`doublings` variables.
-    fn doubled(store: &mut TermStore, doublings: u32) -> TermId {
-        let mut term = store.var(Index::ZERO);
-        for _ in 0..doublings {
-            term = store.app(term, term);
-        }
-        term
-    }
-
-    fn var(index: u32) -> TermTree {
-        TermTree::var(index)
-    }
-
-    fn abs(body: TermTree) -> TermTree {
-        TermTree::abs(body)
-    }
-
-    fn app(function: TermTree, argument: TermTree) -> TermTree {
-        TermTree::app(function, argument)
+    /// The open term `x` doubled `doublings` times by `t ↦ t t`:
+    /// 2^`doublings` variables and no abstraction around them.
+    fn doubled_variable(store: &mut TermStore, doublings: u32) -> TermId {
+        let variable = store.var(Index::ZERO);
+        doubled_term(store, variable, doublings)
     }
 
     #[test]
@@ -403,7 +390,7 @@ mod tests {
             let mut footprints = Footprints::new();
             let mut measured = 0;
             // The last term a footprint counts: 2^30 variables.
-            let countable = doubled(&mut store, 30);
+            let countable = doubled_variable(&mut store, 30);
             let size = footprints.measure(&store, countable, style, &mut measured);
             assert_eq!(size.variables, 1 << 30);
             assert_eq!(size.segments, segments(style, 30));
@@ -414,7 +401,7 @@ mod tests {
             // and so do the variables. Each is one more subterm to measure,
             // and one more size kept.
             for (doublings, oversized) in [(31, 1), (32, 2), (40, 10)] {
-                let term = doubled(&mut store, doublings);
+                let term = doubled_variable(&mut store, doublings);
                 let size = footprints.measure(&store, term, style, &mut measured);
                 assert_eq!(size.variables, 1 << doublings);
                 assert_eq!(size.segments, segments(style, doublings));
@@ -426,7 +413,7 @@ mod tests {
                 assert_eq!(footprints.oversized(), oversized);
             }
             // Asking again costs nothing and gives the same answer.
-            let again = doubled(&mut store, 40);
+            let again = doubled_variable(&mut store, 40);
             let size = footprints.measure(&store, again, style, &mut measured);
             assert_eq!((size.variables, measured), (1 << 40, 41));
         }
@@ -435,7 +422,7 @@ mod tests {
     #[test]
     fn an_abstraction_over_a_term_too_large_to_count_is_one_segment_more() {
         let mut store = TermStore::new();
-        let body = doubled(&mut store, 33);
+        let body = doubled_variable(&mut store, 33);
         let term = store.abs(body);
         let mut footprints = Footprints::new();
         let size = footprints.measure(&store, term, Style::Standard, &mut 0);
@@ -480,7 +467,7 @@ mod tests {
     #[test]
     fn counts_saturate_when_sharing_makes_the_tree_astronomical() {
         let mut store = TermStore::new();
-        let term = doubled(&mut store, 100);
+        let term = doubled_variable(&mut store, 100);
         for style in Style::ALL {
             let mut footprints = Footprints::new();
             let mut measured = 0;
@@ -502,7 +489,7 @@ mod tests {
     #[test]
     fn clearing_forgets_the_footprints_and_the_sizes_too_large_for_them() {
         let mut store = TermStore::new();
-        let large = doubled(&mut store, 40);
+        let large = doubled_variable(&mut store, 40);
         let mut footprints = Footprints::new();
         let mut measured = 0;
         let size = footprints.measure(&store, large, Style::Standard, &mut measured);
@@ -550,13 +537,13 @@ mod tests {
     #[test]
     fn what_was_learnt_about_one_store_is_forgotten_for_another() {
         let mut first = TermStore::new();
-        let large = doubled(&mut first, 40);
+        let large = doubled_variable(&mut first, 40);
         let mut footprints = Footprints::new();
         footprints.measure(&first, large, Style::Standard, &mut 0);
         assert_eq!((footprints.len(), footprints.oversized()), (41, 10));
 
         let mut second = TermStore::new();
-        let small = doubled(&mut second, 2);
+        let small = doubled_variable(&mut second, 2);
         let size = footprints.measure(&second, small, Style::Standard, &mut 0);
         assert_eq!(size.variables, 4);
         assert_eq!((footprints.len(), footprints.oversized()), (3, 0));

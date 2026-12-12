@@ -4,8 +4,9 @@ use lambda_reduce::stepper::Step;
 use lambda_reduce::{Reducer, Stepper, StepperMetrics, Strategy};
 use lambda_term::{TermId, TermStore};
 
-use super::{Fuel, Interval, Metrics, Observation, Outcome, Run, Watch, remaining_after, slice};
+use super::{Fuel, Interval, Metrics, Observation, Run, Watch, remaining_after, slice};
 use crate::error::Error;
+use lambda_reduce::Outcome;
 
 /// Runs the stepper on `term` in the order of `strategy`.
 ///
@@ -25,7 +26,7 @@ pub(super) fn run(
         let reduction = stepper.reduce(store, term, fuel);
         return Ok(Run {
             term: reduction.term,
-            outcome: reduction.outcome,
+            ending: reduction.outcome.into(),
             metrics: Metrics::Stepper(reduction.metrics),
         });
     };
@@ -55,7 +56,7 @@ pub(super) fn run(
         if reduction.outcome == Outcome::Finished || remaining.get() == 0 {
             return Ok(Run {
                 term: current,
-                outcome: reduction.outcome,
+                ending: reduction.outcome.into(),
                 metrics: Metrics::Stepper(metrics),
             });
         }

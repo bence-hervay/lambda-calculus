@@ -60,11 +60,17 @@ fn assert_layout_matches_specification(tree: &TermTree) -> Result<(), TestCaseEr
         let direct = draw_with(&store, term, DrawOptions { style, ..DrawOptions::default() });
         assert_shows(&direct.unwrap(), &specified_pixels, "drawn directly", tree, style)?;
 
+        // The specification writes every row of cells at the full width of
+        // the picture, as Tromp's program does. The exported form is for
+        // people and ends a line with its last character that is not a
+        // space; what it leaves out is exactly those spaces.
         let mut ascii = Vec::new();
         text::write_ascii(&bitmap, &mut ascii).unwrap();
+        let specified_text: String =
+            specified.to_text().lines().map(|line| format!("{}\n", line.trim_end())).collect();
         prop_assert_eq!(
             String::from_utf8(ascii).unwrap(),
-            specified.to_text(),
+            specified_text,
             "the ASCII art of {:?} in the {} style",
             tree,
             style

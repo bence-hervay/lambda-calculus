@@ -9,7 +9,8 @@
 //! * only on terms of at most [`NODE_LIMIT`] nodes whose free variables
 //!   reach at most [`FREE_DEPTH_LIMIT`] binders out, which is checked on
 //!   the term as it is stored before any tree is built, and again on the
-//!   tree after every step;
+//!   tree after every step: a term that grows past the limit ends the run
+//!   at the last term within it, as running out of fuel does;
 //! * on a thread of its own whose stack is sized for trees of that many
 //!   nodes, so that neither the build profile nor the stack of the caller
 //!   decides whether the recursion fits.
@@ -24,7 +25,7 @@ use lambda_reduce::specification;
 use lambda_term::analysis::measure;
 use lambda_term::{TermId, TermStore, TermTree};
 
-use super::{Fuel, Interval, Metrics, Observation, Outcome, Run, SpecificationMetrics, Watch};
+use super::{Ending, Fuel, Interval, Metrics, Observation, Run, SpecificationMetrics, Watch};
 use crate::error::Error;
 
 /// The largest tree, in nodes, the specification is run on.
@@ -119,19 +120,13 @@ pub(super) fn run(
                             observer.observe(store, &observation)?;
                         }
                     }
-                    let outcome = match stop {
-                        Stop::Finished => Outcome::Finished,
-                        Stop::OutOfFuel => Outcome::OutOfFuel,
-                        Stop::Outgrown { nodes } => {
-                            return Err(Error::SpecificationOutgrown {
-                                beta_steps,
-                                nodes,
-                                limit: NODE_LIMIT,
-                            });
-                        }
+                    let ending = match stop {
+                        Stop::Finished => Ending::Finished,
+                        Stop::OutOfFuel => Ending::OutOfFuel,
+                        Stop::Outgrown { nodes } => Ending::Outgrown { nodes, limit: NODE_LIMIT },
                     };
                     let metrics = Metrics::Specification(SpecificationMetrics { beta_steps });
-                    return Ok(Run { term, outcome, metrics });
+                    return Ok(Run { term, ending, metrics });
                 }
             }
         }

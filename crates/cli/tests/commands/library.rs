@@ -106,10 +106,7 @@ fn an_unknown_component_is_refused() {
 #[test]
 fn a_component_is_drawn_like_any_term() {
     let drawn = output(&["library", "draw", "pair"]);
-    assert_eq!(
-        drawn,
-        "▀▀▀▀▀█▀▀▀▀▀\n▀▀▀▀▀█▀▀▀█▀\n▀█▀▀▀█▀▀▀█▀\n █▀▀▀▀   █ \n █▀▀▀▀▀▀▀▀ \n ▀         \n"
-    );
+    assert_eq!(drawn, "▀▀▀▀▀█▀▀▀▀▀\n▀▀▀▀▀█▀▀▀█▀\n▀█▀▀▀█▀▀▀█▀\n █▀▀▀▀   █\n █▀▀▀▀▀▀▀▀\n ▀\n");
     assert_eq!(drawn, output(&["diagram", "--library", "pair"]));
     let ascii =
         output(&["library", "draw", "church_add", "--format", "ascii", "--style", "alternative"]);
@@ -131,7 +128,7 @@ fn a_component_is_drawn_like_any_term() {
     assert!(scratch.read("pair.png").starts_with(b"\x89PNG\r\n\x1a\n"));
     assert_eq!(
         usage_error(&["library", "draw", "pair", "--scale", "4"]),
-        "error: --scale is for the formats that have pixels to enlarge, and the format is blocks\n"
+        "error: --scale is not for the format blocks: it is for pbm, plain-pbm, bmp, png, svg\n"
     );
     assert!(
         refusal(&["library", "draw", "pair", "--pixel-limit", "5"])

@@ -22,8 +22,8 @@ use lambda_diagram::{BitmapError, ExportError, LayoutError};
 use lambda_library::cost::CostError;
 use lambda_syntax::blc::{DecodeError, EncodingTooLong, InvalidBitCharacter};
 use lambda_syntax::{SyntaxError, TextTooLong};
+use std::path::PathBuf;
 
-use crate::report::Value;
 use crate::status::ExitStatus;
 
 /// A failure of the command.
@@ -64,10 +64,14 @@ pub enum Error {
     /// A term has no diagram within the limits, or the picture could not
     /// be written.
     Diagram(lambda_diagram::Error),
-    /// One picture of a sequence failed.
+    /// One picture of a sequence failed. The frames before it were
+    /// written and are kept.
     Frame {
-        /// The number of the frame, counted from zero.
+        /// The number of the frame, counted from zero, which is also the
+        /// number of frames written before it.
         frame: usize,
+        /// The directory the frames are written into.
+        directory: PathBuf,
         /// What went wrong with it.
         error: Box<Self>,
     },
@@ -77,15 +81,6 @@ pub enum Error {
         what: &'static str,
         /// How many it has.
         actual: u64,
-        /// The most the specification is run on.
-        limit: u64,
-    },
-    /// The specification gave up because the term grew.
-    SpecificationOutgrown {
-        /// The beta-steps performed before the term became too large.
-        beta_steps: u64,
-        /// The number of nodes the term has grown to.
-        nodes: u64,
         /// The most the specification is run on.
         limit: u64,
     },
@@ -156,11 +151,12 @@ impl Error {
                 lambda_diagram::Error::Layout(_)
                 | lambda_diagram::Error::Bitmap(_)
                 | lambda_diagram::Error::Export(
-                    ExportError::EmptyImage { .. } | ExportError::TooLargeForFormat { .. },
+                    ExportError::EmptyImage { .. }
+                    | ExportError::TooLargeForFormat { .. }
+                    | ExportError::DoesNotFit { .. },
                 ) => ExitStatus::Refused,
             },
             Self::Frame { error, .. } => error.status(),
-            Self::SpecificationOutgrown { .. } => ExitStatus::Unfinished,
             Self::Cost(_)
             | Self::CorpusText { .. }
             | Self::CorpusPairs(_)
@@ -196,16 +192,25 @@ impl fmt::Display for Error {
             Self::Source(refusal) => refusal.fmt(formatter),
             Self::Syntax(error) => write_syntax(formatter, error),
             Self::Diagram(error) => write_diagram(formatter, error),
-            Self::Frame { frame, error } => write!(formatter, "frame {frame}: {error}"),
+            Self::Frame { frame, directory, error } => {
+                write!(formatter, "frame {frame}: {error}; ")?;
+                let directory = directory.display();
+                match frame {
+                    0 => formatter.write_str("no frame was written"),
+                    1 => write!(
+                        formatter,
+                        "the frame before it was written to {directory} and is kept"
+                    ),
+                    written => write!(
+                        formatter,
+                        "the {written} frames before it were written to {directory} and are kept"
+                    ),
+                }
+            }
             Self::SpecificationRefused { what, actual, limit } => write!(
                 formatter,
                 "the term has {actual} {what}, and the specification is run on at most {limit}; \
                  the other engines have no such bound"
-            ),
-            Self::SpecificationOutgrown { beta_steps, nodes, limit } => write!(
-                formatter,
-                "the specification stopped after {beta_steps} beta-steps: the term has grown to \
-                 {nodes} nodes, and the specification is run on at most {limit}"
             ),
             Self::SpecificationUnavailable(error) => {
                 write!(formatter, "cannot start the specification: {error}")
@@ -278,31 +283,14 @@ fn write_syntax(formatter: &mut fmt::Formatter<'_>, error: &lambda_syntax::Error
     }
 }
 
-/// Writes an error of lambda-diagram. A term is "the term" here, where
-/// lambda-diagram names it by its handle in the store, and a limit comes
-/// with the option that moves it.
+/// Writes an error of lambda-diagram, in its own words: a limit comes
+/// with the option that moves it, and a failure to write says what was
+/// being written.
 fn write_diagram(formatter: &mut fmt::Formatter<'_>, error: &lambda_diagram::Error) -> fmt::Result {
     match error {
-        lambda_diagram::Error::Layout(LayoutError::TooManySegments { extent, limit, .. }) => {
-            write!(
-                formatter,
-                "the diagram consists of {} segments, more than the limit of {limit}; \
-                 --segment-limit sets the limit",
-                Value::saturating(extent.segments)
-            )
+        lambda_diagram::Error::Layout(error @ LayoutError::TooManySegments { .. }) => {
+            write!(formatter, "{error}; --segment-limit sets the limit")
         }
-        lambda_diagram::Error::Layout(LayoutError::TooLarge { extent, style, .. }) => write!(
-            formatter,
-            "the diagram is {} pixels wide and {} pixels high, \
-             larger than a diagram of the {style} style can be",
-            Value::saturating(extent.width),
-            extent.height
-        ),
-        lambda_diagram::Error::Layout(LayoutError::OutOfMemory { extent, .. }) => write!(
-            formatter,
-            "the diagram consists of {} segments, more than there is memory for",
-            Value::saturating(extent.segments)
-        ),
         lambda_diagram::Error::Bitmap(error @ BitmapError::TooManyPixels { .. }) => {
             write!(formatter, "{error}; --pixel-limit sets the limit")
         }
@@ -493,11 +481,15 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_error_speaks_of_the_term_and_not_of_its_handle() {
+    fn a_layout_error_is_told_in_the_words_of_lambda_diagram() {
         let term = TermStore::new().var(Index::ZERO);
         let extent = Extent { width: 11, height: 9, segments: 10 };
         let segments =
             LayoutError::TooManySegments { term, extent, limit: SegmentLimit::segments(9) };
+        assert_eq!(
+            Error::from(segments).to_string(),
+            format!("{segments}; --segment-limit sets the limit")
+        );
         assert_eq!(
             Error::from(segments).to_string(),
             "the diagram consists of 10 segments, more than the limit of 9; \
@@ -505,12 +497,30 @@ mod tests {
         );
         let saturated = Extent { width: u64::MAX, height: 9, segments: u64::MAX };
         let large = LayoutError::TooLarge { term, extent: saturated, style: Style::Standard };
+        assert_eq!(Error::from(large).to_string(), large.to_string());
         assert_eq!(
             Error::from(large).to_string(),
-            "the diagram is at least 18446744073709551615 pixels wide and 9 pixels high, \
-             larger than a diagram of the standard style can be"
+            "the diagram is at least 18446744073709551615 pixels wide and 9 pixels high; \
+             the largest diagram of the standard style is 4294967295 pixels wide and \
+             4294967295 pixels high"
         );
         assert_eq!(Error::from(large).status(), ExitStatus::Refused);
+        // No message names a handle of the store.
+        for error in [Error::from(segments), Error::from(large)] {
+            assert!(!error.to_string().contains('#'), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_picture_that_does_not_fit_its_canvas_is_a_refusal() {
+        let picture = Dimensions::new(Width::new(11), Height::new(9));
+        let canvas = Dimensions::new(Width::new(11), Height::new(7));
+        let error = Error::from(ExportError::DoesNotFit { picture, canvas });
+        assert_eq!(error.status(), ExitStatus::Refused);
+        assert_eq!(
+            error.to_string(),
+            "a picture of 11 × 9 pixels does not fit a canvas of 11 × 7 pixels"
+        );
     }
 
     #[test]
@@ -533,7 +543,11 @@ mod tests {
         let closed = || io::Error::from(io::ErrorKind::BrokenPipe);
         assert!(Error::from(closed()).is_closed_pipe());
         assert!(Error::from(lambda_diagram::Error::from(closed())).is_closed_pipe());
-        let frame = Error::Frame { frame: 3, error: Box::new(Error::from(closed())) };
+        let frame = Error::Frame {
+            frame: 3,
+            directory: PathBuf::from("frames"),
+            error: Box::new(Error::from(closed())),
+        };
         assert!(frame.is_closed_pipe());
         assert!(!Error::from(io::Error::from(io::ErrorKind::StorageFull)).is_closed_pipe());
         assert!(!Error::usage("no").is_closed_pipe());
@@ -555,16 +569,32 @@ mod tests {
             component.to_string(),
             "the standard library has no component `church_ad`; `lambda library list` shows them"
         );
-        let frame = Error::Frame { frame: 3, error: Box::new(component) };
-        assert!(frame.to_string().starts_with("frame 3: the standard library"));
-        assert_eq!(frame.status(), ExitStatus::Refused);
         assert_eq!(Error::usage("no").status(), ExitStatus::Usage);
-        let outgrown = Error::SpecificationOutgrown { beta_steps: 3, nodes: 2500, limit: 2000 };
-        assert_eq!(outgrown.status(), ExitStatus::Unfinished);
+    }
+
+    #[test]
+    fn a_frame_that_fails_says_how_many_frames_were_written_before_it_and_where() {
+        let failed = |frame| Error::Frame {
+            frame,
+            directory: PathBuf::from("out/frames"),
+            error: Box::new(Error::UnknownComponent("pear".to_owned())),
+        };
+        let problem = "the standard library has no component `pear`; \
+                       `lambda library list` shows them";
+        assert_eq!(failed(0).to_string(), format!("frame 0: {problem}; no frame was written"));
         assert_eq!(
-            outgrown.to_string(),
-            "the specification stopped after 3 beta-steps: the term has grown to 2500 nodes, \
-             and the specification is run on at most 2000"
+            failed(1).to_string(),
+            format!(
+                "frame 1: {problem}; the frame before it was written to out/frames and is kept"
+            )
         );
+        assert_eq!(
+            failed(3).to_string(),
+            format!(
+                "frame 3: {problem}; the 3 frames before it were written to out/frames and are kept"
+            )
+        );
+        // The status is that of the failure of the frame.
+        assert_eq!(failed(3).status(), ExitStatus::Refused);
     }
 }

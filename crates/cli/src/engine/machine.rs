@@ -1,9 +1,9 @@
 //! The machine, run in slices and decoded in between.
 
-use lambda_reduce::{Machine, MachineConfig};
+use lambda_reduce::{Machine, MachineConfig, Outcome};
 use lambda_term::{TermId, TermStore};
 
-use super::{Fuel, Metrics, Observation, Outcome, Run, Watch, remaining_after, slice};
+use super::{Fuel, Metrics, Observation, Run, Watch, remaining_after, slice};
 use crate::error::Error;
 
 /// Runs the machine on `term`.
@@ -48,5 +48,5 @@ fn finished(machine: &mut Machine, store: &mut TermStore, outcome: Outcome) -> R
         Some(result) => result,
         None => machine.snapshot(store),
     };
-    Run { term, outcome, metrics: Metrics::Machine(*machine.metrics()) }
+    Run { term, ending: outcome.into(), metrics: Metrics::Machine(*machine.metrics()) }
 }

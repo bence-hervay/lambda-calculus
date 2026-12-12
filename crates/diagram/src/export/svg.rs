@@ -17,6 +17,11 @@
 //! * colours are plain presentation attributes, which any style sheet
 //!   overrides.
 //!
+//! An image is as large as its diagram unless it is written
+//! [on a canvas](write_on) of a size of its own, as the frames of an
+//! animation are: the diagram then sits in the top left corner and the
+//! background fills the canvas.
+//!
 //! ```text
 //! <svg xmlns="http://www.w3.org/2000/svg" width="3" height="3" viewBox="0 0 3 3" shape-rendering="crispEdges">
 //! <rect class="background" width="3" height="3" fill="#000"/>
@@ -29,10 +34,11 @@
 
 use std::io::{self, BufWriter, Write};
 
+use super::error::ExportError;
 use super::options::ExportOptions;
 use super::polarity::Shade;
-use crate::diagram::Diagram;
-use crate::geometry::Line;
+use crate::diagram::{Diagram, Segment};
+use crate::geometry::{Dimensions, Line, Position};
 
 /// Writes `diagram` as an SVG image: white lines on black, at a nominal
 /// size of one unit per pixel.
@@ -58,9 +64,45 @@ pub fn write(diagram: &Diagram, writer: impl Write) -> io::Result<()> {
 ///
 /// Fails if `writer` does.
 pub fn write_with(diagram: &Diagram, options: ExportOptions, writer: impl Write) -> io::Result<()> {
+    write_segments(diagram.segments(), diagram.dimensions(), options, writer)
+}
+
+/// Writes `diagram` as an SVG image of the size `canvas`, with the diagram
+/// in its top left corner, as `options` say.
+///
+/// The `viewBox` and the background are those of the canvas, and the lines
+/// are where [`write_with`] puts them, so images of several diagrams
+/// written on one canvas line up: the frames of a reduction, say, on the
+/// canvas that [encloses](Dimensions::enclosing) all of them.
+///
+/// # Errors
+///
+/// Fails, before writing anything, if the diagram does not lie wholly
+/// inside `canvas`. Fails if `writer` does.
+pub fn write_on(
+    diagram: &Diagram,
+    canvas: Dimensions,
+    options: ExportOptions,
+    writer: impl Write,
+) -> Result<(), ExportError> {
+    let picture = diagram.dimensions();
+    if !canvas.contains_picture(Position::ORIGIN, picture) {
+        return Err(ExportError::DoesNotFit { picture, canvas });
+    }
+    write_segments(diagram.segments(), canvas, options, writer)?;
+    Ok(())
+}
+
+/// Writes an SVG image of the size `canvas` that shows `segments`, all of
+/// which lie inside it.
+pub(crate) fn write_segments(
+    segments: &[Segment],
+    canvas: Dimensions,
+    options: ExportOptions,
+    writer: impl Write,
+) -> io::Result<()> {
     let mut writer = BufWriter::new(writer);
-    let dimensions = diagram.dimensions();
-    let (width, height) = (dimensions.width.get(), dimensions.height.get());
+    let (width, height) = (canvas.width.get(), canvas.height.get());
     let nominal = |side: u32| u64::from(side) * u64::from(options.scale.get());
     let lines = colour(options.polarity.lines());
     let background = colour(options.polarity.background());
@@ -77,7 +119,7 @@ pub fn write_with(diagram: &Diagram, options: ExportOptions, writer: impl Write)
         "<rect class=\"background\" width=\"{width}\" height=\"{height}\" fill=\"{background}\"/>"
     )?;
     writeln!(writer, "<g fill=\"none\" stroke=\"{lines}\" stroke-width=\"1\">")?;
-    for segment in diagram.segments() {
+    for segment in segments {
         write!(
             writer,
             "<line class=\"{}\" data-node=\"{}\" ",
@@ -228,6 +270,53 @@ mod tests {
         for budget in [0, 100, 200, 300] {
             let result = write(&identity_diagram(), FailingWriter::after(budget));
             assert_eq!(result.unwrap_err().kind(), io::ErrorKind::StorageFull);
+            let canvas = dimensions(5, 5);
+            let options = ExportOptions::default();
+            let result =
+                write_on(&identity_diagram(), canvas, options, FailingWriter::after(budget));
+            assert!(matches!(result, Err(ExportError::Io(error))
+                if error.kind() == io::ErrorKind::StorageFull));
+        }
+    }
+
+    fn svg_on(diagram: &Diagram, canvas: Dimensions, polarity: Polarity, scale: u32) -> String {
+        let options = ExportOptions { polarity, scale: Scale::new(scale).unwrap() };
+        let mut image = Vec::new();
+        write_on(diagram, canvas, options, &mut image).unwrap();
+        String::from_utf8(image).expect("SVG is text")
+    }
+
+    #[test]
+    fn on_a_canvas_the_image_is_as_large_as_the_canvas_and_the_lines_stay_where_they_are() {
+        let expected = "\
+<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"10\" viewBox=\"0 0 7 5\" shape-rendering=\"crispEdges\">
+<rect class=\"background\" width=\"7\" height=\"5\" fill=\"#fff\"/>
+<g fill=\"none\" stroke=\"#000\" stroke-width=\"1\">
+<line class=\"abstraction-line\" data-node=\"2\" x1=\"0\" y1=\"0.5\" x2=\"3\" y2=\"0.5\"/>
+<line class=\"variable-stem\" data-node=\"1\" x1=\"1.5\" y1=\"1\" x2=\"1.5\" y2=\"3\"/>
+</g>
+</svg>
+";
+        let diagram = identity_diagram();
+        assert_eq!(svg_on(&diagram, dimensions(7, 5), Polarity::DarkOnLight, 2), expected);
+        // A canvas exactly as large as the diagram is the image of the
+        // diagram alone.
+        assert_eq!(
+            svg_on(&diagram, diagram.dimensions(), Polarity::LightOnDark, 3),
+            svg(&diagram, Polarity::LightOnDark, 3)
+        );
+    }
+
+    #[test]
+    fn a_canvas_the_diagram_does_not_lie_inside_is_refused_before_anything_is_written() {
+        let diagram = identity_diagram();
+        for canvas in [dimensions(2, 3), dimensions(3, 2), dimensions(0, 0), dimensions(2, 99)] {
+            let mut image = Vec::new();
+            let error =
+                write_on(&diagram, canvas, ExportOptions::default(), &mut image).unwrap_err();
+            assert!(matches!(error, ExportError::DoesNotFit { picture, canvas: refused }
+                if picture == dimensions(3, 3) && refused == canvas));
+            assert!(image.is_empty(), "nothing is written for {canvas}");
         }
     }
 
@@ -259,6 +348,29 @@ mod tests {
                 prop_assert_eq!(with_class.count(), with_role.count());
             }
             prop_assert_eq!(rasterize(&image), diagram.bitmap(PixelLimit::DEFAULT).unwrap());
+        }
+
+        #[test]
+        fn the_image_on_a_canvas_shows_the_bitmap_drawn_onto_a_bitmap_of_that_size(
+            tree in trees(40, 2),
+            alternative in any::<bool>(),
+            wider in 0_u32..9,
+            higher in 0_u32..9,
+        ) {
+            let mut store = TermStore::new();
+            let term = store.insert_tree(&tree);
+            let style = if alternative { Style::Alternative } else { Style::Standard };
+            let options = LayoutOptions { style, ..LayoutOptions::default() };
+            let diagram = layout_with(&store, term, options).unwrap();
+            let own = diagram.dimensions();
+            let canvas = dimensions(own.width.get() + wider, own.height.get() + higher);
+
+            let image = svg_on(&diagram, canvas, Polarity::LightOnDark, 1);
+            let mut expected = Bitmap::new(canvas, PixelLimit::DEFAULT).unwrap();
+            crate::Layouter::new(style)
+                .draw_onto(&store, term, &mut expected, crate::Position::ORIGIN)
+                .unwrap();
+            prop_assert_eq!(rasterize(&image), expected);
         }
     }
 }

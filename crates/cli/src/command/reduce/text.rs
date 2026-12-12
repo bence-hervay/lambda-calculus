@@ -16,7 +16,7 @@ use crate::term::{Loaded, Notation};
 /// Reduces the term and writes what was asked for as text: the term the
 /// run arrived at, or with `every` the trace that ends with it, to the
 /// file at `path` or else to the output; then, with `metrics`, what the
-/// run cost, to the output.
+/// run cost, to the error stream, so that the output is the term alone.
 pub(super) fn reduce(
     task: &Task,
     every: Option<Interval>,
@@ -26,42 +26,37 @@ pub(super) fn reduce(
     path: Option<&Path>,
     streams: &mut Streams<'_>,
 ) -> Result<Run, Error> {
-    let (run, shares_output) = match every {
+    let run = match every {
         Some(every) => {
             // A trace is written while the reduction runs.
             let mut destination = Destination::open(path, streams.output)?;
-            let shares_output = destination.is_standard();
             let mut trace =
                 Trace { notation, redex: notation.without_names(), writer: &mut destination };
             let watch = Watch { every, observer: &mut trace };
             let run = task.reduce(&mut loaded.workspace.store, loaded.term, Some(watch))?;
             destination.finish()?;
-            (run, shares_output)
+            run
         }
         None => {
             let run = task.reduce(&mut loaded.workspace.store, loaded.term, None)?;
             // A file is created only once there is something to put in it.
             let written = fits(notation, loaded, &run, streams.error)?;
             let mut destination = Destination::open(path, streams.output)?;
-            let shares_output = destination.is_standard() && written;
             if written {
                 let store = &loaded.workspace.store;
                 notation.write_line(store, run.term, &mut destination)?;
             }
             destination.finish()?;
-            (run, shares_output)
+            run
         }
     };
     if metrics {
-        if shares_output {
-            writeln!(streams.output)?;
-        }
         let mut report = task.record(Value::text(Limit::UNLIMITED));
         report.push("outcome", outcome(&run));
         for (key, value) in run.metrics.record().fields() {
             report.push(key.clone(), value.clone());
         }
-        report.write_text(streams.output, "")?;
+        report.write_text(streams.aside()?, "")?;
     }
     Ok(run)
 }

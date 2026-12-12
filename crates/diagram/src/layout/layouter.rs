@@ -31,6 +31,12 @@ use crate::geometry::{Dimensions, Position};
 /// store, or a clone that has gone its own way), and starts again from
 /// nothing; see [`TermStore::identity`].
 ///
+/// Besides the lines ([`layout`](Self::layout)) and the pixels
+/// ([`draw`](Self::draw)) of a term, a worker makes its
+/// [`picture`](Self::picture) in a format chosen while the program runs,
+/// and shows one term after another on a [`canvas`](Self::canvas) of one
+/// size, so that the frames of a reduction line up.
+///
 /// ```
 /// use lambda_diagram::{Layouter, PixelLimit, Style};
 /// use lambda_term::{Index, TermStore};
@@ -173,6 +179,24 @@ impl Layouter {
         Extent::of(size, store.free_depth(term), self.style)
     }
 
+    /// How large the picture of `term` is, without drawing it: the
+    /// [`extent`](Self::extent) as the size of a picture, at the same cost.
+    ///
+    /// The canvas for the diagrams of several terms is the one that
+    /// [encloses](Dimensions::enclosing) the dimensions of each.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the picture would be larger than a picture can be.
+    pub fn dimensions(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+    ) -> Result<Dimensions, LayoutError> {
+        let extent = self.extent(store, term);
+        Ok(self.measured(store, term, extent)?.dimensions)
+    }
+
     /// Lays out the diagram of `term`.
     ///
     /// The segments are listed in the order described for
@@ -193,7 +217,7 @@ impl Layouter {
         if extent.segments > limit.get() {
             return Err(LayoutError::TooManySegments { term, extent, limit });
         }
-        let measured = self.picture(store, term, extent)?;
+        let measured = self.measured(store, term, extent)?;
         let mut segments =
             reserved(extent.segments).ok_or(LayoutError::OutOfMemory { term, extent })?;
         let ControlFlow::Continue(()) = self.place_measured(store, measured, &mut segments);
@@ -228,7 +252,7 @@ impl Layouter {
         consumer: &mut C,
     ) -> Result<ControlFlow<C::Stop>, LayoutError> {
         let extent = self.extent(store, term);
-        let measured = self.picture(store, term, extent)?;
+        let measured = self.measured(store, term, extent)?;
         Ok(self.place_measured(store, measured, consumer))
     }
 
@@ -252,7 +276,7 @@ impl Layouter {
         limit: PixelLimit,
     ) -> Result<Bitmap, Error> {
         let extent = self.extent(store, term);
-        let measured = self.picture(store, term, extent)?;
+        let measured = self.measured(store, term, extent)?;
         let mut bitmap = Bitmap::new(measured.dimensions, limit)?;
         self.paint(store, measured, &mut bitmap, Position::ORIGIN);
         Ok(bitmap)
@@ -279,14 +303,14 @@ impl Layouter {
         origin: Position,
     ) -> Result<(), Error> {
         let extent = self.extent(store, term);
-        let measured = self.picture(store, term, extent)?;
+        let measured = self.measured(store, term, extent)?;
         canvas.check_fits(measured.dimensions, origin)?;
         self.paint(store, measured, canvas, origin);
         Ok(())
     }
 
     /// Checks that a measured term has a picture.
-    fn picture(
+    fn measured(
         &self,
         store: &TermStore,
         term: TermId,
@@ -294,7 +318,7 @@ impl Layouter {
     ) -> Result<Measured, LayoutError> {
         let style = self.style;
         let dimensions =
-            extent.dimensions(style).ok_or(LayoutError::TooLarge { term, extent, style })?;
+            extent.dimensions_in(style).ok_or(LayoutError::TooLarge { term, extent, style })?;
         Ok(Measured { term, free_depth: store.free_depth(term), extent, dimensions })
     }
 

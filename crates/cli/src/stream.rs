@@ -36,6 +36,21 @@ impl Streams<'_> {
         write_note(self.error, note);
         Ok(())
     }
+
+    /// The error stream, for something about a result that is not the
+    /// result and must not be mixed with it: whoever reads the output
+    /// reads the result alone.
+    ///
+    /// Everything written to the output so far is delivered first, as for
+    /// a [note](Self::note).
+    ///
+    /// # Errors
+    ///
+    /// Fails if the output cannot be delivered.
+    pub fn aside(&mut self) -> Result<&mut dyn Write, Error> {
+        self.output.flush()?;
+        Ok(&mut *self.error)
+    }
 }
 
 /// Writes a note on the error stream of a run.
@@ -76,13 +91,6 @@ impl<'stream> Destination<'stream> {
             }
             _ => Ok(Self::Standard(output)),
         }
-    }
-
-    /// Whether the destination is the output stream of the run, which
-    /// other output of the command then shares.
-    #[must_use]
-    pub const fn is_standard(&self) -> bool {
-        matches!(self, Self::Standard(_))
     }
 
     /// Makes sure everything written has reached the file.
@@ -165,6 +173,23 @@ mod tests {
         }
     }
 
+    /// A stream that writes to two streams, to watch one of them alone
+    /// and both in the order of a terminal.
+    struct Both<First, Second>(First, Second);
+
+    impl<First: Write, Second: Write> Write for Both<First, Second> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.write_all(bytes)?;
+            self.1.write_all(bytes)?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()?;
+            self.1.flush()
+        }
+    }
+
     #[test]
     fn a_note_follows_the_output_it_is_about() {
         let terminal = RefCell::new(Vec::new());
@@ -180,6 +205,21 @@ mod tests {
             "the result\nnote: it is only part of the answer\n",
             "what follows the note is delivered when the run ends"
         );
+    }
+
+    #[test]
+    fn an_aside_follows_the_output_it_is_about_and_stays_out_of_it() {
+        let terminal = RefCell::new(Vec::new());
+        let on_error = RefCell::new(Vec::new());
+        let mut output = Held { held: Vec::new(), delivered: &terminal };
+        let mut error = Both(Immediate(&terminal), Immediate(&on_error));
+        let mut streams =
+            Streams { input: &mut io::empty(), output: &mut output, error: &mut error };
+        streams.output.write_all("the result\n".as_bytes()).unwrap();
+        streams.aside().unwrap().write_all("what it cost\n".as_bytes()).unwrap();
+        streams.output.flush().unwrap();
+        assert_eq!(String::from_utf8(terminal.take()).unwrap(), "the result\nwhat it cost\n");
+        assert_eq!(String::from_utf8(on_error.take()).unwrap(), "what it cost\n");
     }
 
     #[test]
@@ -199,14 +239,15 @@ mod tests {
             Streams { input: &mut io::empty(), output: &mut Closed, error: &mut error };
         let problem = streams.note(format_args!("nobody reads this")).unwrap_err();
         assert!(problem.is_closed_pipe());
+        assert!(streams.aside().is_err_and(|problem| problem.is_closed_pipe()));
         assert!(error.is_empty());
     }
 
     #[test]
     fn a_dash_and_no_path_both_stand_for_the_output_of_the_run() {
         let mut output = Vec::new();
-        assert!(Destination::open(None, &mut output).unwrap().is_standard());
+        assert!(matches!(Destination::open(None, &mut output), Ok(Destination::Standard(_))));
         let dash = Path::new(STANDARD_STREAM);
-        assert!(Destination::open(Some(dash), &mut output).unwrap().is_standard());
+        assert!(matches!(Destination::open(Some(dash), &mut output), Ok(Destination::Standard(_))));
     }
 }

@@ -11,9 +11,12 @@ const TWO_PLAIN_PBM: &str = "P1\n11 9\n\
     00000000000\n10111011111\n00000000000\n10111011101\n10111000001\n\
     10111011111\n10000011111\n10111111111\n10111111111\n";
 
+// The pictures made of characters end every line with its last character
+// that is not a space: they are for people, in terminals and documents.
+
 #[test]
 fn the_picture_goes_to_standard_output_as_half_blocks() {
-    let blocks = "▀█▀▀▀█▀▀▀▀▀\n▀█▀▀▀█▀▀▀█▀\n █   █▀▀▀▀ \n █▀▀▀▀     \n ▀         \n";
+    let blocks = "▀█▀▀▀█▀▀▀▀▀\n▀█▀▀▀█▀▀▀█▀\n █   █▀▀▀▀\n █▀▀▀▀\n ▀\n";
     assert_eq!(output(&["diagram", TWO]), blocks);
     assert_eq!(output(&["diagram", "--format", "blocks", TWO]), blocks);
 }
@@ -22,7 +25,7 @@ fn the_picture_goes_to_standard_output_as_half_blocks() {
 fn ascii_draws_with_underscores_and_bars() {
     assert_eq!(
         output(&["diagram", "--format", "ascii", TWO]),
-        "___________\n_|___|_____\n |   |___| \n |___|     \n |         \n"
+        "___________\n_|___|_____\n |   |___|\n |___|\n |\n"
     );
 }
 
@@ -30,7 +33,7 @@ fn ascii_draws_with_underscores_and_bars() {
 fn the_alternative_style_links_the_nearest_variables() {
     assert_eq!(
         output(&["diagram", "--style", "alternative", TWO]),
-        "▀█▀▀▀█▀▀▀▀▀\n▀█▀▀▀█▀▀▀█▀\n █   █▀▀▀▀ \n ▀▀▀▀▀     \n"
+        "▀█▀▀▀█▀▀▀▀▀\n▀█▀▀▀█▀▀▀█▀\n █   █▀▀▀▀\n ▀▀▀▀▀\n"
     );
     assert_eq!(output(&["diagram", "--style", "standard", TWO]), output(&["diagram", TWO]));
 }
@@ -134,16 +137,40 @@ fn the_two_efforts_of_png_compression_draw_the_same_picture() {
 fn an_option_the_format_cannot_use_is_a_usage_error() {
     assert_eq!(
         usage_error(&["diagram", "--scale", "2", TWO]),
-        "error: --scale is for the formats that have pixels to enlarge, and the format is blocks\n"
+        "error: --scale is not for the format blocks: it is for pbm, plain-pbm, bmp, png, svg\n"
     );
     assert_eq!(
         usage_error(&["diagram", "--format", "ascii", "--polarity", "dark-on-light", TWO]),
-        "error: --polarity is for the formats that have colours, and the format is ascii\n"
+        "error: --polarity is not for the format ascii: \
+         it is for pbm, plain-pbm, bmp, png, svg\n"
     );
     assert_eq!(
         usage_error(&["diagram", "--format", "bmp", "--compression", "fast", TWO]),
-        "error: --compression is for png, and the format is bmp\n"
+        "error: --compression is not for the format bmp: it is for png\n"
     );
+}
+
+#[test]
+fn a_limit_that_would_bound_nothing_is_a_usage_error() {
+    // A picture in svg is made of segments and has no bitmap to bound.
+    assert_eq!(
+        usage_error(&["diagram", "--format", "svg", "--pixel-limit", "1000000", TWO]),
+        "error: --pixel-limit is not for the format svg: \
+         it is for pbm, plain-pbm, bmp, png, blocks, ascii\n"
+    );
+    // Every other picture is made of pixels, and its segments are never listed.
+    for format in ["png", "plain-pbm", "blocks"] {
+        assert_eq!(
+            usage_error(&["diagram", "--format", format, "--segment-limit", "unlimited", TWO]),
+            format!("error: --segment-limit is not for the format {format}: it is for svg\n")
+        );
+    }
+    // The format a file name stands for counts as much as one that is named.
+    let scratch = Scratch::new("diagram-limit-for-nothing");
+    let path = scratch.path("two.svg");
+    let message = usage_error(&["diagram", "-o", &path, "--pixel-limit", "5", TWO]);
+    assert!(message.starts_with("error: --pixel-limit is not for the format svg"), "{message}");
+    assert!(scratch.files("").is_empty(), "nothing is written for a command line that is wrong");
 }
 
 #[test]
@@ -221,16 +248,20 @@ fn the_extent_is_reported_without_drawing() {
         output(&["diagram", "--extent", "--json", "--style", "alternative", TWO]),
         "{\n  \"width\": 11,\n  \"height\": 7,\n  \"segments\": 10\n}\n"
     );
-    // No limit applies to a diagram that is only measured.
-    let unlimited = ["diagram", "--extent", "--pixel-limit", "1", "--segment-limit", "1", TWO];
-    assert_eq!(output(&unlimited), "width     11\nheight    9\nsegments  9\n");
 }
 
 #[test]
 fn the_extent_does_not_mix_with_the_options_of_a_picture() {
     let alone = usage_error(&["diagram", "--json", TWO]);
     assert!(alone.contains("required arguments were not provided:\n  --extent"), "{alone}");
-    for option in [&["--scale", "2"][..], &["--format", "png"], &["--output", "two.png"]] {
+    // Nothing is drawn, so there is nothing for a limit to bound either.
+    for option in [
+        &["--scale", "2"][..],
+        &["--format", "png"],
+        &["--output", "two.png"],
+        &["--pixel-limit", "1"],
+        &["--segment-limit", "unlimited"],
+    ] {
         let arguments: Vec<&str> = ["diagram", "--extent"]
             .into_iter()
             .chain(option.iter().copied())
@@ -243,6 +274,6 @@ fn the_extent_does_not_mix_with_the_options_of_a_picture() {
 
 #[test]
 fn an_open_term_is_drawn_with_its_free_variables() {
-    assert_eq!(output(&["diagram", "--free", "x", "x"]), " ▄ \n ▀ \n");
+    assert_eq!(output(&["diagram", "--free", "x", "x"]), " ▄\n ▀\n");
     assert_eq!(refusal(&["diagram", "x"]), "error: <argument>:1:1: unbound variable `x`\nx\n^\n");
 }

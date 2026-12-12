@@ -2,7 +2,9 @@
 
 use lambda_cli::ExitStatus;
 
-use crate::support::{Scratch, lambda, lambda_reading, output, refusal, usage_error};
+use crate::support::{
+    Scratch, lambda, lambda_reading, output, refusal, usage_error, without_peak_heap,
+};
 
 /// Church two applied to Church two, and the four it reduces to.
 const TWO_TWO: &str = "(λf x. f (f x)) (λf x. f (f x))";
@@ -154,15 +156,22 @@ fn an_unknown_engine_or_strategy_is_answered_with_those_there_are() {
     );
 }
 
+/// The output and the error stream of a run that succeeded.
+fn output_and_metrics(arguments: &[&str]) -> (String, String) {
+    let run = lambda(arguments);
+    assert_eq!(run.status, ExitStatus::Success, "{}", run.error);
+    (run.text().to_owned(), run.error)
+}
+
 #[test]
-fn the_metrics_follow_the_result_after_a_blank_line() {
+fn the_metrics_go_to_standard_error_and_the_output_is_the_term_alone() {
     let by_name =
         ["reduce", "-e", "stepper", "-s", "call-by-name", "--metrics", "(λx y. (λz. z) x) (λa. a)"];
+    let (term, metrics) = output_and_metrics(&by_name);
+    assert_eq!(term, "λa. (λb. b) (λb. b)\n");
     assert_eq!(
-        output(&by_name),
-        "λa. (λb. b) (λb. b)\n\
-         \n\
-         engine         stepper\n\
+        metrics,
+        "engine         stepper\n\
          strategy       call-by-name\n\
          fuel           10000\n\
          outcome        finished\n\
@@ -172,21 +181,20 @@ fn the_metrics_follow_the_result_after_a_blank_line() {
     );
     let specification =
         ["reduce", "-e", "specification", "--metrics", "--fuel", "unlimited", TWO_TWO];
+    let (term, metrics) = output_and_metrics(&specification);
+    assert_eq!(term, FOUR);
     assert_eq!(
-        output(&specification),
-        format!(
-            "{FOUR}\n\
-             engine      specification\n\
-             fuel        unlimited\n\
-             outcome     finished\n\
-             beta steps  6\n"
-        )
+        metrics,
+        "engine      specification\n\
+         fuel        unlimited\n\
+         outcome     finished\n\
+         beta steps  6\n"
     );
+    let (term, metrics) = output_and_metrics(&["reduce", "--metrics", "(λx. x x) (λy. y)"]);
+    assert_eq!(term, "λa. a\n");
     assert_eq!(
-        output(&["reduce", "--metrics", "(λx. x x) (λy. y)"]),
-        "λa. a\n\
-         \n\
-         engine             machine\n\
+        without_peak_heap(&metrics),
+        "engine             machine\n\
          fuel               1000000\n\
          outcome            finished\n\
          beta steps         2\n\
@@ -195,34 +203,63 @@ fn the_metrics_follow_the_result_after_a_blank_line() {
          thunks forced      1\n\
          collections        0\n\
          peak live objects  0\n\
-         peak heap objects  0\n"
+         peak heap objects  …\n"
     );
 }
 
 #[test]
-fn the_metrics_of_a_run_out_of_fuel_say_so() {
+fn the_output_of_a_run_is_the_same_with_and_without_its_metrics() {
+    // What a pipeline reads does not change when the metrics are asked for.
+    for arguments in [
+        &["reduce", TWO_TWO][..],
+        &["reduce", "-e", "stepper", "--trace", TWO_TWO],
+        &["reduce", "--to", "blc", TWO_TWO],
+        &["reduce", "--to", "blc-bytes", TWO_TWO],
+    ] {
+        let plain = lambda(arguments);
+        let with_metrics: Vec<&str> = arguments.iter().copied().chain(["--metrics"]).collect();
+        let measured = lambda(&with_metrics);
+        assert_eq!(measured.status, ExitStatus::Success, "{arguments:?}");
+        assert_eq!(measured.output, plain.output, "{arguments:?}");
+        assert!(measured.error.starts_with("engine "), "{arguments:?}: {}", measured.error);
+        assert_eq!(plain.error, "", "{arguments:?}");
+    }
+}
+
+#[test]
+fn the_metrics_of_a_run_out_of_fuel_say_so_before_the_note() {
     let run = lambda(&["reduce", "-e", "stepper", "--fuel", "4", "--metrics", OMEGA]);
     assert_eq!(run.status, ExitStatus::Unfinished);
+    assert_eq!(run.text(), "(λa. a a) (λa. a a)\n");
     assert_eq!(
-        run.text(),
-        "(λa. a a) (λa. a a)\n\
-         \n\
-         engine         stepper\n\
-         strategy       normal-order\n\
-         fuel           4\n\
-         outcome        out-of-fuel\n\
-         beta steps     4\n\
-         substitutions  8\n\
-         nodes created  0\n"
+        run.error,
+        format!(
+            "engine         stepper\n\
+             strategy       normal-order\n\
+             fuel           4\n\
+             outcome        out-of-fuel\n\
+             beta steps     4\n\
+             substitutions  8\n\
+             nodes created  0\n{}",
+            out_of_fuel(4)
+        )
     );
 }
 
 #[test]
-fn with_a_file_for_the_term_the_metrics_have_the_output_to_themselves() {
+fn with_a_file_for_the_term_the_metrics_still_go_to_standard_error() {
     let scratch = Scratch::new("reduce-to-a-file");
     let path = scratch.path("reduced.txt");
-    let metrics =
-        output(&["reduce", "-e", "specification", "-o", &path, "--metrics", "(λx. x) (λy. y)"]);
+    let (written, metrics) = output_and_metrics(&[
+        "reduce",
+        "-e",
+        "specification",
+        "-o",
+        &path,
+        "--metrics",
+        "(λx. x) (λy. y)",
+    ]);
+    assert_eq!(written, "", "the term is in the file");
     assert_eq!(
         metrics,
         "engine      specification\nfuel        10000\noutcome     finished\nbeta steps  1\n"
@@ -430,12 +467,65 @@ fn the_specification_is_kept_to_small_terms() {
          the other engines have no such bound\n"
     );
     assert_eq!(output(&["reduce", &large]), "λa. a\n");
-    let growing = lambda(&["reduce", "-e", "specification", "(λx. x x x) (λx. x x x)"]);
+}
+
+/// What a run of the specification on `(λx. x x x) (λx. x x x)` says on
+/// the error stream when the term has outgrown it.
+const OUTGROWN: &str = "note: the specification stopped after 283 beta-steps: the next term \
+     has 2001 nodes, and it is run on at most 2000; the reduction is not finished, and the \
+     term written is the one it had reached\n";
+
+#[test]
+fn a_term_that_outgrows_the_specification_is_written_as_far_as_it_was_reduced() {
+    let growing = "(λx. x x x) (λx. x x x)";
+    let run = lambda(&["reduce", "-e", "specification", "--to", "blc", growing]);
+    assert_eq!(run.status, ExitStatus::Unfinished);
+    assert_eq!(run.error, OUTGROWN);
+    // The term written is the one the stepper reaches after as many steps
+    // in the same order: the run is faithful as far as it went.
+    let stepped = lambda(&["reduce", "-e", "stepper", "--fuel", "283", "--to", "blc", growing]);
+    assert_eq!(stepped.status, ExitStatus::Unfinished);
+    assert_eq!(run.text(), stepped.text());
+    assert!(run.text().len() > 1_000, "the term has grown");
+}
+
+#[test]
+fn the_metrics_and_the_document_of_an_outgrown_run_name_its_outcome() {
+    let growing = "(λx. x x x) (λx. x x x)";
+    let run = lambda(&["reduce", "-e", "specification", "--to", "blc", "--metrics", growing]);
+    assert_eq!(run.status, ExitStatus::Unfinished);
     assert_eq!(
-        growing.failed(ExitStatus::Unfinished),
-        "error: the specification stopped after 283 beta-steps: the term has grown to 2001 \
-         nodes, and the specification is run on at most 2000\n"
+        run.error,
+        format!(
+            "engine      specification\nfuel        10000\noutcome     outgrown\n\
+             beta steps  283\n{OUTGROWN}"
+        )
     );
+    let document = lambda(&["reduce", "-e", "specification", "--to", "blc", "--json", growing]);
+    assert_eq!(document.status, ExitStatus::Unfinished);
+    assert_eq!(document.error, OUTGROWN);
+    let text = document.text();
+    assert!(text.contains("\"outcome\": \"outgrown\","), "{text}");
+    assert!(text.contains("\"term\": \"01"), "the term it had reached is in the document");
+    assert!(text.ends_with("\"metrics\": {\n    \"beta_steps\": 283\n  }\n}\n"), "{text}");
+}
+
+#[test]
+fn an_outgrown_term_over_the_limit_of_its_text_is_not_written() {
+    // Within the default limit the term is written in named text too.
+    let growing = "(λx. x x x) (λx. x x x)";
+    let run = lambda(&["reduce", "-e", "specification", growing]);
+    assert_eq!(run.status, ExitStatus::Unfinished);
+    assert!(run.text().starts_with("(λa. a a a) (λa. a a a)"), "{}", run.text());
+    assert_eq!(run.error, OUTGROWN);
+    // Over the limit it is left out and the run is still reported, as for
+    // a run out of fuel.
+    let run = lambda(&["reduce", "-e", "specification", "--text-limit", "200", growing]);
+    assert_eq!(run.status, ExitStatus::Unfinished);
+    assert_eq!(run.text(), "");
+    let unwritten = "note: the term the reduction had reached is not written: the text of the term";
+    assert!(run.error.starts_with(unwritten), "{}", run.error);
+    assert!(run.error.ends_with(&format!("--text-limit sets the limit\n{OUTGROWN}")));
 }
 
 #[test]
@@ -556,14 +646,19 @@ fn json_of_a_refused_result_is_no_document_at_all() {
 
 #[test]
 fn bytes_do_not_mix_with_lines_of_text() {
-    for option in ["--metrics", "--trace", "--json"] {
+    for option in ["--trace", "--json"] {
         assert_eq!(
             usage_error(&["reduce", "--to", "blc-bytes", option, "λx. x"]),
             "error: a term in blc-bytes is bytes and cannot be written among lines of text; \
-             leave out --trace, --metrics and --json, or choose another format\n",
+             leave out --trace and --json, or choose another format\n",
             "{option}"
         );
     }
+    // The metrics go to another stream, so bytes can come with them.
+    let run = lambda(&["reduce", "--to", "blc-bytes", "--metrics", "(λx. x) (λy. y)"]);
+    assert_eq!(run.status, ExitStatus::Success);
+    assert_eq!(run.output, [0b0010_0000]);
+    assert!(run.error.starts_with("engine "), "{}", run.error);
     let to_a_file = usage_error(&["reduce", "--json", "--output", "reduced.json", "λx. x"]);
     assert!(to_a_file.contains("'--json' cannot be used with '--output <PATH>'"), "{to_a_file}");
 }

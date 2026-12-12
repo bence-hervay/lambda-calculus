@@ -13,6 +13,13 @@
 //! original size, and `write_with(picture, options, writer)` takes
 //! [`ExportOptions`].
 //!
+//! # A format chosen while the program runs
+//!
+//! [`PictureFormat`] names every format above. A [`BitmapEncoding`] is one
+//! of those made from a bitmap together with its options, and writes a
+//! bitmap by calling the module of its format. The whole way from a term to
+//! a file in any format, SVG included, is [`render`](crate::render()).
+//!
 //! # Colours
 //!
 //! A bitmap only knows which pixels are lit. The formats that have colours
@@ -37,6 +44,7 @@
 //! asked for.
 
 pub mod bmp;
+mod encoding;
 mod error;
 mod format;
 mod options;
@@ -47,7 +55,8 @@ mod rows;
 pub mod svg;
 pub mod text;
 
+pub use self::encoding::BitmapEncoding;
 pub use self::error::ExportError;
-pub use self::format::{RasterFormat, ScaledDimensions};
+pub use self::format::{PictureFormat, RasterFormat, ScaledDimensions};
 pub use self::options::ExportOptions;
 pub use self::polarity::{Polarity, Shade};

@@ -1,18 +1,20 @@
-//! The raster formats, and what each can hold.
+//! The formats that store pixels, and what each can hold.
 
 use std::fmt;
 
 use lambda_term::option::named_option;
 
-use super::error::ExportError;
+use crate::export::error::ExportError;
 use crate::geometry::{Dimensions, Scale};
 
 /// A file format that stores a picture as pixels.
 ///
-/// The enum names the formats, for a command line or a file dialogue, and
-/// knows what each of them [can hold](Self::check). Writing is done by the
-/// module of the format: [`pbm`](super::pbm), [`bmp`](super::bmp) or
-/// [`png`](super::png).
+/// The enum names the formats and knows what each of them
+/// [can hold](Self::check). Writing is done by the module of the format:
+/// [`pbm`](crate::export::pbm), [`bmp`](crate::export::bmp) or
+/// [`png`](crate::export::png). The raster formats are four of the
+/// [`PictureFormat`](super::PictureFormat)s, which is the enum to offer a
+/// user a choice from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum RasterFormat {
     /// Raw portable bitmap (`P4`): a line of text and the packed bits.
@@ -97,7 +99,7 @@ impl RasterFormat {
     }
 
     /// What the format can hold, for an error message.
-    pub(super) const fn capacity(self) -> &'static str {
+    pub(in crate::export) const fn capacity(self) -> &'static str {
         match self {
             Self::Pbm | Self::PlainPbm => "any number of pixels",
             Self::Bmp => "at most 2147483647 pixels a side and 4294967295 bytes in all",
@@ -112,11 +114,11 @@ const MAXIMUM_SIDE: u64 = i32::MAX as u64;
 
 /// The bytes a BMP file has before its pixels: a file header of 14 bytes, an
 /// information header of 40 and a palette of two colours of 4 bytes each.
-pub(super) const BMP_HEADER_BYTES: u32 = 14 + 40 + 2 * 4;
+pub(in crate::export) const BMP_HEADER_BYTES: u32 = 14 + 40 + 2 * 4;
 
 /// The number of bytes a row of `width` pixels takes in a BMP file: one bit
 /// per pixel, padded to a multiple of four bytes.
-pub(super) const fn bmp_row_bytes(width: u64) -> u64 {
+pub(in crate::export) const fn bmp_row_bytes(width: u64) -> u64 {
     width.div_ceil(32) * 4
 }
 

@@ -6,7 +6,7 @@ use lambda_term::TermStore;
 use lambda_term::option::named_option;
 
 use super::suite::Suite;
-use crate::engine::{Engine, EngineArguments, Outcome, Task};
+use crate::engine::{Ending, Engine, EngineArguments, Task};
 use crate::error::Error;
 use crate::help::{with_default, wrap};
 use crate::limit::Limit;
@@ -243,19 +243,22 @@ fn judge(case: &Case, tasks: &Tasks) -> Result<(Verdict, Option<u64>), Error> {
         // The specification is run within bounds: a case outside them is
         // one it does not get to the end of.
         Err(Error::SpecificationRefused { .. }) => return Ok((Verdict::Unfinished, None)),
-        Err(Error::SpecificationOutgrown { beta_steps, .. }) => {
-            return Ok((Verdict::Unfinished, Some(beta_steps)));
-        }
         Err(error) => return Err(error),
     };
-    let verdict = match (expectation, run.outcome) {
-        (Expectation::NormalForm(expected), Outcome::Finished) if run.term == expected => {
+    let verdict = match (expectation, run.ending) {
+        (Expectation::NormalForm(expected), Ending::Finished) if run.term == expected => {
             Verdict::Passed
         }
-        (Expectation::NormalForm(_), Outcome::Finished) => Verdict::Failed,
-        (Expectation::NormalForm(_), Outcome::OutOfFuel) => Verdict::Unfinished,
-        (Expectation::Diverges, Outcome::OutOfFuel) => Verdict::Passed,
-        (Expectation::Diverges, Outcome::Finished) => Verdict::Failed,
+        (Expectation::NormalForm(_), Ending::Finished) => Verdict::Failed,
+        (Expectation::NormalForm(_), Ending::OutOfFuel) => Verdict::Unfinished,
+        (Expectation::Diverges, Ending::OutOfFuel) => Verdict::Passed,
+        (Expectation::Diverges, Ending::Finished) => Verdict::Failed,
+        // A term that grows out of the specification's bounds was not seen
+        // to the end either way: neither its normal form nor the end of
+        // the fuel that stands for divergence.
+        (Expectation::NormalForm(_) | Expectation::Diverges, Ending::Outgrown { .. }) => {
+            Verdict::Unfinished
+        }
     };
     Ok((verdict, Some(run.metrics.beta_steps())))
 }
@@ -265,7 +268,7 @@ mod tests {
     use lambda_corpus::text;
 
     use super::*;
-    use crate::engine::{Selection, fuel};
+    use crate::engine::{Fuel, Selection, fuel};
 
     fn tasks(selection: Selection) -> Tasks {
         Tasks {
@@ -304,6 +307,30 @@ mod tests {
                       term (λm n. n m) (λf x. f (f (f x))) (λf x. f (f (f (f (f x)))))\n\
                       normal λx. x\n";
         assert_eq!(verdict(source, Selection::Machine).0, Verdict::Unfinished);
+    }
+
+    #[test]
+    fn a_case_that_outgrows_the_specification_is_unfinished_whatever_was_expected() {
+        // The term gains a copy of the function at every step and passes
+        // the size the specification is run on after 283 of them: neither
+        // a normal form nor the end of the fuel was seen.
+        let grows = Tasks {
+            normal_form: Task { selection: Selection::Specification, fuel: Fuel::UNLIMITED },
+            divergence: Task { selection: Selection::Specification, fuel: Fuel::UNLIMITED },
+        };
+        for expectation in ["normal λx. x", "diverges"] {
+            let source = format!("case growing\nterm (λx. x x x) (λx. x x x)\n{expectation}\n");
+            let cases = text::read(&source).unwrap();
+            let [case] = cases.as_slice() else { panic!("one case, not {}", cases.len()) };
+            assert_eq!(
+                judge(case, &grows).unwrap(),
+                (Verdict::Unfinished, Some(283)),
+                "{expectation}"
+            );
+        }
+        // With the fuel of a divergence test it is seen to run that long.
+        let source = "case growing\nterm (λx. x x x) (λx. x x x)\ndiverges\n";
+        assert_eq!(verdict(source, Selection::Specification), (Verdict::Passed, Some(50)));
     }
 
     #[test]

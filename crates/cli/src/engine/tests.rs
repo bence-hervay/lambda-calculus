@@ -95,8 +95,6 @@ fn fuel_and_limits_convert_both_ways() {
     assert_eq!(fuel(Limit::Unlimited), Fuel::UNLIMITED);
     assert_eq!(fuel_limit(Fuel::steps(7)), Limit::AtMost(7));
     assert_eq!(fuel_limit(Fuel::UNLIMITED), Limit::Unlimited);
-    assert_eq!(outcome_name(Outcome::Finished), "finished");
-    assert_eq!(outcome_name(Outcome::OutOfFuel), "out-of-fuel");
     let machine = Task::new(Selection::Machine, None);
     assert_eq!(machine.fuel, Engine::Machine.default_fuel());
     assert_eq!(Task::new(Selection::Machine, Some(Limit::AtMost(3))).fuel, Fuel::steps(3));
@@ -130,7 +128,7 @@ fn every_engine_that_normalises_arrives_at_the_normal_form() {
         let term = parse(&mut store, TWO_TWO);
         let expected = parse(&mut store, FOUR);
         let run = task(selection, 1_000).reduce(&mut store, term, None).unwrap();
-        assert_eq!(run.outcome, Outcome::Finished, "{selection}");
+        assert_eq!(run.ending, Ending::Finished, "{selection}");
         assert_eq!(run.term, expected, "{selection}");
         assert!(run.metrics.beta_steps() > 0, "{selection}");
         assert_eq!(
@@ -150,7 +148,7 @@ fn the_weak_strategies_stop_at_a_lambda() {
         let term = parse(&mut store, "(λx y. (λz. z) x) (λa. a)");
         let weak = parse(&mut store, "λy. (λz. z) (λa. a)");
         let run = task(selection, 1_000).reduce(&mut store, term, None).unwrap();
-        assert_eq!((run.outcome, run.term), (Outcome::Finished, weak), "{selection}");
+        assert_eq!((run.ending, run.term), (Ending::Finished, weak), "{selection}");
     }
 }
 
@@ -160,7 +158,7 @@ fn every_engine_stops_when_the_fuel_is_used_up() {
         let mut store = TermStore::new();
         let term = parse(&mut store, OMEGA);
         let run = task(selection, 25).reduce(&mut store, term, None).unwrap();
-        assert_eq!(run.outcome, Outcome::OutOfFuel, "{selection}");
+        assert_eq!(run.ending, Ending::OutOfFuel, "{selection}");
         assert_eq!(run.metrics.beta_steps(), 25, "{selection}");
         // Omega reduces to itself.
         assert_eq!(run.term, term, "{selection}");
@@ -175,9 +173,9 @@ fn fuel_that_is_exactly_enough_finishes_and_one_step_less_does_not() {
         let needed = task(selection, 1_000).reduce(&mut store, term, None).unwrap().metrics;
         let needed = needed.beta_steps();
         let exact = task(selection, needed).reduce(&mut store, term, None).unwrap();
-        assert_eq!(exact.outcome, Outcome::Finished, "{selection}");
+        assert_eq!(exact.ending, Ending::Finished, "{selection}");
         let short = task(selection, needed - 1).reduce(&mut store, term, None).unwrap();
-        assert_eq!(short.outcome, Outcome::OutOfFuel, "{selection}");
+        assert_eq!(short.ending, Ending::OutOfFuel, "{selection}");
         assert_eq!(short.metrics.beta_steps(), needed - 1, "{selection}");
     }
 }
@@ -188,10 +186,10 @@ fn no_fuel_at_all_finishes_only_a_term_with_nothing_to_do() {
         let mut store = TermStore::new();
         let normal = parse(&mut store, "λx. x");
         let run = task(selection, 0).reduce(&mut store, normal, None).unwrap();
-        assert_eq!((run.outcome, run.term), (Outcome::Finished, normal), "{selection}");
+        assert_eq!((run.ending, run.term), (Ending::Finished, normal), "{selection}");
         let redex = parse(&mut store, "(λx. x) (λx. x)");
         let run = task(selection, 0).reduce(&mut store, redex, None).unwrap();
-        assert_eq!((run.outcome, run.term), (Outcome::OutOfFuel, redex), "{selection}");
+        assert_eq!((run.ending, run.term), (Ending::OutOfFuel, redex), "{selection}");
         assert_eq!(run.metrics.beta_steps(), 0, "{selection}");
     }
 }
@@ -205,7 +203,7 @@ fn a_watched_run_sees_the_start_every_interval_and_the_end() {
         let total = unwatched.metrics.beta_steps();
 
         let (_, run, seen) = watched(selection, TWO_TWO, 1_000, 1);
-        assert_eq!(run.outcome, Outcome::Finished, "{selection}");
+        assert_eq!(run.ending, Ending::Finished, "{selection}");
         assert_eq!(run.metrics.beta_steps(), total, "{selection}: watching changes no count");
         let counts: Vec<u64> = seen.iter().map(|observation| observation.beta_steps).collect();
         assert_eq!(counts, (0..=total).collect::<Vec<_>>(), "{selection}");
@@ -257,7 +255,7 @@ fn only_the_stepper_at_every_step_knows_the_redex() {
 fn a_watched_run_out_of_fuel_ends_on_the_term_it_reached() {
     for selection in Selection::all() {
         let (_, run, seen) = watched(selection, OMEGA, 10, 4);
-        assert_eq!(run.outcome, Outcome::OutOfFuel, "{selection}");
+        assert_eq!(run.ending, Ending::OutOfFuel, "{selection}");
         assert_eq!(run.metrics.beta_steps(), 10, "{selection}");
         let counts: Vec<u64> = seen.iter().map(|observation| observation.beta_steps).collect();
         assert_eq!(counts, [0, 4, 8, 10], "{selection}");
@@ -305,26 +303,37 @@ fn the_specification_refuses_a_term_that_is_too_large_for_it() {
     );
     // The other engines take it.
     let run = task(Selection::Machine, 10_000).reduce(&mut store, term, None).unwrap();
-    assert_eq!((run.outcome, run.term), (Outcome::Finished, identity));
+    assert_eq!((run.ending, run.term), (Ending::Finished, identity));
 }
 
 #[test]
-fn the_specification_gives_up_on_a_term_that_outgrows_it() {
+fn the_specification_stops_at_the_last_term_within_its_bound_when_the_term_outgrows_it() {
     // (λx. x x x) (λx. x x x) gains a copy of the function at every step.
     let mut store = TermStore::new();
     let term = parse(&mut store, "(λx. x x x) (λx. x x x)");
-    let error = task(Selection::Specification, 100_000).reduce(&mut store, term, None).unwrap_err();
-    assert_eq!(error.status(), ExitStatus::Unfinished);
-    let Error::SpecificationOutgrown { beta_steps, nodes, limit } = error else {
-        panic!("{error}");
+    let run = task(Selection::Specification, 100_000).reduce(&mut store, term, None).unwrap();
+    let Ending::Outgrown { nodes, limit } = run.ending else {
+        panic!("{:?}", run.ending);
     };
     assert_eq!(limit, 2_000);
     assert!(nodes > limit);
+    let beta_steps = run.metrics.beta_steps();
     assert!(beta_steps > 0 && beta_steps < 1_000, "{beta_steps}");
-    // The stepper has no such bound and runs out of fuel instead.
+    // The term it stopped at is within the bound, and it is the term the
+    // stepper reaches in normal order after as many steps: the run is
+    // faithful as far as it went.
+    assert!(lambda_term::analysis::measure(&store, run.term).tree_nodes <= limit);
     let stepper = Selection::Stepper(Strategy::NormalOrder);
-    let run = task(stepper, beta_steps + 5).reduce(&mut store, term, None).unwrap();
-    assert_eq!(run.outcome, Outcome::OutOfFuel);
+    let stepped = task(stepper, beta_steps).reduce(&mut store, term, None).unwrap();
+    assert_eq!((stepped.ending, stepped.term), (Ending::OutOfFuel, run.term));
+}
+
+#[test]
+fn a_watcher_of_the_specification_sees_the_term_it_stopped_at_last() {
+    let (_, run, seen) = watched(Selection::Specification, "(λx. x x x) (λx. x x x)", 100_000, 50);
+    assert!(matches!(run.ending, Ending::Outgrown { .. }));
+    let last = seen.last().expect("the run was watched");
+    assert_eq!((last.beta_steps, last.term), (run.metrics.beta_steps(), run.term));
 }
 
 #[test]
@@ -336,5 +345,5 @@ fn the_specification_takes_a_term_as_deep_as_its_limit_allows() {
         term = store.abs(term);
     }
     let run = task(Selection::Specification, 10).reduce(&mut store, term, None).unwrap();
-    assert_eq!((run.outcome, run.term), (Outcome::Finished, term));
+    assert_eq!((run.ending, run.term), (Ending::Finished, term));
 }

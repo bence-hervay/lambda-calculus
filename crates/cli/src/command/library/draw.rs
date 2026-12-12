@@ -8,7 +8,7 @@ use super::component;
 use crate::command::diagram;
 use crate::error::Error;
 use crate::help::wrap;
-use crate::picture::PictureArguments;
+use crate::picture::{Layouter, PictureArguments};
 use crate::status::ExitStatus;
 use crate::stream::Streams;
 
@@ -54,8 +54,10 @@ pub struct Arguments {
 /// limit or a file format allows, or if the picture cannot be written.
 pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
     let output = arguments.output.as_deref();
-    let mut painter = diagram::painter(&arguments.picture, output)?;
+    // What is wrong with the options is said before the library is built.
+    let rendering = arguments.picture.rendering_for(output)?;
     let (store, term) = component(&arguments.name)?;
-    diagram::draw(&mut painter, &store, term, output, streams)?;
+    let mut layouter = Layouter::new(arguments.picture.style);
+    diagram::draw(&mut layouter, &store, term, rendering, output, streams)?;
     Ok(ExitStatus::Success)
 }

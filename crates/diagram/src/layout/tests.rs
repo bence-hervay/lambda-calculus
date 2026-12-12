@@ -4,7 +4,7 @@ use std::ops::ControlFlow;
 
 use lambda_term::analysis::measure as measure_term;
 use lambda_term::operations::Instantiator;
-use lambda_term::testing::trees;
+use lambda_term::testing::{doubled, trees};
 use lambda_term::{Depth, Index, Node, TermId, TermStore};
 use proptest::prelude::*;
 
@@ -58,14 +58,40 @@ fn example() -> Example {
     Example { store, outer, inner, one, zero, one_zero, whole_body }
 }
 
-/// A term whose tree has 2^`doublings` variables and whose graph has
-/// `doublings + 2` nodes: `λ. t` with `t = 0` doubled by `t ↦ t t`.
-fn doubled(store: &mut TermStore, doublings: u32) -> TermId {
-    let mut term = store.var(Index::ZERO);
-    for _ in 0..doublings {
-        term = store.app(term, term);
+proptest! {
+    #[test]
+    fn the_dimensions_of_a_term_are_those_of_its_diagram_and_cost_no_placing(
+        tree in trees(40, 2),
+        alternative in any::<bool>(),
+    ) {
+        let mut store = TermStore::new();
+        let term = store.insert_tree(&tree);
+        let style = style_of(alternative);
+        let mut layouter = Layouter::new(style);
+        let dimensions = layouter.dimensions(&store, term).unwrap();
+        let measured = layouter.metrics();
+        prop_assert_eq!((measured.nodes_placed, measured.segments_emitted), (0, 0));
+        prop_assert_eq!(Ok(dimensions), layouter.extent(&store, term).dimensions());
+        // Asking again costs nothing.
+        prop_assert_eq!(layouter.dimensions(&store, term), Ok(dimensions));
+        prop_assert_eq!(layouter.metrics(), measured);
+        let diagram = layouter.layout(&store, term, SegmentLimit::DEFAULT).unwrap();
+        prop_assert_eq!(diagram.dimensions(), dimensions);
     }
-    store.abs(term)
+}
+
+#[test]
+fn a_term_without_a_picture_has_no_dimensions() {
+    let mut store = TermStore::new();
+    let term = doubled(&mut store, 40);
+    for style in Style::ALL {
+        let mut layouter = Layouter::new(style);
+        let extent = layouter.extent(&store, term);
+        assert_eq!(
+            layouter.dimensions(&store, term),
+            Err(LayoutError::TooLarge { term, extent, style })
+        );
+    }
 }
 
 #[test]
@@ -180,7 +206,7 @@ fn a_diagram_over_the_segment_limit_is_refused_with_the_size_asked_for() {
     let nine = LayoutOptions { style: Style::Standard, limit: SegmentLimit::segments(9) };
     assert_eq!(
         layout_with(&store, outer, nine).unwrap_err().to_string(),
-        format!("the diagram of term {outer:?} consists of 10 segments, more than the limit of 9")
+        "the diagram consists of 10 segments, more than the limit of 9"
     );
 }
 
@@ -232,10 +258,8 @@ fn a_count_beyond_sixty_four_bits_is_reported_saturated() {
         assert_eq!(layouter.metrics().nodes_placed, 0);
         assert_eq!(
             error.to_string(),
-            format!(
-                "the diagram of term {term:?} consists of at least 18446744073709551615 \
-                 segments, more than the limit of 4194304"
-            )
+            "the diagram consists of at least 18446744073709551615 segments, \
+             more than the limit of 4194304"
         );
         // No limit on segments lets such a diagram through either.
         let unlimited = layouter.layout(&store, term, SegmentLimit::UNLIMITED).unwrap_err();
@@ -268,11 +292,8 @@ fn a_diagram_wider_than_the_coordinate_range_is_refused_with_its_size() {
     let unlimited = LayoutOptions { style: Style::Standard, limit: SegmentLimit::UNLIMITED };
     assert_eq!(
         layout_with(&store, too_wide, unlimited).unwrap_err().to_string(),
-        format!(
-            "the diagram of term {too_wide:?} is 8589934591 pixels wide and 65 pixels high; \
-             the largest diagram of the standard style is 4294967295 pixels wide and \
-             4294967295 pixels high"
-        )
+        "the diagram is 8589934591 pixels wide and 65 pixels high; the largest diagram of \
+         the standard style is 4294967295 pixels wide and 4294967295 pixels high"
     );
 }
 
@@ -330,11 +351,8 @@ fn a_diagram_deeper_than_binders_nest_is_refused_with_its_size() {
     let alternative = layout_with(&store, too_deep, styled(Style::Alternative)).unwrap_err();
     assert_eq!(
         alternative.to_string(),
-        format!(
-            "the diagram of term {too_deep:?} is 7 pixels wide and 4294967295 pixels high; \
-             the largest diagram of the alternative style is 4294967295 pixels wide and \
-             4294967293 pixels high"
-        )
+        "the diagram is 7 pixels wide and 4294967295 pixels high; the largest diagram of \
+         the alternative style is 4294967295 pixels wide and 4294967293 pixels high"
     );
 }
 

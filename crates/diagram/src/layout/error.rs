@@ -14,6 +14,11 @@ use crate::diagram::Style;
 /// The extent is computed from the term as a graph, so a refusal is quick
 /// even when the diagram would be astronomically large, and nothing large
 /// has been allocated when it is returned.
+///
+/// The message says how large the diagram is and what the limit is. It
+/// does not say which term was refused: a handle means nothing to whoever
+/// reads the message, and whoever lays out several terms has
+/// [`term`](Self::term) to tell them apart.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LayoutError {
     /// The diagram would consist of more segments than the
@@ -74,17 +79,16 @@ impl LayoutError {
 impl fmt::Display for LayoutError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::TooManySegments { term, extent, limit } => write!(
+            Self::TooManySegments { extent, limit, .. } => write!(
                 formatter,
-                "the diagram of term {term:?} consists of {} segments, \
-                 more than the limit of {limit}",
+                "the diagram consists of {} segments, more than the limit of {limit}",
                 AtLeast(extent.segments)
             ),
-            Self::TooLarge { term, extent, style } => {
+            Self::TooLarge { extent, style, .. } => {
                 let largest = largest_dimensions(style);
                 write!(
                     formatter,
-                    "the diagram of term {term:?} is {} pixels wide and {} pixels high; \
+                    "the diagram is {} pixels wide and {} pixels high; \
                      the largest diagram of the {style} style is {} pixels wide and {} pixels high",
                     AtLeast(extent.width),
                     extent.height,
@@ -92,10 +96,9 @@ impl fmt::Display for LayoutError {
                     largest.height
                 )
             }
-            Self::OutOfMemory { term, extent } => write!(
+            Self::OutOfMemory { extent, .. } => write!(
                 formatter,
-                "the diagram of term {term:?} consists of {} segments, \
-                 more than there is memory for",
+                "the diagram consists of {} segments, more than there is memory for",
                 AtLeast(extent.segments)
             ),
         }
@@ -111,7 +114,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_refusal_names_the_term_and_says_what_was_asked_for() {
+    fn every_refusal_keeps_the_term_and_says_what_was_asked_for_and_the_limit() {
         let term = TermStore::new().var(Index::ZERO);
         let extent = Extent { width: 11, height: 9, segments: 10 };
 
@@ -119,14 +122,14 @@ mod tests {
         assert_eq!((error.term(), error.extent()), (term, extent));
         assert_eq!(
             error.to_string(),
-            "the diagram of term #1 consists of 10 segments, more than the limit of 9"
+            "the diagram consists of 10 segments, more than the limit of 9"
         );
 
         let error = LayoutError::OutOfMemory { term, extent };
         assert_eq!((error.term(), error.extent()), (term, extent));
         assert_eq!(
             error.to_string(),
-            "the diagram of term #1 consists of 10 segments, more than there is memory for"
+            "the diagram consists of 10 segments, more than there is memory for"
         );
 
         let extent = Extent { width: 7, height: (1 << 32) - 1, segments: 5 };
@@ -134,9 +137,28 @@ mod tests {
         assert_eq!((error.term(), error.extent()), (term, extent));
         assert_eq!(
             error.to_string(),
-            "the diagram of term #1 is 7 pixels wide and 4294967295 pixels high; the largest \
-             diagram of the alternative style is 4294967295 pixels wide and 4294967293 pixels high"
+            "the diagram is 7 pixels wide and 4294967295 pixels high; the largest diagram \
+             of the alternative style is 4294967295 pixels wide and 4294967293 pixels high"
         );
+    }
+
+    #[test]
+    fn no_message_names_a_handle_of_the_store() {
+        // A handle prints as `#` and a number; a reader of the message has
+        // no store to look it up in.
+        let mut store = TermStore::new();
+        let term = (0..40).fold(store.var(Index::ZERO), |term, _| store.app(term, term));
+        let extent = Extent { width: 11, height: 9, segments: 10 };
+        for error in [
+            LayoutError::TooManySegments { term, extent, limit: SegmentLimit::segments(9) },
+            LayoutError::TooLarge { term, extent, style: Style::Standard },
+            LayoutError::OutOfMemory { term, extent },
+        ] {
+            let message = error.to_string();
+            assert!(!message.contains('#'), "{message}");
+            assert!(!message.contains(&format!("{term:?}")), "{message}");
+            assert_eq!(error.term(), term, "the term is kept for whoever asks");
+        }
     }
 
     #[test]
@@ -146,14 +168,14 @@ mod tests {
         let error = LayoutError::TooManySegments { term, extent, limit: SegmentLimit::DEFAULT };
         assert_eq!(
             error.to_string(),
-            "the diagram of term #1 consists of at least 18446744073709551615 segments, \
+            "the diagram consists of at least 18446744073709551615 segments, \
              more than the limit of 4194304"
         );
         let error = LayoutError::TooLarge { term, extent, style: Style::Standard };
         assert_eq!(
             error.to_string(),
-            "the diagram of term #1 is at least 18446744073709551615 pixels wide and 401 pixels \
-             high; the largest diagram of the standard style is 4294967295 pixels wide and \
+            "the diagram is at least 18446744073709551615 pixels wide and 401 pixels high; \
+             the largest diagram of the standard style is 4294967295 pixels wide and \
              4294967295 pixels high"
         );
     }

@@ -7,7 +7,7 @@ use lambda_term::{TermId, TermStore};
 
 use crate::error::Error;
 use crate::help::wrap;
-use crate::picture::{Extent, Painter, PictureArguments};
+use crate::picture::{Extent, Layouter, PictureArguments, Rendering};
 use crate::report::{JsonWriter, Record, Value};
 use crate::status::ExitStatus;
 use crate::stream::{Destination, Streams};
@@ -22,7 +22,9 @@ pub fn description() -> String {
          from the line of its binder, and an application a link between two variables. \
          The picture goes to standard output as half blocks, which a terminal shows, or \
          to a file (--output) in the format its name ends with: .png, .bmp, .pbm, .svg \
-         or .txt. --format names any format for either.\n\n\
+         or .txt. --format names any format for either. An option that the format has \
+         no use for is refused: a scale for a picture made of characters, a limit on \
+         pixels for a picture made of lines.\n\n\
          A term is stored as a graph, and its diagram can be far larger than the term \
          that was typed. --extent says how large it is without drawing it, at a cost \
          that does not depend on the answer.",
@@ -54,7 +56,15 @@ pub struct Arguments {
     /// Draw nothing: report the width, the height and the number of segments of the diagram
     #[arg(
         long,
-        conflicts_with_all = ["output", "format", "polarity", "scale", "compression"],
+        conflicts_with_all = [
+            "output",
+            "format",
+            "polarity",
+            "scale",
+            "compression",
+            "pixel_limit",
+            "segment_limit",
+        ],
         help_heading = "Output"
     )]
     pub extent: bool,
@@ -71,13 +81,10 @@ pub struct Arguments {
 /// Fails if the term cannot be read, if its diagram is larger than a
 /// limit or a file format allows, or if the picture cannot be written.
 pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
-    let output = arguments.output.as_deref();
-    // What is wrong with the options is said before anything is read.
-    let mut painter = painter(&arguments.picture, output)?;
-    let loaded = arguments.input.load(streams.input)?;
-    let store = &loaded.workspace.store;
+    let mut layouter = Layouter::new(arguments.picture.style);
     if arguments.extent {
-        let record = extent_record(painter.extent(store, loaded.term));
+        let loaded = arguments.input.load(streams.input)?;
+        let record = extent_record(layouter.extent(&loaded.workspace.store, loaded.term));
         if arguments.json {
             record.write_json(&mut JsonWriter::new(&mut *streams.output))?;
         } else {
@@ -85,24 +92,16 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
         }
         return Ok(ExitStatus::Success);
     }
-    draw(&mut painter, store, loaded.term, output, streams)?;
+    let output = arguments.output.as_deref();
+    // What is wrong with the options is said before anything is read.
+    let rendering = arguments.picture.rendering_for(output)?;
+    let loaded = arguments.input.load(streams.input)?;
+    draw(&mut layouter, &loaded.workspace.store, loaded.term, rendering, output, streams)?;
     Ok(ExitStatus::Success)
 }
 
-/// A painter of pictures as `arguments` describe them, in the format
-/// they name or else the one the name of the file at `output` suggests.
-///
-/// # Errors
-///
-/// Fails if nothing says which format to write, or if an option is given
-/// that the format has no use for.
-pub fn painter(arguments: &PictureArguments, output: Option<&Path>) -> Result<Painter, Error> {
-    let format = arguments.format_for(output)?;
-    Ok(Painter::new(arguments.style, arguments.rendering(format)?))
-}
-
-/// Draws `term` and writes the picture to the file at `output`, or to the
-/// output stream if there is none.
+/// Makes the picture of `term` as `rendering` says and writes it to the
+/// file at `output`, or to the output stream if there is none.
 ///
 /// # Errors
 ///
@@ -110,13 +109,15 @@ pub fn painter(arguments: &PictureArguments, output: Option<&Path>) -> Result<Pa
 /// limit or the file format allows, and fails if the picture cannot be
 /// written.
 pub fn draw(
-    painter: &mut Painter,
+    layouter: &mut Layouter,
     store: &TermStore,
     term: TermId,
+    rendering: Rendering,
     output: Option<&Path>,
     streams: &mut Streams<'_>,
 ) -> Result<(), Error> {
-    let picture = painter.draw(store, term)?;
+    // A picture there is, and then a file for it.
+    let picture = layouter.picture(store, term, rendering)?;
     let mut destination = Destination::open(output, streams.output)?;
     picture.write(&mut destination)?;
     destination.finish()

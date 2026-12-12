@@ -207,19 +207,9 @@ impl CharacterGrid {
 
 #[cfg(test)]
 mod tests {
+    use lambda_term::testing::{abs, app, var};
+
     use super::*;
-
-    fn var(index: u32) -> TermTree {
-        TermTree::var(index)
-    }
-
-    fn abs(body: TermTree) -> TermTree {
-        TermTree::abs(body)
-    }
-
-    fn app(function: TermTree, argument: TermTree) -> TermTree {
-        TermTree::app(function, argument)
-    }
 
     fn text(tree: &TermTree, style: Style) -> Vec<String> {
         draw(tree, style).to_text().lines().map(str::to_owned).collect()

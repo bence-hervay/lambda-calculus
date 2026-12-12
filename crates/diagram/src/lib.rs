@@ -28,11 +28,13 @@
 //! | [`layout()`]                     | [`Diagram`] | the lines, as a list of typed [`Segment`]s   |
 //! | [`Diagram::bitmap`]              | [`Bitmap`]  | the same bitmap, from the list               |
 //! | [`export`]                       | files       | PBM, BMP, PNG, SVG and text                  |
+//! | [`render()`]                     | a file      | all of the above in one call, in a [`PictureFormat`] chosen while the program runs |
 //!
 //! [`draw()`] is the short way to a picture; [`layout()`] is for whoever
 //! wants to know which line stands for which node, or wants vector
-//! graphics. A [`Layouter`] does either for many terms of one store, such
-//! as the frames of a reduction, and remembers what the terms share.
+//! graphics. [`render()`] is for whoever is told the format by a user. A
+//! [`Layouter`] does any of them for many terms of one store, such as the
+//! frames of a reduction, and remembers what the terms share.
 //! [`specification`] holds the definition all of it is tested against.
 //!
 //! # Example
@@ -136,24 +138,32 @@
 //!
 //! # Options with names
 //!
-//! The choices a command line would offer, [`Style`], [`Polarity`],
-//! [`RasterFormat`], [`png::Compression`](export::png::Compression) and,
-//! for the classes of an SVG file, [`Role`], are
+//! The choices a command line would offer, [`Style`], [`PictureFormat`],
+//! [`Polarity`], [`png::Compression`](export::png::Compression) and, for
+//! the classes of an SVG file, [`Role`], are
 //! [named options](lambda_term::option): each has `ALL`, `NAMES`, `name()`,
 //! and prints and parses its names, with
 //! [`UnknownName`](lambda_term::option::UnknownName) for a name it does not
-//! have.
+//! have. So is [`RasterFormat`], the four picture formats that store
+//! pixels, which knows what each of them can hold.
 //!
 //! ```
-//! use lambda_diagram::{RasterFormat, Style};
+//! use lambda_diagram::{PictureFormat, Style};
 //!
 //! assert_eq!("alternative".parse(), Ok(Style::Alternative));
-//! assert_eq!(RasterFormat::NAMES, ["pbm", "plain-pbm", "bmp", "png"]);
 //! assert_eq!(
-//!     "gif".parse::<RasterFormat>().unwrap_err().to_string(),
-//!     "unknown raster format \"gif\": expected pbm, plain-pbm, bmp or png"
+//!     PictureFormat::NAMES,
+//!     ["pbm", "plain-pbm", "bmp", "png", "svg", "blocks", "ascii"]
+//! );
+//! assert_eq!(
+//!     "gif".parse::<PictureFormat>().unwrap_err().to_string(),
+//!     "unknown picture format \"gif\": expected pbm, plain-pbm, bmp, png, svg, blocks or ascii"
 //! );
 //! ```
+//!
+//! A format with the options and the limit it takes is a [`Rendering`]:
+//! what a program builds from the choices of its user and hands to
+//! [`render_with`] or to a [`Layouter`].
 //!
 //! # Size and cost
 //!
@@ -163,7 +173,8 @@
 //! exponentially smaller than their trees, so the size of a diagram is
 //! worked out on the graph, as an [`Extent`], and checked against a
 //! [`SegmentLimit`] or a [`PixelLimit`] before anything is built. A refusal
-//! is an error that says how large the diagram would have been.
+//! is an error that says how large the diagram would have been and what
+//! the limit is.
 //!
 //! Every stage is linear in what it reads or writes, and none hashes:
 //!
@@ -186,6 +197,7 @@ mod error;
 pub mod export;
 pub mod geometry;
 mod layout;
+mod render;
 pub mod specification;
 #[cfg(test)]
 mod testing;
@@ -193,9 +205,12 @@ mod testing;
 pub use bitmap::{Bitmap, BitmapError, Pixel, PixelLimit};
 pub use diagram::{Diagram, Role, Segment, SegmentConsumer, Style};
 pub use error::Error;
-pub use export::{ExportError, ExportOptions, Polarity, RasterFormat};
+pub use export::{
+    BitmapEncoding, ExportError, ExportOptions, PictureFormat, Polarity, RasterFormat,
+};
 pub use geometry::{Column, Dimensions, Height, Line, Orientation, Position, Row, Scale, Width};
 pub use layout::{
-    DrawOptions, Extent, LayoutError, LayoutMetrics, LayoutOptions, Layouter, SegmentLimit, draw,
-    draw_with, layout, layout_with,
+    DrawOptions, Extent, LayoutError, LayoutMetrics, LayoutOptions, Layouter, PictureTooLarge,
+    SegmentLimit, draw, draw_with, layout, layout_with,
 };
+pub use render::{Picture, RenderOptions, Rendering, render, render_with};

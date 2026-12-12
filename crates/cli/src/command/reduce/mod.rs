@@ -13,7 +13,7 @@ use std::io::Write;
 
 use clap::Args;
 
-use crate::engine::{Engine, EngineArguments, Interval, Outcome, Run, Task, outcome_name};
+use crate::engine::{Ending, Engine, EngineArguments, Interval, Run, Task};
 use crate::error::Error;
 use crate::help::{with_default, wrap};
 use crate::limit::Limit;
@@ -32,11 +32,16 @@ pub fn description() -> String {
          redex at a time in the order of a strategy, and the specification is the \
          textbook definition, for small terms. Reduction need not end, so every run \
          has fuel, a number of beta-steps. A run that uses it up writes the term it \
-         has reached, says so on standard error and exits with status 3.\n\n\
+         has reached, says so on standard error and exits with status 3; so does a run \
+         of the specification whose term grows larger than the specification is run \
+         on.\n\n\
          With --trace every term on the way is written on a line of its own, after the \
          number of beta-steps that led to it. The stepper also says which redex it \
          contracts next; a redex that uses variables bound outside it is written as a \
-         term of its own, with names of its own for those variables.",
+         term of its own, with names of its own for those variables.\n\n\
+         Standard output is the term and nothing else, or the trace, so that it can be \
+         piped on: --metrics writes what the run cost on standard error. With --json \
+         the result, the metrics and the trace are one document on standard output.",
     )
 }
 
@@ -83,11 +88,11 @@ pub struct Arguments {
     )]
     pub every: Option<Interval>,
 
-    /// Write what the run cost after its result
+    /// Write what the run cost on standard error; with --json it is in the document anyway
     #[arg(long, help_heading = "Output")]
     pub metrics: bool,
 
-    /// Write one JSON document: the result, the metrics, and the trace if asked for
+    /// Write one JSON document on standard output: result, metrics, and trace if asked for
     #[arg(long, conflicts_with = "output", help_heading = "Output")]
     pub json: bool,
 
@@ -112,11 +117,12 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
     // What is wrong with the options is said before anything is read.
     let task = Task::new(arguments.engine.selection()?, arguments.fuel);
     let notation = arguments.output.notation(&arguments.input.free_variables()?)?;
-    let among_text = arguments.trace || arguments.metrics || arguments.json;
+    // The metrics go to another stream and can come with any format.
+    let among_text = arguments.trace || arguments.json;
     if among_text && !notation.format().is_text() {
         return Err(Error::usage(format!(
             "a term in {} is bytes and cannot be written among lines of text; \
-             leave out --trace, --metrics and --json, or choose another format",
+             leave out --trace and --json, or choose another format",
             notation.format()
         )));
     }
@@ -129,22 +135,18 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
         let path = arguments.output.output.as_deref();
         text::reduce(&task, every, arguments.metrics, &notation, &mut loaded, path, streams)?
     };
-    Ok(match run.outcome {
-        Outcome::Finished => ExitStatus::Success,
-        Outcome::OutOfFuel => {
-            streams.note(format_args!(
-                "out of fuel after {} beta-steps: the reduction is not finished, and the term \
-                 written is the one it had reached; --fuel sets the limit",
-                run.metrics.beta_steps()
-            ))?;
+    Ok(match run.note("the term written is the one it had reached") {
+        None => ExitStatus::Success,
+        Some(note) => {
+            streams.note(format_args!("{note}"))?;
             ExitStatus::Unfinished
         }
     })
 }
 
-/// The outcome of a run.
+/// The outcome of a run: the name of its ending.
 fn outcome(run: &Run) -> Value {
-    Value::text(outcome_name(run.outcome))
+    Value::text(run.ending.name())
 }
 
 /// Whether the term a run arrived at can be written within the limits of
@@ -161,10 +163,10 @@ fn fits(
     run: &Run,
     error: &mut dyn Write,
 ) -> Result<bool, Error> {
-    match (notation.check(&loaded.workspace.store, run.term), run.outcome) {
-        (Ok(()), Outcome::Finished | Outcome::OutOfFuel) => Ok(true),
-        (Err(problem), Outcome::Finished) => Err(problem),
-        (Err(problem), Outcome::OutOfFuel) => {
+    match (notation.check(&loaded.workspace.store, run.term), run.ending) {
+        (Ok(()), Ending::Finished | Ending::OutOfFuel | Ending::Outgrown { .. }) => Ok(true),
+        (Err(problem), Ending::Finished) => Err(problem),
+        (Err(problem), Ending::OutOfFuel | Ending::Outgrown { .. }) => {
             let note = format_args!("the term the reduction had reached is not written: {problem}");
             write_note(error, note);
             Ok(false)

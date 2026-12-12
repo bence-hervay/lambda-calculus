@@ -83,7 +83,7 @@ fn the_help_names_every_subcommand_and_every_exit_status() {
         "  0  success\n  \
            1  the input was refused: a malformed term, an unknown name, or a result over a limit\n  \
            2  the command line was wrong\n  \
-           3  a reduction ran out of fuel before it finished\n  \
+           3  a reduction stopped before it finished\n  \
            4  a file or stream could not be read or written\n  \
            5  a self-test failed: a case of the corpus, or a measurement of the library\n"
     );
@@ -209,8 +209,7 @@ fn the_example_of_every_subcommand_is_what_the_command_really_prints() {
             printed = printed.replace(&words[position], &named);
         }
         let lines = printed.lines().take(head.unwrap_or(usize::MAX));
-        // Pictures made of blocks end their lines with spaces; a help text does not.
-        let printed: String = lines.map(|line| format!("{}\n", line.trim_end())).collect();
+        let printed: String = lines.map(|line| format!("{line}\n")).collect();
         assert_eq!(printed, expected, "{name}");
     }
 }

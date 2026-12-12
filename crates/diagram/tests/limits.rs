@@ -167,10 +167,7 @@ fn the_true_size_of_a_refused_diagram_is_in_the_message() {
     let error = layout(&store, term).unwrap_err();
     assert_eq!(
         error.to_string(),
-        format!(
-            "the diagram of term {term:?} consists of 3298534883327 segments, \
-             more than the limit of 4194304"
-        )
+        "the diagram consists of 3298534883327 segments, more than the limit of 4194304"
     );
     assert_eq!(
         error.extent().to_string(),
@@ -179,10 +176,8 @@ fn the_true_size_of_a_refused_diagram_is_in_the_message() {
     let astronomical = doubled(&mut store, 1000);
     assert_eq!(
         layout(&store, astronomical).unwrap_err().to_string(),
-        format!(
-            "the diagram of term {astronomical:?} consists of at least 18446744073709551615 \
-             segments, more than the limit of 4194304"
-        )
+        "the diagram consists of at least 18446744073709551615 segments, \
+         more than the limit of 4194304"
     );
 }
 

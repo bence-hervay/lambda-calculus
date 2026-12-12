@@ -40,7 +40,7 @@ mod tests;
 use lambda_term::{TermId, TermStore};
 
 pub use self::error::LayoutError;
-pub use self::extent::Extent;
+pub use self::extent::{Extent, PictureTooLarge};
 pub use self::layouter::Layouter;
 pub use self::limit::SegmentLimit;
 pub use self::metrics::LayoutMetrics;

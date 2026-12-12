@@ -16,7 +16,8 @@ pub enum ExitStatus {
     Refused,
     /// The command line itself was wrong.
     Usage,
-    /// A reduction stopped before it finished: it ran out of fuel.
+    /// A reduction stopped before it finished: it ran out of fuel, or the
+    /// term outgrew the specification.
     Unfinished,
     /// A file or stream could not be read or written.
     InputOutput,
@@ -58,7 +59,7 @@ impl ExitStatus {
                 "the input was refused: a malformed term, an unknown name, or a result over a limit"
             }
             Self::Usage => "the command line was wrong",
-            Self::Unfinished => "a reduction ran out of fuel before it finished",
+            Self::Unfinished => "a reduction stopped before it finished",
             Self::InputOutput => "a file or stream could not be read or written",
             Self::CheckFailed => {
                 "a self-test failed: a case of the corpus, or a measurement of the library"
@@ -117,7 +118,7 @@ mod tests {
         assert_eq!(lines[0], "Exit status:");
         assert_eq!(lines.len(), ExitStatus::ALL.len() + 1);
         assert_eq!(lines[1], "  0  success");
-        assert_eq!(lines[4], "  3  a reduction ran out of fuel before it finished");
+        assert_eq!(lines[4], "  3  a reduction stopped before it finished");
         assert!(!help.ends_with('\n'));
     }
 }

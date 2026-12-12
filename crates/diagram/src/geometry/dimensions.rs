@@ -105,6 +105,17 @@ impl Dimensions {
                 && origin.row.get() as u64 + inner.height.0 as u64 <= self.height.0 as u64)
     }
 
+    /// The size of the smallest picture that holds this one and `other`,
+    /// each with its top left corner in the top left corner: as wide as the
+    /// wider of the two and as high as the higher. It is the canvas on
+    /// which either can be drawn.
+    #[must_use]
+    pub const fn enclosing(self, other: Self) -> Self {
+        let width = if self.width.0 > other.width.0 { self.width } else { other.width };
+        let height = if self.height.0 > other.height.0 { self.height } else { other.height };
+        Self::new(width, height)
+    }
+
     /// The size of the picture when every pixel becomes a square of `scale`
     /// pixels a side, or `None` if a side of that picture is longer than
     /// `u32::MAX` pixels.
@@ -197,6 +208,21 @@ mod tests {
         assert!(!canvas.contains_picture(position(u32::MAX, 0), dimensions(1, 1)));
         // Nothing sticks out of a picture that has no pixels.
         assert!(canvas.contains_picture(position(99, 99), dimensions(0, 5)));
+    }
+
+    #[test]
+    fn the_picture_that_encloses_two_is_as_wide_as_the_wider_and_as_high_as_the_higher() {
+        assert_eq!(dimensions(11, 5).enclosing(dimensions(7, 9)), dimensions(11, 9));
+        assert_eq!(dimensions(7, 9).enclosing(dimensions(11, 5)), dimensions(11, 9));
+        assert_eq!(dimensions(3, 3).enclosing(dimensions(3, 3)), dimensions(3, 3));
+        // A picture without pixels still has a width or a height to hold.
+        assert_eq!(Dimensions::default().enclosing(dimensions(0, 4)), dimensions(0, 4));
+        let largest = dimensions(u32::MAX, u32::MAX);
+        assert_eq!(largest.enclosing(dimensions(1, 1)), largest);
+        let enclosing = dimensions(11, 5).enclosing(dimensions(7, 9));
+        for inner in [dimensions(11, 5), dimensions(7, 9)] {
+            assert!(enclosing.contains_picture(Position::ORIGIN, inner));
+        }
     }
 
     #[test]

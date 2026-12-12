@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use crate::engine::{Run, Selection, Task, outcome_name};
+use crate::engine::{Run, Selection, Task};
 use crate::error::Error;
 use crate::limit::Limit;
 use crate::report::{JsonWriter, Record, Value};
@@ -11,17 +11,16 @@ use crate::term::Loaded;
 /// What one engine made of the term.
 pub(super) struct Reduction {
     task: Task,
-    ending: Ending,
+    attempt: Attempt,
 }
 
-/// How a run that was asked for ended.
-enum Ending {
-    /// The engine ran, to an end of its own or to the end of its fuel.
+/// What came of asking an engine to reduce the term.
+enum Attempt {
+    /// The engine ran: to an end of its own, to the end of its fuel, or
+    /// as far as it is run.
     Ran(Run),
-    /// The engine did not take the term, or gave up on it.
-    Stopped {
-        /// `refused` or `outgrown`.
-        outcome: &'static str,
+    /// The engine did not take the term.
+    Refused {
         /// Why, as a sentence.
         reason: String,
     },
@@ -36,44 +35,43 @@ enum Ending {
 /// # Errors
 ///
 /// Fails if an engine cannot be started. An engine that refuses the term
-/// or gives up on it is part of the report.
+/// is part of the report.
 pub(super) fn measure(loaded: &Loaded, fuel: Option<Limit>) -> Result<Vec<Reduction>, Error> {
     let mut reductions = Vec::new();
     for selection in Selection::all() {
         let task = Task::new(selection, fuel);
         let mut store = loaded.workspace.store.clone();
-        let ending = match task.reduce(&mut store, loaded.term, None) {
-            Ok(run) => Ending::Ran(run),
-            Err(error) => {
-                let outcome = match &error {
-                    Error::SpecificationRefused { .. } => "refused",
-                    Error::SpecificationOutgrown { .. } => "outgrown",
-                    _ => return Err(error),
-                };
-                Ending::Stopped { outcome, reason: error.to_string() }
+        let attempt = match task.reduce(&mut store, loaded.term, None) {
+            Ok(run) => Attempt::Ran(run),
+            Err(error @ Error::SpecificationRefused { .. }) => {
+                Attempt::Refused { reason: error.to_string() }
             }
+            Err(error) => return Err(error),
         };
-        reductions.push(Reduction { task, ending });
+        reductions.push(Reduction { task, attempt });
     }
     Ok(reductions)
 }
 
-impl Ending {
-    /// The outcome, and the reason of one that is not the engine's own.
+impl Attempt {
+    /// The outcome, and the reason of one that the name does not explain.
     fn record(&self) -> Record {
-        match self {
-            Self::Ran(run) => Record::new().with("outcome", Value::text(outcome_name(run.outcome))),
-            Self::Stopped { outcome, reason } => Record::new()
-                .with("outcome", Value::text(*outcome))
-                .with("reason", Value::text(reason.clone())),
+        let (outcome, reason) = match self {
+            Self::Ran(run) => (run.ending.name(), run.ending.reason()),
+            Self::Refused { reason } => ("refused", Some(reason.clone())),
+        };
+        let mut record = Record::new().with("outcome", Value::text(outcome));
+        if let Some(reason) = reason {
+            record.push("reason", Value::text(reason));
         }
+        record
     }
 
     /// What the engine counted: nothing, if it did not run.
     fn metrics(&self) -> Record {
         match self {
             Self::Ran(run) => run.metrics.record(),
-            Self::Stopped { .. } => Record::new(),
+            Self::Refused { .. } => Record::new(),
         }
     }
 }
@@ -87,7 +85,7 @@ impl Reduction {
         let task = self.task.record(Value::text(Limit::UNLIMITED));
         let fuel = task.fields().iter().filter(|(key, _)| key == "fuel");
         for (key, value) in
-            fuel.chain(self.ending.record().fields()).chain(self.ending.metrics().fields())
+            fuel.chain(self.attempt.record().fields()).chain(self.attempt.metrics().fields())
         {
             facts.push(key.clone(), value.clone());
         }
@@ -102,9 +100,9 @@ impl Reduction {
     ) -> io::Result<()> {
         json.begin_object()?;
         self.task.record(Value::Absent).write_members(json)?;
-        self.ending.record().write_members(json)?;
+        self.attempt.record().write_members(json)?;
         json.key("metrics")?;
-        self.ending.metrics().write_json(json)?;
+        self.attempt.metrics().write_json(json)?;
         json.end_object()
     }
 }

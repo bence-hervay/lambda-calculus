@@ -2,7 +2,7 @@
 
 use lambda_cli::ExitStatus;
 
-use crate::support::{lambda, output, refusal, usage_error};
+use crate::support::{lambda, output, refusal, usage_error, without_peak_heap};
 
 const TWO_SIZES: &str = "\
 tree nodes         7
@@ -90,7 +90,7 @@ fn the_costs_of_reducing_are_reported_for_every_engine() {
     let (sizes, reductions) = report.split_once("\n\n").unwrap();
     assert!(sizes.starts_with("tree nodes         9\n"), "{sizes}");
     assert_eq!(
-        reductions,
+        without_peak_heap(reductions),
         "\
 reduction by the machine
   fuel               20
@@ -101,7 +101,7 @@ reduction by the machine
   thunks forced      1
   collections        0
   peak live objects  0
-  peak heap objects  0
+  peak heap objects  …
 
 reduction by the stepper normal-order
   fuel           20
@@ -156,20 +156,21 @@ fn every_engine_has_its_default_fuel_and_its_own_copy_of_the_term() {
     ));
     // The order of the runs changes nothing: each counts the nodes it built itself.
     let alone =
-        output(&["reduce", "-e", "stepper", "--metrics", "(λf x. f (f x)) (λf x. f (f x))"]);
-    assert!(alone.ends_with("substitutions  10\nnodes created  28\n"), "{alone}");
+        lambda(&["reduce", "-e", "stepper", "--metrics", "(λf x. f (f x)) (λf x. f (f x))"]);
+    assert!(alone.error.ends_with("substitutions  10\nnodes created  28\n"), "{}", alone.error);
 }
 
 #[test]
-fn an_engine_that_does_not_take_the_term_is_part_of_the_report() {
+fn an_engine_that_does_not_take_the_term_or_stops_early_is_part_of_the_report() {
     let growing = lambda(&["measure", "--reduce", "--fuel", "300", "(λx. x x x) (λx. x x x)"]);
     assert_eq!(growing.status, ExitStatus::Success, "a run that does not finish is a measurement");
     let report = growing.text();
+    // The specification ran as far as it is run: what it counted is there.
     assert!(
         report.ends_with(
-            "reduction by the specification\n  fuel     300\n  outcome  outgrown\n  \
-         reason   the specification stopped after 283 beta-steps: the term has grown to 2001 \
-         nodes, and the specification is run on at most 2000\n"
+            "reduction by the specification\n  fuel        300\n  outcome     outgrown\n  \
+             reason      the next term has 2001 nodes, and the specification is run on at most \
+             2000\n  beta steps  283\n"
         ),
         "{report}"
     );
