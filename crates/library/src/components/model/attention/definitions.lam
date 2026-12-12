@@ -1,0 +1,62 @@
+-- One head of attention, on fixed-point numbers of scale s. A head is
+-- `λh. h query key value`, the three matrices that project every position
+-- to its query, its key and its value.
+
+-- Row i holds the dot products of query i with every key: the product of
+-- the queries and the transposed keys, without the transposition, since a
+-- row of it is the keys applied to one query. The scores are exact
+-- integers of scale 2s and are never rounded: both rules of selection
+-- need only their order or their ratios.
+model_scores = λqueries keys. map (integer_matrix_apply keys) queries
+
+-- The rest of a hard selection: the best score so far and its row, then
+-- the scores and the rows left.
+_model_select_hard = fix (λself best_score best_row scores values.
+    scores best_row (λscore rest.
+    values best_row (λrow others.
+    (integer_less best_score score
+        (self score row)
+        (self best_score best_row))
+    rest others)))
+
+-- The row of the values at the position with the greatest score, the
+-- first of several. Only that row is ever computed. The scale is not
+-- needed, and taken so that both rules are applied alike.
+model_select_hard = λs scores values.
+    scores nil (λscore rest. values nil (λrow others. _model_select_hard score row rest others))
+
+-- The weights of a normalised selection: every score's positive part
+-- divided by the sum of them all, at scale s, rounded once each; all zero
+-- where the sum is zero.
+_model_normalise = λs scores.
+    (λpositive. (λsum. map (λr. fixed_divide_rounded s r sum) positive)
+        (fold integer_add integer_zero positive))
+    (map integer_positive_part scores)
+
+-- The rest of a weighted sum of rows: the sum so far, exact at scale 2s,
+-- then the weights and the rows left. The weight is the first operand of
+-- every product.
+_model_weighted_sum = fix (λself sum weights values.
+    weights sum (λw ws.
+    values sum (λv vs.
+    self (zip_with (λa x. integer_add a (integer_multiply w x)) sum v) ws vs)))
+
+-- The rows of the values, each times its weight, added up exactly and
+-- rounded once an entry.
+model_select_normalised = λs scores values.
+    (λweights. map (fixed_rescale_rounded s)
+        (weights nil (λw ws. values nil (λv vs.
+            _model_weighted_sum (map (integer_multiply w) v) ws vs))))
+    (_model_normalise s scores)
+
+-- The head on a sequence: every position's query is scored against every
+-- key, and the rule chooses from the values what the position receives.
+-- The keys and the values are computed once and shared by all positions.
+model_attention_with = λselect s head sequence. head (λquery key value.
+    (λqueries keys values. map (λscores. select s scores values) (model_scores queries keys))
+    (model_project s query sequence)
+    (model_project s key sequence)
+    (model_project s value sequence))
+
+model_attention_hard       = model_attention_with model_select_hard
+model_attention_normalised = model_attention_with model_select_normalised

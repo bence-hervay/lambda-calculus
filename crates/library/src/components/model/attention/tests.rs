@@ -1,0 +1,263 @@
+//! Tests of the attention group.
+
+use lambda_term::{Index, TermId, TermStore};
+use proptest::prelude::*;
+
+use super::{Head, HeadWeights};
+use crate::components::model::attention;
+use crate::components::model::layer::tests::{integers, tokens};
+use crate::encoding::Encoding;
+use crate::encoding::list::{CELL, CONSTRUCTORS, EMPTY};
+use crate::number::Integer;
+use crate::reference::Specified;
+use crate::testing::{FUEL, agrees, assert_agrees};
+use crate::typed::{Fixed, Matrix, Typed, Vector};
+use crate::{DecodeStep, Found, StandardLibrary};
+
+/// The list of the given terms.
+fn list_of(elements: &[TermId], store: &mut TermStore) -> TermId {
+    let mut list = CONSTRUCTORS.construct(EMPTY, &[], store);
+    for &element in elements.iter().rev() {
+        list = CONSTRUCTORS.construct(CELL, &[element, list], store);
+    }
+    list
+}
+
+/// `(λx. x x) (λx. x x)`, which has no normal form.
+fn omega(store: &mut TermStore) -> TermId {
+    let variable = store.var(Index::ZERO);
+    let doubled = store.app(variable, variable);
+    let self_application = store.abs(doubled);
+    store.app(self_application, self_application)
+}
+
+/// A head of the given weights.
+fn head<const D: usize, const K: usize>(
+    query: [[i64; D]; K],
+    key: [[i64; D]; K],
+    value: [[i64; D]; D],
+) -> HeadWeights<D, K> {
+    HeadWeights { query: integers(query), key: integers(key), value: integers(value) }
+}
+
+#[test]
+fn the_hard_rule_takes_the_row_of_the_first_greatest_score() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let store = library.store_mut();
+    let selected = components
+        .model
+        .attention
+        .select_hard::<4, 4, 2>()
+        .apply_to(4, store)
+        .apply_to([3, 7, 7, -1].map(Integer::from), store)
+        .apply_to(integers([[1, 2], [3, 4], [5, 6], [7, 8]]), store);
+    assert_eq!(selected.reference(), Ok(&[3, 4].map(Integer::from)));
+    assert_agrees(&mut library, &selected);
+}
+
+#[test]
+fn the_hard_rule_computes_no_row_but_the_one_it_selects() {
+    // The other rows have no normal form.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let store = library.store_mut();
+    let row = <Vector<Fixed<4>, 2>>::encode(&[5, -6].map(Integer::from), store).term();
+    let diverging = omega(store);
+    let values = list_of(&[diverging, row, diverging], store);
+    let rule = components
+        .model
+        .attention
+        .select_hard::<4, 3, 2>()
+        .apply_to(4, store)
+        .apply_to([1, 5, -2].map(Integer::from), store);
+    let selected = rule.term().apply(Typed::<Matrix<Fixed<4>, 3, 2>>::assume(values), store);
+    assert_eq!(library.evaluate(selected, FUEL), Ok([5, -6].map(Integer::from)));
+}
+
+#[test]
+fn the_normalised_rule_weighs_the_values_by_the_positive_parts_of_the_scores() {
+    // Positive parts 1, 3 and 0 of a sum of 4: weights of a quarter, three
+    // quarters and nothing.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let store = library.store_mut();
+    let selected = components
+        .model
+        .attention
+        .select_normalised::<4, 3, 2>()
+        .apply_to(4, store)
+        .apply_to([1, 3, -2].map(Integer::from), store)
+        .apply_to(integers([[16, 0], [0, 16], [5, 5]]), store);
+    assert_eq!(selected.reference(), Ok(&[4, 12].map(Integer::from)));
+    assert_agrees(&mut library, &selected);
+}
+
+#[test]
+fn the_normalised_rule_gives_zero_where_no_score_is_positive() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let store = library.store_mut();
+    let selected = components
+        .model
+        .attention
+        .select_normalised::<4, 2, 2>()
+        .apply_to(4, store)
+        .apply_to([0, -3].map(Integer::from), store)
+        .apply_to(integers([[16, 3], [-2, 16]]), store);
+    assert_eq!(selected.reference(), Ok(&[0, 0].map(Integer::from)));
+    assert_agrees(&mut library, &selected);
+}
+
+#[test]
+fn scores_are_the_exact_products_of_queries_and_keys() {
+    // At scale 4 a sixteenth times a sixteenth is one unit of 2^-8, which
+    // rounding to the scale would drop.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let store = library.store_mut();
+    let scores = components
+        .model
+        .attention
+        .scores::<4, 2, 2>()
+        .apply_to(integers([[1, 0], [2, 3]]), store)
+        .apply_to(integers([[1, 1], [0, -1]]), store);
+    assert_eq!(scores.reference(), Ok(&integers([[1, 0], [5, -3]])));
+    assert_agrees(&mut library, &scores);
+}
+
+#[test]
+fn a_head_is_its_three_matrices_and_reads_back_as_written() {
+    let mut store = TermStore::new();
+    let weights = head([[1, -2]], [[0, 3]], [[4, 0], [-5, 6]]);
+    let term = <Head<4, 2, 1>>::encode(&weights, &mut store).term();
+    assert_eq!(<Head<4, 2, 1>>::decode(&store, term), Ok(weights));
+}
+
+#[test]
+fn a_constructor_of_two_fields_is_no_head() {
+    let mut store = TermStore::new();
+    let matrix = <Matrix<Fixed<4>, 1, 2>>::encode(&integers([[1, 2]]), &mut store).term();
+    let pair = crate::encoding::pair::CONSTRUCTORS.construct(0, &[matrix, matrix], &mut store);
+    let error = <Head<4, 2, 1>>::decode(&store, pair).unwrap_err();
+    assert_eq!(error.found, Found::Fields { alternative: 0, expected: 3, found: 2 });
+    assert!(error.path.is_empty());
+}
+
+#[test]
+fn a_head_whose_value_has_a_row_too_many_is_reported_at_its_value() {
+    let mut store = TermStore::new();
+    let projection = <Matrix<Fixed<4>, 1, 2>>::encode(&integers([[1, 2]]), &mut store).term();
+    let tall = <Matrix<Fixed<4>, 3, 2>>::encode(&integers([[1, 2], [3, 4], [5, 6]]), &mut store);
+    let fields = [projection, projection, tall.term()];
+    let term = super::head::CONSTRUCTORS.construct(0, &fields, &mut store);
+    let error = <Head<4, 2, 1>>::decode(&store, term).unwrap_err();
+    assert_eq!(error.found, Found::Length { expected: 2, found: 3 });
+    assert_eq!(error.path, [DecodeStep::Field { constructor: "head", position: 2 }]);
+}
+
+/// The head with the rule `rule`, as a term and natively, on a sequence
+/// of three positions of width three with keys of width two, at scale 4.
+fn attend(
+    heads: attention::Attention,
+    store: &mut TermStore,
+    rule: &Specified<attention::Selection<4, 3, 3>>,
+    weights: HeadWeights<3, 2>,
+    sequence: &Specified<Matrix<Fixed<4>, 3, 3>>,
+) -> Specified<Matrix<Fixed<4>, 3, 3>> {
+    heads
+        .attention_with::<4, 3, 3, 2>()
+        .apply(rule, store)
+        .apply_to(4, store)
+        .apply_to(weights, store)
+        .apply(sequence, store)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(16))]
+
+    #[test]
+    fn a_head_agrees_with_its_reference_under_both_rules(
+        query in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        key in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        value in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
+        sequence in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let heads = components.model.attention;
+        let store = library.store_mut();
+        let sequence = Specified::<Matrix<Fixed<4>, 3, 3>>::value(integers(sequence), store);
+        let weights = head(query, key, value);
+        let hard = heads
+            .attention_hard::<4, 3, 3, 2>()
+            .apply_to(4, store)
+            .apply_to(weights.clone(), store)
+            .apply(&sequence, store);
+        let normalised = heads
+            .attention_normalised::<4, 3, 3, 2>()
+            .apply_to(4, store)
+            .apply_to(weights, store)
+            .apply(&sequence, store);
+        agrees(&mut library, &hard)?;
+        agrees(&mut library, &normalised)?;
+    }
+
+    #[test]
+    fn a_block_of_attention_and_a_feed_forward_layer_agrees_with_its_reference(
+        table in proptest::array::uniform4(proptest::array::uniform3(-40_i64..40)),
+        positions in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
+        query in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        key in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        value in proptest::array::uniform3(proptest::array::uniform3(-40_i64..40)),
+        hidden in proptest::array::uniform2(proptest::array::uniform3(-40_i64..40)),
+        output in proptest::array::uniform3(proptest::array::uniform2(-40_i64..40)),
+        unembedding in proptest::array::uniform4(proptest::array::uniform3(-40_i64..40)),
+        input in proptest::array::uniform3(0_u64..5),
+    ) {
+        // Four tokens, three positions of width three, keys of width two
+        // and a hidden layer of two, at scale 4, with the hard rule.
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let layers = components.model.layer;
+        let rule = components.model.attention.select_hard::<4, 3, 3>();
+        let store = library.store_mut();
+        let embedded = layers
+            .embed::<4, 4, 3, 3>()
+            .apply_to(integers(table), store)
+            .apply_to(integers(positions), store)
+            .apply_to(tokens(input), store);
+        let attended =
+            attend(components.model.attention, store, &rule, head(query, key, value), &embedded);
+        let mixed = layers.residual::<4, 3, 3>().apply(&embedded, store).apply(&attended, store);
+        let widened = layers
+            .linear::<4, 2, 3, 3>()
+            .apply_to(4, store)
+            .apply_to(integers(hidden), store)
+            .apply_to([1, -1].map(Integer::from), store)
+            .apply(&mixed, store);
+        let rectified = layers.positive_part::<4, 3, 2>().apply(&widened, store);
+        let narrowed = layers
+            .linear::<4, 3, 2, 3>()
+            .apply_to(4, store)
+            .apply_to(integers(output), store)
+            .apply_to([0, 2, -2].map(Integer::from), store)
+            .apply(&rectified, store);
+        let block = layers.residual::<4, 3, 3>().apply(&mixed, store).apply(&narrowed, store);
+        let chosen =
+            layers.unembed::<4, 4, 3, 3>().apply_to(integers(unembedding), store).apply(&block, store);
+        agrees(&mut library, &block)?;
+        agrees(&mut library, &chosen)?;
+    }
+}
+
+#[test]
+fn every_position_receives_the_value_of_the_key_its_query_scores_highest() {
+    // Queries 16 and 4 (1 and 0.25), keys −8 and 20: both positions score
+    // the second key highest and receive its value, the second row itself.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let store = library.store_mut();
+    let weights = head([[16, 0]], [[0, 16]], [[16, 0], [0, 16]]);
+    let attended = components
+        .model
+        .attention
+        .attention_hard::<4, 2, 2, 1>()
+        .apply_to(4, store)
+        .apply_to(weights, store)
+        .apply_to(integers([[16, -8], [4, 20]]), store);
+    assert_eq!(attended.reference(), Ok(&integers([[4, 20], [4, 20]])));
+    assert_agrees(&mut library, &attended);
+}

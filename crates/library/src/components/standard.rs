@@ -128,6 +128,8 @@ standard_families! {
     fraction: super::fraction::FractionFamily,
     /// Loops and the forces that keep their memory flat.
     control: super::control::ControlFamily,
+    /// A transformer, made of layers and heads of attention.
+    model: super::model::ModelFamily,
 }
 
 impl Components {

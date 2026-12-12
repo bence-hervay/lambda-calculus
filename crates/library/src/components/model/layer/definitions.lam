@@ -1,0 +1,38 @@
+-- The layers of a transformer, on fixed-point numbers of scale s. A
+-- sequence of T positions of width D is a matrix of T rows of D entries,
+-- one row a position. Every product is exact in integers, and every dot
+-- product is rounded once, back to the scale s.
+
+-- The row of zeros as wide as `row`.
+_model_zero_row = λrow. map (λx. integer_zero) row
+
+-- Every token's row of the table plus the row of its position. The table
+-- is read as a trie, so a token costs a step a bit of its number and not
+-- one a row before it; a token past the end of the table has the zero row
+-- and is its position alone.
+model_embed = λtable positions tokens.
+    (λrows. zip_with (λtoken position. fixed_vector_add (trie_get token rows) position)
+        tokens positions)
+    (trie_from_rows (positions nil (λfirst rest. _model_zero_row first)) table)
+
+-- Every row x of the sequence becomes W x: a dot product a row of W, each
+-- rounded once. The weights are the first operand of every product.
+model_project = λs weights. map (fixed_matrix_apply s weights)
+
+-- Every row x of the sequence becomes W x + b.
+model_linear = λs weights bias sequence.
+    map (λx. fixed_vector_add x bias) (model_project s weights sequence)
+
+-- Every entry where it is positive, and zero elsewhere.
+model_positive_part = matrix_map fixed_positive_part
+
+-- Two sequences of one shape added entry by entry: what a sublayer
+-- computes, added to what it was given.
+model_residual = matrix_zip_with fixed_add
+
+-- For every position, the token whose row of the unembedding scores
+-- highest with the position's row, the first of several: the argmax of
+-- the exact logits, which are not rounded, since rounding could only make
+-- ties.
+model_unembed = λweights sequence. map (λx. integer_vector_argmax (integer_matrix_apply weights x))
+    sequence

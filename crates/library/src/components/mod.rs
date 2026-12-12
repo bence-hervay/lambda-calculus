@@ -32,6 +32,8 @@
 //! |               | [`state`](control::state)         | [`Statements`]     | statements, and stores of variables      |
 //! |               | [`escape`](control::escape)       | [`Escapes`]        | statements that can leave early          |
 //! |               | [`imperative`](control::imperative) | [`Imperatives`] | a small imperative language, compiled and run natively |
+//! | [`model`]     | [`layer`](model::layer)           | [`Layers`]         | embedding, linear maps, rectifier, residual sum, unembedding |
+//! |               | [`attention`](model::attention)   | [`Attention`]      | one head of attention and its rules of selection |
 //!
 //! [`Components::load`] loads every group but the generated one into a
 //! library, each after the groups whose definitions it mentions, and
@@ -102,6 +104,7 @@ pub mod fraction;
 mod group;
 pub mod integer;
 pub mod logic;
+pub mod model;
 pub mod natural;
 pub mod recursion;
 mod standard;
@@ -136,6 +139,9 @@ pub use self::integer::signed::SignedIntegers;
 pub use self::logic::LogicFamily;
 pub use self::logic::boolean::Booleans;
 pub use self::logic::comparison::Comparisons;
+pub use self::model::ModelFamily;
+pub use self::model::attention::{Attention, Head, HeadWeights, Selection};
+pub use self::model::layer::Layers;
 pub use self::natural::NaturalFamily;
 pub use self::natural::binary::BinaryNumerals;
 pub use self::natural::binary_arithmetic::BinaryArithmetic;

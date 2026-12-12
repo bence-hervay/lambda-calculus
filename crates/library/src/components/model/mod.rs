@@ -1,0 +1,24 @@
+//! The model family: a transformer as one lambda term.
+//!
+//! [`layer`] has what a token becomes on the way in, the linear maps, the
+//! rectifier and the residual sum, and the token chosen on the way out;
+//! [`attention`] has one head of attention with its rules of selection.
+//! Every name starts with `model`.
+//!
+//! Numbers are [`Fixed`](crate::Fixed) of one scale throughout, and every
+//! dot product is exact in integers and rounded once. Each component has a
+//! native counterpart that does the same arithmetic in the same order of
+//! rounding on [`Integer`](crate::Integer)s, and is checked against it.
+
+pub mod attention;
+pub mod layer;
+
+crate::component_family! {
+    /// The groups of the model family.
+    pub struct ModelFamily in "model" {
+        /// The layers a transformer is made of.
+        layer: layer::Layers,
+        /// One head of attention.
+        attention: attention::Attention,
+    }
+}
