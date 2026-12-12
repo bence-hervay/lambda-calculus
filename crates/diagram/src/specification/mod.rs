@@ -285,6 +285,13 @@ mod tests {
         for style in Style::ALL {
             let grid = draw(&term, style);
             assert!(grid.rows().iter().all(|row| row.len() == 4 * 4 - 1));
+            // The rows are what the text shows.
+            let lines: Vec<String> = grid
+                .rows()
+                .iter()
+                .map(|row| row.iter().map(|cell| cell.character()).collect())
+                .collect();
+            assert_eq!(lines, text(&term, style));
         }
     }
 }

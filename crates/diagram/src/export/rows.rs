@@ -289,6 +289,10 @@ mod tests {
         assert_eq!(rows(&bitmap, 1, AS_STORED), [0b1010_0000, 0b0010_0000, 0, 0]);
         assert_eq!(blocks(&bitmap, 1, AS_STORED), [4]);
         assert_eq!(Rows::new(&bitmap, Scale::ONE, AS_STORED).unwrap().row_bytes(), 2);
+        // However many blocks they would fill: the bitmap's own bytes are
+        // already the rows.
+        let tower = Bitmap::new(dimensions(3, 200_000), PixelLimit::DEFAULT).unwrap();
+        assert_eq!(blocks(&tower, 1, AS_STORED), [200_000]);
     }
 
     #[test]
@@ -348,9 +352,11 @@ mod tests {
         let mut expected = vec![65_535; 10];
         expected.push(64_650);
         assert_eq!(blocks(&narrow, 8, AS_STORED), expected);
-        // Rows longer than half a block are written as they are.
+        // Rows longer than half a block are written as they are, enlarged
+        // or not.
         let wide = Bitmap::new(dimensions(300_000, 2), PixelLimit::DEFAULT).unwrap();
         assert_eq!(blocks(&wide, 2, AS_STORED), [75_000; 4]);
+        assert_eq!(blocks(&wide, 1, flipped), [37_500; 2]);
     }
 
     #[test]
