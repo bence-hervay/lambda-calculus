@@ -46,18 +46,53 @@ binary_predecessor = fix (λself n.
       (λr. binary_double_plus_one (self r))
       binary_double)
 
--- carry + a + b. Each case chooses the lowest bit of the sum and passes the
--- new carry on to the remaining bits. A zero bit is only ever put in front
--- of a sum of two numerals that are not both zero.
-binary_add_with_carry = fix (λself carry a b.
-    a (carry (binary_successor b) b)
-      (λr. b (carry (binary_double_plus_one r) a)
-             (λs. carry binary_double_plus_one _zero_bit (self false r s))
-             (λs. carry _zero_bit binary_double_plus_one (self carry r s)))
-      (λr. b (carry (_zero_bit (binary_successor r)) a)
-             (λs. carry _zero_bit binary_double_plus_one (self carry r s))
-             (λs. carry binary_double_plus_one _zero_bit (self true r s))))
+-- a + b and a + b + 1, two bits at a time. Each is handed both, so that
+-- the carry is which of the two is called next and not an argument to
+-- look at, and each takes the lowest two bits of a and b apart before it
+-- calls one of them on the rest, so that a call is made once every two
+-- bits. Where a number ends the rest is the
+-- other number, or its successor under a carry. A zero bit is only ever
+-- put in front of a sum of two numerals that are not both zero, or of a
+-- sum with a carry into it.
+--
+-- Adding two numbers of k bits takes 11k + 17 beta-steps for an even k
+-- and two fewer for an odd one. What lost: one bit a step with the carry
+-- as a boolean argument, 16k + 18; one bit a step with the carry as the
+-- choice of function, 13k + 17.
+_plus = λplus plus_one a b.
+    a b
+      (λr. b a
+             (λs. _zero_bit (r s
+                 (λrr. s r (λss. _zero_bit (plus plus plus_one rr ss)) (λss. binary_double_plus_one (plus plus plus_one rr ss)))
+                 (λrr. s r (λss. binary_double_plus_one (plus plus plus_one rr ss)) (λss. _zero_bit (plus_one plus plus_one rr ss)))))
+             (λs. binary_double_plus_one (r s
+                 (λrr. s r (λss. _zero_bit (plus plus plus_one rr ss)) (λss. binary_double_plus_one (plus plus plus_one rr ss)))
+                 (λrr. s r (λss. binary_double_plus_one (plus plus plus_one rr ss)) (λss. _zero_bit (plus_one plus plus_one rr ss))))))
+      (λr. b a
+             (λs. binary_double_plus_one (r s
+                 (λrr. s r (λss. _zero_bit (plus plus plus_one rr ss)) (λss. binary_double_plus_one (plus plus plus_one rr ss)))
+                 (λrr. s r (λss. binary_double_plus_one (plus plus plus_one rr ss)) (λss. _zero_bit (plus_one plus plus_one rr ss)))))
+             (λs. _zero_bit (r (binary_successor s)
+                 (λrr. s (binary_double_plus_one rr) (λss. binary_double_plus_one (plus plus plus_one rr ss)) (λss. _zero_bit (plus_one plus plus_one rr ss)))
+                 (λrr. s (_zero_bit (binary_successor rr)) (λss. _zero_bit (plus_one plus plus_one rr ss)) (λss. binary_double_plus_one (plus_one plus plus_one rr ss))))))
+_plus_one = λplus plus_one a b.
+    a (binary_successor b)
+      (λr. b (binary_double_plus_one r)
+             (λs. binary_double_plus_one (r s
+                 (λrr. s r (λss. _zero_bit (plus plus plus_one rr ss)) (λss. binary_double_plus_one (plus plus plus_one rr ss)))
+                 (λrr. s r (λss. binary_double_plus_one (plus plus plus_one rr ss)) (λss. _zero_bit (plus_one plus plus_one rr ss)))))
+             (λs. _zero_bit (r (binary_successor s)
+                 (λrr. s (binary_double_plus_one rr) (λss. binary_double_plus_one (plus plus plus_one rr ss)) (λss. _zero_bit (plus_one plus plus_one rr ss)))
+                 (λrr. s (_zero_bit (binary_successor rr)) (λss. _zero_bit (plus_one plus plus_one rr ss)) (λss. binary_double_plus_one (plus_one plus plus_one rr ss))))))
+      (λr. b (_zero_bit (binary_successor r))
+             (λs. _zero_bit (r (binary_successor s)
+                 (λrr. s (binary_double_plus_one rr) (λss. binary_double_plus_one (plus plus plus_one rr ss)) (λss. _zero_bit (plus_one plus plus_one rr ss)))
+                 (λrr. s (_zero_bit (binary_successor rr)) (λss. _zero_bit (plus_one plus plus_one rr ss)) (λss. binary_double_plus_one (plus_one plus plus_one rr ss)))))
+             (λs. binary_double_plus_one (r (binary_successor s)
+                 (λrr. s (binary_double_plus_one rr) (λss. binary_double_plus_one (plus plus plus_one rr ss)) (λss. _zero_bit (plus_one plus plus_one rr ss)))
+                 (λrr. s (_zero_bit (binary_successor rr)) (λss. _zero_bit (plus_one plus plus_one rr ss)) (λss. binary_double_plus_one (plus_one plus plus_one rr ss))))))
 
+binary_add_with_carry = λcarry. carry (_plus_one _plus _plus_one) (_plus _plus _plus_one)
 binary_add = binary_add_with_carry false
 
 -- a − b, for a difference with more bits than b: the bits of b come off

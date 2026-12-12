@@ -95,19 +95,34 @@ pub(super) fn laws(integers: &SignedIntegers) -> Vec<Growth> {
     let ones_twice_as_long = |input: Input| -Integer::from(Pattern::Ones.natural(2 * input.size));
     let difference = integers.difference();
     vec![
-        // One sign: the magnitudes added, 16k as for naturals.
-        law(
-            "integer_add x x",
-            applied(add.clone(), positive, positive),
-            &EVERY_PATTERN,
-            polynomial(1, 12, 20),
-        ),
-        law(
-            "integer_add -x -x",
-            applied(add.clone(), negative, negative),
-            &EVERY_PATTERN,
-            polynomial(1, 12, 20),
-        ),
+        // One sign: the magnitudes added, 22k for k pairs of bits as for
+        // naturals.
+        Growth {
+            sizes: 1..=12,
+            ..law(
+                "integer_add x x (2k bits)",
+                applied(
+                    add.clone(),
+                    |input| positive(input.in_pairs()),
+                    |input| positive(input.in_pairs()),
+                ),
+                &EVERY_PATTERN,
+                polynomial(1, 17, 27),
+            )
+        },
+        Growth {
+            sizes: 1..=12,
+            ..law(
+                "integer_add -x -x (2k bits)",
+                applied(
+                    add.clone(),
+                    |input| negative(input.in_pairs()),
+                    |input| negative(input.in_pairs()),
+                ),
+                &EVERY_PATTERN,
+                polynomial(1, 17, 27),
+            )
+        },
         // Two signs: the difference of the magnitudes in one pass, 23k
         // where subtracting naturals takes 22k, for the second continuation
         // it grows.
@@ -157,7 +172,7 @@ pub(super) fn laws(integers: &SignedIntegers) -> Vec<Growth> {
                 "integer_multiply -x x",
                 applied(multiply, negative, positive),
                 &[Pattern::Alternating],
-                Shape::Bounded { degree: 2, leading: 6..=10 },
+                Shape::Bounded { degree: 2, leading: 5..=8 },
             )
         },
         // One sign: the magnitudes compared, to the end for equal ones;

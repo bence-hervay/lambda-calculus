@@ -21,17 +21,17 @@ A model of one block of width 8 with dense random weights of 4 bits (seed 1) at 
 
 | part | what it computes | beta-steps | share |
 |------|------------------|-----------:|------:|
-| embedding | a lookup in the trie of rows a token, plus the positional row | 7423 | 0.9 % |
-| queries | a matrix of weights applied to every position | 116935 | 13.7 % |
-| keys | a matrix of weights applied to every position | 119183 | 14.0 % |
-| values | a matrix of weights applied to the positions selected | 80203 | 9.4 % |
-| scores | every query times every key, exactly | 127575 | 15.0 % |
-| selection | the rule on every position's row of scores | 5334 | 0.6 % |
-| attention sum | the selections added to the sequence | 6032 | 0.7 % |
-| hidden layer | a matrix of weights and a bias on every position | 144173 | 16.9 % |
+| embedding | a lookup in the trie of rows a token, plus the positional row | 7003 | 0.9 % |
+| queries | a matrix of weights applied to every position | 107136 | 13.7 % |
+| keys | a matrix of weights applied to every position | 108858 | 13.9 % |
+| values | a matrix of weights applied to the positions selected | 73672 | 9.4 % |
+| scores | every query times every key, exactly | 115392 | 14.8 % |
+| selection | the rule on every position's row of scores | 5334 | 0.7 % |
+| attention sum | the selections added to the sequence | 5706 | 0.7 % |
+| hidden layer | a matrix of weights and a bias on every position | 132580 | 17.0 % |
 | rectifier | the positive part of the hidden layer | 891 | 0.1 % |
-| output layer | a matrix of weights and a bias on every position | 90296 | 10.6 % |
-| feed-forward sum | the output added to the sequence | 7886 | 0.9 % |
-| unembedding | a logit a token at every position, and their argmax | 147135 | 17.2 % |
+| output layer | a matrix of weights and a bias on every position | 83110 | 10.6 % |
+| feed-forward sum | the output added to the sequence | 7406 | 0.9 % |
+| unembedding | a logit a token at every position, and their argmax | 134392 | 17.2 % |
 | plumbing | taking the weights apart, the fold over the blocks | 57 | 0.0 % |
-| total | | 853123 | 100 % |
+| total | | 781537 | 100 % |

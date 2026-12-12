@@ -17,12 +17,12 @@ Normal order was measured at the smaller numbers only, where it finishes within 
 | n - 1                 |       4096 | binary   |            107 |            95 |           64 |
 | n - 1                 | 4294967296 | binary   |            267 |           235 |          164 |
 | n + n                 |         15 | church   |              6 |            34 |           63 |
-| n + n                 |         15 | binary   |             82 |           153 |           29 |
+| n + n                 |         15 | binary   |             61 |           201 |           29 |
 | n + n                 |        255 | church   |              6 |           514 |         1023 |
-| n + n                 |        255 | binary   |            146 |           273 |           49 |
+| n + n                 |        255 | binary   |            105 |           337 |           49 |
 | n + n                 |       4095 | church   |              6 |          8194 |        16383 |
-| n + n                 |       4095 | binary   |            210 |           393 |           69 |
-| n + n                 | 4294967295 | binary   |            530 |           993 |          169 |
+| n + n                 |       4095 | binary   |            149 |           473 |           69 |
+| n + n                 | 4294967295 | binary   |            369 |          1153 |          169 |
 | n × n                 |         15 | church   |             33 |           257 |          453 |
 | n × n                 |         15 | binary   |            190 |           257 |           44 |
 | n × n                 |        255 | church   |              - |             - |       130053 |
@@ -42,14 +42,14 @@ Normal order was measured at the smaller numbers only, where it finishes within 
 | n = n                 |       4095 | binary   |            155 |           156 |            3 |
 | n = n                 | 4294967295 | binary   |            395 |           396 |            3 |
 | n!                    |          3 | church   |            646 |           688 |           15 |
-| n!                    |          3 | binary   |           1225 |          1212 |           19 |
+| n!                    |          3 | binary   |           1214 |          1255 |           19 |
 | n!                    |          5 | church   |              - |             - |          243 |
 | n!                    |          5 | binary   |              - |             - |           39 |
 | n!                    |          7 | church   |              - |             - |        10083 |
 | n!                    |          7 | binary   |              - |             - |           69 |
 | n!                    |         20 | binary   |              - |             - |          314 |
 | [n n n n] · [n n n n] |         15 | church   |            270 |          1181 |         1803 |
-| [n n n n] · [n n n n] |         15 | binary   |           1383 |          2072 |           54 |
+| [n n n n] · [n n n n] |         15 | binary   |           1259 |          2319 |           54 |
 | [n n n n] · [n n n n] |        255 | church   |              - |             - |       520203 |
 | [n n n n] · [n n n n] |        255 | binary   |              - |             - |           94 |
 | [n n n n] · [n n n n] |       4095 | binary   |              - |             - |          134 |

@@ -40,11 +40,11 @@ pub(super) fn laws(text: &BinaryText) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 2, leading: 3..=5 },
         },
-        // An addition through the number read so far for each digit: about
-        // 2.4k² in the end. The lower terms add a quarter at 32 bits, and
-        // the machine that shares no closed subterm takes an eighth more, so
-        // the band is wide and the sizes few: from 2.7k² (here, at 36 bits)
-        // to 3.7k² (there, at 24).
+        // An addition through the number read so far for each digit, so
+        // quadratic in the end. The lower terms still count at these sizes,
+        // and the machine that shares no closed subterm takes a twentieth
+        // more, so the band is wide and the sizes few: from 2.2k² (here, at
+        // 36 bits) to 2.8k² (there, at 24).
         Growth {
             name: "binary_from_decimal (digits of x)".into(),
             workload: Workload::new(move |library, input| {
@@ -55,7 +55,7 @@ pub(super) fn laws(text: &BinaryText) -> Vec<Growth> {
             sizes: 24..=36,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Bounded { degree: 2, leading: 2..=4 },
+            shape: Shape::Bounded { degree: 2, leading: 2..=3 },
         },
     ]
 }

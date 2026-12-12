@@ -223,7 +223,7 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
         // subtraction and an addition (see the laws of binary_multiply), and
         // the sum of their products. With more entries the carries of the
         // sums of all ones follow no polynomial. The machine that shares no
-        // closed subterm takes 100k. The law starts at three bits, since
+        // closed subterm takes 90k. The law starts at three bits, since
         // 3 = 11 is multiplied by an addition alone.
         Growth {
             name: "binary_vector_dot x x (2 entries)".into(),
@@ -235,7 +235,7 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 71..=117 },
+            shape: Shape::Polynomial { degree: 1, leading: 63..=105 },
         },
         // Three comparisons of k-bit numbers. The machine that shares no
         // closed subterm takes 39k.
@@ -254,7 +254,7 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
         // The same with signed integers, the second entry negated: two
         // multiplications of k-bit magnitudes, each with its sign, and the
         // sum of their products. The signs add a constant; the machine
-        // that shares no closed subterm takes 100k.
+        // that shares no closed subterm takes 90k.
         Growth {
             name: "integer_vector_dot x x (2 entries)".into(),
             workload: Workload::new(move |library, input| {
@@ -265,7 +265,7 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 71..=117 },
+            shape: Shape::Polynomial { degree: 1, leading: 63..=105 },
         },
         // Three comparisons of integers of both signs, by turns: the sign
         // decides two of them, and only the one between two positive
@@ -298,7 +298,7 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 75..=123 },
+            shape: Shape::Polynomial { degree: 1, leading: 67..=111 },
         },
         // The walk of `map` and the positive part, which looks at the sign
         // alone: fifteen beta-steps an entry, positive or negative.
@@ -320,19 +320,19 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 11..=19 },
         },
-        // Two additions of k-bit magnitudes of one sign, each linear in k:
-        // 30k, and 32k on the machine that shares no closed subterm.
+        // Two additions of magnitudes of 2k bits of one sign, each linear
+        // in k, the pairs of bits: 44k on either machine.
         Growth {
-            name: "fixed_vector_add x x (2 entries)".into(),
+            name: "fixed_vector_add x x (2 entries of 2k bits)".into(),
             workload: Workload::new(move |library, input| {
-                let vector = integers(library, input, 2);
+                let vector = integers(library, input.in_pairs(), 2);
                 applied(library.store_mut(), fixed_add, &[vector, vector])
             }),
             patterns: ANY_ENTRIES.to_vec(),
-            sizes: 2..=24,
+            sizes: 1..=12,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 22..=40 },
+            shape: Shape::Polynomial { degree: 1, leading: 33..=55 },
         },
     ]
 }

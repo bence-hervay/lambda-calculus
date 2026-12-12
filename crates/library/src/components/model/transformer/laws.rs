@@ -251,30 +251,32 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
     vec![
         // Every matrix of the block is n × n and is applied to n positions:
         // n³ products of a weight and an entry, each with its sum, in each
-        // of the seven matrix products and in the scores: from 1 494n³ to
-        // 1 771n³, and to 2 029n³ on the machine that shares no closed
+        // of the seven matrix products and in the scores: from 1 384n³ to
+        // 1 624n³, and to 1 807n³ on the machine that shares no closed
         // subterm.
         Law::Growth(growth(
             "model_forward_hard s (dense weights, width n, 4 bits) tokens",
             Workload::new(by_width),
             &DENSE_PATTERNS,
             3..=8,
-            Shape::Bounded { degree: 3, leading: 1_200..=2_200 },
+            Shape::Bounded { degree: 3, leading: 1_200..=2_000 },
         )),
         // A product adds its second operand once for every signed digit of
         // its first that is not zero, and a sum or a rounding costs a few
         // steps a bit: the terms in b still weigh at these sizes, and the
-        // count per b² falls by about an eighth from 14 bits to 20.
+        // count per b² falls by about an eighth from 14 bits to 20: from
+        // 2 171b² to 2 634b², and to 2 897b² on the machine that shares no
+        // closed subterm.
         Law::Growth(growth(
             "model_forward_hard s (dense weights, width 4, b bits) tokens",
             Workload::new(by_bits),
             &DENSE_PATTERNS,
             14..=20,
-            Shape::Bounded { degree: 2, leading: 1_800..=3_500 },
+            Shape::Bounded { degree: 2, leading: 1_800..=3_200 },
         )),
         // From the third copy of the block on, every copy costs what the
-        // third does: an exact count a block for given tokens, 30 578 to
-        // 30 644 (32 098 on the machine that shares no closed subterm).
+        // third does: an exact count a block for given tokens, 30 526 to
+        // 30 592 (32 026 on the machine that shares no closed subterm).
         Law::Growth(growth(
             "model_forward_hard (reversal with its block k times) tokens",
             stacked(transformers, Demonstration::Reversal),
@@ -284,7 +286,7 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
         )),
         // The same, with a count a block that depends on which positions
         // the tokens point at: only the value rows selected are computed.
-        // 24 672 to 26 646 (27 959 on the machine that shares no closed
+        // 24 620 to 26 594 (27 887 on the machine that shares no closed
         // subterm).
         Law::Growth(growth(
             "model_forward_hard (indirection with its block k times) tokens",

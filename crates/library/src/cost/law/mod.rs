@@ -16,7 +16,7 @@
 //!   the machine does internally and is never adjusted to it; when one
 //!   fails, something got slower or keeps more.
 //! * A [`ClosedForm`] is the **exact count** behind a law, in every unit
-//!   the machine counts: `16k + 18` beta-steps, `38k + 51` instructions. It
+//!   the machine counts: `22k + 17` beta-steps, `54k + 49` instructions. It
 //!   moves when the machine does, so the closed forms of the standard
 //!   library live in one regenerated table, below, and not in tests.
 //! * A [`SharingPair`] pins what the machine does **not** share: two forms
@@ -41,16 +41,16 @@
 //! use lambda_reduce::{Fuel, MachineOptions};
 //!
 //! let StandardLibrary { mut library, components } = StandardLibrary::new();
-//! // Adding a number of k bits to itself takes a fixed number of
+//! // Comparing a number of k bits with itself takes a fixed number of
 //! // beta-steps per bit, whatever the bits are.
 //! let law = Growth {
-//!     name: "binary_add x x".into(),
-//!     workload: Workload::diagonal(components.natural.binary.add()),
+//!     name: "binary_compare x x".into(),
+//!     workload: Workload::diagonal(components.natural.binary.compare()),
 //!     patterns: vec![Pattern::Ones, Pattern::Power, Pattern::Random(Seed(1))],
 //!     sizes: 2..=24,
 //!     unit: Unit::BetaSteps,
 //!     machine: MachineOptions::DEFAULT,
-//!     shape: Shape::Polynomial { degree: 1, leading: 12..=20 },
+//!     shape: Shape::Polynomial { degree: 1, leading: 8..=16 },
 //! };
 //! law.check(&mut library, Fuel::steps(100_000))?;
 //!

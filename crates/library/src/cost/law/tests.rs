@@ -493,10 +493,10 @@ mod closed_forms {
         let forms = ClosedForms::standard().unwrap();
         assert_eq!(forms.forms().len(), polynomial);
         assert!(laws.iter().any(|law| matches!(law.shape, Shape::Between { .. })));
-        let add = forms.forms().iter().find(|form| form.law == "binary_add x x").unwrap();
+        let add = forms.forms().iter().find(|form| form.law == "binary_add x x (2k bits)").unwrap();
         assert_eq!(
             (add.law.as_str(), add.pattern, add.sizes.clone()),
-            ("binary_add x x", Pattern::Ones, 2..=24)
+            ("binary_add x x (2k bits)", Pattern::Ones, 1..=12)
         );
         assert_eq!(add.beta_steps.as_ref().map(Polynomial::degree), Some(1));
     }

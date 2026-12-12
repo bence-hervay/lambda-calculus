@@ -91,6 +91,23 @@ impl Input {
     pub fn natural(self) -> Natural {
         self.pattern.natural(self.size)
     }
+
+    /// The input of the same pattern on `2 × size` bits. A law of an
+    /// operation that takes two bits a step, whose cost on an odd number
+    /// of bits is not the polynomial of the even ones, counts its size in
+    /// pairs of bits on it.
+    ///
+    /// ```
+    /// use lambda_library::Natural;
+    /// use lambda_library::cost::law::{Input, Pattern};
+    ///
+    /// let input = Input { size: 3, pattern: Pattern::Ones };
+    /// assert_eq!(input.in_pairs().natural(), Natural::from(63_u64));
+    /// ```
+    #[must_use]
+    pub const fn in_pairs(self) -> Self {
+        Self { size: 2 * self.size, pattern: self.pattern }
+    }
 }
 
 /// `SplitMix64`: a small generator of good enough bits, which needs no crate

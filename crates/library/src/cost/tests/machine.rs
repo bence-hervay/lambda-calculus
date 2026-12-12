@@ -69,12 +69,12 @@ fn the_numbers_quoted_in_the_documentation_are_measured() {
         assert_eq!(compare, 8 * number + 20, "church compare {number} {number}. {HOW_TO_UPDATE}");
     }
     // "The successor and the predecessor take 8 beta-steps per bit,
-    // comparison 13 and addition 16."
+    // comparison 13 and addition 11."
     for (operation, per_bit) in [
         (Operation::Successor, 8),
         (Operation::Predecessor, 8),
         (Operation::Compare, 13),
-        (Operation::Add, 16),
+        (Operation::Add, 11),
     ] {
         let costs = [16, 32]
             .map(|bits| bench.beta_steps(operation, Numerals::Binary, hardest(operation, bits)));
@@ -116,7 +116,7 @@ fn the_crossovers_quoted_in_the_documentation_are_found() {
     for (operation, limit, beta_steps, instructions) in [
         (Operation::Successor, 1_023, BinaryWins::NotYet, BinaryWins::From(64)),
         (Operation::Predecessor, 1_023, BinaryWins::From(17), BinaryWins::From(9)),
-        (Operation::Add, 1_023, BinaryWins::NotYet, BinaryWins::From(76)),
+        (Operation::Add, 1_023, BinaryWins::NotYet, BinaryWins::From(49)),
         (Operation::Multiply, 255, BinaryWins::NotYet, BinaryWins::From(15)),
         (Operation::Compare, 63, BinaryWins::From(3), BinaryWins::From(3)),
         (Operation::Equal, 63, BinaryWins::From(0), BinaryWins::From(0)),

@@ -114,7 +114,7 @@ pub(super) fn laws(fixed: &FixedPoint) -> Vec<Growth> {
                 "fixed_multiply_rounded k -x x",
                 scaled_two(multiply_rounded, negative, positive),
                 &[Pattern::Alternating],
-                Shape::Bounded { degree: 2, leading: 6..=10 },
+                Shape::Bounded { degree: 2, leading: 5..=9 },
             )
         },
         // Rounding a negative product down borrows through its low zeros

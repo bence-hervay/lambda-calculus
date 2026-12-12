@@ -317,8 +317,8 @@ fn growth(loops: &Loops) -> Vec<Growth> {
         ),
         // Forced every round, the sum keeps what its bits and the walk over
         // the bits of the bound take: it grows with the number of bits,
-        // from 175 objects at 128 rounds to 255 at 1024, so the law starts
-        // at 384 rounds, where it is 218 (207 without closed sharing).
+        // from 148 objects at 128 rounds to 224 at 1024, so the law starts
+        // at 384 rounds, where it is 189 (176 without closed sharing).
         Growth {
             sizes: 6..=16,
             ..memory(
@@ -328,7 +328,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
                     let force = library.lookup("force_binary").expect("defined");
                     library.store_mut().app_many(range_strict, [force, bound, add, zero])
                 }),
-                Shape::Bounded { degree: 0, leading: 150..=320 },
+                Shape::Bounded { degree: 0, leading: 150..=280 },
             )
         },
         // The sum of a list of ones, which only the end reads.
@@ -340,7 +340,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
             }),
             Shape::Bounded { degree: 1, leading: 320..=570 },
         ),
-        // Forced every element: 71 to 84 objects (57 to 63 without closed
+        // Forced every element: 66 to 78 objects (51 to 57 without closed
         // sharing), and the list made as it is walked keeps nothing behind.
         memory(
             "loop_each_strict force_binary (64k ones, made as they are walked) binary_add 0",
@@ -349,7 +349,7 @@ fn growth(loops: &Loops) -> Vec<Growth> {
                 let force = library.lookup("force_binary").expect("defined");
                 library.store_mut().app_many(each_binary_strict, [force, list, add, zero])
             }),
-            Shape::Bounded { degree: 0, leading: 45..=105 },
+            Shape::Bounded { degree: 0, leading: 45..=95 },
         ),
     ]
 }

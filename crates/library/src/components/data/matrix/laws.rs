@@ -179,7 +179,7 @@ fn growth(matrices: &Matrices) -> Vec<Growth> {
             shape: Shape::Polynomial { degree: 3, leading: 17..=28 },
         },
         // Four multiplications of k ones, each of which is a subtraction
-        // and an addition (see the laws of binary_multiply), so linear; 196k
+        // and an addition (see the laws of binary_multiply), so linear; 180k
         // on the machine that shares no closed subterm. The laws start at
         // three bits, since 3 = 11 is multiplied by an addition alone.
         Growth {
@@ -193,9 +193,9 @@ fn growth(matrices: &Matrices) -> Vec<Growth> {
             sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 134..=222 },
+            shape: Shape::Polynomial { degree: 1, leading: 122..=202 },
         },
-        // Eight multiplications of k ones, made by four multipliers; 324k on
+        // Eight multiplications of k ones, made by four multipliers; 296k on
         // the machine that shares no closed subterm.
         Growth {
             name: "binary_matrix_multiply x x (2 × 2)".into(),
@@ -207,11 +207,11 @@ fn growth(matrices: &Matrices) -> Vec<Growth> {
             sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 224..=372 },
+            shape: Shape::Polynomial { degree: 1, leading: 203..=337 },
         },
         // The same with signed integers, the negative ones off the
         // diagonal: the signs add a constant, and the machine that shares
-        // no closed subterm takes 200k and 336k.
+        // no closed subterm takes 180k and 296k.
         Growth {
             name: "integer_matrix_apply x v (2 × 2)".into(),
             workload: Workload::new(move |library, input| {
@@ -223,7 +223,7 @@ fn growth(matrices: &Matrices) -> Vec<Growth> {
             sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 134..=222 },
+            shape: Shape::Polynomial { degree: 1, leading: 122..=202 },
         },
         Growth {
             name: "integer_matrix_multiply x x (2 × 2)".into(),
@@ -235,7 +235,7 @@ fn growth(matrices: &Matrices) -> Vec<Growth> {
             sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 224..=372 },
+            shape: Shape::Polynomial { degree: 1, leading: 203..=337 },
         },
         // At the scale k, the integer forms above and a rescaling of every
         // entry, linear in k: 10k + 95 more for the two entries of the
@@ -254,7 +254,7 @@ fn growth(matrices: &Matrices) -> Vec<Growth> {
             sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 141..=235 },
+            shape: Shape::Polynomial { degree: 1, leading: 129..=215 },
         },
         Growth {
             name: "fixed_matrix_multiply k x x (2 × 2)".into(),
@@ -268,7 +268,7 @@ fn growth(matrices: &Matrices) -> Vec<Growth> {
             sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 239..=397 },
+            shape: Shape::Polynomial { degree: 1, leading: 218..=362 },
         },
     ]
 }

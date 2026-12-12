@@ -129,16 +129,25 @@ fn multiplier_kept() -> SharingPair {
 /// The laws of growth of the group.
 fn growth(binary: &BinaryNumerals) -> Vec<Growth> {
     vec![
-        // Adding walks both numerals once, a fixed number of beta-steps per
-        // bit whatever the bits are, carries included.
+        // Adding walks both numerals once, two bits a step, a fixed number
+        // of beta-steps per pair of bits whatever the bits are, carries
+        // included. The size counts pairs: on an odd number of bits the
+        // last step takes one, and two beta-steps fewer.
         Growth {
-            name: "binary_add x x".into(),
-            workload: Workload::diagonal(binary.add()),
+            name: "binary_add x x (2k bits)".into(),
+            workload: Workload::new({
+                let add = binary.add();
+                move |library, input| {
+                    let number = input.in_pairs().natural();
+                    let store = library.store_mut();
+                    add.apply_to(number.clone(), store).apply_to(number, store).term().term()
+                }
+            }),
             patterns: EVERY_PATTERN.to_vec(),
-            sizes: 2..=24,
+            sizes: 1..=12,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 12..=20 },
+            shape: Shape::Polynomial { degree: 1, leading: 17..=27 },
         },
         // Comparing equal numbers is the longest comparison: every bit is
         // looked at.
@@ -183,7 +192,7 @@ fn growth(binary: &BinaryNumerals) -> Vec<Growth> {
         // digit that is not zero costs an addition or a subtraction of the
         // second. A run of ones is one subtraction and one addition, so
         // squaring k ones is linear, where shift and add, an addition for
-        // every one bit, took 14k² + 20k + 7 …
+        // every one bit, takes about 11k² …
         Growth {
             name: "binary_multiply x x".into(),
             workload: Workload::diagonal(binary.multiply()),
@@ -194,7 +203,7 @@ fn growth(binary: &BinaryNumerals) -> Vec<Growth> {
             shape: Shape::Polynomial { degree: 1, leading: 26..=42 },
         },
         // … a power of two, a single digit, costs the walk over its bits,
-        // where shift and add took 14k + 21 …
+        // where shift and add takes 14k + 20 …
         Growth {
             name: "binary_multiply x x".into(),
             workload: Workload::diagonal(binary.multiply()),
@@ -214,14 +223,14 @@ fn growth(binary: &BinaryNumerals) -> Vec<Growth> {
             sizes: 12..=24,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Bounded { degree: 2, leading: 6..=10 },
+            shape: Shape::Bounded { degree: 2, leading: 5..=8 },
         },
         // … and random numbers have about a third of their bits as digits.
         // What one product costs depends on the runs of one number, so the
-        // law takes sixteen of random pairs together: 4.7k² to 5.8k² each
-        // (5.5k² to 6.7k² on the machine that shares no closed subterm),
-        // where shift and add took 7.0k² to 8.0k², above the band at every
-        // size.
+        // law takes sixteen of random pairs together: 4.2k² to 5.2k² each
+        // (4.6k² to 5.8k² on the machine that shares no closed subterm),
+        // where shift and add takes 5.6k² to 6.5k², at the top of the band
+        // and above it.
         Growth {
             name: "binary_multiply x y (16 random pairs)".into(),
             workload: random_products(binary.multiply()),
@@ -229,7 +238,7 @@ fn growth(binary: &BinaryNumerals) -> Vec<Growth> {
             sizes: 16..=32,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Bounded { degree: 2, leading: 64..=108 },
+            shape: Shape::Bounded { degree: 2, leading: 56..=96 },
         },
     ]
 }

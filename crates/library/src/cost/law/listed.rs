@@ -47,8 +47,11 @@ impl ListedLaw {
     ///         "binary_multiply x x on alternating(k)",
     ///     ]
     /// );
-    /// let add = laws.iter().find(|listed| listed.law.name() == "binary_add x x").unwrap();
-    /// assert_eq!((add.family, add.group, add.key.as_str()), ("natural", "binary", "binary_add x x"));
+    /// let add = laws.iter().find(|listed| listed.law.name() == "binary_add x x (2k bits)").unwrap();
+    /// assert_eq!(
+    ///     (add.family, add.group, add.key.as_str()),
+    ///     ("natural", "binary", "binary_add x x (2k bits)")
+    /// );
     /// ```
     #[must_use]
     pub fn list(family: &'static str, group: &'static str, laws: Vec<Law>) -> Vec<Self> {
