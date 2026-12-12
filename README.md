@@ -271,7 +271,7 @@ The component library holds closed lambda terms with types, in families:
 | `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product over naturals, integers and fixed point; tries, tables keyed by binary numerals |
 | `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
 | `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict; statements with sequence, `if` and `while`; blocks that can be left early; stores of variables; a small imperative language over them with arrays, written as text, compiled to one term and checked against a native interpreter; a counter machine and a stack machine, as threaded code and as instruction lists |
-| `model`     | a transformer as one term: embedding through a trie, linear maps, rectifier, residual sums, unembedding by argmax; heads of attention with a hard or a normalised rule, masked causally or not; a model of any number of blocks whose weights are one value; generation of one token after another on a strict loop; three models with weights written by hand (reversal, indirection, period) |
+| `model`     | a transformer as one term: embedding through a trie, linear maps, rectifier, residual sums, unembedding by argmax; attention as a list of heads, each with its query, key, value and output matrices, under a hard or a normalised rule, masked causally or not; a model of any number of blocks whose weights are one value; generation of one token after another on a strict loop; four models with weights written by hand (reversal, indirection, period, and a sum of neighbours that needs two heads) |
 
 Each component is defined in a `.lam` file next to a native reference it is
 tested against, and its cost is stated as a law that the tests hold: adding
@@ -293,26 +293,36 @@ included, is one closed lambda term from token ids to token ids.
 
 ```sh
 cargo run -q -p lambda-library --example model_term -- reversal 3 1 2 0 > applied.blc
-lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 26,318 beta-steps
+lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 28,130 beta-steps
 cargo run -q -p lambda-library --example model_term -- reversal > model.blc
 lambda diagram --from blc --file model.blc --output model.png
 ```
 
-The reversing model is 8,258 nodes as a tree and 64,344 bits of binary lambda
-calculus, and a block of width 8 with dense random 4-bit weights takes
-689,762 beta-steps a pass, 97% of them in its eight matrix products. It has
-no softmax and no layer norm: attention selects with an argmax, or with
-positive parts normalised by their sum, so that every number is an exact
-fixed-point integer and the term agrees with a native forward pass on every
-input.
+The reversing model is 8,088 nodes as a tree and 62,175 bits of binary lambda
+calculus. It has no softmax and no layer norm: attention selects with an
+argmax, or with positive parts normalised by their sum, so that every number
+is an exact fixed-point integer and the term agrees with a native forward
+pass on every input. A layer of attention is a list of heads whose exact
+outputs are summed and rounded once; one of the models with weights by hand,
+which gives every position the sum of its two neighbours, cannot be done by
+one hard head and is checked on all 256 inputs with two. Where the beta-steps
+of a pass go is in
+[parts.md](crates/library/src/components/model/transformer/parts.md): in a
+block of width 8 with dense random 4-bit weights, 97% are in its eight matrix
+products.
 
 Under a causal mask a model also generates: `model_generate_hard` runs it on
 a window of its last tokens, appends the token it chooses and shifts, on a
 strict loop. A third model with weights by hand copies the token two
-positions back, so generating continues a sequence of period three: from
-`1 2 3` five steps give the window `2 3 1 2`, in 64,014 beta-steps, about
-13,000 a step, with at most about 1,400 objects alive however many steps it
-runs.
+positions back, so generating continues a sequence of period three:
+
+```sh
+cargo run -q -p lambda-library --example model_term -- generate period --steps 5 1 2 3 > generated.blc
+lambda reduce --from blc --file generated.blc --metrics  # the window 2 3 1 2, in 67,481 beta-steps
+```
+
+Every step costs the same, and the objects alive stay bounded however many
+steps it runs; the laws of the generation group state both.
 
 ## Benchmarks
 
