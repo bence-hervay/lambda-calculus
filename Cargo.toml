@@ -16,6 +16,7 @@ lambda-corpus = { path = "crates/corpus" }
 lambda-reduce = { path = "crates/reduce" }
 lambda-diagram = { path = "crates/diagram" }
 lambda-library = { path = "crates/library" }
+lambda-emulate = { path = "crates/emulate" }
 
 # External crates.
 clap = { version = "4", features = ["derive"] }

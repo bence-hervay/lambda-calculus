@@ -1,0 +1,15 @@
+[package]
+name = "lambda-emulate"
+description = "Released language models read from their files and run as lambda-calculus reduction, step by step."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+lambda-library.workspace = true
+lambda-reduce.workspace = true
+lambda-term.workspace = true
+
+[lints]
+workspace = true

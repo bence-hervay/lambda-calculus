@@ -1,0 +1,67 @@
+//! Released language models, read from their own files and run as
+//! lambda-calculus reduction, step by step.
+//!
+//! The way there has three stations, each checked against the one before:
+//!
+//! 1. the model as released, in `f32`, run by [`float`] in a fixed order
+//!    of operations and checked against the model's own reference
+//!    implementation ([`validation`]);
+//! 2. the same model defined in integers, every rounding stated, which is
+//!    what the terms compute;
+//! 3. that integer model run as lambda terms, component application by
+//!    component application, each reduced to its normal form before the
+//!    next begins: a reduction strategy of the one term that the whole
+//!    model applied to a prompt is.
+//!
+//! # The parts
+//!
+//! | module         | what it is for                                                        |
+//! |----------------|-----------------------------------------------------------------------|
+//! | [`model`]      | a Llama-style model: [`Shape`], [`Token`], [`Position`], weights in `f32` |
+//! | [`llama2c`]    | llama2.c's checkpoint and tokenizer files, read and written           |
+//! | [`tokenizer`]  | sentencepiece's byte-pair encoding as llama2.c runs it                |
+//! | [`float`]      | the forward pass in `f32`, one position at a time                     |
+//! | [`sampling`]   | choosing the next token, greedily or at a temperature                 |
+//! | [`validation`] | files of logits from a reference implementation, and comparing them   |
+//! | [`Error`]      | the union of the errors of all stages                                 |
+//!
+//! # A model from its files
+//!
+//! ```no_run
+//! use lambda_emulate::llama2c::{read_checkpoint, read_tokenizer};
+//! use lambda_emulate::tokenizer::{BEGINNING, EncodeOptions, decode_all, encode};
+//! use lambda_emulate::{FloatForward, Sampler, Choice};
+//!
+//! let checkpoint = read_checkpoint(&std::fs::read("stories260K.bin")?)?;
+//! let model = checkpoint.model;
+//! let vocabulary = read_tokenizer(&std::fs::read("tok512.bin")?, model.shape().vocabulary())?;
+//! let mut forward = FloatForward::new(&model);
+//! let mut sampler = Sampler::new(Choice::Greedy, 0);
+//! let mut token = BEGINNING;
+//! let mut story = Vec::new();
+//! for _ in 0..64 {
+//!     let next = sampler.choose(forward.step(token)?);
+//!     story.push(next);
+//!     token = next;
+//! }
+//! let text = decode_all(&vocabulary, Some(BEGINNING), &story)?;
+//! println!("{}", String::from_utf8_lossy(&text));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+mod error;
+pub mod float;
+pub mod llama2c;
+pub mod model;
+pub mod sampling;
+pub mod tokenizer;
+pub mod validation;
+
+pub use error::Error;
+pub use float::{FloatForward, ForwardError};
+pub use model::{
+    Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Position, Shape,
+    ShapeError, Size, Sizes, Tensor, Token, WeightsDoNotFit, WrongEntryCount,
+};
+pub use sampling::{Choice, Sampler, SplitMix64};
+pub use tokenizer::{Piece, Vocabulary, VocabularyError};

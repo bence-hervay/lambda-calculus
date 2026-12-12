@@ -276,6 +276,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lambda-emulate"
+version = "0.1.0"
+dependencies = [
+ "lambda-library",
+ "lambda-reduce",
+ "lambda-term",
+]
+
+[[package]]
 name = "lambda-library"
 version = "0.1.0"
 dependencies = [
