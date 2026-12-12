@@ -203,6 +203,23 @@ is tested against, and its cost in beta-steps can be measured, which is how
 the library shows that binary arithmetic takes time in the length of a number
 where Church arithmetic takes time in its value.
 
+## Benchmarks
+
+```sh
+cargo run --release -p lambda-bench -- --list             # the workloads
+cargo run --release -p lambda-bench -- --filter church    # measure some of them
+```
+
+`lambda-bench` runs fixed workloads on one core and reports, for each, the
+time (shortest, median and spread), beta-steps and instructions per second,
+the deterministic counts beside them, and page faults. Every workload checks
+its result, so a change in what an engine does cannot pass as a change in
+speed. Beta-steps per second compares one engine on one workload before and
+after a change; across engines or workloads only the time on a fixed term
+with a checked result means anything, because a machine step binds once and
+shares where a stepper step copies. Run it on a machine that is doing nothing
+else: the report says which repetitions were disturbed.
+
 ## Working on it
 
 ```sh
