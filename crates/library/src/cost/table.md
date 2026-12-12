@@ -24,11 +24,11 @@ The machine ran with closed subterms shared, and garbage collected from 1048576 
 | n + n                 |       4095 | binary   |       149 |          373 |     43 |
 | n + n                 | 4294967295 | binary   |       369 |          913 |    103 |
 | n × n                 |         15 | church   |        19 |          493 |    227 |
-| n × n                 |         15 | binary   |       190 |          460 |     56 |
+| n × n                 |         15 | binary   |       166 |          403 |     41 |
 | n × n                 |        255 | church   |       259 |       130573 |  65027 |
-| n × n                 |        255 | binary   |       326 |          796 |     96 |
-| n × n                 |       4095 | binary   |       462 |         1132 |    136 |
-| n × n                 | 4294967295 | binary   |      1142 |         2812 |    336 |
+| n × n                 |        255 | binary   |       282 |          691 |     69 |
+| n × n                 |       4095 | binary   |       398 |          979 |     97 |
+| n × n                 | 4294967295 | binary   |       978 |         2419 |    237 |
 | compare n n           |         15 | church   |       140 |          345 |     61 |
 | compare n n           |         15 | binary   |        64 |          141 |     14 |
 | compare n n           |        255 | church   |      2060 |         5145 |   1021 |
@@ -46,11 +46,11 @@ The machine ran with closed subterms shared, and garbage collected from 1048576 
 | n!                    |          5 | church   |      8574 |        20776 |   3521 |
 | n!                    |          5 | binary   |       371 |          837 |     69 |
 | n!                    |          7 | church   |    645661 |      1570408 | 274072 |
-| n!                    |          7 | binary   |       798 |         1789 |    170 |
-| n!                    |         20 | binary   |      7969 |        17239 |   1578 |
+| n!                    |          7 | binary   |       744 |         1660 |    133 |
+| n!                    |         20 | binary   |      7380 |        15848 |   1106 |
 | [n n n n] · [n n n n] |         15 | church   |       214 |         2263 |    934 |
-| [n n n n] · [n n n n] |         15 | binary   |      1081 |         2385 |    234 |
+| [n n n n] · [n n n n] |         15 | binary   |      1015 |         2229 |    189 |
 | [n n n n] · [n n n n] |        255 | church   |      1174 |       522583 | 260134 |
-| [n n n n] · [n n n n] |        255 | binary   |      1817 |         4005 |    406 |
-| [n n n n] · [n n n n] |       4095 | binary   |      2553 |         5625 |    578 |
-| [n n n n] · [n n n n] | 2147483647 | binary   |      6049 |        13320 |   1395 |
+| [n n n n] · [n n n n] |        255 | binary   |      1695 |         3717 |    325 |
+| [n n n n] · [n n n n] |       4095 | binary   |      2375 |         5205 |    461 |
+| [n n n n] · [n n n n] | 2147483647 | binary   |      5597 |        12257 |   1107 |

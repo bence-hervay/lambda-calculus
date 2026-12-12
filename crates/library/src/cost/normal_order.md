@@ -24,9 +24,9 @@ Normal order was measured at the smaller numbers only, where it finishes within 
 | n + n                 |       4095 | binary   |            149 |           473 |           69 |
 | n + n                 | 4294967295 | binary   |            369 |          1153 |          169 |
 | n × n                 |         15 | church   |             33 |           257 |          453 |
-| n × n                 |         15 | binary   |            190 |           257 |           44 |
+| n × n                 |         15 | binary   |            166 |           298 |           44 |
 | n × n                 |        255 | church   |              - |             - |       130053 |
-| n × n                 |        255 | binary   |            326 |           449 |           84 |
+| n × n                 |        255 | binary   |            282 |           502 |           84 |
 | n × n                 |       4095 | binary   |              - |             - |          124 |
 | n × n                 | 4294967295 | binary   |              - |             - |          324 |
 | compare n n           |         15 | church   |            140 |           194 |            4 |
@@ -49,7 +49,7 @@ Normal order was measured at the smaller numbers only, where it finishes within 
 | n!                    |          7 | binary   |              - |             - |           69 |
 | n!                    |         20 | binary   |              - |             - |          314 |
 | [n n n n] · [n n n n] |         15 | church   |            270 |          1181 |         1803 |
-| [n n n n] · [n n n n] |         15 | binary   |           1259 |          2319 |           54 |
+| [n n n n] · [n n n n] |         15 | binary   |           1159 |          2511 |           54 |
 | [n n n n] · [n n n n] |        255 | church   |              - |             - |       520203 |
 | [n n n n] · [n n n n] |        255 | binary   |              - |             - |           94 |
 | [n n n n] · [n n n n] |       4095 | binary   |              - |             - |          134 |

@@ -22,16 +22,16 @@ A model of one block of width 8 with dense random weights of 4 bits (seed 1) at 
 | part | what it computes | beta-steps | share |
 |------|------------------|-----------:|------:|
 | embedding | a lookup in the trie of rows a token, plus the positional row | 6037 | 0.9 % |
-| queries | a matrix of weights applied to every position | 97166 | 13.7 % |
-| keys | a matrix of weights applied to every position | 99396 | 14.1 % |
-| values | a matrix of weights applied to the positions selected | 67024 | 9.5 % |
-| scores | every query times every key, exactly | 104611 | 14.8 % |
+| queries | a matrix of weights applied to every position | 94845 | 13.8 % |
+| keys | a matrix of weights applied to every position | 96636 | 14.0 % |
+| values | a matrix of weights applied to the positions selected | 65139 | 9.4 % |
+| scores | every query times every key, exactly | 102365 | 14.8 % |
 | selection | the rule on every position's row of scores | 5334 | 0.8 % |
 | attention sum | the selections added to the sequence | 4797 | 0.7 % |
-| hidden layer | a matrix of weights and a bias on every position | 119350 | 16.9 % |
+| hidden layer | a matrix of weights and a bias on every position | 116080 | 16.8 % |
 | rectifier | the positive part of the hidden layer | 891 | 0.1 % |
-| output layer | a matrix of weights and a bias on every position | 75507 | 10.7 % |
+| output layer | a matrix of weights and a bias on every position | 74015 | 10.7 % |
 | feed-forward sum | the output added to the sequence | 6208 | 0.9 % |
-| unembedding | a logit a token at every position, and their argmax | 120477 | 17.0 % |
+| unembedding | a logit a token at every position, and their argmax | 117358 | 17.0 % |
 | plumbing | taking the weights apart, the fold over the blocks | 57 | 0.0 % |
-| total | | 706855 | 100 % |
+| total | | 689762 | 100 % |

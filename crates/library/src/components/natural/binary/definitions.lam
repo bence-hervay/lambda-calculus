@@ -95,19 +95,47 @@ _plus_one = λplus plus_one a b.
 binary_add_with_carry = λcarry. carry (_plus_one _plus _plus_one) (_plus _plus _plus_one)
 binary_add = binary_add_with_carry false
 
--- a − b, for a difference with more bits than b: the bits of b come off
--- those of a with a borrow, and when b ends the borrow comes off the rest
--- of a. Unlike binary_subtract it needs no way out, so it walks b and not
--- a, and every bit it takes off has a nonzero difference above it, so a
--- zero bit goes in front without a check.
-_subtract_shorter = fix (λself borrow a b.
-    b (borrow (binary_predecessor a) a)
+-- a − b and a − b − 1, for a difference with more bits than b, two bits
+-- at a time as in the addition: the borrow is which of the two is called
+-- next. The bits of b come off those of a, and when b ends the borrow
+-- comes off the rest of a. Unlike binary_subtract it needs no way out, so
+-- it walks b and not a, and every bit it takes off has a nonzero
+-- difference above it, so a zero bit goes in front without a check. One
+-- bit a step with the borrow as a boolean argument, it took 16 beta-steps
+-- a bit of b where this takes 11.
+_minus = λminus minus_one a b.
+    b a
       (λs. a binary_zero
-             (λr. borrow (binary_double_plus_one (self true r s)) (_zero_bit (self false r s)))
-             (λr. borrow (_zero_bit (self false r s)) (binary_double_plus_one (self false r s))))
+             (λr. _zero_bit (s r
+                 (λss. r binary_zero (λrr. _zero_bit (minus minus minus_one rr ss)) (λrr. binary_double_plus_one (minus minus minus_one rr ss)))
+                 (λss. r binary_zero (λrr. binary_double_plus_one (minus_one minus minus_one rr ss)) (λrr. _zero_bit (minus minus minus_one rr ss)))))
+             (λr. binary_double_plus_one (s r
+                 (λss. r binary_zero (λrr. _zero_bit (minus minus minus_one rr ss)) (λrr. binary_double_plus_one (minus minus minus_one rr ss)))
+                 (λss. r binary_zero (λrr. binary_double_plus_one (minus_one minus minus_one rr ss)) (λrr. _zero_bit (minus minus minus_one rr ss))))))
       (λs. a binary_zero
-             (λr. borrow (_zero_bit (self true r s)) (binary_double_plus_one (self true r s)))
-             (λr. borrow (binary_double_plus_one (self true r s)) (_zero_bit (self false r s)))))
+             (λr. binary_double_plus_one (s (binary_predecessor r)
+                 (λss. r binary_zero (λrr. binary_double_plus_one (minus_one minus minus_one rr ss)) (λrr. _zero_bit (minus minus minus_one rr ss)))
+                 (λss. r binary_zero (λrr. _zero_bit (minus_one minus minus_one rr ss)) (λrr. binary_double_plus_one (minus_one minus minus_one rr ss)))))
+             (λr. _zero_bit (s r
+                 (λss. r binary_zero (λrr. _zero_bit (minus minus minus_one rr ss)) (λrr. binary_double_plus_one (minus minus minus_one rr ss)))
+                 (λss. r binary_zero (λrr. binary_double_plus_one (minus_one minus minus_one rr ss)) (λrr. _zero_bit (minus minus minus_one rr ss))))))
+_minus_one = λminus minus_one a b.
+    b (binary_predecessor a)
+      (λs. a binary_zero
+             (λr. binary_double_plus_one (s (binary_predecessor r)
+                 (λss. r binary_zero (λrr. binary_double_plus_one (minus_one minus minus_one rr ss)) (λrr. _zero_bit (minus minus minus_one rr ss)))
+                 (λss. r binary_zero (λrr. _zero_bit (minus_one minus minus_one rr ss)) (λrr. binary_double_plus_one (minus_one minus minus_one rr ss)))))
+             (λr. _zero_bit (s r
+                 (λss. r binary_zero (λrr. _zero_bit (minus minus minus_one rr ss)) (λrr. binary_double_plus_one (minus minus minus_one rr ss)))
+                 (λss. r binary_zero (λrr. binary_double_plus_one (minus_one minus minus_one rr ss)) (λrr. _zero_bit (minus minus minus_one rr ss))))))
+      (λs. a binary_zero
+             (λr. _zero_bit (s (binary_predecessor r)
+                 (λss. r binary_zero (λrr. binary_double_plus_one (minus_one minus minus_one rr ss)) (λrr. _zero_bit (minus minus minus_one rr ss)))
+                 (λss. r binary_zero (λrr. _zero_bit (minus_one minus minus_one rr ss)) (λrr. binary_double_plus_one (minus_one minus minus_one rr ss)))))
+             (λr. binary_double_plus_one (s (binary_predecessor r)
+                 (λss. r binary_zero (λrr. binary_double_plus_one (minus_one minus minus_one rr ss)) (λrr. _zero_bit (minus minus minus_one rr ss)))
+                 (λss. r binary_zero (λrr. _zero_bit (minus_one minus minus_one rr ss)) (λrr. binary_double_plus_one (minus_one minus minus_one rr ss))))))
+_subtract_shorter = _minus _minus _minus_one
 
 -- Multiplying by a reads the bits of a as signed digits (the non-adjacent
 -- form): 2r b = 2 (r b), (2r + 1) b = b + 2 (r b) for an even r, and for an
@@ -118,10 +146,10 @@ _subtract_shorter = fix (λself borrow a b.
 -- half. The two ones at the top of 3 cost two of either, and 3b = b + 2b
 -- is the cheaper one.
 --
--- Shift and add, an addition for every one bit, took 14k² + 20k + 7
--- beta-steps to square k ones, where this takes a linear number. Squaring
--- all numbers of 4 bits takes 15% fewer on average and those of 12 bits
--- 23% fewer, and no number of up to 12 bits a fifth more.
+-- Shift and add, an addition for every one bit, takes 11k² + 19k + 8
+-- beta-steps to square an even number k of ones, where this takes a linear
+-- number. Squaring all numbers of 4 bits takes 15% fewer on average and
+-- those of 12 bits 24% fewer, and no number of up to 12 bits a fifth more.
 --
 -- The walk over a leaves a function of b, and the walk is done once:
 -- binary_multiply a, kept and applied to many numbers, costs their
@@ -133,7 +161,7 @@ _times = fix (λself a.
       (λr. r (λb. b)
              (λs. (λf b. binary_add b (_zero_bit (f b))) (self r))
              (λs. (λrun. s (λb. binary_add b (_zero_bit b)) (λt. run) (λt. run))
-                  ((λf b. _subtract_shorter false (_zero_bit (f b)) b) (self (binary_successor r))))))
+                  ((λf b. _subtract_shorter (_zero_bit (f b)) b) (self (binary_successor r))))))
 
 binary_multiply = λa. (λf b. binary_is_zero b binary_zero (f b)) (_times a)
 

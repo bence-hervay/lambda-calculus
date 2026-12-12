@@ -219,23 +219,25 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Between { lowest: Pattern::Ones, highest: Pattern::Power },
         },
-        // Two entries of k ones: two multiplications of k ones, each a
+        // Two entries of 2k ones: two multiplications of 2k ones, each a
         // subtraction and an addition (see the laws of binary_multiply), and
-        // the sum of their products. With more entries the carries of the
-        // sums of all ones follow no polynomial. The machine that shares no
-        // closed subterm takes 90k. The law starts at three bits, since
-        // 3 = 11 is multiplied by an addition alone.
+        // the sum of their products, all two bits a step, so the size counts
+        // pairs of bits. With more entries the carries of the sums of all
+        // ones follow no polynomial. The machine that shares no closed
+        // subterm takes 160k. The law starts at two pairs, since 3 = 11 is
+        // multiplied by an addition alone.
         Growth {
-            name: "binary_vector_dot x x (2 entries)".into(),
+            name: "binary_vector_dot x x (2 entries of 2k bits)".into(),
             workload: Workload::new(move |library, input| {
                 let vector = numerals(library, input, 2);
                 applied(library.store_mut(), binary_dot, &[vector, vector])
-            }),
+            })
+            .in_pairs(),
             patterns: vec![Pattern::Ones],
-            sizes: 3..=16,
+            sizes: 2..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 63..=105 },
+            shape: Shape::Polynomial { degree: 1, leading: 114..=190 },
         },
         // Three comparisons of k-bit numbers. The machine that shares no
         // closed subterm takes 39k.
@@ -252,20 +254,21 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             shape: Shape::Polynomial { degree: 1, leading: 27..=44 },
         },
         // The same with signed integers, the second entry negated: two
-        // multiplications of k-bit magnitudes, each with its sign, and the
-        // sum of their products. The signs add a constant; the machine
-        // that shares no closed subterm takes 90k.
+        // multiplications of magnitudes of 2k bits, each with its sign, and
+        // the sum of their products. The signs add a constant; the machine
+        // that shares no closed subterm takes 160k.
         Growth {
-            name: "integer_vector_dot x x (2 entries)".into(),
+            name: "integer_vector_dot x x (2 entries of 2k bits)".into(),
             workload: Workload::new(move |library, input| {
                 let vector = integers(library, input, 2);
                 applied(library.store_mut(), integer_dot, &[vector, vector])
-            }),
+            })
+            .in_pairs(),
             patterns: vec![Pattern::Ones],
-            sizes: 3..=16,
+            sizes: 2..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 63..=105 },
+            shape: Shape::Polynomial { degree: 1, leading: 114..=190 },
         },
         // Three comparisons of integers of both signs, by turns: the sign
         // decides two of them, and only the one between two positive
@@ -282,23 +285,25 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 10..=16 },
         },
-        // At the scale k, the integer dot product above and the rescaling
-        // of its sum, a shift of its 2k + 1 bits by k places: 5k + 39 more.
-        // The sum of all ones rounds down from three bits on, and up at
-        // two, which costs a carry; the law starts at three.
+        // At the scale of the 2k bits, the integer dot product above and the
+        // rescaling of its sum, a shift of its 4k + 1 bits by 2k places:
+        // 10k + 39 more. The sum of all ones rounds down from three bits
+        // on, and up at two, which costs a carry; the law starts at two
+        // pairs.
         Growth {
-            name: "fixed_vector_dot k x x (2 entries)".into(),
+            name: "fixed_vector_dot 2k x x (2 entries of 2k bits)".into(),
             workload: Workload::new(move |library, input| {
                 let vector = integers(library, input, 2);
                 let store = library.store_mut();
                 let scale = Church::encode(&input.size, store).term();
                 applied(store, fixed_dot, &[scale, vector, vector])
-            }),
+            })
+            .in_pairs(),
             patterns: vec![Pattern::Ones],
-            sizes: 3..=16,
+            sizes: 2..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 67..=111 },
+            shape: Shape::Polynomial { degree: 1, leading: 122..=202 },
         },
         // The walk of `map` and the positive part, which looks at the sign
         // alone: fifteen beta-steps an entry, positive or negative.
@@ -325,9 +330,10 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
         Growth {
             name: "fixed_vector_add x x (2 entries of 2k bits)".into(),
             workload: Workload::new(move |library, input| {
-                let vector = integers(library, input.in_pairs(), 2);
+                let vector = integers(library, input, 2);
                 applied(library.store_mut(), fixed_add, &[vector, vector])
-            }),
+            })
+            .in_pairs(),
             patterns: ANY_ENTRIES.to_vec(),
             sizes: 1..=12,
             unit: Unit::BetaSteps,

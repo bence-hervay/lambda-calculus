@@ -39,14 +39,7 @@ impl ListedLaw {
     ///     .filter(|listed| listed.law.name() == "binary_multiply x x")
     ///     .map(|listed| listed.key.as_str())
     ///     .collect();
-    /// assert_eq!(
-    ///     keys,
-    ///     [
-    ///         "binary_multiply x x on ones(k)",
-    ///         "binary_multiply x x on power(k)",
-    ///         "binary_multiply x x on alternating(k)",
-    ///     ]
-    /// );
+    /// assert_eq!(keys, ["binary_multiply x x on power(k)", "binary_multiply x x on alternating(k)"]);
     /// let add = laws.iter().find(|listed| listed.law.name() == "binary_add x x (2k bits)").unwrap();
     /// assert_eq!(
     ///     (add.family, add.group, add.key.as_str()),

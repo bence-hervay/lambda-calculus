@@ -71,7 +71,7 @@ pub(super) fn laws(generation: &Generation) -> Vec<Law> {
         // unembedding only at the last, which is all a step reads. The
         // terms in n² weigh about eight times the cube's coefficient, so
         // the law is stated from a width of 10, where they are under half:
-        // from 329n³ to 360n³, and to 398n³ on the machine that shares no
+        // from 321n³ to 351n³, and to 382n³ on the machine that shares no
         // closed subterm.
         Law::Growth(growth(
             "model_generate_step (model_forward_causal_hard s) (dense weights, width n, 4 bits) 0 tokens",

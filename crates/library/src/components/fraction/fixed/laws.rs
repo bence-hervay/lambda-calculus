@@ -90,16 +90,17 @@ pub(super) fn laws(fixed: &FixedPoint) -> Vec<Growth> {
     let divide_floored = fixed.divide_floored::<SCALE>();
     let to_integer_floored = fixed.to_integer_floored::<SCALE>();
     vec![
-        // The product of the integers, linear on all ones and on a power of
-        // two and quadratic on alternating bits, and the rescaling: a shift
-        // of the 2k bits of the product by k places, 5k more.
+        // The product of the integers, linear on all ones (counted in pairs
+        // of bits, at the scale of the bits) and on a power of two and
+        // quadratic on alternating bits, and the rescaling: a shift of the
+        // 2k bits of the product by k places, 5k more.
         Growth {
-            sizes: 3..=24,
+            sizes: 2..=12,
             ..law(
-                "fixed_multiply_rounded k -x x",
-                scaled_two(multiply_rounded.clone(), negative, positive),
+                "fixed_multiply_rounded 2k -x x (2k bits)",
+                scaled_two(multiply_rounded.clone(), negative, positive).in_pairs(),
                 &[Pattern::Ones],
-                polynomial(1, 30, 48),
+                polynomial(1, 51, 85),
             )
         },
         law(
@@ -120,12 +121,12 @@ pub(super) fn laws(fixed: &FixedPoint) -> Vec<Growth> {
         // Rounding a negative product down borrows through its low zeros
         // first: none on all ones, all 2k on a power of two.
         Growth {
-            sizes: 3..=24,
+            sizes: 2..=12,
             ..law(
-                "fixed_multiply_floored k -x x",
-                scaled_two(multiply_floored.clone(), negative, positive),
+                "fixed_multiply_floored 2k -x x (2k bits)",
+                scaled_two(multiply_floored.clone(), negative, positive).in_pairs(),
                 &[Pattern::Ones],
-                polynomial(1, 30, 48),
+                polynomial(1, 51, 85),
             )
         },
         law(

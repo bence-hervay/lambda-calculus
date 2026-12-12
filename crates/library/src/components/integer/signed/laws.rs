@@ -101,11 +101,7 @@ pub(super) fn laws(integers: &SignedIntegers) -> Vec<Growth> {
             sizes: 1..=12,
             ..law(
                 "integer_add x x (2k bits)",
-                applied(
-                    add.clone(),
-                    |input| positive(input.in_pairs()),
-                    |input| positive(input.in_pairs()),
-                ),
+                applied(add.clone(), positive, positive).in_pairs(),
                 &EVERY_PATTERN,
                 polynomial(1, 17, 27),
             )
@@ -114,11 +110,7 @@ pub(super) fn laws(integers: &SignedIntegers) -> Vec<Growth> {
             sizes: 1..=12,
             ..law(
                 "integer_add -x -x (2k bits)",
-                applied(
-                    add.clone(),
-                    |input| negative(input.in_pairs()),
-                    |input| negative(input.in_pairs()),
-                ),
+                applied(add.clone(), negative, negative).in_pairs(),
                 &EVERY_PATTERN,
                 polynomial(1, 17, 27),
             )
@@ -131,11 +123,7 @@ pub(super) fn laws(integers: &SignedIntegers) -> Vec<Growth> {
             sizes: 1..=12,
             ..law(
                 "integer_add x -x (2k bits)",
-                applied(
-                    add,
-                    |input| positive(input.in_pairs()),
-                    |input| negative(input.in_pairs()),
-                ),
+                applied(add, positive, negative).in_pairs(),
                 &EVERY_PATTERN,
                 polynomial(1, 20, 34),
             )
@@ -144,11 +132,7 @@ pub(super) fn laws(integers: &SignedIntegers) -> Vec<Growth> {
             sizes: 1..=12,
             ..law(
                 "integer_subtract x x (2k bits)",
-                applied(
-                    integers.subtract(),
-                    |input| positive(input.in_pairs()),
-                    |input| positive(input.in_pairs()),
-                ),
+                applied(integers.subtract(), positive, positive).in_pairs(),
                 &EVERY_PATTERN,
                 polynomial(1, 20, 34),
             )
@@ -157,25 +141,22 @@ pub(super) fn laws(integers: &SignedIntegers) -> Vec<Growth> {
             sizes: 1..=12,
             ..law(
                 "integer_difference x x (2k bits)",
-                Workload::new(move |library, input| {
-                    let store = library.store_mut();
-                    let number = input.in_pairs().natural();
-                    difference.apply_to(number.clone(), store).apply_to(number, store).term().term()
-                }),
+                Workload::diagonal(difference).in_pairs(),
                 &EVERY_PATTERN,
                 polynomial(1, 20, 34),
             )
         },
         // The product of the magnitudes, as binary_multiply's laws state
-        // it: linear on all ones and on a power of two, and quadratic on
-        // alternating bits, which have the most digits.
+        // it: linear on all ones, counted in pairs of bits, and on a power
+        // of two, and quadratic on alternating bits, which have the most
+        // digits.
         Growth {
-            sizes: 3..=24,
+            sizes: 2..=12,
             ..law(
-                "integer_multiply -x x",
-                applied(multiply.clone(), negative, positive),
+                "integer_multiply -x x (2k bits)",
+                applied(multiply.clone(), negative, positive).in_pairs(),
                 &[Pattern::Ones],
-                polynomial(1, 26, 42),
+                polynomial(1, 44, 72),
             )
         },
         law(

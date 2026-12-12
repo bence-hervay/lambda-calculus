@@ -56,6 +56,27 @@ impl Workload {
         })
     }
 
+    /// The same terms on inputs of twice as many bits: for the size `k`,
+    /// the term this workload builds on [`2k` bits](Input::in_pairs). A
+    /// law of an operation that takes two bits a step, whose cost on an
+    /// odd number of bits is not the polynomial of the even ones, counts
+    /// its size in pairs of bits with it.
+    ///
+    /// ```
+    /// use lambda_library::StandardLibrary;
+    /// use lambda_library::cost::law::{Input, Pattern, Workload};
+    ///
+    /// let StandardLibrary { mut library, components } = StandardLibrary::new();
+    /// let add = Workload::diagonal(components.natural.binary.add());
+    /// let input = Input { size: 3, pattern: Pattern::Ones };
+    /// let on_pairs = add.clone().in_pairs().term(&mut library, input);
+    /// assert_eq!(on_pairs, add.term(&mut library, input.in_pairs()));
+    /// ```
+    #[must_use]
+    pub fn in_pairs(self) -> Self {
+        Self::new(move |library, input| self.term(library, input.in_pairs()))
+    }
+
     /// The term for `input`, built in `library`.
     pub fn term(&self, library: &mut Library, input: Input) -> TermId {
         (self.0)(library, input)

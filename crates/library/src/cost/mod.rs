@@ -117,11 +117,11 @@
 //! | `n + 1`         | never (Church: 3)     | `n ≥ 64`           |
 //! | `n - 1`         | `n ≥ 17`              | `n ≥ 9`            |
 //! | `n + n`         | never (Church: 6)     | `n ≥ 49`           |
-//! | `n × n`         | between 875 and 1024  | `n ≥ 15`           |
+//! | `n × n`         | between 725 and 1024  | `n ≥ 14`           |
 //! | `compare n n`   | `n ≥ 3`               | `n ≥ 3`            |
 //! | `n = n`         | every `n`             | every `n`          |
 //! | `n!`            | `n ≥ 3`               | `n ≥ 3`            |
-//! | dot product     | below 4096            | `n ≥ 16`           |
+//! | dot product     | below 4096            | `n ≥ 15`           |
 //!
 //! So binary numerals win everywhere by the measure that tracks running
 //! time, from two-digit numbers on, and from three on wherever a number is

@@ -221,10 +221,10 @@ mod church_against_binary {
             let church = bench.beta_steps(Operation::Multiply, Numerals::Church, number);
             assert!(church >= number, "church {number} × {number} takes {church}");
         }
-        // At 875 that is still no more than the binary numerals need …
-        let church = bench.beta_steps(Operation::Multiply, Numerals::Church, 875);
-        let binary = bench.beta_steps(Operation::Multiply, Numerals::Binary, 875);
-        assert!(binary >= church, "binary 875 × 875 takes {binary}, church {church}");
+        // At 725 that is still no more than the binary numerals need …
+        let church = bench.beta_steps(Operation::Multiply, Numerals::Church, 725);
+        let binary = bench.beta_steps(Operation::Multiply, Numerals::Binary, 725);
+        assert!(binary >= church, "binary 725 × 725 takes {binary}, church {church}");
         // … and from 1024 on binary takes fewer than a step per unit, for
         // every number and not only for the convenient ones.
         for number in 1_024..=4_096 {

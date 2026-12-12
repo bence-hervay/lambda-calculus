@@ -222,7 +222,7 @@ fn the_laws_are_those_the_library_states_in_its_order() {
     assert_eq!(rows[1..].iter().map(|row| row[6].as_str()).collect::<Vec<_>>(), units);
     assert_eq!(rows[1][6], "beta-steps");
     // A law stated once per pattern is keyed by its first pattern.
-    assert!(rows.iter().any(|row| row[1] == "binary_multiply x x on ones(k)"), "{rows:?}");
+    assert!(rows.iter().any(|row| row[1] == "binary_multiply x x on power(k)"), "{rows:?}");
     // A law on random inputs says which patterns bound its costs.
     assert!(rows.iter().any(|row| row[7] == "between power(k) and ones(k)"), "{rows:?}");
     // A sharing pair says how much dearer the form against its rule is.

@@ -117,11 +117,11 @@ fn the_crossovers_quoted_in_the_documentation_are_found() {
         (Operation::Successor, 1_023, BinaryWins::NotYet, BinaryWins::From(64)),
         (Operation::Predecessor, 1_023, BinaryWins::From(17), BinaryWins::From(9)),
         (Operation::Add, 1_023, BinaryWins::NotYet, BinaryWins::From(49)),
-        (Operation::Multiply, 255, BinaryWins::NotYet, BinaryWins::From(15)),
+        (Operation::Multiply, 255, BinaryWins::NotYet, BinaryWins::From(14)),
         (Operation::Compare, 63, BinaryWins::From(3), BinaryWins::From(3)),
         (Operation::Equal, 63, BinaryWins::From(0), BinaryWins::From(0)),
         (Operation::Factorial, 6, BinaryWins::From(3), BinaryWins::From(3)),
-        (Operation::DotProduct, 63, BinaryWins::NotYet, BinaryWins::From(16)),
+        (Operation::DotProduct, 63, BinaryWins::NotYet, BinaryWins::From(15)),
     ] {
         let found = bench.crossover(operation, limit);
         assert_eq!(

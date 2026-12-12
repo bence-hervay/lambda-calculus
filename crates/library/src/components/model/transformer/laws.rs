@@ -251,8 +251,8 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
     vec![
         // Every matrix of the block is n × n and is applied to n positions:
         // n³ products of a weight and an entry, each with its sum, in each
-        // of the seven matrix products and in the scores: from 1 269n³ to
-        // 1 481n³, and to 1 620n³ on the machine that shares no closed
+        // of the seven matrix products and in the scores: from 1 242n³ to
+        // 1 441n³, and to 1 562n³ on the machine that shares no closed
         // subterm.
         Law::Growth(growth(
             "model_forward_hard s (dense weights, width n, 4 bits) tokens",
@@ -265,14 +265,14 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
         // its first that is not zero, and a sum or a rounding costs a few
         // steps a bit: the terms in b still weigh at these sizes, and the
         // count per b² falls by about an eighth from 14 bits to 20: from
-        // 2 071b² to 2 491b², and to 2 709b² on the machine that shares no
+        // 1 900b² to 2 317b², and to 2 421b² on the machine that shares no
         // closed subterm.
         Law::Growth(growth(
             "model_forward_hard s (dense weights, width 4, b bits) tokens",
             Workload::new(by_bits),
             &DENSE_PATTERNS,
             14..=20,
-            Shape::Bounded { degree: 2, leading: 1_700..=3_000 },
+            Shape::Bounded { degree: 2, leading: 1_600..=2_700 },
         )),
         // From the third copy of the block on, every copy costs what the
         // third does: an exact count a block for given tokens, 30 302 to

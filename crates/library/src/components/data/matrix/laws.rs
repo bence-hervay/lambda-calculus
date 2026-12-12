@@ -178,97 +178,104 @@ fn growth(matrices: &Matrices) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 3, leading: 17..=28 },
         },
-        // Four multiplications of k ones, each of which is a subtraction
-        // and an addition (see the laws of binary_multiply), so linear; 180k
-        // on the machine that shares no closed subterm. The laws start at
-        // three bits, since 3 = 11 is multiplied by an addition alone.
+        // Four multiplications of 2k ones, each of which is a subtraction
+        // and an addition (see the laws of binary_multiply), so linear in
+        // the pairs of bits; 320k on the machine that shares no closed
+        // subterm. The laws start at two pairs, since 3 = 11 is multiplied
+        // by an addition alone.
         Growth {
-            name: "binary_matrix_apply x v (2 × 2)".into(),
+            name: "binary_matrix_apply x v (2 × 2 of 2k bits)".into(),
             workload: Workload::new(move |library, input| {
                 let matrix = square_of_numerals(library, input);
                 let vector = numerals(library, input, 2);
                 applied(library.store_mut(), binary_apply, &[matrix, vector])
-            }),
+            })
+            .in_pairs(),
             patterns: vec![Pattern::Ones],
-            sizes: 3..=16,
+            sizes: 2..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 122..=202 },
+            shape: Shape::Polynomial { degree: 1, leading: 222..=370 },
         },
-        // Eight multiplications of k ones, made by four multipliers; 296k on
-        // the machine that shares no closed subterm.
+        // Eight multiplications of 2k ones, made by four multipliers; 512k
+        // on the machine that shares no closed subterm.
         Growth {
-            name: "binary_matrix_multiply x x (2 × 2)".into(),
+            name: "binary_matrix_multiply x x (2 × 2 of 2k bits)".into(),
             workload: Workload::new(move |library, input| {
                 let matrix = square_of_numerals(library, input);
                 applied(library.store_mut(), binary_multiply, &[matrix, matrix])
-            }),
+            })
+            .in_pairs(),
             patterns: vec![Pattern::Ones],
-            sizes: 3..=16,
+            sizes: 2..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 203..=337 },
+            shape: Shape::Polynomial { degree: 1, leading: 366..=610 },
         },
         // The same with signed integers, the negative ones off the
         // diagonal: the signs add a constant, and the machine that shares
-        // no closed subterm takes 180k and 296k.
+        // no closed subterm takes 320k and 512k.
         Growth {
-            name: "integer_matrix_apply x v (2 × 2)".into(),
+            name: "integer_matrix_apply x v (2 × 2 of 2k bits)".into(),
             workload: Workload::new(move |library, input| {
                 let matrix = square_of_integers(library, input);
                 let vector = integers(library, input, 2);
                 applied(library.store_mut(), integer_apply, &[matrix, vector])
-            }),
+            })
+            .in_pairs(),
             patterns: vec![Pattern::Ones],
-            sizes: 3..=16,
+            sizes: 2..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 122..=202 },
+            shape: Shape::Polynomial { degree: 1, leading: 222..=370 },
         },
         Growth {
-            name: "integer_matrix_multiply x x (2 × 2)".into(),
+            name: "integer_matrix_multiply x x (2 × 2 of 2k bits)".into(),
             workload: Workload::new(move |library, input| {
                 let matrix = square_of_integers(library, input);
                 applied(library.store_mut(), integer_multiply, &[matrix, matrix])
-            }),
+            })
+            .in_pairs(),
             patterns: vec![Pattern::Ones],
-            sizes: 3..=16,
+            sizes: 2..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 203..=337 },
+            shape: Shape::Polynomial { degree: 1, leading: 366..=610 },
         },
-        // At the scale k, the integer forms above and a rescaling of every
-        // entry, linear in k: 10k + 95 more for the two entries of the
-        // product with a vector, 20k + 205 for the four of the product of
-        // matrices.
+        // At the scale of the 2k bits, the integer forms above and a
+        // rescaling of every entry, linear: 20k + 95 more for the two
+        // entries of the product with a vector, 40k + 205 for the four of
+        // the product of matrices.
         Growth {
-            name: "fixed_matrix_apply k x v (2 × 2)".into(),
+            name: "fixed_matrix_apply 2k x v (2 × 2 of 2k bits)".into(),
             workload: Workload::new(move |library, input| {
                 let matrix = square_of_integers(library, input);
                 let vector = integers(library, input, 2);
                 let store = library.store_mut();
                 let scale = Church::encode(&input.size, store).term();
                 applied(store, fixed_apply, &[scale, matrix, vector])
-            }),
+            })
+            .in_pairs(),
             patterns: vec![Pattern::Ones],
-            sizes: 3..=16,
+            sizes: 2..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 129..=215 },
+            shape: Shape::Polynomial { degree: 1, leading: 237..=395 },
         },
         Growth {
-            name: "fixed_matrix_multiply k x x (2 × 2)".into(),
+            name: "fixed_matrix_multiply 2k x x (2 × 2 of 2k bits)".into(),
             workload: Workload::new(move |library, input| {
                 let matrix = square_of_integers(library, input);
                 let store = library.store_mut();
                 let scale = Church::encode(&input.size, store).term();
                 applied(store, fixed_multiply, &[scale, matrix, matrix])
-            }),
+            })
+            .in_pairs(),
             patterns: vec![Pattern::Ones],
-            sizes: 3..=16,
+            sizes: 2..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 1, leading: 218..=362 },
+            shape: Shape::Polynomial { degree: 1, leading: 396..=660 },
         },
     ]
 }
