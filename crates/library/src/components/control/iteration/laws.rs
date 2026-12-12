@@ -8,18 +8,19 @@
 //! not matter to a loop, only their number: the lists the loops walk are
 //! lists of the bits, and a count is the size itself.
 //!
-//! The laws of memory count what survives a collection, on a machine that
-//! collects at every chance, and run a loop for `64k` rounds: the machine
-//! sees memory only when it collects, at moments that the size decides, and
-//! over more rounds those moments matter less.
+//! The laws of memory are stated as the [family's](super::super::memory)
+//! are: `64k` rounds, on a machine that collects at every chance.
 
-use lambda_reduce::{CollectionPolicy, MachineOptions};
+use lambda_reduce::MachineOptions;
 use lambda_term::{Index, TermId, TermStore};
 
 use super::Loops;
+use crate::components::control::memory::{COLLECTING, ROUNDS_PER_SIZE};
 use crate::cost::law::{Growth, Input, Pattern, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
+use crate::number::Natural;
+use crate::typed::number::Binary;
 use crate::typed::{Boolean, Church, List};
 
 /// A pattern whose bits do not matter: only the size does.
@@ -93,14 +94,6 @@ fn church(library: &mut Library, count: u64) -> TermId {
     Church::encode(&count, library.store_mut()).term()
 }
 
-/// The machine of the laws of memory: it collects whenever the heap has
-/// doubled, from the start.
-const COLLECTING: MachineOptions =
-    MachineOptions { collection: CollectionPolicy::STRESS, ..MachineOptions::DEFAULT };
-
-/// The rounds of a loop in a law of memory, for each unit of the size.
-const ROUNDS_PER_SIZE: u64 = 64;
-
 /// A law of degree one over sizes 2 to 24.
 fn linear(
     name: &'static str,
@@ -127,6 +120,10 @@ pub(super) fn laws(loops: &Loops) -> Vec<Growth> {
     let repeat_strict = loops.loop_repeat_strict::<Boolean>().term().term();
     let each = loops.loop_each::<Boolean, Boolean>().term().term();
     let each_strict = loops.loop_each_strict::<Boolean, Boolean>().term().term();
+    let range = loops.loop_range::<Binary>().term().term();
+    let range_strict = loops.loop_range_strict::<Binary>().term().term();
+    let each_binary = loops.loop_each::<Binary, Binary>().term().term();
+    let each_binary_strict = loops.loop_each_strict::<Binary, Binary>().term().term();
     vec![
         // Twelve beta-steps of condition, choice and body a round, and two
         // for the loop.
@@ -244,5 +241,129 @@ pub(super) fn laws(loops: &Loops) -> Vec<Growth> {
             machine: COLLECTING,
             shape: Shape::Bounded { degree: 0, leading: 18..=30 },
         },
+        // A loop whose condition reads a countdown every round and whose
+        // state also holds a flag that only the end reads: lazily, the flag
+        // is a chain of negations, each holding the pair it was made from,
+        // nine objects a round; the same on either machine.
+        memory(
+            "loop_while (count 64k down) beside a flag negated every round",
+            Workload::new(move |library, input| {
+                let (condition, step, start) = counting(library, input);
+                library.store_mut().app_many(while_loop, [condition, step, start])
+            }),
+            Shape::Bounded { degree: 1, leading: 450..=720 },
+        ),
+        // Forcing the pair, the countdown and the flag every round keeps
+        // about a hundred objects, 103 to 122 (90 to 103 without closed
+        // sharing).
+        memory(
+            "loop_while_strict (force_pair force_binary force_boolean) (count 64k down) beside a flag",
+            Workload::new(move |library, input| {
+                let (condition, step, start) = counting(library, input);
+                let force =
+                    library.parse("force_pair force_binary force_boolean").expect("defined");
+                library.store_mut().app_many(while_strict, [force, condition, step, start])
+            }),
+            Shape::Bounded { degree: 0, leading: 85..=150 },
+        ),
+        // The sum of the indices, which only the end reads: a chain of
+        // additions, about sixteen objects a round.
+        memory(
+            "loop_range (64k) binary_add 0",
+            Workload::new(move |library, input| {
+                let [bound, add, zero] = summing(library, input);
+                library.store_mut().app_many(range, [bound, add, zero])
+            }),
+            Shape::Bounded { degree: 1, leading: 800..=1300 },
+        ),
+        // Forced every round, the sum keeps what its bits and the walk over
+        // the bits of the bound take: it grows with the number of bits,
+        // from 216 objects at 128 rounds to 375 at 1024, so the law starts
+        // at 384 rounds, where it is 298 (261 without closed sharing).
+        Growth {
+            sizes: 6..=16,
+            ..memory(
+                "loop_range_strict force_binary (64k) binary_add 0",
+                Workload::new(move |library, input| {
+                    let [bound, add, zero] = summing(library, input);
+                    let force = library.lookup("force_binary").expect("defined");
+                    library.store_mut().app_many(range_strict, [force, bound, add, zero])
+                }),
+                Shape::Bounded { degree: 0, leading: 250..=440 },
+            )
+        },
+        // The sum of a list of ones, which only the end reads.
+        memory(
+            "loop_each (64k ones, made as they are walked) binary_add 0",
+            Workload::new(move |library, input| {
+                let [list, add, zero] = ones(library, input);
+                library.store_mut().app_many(each_binary, [list, add, zero])
+            }),
+            Shape::Bounded { degree: 1, leading: 600..=1000 },
+        ),
+        // Forced every element: 92 to 103 objects (77 to 85 without closed
+        // sharing), and the list made as it is walked keeps nothing behind.
+        memory(
+            "loop_each_strict force_binary (64k ones, made as they are walked) binary_add 0",
+            Workload::new(move |library, input| {
+                let [list, add, zero] = ones(library, input);
+                let force = library.lookup("force_binary").expect("defined");
+                library.store_mut().app_many(each_binary_strict, [force, list, add, zero])
+            }),
+            Shape::Bounded { degree: 0, leading: 75..=130 },
+        ),
     ]
+}
+
+/// A law of memory, as the family states them.
+fn memory(name: &'static str, workload: Workload, shape: Shape) -> Growth {
+    Growth {
+        name: name.into(),
+        workload,
+        patterns: SIZE_ONLY.to_vec(),
+        sizes: 2..=16,
+        unit: Unit::PeakSurvivors,
+        machine: COLLECTING,
+        shape,
+    }
+}
+
+/// A binary numeral, in the library's store.
+fn numeral(library: &mut Library, value: u64) -> TermId {
+    Binary::encode(&Natural::from(value), library.store_mut()).term()
+}
+
+/// The condition, the step and the start of a loop that counts `64k` down
+/// to zero, which the condition reads every round, beside a flag that is
+/// negated every round and only the end reads.
+fn counting(library: &mut Library, input: Input) -> (TermId, TermId, TermId) {
+    let condition = library.parse("λp. not (binary_is_zero (first p))").expect("defined");
+    let step =
+        library.parse("λp. pair (binary_predecessor (first p)) (not (second p))").expect("defined");
+    let pair = library.lookup("pair").expect("defined");
+    let count = numeral(library, ROUNDS_PER_SIZE * input.size);
+    let truth = library.lookup("true").expect("defined");
+    let start = library.store_mut().app_many(pair, [count, truth]);
+    (condition, step, start)
+}
+
+/// The bound, the body and the start of the sum of the indices below `64k`.
+fn summing(library: &mut Library, input: Input) -> [TermId; 3] {
+    let bound = numeral(library, ROUNDS_PER_SIZE * input.size);
+    let add = library.lookup("binary_add").expect("defined");
+    [bound, add, numeral(library, 0)]
+}
+
+/// The list of `64k` ones, made by `loop_repeat` as the loop walks it, and
+/// the body and the start of its sum. A list written out in the term would
+/// be part of the input, and the machine keeps every cell of it that it has
+/// met.
+fn ones(library: &mut Library, input: Input) -> [TermId; 3] {
+    let prepend = library.parse("cons binary_one").expect("defined");
+    let repeat = library.lookup("loop_repeat").expect("defined");
+    let nil = library.lookup("nil").expect("defined");
+    let count = church(library, ROUNDS_PER_SIZE * input.size);
+    let list = library.store_mut().app_many(repeat, [count, prepend, nil]);
+    let add = library.lookup("binary_add").expect("defined");
+    [list, add, numeral(library, 0)]
 }

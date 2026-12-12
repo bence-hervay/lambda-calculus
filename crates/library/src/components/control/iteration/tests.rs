@@ -1,4 +1,4 @@
-use lambda_reduce::{CollectionPolicy, Fuel, MachineOptions};
+use lambda_reduce::{Fuel, MachineOptions};
 use lambda_term::TermId;
 use proptest::prelude::*;
 
@@ -17,17 +17,6 @@ use crate::typed::{Boolean, Church, Function, List, Pair, Typed};
 /// The beta-steps of the normal form of `term`.
 fn beta_steps(library: &mut Library, term: TermId) -> u64 {
     library.normalize(term, FUEL).unwrap().metrics.beta_steps
-}
-
-/// The most heap objects that survived a collection while `term` was
-/// reduced, on a machine that collects from 256 objects on: the measure of
-/// the memory a loop keeps.
-fn peak_memory(library: &mut Library, term: TermId) -> usize {
-    let often = MachineOptions {
-        collection: CollectionPolicy { minimum_objects: 256, growth_factor: 2 },
-        ..MachineOptions::DEFAULT
-    };
-    library.normalize_with(term, FUEL, often).unwrap().metrics.peak_survivors
 }
 
 /// `λn. not (binary_is_zero n)`, with its meaning.
@@ -439,123 +428,4 @@ fn a_loop_goes_round_by_applying_itself_to_itself_rather_than_by_fix() {
     };
     let gap = pair.check(&mut library, FUEL).unwrap();
     assert!(gap.unshared - gap.shared >= 3 * 24, "three beta-steps a round: {gap:?}");
-}
-
-/// The memory of a lazy and of a strict loop over the same rounds, at a
-/// small and at a large number of them: `make(rounds, strict)` builds the
-/// term.
-fn memory(
-    library: &mut Library,
-    mut make: impl FnMut(&mut Library, u64, bool) -> TermId,
-) -> [[usize; 2]; 2] {
-    [false, true].map(|strict| {
-        [500, 4_000].map(|rounds| {
-            let term = make(library, rounds, strict);
-            peak_memory(library, term)
-        })
-    })
-}
-
-/// Checks that the lazy loop keeps memory for every round, and that the
-/// strict one keeps no more at eight times the rounds than
-/// `per_bit` objects for each of the three bits more that the number of
-/// rounds has: the bits of a state that counts the rounds, and for a range
-/// the levels of its walk over the bits of the bound.
-#[track_caller]
-fn assert_flat_only_when_strict(name: &str, per_bit: usize, [lazily, strictly]: [[usize; 2]; 2]) {
-    assert!(lazily[1] >= 2_000 && lazily[1] >= 4 * lazily[0], "{name} lazily: {lazily:?}");
-    let grown = strictly[1].saturating_sub(strictly[0]);
-    assert!(strictly[1] <= 600 && grown <= 3 * per_bit, "{name} strictly: {strictly:?}");
-}
-
-#[test]
-fn a_strict_loop_keeps_its_memory_flat_and_a_lazy_one_does_not() {
-    let StandardLibrary { mut library, components } = StandardLibrary::new();
-    let loops = components.control.iteration;
-    let forces = components.control.force;
-    let force = forces.binary().term().term();
-    let pair_force = {
-        let store = library.store_mut();
-        let pair = forces.pair::<Binary, Binary>().apply(&forces.binary(), store);
-        pair.apply(&forces.binary(), store).term().term()
-    };
-    let successor = components.natural.binary.successor().term().term();
-    let add = components.natural.binary.add().term().term();
-    let zero = |library: &mut Library| Binary::encode(&Natural::zero(), library.store_mut()).term();
-
-    // A counter incremented n times and read at the end.
-    let repeat = memory(&mut library, |library, rounds, strict| {
-        let count = Church::encode(&rounds, library.store_mut()).term();
-        let zero = zero(library);
-        let store = library.store_mut();
-        if strict {
-            let repeat = loops.loop_repeat_strict::<Binary>().term().term();
-            store.app_many(repeat, [force, count, successor, zero])
-        } else {
-            let repeat = loops.loop_repeat::<Binary>().term().term();
-            store.app_many(repeat, [count, successor, zero])
-        }
-    });
-    assert_flat_only_when_strict("loop_repeat", 10, repeat);
-
-    // A countdown that the condition reads, beside a sum that only the
-    // end reads.
-    let condition = library.parse("λp. not (binary_is_zero (first p))").unwrap();
-    let step = library
-        .parse("λp. pair (binary_predecessor (first p)) (binary_successor (second p))")
-        .unwrap();
-    let pair = components.data.pair.pair::<Binary, Binary>().term().term();
-    let while_memory = memory(&mut library, |library, rounds, strict| {
-        let count = Binary::encode(&Natural::from(rounds), library.store_mut()).term();
-        let zero = zero(library);
-        let store = library.store_mut();
-        let start = store.app_many(pair, [count, zero]);
-        if strict {
-            let loop_term = loops.loop_while_strict::<Pair<Binary, Binary>>().term().term();
-            store.app_many(loop_term, [pair_force, condition, step, start])
-        } else {
-            let loop_term = loops.loop_while::<Pair<Binary, Binary>>().term().term();
-            store.app_many(loop_term, [condition, step, start])
-        }
-    });
-    // Two numerals in the state, so twice the objects a bit.
-    assert_flat_only_when_strict("loop_while", 20, while_memory);
-
-    // The sum of the indices below n.
-    let range = memory(&mut library, |library, rounds, strict| {
-        let bound = Binary::encode(&Natural::from(rounds), library.store_mut()).term();
-        let zero = zero(library);
-        let store = library.store_mut();
-        if strict {
-            let range = loops.loop_range_strict::<Binary>().term().term();
-            store.app_many(range, [force, bound, add, zero])
-        } else {
-            let range = loops.loop_range::<Binary>().term().term();
-            store.app_many(range, [bound, add, zero])
-        }
-    });
-    assert_flat_only_when_strict("loop_range", 60, range);
-
-    // The sum of a list of ones that is made as the loop walks it: a list
-    // written out in the term is part of the input, and the machine keeps
-    // every cell of it that it has met.
-    let cons = components.data.list.cons::<Binary>().term().term();
-    let nil = components.data.list.nil::<Binary>().term().term();
-    let repeat = loops.loop_repeat::<List<Binary>>().term().term();
-    let each = memory(&mut library, |library, rounds, strict| {
-        let count = Church::encode(&rounds, library.store_mut()).term();
-        let one = Binary::encode(&Natural::one(), library.store_mut()).term();
-        let zero = zero(library);
-        let store = library.store_mut();
-        let prepend = store.app(cons, one);
-        let list = store.app_many(repeat, [count, prepend, nil]);
-        if strict {
-            let each = loops.loop_each_strict::<Binary, Binary>().term().term();
-            store.app_many(each, [force, list, add, zero])
-        } else {
-            let each = loops.loop_each::<Binary, Binary>().term().term();
-            store.app_many(each, [list, add, zero])
-        }
-    });
-    assert_flat_only_when_strict("loop_each", 10, each);
 }

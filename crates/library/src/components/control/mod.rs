@@ -11,6 +11,7 @@
 pub mod escape;
 pub mod force;
 pub mod iteration;
+mod memory;
 pub mod state;
 
 crate::component_family! {

@@ -9,13 +9,14 @@
 
 use lambda_reduce::MachineOptions;
 
-use lambda_term::{TermId, TermStore};
+use lambda_term::{Index, TermId, TermStore};
 
 use super::store::{StoreLayout, TupleTree, Variable};
 use super::{Nesting, Statements, chain};
+use crate::components::control::memory::{COLLECTING, ROUNDS_PER_SIZE};
 use crate::cost::law::{Growth, Input, Pattern, Shape, Unit, Workload};
 use crate::encoding::Encoding;
-use crate::typed::Boolean;
+use crate::typed::{Boolean, Church};
 
 /// A pattern whose bits do not matter: only the size does.
 const SIZE_ONLY: [Pattern; 1] = [Pattern::Ones];
@@ -126,5 +127,68 @@ pub(super) fn laws(statements: &Statements) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 1..=1 },
         },
+        // Replacing a variable over and over, lazily: every store is a
+        // suspended replacement of the one before, about ten objects a
+        // round, on either machine.
+        negating(
+            "loop_repeat (64k) (v0 := not v0) in a store of six",
+            false,
+            Shape::Bounded { degree: 1, leading: 520..=850 },
+        ),
+        // Forcing the variable every round forces the store on the way, and
+        // the tuple built again with the closed constructor holds the other
+        // five values and nothing of the store before: 52 objects (50
+        // without closed sharing) however many rounds.
+        negating(
+            "loop_repeat_strict (force v0) (64k) (v0 := not v0) in a store of six",
+            true,
+            Shape::Bounded { degree: 0, leading: 45..=70 },
+        ),
     ]
+}
+
+/// A law of the memory of `v0 := not v0`, `64k` times, in a store of six
+/// variables of the default layout: run by `loop_repeat`, or, if `strict`,
+/// by `loop_repeat_strict` with a force that reads `v0` and evaluates it.
+fn negating(name: &'static str, strict: bool, shape: Shape) -> Growth {
+    Growth {
+        name: name.into(),
+        workload: Workload::new(move |library, input| {
+            let layout = TupleTree::new(6);
+            let first = Variable::new(0);
+            let not = library.lookup("not").expect("defined");
+            let force_boolean = library.lookup("force_boolean").expect("defined");
+            let repeat = library.lookup("loop_repeat").expect("defined");
+            let repeat_strict = library.lookup("loop_repeat_strict").expect("defined");
+            let store = library.store_mut();
+            let getter = layout.getter(first, store).expect("a store of six has v0");
+            let setter = layout.setter(first, store).expect("a store of six has v0");
+            let truth = Boolean::encode(&true, store).term();
+            let start = layout.construct_terms(&[truth; 6], store).expect("six values");
+            // λt. setter (not (getter t)) t
+            let t = store.var(Index::ZERO);
+            let read = store.app(getter, t);
+            let negated = store.app(not, read);
+            let step = store.app_many(setter, [negated, t]);
+            let step = store.abs(step);
+            let count = Church::encode(&(ROUNDS_PER_SIZE * input.size), store).term();
+            let ran = if strict {
+                // λt next. force_boolean (getter t) next
+                let next = store.var(Index::ZERO);
+                let t = store.var(Index::new(1));
+                let read = store.app(getter, t);
+                let forced = store.app_many(force_boolean, [read, next]);
+                let force = store.abs_many(2, forced);
+                store.app_many(repeat_strict, [force, count, step, start])
+            } else {
+                store.app_many(repeat, [count, step, start])
+            };
+            store.app(getter, ran)
+        }),
+        patterns: SIZE_ONLY.to_vec(),
+        sizes: 2..=16,
+        unit: Unit::PeakSurvivors,
+        machine: COLLECTING,
+        shape,
+    }
 }

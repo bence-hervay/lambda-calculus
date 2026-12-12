@@ -47,6 +47,13 @@
 //! deep. Its strict form hands each round the rest of the numeral instead
 //! and so runs as a loop.
 //!
+//! The laws of the group state memory as well, in objects that survive a
+//! collection over `64k` rounds: lazily, about one object a round for a
+//! negated flag and nine to sixteen for a sum or a flag held in a pair;
+//! strictly, a few dozen to a hundred whatever the number of rounds, and
+//! for `loop_range_strict` a few hundred that grow with the bits of the
+//! bound.
+//!
 //! # What lost
 //!
 //! * Curry's `fix` for a loop costs two beta-steps a round for the
