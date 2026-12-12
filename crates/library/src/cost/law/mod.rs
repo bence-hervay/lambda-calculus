@@ -24,6 +24,9 @@
 //!   dearer by a stated gap. It is meant to fail on the day the machine
 //!   learns to share the work.
 //!
+//! A group states laws of growth and sharing pairs, each a [`Law`] of its
+//! [`LawKind`]; the closed forms are measured from the laws of growth.
+//!
 //! # Declaring a law
 //!
 //! A law is a value: a name, a [`Workload`] that builds the term for an
@@ -84,7 +87,8 @@
 //!
 //! A group states its laws in its own table, with a function of its
 //! handles, and so the laws of every group are found without a list of
-//! them anywhere ([`Components::laws`](crate::Components::laws)):
+//! them anywhere ([`Components::laws`](crate::Components::laws), which
+//! lists each as a [`ListedLaw`] with its group and a key):
 //!
 //! ```text
 //! component_group! {
@@ -93,7 +97,7 @@
 //!         group: "binary",
 //!         names: Naming::Prefixed(&["binary"]),
 //!         definitions: include_str!("definitions.lam"),
-//!         laws: laws::laws,      // fn laws(binary: &BinaryNumerals) -> Vec<Growth>
+//!         laws: laws::laws,      // fn laws(binary: &BinaryNumerals) -> Vec<Law>
 //!     }
 //!     …
 //! }
@@ -117,6 +121,8 @@
 mod closed;
 mod failure;
 mod growth;
+mod kind;
+mod listed;
 mod pattern;
 mod polynomial;
 mod sharing;
@@ -128,6 +134,8 @@ mod workload;
 pub use self::closed::{ClosedForm, ClosedForms};
 pub use self::failure::{LawFailure, LawFailureKind};
 pub use self::growth::{Growth, Series, Shape};
+pub use self::kind::{Law, LawKind};
+pub use self::listed::ListedLaw;
 pub use self::pattern::{Input, Pattern, Seed};
 pub use self::polynomial::{MAXIMUM_DEGREE, Polynomial};
 pub use self::sharing::{Gap, SharingPair};

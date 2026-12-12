@@ -10,7 +10,7 @@ use lambda_reduce::Fuel;
 use lambda_term::StoreId;
 
 use crate::components::{Checked, ComponentFamily, ListedGroup};
-use crate::cost::law::Growth;
+use crate::cost::law::ListedLaw;
 use crate::library::{DefinitionFile, Library, LoadError};
 use crate::reference::{CheckOptions, Disagreement};
 
@@ -74,11 +74,12 @@ macro_rules! standard_families {
                 listing
             }
 
-            /// The [laws of growth](crate::cost::law) of every group,
-            /// family by family. Their workloads build terms in the
-            /// library the components were loaded into.
+            /// The [laws](crate::cost::law) of every group, group by group
+            /// and family by family, each with its group and a key that
+            /// tells it from the other laws of the group. Their workloads
+            /// build terms in the library the components were loaded into.
             #[must_use]
-            pub fn laws(&self) -> Vec<Growth> {
+            pub fn laws(&self) -> Vec<ListedLaw> {
                 let mut laws = Vec::new();
                 $(laws.extend(self.$family.laws());)+
                 laws

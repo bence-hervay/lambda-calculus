@@ -13,9 +13,9 @@ use crate::library::Library;
 /// work of one and repeats the work of the other: the minimal example of a
 /// rule that components are written by.
 ///
-/// A sharing pair is a test of a third kind, besides laws and closed
-/// forms. It asserts a weakness of the machine, not a property of a
-/// component: the form against the rule takes at least `at_least_percent`
+/// A sharing pair is a law of a kind of its own, which a group states
+/// beside its laws of growth ([`Law::Sharing`](super::Law::Sharing)). It
+/// asserts a weakness of the machine, not a property of a component: the form against the rule takes at least `at_least_percent`
 /// percent of what the form that follows it takes, counted in `unit` on
 /// `machine`. If the machine learns to share the work, the two converge and
 /// the pair fails, which is the moment to revisit every component written

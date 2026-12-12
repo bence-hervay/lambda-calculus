@@ -2,10 +2,16 @@ use lambda_reduce::{CollectionPolicy, Fuel, MachineOptions};
 use proptest::prelude::*;
 
 use super::*;
+use crate::Components;
 use crate::StandardLibrary;
 use crate::library::Library;
 use crate::number::Natural;
 use crate::testing::FUEL;
+
+/// The laws of growth of every group of the standard library.
+fn growth_laws(components: &Components) -> Vec<Growth> {
+    components.laws().iter().filter_map(|listed| listed.law.growth().cloned()).collect()
+}
 
 mod polynomials {
     use super::*;
@@ -163,9 +169,12 @@ mod growth {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
         let laws = components.laws();
         assert!(laws.len() >= 5, "{} laws", laws.len());
+        for kind in LawKind::ALL {
+            assert!(laws.iter().any(|listed| listed.law.kind() == kind), "no {kind} law");
+        }
         let failures: Vec<String> = laws
             .iter()
-            .filter_map(|law| law.check(&mut library, FUEL).err())
+            .filter_map(|listed| listed.law.check(&mut library, FUEL).err())
             .map(|failure| failure.to_string())
             .collect();
         assert!(failures.is_empty(), "{failures:#?}");
@@ -181,7 +190,7 @@ mod growth {
             2 * i128::from(top) * denominator < 3 * numerator
         };
         let mut loose = Vec::new();
-        for law in components.laws() {
+        for law in growth_laws(&components) {
             let (degree, top) = match &law.shape {
                 Shape::Polynomial { degree, leading } | Shape::Bounded { degree, leading } => {
                     (*degree, *leading.end())
@@ -214,8 +223,7 @@ mod growth {
         // memory counts what its own policy sees, and keeps it.
         let StandardLibrary { mut library, components } = StandardLibrary::new();
         let often = CollectionPolicy { minimum_objects: 64, growth_factor: 2 };
-        let failures: Vec<String> = components
-            .laws()
+        let failures: Vec<String> = growth_laws(&components)
             .into_iter()
             .map(|law| {
                 let collection = match law.unit {
@@ -235,7 +243,7 @@ mod growth {
     fn the_beta_steps_of_a_law_do_not_depend_on_when_the_machine_collects() {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
         let often = CollectionPolicy { minimum_objects: 16, growth_factor: 2 };
-        for law in components.laws() {
+        for law in growth_laws(&components) {
             let collected = Growth {
                 machine: MachineOptions { collection: often, ..law.machine },
                 ..law.clone()
@@ -476,7 +484,7 @@ mod closed_forms {
     #[test]
     fn only_the_polynomial_laws_have_closed_forms_one_per_pattern() {
         let StandardLibrary { components, .. } = StandardLibrary::new();
-        let laws = components.laws();
+        let laws = growth_laws(&components);
         let polynomial = laws
             .iter()
             .filter(|law| matches!(law.shape, Shape::Polynomial { .. }))
@@ -563,5 +571,117 @@ mod sharing {
             failure.to_string().contains(" instructions, less than 1000% of the "),
             "{failure}"
         );
+    }
+}
+
+mod listing {
+    use super::*;
+
+    /// A law of the successor, under a name, on the given patterns.
+    fn law(library: &StandardLibrary, name: &'static str, patterns: &[Pattern]) -> Law {
+        Law::Growth(Growth {
+            name: name.into(),
+            workload: Workload::unary(library.components.natural.binary.successor()),
+            patterns: patterns.to_vec(),
+            sizes: 2..=12,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Polynomial { degree: 0, leading: 1..=1 },
+        })
+    }
+
+    #[test]
+    fn laws_that_share_a_name_are_keyed_by_their_first_pattern_and_then_counted() {
+        let library = StandardLibrary::new();
+        let laws = vec![
+            law(&library, "alone", &[Pattern::Ones]),
+            law(&library, "split", &[Pattern::Ones]),
+            law(&library, "split", &[Pattern::Power, Pattern::Ones]),
+            law(&library, "twice", &[Pattern::Alternating]),
+            law(&library, "twice", &[Pattern::Alternating, Pattern::Power]),
+            law(&library, "without inputs", &[]),
+            law(&library, "without inputs", &[]),
+        ];
+        let listed = ListedLaw::list("family", "group", laws);
+        let keys: Vec<&str> = listed.iter().map(|listed| listed.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "alone",
+                "split on ones(k)",
+                "split on power(k)",
+                "twice on alternating(k) #1",
+                "twice on alternating(k) #2",
+                "without inputs #1",
+                "without inputs #2",
+            ]
+        );
+        assert!(listed.iter().all(|listed| (listed.family, listed.group) == ("family", "group")));
+    }
+
+    #[test]
+    fn every_law_of_the_standard_library_has_a_key_of_its_own_in_a_listed_group() {
+        let StandardLibrary { components, .. } = StandardLibrary::new();
+        let groups: Vec<(&str, &str)> =
+            components.listing().iter().map(|group| (group.family, group.group)).collect();
+        let laws = components.laws();
+        let mut keys = std::collections::HashSet::new();
+        for listed in &laws {
+            assert!(groups.contains(&(listed.family, listed.group)), "{listed:?}");
+            assert!(keys.insert((listed.group, listed.key.as_str())), "{} twice", listed.key);
+            assert!(listed.key.starts_with(listed.law.name()), "{}", listed.key);
+        }
+        // The laws come group by group, in the order of the listing.
+        let mut order: Vec<(&str, &str)> =
+            laws.iter().map(|listed| (listed.family, listed.group)).collect();
+        order.dedup();
+        assert!(order.windows(2).all(|pair| {
+            let position = |group| groups.iter().position(|listed| *listed == group);
+            position(pair[0]) < position(pair[1])
+        }));
+    }
+
+    #[test]
+    fn a_kind_of_law_is_named_and_read_back() {
+        for kind in LawKind::ALL {
+            assert_eq!(kind.name().parse(), Ok(kind));
+        }
+        assert_eq!(LawKind::NAMES, ["growth", "sharing"]);
+        assert!("closed".parse::<LawKind>().is_err());
+    }
+
+    #[test]
+    fn a_law_of_either_kind_says_what_it_counts_on_what_input() {
+        let library = StandardLibrary::new();
+        let growth = law(&library, "successor", &[Pattern::Ones, Pattern::Power]);
+        assert_eq!(growth.kind(), LawKind::Growth);
+        assert_eq!(
+            (growth.patterns(), growth.sizes()),
+            (&[Pattern::Ones, Pattern::Power][..], 2..=12)
+        );
+        assert_eq!(growth.statement(), "polynomial of degree 0, leading coefficient 1");
+        assert!(growth.growth().is_some());
+        let workload = Workload::unary(library.components.natural.binary.successor());
+        let pair = Law::from(SharingPair {
+            rule: "a rule".into(),
+            unshared: workload.clone(),
+            shared: workload,
+            input: Input { size: 5, pattern: Pattern::Power },
+            unit: Unit::Thunks,
+            machine: MachineOptions::DEFAULT,
+            at_least_percent: 100,
+        });
+        assert_eq!(
+            (pair.kind(), pair.name(), pair.unit()),
+            (LawKind::Sharing, "a rule", Unit::Thunks)
+        );
+        assert_eq!((pair.patterns(), pair.sizes()), (&[Pattern::Power][..], 5..=5));
+        assert_eq!(
+            pair.statement(),
+            "the form against the rule takes at least 100% of the thunks of the form that follows it"
+        );
+        assert_eq!(pair.growth().map(|growth| growth.unit), None);
+        let mut library = library.library;
+        assert_eq!(pair.check(&mut library, FUEL), Ok(()), "a form is as dear as itself");
     }
 }

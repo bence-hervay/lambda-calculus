@@ -3,7 +3,7 @@
 use lambda_reduce::Fuel;
 
 use crate::components::{Checked, GroupSource, ListedGroup};
-use crate::cost::law::Growth;
+use crate::cost::law::ListedLaw;
 use crate::library::{DefinitionFile, Library, LoadError};
 use crate::reference::{CheckOptions, Disagreement};
 
@@ -59,9 +59,9 @@ pub trait ComponentFamily: Sized {
     /// Every component of every group, with its type, group by group.
     fn listing(&self) -> Vec<ListedGroup>;
 
-    /// The [laws of growth](crate::cost::law) of every group, group by
-    /// group.
-    fn laws(&self) -> Vec<Growth>;
+    /// The [laws](crate::cost::law) of every group, group by group, each
+    /// with its group and its key.
+    fn laws(&self) -> Vec<ListedLaw>;
 
     /// Compares every component with its reference, group by group.
     ///
@@ -237,9 +237,15 @@ macro_rules! component_family {
                 ]
             }
 
-            fn laws(&self) -> ::std::vec::Vec<$crate::cost::law::Growth> {
+            fn laws(&self) -> ::std::vec::Vec<$crate::cost::law::ListedLaw> {
                 let mut laws = ::std::vec::Vec::new();
-                $(laws.extend($crate::components::ComponentGroup::laws(&self.$group));)+
+                $(
+                    laws.extend($crate::cost::law::ListedLaw::list(
+                        <$Group as $crate::components::ComponentGroup>::FAMILY,
+                        <$Group as $crate::components::ComponentGroup>::NAME,
+                        $crate::components::ComponentGroup::laws(&self.$group),
+                    ));
+                )+
                 laws
             }
 

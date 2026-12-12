@@ -10,7 +10,7 @@ use lambda_reduce::Fuel;
 use lambda_syntax::Span;
 use lambda_term::TermId;
 
-use crate::cost::law::Growth;
+use crate::cost::law::Law;
 use crate::library::{Definition, DefinitionFile, Library, LoadError, LoadErrorKind, Origin};
 use crate::reference::{CheckOptions, Disagreement};
 use crate::typed::{ParameterName, Signature, SignatureArgument};
@@ -100,10 +100,11 @@ pub trait ComponentGroup: Sized {
         options: CheckOptions,
     ) -> Result<Vec<Checked>, Disagreement>;
 
-    /// The group's [laws of growth](crate::cost::law): how the costs of its
-    /// components grow with their inputs. None, unless the table says
-    /// where they are (`laws: path::to::function` in its header).
-    fn laws(&self) -> Vec<Growth> {
+    /// The group's [laws](crate::cost::law): how the costs of its
+    /// components grow with their inputs, and the work the machine repeats
+    /// in forms they are not written in. None, unless the table says where
+    /// they are (`laws: path::to::function` in its header).
+    fn laws(&self) -> Vec<Law> {
         Vec::new()
     }
 
@@ -454,7 +455,7 @@ pub mod expansion {
 ///         group: "group",                   the group's name
 ///         names: EXPRESSION,                a `Naming`
 ///         definitions: EXPRESSION,          a `&'static str`, typically `include_str!("definitions.lam")`
-///         laws: EXPRESSION,                 optional: a function from `&NAME` to `Vec<Growth>`
+///         laws: EXPRESSION,                 optional: a function from `&NAME` to a `Vec` of laws
 ///     }
 ///
 ///     ROW+
@@ -467,9 +468,11 @@ pub mod expansion {
 /// CHECK      := , checked with EXPRESSION   a function that supplies arguments
 /// ```
 ///
-/// The `laws`, if given, are the group's
-/// [laws of growth](crate::cost::law), made from its handles; the
-/// generated `ComponentGroup::laws` returns them, and without them none.
+/// The `laws`, if given, are the group's [laws](crate::cost::law), made
+/// from its handles: a `Vec` of [`Growth`](crate::cost::law::Growth),
+/// [`SharingPair`](crate::cost::law::SharingPair) or
+/// [`Law`](crate::cost::law::Law). The generated `ComponentGroup::laws`
+/// returns them, and without them none.
 ///
 /// A `PARAMETER` is a type parameter of the component, bounded by
 /// [`TermType`](crate::typed::TermType); a `SIZE` is a `const` parameter of
@@ -684,8 +687,8 @@ macro_rules! component_group {
             }
 
             $(
-                fn laws(&self) -> ::std::vec::Vec<$crate::cost::law::Growth> {
-                    ($laws)(self)
+                fn laws(&self) -> ::std::vec::Vec<$crate::cost::law::Law> {
+                    ($laws)(self).into_iter().map($crate::cost::law::Law::from).collect()
                 }
             )?
 

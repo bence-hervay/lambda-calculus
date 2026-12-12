@@ -1,12 +1,13 @@
 use std::cmp::Ordering;
 
-use lambda_reduce::MachineOptions;
 use lambda_term::TermId;
 use proptest::prelude::*;
 
 use super::super::testing::{EDGES, natural, numbers, wide_numbers};
+use super::laws::{DOUBLINGS, NAIVE_DOUBLE};
 use crate::StandardLibrary;
-use crate::cost::law::{Input, Pattern, SharingPair, Unit, Workload};
+use crate::components::ComponentGroup;
+use crate::cost::law::Law;
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Natural;
@@ -259,27 +260,27 @@ fn a_church_numeral_too_large_for_its_reference_is_an_overflow_not_a_panic() {
     );
 }
 
-/// The term that doubles `start` the given number of times by adding it to
-/// itself with the given addition.
-fn doubling(library: &mut Library, add: &str, start: u64, doublings: u64) -> TermId {
-    let add_to_itself = library.parse(&format!("λx. {add} x x")).expect("the addition is defined");
+/// The term that doubles `start` the given number of times with the given
+/// doubling function.
+fn doubling(library: &mut Library, double: &str, start: u64, doublings: u64) -> TermId {
+    let double = library.parse(double).expect("the addition is defined");
     let start = library.encode::<Binary>(&Natural::from(start)).term();
     let doublings = library.encode::<Church>(&doublings).term();
     let store = library.store_mut();
-    let iterated = store.app(doublings, add_to_itself);
+    let iterated = store.app(doublings, double);
     store.app(iterated, start)
 }
 
-/// Doubles `start` the given number of times by adding it to itself with
-/// the given addition, and returns the number reached and the beta-steps of
-/// the machine.
+/// Doubles `start` the given number of times with the given doubling
+/// function, and returns the number reached and the beta-steps of the
+/// machine.
 fn double_repeatedly(
     library: &mut Library,
-    add: &str,
+    double: &str,
     start: u64,
     doublings: u64,
 ) -> (Natural, u64) {
-    let term = doubling(library, add, start, doublings);
+    let term = doubling(library, double, start, doublings);
     let normalized = library.normalize(term, FUEL).unwrap();
     let reached = Binary::decode(library.store(), normalized.term).unwrap();
     (reached, normalized.metrics.beta_steps)
@@ -290,35 +291,18 @@ fn double_repeatedly(
 /// computation of the rest.
 #[test]
 fn a_rest_computed_under_the_binders_of_a_constructor_is_computed_again_by_every_reader() {
-    let StandardLibrary { mut library, .. } = StandardLibrary::new();
-    // Addition as one would write it first. `λe z o. carry o z (self …)` is
-    // a value at once, and the recursive call sits under its binders:
-    // whoever takes the sum apart gets a fresh copy of that computation.
-    library
-        .define(
-            "naive_add_with_carry",
-            "fix (λself carry a b.
-                a (carry (binary_successor b) b)
-                  (λr. b (carry (binary_double_plus_one r) a)
-                         (λs e z o. carry o z (self false r s))
-                         (λs e z o. carry z o (self carry r s)))
-                  (λr. b (carry (binary_double (binary_successor r)) a)
-                         (λs e z o. carry z o (self carry r s))
-                         (λs e z o. carry o z (self true r s))))",
-        )
-        .unwrap();
-    library.define("naive_add", "naive_add_with_carry false").unwrap();
-
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
     // x + x reads x twice. If reading recomputes, every doubling doubles
     // the work of all the doublings before it.
     const START: u64 = 0xFFFF_FFFF;
+    const SHARED: &str = "λx. binary_add x x";
     let mut shared = Vec::new();
     let mut naive = Vec::new();
     for doublings in [2, 4, 6, 8] {
-        let (reached, beta_steps) = double_repeatedly(&mut library, "binary_add", START, doublings);
+        let (reached, beta_steps) = double_repeatedly(&mut library, SHARED, START, doublings);
         assert_eq!(reached, START << doublings);
         shared.push(beta_steps);
-        let (reached, beta_steps) = double_repeatedly(&mut library, "naive_add", START, doublings);
+        let (reached, beta_steps) = double_repeatedly(&mut library, NAIVE_DOUBLE, START, doublings);
         assert_eq!(reached, START << doublings, "the naive addition is correct, only slow");
         naive.push(beta_steps);
     }
@@ -328,23 +312,18 @@ fn a_rest_computed_under_the_binders_of_a_constructor_is_computed_again_by_every
     assert!(shared[3] < 3 * shared[1], "shared: {shared:?}");
     assert!(naive[3] > 10 * naive[1], "naive: {naive:?}");
 
-    // The rule as a sharing pair, which fails on the day the machine learns
-    // to share a computation under binders: eight doublings take more than
-    // twenty times the work.
-    let doublings_of = |add: &'static str| {
-        Workload::new(move |library: &mut Library, input: Input| {
-            doubling(library, add, START, input.size)
+    // The group states the rule as a sharing pair, which fails on the day
+    // the machine learns to share a computation under binders: it doubles
+    // the same number as often.
+    let laws = components.natural.binary.laws();
+    let pair = laws
+        .iter()
+        .find_map(|law| match law {
+            Law::Sharing(pair) => Some(pair),
+            Law::Growth(_) => None,
         })
-    };
-    let pair = SharingPair {
-        rule: "a constructor is applied to the rest, never wrapped around its computation".into(),
-        unshared: doublings_of("naive_add"),
-        shared: doublings_of("binary_add"),
-        input: Input { size: 8, pattern: Pattern::Ones },
-        unit: Unit::BetaSteps,
-        machine: MachineOptions::DEFAULT,
-        at_least_percent: 2_000,
-    };
+        .expect("the group states its rule");
+    assert_eq!((pair.input.natural(), DOUBLINGS), (Natural::from(START), 8));
     let gap = pair.check(&mut library, FUEL).unwrap_or_else(|failure| panic!("{failure}"));
     assert_eq!((gap.unshared, gap.shared), (naive[3], shared[3]));
 }

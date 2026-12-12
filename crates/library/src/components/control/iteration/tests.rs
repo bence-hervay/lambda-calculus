@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use super::laws::{Parts, SIZE_ONLY};
 use crate::StandardLibrary;
 use crate::components::ComponentGroup;
-use crate::cost::law::{Growth, Input, SharingPair, Unit, Workload};
+use crate::cost::law::{Growth, Input, Law, SharingPair, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Natural;
@@ -319,8 +319,10 @@ fn a_round_costs_what_its_parts_cost_and_two_beta_steps_for_the_loop() {
         .control
         .iteration
         .laws()
-        .into_iter()
+        .iter()
+        .filter_map(Law::growth)
         .filter(|law| law.unit == Unit::BetaSteps)
+        .cloned()
         .collect();
     let parts = Parts::new(library.store_mut());
     let store = library.store_mut();

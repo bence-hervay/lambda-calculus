@@ -103,7 +103,9 @@ impl ClosedForms {
     /// [`DEFAULT_FUEL`].
     pub fn standard() -> Result<Self, LawFailure> {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
-        Self::measure(&components.laws(), &mut library, DEFAULT_FUEL)
+        let laws: Vec<Growth> =
+            components.laws().iter().filter_map(|listed| listed.law.growth().cloned()).collect();
+        Self::measure(&laws, &mut library, DEFAULT_FUEL)
     }
 
     /// The machines the forms were measured on, each once, in the order of
