@@ -130,10 +130,13 @@ use crate::library::{Library, LoadError};
 use crate::number::Integer;
 use crate::reference::native::{binary, ternary, unary};
 use crate::reference::{
-    CheckOptions, Checkable, Disagreement, Sampled, Specified, Supply, check_supplied,
+    CheckOptions, Checkable, Disagreement, ReferenceOverflow, Sampled, Specified, Supply,
+    check_supplied,
 };
+use crate::typed::number::Church;
 use crate::typed::{
-    Accumulator, Function, Function2, Function3, List, Prepared, Signed, TermType, Typed,
+    Accumulator, Boolean, Function, Function2, Function3, List, Pair, Prepared, Signed, TermType,
+    Typed,
 };
 
 /// The accumulator's components: see the [module](self).
@@ -150,6 +153,7 @@ pub struct Accumulators {
     rows: TermId,
     multiplier: TermId,
     dot: TermId,
+    drop_digits: TermId,
 }
 
 /// The type of [`Accumulators::rows`]: a matrix of integers, then a
@@ -164,7 +168,7 @@ fn product(matrix: &[Vec<Integer>], vector: &[Integer]) -> Vec<Integer> {
 
 impl Accumulators {
     /// The names of the components, in the order of their definitions.
-    pub const NAMES: [&'static str; 11] = [
+    pub const NAMES: [&'static str; 12] = [
         "accumulator_value",
         "accumulator_zero",
         "accumulator_add",
@@ -176,6 +180,7 @@ impl Accumulators {
         "accumulator_rows",
         "accumulator_multiplier",
         "accumulator_dot",
+        "accumulator_drop_digits",
     ];
 
     /// Zero, as the end that stands for zeros.
@@ -277,6 +282,25 @@ impl Accumulators {
             Typed::assume(self.dot),
             binary(|u: Vec<Integer>, v: Vec<Integer>| -> Integer {
                 u.iter().zip(&v).map(|(x, y)| x * y).sum()
+            }),
+        )
+    }
+
+    /// `pair ⌊acc / 4^j⌋ (acc mod 4^j ≠ 0)`, for a Church numeral `j`: the
+    /// accumulator without its `j` lowest digits, read back, and whether
+    /// any of them was not zero. Rounding needs no more of the low digits,
+    /// and they are only looked at: a dropped digit costs a little over
+    /// half of one read back.
+    #[must_use]
+    pub fn drop_digits(&self) -> Specified<Function2<Church, Accumulator, Pair<Signed, Boolean>>> {
+        Specified::new(
+            Typed::assume(self.drop_digits),
+            binary(|digits: u64, accumulator: Integer| {
+                let places =
+                    digits.checked_mul(2).ok_or(ReferenceOverflow { native_type: "u64" })?;
+                let quotient = accumulator.shift_right_floored(places);
+                let exact = quotient.shift_left(places) == accumulator;
+                Ok::<_, ReferenceOverflow>((quotient, !exact))
             }),
         )
     }
@@ -393,6 +417,7 @@ impl ComponentGroup for Accumulators {
             rows,
             multiplier,
             dot,
+            drop_digits,
         ] = bind_definitions(library, &Self::definitions(), Self::NAMES)?;
         Ok(Self {
             zero,
@@ -406,6 +431,7 @@ impl ComponentGroup for Accumulators {
             rows,
             multiplier,
             dot,
+            drop_digits,
         })
     }
 
@@ -451,6 +477,11 @@ impl ComponentGroup for Accumulators {
                 Self::NAMES[10],
                 <Function2<List<Signed>, List<Signed>, Signed>>::signature(),
                 self.dot,
+            ),
+            listed(
+                Self::NAMES[11],
+                <Function2<Church, Accumulator, Pair<Signed, Boolean>>>::signature(),
+                self.drop_digits,
             ),
         ]
     }
@@ -518,6 +549,10 @@ impl ComponentGroup for Accumulators {
         record(Self::NAMES[8], check_supplied(&self.rows(), matrices, library, fuel, options))?;
         record(Self::NAMES[9], Checkable::check_with(&self.multiplier(), library, fuel, options))?;
         record(Self::NAMES[10], Checkable::check_with(&self.dot(), library, fuel, options))?;
+        record(
+            Self::NAMES[11],
+            Checkable::check_with(&self.drop_digits(), library, fuel, options),
+        )?;
         Ok(checked)
     }
 

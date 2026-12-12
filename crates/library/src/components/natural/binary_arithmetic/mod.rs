@@ -107,4 +107,13 @@ component_group! {
     square_root = "binary_square_root": Function<Binary, Binary> => unary(
         |v: Natural| v.square_root(),
     );
+    /// The square root rounded down and the remainder, as a pair:
+    /// `pair r (v − r²)`, so that the remainder says whether the root is
+    /// exact.
+    square_root_and_remainder = "binary_square_root_and_remainder":
+        Function<Binary, Pair<Binary, Binary>> => unary(|v: Natural| {
+            let root = v.square_root();
+            let remainder = v.saturating_subtract(&(&root * &root));
+            (root, remainder)
+        });
 }

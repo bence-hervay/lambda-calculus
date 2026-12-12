@@ -97,3 +97,7 @@ _root = fix (λself v. v (pair binary_zero binary_zero)
            (λs. _root_step (self s) true false)
            (λs. _root_step (self s) true true)))
 binary_square_root = λv. first (_root v)
+
+-- The root and what remains: pair r (v − r²), the remainder that says
+-- whether the root is exact.
+binary_square_root_and_remainder = _root

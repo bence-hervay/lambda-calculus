@@ -172,6 +172,7 @@ fn ternary_rows(input: Input) -> (Vec<Vec<Integer>>, Vec<Integer>) {
 pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
     let rows = accumulators.rows();
     let value = accumulators.value();
+    let drop_digits = accumulators.drop_digits();
     vec![
         // What a prepared activation costs, preparing it included: the
         // bits of the activation, two a step, whatever the accumulator.
@@ -296,6 +297,19 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             &[Pattern::Ones],
             1..=8,
             polynomial(1, 1380, 2290),
+        ),
+        // Every digit dropped: each is looked at once, and the end left is
+        // read back.
+        law(
+            "accumulator_drop_digits k x (x of 2k bits)",
+            Workload::new(move |library, input| {
+                let store = library.store_mut();
+                let into = Specified::<Accumulator>::value(in_pairs(input), store);
+                drop_digits.apply_to(input.size, store).apply(&into, store).term().term()
+            }),
+            &[Pattern::Ones, Pattern::Power, Pattern::Alternating],
+            1..=16,
+            polynomial(1, 7, 11),
         ),
         // A matrix of ternary weights, sixteen rows of k: each column is an
         // activation prepared once and added or taken away by the rows

@@ -188,11 +188,16 @@ fn square_roots_are_right_below_four_thousand_and_beside_every_square() {
             numbers.extend([square.predecessor(), square.clone(), &square + &root + &root]);
         }
     }
+    let with_remainder = components.natural.binary_arithmetic.square_root_and_remainder();
     for v in numbers {
-        let root = square_root.apply_to(v.clone(), library.store_mut());
+        let store = library.store_mut();
+        let root = square_root.apply_to(v.clone(), store);
+        let both = with_remainder.apply_to(v.clone(), store);
         let r = root.reference().unwrap().clone();
         assert!(&r * &r <= v && v < r.successor() * r.successor(), "{v}");
+        assert_eq!(both.reference().unwrap(), &(r.clone(), v.saturating_subtract(&(&r * &r))));
         assert_agrees(&mut library, &root);
+        assert_agrees(&mut library, &both);
     }
 }
 
@@ -297,10 +302,14 @@ proptest! {
     }
 
     #[test]
-    fn a_square_root_of_a_wide_number_is_its_root_rounded_down(v in wide_numbers()) {
+    fn a_square_root_of_a_wide_number_is_its_root_rounded_down_and_what_remains(v in wide_numbers()) {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
-        let root = components.natural.binary_arithmetic.square_root().apply_to(v, library.store_mut());
+        let arithmetic = components.natural.binary_arithmetic;
+        let store = library.store_mut();
+        let root = arithmetic.square_root().apply_to(v.clone(), store);
+        let both = arithmetic.square_root_and_remainder().apply_to(v, store);
         agrees(&mut library, &root)?;
+        agrees(&mut library, &both)?;
     }
 
     #[test]

@@ -251,6 +251,31 @@ fn a_multiplier_adds_the_product_whatever_the_signs_and_lengths() {
 }
 
 #[test]
+fn dropping_digits_rounds_down_and_says_whether_any_was_not_zero() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let accumulator = components.integer.accumulator;
+    let mut values = bounds();
+    values.extend([Integer::from(Natural::from(1_u64) << 47), Integer::from(-(1_i64 << 40) - 5)]);
+    for value in values {
+        for digits in [0_u64, 1, 2, 5, 23, 40] {
+            let store = library.store_mut();
+            let into = Specified::<Accumulator>::value(value.clone(), store);
+            let dropped = accumulator.drop_digits().apply_to(digits, store).apply(&into, store);
+            assert_agrees(&mut library, &dropped);
+        }
+    }
+    // Spare digits above the value are dropped like any other.
+    let store = library.store_mut();
+    let spare: Specified<Accumulator> = Specified::new(
+        Typed::assume(write_digits(&[0, 1, 0, 0, 3, 3], true, store)),
+        Integer::from(-252),
+    );
+    let dropped = accumulator.drop_digits().apply_to(1, store).apply(&spare, store);
+    assert_eq!(dropped.reference(), Ok(&(Integer::from(-63), false)));
+    assert_agrees(&mut library, &dropped);
+}
+
+#[test]
 fn a_dot_product_is_as_long_as_the_shorter_vector() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let dot = components.integer.accumulator.dot();
@@ -314,11 +339,11 @@ fn the_generated_text_is_as_large_as_it_was() {
 }
 
 /// How many definitions the generated text has, the internal ones included.
-const DEFINITIONS: usize = 148;
+const DEFINITIONS: usize = 150;
 /// How long the generated text is, in bytes.
-const TEXT_BYTES: usize = 40_117;
+const TEXT_BYTES: usize = 40_710;
 /// The size on the graph of every component, in the order of the listing.
-const GRAPH_NODES: [usize; 11] = [105, 13, 354, 354, 569, 10, 9, 879, 3829, 691, 813];
+const GRAPH_NODES: [usize; 12] = [105, 13, 354, 354, 569, 10, 9, 879, 3829, 691, 813, 153];
 
 #[test]
 fn an_accumulator_is_its_integer() {

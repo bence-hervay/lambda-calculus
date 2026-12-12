@@ -244,6 +244,16 @@ _dot_step = λT rest v acc. v acc (λy vs. rest vs (T y acc))
 _dot_end  = λv acc. acc
 accumulator_dot = λu. (λD v. accumulator_value (D v _positive_end))
     (fold (λx rest. _dot_step (accumulator_multiplier x) rest) _dot_end u)
+
+-- The quotient by 4^j, rounded down, and whether anything was dropped:
+-- accumulator_drop_digits j acc is pair ⌊acc / 4^j⌋ (acc mod 4^j ≠ 0) for
+-- a Church numeral j. The digits dropped are only looked at, not read
+-- back, which is all that rounding asks of them; the digits of an end are
+-- zeros or threes.
+_drop_digit = λnext acc sticky. acc (λs. next (_end s) (s true sticky))
+    (λr. next r sticky) (λr. next r true) (λr. next r true) (λr. next r true)
+accumulator_drop_digits = λj acc.
+    j _drop_digit (λrest sticky. pair (accumulator_value rest) sticky) acc false
 ";
 
 /// The definitions of the accumulator group, as the text of a
