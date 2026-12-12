@@ -17,6 +17,13 @@
 //!   neutral value applied to arguments is read back argument by argument.
 //!   The normal form is written straight into the term store.
 //!
+//! A thunk keeps the normal form it was read back to, so a value read back
+//! once is not read back again. Wanted under a different number of binders,
+//! the normal form is moved there, its variables bound outside it
+//! renumbered; and what every subterm became under every number of binders,
+//! moved by every amount, is remembered for the rest of the run, so no move
+//! is made twice.
+//!
 //! Both modes keep their pending work on an explicit stack, so the host
 //! stack stays flat, and memory is reclaimed by a copying collector. A
 //! closure or suspended computation refers to every binding in scope where
@@ -56,6 +63,7 @@ mod frame;
 mod heap;
 mod metrics;
 mod options;
+mod reindex;
 mod run;
 mod snapshot;
 #[cfg(test)]
@@ -63,7 +71,6 @@ mod tests;
 
 use std::fmt;
 
-use lambda_term::operations::Shifter;
 use lambda_term::{Depth, Index, StoreId, TermId, TermStore};
 
 use self::capacity::Capacity;
@@ -74,6 +81,7 @@ use self::frame::Frame;
 use self::heap::{Environment, Heap, Spine, ThunkId, Value};
 pub use self::metrics::MachineMetrics;
 pub use self::options::{CollectionPolicy, MachineOptions};
+use self::reindex::Reindexer;
 use self::snapshot::Decoder;
 pub use self::snapshot::Snapshot;
 use crate::error::Error;
@@ -123,7 +131,8 @@ pub struct Machine {
     /// The free variables of the code, as far as collections have needed
     /// them.
     free_variables: FreeVariableTable,
-    shifter: Shifter,
+    /// What reusing normal forms at other depths has moved so far.
+    reindexer: Reindexer,
     /// What decoding a snapshot keeps between snapshots.
     decoder: Decoder,
     options: MachineOptions,
@@ -186,7 +195,7 @@ impl Machine {
             created_globals: Vec::new(),
             tracing: Tracing::default(),
             free_variables: FreeVariableTable::default(),
-            shifter: Shifter::new(),
+            reindexer: Reindexer::default(),
             decoder: Decoder::default(),
             options,
             capacity,
@@ -241,8 +250,7 @@ impl Machine {
             created_globals,
             tracing,
             free_variables,
-            // Scratch space for one call, which keeps nothing about a term.
-            shifter: _,
+            reindexer,
             // Starts over at every snapshot.
             decoder: _,
             // Fixed when the machine was made.
@@ -262,6 +270,7 @@ impl Machine {
         created_globals.clear();
         tracing.forget();
         free_variables.forget();
+        reindexer.forget();
         *collection_threshold = self.options.collection.next_threshold(0);
         *metrics = MachineMetrics::default();
         Ok(())

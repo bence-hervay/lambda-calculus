@@ -1,11 +1,12 @@
 //! The machine's transition loop.
 
-use lambda_term::{Index, TermId, TermStore};
+use lambda_term::{Index, TermStore};
 
 use super::code::{CodeId, GlobalId, HeadKind, Instruction};
 use super::error::MachineError;
 use super::frame::Frame;
 use super::heap::{Binding, Environment, Spine, ThunkId, ThunkState, Value};
+use super::reindex::OutOfSteps;
 use super::{Control, Machine};
 use crate::fuel::Fuel;
 use crate::reduction::Outcome;
@@ -415,11 +416,15 @@ impl Machine {
     }
 
     /// Starts normalising a thunk, or reuses its normal form if it has been
-    /// normalised before.
+    /// normalised before, moved to the depth it is wanted at.
     fn normalize_thunk(&mut self, store: &mut TermStore, thunk: ThunkId) -> Control {
         let thunk = self.heap.resolve(thunk);
         if let Some((depth, term)) = self.heap.normal_form(thunk) {
-            return Control::Rebuild(self.reindex(store, term, depth.get(), self.depth.get()));
+            let depths = (depth.get(), self.depth.get());
+            // Moving is neither counted nor limited.
+            let moved = self.reindexer.reindex(store, term, depths, &mut 0, u64::MAX);
+            let moved = moved.unwrap_or_else(|OutOfSteps| unreachable!("there is no limit"));
+            return Control::Rebuild(moved);
         }
         self.stack.push(Frame::CacheNormalForm(thunk));
         match self.heap.state(thunk) {
@@ -430,22 +435,5 @@ impl Machine {
             }
             ThunkState::Evaluated(value) => Control::Normalize(value),
         }
-    }
-
-    /// Moves a term that was read back under `from` binders to a position
-    /// under `to` binders.
-    pub(super) fn reindex(
-        &mut self,
-        store: &mut TermStore,
-        term: TermId,
-        from: u32,
-        to: u32,
-    ) -> TermId {
-        if from == to || store.is_closed(term) {
-            return term;
-        }
-        self.shifter
-            .shift(store, term, i64::from(to) - i64::from(from))
-            .expect("a normal form only refers to binders that are still in scope")
     }
 }

@@ -14,6 +14,7 @@ use super::code::{CodeId, GlobalId, Head, HeadKind, Instruction};
 use super::error::MachineError;
 use super::frame::Frame;
 use super::heap::{Binding, Environment, Spine, ThunkId, ThunkState, Value};
+use super::reindex::{OutOfSteps, Reindexer};
 use super::{Control, Machine};
 
 /// One piece of pending decoding work.
@@ -55,7 +56,9 @@ pub struct Snapshot {
     pub term: TermId,
     /// The number of decoding tasks performed: about one for every piece
     /// of the machine's state that the term is made of, each decoded once
-    /// however often and at however many depths it is used.
+    /// however often and at however many depths it is used, and one for
+    /// every node built to move a decoded piece to a depth it had not been
+    /// moved to.
     pub effort: u64,
 }
 
@@ -75,9 +78,8 @@ pub(super) struct Decoder {
     /// progress. This is more up to date than what the thunk itself still
     /// holds.
     in_progress: ScratchMap<ThunkId, Decoded>,
-    /// Decoded terms that have been moved already, by where they were moved
-    /// to.
-    moved: ScratchMap<(TermId, Depth, Depth), TermId>,
+    /// What moving decoded terms to other depths has moved so far.
+    reindexer: Reindexer,
     /// The number of tasks performed: what the decoding cost.
     effort: u64,
 }
@@ -92,7 +94,7 @@ impl Decoder {
         self.decoded_closures.start_over();
         self.decoded_thunks.start_over();
         self.in_progress.start_over();
-        self.moved.start_over();
+        self.reindexer.forget();
         self.effort = 0;
     }
 }
@@ -375,16 +377,13 @@ impl Machine {
         decoded: Decoded,
         depth: Depth,
     ) -> TermId {
-        if decoded.depth == depth || store.is_closed(decoded.term) {
-            return decoded.term;
+        let depths = (decoded.depth.get(), depth.get());
+        // A snapshot has no limit on its effort.
+        let limit = u64::MAX;
+        match decoder.reindexer.reindex(store, decoded.term, depths, &mut decoder.effort, limit) {
+            Ok(moved) => moved,
+            Err(OutOfSteps) => unreachable!("no snapshot takes u64::MAX tasks"),
         }
-        let key = (decoded.term, decoded.depth, depth);
-        if let Some(&moved) = decoder.moved.get(&key) {
-            return moved;
-        }
-        let moved = self.reindex(store, decoded.term, decoded.depth.get(), depth.get());
-        decoder.moved.insert(key, moved);
-        moved
     }
 
     /// The task that decodes a shared closed subterm: its thunk if it has
