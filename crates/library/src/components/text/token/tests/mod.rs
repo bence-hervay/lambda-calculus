@@ -2,6 +2,7 @@
 //! terms.
 
 mod encoding;
+mod file;
 mod llama2c;
 mod mechanism;
 mod merges;

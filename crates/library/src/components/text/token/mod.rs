@@ -49,6 +49,11 @@
 //! because every byte that is no part of a text falls back to a token of
 //! its own.
 //!
+//! # Files
+//!
+//! [`file`](mod@file) reads a vocabulary from text and writes it back, one token a
+//! line, with every problem in a file reported at its place.
+//!
 //! # The terms
 //!
 //! [`vocabulary_term`] makes the term of a vocabulary, a [`Tokenizer`]: a
@@ -107,6 +112,7 @@
 mod checks;
 mod entry;
 mod error;
+pub mod file;
 mod identity;
 mod laws;
 mod merges;
