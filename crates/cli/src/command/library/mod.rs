@@ -86,8 +86,9 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
 ///
 /// Fails if the library has no component of that name.
 fn component(name: &str) -> Result<(Library, TermId), Error> {
-    let StandardLibrary { library, components } = StandardLibrary::new();
-    let term = Catalogue::new(&library, &components).entry(name).map(|entry| entry.term);
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let catalogue = Catalogue::new(&mut library, &components.listing());
+    let term = catalogue.entry(name).map(|entry| entry.term);
     match term {
         Some(term) => Ok((library, term)),
         None => Err(Error::UnknownComponent(name.to_owned())),

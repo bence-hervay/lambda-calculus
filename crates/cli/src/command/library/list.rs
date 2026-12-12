@@ -46,19 +46,18 @@ pub struct Arguments {
 ///
 /// Fails if the list cannot be written.
 pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
-    let StandardLibrary { library, components } = StandardLibrary::new();
-    let catalogue = Catalogue::new(&library, &components);
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let catalogue = Catalogue::new(&mut library, &components.listing());
     let mut table = Table::new(["group", "name", "type", "tree_nodes", "graph_nodes", "blc_bits"]);
     for entry in catalogue.entries() {
-        let CatalogueEntry { group, name, signature, term: _, nodes, shared_nodes, blc_bits } =
-            entry;
+        let CatalogueEntry { group, name, signature, spliced, .. } = entry;
         table.push([
             Value::text(*group),
-            Value::text(*name),
+            Value::text(name.as_str()),
             Value::text(signature.to_string()),
-            Value::saturating(*nodes),
-            Value::size(*shared_nodes),
-            Value::saturating(*blc_bits),
+            Value::saturating(spliced.tree_nodes),
+            Value::size(spliced.graph_nodes),
+            Value::saturating(spliced.blc_bits),
         ]);
     }
     if arguments.json {

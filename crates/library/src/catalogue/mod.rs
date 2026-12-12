@@ -1,12 +1,13 @@
-//! The catalogue: every component with its name, type and size.
+//! The catalogue: every component of a set of groups, with its type, its
+//! sizes, where its definition stands and what it mentions.
 //!
 //! ```
 //! use lambda_library::{Catalogue, StandardLibrary};
 //!
-//! let StandardLibrary { library, components } = StandardLibrary::new();
-//! let catalogue = Catalogue::new(&library, &components);
+//! let StandardLibrary { mut library, components } = StandardLibrary::new();
+//! let catalogue = Catalogue::new(&mut library, &components.listing());
 //! let multiply = catalogue.entry("binary_multiply").unwrap();
-//! assert_eq!(multiply.group, "binary");
+//! assert_eq!((multiply.family, multiply.group), ("natural", "binary"));
 //! assert_eq!(multiply.signature.to_string(), "Binary → Binary → Binary");
 //! println!("{catalogue}");
 //! ```
@@ -15,111 +16,165 @@
 //!
 //! A component is a closed term that contains everything it mentions:
 //! `binary_multiply` contains `binary_add`, which contains `fix`. The
-//! catalogue reports its size in three ways:
+//! catalogue reports its size ([`TermSize`]) in three ways:
 //!
-//! * **nodes**: the size of the term written out in full, as a tree. This
-//!   is the size of the component as a self-contained program.
-//! * **shared nodes**: the number of distinct subterms, which is what the
+//! * **tree nodes**: the size of the term written out in full, as a tree.
+//!   This is the size of the component as a self-contained program.
+//! * **graph nodes**: the number of distinct subterms, which is what the
 //!   term occupies in the store, where equal subterms exist once.
 //! * **BLC bits**: the length of the term in binary lambda calculus
 //!   ([`lambda_syntax::blc`]), the customary measure of program size.
 //!
+//! It reports them for the component in two forms: *spliced*, as above,
+//! and [*linked*](Library::link), with each definition it uses bound once.
+//! Next to them it gives the size of the definition's own text, in which
+//! each definition it mentions is one word, and the names it mentions. It
+//! lists any set of groups, generated ones and those of other crates
+//! included, and keeps the text of every group.
+//!
 //! The sizes are those of the *definitions*. A component built with a
 //! fixed-point combinator has no normal form, so there is no smaller
 //! "reduced" size to report for it.
-//!
-//! # The inventory
-//!
-//! [`Inventory`] lists any set of groups, generated ones and those of other
-//! crates included, and reports every component in two forms: *spliced*, as
-//! above, and [*linked*](Library::link), with each definition it uses bound
-//! once. Next to them it gives the size of the definition's own text, in
-//! which each definition it mentions is one word, and the names it
-//! mentions. It also keeps the text of every group. [`Catalogue`] is the
-//! earlier, shorter view of the groups of this crate, which the inventory
-//! will replace under its name.
 
-mod inventory;
-
-use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fmt;
 
-use lambda_syntax::blc;
 use lambda_term::TermId;
-use lambda_term::analysis::measure;
 
-pub use self::inventory::{Inventory, InventoryEntry, TermSize};
-use crate::components::Components;
-use crate::library::Library;
+use crate::components::{GroupSource, ListedGroup};
+use crate::library::{Library, Origin, own_nodes};
 use crate::typed::Signature;
+
+pub use self::size::TermSize;
+
+mod size;
+#[cfg(test)]
+mod tests;
 
 /// One component, as the catalogue lists it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CatalogueEntry {
+    /// The family of the component's group.
+    pub family: &'static str,
     /// The group the component belongs to.
     pub group: &'static str,
     /// The name of its definition.
-    pub name: &'static str,
+    pub name: String,
     /// Its type.
     pub signature: Signature,
-    /// Its term.
+    /// Where its definition stands in the text of its group, if the
+    /// library knows the name.
+    pub origin: Option<Origin>,
+    /// The names its definition mentions, in the order the text first
+    /// mentions them ([`Definition::mentions`](crate::library::Definition::mentions)).
+    /// Empty if the library does not know the name.
+    pub mentions: Vec<String>,
+    /// The size of the definition as its text writes it: the nodes of its
+    /// tree, with each definition it mentions counted as one. The whole
+    /// tree if the library does not know the name.
+    pub own_nodes: u64,
+    /// Its term: the definition with everything it mentions spliced in.
     pub term: TermId,
-    /// The size of the term written out as a tree. Saturates at `u64::MAX`.
-    pub nodes: u64,
-    /// The number of distinct subterms of the term.
-    pub shared_nodes: usize,
-    /// The length of the term in binary lambda calculus, in bits. Saturates
-    /// at `u64::MAX`.
-    pub blc_bits: u64,
+    /// The size of that term.
+    pub spliced: TermSize,
+    /// The same component [linked](Library::link).
+    pub linked: TermId,
+    /// The number of definitions the linked term binds.
+    pub bindings: u32,
+    /// The size of the linked term.
+    pub linked_size: TermSize,
 }
 
-/// Every component of a library, group by group as the families list them.
+/// The components of a set of groups, in the order of their definitions,
+/// and the text of each group.
+///
+/// ```
+/// use lambda_library::{Catalogue, StandardLibrary};
+/// use lambda_library::components::{ComponentGroup, Tuples};
+///
+/// let StandardLibrary { mut library, components } = StandardLibrary::new();
+/// // A generated group is listed like any other.
+/// let triples = Tuples::<3>::load(&mut library)?;
+/// let mut groups = components.listing();
+/// groups.push(triples.listed());
+/// let catalogue = Catalogue::new(&mut library, &groups);
+///
+/// let product = catalogue.entry("binary_dot_product").unwrap();
+/// assert_eq!((product.family, product.group), ("composite", "numeric"));
+/// // Written out, the linked form is less than half the spliced one.
+/// assert!(product.bindings >= 5);
+/// assert!(product.linked_size.tree_nodes * 2 < product.spliced.tree_nodes);
+///
+/// let getter = catalogue.entry("tuple3_get_1").unwrap();
+/// assert_eq!(getter.signature.to_string(), "Tuple A 3 → A");
+/// assert_eq!(getter.origin.as_ref().unwrap().to_string(), "data/tuple/definitions(3).lam:6");
+/// let text = &catalogue.source("data", "tuple").unwrap().text;
+/// assert_eq!(text.lines().nth(5), Some("tuple3_get_1 = λt. t (λx0 x1 x2. x1)"));
+/// # Ok::<(), lambda_library::Error>(())
+/// ```
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Catalogue {
     entries: Vec<CatalogueEntry>,
+    sources: Vec<(&'static str, &'static str, GroupSource)>,
 }
 
 impl Catalogue {
-    /// Lists `components`, whose terms live in `library`.
+    /// Lists `groups`, whose terms live in `library`, and links every
+    /// component. The linked terms are added to the library's store.
     ///
     /// # Panics
     ///
-    /// Panics if the components were loaded into another library.
+    /// Panics if a listed term is not closed, which no component is: the
+    /// groups were then not loaded into this library.
     #[must_use]
-    pub fn new(library: &Library, components: &Components) -> Self {
-        components.assert_loaded_into(library);
-        let store = library.store();
+    pub fn new(library: &mut Library, groups: &[ListedGroup]) -> Self {
         let mut entries = Vec::new();
-        for group in components.listing() {
-            // This listing keeps the labels it had before the groups were
-            // sorted into families; the inventory has both names.
-            let label = match (group.family, group.group) {
-                ("recursion", "fix") => "recursion",
-                ("composite", "numeric") => "composite",
-                (_, group) => group,
-            };
-            for listed in group.components {
-                // The entries hold their names without owning them, as the
-                // tables of the groups do.
-                let Cow::Borrowed(name) = listed.name else {
-                    unreachable!("the standard groups are tables, and a table's names are static")
+        let mut sources = Vec::new();
+        for group in groups {
+            sources.push((group.family, group.group, group.source.clone()));
+            for listed in &group.components {
+                let linked = library
+                    .link(listed.term)
+                    .expect("a component is a closed term of the library it was loaded into");
+                let spliced = TermSize::of(library.store(), listed.term);
+                let definition =
+                    library.definition(&listed.name).filter(|found| found.term == listed.term);
+                let (origin, mentions, own_nodes) = match definition {
+                    Some(definition) => {
+                        let mentioned: HashSet<TermId> =
+                            definition.mentions.iter().map(|mention| mention.term).collect();
+                        (
+                            Some(definition.origin.clone()),
+                            definition
+                                .mentions
+                                .iter()
+                                .map(|mention| mention.name.clone())
+                                .collect(),
+                            own_nodes(library.store(), &mentioned, listed.term),
+                        )
+                    }
+                    None => (None, Vec::new(), spliced.tree_nodes),
                 };
-                let measurements = measure(store, listed.term);
                 entries.push(CatalogueEntry {
-                    group: label,
-                    name,
-                    signature: listed.signature,
+                    family: group.family,
+                    group: group.group,
+                    name: listed.name.to_string(),
+                    signature: listed.signature.clone(),
+                    origin,
+                    mentions,
+                    own_nodes,
                     term: listed.term,
-                    nodes: measurements.tree_nodes,
-                    shared_nodes: measurements.distinct_nodes,
-                    blc_bits: blc::encoded_length(store, listed.term),
+                    spliced,
+                    linked: linked.term,
+                    bindings: linked.bindings,
+                    linked_size: TermSize::of(library.store(), linked.term),
                 });
             }
         }
-        Self { entries }
+        Self { entries, sources }
     }
 
-    /// The entries, group by group.
+    /// The entries, in the order of the groups and of their definitions.
     #[must_use]
     pub fn entries(&self) -> &[CatalogueEntry] {
         &self.entries
@@ -130,164 +185,86 @@ impl Catalogue {
     pub fn entry(&self, name: &str) -> Option<&CatalogueEntry> {
         self.entries.iter().find(|entry| entry.name == name)
     }
+
+    /// The text of the definitions of a group, whether it stands in a file
+    /// or was generated.
+    #[must_use]
+    pub fn source(&self, family: &str, group: &str) -> Option<&GroupSource> {
+        self.sources
+            .iter()
+            .find(|(listed_family, listed_group, _)| {
+                *listed_family == family && *listed_group == group
+            })
+            .map(|(_, _, source)| source)
+    }
 }
 
 impl fmt::Display for Catalogue {
     /// Writes the catalogue as a table of plain text, one line per
     /// component.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const HEADINGS: [&str; 6] = ["group", "name", "type", "nodes", "shared", "BLC bits"];
-        let rows: Vec<[String; 6]> = self
+        const COLUMNS: usize = 11;
+        const HEADINGS: [&str; COLUMNS] = [
+            "family",
+            "group",
+            "name",
+            "type",
+            "own nodes",
+            "tree nodes",
+            "graph nodes",
+            "BLC bits",
+            "bindings",
+            "linked nodes",
+            "linked bits",
+        ];
+        let rows: Vec<[String; COLUMNS]> = self
             .entries
             .iter()
             .map(|entry| {
                 [
+                    entry.family.to_owned(),
                     entry.group.to_owned(),
-                    entry.name.to_owned(),
+                    entry.name.clone(),
                     entry.signature.to_string(),
-                    entry.nodes.to_string(),
-                    entry.shared_nodes.to_string(),
-                    entry.blc_bits.to_string(),
+                    entry.own_nodes.to_string(),
+                    entry.spliced.tree_nodes.to_string(),
+                    entry.spliced.graph_nodes.to_string(),
+                    entry.spliced.blc_bits.to_string(),
+                    entry.bindings.to_string(),
+                    entry.linked_size.tree_nodes.to_string(),
+                    entry.linked_size.blc_bits.to_string(),
                 ]
             })
             .collect();
-        let widths: [usize; 6] = std::array::from_fn(|column| {
+        let widths: [usize; COLUMNS] = std::array::from_fn(|column| {
             rows.iter()
                 .map(|row| row[column].chars().count())
                 .chain([HEADINGS[column].chars().count()])
                 .max()
                 .unwrap_or(0)
         });
-        let mut write_row = |row: [&str; 6]| {
-            let [group, name, signature, nodes, shared, bits] = row;
-            let [group_width, name_width, signature_width, nodes_width, shared_width, bits_width] =
-                widths;
-            writeln!(
-                formatter,
-                "{group:<group_width$}  {name:<name_width$}  {signature:<signature_width$}  \
-                 {nodes:>nodes_width$}  {shared:>shared_width$}  {bits:>bits_width$}"
-            )
+        let mut write_row = |row: [&str; COLUMNS]| {
+            let mut line = String::new();
+            for (column, cell) in row.into_iter().enumerate() {
+                let padding = " ".repeat(widths[column] - cell.chars().count());
+                // Text flush left, numbers flush right.
+                if column < 4 {
+                    line.push_str(cell);
+                    line.push_str(&padding);
+                } else {
+                    line.push_str(&padding);
+                    line.push_str(cell);
+                }
+                if column + 1 < row.len() {
+                    line.push_str("  ");
+                }
+            }
+            writeln!(formatter, "{}", line.trim_end())
         };
         write_row(HEADINGS)?;
         for row in &rows {
             write_row(std::array::from_fn(|column| row[column].as_str()))?;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::HashSet;
-
-    use lambda_syntax::blc;
-
-    use super::*;
-    use crate::StandardLibrary;
-
-    fn catalogue() -> (Library, Catalogue) {
-        let StandardLibrary { library, components } = StandardLibrary::new();
-        let catalogue = Catalogue::new(&library, &components);
-        (library, catalogue)
-    }
-
-    #[test]
-    fn every_definition_of_the_standard_library_is_listed_exactly_once() {
-        let (library, catalogue) = catalogue();
-        let defined: Vec<&str> =
-            library.definitions().iter().map(|definition| definition.name.as_str()).collect();
-        let listed: Vec<&str> = catalogue.entries().iter().map(|entry| entry.name).collect();
-        // Group by group, where the definitions came in the order in which
-        // they build on each other.
-        let distinct: HashSet<&str> = listed.iter().copied().collect();
-        assert_eq!(distinct.len(), listed.len());
-        assert_eq!(distinct, defined.iter().copied().collect());
-        for entry in catalogue.entries() {
-            assert_eq!(library.lookup(entry.name), Some(entry.term), "{}", entry.name);
-        }
-    }
-
-    #[test]
-    fn the_groups_keep_the_labels_they_had_before_there_were_families() {
-        let StandardLibrary { library, components } = StandardLibrary::new();
-        let catalogue = Catalogue::new(&library, &components);
-        let mut labels: Vec<&str> = catalogue.entries().iter().map(|entry| entry.group).collect();
-        labels.dedup();
-        // Every group is labelled with its own name, but for the two that
-        // were named after what is now their family.
-        let expected: Vec<&str> = components
-            .listing()
-            .iter()
-            .map(|group| match (group.family, group.group) {
-                ("recursion", "fix") => "recursion",
-                ("composite", "numeric") => "composite",
-                (_, group) => group,
-            })
-            .collect();
-        assert_eq!(labels, expected);
-        assert!(labels.contains(&"recursion") && labels.contains(&"composite"));
-    }
-
-    #[test]
-    fn sizes_are_those_of_the_terms() {
-        let (library, catalogue) = catalogue();
-        // true = λa b. a: three nodes, and 0000110 in binary lambda calculus.
-        let truth = catalogue.entry("true").unwrap();
-        assert_eq!((truth.nodes, truth.shared_nodes, truth.blc_bits), (3, 3, 7));
-        // fix = λf. (λx. f (x x)) (λx. f (x x)): the two halves are one subterm.
-        let fix = catalogue.entry("fix").unwrap();
-        assert_eq!((fix.nodes, fix.shared_nodes), (14, 7));
-        for entry in catalogue.entries() {
-            let bits = blc::encode(library.store(), entry.term);
-            assert_eq!(entry.blc_bits, bits.len() as u64, "{}", entry.name);
-            assert!(entry.shared_nodes as u64 <= entry.nodes, "{}", entry.name);
-        }
-    }
-
-    #[test]
-    fn a_component_contains_what_it_mentions() {
-        let (_, catalogue) = catalogue();
-        let size = |name: &str| catalogue.entry(name).unwrap().nodes;
-        assert!(size("binary_add") > size("binary_add_with_carry"));
-        assert!(size("binary_multiply") > size("binary_add") + size("fix"));
-        assert!(size("binary_dot_product") > size("binary_multiply") + size("zip_with"));
-        // Sharing keeps the store far smaller than the trees.
-        let dot_product = catalogue.entry("binary_dot_product").unwrap();
-        assert!(dot_product.shared_nodes as u64 * 2 < dot_product.nodes);
-    }
-
-    #[test]
-    fn signatures_are_listed_with_their_type_parameters() {
-        let (_, catalogue) = catalogue();
-        let signature = |name: &str| catalogue.entry(name).unwrap().signature.to_string();
-        assert_eq!(signature("and"), "Boolean → Boolean → Boolean");
-        assert_eq!(signature("if"), "Boolean → A → A → A");
-        assert_eq!(signature("fix"), "((A → B) → A → B) → A → B");
-        assert_eq!(signature("swap"), "Pair A B → Pair B A");
-        assert_eq!(signature("map"), "(A → B) → List A → List B");
-        assert_eq!(signature("fold"), "(A → B → B) → B → List A → B");
-        assert_eq!(signature("zip_with"), "(A → B → C) → List A → List B → List C");
-        assert_eq!(signature("head"), "List A → Optional A");
-        assert_eq!(signature("binary_add_with_carry"), "Boolean → Binary → Binary → Binary");
-        assert_eq!(signature("binary_dot_product"), "List Binary → List Binary → Binary");
-        assert_eq!(signature("church_compare"), "Church → Church → Comparison");
-        assert_eq!(catalogue.entry("no_such_component"), None);
-    }
-
-    #[test]
-    fn the_catalogue_prints_one_aligned_line_per_component() {
-        let (_, catalogue) = catalogue();
-        let printed = catalogue.to_string();
-        let lines: Vec<&str> = printed.lines().collect();
-        assert_eq!(lines.len(), catalogue.entries().len() + 1);
-        assert!(lines[0].starts_with("group"));
-        assert!(lines[0].ends_with("BLC bits"));
-        let width = lines[0].chars().count();
-        for line in &lines {
-            assert_eq!(line.chars().count(), width, "{line}");
-        }
-        let not = lines.iter().find(|line| line.contains(" not ")).unwrap();
-        let fields: Vec<&str> = not.split_whitespace().collect();
-        assert_eq!(fields[..5], ["boolean", "not", "Boolean", "→", "Boolean"]);
     }
 }

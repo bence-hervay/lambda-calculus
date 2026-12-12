@@ -1,4 +1,4 @@
-//! Prints the inventory of components: family, group, name and type of
+//! Prints the catalogue of components: family, group, name and type of
 //! each, and its size both spliced and linked. The standard components are
 //! followed by a generated group, the tuples of three fields.
 //!
@@ -13,7 +13,7 @@
 //! cargo run -p lambda-library --example catalogue text
 //! ```
 
-use lambda_library::{ComponentGroup, Inventory, StandardLibrary, Tuples};
+use lambda_library::{Catalogue, ComponentGroup, StandardLibrary, Tuples};
 
 fn main() {
     let text = match std::env::args().nth(1).as_deref() {
@@ -33,13 +33,13 @@ fn main() {
             std::process::exit(1);
         }
     }
-    let inventory = Inventory::new(&mut library, &groups);
+    let catalogue = Catalogue::new(&mut library, &groups);
     if text {
         for group in &groups {
-            let source = inventory.source(group.family, group.group).expect("a listed group");
+            let source = catalogue.source(group.family, group.group).expect("a listed group");
             println!("-- {}\n\n{}", source.label, source.text);
         }
     } else {
-        print!("{inventory}");
+        print!("{catalogue}");
     }
 }
