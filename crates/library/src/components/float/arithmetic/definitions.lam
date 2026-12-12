@@ -151,6 +151,11 @@ float_add = λformat. _float_constants format
 
 float_subtract = λformat. (λadd x y. add x (float_negate y)) (float_add format)
 
+-- float_multiply format x reads x before it is given y, and keeps for it
+-- the multiplication by its significand: applied to x once and kept, it
+-- walks the bits of x once however many numbers it multiplies, as a row of
+-- weights compiled into its dot product does.
+--
 -- The product of two significands of p bits has 2p − 1 or 2p. The lowest
 -- p − 2 are dropped, the next is the round bit, and the rest has p bits,
 -- or p + 1 and one more to drop. Its exponent is e + f − lead, or one more.
@@ -166,23 +171,25 @@ _float_product = λwalker dropper kept sign d m.
     (λr. _float_product_rest walker kept sign d r false s)
     (λr. _float_product_rest walker kept sign d r true s))
 
-_float_multiply_finite = λround product lead offset s e m t f n.
+-- times is binary_multiply m, made once for x and kept with it.
+_float_multiply_finite = λround product lead offset s e times t f n.
   (λsign mn ef.
     (λslow. binary_is_zero e slow (binary_is_zero f slow
       (integer_difference ef lead (product sign binary_zero mn) (λd. product sign d mn) (λd. slow))))
     (round sign mn (integer_difference ef offset)))
-  (xor s t) (binary_multiply m n) (binary_add e f)
+  (xor s t) (times n) (binary_add e f)
 
 float_multiply = λformat. _float_constants format
   (λbp emax emax1 offset lead top half walker dropper bounded.
-    (λround product x y.
-      x (λs. y (λt. _float_zero (xor s t)) (λt f n. _float_zero (xor s t)) (λt. float_nan) float_nan)
-        (λs e m. y (λt. _float_zero (xor s t))
-                   (λt f n. _float_multiply_finite round product lead offset s e m t f n)
-                   (λt. _float_infinite (xor s t))
-                   float_nan)
-        (λs. y (λt. float_nan) (λt f n. _float_infinite (xor s t)) (λt. _float_infinite (xor s t)) float_nan)
-        float_nan)
+    (λround product x.
+      x (λs y. y (λt. _float_zero (xor s t)) (λt f n. _float_zero (xor s t)) (λt. float_nan) float_nan)
+        (λs e m. (λtimes y. y (λt. _float_zero (xor s t))
+                              (λt f n. _float_multiply_finite round product lead offset s e times t f n)
+                              (λt. _float_infinite (xor s t))
+                              float_nan)
+                 (binary_multiply m))
+        (λs y. y (λt. float_nan) (λt f n. _float_infinite (xor s t)) (λt. _float_infinite (xor s t)) float_nan)
+        (λy. float_nan))
     (_float_round bp emax top half)
     (_float_product walker dropper
        (_float_kept top half (λsign e q. binary_less emax e (_float_infinite sign) (_float_finite sign e q)))))

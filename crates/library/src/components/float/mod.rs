@@ -3,7 +3,7 @@
 //! [`formats`] has the formats and the constructors of a number,
 //! [`arithmetic`] the sum, the difference and the product, [`conversions`]
 //! bit patterns, [`comparison`] comparisons and the smaller and the larger
-//! of two. Every name starts with `float` (`float_add`), but for the
+//! of two, [`linear`] dot products and products of matrices with vectors. Every name starts with `float` (`float_add`), but for the
 //! format `bfloat16`.
 //!
 //! # A float as a term
@@ -95,6 +95,7 @@ pub mod arithmetic;
 pub mod comparison;
 pub mod conversions;
 pub mod formats;
+pub mod linear;
 mod operands;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -110,5 +111,7 @@ crate::component_family! {
         conversions: conversions::FloatConversions,
         /// Comparisons, the smaller and the larger.
         comparison: comparison::FloatComparisons,
+        /// Dot products and products of matrices with vectors.
+        linear: linear::FloatLinear,
     }
 }

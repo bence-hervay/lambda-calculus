@@ -460,6 +460,18 @@ impl<const P: usize, const W: usize> Floating<P, W> {
         self + left * right
     }
 
+    /// The dot product of `left` and `right` as a plain loop computes it:
+    /// `s₀ = +0` and `sᵢ = sᵢ₋₁ + leftᵢ · rightᵢ` for `i` from the first
+    /// index to the last, every product and every sum rounded (no fused
+    /// multiply-add, no reassociation, no wider sum). Past the shorter of
+    /// the two, nothing is added.
+    #[must_use]
+    pub fn dot(left: &[Self], right: &[Self]) -> Self {
+        left.iter()
+            .zip(right)
+            .fold(Self::ZERO, |sum, (&first, &second)| sum.add_product(first, second))
+    }
+
     /// The number as a binary64 number, rounded if it does not fit; exact
     /// for every format of at most 53 bits of precision and 11 of exponent.
     #[must_use]

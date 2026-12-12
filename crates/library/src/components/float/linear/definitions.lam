@@ -1,0 +1,23 @@
+-- Dot products and products of a matrix with a vector, in the order of a
+-- plain loop: the sum starts at +0, and each product is rounded and then
+-- added and the sum rounded, in index order.
+
+-- A row compiled into its dot product: row sum v adds the product of each
+-- entry of the row with the entry of v at its place to sum, from the
+-- first. Each entry is made into its multiplication once, when the
+-- compiled row is first applied, and kept.
+_float_row = λadd multiply. fix (λself row.
+  row (λsum v. sum)
+      (λw rest. (λtimes next sum v. v sum (λx xs. next (add sum (times x)) xs))
+                (multiply w) (self rest)))
+
+-- The dot product of a row and a vector: float_vector_dot format w,
+-- applied once and kept, is w compiled.
+float_vector_dot = λformat.
+  (λrow w. row w float_zero) (_float_row (float_add format) (float_multiply format))
+
+-- A matrix, as a list of rows, times a vector: every row compiled once,
+-- the first time the product is applied, for every vector after it.
+float_matrix_apply = λformat.
+  (λrow m. (λrows v. map (λcompiled. compiled float_zero v) rows) (map row m))
+  (_float_row (float_add format) (float_multiply format))

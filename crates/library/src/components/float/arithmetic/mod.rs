@@ -14,7 +14,9 @@
 //! product, and the product about three quarters of a step `a + w · x`. A
 //! sum costs about two and a half times the addition of its significands:
 //! the rest is the difference of the exponents, the shift that aligns the
-//! significands and the walk that rounds the result.
+//! significands and the walk that rounds the result. A quotient costs
+//! about four products, most of it in the trial subtractions of
+//! `binary_divide`, and a square root a little over two.
 
 mod laws;
 #[cfg(test)]

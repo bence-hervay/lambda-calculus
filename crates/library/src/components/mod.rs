@@ -34,6 +34,7 @@
 //! |               | [`arithmetic`](float::arithmetic) | [`FloatArithmetic`] | correctly rounded sums and products     |
 //! |               | [`conversions`](float::conversions) | [`FloatConversions`] | bit patterns                         |
 //! |               | [`comparison`](float::comparison) | [`FloatComparisons`] | comparisons, minimum and maximum      |
+//! |               | [`linear`](float::linear)         | [`FloatLinear`]    | dot products, matrix times vector, as a loop |
 //! | [`control`]   | [`force`](control::force)         | [`Forces`]         | evaluating a value before going on       |
 //! |               | [`iteration`](control::iteration) | [`Loops`]          | loops of every kind, lazy and strict     |
 //! |               | [`state`](control::state)         | [`Statements`]     | statements, and stores of variables      |
@@ -148,6 +149,7 @@ pub use self::float::arithmetic::FloatArithmetic;
 pub use self::float::comparison::FloatComparisons;
 pub use self::float::conversions::FloatConversions;
 pub use self::float::formats::FloatFormats;
+pub use self::float::linear::FloatLinear;
 pub use self::fraction::FractionFamily;
 pub use self::fraction::fixed::FixedPoint;
 #[doc(hidden)]
