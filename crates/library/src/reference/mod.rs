@@ -73,4 +73,4 @@ pub use self::argument::NativeArgument;
 pub use self::overflow::{IntoReference, ReferenceOverflow};
 pub use self::sampled::Sampled;
 pub use self::specified::Specified;
-pub use self::supplied::{MAXIMUM_SUPPLIED, Supplied, check_supplied, projections};
+pub use self::supplied::{MAXIMUM_SUPPLIED, Supplied, Supply, check_supplied, projections};

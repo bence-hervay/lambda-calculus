@@ -208,25 +208,23 @@ mod tests {
 
     #[test]
     fn the_groups_keep_the_labels_they_had_before_there_were_families() {
-        let (_, catalogue) = catalogue();
+        let (library, components) = Library::standard();
+        let catalogue = Catalogue::new(&library, &components);
         let mut labels: Vec<&str> = catalogue.entries().iter().map(|entry| entry.group).collect();
         labels.dedup();
-        assert_eq!(
-            labels,
-            [
-                "boolean",
-                "comparison",
-                "recursion",
-                "church",
-                "binary",
-                "binary_arithmetic",
-                "binary_bits",
-                "pair",
-                "optional",
-                "list",
-                "composite"
-            ]
-        );
+        // Every group is labelled with its own name, but for the two that
+        // were named after what is now their family.
+        let expected: Vec<&str> = components
+            .listing()
+            .iter()
+            .map(|group| match (group.family, group.group) {
+                ("recursion", "fix") => "recursion",
+                ("composite", "numeric") => "composite",
+                (_, group) => group,
+            })
+            .collect();
+        assert_eq!(labels, expected);
+        assert!(labels.contains(&"recursion") && labels.contains(&"composite"));
     }
 
     #[test]

@@ -484,9 +484,10 @@ pub mod expansion {
 ///
 /// A row is checked on the [samples](crate::reference::Sampled) of its
 /// argument types, unless it says `checked with SUPPLY`. Then `SUPPLY`, a
-/// function from `&mut Library` to `Result<Vec<…>, LoadError>`, hands out
-/// tuples of leading arguments ([`Supplied`](crate::reference::Supplied)),
-/// and the component is checked after it is applied to each tuple, on the
+/// function from `&mut Library` to a [`Supply`](crate::reference::Supply),
+/// hands out tuples of leading arguments
+/// ([`Supplied`](crate::reference::Supplied)), and the component is
+/// checked after it is applied to each tuple, on the
 /// samples of the arguments that remain
 /// ([`check_supplied`](crate::reference::check_supplied)). That is how a
 /// component that takes operations is checked with real ones instead of the

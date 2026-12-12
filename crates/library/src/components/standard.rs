@@ -39,6 +39,11 @@ macro_rules! standard_families {
         };
 
         impl Components {
+            /// The names of the families, in the order of the list in
+            /// `standard.rs`: the order of [`listing`](Self::listing).
+            pub const FAMILIES: [&'static str; [$(stringify!($family)),+].len()] =
+                [$(<$Family as ComponentFamily>::NAME),+];
+
             /// The definitions of every group, with the family each
             /// belongs to, family by family.
             fn definitions() -> Vec<(&'static str, $crate::components::GroupSource)> {

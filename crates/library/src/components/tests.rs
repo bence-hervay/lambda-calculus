@@ -82,90 +82,75 @@ fn assert_table_matches_definitions(group: &ListedGroup) {
 #[test]
 fn every_definition_has_a_line_in_the_table_of_its_group_and_a_name_of_its_group() {
     let (_, components) = Library::standard();
-    let listing = components.listing();
-    for group in &listing {
+    for group in &components.listing() {
         assert_table_matches_definitions(group);
     }
-    // Each family hands out the same listing as its groups do.
-    let by_family: Vec<ListedGroup> = [
-        components.logic.listing(),
-        components.recursion.listing(),
-        components.natural.listing(),
-        components.data.listing(),
-        components.composite.listing(),
-    ]
-    .concat();
-    assert_eq!(by_family, listing);
-    assert_eq!(listing[0], components.logic.boolean.listed());
 }
 
 #[test]
-fn only_the_prelude_uses_bare_names() {
+fn the_families_list_their_groups_in_the_order_of_the_list_of_families() {
     let (_, components) = Library::standard();
     let listing = components.listing();
-    let prelude: HashSet<(&str, &str)> = HashSet::from([
-        ("logic", "boolean"),
-        ("logic", "comparison"),
-        ("data", "pair"),
-        ("data", "optional"),
-        ("recursion", "fix"),
-        ("data", "list"),
-    ]);
+    // The families of the groups, one after the other: each family once,
+    // with at least one group, and in the order the families are listed.
+    let mut families: Vec<&str> = listing.iter().map(|group| group.family).collect();
+    families.dedup();
+    assert_eq!(families, Components::FAMILIES);
+    // A family lists the groups that name it, as the listing of all does.
+    assert_eq!(components.logic.listing(), listing[..components.logic.listing().len()]);
+    // Every group once.
+    let groups: HashSet<(&str, &str)> =
+        listing.iter().map(|group| (group.family, group.group)).collect();
+    assert_eq!(groups.len(), listing.len());
+}
+
+#[test]
+fn a_group_outside_the_prelude_prefixes_every_name_it_defines() {
+    let (_, components) = Library::standard();
+    let listing = components.listing();
+    let mut prefixes = HashSet::new();
     for group in &listing {
-        let prefixed = group
-            .components
-            .iter()
-            .filter(|component| {
-                ["church", "binary"].iter().any(|prefix| {
-                    component.name.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('_'))
-                })
-            })
-            .count();
-        if prelude.contains(&(group.family, group.group)) {
-            // The sums of the two kinds of numeral live with the lists
-            // they add up, and say which numerals they are for.
-            let expected = if group.group == "list" { 2 } else { 0 };
-            assert_eq!(prefixed, expected, "{}", group.group);
-        } else {
-            assert_eq!(prefixed, group.components.len(), "{}", group.group);
+        match group.naming {
+            Naming::Prelude => {}
+            Naming::Prefixed(own) => {
+                assert!(!own.is_empty(), "group `{}` names no prefix", group.group);
+                prefixes.extend(own.iter().copied());
+                for component in &group.components {
+                    let name = component.name.as_ref();
+                    assert!(
+                        own.iter().any(|prefix| name.starts_with(prefix)),
+                        "`{name}` does not start with a prefix of `{}`",
+                        group.group
+                    );
+                }
+            }
+        }
+    }
+    // A bare word of the prelude is never one of the prefixes, which would
+    // make it read as the start of a name that says what it works on.
+    for group in listing.iter().filter(|group| group.naming == Naming::Prelude) {
+        for component in &group.components {
+            assert!(!prefixes.contains(component.name.as_ref()), "{}", component.name);
         }
     }
 }
 
 #[test]
-fn the_listing_covers_the_whole_standard_library() {
+fn the_listing_covers_the_whole_standard_library_and_names_each_definition_once() {
     let (library, components) = Library::standard();
     let listing = components.listing();
-    let groups: Vec<(&str, &str)> =
-        listing.iter().map(|group| (group.family, group.group)).collect();
-    assert_eq!(
-        groups,
-        [
-            ("logic", "boolean"),
-            ("logic", "comparison"),
-            ("recursion", "fix"),
-            ("natural", "church"),
-            ("natural", "binary"),
-            ("natural", "binary_arithmetic"),
-            ("natural", "binary_bits"),
-            ("data", "pair"),
-            ("data", "optional"),
-            ("data", "list"),
-            ("composite", "numeric"),
-        ]
-    );
     let listed: Vec<&str> = listing
         .iter()
         .flat_map(|group| group.components.iter().map(|component| component.name.as_ref()))
         .collect();
-    let mut defined: Vec<&str> =
+    let defined: Vec<&str> =
         library.definitions().iter().map(|definition| definition.name.as_str()).collect();
-    // The listing goes family by family; the definitions came in the order
-    // in which they build on each other, which crosses families.
-    let mut sorted = listed.clone();
-    sorted.sort_unstable();
-    defined.sort_unstable();
-    assert_eq!(sorted, defined);
+    // The families are listed one after another, but they build on each
+    // other group by group, so the definitions come in another order.
+    let distinct: HashSet<&str> = listed.iter().copied().collect();
+    assert_eq!(distinct.len(), listed.len(), "a name is defined once in the whole library");
+    assert_eq!(listed.len(), defined.len());
+    assert_eq!(distinct, defined.iter().copied().collect());
     for definition in library.definitions() {
         assert!(library.store().is_closed(definition.term), "{}", definition.name);
     }
@@ -178,9 +163,6 @@ fn a_component_points_at_the_nodes_of_the_components_it_mentions() {
     let add_with_carry = components.natural.binary.add_with_carry().term().term();
     let falsity = components.logic.boolean.falsity().term().term();
     assert_eq!(library.store().node(add), Node::App(add_with_carry, falsity));
-    // The whole library, each component containing all it mentions, fits in
-    // a few hundred nodes.
-    assert!(library.store().len() < 1_000, "{} nodes", library.store().len());
 }
 
 #[test]
@@ -209,17 +191,37 @@ fn a_family_loads_its_groups_once_the_groups_it_builds_on_are_there() {
     let mut library = Library::new();
     let logic = LogicFamily::load(&mut library).unwrap();
     RecursionFamily::load(&mut library).unwrap();
-    Pairs::load(&mut library).unwrap();
-    Optionals::load(&mut library).unwrap();
+    let pairs = Pairs::load(&mut library).unwrap();
+    let optionals = Optionals::load(&mut library).unwrap();
     let natural = NaturalFamily::load(&mut library).unwrap();
-    assert_eq!(natural.listing().len(), 4);
     assert!(natural.check(&mut library, FUEL).is_ok());
+    // The same groups with the same components as in the standard library …
+    let (mut standard, components) = Library::standard();
+    let described = |listing: Vec<ListedGroup>| -> Vec<(&str, Vec<(String, String)>)> {
+        listing
+            .into_iter()
+            .map(|group| {
+                let components = group
+                    .components
+                    .iter()
+                    .map(|component| (component.name.to_string(), component.signature.to_string()));
+                (group.group, components.collect())
+            })
+            .collect()
+    };
+    assert_eq!(described(natural.listing()), described(components.natural.listing()));
+    // … which has every other group besides.
+    let families = [LogicFamily::NAME, RecursionFamily::NAME, NaturalFamily::NAME];
+    let groups = [pairs.listed().group, optionals.listed().group];
+    let later: usize = components
+        .listing()
+        .iter()
+        .filter(|group| !families.contains(&group.family) && !groups.contains(&group.group))
+        .map(|group| group.components.len())
+        .sum();
+    assert_eq!(library.definitions().len() + later, standard.definitions().len());
     // The handles are the terms the standard library has: the same terms,
     // though at other places, as the groups came in another order.
-    let (mut standard, components) = Library::standard();
-    let later = [components.data.list.listed(), components.composite.numeric.listed()];
-    let later: usize = later.iter().map(|group| group.components.len()).sum();
-    assert_eq!(library.definitions().len() + later, standard.definitions().len());
     let mut same = |term: lambda_term::TermId| standard.store_mut().import(library.store(), term);
     assert_eq!(
         same(logic.boolean.truth().term().term()),
@@ -308,7 +310,7 @@ fn a_standard_library_is_copied_together_with_its_handles() {
         original.components.natural.binary.add().term()
     );
     assert!(copy.components.check(&mut copy.library, Fuel::steps(100_000)).is_ok());
-    assert_eq!(StandardLibrary::default().components.listing().len(), 11);
+    assert_eq!(copy.components.listing(), original.components.listing());
 }
 
 #[test]

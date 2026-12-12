@@ -9,7 +9,7 @@ use super::{
     ReferenceOverflow, Sampled, Specified, TermForm,
 };
 use crate::encoding::Encoding;
-use crate::library::{EvaluateError, Library, LinkError, LoadError, LoadErrorKind, OutOfFuel};
+use crate::library::{EvaluateError, Library, LinkError, LoadErrorKind, OutOfFuel};
 use crate::number::{Integer, Natural};
 use crate::testing::{FUEL, assert_agrees, naturals};
 use crate::typed::number::Binary;
@@ -555,7 +555,7 @@ mod supplied {
     use super::*;
     use crate::components::{BinaryNumerals, ComponentGroup};
     use crate::reference::native::curried;
-    use crate::reference::{MAXIMUM_SUPPLIED, Supplied, check_supplied, projections};
+    use crate::reference::{MAXIMUM_SUPPLIED, Supplied, Supply, check_supplied, projections};
     use crate::typed::{Function3, Function5};
 
     type Operation<A> = Function2<A, A, A>;
@@ -574,9 +574,7 @@ mod supplied {
     }
 
     /// The projections, each as the only supplied argument.
-    fn projected<A: TermType>(
-        library: &mut Library,
-    ) -> Result<Vec<(Specified<Operation<A>>,)>, LoadError> {
+    fn projected<A: TermType>(library: &mut Library) -> Supply<(Specified<Operation<A>>,)> {
         Ok(projections::<A>(library.store_mut())
             .into_iter()
             .map(|projection| (projection,))

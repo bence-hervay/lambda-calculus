@@ -3,12 +3,11 @@ use lambda_syntax::{LineNumber, Span};
 use super::{ComponentGroup, GroupSource, Naming, bind_named};
 use crate::component_group;
 use crate::components::BinaryNumerals;
-use crate::library::LoadError;
 use crate::library::{Library, LoadErrorKind, Origin};
 use crate::number::{Integer, Natural};
 use crate::reference::Checkable;
 use crate::reference::native::{binary, curried, unary};
-use crate::reference::{CheckOptions, DisagreementKind, Specified, TermForm, projections};
+use crate::reference::{CheckOptions, DisagreementKind, Specified, Supply, TermForm, projections};
 use crate::testing::FUEL;
 use crate::typed::number::Binary;
 use crate::typed::{
@@ -87,9 +86,6 @@ component_group! {
 
 /// An operation on two values of a type.
 type Operation<A> = Function2<A, A, A>;
-
-/// What a function that supplies arguments returns.
-type Supply<S> = Result<Vec<S>, LoadError>;
 
 /// The projections at `A`, each supplied alone.
 fn projected<A: TermType>(library: &mut Library) -> Supply<(Specified<Operation<A>>,)> {

@@ -32,6 +32,11 @@ use crate::typed::{Function, Function2, TermType, Typed};
 /// sampled ones.
 pub const MAXIMUM_SUPPLIED: usize = 4;
 
+/// What a function that supplies arguments returns: the tuples of
+/// arguments, or the reason the library cannot supply them (it lacks a
+/// component they are made of).
+pub type Supply<S> = Result<Vec<S>, LoadError>;
+
 /// Arguments supplied to a function of type `F` ahead of those that are
 /// sampled: a tuple of one to [`MAXIMUM_SUPPLIED`] specified values whose
 /// types are the first parameters of `F`.
@@ -135,7 +140,7 @@ supplied_arguments!(A 0, B 1, C 2, D 3);
 /// evaluation may take up to `fuel` beta-steps.
 pub fn check_supplied<F, S>(
     specified: &Specified<F>,
-    supply: impl FnOnce(&mut Library) -> Result<Vec<S>, LoadError>,
+    supply: impl FnOnce(&mut Library) -> Supply<S>,
     library: &mut Library,
     fuel: Fuel,
     options: CheckOptions,
