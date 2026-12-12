@@ -26,6 +26,7 @@ fn disturbance(elapsed: u64, waited_and_others: Option<(u64, u64)>) -> Disturban
         elapsed: Duration::from_millis(elapsed),
         waited: waited_and_others.map(|(waited, _)| Duration::from_millis(waited)),
         others: waited_and_others.map(|(_, others)| Duration::from_millis(others)),
+        others_runnable: waited_and_others.map(|_| 0),
     }
 }
 

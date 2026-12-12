@@ -23,6 +23,8 @@ pub enum Command {
     Run(RunCommand),
     /// Set reports that were written as JSON against each other.
     Compare(CompareCommand),
+    /// Measure workloads on the machine beside Tromp's `nf`.
+    Reference(ReferenceCommand),
 }
 
 /// A request to measure workloads.
@@ -36,6 +38,23 @@ pub struct RunCommand {
     /// The format of the report on the standard output.
     pub format: Format,
     /// Files the report is also written to, each in its format.
+    pub files: Vec<(Format, PathBuf)>,
+}
+
+/// A request to measure workloads on the machine and on Tromp's `nf`, and
+/// to set the two beside each other.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ReferenceCommand {
+    /// The path of a compiled `nf`.
+    pub reference: PathBuf,
+    /// The workloads to measure, as for a [run](RunCommand::filters).
+    pub filters: Vec<String>,
+    /// How to measure the machine; `nf` runs as many times as the machine
+    /// is timed.
+    pub options: MeasureOptions,
+    /// The format of the comparison on the standard output.
+    pub format: Format,
+    /// Files the comparison is also written to, each in its format.
     pub files: Vec<(Format, PathBuf)>,
 }
 
@@ -114,7 +133,7 @@ impl std::error::Error for ArgumentError {}
 
 /// The options of the command, with what each takes and does. The usage
 /// text is printed from this list, so it cannot fall behind the parser.
-pub(super) const OPTIONS: [(&str, &str, &str); 17] = [
+pub(super) const OPTIONS: [(&str, &str, &str); 18] = [
     ("--list", "", "list the selected workloads instead of measuring them"),
     ("--filter", "<text>", "select the workloads whose name contains <text>; may be repeated"),
     ("--quick", "", "run each workload once at its quick size: a check, not a measurement"),
@@ -134,6 +153,11 @@ pub(super) const OPTIONS: [(&str, &str, &str); 17] = [
         "--after",
         "<path>",
         "the JSON report of the state after the change; like --before, repeatable",
+    ),
+    (
+        "--reference",
+        "<path>",
+        "measure the machine beside Tromp's nf at <path> and check their normal forms",
     ),
     ("--help", "", "print this text"),
 ];
@@ -163,6 +187,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
     let mut collection_growth = None;
     let mut before = Vec::new();
     let mut after = Vec::new();
+    let mut reference = None;
     // The first option that says how to measure, which a comparison of
     // reports cannot be combined with.
     let mut measuring: Option<&'static str> = None;
@@ -211,6 +236,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
             }
             "--before" => before.push(PathBuf::from(value("--before")?)),
             "--after" => after.push(PathBuf::from(value("--after")?)),
+            "--reference" => reference = Some(PathBuf::from(value("--reference")?)),
             _ => return Err(ArgumentError::UnknownOption(argument)),
         }
         let applies_to_reports = ["--help", "--filter", "--format", "--json", "--markdown"];
@@ -249,7 +275,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
         }
     }
     if list {
-        return Ok(Command::List { filters });
+        return match reference {
+            Some(_) => Err(ArgumentError::Conflict { first: "--list", second: "--reference" }),
+            None => Ok(Command::List { filters }),
+        };
     }
     let mut options = if quick { MeasureOptions::quick() } else { MeasureOptions::default() };
     if let Some(size) = size {
@@ -267,7 +296,12 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
     let collection = &mut options.machine.collection;
     collection.minimum_objects = collection_minimum.unwrap_or(collection.minimum_objects);
     collection.growth_factor = collection_growth.unwrap_or(collection.growth_factor);
-    Ok(Command::Run(RunCommand { filters, options, format, files }))
+    Ok(match reference {
+        Some(reference) => {
+            Command::Reference(ReferenceCommand { reference, filters, options, format, files })
+        }
+        None => Command::Run(RunCommand { filters, options, format, files }),
+    })
 }
 
 /// The names of the formats, for messages.
@@ -454,10 +488,15 @@ mod tests {
             );
         }
         // Every option is one or the other: it says how to measure, or it
-        // applies to a comparison too.
+        // applies to a comparison too; the reference is a measurement of
+        // its own.
         let shared =
             ["--filter", "--format", "--json", "--markdown", "--help", "--before", "--after"];
-        assert_eq!(OPTIONS.len(), 10 + shared.len());
+        assert_eq!(OPTIONS.len(), 10 + shared.len() + 1);
+        assert_eq!(
+            parsed(&["--before", "a.json", "--after", "b.json", "--reference", "nf"]),
+            Err(ArgumentError::Conflict { first: "--before", second: "--reference" })
+        );
     }
 
     #[test]
@@ -469,6 +508,40 @@ mod tests {
         assert_eq!(
             parsed(&["--filter", "loop", "--list"]),
             Ok(Command::List { filters: vec!["loop".to_owned()] })
+        );
+    }
+
+    #[test]
+    fn a_reference_is_a_measurement_with_the_options_of_a_run() {
+        let Ok(Command::Reference(command)) = parsed(&[
+            "--reference",
+            "/opt/nf",
+            "--filter",
+            "church/",
+            "--quiet",
+            "5",
+            "--format",
+            "markdown",
+            "--json",
+            "nf.json",
+        ]) else {
+            panic!("expected a reference");
+        };
+        assert_eq!(command.reference, PathBuf::from("/opt/nf"));
+        assert_eq!(command.filters, ["church/"]);
+        assert_eq!(
+            command.options.repetitions,
+            Repetitions::UntilQuiet { quiet: 5, maximum_time: Repetitions::DEFAULT_MAXIMUM_TIME }
+        );
+        assert_eq!(command.format, Format::Markdown);
+        assert_eq!(command.files, [(Format::Json, PathBuf::from("nf.json"))]);
+        assert_eq!(
+            parsed(&["--reference", "/opt/nf", "--list"]),
+            Err(ArgumentError::Conflict { first: "--list", second: "--reference" })
+        );
+        assert_eq!(
+            parsed(&["--reference"]),
+            Err(ArgumentError::MissingValue { option: "--reference" })
         );
     }
 

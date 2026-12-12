@@ -44,7 +44,7 @@ pub fn write(report: &Report, writer: &mut impl Write) -> io::Result<()> {
     writeln!(writer, "{}", indented(&document))
 }
 
-fn conditions(conditions: &Conditions) -> String {
+pub(super) fn conditions(conditions: &Conditions) -> String {
     let Conditions { profile, options, processor, logical_processors, load_before, load_after } =
         conditions;
     let size = match options.size {

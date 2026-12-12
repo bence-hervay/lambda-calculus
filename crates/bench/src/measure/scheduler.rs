@@ -62,6 +62,29 @@ fn parse_machine_ran(text: &str) -> Option<Duration> {
     (processors > 0).then(|| Duration::from_nanos(total))
 }
 
+/// How many threads other than the calling one are running or ready to
+/// run at this instant, on any processor. `None` where the system does not
+/// say: this reads `/proc/loadavg`, which only Linux has.
+///
+/// The running times of [`machine_ran`] are credited when a processor
+/// switches threads, so a thread that keeps a processor to itself shows
+/// there only in lumps, long after it began; between two lumps the machine
+/// looks idle. This count sees such a thread whenever it is read.
+pub(super) fn others_runnable() -> Option<u32> {
+    let text = std::fs::read_to_string("/proc/loadavg").ok()?;
+    // The thread reading the file is running, and is one of them.
+    parse_runnable(&text)?.checked_sub(1)
+}
+
+/// Reads the number of threads running or ready to run out of
+/// `/proc/loadavg`: three load averages, then `runnable/existing`, then the
+/// last process number.
+fn parse_runnable(text: &str) -> Option<u32> {
+    let (runnable, existing) = text.split_ascii_whitespace().nth(3)?.split_once('/')?;
+    let _existing: u32 = existing.parse().ok()?;
+    runnable.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +145,32 @@ domain0 SMT 3 0 0 0 0 0 0 0 0 0 0 0
         assert_eq!(parse_machine_ran(&short), None);
         let garbled = TWO_PROCESSORS.replace("2500", "soon");
         assert_eq!(parse_machine_ran(&garbled), None);
+    }
+
+    #[test]
+    fn the_runnable_threads_are_the_number_before_the_slash() {
+        assert_eq!(parse_runnable("0.52 0.58 0.59 1/467 41234\n"), Some(1));
+        assert_eq!(parse_runnable("4.91 4.20 2.83 10/438 259543"), Some(10));
+    }
+
+    #[test]
+    fn a_load_line_of_another_shape_is_no_answer_about_the_threads() {
+        assert_eq!(parse_runnable(""), None);
+        assert_eq!(parse_runnable("0.52 0.58 0.59"), None, "no counts");
+        assert_eq!(parse_runnable("0.52 0.58 0.59 1 41234"), None, "no slash");
+        assert_eq!(parse_runnable("0.52 0.58 0.59 one/467 41234"), None);
+        assert_eq!(parse_runnable("0.52 0.58 0.59 1/many 41234"), None);
+        assert_eq!(parse_runnable("0.52 0.58 0.59 -1/467 41234"), None);
+    }
+
+    #[test]
+    fn the_reading_thread_is_not_counted_among_the_others() {
+        // Wherever the file exists: this thread is running while it reads,
+        // so the count it subtracts itself from is at least one.
+        if let Ok(text) = std::fs::read_to_string("/proc/loadavg") {
+            assert!(parse_runnable(&text).is_some_and(|runnable| runnable >= 1));
+            assert!(others_runnable().is_some());
+        }
     }
 
     #[test]

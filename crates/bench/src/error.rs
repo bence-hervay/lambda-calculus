@@ -5,6 +5,7 @@ use std::io;
 
 use crate::command::{ArgumentError, NoMatch};
 use crate::compare::RecordError;
+use crate::reference::ReferenceError;
 
 /// Why the command could not be carried out. A workload that fails is not
 /// one of these: it is a line of the report.
@@ -35,6 +36,8 @@ pub enum Error {
         /// What is wrong with it.
         error: RecordError,
     },
+    /// The reducer to measure beside the machine cannot be used.
+    Reference(ReferenceError),
 }
 
 impl fmt::Display for Error {
@@ -47,6 +50,7 @@ impl fmt::Display for Error {
             }
             Self::Read { path, error } => write!(formatter, "cannot read `{path}`: {error}"),
             Self::Record { path, error } => write!(formatter, "cannot compare `{path}`: {error}"),
+            Self::Reference(error) => error.fmt(formatter),
         }
     }
 }
@@ -58,6 +62,7 @@ impl std::error::Error for Error {
             Self::Selection(error) => Some(error),
             Self::Write { error, .. } | Self::Read { error, .. } => Some(error),
             Self::Record { error, .. } => Some(error),
+            Self::Reference(error) => Some(error),
         }
     }
 }
@@ -65,6 +70,12 @@ impl std::error::Error for Error {
 impl From<ArgumentError> for Error {
     fn from(error: ArgumentError) -> Self {
         Self::Arguments(error)
+    }
+}
+
+impl From<ReferenceError> for Error {
+    fn from(error: ReferenceError) -> Self {
+        Self::Reference(error)
     }
 }
 

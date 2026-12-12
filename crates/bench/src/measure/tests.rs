@@ -218,6 +218,7 @@ fn the_disturbances_of_the_repetitions_add_up() {
         elapsed: milliseconds(elapsed),
         waited: waited.map(milliseconds),
         others: others.map(milliseconds),
+        others_runnable: waited.map(|_| 0),
     };
     let measurement = |disturbances: Vec<Disturbance>| Measurement {
         times: Times::new(vec![milliseconds(1); disturbances.len()]).unwrap(),
@@ -342,6 +343,7 @@ fn the_quiet_times_are_those_of_the_quiet_repetitions_in_order() {
         elapsed: Duration::from_millis(100),
         waited: waited.map(Duration::from_millis),
         others: waited.map(|_| Duration::ZERO),
+        others_runnable: waited.map(|_| 0),
     };
     let measurement = |disturbances: Vec<Disturbance>| Measurement {
         times: Times::new(milliseconds(&[30, 10, 20, 40])).unwrap(),

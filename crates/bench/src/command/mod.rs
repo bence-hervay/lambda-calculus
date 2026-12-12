@@ -13,11 +13,14 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-pub use self::arguments::{ArgumentError, Command, CompareCommand, RunCommand, parse};
+pub use self::arguments::{
+    ArgumentError, Command, CompareCommand, ReferenceCommand, RunCommand, parse,
+};
 pub use self::selection::{NoMatch, select};
 use crate::compare::{Record, Source, compare};
 use crate::error::Error;
 use crate::measure::{Profile, SizeChoice, measure_all_with};
+use crate::reference::measure_beside;
 use crate::report::{self, Format};
 use crate::workload::{self, Workload};
 
@@ -40,12 +43,14 @@ pub enum Status {
 ///
 /// With `--before` and `--after` nothing is measured: the reports named
 /// there are read and the [comparison](crate::compare) is written instead.
+/// With `--reference` the machine is measured beside Tromp's `nf`, and
+/// [that comparison](crate::reference) is written.
 ///
 /// # Errors
 ///
 /// Fails if the arguments cannot be understood, if a filter selects no
-/// workload, if a report to compare cannot be read, or if the report
-/// cannot be written.
+/// workload, if a report to compare cannot be read, if the reference does
+/// not run, or if the report cannot be written.
 pub fn execute(
     arguments: impl IntoIterator<Item = String>,
     output: &mut impl Write,
@@ -78,14 +83,7 @@ pub fn execute_on(
         }
         Command::Run(command) => {
             let selected = select(workloads, &command.filters)?;
-            // Progress is a courtesy: a stream that cannot take it is no
-            // reason to stop measuring.
-            if Profile::current() == Profile::Debug && command.options.size != SizeChoice::Quick {
-                let _ = writeln!(
-                    progress,
-                    "lambda-bench: this is a debug build; its times say nothing about speed"
-                );
-            }
+            warn_if_debug(command.options.size, progress);
             let total = selected.len();
             let mut position = 0;
             let report = measure_all_with(&selected, command.options, |workload| {
@@ -94,6 +92,26 @@ pub fn execute_on(
             });
             report::write(&report, command.format, output).map_err(to_output)?;
             write_files(&command.files, |format, file| report::write(&report, format, file))?;
+            Ok(if report.failures().next().is_some() {
+                Status::WorkloadsFailed
+            } else {
+                Status::Succeeded
+            })
+        }
+        Command::Reference(command) => {
+            let selected = select(workloads, &command.filters)?;
+            warn_if_debug(command.options.size, progress);
+            let total = selected.len();
+            let mut position = 0;
+            let report =
+                measure_beside(&selected, &command.reference, command.options, |workload| {
+                    position += 1;
+                    let _ = writeln!(progress, "[{position}/{total}] {}", workload.name);
+                })?;
+            report::reference::write(&report, command.format, output).map_err(to_output)?;
+            write_files(&command.files, |format, file| {
+                report::reference::write(&report, format, file)
+            })?;
             Ok(if report.failures().next().is_some() {
                 Status::WorkloadsFailed
             } else {
@@ -122,6 +140,19 @@ pub fn execute_on(
             })?;
             Ok(Status::Succeeded)
         }
+    }
+}
+
+/// Warns on `progress` that the times of a debug build mean nothing, unless
+/// the workloads run at their quick sizes, which are no measurement anyway.
+/// Progress is a courtesy: a stream that cannot take it is no reason to
+/// stop measuring.
+fn warn_if_debug(size: SizeChoice, progress: &mut impl Write) {
+    if Profile::current() == Profile::Debug && size != SizeChoice::Quick {
+        let _ = writeln!(
+            progress,
+            "lambda-bench: this is a debug build; its times say nothing about speed"
+        );
     }
 }
 

@@ -77,6 +77,7 @@ fn help_names_every_option_and_format() {
         "--collection-growth <n>",
         "--before <path>",
         "--after <path>",
+        "--reference <path>",
         "--help",
     ] {
         assert!(ran.output.contains(&format!("\n  {option} ")), "{option} in {}", ran.output);
@@ -370,4 +371,116 @@ fn a_file_that_is_no_report_is_an_error_that_names_it_and_says_where() {
     for path in [good.as_str(), truncated, other] {
         std::fs::remove_file(path).unwrap();
     }
+}
+
+/// A stand-in for Tromp's `nf` at a file named `name`: it reduces the
+/// identity to itself, as `nf` does, and prints `answer` for any other
+/// term, with a summary on its standard error. `then` is the shell's last
+/// line.
+#[cfg(unix)]
+fn stand_in(name: &str, answer: &str, then: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = scratch_file(name);
+    let script = format!(
+        "#!/bin/sh\n\
+         input=$(cat)\n\
+         if [ \"$input\" = 0010 ]; then\n\
+         cat <<'END'\n\\0\nEND\n\
+         exit 0\n\
+         fi\n\
+         cat <<'END'\n{answer}\nEND\n\
+         echo 'steps 42 time 3ms steps/s 14M #GC 0 HP 0' >&2\n\
+         {then}\n"
+    );
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
+/// Two times two in the notation of `nf`, eta-reduced: λ λ 1 (1 (1 (1 0))).
+const FOUR: &str = "\\\\`1`1`1`10";
+
+#[cfg(unix)]
+#[test]
+fn a_reference_that_agrees_is_set_beside_the_machine() {
+    let reference = stand_in("nf_agrees", FOUR, "exit 0");
+    let ran = run_on(vec![square("church/square", 4)], &["--reference", &reference, "--quick"]);
+    assert_eq!(ran.status.ok(), Some(Status::Succeeded), "{}", ran.output);
+    assert!(ran.output.starts_with(&format!("Reference: {reference}.\n")), "{}", ran.output);
+    let row = ran.output.lines().find(|line| line.starts_with("church/square ")).unwrap();
+    let cells: Vec<&str> = row.split_whitespace().collect();
+    assert_eq!(cells[2], "1", "terms");
+    assert_eq!(&cells[7..], ["3.0000", "42", cells[9], "same"], "{row}");
+    assert_eq!(ran.progress, "[1/1] church/square\n");
+    std::fs::remove_file(reference).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reference_that_arrives_elsewhere_fails_the_workload() {
+    let three = "\\\\`1`1`10";
+    let reference = stand_in("nf_disagrees", three, "exit 0");
+    let ran = run_on(vec![square("church/square", 4)], &["--reference", &reference, "--quick"]);
+    assert_eq!(ran.status.ok(), Some(Status::WorkloadsFailed), "{}", ran.output);
+    assert!(
+        ran.output
+            .contains("  church/square: `mul two two`: nf arrived at a different normal form\n"),
+        "{}",
+        ran.output
+    );
+    let garbled = stand_in("nf_garbles", "\\\\`1 0", "exit 0");
+    let ran = run_on(vec![square("church/square", 4)], &["--reference", &garbled, "--quick"]);
+    assert_eq!(ran.status.ok(), Some(Status::WorkloadsFailed), "{}", ran.output);
+    assert!(ran.output.contains("what nf printed is not a term: byte 4 is 0x20"), "{}", ran.output);
+    for path in [reference, garbled] {
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reference_that_fails_on_a_term_is_reported_and_the_rest_goes_on() {
+    let reference = stand_in("nf_fails", "", "echo 'error: out of memory' >&2; exit 3");
+    let workloads = vec![square("church/square", 4), square("church/again", 4)];
+    let ran = run_on(workloads, &["--reference", &reference, "--quick"]);
+    assert_eq!(ran.status.ok(), Some(Status::Succeeded), "{}", ran.output);
+    for name in ["church/square", "church/again"] {
+        let row = ran.output.lines().find(|line| line.starts_with(&format!("{name} "))).unwrap();
+        assert!(row.ends_with("nf failed"), "{row}");
+        assert!(ran.output.contains(&format!(
+            "  {name}: nf on `mul two two`: it ended with exit status: 3: error: out of memory\n"
+        )));
+    }
+    std::fs::remove_file(reference).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reference_that_is_not_nf_is_an_error_and_nothing_is_measured() {
+    let impostor = scratch_file("nf_impostor");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&impostor, "#!/bin/sh\ncat >/dev/null\necho hello\n").unwrap();
+        std::fs::set_permissions(&impostor, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let impostor = impostor.to_str().unwrap().to_owned();
+    let ran = run_on(vec![square("church/square", 4)], &["--reference", &impostor, "--quick"]);
+    let error = ran.status.unwrap_err();
+    assert!(matches!(error, Error::Reference(_)), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        format!("`{impostor}` printed `hello` for the identity, not `\\0`: it is not Tromp's nf")
+    );
+    assert!(ran.output.is_empty() && ran.progress.is_empty());
+    std::fs::remove_file(&impostor).unwrap();
+
+    let missing = scratch_file("nf_missing");
+    let missing = missing.to_str().unwrap();
+    let error = run(&["--reference", missing, "--quick"]).status.unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.starts_with(&format!("`{missing}` does not run: it ended with exit status: 127")),
+        "{message}"
+    );
 }

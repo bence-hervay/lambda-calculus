@@ -11,16 +11,24 @@
 //! cargo run --release -p lambda-bench -- --quick           # does it all still work?
 //! cargo run --release -p lambda-bench -- --quiet 5 --json before.json   # on a shared machine
 //! cargo run --release -p lambda-bench -- --before before.json --after after.json
+//! cargo run --release -p lambda-bench -- --reference /path/to/nf --filter church/
 //! ```
 //!
-//! | module       | what it holds                                                   |
-//! |--------------|-----------------------------------------------------------------|
-//! | [`workload`] | the workloads, a directory per family, and how they are checked |
-//! | [`measure`]  | repetitions, times, counters, and the conditions they ran under |
-//! | [`report`]   | the table, Markdown and JSON                                    |
-//! | [`compare`]  | two sets of reports side by side: what a change did             |
-//! | [`json`]     | writing JSON, and reading it back for a comparison              |
-//! | [`command`]  | the command line                                                |
+//! `scripts/measure.sh` runs all of it on one processor and keeps the
+//! results: the report, the machine beside Tromp's `nf`, and the engines of
+//! older commits measured by this harness.
+//!
+//! | module        | what it holds                                                   |
+//! |---------------|-----------------------------------------------------------------|
+//! | [`workload`]  | the workloads, a directory per family, and how they are checked |
+//! | [`measure`]   | repetitions, times, counters, and the conditions they ran under |
+//! | [`report`]    | the table, Markdown and JSON                                    |
+//! | [`compare`]   | two sets of reports side by side: what a change did             |
+//! | [`reference`] | the machine beside Tromp's `nf`, on the same terms              |
+//! | [`json`]      | writing JSON, and reading it back for a comparison              |
+//! | [`command`]   | the command line                                                |
+//!
+//! [`reference`]: mod@reference
 //!
 //! # What is measured
 //!
@@ -144,6 +152,7 @@ pub mod compare;
 pub mod error;
 pub mod json;
 pub mod measure;
+pub mod reference;
 pub mod report;
 pub mod workload;
 

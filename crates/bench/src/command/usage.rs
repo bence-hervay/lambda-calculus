@@ -29,8 +29,10 @@ pub(super) fn write(writer: &mut impl Write) -> io::Result<()> {
          says how far the repetitions were apart, and a spread of more than a few percent\n\
          means the times were disturbed. Where the machine is shared, --quiet waits for\n\
          repetitions that were not. To see what a change did, write a JSON report before it\n\
-         and one after it, and compare them with --before and --after. The exit status is 0\n\
-         if every workload gave the right result, 1 if one did not, and 2 if the command\n\
+         and one after it, and compare them with --before and --after. --reference sets the\n\
+         machine beside John Tromp's nf, which is not part of this repository: give it the\n\
+         path of a compiled one. The exit status is 0 if every workload gave the right\n\
+         result (and nf the same normal forms), 1 if one did not, and 2 if the command\n\
          could not be carried out."
     )
 }

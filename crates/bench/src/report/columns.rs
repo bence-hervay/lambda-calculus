@@ -157,8 +157,9 @@ pub(super) const LEGEND: [&str; 8] = [
      `min` and `median` are over the repetitions, `spread` is (max - min) / min, and `!` marks \
      a spread above 10%: quote such a row with its spread or measure it again.",
     "`quiet` is how many of the repetitions ran undisturbed: the thread waited for a \
-     processor for at most 2% of the repetition, and everything else on the machine used at \
-     most 5% of one processor meanwhile. With none, even `min` is longer than the work takes.",
+     processor for at most 2% of the repetition, everything else on the machine used at most \
+     5% of one processor meanwhile, and no other thread was ready to run when it started or \
+     when it ended. With none, even `min` is longer than the work takes.",
     "Rates are counts per second of the fastest repetition, in millions. They compare runs of \
      one engine on one workload. Across engines, or across systems, compare times.",
     "A beta-step of the machine binds an argument once and shares it; a beta-step of the \

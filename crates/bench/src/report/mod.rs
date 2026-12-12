@@ -6,8 +6,9 @@
 //! | [`markdown`] | the same tables in Markdown              | pasting into a document |
 //! | [`json`]     | every number, every sample, every counter | other programs          |
 //!
-//! [`comparison`] writes two sets of reports side by side, in the same
-//! three formats.
+//! [`comparison`] writes two sets of reports side by side, and
+//! [`mod@reference`] the machine beside Tromp's `nf`, in the same three
+//! formats.
 //!
 //! Each format is a `write` onto any [`std::io::Write`]. The two for people
 //! show the same columns: first what the workloads took (the fastest and
@@ -21,6 +22,7 @@ mod conditions;
 pub mod json;
 pub mod markdown;
 mod number;
+pub mod reference;
 pub mod table;
 
 use std::fmt;
