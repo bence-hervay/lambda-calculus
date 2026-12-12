@@ -60,11 +60,13 @@ pub struct QuantiseOptions {
 }
 
 impl QuantiseOptions {
-    /// Eight-bit weights everywhere, and widths that the agreement
-    /// measurements chose.
+    /// The widths the agreement measurements on stories260K chose: weights
+    /// of nine bits, magnitudes to 255, the most the library's accumulator
+    /// multiplies on its fast path; a softmax table of 178 entries; and
+    /// eight fraction bits for the activations.
     pub const DEFAULT: Self = Self {
-        weight_bits: 8,
-        classifier_bits: 8,
+        weight_bits: 9,
+        classifier_bits: 9,
         multiplier_bits: 16,
         residual: Fraction(10),
         normalised: Fraction(10),
@@ -73,9 +75,9 @@ impl QuantiseOptions {
         key: Fraction(8),
         value: Fraction(8),
         rotary: Fraction(14),
-        exponent: Fraction(8),
-        power: Fraction(15),
-        attention_reciprocal_bits: 16,
+        exponent: Fraction(4),
+        power: Fraction(10),
+        attention_reciprocal_bits: 10,
         attended: Fraction(8),
         gate: Fraction(8),
         up: Fraction(8),

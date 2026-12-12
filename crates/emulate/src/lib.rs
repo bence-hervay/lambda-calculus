@@ -23,6 +23,7 @@
 //! | [`float`]      | the forward pass in `f32`, one position at a time                     |
 //! | [`integer`]    | the model defined in integers: what the terms compute                 |
 //! | [`sampling`]   | choosing the next token, greedily or at a temperature                 |
+//! | [`staged`]     | a forward pass as component applications, reduced one at a time       |
 //! | [`validation`] | files of logits from a reference implementation, and comparing them   |
 //! | [`Error`]      | the union of the errors of all stages                                 |
 //!
@@ -63,6 +64,9 @@ pub mod integer;
 pub mod llama2c;
 pub mod model;
 pub mod sampling;
+pub mod staged;
+#[cfg(test)]
+mod testing;
 pub mod validation;
 
 pub use error::Error;

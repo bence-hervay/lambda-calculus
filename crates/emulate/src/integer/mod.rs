@@ -78,6 +78,7 @@ mod magnitudes;
 mod matrix;
 mod model;
 mod options;
+mod steps;
 pub mod tables;
 #[cfg(test)]
 mod tests;
@@ -89,4 +90,5 @@ pub use self::magnitudes::Magnitudes;
 pub use self::matrix::IntegerMatrix;
 pub use self::model::{IntegerLayer, IntegerModel};
 pub use self::options::{Fraction, QuantiseOptions};
+pub use self::steps::{NativeSteps, Product, Rows, Steps};
 pub use self::tables::{GATE_LIMIT, GateTable, PowerTable, rotary_row};

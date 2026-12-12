@@ -344,11 +344,16 @@ repository:
 cargo run --release -p lambda-emulate --example llama2c -- generate \
     stories260K.bin tok512.bin --steps 120 --prompt "Once upon a time"
 cargo run --release -p lambda-emulate --example integer_sweep -- stories260K.bin --tokens 10000
+cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --tokens 2
 ```
 
 The second measures how closely the integer definition, which is what the
-terms compute, follows the float model, width by width. No step of a
-released model runs as a term yet.
+terms compute, follows the float model, width by width. The third runs that
+definition staged: every step a component application, the products of
+weight matrices and vectors reduced as the library's terms and compared with
+the native pass, the steps that have no term yet run natively, and a report
+of every kind of step at the end. The library's own transformers stage the
+same way, every step a term, to the tokens the whole term reduces to.
 
 ## Benchmarks
 

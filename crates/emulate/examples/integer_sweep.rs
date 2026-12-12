@@ -37,8 +37,8 @@ fn configurations(base: QuantiseOptions) -> Vec<Configuration> {
             }
         }
     };
-    vary("weight bits", &[2, 3, 4, 5, 6, 7], |o, v| o.weight_bits = v);
-    vary("classifier bits", &[4, 5, 6, 7], |o, v| o.classifier_bits = v);
+    vary("weight bits", &[2, 3, 4, 5, 6, 7, 8], |o, v| o.weight_bits = v);
+    vary("classifier bits", &[4, 5, 6, 7, 8], |o, v| o.classifier_bits = v);
     vary("multiplier bits", &[6, 8, 12], |o, v| o.multiplier_bits = v);
     vary("residual", &[4, 6, 8, 12], |o, v| o.residual = Fraction(v));
     vary("normalised", &[6, 7, 8, 9, 12], |o, v| o.normalised = Fraction(v));
@@ -47,9 +47,9 @@ fn configurations(base: QuantiseOptions) -> Vec<Configuration> {
     vary("key", &[3, 4, 5, 6, 7, 10], |o, v| o.key = Fraction(v));
     vary("value", &[3, 4, 5, 6, 7, 10], |o, v| o.value = Fraction(v));
     vary("rotary", &[6, 8, 10, 12], |o, v| o.rotary = Fraction(v));
-    vary("exponent", &[2, 3, 4, 5, 6], |o, v| o.exponent = Fraction(v));
-    vary("power", &[6, 8, 10, 12], |o, v| o.power = Fraction(v));
-    vary("attention reciprocal bits", &[8, 10, 12], |o, v| o.attention_reciprocal_bits = v);
+    vary("exponent", &[2, 3, 5, 6, 8], |o, v| o.exponent = Fraction(v));
+    vary("power", &[6, 8, 12, 15], |o, v| o.power = Fraction(v));
+    vary("attention reciprocal bits", &[8, 12, 16], |o, v| o.attention_reciprocal_bits = v);
     vary("attended", &[3, 4, 5, 6, 7, 10], |o, v| o.attended = Fraction(v));
     vary("gate", &[3, 4, 5, 6, 7, 10], |o, v| o.gate = Fraction(v));
     vary("up", &[3, 4, 5, 6, 7, 10], |o, v| o.up = Fraction(v));
@@ -80,11 +80,11 @@ const WIDE: QuantiseOptions = QuantiseOptions {
     logits: Fraction(12),
 };
 
-/// Each width at the narrowest that alone costs no more than a tenth of a
-/// point of agreement in the sweep of one width at a time.
+/// Each activation width at the narrowest that alone costs no more than a
+/// tenth of a point of agreement in the sweep of one width at a time.
 const LEAN: QuantiseOptions = QuantiseOptions {
-    weight_bits: 8,
-    classifier_bits: 8,
+    weight_bits: 9,
+    classifier_bits: 9,
     multiplier_bits: 12,
     residual: Fraction(8),
     normalised: Fraction(9),
@@ -122,19 +122,16 @@ fn combinations() -> Vec<Configuration> {
         hidden: Fraction(6),
         ..LEAN
     };
-    let small_tables = QuantiseOptions {
-        exponent: Fraction(4),
-        power: Fraction(10),
-        attention_reciprocal_bits: 10,
-        ..QuantiseOptions::DEFAULT
-    };
     vec![
         named("default", QuantiseOptions::DEFAULT),
-        named("default, small softmax table", small_tables),
+        named("default, weights 8", weights(QuantiseOptions::DEFAULT, 8)),
+        named(
+            "default, classifier 8",
+            QuantiseOptions { classifier_bits: 8, ..QuantiseOptions::DEFAULT },
+        ),
         named("wide", WIDE),
         named("wide, weights 8", weights(WIDE, 8)),
         named("default, weights 10", weights(QuantiseOptions::DEFAULT, 10)),
-        named("default, weights 12", weights(QuantiseOptions::DEFAULT, 12)),
         named("lean", LEAN),
         named("lean, weights 10", weights(LEAN, 10)),
         named("narrower", narrower),

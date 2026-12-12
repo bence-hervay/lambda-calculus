@@ -76,6 +76,12 @@ impl IntegerMatrix {
         self.columns
     }
 
+    /// Every weight, row after row.
+    #[must_use]
+    pub fn weights(&self) -> &[i32] {
+        &self.weights
+    }
+
     /// Row `row`'s weights.
     #[must_use]
     pub fn row(&self, row: usize) -> &[i32] {
@@ -102,6 +108,28 @@ impl IntegerMatrix {
             sum += i128::from(*weight) * i128::from(*x);
         }
         sum
+    }
+
+    /// Every row's exact product, `products[i]`, rescaled by the row's
+    /// multiplier into `output[i]`.
+    ///
+    /// # Errors
+    ///
+    /// Fails if an output does not fit an `i64`: `quantity` says which.
+    pub fn rescale(
+        &self,
+        products: &[i128],
+        output: &mut [i64],
+        quantity: Quantity,
+    ) -> Result<(), IntegerError> {
+        debug_assert_eq!(products.len(), self.rows, "a product a row");
+        for ((entry, &product), &multiplier) in
+            output.iter_mut().zip(products).zip(&self.multipliers)
+        {
+            let value = rescale(product, multiplier);
+            *entry = i64::try_from(value).map_err(|_| IntegerError::TooLarge { quantity })?;
+        }
+        Ok(())
     }
 
     /// Every row's dot product with `input`, rescaled by the row's

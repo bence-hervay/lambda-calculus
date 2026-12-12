@@ -1,0 +1,107 @@
+//! What can stop a staged run.
+
+use std::fmt;
+
+use lambda_library::{DecodeError, ReferenceOverflow};
+use lambda_reduce::{Fuel, MachineError};
+use lambda_term::TermId;
+
+use super::step::Step;
+use crate::integer::IntegerError;
+
+/// A reduced step whose normal form is not its native result. The run
+/// stops there; the step's application, its component applied to its
+/// inputs, is a closed term in the store and can be written out.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct StepDisagreement {
+    /// The kind of step.
+    pub step: Step,
+    /// Which step of its kind, counted from zero.
+    pub index: u64,
+    /// The step's application: the term that was reduced.
+    pub application: TermId,
+    /// The value its normal form stands for.
+    pub reduced: String,
+    /// The native result.
+    pub native: String,
+}
+
+/// What can stop a staged run.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum StagedError {
+    /// The machine could not run a step's term.
+    Machine {
+        /// The kind of step.
+        step: Step,
+        /// What the machine said.
+        error: MachineError,
+    },
+    /// A step's term has no normal form within the fuel.
+    OutOfFuel {
+        /// The kind of step.
+        step: Step,
+        /// The fuel of a step.
+        fuel: Fuel,
+    },
+    /// A step's normal form is not a value of the type the step promises.
+    NotCanonical {
+        /// The kind of step.
+        step: Step,
+        /// The normal form.
+        normal_form: TermId,
+        /// Where it is not a value.
+        error: DecodeError,
+    },
+    /// A step's native result cannot be held natively.
+    Reference {
+        /// The kind of step.
+        step: Step,
+        /// What could not be held.
+        overflow: ReferenceOverflow,
+    },
+    /// An entry of a product does not fit the integer pass's `i64`.
+    TooLarge {
+        /// The kind of step.
+        step: Step,
+    },
+    /// A reduced step disagreed with its native result.
+    Disagreement(Box<StepDisagreement>),
+    /// The integer pass could not go on.
+    Integer(IntegerError),
+}
+
+impl fmt::Display for StagedError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Machine { step, error } => write!(formatter, "a step of {step}: {error}"),
+            Self::OutOfFuel { step, fuel } => write!(
+                formatter,
+                "a step of {step} has no normal form within {} beta-steps",
+                fuel.get()
+            ),
+            Self::NotCanonical { step, error, .. } => {
+                write!(formatter, "the normal form of a step of {step} is no value: {error}")
+            }
+            Self::Reference { step, overflow } => {
+                write!(formatter, "the native result of a step of {step}: {overflow}")
+            }
+            Self::TooLarge { step } => {
+                write!(formatter, "an entry of a step of {step} does not fit an i64")
+            }
+            Self::Disagreement(disagreement) => write!(
+                formatter,
+                "step {} of {} reduced to {} but is {} natively",
+                disagreement.index, disagreement.step, disagreement.reduced, disagreement.native
+            ),
+            Self::Integer(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for StagedError {}
+
+impl From<IntegerError> for StagedError {
+    fn from(error: IntegerError) -> Self {
+        Self::Integer(error)
+    }
+}
