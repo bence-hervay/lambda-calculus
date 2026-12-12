@@ -3,15 +3,32 @@
 //! A list knows whether it is empty and, if not, its head and its tail, and
 //! nothing else: everything that looks at more than the first cell walks the
 //! list with [`fix`](crate::components::recursion) and has no normal form on its own.
+//!
+//! Every walk costs a fixed number of beta-steps per element, besides what
+//! its operation costs ([laws](crate::cost::law) in `laws.rs`): `reverse`
+//! ten, `fold_left` nine, `index` five per position it passes.
+//! `binary_length` adds a successor per element, twelve steps and six more
+//! per bit it carries through: between 12 and 18 per element, and twice as
+//! much for a list twice as long.
+//!
+//! What lost: `reverse` as a left fold of `cons` with its arguments
+//! exchanged costs three steps more per element than the direct loop, and
+//! counting in binary with an accumulator one more per element than
+//! counting on the way back; counting in unary and converting costs four
+//! more. An `index` that lets the Church numeral drive a loop which stops
+//! at the end of the list costs one step more per position than taking the
+//! tail `i` times, which only pays off for indices far past the end.
 
+mod laws;
 #[cfg(test)]
 mod tests;
 
 use crate::component_group;
-use crate::components::Naming;
+use crate::components::{ChurchNumerals, ComponentGroup, Naming};
+use crate::library::Library;
 use crate::number::Natural;
-use crate::reference::ReferenceOverflow;
-use crate::reference::native::{binary, ternary, unary};
+use crate::reference::native::{binary, curried, ternary, unary};
+use crate::reference::{ReferenceOverflow, Specified, Supply, projections};
 use crate::typed::number::Binary;
 use crate::typed::{
     Boolean, Church, Function, Function2, Function3, List, NativeFunction, Optional,
@@ -24,6 +41,7 @@ component_group! {
         group: "list",
         names: Naming::Prelude,
         definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
     }
 
     /// The empty list: `λn c. n`.
@@ -99,4 +117,40 @@ component_group! {
     binary_sum = "binary_sum": Function<List<Binary>, Binary> => unary(
         |numbers: Vec<Natural>| numbers.into_iter().sum::<Natural>(),
     );
+
+    /// The elements in the opposite order.
+    reverse<A> = "reverse": Function<List<A>, List<A>> => unary(
+        |list: Vec<A::Value>| list.into_iter().rev().collect::<Vec<_>>(),
+    );
+
+    /// The left fold: `fold_left f z [a, b, c]` is `f (f (f z a) b) c`.
+    /// Checked with the projections and with truncated subtraction, which
+    /// tell it from the right fold.
+    fold_left<A, B> = "fold_left": Function3<Function2<B, A, B>, B, List<A>, B> => curried(
+        |function: NativeFunction<B, Function<A, B>>, start: B::Value, list: Vec<A::Value>| {
+            list.into_iter().try_fold(start, |folded, element| function(folded)?(element))
+        },
+    ), checked with left_folded;
+
+    /// The number of elements, as a binary numeral.
+    binary_length<A> = "binary_length": Function<List<A>, Binary> => unary(
+        |list: Vec<A::Value>| Natural::from(list.len() as u64),
+    );
+
+    /// The element at a position counted from zero, given as a Church
+    /// numeral, or nothing if the list is not that long.
+    index<A> = "index": Function2<List<A>, Church, Optional<A>> => binary(
+        |list: Vec<A::Value>, position: u64| {
+            usize::try_from(position).ok().and_then(|position| list.into_iter().nth(position))
+        },
+    );
+}
+
+/// The operations a left fold of Church numerals is checked with: the two
+/// projections, which keep the start or the last element, and truncated
+/// subtraction, which is neither commutative nor associative.
+fn left_folded(library: &mut Library) -> Supply<(Specified<Function2<Church, Church, Church>>,)> {
+    let subtract = ChurchNumerals::bind(library)?.subtract();
+    let [first, second] = projections(library.store_mut());
+    Ok(vec![(first,), (second,), (subtract,)])
 }

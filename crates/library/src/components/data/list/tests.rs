@@ -308,3 +308,199 @@ proptest! {
         agrees(&mut library, &right)?;
     }
 }
+
+mod extended {
+    use lambda_reduce::Fuel;
+
+    use super::*;
+    use crate::cost::{MeasureOptions, measure_with};
+    use crate::encoding::Encoding;
+    use crate::reference::native::binary;
+    use crate::typed::{Function2, Optional};
+
+    /// The beta-steps the machine takes to evaluate `term`.
+    fn beta_steps(library: &Library, term: lambda_term::TermId) -> u64 {
+        let fuel = Fuel::steps(1_000_000);
+        let measured = measure_with(library.store(), term, fuel, MeasureOptions::MACHINE_ONLY);
+        measured.unwrap().machine.beta_steps
+    }
+
+    #[test]
+    fn reverse_turns_a_list_round() {
+        let (mut library, components) = Library::standard();
+        let lists = components.data.list;
+        for numbers in [vec![], vec![7], vec![1, 2], vec![3, 1, 4, 1, 5, 9, 2, 6]] {
+            let store = library.store_mut();
+            let reversed = lists.reverse::<Binary>().apply_to(numbers.clone(), store);
+            let twice = lists.reverse().apply(&reversed, store);
+            let expected: Vec<Natural> = naturals(numbers.iter().rev().copied());
+            assert_eq!(*reversed.reference().unwrap(), expected);
+            assert_eq!(*twice.reference().unwrap(), naturals(numbers));
+            assert_agrees(&mut library, &reversed);
+            assert_agrees(&mut library, &twice);
+        }
+    }
+
+    #[test]
+    fn fold_left_combines_from_the_left() {
+        let (mut library, components) = Library::standard();
+        let lists = components.data.list;
+        let store = library.store_mut();
+        let numbers = Specified::<List<Church>>::value(vec![2, 4, 9], store);
+        let subtract = components.natural.church.subtract();
+        // ((20 - 2) - 4) - 9 = 5 from the left; from the right it would be
+        // 2 - (4 - (9 - 20)) = 0.
+        let from_the_left =
+            lists.fold_left().apply(&subtract, store).apply_to(20, store).apply(&numbers, store);
+        let from_the_right =
+            lists.fold().apply(&subtract, store).apply_to(20, store).apply(&numbers, store);
+        assert_eq!(from_the_left.reference(), Ok(&5));
+        assert_eq!(from_the_right.reference(), Ok(&0));
+        assert_agrees(&mut library, &from_the_left);
+        assert_agrees(&mut library, &from_the_right);
+        // Folding `cons` with its arguments exchanged from the left reverses.
+        let term = library.define("push", "λr h. cons h r").unwrap();
+        let push: Specified<Function2<List<Church>, Church, List<Church>>> = Specified::new(
+            Typed::assume(term),
+            binary(|rest: Vec<u64>, head: u64| {
+                std::iter::once(head).chain(rest).collect::<Vec<_>>()
+            }),
+        );
+        let store = library.store_mut();
+        let reversed =
+            lists.fold_left().apply(&push, store).apply(&lists.nil(), store).apply(&numbers, store);
+        assert_eq!(*reversed.reference().unwrap(), [9, 4, 2]);
+        assert_agrees(&mut library, &reversed);
+        // An empty list gives the start back.
+        let store = library.store_mut();
+        let empty = lists.fold_left::<Church, Church>().apply(&subtract, store).apply_to(3, store);
+        let empty = empty.apply(&lists.nil(), store);
+        assert_eq!(empty.reference(), Ok(&3));
+        assert_agrees(&mut library, &empty);
+    }
+
+    #[test]
+    fn binary_length_counts_in_binary_past_what_a_church_numeral_would_hold_cheaply() {
+        let (mut library, components) = Library::standard();
+        let lists = components.data.list;
+        for length in [0, 1, 2, 3, 4, 7, 8, 255, 256, 300] {
+            let store = library.store_mut();
+            let list = Specified::<List<Boolean>>::value(vec![true; length], store);
+            let binary = lists.binary_length().apply(&list, store);
+            let unary = lists.length().apply(&list, store);
+            assert_eq!(binary.reference(), Ok(&Natural::from(length as u64)));
+            assert_eq!(unary.reference(), Ok(&(length as u64)));
+            assert_agrees(&mut library, &binary);
+            assert_agrees(&mut library, &unary);
+        }
+    }
+
+    /// The law of `binary_length`, which no polynomial states: a successor
+    /// per element costs a fixed number of steps and a fixed number more
+    /// for every bit it carries through, and the carries come to fewer
+    /// than one per element. So the cost lies between 12 and 18 steps per
+    /// element, with one more for every bit the count gains, and doubles
+    /// with the length.
+    #[test]
+    fn binary_length_costs_between_twelve_and_eighteen_steps_an_element() {
+        let (mut library, components) = Library::standard();
+        let length = components.data.list.binary_length::<Boolean>();
+        let cost = |elements: u64, library: &mut Library| {
+            let list =
+                <List<Boolean>>::encode(&vec![false; elements as usize], library.store_mut());
+            let term = length.term().apply(list, library.store_mut()).term();
+            beta_steps(library, term)
+        };
+        for elements in 1..=300 {
+            let steps = cost(elements, &mut library);
+            // One step more whenever the count gains a bit.
+            let bits = u64::from(u64::BITS - elements.leading_zeros());
+            assert!(
+                (12 * elements..=18 * elements + bits + 8).contains(&steps),
+                "{steps} beta-steps for {elements} elements"
+            );
+        }
+        for elements in [64, 128, 256] {
+            let ratio =
+                cost(2 * elements, &mut library) as f64 / cost(elements, &mut library) as f64;
+            assert!((1.9..=2.1).contains(&ratio), "{ratio} from {elements} elements on");
+        }
+    }
+
+    #[test]
+    fn index_finds_an_element_or_nothing_past_the_end() {
+        let (mut library, components) = Library::standard();
+        let lists = components.data.list;
+        let numbers = vec![10, 20, 30];
+        for position in 0..6 {
+            let store = library.store_mut();
+            let found =
+                lists.index::<Binary>().apply_to(numbers.clone(), store).apply_to(position, store);
+            let expected = numbers.get(position as usize).map(|&number| Natural::from(number));
+            assert_eq!(*found.reference().unwrap(), expected);
+            assert_agrees(&mut library, &found);
+        }
+        // The empty list has nothing anywhere, and a position far past the
+        // end is nothing too.
+        for position in [0, 1, 1_000] {
+            let store = library.store_mut();
+            let found =
+                lists.index::<Boolean>().apply(&lists.nil(), store).apply_to(position, store);
+            assert_eq!(*found.reference().unwrap(), None);
+            assert_agrees(&mut library, &found);
+        }
+        // A list of lists gives a whole row.
+        let store = library.store_mut();
+        let rows = Specified::<List<List<Church>>>::value(vec![vec![1, 2], vec![3]], store);
+        let row: Specified<Optional<List<Church>>> =
+            lists.index().apply(&rows, store).apply_to(1, store);
+        assert_eq!(*row.reference().unwrap(), Some(vec![3]));
+        assert_agrees(&mut library, &row);
+    }
+
+    #[test]
+    fn index_does_not_evaluate_the_elements_it_passes() {
+        let (mut library, components) = Library::standard();
+        let diverging: Typed<Church> = Typed::assume(library.parse("(λx. x x) (λx. x x)").unwrap());
+        let four = library.encode::<Church>(&4);
+        let lists = components.data.list;
+        let store = library.store_mut();
+        let nil = lists.nil::<Church>().term();
+        let tail = lists.cons().term().apply(four, store).apply(nil, store);
+        let list = lists.cons().term().apply(diverging, store).apply(tail, store);
+        let one = Church::encode(&1, store);
+        let found = lists.index().term().apply(list, store).apply(one, store);
+        assert_eq!(library.evaluate(found, FUEL), Ok(Some(4)));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn the_extended_list_operations_agree_with_their_reference(
+            numbers in small_numbers(),
+            position in 0_u64..9,
+        ) {
+            let (mut library, components) = Library::standard();
+            let lists = components.data.list;
+            let store = library.store_mut();
+            let list = Specified::<List<Binary>>::value(naturals(numbers), store);
+            let reversed = lists.reverse().apply(&list, store);
+            let length = lists.binary_length().apply(&list, store);
+            let found = lists.index().apply(&list, store).apply_to(position, store);
+            let found_reversed = lists.index().apply(&reversed, store).apply_to(position, store);
+            let sum = lists
+                .fold_left::<Binary, Binary>()
+                .apply(&components.natural.binary.add(), store)
+                .apply_to(0, store)
+                .apply(&list, store);
+            let expected = lists.binary_sum().apply(&list, store);
+            prop_assert_eq!(sum.reference(), expected.reference());
+            agrees(&mut library, &reversed)?;
+            agrees(&mut library, &length)?;
+            agrees(&mut library, &found)?;
+            agrees(&mut library, &found_reversed)?;
+            agrees(&mut library, &sum)?;
+        }
+    }
+}

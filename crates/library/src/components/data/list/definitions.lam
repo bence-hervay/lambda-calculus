@@ -25,3 +25,20 @@ zip_with = fix (λself f a b.
 
 church_sum = fold church_add church_zero
 binary_sum = fold binary_add binary_zero
+
+-- The elements in the opposite order, moved one by one onto a list that
+-- starts empty.
+reverse = fix (λself reversed l. l reversed (λh t. self (cons h reversed) t)) nil
+
+-- The left fold: fold_left f z [a, b, c] = f (f (f z a) b) c. The
+-- accumulator is handed on unevaluated, so a long list leaves a chain of
+-- suspended applications of f that the result unwinds.
+fold_left = fix (λself f z l. l z (λh t. self f (f z h) t))
+
+-- The number of elements, as a binary numeral: one successor per element,
+-- so a carry through t bits costs t steps more.
+binary_length = fix (λself l. l binary_zero (λh t. binary_successor (self t)))
+
+-- The element at a Church index, counted from zero, or none past the end:
+-- the head of what is left after taking the tail that many times.
+index = λl i. head (i tail l)

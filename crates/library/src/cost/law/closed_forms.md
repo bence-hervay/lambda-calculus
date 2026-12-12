@@ -62,3 +62,12 @@ Measured on the machine with closed subterms shared, and garbage collected from 
 | `binary_equal_direct x (x + 1)` | power(k) | 2 to 24 | 13 | 32 | 5 |
 | `binary_equal_direct x (x + 1)` | alternating(k) | 2 to 24 | 13 | 32 | 5 |
 | `binary_equal_direct x (x + 1)` | random(k, seed 1) | 2 to 24 | 13 | 32 | 5 |
+| `reverse x` | ones(k) | 2 to 24 | 10k + 7 | 26k + 20 | 2k + 4 |
+| `reverse x` | alternating(k) | 2 to 24 | 10k + 7 | 26k + 22 | 2k + 4 |
+| `reverse x` | random(k, seed 1) | 2 to 24 | 10k + 7 | - | 2k + 4 |
+| `fold_left first false x` | ones(k) | 2 to 24 | 11k + 8 | 24k + 23 | 2k + 5 |
+| `fold_left first false x` | alternating(k) | 2 to 24 | 11k + 8 | 24k + 23 | 2k + 5 |
+| `fold_left first false x` | random(k, seed 1) | 2 to 24 | 11k + 8 | 24k + 23 | 2k + 5 |
+| `index x (k - 1)` | ones(k) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
+| `index x (k - 1)` | alternating(k) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
+| `index x (k - 1)` | random(k, seed 1) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
