@@ -1,0 +1,40 @@
+-- Matrices: vectors of rows, all of the same length. A matrix with no rows
+-- is the empty list whatever its width, so it does not record the width.
+
+matrix_map      = λf m. map (map f) m
+matrix_zip_with = λf a b. zip_with (zip_with f) a b
+
+-- The row at a Church index, counted from zero, or none past the last.
+matrix_row = index
+
+-- The entries of a row, each put in front of the column at its position.
+_matrix_prepend = fix (λself row columns.
+    row nil (λx r.
+    columns nil (λc s.
+    cons (cons x c) (self r s))))
+
+-- The columns: the last row makes columns of one entry each, and every row
+-- above it is put in front of the columns of the rows below. A matrix with
+-- no rows has none.
+matrix_transpose = fix (λself m.
+    m nil (λfirst rest.
+    rest (map (λx. cons x nil) first) (λh t.
+    _matrix_prepend first (self rest))))
+
+-- The matrix times a column vector: the dot product of every row with it.
+matrix_apply_with = λadd multiply zero m v.
+    (λdot. map (λrow. dot row v) m) (vector_dot_with add multiply zero)
+
+-- The product of an m × k and a k × n matrix: entry (i, j) is the dot
+-- product of row i of a and column j of b. The dot product and the columns
+-- of b are bound once, outside the loop over the rows, and shared by every
+-- entry.
+matrix_multiply_with = λadd multiply zero a b.
+    (λdot columns. map (λrow. map (dot row) columns) a)
+    (vector_dot_with add multiply zero)
+    (matrix_transpose b)
+
+church_matrix_apply    = matrix_apply_with church_add church_multiply church_zero
+binary_matrix_apply    = matrix_apply_with binary_add binary_multiply binary_zero
+church_matrix_multiply = matrix_multiply_with church_add church_multiply church_zero
+binary_matrix_multiply = matrix_multiply_with binary_add binary_multiply binary_zero

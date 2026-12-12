@@ -1,0 +1,226 @@
+//! Matrices: vectors of rows of one length.
+//!
+//! A [`Matrix<A, M, N>`] of `M` rows and `N` columns is a
+//! [`Vector`] of `M` rows, each a vector of `N`
+//! entries, and so a list of lists. The types say which shapes fit: the
+//! product of an `M × K` and a `K × N` matrix is `M × N`.
+//!
+//! ```
+//! use lambda_library::StandardLibrary;
+//! use lambda_reduce::Fuel;
+//!
+//! let StandardLibrary { mut library, components } = StandardLibrary::new();
+//! let store = library.store_mut();
+//! let product = components
+//!     .data
+//!     .matrix
+//!     .church_multiply::<2, 3, 1>()
+//!     .apply_to([[1, 2, 3], [4, 5, 6]], store)
+//!     .apply_to([[1], [0], [2]], store);
+//! assert_eq!(product.reference(), Ok(&[[7], [16]]));
+//! assert_eq!(library.evaluate(product.term(), Fuel::steps(100_000)), Ok([[7], [16]]));
+//! ```
+//!
+//! and operands that do not fit do not compile:
+//!
+//! ```compile_fail,E0308
+//! # use lambda_library::StandardLibrary;
+//! # use lambda_library::reference::Specified;
+//! # use lambda_library::typed::{Church, Matrix};
+//! let StandardLibrary { mut library, components } = StandardLibrary::new();
+//! let store = library.store_mut();
+//! let rows = Specified::<Matrix<Church, 2, 3>>::value([[1, 2, 3], [4, 5, 6]], store);
+//! // A 2 × 3 matrix times a 2 × 3 matrix: the second needs three rows.
+//! let product = components.data.matrix.church_multiply().apply(&rows, store).apply(&rows, store);
+//! ```
+//!
+//! A matrix with no rows is the empty list whatever its width, so the term
+//! does not record the width: transposing it gives no rows rather than `N`
+//! empty ones, and the product with a right operand of no rows gives rows
+//! without entries. Read back at a type that promises `N > 0` of them,
+//! such a result is a [length error](crate::encoding::Found::Length).
+//!
+//! The operations on entries are arguments (the `_with` forms) as for
+//! [vectors](super::vector), and the `church_` and `binary_` forms apply
+//! them to the operations of a numeral system.
+//!
+//! The plumbing, what a component costs besides the operations on entries
+//! ([laws](crate::cost::law) in `laws.rs`), is for `n × n` matrices, from
+//! `n = 2` on: a transposition `14n² + 12n + 7` beta-steps, a matrix times
+//! a vector `10n² + 17n + 19` with `n²` multiplications and additions, and
+//! a product `10n³ + 25n² + 28n + 26` with `n³` of each. The time goes to
+//! the entries: with binary numerals of eight bits a multiplication alone
+//! costs some six hundred steps.
+//!
+//! What lost: the research's product, `13n³ + 31n² + 30n + 36` steps of
+//! plumbing as it said, hands the operations on at every step of every dot
+//! product and transposes by folding a zip over an endless list of empty
+//! columns, which costs `15n²` against `14n²`. Written under the binder of
+//! the row, the transposition is done again for every row:
+//! `24n³ + 17n² + 23n + 24`. A product that sums scaled rows instead of
+//! transposing saves the `n²` additions of zero but costs
+//! `20n³ + 5n² + 22n + 16`.
+
+mod laws;
+#[cfg(test)]
+mod tests;
+
+use super::vector::{Operation, dot_operations, try_map};
+use crate::component_group;
+use crate::components::Naming;
+use crate::library::Library;
+use crate::number::Natural;
+use crate::reference::native::{binary, curried, ternary, unary};
+use crate::reference::{IntoReference, ReferenceOverflow, projections};
+use crate::typed::number::Binary;
+use crate::typed::{
+    Church, Function, Function2, Function3, Function5, Matrix, NativeFunction, Optional, TermType,
+    Vector,
+};
+
+component_group! {
+    /// Matrices as lists of rows: map, zip, transposition, row lookup and
+    /// the products with a vector and with a matrix.
+    pub struct Matrices {
+        family: "data",
+        group: "matrix",
+        names: Naming::Prefixed(&["matrix", "church_matrix", "binary_matrix"]),
+        definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
+    }
+
+    /// A function applied to every entry.
+    map<A, B>[M = 2, N = 3] = "matrix_map":
+        Function2<Function<A, B>, Matrix<A, M, N>, Matrix<B, M, N>>
+        => binary(|function: NativeFunction<A, B>, matrix: [[A::Value; N]; M]| {
+            try_map(matrix, |row| try_map(row, |entry| function(entry)))
+        });
+
+    /// A function applied to the entries of two matrices at the same
+    /// place.
+    zip_with<A, B, C>[M = 2, N = 3] = "matrix_zip_with":
+        Function3<Function2<A, B, C>, Matrix<A, M, N>, Matrix<B, M, N>, Matrix<C, M, N>>
+        => ternary(
+            |function: NativeFunction<A, Function<B, C>>,
+             left: [[A::Value; N]; M],
+             right: [[B::Value; N]; M]| {
+                let mut right = right.into_iter().flatten();
+                try_map(left, |row| {
+                    try_map(row, |x| match right.next() {
+                        Some(y) => function(x)?(y),
+                        None => unreachable!("two matrices of one type have the same shape"),
+                    })
+                })
+            },
+        ), checked with |library: &mut Library| {
+            Ok(projections::<Church>(library.store_mut()).map(|projection| (projection,)).into())
+        };
+
+    /// The row at a position counted from zero, given as a Church numeral,
+    /// or nothing past the last row.
+    row<A>[M = 3, N = 2] = "matrix_row":
+        Function2<Matrix<A, M, N>, Church, Optional<Vector<A, N>>>
+        => binary(|matrix: [[A::Value; N]; M], position: u64| {
+            usize::try_from(position).ok().and_then(|position| matrix.into_iter().nth(position))
+        });
+
+    /// The columns as rows. A matrix without rows gives none, which at a
+    /// type with `N > 0` rows does not read back (see the module).
+    transpose<A>[M = 2, N = 3] = "matrix_transpose": Function<Matrix<A, M, N>, Matrix<A, N, M>>
+        => unary(|matrix: [[A::Value; N]; M]| transposed(&matrix));
+
+    /// The matrix times a column vector: the dot product of every row with
+    /// it, made with the operations given.
+    apply_with<A>[M = 2, N = 3] = "matrix_apply_with":
+        Function5<Operation<A>, Operation<A>, A, Matrix<A, M, N>, Vector<A, N>, Vector<A, M>>
+        => curried(
+            |add: NativeFunction<A, Function<A, A>>,
+             multiply: NativeFunction<A, Function<A, A>>,
+             zero: A::Value,
+             matrix: [[A::Value; N]; M],
+             vector: [A::Value; N]| {
+                try_map(matrix, |row| dot::<A, N>(&add, &multiply, &zero, row, vector.clone()))
+            },
+        ), checked with dot_operations;
+
+    /// The product of an `M × K` and a `K × N` matrix, made with the
+    /// operations given: entry `(i, j)` is the dot product of row `i` of
+    /// the first and column `j` of the second.
+    multiply_with<A>[M = 2, K = 3, N = 2] = "matrix_multiply_with":
+        Function5<Operation<A>, Operation<A>, A, Matrix<A, M, K>, Matrix<A, K, N>, Matrix<A, M, N>>
+        => curried(
+            |add: NativeFunction<A, Function<A, A>>,
+             multiply: NativeFunction<A, Function<A, A>>,
+             zero: A::Value,
+             left: [[A::Value; K]; M],
+             right: [[A::Value; N]; K]| {
+                let columns = transposed(&right);
+                try_map(left, |row| {
+                    try_map(columns.clone(), |column| {
+                        dot::<A, K>(&add, &multiply, &zero, row.clone(), column)
+                    })
+                })
+            },
+        ), checked with dot_operations;
+
+    /// A matrix of Church numerals times a vector of them.
+    church_apply[M = 2, N = 3] = "church_matrix_apply":
+        Function2<Matrix<Church, M, N>, Vector<Church, N>, Vector<Church, M>>
+        => binary(|matrix: [[u64; N]; M], vector: [u64; N]| {
+            try_map(matrix, |row| church_dot(&row, &vector))
+        });
+
+    /// A matrix of binary numerals times a vector of them.
+    binary_apply[M = 2, N = 3] = "binary_matrix_apply":
+        Function2<Matrix<Binary, M, N>, Vector<Binary, N>, Vector<Binary, M>>
+        => binary(|matrix: [[Natural; N]; M], vector: [Natural; N]| {
+            matrix.map(|row| binary_dot(&row, &vector))
+        });
+
+    /// The product of two matrices of Church numerals.
+    church_multiply[M = 2, K = 3, N = 2] = "church_matrix_multiply":
+        Function2<Matrix<Church, M, K>, Matrix<Church, K, N>, Matrix<Church, M, N>>
+        => binary(|left: [[u64; K]; M], right: [[u64; N]; K]| {
+            let columns = transposed(&right);
+            try_map(left, |row| try_map(columns, |column| church_dot(&row, &column)))
+        });
+
+    /// The product of two matrices of binary numerals.
+    binary_multiply[M = 2, K = 3, N = 2] = "binary_matrix_multiply":
+        Function2<Matrix<Binary, M, K>, Matrix<Binary, K, N>, Matrix<Binary, M, N>>
+        => binary(|left: [[Natural; K]; M], right: [[Natural; N]; K]| {
+            let columns = transposed(&right);
+            left.map(|row| columns.clone().map(|column| binary_dot(&row, &column)))
+        });
+}
+
+/// The columns of a matrix as rows.
+fn transposed<T: Clone, const M: usize, const N: usize>(matrix: &[[T; N]; M]) -> [[T; M]; N] {
+    std::array::from_fn(|column| std::array::from_fn(|row| matrix[row][column].clone()))
+}
+
+/// The dot product made with native operations, added up from the right.
+fn dot<A: TermType, const N: usize>(
+    add: &NativeFunction<A, Function<A, A>>,
+    multiply: &NativeFunction<A, Function<A, A>>,
+    zero: &A::Value,
+    left: [A::Value; N],
+    right: [A::Value; N],
+) -> Result<A::Value, ReferenceOverflow> {
+    left.into_iter()
+        .zip(right)
+        .rev()
+        .try_fold(zero.clone(), |sum, (x, y)| add(multiply(x)?(y)?)?(sum))
+}
+
+/// The dot product of Church numerals, or an overflow of `u64`.
+fn church_dot<const N: usize>(left: &[u64; N], right: &[u64; N]) -> Result<u64, ReferenceOverflow> {
+    let sum =
+        left.iter().zip(right).try_fold(0_u64, |sum, (x, y)| x.checked_mul(*y)?.checked_add(sum));
+    sum.into_reference()
+}
+
+/// The dot product of binary numerals.
+fn binary_dot<const N: usize>(left: &[Natural; N], right: &[Natural; N]) -> Natural {
+    left.iter().zip(right).map(|(x, y)| x * y).sum()
+}

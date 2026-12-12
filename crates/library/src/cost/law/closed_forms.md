@@ -71,6 +71,31 @@ Measured on the machine with closed subterms shared, and garbage collected from 
 | `index x (k - 1)` | ones(k) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
 | `index x (k - 1)` | alternating(k) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
 | `index x (k - 1)` | random(k, seed 1) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
+| `vector_dot_with same same true x x` | ones(k) | 2 to 24 | 24k + 10 | 53k + 28 | 7k + 6 |
+| `vector_dot_with same same true x x` | alternating(k) | 2 to 24 | 24k + 10 | 53k + 28 | 7k + 6 |
+| `vector_dot_with same same true x x` | random(k, seed 1) | 2 to 24 | 24k + 10 | 53k + 28 | 7k + 6 |
+| `vector_argmax_with before x` | ones(k) | 2 to 24 | 16k + 1 | 34k + 7 | 4k |
+| `binary_vector_dot x x (2 entries)` | ones(k) | 2 to 16 | 28k² + 66k + 58 | 58k² + 153k + 139 | 6k² + 13k + 25 |
+| `binary_vector_argmax x (4 entries)` | ones(k) | 2 to 16 | 35k + 99 | 71k + 219 | 4k + 25 |
+| `binary_vector_argmax x (4 entries)` | alternating(k) | 2 to 16 | 35k + 99 | - | 4k + 25 |
+| `binary_vector_argmax x (4 entries)` | random(k, seed 1) | 2 to 16 | 35k + 99 | - | 4k + 25 |
+| `matrix_transpose x` | ones(k) | 2 to 12 | 14k² + 12k + 7 | 34k² + 31k + 23 | 2k² + 5k + 5 |
+| `matrix_transpose x` | alternating(k) | 2 to 12 | 14k² + 12k + 7 | 34k² + 31k + 25 | 2k² + 5k + 5 |
+| `matrix_transpose x` | random(k, seed 1) | 2 to 12 | 14k² + 12k + 7 | 34k² + 31k + 25 | 2k² + 5k + 5 |
+| `matrix_map not x` | ones(k) | 2 to 12 | 11k² + 13k + 10 | 30k² + 35k + 27 | 2k² + 3k + 5 |
+| `matrix_map not x` | alternating(k) | 2 to 12 | 11k² + 13k + 10 | 30k² + 35k + 27 | 2k² + 3k + 5 |
+| `matrix_map not x` | random(k, seed 1) | 2 to 12 | 11k² + 13k + 10 | 30k² + 35k + 27 | 2k² + 3k + 5 |
+| `matrix_zip_with same x x` | ones(k) | 2 to 12 | 19k² + 19k + 12 | 47k² + 47k + 32 | 4k² + 3k + 6 |
+| `matrix_zip_with same x x` | alternating(k) | 2 to 12 | 19k² + 19k + 12 | 47k² + 47k + 32 | 4k² + 3k + 6 |
+| `matrix_zip_with same x x` | random(k, seed 1) | 2 to 12 | 19k² + 19k + 12 | 47k² + 47k + 32 | 4k² + 3k + 6 |
+| `matrix_apply_with same same true x v` | ones(k) | 2 to 12 | 22k² + 17k + 19 | 48k² + 44k + 48 | 6k² + 4k + 9 |
+| `matrix_apply_with same same true x v` | alternating(k) | 2 to 12 | 22k² + 17k + 19 | 48k² + 44k + 48 | 6k² + 4k + 9 |
+| `matrix_apply_with same same true x v` | random(k, seed 1) | 2 to 12 | 22k² + 17k + 19 | 48k² + 44k + 48 | 6k² + 4k + 9 |
+| `matrix_multiply_with same same true x x` | ones(k) | 2 to 9 | 22k³ + 25k² + 28k + 26 | 48k³ + 60k² + 69k + 66 | 6k³ + 4k² + 9k + 13 |
+| `matrix_multiply_with same same true x x` | alternating(k) | 2 to 9 | 22k³ + 25k² + 28k + 26 | 48k³ + 60k² + 69k + 66 | 6k³ + 4k² + 9k + 13 |
+| `matrix_multiply_with same same true x x` | random(k, seed 1) | 2 to 9 | 22k³ + 25k² + 28k + 26 | 48k³ + 60k² + 69k + 66 | 6k³ + 4k² + 9k + 13 |
+| `binary_matrix_apply x v (2 × 2)` | ones(k) | 2 to 16 | 56k² + 126k + 129 | 116k² + 291k + 306 | 12k² + 23k + 43 |
+| `binary_matrix_multiply x x (2 × 2)` | ones(k) | 2 to 16 | 112k² + 246k + 322 | 232k² + 567k + 752 | 24k² + 43k + 91 |
 | `integer_add x x` | ones(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 |
 | `integer_add x x` | power(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 |
 | `integer_add x x` | alternating(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 |

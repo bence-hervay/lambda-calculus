@@ -21,6 +21,8 @@
 //! |               | [`optional`](data::optional)      | [`Optionals`]      | values that may be missing               |
 //! |               | [`list`](data::list)              | [`Lists`]          | Scott lists, maps, folds and sums        |
 //! |               | [`tuple`](data::tuple)            | [`Tuples`]         | tuples of `N` fields; generated, loaded on request |
+//! |               | [`vector`](data::vector)          | [`Vectors`]        | lists of a typed length: map, zip, sum, dot product, argmax |
+//! |               | [`matrix`](data::matrix)          | [`Matrices`]       | vectors of rows: transposition, rows, products |
 //! | [`composite`] | [`numeric`](composite::numeric)   | [`Composites`]     | factorial and dot product in both numeral systems |
 //! | [`integer`]   | [`signed`](integer::signed)       | [`SignedIntegers`] | integers in sign and magnitude           |
 //! | [`control`]   | [`force`](control::force)         | [`Forces`]         | evaluating a value before going on       |
@@ -107,9 +109,11 @@ pub use self::control::force::Forces;
 pub use self::control::iteration::Loops;
 pub use self::data::DataFamily;
 pub use self::data::list::Lists;
+pub use self::data::matrix::Matrices;
 pub use self::data::optional::Optionals;
 pub use self::data::pair::Pairs;
 pub use self::data::tuple::{FieldMap, FieldSetter, NoSuchField, Tuples};
+pub use self::data::vector::Vectors;
 pub use self::family::ComponentFamily;
 #[doc(hidden)]
 pub use self::group::expansion;

@@ -4,11 +4,18 @@
 //! names (`pair`, `some`, `cons`, `map`). [`mod@tuple`] is a generated group:
 //! its definitions depend on the number of fields, so they are written by
 //! a function instead of standing in a file.
+//!
+//! [`vector`] and [`matrix`] give lists the types of vectors and matrices,
+//! whose lengths are part of the type, and the operations on numbers they
+//! are made for; their names are prefixed (`vector_dot_with`,
+//! `binary_matrix_multiply`).
 
 pub mod list;
+pub mod matrix;
 pub mod optional;
 pub mod pair;
 pub mod tuple;
+pub mod vector;
 
 crate::component_family! {
     /// The groups of the data family that are loaded with the standard
@@ -21,5 +28,9 @@ crate::component_family! {
         optional: optional::Optionals,
         /// Scott lists.
         list: list::Lists,
+        /// Lists of a length that is part of their type.
+        vector: vector::Vectors,
+        /// Vectors of rows.
+        matrix: matrix::Matrices,
     }
 }

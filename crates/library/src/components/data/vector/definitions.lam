@@ -1,0 +1,40 @@
+-- Vectors: lists whose length is part of their type. A vector is the list
+-- of its entries, so what only walks the entries is the list's own term
+-- under a type that keeps the length. What combines the entries takes the
+-- operations on them as arguments, which serve every kind of number.
+
+vector_map      = map
+vector_zip_with = zip_with
+
+-- vector_sum_with add zero [a, b, c] = add a (add b (add c zero)).
+vector_sum_with = fold
+
+-- The dot product: add (multiply x1 y1) (add (multiply x2 y2) (… zero)),
+-- as long as the shorter vector. The loop is closed over the operations
+-- instead of handing them on at every step, so that a product bound once
+-- is unfolded once for every vector it is applied to.
+vector_dot_with = λadd multiply zero. fix (λself a b.
+    a zero (λx r.
+    b zero (λy s.
+    add (multiply x y) (self r s))))
+
+-- The rest of an argmax: the best entry so far, its position, the position
+-- of the next entry and the entries left. Positions are counted lazily, so
+-- only the successors up to the position returned are computed.
+_vector_argmax = λless. fix (λself best best_position position l.
+    l best_position (λh t.
+    (less best h
+        (self h position)
+        (self best best_position))
+    (binary_successor position) t))
+
+-- The position of the greatest entry, counted from zero, as a binary
+-- numeral: the first of several, and zero for no entries. `less a b` says
+-- whether a is less than b.
+vector_argmax_with = λless. (λfrom l. l binary_zero (λh t. from h binary_zero binary_one t))
+    (_vector_argmax less)
+
+church_vector_dot    = vector_dot_with church_add church_multiply church_zero
+binary_vector_dot    = vector_dot_with binary_add binary_multiply binary_zero
+church_vector_argmax = vector_argmax_with church_less
+binary_vector_argmax = vector_argmax_with binary_less

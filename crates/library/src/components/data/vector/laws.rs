@@ -1,0 +1,224 @@
+//! How the costs of vector operations grow with the length and with the
+//! size of the entries.
+//!
+//! Against the length, the entries are booleans, the bits of an input, and
+//! the operations on them cost a fixed number of beta-steps whatever they
+//! are given ([`same`], [`before`]), so that what grows is the walk.
+//! Against the size of the entries, the length is fixed and the entries
+//! are binary numerals of the input's size.
+
+use lambda_term::{Index, TermId, TermStore};
+
+use super::Vectors;
+use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Workload};
+use crate::encoding::Encoding;
+use crate::library::Library;
+use crate::number::Natural;
+use crate::typed::number::Binary;
+use crate::typed::{Boolean, Function2, List, Typed};
+
+/// Patterns of entries, every one of which costs the same where the
+/// operations do.
+pub(in crate::components::data) const ANY_ENTRIES: [Pattern; 3] =
+    [Pattern::Ones, Pattern::Alternating, Pattern::Random(Seed(1))];
+
+/// Boolean equality, `λx y. x (y true false) (y false true)`: an operation
+/// that looks at both its arguments and costs six beta-steps, whatever
+/// they are. It stands for an addition and a multiplication where only the
+/// walk around them is measured.
+pub(in crate::components::data) fn same(
+    store: &mut TermStore,
+) -> Typed<Function2<Boolean, Boolean, Boolean>> {
+    let truth = Boolean::encode(&true, store).term();
+    let falsity = Boolean::encode(&false, store).term();
+    let x = store.var(Index::new(1));
+    let y = store.var(Index::ZERO);
+    let mut chosen = |first: TermId, second: TermId| {
+        let partial = store.app(y, first);
+        store.app(partial, second)
+    };
+    let when_true = chosen(truth, falsity);
+    let when_false = chosen(falsity, truth);
+    let partial = store.app(x, when_true);
+    let body = store.app(partial, when_false);
+    let inner = store.abs(body);
+    Typed::assume(store.abs(inner))
+}
+
+/// A closed operation of two arguments made three beta-steps dearer each
+/// time it is applied: `λx y. (λr. r) (operation x y)`. Measured against
+/// the operation itself in one place, it counts how often the operation in
+/// that place is applied.
+#[cfg(test)]
+pub(in crate::components::data) fn dearer(store: &mut TermStore, operation: TermId) -> TermId {
+    let x = store.var(Index::new(1));
+    let y = store.var(Index::ZERO);
+    let partial = store.app(operation, x);
+    let applied = store.app(partial, y);
+    let variable = store.var(Index::ZERO);
+    let identity = store.abs(variable);
+    let body = store.app(identity, applied);
+    let inner = store.abs(body);
+    store.abs(inner)
+}
+
+/// Whether one boolean is less than another, `λx y. x false y`: four
+/// beta-steps, whatever they are.
+pub(in crate::components::data) fn before(
+    store: &mut TermStore,
+) -> Typed<Function2<Boolean, Boolean, Boolean>> {
+    let falsity = Boolean::encode(&false, store).term();
+    let x = store.var(Index::new(1));
+    let y = store.var(Index::ZERO);
+    let partial = store.app(x, falsity);
+    let body = store.app(partial, y);
+    let inner = store.abs(body);
+    Typed::assume(store.abs(inner))
+}
+
+/// The bits of an input as a vector of booleans, of the input's length.
+pub(in crate::components::data) fn booleans(library: &mut Library, input: Input) -> TermId {
+    <List<Boolean>>::encode(&input.bits(), library.store_mut()).term()
+}
+
+/// The two numbers of an input of the laws against the size of the
+/// entries: the input, and the input with its bits turned round (and its
+/// top bit set, so that it has as many).
+pub(in crate::components::data) fn two_numbers(input: Input) -> [Natural; 2] {
+    let mut turned = input.bits();
+    turned.reverse();
+    if let Some(top) = turned.last_mut() {
+        *top = true;
+    }
+    [input.natural(), Natural::from_bits(turned)]
+}
+
+/// A vector of binary numerals of the input's size: the [two
+/// numbers](two_numbers) of the input by turns, `entries` of them.
+pub(in crate::components::data) fn numerals(
+    library: &mut Library,
+    input: Input,
+    entries: usize,
+) -> TermId {
+    let numbers = two_numbers(input);
+    let entries: Vec<Natural> = numbers.iter().cycle().take(entries).cloned().collect();
+    <List<Binary>>::encode(&entries, library.store_mut()).term()
+}
+
+/// Negation, `λp. p false true`: three beta-steps, whatever it is given.
+pub(in crate::components::data) fn negation(store: &mut TermStore) -> TermId {
+    let truth = Boolean::encode(&true, store).term();
+    let falsity = Boolean::encode(&false, store).term();
+    let p = store.var(Index::ZERO);
+    let partial = store.app(p, falsity);
+    let body = store.app(partial, truth);
+    store.abs(body)
+}
+
+/// The laws of the group.
+pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
+    // The lengths are the inputs', so the handles are used as bare terms
+    // and the lengths of their types are placeholders.
+    let dot_with = vectors.dot_with::<Boolean, 0>().term().term();
+    let argmax_with = vectors.argmax_with::<Boolean, 0>().term().term();
+    let binary_dot = vectors.binary_dot::<0>().term().term();
+    let binary_argmax = vectors.binary_argmax::<0>().term().term();
+    vec![
+        // Twelve steps of walk an entry, and the two operations.
+        Growth {
+            name: "vector_dot_with same same true x x".into(),
+            workload: Workload::new(move |library, input| {
+                let vector = booleans(library, input);
+                let store = library.store_mut();
+                let same = same(store).term();
+                let truth = Boolean::encode(&true, store).term();
+                applied(store, dot_with, &[same, same, truth, vector, vector])
+            }),
+            patterns: ANY_ENTRIES.to_vec(),
+            sizes: 2..=24,
+            shape: Shape::Polynomial { degree: 1, leading: 18..=30 },
+        },
+        // All ones: the first entry is the greatest and no position is
+        // ever computed.
+        Growth {
+            name: "vector_argmax_with before x".into(),
+            workload: Workload::new(move |library, input| {
+                let vector = booleans(library, input);
+                let store = library.store_mut();
+                let before = before(store).term();
+                applied(store, argmax_with, &[before, vector])
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 2..=24,
+            shape: Shape::Polynomial { degree: 1, leading: 12..=20 },
+        },
+        // A power of two: the greatest entry is the last, and every
+        // position up to it is computed, with the carries of a binary
+        // successor: from 21k to 26k beta-steps from k = 4 on, 28k to 30k
+        // on the machine that shares no closed subterm.
+        Growth {
+            name: "vector_argmax_with before x".into(),
+            workload: Workload::new(move |library, input| {
+                let vector = booleans(library, input);
+                let store = library.store_mut();
+                let before = before(store).term();
+                applied(store, argmax_with, &[before, vector])
+            }),
+            patterns: vec![Pattern::Power],
+            sizes: 4..=24,
+            shape: Shape::Bounded { degree: 1, leading: 19..=31 },
+        },
+        // Any other entries cost between the two.
+        Growth {
+            name: "vector_argmax_with before x".into(),
+            workload: Workload::new(move |library, input| {
+                let vector = booleans(library, input);
+                let store = library.store_mut();
+                let before = before(store).term();
+                applied(store, argmax_with, &[before, vector])
+            }),
+            patterns: vec![
+                Pattern::Alternating,
+                Pattern::Random(Seed(1)),
+                Pattern::Random(Seed(2)),
+            ],
+            sizes: 2..=24,
+            shape: Shape::Between { lowest: Pattern::Ones, highest: Pattern::Power },
+        },
+        // Two entries of k bits: two multiplications of k-bit numbers and
+        // the sum of their products. With more entries the carries of the
+        // sums of all ones follow no polynomial. The machine that shares
+        // no closed subterm takes 32k².
+        Growth {
+            name: "binary_vector_dot x x (2 entries)".into(),
+            workload: Workload::new(move |library, input| {
+                let vector = numerals(library, input, 2);
+                applied(library.store_mut(), binary_dot, &[vector, vector])
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 2..=16,
+            shape: Shape::Polynomial { degree: 2, leading: 21..=35 },
+        },
+        // Three comparisons of k-bit numbers. The machine that shares no
+        // closed subterm takes 39k.
+        Growth {
+            name: "binary_vector_argmax x (4 entries)".into(),
+            workload: Workload::new(move |library, input| {
+                let vector = numerals(library, input, 4);
+                applied(library.store_mut(), binary_argmax, &[vector])
+            }),
+            patterns: ANY_ENTRIES.to_vec(),
+            sizes: 2..=16,
+            shape: Shape::Polynomial { degree: 1, leading: 27..=44 },
+        },
+    ]
+}
+
+/// A term applied to arguments, one after the other.
+pub(in crate::components::data) fn applied(
+    store: &mut TermStore,
+    function: TermId,
+    arguments: &[TermId],
+) -> TermId {
+    arguments.iter().fold(function, |term, &argument| store.app(term, argument))
+}
