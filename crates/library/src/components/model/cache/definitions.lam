@@ -14,9 +14,11 @@ model_cache_push = λcache key value.
     _model_cache_force key (_model_cache_force value (cache (λkeys values.
         pair (append keys (cons key nil)) (append values (cons value nil)))))
 
--- The product of a matrix with one vector at a step: the plain one, which
--- reads the rows and keeps nothing, as a step meets every matrix once.
-_model_cache_product = integer_matrix_apply_plain
+-- The product of a matrix with one vector at a step: the accumulator's,
+-- whose rows and prepared vector pay even for one vector on a matrix of
+-- eight rows or more, made afresh at every step and let go with it, as a
+-- step meets every matrix once.
+_model_cache_product = integer_matrix_apply
 _model_cache_project = λs m x. map (fixed_rescale_rounded s) (_model_cache_product m x)
 
 -- What a query receives from a cache: the exact dot products of the query

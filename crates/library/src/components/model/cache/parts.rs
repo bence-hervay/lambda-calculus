@@ -168,15 +168,15 @@ struct Values {
 /// The sources of the stages, each a function of what it reads.
 const EMBED: &str = "λtable row token. fixed_vector_add \
     (trie_get token (trie_from_rows (map (λx. integer_zero) row) table)) row";
-const PROJECT: &str = "λs m x. map (fixed_rescale_rounded s) (integer_matrix_apply_plain m x)";
-const SCORES: &str = "λcache q. cache (λkeys values. integer_matrix_apply_plain keys q)";
+const PROJECT: &str = "λs m x. map (fixed_rescale_rounded s) (integer_matrix_apply m x)";
+const SCORES: &str = "λcache q. cache (λkeys values. integer_matrix_apply keys q)";
 const SELECT: &str = "λselect s scores cache. cache (λkeys values. select s scores values)";
 const MIX: &str = "λs x o. fixed_vector_add x (map (fixed_rescale_rounded s) o)";
 const LINEAR: &str = "λs m b x. fixed_vector_add \
-    (map (fixed_rescale_rounded s) (integer_matrix_apply_plain m x)) b";
+    (map (fixed_rescale_rounded s) (integer_matrix_apply m x)) b";
 const RECTIFY: &str = "map fixed_positive_part";
-const CHOOSE: &str = "λu y. integer_vector_argmax (integer_matrix_apply_plain u y)";
-const PRODUCT: &str = "integer_matrix_apply_plain";
+const CHOOSE: &str = "λu y. integer_vector_argmax (integer_matrix_apply u y)";
+const PRODUCT: &str = "integer_matrix_apply";
 const ADD: &str = "fixed_vector_add";
 
 /// A vector as a list of entries.

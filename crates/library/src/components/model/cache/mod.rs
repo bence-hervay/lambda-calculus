@@ -36,11 +36,13 @@
 //! test checks on every prompt of the demonstrations; the reference is
 //! that generation with its steps cut there.
 //!
-//! Every product at a step is the plain one
-//! ([`integer_matrix_apply_plain`](crate::Matrices::integer_apply_plain)),
-//! which reads the rows of a matrix and keeps nothing: a step meets every
-//! matrix once, so there is nothing for compiled rows to be kept for, and
-//! a model holds only its caches from one step to the next.
+//! Every product at a step, of a matrix of weights or of the keys kept, is
+//! the [accumulator](crate::components::integer::accumulator)'s
+//! ([`integer_matrix_apply`](crate::Matrices::integer_apply)), made for
+//! the one vector it meets: on a matrix of eight rows or more its compiled
+//! rows and prepared vector cost about two thirds of the plain product
+//! even once. A step meets every matrix once, so nothing is kept for the
+//! next, and a model holds only its caches from one step to the next.
 //!
 //! # Where the time goes
 //!
@@ -57,7 +59,7 @@
 //! window again, is of degree three. A step of one head is linear in the
 //! positions kept, and what a generation keeps alive is linear in the
 //! positions it has read. Four query heads that share their key and value
-//! cost about three quarters of the same heads apart, each with a copy.
+//! cost about four fifths of the same heads apart, each with a copy.
 
 mod laws;
 pub(in crate::components::model) mod native;

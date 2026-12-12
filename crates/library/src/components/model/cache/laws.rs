@@ -189,19 +189,21 @@ pub(super) fn laws(_caches: &Caches) -> Vec<Law> {
     vec![
         // The key, the value and the query, the head's output and the two
         // layers of the feed-forward layer are n² products each, and the n
-        // scores n products: from 1 676n² to 1 908n², and to 2 086n² on the
-        // machine that shares no closed subterm. The same step without the
-        // cache reads the whole window again, and is of degree three.
+        // scores n products, whose rows the accumulator compiles: from
+        // 918n² to 1 064n², and to 1 149n² on the machine that shares no
+        // closed subterm, stated from a width of 12, where what falls with
+        // n has settled. The same step without the cache reads the whole
+        // window again, and is of degree three.
         Law::Growth(growth(
             "model_block_step_with model_select_hard s (dense block, width n, 4 bits) (cache of n) x",
             Workload::new(block_at_full_window),
-            8..=16,
-            Shape::Bounded { degree: 2, leading: 1_300..=2_500 },
+            12..=16,
+            Shape::Bounded { degree: 2, leading: 700..=1_300 },
         )),
         // A position kept costs its score, two products, its part of the
         // rule and its cell in the new cache; the key, the value, the query
         // and the head's output are sixteen products whatever n is: from
-        // 455n to 539n, and to 596n on the machine that shares no closed
+        // 462n to 492n, and to 544n on the machine that shares no closed
         // subterm.
         Law::Growth(growth(
             "model_attention_step_with model_select_hard s (one head of width 2) (cache of n) x",
@@ -212,7 +214,7 @@ pub(super) fn laws(_caches: &Caches) -> Vec<Law> {
         // The strict loop evaluates every cache before the next step reads
         // it, so a generation keeps the keys and the values of the positions
         // read and their window, and a step's work goes when the step does:
-        // from 79n to 89n from n = 32 to 48, and from 69n to 79n on the
+        // from 94n to 112n from n = 32 to 48, and from 83n to 98n on the
         // machine that shares no closed subterm.
         Law::Growth(Growth {
             unit: Unit::PeakSurvivors,
@@ -221,11 +223,11 @@ pub(super) fn laws(_caches: &Caches) -> Vec<Law> {
                 "model_generate_cached_with model_select_hard s (dense, width 2, n + 1 positions) n (0), at its peak",
                 Workload::new(long_generation),
                 32..=48,
-                Shape::Bounded { degree: 1, leading: 52..=103 },
+                Shape::Bounded { degree: 1, leading: 62..=120 },
             )
         }),
         // Apart, the heads compute the key and the value four times and push
-        // them onto four copies of the cache: 130 hundredths of the group's
+        // them onto four copies of the cache: 127 hundredths of the group's
         // work on both machines.
         Law::Sharing(SharingPair {
             rule: "query heads that share a key and a value compute them once a step".into(),
