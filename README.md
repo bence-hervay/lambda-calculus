@@ -202,12 +202,25 @@ Each depends only on the ones above it.
 The crates are documented in their sources; `cargo doc --workspace --no-deps
 --open` builds the reference.
 
-The component library holds closed lambda terms with types: booleans, pairs,
-optionals, lists, Church numerals, binary numerals, integers, and what
-computes with them. Each component is defined in a `.lam` file next to a native reference it
-is tested against, and its cost in beta-steps can be measured, which is how
-the library shows that binary arithmetic takes time in the length of a number
-where Church arithmetic takes time in its value.
+The component library holds closed lambda terms with types, in families:
+
+| family      | what it holds                                                              |
+|-------------|----------------------------------------------------------------------------|
+| `logic`     | booleans and three-way comparisons                                         |
+| `recursion` | fixed points                                                               |
+| `natural`   | Church numerals; binary numerals with add, subtract, multiply, divide, power, gcd, shifts and bitwise operations |
+| `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts |
+| `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product |
+| `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict |
+
+Each component is defined in a `.lam` file next to a native reference it is
+tested against, and its cost is stated as a law that the tests hold: adding
+two binary numerals of `k` bits takes `16k + 18` beta-steps, multiplying them
+`14k² + 20k + 7` at worst, a `while` loop 2 beta-steps a round over its body,
+and the product of two `n × n` matrices `10n³ + 25n² + 28n + 26` beta-steps
+besides its `n³` multiplications and additions. That is how the library shows
+that binary arithmetic takes time in the length of a number where Church
+arithmetic takes time in its value.
 
 ## Benchmarks
 
