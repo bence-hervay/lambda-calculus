@@ -58,6 +58,16 @@
 //! multiplication that does nothing until it has both numbers would gain
 //! nothing for those steps.
 //!
+//! What a compiled row costs in memory decides against it for a large
+//! matrix: kept, the multipliers hold more than ten objects of the heap an
+//! entry, several times what the entry takes in the term, and a matrix of
+//! many millions of entries cannot keep them. `integer_matrix_apply_plain`
+//! is the plain form of the integers: it reads every row again for every
+//! vector, uses it and lets it go, so that what is alive at once grows
+//! with the rows and the columns and not with the entries. The laws state
+//! both: the peak of the plain product, and a sharing pair of how much
+//! more the compiled one holds when it is kept for a second vector.
+//!
 //! What lost: turning the entries into a matrix of multipliers and taking
 //! the dot product of a row of them with the vector costs about twelve
 //! steps an entry more than the plain form when applied once. A pass of
@@ -260,6 +270,15 @@ component_group! {
             left.map(|row| {
                 columns.clone().map(|column| integer_dot(&row, &column).shift_right_rounded(scale))
             })
+        });
+
+    /// A matrix of signed integers times a vector of them in the plain
+    /// form, which reads every row again for every vector and keeps
+    /// nothing: for a matrix too large to keep compiled (see the module).
+    integer_apply_plain[M = 2, N = 3] = "integer_matrix_apply_plain":
+        Function2<Matrix<Signed, M, N>, Vector<Signed, N>, Vector<Signed, M>>
+        => binary(|matrix: [[Integer; N]; M], vector: [Integer; N]| {
+            matrix.map(|row| integer_dot(&row, &vector))
         });
 }
 

@@ -2,11 +2,12 @@
 
 use proptest::prelude::*;
 
-use super::laws::square;
+use super::laws::{COLLECTING, kept_for_two, square};
 use crate::StandardLibrary;
 use crate::components::data::vector::laws::{applied, booleans, dearer, same};
 use crate::components::data::vector::tests::beta_steps;
-use crate::cost::law::{Input, Pattern};
+use crate::cost::law::{Input, Pattern, Seed};
+use crate::cost::{MeasureOptions, measure_with};
 use crate::encoding::Encoding;
 use crate::library::{EvaluateError, Library};
 use crate::number::{Integer, Natural};
@@ -345,4 +346,21 @@ fn a_fixed_matrix_product_costs_the_integer_one_and_a_rescale_of_every_entry() {
             .all(|[apply, multiply]| (0..=32).contains(apply) && (0..=64).contains(multiply)),
         "{extras:?}"
     );
+}
+
+#[test]
+fn a_product_kept_for_a_second_vector_holds_more_than_ten_objects_an_entry() {
+    // The compiled rows of `integer_matrix_apply m`, kept between two
+    // vectors, against the plain product, which holds a few dozen objects a
+    // row and nothing for the entries.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let size = 16;
+    let input = Input { size, pattern: Pattern::Random(Seed(1)) };
+    let options = MeasureOptions { machine: COLLECTING, ..MeasureOptions::MACHINE_ONLY };
+    let [compiled, plain] = ["integer_matrix_apply", "integer_matrix_apply_plain"].map(|product| {
+        let term = kept_for_two(product).term(&mut library, input);
+        let measured = measure_with(library.store(), term, FUEL, options).expect("it terminates");
+        u64::try_from(measured.machine.peak_survivors).unwrap_or(u64::MAX)
+    });
+    assert!(plain < 100 * size && compiled - plain > 10 * size * size, "{compiled} and {plain}");
 }

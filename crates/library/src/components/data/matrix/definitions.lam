@@ -72,3 +72,11 @@ integer_matrix_multiply = λa b. matrix_transpose (map (accumulator_rows a) (mat
 -- the integers' does.
 fixed_matrix_apply    = λs m. (λapply v. map (fixed_rescale_rounded s) (apply v)) (integer_matrix_apply m)
 fixed_matrix_multiply = λs a b. matrix_map (fixed_rescale_rounded s) (integer_matrix_multiply a b)
+
+-- The integers' product with a vector in the plain form: every row is read
+-- again for every vector and nothing is kept, so that what is alive at
+-- once grows with the rows and the columns and not with the entries. It
+-- is the product for a matrix too large for its compiled rows to be kept:
+-- those hold more than ten objects of the heap an entry, while it is
+-- applied to a vector and as long as it is kept for the next.
+integer_matrix_apply_plain = matrix_apply_with integer_add integer_multiply integer_zero

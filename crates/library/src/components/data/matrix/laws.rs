@@ -9,7 +9,7 @@
 //! vector). Against the size of the entries, the matrices are `2 × 2` and
 //! the entries binary numerals of the input's size.
 
-use lambda_reduce::MachineOptions;
+use lambda_reduce::{CollectionPolicy, MachineOptions};
 
 use lambda_term::TermId;
 
@@ -17,9 +17,10 @@ use super::Matrices;
 use crate::components::data::vector::laws::{
     ANY_ENTRIES, applied, booleans, integers, negation, numerals, same, signed_pair, two_numbers,
 };
-use crate::cost::law::{Growth, Input, Law, Pattern, Shape, SharingPair, Unit, Workload};
+use crate::cost::law::{Growth, Input, Law, Pattern, Seed, Shape, SharingPair, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
+use crate::number::{Integer, Natural};
 use crate::typed::number::Binary;
 use crate::typed::{Boolean, Church, List, Signed};
 
@@ -48,12 +49,113 @@ fn square_of_integers(library: &mut Library, input: Input) -> TermId {
     <List<List<Signed>>>::encode(&rows, library.store_mut()).term()
 }
 
-/// The laws of the group: how its costs grow, and the rule its product is
-/// written by.
+/// The bits of the entries of the matrices whose memory the laws state,
+/// as the weights of the dense models have.
+const ENTRY_BITS: usize = 4;
+
+/// The bits of the entries of the vectors they are applied to.
+const VECTOR_BITS: usize = 8;
+
+/// `count` signed integers of `bits` bits drawn from the input's pattern:
+/// a sign, then the bits below a top bit that is always one, so that every
+/// magnitude lies between a half and one at the scale of its bits.
+fn signed_entries(input: Input, offset: u64, count: usize, bits: usize) -> Vec<Integer> {
+    let drawn = input.pattern.bits(offset + (count * bits) as u64);
+    drawn[offset as usize..]
+        .chunks(bits)
+        .map(|slot| {
+            let below = slot[1..].iter().copied();
+            let magnitude = Integer::from(Natural::from_bits(below.chain([true])));
+            if slot[0] { -magnitude } else { magnitude }
+        })
+        .collect()
+}
+
+/// The `n × n` matrix of signed entries of [`ENTRY_BITS`] bits of an
+/// input of size `n`, row by row.
+fn signed_square(library: &mut Library, input: Input) -> TermId {
+    let side = usize::try_from(input.size).unwrap_or(usize::MAX);
+    let entries = signed_entries(input, 0, side * side, ENTRY_BITS);
+    let rows: Vec<Vec<Integer>> = entries.chunks(side.max(1)).map(<[Integer]>::to_vec).collect();
+    <List<List<Signed>>>::encode(&rows, library.store_mut()).term()
+}
+
+/// The `which`-th vector of `n` signed entries of [`VECTOR_BITS`] bits of
+/// an input of size `n`, drawn after the entries of the matrix.
+fn signed_vector(library: &mut Library, input: Input, which: u64) -> TermId {
+    let side = usize::try_from(input.size).unwrap_or(usize::MAX);
+    let offset =
+        input.size * input.size * ENTRY_BITS as u64 + which * input.size * VECTOR_BITS as u64;
+    let entries = signed_entries(input, offset, side, VECTOR_BITS);
+    <List<Signed>>::encode(&entries, library.store_mut()).term()
+}
+
+/// The machine that collects whenever its heap has doubled, which the laws
+/// of memory are stated on.
+pub(super) const COLLECTING: MachineOptions =
+    MachineOptions { collection: CollectionPolicy::STRESS, ..MachineOptions::DEFAULT };
+
+/// `product m v w`, the product of the `n × n` matrix of the input with two
+/// vectors, kept between them: `(λf. cons (f v) (cons (f w) nil)) (product m)`.
+pub(super) fn kept_for_two(product: &'static str) -> Workload {
+    Workload::new(move |library: &mut Library, input: Input| {
+        let source = format!("λm v w. (λf. cons (f v) (cons (f w) nil)) ({product} m)");
+        let function = library.parse(&source).expect("the data family is defined");
+        let matrix = signed_square(library, input);
+        let first = signed_vector(library, input, 0);
+        let second = signed_vector(library, input, 1);
+        applied(library.store_mut(), function, &[matrix, first, second])
+    })
+}
+
+/// The rule a product of many entries is written by: its compiled rows,
+/// kept for a second vector, hold several times what reading the rows
+/// again for every vector holds at once: at `n = 16`, 597 hundredths of it
+/// (642 on the machine that shares no closed subterm), and the gap grows
+/// with `n`, as the one holds about twenty objects an entry and the other
+/// some fifty a row.
+fn read_again() -> SharingPair {
+    SharingPair {
+        rule: "a matrix of many entries is read again for every vector: \
+               its compiled rows, kept, hold objects for every entry"
+            .into(),
+        unshared: kept_for_two("integer_matrix_apply"),
+        shared: kept_for_two("integer_matrix_apply_plain"),
+        input: Input { size: 16, pattern: Pattern::Random(Seed(1)) },
+        unit: Unit::PeakSurvivors,
+        machine: COLLECTING,
+        at_least_percent: 450,
+    }
+}
+
+/// The laws of the group: how its costs grow, and the rules its products
+/// are written by.
 pub(super) fn laws(matrices: &Matrices) -> Vec<Law> {
     let mut laws: Vec<Law> = growth(matrices).into_iter().map(Law::from).collect();
     laws.push(Law::Sharing(transposed_once()));
+    laws.push(Law::Growth(plain_peak(matrices)));
+    laws.push(Law::Sharing(read_again()));
     laws
+}
+
+/// What is alive at once while the plain product reads an `n × n` matrix:
+/// a bound linear in `n`, from the rows and the columns, where the matrix
+/// has `n²` entries. From 45n to 56n from `n = 8` to 32, on both machines.
+fn plain_peak(matrices: &Matrices) -> Growth {
+    let plain = matrices.integer_apply_plain::<0, 0>().term().term();
+    Growth {
+        name: "integer_matrix_apply_plain x v (n × n of 4 bits, v of 8), at its peak".into(),
+        workload: Workload::new(move |library, input| {
+            let matrix = signed_square(library, input);
+            let vector = signed_vector(library, input, 0);
+            applied(library.store_mut(), plain, &[matrix, vector])
+        }),
+        patterns: vec![Pattern::Random(Seed(1)), Pattern::Random(Seed(2))],
+        sizes: 8..=32,
+        unit: Unit::PeakSurvivors,
+        machine: COLLECTING,
+        shape: Shape::Bounded { degree: 1, leading: 34..=66 },
+    }
 }
 
 /// The rule the product is written by: what does not depend on the row is
