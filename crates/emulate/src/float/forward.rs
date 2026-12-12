@@ -206,19 +206,23 @@ impl<'model> FloatForward<'model> {
             logits,
             gathered,
         } = &mut self.scratch;
-        steps.native(Step::Embedding, || {
+        let count = |count: usize| count as u64;
+        let (width, hidden) = (shape.width(), shape.hidden());
+        steps.native(Step::Embedding, count(width), || {
             stream.copy_from_slice(weights.embedding.row(token.index()));
         });
         for ((layer, keys), values) in
             weights.layers.iter().zip(&mut self.keys).zip(&mut self.values)
         {
-            steps.native(Step::Normalisation, || {
+            steps.native(Step::Normalisation, count(4 * width + 4), || {
                 rms_norm(stream, &layer.attention_norm, constants.norm_epsilon, normalised);
             });
             apply(steps, &layer.query, normalised, query)?;
             apply(steps, &layer.key, normalised, key)?;
             apply(steps, &layer.value, normalised, value)?;
-            steps.native(Step::Rotation, || {
+            // A pair's angle (a power, a reciprocal, a product, a cosine
+            // and a sine), four products and two sums.
+            steps.native(Step::Rotation, count(11 * (width + key_value_width) / 2), || {
                 rotate(mathematics, query, head_width, position.0, constants.rotary_base);
                 rotate(mathematics, key, head_width, position.0, constants.rotary_base);
                 keys.extend_from_slice(key);
@@ -240,7 +244,9 @@ impl<'model> FloatForward<'model> {
                     input: own,
                 };
                 steps.product(product, scores)?;
-                steps.native(Step::Softmax, || {
+                // A quotient, a comparison, a difference, an exponential, a
+                // sum and a quotient a score.
+                steps.native(Step::Softmax, count(6 * positions), || {
                     for score in scores.iter_mut() {
                         *score /= scale;
                     }
@@ -261,17 +267,19 @@ impl<'model> FloatForward<'model> {
                 steps.product(product, received)?;
             }
             apply(steps, &layer.output, attended, added)?;
-            steps.native(Step::Residual, || add(stream, added));
-            steps.native(Step::Normalisation, || {
+            steps.native(Step::Residual, count(width), || add(stream, added));
+            steps.native(Step::Normalisation, count(4 * width + 4), || {
                 rms_norm(stream, &layer.feed_forward_norm, constants.norm_epsilon, normalised);
             });
             apply(steps, &layer.gate, normalised, gate)?;
             apply(steps, &layer.up, normalised, up)?;
-            steps.native(Step::GatedUnit, || gated(mathematics, gate, up));
+            // A negation, an exponential, a sum, a quotient and two
+            // products an entry.
+            steps.native(Step::GatedUnit, count(6 * hidden), || gated(mathematics, gate, up));
             apply(steps, &layer.down, gate, added)?;
-            steps.native(Step::Residual, || add(stream, added));
+            steps.native(Step::Residual, count(width), || add(stream, added));
         }
-        steps.native(Step::Normalisation, || {
+        steps.native(Step::Normalisation, count(4 * width + 4), || {
             rms_norm(stream, &weights.final_norm, constants.norm_epsilon, normalised);
         });
         apply(steps, model.classifier(), normalised, logits)?;

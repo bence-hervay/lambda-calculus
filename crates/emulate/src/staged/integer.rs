@@ -15,25 +15,25 @@ use crate::integer::{Product, Steps};
 /// read, which is what a vector of a fixed length is a term of.
 type MatrixApply = Function2<List<List<Signed>>, List<Signed>, List<Signed>>;
 
-/// The steps of an integer pass, computed by a [`Runner`] in a store: the
-/// products of matrices and vectors as applications of
-/// `integer_matrix_apply`, every other step natively. It borrows the
-/// runner and the store for as long as it is used, a position or a run;
-/// the runner keeps what they cost.
+/// The steps of an integer pass, computed by a [`Runner`]: the products
+/// of matrices and vectors as applications of `integer_matrix_apply`, each
+/// in a store of its own, every other step natively. It borrows the runner
+/// and the library's store for as long as it is used, a position or a
+/// run; the runner keeps what they cost.
 pub struct IntegerTermSteps<'a> {
     runner: &'a mut Runner,
-    store: &'a mut TermStore,
+    library: &'a TermStore,
     apply: Typed<MatrixApply>,
 }
 
 impl<'a> IntegerTermSteps<'a> {
-    /// The steps run by `runner` in `store`, which holds `components`.
+    /// The steps run by `runner` with the components of `library`.
     #[must_use]
-    pub fn new(runner: &'a mut Runner, store: &'a mut TermStore, components: &Components) -> Self {
+    pub fn new(runner: &'a mut Runner, library: &'a TermStore, components: &Components) -> Self {
         // Every matrix and vector is a list, whatever its length: the term
         // of any one length is the term of all.
         let apply = Typed::assume(components.data.matrix.integer_apply::<1, 1>().term().term());
-        Self { runner, store, apply }
+        Self { runner, library, apply }
     }
 }
 
@@ -43,11 +43,11 @@ impl Steps for IntegerTermSteps<'_> {
     fn product(&mut self, product: Product<'_>, output: &mut Vec<i128>) -> Result<(), StagedError> {
         let shape = ProductShape { rows: product.row_count(), columns: product.columns };
         let apply = self.apply;
-        let staged = self.runner.run(
-            self.store,
+        let products = self.runner.run(
+            self.library,
             product.step,
             Some(shape),
-            |store| {
+            |building| {
                 let matrix: Vec<Vec<Integer>> = (0..shape.rows)
                     .map(|row| {
                         (0..shape.columns)
@@ -59,9 +59,11 @@ impl Steps for IntegerTermSteps<'_> {
                     .collect();
                 let vector: Vec<Integer> =
                     product.input.iter().map(|&entry| Integer::from(entry)).collect();
-                let matrix = Typed::<List<List<Signed>>>::encode(&matrix, store);
-                let vector = Typed::<List<Signed>>::encode(&vector, store);
-                apply.apply(matrix, store).apply(vector, store)
+                let apply = building.import(apply);
+                let matrix = building.encode::<List<List<Signed>>>(&matrix);
+                let vector = building.encode::<List<Signed>>(&vector);
+                let partial = apply.apply(matrix, building.store());
+                partial.apply(vector, building.store())
             },
             || {
                 product
@@ -76,7 +78,7 @@ impl Steps for IntegerTermSteps<'_> {
             },
         )?;
         output.clear();
-        for entry in staged.value() {
+        for entry in &products {
             let entry =
                 i64::try_from(entry).map_err(|_| StagedError::TooLarge { step: product.step })?;
             output.push(i128::from(entry));
@@ -84,7 +86,7 @@ impl Steps for IntegerTermSteps<'_> {
         Ok(())
     }
 
-    fn native<R>(&mut self, step: Step, compute: impl FnOnce() -> R) -> R {
-        self.runner.native(step, compute)
+    fn native<R>(&mut self, step: Step, operations: u64, compute: impl FnOnce() -> R) -> R {
+        self.runner.native(step, operations, compute)
     }
 }

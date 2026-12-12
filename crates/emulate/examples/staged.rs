@@ -151,7 +151,7 @@ fn run(request: &Request) -> Result<(), String> {
     let mut sampler = Sampler::new(Choice::Greedy, 0);
     let bytes = request.prompt.as_bytes();
     let prompt = tokenizer
-        .encode(&mut runner, library.store_mut(), bytes, EncodeOptions::PROMPT)
+        .encode(&mut runner, library.store(), bytes, EncodeOptions::PROMPT)
         .map_err(|error| error.to_string())?;
     if prompt != encode(&vocabulary, bytes, EncodeOptions::PROMPT) {
         return Err("the staged prompt is not the native one".to_owned());
@@ -164,8 +164,7 @@ fn run(request: &Request) -> Result<(), String> {
         let step_started = Instant::now();
         let scores: Vec<f32> = match &mut passes {
             Passes::Integer { staged, native } => {
-                let mut steps =
-                    IntegerTermSteps::new(&mut runner, library.store_mut(), &components);
+                let mut steps = IntegerTermSteps::new(&mut runner, library.store(), &components);
                 let logits =
                     staged.step_with(token, &mut steps).map_err(|error| error.to_string())?;
                 if logits != native.step(token).map_err(|error| error.to_string())? {
@@ -174,7 +173,7 @@ fn run(request: &Request) -> Result<(), String> {
                 logits.iter().map(|&logit| logit as f32).collect()
             }
             Passes::Float { staged, native } => {
-                let mut steps = FloatTermSteps::new(&mut runner, library.store_mut(), &components);
+                let mut steps = FloatTermSteps::new(&mut runner, library.store(), &components);
                 let logits =
                     staged.step_with(token, &mut steps).map_err(|error| error.to_string())?;
                 let expected = native.step(token).map_err(|error| error.to_string())?;
@@ -196,7 +195,7 @@ fn run(request: &Request) -> Result<(), String> {
             break;
         }
         tokenizer
-            .decode(&mut runner, library.store_mut(), token, next, &mut text)
+            .decode(&mut runner, library.store(), token, next, &mut text)
             .map_err(|error| error.to_string())?;
         eprintln!(
             "position {position}: token {next} after {:.2} s: {}",
@@ -207,7 +206,7 @@ fn run(request: &Request) -> Result<(), String> {
     }
     println!("{}\n", String::from_utf8_lossy(&text));
     println!(
-        "{positions} positions of the {} pass in {:.1} s; the store holds {} nodes\n",
+        "{positions} positions of the {} pass in {:.1} s; the library's store holds {} nodes\n",
         request.pass,
         started.elapsed().as_secs_f64(),
         library.store().len()

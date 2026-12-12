@@ -90,8 +90,12 @@ pub trait Steps {
     /// Fails as the computer of the steps may.
     fn product(&mut self, product: Product<'_>, output: &mut Vec<i128>) -> Result<(), Self::Error>;
 
-    /// A step that has no term: `compute`, natively.
-    fn native<R>(&mut self, step: Step, compute: impl FnOnce() -> R) -> R;
+    /// `compute`, natively: a step of kind `step` that is `operations`
+    /// scalar operations as the definition writes it (every
+    /// multiplication, addition, subtraction, division, shift, comparison,
+    /// square root, reciprocal, elementary function and table lookup, and
+    /// every entry read from a table), counted from the sizes alone.
+    fn native<R>(&mut self, step: Step, operations: u64, compute: impl FnOnce() -> R) -> R;
 }
 
 /// Every step natively, and nothing counted: the integer definition run
@@ -112,7 +116,7 @@ impl Steps for NativeSteps {
         Ok(())
     }
 
-    fn native<R>(&mut self, _step: Step, compute: impl FnOnce() -> R) -> R {
+    fn native<R>(&mut self, _step: Step, _operations: u64, compute: impl FnOnce() -> R) -> R {
         compute()
     }
 }

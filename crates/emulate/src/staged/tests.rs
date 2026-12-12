@@ -12,7 +12,7 @@ use lambda_library::components::text::token::specification::DecodeError;
 use lambda_library::cost::NodeLimit;
 use lambda_library::cost::law::{Pattern, Seed};
 use lambda_library::{Natural, SelectionRule, Specified, StandardLibrary};
-use lambda_reduce::Fuel;
+use lambda_reduce::{Fuel, Outcome, ReadBackLimit};
 
 use super::*;
 use crate::float::{FloatForward, Mathematics};
@@ -143,26 +143,36 @@ fn a_disagreement_stops_the_run_with_its_application() {
     // The same term, said to mean something else.
     let wrong: Specified<_> =
         Specified::new(embed.term(), Rc::new(|_| Ok([[lambda_library::Integer::from(7)]])));
+    let store = library.store();
+    let tokens = [Natural::from(1_u64)];
     let mut compare = runner(Policy::Compare);
-    let mut tokens = Staged::native([Natural::from(1_u64)]);
-    let error = compare.apply(store, Step::Embed, &wrong, &mut tokens).map(|_| ()).unwrap_err();
+    let error = compare.apply(store, Step::Embed, &wrong, &tokens).map(|_| ()).unwrap_err();
     let StagedError::Disagreement(disagreement) = error else { panic!("a disagreement: {error}") };
     assert_eq!((disagreement.step, disagreement.index), (Step::Embed, 0));
     assert_eq!(disagreement.reduced, "[[2]]");
     assert_eq!(disagreement.native, "[[7]]");
-    assert_eq!(store.free_depth(disagreement.application), lambda_term::Depth::ZERO);
+    let application = &disagreement.application;
+    assert!(application.store().is_closed(application.term()));
+    // It is the term the step built, and reduces again to what it did.
+    assert_eq!(application, &application.clone());
+    let mut again = application.store().clone();
+    let reduction = lambda_reduce::normalize(
+        &mut again,
+        application.term(),
+        Fuel::DEFAULT,
+        ReadBackLimit::UNLIMITED,
+    );
+    assert!(matches!(reduction.map(|reduction| reduction.outcome), Ok(Outcome::Finished(_))));
     assert_eq!(compare.report().get(Step::Embed).disagreements, 1);
     // The right meaning agrees, and a native policy never looks.
-    let mut tokens = Staged::native([Natural::from(1_u64)]);
-    assert!(compare.apply(store, Step::Embed, &embed, &mut tokens).is_ok());
-    let mut tokens = Staged::native([Natural::from(1_u64)]);
-    let native = runner(Policy::Native).apply(store, Step::Embed, &wrong, &mut tokens);
-    assert_eq!(native.map(Staged::into_value), Ok([[lambda_library::Integer::from(7)]]));
+    assert!(compare.apply(store, Step::Embed, &embed, &tokens).is_ok());
+    let native = runner(Policy::Native).apply(store, Step::Embed, &wrong, &tokens);
+    assert_eq!(native, Ok([[lambda_library::Integer::from(7)]]));
 }
 
 #[test]
 fn the_integer_pass_with_its_products_reduced_is_the_native_pass() {
-    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let StandardLibrary { library, components } = StandardLibrary::new();
     let model = IntegerModel::quantise(&random_model(3), QuantiseOptions::DEFAULT).expect("fits");
     let tokens = [1, 7, 19].map(TokenId::new);
     let mut native = IntegerForward::new(&model);
@@ -171,7 +181,7 @@ fn the_integer_pass_with_its_products_reduced_is_the_native_pass() {
     for policy in [Policy::Compare, Policy::Lambda] {
         let mut runner = runner(policy);
         let mut forward = IntegerForward::new(&model);
-        let mut steps = IntegerTermSteps::new(&mut runner, library.store_mut(), &components);
+        let mut steps = IntegerTermSteps::new(&mut runner, library.store(), &components);
         for (token, expected) in tokens.iter().zip(&expected) {
             let logits = forward.step_with(*token, &mut steps).expect("agreeing steps");
             assert_eq!(logits, expected.as_slice(), "{policy}");
@@ -204,12 +214,48 @@ fn the_integer_pass_with_its_products_reduced_is_the_native_pass() {
         let kinds = [Step::WeightProduct, Step::Scores, Step::WeightedValues];
         assert_eq!(shapes, kinds.iter().map(|&step| report.get(step).beta_steps).sum());
         assert!(report.to_string().contains("| softmax | 24 | native only: no term yet"));
+        // What was not reduced is what has no term, the most operations
+        // first; a product is two operations a product of two numbers.
+        let unreduced = report.unreduced();
+        assert!(unreduced.iter().all(|(step, _)| !step.has_term()));
+        let counts: Vec<u64> =
+            unreduced.iter().map(|(_, kind)| kind.unreduced_operations).collect();
+        assert!(counts.windows(2).all(|pair| pair[0] >= pair[1]), "{counts:?}");
+        let products = report.get(Step::WeightProduct);
+        assert_eq!(products.operations, 2 * products.products);
+        let reduced: u64 = kinds.iter().map(|&step| report.get(step).products).sum();
+        assert_eq!(report.operations() - report.unreduced_operations(), 2 * reduced);
     }
 }
 
 #[test]
+fn a_run_keeps_one_step_of_terms_however_many_positions_it_runs() {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let model = IntegerModel::quantise(&random_model(7), QuantiseOptions::DEFAULT).expect("fits");
+    let nodes = library.store().len();
+    let peak = |positions: u32| {
+        let mut runner = runner(Policy::Lambda);
+        let mut forward = IntegerForward::new(&model);
+        let mut steps = IntegerTermSteps::new(&mut runner, library.store(), &components);
+        for token in (0..positions).map(|position| TokenId::new(position % 20)) {
+            forward.step_with(token, &mut steps).expect("a step");
+        }
+        runner.report().peak_nodes()
+    };
+    let (short, long) = (peak(2), peak(10));
+    // The largest step is a weight product at every position, whose store
+    // differs from one position to the next only by the sizes of the
+    // numbers in its vector and its result; a store kept for the run would
+    // hold every position's.
+    assert!(short > 0);
+    assert!(long < short + short / 20, "{short} nodes over two positions, {long} over ten");
+    // Steps build in stores of their own, never in the library's.
+    assert_eq!(library.store().len(), nodes);
+}
+
+#[test]
 fn the_float_pass_with_its_products_reduced_is_the_native_pass_bit_for_bit() {
-    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let StandardLibrary { library, components } = StandardLibrary::new();
     let model = random_model(5);
     let tokens = [3, 11].map(TokenId::new);
     let mut native = FloatForward::new_with(&model, Mathematics::Defined);
@@ -220,7 +266,7 @@ fn the_float_pass_with_its_products_reduced_is_the_native_pass_bit_for_bit() {
     for (policy, positions) in [(Policy::Compare, 2), (Policy::Lambda, 1)] {
         let mut runner = runner(policy);
         let mut forward = FloatForward::new_with(&model, Mathematics::Defined);
-        let mut steps = FloatTermSteps::new(&mut runner, library.store_mut(), &components);
+        let mut steps = FloatTermSteps::new(&mut runner, library.store(), &components);
         for (token, expected) in tokens.iter().zip(&expected).take(positions) {
             let logits = forward.step_with(*token, &mut steps).expect("agreeing steps");
             let logits: Vec<u32> = logits.iter().map(|x| x.to_bits()).collect();
@@ -246,6 +292,7 @@ fn the_token_steps_give_what_llama2c_gives() {
     let vocabulary = Rc::new(llama2c::vocabulary(&pieces(&TEXTS)).expect("a vocabulary"));
     let steps = TokenSteps::new(&vocabulary, store, &components, NodeLimit::DEFAULT)
         .expect("a small vocabulary");
+    let store = library.store();
     let mut runner = runner(Policy::Compare);
     let options = [EncodeOptions::PROMPT, EncodeOptions { beginning: true, end: true }];
     for text in ["ab", "ba", "", "\u{e9}", "a b ab", "abba  ab\n"] {

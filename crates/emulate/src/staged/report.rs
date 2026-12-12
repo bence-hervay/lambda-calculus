@@ -19,6 +19,15 @@ pub struct StepReport {
     /// Compared steps that disagreed. A disagreement stops the run, so
     /// this is one at most.
     pub disagreements: u64,
+    /// Scalar operations of every step, as the definition writes them:
+    /// every multiplication, addition, subtraction, division, shift,
+    /// comparison, square root, reciprocal, elementary function and table
+    /// lookup, and every entry read from a table. A product of a matrix
+    /// and a vector is a multiplication and an addition a product of two
+    /// numbers. Steps whose operations are not counted add none.
+    pub operations: u64,
+    /// The operations of the steps that were not reduced.
+    pub unreduced_operations: u64,
     /// Products of two numbers in the reduced steps, where a step is a
     /// product of a matrix and a vector: its rows times its columns.
     pub products: u64,
@@ -26,10 +35,15 @@ pub struct StepReport {
     pub beta_steps: u64,
     /// Machine instructions of the reduced steps.
     pub instructions: u64,
+    /// The most nodes the store of a reduced step held: its application
+    /// and its normal form.
+    pub peak_nodes: usize,
     /// Time spent building, reducing and decoding the terms.
     pub reduction_time: Duration,
     /// Time spent computing natively.
     pub native_time: Duration,
+    /// The native time of the steps that were not reduced.
+    pub unreduced_time: Duration,
 }
 
 impl StepReport {
@@ -105,25 +119,65 @@ impl Report {
             .map(|step| (step, self.get(step)))
             .filter(|(_, report)| report.steps > 0)
     }
+
+    /// The most nodes the store of any reduced step held: the memory of
+    /// the run's terms, which one step bounds.
+    #[must_use]
+    pub fn peak_nodes(&self) -> usize {
+        self.by_step.iter().map(|report| report.peak_nodes).max().unwrap_or(0)
+    }
+
+    /// The scalar operations of every step that counts them.
+    #[must_use]
+    pub fn operations(&self) -> u64 {
+        self.by_step.iter().map(|report| report.operations).sum()
+    }
+
+    /// The scalar operations of the steps that were not reduced.
+    #[must_use]
+    pub fn unreduced_operations(&self) -> u64 {
+        self.by_step.iter().map(|report| report.unreduced_operations).sum()
+    }
+
+    /// The kinds with work that was not reduced, the most operations
+    /// first, then the most native time.
+    #[must_use]
+    pub fn unreduced(&self) -> Vec<(Step, &StepReport)> {
+        let mut kinds: Vec<_> = self
+            .kinds()
+            .filter(|(_, report)| report.unreduced_operations > 0 || report.reduced < report.steps)
+            .collect();
+        kinds.sort_by(|(_, left), (_, right)| {
+            (right.unreduced_operations, right.unreduced_time)
+                .cmp(&(left.unreduced_operations, left.unreduced_time))
+        });
+        kinds
+    }
 }
 
-/// A table of the kinds that ran, and one of the shapes of the reduced
-/// products if there were any.
+/// `part` of `whole` in per cent, or nothing of nothing.
+fn share(part: f64, whole: f64) -> String {
+    if whole > 0.0 { format!("{:.1}%", 100.0 * part / whole) } else { String::new() }
+}
+
+/// Three tables: every kind that ran; what was not reduced, ranked by its
+/// operations, with a line on how much was; and the shapes of the reduced
+/// products, if there were any.
 impl fmt::Display for Report {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             formatter,
-            "| step | run | reduced | compared | disagreements | beta-steps | a product | \
-             reduction | native |"
+            "| step | run | reduced | compared | disagreements | operations | beta-steps | \
+             a product | peak nodes | reduction | native |"
         )?;
-        writeln!(formatter, "|---|---|---|---|---|---|---|---|---|")?;
+        writeln!(formatter, "|---|---|---|---|---|---|---|---|---|---|---|")?;
         for (step, report) in self.kinds() {
+            let native = report.native_time.as_secs_f64();
             if !step.has_term() {
                 writeln!(
                     formatter,
-                    "| {step} | {} | native only: no term yet | | | | | | {:.3} s |",
-                    report.steps,
-                    report.native_time.as_secs_f64()
+                    "| {step} | {} | native only: no term yet | | | {} | | | | | {native:.3} s |",
+                    report.steps, report.operations
                 )?;
                 continue;
             }
@@ -132,16 +186,49 @@ impl fmt::Display for Report {
                 .map_or_else(String::new, |value| format!("{value:.1}"));
             writeln!(
                 formatter,
-                "| {step} | {} | {} | {} | {} | {} | {a_product} | {:.3} s | {:.3} s |",
+                "| {step} | {} | {} | {} | {} | {} | {} | {a_product} | {} | {:.3} s | {native:.3} s |",
                 report.steps,
                 report.reduced,
                 report.compared,
                 report.disagreements,
+                report.operations,
                 report.beta_steps,
+                report.peak_nodes,
                 report.reduction_time.as_secs_f64(),
-                report.native_time.as_secs_f64()
             )?;
         }
+        let unreduced = self.unreduced();
+        let operations = self.operations() as f64;
+        let time: f64 =
+            unreduced.iter().map(|(_, report)| report.unreduced_time.as_secs_f64()).sum();
+        if !unreduced.is_empty() {
+            writeln!(
+                formatter,
+                "\n| not reduced | operations | share of all operations | native time | \
+                 share of native time | why |"
+            )?;
+            writeln!(formatter, "|---|---|---|---|---|---|")?;
+            for (step, report) in unreduced {
+                let seconds = report.unreduced_time.as_secs_f64();
+                let why = if step.has_term() { "its policy" } else { "no term yet" };
+                writeln!(
+                    formatter,
+                    "| {step} | {} | {} | {seconds:.3} s | {} | {why} |",
+                    report.unreduced_operations,
+                    share(report.unreduced_operations as f64, operations),
+                    share(seconds, time)
+                )?;
+            }
+        }
+        let reduced = self.operations() - self.unreduced_operations();
+        writeln!(
+            formatter,
+            "\nReduced as terms: {reduced} of {} counted operations ({}); the largest store \
+             of a step held {} nodes.",
+            self.operations(),
+            share(reduced as f64, operations),
+            self.peak_nodes()
+        )?;
         if self.by_shape.is_empty() {
             return Ok(());
         }

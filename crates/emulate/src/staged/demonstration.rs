@@ -7,7 +7,6 @@ use lambda_library::{Components, Library, Natural, SelectionRule};
 use super::error::StagedError;
 use super::runner::Runner;
 use super::step::Step;
-use super::value::Staged;
 
 /// The tokens a library transformer of scale `S` chooses at every
 /// position, staged: [`Step::Embed`] applied to the tokens, a
@@ -41,8 +40,6 @@ pub fn forward<
         .embed::<S, V, T, D>()
         .apply_to(weights.embedding.clone(), store)
         .apply_to(weights.positions.clone(), store);
-    let mut tokens = Staged::native(tokens);
-    let mut sequence = runner.apply(store, Step::Embed, &embed, &mut tokens)?;
     let attention = &components.model.attention;
     let select = match rule {
         SelectionRule::Hard => attention.select_hard::<S, T, K>(),
@@ -51,10 +48,13 @@ pub fn forward<
     let block_with =
         components.model.transformer.block_with::<S, T, D, K, H>().apply(&select, store);
     let scale = block_with.apply_to(S as u64, store);
-    for block in &weights.blocks {
-        let block = scale.apply_to(block.clone(), store);
-        sequence = runner.apply(store, Step::Block, &block, &mut sequence)?;
-    }
+    let blocks: Vec<_> =
+        weights.blocks.iter().map(|block| scale.apply_to(block.clone(), store)).collect();
     let unembed = layer.unembed::<S, V, T, D>().apply_to(weights.unembedding.clone(), store);
-    Ok(runner.apply(store, Step::Unembed, &unembed, &mut sequence)?.into_value())
+    let store = library.store();
+    let mut sequence = runner.apply(store, Step::Embed, &embed, &tokens)?;
+    for block in &blocks {
+        sequence = runner.apply(store, Step::Block, block, &sequence)?;
+    }
+    runner.apply(store, Step::Unembed, &unembed, &sequence)
 }

@@ -1,19 +1,69 @@
 //! What can stop a staged run.
 
 use std::fmt;
+use std::rc::Rc;
 
 use lambda_library::components::text::token::specification::DecodeError as TokenDecodeError;
 use lambda_library::{DecodeError, ReferenceOverflow};
 use lambda_reduce::{Fuel, MachineError};
-use lambda_term::TermId;
+use lambda_term::{TermId, TermStore};
 
 use super::step::Step;
 use crate::float::ForwardError;
 use crate::integer::IntegerError;
 
+/// A step's application, its component applied to its inputs, kept with
+/// the store it was built in: a closed term that can be reduced again or
+/// written out.
+#[derive(Clone)]
+pub struct SavedApplication {
+    store: Rc<TermStore>,
+    term: TermId,
+}
+
+impl SavedApplication {
+    /// `term` of `store`.
+    #[must_use]
+    pub fn new(store: TermStore, term: TermId) -> Self {
+        Self { store: Rc::new(store), term }
+    }
+
+    /// The store the application is in.
+    #[must_use]
+    pub fn store(&self) -> &TermStore {
+        &self.store
+    }
+
+    /// The application.
+    #[must_use]
+    pub const fn term(&self) -> TermId {
+        self.term
+    }
+}
+
+/// Two applications are equal when they are the same term, whatever store
+/// holds them.
+impl PartialEq for SavedApplication {
+    fn eq(&self, other: &Self) -> bool {
+        let mut store = TermStore::clone(&other.store);
+        store.import(&self.store, self.term) == other.term
+    }
+}
+
+impl Eq for SavedApplication {}
+
+impl fmt::Debug for SavedApplication {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SavedApplication")
+            .field("term", &self.term)
+            .field("nodes", &self.store.len())
+            .finish()
+    }
+}
+
 /// A reduced step whose normal form is not its native result. The run
-/// stops there; the step's application, its component applied to its
-/// inputs, is a closed term in the store and can be written out.
+/// stops there, and keeps the step's application.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct StepDisagreement {
     /// The kind of step.
@@ -21,7 +71,7 @@ pub struct StepDisagreement {
     /// Which step of its kind, counted from zero.
     pub index: u64,
     /// The step's application: the term that was reduced.
-    pub application: TermId,
+    pub application: SavedApplication,
     /// The value its normal form stands for.
     pub reduced: String,
     /// The native result.

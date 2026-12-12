@@ -15,12 +15,21 @@
 //!   the pass in lambda calculus alone;
 //! * [`Policy::Native`] never reduces.
 //!
+//! Every reduced step has a store of its own ([`StepStore`]): its
+//! component is copied in from the library's store, applied to the
+//! canonical terms of its inputs, reduced, read back to plain values, and
+//! the store dropped; the next step is built from those values. So the
+//! memory of a run's terms is that of its largest step, however long the
+//! run.
+//!
 //! A kind whose component has no term yet runs natively whatever its
 //! policy, and the [`Report`] says so. A disagreement stops the run with
-//! the step's application, a closed term, kept in the store
+//! the step's application, a closed term, kept with its store
 //! ([`StepDisagreement`]). Every run ends with the report: for every kind,
-//! the steps run, reduced and compared, the disagreements, the beta-steps
-//! and the time.
+//! the steps run, reduced and compared, the disagreements, the scalar
+//! operations, the beta-steps, the largest store and the time; what was
+//! not reduced, ranked by its share of the operations; and the cost of
+//! the reduced products by shape.
 //!
 //! Three passes are staged so far:
 //!
@@ -51,14 +60,12 @@ mod step;
 #[cfg(test)]
 mod tests;
 mod text;
-mod value;
 
-pub use self::error::{StagedError, StepDisagreement};
+pub use self::error::{SavedApplication, StagedError, StepDisagreement};
 pub use self::float::FloatTermSteps;
 pub use self::integer::IntegerTermSteps;
 pub use self::policy::{Policies, Policy, UnknownPolicy};
 pub use self::report::{ProductShape, Report, ShapeCost, StepReport};
-pub use self::runner::{RunOptions, Runner};
+pub use self::runner::{RunOptions, Runner, StepStore};
 pub use self::step::Step;
 pub use self::text::TokenSteps;
-pub use self::value::Staged;

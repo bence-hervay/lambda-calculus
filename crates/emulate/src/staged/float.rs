@@ -3,7 +3,7 @@
 //! multiplications and additions from +0, which is the order the float
 //! pass is defined in.
 
-use lambda_library::{Components, Float32, FloatFormat, Floating, Function2, List, Typed};
+use lambda_library::{Components, Float32, FloatFormat, Floating, Function3, List, Typed};
 use lambda_term::TermStore;
 
 use super::error::StagedError;
@@ -12,30 +12,28 @@ use super::runner::Runner;
 use super::step::Step;
 use crate::float::{FloatProduct, FloatSteps};
 
-/// `float_matrix_apply` with its format given, read at lists of a length
-/// known when the model is read.
-type MatrixApply = Function2<List<List<Float32>>, List<Float32>, List<Float32>>;
+/// `float_matrix_apply` read at lists of a length known when the model is
+/// read.
+type MatrixApply = Function3<FloatFormat<24, 8>, List<List<Float32>>, List<Float32>, List<Float32>>;
 
-/// The steps of a float pass, computed by a [`Runner`] in a store: the
-/// products of matrices and vectors as applications of
-/// `float_matrix_apply` to binary32, every other step natively. A
+/// The steps of a float pass, computed by a [`Runner`]: the products of
+/// matrices and vectors as applications of `float_matrix_apply` to
+/// binary32, each in a store of its own, every other step natively. A
 /// product's result is compared bit for bit, the one NaN equal to itself.
 pub struct FloatTermSteps<'a> {
     runner: &'a mut Runner,
-    store: &'a mut TermStore,
+    library: &'a TermStore,
     apply: Typed<MatrixApply>,
 }
 
 impl<'a> FloatTermSteps<'a> {
-    /// The steps run by `runner` in `store`, which holds `components`.
+    /// The steps run by `runner` with the components of `library`.
     #[must_use]
-    pub fn new(runner: &'a mut Runner, store: &'a mut TermStore, components: &Components) -> Self {
-        let format = Typed::<FloatFormat<24, 8>>::encode(&(), store);
+    pub fn new(runner: &'a mut Runner, library: &'a TermStore, components: &Components) -> Self {
         // Every matrix and vector is a list, whatever its length: the term
         // of any one length is the term of all.
-        let apply =
-            components.float.linear.matrix_apply::<24, 8, 1, 1>().term().apply(format, store);
-        Self { runner, store, apply: Typed::assume(apply.term()) }
+        let apply = components.float.linear.matrix_apply::<24, 8, 1, 1>().term().term();
+        Self { runner, library, apply: Typed::assume(apply) }
     }
 }
 
@@ -49,11 +47,11 @@ impl FloatSteps for FloatTermSteps<'_> {
     ) -> Result<(), StagedError> {
         let shape = ProductShape { rows: product.row_count(), columns: product.columns };
         let apply = self.apply;
-        let staged = self.runner.run(
-            self.store,
+        let products = self.runner.run(
+            self.library,
             product.step,
             Some(shape),
-            |store| {
+            |building| {
                 let matrix: Vec<Vec<Floating<24, 8>>> = (0..shape.rows)
                     .map(|row| {
                         let start = row * shape.columns;
@@ -63,9 +61,13 @@ impl FloatSteps for FloatTermSteps<'_> {
                     .collect();
                 let vector: Vec<Floating<24, 8>> =
                     product.input.iter().copied().map(Floating::from_f32).collect();
-                let matrix = Typed::<List<List<Float32>>>::encode(&matrix, store);
-                let vector = Typed::<List<Float32>>::encode(&vector, store);
-                apply.apply(matrix, store).apply(vector, store)
+                let apply = building.import(apply);
+                let format = building.encode::<FloatFormat<24, 8>>(&());
+                let matrix = building.encode::<List<List<Float32>>>(&matrix);
+                let vector = building.encode::<List<Float32>>(&vector);
+                let partial = apply.apply(format, building.store());
+                let partial = partial.apply(matrix, building.store());
+                partial.apply(vector, building.store())
             },
             || {
                 let mut native = vec![0.0; shape.rows];
@@ -73,13 +75,13 @@ impl FloatSteps for FloatTermSteps<'_> {
                 Ok(native.into_iter().map(Floating::from_f32).collect())
             },
         )?;
-        for (entry, value) in output.iter_mut().zip(staged.value()) {
+        for (entry, value) in output.iter_mut().zip(&products) {
             *entry = value.to_f32();
         }
         Ok(())
     }
 
-    fn native<R>(&mut self, step: Step, compute: impl FnOnce() -> R) -> R {
-        self.runner.native(step, compute)
+    fn native<R>(&mut self, step: Step, operations: u64, compute: impl FnOnce() -> R) -> R {
+        self.runner.native(step, operations, compute)
     }
 }
