@@ -7,12 +7,7 @@ use super::error::{DecodeError, DecodeStep, Found};
 use super::scott::Constructors;
 use crate::number::Natural;
 use crate::typed::number::{Binary, Bits};
-use crate::typed::{self, Signature, TermType, Typed};
-
-/// The largest number of bits a numeral may have to be decoded with the
-/// 64-bit view of the numerals ([`typed::Binary`]): the width of its native
-/// value type.
-pub const BINARY_BITS: u32 = u64::BITS;
+use crate::typed::{Signature, TermType, Typed};
 
 /// The end of the bits has no fields; a zero bit and a one bit each have
 /// one, the more significant bits.
@@ -36,7 +31,7 @@ impl Encoding for Binary {
     }
 
     fn decode(store: &TermStore, term: TermId) -> Result<Natural, DecodeError> {
-        let read = read_bits(store, term, Self::signature, None)?;
+        let read = read_bits(store, term, Self::signature)?;
         match read.bits.last() {
             Some(false) => Err(read.wrong(Self::signature(), Found::LeadingZeroBit)),
             Some(true) | None => Ok(Natural::from_bits(read.bits)),
@@ -54,30 +49,7 @@ impl Encoding for Bits {
     }
 
     fn decode(store: &TermStore, term: TermId) -> Result<Vec<bool>, DecodeError> {
-        read_bits(store, term, Self::signature, None).map(|read| read.bits)
-    }
-}
-
-/// The numerals of [`Binary`], for numbers that fit 64 bits. Decoding
-/// rejects, besides what [`Binary`] rejects, a numeral with more than
-/// [`BINARY_BITS`] bits ([`Found::TooManyBits`]).
-impl Encoding for typed::Binary {
-    fn encode(value: &u64, store: &mut TermStore) -> Typed<Self> {
-        let significant_bits = u64::BITS - value.leading_zeros();
-        let bits = (0..significant_bits).rev().map(|position| value >> position & 1 == 1);
-        Typed::assume(write_bits(bits, store))
-    }
-
-    fn decode(store: &TermStore, term: TermId) -> Result<u64, DecodeError> {
-        let read = read_bits(store, term, Self::signature, Some(BINARY_BITS))?;
-        match read.bits.last() {
-            Some(false) => Err(read.wrong(Self::signature(), Found::LeadingZeroBit)),
-            Some(true) | None => Ok(read
-                .bits
-                .iter()
-                .enumerate()
-                .fold(0, |value, (position, &bit)| value | u64::from(bit) << position)),
-        }
+        read_bits(store, term, Self::signature).map(|read| read.bits)
     }
 }
 
@@ -115,13 +87,12 @@ fn blame(error: DecodeError, bits: usize) -> DecodeError {
     if bits == 0 { error } else { error.within(DecodeStep::Bits(bits as u64)) }
 }
 
-/// Reads the bits of the string `term`, of which there may be at most
-/// `limit`. `expected` is the type to name in an error.
+/// Reads the bits of the string `term`. `expected` is the type to name in
+/// an error.
 pub(super) fn read_bits(
     store: &TermStore,
     term: TermId,
     expected: fn() -> Signature,
-    limit: Option<u32>,
 ) -> Result<ReadBits, DecodeError> {
     let mut bits = Vec::new();
     let mut fields = Vec::new();
@@ -135,11 +106,6 @@ pub(super) fn read_bits(
             (ONE_BIT, &[more]) => (true, more),
             _ => unreachable!("inspection checked the constructor against its field count"),
         };
-        if let Some(limit) = limit
-            && bits.len() == limit as usize
-        {
-            return Err(wrong(Found::TooManyBits { limit }));
-        }
         bits.push(bit);
         rest = more;
     }

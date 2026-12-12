@@ -80,7 +80,9 @@ impl Expectation {
             Self::Boolean(expected) => Boolean::decode(store, result) == Ok(*expected),
             Self::ChurchNumeral(expected) => Church::decode(store, result) == Ok(*expected),
             Self::ScottNumeral(expected) => scott_numeral(store, result) == Some(*expected),
-            Self::BinaryNumeral(expected) => Binary::decode(store, result) == Ok(*expected),
+            Self::BinaryNumeral(expected) => {
+                Binary::decode(store, result).is_ok_and(|number| number == *expected)
+            }
             Self::Comparison(expected) => Comparison::decode(store, result) == Ok(*expected),
             Self::NormalForm(reference) => {
                 transplant(&reference.store, reference.term, store) == result
@@ -130,7 +132,10 @@ impl Expectation {
         let boolean = || Boolean::decode(store, term).ok().map(Self::Boolean);
         let church = || Church::decode(store, term).ok().map(Self::ChurchNumeral);
         let scott = || scott_numeral(store, term).map(Self::ScottNumeral);
-        let binary = || Binary::decode(store, term).ok().map(Self::BinaryNumeral);
+        let binary = || {
+            let number = Binary::decode(store, term).ok()?;
+            u64::try_from(number).ok().map(Self::BinaryNumeral)
+        };
         let comparison = || Comparison::decode(store, term).ok().map(Self::Comparison);
         let of_the_expected_kind = match self {
             Self::Boolean(_) => boolean(),

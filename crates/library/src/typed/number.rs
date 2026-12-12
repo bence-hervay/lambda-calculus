@@ -26,11 +26,6 @@
 //! integer with `S` binary digits after the point; every component for
 //! integers works on it, and only those that move the point (multiplying,
 //! dividing) need to know `S`.
-//!
-//! The marker [`Binary`](super::Binary) one level up is the 64-bit view of
-//! the same terms that this crate had before its numbers lost their width.
-//! It remains until its callers have moved here and then makes way for
-//! this one.
 
 use super::marker::{Represented, TermType};
 use super::signature::{Signature, SignatureArgument};

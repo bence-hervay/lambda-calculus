@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 use super::super::testing::{EDGES, natural, numbers, wide_numbers};
 use crate::cost::law::{Input, Pattern, SharingPair, Workload};
-use crate::encoding::{BINARY_BITS, Encoding, Found};
+use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Natural;
 use crate::testing::{FUEL, agrees, assert_agrees};
@@ -229,16 +229,6 @@ fn the_numerals_do_not_stop_at_64_bits() {
     let compared = compared.apply(&square, library.store_mut());
     assert_eq!(compared.reference(), Ok(&Ordering::Greater));
     assert_agrees(&mut library, &compared);
-
-    // The 64-bit view of the same numerals does stop there, and says so.
-    let normal_form = library.normalize(successor.term().term(), FUEL).unwrap().term;
-    let error = crate::typed::Binary::decode(library.store(), normal_form).unwrap_err();
-    assert_eq!(error.found, Found::TooManyBits { limit: BINARY_BITS });
-    assert_eq!(
-        crate::typed::Binary::decode(library.store(), back.term().term()).ok(),
-        None,
-        "an application is not a numeral before it is reduced"
-    );
 }
 
 #[test]

@@ -26,7 +26,7 @@ impl<const N: usize> Encoding for Word<N> {
     }
 
     fn decode(store: &TermStore, term: TermId) -> Result<Natural, DecodeError> {
-        let read = read_bits(store, term, Self::signature, None)?;
+        let read = read_bits(store, term, Self::signature)?;
         if read.bits.len() == N {
             Ok(Natural::from_bits(read.bits))
         } else {

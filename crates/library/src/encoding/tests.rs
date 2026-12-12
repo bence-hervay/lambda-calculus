@@ -5,10 +5,10 @@ use lambda_term::testing::closed_trees;
 use lambda_term::{Depth, TermId, TermStore, TermTree};
 use proptest::prelude::*;
 
-use super::binary::{CONSTRUCTORS, ONE_BIT, ZERO_BIT};
+use super::binary::{CONSTRUCTORS, ONE_BIT};
 use super::scott::{self, Constructors};
 use super::specification;
-use super::{BINARY_BITS, DecodeError, DecodeStep, Encoding, Found};
+use super::{DecodeError, DecodeStep, Encoding, Found};
 use crate::number::Natural;
 use crate::typed::number::Binary;
 use crate::typed::{
@@ -353,35 +353,6 @@ mod rejected {
     }
 
     #[test]
-    fn the_64_bit_view_of_a_binary_numeral_stops_at_64_bits() {
-        type Word = crate::typed::Binary;
-        let mut store = TermStore::new();
-        let largest = Word::encode(&u64::MAX, &mut store).term();
-        assert_eq!(largest, Binary::encode(&natural(u64::MAX), &mut store).term());
-        assert_eq!(Word::decode(&store, largest), Ok(u64::MAX));
-        // One more one bit in front: 2⁶⁵ - 1.
-        let too_large = CONSTRUCTORS.construct(ONE_BIT, &[largest], &mut store);
-        let error = Word::decode(&store, too_large).unwrap_err();
-        assert_eq!(error.expected, Word::signature());
-        assert_eq!(error.found, Found::TooManyBits { limit: BINARY_BITS });
-        assert_eq!(error.path, [DecodeStep::Bits(64)]);
-        assert_eq!(BINARY_BITS, 64);
-        assert_eq!(
-            error.to_string(),
-            "expected a value of type `Binary`, found a numeral with more than 64 bits, in the \
-             rest after 64 bit(s)"
-        );
-        // The numerals themselves go on.
-        assert_eq!(Binary::decode(&store, too_large), Ok((Natural::one() << 65).predecessor()));
-        // Like them, the view takes no leading zero bit.
-        let padded = CONSTRUCTORS.construct(ZERO_BIT, &[too_large], &mut store);
-        assert!(Word::decode(&store, padded).is_err());
-        let zero = Word::encode(&0, &mut store).term();
-        let padded_zero = CONSTRUCTORS.construct(ZERO_BIT, &[zero], &mut store);
-        assert_eq!(Word::decode(&store, padded_zero).unwrap_err().found, Found::LeadingZeroBit);
-    }
-
-    #[test]
     fn errors_inside_pairs_and_optionals_say_where() {
         let one = Found::Binders { expected: 2, found: 1 };
         assert_rejects::<Pair<Boolean, Church>>(
@@ -507,7 +478,6 @@ mod rejected {
             Found::Fields { alternative: 1, expected: 2, found: 3 },
             Found::Body,
             Found::LeadingZeroBit,
-            Found::TooManyBits { limit: 64 },
             Found::Length { expected: 3, found: 2 },
             Found::Width { expected: 3, found: 2 },
             Found::ZeroMagnitude,
@@ -913,16 +883,11 @@ proptest! {
     #[test]
     fn numbers_survive_both_numeral_systems(
         number in naturals(),
-        word in any::<u64>(),
         small in 0_u64..2_000,
     ) {
         let mut store = TermStore::new();
         let binary = Binary::encode(&number, &mut store);
         prop_assert_eq!(binary.decode(&store), Ok(number));
-        // The 64-bit view writes and reads the same numerals.
-        let narrow = <crate::typed::Binary>::encode(&word, &mut store);
-        prop_assert_eq!(narrow.term(), Binary::encode(&natural(word), &mut store).term());
-        prop_assert_eq!(narrow.decode(&store), Ok(word));
         let church = Church::encode(&small, &mut store);
         prop_assert_eq!(church.decode(&store), Ok(small));
     }
@@ -1000,7 +965,6 @@ proptest! {
         check::<Church>(&mut store, term)?;
         check::<Binary>(&mut store, term)?;
         check::<Pair<Boolean, Church>>(&mut store, term)?;
-        check::<crate::typed::Binary>(&mut store, term)?;
         check::<Optional<Binary>>(&mut store, term)?;
         check::<List<Boolean>>(&mut store, term)?;
         check::<Vector<Boolean, 2>>(&mut store, term)?;

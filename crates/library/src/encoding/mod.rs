@@ -89,7 +89,6 @@ use std::fmt::Debug;
 
 use lambda_term::{TermId, TermStore};
 
-pub use self::binary::BINARY_BITS;
 pub use self::error::{DecodeError, DecodeStep, Found};
 #[cfg(doc)]
 use crate::typed::number::Binary;

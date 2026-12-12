@@ -1,6 +1,7 @@
 //! The loop of [`loops::flip`](crate::workload::loops::flip) beside a table
 //! of constants it does not touch until it is done.
 
+use lambda_library::Natural;
 use lambda_library::typed::{Binary, List, Typed};
 use lambda_reduce::Fuel;
 
@@ -35,9 +36,10 @@ pub fn problems(size: Size) -> Result<Vec<Problem>, WorkloadError> {
     }
     let mut builder = Builder::new()?;
     builder.define(flip::DEFINITIONS)?;
-    let entries: Vec<u64> = (1..=size.get()).collect();
+    let entries: Vec<Natural> = (1..=size.get()).map(Natural::from).collect();
     builder.define_term("table", |store| Typed::<List<Binary>>::encode(&entries, store).term());
-    builder.define_term("zero_bits", |store| Typed::<Binary>::encode(&0, store).term());
+    builder
+        .define_term("zero_bits", |store| Typed::<Binary>::encode(&Natural::zero(), store).term());
     let source = format!(
         "(λt. ({}) flip (λs. s) true (t zero_bits (λhead tail. head)) zero_bits) table",
         church_numeral(ITERATIONS)

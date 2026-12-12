@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use super::number::Binary;
 use super::*;
 use crate::number::{Integer, Natural};
 
@@ -11,7 +10,6 @@ fn markers_take_no_space() {
     assert_eq!(size_of::<Church>(), 0);
     assert_eq!(size_of::<Binary>(), 0);
     assert_eq!(size_of::<Bits>(), 0);
-    assert_eq!(size_of::<super::Binary>(), 0);
     assert_eq!(size_of::<Pair<Church, List<Binary>>>(), 0);
     assert_eq!(size_of::<List<Optional<Boolean>>>(), 0);
     assert_eq!(size_of::<Vector<Binary, 1000>>(), 0);
@@ -31,8 +29,6 @@ fn every_marker_describes_itself() {
     assert_eq!(Church::signature(), named("Church"));
     assert_eq!(Binary::signature(), named("Binary"));
     assert_eq!(Bits::signature(), named("Bits"));
-    // The 64-bit view is a view of the same type of term.
-    assert_eq!(super::Binary::signature(), Binary::signature());
     assert_eq!(
         <Pair<Church, Binary>>::signature(),
         Signature::data("Pair", [named("Church").into(), named("Binary").into()])

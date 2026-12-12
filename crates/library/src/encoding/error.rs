@@ -57,11 +57,6 @@ pub enum Found {
     /// A binary numeral whose most significant bit is zero. Such a numeral
     /// denotes a number but is not the canonical way of writing it.
     LeadingZeroBit,
-    /// A binary numeral with more bits than the native value type holds.
-    TooManyBits {
-        /// The largest number of bits that can be decoded.
-        limit: u32,
-    },
     /// A sequence of the right form and the wrong length: for example a
     /// list of three elements where a vector of four was expected.
     Length {
@@ -161,9 +156,6 @@ impl fmt::Display for Found {
             Self::Body => formatter.write_str("a body of a different form"),
             Self::LeadingZeroBit => {
                 formatter.write_str("a numeral whose most significant bit is zero (not canonical)")
-            }
-            Self::TooManyBits { limit } => {
-                write!(formatter, "a numeral with more than {limit} bits")
             }
             Self::Length { expected, found } => {
                 write!(formatter, "{found} element(s) where the type has {expected}")

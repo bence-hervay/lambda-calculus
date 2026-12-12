@@ -7,11 +7,11 @@
 //!
 //! * a **marker** is a zero-sized type that names a meaning. It is never
 //!   instantiated. The markers come in families, a module each: [`logic`]
-//!   ([`Boolean`], [`Comparison`]), [`number`] ([`Church`],
-//!   [`Binary`](number::Binary), [`Bits`], [`Word`], [`Signed`], [`Fixed`]), [`data`] ([`Pair`], [`List`],
-//!   [`Optional`], [`Vector`], [`Matrix`], [`Tuple`]) and [`function`] ([`Function`],
-//!   [`Parameter`]). Each is also exported here, except that the name
-//!   `Binary` still belongs to the [64-bit view](Binary) of the numerals;
+//!   ([`Boolean`], [`Comparison`]), [`number`] ([`Church`], [`Binary`],
+//!   [`Bits`], [`Word`], [`Signed`], [`Fixed`]), [`data`] ([`Pair`],
+//!   [`List`], [`Optional`], [`Vector`], [`Matrix`], [`Tuple`]) and
+//!   [`function`] ([`Function`], [`Parameter`]). Each is also exported
+//!   here;
 //! * a **handle** [`Typed<T>`] is a [`TermId`](lambda_term::TermId) that
 //!   carries a marker. It is `Copy` and exactly as large as the bare handle;
 //! * [`Typed::apply`] is the only way to combine handles, and it only accepts
@@ -44,7 +44,6 @@
 pub mod data;
 pub mod function;
 mod handle;
-mod legacy;
 pub mod logic;
 mod marker;
 pub mod number;
@@ -56,8 +55,7 @@ pub use self::data::{List, Matrix, Optional, Pair, Tuple, Vector};
 pub use self::function::{Function, Function2, Function3, Parameter};
 pub use self::function::{Function4, Function5};
 pub use self::handle::Typed;
-pub use self::legacy::Binary;
 pub use self::logic::{Boolean, Comparison};
 pub use self::marker::{NativeFunction, Represented, TermType};
-pub use self::number::{Bits, Church, Fixed, Signed, Word};
+pub use self::number::{Binary, Bits, Church, Fixed, Signed, Word};
 pub use self::signature::{ParameterName, Signature, SignatureArgument};
