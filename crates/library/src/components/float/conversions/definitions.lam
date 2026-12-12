@@ -2,9 +2,6 @@
 -- significant bit first: the p − 1 bits of the fraction, then the w bits
 -- of the biased exponent, then the sign. IEEE 754 clause 3.4.
 
--- A zero bit below a numeral, which is zero if the numeral is.
-_float_zero_below = λn. n binary_zero (λr e z o. z n) (λr e z o. z n)
-
 -- A reader of n bits: reader m k is k build rest, where rest is m without
 -- its lowest n bits and build top is the numeral of those n bits below
 -- top.

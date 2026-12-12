@@ -148,6 +148,89 @@ pub fn multiply<const P: usize, const W: usize>(
     }
 }
 
+/// The quotient. The exact quotient of two finite numbers is no finite
+/// binary fraction in general, so it is cut to an integer quotient `q` of
+/// at least `P + 2` bits and a remainder, and handed to [`round`] as
+/// `2q + 1` if the remainder is not zero and `2q` if it is: the bit
+/// appended lies below every bit that rounding keeps or looks at, and it
+/// says only whether anything was cut, which is all rounding needs.
+#[must_use]
+pub fn divide<const P: usize, const W: usize>(
+    left: Floating<P, W>,
+    right: Floating<P, W>,
+) -> Floating<P, W> {
+    let negative = sign_bit(left) != sign_bit(right);
+    let infinite = Floating::from_parts(FloatParts::Infinite { negative });
+    let zero = Floating::from_parts(FloatParts::Zero { negative });
+    match (left.parts(), right.parts()) {
+        (FloatParts::NotANumber, _)
+        | (_, FloatParts::NotANumber)
+        | (FloatParts::Infinite { .. }, FloatParts::Infinite { .. })
+        | (FloatParts::Zero { .. }, FloatParts::Zero { .. }) => Floating::NAN,
+        (FloatParts::Infinite { .. }, _) | (_, FloatParts::Zero { .. }) => {
+            infinite.unwrap_or(Floating::NAN)
+        }
+        (_, FloatParts::Infinite { .. }) | (FloatParts::Zero { .. }, _) => {
+            zero.unwrap_or(Floating::NAN)
+        }
+        (FloatParts::Finite { .. }, FloatParts::Finite { .. }) => {
+            let (Some((first, first_unit)), Some((second, second_unit))) =
+                (exact_value(left), exact_value(right))
+            else {
+                unreachable!("both are finite and not zero")
+            };
+            let shift = P as u64 + 2 + second.magnitude().bit_length();
+            let (quotient, remainder) = (first.magnitude() << shift)
+                .divide(&second.magnitude())
+                .expect("the divisor is not zero");
+            let magnitude = (quotient << 1) + Natural::from(u64::from(!remainder.is_zero()));
+            let exponent = first_unit - second_unit - shift as i64 - 1;
+            round(negative, &magnitude, exponent)
+        }
+    }
+}
+
+/// The square root: the NaN below zero but for −0, whose root is −0. The
+/// exact root is cut and marked as the quotient is in [`divide`], from the
+/// integer square root of the significand moved up by an even number of
+/// places, to at least `2P + 4` bits.
+#[must_use]
+pub fn square_root<const P: usize, const W: usize>(number: Floating<P, W>) -> Floating<P, W> {
+    match number.parts() {
+        FloatParts::NotANumber => Floating::NAN,
+        FloatParts::Zero { .. } | FloatParts::Infinite { negative: false } => number,
+        FloatParts::Infinite { negative: true } | FloatParts::Finite { negative: true, .. } => {
+            Floating::NAN
+        }
+        FloatParts::Finite { negative: false, .. } => {
+            let Some((value, unit)) = exact_value(number) else {
+                unreachable!("the number is finite and not zero")
+            };
+            // An even unit, and as many places again as the root needs.
+            let odd = unit.rem_euclid(2);
+            let places = 2 * (P as i64 + 2) + odd;
+            let radicand = value.magnitude() << places.unsigned_abs();
+            let root = integer_square_root(&radicand);
+            let exact = &root * &root == radicand;
+            let magnitude = (root << 1) + Natural::from(u64::from(!exact));
+            round(false, &magnitude, (unit - places) / 2 - 1)
+        }
+    }
+}
+
+/// The largest integer whose square is at most `number`, one bit at a
+/// time from the top.
+fn integer_square_root(number: &Natural) -> Natural {
+    let mut root = Natural::zero();
+    for place in (0..=number.bit_length() / 2).rev() {
+        let candidate = &root + &(Natural::one() << place);
+        if &(&candidate * &candidate) <= number {
+            root = candidate;
+        }
+    }
+    root
+}
+
 /// The number in another format, rounded if it has no exact counterpart
 /// there.
 #[must_use]

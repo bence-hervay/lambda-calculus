@@ -1,4 +1,5 @@
-//! The sum, the difference and the product of floats, correctly rounded.
+//! The sum, the difference, the product, the quotient and the square root
+//! of floats, correctly rounded.
 //!
 //! Each takes the [format](super::formats) first and two numbers of it:
 //! `float_add float32 x y`. Applied to a format and kept, an operation has
@@ -22,11 +23,11 @@ mod tests;
 use crate::component_group;
 use crate::components::Naming;
 use crate::number::Floating;
-use crate::reference::native::{curried, ternary};
-use crate::typed::{Float, FloatFormat, Function3, Function4};
+use crate::reference::native::{binary, curried, ternary};
+use crate::typed::{Float, FloatFormat, Function2, Function3, Function4};
 
 component_group! {
-    /// Sums, differences and products of floats.
+    /// Sums, differences, products, quotients and square roots of floats.
     pub struct FloatArithmetic {
         family: "float",
         group: "arithmetic",
@@ -49,6 +50,19 @@ component_group! {
     multiply[P = 24, W = 8] = "float_multiply":
         Function3<FloatFormat<P, W>, Float<P, W>, Float<P, W>, Float<P, W>>
         => ternary(|(): (), left: Floating<P, W>, right: Floating<P, W>| left * right);
+
+    /// `x / y`, rounded to the nearest, a tie to the even significand: an
+    /// infinity of the two signs for a number other than zero over zero,
+    /// and the NaN for `0/0` and `∞/∞`.
+    divide[P = 24, W = 8] = "float_divide":
+        Function3<FloatFormat<P, W>, Float<P, W>, Float<P, W>, Float<P, W>>
+        => ternary(|(): (), left: Floating<P, W>, right: Floating<P, W>| left / right);
+
+    /// `√x`, rounded to the nearest, a tie to the even significand: the NaN
+    /// below zero, and `−0` for `−0`.
+    square_root[P = 24, W = 8] = "float_square_root":
+        Function2<FloatFormat<P, W>, Float<P, W>, Float<P, W>>
+        => binary(|(): (), number: Floating<P, W>| number.square_root());
 
     /// `a + x · y` with two roundings, the product's and then the sum's:
     /// the step of a dot product as a loop does it.

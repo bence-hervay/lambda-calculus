@@ -12,6 +12,7 @@ use crate::components::float::operands::{RANDOM, bound, dot_steps, near_one};
 use crate::cost::law::{Growth, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::encoding::float::format;
+use crate::encoding::list::{CONSTRUCTORS, EMPTY};
 use crate::number::Floating;
 use crate::typed::Float;
 
@@ -49,6 +50,23 @@ fn chain(operation: TermId) -> Workload {
     })
 }
 
+/// The roots of `k` numbers between 1/2 and 2 in binary32, in a list.
+fn roots(square_root: TermId) -> Workload {
+    Workload::new(move |library, input| {
+        let cons = library.lookup("cons").expect("the standard library has lists");
+        let store = library.store_mut();
+        let root = store.var(Index::ZERO);
+        let mut list = CONSTRUCTORS.construct(EMPTY, &[], store);
+        for number in near_one::<24, 8>(input) {
+            let number = Float::<24, 8>::encode(&number.absolute(), store).term();
+            let element = store.app(root, number);
+            list = store.app_many(cons, [element, list]);
+        }
+        let format = format(24, 8, store);
+        bound(store, square_root, format, list)
+    })
+}
+
 /// A law of the beta-steps on the default machine, from 8 operations to
 /// 40: what the first costs alone, the format worked out, is spread over
 /// all of them, and counts against the band no more than an eighth.
@@ -69,9 +87,18 @@ pub(super) fn laws(arithmetic: &FloatArithmetic) -> Vec<Growth> {
     let add = arithmetic.add::<24, 8>().term().term();
     let multiply = arithmetic.multiply::<24, 8>().term().term();
     let add_product = arithmetic.add_product::<24, 8>().term().term();
+    let divide = arithmetic.divide::<24, 8>().term().term();
+    let square_root = arithmetic.square_root::<24, 8>().term().term();
     vec![
         law("float_add, a sum of k numbers in binary32", chain(add), 560, 940),
         law("float_multiply, a product of k numbers in binary32", chain(multiply), 2250, 3750),
+        law("float_divide, a quotient of k numbers in binary32", chain(divide), 10_200, 17_000),
+        law(
+            "float_square_root, the roots of k numbers in binary32",
+            roots(square_root),
+            6000,
+            10_000,
+        ),
         law(
             "float_add_product, a dot product of k steps in binary16",
             dot_product::<11, 5>(add_product),

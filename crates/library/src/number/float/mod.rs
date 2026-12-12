@@ -57,7 +57,7 @@ mod tests;
 
 use std::cmp::Ordering;
 use std::fmt;
-use std::ops::{Add, Mul, Neg, Sub};
+use std::ops::{Add, Div, Mul, Neg, Sub};
 
 use super::{DoesNotFit, Natural};
 
@@ -445,6 +445,13 @@ impl<const P: usize, const W: usize> Floating<P, W> {
         }
     }
 
+    /// The square root, rounded to the nearest, ties to even: the NaN
+    /// below zero, and −0 for −0.
+    #[must_use]
+    pub fn square_root(self) -> Self {
+        specification::square_root(self)
+    }
+
     /// `self + left · right` with two roundings, the product's and the
     /// sum's, in the order a loop that accumulates a dot product does
     /// them: the step of a matrix product.
@@ -459,6 +466,15 @@ impl<const P: usize, const W: usize> Floating<P, W> {
     pub fn to_f64(self) -> f64 {
         let wide: Floating<53, 11> = specification::convert(self);
         f64::from_bits(wide.bits)
+    }
+}
+
+/// The quotient, rounded to the nearest, ties to even.
+impl<const P: usize, const W: usize> Div for Floating<P, W> {
+    type Output = Self;
+
+    fn div(self, other: Self) -> Self {
+        specification::divide(self, other)
     }
 }
 

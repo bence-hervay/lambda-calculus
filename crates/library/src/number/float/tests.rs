@@ -16,6 +16,8 @@ fn agrees_with_f32(left: Single, right: Single) -> Result<(), TestCaseError> {
     prop_assert_eq!(left + right, host32(first + second), "{:?} + {:?}", left, right);
     prop_assert_eq!(left - right, host32(first - second), "{:?} - {:?}", left, right);
     prop_assert_eq!(left * right, host32(first * second), "{:?} × {:?}", left, right);
+    prop_assert_eq!(left / right, host32(first / second), "{:?} / {:?}", left, right);
+    prop_assert_eq!(left.square_root(), host32(first.sqrt()), "√{:?}", left);
     prop_assert_eq!(left.compare(right), first.partial_cmp(&second), "{:?} ? {:?}", left, right);
     prop_assert_eq!(
         left.total_compare(right),
@@ -38,6 +40,8 @@ fn agrees_with_f64(left: Double, right: Double) -> Result<(), TestCaseError> {
     prop_assert_eq!(left + right, host64(first + second), "{:?} + {:?}", left, right);
     prop_assert_eq!(left - right, host64(first - second), "{:?} - {:?}", left, right);
     prop_assert_eq!(left * right, host64(first * second), "{:?} × {:?}", left, right);
+    prop_assert_eq!(left / right, host64(first / second), "{:?} / {:?}", left, right);
+    prop_assert_eq!(left.square_root(), host64(first.sqrt()), "√{:?}", left);
     prop_assert_eq!(left.compare(right), first.partial_cmp(&second), "{:?} ? {:?}", left, right);
     prop_assert_eq!(
         left.total_compare(right),

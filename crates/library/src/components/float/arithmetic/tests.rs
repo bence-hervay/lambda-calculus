@@ -20,12 +20,13 @@ use crate::typed::{Float, Function2};
 type HostOperation = fn(f32, f32) -> f32;
 
 /// The three operations with the host's.
-fn operations(standard: &StandardLibrary) -> [(&'static str, Operation, HostOperation); 3] {
+fn operations(standard: &StandardLibrary) -> [(&'static str, Operation, HostOperation); 4] {
     let arithmetic = standard.components.float.arithmetic;
     [
         ("+", arithmetic.add::<24, 8>(), |left, right| left + right),
         ("-", arithmetic.subtract::<24, 8>(), |left, right| left - right),
         ("×", arithmetic.multiply::<24, 8>(), |left, right| left * right),
+        ("/", arithmetic.divide::<24, 8>(), |left, right| left / right),
     ]
 }
 
@@ -42,6 +43,12 @@ fn agrees(
         prop_assert_eq!(reference, expected, "the reference of {:?} {} {:?}", left, symbol, right);
         prop_assert_eq!(computed, expected, "{:?} {} {:?}", left, symbol, right);
     }
+    let square_root = standard.components.float.arithmetic.square_root::<24, 8>();
+    let store = standard.library.store_mut();
+    let format = Specified::value((), store);
+    let root = square_root.apply(&format, store).apply_to(left, store);
+    prop_assert_eq!(root.reference(), Ok(&host32(left.to_f32().sqrt())), "√{:?}", left);
+    term_agrees(&mut standard.library, &root)?;
     Ok(())
 }
 
@@ -116,6 +123,18 @@ fn ties_carries_and_the_edges_of_the_range_round_as_the_host_does() {
         (1.000_244_1, 1.000_244_1),
         (f32::MAX, 1.0 + f32::EPSILON),
         (1.0e-30, 1.0e-30),
+        // Quotients: exact, at a tie below the subnormals, overflowing and
+        // vanishing; roots of subnormals of both parities of exponent.
+        (6.0, 3.0),
+        (1.0, 3.0),
+        (f32::from_bits(1), 2.0),
+        (f32::from_bits(3), 2.0),
+        (f32::from_bits(3), 4.0),
+        (f32::MAX, f32::MIN_POSITIVE),
+        (f32::MIN_POSITIVE, f32::MAX),
+        (f32::from_bits(2), 1.0),
+        (f32::from_bits(0x0000_0400), 1.0),
+        (4.0, 1.0),
     ];
     for (left, right) in cases {
         agrees(&mut standard, number(left), number(right)).unwrap();
@@ -252,14 +271,22 @@ fn agrees_in_format<const P: usize, const W: usize>(
     left: Floating<P, W>,
     right: Floating<P, W>,
 ) -> Result<(), TestCaseError> {
-    let operations =
-        [arithmetic.add::<P, W>(), arithmetic.subtract::<P, W>(), arithmetic.multiply::<P, W>()];
+    let operations = [
+        arithmetic.add::<P, W>(),
+        arithmetic.subtract::<P, W>(),
+        arithmetic.multiply::<P, W>(),
+        arithmetic.divide::<P, W>(),
+    ];
     for operation in operations {
         let store = library.store_mut();
         let format = Specified::value((), store);
         let applied = operation.apply(&format, store).apply_to(left, store).apply_to(right, store);
         term_agrees(library, &applied)?;
     }
+    let store = library.store_mut();
+    let format = Specified::value((), store);
+    let root = arithmetic.square_root::<P, W>().apply(&format, store).apply_to(left, store);
+    term_agrees(library, &root)?;
     Ok(())
 }
 
