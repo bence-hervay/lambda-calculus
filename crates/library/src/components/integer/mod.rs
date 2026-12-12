@@ -5,6 +5,8 @@
 //! `integer`.
 
 pub mod signed;
+#[cfg(test)]
+pub(crate) mod testing;
 
 crate::component_family! {
     /// The groups of the integer family.

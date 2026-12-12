@@ -123,6 +123,8 @@ standard_families! {
     composite: super::composite::CompositeFamily,
     /// Integers, in sign and magnitude.
     integer: super::integer::IntegerFamily,
+    /// Fixed-point numbers.
+    fraction: super::fraction::FractionFamily,
     /// Loops and the forces that keep their memory flat.
     control: super::control::ControlFamily,
 }

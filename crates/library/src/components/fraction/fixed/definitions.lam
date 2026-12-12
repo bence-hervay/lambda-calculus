@@ -1,0 +1,50 @@
+-- Fixed point: a number of scale s is the integer i that stands for
+-- i / 2^s, its count of units of 2^-s. The scale is a Church numeral that
+-- the operations which need it take first. The others are those of the
+-- integers, under names that say what they are applied to.
+
+fixed_zero          = integer_zero
+fixed_negate        = integer_negate
+fixed_absolute      = integer_absolute
+fixed_positive_part = integer_positive_part
+fixed_add           = integer_add
+fixed_subtract      = integer_subtract
+fixed_compare       = integer_compare
+fixed_equal         = integer_equal
+fixed_less          = integer_less
+fixed_less_or_equal = integer_less_or_equal
+fixed_minimum       = integer_minimum
+fixed_maximum       = integer_maximum
+
+-- Between integers and fixed point: a whole number is shifted s places to
+-- the left; on the way back the bits below the point fall off, rounded as
+-- the name says.
+fixed_from_integer       = λs i. integer_shift_left i s
+fixed_one                = λs. fixed_from_integer s (integer_from_natural binary_one)
+fixed_to_integer_floored = λs x. integer_shift_right_floored x s
+fixed_to_integer_rounded = λs x. integer_shift_right_rounded x s
+
+-- The product of two numbers of scale s has scale 2s, and s bits fall off
+-- to bring it back. The same rescaling brings back a sum of such products,
+-- which a dot product can add up exactly and round once.
+fixed_rescale_rounded  = λs i. integer_shift_right_rounded i s
+fixed_multiply_rounded = λs a b. integer_shift_right_rounded (integer_multiply a b) s
+fixed_multiply_floored = λs a b. integer_shift_right_floored (integer_multiply a b) s
+
+-- a / b at scale s is a · 2^s / b as integers. Dividing by zero gives zero,
+-- as it does for the integers.
+fixed_divide_floored = λs a b. integer_quotient_floored (integer_shift_left a s) b
+
+-- To the nearest, a half away from zero: the quotient of the magnitudes
+-- with one bit more below the point, plus one, halved, and the sign of the
+-- product.
+_rounded_quotient = λs m n.
+  binary_halve (binary_successor (binary_quotient (binary_shift_left m (church_successor s)) n))
+fixed_divide_rounded = λs a b.
+  a integer_zero
+    (λm. b integer_zero
+      (λn. integer_from_natural (_rounded_quotient s m n))
+      (λn. integer_from_negated_natural (_rounded_quotient s m n)))
+    (λm. b integer_zero
+      (λn. integer_from_negated_natural (_rounded_quotient s m n))
+      (λn. integer_from_natural (_rounded_quotient s m n)))

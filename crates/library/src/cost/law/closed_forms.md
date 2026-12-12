@@ -164,6 +164,24 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `integer_shift_right_rounded -x k` | random(k, seed 1) | 2 to 24 | 5k + 44 | 11k + 108 | k + 9 | 0 |
 | `integer_shift_right_floored -x k` | ones(k) | 2 to 24 | 5k + 31 | 11k + 80 | k + 8 | 0 |
 | `integer_shift_right_floored -x k` | power(k) | 2 to 24 | 13k + 20 | 29k + 56 | 3k + 6 | 0 |
+| `fixed_multiply_rounded k -x x` | ones(k) | 2 to 24 | 14k² + 25k + 55 | 29k² + 61k + 129 | 3k² + 5k + 16 | 0 |
+| `fixed_multiply_rounded k -x x` | power(k) | 2 to 24 | 19k + 72 | 45k + 162 | 3k + 19 | 0 |
+| `fixed_multiply_floored k -x x` | ones(k) | 2 to 24 | 14k² + 25k + 50 | 29k² + 61k + 119 | 3k² + 5k + 17 | 0 |
+| `fixed_multiply_floored k -x x` | power(k) | 2 to 24 | 43k + 32 | 99k + 74 | 9k + 12 | 0 |
+| `fixed_divide_rounded k -ones(k) x` | power(k) | 2 to 24 | (39k² + 113k + 318) / 2 | 41k² + 127k + 357 | 5k² + 12k + 37 | 0 |
+| `fixed_divide_rounded k -ones(k) x` | ones(k) | 2 to 24 | 79k + 156 | 173k + 352 | 16k + 38 | 0 |
+| `fixed_divide_floored k -ones(k) x` | power(k) | 2 to 24 | (39k² + 113k + 232) / 2 | 41k² + 127k + 263 | 5k² + 12k + 28 | 0 |
+| `fixed_divide_floored k -ones(k) x` | ones(k) | 2 to 24 | 79k + 113 | 173k + 258 | 16k + 29 | 0 |
+| `fixed_from_integer k -x` | ones(k) | 2 to 24 | k + 17 | 11k + 44 | k + 2 | 0 |
+| `fixed_from_integer k -x` | power(k) | 2 to 24 | k + 17 | 11k + 44 | k + 2 | 0 |
+| `fixed_from_integer k -x` | alternating(k) | 2 to 24 | k + 17 | 11k + 44 | k + 2 | 0 |
+| `fixed_from_integer k -x` | random(k, seed 1) | 2 to 24 | k + 17 | 11k + 44 | k + 2 | 0 |
+| `fixed_to_integer_rounded k -x` | ones(k) | 2 to 24 | 5k + 46 | 11k + 112 | k + 9 | 0 |
+| `fixed_to_integer_rounded k -x` | power(k) | 2 to 24 | 5k + 46 | 11k + 112 | k + 9 | 0 |
+| `fixed_to_integer_rounded k -x` | alternating(k) | 2 to 24 | 5k + 46 | 11k + 112 | k + 9 | 0 |
+| `fixed_to_integer_rounded k -x` | random(k, seed 1) | 2 to 24 | 5k + 46 | 11k + 112 | k + 9 | 0 |
+| `fixed_to_integer_floored k -x` | ones(k) | 2 to 24 | 5k + 33 | 11k + 84 | k + 8 | 0 |
+| `fixed_to_integer_floored k -x` | power(k) | 2 to 24 | 13k + 22 | 29k + 60 | 3k + 6 | 0 |
 | `force_binary x 0` | ones(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 | 0 |
 | `force_binary x 0` | power(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 | 0 |
 | `force_binary x 0` | alternating(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 | 0 |

@@ -5,7 +5,8 @@ use proptest::prelude::*;
 
 use super::laws::{applied, negative, positive};
 use crate::StandardLibrary;
-use crate::components::natural::testing::{EDGES, wide_numbers};
+use crate::components::integer::testing::wide_integers;
+use crate::components::natural::testing::EDGES;
 use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
 use crate::library::Library;
 use crate::number::{Integer, Natural};
@@ -27,47 +28,6 @@ fn edges() -> Vec<Integer> {
         integers.push(positive);
     }
     integers
-}
-
-/// Integers of every length up to 160 bits, of both signs.
-fn wide_integers() -> impl Strategy<Value = Integer> {
-    (wide_numbers(), any::<bool>())
-        .prop_map(|(magnitude, negative)| Integer::from_sign_and_magnitude(negative, magnitude))
-}
-
-#[test]
-fn the_operations_on_one_integer_are_right_at_the_edges() {
-    let StandardLibrary { mut library, components } = StandardLibrary::new();
-    let integers = components.integer.signed;
-    for number in edges() {
-        let store = library.store_mut();
-        let one = Integer::from(1);
-        let results = [
-            (integers.negate().apply_to(number.clone(), store), -&number),
-            (integers.absolute().apply_to(number.clone(), store), number.magnitude().into()),
-            (
-                integers.positive_part().apply_to(number.clone(), store),
-                number.clone().max(Integer::zero()),
-            ),
-            (integers.successor().apply_to(number.clone(), store), &number + &one),
-            (integers.predecessor().apply_to(number.clone(), store), &number - &one),
-        ];
-        for (result, expected) in &results {
-            assert_eq!(result.reference().unwrap(), expected, "{number}");
-            assert_agrees(&mut library, result);
-        }
-        let store = library.store_mut();
-        let sign = integers.sign().apply_to(number.clone(), store);
-        let magnitude = integers.magnitude().apply_to(number.clone(), store);
-        let natural = integers.to_natural().apply_to(number.clone(), store);
-        assert_eq!(*sign.reference().unwrap(), number.cmp(&Integer::zero()));
-        assert_eq!(*magnitude.reference().unwrap(), number.magnitude());
-        let expected = (!number.is_negative()).then(|| number.magnitude());
-        assert_eq!(*natural.reference().unwrap(), expected);
-        assert_agrees(&mut library, &sign);
-        assert_agrees(&mut library, &magnitude);
-        assert_agrees(&mut library, &natural);
-    }
 }
 
 #[test]
