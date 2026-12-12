@@ -85,6 +85,13 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `integer_vector_argmax x (4 entries)` | ones(k) | 2 to 16 | 13k + 113 | 27k + 245 | 2k + 26 | 0 |
 | `integer_vector_argmax x (4 entries)` | alternating(k) | 2 to 16 | 13k + 113 | 27k + 245 | 2k + 26 | 0 |
 | `integer_vector_argmax x (4 entries)` | random(k, seed 1) | 2 to 16 | 13k + 113 | 27k + 245 | 2k + 26 | 0 |
+| `fixed_vector_dot k x x (2 entries)` | ones(k) | 3 to 16 | 28k² + 71k + 128 | 58k² + 160k + 290 | 6k² + 14k + 30 | 0 |
+| `fixed_vector_positive_part x` | ones(k) | 2 to 24 | 15k + 7 | 41k + 27 | 3k + 4 | 0 |
+| `fixed_vector_positive_part x` | alternating(k) | 2 to 24 | 15k + 7 | - | 3k + 4 | 0 |
+| `fixed_vector_positive_part x` | random(k, seed 1) | 2 to 24 | 15k + 7 | - | 3k + 4 | 0 |
+| `fixed_vector_add x x (2 entries)` | ones(k) | 2 to 24 | 30k + 89 | 71k + 227 | 7k + 22 | 0 |
+| `fixed_vector_add x x (2 entries)` | alternating(k) | 2 to 24 | 30k + 89 | 71k + 227 | 7k + 22 | 0 |
+| `fixed_vector_add x x (2 entries)` | random(k, seed 1) | 2 to 24 | 30k + 89 | 71k + 227 | 7k + 22 | 0 |
 | `matrix_transpose x` | ones(k) | 2 to 12 | 14k² + 12k + 7 | 34k² + 31k + 23 | 2k² + 5k + 5 | 0 |
 | `matrix_transpose x` | alternating(k) | 2 to 12 | 14k² + 12k + 7 | 34k² + 31k + 25 | 2k² + 5k + 5 | 0 |
 | `matrix_transpose x` | random(k, seed 1) | 2 to 12 | 14k² + 12k + 7 | 34k² + 31k + 25 | 2k² + 5k + 5 | 0 |
@@ -104,6 +111,8 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `binary_matrix_multiply x x (2 × 2)` | ones(k) | 2 to 16 | 112k² + 246k + 322 | 232k² + 567k + 752 | 24k² + 43k + 91 | 0 |
 | `integer_matrix_apply x v (2 × 2)` | ones(k) | 2 to 16 | 56k² + 126k + 191 | 116k² + 291k + 442 | 12k² + 23k + 43 | 0 |
 | `integer_matrix_multiply x x (2 × 2)` | ones(k) | 2 to 16 | 112k² + 246k + 446 | 232k² + 567k + 1024 | 24k² + 43k + 91 | 0 |
+| `fixed_matrix_apply k x v (2 × 2)` | ones(k) | 3 to 16 | 56k² + 136k + 285 | 116k² + 305k + 643 | 12k² + 25k + 56 | 0 |
+| `fixed_matrix_multiply k x x (2 × 2)` | ones(k) | 3 to 16 | 112k² + 266k + 651 | 232k² + 595k + 1462 | 24k² + 47k + 119 | 0 |
 | `trie_get x (trie_constant true)` | ones(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
 | `trie_get x (trie_constant true)` | power(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |
 | `trie_get x (trie_constant true)` | alternating(k) | 1 to 24 | 6k + 10 | 13k + 26 | k + 4 | 0 |

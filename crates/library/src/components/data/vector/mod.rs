@@ -14,6 +14,20 @@
 //! forms are those definitions applied to the operations of a number
 //! system.
 //!
+//! The `fixed_` forms work on [`Fixed<S>`](crate::typed::Fixed) numbers at
+//! the scale `s`, given first where it matters. A dot product adds the
+//! exact products up as integers of scale `2s` and rounds the sum once
+//! (`fixed_rescale_rounded`): one shift a dot product instead of one a
+//! product, and one rounding instead of one an entry. It is the exact dot
+//! product rounded, and so by design not the sum of rounded products. It
+//! costs what `integer_vector_dot` costs and the rescale of the sum, within
+//! three beta-steps either way, as the rescale leaves the lowest bits of
+//! the sum unbuilt: at the scale `k`, on the entries of the laws,
+//! `5k + 39` more. `fixed_vector_argmax` is the term of
+//! `integer_vector_argmax`, since numbers of one scale compare as their
+//! integers; `fixed_vector_positive_part`, fifteen beta-steps an entry,
+//! and `fixed_vector_add` map and zip the integer operations.
+//!
 //! The walk costs a fixed number of beta-steps per entry besides the
 //! operations ([laws](crate::cost::law) in `laws.rs`): `vector_dot_with`
 //! twelve, and `vector_argmax_with` twelve plus a binary successor for each
@@ -42,7 +56,8 @@ use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{ReferenceOverflow, Specified, Supply, projections};
 use crate::typed::number::Binary;
 use crate::typed::{
-    Boolean, Church, Function, Function2, Function3, Function5, NativeFunction, Signed, Vector,
+    Boolean, Church, Fixed, Function, Function2, Function3, Function5, NativeFunction, Signed,
+    Vector,
 };
 
 /// An operation on entries: an addition, a multiplication.
@@ -61,7 +76,13 @@ component_group! {
     pub struct Vectors {
         family: "data",
         group: "vector",
-        names: Naming::Prefixed(&["vector", "church_vector", "binary_vector", "integer_vector"]),
+        names: Naming::Prefixed(&[
+            "vector",
+            "church_vector",
+            "binary_vector",
+            "integer_vector",
+            "fixed_vector",
+        ]),
         definitions: include_str!("definitions.lam"),
         laws: laws::laws,
     }
@@ -171,6 +192,36 @@ component_group! {
     /// The position of the first greatest signed integer.
     integer_argmax[N = 10] = "integer_vector_argmax": Function<Vector<Signed, N>, Binary>
         => unary(|vector: [Integer; N]| first_greatest(&vector));
+
+    /// `fixed_vector_dot s u v`: the dot product of vectors of scale `s`,
+    /// added up exactly and rounded once, to the nearest and a half away
+    /// from zero.
+    fixed_dot[S = 4, N = 3] = "fixed_vector_dot":
+        Function3<Church, Vector<Fixed<S>, N>, Vector<Fixed<S>, N>, Fixed<S>>
+        => ternary(|scale: u64, left: [Integer; N], right: [Integer; N]| {
+            left.iter().zip(&right).map(|(x, y)| x * y).sum::<Integer>().shift_right_rounded(scale)
+        });
+
+    /// The position of the first greatest fixed-point number: the term of
+    /// [`integer_argmax`](Self::integer_argmax).
+    fixed_argmax[S = 4, N = 10] = "fixed_vector_argmax": Function<Vector<Fixed<S>, N>, Binary>
+        => unary(|vector: [Integer; N]| first_greatest(&vector));
+
+    /// Every entry where it is positive and zero elsewhere: the rectifier
+    /// of a layer.
+    fixed_positive_part[S = 4, N = 3] = "fixed_vector_positive_part":
+        Function<Vector<Fixed<S>, N>, Vector<Fixed<S>, N>>
+        => unary(|vector: [Integer; N]| {
+            vector.map(|entry| if entry.is_negative() { Integer::zero() } else { entry })
+        });
+
+    /// The sum of two vectors, entry by entry.
+    fixed_add[S = 4, N = 3] = "fixed_vector_add":
+        Function2<Vector<Fixed<S>, N>, Vector<Fixed<S>, N>, Vector<Fixed<S>, N>>
+        => binary(|left: [Integer; N], right: [Integer; N]| {
+            let mut right = right.into_iter();
+            left.map(|x| x + right.next().expect("two vectors of one type are equally long"))
+        });
 }
 
 /// The entries of an array, each through a function that may fail.

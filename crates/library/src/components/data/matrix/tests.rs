@@ -304,3 +304,82 @@ proptest! {
         agrees(&mut library, &transposed)?;
     }
 }
+
+#[test]
+fn fixed_matrix_products_round_every_entry_once() {
+    // At scale 2, entries of 3 units (0.75) make dot products of 4.5 units,
+    // rounded to 5.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let matrices = components.data.matrix;
+    let store = library.store_mut();
+    let square = [[3, 3], [3, -5]].map(|row| row.map(Integer::from));
+    let column = [3, 3].map(Integer::from);
+    let applied = matrices.fixed_apply::<2, 2, 2>().apply_to(2, store);
+    let applied = applied.apply_to(square.clone(), store).apply_to(column, store);
+    let product = matrices.fixed_multiply::<2, 2, 2, 2>().apply_to(2, store);
+    let product = product.apply_to(square.clone(), store).apply_to(square, store);
+    // [18, -6] / 4 and [[18, -6], [-6, 34]] / 4, rounded half away from zero.
+    assert_eq!(applied.reference(), Ok(&[5, -2].map(Integer::from)));
+    let expected = [[5, -2], [-2, 9]].map(|row| row.map(Integer::from));
+    assert_eq!(product.reference(), Ok(&expected));
+    assert_agrees(&mut library, &applied);
+    assert_agrees(&mut library, &product);
+}
+
+#[test]
+fn a_fixed_matrix_product_costs_the_integer_one_and_a_rescale_of_every_entry() {
+    // Over the integer form and the rescales of its entries on their own,
+    // what is left is the walk of the map that rescales: from 6 to 16
+    // beta-steps an entry here, as the rescales leave more or less of the
+    // integer entries unbuilt.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let matrices = components.data.matrix;
+    let rescale = components.fraction.fixed.rescale_rounded::<4>();
+    let mut extras = Vec::new();
+    for (scale, square) in
+        [(2, [[3, 3], [3, -5]]), (4, [[24, -36], [100, 7]]), (6, [[0, 0], [0, 0]])]
+    {
+        let square = square.map(|row| row.map(Integer::from));
+        let column = square[1].clone();
+        let store = library.store_mut();
+        let fixed_apply = matrices.fixed_apply::<4, 2, 2>().apply_to(scale, store);
+        let fixed_apply =
+            fixed_apply.apply_to(square.clone(), store).apply_to(column.clone(), store);
+        let fixed_multiply = matrices.fixed_multiply::<4, 2, 2, 2>().apply_to(scale, store);
+        let fixed_multiply =
+            fixed_multiply.apply_to(square.clone(), store).apply_to(square.clone(), store);
+        let integer_apply = matrices.integer_apply::<2, 2>().apply_to(square.clone(), store);
+        let integer_apply = integer_apply.apply_to(column, store);
+        let integer_multiply =
+            matrices.integer_multiply::<2, 2, 2>().apply_to(square.clone(), store);
+        let integer_multiply = integer_multiply.apply_to(square, store);
+        assert_agrees(&mut library, &fixed_apply);
+        assert_agrees(&mut library, &fixed_multiply);
+        let mut rescales = |entries: Vec<Integer>| -> u64 {
+            entries
+                .into_iter()
+                .map(|entry| {
+                    let store = library.store_mut();
+                    let rescaled = rescale.apply_to(scale, store).apply_to(entry, store);
+                    beta_steps(&library, rescaled.term().term())
+                })
+                .sum()
+        };
+        let apply_rescales = rescales(integer_apply.reference().unwrap().to_vec());
+        let multiply_rescales = rescales(integer_multiply.reference().unwrap().concat());
+        let steps = |term: lambda_term::TermId| i64::try_from(beta_steps(&library, term)).unwrap();
+        let apply_extra = steps(fixed_apply.term().term())
+            - steps(integer_apply.term().term())
+            - i64::try_from(apply_rescales).unwrap();
+        let multiply_extra = steps(fixed_multiply.term().term())
+            - steps(integer_multiply.term().term())
+            - i64::try_from(multiply_rescales).unwrap();
+        extras.push([apply_extra, multiply_extra]);
+    }
+    assert!(
+        extras
+            .iter()
+            .all(|[apply, multiply]| (0..=32).contains(apply) && (0..=64).contains(multiply)),
+        "{extras:?}"
+    );
+}

@@ -21,7 +21,7 @@ use crate::cost::law::{Growth, Input, Pattern, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, List, Signed};
+use crate::typed::{Boolean, Church, List, Signed};
 
 /// The `n × n` matrix of booleans of an input of size `n`: the `n²` bits
 /// of the input's pattern, row by row.
@@ -61,6 +61,8 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
     let binary_multiply = matrices.binary_multiply::<0, 0, 0>().term().term();
     let integer_apply = matrices.integer_apply::<0, 0>().term().term();
     let integer_multiply = matrices.integer_multiply::<0, 0, 0>().term().term();
+    let fixed_apply = matrices.fixed_apply::<0, 0, 0>().term().term();
+    let fixed_multiply = matrices.fixed_multiply::<0, 0, 0, 0>().term().term();
     vec![
         // The machine that shares no closed subterm takes 16k².
         Growth {
@@ -191,6 +193,40 @@ pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
             }),
             patterns: vec![Pattern::Ones],
             sizes: 2..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Polynomial { degree: 2, leading: 84..=140 },
+        },
+        // At the scale k, the integer forms above and a rescaling of every
+        // entry, linear in k: 10k + 94 more for the two entries of the
+        // product with a vector, 20k + 205 for the four of the product of
+        // matrices. The leading coefficients are the integers'; the laws
+        // start at three, as the dot product's does.
+        Growth {
+            name: "fixed_matrix_apply k x v (2 × 2)".into(),
+            workload: Workload::new(move |library, input| {
+                let matrix = square_of_integers(library, input);
+                let vector = integers(library, input, 2);
+                let store = library.store_mut();
+                let scale = Church::encode(&input.size, store).term();
+                applied(store, fixed_apply, &[scale, matrix, vector])
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 3..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Polynomial { degree: 2, leading: 42..=70 },
+        },
+        Growth {
+            name: "fixed_matrix_multiply k x x (2 × 2)".into(),
+            workload: Workload::new(move |library, input| {
+                let matrix = square_of_integers(library, input);
+                let store = library.store_mut();
+                let scale = Church::encode(&input.size, store).term();
+                applied(store, fixed_multiply, &[scale, matrix, matrix])
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 3..=16,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 2, leading: 84..=140 },

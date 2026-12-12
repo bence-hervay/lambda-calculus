@@ -40,3 +40,13 @@ church_vector_argmax = vector_argmax_with church_less
 binary_vector_argmax = vector_argmax_with binary_less
 integer_vector_dot    = vector_dot_with integer_add integer_multiply integer_zero
 integer_vector_argmax = vector_argmax_with integer_less
+
+-- Fixed point, at the scale s: the exact products are added up as integers
+-- of scale 2s and the sum is rounded once, so a dot product costs one shift
+-- and not one a product. It is the exact dot product rounded, which
+-- rounding every product does not give.
+fixed_vector_dot           = λs u v. fixed_rescale_rounded s (integer_vector_dot u v)
+-- Numbers of one scale compare as the integers they are.
+fixed_vector_argmax        = integer_vector_argmax
+fixed_vector_positive_part = map fixed_positive_part
+fixed_vector_add           = zip_with fixed_add

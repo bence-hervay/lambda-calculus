@@ -12,7 +12,7 @@ use crate::number::{Integer, Natural};
 use crate::reference::Specified;
 use crate::testing::{FUEL, agrees, assert_agrees, naturals};
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, Church, List, Signed, Typed, Vector};
+use crate::typed::{Boolean, Church, Fixed, List, Signed, Typed, Vector};
 use crate::{DecodeError, Found};
 
 /// The beta-steps of a term on the machine.
@@ -313,5 +313,109 @@ proptest! {
         agrees(&mut library, &product)?;
         agrees(&mut library, &position)?;
         agrees(&mut library, &sums)?;
+    }
+}
+
+#[test]
+fn a_fixed_dot_product_is_the_exact_one_rounded_once_and_not_the_sum_of_rounded_products() {
+    // At scale 2, 0.75 · 0.75 + 0.75 · 0.75 = 1.125, which is 4.5 units and
+    // rounds to 5. Each product, 2.25 units, rounds to 2, and those add up
+    // to 4: rounding every product gives another number, by design.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let vectors = components.data.vector;
+    let multiply = components.fraction.fixed.multiply_rounded::<2>();
+    let store = library.store_mut();
+    let three = [3, 3].map(Integer::from);
+    let product = vectors.fixed_dot::<2, 2>().apply_to(2, store).apply_to(three.clone(), store);
+    let product = product.apply_to(three, store);
+    let rounded = multiply.apply_to(2, store).apply_to(Integer::from(3), store);
+    let rounded = rounded.apply_to(Integer::from(3), store);
+    assert_eq!(product.reference(), Ok(&Integer::from(5)));
+    assert_eq!(rounded.reference(), Ok(&Integer::from(2)));
+    assert_agrees(&mut library, &product);
+    assert_agrees(&mut library, &rounded);
+}
+
+#[test]
+fn a_fixed_dot_product_costs_the_integer_one_and_a_rescale_of_its_sum() {
+    // Within three beta-steps, for sums that round up, round down and are
+    // zero.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let vectors = components.data.vector;
+    let rescale = components.fraction.fixed.rescale_rounded::<4>();
+    let mut extra = Vec::new();
+    for (scale, left, right) in [
+        (4, [24, -36, 12], [16, 8, -40]),
+        (2, [3, 3, 0], [3, 3, 7]),
+        (8, [255, -1, 1000], [-77, 300, 2]),
+        (1, [0, 0, 0], [5, 6, 7]),
+    ] {
+        let [left, right] = [left, right].map(|entries| entries.map(Integer::from));
+        let store = library.store_mut();
+        let integer = vectors.integer_dot::<3>().apply_to(left.clone(), store);
+        let integer = integer.apply_to(right.clone(), store);
+        let fixed = vectors.fixed_dot::<4, 3>().apply_to(scale, store).apply_to(left, store);
+        let fixed = fixed.apply_to(right, store);
+        let exact = integer.reference().unwrap().clone();
+        let rescaled = rescale.apply_to(scale, store).apply_to(exact, store);
+        assert_agrees(&mut library, &fixed);
+        let [fixed, integer, rescaled] =
+            [fixed.term().term(), integer.term().term(), rescaled.term().term()]
+                .map(|term| beta_steps(&library, term));
+        extra.push(i64::try_from(fixed).unwrap() - i64::try_from(integer + rescaled).unwrap());
+    }
+    // The rescale reads the bits of the sum it keeps and the one below,
+    // so the sum's lowest bits may go unbuilt: a few beta-steps either way.
+    assert!(extra.iter().all(|steps| steps.abs() <= 3), "{extra:?}");
+}
+
+#[test]
+fn the_fixed_argmax_is_the_integer_argmax() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let vectors = components.data.vector;
+    let fixed = vectors.fixed_argmax::<4, 4>();
+    assert_eq!(fixed.term().term(), vectors.integer_argmax::<4>().term().term());
+    let store = library.store_mut();
+    let position = fixed.apply_to([-24, 8, 40, 40].map(Integer::from), store);
+    assert_eq!(position.reference(), Ok(&Natural::from(2_u64)));
+    assert_agrees(&mut library, &position);
+}
+
+#[test]
+fn fixed_vectors_are_added_and_rectified_entry_by_entry() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let vectors = components.data.vector;
+    let store = library.store_mut();
+    let left = [24, -36, 0, 5].map(Integer::from);
+    let right = [-24, 12, 7, -9].map(Integer::from);
+    let sum = vectors.fixed_add::<4, 4>().apply_to(left.clone(), store).apply_to(right, store);
+    let rectified = vectors.fixed_positive_part::<4, 4>().apply_to(left, store);
+    assert_eq!(sum.reference(), Ok(&[0, -24, 7, -4].map(Integer::from)));
+    assert_eq!(rectified.reference(), Ok(&[24, 0, 0, 5].map(Integer::from)));
+    assert_agrees(&mut library, &sum);
+    assert_agrees(&mut library, &rectified);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    #[test]
+    fn fixed_vectors_agree_with_their_reference(
+        scale in 0_u64..10,
+        left in proptest::array::uniform3(-2_000_i64..2_000),
+        right in proptest::array::uniform3(-2_000_i64..2_000),
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let vectors = components.data.vector;
+        let store = library.store_mut();
+        let left = Specified::<Vector<Fixed<8>, 3>>::value(left.map(Integer::from), store);
+        let right = Specified::<Vector<Fixed<8>, 3>>::value(right.map(Integer::from), store);
+        let product = vectors.fixed_dot().apply_to(scale, store).apply(&left, store);
+        let product = product.apply(&right, store);
+        let sum = vectors.fixed_add().apply(&left, store).apply(&right, store);
+        let rectified = vectors.fixed_positive_part().apply(&left, store);
+        agrees(&mut library, &product)?;
+        agrees(&mut library, &sum)?;
+        agrees(&mut library, &rectified)?;
     }
 }

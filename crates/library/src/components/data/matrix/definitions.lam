@@ -40,3 +40,8 @@ church_matrix_multiply = matrix_multiply_with church_add church_multiply church_
 binary_matrix_multiply = matrix_multiply_with binary_add binary_multiply binary_zero
 integer_matrix_apply    = matrix_apply_with integer_add integer_multiply integer_zero
 integer_matrix_multiply = matrix_multiply_with integer_add integer_multiply integer_zero
+
+-- Fixed point, at the scale s: every entry is a dot product of integers,
+-- rounded once.
+fixed_matrix_apply    = λs m v. map (fixed_rescale_rounded s) (integer_matrix_apply m v)
+fixed_matrix_multiply = λs a b. matrix_map (fixed_rescale_rounded s) (integer_matrix_multiply a b)

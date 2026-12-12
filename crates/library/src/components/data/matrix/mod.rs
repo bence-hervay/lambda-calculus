@@ -44,6 +44,14 @@
 //! [vectors](super::vector), and the `church_`, `binary_` and `integer_`
 //! forms apply them to the operations of a number system.
 //!
+//! The `fixed_` forms take the scale `s` first and are the integer forms
+//! with every entry rescaled once, by a map over the result: each entry is
+//! the exact dot product of its row and column rounded, which by design is
+//! not the sum of rounded products. At the scale `k`, on the entries of
+//! the laws, that is `10k + 94` beta-steps more than the integer form for
+//! a `2 × 2` matrix times a vector and `20k + 205` for the product of two:
+//! the rescales, and from 6 to 16 steps an entry for the map.
+//!
 //! The plumbing, what a component costs besides the operations on entries
 //! ([laws](crate::cost::law) in `laws.rs`), is for `n × n` matrices, from
 //! `n = 2` on: a transposition `14n² + 12n + 7` beta-steps, a matrix times
@@ -74,8 +82,8 @@ use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{IntoReference, ReferenceOverflow, projections};
 use crate::typed::number::Binary;
 use crate::typed::{
-    Church, Function, Function2, Function3, Function5, Matrix, NativeFunction, Optional, Signed,
-    TermType, Vector,
+    Church, Fixed, Function, Function2, Function3, Function5, Matrix, NativeFunction, Optional,
+    Signed, TermType, Vector,
 };
 
 component_group! {
@@ -84,7 +92,13 @@ component_group! {
     pub struct Matrices {
         family: "data",
         group: "matrix",
-        names: Naming::Prefixed(&["matrix", "church_matrix", "binary_matrix", "integer_matrix"]),
+        names: Naming::Prefixed(&[
+            "matrix",
+            "church_matrix",
+            "binary_matrix",
+            "integer_matrix",
+            "fixed_matrix",
+        ]),
         definitions: include_str!("definitions.lam"),
         laws: laws::laws,
     }
@@ -206,6 +220,25 @@ component_group! {
         => binary(|left: [[Integer; K]; M], right: [[Integer; N]; K]| {
             let columns = transposed(&right);
             left.map(|row| columns.clone().map(|column| integer_dot(&row, &column)))
+        });
+
+    /// `fixed_matrix_apply s m v`: the matrix of scale `s` times a column
+    /// vector, every entry a dot product added up exactly and rounded once.
+    fixed_apply[S = 4, M = 2, N = 3] = "fixed_matrix_apply":
+        Function3<Church, Matrix<Fixed<S>, M, N>, Vector<Fixed<S>, N>, Vector<Fixed<S>, M>>
+        => ternary(|scale: u64, matrix: [[Integer; N]; M], vector: [Integer; N]| {
+            matrix.map(|row| integer_dot(&row, &vector).shift_right_rounded(scale))
+        });
+
+    /// `fixed_matrix_multiply s a b`: the product of two matrices of scale
+    /// `s`, every entry rounded once.
+    fixed_multiply[S = 4, M = 2, K = 3, N = 2] = "fixed_matrix_multiply":
+        Function3<Church, Matrix<Fixed<S>, M, K>, Matrix<Fixed<S>, K, N>, Matrix<Fixed<S>, M, N>>
+        => ternary(|scale: u64, left: [[Integer; K]; M], right: [[Integer; N]; K]| {
+            let columns = transposed(&right);
+            left.map(|row| {
+                columns.clone().map(|column| integer_dot(&row, &column).shift_right_rounded(scale))
+            })
         });
 }
 

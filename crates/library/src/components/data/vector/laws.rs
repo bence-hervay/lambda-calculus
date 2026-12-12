@@ -17,7 +17,7 @@ use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::{Integer, Natural};
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, Function2, List, Signed, Typed};
+use crate::typed::{Boolean, Church, Function2, List, Signed, Typed};
 
 /// Patterns of entries, every one of which costs the same where the
 /// operations do.
@@ -146,6 +146,9 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
     let binary_argmax = vectors.binary_argmax::<0>().term().term();
     let integer_dot = vectors.integer_dot::<0>().term().term();
     let integer_argmax = vectors.integer_argmax::<0>().term().term();
+    let fixed_dot = vectors.fixed_dot::<0, 0>().term().term();
+    let fixed_positive_part = vectors.fixed_positive_part::<0, 0>().term().term();
+    let fixed_add = vectors.fixed_add::<0, 0>().term().term();
     vec![
         // Twelve steps of walk an entry, and the two operations.
         Growth {
@@ -276,6 +279,59 @@ pub(super) fn laws(vectors: &Vectors) -> Vec<Growth> {
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
             shape: Shape::Polynomial { degree: 1, leading: 10..=16 },
+        },
+        // At the scale k, the integer dot product above and the rescaling
+        // of its sum, a shift of its 2k + 1 bits by k places: 5k + 39 more,
+        // so that the leading coefficient is the integers'. The sum of all
+        // ones rounds down from three bits on, and up at two, which costs
+        // a carry; the law starts at three.
+        Growth {
+            name: "fixed_vector_dot k x x (2 entries)".into(),
+            workload: Workload::new(move |library, input| {
+                let vector = integers(library, input, 2);
+                let store = library.store_mut();
+                let scale = Church::encode(&input.size, store).term();
+                applied(store, fixed_dot, &[scale, vector, vector])
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 3..=16,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Polynomial { degree: 2, leading: 21..=35 },
+        },
+        // The walk of `map` and the positive part, which looks at the sign
+        // alone: fifteen beta-steps an entry, positive or negative.
+        Growth {
+            name: "fixed_vector_positive_part x".into(),
+            workload: Workload::new(move |library, input| {
+                let units: Vec<Integer> = input
+                    .bits()
+                    .into_iter()
+                    .map(|bit| Integer::from(if bit { 1 } else { -1 }))
+                    .collect();
+                let store = library.store_mut();
+                let vector = <List<Signed>>::encode(&units, store).term();
+                applied(store, fixed_positive_part, &[vector])
+            }),
+            patterns: ANY_ENTRIES.to_vec(),
+            sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Polynomial { degree: 1, leading: 11..=19 },
+        },
+        // Two additions of k-bit magnitudes of one sign, each linear in k:
+        // 30k, and 32k on the machine that shares no closed subterm.
+        Growth {
+            name: "fixed_vector_add x x (2 entries)".into(),
+            workload: Workload::new(move |library, input| {
+                let vector = integers(library, input, 2);
+                applied(library.store_mut(), fixed_add, &[vector, vector])
+            }),
+            patterns: ANY_ENTRIES.to_vec(),
+            sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Polynomial { degree: 1, leading: 22..=40 },
         },
     ]
 }
