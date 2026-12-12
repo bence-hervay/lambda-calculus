@@ -174,6 +174,13 @@ cargo fmt --all
   `components/model/transformer/parts.md` says where the beta-steps of a
   transformer's forward pass go, part by part, and is regenerated the same
   way (`cost_table model-parts`).
+  `components/control/costs.md` holds what the control family's programs
+  cost, natively and as terms (the imperative programs on both arithmetics,
+  lazy and strict, and the machines' programs in both forms), and is
+  regenerated the same way (`cost_table control-programs`).
+  Prose quotes no count that a table holds: it points at the table, or
+  states a ratio or a shape, so that a cheaper definition cannot leave it
+  stale.
   `normal_order.md` beside the cost table holds the counts of normal-order reduction,
   which belong to the definitions and not to an engine: no change to
   `lambda-reduce` may move it, and it is regenerated only when a
