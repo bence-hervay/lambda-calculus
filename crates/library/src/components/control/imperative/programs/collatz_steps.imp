@@ -1,0 +1,13 @@
+# The steps of the Collatz sequence from n down to one, into s: halve n
+# if it is even, make it 3n + 1 if it is odd.
+variables n, s
+
+s := 0
+while 1 < n {
+    if odd(n) {
+        n := 3 * n + 1
+    } else {
+        n := halve(n)
+    }
+    s := s + 1
+}

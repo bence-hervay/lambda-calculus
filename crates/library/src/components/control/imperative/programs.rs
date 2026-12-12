@@ -4,6 +4,11 @@
 //! Each says which variables hold its input and its result; the others
 //! start with any value, which the program sets before it reads. Beside
 //! Collatz stands the form of it that lost, by division.
+//!
+//! Each is also written out in the [text form](super::text), as
+//! [`print`](fn@super::text::print) writes it, in a file of its own name
+//! beside this module (`programs/factorial.imp`, …); the tests read every
+//! file and check that it is the program built here.
 
 use super::arithmetic::Arithmetic;
 use super::syntax::{BlockIndex, Command, Expression, Program, Test};

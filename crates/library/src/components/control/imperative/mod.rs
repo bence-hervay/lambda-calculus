@@ -24,6 +24,12 @@
 //! common divisor, the steps of a Collatz sequence, a sum of squares and
 //! the primes below a bound.
 //!
+//! A person writes a program in its [text form](text), which
+//! [`text::parse`] reads, with names for its variables, and
+//! [`text::print`](fn@text::print) writes back. [`execute`] runs a program as a term on
+//! the machine and reads back the store it ends with, the counterpart of
+//! [`interpret`] for a caller that has only the program and a store.
+//!
 //! # Assignment
 //!
 //! An assignment is [strict](Assignment::Strict) unless the program is
@@ -118,15 +124,18 @@
 mod arithmetic;
 mod checks;
 mod compile;
+mod execute;
 mod interpret;
 mod laws;
 pub mod programs;
 mod syntax;
 #[cfg(test)]
 mod tests;
+pub mod text;
 
 pub use self::arithmetic::{Arithmetic, Decision, Operation, Operations, UnaryOperation};
 pub use self::compile::{Assignment, CompileOptions, compile, compile_with};
+pub use self::execute::{ExecuteError, ExecuteOptions, Execution, execute, execute_with};
 pub use self::interpret::{Interpretation, OutOfSteps, ProgramMetrics, StepLimit, interpret};
 pub use self::syntax::{
     BlockIndex, Command, Expression, MAXIMUM_NESTING, Operator, Program, ProgramError, Relation,

@@ -526,6 +526,14 @@ impl<N: Arithmetic, L: StoreLayout> Program<N, L> {
         Ok(Self { layout, body })
     }
 
+    /// The program of a body that its reader has checked as [`new`](Self::new)
+    /// does, with positions to report what is wrong: the parser of the
+    /// text form. The check is made again in a build with debug assertions.
+    pub(super) fn checked(layout: L, body: Command<N>) -> Self {
+        debug_assert_eq!(check(&body, layout.variables()), Ok(()), "a checked program");
+        Self { layout, body }
+    }
+
     /// The layout of the stores the program runs on.
     #[must_use]
     pub const fn layout(&self) -> &L {

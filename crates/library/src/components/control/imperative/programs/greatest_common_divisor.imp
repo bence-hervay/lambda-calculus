@@ -1,0 +1,9 @@
+# The greatest common divisor of a and b, by Euclid's algorithm, into a;
+# b ends at zero.
+variables a, b, t
+
+while b != 0 {
+    t := a % b
+    a := b
+    b := t
+}

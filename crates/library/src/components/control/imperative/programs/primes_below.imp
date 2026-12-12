@@ -1,0 +1,19 @@
+# The number of primes below n, into c, by trial division: the block
+# around the trials of p is left at its first divisor.
+variables n, c, p, d
+
+c := 0
+p := 2
+while p < n {
+    block {
+        d := 2
+        while d * d <= p {
+            if p % d = 0 {
+                leave
+            }
+            d := d + 1
+        }
+        c := c + 1
+    }
+    p := p + 1
+}

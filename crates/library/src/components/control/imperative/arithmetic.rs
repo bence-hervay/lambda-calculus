@@ -37,6 +37,14 @@ pub trait Arithmetic: Encoding<Value: Clone + Ord + Debug + From<Natural>> {
     /// Whether `value` is odd.
     fn is_odd(value: &Self::Value) -> bool;
 
+    /// The number with this sign and magnitude, as a number is written:
+    /// `None` if the arithmetic has no such number, a negative natural
+    /// number.
+    fn from_sign_and_magnitude(negative: bool, magnitude: Natural) -> Option<Self::Value>;
+
+    /// Whether the number is negative, and its magnitude: how it is written.
+    fn sign_and_magnitude(value: &Self::Value) -> (bool, Natural);
+
     /// The components of the arithmetic in `library`, with the terms that
     /// put some of them together built in its store.
     ///
@@ -154,6 +162,14 @@ impl Arithmetic for Binary {
         value.is_odd()
     }
 
+    fn from_sign_and_magnitude(negative: bool, magnitude: Natural) -> Option<Natural> {
+        (!negative).then_some(magnitude)
+    }
+
+    fn sign_and_magnitude(value: &Natural) -> (bool, Natural) {
+        (false, value.clone())
+    }
+
     fn operations(library: &mut Library) -> Result<Operations<Self>, LoadError> {
         let numerals = BinaryNumerals::bind(library)?;
         let arithmetic = BinaryArithmetic::bind(library)?;
@@ -199,6 +215,14 @@ impl Arithmetic for Signed {
 
     fn is_odd(value: &Integer) -> bool {
         value.magnitude().is_odd()
+    }
+
+    fn from_sign_and_magnitude(negative: bool, magnitude: Natural) -> Option<Integer> {
+        Some(Integer::from_sign_and_magnitude(negative, magnitude))
+    }
+
+    fn sign_and_magnitude(value: &Integer) -> (bool, Natural) {
+        (value.is_negative(), value.magnitude())
     }
 
     fn operations(library: &mut Library) -> Result<Operations<Self>, LoadError> {

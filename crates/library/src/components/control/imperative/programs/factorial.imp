@@ -1,0 +1,8 @@
+# The factorial: n! into r, n counted down to zero.
+variables n, r
+
+r := 1
+while n != 0 {
+    r := r * n
+    n := n - 1
+}
