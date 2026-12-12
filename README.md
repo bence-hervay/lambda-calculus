@@ -68,7 +68,8 @@ note: out of fuel after 50 beta-steps: the reduction is not finished, and the te
 ```
 
 `--library` lets a term use the names of the component library, `--metrics`
-reports what the run cost, and `--json` writes one document with both:
+reports what the run cost on standard error (standard output stays exactly
+the term, so it can be piped on), and `--json` writes one document with both:
 
 ```console
 $ lambda reduce --library --to de-bruijn-0 'church_add (λf x. f (f x)) (λf x. f (f (f x)))'
@@ -104,13 +105,14 @@ white lines on black (the default) or black on white. In a PBM file a `1` is a
 black pixel, so `--polarity dark-on-light --format plain-pbm` writes the plane
 with `1` on the lines and `0` on the background. The size of a diagram is
 worked out on the stored graph before anything is drawn (`--extent`), and
-checked against `--pixel-limit`.
+checked against `--pixel-limit`, or `--segment-limit` for SVG.
 
 `frames` draws a reduction, one picture per step, numbered, optionally all on
-one canvas so that they line up as an animation:
+one canvas so that they line up as an animation. It uses the stepper in normal
+order unless told otherwise, so two frames in a row differ by one redex:
 
 ```console
-$ lambda frames --engine stepper --directory frames --same-size --scale 8 '(λf x. f (f x)) (λf x. f (f x))'
+$ lambda frames --directory frames --same-size --scale 8 '(λf x. f (f x)) (λf x. f (f x))'
 directory   frames
 format      png
 frames      7
@@ -174,7 +176,7 @@ forms (289 written for this repository and 1,197 taken from elsewhere; see
 | 0 | success |
 | 1 | the input was refused: a malformed term, an unknown name, or a result over a limit |
 | 2 | the command line was wrong |
-| 3 | a reduction ran out of fuel before it finished |
+| 3 | a reduction stopped before it finished |
 | 4 | a file or stream could not be read or written |
 | 5 | a self-test failed: a case of the corpus, or a measurement of the library |
 
