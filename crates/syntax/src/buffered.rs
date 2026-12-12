@@ -88,6 +88,18 @@ mod tests {
     }
 
     #[test]
+    fn pieces_that_fill_a_chunk_exactly_arrive_as_one_chunk() {
+        let mut calls = Calls::default();
+        let mut buffered = Buffered::new(&mut calls);
+        let half = vec![b'x'; CHUNK / 2];
+        for _ in 0..4 {
+            buffered.push(&half).unwrap();
+        }
+        buffered.finish().unwrap();
+        assert_eq!(calls.sizes, [CHUNK, CHUNK]);
+    }
+
+    #[test]
     fn a_piece_larger_than_a_chunk_is_passed_on_after_what_came_before() {
         let mut calls = Calls::default();
         let mut buffered = Buffered::new(&mut calls);

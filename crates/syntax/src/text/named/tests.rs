@@ -108,10 +108,12 @@ mod parsing {
         let shadowed = parse_with("λid. id", &mut store, options).unwrap();
         assert_eq!(store.extract_tree(shadowed), abs(var(0)));
 
-        let owned: HashMap<String, TermId> = HashMap::from([("free".to_owned(), identity)]);
+        let owned: HashMap<String, TermId> =
+            HashMap::from([("free".to_owned(), identity), ("id".to_owned(), identity)]);
         let options = ParseOptions { free_variables: &["free"], definitions: &owned };
         let free_wins = parse_with("free", &mut store, options).unwrap();
         assert_eq!(store.extract_tree(free_wins), var(0));
+        assert_eq!(parse_with("λy. id y", &mut store, options), Ok(applied));
     }
 
     #[test]
