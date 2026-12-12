@@ -36,11 +36,14 @@ fn assert_every_format_knows_the_size(store: &TermStore, term: TermId) {
     let options = named::PrintOptions { free_variables: &["x"], lambda: LambdaSymbol::Backslash };
     let text = named::print_with(store, term, &options);
     let length = text.len() as u64;
-    assert_eq!(named::printed_length_with(store, term, &options), length);
     assert_eq!(written(|writer| named::write_with(store, term, &options, writer)), text.as_bytes());
     let exact = TextLimit::bytes(length);
-    assert_eq!(named::print_within_with(store, term, &options, exact).as_ref(), Ok(&text));
     let short = TextLimit::bytes(length - 1);
+    for limit in [TextLimit::UNLIMITED, exact, short] {
+        let measured = named::printed_length_with(store, term, &options, limit);
+        assert_eq!(measured, TextLength::Exactly(length), "under a limit of {limit}");
+    }
+    assert_eq!(named::print_within_with(store, term, &options, exact).as_ref(), Ok(&text));
     let refusal = TextTooLong { length: TextLength::Exactly(length), limit: short };
     assert_eq!(named::print_within_with(store, term, &options, short), Err(refusal));
     assert_eq!(named::bounded_with(store, term, &options, exact).to_string(), text);
@@ -139,7 +142,10 @@ fn a_term_too_large_to_write_is_measured_and_refused_by_every_format() {
         // around every application but the first of each run; in front,
         // the lambda, 26 names of one byte and 4 of two, and the dot.
         let named_length = 3 * variables - 3 + (2 + 26 + 4 * 2 + 29 + 2);
-        assert_eq!(named::printed_length(&store, term), named_length);
+        assert_eq!(
+            named::printed_length(&store, term, TextLimit::DEFAULT),
+            TextLength::Exactly(named_length)
+        );
         let refusal =
             |length| TextTooLong { length: TextLength::Exactly(length), limit: TextLimit::DEFAULT };
         assert_eq!(
@@ -196,6 +202,7 @@ fn a_text_that_would_be_costly_to_measure_exactly_is_refused_with_a_bound() {
     // above is `λx. (…) (λ… . x)`: 9 bytes and a tower of 2 605.
     assert_eq!(bound, (2 + 2_602 + 2) + 2_599 * (9 + 2_605));
     assert!(bound > limit.get());
+    assert_eq!(named::printed_length(&store, term, limit), TextLength::AtLeast(bound));
     assert_eq!(
         named::bounded(&store, term, limit).to_string(),
         format!("a term of {} nodes", 2_600 * (2_602 + 1) + 2_600 + 2_599)

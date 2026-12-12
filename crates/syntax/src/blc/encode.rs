@@ -2,8 +2,8 @@
 
 use std::io;
 
-use lambda_term::traversal::{FoldMemo, Folded, fold};
-use lambda_term::{Node, TermId, TermStore};
+use lambda_term::traversal::{Folded, tabulate};
+use lambda_term::{Node, TermId, TermStore, TermTable};
 
 use super::bits::Bits;
 use super::limit::{BitLimit, EncodingTooLong};
@@ -30,10 +30,16 @@ pub fn encode(store: &TermStore, term: TermId) -> Bits {
 ///
 /// The length is exact and costs one visit to every distinct subterm: a
 /// subterm that occurs many times is measured once.
+///
+/// It is a plain number, where
+/// [`named::printed_length`](crate::named::printed_length) takes a limit and
+/// may answer with a lower bound, because the bits of a subterm are the same
+/// wherever the subterm stands: the length of an encoding is a function of
+/// the term as it is stored.
 #[must_use]
 pub fn encoded_length(store: &TermStore, term: TermId) -> u64 {
-    let mut memo: FoldMemo<u64> = FoldMemo::default();
-    fold(store, term, &mut memo, |_, folded| match folded {
+    let mut lengths: TermTable<u64> = TermTable::new();
+    tabulate(store, term, &mut lengths, |_, folded| match folded {
         Folded::Var(index) => u64::from(index.get()) + 2,
         Folded::Abs(body) => body.saturating_add(2),
         Folded::App(function, argument) => function.saturating_add(argument).saturating_add(2),

@@ -7,10 +7,12 @@ use lambda_term::{Index, TermId, TermStore};
 
 use super::scope::Scope;
 use crate::LambdaSymbol;
-use crate::printer::{self, Notation, Punctuation, ScopeLevel, Sink, TextLimit, TextTooLong};
+use crate::printer::{
+    self, Notation, Punctuation, ScopeLevel, Sink, TextLength, TextLimit, TextTooLong,
+};
 
 /// How a term is printed in the named notation.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct PrintOptions<'context> {
     /// Names for the term's free variables, outermost first, as in
     /// [`ParseOptions::free_variables`](super::ParseOptions::free_variables).
@@ -41,15 +43,21 @@ pub fn print_with(store: &TermStore, term: TermId, options: &PrintOptions<'_>) -
     printer::print(store, term, &mut NamedNotation::new(store, term, options))
 }
 
-/// The number of bytes [`print()`] produces for `term`, computed without
-/// printing. Saturates at `u64::MAX`.
+/// How long the text [`print()`] produces for `term` is, worked out without
+/// printing and as far as it takes to know whether the text is within
+/// `limit`.
 ///
-/// The length is exact, and it is worked out on the term as it is stored: a
-/// subterm that occurs many times is measured once. See
-/// [`printed_length_with`] for what that costs.
+/// * A text of at most `limit` bytes is measured exactly.
+/// * A longer text is measured exactly where that is cheap, and is
+///   otherwise reported as [`AtLeast`](TextLength::AtLeast) a number of
+///   bytes that is itself more than the limit.
+/// * [`TextLimit::UNLIMITED`] asks for the exact length, whatever it costs.
+///
+/// A length that does not fit 64 bits is at least `u64::MAX` under any
+/// limit.
 ///
 /// ```
-/// use lambda_syntax::named;
+/// use lambda_syntax::{TextLength, TextLimit, named};
 /// use lambda_term::{Index, TermStore};
 ///
 /// // A variable applied to itself, the result applied to itself, and so
@@ -59,39 +67,64 @@ pub fn print_with(store: &TermStore, term: TermId, options: &PrintOptions<'_>) -
 /// for _ in 0..40 {
 ///     term = store.app(term, term);
 /// }
-/// assert_eq!(named::printed_length(&store, term), 3 * (1 << 40) - 3);
+/// assert_eq!(
+///     named::printed_length(&store, term, TextLimit::DEFAULT),
+///     TextLength::Exactly(3 * (1 << 40) - 3)
+/// );
 /// ```
-#[must_use]
-pub fn printed_length(store: &TermStore, term: TermId) -> u64 {
-    printed_length_with(store, term, &PrintOptions::default())
-}
-
-/// The number of bytes [`print_with`] produces for `term` with these
-/// options, computed without printing. Saturates at `u64::MAX`.
+///
+/// # Why this takes a limit
+///
+/// In this notation the length of a text is not a function of the term as
+/// it is stored. A binder is named by how deeply it is nested, and names
+/// grow: `z` is followed by `a1`, `z9` by `a10`. A subterm that is stored
+/// once and occurs at several depths therefore has texts of several
+/// lengths, and adding them up can take one visit for each depth at which
+/// each subterm occurs, which is more than reading the term as a graph
+/// takes and can be very much more. The limit says how far that is worth
+/// going: far enough to know whether the text fits.
+///
+/// The de Bruijn notation and binary lambda calculus write a variable as
+/// its index, which is the same wherever the subterm stands, so
+/// [`de_bruijn::printed_length`](crate::de_bruijn::printed_length) and
+/// [`blc::encoded_length`](crate::blc::encoded_length) are plain numbers
+/// that cost one visit to every distinct subterm.
 ///
 /// # Cost
 ///
-/// One visit to every distinct subterm of the term, for everything but the
-/// names. The names take no further visits as long as they are all of one
-/// length, which they are in a term that nests fewer than 26 binders and is
-/// printed without names for free variables.
+/// One visit to every distinct subterm, for everything but the names. The
+/// names take no further visits while they are all of one length, which
+/// they are in a term that nests fewer than 26 binders and is printed
+/// without names for free variables. Otherwise a subterm whose names
+/// straddle a step in length is visited once more for every depth at which
+/// it occurs:
 ///
-/// A name is as long as its binder is deep (`z` is followed by `a1`, `z9`
-/// by `a10`), so in a deeper term the same subterm can have texts of
-/// different lengths in different places. A subterm whose names straddle
-/// such a step, or names of different lengths given for free variables, is
-/// visited once more for every depth at which it occurs. That is never more
-/// visits than the text has bytes, but for a term whose shared subterms
-/// occur at many depths around a step it is up to the number of distinct
-/// subterms times the number of those depths, which is more than reading
-/// the term as a graph takes.
-///
-/// [`print_within_with`] and [`bounded_with`], which are given a limit, do
-/// not pay that for a text that is too long anyway: see
-/// [`TextLength`](crate::TextLength).
+/// * while the bytes of the text that are not part of a name fit the limit,
+///   that goes on until the length is exact. It is never more than one
+///   visit for each node of the term as a tree, and such a tree has at most
+///   two nodes for each of those bytes: work in proportion to the limit;
+/// * once those bytes alone exceed the limit, it stops after four such
+///   visits for every distinct subterm (and 4 096 more), and the answer is
+///   then a lower bound: the number of those bytes.
 #[must_use]
-pub fn printed_length_with(store: &TermStore, term: TermId, options: &PrintOptions<'_>) -> u64 {
-    printer::length(store, term, &NamedNotation::new(store, term, options))
+pub fn printed_length(store: &TermStore, term: TermId, limit: TextLimit) -> TextLength {
+    printed_length_with(store, term, &PrintOptions::default(), limit)
+}
+
+/// How long the text [`print_with`] produces for `term` with these options
+/// is, worked out without printing and as far as it takes to know whether
+/// the text is within `limit`; see [`printed_length`].
+///
+/// Names of different lengths given for free variables count as steps in
+/// length like those of generated names.
+#[must_use]
+pub fn printed_length_with(
+    store: &TermStore,
+    term: TermId,
+    options: &PrintOptions<'_>,
+    limit: TextLimit,
+) -> TextLength {
+    printer::length_within(store, term, &NamedNotation::new(store, term, options), limit)
 }
 
 /// Prints a term if its text is no longer than `limit`.
@@ -99,8 +132,7 @@ pub fn printed_length_with(store: &TermStore, term: TermId, options: &PrintOptio
 /// # Errors
 ///
 /// Fails, without building anything, if the text would be longer than the
-/// limit. The error states the length, in a number of steps in proportion
-/// to the term as a graph.
+/// limit. The error states the length as [`printed_length`] finds it.
 pub fn print_within(
     store: &TermStore,
     term: TermId,
@@ -115,8 +147,7 @@ pub fn print_within(
 /// # Errors
 ///
 /// Fails, without building anything, if the text would be longer than the
-/// limit. The error states the length, in a number of steps in proportion
-/// to the term as a graph.
+/// limit. The error states the length as [`printed_length`] finds it.
 pub fn print_within_with(
     store: &TermStore,
     term: TermId,
@@ -207,7 +238,7 @@ pub fn bounded_with<'context>(
 /// A term that is too long displays as `a term of N nodes`, with the number
 /// of nodes of the term written out as a tree, and as
 /// `a term of at least N nodes` where that count has saturated.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Bounded<'context> {
     store: &'context TermStore,
     term: TermId,
@@ -257,19 +288,6 @@ impl fmt::Display for Bounded<'_> {
         let nodes = measure(self.store, self.term).tree_nodes;
         let at_least = if nodes == u64::MAX { "at least " } else { "" };
         write!(formatter, "a term of {at_least}{nodes} nodes")
-    }
-}
-
-impl fmt::Debug for Bounded<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("Bounded")
-            .field("term", &self.term)
-            .field("free_variables", &self.options.free_variables)
-            .field("lambda", &self.options.lambda)
-            .field("limit", &self.limit)
-            .field("is_printed", &self.is_printed)
-            .finish_non_exhaustive()
     }
 }
 

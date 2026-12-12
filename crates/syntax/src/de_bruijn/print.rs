@@ -44,6 +44,13 @@ pub fn print_with(store: &TermStore, term: TermId, options: &PrintOptions) -> St
 ///
 /// The length is exact and costs one visit to every distinct subterm: a
 /// subterm that occurs many times is measured once.
+///
+/// It is a plain number, where
+/// [`named::printed_length`](crate::named::printed_length) takes a limit and
+/// may answer with a lower bound, because a variable is written here as its
+/// index: the text of a subterm is the same wherever the subterm stands, so
+/// the length of a text is a function of the term as it is stored. A name
+/// depends on how deep its binder is.
 #[must_use]
 pub fn printed_length(store: &TermStore, term: TermId, base: IndexBase) -> u64 {
     printed_length_with(store, term, &with_base(base))

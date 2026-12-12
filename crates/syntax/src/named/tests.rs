@@ -267,3 +267,24 @@ mod printing {
         assert_eq!(store.insert_tree(&reparsed), term);
     }
 }
+
+mod describing {
+    use super::*;
+
+    #[test]
+    fn options_describe_themselves_when_debugged() {
+        let print = PrintOptions { free_variables: &["f", "x"], lambda: LambdaSymbol::Backslash };
+        assert_eq!(
+            format!("{print:?}"),
+            "PrintOptions { free_variables: [\"f\", \"x\"], lambda: Backslash }"
+        );
+        // A source of definitions need not be printable, so it is left out.
+        let definitions: HashMap<&str, TermId> = HashMap::new();
+        let parse = ParseOptions { free_variables: &["x"], definitions: &definitions };
+        assert_eq!(format!("{parse:?}"), "ParseOptions { free_variables: [\"x\"], .. }");
+        assert_eq!(
+            format!("{:?}", ParseOptions::default()),
+            "ParseOptions { free_variables: [], .. }"
+        );
+    }
+}

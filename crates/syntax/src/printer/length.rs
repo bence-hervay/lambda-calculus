@@ -1,7 +1,7 @@
 //! Measuring a term: a walk over the term as a graph.
 
-use lambda_term::traversal::{FoldMemo, Folded, fold};
-use lambda_term::{Node, TermId, TermStore};
+use lambda_term::traversal::{Folded, tabulate};
+use lambda_term::{Node, TermId, TermStore, TermTable};
 use rustc_hash::FxHashMap;
 
 use super::limit::{TextLength, TextLimit};
@@ -77,17 +77,6 @@ fn bytes(text: &str) -> u64 {
     text.len() as u64
 }
 
-/// How far measuring goes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Effort {
-    /// Until the length is known, whatever that takes.
-    Exact,
-    /// Until it is known whether the text is within this limit. The length
-    /// of a text that is not is worked out exactly only as far as that
-    /// takes a number of steps in proportion to the term as a graph.
-    Deciding(TextLimit),
-}
-
 /// How often subterms may be entered again for their names once the text is
 /// known to be too long: this many times for every distinct subterm, and
 /// [`REVISITS_ALLOWED_ANYWAY`] times on top.
@@ -110,13 +99,15 @@ pub(crate) struct Measured {
     pub(crate) revisited_for_names: usize,
 }
 
-/// Measures the text of `term` in the given notation without writing it.
+/// Measures the text of `term` in the given notation without writing it,
+/// as far as it takes to know whether the text is within `limit`.
 ///
 /// # Cost
 ///
 /// Everything that is the same wherever a subterm stands is added up in one
-/// fold over the term as a graph, so that part is linear in the number of
-/// distinct subterms. That is all there is to a notation without names.
+/// pass over the term as a graph, so that part is linear in the number of
+/// distinct subterms. That is all there is to a notation without names,
+/// whose length is always exact and for which the limit changes nothing.
 ///
 /// A name is as long as its binder is deep, so the same subterm can come to
 /// different lengths in different places. A subterm all of whose names have
@@ -130,28 +121,34 @@ pub(crate) struct Measured {
 /// has at most twice as many nodes as its text has bytes besides names, so
 /// measuring a text never takes more steps than writing it would. It can
 /// take far more than reading the graph, though: up to the number of
-/// distinct subterms times the number of depths they occur at. What is done
-/// about that depends on the `effort`:
+/// distinct subterms times the number of depths they occur at. So:
 ///
 /// * a text within the limit is always measured exactly, in a number of
 ///   steps in proportion to the limit at most;
 /// * a text whose other bytes alone exceed the limit is measured exactly if
 ///   that takes no more than a fixed number of visits for every distinct
 ///   subterm, and otherwise reported as at least as long as those bytes;
-/// * with no limit, the length is exact, whatever it takes.
+/// * under [`TextLimit::UNLIMITED`] every text is within the limit, and its
+///   length is exact whatever that takes.
+///
+/// A length that does not fit 64 bits is reported as at least `u64::MAX`
+/// under any limit.
 pub(crate) fn measure<N: Notation>(
     store: &TermStore,
     term: TermId,
     notation: &N,
-    effort: Effort,
+    limit: TextLimit,
 ) -> Measured {
-    measure_with(store, term, notation, |fixed, distinct_subterms| match effort {
-        Effort::Deciding(limit) if fixed > limit.get() => distinct_subterms
-            .saturating_mul(REVISITS_PER_SUBTERM)
-            .saturating_add(REVISITS_ALLOWED_ANYWAY),
-        // The text may be within the limit, or there is none. The tree has
-        // at most `2 * fixed + 1` nodes, which bounds the walk by itself.
-        Effort::Deciding(_) | Effort::Exact => usize::MAX,
+    measure_with(store, term, notation, |fixed, distinct_subterms| {
+        if fixed > limit.get() {
+            distinct_subterms
+                .saturating_mul(REVISITS_PER_SUBTERM)
+                .saturating_add(REVISITS_ALLOWED_ANYWAY)
+        } else {
+            // The text may be within the limit. Its tree has at most
+            // `2 * fixed + 1` nodes, which bounds the walk by itself.
+            usize::MAX
+        }
     })
 }
 
@@ -165,8 +162,8 @@ fn measure_with<N: Notation>(
     revisits: impl FnOnce(u64, usize) -> usize,
 ) -> Measured {
     let punctuation = notation.punctuation();
-    let mut footprints: FoldMemo<Footprint> = FoldMemo::default();
-    let root = fold(store, term, &mut footprints, |_, folded| {
+    let mut footprints: TermTable<Footprint> = TermTable::new();
+    let root = tabulate(store, term, &mut footprints, |_, folded| {
         Footprint::of(folded, &punctuation, notation)
     });
     let fixed = root.fixed_at(Position::Body, &punctuation);
@@ -203,7 +200,7 @@ enum Task {
 fn names_length<N: Notation>(
     store: &TermStore,
     root: TermId,
-    footprints: &FoldMemo<Footprint>,
+    footprints: &TermTable<Footprint>,
     notation: &N,
     revisits: usize,
 ) -> (Option<u64>, usize) {
@@ -222,7 +219,7 @@ fn names_length<N: Notation>(
                 // Every name in the term belongs to a binder between the
                 // outermost its free variables reach and the innermost it
                 // nests. If those are all of one length, counting is enough.
-                let footprint = footprints[&term];
+                let footprint = footprints[term];
                 let outermost = level.outwards(store.free_depth(term).get());
                 let innermost = level.inwards(footprint.binders);
                 if let Some(length) = notation.uniform_name_length(outermost..innermost) {
@@ -323,7 +320,7 @@ mod tests {
         let mut store = TermStore::new();
         let term = ladder(&mut store, 260, 262);
         let notation = NamedNotation::new(&store, term, &PrintOptions::default());
-        let exact = measure(&store, term, &notation, Effort::Exact);
+        let exact = measure(&store, term, &notation, TextLimit::UNLIMITED);
         let allowed = exact.distinct_subterms * REVISITS_PER_SUBTERM + REVISITS_ALLOWED_ANYWAY;
         assert!(exact.distinct_subterms < 800, "{} subterms", exact.distinct_subterms);
         assert!(exact.revisited_for_names > 2 * allowed, "{} visits", exact.revisited_for_names);
@@ -334,7 +331,7 @@ mod tests {
 
         // Far beyond the limit: the walk gives up at what it is allowed.
         let short = TextLimit::bytes(1_000);
-        let refused = measure(&store, term, &notation, Effort::Deciding(short));
+        let refused = measure(&store, term, &notation, short);
         assert_eq!(refused.revisited_for_names, allowed);
         let TextLength::AtLeast(bound) = refused.length else {
             panic!("the walk was cut short: {refused:?}");
@@ -345,11 +342,10 @@ mod tests {
         // might still hold the text, so the length is worked out in full,
         // as it is for every limit above; one byte less, and it is not.
         for limit in [bound, length - 1, length, length + 1, u64::MAX] {
-            let decided =
-                measure(&store, term, &notation, Effort::Deciding(TextLimit::bytes(limit)));
+            let decided = measure(&store, term, &notation, TextLimit::bytes(limit));
             assert_eq!(decided, exact, "under a limit of {limit}");
         }
-        let below = measure(&store, term, &notation, Effort::Deciding(TextLimit::bytes(bound - 1)));
+        let below = measure(&store, term, &notation, TextLimit::bytes(bound - 1));
         assert_eq!(below, refused);
     }
 
@@ -360,11 +356,11 @@ mod tests {
         let mut store = TermStore::new();
         let term = ladder(&mut store, 12, 12);
         let notation = NamedNotation::new(&store, term, &PrintOptions::default());
-        let exact = measure(&store, term, &notation, Effort::Exact);
+        let exact = measure(&store, term, &notation, TextLimit::UNLIMITED);
         assert_eq!(exact.revisited_for_names, 0);
         assert_eq!(exact.length, TextLength::Exactly(named::print(&store, term).len() as u64));
         let limit = TextLimit::bytes(3);
-        assert_eq!(measure(&store, term, &notation, Effort::Deciding(limit)), exact);
+        assert_eq!(measure(&store, term, &notation, limit), exact);
     }
 
     #[test]
@@ -378,8 +374,8 @@ mod tests {
         }
         let term = store.abs_many(30, term);
         let notation = NamedNotation::new(&store, term, &PrintOptions::default());
-        for effort in [Effort::Exact, Effort::Deciding(TextLimit::DEFAULT)] {
-            let measured = measure(&store, term, &notation, effort);
+        for limit in [TextLimit::UNLIMITED, TextLimit::DEFAULT, TextLimit::bytes(0)] {
+            let measured = measure(&store, term, &notation, limit);
             assert_eq!(measured.length, TextLength::AtLeast(u64::MAX));
             assert_eq!(measured.revisited_for_names, 0);
         }

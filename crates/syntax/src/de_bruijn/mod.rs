@@ -9,6 +9,15 @@
 //!
 //! Both conventions for the innermost binder are in use, so every entry point
 //! takes an explicit [`IndexBase`].
+//!
+//! # How long a text is
+//!
+//! A variable is written as its index, which is the same wherever the
+//! subterm around it stands. The length of a text is therefore a function
+//! of the term as it is stored, and [`printed_length`] is a plain number
+//! that costs one visit to every distinct subterm. The
+//! [named notation](crate::named) cannot offer that: there a length takes a
+//! limit and may come back as a lower bound.
 
 mod parse;
 mod print;
@@ -24,6 +33,9 @@ pub use self::print::{
 };
 
 /// The number written for a variable bound by the innermost lambda.
+///
+/// Each base has a [name](Self::name), which is that number, `0` or `1`: it
+/// is what `Display` writes and `FromStr` reads.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum IndexBase {
     /// The innermost binder is `0`, as in most implementations.
@@ -32,6 +44,13 @@ pub enum IndexBase {
     /// The innermost binder is `1`, as in de Bruijn's paper and in binary
     /// lambda calculus.
     One,
+}
+
+lambda_term::option::named_option! {
+    IndexBase: "index base" {
+        Zero => "0",
+        One => "1",
+    }
 }
 
 impl IndexBase {

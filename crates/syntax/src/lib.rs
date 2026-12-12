@@ -33,6 +33,14 @@
 //! allocated for it. [`named::bounded`] is the form of this for messages: a
 //! value that displays as the term, or as a note of its size.
 //!
+//! The size comes in two shapes. An index is written the same wherever it
+//! stands, so the length of a de Bruijn text or of an encoding is a function
+//! of the graph: a plain, exact number for one visit to every distinct
+//! subterm. A name is as long as its binder is deep, so the length of a
+//! named text is not, and [`named::printed_length`] takes the limit it is
+//! wanted for and answers with a [`TextLength`]: exact if the text fits the
+//! limit, and otherwise exact or a lower bound, whichever is cheap.
+//!
 //! # Pieces of a larger text
 //!
 //! Formats that hold many terms, such as files of definitions, are read with
@@ -57,6 +65,10 @@ pub use printer::{TextLength, TextLimit, TextTooLong};
 pub use source::{LineNumber, Location, Span};
 
 /// How printers write the lambda symbol. Parsers accept both forms.
+///
+/// Each form has a [name](Self::name), `greek` or `backslash`, which is what
+/// `Display` writes and `FromStr` reads. The symbol itself is
+/// [`as_str`](Self::as_str).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum LambdaSymbol {
     /// The Greek letter `λ`.
@@ -66,13 +78,56 @@ pub enum LambdaSymbol {
     Backslash,
 }
 
+lambda_term::option::named_option! {
+    LambdaSymbol: "lambda symbol" {
+        Greek => "greek",
+        Backslash => "backslash",
+    }
+}
+
 impl LambdaSymbol {
-    /// The symbol as text.
+    /// The symbol as text: `λ` or `\`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Greek => "λ",
             Self::Backslash => "\\",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lambda_term::option::UnknownName;
+
+    use super::*;
+
+    #[test]
+    fn the_lambda_symbols_have_names_a_command_line_can_take() {
+        assert_eq!(LambdaSymbol::ALL, [LambdaSymbol::Greek, LambdaSymbol::Backslash]);
+        assert_eq!(LambdaSymbol::NAMES, ["greek", "backslash"]);
+        assert_eq!(LambdaSymbol::ALL[0], LambdaSymbol::default());
+        for symbol in LambdaSymbol::ALL {
+            assert_eq!(symbol.to_string(), symbol.name());
+            assert_eq!(symbol.name().parse(), Ok(symbol));
+        }
+        // The name is not the symbol.
+        assert_eq!(LambdaSymbol::Greek.name(), "greek");
+        assert_eq!(LambdaSymbol::Greek.as_str(), "λ");
+        assert_eq!(LambdaSymbol::Backslash.as_str(), "\\");
+    }
+
+    #[test]
+    fn a_symbol_is_not_read_as_the_name_of_a_lambda_symbol() {
+        for given in ["λ", "\\", "Greek", "lambda", ""] {
+            let error: UnknownName = given.parse::<LambdaSymbol>().unwrap_err();
+            assert_eq!(error.kind, "lambda symbol");
+            assert_eq!(error.given, given);
+            assert_eq!(error.expected, LambdaSymbol::NAMES);
+        }
+        assert_eq!(
+            "λ".parse::<LambdaSymbol>().unwrap_err().to_string(),
+            "unknown lambda symbol \"λ\": expected greek or backslash"
+        );
     }
 }

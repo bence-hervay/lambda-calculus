@@ -48,14 +48,16 @@ impl fmt::Display for TextLimit {
 
 /// How long the text of a term is, as far as it was worked out.
 ///
-/// A length is worked out on the term as a graph and is exact wherever that
-/// is cheap, which is everywhere but in two cases: a length that does not
-/// fit 64 bits, and a text that is known to be longer than the limit it was
-/// measured for and whose exact length would take much more work than
-/// reading the graph (see [`named::printed_length_with`] for when that
-/// is). Both are reported as a number of bytes the text is certain to have.
+/// A length is measured for a [`TextLimit`] and is exact whenever the text
+/// is within that limit. For a longer text it is exact where that takes no
+/// more work than reading the term as a graph, and otherwise a number of
+/// bytes the text is certain to have, which is itself more than the limit.
+/// A length that does not fit 64 bits is at least `u64::MAX`.
 ///
-/// [`named::printed_length_with`]: crate::named::printed_length_with
+/// Only the named notation needs this: see [`named::printed_length`] for
+/// why its lengths are not always cheap to know.
+///
+/// [`named::printed_length`]: crate::named::printed_length
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum TextLength {
     /// The text has exactly this many bytes.

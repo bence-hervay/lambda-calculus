@@ -123,3 +123,32 @@ fn free_variables_and_the_lambda_symbol_print_as_asked() {
     let options = PrintOptions { base: IndexBase::One, lambda: LambdaSymbol::Backslash };
     assert_eq!(print_with(&store, term, &options), "\\ 1 3");
 }
+
+#[test]
+fn the_index_bases_are_named_by_the_number_they_write() {
+    assert_eq!(IndexBase::ALL, [IndexBase::Zero, IndexBase::One]);
+    assert_eq!(IndexBase::NAMES, ["0", "1"]);
+    assert_eq!(IndexBase::ALL[0], IndexBase::default());
+    for base in IndexBase::ALL {
+        assert_eq!(base.name(), base.offset().to_string());
+        assert_eq!(base.to_string(), base.name());
+        assert_eq!(base.name().parse(), Ok(base));
+        // The name is the number that the innermost variable is written as.
+        let mut store = TermStore::new();
+        let term = parse(&format!("λ {base}"), &mut store, base).unwrap();
+        assert_eq!(store.extract_tree(term), TermTree::abs(TermTree::var(0)));
+    }
+}
+
+#[test]
+fn a_number_that_is_no_index_base_is_rejected_by_name() {
+    for given in ["2", "zero", "one", "01", " 1", ""] {
+        let error = given.parse::<IndexBase>().unwrap_err();
+        assert_eq!((error.kind, error.given.as_str()), ("index base", given));
+        assert_eq!(error.expected, IndexBase::NAMES);
+    }
+    assert_eq!(
+        "2".parse::<IndexBase>().unwrap_err().to_string(),
+        "unknown index base \"2\": expected 0 or 1"
+    );
+}

@@ -1,6 +1,7 @@
 //! Parsing the named notation.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::hash::BuildHasher;
 
 use lambda_term::{Depth, Level, TermId, TermStore};
@@ -54,6 +55,17 @@ pub struct ParseOptions<'context> {
 impl Default for ParseOptions<'_> {
     fn default() -> Self {
         Self { free_variables: &[], definitions: &NoDefinitions }
+    }
+}
+
+/// The definitions are left out: a source of definitions need not be
+/// printable.
+impl fmt::Debug for ParseOptions<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ParseOptions")
+            .field("free_variables", &self.free_variables)
+            .finish_non_exhaustive()
     }
 }
 

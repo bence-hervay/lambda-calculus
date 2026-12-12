@@ -33,7 +33,7 @@ use std::{fmt, io};
 use lambda_term::{TermId, TermStore};
 
 pub(crate) use self::digits::{decimal_length, write_decimal};
-pub(crate) use self::length::{Effort, measure};
+pub(crate) use self::length::measure;
 pub use self::limit::{TextLength, TextLimit, TextTooLong};
 pub(crate) use self::notation::{Notation, Punctuation, ScopeLevel};
 use self::sink::Formatted;
@@ -41,10 +41,25 @@ pub(crate) use self::sink::Sink;
 use self::write::write;
 use crate::buffered::Buffered;
 
-/// The number of bytes the text of `term` has in the given notation.
-/// Saturates at `u64::MAX`.
+/// The number of bytes the text of `term` has in the given notation,
+/// whatever it takes to find out. Saturates at `u64::MAX`.
+///
+/// For a notation without names that is one visit to every distinct
+/// subterm. A notation with names measures with [`length_within`].
 pub(crate) fn length<N: Notation>(store: &TermStore, term: TermId, notation: &N) -> u64 {
-    measure(store, term, notation, Effort::Exact).length.bytes()
+    measure(store, term, notation, TextLimit::UNLIMITED).length.bytes()
+}
+
+/// The length of the text of `term` in the given notation, as far as it
+/// takes to know whether the text is within `limit`: exact for a text that
+/// is, and exact or a lower bound above the limit for one that is not.
+pub(crate) fn length_within<N: Notation>(
+    store: &TermStore,
+    term: TermId,
+    notation: &N,
+    limit: TextLimit,
+) -> TextLength {
+    measure(store, term, notation, limit).length
 }
 
 /// Whether the text of `term` in the given notation is no longer than
@@ -56,7 +71,7 @@ pub(crate) fn is_within<N: Notation>(
     notation: &N,
     limit: TextLimit,
 ) -> bool {
-    match measure(store, term, notation, Effort::Deciding(limit)).length {
+    match length_within(store, term, notation, limit) {
         TextLength::Exactly(length) => length <= limit.get(),
         TextLength::AtLeast(_) => false,
     }
@@ -77,7 +92,7 @@ pub(crate) fn print_within<N: Notation>(
     notation: &mut N,
     limit: TextLimit,
 ) -> Result<String, TextTooLong> {
-    let length = measure(store, term, notation, Effort::Deciding(limit)).length;
+    let length = length_within(store, term, notation, limit);
     if length.bytes() > limit.get() {
         return Err(TextTooLong { length, limit });
     }

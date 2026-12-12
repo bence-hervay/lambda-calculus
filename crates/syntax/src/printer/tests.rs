@@ -6,13 +6,13 @@ use lambda_term::testing::trees;
 use lambda_term::{Index, TermId, TermStore, TermTree};
 use proptest::prelude::*;
 
-use super::{Effort, TextLength, TextLimit, TextTooLong, measure, specification};
+use super::{TextLength, TextLimit, TextTooLong, measure, specification};
 use crate::LambdaSymbol;
 use crate::de_bruijn::{self, IndexBase};
 use crate::named::{self, default_name};
 
-const SYMBOLS: [LambdaSymbol; 2] = [LambdaSymbol::Greek, LambdaSymbol::Backslash];
-const BASES: [IndexBase; 2] = [IndexBase::Zero, IndexBase::One];
+const SYMBOLS: [LambdaSymbol; 2] = LambdaSymbol::ALL;
+const BASES: [IndexBase; 2] = IndexBase::ALL;
 
 /// Lists of names for free variables that between them exercise every part
 /// of a scope: none, fewer than the term has free variables, more, names
@@ -93,9 +93,13 @@ fn assert_named_agrees(
 ) {
     let length = expected.len() as u64;
     assert_eq!(named::print_with(store, term, options), expected);
-    assert_eq!(named::printed_length_with(store, term, options), length, "length of {expected:?}");
+    // The length is exact with no limit, at the limit and one byte past it.
+    let measured = |limit| named::printed_length_with(store, term, options, limit);
+    let exactly = TextLength::Exactly(length);
+    assert_eq!(measured(TextLimit::UNLIMITED), exactly, "length of {expected:?}");
     assert_eq!(written(|writer| named::write_with(store, term, options, writer)), expected);
     let (exact, short) = limits_around(expected);
+    assert_eq!(measured(exact), exactly, "length of {expected:?} at the limit");
     assert_eq!(named::print_within_with(store, term, options, exact).as_deref(), Ok(expected));
     let shown = named::bounded_with(store, term, options, exact);
     assert!(shown.is_printed());
@@ -103,6 +107,7 @@ fn assert_named_agrees(
     let Some(short) = short else {
         return;
     };
+    assert_eq!(measured(short), exactly, "length of {expected:?} past the limit");
     assert_eq!(named::print_within_with(store, term, options, short), Err(too_long(length, short)));
     let hidden = named::bounded_with(store, term, options, short);
     assert!(!hidden.is_printed());
@@ -207,7 +212,8 @@ mod small_terms {
         let tree = TermTree::abs(TermTree::app(TermTree::var(0), TermTree::var(1)));
         let term = store.insert_tree(&tree);
         assert_eq!(named::print(&store, term), "λb. b a");
-        assert_eq!(named::printed_length(&store, term), 8);
+        let length = named::printed_length(&store, term, TextLimit::DEFAULT);
+        assert_eq!(length, TextLength::Exactly(8));
         assert_eq!(written(|writer| named::write(&store, term, writer)), "λb. b a");
         assert_eq!(
             named::print_within(&store, term, TextLimit::bytes(8)).as_deref(),
@@ -233,8 +239,12 @@ mod small_terms {
         let mut store = TermStore::new();
         let term = store.insert_tree(&TermTree::abs(TermTree::var(0)));
         let shown = format!("{:?}", named::bounded(&store, term, TextLimit::bytes(3)));
-        assert!(shown.starts_with("Bounded { term: "), "{shown}");
-        assert!(shown.ends_with("limit: TextLimit(3), is_printed: false, .. }"), "{shown}");
+        // The store by its size, the handle, the options, the limit and the
+        // verdict.
+        assert!(shown.starts_with("Bounded { store: TermStore { nodes: 2 }, term: "), "{shown}");
+        let rest = "options: PrintOptions { free_variables: [], lambda: Greek }, \
+                    limit: TextLimit(3), is_printed: false }";
+        assert!(shown.ends_with(rest), "{shown}");
     }
 }
 
@@ -311,9 +321,9 @@ mod large_terms {
         let variable = store.var(Index::ZERO);
         let term = doubled(&mut store, variable, 40);
         let length = 3 * (1 << 40) - 3;
-        assert_eq!(named::printed_length(&store, term), length);
-        assert_eq!(de_bruijn::printed_length(&store, term, IndexBase::Zero), length);
         let limit = TextLimit::DEFAULT;
+        assert_eq!(named::printed_length(&store, term, limit), TextLength::Exactly(length));
+        assert_eq!(de_bruijn::printed_length(&store, term, IndexBase::Zero), length);
         assert_eq!(named::print_within(&store, term, limit), Err(too_long(length, limit)));
         assert_eq!(
             de_bruijn::print_within(&store, term, IndexBase::One, limit),
@@ -321,7 +331,10 @@ mod large_terms {
         );
         // A name of five bytes for the variable: four more bytes for each.
         let options = named::PrintOptions { free_variables: &["value"], ..Default::default() };
-        assert_eq!(named::printed_length_with(&store, term, &options), length + 4 * (1 << 40));
+        assert_eq!(
+            named::printed_length_with(&store, term, &options, limit),
+            TextLength::Exactly(length + 4 * (1 << 40))
+        );
         // An index of two digits.
         let ten = store.var(Index::new(10));
         let term = doubled(&mut store, ten, 40);
@@ -342,7 +355,10 @@ mod large_terms {
             let term = doubled(&mut store, leaf, 80);
             let under_binders = tower(&mut store, 30, term);
             for term in [term, under_binders] {
-                assert_eq!(named::printed_length(&store, term), u64::MAX);
+                for limit in [TextLimit::UNLIMITED, TextLimit::DEFAULT] {
+                    let length = named::printed_length(&store, term, limit);
+                    assert_eq!(length, TextLength::AtLeast(u64::MAX));
+                }
                 assert_eq!(de_bruijn::printed_length(&store, term, IndexBase::Zero), u64::MAX);
                 let limit = TextLimit::bytes(u64::MAX - 1);
                 let refusal = TextTooLong { length: TextLength::AtLeast(u64::MAX), limit };
@@ -361,11 +377,12 @@ mod large_terms {
         let mut store = TermStore::new();
         let variable = store.var(Index::ZERO);
         let term = doubled(&mut store, variable, 61);
-        assert_eq!(named::printed_length(&store, term), 3 * (1 << 61) - 3);
         let twice = store.app(term, term);
-        assert_eq!(named::printed_length(&store, twice), 3 * (1 << 62) - 3);
         let four_times = store.app(twice, twice);
-        assert_eq!(named::printed_length(&store, four_times), u64::MAX);
+        let measured = |term| named::printed_length(&store, term, TextLimit::UNLIMITED);
+        assert_eq!(measured(term), TextLength::Exactly(3 * (1 << 61) - 3));
+        assert_eq!(measured(twice), TextLength::Exactly(3 * (1 << 62) - 3));
+        assert_eq!(measured(four_times), TextLength::AtLeast(u64::MAX));
     }
 
     #[test]
@@ -380,7 +397,7 @@ mod large_terms {
         let numeral = store.abs_many(2, body);
         let options = named::PrintOptions::default();
         let notation = named::NamedNotation::new(&store, numeral, &options);
-        let measured = measure(&store, numeral, &notation, Effort::Exact);
+        let measured = measure(&store, numeral, &notation, TextLimit::UNLIMITED);
         assert_eq!(measured.distinct_subterms, 2 + 1_000 + 2);
         assert_eq!(measured.revisited_for_names, 0);
         assert_eq!(measured.length.bytes(), named::print(&store, numeral).len() as u64);
@@ -389,11 +406,11 @@ mod large_terms {
         let variable = store.var(Index::ZERO);
         let term = doubled(&mut store, variable, 40);
         let notation = named::NamedNotation::new(&store, term, &options);
-        let measured = measure(&store, term, &notation, Effort::Exact);
+        let measured = measure(&store, term, &notation, TextLimit::UNLIMITED);
         assert_eq!((measured.distinct_subterms, measured.revisited_for_names), (41, 0));
         let deep = tower(&mut store, 40, term);
         let notation = named::NamedNotation::new(&store, deep, &options);
-        let measured = measure(&store, deep, &notation, Effort::Exact);
+        let measured = measure(&store, deep, &notation, TextLimit::UNLIMITED);
         assert_eq!(measured.distinct_subterms, 41 + 40);
         // Only the binders above the step from `z` to `a1` are entered.
         assert_eq!(measured.revisited_for_names, 26);
@@ -416,7 +433,7 @@ mod large_terms {
         let term = store.abs_many(300, term);
         let options = de_bruijn::PrintOptions::default();
         let notation = de_bruijn::NamelessNotation::new(&store, term, &options);
-        let measured = measure(&store, term, &notation, Effort::Exact);
+        let measured = measure(&store, term, &notation, TextLimit::UNLIMITED);
         assert_eq!(measured.revisited_for_names, 0);
         assert_eq!(measured.distinct_subterms, measure_term(&store, term).distinct_nodes);
     }
@@ -545,9 +562,9 @@ proptest! {
             doubled(de_bruijn::printed_length(&store, term, base))
         );
         let options = named::PrintOptions { free_variables: &["free", "b"], ..Default::default() };
-        prop_assert_eq!(
-            named::printed_length_with(&store, large, &options),
-            doubled(named::printed_length_with(&store, term, &options))
-        );
+        let named_length = |term| {
+            named::printed_length_with(&store, term, &options, TextLimit::UNLIMITED).bytes()
+        };
+        prop_assert_eq!(named_length(large), doubled(named_length(term)));
     }
 }
