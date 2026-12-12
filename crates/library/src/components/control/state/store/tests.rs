@@ -3,7 +3,7 @@ use lambda_term::TermId;
 use proptest::prelude::*;
 
 use super::{
-    Branching, NoSuchVariable, Store, StoreLayout, StoreValue, TupleTree, Variable,
+    Branching, NoSuchVariable, Store, StoreLayout, StoreValue, TooManyBinders, TupleTree, Variable,
     WrongNumberOfValues,
 };
 use crate::StandardLibrary;
@@ -47,7 +47,7 @@ proptest! {
         replacement in 0_u64..1_000,
     ) {
         let StandardLibrary { mut library, .. } = StandardLibrary::new();
-        let layout = TupleTree::with_branching(values.len(), Branching::new(places).unwrap());
+        let layout = TupleTree::with_branching(values.len(), Branching::new(places).unwrap()).unwrap();
         let variable = Variable::new(chosen.index(values.len()));
         let fields = numerals(&mut library, &values);
         let store = library.store_mut();
@@ -73,7 +73,8 @@ fn reading_costs_a_beta_step_a_level_and_one_a_place_and_replacing_about_twice_t
     for places in 2_usize..=5 {
         for levels in 0_u32..=4 {
             let variables = places.pow(levels);
-            let layout = TupleTree::with_branching(variables, Branching::new(places).unwrap());
+            let layout =
+                TupleTree::with_branching(variables, Branching::new(places).unwrap()).unwrap();
             assert_eq!(layout.depth(), levels as usize);
             let last = Variable::new(variables - 1);
             let store = library.store_mut();
@@ -151,8 +152,41 @@ fn a_tuple_has_at_least_two_places() {
         );
     }
     assert_eq!(Branching::new(2), Ok(Branching::MIN));
-    assert_eq!(TupleTree::flat(0).branching(), Branching::MIN);
-    assert_eq!(TupleTree::flat(9).branching().places(), 9);
+    assert_eq!(TupleTree::flat(0).unwrap().branching(), Branching::MIN);
+    assert_eq!(TupleTree::flat(9).unwrap().branching().places(), 9);
+}
+
+#[test]
+fn a_store_whose_setter_needs_more_binders_than_an_index_counts_is_refused() {
+    // A flat store of n variables puts n + 2 binders around a variable;
+    // an index counts up to 2³¹ − 2, so 2³¹ − 1 binders is the most.
+    let maximum = (1_usize << 31) - 1;
+    assert!(TupleTree::flat(maximum - 2).is_ok());
+    let error = TupleTree::flat(maximum - 1).unwrap_err();
+    let places = Branching::new(maximum - 1).unwrap();
+    assert_eq!(
+        error,
+        TooManyBinders { variables: maximum - 1, branching: places, binders: maximum + 1, maximum }
+    );
+    assert_eq!(
+        error.to_string(),
+        "a store of 2147483646 variable(s) in tuples of up to 2147483646 places puts 2147483648 \
+         binders around a variable, and a term can count no more than 2147483647"
+    );
+    // A tree counts the places of every tuple on the way down: one more
+    // variable than a tuple holds makes a root of two places over a full
+    // tuple, and two full levels of 2³⁰ places are too many.
+    let wide = Branching::new(1 << 30).unwrap();
+    assert!(TupleTree::with_branching((1 << 30) + 1, wide).is_ok());
+    let error = TupleTree::with_branching(1 << 60, wide).unwrap_err();
+    assert_eq!(error.binders, 2 + (1 << 30) + (1 << 30));
+    // A narrow tree never comes near, whatever the number of variables.
+    assert!(TupleTree::with_branching(usize::MAX, Branching::MIN).is_ok());
+    assert!(TupleTree::with_branching(usize::MAX, Branching::DEFAULT).is_ok());
+    assert_eq!(
+        TupleTree::with_branching(usize::MAX, Branching::DEFAULT),
+        Ok(TupleTree::new(usize::MAX))
+    );
 }
 
 #[test]
@@ -164,7 +198,7 @@ fn a_small_store_is_a_tuple_and_a_store_of_one_variable_is_its_value() {
     let fields: Vec<TermId> =
         values.iter().map(|value| Church::encode(value, store).term()).collect();
     assert_eq!(TupleTree::new(4).construct_terms(&fields, store), Ok(as_tuple));
-    assert_eq!(TupleTree::flat(4).construct_terms(&fields, store), Ok(as_tuple));
+    assert_eq!(TupleTree::flat(4).unwrap().construct_terms(&fields, store), Ok(as_tuple));
     assert_eq!(TupleTree::new(1).construct_terms(&fields[..1], store), Ok(fields[0]));
     let empty = <Tuple<Church, 0>>::encode(&[], store).term();
     assert_eq!(TupleTree::new(0).construct_terms(&[], store), Ok(empty));
@@ -221,7 +255,7 @@ fn a_replacement_built_with_a_closed_constructor_keeps_none_of_the_old_store() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let numerals: BinaryNumerals = components.natural.binary;
     let forces: Forces = components.control.force;
-    let layout = TupleTree::flat(6);
+    let layout = TupleTree::flat(6).unwrap();
     let first = Variable::new(0);
     let in_place = library.parse("λv t. t (λx0 x1 x2 x3 x4 x5 s. s v x1 x2 x3 x4 x5)").unwrap();
     let repeat = components.control.iteration.loop_repeat_strict::<Binary>().term().term();

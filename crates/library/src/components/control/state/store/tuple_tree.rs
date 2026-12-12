@@ -60,6 +60,48 @@ impl fmt::Display for TooLittleBranching {
 
 impl std::error::Error for TooLittleBranching {}
 
+/// A tuple tree would put more binders around a variable than a term can
+/// count.
+///
+/// The setter of a variable is under two binders, for the value and the
+/// store, and under one more for each place of every tuple on the way down
+/// to the variable; the deepest index it uses is one less. With the
+/// [default branching](Branching::DEFAULT) that is at most 130 binders
+/// however many variables there are, so only a very wide tuple reaches the
+/// limit.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct TooManyBinders {
+    /// The number of variables asked for.
+    pub variables: usize,
+    /// The branching asked for.
+    pub branching: Branching,
+    /// The binders the setter of the first variable, the deepest one, would
+    /// be under.
+    pub binders: usize,
+    /// The most binders a term can put around a variable: one more than
+    /// [`Index::MAX`].
+    pub maximum: usize,
+}
+
+impl fmt::Display for TooManyBinders {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "a store of {} variable(s) in tuples of up to {} places puts {} binders around a \
+             variable, and a term can count no more than {}",
+            self.variables, self.branching.0, self.binders, self.maximum
+        )
+    }
+}
+
+impl std::error::Error for TooManyBinders {}
+
+/// The most binders a term of a tuple tree may put around a variable: one
+/// more than the largest index.
+fn maximum_binders() -> usize {
+    usize::try_from(Index::MAX.get()).map_or(usize::MAX, |maximum| maximum.saturating_add(1))
+}
+
 /// The variables of a store in tuples of at most `branching` places, the
 /// tuples in tuples, up to one tuple at the root.
 ///
@@ -75,6 +117,10 @@ impl std::error::Error for TooLittleBranching {}
 /// `2 + d (2b + 1)`, and builds every tuple on the way again with a closed
 /// constructor `λx₀ … xₙ₋₁ s. s x₀ … xₙ₋₁`, so that a new tuple holds its
 /// fields and nothing of the scope it was made in.
+///
+/// A tree whose terms would put more binders around a variable than an
+/// index can count is refused where it is made ([`TooManyBinders`]); only
+/// a very wide tuple comes near.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TupleTree {
     variables: usize,
@@ -91,7 +137,9 @@ struct Step {
 
 impl TupleTree {
     /// A store of `variables` variables with the
-    /// [default branching](Branching::DEFAULT).
+    /// [default branching](Branching::DEFAULT). It never has too many
+    /// binders: at most 130, around the first variable of a store of
+    /// `usize::MAX` variables.
     #[must_use]
     pub const fn new(variables: usize) -> Self {
         Self { variables, branching: Branching::DEFAULT }
@@ -99,17 +147,53 @@ impl TupleTree {
 
     /// A store of `variables` variables in tuples of at most `branching`
     /// places.
-    #[must_use]
-    pub const fn with_branching(variables: usize, branching: Branching) -> Self {
-        Self { variables, branching }
+    ///
+    /// # Errors
+    ///
+    /// Fails if its terms would put more binders around a variable than an
+    /// index can count.
+    pub fn with_branching(variables: usize, branching: Branching) -> Result<Self, TooManyBinders> {
+        let layout = Self { variables, branching };
+        let (binders, maximum) = (layout.binders(), maximum_binders());
+        if binders <= maximum {
+            Ok(layout)
+        } else {
+            Err(TooManyBinders { variables, branching, binders, maximum })
+        }
     }
 
     /// A store of `variables` variables in one tuple: what a tuple tree
     /// is with at least as many places as variables.
-    #[must_use]
-    pub const fn flat(variables: usize) -> Self {
-        let places = if variables > Branching::MIN.0 { variables } else { Branching::MIN.0 };
-        Self { variables, branching: Branching(places) }
+    ///
+    /// # Errors
+    ///
+    /// Fails if the tuple has more places than an index can count.
+    pub fn flat(variables: usize) -> Result<Self, TooManyBinders> {
+        Self::with_branching(variables, Branching(variables.max(Branching::MIN.0)))
+    }
+
+    /// The binders the setter of the first variable is under: two, and the
+    /// places of every tuple on the way down. The first variable is as
+    /// deep as any, and its subtrees are full at every level, so no setter
+    /// is under more. Counted without walking the tuples themselves, which
+    /// for a flat store would be one for each variable.
+    fn binders(&self) -> usize {
+        let branching = self.branching.0;
+        let mut binders = 2_usize;
+        let mut variables = self.variables;
+        while variables > 1 {
+            if variables <= branching {
+                binders = binders.saturating_add(variables);
+                break;
+            }
+            let mut capacity = 1_usize;
+            while capacity.saturating_mul(branching) < variables {
+                capacity *= branching;
+            }
+            binders = binders.saturating_add(variables.div_ceil(capacity));
+            variables = capacity;
+        }
+        binders
     }
 
     /// The branching.
@@ -188,12 +272,12 @@ fn constructor(places: usize, store: &mut TermStore) -> TermId {
 /// The variable of the term `index` binders out.
 fn bound(index: usize, store: &mut TermStore) -> TermId {
     let index = u32::try_from(index).ok().and_then(Index::try_new);
-    store.var(index.expect("a store has fewer binders than an index can count"))
+    store.var(index.expect("a tuple tree is made with no more binders than an index can count"))
 }
 
 /// A number of binders, as the store counts them.
 fn binders(count: usize) -> u32 {
-    u32::try_from(count).expect("a store has fewer binders than a term can hold")
+    u32::try_from(count).expect("a tuple tree is made with no more binders than an index can count")
 }
 
 impl StoreLayout for TupleTree {

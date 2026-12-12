@@ -115,7 +115,8 @@ pub(super) fn laws(statements: &Statements) -> Vec<Growth> {
         Growth {
             name: "get the last of k variables in one tuple".into(),
             workload: Workload::new(|library, input| {
-                let layout = TupleTree::flat(usize::try_from(input.size).expect("a few"));
+                let layout = TupleTree::flat(usize::try_from(input.size).expect("a few"))
+                    .expect("a few variables");
                 let store = library.store_mut();
                 let getter = layout.getter(last(&layout), store).expect("the last variable");
                 let tuple = all_true(&layout, store);

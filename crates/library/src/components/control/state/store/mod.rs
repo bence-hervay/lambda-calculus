@@ -73,7 +73,7 @@ use std::marker::PhantomData;
 
 use lambda_term::{TermId, TermStore};
 
-pub use self::tuple_tree::{Branching, TupleTree};
+pub use self::tuple_tree::{Branching, TooLittleBranching, TooManyBinders, TupleTree};
 use crate::reference::Specified;
 use crate::reference::native::{binary, unary};
 use crate::typed::{Function, Function2, Signature, TermType, Typed};
