@@ -267,7 +267,7 @@ The component library holds closed lambda terms with types, in families:
 | `logic`     | booleans and three-way comparisons                                         |
 | `recursion` | fixed points                                                               |
 | `natural`   | Church numerals; unary numerals as data; binary numerals with add, subtract, multiply, divide, power, gcd, shifts and bitwise operations, written and read as decimal digits |
-| `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts |
+| `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts; an accumulator in base four, two's complement, for sums of products: vectors prepared once, weights compiled by their value |
 | `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product over naturals, integers and fixed point; tries, tables keyed by binary numerals |
 | `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
 | `float`     | IEEE 754 binary floating point, bit for bit, in binary16, bfloat16, binary32 and binary64 from one definition: sums, differences and products rounded to the nearest, bit patterns, signs; one NaN |
@@ -294,13 +294,14 @@ included, is one closed lambda term from token ids to token ids.
 
 ```sh
 cargo run -q -p lambda-library --example model_term -- reversal 3 1 2 0 > applied.blc
-lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, in 28,130 beta-steps
+lambda reduce --from blc --file applied.blc --metrics    # the tokens 0 2 1 3, and what they cost
 cargo run -q -p lambda-library --example model_term -- reversal > model.blc
 lambda diagram --from blc --file model.blc --output model.png
 ```
 
-The reversing model is 8,088 nodes as a tree and 62,175 bits of binary lambda
-calculus. It has no softmax and no layer norm: attention selects with an
+The reversing model is some fifteen thousand nodes as a tree, about half of
+them the arithmetic its matrix products share (`model_term` prints the exact
+size). It has no softmax and no layer norm: attention selects with an
 argmax, or with positive parts normalised by their sum, so that every number
 is an exact fixed-point integer and the term agrees with a native forward
 pass on every input. A layer of attention is a list of heads whose exact
@@ -309,8 +310,11 @@ which gives every position the sum of its two neighbours, cannot be done by
 one hard head and is checked on all 256 inputs with two. Where the beta-steps
 of a pass go is in
 [parts.md](crates/library/src/components/model/transformer/parts.md): in a
-block of width 8 with dense random 4-bit weights, 97% are in its eight matrix
-products.
+block of width 8 with dense random 4-bit weights, nearly all are in its eight
+matrix products. Those add up in an accumulator in base four, two's
+complement, into which each entry of a vector is turned once into the
+functions that add and subtract it; a weight then costs by the bits of what
+it multiplies and not by the width of the sum.
 
 Under a causal mask a model also generates: `model_generate_hard` runs it on
 a window of its last tokens, appends the token it chooses and shifts, on a
@@ -319,7 +323,7 @@ positions back, so generating continues a sequence of period three:
 
 ```sh
 cargo run -q -p lambda-library --example model_term -- generate period --steps 5 1 2 3 > generated.blc
-lambda reduce --from blc --file generated.blc --metrics  # the window 2 3 1 2, in 67,481 beta-steps
+lambda reduce --from blc --file generated.blc --metrics  # the window 2 3 1 2
 ```
 
 Every step costs the same, and the objects alive stay bounded however many
