@@ -1,12 +1,13 @@
 //! Tests of the matrix group.
 
+use lambda_reduce::MachineOptions;
 use proptest::prelude::*;
 
 use super::laws::square;
 use crate::StandardLibrary;
 use crate::components::data::vector::laws::{applied, booleans, dearer, same};
 use crate::components::data::vector::tests::beta_steps;
-use crate::cost::law::{Input, Pattern, SharingPair, Workload};
+use crate::cost::law::{Input, Pattern, SharingPair, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::{EvaluateError, Library};
 use crate::number::{Integer, Natural};
@@ -272,6 +273,8 @@ fn the_columns_are_transposed_once_and_not_for_every_row() {
         unshared: product_of(unshared),
         shared: product_of(shared),
         input: Input { size: 8, pattern: Pattern::Alternating },
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
         at_least_percent: 140,
     };
     let gap = pair.check(&mut library, FUEL).unwrap_or_else(|failure| panic!("{failure}"));

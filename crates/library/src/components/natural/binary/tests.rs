@@ -1,11 +1,12 @@
 use std::cmp::Ordering;
 
+use lambda_reduce::MachineOptions;
 use lambda_term::TermId;
 use proptest::prelude::*;
 
 use super::super::testing::{EDGES, natural, numbers, wide_numbers};
 use crate::StandardLibrary;
-use crate::cost::law::{Input, Pattern, SharingPair, Workload};
+use crate::cost::law::{Input, Pattern, SharingPair, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Natural;
@@ -340,6 +341,8 @@ fn a_rest_computed_under_the_binders_of_a_constructor_is_computed_again_by_every
         unshared: doublings_of("naive_add"),
         shared: doublings_of("binary_add"),
         input: Input { size: 8, pattern: Pattern::Ones },
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
         at_least_percent: 2_000,
     };
     let gap = pair.check(&mut library, FUEL).unwrap_or_else(|failure| panic!("{failure}"));

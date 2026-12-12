@@ -87,9 +87,11 @@ pub enum LawFailureKind {
     /// one by the gap the pair states. Every component written around the
     /// rule deserves another look.
     Shared {
-        /// The beta-steps of the form that breaks the rule.
+        /// What the pair counts.
+        unit: Unit,
+        /// The count of the form that breaks the rule.
         unshared: u64,
-        /// The beta-steps of the form that follows it.
+        /// The count of the form that follows it.
         shared: u64,
         /// The least the first should take, in percent of the second.
         at_least_percent: u64,
@@ -128,9 +130,9 @@ impl fmt::Display for LawFailure {
                 "on {} with k = {} the {unit} are {count}, outside {lowest} to {highest}",
                 input.pattern, input.size
             ),
-            LawFailureKind::Shared { unshared, shared, at_least_percent } => write!(
+            LawFailureKind::Shared { unit, unshared, shared, at_least_percent } => write!(
                 formatter,
-                "the form against the rule takes {unshared} beta-steps, less than \
+                "the form against the rule takes {unshared} {unit}, less than \
                  {at_least_percent}% of the {shared} that the form following it takes: the \
                  machine shares more than it did, and the components written around the rule \
                  deserve another look"

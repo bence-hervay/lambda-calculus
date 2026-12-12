@@ -431,6 +431,8 @@ fn a_loop_goes_round_by_applying_itself_to_itself_rather_than_by_fix() {
         unshared: around(fixed),
         shared: around(applied),
         input: Input { size: 24, pattern: SIZE_ONLY[0] },
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
         at_least_percent: 115,
     };
     let gap = pair.check(&mut library, FUEL).unwrap();

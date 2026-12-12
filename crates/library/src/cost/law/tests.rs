@@ -515,6 +515,8 @@ mod sharing {
             unshared: applied("square_twice"),
             shared: applied("square_bound"),
             input: Input { size: 16, pattern: Pattern::Ones },
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
             at_least_percent,
         }
     }
@@ -531,11 +533,35 @@ mod sharing {
         let StandardLibrary { mut library, .. } = StandardLibrary::new();
         let pair = pair(&mut library, 250);
         let failure = pair.check(&mut library, FUEL).unwrap_err();
-        let LawFailureKind::Shared { unshared, shared, at_least_percent: 250 } = failure.kind
+        let LawFailureKind::Shared {
+            unit: Unit::BetaSteps,
+            unshared,
+            shared,
+            at_least_percent: 250,
+        } = failure.kind
         else {
             panic!("{failure}");
         };
         assert!(unshared * 100 < shared * 250);
         assert!(failure.to_string().ends_with("deserve another look"), "{failure}");
+    }
+
+    #[test]
+    fn a_pair_counts_in_its_unit_on_its_machine() {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let in_beta_steps = pair(&mut library, 180);
+        let in_instructions = SharingPair { unit: Unit::Instructions, ..in_beta_steps.clone() };
+        let steps = in_beta_steps.check(&mut library, FUEL).unwrap();
+        let instructions = in_instructions.check(&mut library, FUEL).unwrap();
+        assert!(instructions.shared > steps.shared, "{instructions:?} against {steps:?}");
+        assert!(instructions.unshared > instructions.shared, "{instructions:?}");
+        // Asked for more than it repeats, it fails and says in what.
+        let greedy = SharingPair { at_least_percent: 1_000, ..in_instructions };
+        let failure = greedy.check(&mut library, FUEL).unwrap_err();
+        assert!(matches!(failure.kind, LawFailureKind::Shared { unit: Unit::Instructions, .. }));
+        assert!(
+            failure.to_string().contains(" instructions, less than 1000% of the "),
+            "{failure}"
+        );
     }
 }
