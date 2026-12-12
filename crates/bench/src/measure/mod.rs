@@ -11,6 +11,10 @@
 //! until a repetition has taken [`MeasureOptions::minimum_time`], and the
 //! time of a repetition is then the mean over its rounds.
 //!
+//! How many repetitions are timed is a rule, [`Repetitions`]: a fixed
+//! number, or as many as it takes for a number of them to run
+//! [undisturbed](Disturbance::is_quiet), within a bound on the time.
+//!
 //! [`measure_all`] does this for a list of workloads and records the
 //! [`Conditions`] under which it happened. The result is a [`Report`],
 //! which [`crate::report`] writes out.
@@ -21,11 +25,12 @@ mod disturbance;
 mod memory;
 mod options;
 mod repetition;
+mod repetitions;
 mod scheduler;
 mod times;
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lambda_reduce::Fuel;
 
@@ -35,6 +40,7 @@ pub use self::disturbance::Disturbance;
 use self::disturbance::Observer;
 pub use self::options::{MeasureOptions, SizeChoice};
 use self::repetition::Watch;
+pub use self::repetitions::Repetitions;
 pub use self::times::Times;
 use crate::workload::{Engine, Family, Mismatch, Size, Workload, WorkloadError};
 
@@ -199,6 +205,16 @@ impl Measurement {
             self.disturbances.iter().map(Disturbance::is_quiet).collect();
         Some(quiet?.into_iter().filter(|&quiet| quiet).count())
     }
+
+    /// The times of the repetitions that ran [undisturbed](Disturbance), in
+    /// the order they were run: the ones to judge a change by. `None` if
+    /// none did, or if the system does not say.
+    #[must_use]
+    pub fn quiet_times(&self) -> Option<Times> {
+        let samples = self.times.samples().iter().zip(&self.disturbances);
+        let quiet = samples.filter(|(_, disturbance)| disturbance.is_quiet() == Some(true));
+        Times::new(quiet.map(|(&time, _)| time).collect())
+    }
 }
 
 /// One workload and how its measurement went.
@@ -283,8 +299,14 @@ fn run(workload: &Workload, size: Size, options: MeasureOptions) -> Result<Measu
     }
 
     let mut samples = Vec::new();
-    let mut disturbances = Vec::new();
-    for _ in 0..options.repetitions.max(1) {
+    let mut disturbances: Vec<Disturbance> = Vec::new();
+    let mut quiet = 0_u32;
+    let started = Instant::now();
+    loop {
+        let timed = u32::try_from(samples.len()).unwrap_or(u32::MAX);
+        if options.repetitions.are_done(timed, quiet, started.elapsed()) {
+            break;
+        }
         let observer = Observer::start();
         let mut total = Duration::ZERO;
         for _ in 0..rounds {
@@ -292,7 +314,9 @@ fn run(workload: &Workload, size: Size, options: MeasureOptions) -> Result<Measu
             steady(&pass.counts)?;
             total += pass.time;
         }
-        disturbances.push(observer.finish());
+        let disturbance = observer.finish();
+        quiet += u32::from(disturbance.is_quiet() == Some(true));
+        disturbances.push(disturbance);
         samples.push(total / rounds);
     }
     let times = Times::new(samples).expect("at least one repetition was timed");

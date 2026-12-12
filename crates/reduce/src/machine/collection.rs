@@ -296,7 +296,7 @@ mod tests {
         let variable = store.var(Index::ZERO);
         let application = store.app(variable, variable);
         let term = store.abs(application);
-        code::compile(&store, term, true).0
+        code::compile(&store, term, true, CodeId::LIMIT).unwrap().0
     }
 
     #[test]

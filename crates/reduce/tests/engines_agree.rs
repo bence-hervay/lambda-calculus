@@ -12,13 +12,12 @@ use lambda_reduce::machine::{self, Machine, Normalizer};
 use lambda_reduce::stepper::Step;
 use lambda_reduce::{
     Fuel, MachineConfig, Outcome, Reducer, Reduction, Stepper, StepperMetrics, Strategy,
-    specification,
+    specification::{self, SizeLimit},
 };
 use lambda_term::testing::{closed_trees, tree_from_choices, trees};
 use lambda_term::{TermId, TermStore, TermTree};
 use proptest::prelude::*;
 use support::machines::{self as machines, CONFIGURATIONS};
-use support::values::{has_no_redex_outside_abstractions, is_weak_head_normal};
 
 /// The fuel of every engine on a generated term.
 const FUEL: u64 = 48;
@@ -55,7 +54,8 @@ fn terms() -> impl proptest::strategy::Strategy<Value = TermTree> {
 /// The specification's normal form of `tree`, in the store, with the number
 /// of steps it took: `None` if the fuel or the size limit ran out first.
 fn specified(store: &mut TermStore, tree: &TermTree) -> Option<(TermId, u64)> {
-    let normalized = specification::normalize(tree, FUEL, NODES)?;
+    let limit = SizeLimit::nodes(NODES);
+    let normalized = specification::normalize(tree, Fuel::steps(FUEL), limit).ok()?;
     Some((store.insert_tree(&normalized.tree), normalized.beta_steps))
 }
 
@@ -252,7 +252,7 @@ proptest! {
         let by_name = step_with(Strategy::CallByName, &mut store, term, FUEL);
         match (by_name.outcome, verdict) {
             (Outcome::Finished, verdict) => {
-                prop_assert!(is_weak_head_normal(&store, by_name.term));
+                prop_assert!(Strategy::CallByName.is_normal_form(&store, by_name.term));
                 // Call by name is the beginning of normal order.
                 if let Some((normal_form, steps)) = verdict {
                     let rest = step_with(Strategy::NormalOrder, &mut store, by_name.term, steps);
@@ -263,13 +263,15 @@ proptest! {
             (Outcome::OutOfFuel, Some(_)) => {
                 return Err(TestCaseError::fail("call by name outlasts normal order"));
             }
-            (Outcome::OutOfFuel, None) => prop_assert!(!is_weak_head_normal(&store, by_name.term)),
+            (Outcome::OutOfFuel, None) => {
+                prop_assert!(!Strategy::CallByName.is_normal_form(&store, by_name.term));
+            }
         }
 
         let by_value = step_with(Strategy::CallByValue, &mut store, term, FUEL);
         match by_value.outcome {
             Outcome::Finished => {
-                prop_assert!(has_no_redex_outside_abstractions(&store, by_value.term));
+                prop_assert!(Strategy::CallByValue.is_normal_form(&store, by_value.term));
                 if let Some((normal_form, _)) = verdict {
                     if let Some((rest, _)) = finished_by_normal_order(&mut store, by_value.term) {
                         prop_assert_eq!(rest, normal_form);
@@ -277,7 +279,7 @@ proptest! {
                 }
             }
             Outcome::OutOfFuel => {
-                prop_assert!(!has_no_redex_outside_abstractions(&store, by_value.term));
+                prop_assert!(!Strategy::CallByValue.is_normal_form(&store, by_value.term));
             }
         }
     }
@@ -495,9 +497,9 @@ fn the_generated_terms_are_worth_reducing() {
         open += usize::from(tree.free_depth().get() > 0);
         reducible += usize::from(!specification::is_normal(&tree));
         tame += usize::from(is_tame(&tree));
-        match specification::normalize(&tree, FUEL, NODES) {
-            Some(normalized) => long += usize::from(normalized.beta_steps >= 3),
-            None => unfinished += 1,
+        match specification::normalize(&tree, Fuel::steps(FUEL), SizeLimit::nodes(NODES)) {
+            Ok(normalized) => long += usize::from(normalized.beta_steps >= 3),
+            Err(_) => unfinished += 1,
         }
     }
     println!(

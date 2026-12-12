@@ -1,6 +1,6 @@
 //! What every engine reports about a run.
 
-use std::fmt::Debug;
+use std::fmt::{self, Debug};
 
 use lambda_term::{TermId, TermStore};
 
@@ -14,6 +14,25 @@ pub enum Outcome {
     Finished,
     /// The fuel ran out first.
     OutOfFuel,
+}
+
+impl Outcome {
+    /// The stable, machine-readable name of the outcome: `finished`,
+    /// `out-of-fuel`. It is what `Display` writes.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Finished => "finished",
+            Self::OutOfFuel => "out-of-fuel",
+        }
+    }
+}
+
+/// Writes the [name](Self::name).
+impl fmt::Display for Outcome {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.pad(self.name())
+    }
 }
 
 /// The result of a run.
@@ -58,4 +77,17 @@ pub trait Reducer {
         term: TermId,
         fuel: Fuel,
     ) -> Reduction<Self::Metrics>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_outcome_has_a_name_of_its_own() {
+        assert_eq!(Outcome::Finished.name(), "finished");
+        assert_eq!(Outcome::OutOfFuel.name(), "out-of-fuel");
+        assert_eq!(Outcome::OutOfFuel.to_string(), "out-of-fuel");
+        assert_eq!(format!("[{:<10}]", Outcome::Finished), "[finished  ]");
+    }
 }

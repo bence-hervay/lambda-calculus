@@ -40,6 +40,9 @@ pub(crate) struct Code {
     /// For each instruction, whether running it can ever reach a shared
     /// computation: a global that is not simply a closed abstraction.
     reaches_computation: Vec<bool>,
+    /// The number of instructions the term needs beyond those the program
+    /// had room for. A program that is missing any is never run.
+    missing: u64,
 }
 
 impl Code {
@@ -75,6 +78,13 @@ impl Code {
     /// collector uses this to skip code that cannot keep one alive.
     pub(crate) fn reaches_computation(&self, code: CodeId) -> bool {
         self.reaches_computation[code.position()]
+    }
+
+    /// Whether `needed` more instructions fit in a program of at most
+    /// `limit`. Once something did not fit, nothing does: what is emitted
+    /// may refer to anything emitted before it.
+    fn has_room_for(&self, needed: u32, limit: u32) -> bool {
+        self.missing == 0 && self.instructions.len() as u64 + u64::from(needed) <= u64::from(limit)
     }
 
     fn emit(&mut self, instruction: Instruction, source: TermId) -> CodeId {

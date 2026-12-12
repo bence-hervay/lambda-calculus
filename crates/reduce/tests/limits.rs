@@ -323,16 +323,18 @@ mod depth {
             let steps = u64::from(count) + 1;
 
             // The first step of normal order copies the identity to a
-            // million places; each later one removes the outermost copy.
-            // (All of them would take minutes: see the report on the cost
-            // of a small rewrite after a large one.)
-            let fuel = 1_000;
+            // million places; each later one removes the outermost copy,
+            // which is a small rewrite after a large one a million times
+            // over. Stopped one step short, a single identity is left.
+            let fuel = 1_000_000;
             let stepped =
                 Stepper::new(Strategy::NormalOrder).reduce(&mut store, term, Fuel::steps(fuel));
             assert_eq!(stepped.outcome, Outcome::OutOfFuel);
             assert_eq!(stepped.metrics.beta_steps, fuel);
             // One abstraction, then an application for each identity left.
             assert_eq!(u64::from(measure(&store, stepped.term).height), steps - fuel + 2);
+            let last = Stepper::new(Strategy::NormalOrder).step(&mut store, stepped.term);
+            assert_eq!(last.map(|step| step.term), Some(identity));
 
             // The weak strategies stop at the abstraction the first step gives.
             for strategy in [Strategy::CallByName, Strategy::CallByValue] {
@@ -343,11 +345,15 @@ mod depth {
             }
 
             // Applicative order starts at the bottom, a million nodes down,
-            // and walks there again for every step: three steps will do.
-            let innermost =
-                Stepper::new(Strategy::ApplicativeOrder).reduce(&mut store, term, Fuel::steps(3));
+            // and works its way up from there: it goes down once, not once
+            // for every step.
+            let mut applicative = Stepper::new(Strategy::ApplicativeOrder);
+            let innermost = applicative.reduce(&mut store, term, Fuel::steps(3));
             assert_eq!(innermost.outcome, Outcome::OutOfFuel);
             assert_eq!(measure(&store, innermost.term).height, count);
+            let rest = applicative.reduce(&mut store, innermost.term, Fuel::UNLIMITED);
+            assert_eq!(rest.finished(), Some(identity));
+            assert_eq!(rest.metrics.beta_steps, steps - 3);
 
             // Collecting as often as possible is left to the smaller test
             // above: every collection walks the whole stack of pending work.
@@ -495,16 +501,17 @@ mod indices {
     }
 
     #[test]
-    fn a_free_variable_far_out_costs_the_machine_memory_but_works() {
+    fn a_free_variable_far_out_costs_the_machine_nothing() {
         let mut store = TermStore::new();
-        // As if the term stood under a quarter of a million binders.
-        let far = store.var(Index::new(250_000));
+        // As if the term stood under half a billion binders, nearly as
+        // many as the machine numbers.
+        let far = store.var(Index::new(500_000_000));
         let variable = store.var(Index::ZERO);
         let self_application = store.app(variable, variable);
         let duplicator = store.abs(self_application);
         let inner = store.app(duplicator, far);
         // λy. (λx. x x) v → λy. v v
-        let far_under_binder = store.var(Index::new(250_001));
+        let far_under_binder = store.var(Index::new(500_000_001));
         let redex = store.app(duplicator, far_under_binder);
         let term = store.abs(redex);
         let twice = store.app(far_under_binder, far_under_binder);
@@ -519,12 +526,12 @@ mod indices {
     }
 
     #[test]
-    #[should_panic(expected = "2^29")]
+    #[should_panic(expected = "more than the 536870912 the machine numbers")]
     fn the_machine_refuses_a_term_beyond_its_deepest_level_at_once() {
         let mut store = TermStore::new();
         let last = last_variable(&mut store);
-        // One node, but as if under 2^31 - 1 binders, each of which the
-        // machine would have to represent.
+        // One node, but as if under 2^31 - 1 binders, and the machine
+        // numbers the binders it works under in 29 bits.
         let _ = Machine::new(&store, last, MachineConfig::default());
     }
 }

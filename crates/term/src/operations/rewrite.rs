@@ -1,7 +1,6 @@
 //! The traversal shared by shifting and instantiation.
 
-use rustc_hash::FxHashMap;
-
+use super::scratch::ScratchMap;
 use crate::binding::{Depth, Index};
 use crate::store::{Node, TermId, TermStore};
 
@@ -19,49 +18,14 @@ pub(super) struct Rewritten {
 /// the cost is bounded by the part of the term graph that actually changes.
 /// The scratch buffers are kept between calls, unless the last traversal
 /// used so little of the memo that emptying it would cost more than making
-/// a new one.
+/// a new one: see [`ScratchMap`].
 #[derive(Default)]
 pub(super) struct FreeVariableRewriter {
-    memo: FxHashMap<(TermId, u32), Rewritten>,
+    memo: ScratchMap<(TermId, u32), Rewritten>,
     pending: Vec<(TermId, u32)>,
-    /// How many slots of the memo have been wiped so far.
-    #[cfg(test)]
-    slots_cleared: usize,
 }
 
 impl FreeVariableRewriter {
-    /// A memo of at most this many slots is always kept: wiping it costs
-    /// less than the smallest traversal does.
-    const SLOTS_ALWAYS_KEPT: usize = 256;
-
-    /// A larger memo is kept only while it has at most this many slots for
-    /// every entry the last traversal made.
-    const SLOTS_KEPT_PER_ENTRY: usize = 4;
-
-    /// Empties the scratch buffers for a new traversal.
-    ///
-    /// A hash map is cleared by wiping every slot it has, used or not. A
-    /// memo that one large traversal has grown would therefore charge its
-    /// size to every later traversal, however small: after a shift of a
-    /// million nodes, the shift of a single variable would wipe a million
-    /// slots first. So a memo that is far larger than the last traversal
-    /// needed is replaced by an empty one, and starting over costs no more
-    /// than a constant times the work the last traversal did.
-    fn start_over(&mut self) {
-        let entries = self.memo.len();
-        let kept = entries.saturating_mul(Self::SLOTS_KEPT_PER_ENTRY).max(Self::SLOTS_ALWAYS_KEPT);
-        if self.memo.capacity() > kept {
-            self.memo = FxHashMap::default();
-        } else if entries > 0 {
-            #[cfg(test)]
-            {
-                self.slots_cleared += self.memo.capacity();
-            }
-            self.memo.clear();
-        }
-        self.pending.clear();
-    }
-
     /// Rebuilds `root`, calling `replace` for each free variable occurrence.
     ///
     /// `replace` receives the occurrence's index and the number of binders of
@@ -73,7 +37,8 @@ impl FreeVariableRewriter {
         root: TermId,
         mut replace: impl FnMut(&mut TermStore, Index, Depth) -> Result<Rewritten, E>,
     ) -> Result<Rewritten, E> {
-        self.start_over();
+        self.memo.start_over();
+        self.pending.clear();
         self.pending.push((root, 0));
         while let Some(&(term, binders)) = self.pending.last() {
             if self.finished(store, term, binders).is_some() {
@@ -164,9 +129,9 @@ mod tests {
     }
 
     #[test]
-    fn a_small_rewrite_after_a_large_one_costs_what_a_small_rewrite_costs() {
+    fn a_small_rewrite_after_a_large_one_does_not_keep_the_large_memo() {
         const LARGE: u32 = 100_000;
-        const SMALL_REWRITES: usize = 1_000;
+        type Memo = ScratchMap<(TermId, u32), Rewritten>;
         let mut store = TermStore::new();
         let mut rewriter = FreeVariableRewriter::default();
         let variable = store.var(Index::new(7));
@@ -178,21 +143,16 @@ mod tests {
         assert!(grown > LARGE as usize, "the large rewrite fills a large memo");
 
         // The first rewrite afterwards wipes what the large one left behind,
-        // which is in proportion to the work the large one did ...
+        // which is in proportion to the work the large one did; the second
+        // finds a memo that one entry did not need and replaces it. From
+        // then on a rewrite of one variable wipes a small memo: what that
+        // costs is counted in the tests of `ScratchMap`.
         assert_eq!(raise(&mut rewriter, &mut store, variable, 1).term, raised);
-        assert_eq!(rewriter.slots_cleared, grown);
-
-        // ... and no later one pays for it again. Wiping the memo of the
-        // large rewrite every time would come to a hundred million slots.
-        for _ in 0..SMALL_REWRITES {
+        assert_eq!(rewriter.memo.capacity(), grown);
+        for _ in 0..3 {
             assert_eq!(raise(&mut rewriter, &mut store, variable, 1).term, raised);
+            assert!((1..=Memo::SLOTS_ALWAYS_KEPT).contains(&rewriter.memo.capacity()));
         }
-        let cleared = rewriter.slots_cleared - grown;
-        assert!(
-            cleared <= SMALL_REWRITES * FreeVariableRewriter::SLOTS_ALWAYS_KEPT,
-            "{SMALL_REWRITES} rewrites of one variable wiped {cleared} slots"
-        );
-        assert!(rewriter.memo.capacity() <= FreeVariableRewriter::SLOTS_ALWAYS_KEPT);
     }
 
     #[test]
@@ -205,19 +165,6 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(raise(&mut rewriter, &mut store, large, 1).term, raised);
             assert_eq!(rewriter.memo.capacity(), grown, "nothing was allocated again");
-        }
-        assert_eq!(rewriter.slots_cleared, 3 * grown);
-
-        // Small rewrites keep a small memo instead of making one each time.
-        let variable = store.var(Index::new(7));
-        for _ in 0..3 {
-            raise(&mut rewriter, &mut store, variable, 1);
-        }
-        let small = rewriter.memo.capacity();
-        assert!((1..=FreeVariableRewriter::SLOTS_ALWAYS_KEPT).contains(&small));
-        for _ in 0..3 {
-            raise(&mut rewriter, &mut store, variable, 1);
-            assert_eq!(rewriter.memo.capacity(), small);
         }
     }
 

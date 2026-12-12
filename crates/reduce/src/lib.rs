@@ -9,8 +9,8 @@
 //! | [`stepper`]       | the store  | one beta-step at a time, every term observable   |
 //! | [`machine`]       | the store  | fast normalisation with sharing                  |
 //!
-//! The stepper and the machine implement [`Reducer`], so tests, measurements
-//! and benchmarks can treat them alike.
+//! [`Stepper`] and the machine's [`Normalizer`] implement [`Reducer`], so
+//! tests, measurements and benchmarks can treat them alike.
 
 pub mod fuel;
 pub mod machine;
@@ -19,6 +19,8 @@ pub mod specification;
 pub mod stepper;
 
 pub use fuel::Fuel;
-pub use machine::{Machine, MachineConfig, MachineMetrics};
+pub use machine::{
+    CollectionPolicy, Machine, MachineConfig, MachineMetrics, Normalizer, normalize,
+};
 pub use reduction::{BetaSteps, Outcome, Reducer, Reduction};
-pub use stepper::{Stepper, StepperMetrics, Strategy};
+pub use stepper::{Step, Stepper, StepperMetrics, Strategy};

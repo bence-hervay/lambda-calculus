@@ -42,21 +42,33 @@ pub fn write(report: &Report, writer: &mut impl Write) -> io::Result<()> {
 }
 
 fn write_columns(columns: &[Column], entries: &[Entry], writer: &mut impl Write) -> io::Result<()> {
-    let headings: Vec<&str> = columns.iter().map(|column| column.heading).collect();
-    writeln!(writer, "| {} |", headings.join(" | "))?;
-    let rules: Vec<&str> = columns
+    let headings: Vec<(&str, Alignment)> =
+        columns.iter().map(|column| (column.heading, column.alignment)).collect();
+    let rows: Vec<Vec<String>> = entries.iter().map(|entry| cells(columns, entry)).collect();
+    write_grid(&headings, &rows, writer)
+}
+
+/// Writes rows of cells as a Markdown table. A row with fewer cells than
+/// there are headings is filled up with empty ones.
+pub(super) fn write_grid(
+    headings: &[(&str, Alignment)],
+    rows: &[Vec<String>],
+    writer: &mut impl Write,
+) -> io::Result<()> {
+    let titles: Vec<String> = headings.iter().map(|(heading, _)| escape(heading)).collect();
+    writeln!(writer, "| {} |", titles.join(" | "))?;
+    let rules: Vec<&str> = headings
         .iter()
-        .map(|column| match column.alignment {
+        .map(|(_, alignment)| match alignment {
             Alignment::Left => ":---",
             Alignment::Right => "---:",
         })
         .collect();
     writeln!(writer, "| {} |", rules.join(" | "))?;
-    for entry in entries {
-        let mut cells = cells(columns, entry);
+    for row in rows {
         // A failed row has fewer cells; a table row needs all of them.
-        cells.resize(columns.len(), String::new());
-        let cells: Vec<String> = cells.iter().map(|cell| escape(cell)).collect();
+        let mut cells: Vec<String> = row.iter().map(|cell| escape(cell)).collect();
+        cells.resize(headings.len(), String::new());
         writeln!(writer, "| {} |", cells.join(" | "))?;
     }
     Ok(())
@@ -64,7 +76,7 @@ fn write_columns(columns: &[Column], entries: &[Entry], writer: &mut impl Write)
 
 /// Text that Markdown shows as it is written, on one line: a table cell
 /// ends at a bar and a list item at a line break.
-fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         match character {

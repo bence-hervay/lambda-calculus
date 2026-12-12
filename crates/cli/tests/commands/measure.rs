@@ -147,7 +147,7 @@ fn every_engine_has_its_default_fuel_and_its_own_copy_of_the_term() {
     assert!(reductions.contains(
         "    {\n      \"engine\": \"stepper\",\n      \"strategy\": \"normal-order\",\n      \
          \"fuel\": 10000,\n      \"outcome\": \"finished\",\n      \"metrics\": {\n        \
-         \"beta_steps\": 6,\n        \"substitutions\": 10,\n        \"nodes_created\": 28\n      }\n    }"
+         \"beta_steps\": 6,\n        \"substitutions\": 10,\n        \"nodes_created\": 19\n      }\n    }"
     ));
     assert!(reductions.contains("\"engine\": \"machine\",\n      \"fuel\": 1000000,"));
     assert!(reductions.contains(
@@ -157,7 +157,7 @@ fn every_engine_has_its_default_fuel_and_its_own_copy_of_the_term() {
     // The order of the runs changes nothing: each counts the nodes it built itself.
     let alone =
         lambda(&["reduce", "-e", "stepper", "--metrics", "(λf x. f (f x)) (λf x. f (f x))"]);
-    assert!(alone.error.ends_with("substitutions  10\nnodes created  28\n"), "{}", alone.error);
+    assert!(alone.error.ends_with("substitutions  10\nnodes created  19\n"), "{}", alone.error);
 }
 
 #[test]

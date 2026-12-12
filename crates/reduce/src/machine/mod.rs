@@ -36,9 +36,11 @@
 //! * At any moment the machine's state decodes to the term it has reached
 //!   ([`Machine::snapshot`]), so a run can be paused, inspected and resumed.
 
+mod capacity;
 mod code;
 mod collection;
 mod config;
+mod error;
 mod frame;
 mod heap;
 mod metrics;
@@ -47,15 +49,20 @@ mod snapshot;
 #[cfg(test)]
 mod tests;
 
-use lambda_term::operations::Shifter;
-use lambda_term::{Depth, TermId, TermStore};
+use std::fmt;
 
+use lambda_term::operations::Shifter;
+use lambda_term::{Depth, Index, StoreId, TermId, TermStore};
+
+use self::capacity::Capacity;
 use self::code::{Code, CodeId, GlobalId};
 use self::collection::Tracing;
 pub use self::config::{CollectionPolicy, MachineConfig};
+use self::error::MachineError;
 use self::frame::Frame;
-use self::heap::{Environment, Heap, Spine, ThunkId, ThunkState, Value};
+use self::heap::{Environment, Heap, Spine, ThunkId, Value};
 pub use self::metrics::MachineMetrics;
+use self::snapshot::Decoder;
 use crate::fuel::Fuel;
 use crate::reduction::{Outcome, Reducer, Reduction};
 
@@ -76,11 +83,19 @@ enum Control {
 
 /// A machine loaded with one term.
 pub struct Machine {
+    /// The store the term came from, in which the normal form is built.
+    store: StoreId,
     code: Code,
     heap: Heap,
     stack: Vec<Frame>,
     control: Control,
-    /// The number of binders the machine is currently reading back under.
+    /// The number of binders outside the term that its free variables
+    /// refer to. Nothing in the machine stands for them: a variable that an
+    /// environment does not bind is one of them, and which one follows from
+    /// how far past the environment its index reaches.
+    free_depth: Depth,
+    /// The number of binders the machine is currently reading back under,
+    /// those outside the term included.
     depth: Depth,
     /// The thunk of each shared closed subterm, once it has been referenced.
     globals: Vec<Option<ThunkId>>,
@@ -90,7 +105,10 @@ pub struct Machine {
     /// What the collector's tracing of globals keeps between collections.
     tracing: Tracing,
     shifter: Shifter,
+    /// What decoding a snapshot keeps between snapshots.
+    decoder: Decoder,
     config: MachineConfig,
+    capacity: Capacity,
     /// The heap size at which the next collection happens.
     collection_threshold: usize,
     metrics: MachineMetrics,
@@ -101,50 +119,67 @@ impl Machine {
     ///
     /// The term may have free variables; they are treated like variables
     /// bound outside the term and come out unchanged in the normal form.
-    ///
-    /// The machine represents every binder the term is taken to stand
-    /// under, used or not: a machine costs memory in proportion to the free
-    /// depth of its term, 24 bytes a binder, as well as to the term's size.
-    /// A lone variable with a large index is a small term and an expensive
-    /// one.
+    /// The binders they refer to cost the machine nothing, however far out
+    /// they are: its memory is in proportion to the size of the term as a
+    /// graph, and then to what the run allocates.
     ///
     /// # Panics
     ///
-    /// Panics if the free depth of the term is 2^29 or more. The machine
-    /// numbers the binders it works under, those outside the term and those
-    /// it enters while reading back, in 29 bits; [`run`](Self::run) panics
-    /// if reading back takes it past that number.
+    /// Panics if the free depth of the term is more than 2^29, or if it
+    /// compiles to more than 2^29 instructions (one for every distinct
+    /// subterm, and one more for every closed application that is shared).
+    /// The machine numbers the binders it works under, those outside the
+    /// term and those it enters while reading back, in 29 bits;
+    /// [`run`](Self::run) panics if reading back takes it past that number.
     #[must_use]
     pub fn new(store: &TermStore, term: TermId, config: MachineConfig) -> Self {
-        let depth = store.free_depth(term);
-        assert!(
-            depth.get() < CodeId::LIMIT,
-            "the machine numbers at most 2^29 binders, and the term's free variables refer to {}",
-            depth.get()
-        );
-        let (code, entry) = code::compile(store, term, config.share_closed_subterms);
-        let mut heap = Heap::new();
-        let mut environment = Environment::EMPTY;
-        for level in 0..depth.get() {
-            let level = Depth::new(level).next_level();
-            let free = Value::Neutral { level, spine: Spine::EMPTY };
-            let free = heap.allocate(ThunkState::Evaluated(free));
-            environment = heap.bind(environment, free);
+        Self::with_capacity(store, term, config, Capacity::REPRESENTABLE)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// [`new`](Self::new), for a machine that has room for `capacity` only.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MachineError::TooManyBinders`] if the free variables of the
+    /// term refer to more binders than the capacity has levels, and
+    /// [`MachineError::ProgramTooLarge`] if the term needs more instructions
+    /// than it has. Both are found by measuring the term as a graph, before
+    /// anything is built in proportion to what was measured.
+    pub(crate) fn with_capacity(
+        store: &TermStore,
+        term: TermId,
+        config: MachineConfig,
+        capacity: Capacity,
+    ) -> Result<Self, MachineError> {
+        let free_depth = store.free_depth(term);
+        if free_depth.get() > capacity.levels {
+            return Err(MachineError::TooManyBinders {
+                free: free_depth,
+                entered: Depth::ZERO,
+                limit: Depth::new(capacity.levels),
+            });
         }
-        Self {
+        let (code, entry) =
+            code::compile(store, term, config.share_closed_subterms, capacity.instructions)?;
+        Ok(Self {
+            store: store.identity(),
             globals: vec![None; code.global_count()],
             created_globals: Vec::new(),
             tracing: Tracing::default(),
             code,
-            heap,
+            heap: Heap::new(),
             stack: Vec::new(),
-            control: Control::Evaluate { code: entry, environment },
-            depth,
+            control: Control::Evaluate { code: entry, environment: Environment::EMPTY },
+            free_depth,
+            depth: free_depth,
             shifter: Shifter::new(),
+            decoder: Decoder::default(),
             config,
+            capacity,
             collection_threshold: config.collection.next_threshold(0),
             metrics: MachineMetrics::default(),
-        }
+        })
     }
 
     /// The normal form, once [`run`](Self::run) has returned
@@ -163,6 +198,61 @@ impl Machine {
     pub fn metrics(&self) -> &MachineMetrics {
         &self.metrics
     }
+
+    /// The value of a variable that no environment binds: one of the
+    /// binders outside the term, `index` counted from the innermost of
+    /// them. It is a head that nothing will ever be substituted for.
+    fn free_variable(&self, index: Index) -> Value {
+        let level = index
+            .level_at(self.free_depth)
+            .expect("the free variables of a term are within its free depth");
+        Value::Neutral { level, spine: Spine::EMPTY }
+    }
+
+    /// The error for a binder that there is no number left for.
+    fn too_many_binders(&self, depth: Depth) -> MachineError {
+        MachineError::TooManyBinders {
+            free: self.free_depth,
+            entered: Depth::new(depth.get() - self.free_depth.get()),
+            limit: Depth::new(self.capacity.levels),
+        }
+    }
+
+    /// Checks that `store` is the store this machine was loaded from. The
+    /// machine holds handles to terms of that store, which mean something
+    /// else, or nothing, in any other.
+    #[track_caller]
+    fn assert_store(&self, store: &TermStore) {
+        assert!(
+            store.identity() == self.store,
+            "a machine works in the store that its term came from"
+        );
+    }
+}
+
+/// A short account of where the machine stands: what it is doing, how far
+/// it is into the normal form and what it has done. The code, heap and
+/// stack can be millions of entries and are left out.
+impl fmt::Debug for Machine {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let control = match self.control {
+            Control::Evaluate { .. } => "Evaluate",
+            Control::Continue(_) => "Continue",
+            Control::Normalize(_) => "Normalize",
+            Control::Rebuild(_) => "Rebuild",
+            Control::Halted(_) => "Halted",
+        };
+        formatter
+            .debug_struct("Machine")
+            .field("control", &format_args!("{control}"))
+            .field("free_depth", &self.free_depth)
+            .field("depth", &self.depth)
+            .field("stack", &self.stack.len())
+            .field("heap", &self.heap.objects())
+            .field("config", &self.config)
+            .field("metrics", &self.metrics)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Normalises terms with a fresh [`Machine`] each, and so panics where
@@ -171,6 +261,14 @@ impl Machine {
 pub struct Normalizer {
     /// The configuration every machine is created with.
     pub config: MachineConfig,
+}
+
+impl Normalizer {
+    /// A normalizer whose machines are created with `config`.
+    #[must_use]
+    pub const fn new(config: MachineConfig) -> Self {
+        Self { config }
+    }
 }
 
 impl Reducer for Normalizer {

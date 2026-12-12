@@ -1,6 +1,7 @@
 //! The specification's verdict on a term of a store.
 
-use lambda_reduce::specification;
+use lambda_reduce::Fuel;
+use lambda_reduce::specification::{self, SizeLimit};
 use lambda_term::analysis::measure;
 use lambda_term::{TermId, TermStore};
 
@@ -32,7 +33,8 @@ pub fn normalize(store: &mut TermStore, term: TermId, limits: Limits) -> Option<
         return None;
     }
     let tree = store.extract_tree(term);
-    let normalized = specification::normalize(&tree, limits.steps, limits.nodes)?;
+    let fuel = Fuel::steps(limits.steps);
+    let normalized = specification::normalize(&tree, fuel, SizeLimit::nodes(limits.nodes)).ok()?;
     Some(Verdict {
         normal_form: store.insert_tree(&normalized.tree),
         beta_steps: normalized.beta_steps,

@@ -9,6 +9,8 @@
 //! cargo run --release -p lambda-bench -- --list            # what there is
 //! cargo run --release -p lambda-bench -- --filter church/  # some of it
 //! cargo run --release -p lambda-bench -- --quick           # does it all still work?
+//! cargo run --release -p lambda-bench -- --quiet 5 --json before.json   # on a shared machine
+//! cargo run --release -p lambda-bench -- --before before.json --after after.json
 //! ```
 //!
 //! | module       | what it holds                                                   |
@@ -16,6 +18,8 @@
 //! | [`workload`] | the workloads, a directory per family, and how they are checked |
 //! | [`measure`]  | repetitions, times, counters, and the conditions they ran under |
 //! | [`report`]   | the table, Markdown and JSON                                    |
+//! | [`compare`]  | two sets of reports side by side: what a change did             |
+//! | [`json`]     | writing JSON, and reading it back for a comparison              |
 //! | [`command`]  | the command line                                                |
 //!
 //! # What is measured
@@ -43,6 +47,21 @@
 //! waiting and runs a third slower all the same. If no repetition was
 //! quiet, even the smallest time is too long, and the workload is to be
 //! measured again.
+//!
+//! On a machine that others use, a fixed number of repetitions may have no
+//! quiet one among them. `--quiet <n>` repeats each workload until `n`
+//! repetitions ran quiet, for at most `--maximum-time` seconds.
+//!
+//! # What a change did
+//!
+//! Measure before the change and after it, each into a JSON report, and
+//! give both to `--before` and `--after`: the [comparison](compare) sets
+//! the shortest quiet times against each other and says for each workload
+//! whether it became faster or slower, or whether the two sides overlap
+//! and the difference is [inside the noise](compare::Verdict). Either
+//! option may be repeated: the repetitions of a side are pooled over its
+//! reports, so that two binaries can be run in turn, several times each,
+//! and share whatever else the machine was doing.
 //!
 //! # Which number means something
 //!
@@ -121,7 +140,9 @@
 //! with anything else.
 
 pub mod command;
+pub mod compare;
 pub mod error;
+pub mod json;
 pub mod measure;
 pub mod report;
 pub mod workload;

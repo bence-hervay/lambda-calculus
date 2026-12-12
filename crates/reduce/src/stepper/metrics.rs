@@ -13,6 +13,13 @@ pub struct StepperMetrics {
     pub substitutions: u64,
     /// The number of new nodes the run added to the store: the amount of
     /// term structure that had to be built.
+    ///
+    /// What has to be built depends on who is looking. A run that hands out
+    /// every term on the way ([`Stepper::step`](super::Stepper::step) in a
+    /// loop, or [`reduce_observed`](super::Stepper::reduce_observed)) builds
+    /// each of them whole, from the contracted redex up to the root. A run
+    /// that is asked for its last term only builds the contracta and that
+    /// one term, so it reports fewer nodes for the same beta-steps.
     pub nodes_created: u64,
 }
 

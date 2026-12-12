@@ -4,6 +4,7 @@ use lambda_term::traversal::{FoldMemo, Folded, fold};
 use lambda_term::{TermId, TermStore};
 
 use super::{Code, CodeId, GlobalId, Instruction};
+use crate::machine::error::MachineError;
 
 /// How a compiled subterm is referred to from the term around it.
 #[derive(Clone, Copy)]
@@ -14,10 +15,16 @@ struct Compiled {
     global: Option<GlobalId>,
 }
 
+impl Compiled {
+    /// Stands for a subterm that the program had no room for.
+    const LEFT_OUT: Self = Self { code: CodeId::from_raw(0), global: None };
+}
+
 /// Compiles `root` and returns the program together with its entry point.
 ///
 /// Each distinct subterm is compiled once, so the program is as large as the
-/// term's graph.
+/// term's graph: one instruction for every distinct subterm, and a second
+/// for every closed application that is shared.
 ///
 /// Closed subterms get special treatment, because they mean the same thing
 /// wherever they occur and never need an environment:
@@ -28,50 +35,71 @@ struct Compiled {
 /// * A closed application is a computation whose result is the same every
 ///   time. With `share_closed_subterms` it becomes a global too, so that it
 ///   runs at most once.
+///
+/// # Errors
+///
+/// Returns [`MachineError::ProgramTooLarge`] if the term needs more than
+/// `limit` instructions. The number it needs is still worked out, on the
+/// graph, but no more than `limit` instructions are ever built.
 pub(crate) fn compile(
     store: &TermStore,
     root: TermId,
     share_closed_subterms: bool,
-) -> (Code, CodeId) {
+    limit: u32,
+) -> Result<(Code, CodeId), MachineError> {
     let mut code = Code::default();
     let mut memo: FoldMemo<Compiled> = FoldMemo::default();
-    let entry = fold(store, root, &mut memo, |term, folded| match folded {
-        Folded::Var(index) => {
-            Compiled { code: code.emit(Instruction::Variable(index), term), global: None }
+    let entry = fold(store, root, &mut memo, |term, folded| {
+        let shared_application =
+            matches!(folded, Folded::App(..)) && share_closed_subterms && store.is_closed(term);
+        let needed = if shared_application { 2 } else { 1 };
+        if !code.has_room_for(needed, limit) {
+            code.missing += u64::from(needed);
+            return Compiled::LEFT_OUT;
         }
-        Folded::Abs(body) if store.is_closed(term) => {
-            let abstraction = code.emit(Instruction::ClosedAbstraction { body: body.code }, term);
-            Compiled { code: abstraction, global: Some(code.declare_global(abstraction)) }
-        }
-        Folded::Abs(body) => {
-            let instruction = Instruction::Abstraction { body: body.code };
-            Compiled { code: code.emit(instruction, term), global: None }
-        }
-        Folded::App(function, argument) => {
-            let function = function.code;
-            let instruction = match (argument.global, code.instruction(argument.code)) {
-                (Some(global), _) => Instruction::ApplyGlobal { function, argument: global },
-                (None, Instruction::Variable(index)) => {
-                    Instruction::ApplyVariable { function, argument: index }
+        match folded {
+            Folded::Var(index) => {
+                Compiled { code: code.emit(Instruction::Variable(index), term), global: None }
+            }
+            Folded::Abs(body) if store.is_closed(term) => {
+                let abstraction =
+                    code.emit(Instruction::ClosedAbstraction { body: body.code }, term);
+                Compiled { code: abstraction, global: Some(code.declare_global(abstraction)) }
+            }
+            Folded::Abs(body) => {
+                let instruction = Instruction::Abstraction { body: body.code };
+                Compiled { code: code.emit(instruction, term), global: None }
+            }
+            Folded::App(function, argument) => {
+                let function = function.code;
+                let instruction = match (argument.global, code.instruction(argument.code)) {
+                    (Some(global), _) => Instruction::ApplyGlobal { function, argument: global },
+                    (None, Instruction::Variable(index)) => {
+                        Instruction::ApplyVariable { function, argument: index }
+                    }
+                    (None, Instruction::Abstraction { body }) => {
+                        Instruction::ApplyAbstraction { function, body }
+                    }
+                    (None, _) => Instruction::Apply { function, argument: argument.code },
+                };
+                let application = code.emit(instruction, term);
+                if shared_application {
+                    let global = code.declare_global(application);
+                    Compiled {
+                        code: code.emit(Instruction::Global(global), term),
+                        global: Some(global),
+                    }
+                } else {
+                    Compiled { code: application, global: None }
                 }
-                (None, Instruction::Abstraction { body }) => {
-                    Instruction::ApplyAbstraction { function, body }
-                }
-                (None, _) => Instruction::Apply { function, argument: argument.code },
-            };
-            let application = code.emit(instruction, term);
-            if share_closed_subterms && store.is_closed(term) {
-                let global = code.declare_global(application);
-                Compiled {
-                    code: code.emit(Instruction::Global(global), term),
-                    global: Some(global),
-                }
-            } else {
-                Compiled { code: application, global: None }
             }
         }
     });
-    (code, entry.code)
+    if code.missing > 0 {
+        let instructions = (code.len() as u64).saturating_add(code.missing);
+        return Err(MachineError::ProgramTooLarge { instructions, limit });
+    }
+    Ok((code, entry.code))
 }
 
 #[cfg(test)]
@@ -83,8 +111,58 @@ mod tests {
     fn compile_tree(tree: &TermTree, share: bool) -> (Code, CodeId, TermStore) {
         let mut store = TermStore::new();
         let term = store.insert_tree(tree);
-        let (code, entry) = compile(&store, term, share);
+        let (code, entry) = compile(&store, term, share, CodeId::LIMIT).unwrap();
         (code, entry, store)
+    }
+
+    /// The number of instructions `tree` compiles to, and the error for
+    /// every limit below it.
+    #[track_caller]
+    fn assert_needs(tree: &TermTree, share: bool, instructions: u32) {
+        let mut store = TermStore::new();
+        let term = store.insert_tree(tree);
+        let (code, _) = compile(&store, term, share, instructions).unwrap();
+        assert_eq!(code.len(), instructions as usize);
+        for limit in 0..instructions {
+            assert_eq!(
+                compile(&store, term, share, limit).map(|(code, _)| code.len()),
+                Err(MachineError::ProgramTooLarge { instructions: u64::from(instructions), limit }),
+                "limit {limit}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_program_past_the_limit_is_measured_and_not_built() {
+        // λ. 0 ((λ. 0) (λ. 0)): five distinct subterms, and the closed
+        // application takes a second instruction when it is shared.
+        let identity = TermTree::abs(TermTree::var(0));
+        let closed = TermTree::app(identity.clone(), identity);
+        let tree = TermTree::abs(TermTree::app(TermTree::var(0), closed));
+        assert_needs(&tree, false, 5);
+        assert_needs(&tree, true, 6);
+        // A closed application at the root: its two instructions fit or
+        // neither is emitted.
+        let identity = TermTree::abs(TermTree::var(0));
+        let root = TermTree::app(identity.clone(), identity);
+        assert_needs(&root, false, 3);
+        assert_needs(&root, true, 4);
+        assert_needs(&TermTree::var(5), true, 1);
+    }
+
+    #[test]
+    fn the_size_of_a_program_is_worked_out_on_the_graph() {
+        // A term of 2^60 nodes as a tree and 61 as a graph.
+        let mut store = TermStore::new();
+        let mut term = store.var(Index::ZERO);
+        for _ in 0..60 {
+            term = store.app(term, term);
+        }
+        assert_eq!(
+            compile(&store, term, true, 10).map(|(code, _)| code.len()),
+            Err(MachineError::ProgramTooLarge { instructions: 61, limit: 10 })
+        );
+        assert_eq!(compile(&store, term, true, 61).map(|(code, _)| code.len()), Ok(61));
     }
 
     #[test]

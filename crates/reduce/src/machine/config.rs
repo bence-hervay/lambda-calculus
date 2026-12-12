@@ -30,19 +30,32 @@ pub struct CollectionPolicy {
     pub growth_factor: usize,
 }
 
+impl MachineConfig {
+    /// Closed subterms shared, memory reclaimed by the
+    /// [default policy](CollectionPolicy::DEFAULT).
+    pub const DEFAULT: Self =
+        Self { share_closed_subterms: true, collection: CollectionPolicy::DEFAULT };
+}
+
+/// The [default](Self::DEFAULT) settings.
 impl Default for MachineConfig {
     fn default() -> Self {
-        Self { share_closed_subterms: true, collection: CollectionPolicy::default() }
+        Self::DEFAULT
     }
 }
 
+/// The [default](Self::DEFAULT) policy.
 impl Default for CollectionPolicy {
     fn default() -> Self {
-        Self { minimum_objects: 1 << 20, growth_factor: 3 }
+        Self::DEFAULT
     }
 }
 
 impl CollectionPolicy {
+    /// The first collection when the heap holds a million objects, each
+    /// later one when it has grown to three times what survived the last.
+    pub const DEFAULT: Self = Self { minimum_objects: 1 << 20, growth_factor: 3 };
+
     /// Collects as often as possible. Slow; for testing the collector.
     pub const STRESS: Self = Self { minimum_objects: 0, growth_factor: 2 };
 
@@ -50,5 +63,37 @@ impl CollectionPolicy {
     /// objects survived the last one.
     pub(super) fn next_threshold(self, live_objects: usize) -> usize {
         live_objects.saturating_mul(self.growth_factor.max(2)).max(self.minimum_objects)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_defaults_are_the_constants() {
+        assert_eq!(MachineConfig::default(), MachineConfig::DEFAULT);
+        assert_eq!(CollectionPolicy::default(), CollectionPolicy::DEFAULT);
+        assert_eq!(
+            MachineConfig::DEFAULT,
+            MachineConfig {
+                share_closed_subterms: true,
+                collection: CollectionPolicy { minimum_objects: 1 << 20, growth_factor: 3 },
+            }
+        );
+    }
+
+    #[test]
+    fn the_next_collection_waits_for_the_heap_to_grow() {
+        let policy = CollectionPolicy { minimum_objects: 100, growth_factor: 3 };
+        assert_eq!(policy.next_threshold(0), 100);
+        assert_eq!(policy.next_threshold(33), 100);
+        assert_eq!(policy.next_threshold(34), 102);
+        assert_eq!(policy.next_threshold(usize::MAX), usize::MAX, "saturating");
+        // A factor below two would collect again at once, for ever.
+        let careless = CollectionPolicy { minimum_objects: 0, growth_factor: 1 };
+        assert_eq!(careless.next_threshold(10), 20);
+        assert_eq!(CollectionPolicy::STRESS.next_threshold(0), 0);
+        assert_eq!(CollectionPolicy::STRESS.next_threshold(7), 14);
     }
 }

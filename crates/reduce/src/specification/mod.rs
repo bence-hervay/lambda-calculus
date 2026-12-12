@@ -3,17 +3,42 @@
 //! This module is the definition the other engines are tested against. It is
 //! written for obviousness, not speed: plain recursion over [`TermTree`], in
 //! the formulation of Pierce's *Types and Programming Languages*, chapter 6.
-//! Use it on small terms only.
+//!
+//! # The inputs it is defined for
+//!
+//! Small terms only. The functions here keep the signatures of the textbook
+//! and report nothing; what they need of their input is stated instead:
+//!
+//! * They recurse on the host stack as deep as the tree is high, and a step
+//!   nests three of them. A caller who cannot bound the height bounds the
+//!   size ([`normalize`] takes a [`SizeLimit`]) and sees to the stack.
+//! * A step copies the tree, and can square its size: the tree after a step
+//!   is built before it can be measured.
+//! * Indices are those of [`TermTree`], at most
+//!   [`Index::MAX`](lambda_term::Index::MAX). A step raises the free
+//!   variables of an argument by one, then by the number of binders of the
+//!   body they go under, and lowers them by one at the end. On a tree
+//!   whose indices are all smaller than `Index::MAX` less its height, no
+//!   step leaves the range; beyond that [`shift`] panics, even where the
+//!   term after the step would be within it.
+
+mod limit;
+mod normalize;
 
 use lambda_term::TermTree;
+
+pub use self::limit::SizeLimit;
+pub use self::normalize::{Normalized, Unfinished, normalize};
 
 /// `↑ᵈ_c(t)`: adds `amount` to every variable of `tree` whose index is at
 /// least `cutoff`, that is, to every variable free under `cutoff` binders.
 ///
 /// # Panics
 ///
-/// Panics if a variable would leave the representable range, which a
-/// well-formed beta-step never causes.
+/// Panics if a shifted index would be negative or greater than
+/// [`Index::MAX`](lambda_term::Index::MAX). The steps of this module shift
+/// down only what they have shifted up, and up by no more than the tree is
+/// high and one: see [the inputs this module is defined for](self).
 #[must_use]
 pub fn shift(tree: &TermTree, amount: i64, cutoff: u32) -> TermTree {
     match tree {
@@ -86,32 +111,6 @@ pub fn step(tree: &TermTree) -> Option<TermTree> {
     }
 }
 
-/// A term and the number of steps it took to reach it.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Normalized {
-    /// The normal form.
-    pub tree: TermTree,
-    /// The number of normal-order beta-steps that led to it.
-    pub beta_steps: u64,
-}
-
-/// Repeats [`step`] until the term is normal. Returns `None` if that takes
-/// more than `max_steps` steps or the term grows beyond `max_size` nodes.
-#[must_use]
-pub fn normalize(tree: &TermTree, max_steps: u64, max_size: usize) -> Option<Normalized> {
-    let mut current = tree.clone();
-    for beta_steps in 0..=max_steps {
-        if current.size() > max_size {
-            return None;
-        }
-        match step(&current) {
-            None => return Some(Normalized { tree: current, beta_steps }),
-            Some(next) => current = next,
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,16 +172,6 @@ mod tests {
     }
 
     #[test]
-    fn a_discarded_diverging_argument_does_not_matter() {
-        // (λ. λ. 0) Ω  →  λ. 0
-        let tree = app(abs(identity()), omega());
-        assert_eq!(
-            normalize(&tree, 10, 1_000),
-            Some(Normalized { tree: identity(), beta_steps: 1 })
-        );
-    }
-
-    #[test]
     fn reduction_continues_under_binders_and_in_arguments() {
         let redex = app(identity(), var(0));
         assert_eq!(step(&abs(redex.clone())), Some(abs(var(0))));
@@ -194,31 +183,33 @@ mod tests {
         for tree in [var(0), identity(), abs(app(var(0), identity())), app(var(1), var(0))] {
             assert!(is_normal(&tree));
             assert_eq!(step(&tree), None);
-            assert_eq!(
-                normalize(&tree, 0, 100),
-                Some(Normalized { tree: tree.clone(), beta_steps: 0 })
-            );
         }
         assert!(!is_normal(&omega()));
         assert!(!is_normal(&abs(app(var(0), app(identity(), var(0))))));
     }
 
     #[test]
-    fn divergence_and_blow_up_hit_the_limits() {
-        assert_eq!(normalize(&omega(), 1_000, 1_000), None);
-        // (λ. 0 0 0) (λ. 0 0 0) triples in size with every step.
-        let grower = abs(app(app(var(0), var(0)), var(0)));
-        assert_eq!(normalize(&app(grower.clone(), grower), u64::MAX, 10_000), None);
+    fn an_index_just_inside_the_range_survives_a_contraction() {
+        use lambda_term::Index;
+
+        // The argument is raised by one before it is put in place, and
+        // lowered again afterwards: one below the largest index fits.
+        let nearly_last = var(Index::MAX.get() - 1);
+        assert_eq!(contract(&var(0), &nearly_last), nearly_last);
+        let last = var(Index::MAX.get());
+        assert_eq!(shift(&last, 0, 0), last);
     }
 
     #[test]
-    fn step_counts_are_exact() {
-        // (λ. 0 0) (I I) → (I I) (I I) → I (I I) → I I → I
-        let tree = app(abs(app(var(0), var(0))), app(identity(), identity()));
-        assert_eq!(
-            normalize(&tree, 10, 1_000),
-            Some(Normalized { tree: identity(), beta_steps: 4 })
-        );
-        assert_eq!(normalize(&tree, 3, 1_000), None, "one step short");
+    #[should_panic(expected = "Index::MAX")]
+    fn raising_the_largest_index_is_outside_what_the_module_is_defined_for() {
+        // Even at the root, where the stepper leaves the argument alone.
+        let _ = contract(&var(0), &var(lambda_term::Index::MAX.get()));
+    }
+
+    #[test]
+    #[should_panic(expected = "shifted index is representable")]
+    fn lowering_the_smallest_index_is_outside_what_the_module_is_defined_for() {
+        let _ = shift(&var(0), -1, 0);
     }
 }

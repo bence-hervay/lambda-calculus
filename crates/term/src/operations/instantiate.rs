@@ -1,8 +1,7 @@
 //! Replacing a bound variable by a term: the heart of beta-reduction.
 
-use rustc_hash::FxHashMap;
-
 use super::rewrite::{FreeVariableRewriter, Rewritten};
+use super::scratch::ScratchMap;
 use super::shift::Shifter;
 use crate::binding::Index;
 use crate::store::{TermId, TermStore};
@@ -24,7 +23,7 @@ pub struct Instantiator {
     rewriter: FreeVariableRewriter,
     shifter: Shifter,
     /// The argument raised to live under a given number of binders.
-    raised_arguments: FxHashMap<u32, TermId>,
+    raised_arguments: ScratchMap<u32, TermId>,
 }
 
 impl Instantiator {
@@ -51,7 +50,7 @@ impl Instantiator {
         body: TermId,
         argument: TermId,
     ) -> Instantiation {
-        self.raised_arguments.clear();
+        self.raised_arguments.start_over();
         let Self { rewriter, shifter, raised_arguments } = self;
         let rewritten = rewriter
             .rewrite(store, body, |store, index, binders| {
@@ -77,6 +76,7 @@ impl Instantiator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::Node;
     use crate::tree::TermTree;
 
     fn instantiate_trees(body: &TermTree, argument: &TermTree) -> (TermTree, u64) {
@@ -142,5 +142,47 @@ mod tests {
             expected = store.app(expected, expected);
         }
         assert_eq!(result.term, expected);
+    }
+
+    /// `λ. … λ. 0 k`, under `binders` binders in all: instantiating the body
+    /// of the outermost puts the argument under every number of binders
+    /// from zero to `binders - 2`.
+    fn body_using_its_variable_at_every_depth(store: &mut TermStore, binders: u32) -> TermId {
+        let mut body = store.var(Index::new(binders - 1));
+        for depth in (0..binders - 1).rev() {
+            let variable = store.var(Index::new(depth));
+            let used = store.app(variable, body);
+            body = store.abs(used);
+        }
+        let Node::Abs(body) = store.node(body) else { unreachable!("an abstraction was built") };
+        body
+    }
+
+    #[test]
+    fn a_small_instantiation_after_a_large_one_does_not_keep_the_large_table() {
+        const BINDERS: u32 = 50_000;
+        type Table = ScratchMap<u32, TermId>;
+        let mut store = TermStore::new();
+        let mut instantiator = Instantiator::new();
+        let large = body_using_its_variable_at_every_depth(&mut store, BINDERS);
+        let free = store.var(Index::new(3));
+        let instantiation = instantiator.instantiate(&mut store, large, free);
+        assert_eq!(instantiation.occurrences, u64::from(BINDERS) - 1);
+        let grown = instantiator.raised_arguments.capacity();
+        assert!(grown >= BINDERS as usize - 1, "one raised argument for every depth");
+
+        // Emptying the table costs a pass over all of its slots. The first
+        // instantiation afterwards pays for the large one's; the second
+        // finds a table that one entry did not need and replaces it, and
+        // from then on each wipes a small one.
+        let variable = store.var(Index::ZERO);
+        let identity = store.abs(variable);
+        assert_eq!(instantiator.instantiate(&mut store, variable, identity).term, identity);
+        assert_eq!(instantiator.raised_arguments.capacity(), grown);
+        for _ in 0..3 {
+            assert_eq!(instantiator.instantiate(&mut store, variable, identity).term, identity);
+            let slots = instantiator.raised_arguments.capacity();
+            assert!((1..=Table::SLOTS_ALWAYS_KEPT).contains(&slots), "{slots} slots");
+        }
     }
 }

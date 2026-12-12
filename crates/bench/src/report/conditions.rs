@@ -21,8 +21,8 @@ pub(super) fn lines(conditions: &Conditions) -> Vec<String> {
         SizeChoice::Fixed(size) => format!("Sizes: {size} for every workload."),
     });
     lines.push(format!(
-        "Repetitions: {} timed after {} to warm up, each at least {} ms long, on one thread.",
-        options.repetitions.max(1),
+        "Repetitions: {} after {} to warm up, each at least {} ms long, on one thread.",
+        options.repetitions,
         options.warm_up,
         options.minimum_time.as_secs_f64() * 1e3,
     ));

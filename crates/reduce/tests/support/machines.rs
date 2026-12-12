@@ -8,22 +8,18 @@ use lambda_term::{TermId, TermStore};
 /// policy and with a collection as often as possible. Settings change cost,
 /// never results, so every test of a result runs under all four.
 pub const CONFIGURATIONS: [MachineConfig; 4] = [
-    MachineConfig { share_closed_subterms: true, collection: DEFAULT_COLLECTION },
-    MachineConfig { share_closed_subterms: false, collection: DEFAULT_COLLECTION },
+    MachineConfig::DEFAULT,
+    MachineConfig { share_closed_subterms: false, collection: CollectionPolicy::DEFAULT },
     MachineConfig { share_closed_subterms: true, collection: CollectionPolicy::STRESS },
     MachineConfig { share_closed_subterms: false, collection: CollectionPolicy::STRESS },
 ];
-
-/// [`CollectionPolicy::default`], which is not available in a constant.
-const DEFAULT_COLLECTION: CollectionPolicy =
-    CollectionPolicy { minimum_objects: 1 << 20, growth_factor: 3 };
 
 /// A configuration in words, for failure messages.
 pub fn name(config: MachineConfig) -> String {
     let sharing = if config.share_closed_subterms { "sharing" } else { "not sharing" };
     let collection = if config.collection == CollectionPolicy::STRESS {
         "collecting as often as possible".to_owned()
-    } else if config.collection == DEFAULT_COLLECTION {
+    } else if config.collection == CollectionPolicy::DEFAULT {
         "collecting by default".to_owned()
     } else {
         format!("collecting by {:?}", config.collection)
@@ -92,10 +88,4 @@ pub fn run_in_slices(
         }
     }
     unreachable!("a cycle over a non-empty slice list never ends")
-}
-
-#[test]
-fn the_default_collection_policy_is_the_one_spelled_out_here() {
-    assert_eq!(DEFAULT_COLLECTION, CollectionPolicy::default());
-    assert_eq!(CONFIGURATIONS[0], MachineConfig::default());
 }

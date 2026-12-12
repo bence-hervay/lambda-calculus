@@ -66,6 +66,8 @@ fn help_names_every_option_and_format() {
         "--quick",
         "--size <n>",
         "--repetitions <n>",
+        "--quiet <n>",
+        "--maximum-time <s>",
         "--warm-up <n>",
         "--minimum-time <ms>",
         "--format <name>",
@@ -73,6 +75,8 @@ fn help_names_every_option_and_format() {
         "--markdown <path>",
         "--collection-minimum <n>",
         "--collection-growth <n>",
+        "--before <path>",
+        "--after <path>",
         "--help",
     ] {
         assert!(ran.output.contains(&format!("\n  {option} ")), "{option} in {}", ran.output);
@@ -227,4 +231,143 @@ fn a_file_that_cannot_be_written_is_an_error_that_names_it() {
     assert!(matches!(error, Error::Write { .. }), "{error:?}");
     let message = error.to_string();
     assert!(message.starts_with(&format!("cannot write to `{}`: ", path.display())), "{message}");
+}
+
+#[test]
+fn a_run_that_waits_for_quiet_repetitions_says_so_in_its_report() {
+    let ran = run(&["--quick", "--filter", "loop/flip", "--quiet", "1", "--maximum-time", "0"]);
+    assert_eq!(ran.status.ok(), Some(Status::Succeeded));
+    let rule = "\nRepetitions: timed until 1 ran quiet, for at most 0 s a workload, after 0 to \
+                warm up, each at least 0 ms long, on one thread.\n";
+    assert!(ran.output.contains(rule), "{}", ran.output);
+
+    let json = run(&[
+        "--quick",
+        "--filter",
+        "loop/flip",
+        "--quiet",
+        "2",
+        "--maximum-time",
+        "0",
+        "--format",
+        "json",
+    ]);
+    assert!(json.output.contains("\"repetitions\": null,"), "{}", json.output);
+    assert!(json.output.contains("\"quiet_repetitions\": 2,"), "{}", json.output);
+    assert!(json.output.contains("\"maximum_seconds\": 0.000000000,"), "{}", json.output);
+
+    let error = run(&["--quiet", "0"]).status.unwrap_err();
+    assert_eq!(error.to_string(), "`--quiet` takes a whole number of at least 1, not `0`");
+    let error = run(&["--maximum-time", "5"]).status.unwrap_err();
+    assert_eq!(error.to_string(), "`--maximum-time` needs `--quiet` as well");
+}
+
+/// Measures the workloads the filter selects, quickly, into a JSON file of
+/// this name, and gives back its path.
+fn report_file(name: &str, filter: &str) -> String {
+    let path = scratch_file(name);
+    let path = path.to_str().unwrap().to_owned();
+    let ran = run(&["--quick", "--filter", filter, "--repetitions", "2", "--json", &path]);
+    assert_eq!(ran.status.ok(), Some(Status::Succeeded));
+    path
+}
+
+#[test]
+fn two_reports_are_compared_workload_by_workload() {
+    let before = report_file("compare_before.json", "scott/");
+    let again = report_file("compare_before_again.json", "scott/list-sum");
+    let after = report_file("compare_after.json", "scott/list-sum");
+    let ran =
+        run(&["--before", &before, "--before", &again, "--after", &after, "--filter", "scott/"]);
+    assert_eq!(ran.status.ok(), Some(Status::Succeeded));
+    assert!(ran.progress.is_empty(), "nothing is measured: {}", ran.progress);
+    assert!(ran.output.starts_with(&format!("Before: {before}, {again}.\nAfter: {after}.\n")));
+    let row = |name: &str| -> Vec<&str> {
+        let line = ran.output.lines().find(|line| line.starts_with(&format!("{name} ")));
+        line.unwrap_or_else(|| panic!("{name} in {}", ran.output)).split_whitespace().collect()
+    };
+    // A workload on both sides has a time on each, and the repetitions of
+    // the two reports before are pooled.
+    let both = row("scott/list-sum");
+    assert!(both[2].parse::<f64>().is_ok() && both[3].parse::<f64>().is_ok(), "{both:?}");
+    assert!(both.iter().any(|cell| cell.ends_with("/4")), "four repetitions before: {both:?}");
+    assert!(both.iter().any(|cell| cell.ends_with("/2")), "two after: {both:?}");
+    // One that only the side before has is listed without a ratio.
+    let alone = row("scott/fibonacci");
+    assert_eq!(alone[3..7], ["-", "-", "no", "comparison"], "{alone:?}");
+    assert!(
+        ran.output.contains("\n  scott/fibonacci: not in the reports after\n"),
+        "{}",
+        ran.output
+    );
+
+    // In the other formats, and into files.
+    let markdown_path = scratch_file("compare.md");
+    let json = run(&[
+        "--before",
+        &before,
+        "--after",
+        &after,
+        "--format",
+        "json",
+        "--markdown",
+        markdown_path.to_str().unwrap(),
+    ]);
+    assert_eq!(json.status.ok(), Some(Status::Succeeded));
+    assert!(json.output.starts_with("{\n  \"before\": ["), "{}", json.output);
+    assert!(json.output.contains("\"name\": \"scott/list-sum\""), "{}", json.output);
+    let markdown = std::fs::read_to_string(&markdown_path).unwrap();
+    assert!(markdown.starts_with("- Before: "), "{markdown}");
+    assert!(markdown.contains("\n| scott/list-sum | "), "{markdown}");
+
+    // A filter that selects no row is the mistake it is for a run.
+    let error = run(&["--before", &before, "--after", &after, "--filter", "chruch/"]);
+    let error = error.status.unwrap_err();
+    assert!(matches!(&error, Error::Selection(no_match) if no_match.filter == "chruch/"));
+    assert!(error.to_string().contains("\n  scott/list-sum"), "{error}");
+
+    for path in [before, again, after, markdown_path.to_str().unwrap().to_owned()] {
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn a_file_that_is_no_report_is_an_error_that_names_it_and_says_where() {
+    let good = report_file("compare_good.json", "loop/flip");
+    let missing = scratch_file("compare_missing.json");
+    let missing = missing.to_str().unwrap();
+    let error = run(&["--before", &good, "--after", missing]).status.unwrap_err();
+    assert!(matches!(error, Error::Read { .. }), "{error:?}");
+    assert!(error.to_string().starts_with(&format!("cannot read `{missing}`: ")), "{error}");
+
+    let truncated = scratch_file("compare_truncated.json");
+    let text = std::fs::read_to_string(&good).unwrap();
+    std::fs::write(&truncated, &text[..text.len() / 2]).unwrap();
+    let truncated = truncated.to_str().unwrap();
+    let error = run(&["--before", truncated, "--after", &good]).status.unwrap_err();
+    assert!(matches!(error, Error::Record { .. }), "{error:?}");
+    let message = error.to_string();
+    assert!(message.starts_with(&format!("cannot compare `{truncated}`: it is not JSON: line ")));
+    assert!(message.contains("the text ends where"), "{message}");
+
+    let other = scratch_file("compare_other.json");
+    std::fs::write(&other, "{\"conditions\": {}, \"workloads\": [{\"name\": 3}]}").unwrap();
+    let other = other.to_str().unwrap();
+    let error = run(&["--before", &good, "--after", other]).status.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "cannot compare `{other}`: it is not a report: `workloads[0].name` is a number, not \
+             a string"
+        )
+    );
+
+    let error = run(&["--before", &good, "--after", &good, "--quick"]).status.unwrap_err();
+    assert_eq!(error.to_string(), "`--before` and `--quick` cannot be combined");
+    let error = run(&["--before", &good]).status.unwrap_err();
+    assert_eq!(error.to_string(), "`--before` needs `--after` as well");
+
+    for path in [good.as_str(), truncated, other] {
+        std::fs::remove_file(path).unwrap();
+    }
 }

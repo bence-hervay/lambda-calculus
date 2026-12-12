@@ -196,7 +196,9 @@ fn pack(state: ThunkState) -> (u32, u32) {
             ((body.to_raw() << TAG_BITS) | TAG_CLOSURE, environment.list().to_raw())
         }
         ThunkState::Evaluated(Value::Neutral { level, spine }) => {
-            assert!(level.get() < CodeId::LIMIT, "more than 2^29 nested binders");
+            // The machine checks its capacity where it makes a level, and
+            // reports a term that needs more: see `Capacity`.
+            debug_assert!(level.get() < CodeId::LIMIT, "more than 2^29 nested binders");
             ((level.get() << TAG_BITS) | TAG_NEUTRAL, spine.list().to_raw())
         }
     }

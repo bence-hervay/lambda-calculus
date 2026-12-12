@@ -25,7 +25,7 @@ pub enum Counter {
     Collections,
     /// The most heap objects of the machine that survived a collection.
     PeakLiveObjects,
-    /// The most heap objects of the machine in use when a collection began.
+    /// The most heap objects the machine held at any one time.
     PeakHeapObjects,
 }
 

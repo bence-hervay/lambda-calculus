@@ -10,7 +10,7 @@ use lambda_reduce::machine::CollectionPolicy;
 use super::*;
 use crate::measure::{
     Conditions, Counter, Counts, Disturbance, Entry, Failure, LoadAverage, MeasureOptions,
-    Measurement, Profile, SizeChoice, Times,
+    Measurement, Profile, Repetitions, SizeChoice, Times,
 };
 use crate::workload::{Engine, Family, Mismatch, Size};
 
@@ -85,7 +85,7 @@ pub(crate) fn sample() -> Report {
             options: MeasureOptions {
                 size: SizeChoice::Full,
                 warm_up: 1,
-                repetitions: 3,
+                repetitions: Repetitions::Count(3),
                 minimum_time: Duration::from_millis(10),
                 machine: MachineConfig {
                     share_closed_subterms: true,
@@ -255,6 +255,8 @@ fn json_has_every_number_of_the_report() {
     "size": "full",
     "warm_up": 1,
     "repetitions": 3,
+    "quiet_repetitions": null,
+    "maximum_seconds": null,
     "minimum_seconds": 0.010000000,
     "machine": {
       "share_closed_subterms": true,

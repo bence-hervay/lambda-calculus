@@ -8,7 +8,9 @@ impl ListId {
     pub(super) const EMPTY: Self = Self(0);
 
     pub(super) fn new(position: usize) -> Self {
-        Self(u32::try_from(position).expect("heap exceeds 2^32 list cells"))
+        // The last position of all is the link of the empty list.
+        let raw = u32::try_from(position).ok().filter(|&raw| raw != Cell::NOWHERE);
+        Self(raw.expect("heap exceeds 2^32 - 1 list cells"))
     }
 
     pub(super) const fn position(self) -> usize {
@@ -60,10 +62,9 @@ impl Spine {
     }
 }
 
-/// One cell of a list, in eight bytes. A `thunk` of zero marks a cell the
-/// collector has moved, with its destination in `next`; that also makes cell
-/// zero, the empty list, forward to itself.
-#[derive(Clone, Copy)]
+/// One cell of a list, in eight bytes. A `thunk` of zero marks the empty
+/// list or a cell the collector has moved, with its destination in `next`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(C)]
 pub(super) struct Cell {
     pub(super) thunk: u32,
@@ -71,6 +72,20 @@ pub(super) struct Cell {
 }
 
 impl Cell {
+    /// A position at which there is never a cell.
+    pub(super) const NOWHERE: u32 = u32::MAX;
+
     /// Fills slot zero of the heap, which stands for the empty list.
-    pub(super) const EMPTY_LIST: Self = Self { thunk: 0, next: 0 };
+    ///
+    /// The empty list links to no cell. Looking a variable up walks as many
+    /// links as its index says, and every step of that walk checks that the
+    /// position it goes to is inside the heap; a walk that runs off the end
+    /// of an environment therefore stops at this cell, on the check it
+    /// makes anyway, instead of having to ask at every cell whether the
+    /// list has ended.
+    pub(super) const EMPTY_LIST: Self = Self { thunk: 0, next: Self::NOWHERE };
+
+    /// What slot zero holds while a collection runs: to the collector the
+    /// empty list is a cell that has moved, to position zero.
+    pub(super) const MOVED_EMPTY_LIST: Self = Self { thunk: 0, next: 0 };
 }

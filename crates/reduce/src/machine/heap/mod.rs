@@ -40,6 +40,16 @@ pub(crate) struct Heap {
     spare_normal_forms: Vec<NormalForm>,
 }
 
+/// What an environment says about a variable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Binding {
+    /// The variable is bound to this thunk.
+    Bound(ThunkId),
+    /// The environment binds fewer variables than the index reaches past.
+    /// The variable is bound outside all of them, where it has this index.
+    Outside(Index),
+}
+
 /// The size of a heap at some moment, to return to later.
 #[derive(Clone, Copy)]
 pub(crate) struct HeapMark {
@@ -134,16 +144,22 @@ impl Heap {
 
     /// What the variable with the given index is bound to.
     ///
-    /// # Panics
-    ///
-    /// Panics if the environment binds too few variables, which compiled code
-    /// never causes.
-    pub(crate) fn lookup(&self, environment: Environment, index: Index) -> ThunkId {
+    /// The cost is the number of bindings passed on the way, and never more
+    /// than the environment has: an index that reaches past all of them is
+    /// answered at the end of the list, however far past it reaches.
+    pub(crate) fn lookup(&self, environment: Environment, index: Index) -> Binding {
         let mut cell = self.cells[environment.list().position()];
-        for _ in 0..index.get() {
-            cell = self.cells[cell.next as usize];
+        for passed in 0..index.get() {
+            // Only the empty list links to a position outside the heap.
+            let Some(&next) = self.cells.get(cell.next as usize) else {
+                return Binding::Outside(Index::new(index.get() - passed));
+            };
+            cell = next;
         }
-        ThunkId::from_raw(cell.thunk).expect("every variable in compiled code is bound")
+        match ThunkId::from_raw(cell.thunk) {
+            Some(thunk) => Binding::Bound(thunk),
+            None => Binding::Outside(Index::ZERO),
+        }
     }
 
     /// The spine with one more argument at the end.
@@ -204,18 +220,33 @@ mod tests {
         for thunk in [outer, middle, inner] {
             environment = heap.bind(environment, thunk);
         }
-        assert_eq!(heap.lookup(environment, Index::new(0)), inner);
-        assert_eq!(heap.lookup(environment, Index::new(1)), middle);
-        assert_eq!(heap.lookup(environment, Index::new(2)), outer);
+        assert_eq!(heap.lookup(environment, Index::new(0)), Binding::Bound(inner));
+        assert_eq!(heap.lookup(environment, Index::new(1)), Binding::Bound(middle));
+        assert_eq!(heap.lookup(environment, Index::new(2)), Binding::Bound(outer));
     }
 
     #[test]
-    #[should_panic(expected = "every variable in compiled code is bound")]
-    fn looking_past_the_environment_is_a_bug() {
+    fn a_variable_past_the_environment_is_bound_outside_it() {
         let mut heap = Heap::new();
-        let thunk = variable(&mut heap, 0);
-        let environment = heap.bind(Environment::EMPTY, thunk);
-        heap.lookup(environment, Index::new(1));
+        let inner = variable(&mut heap, 1);
+        let outer = variable(&mut heap, 0);
+        let environment = heap.bind(Environment::EMPTY, outer);
+        let environment = heap.bind(environment, inner);
+        assert_eq!(heap.lookup(environment, Index::new(1)), Binding::Bound(outer));
+        // The first variable the environment does not bind is the innermost
+        // of those outside it, and so on outwards.
+        assert_eq!(heap.lookup(environment, Index::new(2)), Binding::Outside(Index::ZERO));
+        assert_eq!(heap.lookup(environment, Index::new(3)), Binding::Outside(Index::new(1)));
+        assert_eq!(heap.lookup(environment, Index::new(9)), Binding::Outside(Index::new(7)));
+        assert_eq!(
+            heap.lookup(environment, Index::MAX),
+            Binding::Outside(Index::new(Index::MAX.get() - 2)),
+            "found at the end of two bindings, not after two billion steps"
+        );
+        // The empty environment binds nothing: every index is its own.
+        for index in [Index::ZERO, Index::new(1), Index::new(5), Index::MAX] {
+            assert_eq!(heap.lookup(Environment::EMPTY, index), Binding::Outside(index));
+        }
     }
 
     #[test]
@@ -321,6 +352,6 @@ mod tests {
         assert_eq!(heap.objects(), 4);
         heap.release(mark);
         assert_eq!(heap.objects(), 2);
-        assert_eq!(heap.lookup(environment, Index::ZERO), kept);
+        assert_eq!(heap.lookup(environment, Index::ZERO), Binding::Bound(kept));
     }
 }

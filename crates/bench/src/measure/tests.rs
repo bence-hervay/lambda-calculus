@@ -33,7 +33,7 @@ fn addition(engine: Engine, expected: u64, fuel: Fuel) -> Workload {
 fn fast() -> MeasureOptions {
     MeasureOptions {
         warm_up: 1,
-        repetitions: 3,
+        repetitions: Repetitions::Count(3),
         minimum_time: Duration::ZERO,
         ..Default::default()
     }
@@ -292,4 +292,77 @@ fn page_faults_are_counted_before_the_clock_starts_wherever_the_system_counts_th
         // Adding three and four takes a few hundred bytes.
         assert!(measurement.page_faults.is_none_or(|faults| faults < 1_000));
     }
+}
+
+#[test]
+fn waiting_for_quiet_repetitions_stops_at_the_time_limit_where_there_are_none() {
+    // No time at all to wait in: the one repetition there always is.
+    let impatient = MeasureOptions {
+        repetitions: Repetitions::UntilQuiet { quiet: 1_000_000, maximum_time: Duration::ZERO },
+        ..fast()
+    };
+    let entry = measure_with(&addition(Engine::Machine, 7, Fuel::UNLIMITED), impatient);
+    let measurement = entry.outcome.unwrap();
+    assert_eq!(measurement.times.samples().len(), 1);
+    assert_eq!(measurement.disturbances.len(), 1);
+}
+
+#[test]
+fn waiting_for_quiet_repetitions_goes_on_until_there_are_enough() {
+    let wanted = 3;
+    let patient = MeasureOptions {
+        repetitions: Repetitions::UntilQuiet {
+            quiet: wanted,
+            maximum_time: Duration::from_secs(2),
+        },
+        ..fast()
+    };
+    let entry = measure_with(&addition(Engine::Machine, 7, Fuel::UNLIMITED), patient);
+    let measurement = entry.outcome.unwrap();
+    let repetitions = measurement.times.samples().len();
+    assert_eq!(measurement.disturbances.len(), repetitions);
+    let quiet = measurement.disturbances.iter().filter(|d| d.is_quiet() == Some(true)).count();
+    // Whatever else this machine is doing while the test runs: either the
+    // quiet repetitions were found, and the last repetition was the one
+    // that completed them, or the time ran out first.
+    assert!(repetitions >= wanted as usize || measurement.elapsed() >= Duration::from_secs(1));
+    if quiet >= wanted as usize {
+        assert_eq!(quiet, wanted as usize, "it stopped as soon as it had them");
+        assert_eq!(measurement.disturbances.last().and_then(Disturbance::is_quiet), Some(true));
+        assert_eq!(measurement.quiet_times().map(|times| times.samples().len()), Some(quiet));
+    }
+}
+
+#[test]
+fn the_quiet_times_are_those_of_the_quiet_repetitions_in_order() {
+    let milliseconds = |times: &[u64]| -> Vec<Duration> {
+        times.iter().map(|&time| Duration::from_millis(time)).collect()
+    };
+    let disturbance = |waited: Option<u64>| Disturbance {
+        elapsed: Duration::from_millis(100),
+        waited: waited.map(Duration::from_millis),
+        others: waited.map(|_| Duration::ZERO),
+    };
+    let measurement = |disturbances: Vec<Disturbance>| Measurement {
+        times: Times::new(milliseconds(&[30, 10, 20, 40])).unwrap(),
+        rounds: 1,
+        terms: 1,
+        counts: Counts::default(),
+        disturbances,
+        page_faults: None,
+    };
+    let mixed = measurement(vec![
+        disturbance(Some(0)),
+        disturbance(Some(50)),
+        disturbance(Some(1)),
+        disturbance(None),
+    ]);
+    // The shortest repetition was disturbed and is not among them.
+    let quiet = mixed.quiet_times().unwrap();
+    assert_eq!(quiet.samples(), milliseconds(&[30, 20]));
+    assert_eq!(quiet.minimum(), Duration::from_millis(20));
+    let unknown = measurement(vec![disturbance(None); 4]);
+    assert_eq!(unknown.quiet_times(), None);
+    let busy = measurement(vec![disturbance(Some(50)); 4]);
+    assert_eq!(busy.quiet_times(), None);
 }

@@ -7,12 +7,13 @@
 //! term, beta-equal to the term the machine started from and reflecting all
 //! the work done so far.
 
+use lambda_term::operations::ScratchMap;
 use lambda_term::{Depth, TermId, TermStore};
-use rustc_hash::FxHashMap;
 
 use super::code::{CodeId, GlobalId, Instruction};
+use super::error::MachineError;
 use super::frame::Frame;
-use super::heap::{Environment, Spine, ThunkId, ThunkState, Value};
+use super::heap::{Binding, Environment, Spine, ThunkId, ThunkState, Value};
 use super::{Control, Machine};
 
 /// One piece of pending decoding work.
@@ -47,25 +48,53 @@ struct Decoded {
     depth: Depth,
 }
 
-/// The state of one decoding pass.
+/// A snapshot and what it cost to take.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Snapshot {
+    /// The term the machine has reached.
+    pub(crate) term: TermId,
+    /// The number of decoding tasks performed: about one for every piece
+    /// of the machine's state that the term is made of, each decoded once
+    /// however often and at however many depths it is used.
+    pub(crate) effort: u64,
+}
+
+/// The state of one decoding pass. A machine keeps it from one snapshot to
+/// the next, so that a run watched at every pause does not build five
+/// tables each time.
 #[derive(Default)]
-struct Decoder {
+pub(super) struct Decoder {
     tasks: Vec<Task>,
     terms: Vec<TermId>,
-    decoded_code: FxHashMap<CodeKey, Decoded>,
+    decoded_code: ScratchMap<CodeKey, Decoded>,
     /// Abstractions by body and environment, however they are reached: as
     /// code about to run or as a value some thunk holds.
-    decoded_closures: FxHashMap<CodeKey, Decoded>,
-    decoded_thunks: FxHashMap<ThunkId, Decoded>,
+    decoded_closures: ScratchMap<CodeKey, Decoded>,
+    decoded_thunks: ScratchMap<ThunkId, Decoded>,
     /// Thunks that are being evaluated right now: the term of the work in
     /// progress. This is more up to date than what the thunk itself still
     /// holds.
-    in_progress: FxHashMap<ThunkId, Decoded>,
+    in_progress: ScratchMap<ThunkId, Decoded>,
     /// Decoded terms that have been moved already, by where they were moved
     /// to.
-    moved: FxHashMap<(TermId, Depth, Depth), TermId>,
+    moved: ScratchMap<(TermId, Depth, Depth), TermId>,
     /// The number of tasks performed: what the decoding cost.
     effort: u64,
+}
+
+impl Decoder {
+    /// Forgets the last pass. Everything in the tables is about a state of
+    /// the heap that no longer exists.
+    fn start_over(&mut self) {
+        self.tasks.clear();
+        self.terms.clear();
+        self.decoded_code.start_over();
+        self.decoded_closures.start_over();
+        self.decoded_thunks.start_over();
+        self.in_progress.start_over();
+        self.moved.start_over();
+        self.effort = 0;
+    }
 }
 
 impl Machine {
@@ -78,29 +107,61 @@ impl Machine {
     /// Written out as a tree the term can be much larger than the machine's
     /// state, because the state shares what the tree repeats; in the store it
     /// stays shared.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `store` is not the store the machine was created from, and
+    /// if the term is more than 2^29 binders deep, those its free variables
+    /// refer to included.
     pub fn snapshot(&mut self, store: &mut TermStore) -> TermId {
-        self.snapshot_with_effort(store).0
+        self.take_snapshot(store).unwrap_or_else(|error| panic!("{error}")).term
     }
 
-    /// The [`snapshot`](Self::snapshot), and the number of decoding tasks it
-    /// took to produce.
-    pub(super) fn snapshot_with_effort(&mut self, store: &mut TermStore) -> (TermId, u64) {
+    /// The [`snapshot`](Self::snapshot) and what it cost, reporting a limit
+    /// of the machine instead of panicking.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MachineError::TooManyBinders`] if decoding leads under more
+    /// binders than the machine has levels for. The machine is as it was
+    /// before the call, and can run on.
+    pub(crate) fn take_snapshot(
+        &mut self,
+        store: &mut TermStore,
+    ) -> Result<Snapshot, MachineError> {
+        self.assert_store(store);
         let mark = self.heap.mark();
-        let mut decoder = Decoder::default();
+        let mut decoder = std::mem::take(&mut self.decoder);
+        decoder.start_over();
+        let term = self.decode_state(store, &mut decoder);
+        // Decoding allocated variables for the binders it went under; nothing
+        // in the machine refers to them, whether it came to an end or not.
+        self.heap.release(mark);
+        let effort = decoder.effort;
+        self.decoder = decoder;
+        Ok(Snapshot { term: term?, effort })
+    }
+
+    /// Decodes the control and then the stack around it.
+    fn decode_state(
+        &mut self,
+        store: &mut TermStore,
+        decoder: &mut Decoder,
+    ) -> Result<TermId, MachineError> {
         let mut depth = self.depth;
         let mut focus = match self.control {
             Control::Evaluate { code, environment } => {
-                self.decode(store, &mut decoder, Task::Code { code, environment, depth })
+                self.decode(store, decoder, Task::Code { code, environment, depth })?
             }
             Control::Continue(value) | Control::Normalize(value) => {
-                self.decode(store, &mut decoder, Task::Value { value, depth })
+                self.decode(store, decoder, Task::Value { value, depth })?
             }
             Control::Rebuild(term) | Control::Halted(term) => term,
         };
         for position in (0..self.stack.len()).rev() {
             match self.stack[position] {
                 Frame::Argument(thunk) | Frame::SpineArgument(thunk) => {
-                    let argument = self.decode(store, &mut decoder, Task::Thunk { thunk, depth });
+                    let argument = self.decode(store, decoder, Task::Thunk { thunk, depth })?;
                     focus = store.app(focus, argument);
                 }
                 Frame::Update(thunk) | Frame::CacheNormalForm(thunk) => {
@@ -114,14 +175,16 @@ impl Machine {
                 Frame::SpineFunction(function) => focus = store.app(function, focus),
             }
         }
-        // Decoding allocated variables for the binders it went under; nothing
-        // in the machine refers to them.
-        self.heap.release(mark);
-        (focus, decoder.effort)
+        Ok(focus)
     }
 
     /// Runs one decoding task to completion and returns its term.
-    fn decode(&mut self, store: &mut TermStore, decoder: &mut Decoder, task: Task) -> TermId {
+    fn decode(
+        &mut self,
+        store: &mut TermStore,
+        decoder: &mut Decoder,
+        task: Task,
+    ) -> Result<TermId, MachineError> {
         decoder.tasks.push(task);
         while let Some(task) = decoder.tasks.pop() {
             decoder.effort += 1;
@@ -130,7 +193,7 @@ impl Machine {
                     self.decode_code(store, decoder, code, environment, depth);
                 }
                 Task::Closure { body, environment, depth } => {
-                    self.decode_closure(store, decoder, body, environment, depth);
+                    self.decode_closure(store, decoder, body, environment, depth)?;
                 }
                 Task::Thunk { thunk, depth } => self.decode_thunk(store, decoder, thunk, depth),
                 Task::Value { value, depth } => self.decode_value(store, decoder, value, depth),
@@ -157,7 +220,7 @@ impl Machine {
                 }
             }
         }
-        decoder.terms.pop().expect("the task produced a term")
+        Ok(decoder.terms.pop().expect("the task produced a term"))
     }
 
     fn decode_code(
@@ -181,8 +244,12 @@ impl Machine {
         decoder.tasks.push(Task::RememberCode(key, depth));
         match self.code.instruction(code) {
             Instruction::Variable(index) => {
-                let thunk = self.heap.lookup(environment, index);
-                decoder.tasks.push(Task::Thunk { thunk, depth });
+                decoder.tasks.push(match self.heap.lookup(environment, index) {
+                    Binding::Bound(thunk) => Task::Thunk { thunk, depth },
+                    Binding::Outside(index) => {
+                        Task::Value { value: self.free_variable(index), depth }
+                    }
+                });
             }
             Instruction::Global(global) => {
                 let task = self.global_task(global, depth);
@@ -201,9 +268,13 @@ impl Machine {
                 decoder.tasks.push(Task::Code { code: function, environment, depth });
             }
             Instruction::ApplyVariable { function, argument } => {
-                let thunk = self.heap.lookup(environment, argument);
                 decoder.tasks.push(Task::BuildApplication);
-                decoder.tasks.push(Task::Thunk { thunk, depth });
+                decoder.tasks.push(match self.heap.lookup(environment, argument) {
+                    Binding::Bound(thunk) => Task::Thunk { thunk, depth },
+                    Binding::Outside(index) => {
+                        Task::Value { value: self.free_variable(index), depth }
+                    }
+                });
                 decoder.tasks.push(Task::Code { code: function, environment, depth });
             }
             Instruction::ApplyGlobal { function, argument } => {
@@ -282,12 +353,15 @@ impl Machine {
         body: CodeId,
         environment: Environment,
         depth: Depth,
-    ) {
+    ) -> Result<(), MachineError> {
         let key = (body, environment);
         if let Some(&decoded) = decoder.decoded_closures.get(&key) {
             let term = self.at_depth(store, decoder, decoded, depth);
             decoder.terms.push(term);
-            return;
+            return Ok(());
+        }
+        if depth.get() >= self.capacity.levels {
+            return Err(self.too_many_binders(depth));
         }
         let variable = Value::Neutral { level: depth.next_level(), spine: Spine::EMPTY };
         let variable = self.heap.allocate(ThunkState::Evaluated(variable));
@@ -295,6 +369,7 @@ impl Machine {
         decoder.tasks.push(Task::RememberClosure(key, depth));
         decoder.tasks.push(Task::BuildAbstraction);
         decoder.tasks.push(Task::Code { code: body, environment, depth: depth.inside_binder() });
+        Ok(())
     }
 
     /// A decoded term as it reads under `depth` binders.

@@ -11,12 +11,14 @@ mod usage;
 
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
 
-pub use self::arguments::{ArgumentError, Command, RunCommand, parse};
+pub use self::arguments::{ArgumentError, Command, CompareCommand, RunCommand, parse};
 pub use self::selection::{NoMatch, select};
+use crate::compare::{Record, Source, compare};
 use crate::error::Error;
 use crate::measure::{Profile, SizeChoice, measure_all_with};
-use crate::report;
+use crate::report::{self, Format};
 use crate::workload::{self, Workload};
 
 /// How a command ended, when it could be carried out at all.
@@ -36,10 +38,14 @@ pub enum Status {
 /// The report, the list or the usage text goes to `output`; `progress` is
 /// told which workload is being measured.
 ///
+/// With `--before` and `--after` nothing is measured: the reports named
+/// there are read and the [comparison](crate::compare) is written instead.
+///
 /// # Errors
 ///
 /// Fails if the arguments cannot be understood, if a filter selects no
-/// workload, or if the report cannot be written.
+/// workload, if a report to compare cannot be read, or if the report
+/// cannot be written.
 pub fn execute(
     arguments: impl IntoIterator<Item = String>,
     output: &mut impl Write,
@@ -87,20 +93,63 @@ pub fn execute_on(
                 let _ = writeln!(progress, "[{position}/{total}] {}", workload.name);
             });
             report::write(&report, command.format, output).map_err(to_output)?;
-            for (format, path) in &command.files {
-                let to_file = |error: io::Error| Error::Write {
-                    destination: format!("`{}`", path.display()),
-                    error,
-                };
-                let mut file = BufWriter::new(File::create(path).map_err(to_file)?);
-                report::write(&report, *format, &mut file).map_err(to_file)?;
-                file.flush().map_err(to_file)?;
-            }
+            write_files(&command.files, |format, file| report::write(&report, format, file))?;
             Ok(if report.failures().next().is_some() {
                 Status::WorkloadsFailed
             } else {
                 Status::Succeeded
             })
         }
+        Command::Compare(command) => {
+            let mut comparison = compare(&sources(&command.before)?, &sources(&command.after)?);
+            // As for a run: a filter that selects nothing is most likely a
+            // misspelt name.
+            for filter in &command.filters {
+                if !comparison.rows.iter().any(|row| row.name.contains(filter.as_str())) {
+                    let known = comparison.rows.into_iter().map(|row| row.name).collect();
+                    return Err(NoMatch { filter: filter.clone(), known }.into());
+                }
+            }
+            if !command.filters.is_empty() {
+                let filters = &command.filters;
+                let selected =
+                    |name: &str| filters.iter().any(|filter| name.contains(filter.as_str()));
+                comparison.rows.retain(|row| selected(&row.name));
+            }
+            report::comparison::write(&comparison, command.format, output).map_err(to_output)?;
+            write_files(&command.files, |format, file| {
+                report::comparison::write(&comparison, format, file)
+            })?;
+            Ok(Status::Succeeded)
+        }
     }
+}
+
+/// Reads the reports at `paths`, each under the name of its path.
+fn sources(paths: &[PathBuf]) -> Result<Vec<Source>, Error> {
+    let source = |path: &PathBuf| {
+        let label = path.display().to_string();
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| Error::Read { path: label.clone(), error })?;
+        let record =
+            Record::read(&text).map_err(|error| Error::Record { path: label.clone(), error })?;
+        Ok(Source { label, record })
+    };
+    paths.iter().map(source).collect()
+}
+
+/// Writes to each of `files` what `write` writes in the file's format.
+fn write_files(
+    files: &[(Format, PathBuf)],
+    write: impl Fn(Format, &mut BufWriter<File>) -> io::Result<()>,
+) -> Result<(), Error> {
+    for (format, path) in files {
+        let path: &Path = path;
+        let to_file =
+            |error: io::Error| Error::Write { destination: format!("`{}`", path.display()), error };
+        let mut file = BufWriter::new(File::create(path).map_err(to_file)?);
+        write(*format, &mut file).map_err(to_file)?;
+        file.flush().map_err(to_file)?;
+    }
+    Ok(())
 }

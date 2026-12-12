@@ -50,17 +50,32 @@ pub fn write(report: &Report, writer: &mut impl Write) -> io::Result<()> {
 }
 
 fn write_columns(columns: &[Column], entries: &[Entry], writer: &mut impl Write) -> io::Result<()> {
+    let headings: Vec<(&str, Alignment)> =
+        columns.iter().map(|column| (column.heading, column.alignment)).collect();
     let rows: Vec<Vec<String>> = entries.iter().map(|entry| cells(columns, entry)).collect();
+    write_grid(&headings, &rows, writer)
+}
+
+/// Writes rows of cells under their headings, each column as wide as its
+/// widest cell. A row may have fewer cells than there are headings: what it
+/// ends with stands as it is, and does not widen its column.
+pub(super) fn write_grid(
+    headings: &[(&str, Alignment)],
+    rows: &[Vec<String>],
+    writer: &mut impl Write,
+) -> io::Result<()> {
     // A failed row ends early, and what it ends with is not a number of the
     // column it happens to stand in.
     let ends_early =
-        |row: &[String], position: usize| row.len() < columns.len() && position + 1 == row.len();
+        |row: &[String], position: usize| row.len() < headings.len() && position + 1 == row.len();
     let width = |position: usize| {
         let cells = rows.iter().filter(|row| !ends_early(row, position));
         let cells = cells.filter_map(|row| row.get(position));
-        cells.map(|cell| cell.chars().count()).fold(columns[position].heading.len(), usize::max)
+        cells
+            .map(|cell| cell.chars().count())
+            .fold(headings[position].0.chars().count(), usize::max)
     };
-    let widths: Vec<usize> = (0..columns.len()).map(width).collect();
+    let widths: Vec<usize> = (0..headings.len()).map(width).collect();
     let line = |cells: &[String]| {
         let mut line = String::new();
         for (position, cell) in cells.iter().enumerate() {
@@ -68,7 +83,7 @@ fn write_columns(columns: &[Column], entries: &[Entry], writer: &mut impl Write)
                 line.push_str("  ");
             }
             let width = widths[position];
-            match columns[position].alignment {
+            match headings[position].1 {
                 _ if ends_early(cells, position) => line.push_str(cell),
                 Alignment::Left => line.push_str(&format!("{cell:<width$}")),
                 Alignment::Right => line.push_str(&format!("{cell:>width$}")),
@@ -76,11 +91,11 @@ fn write_columns(columns: &[Column], entries: &[Entry], writer: &mut impl Write)
         }
         line.trim_end().to_owned()
     };
-    let headings: Vec<String> = columns.iter().map(|column| column.heading.to_owned()).collect();
-    writeln!(writer, "{}", line(&headings))?;
+    let titles: Vec<String> = headings.iter().map(|(heading, _)| (*heading).to_owned()).collect();
+    writeln!(writer, "{}", line(&titles))?;
     let rules: Vec<String> = widths.iter().map(|&width| "-".repeat(width)).collect();
     writeln!(writer, "{}", line(&rules))?;
-    for row in &rows {
+    for row in rows {
         writeln!(writer, "{}", line(row))?;
     }
     Ok(())

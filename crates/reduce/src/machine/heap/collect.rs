@@ -52,6 +52,10 @@ impl Heap {
         normal_forms.clear();
         thunks.push(Thunk::UNUSED);
         cells.push(Cell::EMPTY_LIST);
+        // The cells left behind are not read as lists again: they are
+        // overwritten by the survivors or put aside until the next
+        // collection clears them.
+        self.cells[0] = Cell::MOVED_EMPTY_LIST;
         Collection { heap: self, thunks, cells, normal_forms }
     }
 }
@@ -176,13 +180,49 @@ mod tests {
 
     use super::*;
     use crate::machine::code::CodeId;
-    use crate::machine::heap::{Spine, ThunkState, Value};
+    use crate::machine::heap::{Binding, Spine, ThunkState, Value};
 
     fn variable(heap: &mut Heap, level: u32) -> ThunkId {
         heap.allocate(ThunkState::Evaluated(Value::Neutral {
             level: Level::new(level),
             spine: Spine::EMPTY,
         }))
+    }
+
+    /// The thunk a variable that the environment binds is bound to.
+    #[track_caller]
+    fn bound(heap: &Heap, environment: Environment, index: Index) -> ThunkId {
+        match heap.lookup(environment, index) {
+            Binding::Bound(thunk) => thunk,
+            Binding::Outside(_) => panic!("the environment does not bind {index:?}"),
+        }
+    }
+
+    #[test]
+    fn the_empty_list_ends_every_walk_after_a_collection_as_before() {
+        let mut heap = Heap::new();
+        let kept = variable(&mut heap, 7);
+        let mut environment = heap.bind(Environment::EMPTY, kept);
+        for round in 0..3 {
+            let mut collection = heap.collect();
+            collection.environment(&mut environment);
+            collection.finish(|_, _| {});
+            assert_eq!(heap.cells[0], Cell::EMPTY_LIST, "round {round}");
+            assert_eq!(
+                heap.lookup(environment, Index::new(1_000_000)),
+                Binding::Outside(Index::new(999_999)),
+                "round {round}"
+            );
+            assert_eq!(heap.lookup(Environment::EMPTY, Index::ZERO), Binding::Outside(Index::ZERO));
+            // Enough garbage for the next round to take the other path:
+            // survivors moved back, then arenas exchanged, then back again.
+            if round == 1 {
+                let garbage = variable(&mut heap, 1);
+                for _ in 0..10 {
+                    heap.bind(Environment::EMPTY, garbage);
+                }
+            }
+        }
     }
 
     #[test]
@@ -200,7 +240,7 @@ mod tests {
         collection.environment(&mut environment);
         assert_eq!(collection.finish(|_, _| {}), 2);
 
-        let moved = heap.lookup(environment, Index::ZERO);
+        let moved = bound(&heap, environment, Index::ZERO);
         assert_eq!(
             heap.state(moved),
             ThunkState::Evaluated(Value::Neutral { level: Level::new(7), spine: Spine::EMPTY })
@@ -220,10 +260,10 @@ mod tests {
         collection.environment(&mut right);
         assert_eq!(collection.finish(|_, _| {}), 4, "one thunk and three cells");
 
-        let through_left = heap.lookup(left, Index::new(1));
-        let through_right = heap.lookup(right, Index::new(1));
+        let through_left = bound(&heap, left, Index::new(1));
+        let through_right = bound(&heap, right, Index::new(1));
         assert_eq!(through_left, through_right);
-        assert_eq!(heap.lookup(left, Index::ZERO), through_left);
+        assert_eq!(bound(&heap, left, Index::ZERO), through_left);
     }
 
     #[test]
@@ -249,7 +289,7 @@ mod tests {
             panic!("the thunk kept its state");
         };
         assert_eq!(code, CodeId::from_raw(11));
-        let inner = heap.lookup(environment, Index::ZERO);
+        let inner = bound(&heap, environment, Index::ZERO);
         assert!(matches!(
             heap.state(inner),
             ThunkState::Evaluated(Value::Neutral { level, .. }) if level == Level::new(3)
@@ -369,8 +409,8 @@ mod tests {
         collection.environment(&mut environment);
         assert_eq!(collection.finish(|_, _| {}), 500_001);
         assert_eq!(
-            heap.lookup(environment, Index::new(499_999)),
-            heap.lookup(environment, Index::ZERO)
+            bound(&heap, environment, Index::new(499_999)),
+            bound(&heap, environment, Index::ZERO)
         );
     }
 
@@ -417,7 +457,7 @@ mod tests {
             collect(&mut heap, &mut environment);
             assert_eq!(memory(&heap), settled);
         }
-        let moved = heap.lookup(environment, Index::ZERO);
+        let moved = bound(&heap, environment, Index::ZERO);
         assert_eq!(
             heap.state(moved),
             ThunkState::Evaluated(Value::Neutral { level: Level::new(7), spine: Spine::EMPTY })
@@ -444,7 +484,7 @@ mod tests {
         assert_eq!((heap.spare_thunks.as_ptr(), heap.spare_cells.as_ptr()), before);
         assert_ne!((heap.thunks.as_ptr(), heap.cells.as_ptr()), before);
         for index in [0_u32, 1, 500, 999] {
-            let moved = heap.lookup(environment, Index::new(index));
+            let moved = bound(&heap, environment, Index::new(index));
             let level = Level::new(999 - index);
             assert_eq!(
                 heap.state(moved),
@@ -454,7 +494,7 @@ mod tests {
 
         // Half of them at most are moved back: here, none of the garbage
         // and both of the two that are kept.
-        let kept = heap.lookup(environment, Index::ZERO);
+        let kept = bound(&heap, environment, Index::ZERO);
         let mut environment = heap.bind(Environment::EMPTY, kept);
         let home = (heap.thunks.as_ptr(), heap.cells.as_ptr());
         let mut collection = heap.collect();

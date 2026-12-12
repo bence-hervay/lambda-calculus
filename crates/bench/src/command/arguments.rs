@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::measure::{MeasureOptions, SizeChoice};
+use crate::measure::{MeasureOptions, Repetitions, SizeChoice};
 use crate::report::Format;
 use crate::workload::Size;
 
@@ -21,6 +21,8 @@ pub enum Command {
     },
     /// Measure workloads and report.
     Run(RunCommand),
+    /// Set reports that were written as JSON against each other.
+    Compare(CompareCommand),
 }
 
 /// A request to measure workloads.
@@ -34,6 +36,23 @@ pub struct RunCommand {
     /// The format of the report on the standard output.
     pub format: Format,
     /// Files the report is also written to, each in its format.
+    pub files: Vec<(Format, PathBuf)>,
+}
+
+/// A request to compare the reports of the state before a change with
+/// those of the state after it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CompareCommand {
+    /// The JSON reports of the state before; at least one.
+    pub before: Vec<PathBuf>,
+    /// The JSON reports of the state after; at least one.
+    pub after: Vec<PathBuf>,
+    /// A workload is compared if its name contains one of these. With no
+    /// filter every workload of the reports is.
+    pub filters: Vec<String>,
+    /// The format of the comparison on the standard output.
+    pub format: Format,
+    /// Files the comparison is also written to, each in its format.
     pub files: Vec<(Format, PathBuf)>,
 }
 
@@ -63,6 +82,14 @@ pub enum ArgumentError {
         /// The other.
         second: &'static str,
     },
+    /// An option that means something only together with another, which
+    /// was not given.
+    Requires {
+        /// The option that was given.
+        option: &'static str,
+        /// The one it needs.
+        other: &'static str,
+    },
 }
 
 impl fmt::Display for ArgumentError {
@@ -76,6 +103,9 @@ impl fmt::Display for ArgumentError {
             Self::Conflict { first, second } => {
                 write!(formatter, "`{first}` and `{second}` cannot be combined")
             }
+            Self::Requires { option, other } => {
+                write!(formatter, "`{option}` needs `{other}` as well")
+            }
         }
     }
 }
@@ -84,12 +114,14 @@ impl std::error::Error for ArgumentError {}
 
 /// The options of the command, with what each takes and does. The usage
 /// text is printed from this list, so it cannot fall behind the parser.
-pub(super) const OPTIONS: [(&str, &str, &str); 13] = [
+pub(super) const OPTIONS: [(&str, &str, &str); 17] = [
     ("--list", "", "list the selected workloads instead of measuring them"),
     ("--filter", "<text>", "select the workloads whose name contains <text>; may be repeated"),
     ("--quick", "", "run each workload once at its quick size: a check, not a measurement"),
     ("--size", "<n>", "run the selected workloads at size <n> instead of their own"),
     ("--repetitions", "<n>", "timed repetitions per workload (default 7)"),
+    ("--quiet", "<n>", "instead: repeat each workload until <n> repetitions ran undisturbed"),
+    ("--maximum-time", "<s>", "with --quiet: give up on a workload after <s> seconds (default 60)"),
     ("--warm-up", "<n>", "repetitions thrown away before the timed ones (default 1)"),
     ("--minimum-time", "<ms>", "shortest repetition, in milliseconds (default 10)"),
     ("--format", "<name>", "how the report is printed: see below (default table)"),
@@ -97,6 +129,12 @@ pub(super) const OPTIONS: [(&str, &str, &str); 13] = [
     ("--markdown", "<path>", "also write the report as Markdown to <path>"),
     ("--collection-minimum", "<n>", "machine: no collection below <n> heap objects"),
     ("--collection-growth", "<n>", "machine: collect at <n> times the survivors, at least 2"),
+    ("--before", "<path>", "measure nothing: compare the JSON report <path> with those of --after"),
+    (
+        "--after",
+        "<path>",
+        "the JSON report of the state after the change; like --before, repeatable",
+    ),
     ("--help", "", "print this text"),
 ];
 
@@ -106,7 +144,7 @@ pub(super) const OPTIONS: [(&str, &str, &str); 13] = [
 ///
 /// Fails on an argument that is not an option, on an option without its
 /// value or with a value it cannot take, and on options that contradict
-/// each other.
+/// each other or lack the one that gives them their meaning.
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, ArgumentError> {
     let mut arguments = arguments.into_iter();
     let mut help = false;
@@ -115,16 +153,25 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
     let mut filters = Vec::new();
     let mut size = None;
     let mut repetitions = None;
+    let mut quiet = None;
+    let mut maximum_time = None;
     let mut warm_up = None;
     let mut minimum_time = None;
     let mut format = Format::default();
     let mut files = Vec::new();
     let mut collection_minimum = None;
     let mut collection_growth = None;
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    // The first option that says how to measure, which a comparison of
+    // reports cannot be combined with.
+    let mut measuring: Option<&'static str> = None;
 
     while let Some(argument) = arguments.next() {
         let mut value =
             |option: &'static str| arguments.next().ok_or(ArgumentError::MissingValue { option });
+        let option =
+            OPTIONS.iter().map(|(option, _, _)| *option).find(|option| *option == argument);
         match argument.as_str() {
             "--help" | "-h" => help = true,
             "--list" => list = true,
@@ -133,6 +180,11 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
             "--size" => size = Some(Size::new(number("--size", &value("--size")?, 0)?)),
             "--repetitions" => {
                 repetitions = Some(number("--repetitions", &value("--repetitions")?, 1)?);
+            }
+            "--quiet" => quiet = Some(number("--quiet", &value("--quiet")?, 1)?),
+            "--maximum-time" => {
+                let seconds: u64 = number("--maximum-time", &value("--maximum-time")?, 0)?;
+                maximum_time = Some(Duration::from_secs(seconds));
             }
             "--warm-up" => warm_up = Some(number("--warm-up", &value("--warm-up")?, 0)?),
             "--minimum-time" => {
@@ -157,8 +209,14 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
                 let option = "--collection-growth";
                 collection_growth = Some(number(option, &value(option)?, 2)?);
             }
+            "--before" => before.push(PathBuf::from(value("--before")?)),
+            "--after" => after.push(PathBuf::from(value("--after")?)),
             _ => return Err(ArgumentError::UnknownOption(argument)),
         }
+        let applies_to_reports = ["--help", "--filter", "--format", "--json", "--markdown"];
+        let compares = ["--before", "--after"];
+        measuring = measuring.or(option
+            .filter(|option| !applies_to_reports.contains(option) && !compares.contains(option)));
     }
 
     if help {
@@ -167,6 +225,29 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
     if quick && size.is_some() {
         return Err(ArgumentError::Conflict { first: "--quick", second: "--size" });
     }
+    if repetitions.is_some() && quiet.is_some() {
+        return Err(ArgumentError::Conflict { first: "--repetitions", second: "--quiet" });
+    }
+    if maximum_time.is_some() && quiet.is_none() {
+        return Err(ArgumentError::Requires { option: "--maximum-time", other: "--quiet" });
+    }
+    match (before.is_empty(), after.is_empty()) {
+        (true, true) => {}
+        (false, true) => {
+            return Err(ArgumentError::Requires { option: "--before", other: "--after" });
+        }
+        (true, false) => {
+            return Err(ArgumentError::Requires { option: "--after", other: "--before" });
+        }
+        (false, false) => {
+            return match measuring {
+                Some(second) => Err(ArgumentError::Conflict { first: "--before", second }),
+                None => {
+                    Ok(Command::Compare(CompareCommand { before, after, filters, format, files }))
+                }
+            };
+        }
+    }
     if list {
         return Ok(Command::List { filters });
     }
@@ -174,7 +255,13 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
     if let Some(size) = size {
         options.size = SizeChoice::Fixed(size);
     }
-    options.repetitions = repetitions.unwrap_or(options.repetitions);
+    if let Some(repetitions) = repetitions {
+        options.repetitions = Repetitions::Count(repetitions);
+    }
+    if let Some(quiet) = quiet {
+        let maximum_time = maximum_time.unwrap_or(Repetitions::DEFAULT_MAXIMUM_TIME);
+        options.repetitions = Repetitions::UntilQuiet { quiet, maximum_time };
+    }
     options.warm_up = warm_up.unwrap_or(options.warm_up);
     options.minimum_time = minimum_time.unwrap_or(options.minimum_time);
     let collection = &mut options.machine.collection;
@@ -260,7 +347,7 @@ mod tests {
         ]);
         assert_eq!(command.filters, ["church", "scott/"]);
         assert_eq!(command.options.size, SizeChoice::Fixed(Size::new(12)));
-        assert_eq!(command.options.repetitions, 3);
+        assert_eq!(command.options.repetitions, Repetitions::Count(3));
         assert_eq!(command.options.warm_up, 0);
         assert_eq!(command.options.minimum_time, Duration::from_millis(250));
         assert_eq!(command.format, Format::Markdown);
@@ -279,7 +366,98 @@ mod tests {
     fn quick_is_a_preset_that_explicit_options_refine() {
         assert_eq!(run(&["--quick"]).options, MeasureOptions::quick());
         let refined = run(&["--repetitions", "3", "--quick"]).options;
-        assert_eq!(refined, MeasureOptions { repetitions: 3, ..MeasureOptions::quick() });
+        let three = Repetitions::Count(3);
+        assert_eq!(refined, MeasureOptions { repetitions: three, ..MeasureOptions::quick() });
+    }
+
+    #[test]
+    fn repetitions_can_go_on_until_enough_of_them_ran_quiet() {
+        let minute = Repetitions::UntilQuiet { quiet: 5, maximum_time: Duration::from_secs(60) };
+        assert_eq!(run(&["--quiet", "5"]).options.repetitions, minute);
+        let patient = Repetitions::UntilQuiet { quiet: 2, maximum_time: Duration::from_secs(600) };
+        assert_eq!(run(&["--maximum-time", "600", "--quiet", "2"]).options.repetitions, patient);
+        let refined = run(&["--quick", "--quiet", "5"]).options;
+        assert_eq!(refined, MeasureOptions { repetitions: minute, ..MeasureOptions::quick() });
+
+        let conflict = ArgumentError::Conflict { first: "--repetitions", second: "--quiet" };
+        assert_eq!(parsed(&["--quiet", "5", "--repetitions", "7"]), Err(conflict));
+        let alone = ArgumentError::Requires { option: "--maximum-time", other: "--quiet" };
+        assert_eq!(parsed(&["--maximum-time", "5"]), Err(alone.clone()));
+        assert_eq!(parsed(&["--maximum-time", "5", "--repetitions", "3"]), Err(alone.clone()));
+        assert_eq!(alone.to_string(), "`--maximum-time` needs `--quiet` as well");
+    }
+
+    #[test]
+    fn reports_are_compared_when_both_sides_are_given() {
+        let compare = |arguments: &[&str]| match parsed(arguments) {
+            Ok(Command::Compare(command)) => command,
+            other => panic!("expected a comparison, found {other:?}"),
+        };
+        let path = PathBuf::from;
+        assert_eq!(
+            compare(&["--before", "a.json", "--after", "b.json"]),
+            CompareCommand {
+                before: vec![path("a.json")],
+                after: vec![path("b.json")],
+                filters: Vec::new(),
+                format: Format::Table,
+                files: Vec::new(),
+            }
+        );
+        // Several reports a side, and the options that say what is written.
+        assert_eq!(
+            compare(&[
+                "--after", "b.json", "--before", "a.json", "--filter", "church/", "--after",
+                "d.json", "--before", "c.json", "--format", "markdown", "--json", "out.json",
+            ]),
+            CompareCommand {
+                before: vec![path("a.json"), path("c.json")],
+                after: vec![path("b.json"), path("d.json")],
+                filters: vec!["church/".to_owned()],
+                format: Format::Markdown,
+                files: vec![(Format::Json, path("out.json"))],
+            }
+        );
+    }
+
+    #[test]
+    fn one_side_alone_is_no_comparison() {
+        let requires = |option, other| Err(ArgumentError::Requires { option, other });
+        assert_eq!(parsed(&["--before", "a.json"]), requires("--before", "--after"));
+        assert_eq!(parsed(&["--after", "b.json", "--quick"]), requires("--after", "--before"));
+        let error = parsed(&["--after", "b.json"]).unwrap_err();
+        assert_eq!(error.to_string(), "`--after` needs `--before` as well");
+    }
+
+    #[test]
+    fn a_comparison_measures_nothing_and_takes_no_option_that_says_how_to() {
+        let measuring = [
+            vec!["--list"],
+            vec!["--quick"],
+            vec!["--size", "3"],
+            vec!["--repetitions", "3"],
+            vec!["--quiet", "3"],
+            vec!["--quiet", "3", "--maximum-time", "3"],
+            vec!["--warm-up", "3"],
+            vec!["--minimum-time", "3"],
+            vec!["--collection-minimum", "3"],
+            vec!["--collection-growth", "3"],
+        ];
+        for options in measuring {
+            let mut arguments = vec!["--before", "a.json"];
+            arguments.extend(&options);
+            arguments.extend(["--after", "b.json"]);
+            assert_eq!(
+                parsed(&arguments),
+                Err(ArgumentError::Conflict { first: "--before", second: options[0] }),
+                "{options:?}"
+            );
+        }
+        // Every option is one or the other: it says how to measure, or it
+        // applies to a comparison too.
+        let shared =
+            ["--filter", "--format", "--json", "--markdown", "--help", "--before", "--after"];
+        assert_eq!(OPTIONS.len(), 10 + shared.len());
     }
 
     #[test]
@@ -322,7 +500,8 @@ mod tests {
     #[test]
     fn every_listed_option_is_one_the_parser_knows() {
         for (option, takes, _) in OPTIONS {
-            let arguments: &[&str] = if takes.is_empty() { &[option] } else { &[option, "3"] };
+            let value = if option == "--format" { "json" } else { "3" };
+            let arguments: &[&str] = if takes.is_empty() { &[option] } else { &[option, value] };
             let known = match parsed(arguments) {
                 Ok(_) => true,
                 Err(error) => !matches!(error, ArgumentError::UnknownOption(_)),

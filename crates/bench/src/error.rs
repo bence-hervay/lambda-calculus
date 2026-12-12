@@ -4,6 +4,7 @@ use std::fmt;
 use std::io;
 
 use crate::command::{ArgumentError, NoMatch};
+use crate::compare::RecordError;
 
 /// Why the command could not be carried out. A workload that fails is not
 /// one of these: it is a line of the report.
@@ -20,6 +21,20 @@ pub enum Error {
         /// What went wrong.
         error: io::Error,
     },
+    /// A report that was to be compared could not be read.
+    Read {
+        /// The file, as it was given.
+        path: String,
+        /// What went wrong.
+        error: io::Error,
+    },
+    /// A file that was to be compared does not hold a report.
+    Record {
+        /// The file, as it was given.
+        path: String,
+        /// What is wrong with it.
+        error: RecordError,
+    },
 }
 
 impl fmt::Display for Error {
@@ -30,6 +45,8 @@ impl fmt::Display for Error {
             Self::Write { destination, error } => {
                 write!(formatter, "cannot write to {destination}: {error}")
             }
+            Self::Read { path, error } => write!(formatter, "cannot read `{path}`: {error}"),
+            Self::Record { path, error } => write!(formatter, "cannot compare `{path}`: {error}"),
         }
     }
 }
@@ -39,7 +56,8 @@ impl std::error::Error for Error {
         match self {
             Self::Arguments(error) => Some(error),
             Self::Selection(error) => Some(error),
-            Self::Write { error, .. } => Some(error),
+            Self::Write { error, .. } | Self::Read { error, .. } => Some(error),
+            Self::Record { error, .. } => Some(error),
         }
     }
 }
