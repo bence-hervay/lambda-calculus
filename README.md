@@ -231,6 +231,29 @@ line. The library's own programs, a sieve of Eratosthenes among them, are in
 and what each costs natively and as a term is in
 [costs.md](crates/library/src/components/control/costs.md).
 
+### Tokens
+
+A vocabulary file lists a model's tokens, one a line. `lambda tokens` encodes
+bytes as those tokens and decodes tokens back to bytes, natively by the
+library's specification and as terms: the vocabulary made into a term of
+tries, with `token_encode` or `token_decode` applied to it and reduced on the
+machine.
+
+```console
+$ lambda tokens encode hello.vocabulary hello.text
+258 111
+$ lambda tokens decode hello.vocabulary hello.tokens
+hello
+```
+
+`encode` and `decode` refuse to answer if the two runs differ, and take
+`--only native` or `--only term` to carry out one of them. `check` encodes,
+decodes back, and reports what the terms took. `term` writes the vocabulary
+as a term, or applied with `--encode` or `--decode`, for the other commands.
+The vocabulary's term is counted against `--nodes` before it is built. The
+example vocabulary is in
+[crates/library/src/components/text/token/examples](crates/library/src/components/text/token/examples).
+
 ### Exit status
 
 | status | meaning |
@@ -240,7 +263,7 @@ and what each costs natively and as a term is in
 | 2 | the command line was wrong |
 | 3 | a reduction stopped before it finished |
 | 4 | a file or stream could not be read or written |
-| 5 | a self-test failed: a corpus case, a library measurement, or a program whose two runs disagree |
+| 5 | a self-test failed: a corpus case, a library measurement, or two runs that disagree |
 
 ## The crates
 

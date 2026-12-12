@@ -23,6 +23,7 @@ use lambda_syntax::{SyntaxError, TextTooLong};
 use std::path::PathBuf;
 
 use crate::command::program::ProgramError;
+use crate::command::tokens::TokensError;
 use crate::status::ExitStatus;
 
 /// A failure of the command.
@@ -104,6 +105,8 @@ pub enum Error {
     Corpus(lambda_corpus::Error),
     /// A program, a value given to it, or one of its runs.
     Program(ProgramError),
+    /// A vocabulary, an input to encode or decode, or one of their runs.
+    Tokens(TokensError),
 }
 
 /// A refusal by lambda-syntax together with the text it is about.
@@ -153,6 +156,7 @@ impl Error {
             Self::Frame { error, .. } => error.status(),
             Self::Cost(_) | Self::Corpus(_) => ExitStatus::CheckFailed,
             Self::Program(error) => error.status(),
+            Self::Tokens(error) => error.status(),
         }
     }
 
@@ -219,6 +223,7 @@ impl fmt::Display for Error {
             Self::Cost(error) => write!(formatter, "the cost table could not be measured: {error}"),
             Self::Corpus(error) => write!(formatter, "the corpus is damaged: {error}"),
             Self::Program(error) => error.fmt(formatter),
+            Self::Tokens(error) => error.fmt(formatter),
         }
     }
 }
@@ -418,6 +423,12 @@ impl From<lambda_corpus::CaseError> for Error {
 impl From<ProgramError> for Error {
     fn from(error: ProgramError) -> Self {
         Self::Program(error)
+    }
+}
+
+impl From<TokensError> for Error {
+    fn from(error: TokensError) -> Self {
+        Self::Tokens(error)
     }
 }
 

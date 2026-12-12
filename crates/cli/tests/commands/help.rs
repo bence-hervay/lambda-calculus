@@ -67,7 +67,12 @@ fn the_subcommands_are_the_ones_the_documentation_names() {
             "program",
             "program run",
             "program print",
-            "program term"
+            "program term",
+            "tokens",
+            "tokens check",
+            "tokens encode",
+            "tokens decode",
+            "tokens term"
         ]
     );
 }
@@ -79,8 +84,10 @@ fn the_help_names_every_subcommand_and_every_exit_status() {
         "Parse, convert, reduce, measure and draw terms of the pure untyped lambda\ncalculus.\n"
     ));
     assert!(help.contains("Usage: lambda <COMMAND>"), "{help}");
-    let subcommands =
-        ["convert", "reduce", "diagram", "frames", "measure", "library", "corpus", "program"];
+    let subcommands = [
+        "convert", "reduce", "diagram", "frames", "measure", "library", "corpus", "program",
+        "tokens",
+    ];
     for subcommand in subcommands {
         assert!(help.contains(&format!("\n  {subcommand} ")), "{subcommand}");
     }
@@ -92,8 +99,7 @@ fn the_help_names_every_subcommand_and_every_exit_status() {
            2  the command line was wrong\n  \
            3  a reduction stopped before it finished\n  \
            4  a file or stream could not be read or written\n  \
-           5  a self-test failed: a corpus case, a library measurement, or a program whose two runs \
-              disagree\n"
+           5  a self-test failed: a corpus case, a library measurement, or two runs that disagree\n"
     );
     for status in ExitStatus::ALL {
         let line = format!("  {}  {}\n", status.code(), status.meaning());
@@ -225,11 +231,17 @@ fn the_example_of_every_subcommand_is_what_the_command_really_prints() {
             words[position] = scratch.path(&named);
             named
         });
-        // A program is one of the library's.
+        // A program is one of the library's, and so is a vocabulary and
+        // what it encodes and decodes.
         for word in &mut words {
             if word.ends_with(".imp") {
                 *word = format!(
                     "{}/../library/src/components/control/imperative/programs/{word}",
+                    env!("CARGO_MANIFEST_DIR")
+                );
+            } else if [".vocabulary", ".text", ".tokens"].iter().any(|end| word.ends_with(end)) {
+                *word = format!(
+                    "{}/../library/src/components/text/token/examples/{word}",
                     env!("CARGO_MANIFEST_DIR")
                 );
             }

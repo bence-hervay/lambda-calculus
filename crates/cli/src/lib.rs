@@ -10,6 +10,7 @@
 //! lambda library   the standard library of typed components
 //! lambda corpus    terms with known normal forms, as a self-test
 //! lambda program   programs of a small imperative language, natively and as terms
+//! lambda tokens    bytes to the tokens of a vocabulary and back, natively and as terms
 //! ```
 //!
 //! The crate is a library with a thin `main`. Everything goes through

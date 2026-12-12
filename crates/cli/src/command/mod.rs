@@ -14,6 +14,7 @@
 //! | `library`  | `lambda library` | the catalogue, a component, the costs and their laws |
 //! | `corpus`   | `lambda corpus`  | the suites, and an engine checked against them       |
 //! | `program`  | `lambda program` | a program run natively and as a term, or compiled    |
+//! | `tokens`   | `lambda tokens`  | bytes to tokens and back, natively and as a term     |
 
 pub mod convert;
 pub mod corpus;
@@ -23,3 +24,4 @@ pub mod library;
 pub mod measure;
 pub mod program;
 pub mod reduce;
+pub mod tokens;

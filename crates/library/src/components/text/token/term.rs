@@ -67,9 +67,13 @@ impl Vocabulary {
 ///   vocabulary are few or none, and none without the shortcut.
 /// * `characters` is true if byte strings start as characters.
 ///
-/// Every key of a trie is a [`Binary`](crate::typed::Binary) numeral. The
-/// size is counted first ([`Vocabulary::term_nodes`]) and checked against
-/// `limit`, and only then is the term made.
+/// Every key of a trie is a [`Binary`](crate::typed::Binary) numeral. Below
+/// the keys of its entries a trie goes on for ever, the same node again at
+/// every key, made as `F F` for `F = λs key. key value (s s) (s s)` and
+/// unfolded a node at a time as a key reaches it; so the term is finite,
+/// and has no normal form. The size is counted first
+/// ([`Vocabulary::term_nodes`]) and checked against `limit`, and only then
+/// is the term made.
 ///
 /// # Errors
 ///

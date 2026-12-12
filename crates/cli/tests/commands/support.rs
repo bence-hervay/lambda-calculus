@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use lambda_cli::ExitStatus;
+use lambda_reduce::MachineMetrics;
 
 /// What a run of the command left behind.
 pub struct Finished {
@@ -84,6 +85,23 @@ pub fn without_peak_heap(report: &str) -> String {
             None => format!("{line}\n"),
         })
         .collect()
+}
+
+/// The lines of a run as a term after its outcome, as the command
+/// writes them, with the count of peak heap objects as
+/// [`without_peak_heap`] leaves it.
+pub fn machine_lines(metrics: MachineMetrics) -> String {
+    format!(
+        "  beta steps         {}\n  instructions       {}\n  thunks created     {}\n  \
+         thunks forced      {}\n  collections        {}\n  peak survivors     {}\n  \
+         peak heap objects  …\n",
+        metrics.beta_steps,
+        metrics.instructions,
+        metrics.thunks_created,
+        metrics.thunks_forced,
+        metrics.collections,
+        metrics.peak_survivors,
+    )
 }
 
 /// A directory of its own for one test, under the target directory of the

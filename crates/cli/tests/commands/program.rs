@@ -13,7 +13,7 @@ use proptest::prelude::*;
 use proptest::sample::select;
 
 use crate::support::{
-    Scratch, lambda, lambda_reading, output, refusal, usage_error, without_peak_heap,
+    Scratch, lambda, lambda_reading, machine_lines, output, refusal, usage_error, without_peak_heap,
 };
 
 /// The path of a program of the library.
@@ -34,22 +34,6 @@ fn machine_metrics(source: &str, inputs: &[(&str, u64)], assignment: Assignment)
     let options =
         ExecuteOptions { compile: CompileOptions { assignment }, machine: MachineOptions::DEFAULT };
     execute_with(program.program(), &mut library, &start, Fuel::DEFAULT, options).unwrap().metrics
-}
-
-/// The lines of the run as a term after its outcome, as the command
-/// writes them.
-fn machine_lines(metrics: MachineMetrics) -> String {
-    format!(
-        "  beta steps         {}\n  instructions       {}\n  thunks created     {}\n  \
-         thunks forced      {}\n  collections        {}\n  peak survivors     {}\n  \
-         peak heap objects  …\n",
-        metrics.beta_steps,
-        metrics.instructions,
-        metrics.thunks_created,
-        metrics.thunks_forced,
-        metrics.collections,
-        metrics.peak_survivors,
-    )
 }
 
 const FACTORIAL: &str = "variables n, r\nr := 1\nwhile n != 0 { r := r * n; n := n - 1 }\n";

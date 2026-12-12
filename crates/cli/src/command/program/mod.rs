@@ -24,6 +24,7 @@ use lambda_library::components::control::imperative::{Arithmetic, Kind, Numbers,
 use lambda_library::components::control::state::store::{StoreValue, TupleTree};
 
 pub use self::error::{InProgram, ProgramError};
+pub use self::run::Only;
 use crate::choice::choice;
 use crate::error::Error;
 use crate::help::wrap;

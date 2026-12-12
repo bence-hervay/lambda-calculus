@@ -5,6 +5,7 @@ use lambda_syntax::Span;
 use lambda_syntax::entries::EntriesErrorKind;
 
 use super::super::file::{self, Field, FileError, FileErrorKind};
+use super::super::specification;
 use super::super::{Entry, Rank, Shortcut, Start, TokenId, Vocabulary, VocabularyError};
 use super::trainer::{PARAGRAPHS, train_on_bytes, train_on_characters};
 
@@ -274,6 +275,18 @@ fn a_fault_of_the_vocabulary_is_reported_at_the_line_of_its_token() {
     let source = "vocabulary characters never  -- and no fallbacks\n";
     let missing = FileErrorKind::Vocabulary(VocabularyError::MissingFallback { byte: 0 });
     assert_eq!(error(source), FileError::new(missing, Span::new(0, 27)));
+}
+
+#[test]
+fn the_example_vocabulary_encodes_its_text_to_its_tokens_and_back() {
+    let vocabulary = file::read(include_str!("../examples/hello.vocabulary")).unwrap();
+    let text = include_bytes!("../examples/hello.text");
+    let tokens: Vec<TokenId> = include_str!("../examples/hello.tokens")
+        .split_whitespace()
+        .map(|number| TokenId::new(number.parse().unwrap()))
+        .collect();
+    assert_eq!(specification::encode(&vocabulary, text), tokens);
+    assert_eq!(specification::decode(&vocabulary, &tokens).as_deref(), Ok(&text[..]));
 }
 
 #[test]

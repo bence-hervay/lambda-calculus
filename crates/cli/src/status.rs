@@ -62,8 +62,8 @@ impl ExitStatus {
             Self::Unfinished => "a reduction stopped before it finished",
             Self::InputOutput => "a file or stream could not be read or written",
             Self::CheckFailed => {
-                "a self-test failed: a corpus case, a library measurement, or a program whose \
-                 two runs disagree"
+                "a self-test failed: a corpus case, a library measurement, or two runs that \
+                 disagree"
             }
         }
     }
@@ -120,7 +120,7 @@ mod tests {
         assert_eq!(lines.len(), ExitStatus::ALL.len() + 1);
         assert_eq!(lines[1], "  0  success");
         assert_eq!(lines[4], "  3  a reduction stopped before it finished");
-        assert!(lines[6].ends_with(", or a program whose two runs disagree"), "{}", lines[6]);
+        assert!(lines[6].ends_with(", or two runs that disagree"), "{}", lines[6]);
         assert!(lines.iter().all(|line| line.chars().count() <= 100), "{help}");
         assert!(!help.ends_with('\n'));
     }
