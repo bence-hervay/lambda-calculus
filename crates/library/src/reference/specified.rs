@@ -1,7 +1,7 @@
 //! A term paired with its meaning.
 
 use lambda_reduce::Fuel;
-use lambda_term::TermStore;
+use lambda_term::{Depth, TermStore};
 
 use super::agreement::{CheckOptions, Disagreement, DisagreementKind, TermForm};
 use super::argument::NativeArgument;
@@ -148,10 +148,11 @@ impl<T: Encoding> Specified<T> {
         let evaluated = match options.form {
             TermForm::Spliced => self.term,
             TermForm::Linked => {
-                let linked = library
-                    .link(self.term.term())
-                    .map_err(|error| disagreement(DisagreementKind::NotLinked(error)))?;
-                Typed::assume(linked.term)
+                let free_depth = library.store().free_depth(self.term.term());
+                if free_depth != Depth::ZERO {
+                    return Err(disagreement(DisagreementKind::NotClosed { free_depth }));
+                }
+                Typed::assume(library.link(self.term.term()).term)
             }
         };
         let computed = library

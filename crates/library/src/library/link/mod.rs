@@ -1,10 +1,9 @@
 //! Linking: a term with its definitions bound once.
 
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 
 use lambda_term::traversal::{Folded, tabulate};
-use lambda_term::{Depth, Index, Node, TermId, TermStore, TermTable};
+use lambda_term::{Index, Node, TermId, TermStore, TermTable};
 
 use super::Library;
 
@@ -20,31 +19,6 @@ pub struct Linked {
     /// redexes, outermost first, gives back the term that was linked.
     pub bindings: u32,
 }
-
-/// Why a term could not be linked.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum LinkError {
-    /// The term has free variables, which the bindings around it would
-    /// capture.
-    NotClosed {
-        /// How many enclosing binders the term would need to be closed.
-        free_depth: Depth,
-    },
-}
-
-impl fmt::Display for LinkError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotClosed { free_depth } => write!(
-                formatter,
-                "the term is not closed (it needs {free_depth} more binder(s)), so it cannot be \
-                 linked"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for LinkError {}
 
 impl Library {
     /// The term with the definitions it uses bound once each, instead of
@@ -82,7 +56,7 @@ impl Library {
     /// library.define("twice", "λf x. f (f x)")?;
     /// library.define("thrice", "λf x. f (f (f x))")?;
     /// let term = library.parse("twice thrice (thrice twice) (twice twice thrice)")?;
-    /// let linked = library.link(term)?;
+    /// let linked = library.link(term);
     /// assert_eq!(linked.bindings, 2);
     /// let spliced_size = measure(library.store(), term).tree_nodes;
     /// let linked_size = measure(library.store(), linked.term).tree_nodes;
@@ -90,22 +64,27 @@ impl Library {
     /// # Ok::<(), lambda_library::Error>(())
     /// ```
     ///
-    /// # Errors
-    ///
-    /// Fails if `term` is not closed.
+    /// Linking cannot fail on the library's own terms: its definitions
+    /// are closed, and so is everything built from them and from encoded
+    /// values. A term from elsewhere can be asked first with
+    /// [`TermStore::is_closed`].
     ///
     /// # Panics
     ///
-    /// Panics if a variable of the linked term would need an index beyond
-    /// [`Index::MAX`], which takes a term that is some two billion binders
-    /// deep: a store that large is out of memory first.
-    pub fn link(&mut self, term: TermId) -> Result<Linked, LinkError> {
-        if !self.store.is_closed(term) {
-            return Err(LinkError::NotClosed { free_depth: self.store.free_depth(term) });
-        }
+    /// Panics if `term` is not closed: the bindings around it would capture
+    /// its free variables. Panics also if a variable of the linked term
+    /// would need an index beyond [`Index::MAX`], which takes a term that is
+    /// some two billion binders deep: a store that large is out of memory
+    /// first.
+    pub fn link(&mut self, term: TermId) -> Linked {
+        assert!(
+            self.store.is_closed(term),
+            "only a closed term can be linked, and this one needs {} more binder(s)",
+            self.store.free_depth(term)
+        );
         let named: HashSet<TermId> = self.namespace.named_terms().iter().copied().collect();
         let plan = Plan::new(&self.store, &named, term);
-        Ok(plan.build(&mut self.store, term))
+        plan.build(&mut self.store, term)
     }
 }
 

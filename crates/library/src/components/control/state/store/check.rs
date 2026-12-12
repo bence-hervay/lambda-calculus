@@ -2,6 +2,7 @@
 
 use lambda_reduce::Fuel;
 use lambda_syntax::{TextLimit, named};
+use lambda_term::Depth;
 
 use super::{Store, StoreLayout};
 use crate::encoding::Encoding;
@@ -29,10 +30,11 @@ impl<A: Encoding, L: StoreLayout> Checkable for Store<A, L> {
         let evaluated = match options.form {
             TermForm::Spliced => term,
             TermForm::Linked => {
-                library
-                    .link(term)
-                    .map_err(|error| disagreement(DisagreementKind::NotLinked(error)))?
-                    .term
+                let free_depth = library.store().free_depth(term);
+                if free_depth != Depth::ZERO {
+                    return Err(disagreement(DisagreementKind::NotClosed { free_depth }));
+                }
+                library.link(term).term
             }
         };
         let normal_form = library.normalize(evaluated, fuel).map_err(|error| {

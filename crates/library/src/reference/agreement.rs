@@ -4,14 +4,14 @@ use std::fmt;
 
 use lambda_reduce::Fuel;
 use lambda_syntax::{TextLimit, named};
-use lambda_term::TermId;
 use lambda_term::option::named_option;
+use lambda_term::{Depth, TermId};
 
 use super::overflow::ReferenceOverflow;
 use super::sampled::Sampled;
 use super::specified::Specified;
 use crate::encoding::Encoding;
-use crate::library::{EvaluateError, Library, LinkError, LoadError};
+use crate::library::{EvaluateError, Library, LoadError};
 use crate::typed::{Function, TermType};
 
 /// The form in which a term is evaluated when it is checked.
@@ -71,8 +71,12 @@ pub enum DisagreementKind {
     /// hold the result. This says nothing against the term; the check was
     /// asked for more than the reference can answer.
     ReferenceOverflow(ReferenceOverflow),
-    /// The term was to be checked in its linked form and cannot be linked.
-    NotLinked(LinkError),
+    /// The term was to be checked in its linked form and cannot be linked,
+    /// because it is not closed.
+    NotClosed {
+        /// How many enclosing binders the term would need to be closed.
+        free_depth: Depth,
+    },
     /// The arguments the term was to be [supplied](super::check_supplied)
     /// with could not be taken from the library: it lacks a component they
     /// are made of. (Boxed, as [`NoValue`](Self::NoValue) is.)
@@ -97,7 +101,7 @@ impl Disagreement {
             DisagreementKind::NoValue(error) => error.render(library),
             DisagreementKind::Different { .. }
             | DisagreementKind::ReferenceOverflow(_)
-            | DisagreementKind::NotLinked(_)
+            | DisagreementKind::NotClosed { .. }
             | DisagreementKind::Unsupplied(_) => self.kind.to_string(),
         };
         let component =
@@ -114,7 +118,11 @@ impl fmt::Display for DisagreementKind {
                 write!(formatter, "the term reduces to {computed}, the reference says {reference}")
             }
             Self::ReferenceOverflow(overflow) => write!(formatter, "{overflow}"),
-            Self::NotLinked(error) => write!(formatter, "{error}"),
+            Self::NotClosed { free_depth } => write!(
+                formatter,
+                "the term is not closed (it needs {free_depth} more binder(s)), so it cannot be \
+                 linked"
+            ),
             Self::Unsupplied(error) => {
                 write!(
                     formatter,

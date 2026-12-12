@@ -52,7 +52,7 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
     let notation = arguments.output.notation(&FreeVariables::default())?;
     let (mut library, term) = component(&arguments.name)?;
     let term = match arguments.linked {
-        true => library.link(term).expect("the definitions of a library are closed terms").term,
+        true => library.link(term).term,
         false => term,
     };
     let store = library.store();

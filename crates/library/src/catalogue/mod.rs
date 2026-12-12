@@ -133,9 +133,7 @@ impl Catalogue {
         for group in groups {
             sources.push((group.family, group.group, group.source.clone()));
             for listed in &group.components {
-                let linked = library
-                    .link(listed.term)
-                    .expect("a component is a closed term of the library it was loaded into");
+                let linked = library.link(listed.term);
                 let spliced = TermSize::of(library.store(), listed.term);
                 let definition =
                     library.definition(&listed.name).filter(|found| found.term == listed.term);

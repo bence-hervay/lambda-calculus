@@ -49,7 +49,7 @@ fn contracting_the_bindings_of_a_linked_component_gives_back_the_component() {
     let mut bindings = 0;
     for group in components.listing() {
         for component in group.components {
-            let linked = library.link(component.term).unwrap();
+            let linked = library.link(component.term);
             assert!(library.store().is_closed(linked.term), "{}", component.name);
             bindings += linked.bindings;
             assert_eq!(unlink(&mut library, linked), component.term, "{}", component.name);

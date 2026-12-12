@@ -10,7 +10,7 @@ use super::{
 };
 use crate::StandardLibrary;
 use crate::encoding::Encoding;
-use crate::library::{EvaluateError, Library, LinkError, LoadErrorKind, NormalizeError, OutOfFuel};
+use crate::library::{EvaluateError, Library, LoadErrorKind, NormalizeError, OutOfFuel};
 use crate::number::{Integer, Natural};
 use crate::testing::{FUEL, assert_agrees, naturals};
 use crate::typed::number::Binary;
@@ -473,7 +473,7 @@ mod forms {
             assert_eq!(five.check_with(&mut library, FUEL, CheckOptions { form }), Ok(()));
         }
         // The linked form is another term, which is evaluated in its place.
-        let linked = library.link(term).unwrap();
+        let linked = library.link(term);
         assert!(linked.bindings > 0);
         assert_ne!(linked.term, term);
         let wrong = Specified::<Church>::new(Typed::assume(term), 6);
@@ -496,9 +496,7 @@ mod forms {
         let disagreement = claimed.check_with(&mut library, FUEL, options).unwrap_err();
         assert_eq!(
             disagreement.kind,
-            DisagreementKind::NotLinked(LinkError::NotClosed {
-                free_depth: lambda_term::Depth::new(1)
-            })
+            DisagreementKind::NotClosed { free_depth: lambda_term::Depth::new(1) }
         );
         assert_eq!(
             disagreement.to_string(),

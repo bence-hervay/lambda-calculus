@@ -31,21 +31,21 @@ fn printed(library: &Library, term: TermId) -> String {
 fn a_term_that_mentions_no_definition_is_returned_as_it_is() {
     let mut library = library();
     let term = library.parse("λf x. f (f (f (f x)))").unwrap();
-    assert_eq!(library.link(term), Ok(Linked { term, bindings: 0 }));
+    assert_eq!(library.link(term), Linked { term, bindings: 0 });
 }
 
 #[test]
 fn a_definition_that_is_used_once_stays_spliced_in() {
     let mut library = library();
     let term = library.parse("λf. thrice f").unwrap();
-    assert_eq!(library.link(term), Ok(Linked { term, bindings: 0 }));
+    assert_eq!(library.link(term), Linked { term, bindings: 0 });
 }
 
 #[test]
 fn a_definition_that_is_used_often_is_bound_once() {
     let mut library = library();
     let term = library.parse("thrice thrice thrice").unwrap();
-    let linked = library.link(term).unwrap();
+    let linked = library.link(term);
     assert_eq!(linked.bindings, 1);
     assert_eq!(printed(&library, linked.term), "(λa. a a a) (λa b. a (a (a b)))");
     assert_eq!(unlink(&mut library, linked), term);
@@ -72,7 +72,7 @@ fn binding_pays_only_if_the_tree_gets_smaller() {
         ("apply apply", 1),
     ] {
         let term = library.parse(source).unwrap();
-        let linked = library.link(term).unwrap();
+        let linked = library.link(term);
         assert_eq!(linked.bindings, bindings, "{source}");
         assert!(tree_nodes(&library, linked.term) <= tree_nodes(&library, term), "{source}");
         assert_eq!(unlink(&mut library, linked), term, "{source}");
@@ -84,7 +84,7 @@ fn a_bound_definition_refers_to_the_definitions_bound_before_it() {
     let mut library = library();
     // six_times mentions twice and thrice; all three are used again.
     let term = library.parse("six_times (six_times twice) (thrice (twice thrice))").unwrap();
-    let linked = library.link(term).unwrap();
+    let linked = library.link(term);
     assert_eq!(linked.bindings, 3);
     // thrice is bound first, then twice, then six_times, which uses both.
     assert_eq!(
@@ -101,7 +101,7 @@ fn a_use_inside_a_bound_definition_counts_once_however_often_that_is_used() {
     // `wrapped` mentions `first` twice and is itself used three times.
     library.define("wrapped", "λx. first (first x x) x").unwrap();
     let term = library.parse("wrapped wrapped wrapped").unwrap();
-    let linked = library.link(term).unwrap();
+    let linked = library.link(term);
     // Bound, `wrapped` is written once, so `first` is written twice, which
     // is not worth a binding of its own; spliced into three places it
     // would have been written six times.
@@ -116,7 +116,7 @@ fn the_linked_term_has_the_normal_form_of_the_term() {
     // Nineteen applications of f, put together from all three definitions.
     let term =
         library.parse("λf x. six_times f (twice f (thrice f (six_times f (twice f x))))").unwrap();
-    let linked = library.link(term).unwrap();
+    let linked = library.link(term);
     assert_eq!(linked.bindings, 3, "each of the three is used at least twice");
     let spliced = library.normalize(term, FUEL).unwrap();
     let bound = library.normalize(linked.term, FUEL).unwrap();
@@ -130,7 +130,7 @@ fn the_linked_term_has_the_normal_form_of_the_term() {
 fn a_definition_under_binders_is_reached_past_them() {
     let mut library = library();
     let term = library.parse("λa. a (λb. thrice (thrice b) (λc. thrice c a))").unwrap();
-    let linked = library.link(term).unwrap();
+    let linked = library.link(term);
     assert_eq!(linked.bindings, 1);
     assert_eq!(
         printed(&library, linked.term),
@@ -151,30 +151,36 @@ fn internal_and_local_definitions_are_bound_like_any_other() {
         .unwrap();
     assert_eq!(library.lookup("_local"), None);
     let both = library.lookup("both").unwrap();
-    let linked = library.link(both).unwrap();
+    let linked = library.link(both);
     assert_eq!(linked.bindings, 2);
     assert_eq!(printed(&library, linked.term), "(λa. (λb. b b a a a) (λb c d e. b)) (λa b c d. d)");
     assert_eq!(unlink(&mut library, linked), both);
 }
 
 #[test]
-fn a_term_that_is_not_closed_is_refused() {
+#[should_panic(expected = "only a closed term can be linked, and this one needs 1 more binder(s)")]
+fn linking_a_term_that_is_not_closed_is_a_broken_contract() {
     let mut library = library();
     let term = library.parse("λa b. thrice a (thrice b)").unwrap();
     let Node::Abs(open) = library.store().node(term) else { panic!("an abstraction") };
-    let Node::Abs(more_open) = library.store().node(open) else { panic!("an abstraction") };
-    let nodes = library.store().len();
-    for (term, missing) in [(open, 1), (more_open, 2)] {
-        let error = library.link(term).unwrap_err();
-        assert_eq!(error, LinkError::NotClosed { free_depth: Depth::new(missing) });
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "the term is not closed (it needs {missing} more binder(s)), so it cannot be linked"
-            )
-        );
+    let _ = library.link(open);
+}
+
+#[test]
+fn the_terms_of_a_library_are_closed_and_so_link() {
+    // What a library builds is closed: its definitions, what it parses and
+    // what is applied to them. A term taken apart by hand need not be.
+    let mut library = library();
+    let term = library.parse("λa b. thrice a (thrice b)").unwrap();
+    let thrice = library.lookup("thrice").unwrap();
+    let applied = library.store_mut().app(thrice, term);
+    for closed in [term, thrice, applied] {
+        assert!(library.store().is_closed(closed));
+        let linked = library.link(closed);
+        assert_eq!(unlink(&mut library, linked), closed);
     }
-    assert_eq!(library.store().len(), nodes, "nothing was built");
+    let Node::Abs(open) = library.store().node(term) else { panic!("an abstraction") };
+    assert_eq!(library.store().free_depth(open), Depth::new(1));
 }
 
 #[test]
@@ -182,7 +188,7 @@ fn linking_a_definition_itself_binds_what_it_mentions_not_itself() {
     let mut library = library();
     library.define("many", "λf. thrice (thrice (thrice f))").unwrap();
     let many = library.lookup("many").unwrap();
-    let linked = library.link(many).unwrap();
+    let linked = library.link(many);
     assert_eq!(linked.bindings, 1);
     assert_eq!(printed(&library, linked.term), "(λa b. a (a (a b))) (λa b. a (a (a b)))");
     assert_eq!(unlink(&mut library, linked), many);
@@ -200,7 +206,7 @@ fn a_term_far_larger_as_a_tree_than_as_a_graph_is_linked_on_the_graph() {
     }
     assert_eq!(tree_nodes(&library, term), u64::MAX, "saturated");
     let nodes = library.store().len();
-    let linked = library.link(term).unwrap();
+    let linked = library.link(term);
     assert_eq!(linked.bindings, 1);
     assert!(library.store().len() - nodes <= 210, "the linked term shares as the term did");
     assert_eq!(unlink(&mut library, linked), term);
@@ -214,7 +220,7 @@ fn a_term_a_hundred_thousand_binders_deep_is_linked_without_host_recursion() {
     for _ in 0..DEPTH {
         term = library.store_mut().abs(term);
     }
-    let linked = library.link(term).unwrap();
+    let linked = library.link(term);
     assert_eq!(linked.bindings, 1);
     // Under all those binders the definition is the variable of the
     // outermost one.
@@ -235,7 +241,7 @@ fn linking_shrinks_what_a_large_component_takes_to_write_down() {
     // multiplication, which mention the constructors, and so on.
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let product = components.composite.numeric.binary_dot_product().term().term();
-    let linked = library.link(product).unwrap();
+    let linked = library.link(product);
     assert!(linked.bindings >= 5, "{} bindings", linked.bindings);
     let (spliced_nodes, linked_nodes) =
         (tree_nodes(&library, product), tree_nodes(&library, linked.term));
@@ -259,7 +265,7 @@ fn linking_never_makes_the_tree_of_a_component_larger_though_it_can_take_more_bi
     let mut longer = Vec::new();
     for group in components.listing() {
         for component in group.components {
-            let linked = library.link(component.term).unwrap();
+            let linked = library.link(component.term);
             assert!(
                 tree_nodes(&library, linked.term) <= tree_nodes(&library, component.term),
                 "{}",

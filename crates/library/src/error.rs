@@ -8,7 +8,7 @@ use lambda_term::option::UnknownName;
 use crate::components::NoSuchField;
 use crate::cost::CostError;
 use crate::encoding::DecodeError;
-use crate::library::{DefineError, EvaluateError, LinkError, LoadError, NormalizeError, OutOfFuel};
+use crate::library::{DefineError, EvaluateError, LoadError, NormalizeError, OutOfFuel};
 use crate::reference::{Disagreement, ReferenceOverflow};
 
 /// Anything that can go wrong in this crate.
@@ -50,8 +50,6 @@ pub enum Error {
     Disagreement(Disagreement),
     /// A name does not name an operation or a kind of numeral.
     UnknownName(UnknownName),
-    /// A term that is not closed cannot be linked.
-    Link(LinkError),
     /// A native reference could not represent its result.
     ReferenceOverflow(ReferenceOverflow),
     /// A tuple was asked for a field it does not have.
@@ -118,12 +116,6 @@ impl From<UnknownName> for Error {
     }
 }
 
-impl From<LinkError> for Error {
-    fn from(error: LinkError) -> Self {
-        Self::Link(error)
-    }
-}
-
 impl From<ReferenceOverflow> for Error {
     fn from(error: ReferenceOverflow) -> Self {
         Self::ReferenceOverflow(error)
@@ -147,7 +139,6 @@ impl fmt::Display for Error {
             Self::Cost(error) => error.fmt(formatter),
             Self::Disagreement(error) => error.fmt(formatter),
             Self::UnknownName(error) => error.fmt(formatter),
-            Self::Link(error) => error.fmt(formatter),
             Self::ReferenceOverflow(error) => error.fmt(formatter),
             Self::NoSuchField(error) => error.fmt(formatter),
         }
@@ -165,7 +156,6 @@ impl std::error::Error for Error {
             Self::Cost(error) => error,
             Self::Disagreement(error) => error,
             Self::UnknownName(error) => error,
-            Self::Link(error) => error,
             Self::ReferenceOverflow(error) => error,
             Self::NoSuchField(error) => error,
         })
@@ -208,29 +198,22 @@ mod tests {
         Specified::<Boolean>::new(Typed::assume(falsity), failing == 6)
             .check(&mut library, fuel)?;
         (if failing == 7 { "decimal" } else { "binary" }).parse::<Numerals>()?;
-        // λf x. f (x applied to nothing bound outside): an open body.
-        let body = library.parse("λx. x")?;
-        let open = match library.store().node(body) {
-            lambda_term::Node::Abs(inner) if failing == 9 => inner,
-            _ => body,
-        };
-        library.link(open)?;
         // The successor of the largest number a Church reference holds.
         let successor = Specified::<Function<Church, Church>>::new(
             Typed::assume(identity),
             unary(|number: u64| number.checked_add(1)),
         );
-        let largest = if failing == 10 { u64::MAX } else { 1 };
+        let largest = if failing == 9 { u64::MAX } else { 1 };
         let largest = Specified::<Church>::new(Typed::assume(identity), largest);
         successor.apply(&largest, library.store_mut()).reference().map(drop)?;
         let pairs = Tuples::<2>::load(&mut library)?;
-        pairs.get::<Church>(if failing == 11 { 2 } else { 1 })?;
+        pairs.get::<Church>(if failing == 10 { 2 } else { 1 })?;
         Ok(())
     }
 
     #[test]
     fn every_stage_converts_into_the_crate_error() {
-        let kinds: Vec<&str> = (0..=12)
+        let kinds: Vec<&str> = (0..=11)
             .map(|failing| match stages(failing) {
                 Err(Error::Syntax(_)) => "syntax",
                 Err(Error::Define(_)) => "define",
@@ -246,7 +229,6 @@ mod tests {
                 Err(Error::Cost(_)) => "cost",
                 Err(Error::Disagreement(_)) => "disagreement",
                 Err(Error::UnknownName(_)) => "unknown name",
-                Err(Error::Link(_)) => "link",
                 Err(Error::ReferenceOverflow(_)) => "reference overflow",
                 Err(Error::NoSuchField(_)) => "no such field",
                 Ok(()) => "fine",
@@ -264,7 +246,6 @@ mod tests {
                 "disagreement",
                 "unknown name",
                 "syntax",
-                "link",
                 "reference overflow",
                 "no such field",
                 "fine"
@@ -274,7 +255,7 @@ mod tests {
 
     #[test]
     fn the_crate_error_reads_like_the_error_it_wraps() {
-        for failing in 0..12 {
+        for failing in 0..11 {
             let error = stages(failing).unwrap_err();
             let source = error.source().expect("every alternative wraps an error");
             assert_eq!(error.to_string(), source.to_string(), "stage {failing}");

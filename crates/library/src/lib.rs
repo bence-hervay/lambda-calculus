@@ -88,7 +88,7 @@ pub use cost::{CostError, Measurement};
 pub use encoding::{DecodeError, DecodeStep, Encoding, Found};
 pub use error::Error;
 pub use library::{
-    DefineError, Definition, DefinitionFile, EvaluateError, Library, LinkError, Linked, LoadError,
+    DefineError, Definition, DefinitionFile, EvaluateError, Library, Linked, LoadError,
     LoadErrorKind, Mention, NormalizeError, Normalized, Origin, OutOfFuel,
 };
 pub use number::{Integer, Natural};

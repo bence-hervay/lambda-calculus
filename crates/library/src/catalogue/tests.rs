@@ -218,7 +218,7 @@ logic   boolean  xor    Boolean → Boolean → Boolean          9          18  
 }
 
 #[test]
-#[should_panic(expected = "a component is a closed term of the library it was loaded into")]
+#[should_panic(expected = "only a closed term can be linked")]
 fn groups_of_another_library_are_not_listed() {
     // In a new library the handles of another one point at nothing, or at
     // whatever happens to stand there; here, at a term that is not closed.
