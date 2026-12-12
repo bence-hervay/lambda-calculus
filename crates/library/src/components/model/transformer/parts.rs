@@ -7,7 +7,7 @@ use lambda_term::TermId;
 use lambda_term::option::named_option;
 
 use super::demonstration::{DEMONSTRATION_SCALE, Demonstration};
-use super::laws::{DENSE_BITS, dense_tokens, dense_weights};
+use super::dense::{DENSE_BITS, dense_tokens, dense_weights};
 use super::native::SelectionRule;
 use super::weights::Weights;
 use crate::components::Components;
@@ -259,7 +259,10 @@ impl PassCosts {
     /// The pass of the dense model of width 8 that the laws of the group
     /// measure: eight tokens, eight positions of width 8, keys and a
     /// hidden layer of width 8, every weight drawn at random with 4 bits
-    /// (seed 1) at scale 4, on the tokens 0 to 7, with the hard rule.
+    /// (seed 1) at scale 4, on the tokens 0 to 7, with the hard rule: the
+    /// model [`dense_weights`](super::dense_weights) draws for the width 8,
+    /// [`DENSE_BITS`](super::DENSE_BITS) and `Pattern::Random(Seed(1))`,
+    /// run on [`dense_tokens`](super::dense_tokens).
     ///
     /// # Errors
     ///
@@ -268,9 +271,7 @@ impl PassCosts {
     pub fn dense() -> Result<Self, CostError> {
         let crate::StandardLibrary { mut library, components } = crate::StandardLibrary::new();
         let weights = dense_weights::<8>(DENSE_BITS, Pattern::Random(Seed(1)));
-        let tokens: [Natural; 8] = dense_tokens(8)
-            .try_into()
-            .unwrap_or_else(|_| unreachable!("eight tokens for eight positions"));
+        let tokens = dense_tokens::<8>();
         Self::measure::<{ DENSE_BITS as usize }, 8, 8, 8, 8, 8>(
             &mut library,
             &components,

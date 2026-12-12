@@ -6,9 +6,8 @@ use lambda_reduce::{CollectionPolicy, MachineOptions};
 use lambda_term::TermId;
 
 use super::Generation;
-use crate::components::model::transformer::laws::{
-    DENSE_BITS, DENSE_PATTERNS, dense_model, dense_tokens, pattern_tokens,
-};
+use crate::components::model::transformer::dense::{DENSE_BITS, dense_model, dense_token_list};
+use crate::components::model::transformer::laws::{DENSE_PATTERNS, pattern_tokens};
 use crate::components::model::transformer::{DEMONSTRATION_SCALE, period};
 use crate::cost::law::{Growth, Input, Law, Pattern, Shape, Unit, Workload};
 use crate::encoding::Encoding;
@@ -31,7 +30,7 @@ pub(super) fn dense_step(library: &mut Library, input: Input) -> TermId {
     let scale = Church::encode(&DENSE_BITS, store).term();
     let weights = dense_model(store, input.size, DENSE_BITS, input.pattern);
     let pad = Binary::encode(&Natural::from(0_u64), store).term();
-    let window = <List<Binary>>::encode(&dense_tokens(input.size), store).term();
+    let window = <List<Binary>>::encode(&dense_token_list(input.size), store).term();
     let forward = store.app(forward, scale);
     store.app_many(step, [forward, weights, pad, window])
 }

@@ -3,7 +3,8 @@
 use lambda_term::TermStore;
 use proptest::prelude::*;
 
-use super::laws::{DENSE_BITS, dense_forward, dense_tokens, dense_weights};
+use super::dense::{DENSE_BITS, dense_tokens, dense_weights};
+use super::laws::dense_forward;
 use super::{
     Block, BlockWeights, DEMONSTRATION_SCALE, Demonstration, DemonstrationModel, FeedForward,
     FeedForwardWeights, SelectionRule, Transformer, Weights,
@@ -14,7 +15,7 @@ use crate::cost::law::{Pattern, Seed};
 use crate::cost::{MeasureOptions, measure_with};
 use crate::encoding::Encoding;
 use crate::library::Library;
-use crate::number::{Integer, Natural};
+use crate::number::Integer;
 use crate::reference::Specified;
 use crate::testing::{FUEL, agrees, assert_agrees};
 use crate::typed::number::Binary;
@@ -412,13 +413,54 @@ fn dense(
     transformers: super::Transformers,
     pattern: Pattern,
 ) -> Specified<Vector<Binary, 8>> {
-    let tokens: [Natural; 8] = dense_tokens(8).try_into().unwrap();
+    let tokens = dense_tokens::<8>();
     let store = library.store_mut();
     transformers
         .forward::<{ DENSE_BITS as usize }, 8, 8, 8, 8, 8>(SelectionRule::Hard)
         .apply_to(DENSE_BITS, store)
         .apply_to(dense_weights::<8>(DENSE_BITS, pattern), store)
         .apply_to(tokens, store)
+}
+
+#[test]
+fn a_dense_model_has_every_weight_between_a_half_and_one_and_runs_on_its_first_tokens() {
+    for pattern in [Pattern::Random(Seed(1)), Pattern::Random(Seed(2)), Pattern::Power] {
+        let weights = dense_weights::<8>(DENSE_BITS, pattern);
+        let block = &weights.blocks[0];
+        let matrices = [&weights.embedding, &weights.positions, &weights.unembedding]
+            .into_iter()
+            .chain([&block.attention.query, &block.attention.key, &block.attention.value])
+            .chain([&block.feed_forward.hidden, &block.feed_forward.output]);
+        let all: Vec<&Integer> = matrices
+            .flatten()
+            .flatten()
+            .chain(&block.feed_forward.hidden_bias)
+            .chain(&block.feed_forward.output_bias)
+            .collect();
+        assert_eq!(all.len(), 8 * 64 + 2 * 8);
+        // At the scale of the bits, a half is 8 and one is 16.
+        let magnitudes = all.iter().map(|weight| {
+            if weight < &&Integer::zero() { -(*weight).clone() } else { (*weight).clone() }
+        });
+        assert!(
+            magnitudes
+                .into_iter()
+                .all(|magnitude| (Integer::from(8)..Integer::from(16)).contains(&magnitude)),
+            "{pattern}"
+        );
+        let negative = all.iter().filter(|&&weight| *weight < Integer::zero()).count();
+        assert!(
+            (all.len() / 3..all.len() * 2 / 3).contains(&negative),
+            "{pattern}: {negative} negative"
+        );
+    }
+    assert_eq!(dense_tokens::<3>(), tokens([0, 1, 2]));
+}
+
+#[test]
+#[should_panic(expected = "a weight of 33 bits")]
+fn a_dense_weight_of_more_bits_than_drawn_is_refused() {
+    let _ = dense_weights::<2>(33, Pattern::Random(Seed(1)));
 }
 
 #[test]
