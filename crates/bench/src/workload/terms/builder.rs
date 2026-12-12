@@ -63,7 +63,7 @@ impl Builder {
     /// Fails if the text is not a closed term over the definitions.
     pub fn parse(&mut self, source: &str) -> Result<TermId, WorkloadError> {
         let options = ParseOptions { free_variables: &[], definitions: &self.definitions };
-        named::parse_with(source, &mut self.store, &options)
+        named::parse_with(source, &mut self.store, options)
             .map_err(|error| WorkloadError::Syntax { source: source.to_owned(), error })
     }
 

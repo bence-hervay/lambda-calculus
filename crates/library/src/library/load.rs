@@ -85,7 +85,7 @@ impl Library {
         let scope = Scope { namespace: &self.namespace, family: file.family, local };
         let recording = Recording::new(&scope);
         let options = ParseOptions { free_variables: &[], definitions: &recording };
-        let term = named::parse_with(entry.term, &mut self.store, &options).map_err(|error| {
+        let term = named::parse_with(entry.term, &mut self.store, options).map_err(|error| {
             let kind = match error.kind {
                 SyntaxErrorKind::UnboundVariable(name) => {
                     // Earlier entries are in scope, so an unbound name can

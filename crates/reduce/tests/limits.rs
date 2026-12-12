@@ -20,7 +20,7 @@ const OMEGA: &str = "((λw. w w) (λw. w w))";
 /// Parses a term that may use the free variables `p` and `q`.
 fn parse(store: &mut TermStore, source: &str) -> TermId {
     let options = named::ParseOptions { free_variables: &["p", "q"], ..Default::default() };
-    named::parse_with(source, store, &options).unwrap_or_else(|error| {
+    named::parse_with(source, store, options).unwrap_or_else(|error| {
         panic!("test term does not parse:\n{}", error.render(source));
     })
 }

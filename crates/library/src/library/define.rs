@@ -64,7 +64,7 @@ impl Library {
         self.check_name_is_free(name)?;
         let recording = Recording::new(&self.namespace);
         let options = ParseOptions { free_variables: &[], definitions: &recording };
-        let term = named::parse_with(source, &mut self.store, &options)
+        let term = named::parse_with(source, &mut self.store, options)
             .map_err(|error| DefineError::Malformed { name: name.into(), error })?;
         let mentions = recording.into_mentions();
         self.namespace.add(Definition {

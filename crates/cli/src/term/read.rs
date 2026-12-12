@@ -156,7 +156,7 @@ fn parse(
     let options = DecodeOptions { free_depth: free.depth() };
     if shape == Shape::BitBytes {
         let bits = Bits::from_bytes(&bytes);
-        return decode(&bits, Padding::Allowed, &mut workspace.store, &options).map_err(|error| {
+        return decode(&bits, Padding::Allowed, &mut workspace.store, options).map_err(|error| {
             Error::Source(Box::new(InSource { origin, text: None, error: error.into() }))
         });
     }
@@ -171,15 +171,15 @@ fn parse(
             let names = free.names();
             let (store, definitions) = workspace.parts();
             let options = named::ParseOptions { free_variables: &names, definitions };
-            named::parse_with(&text, store, &options).map_err(Into::into)
+            named::parse_with(&text, store, options).map_err(Into::into)
         }
         Shape::DeBruijn(base) => {
             let options = de_bruijn::ParseOptions { base, free_depth: free.depth() };
-            de_bruijn::parse_with(&text, &mut workspace.store, &options).map_err(Into::into)
+            de_bruijn::parse_with(&text, &mut workspace.store, options).map_err(Into::into)
         }
         Shape::BitText | Shape::BitBytes => match Bits::from_text(&text) {
             Ok(bits) => {
-                decode(&bits, Padding::Refused, &mut workspace.store, &options).map_err(Into::into)
+                decode(&bits, Padding::Refused, &mut workspace.store, options).map_err(Into::into)
             }
             Err(error) => Err(error.into()),
         },
@@ -201,7 +201,7 @@ fn decode(
     bits: &Bits,
     padding: Padding,
     store: &mut TermStore,
-    options: &DecodeOptions,
+    options: DecodeOptions,
 ) -> Result<TermId, DecodeError> {
     match padding {
         Padding::Refused => blc::decode_with(bits, store, options),
@@ -235,16 +235,16 @@ mod tests {
         let mut store = TermStore::new();
         // λx. x is 0010; packed into a byte it is followed by four zero bits.
         let packed = Bits::from_bytes(&[0b0010_0000]);
-        let identity = decode(&packed, Padding::Allowed, &mut store, &options).unwrap();
-        assert_eq!(decode(&packed, Padding::Refused, &mut store, &options), Err(trailing));
+        let identity = decode(&packed, Padding::Allowed, &mut store, options).unwrap();
+        assert_eq!(decode(&packed, Padding::Refused, &mut store, options), Err(trailing));
         let exact = Bits::from_text("0010").unwrap();
-        assert_eq!(decode(&exact, Padding::Refused, &mut store, &options), Ok(identity));
-        assert_eq!(decode(&exact, Padding::Allowed, &mut store, &options), Ok(identity));
+        assert_eq!(decode(&exact, Padding::Refused, &mut store, options), Ok(identity));
+        assert_eq!(decode(&exact, Padding::Allowed, &mut store, options), Ok(identity));
         // A one among the padding, or a whole byte of zeros, is not padding.
         for bytes in [&[0b0010_0100][..], &[0b0010_0000, 0]] {
             let bits = Bits::from_bytes(bytes);
             assert_eq!(
-                decode(&bits, Padding::Allowed, &mut store, &options),
+                decode(&bits, Padding::Allowed, &mut store, options),
                 Err(trailing),
                 "{bytes:?}"
             );

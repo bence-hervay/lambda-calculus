@@ -75,7 +75,7 @@ impl fmt::Debug for ParseOptions<'_> {
 ///
 /// Fails on malformed text and on any name that is not bound by a lambda.
 pub fn parse(source: &str, store: &mut TermStore) -> Result<TermId, SyntaxError> {
-    parse_with(source, store, &ParseOptions::default())
+    parse_with(source, store, ParseOptions::default())
 }
 
 /// Parses a term that may use the free variables and definitions in `options`.
@@ -87,7 +87,7 @@ pub fn parse(source: &str, store: &mut TermStore) -> Result<TermId, SyntaxError>
 pub fn parse_with(
     source: &str,
     store: &mut TermStore,
-    options: &ParseOptions<'_>,
+    options: ParseOptions<'_>,
 ) -> Result<TermId, SyntaxError> {
     let mut dialect = Named { scope: Scope::default(), definitions: options.definitions };
     for name in options.free_variables {

@@ -61,9 +61,9 @@ fn an_abstraction_extends_as_far_right_as_possible() {
 fn free_variables_are_accepted_up_to_the_allowance() {
     let mut store = TermStore::new();
     let options = ParseOptions { base: IndexBase::Zero, free_depth: Depth::new(2) };
-    let term = parse_with("λ 0 1 2", &mut store, &options).unwrap();
+    let term = parse_with("λ 0 1 2", &mut store, options).unwrap();
     assert_eq!(store.extract_tree(term), abs(app(app(var(0), var(1)), var(2))));
-    assert_eq!(parse_with("λ 3", &mut store, &options), Err(error(unbound(3, 3), 3, 4)));
+    assert_eq!(parse_with("λ 3", &mut store, options), Err(error(unbound(3, 3), 3, 4)));
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn free_variables_and_the_lambda_symbol_print_as_asked() {
     let mut store = TermStore::new();
     let term = store.insert_tree(&abs(app(var(0), var(2))));
     let options = PrintOptions { base: IndexBase::One, lambda: LambdaSymbol::Backslash };
-    assert_eq!(print_with(&store, term, &options), "\\ 1 3");
+    assert_eq!(print_with(&store, term, options), "\\ 1 3");
 }
 
 #[test]
@@ -143,13 +143,13 @@ fn the_options_of_the_plain_forms_are_built_from_a_base() {
         let mut store = TermStore::new();
         let term = store.insert_tree(&s_combinator());
         let text = print(&store, term, base);
-        assert_eq!(print_with(&store, term, &PrintOptions::new(base)), text);
-        assert_eq!(parse_with(&text, &mut store, &ParseOptions::new(base)), Ok(term));
+        assert_eq!(print_with(&store, term, PrintOptions::new(base)), text);
+        assert_eq!(parse_with(&text, &mut store, ParseOptions::new(base)), Ok(term));
         // An open term is for the options to allow.
         let open = format!("λ {}", base.offset() + 1);
-        assert!(parse_with(&open, &mut store, &ParseOptions::new(base)).is_err());
+        assert!(parse_with(&open, &mut store, ParseOptions::new(base)).is_err());
         let allowing = ParseOptions { free_depth: Depth::new(1), ..ParseOptions::new(base) };
-        let term = parse_with(&open, &mut store, &allowing).unwrap();
+        let term = parse_with(&open, &mut store, allowing).unwrap();
         assert_eq!(store.extract_tree(term), abs(var(1)));
     }
 }

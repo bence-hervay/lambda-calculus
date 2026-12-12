@@ -83,10 +83,10 @@ proptest! {
     fn arbitrary_text_never_panics_a_parser(source in r"[λ\\.()a-c0-2 \n'_-]{0,48}") {
         let mut store = TermStore::new();
         let named_options = named::ParseOptions { free_variables: &["a"], ..Default::default() };
-        let named_result = named::parse_with(&source, &mut store, &named_options);
+        let named_result = named::parse_with(&source, &mut store, named_options);
         let nameless_options =
             de_bruijn::ParseOptions { base: IndexBase::Zero, free_depth: Depth::new(1) };
-        let nameless_result = de_bruijn::parse_with(&source, &mut store, &nameless_options);
+        let nameless_result = de_bruijn::parse_with(&source, &mut store, nameless_options);
         for error in [named_result.err(), nameless_result.err()].into_iter().flatten() {
             prop_assert!(error.span.start <= error.span.end);
             prop_assert!(error.span.end as usize <= source.len());
@@ -110,10 +110,10 @@ proptest! {
         let mut store = TermStore::new();
         let _ = blc::decode(&bits, &mut store);
         let options = blc::DecodeOptions { free_depth: Depth::new(3) };
-        if let Err(error) = blc::decode_prefix_with(&bits, &mut store, &options) {
+        if let Err(error) = blc::decode_prefix_with(&bits, &mut store, options) {
             prop_assert!(error.position <= bits.end());
         }
-        if let Err(error) = blc::decode_with(&bits, &mut store, &options) {
+        if let Err(error) = blc::decode_with(&bits, &mut store, options) {
             prop_assert!(error.position <= bits.end());
         }
     }

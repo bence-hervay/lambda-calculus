@@ -36,7 +36,7 @@ fn printed(case: &Case) -> (String, Expectation<String>) {
     let decoded = case.decode(&mut store).expect("a case that was read decodes");
     let free_variables: Vec<&str> = case.free_variables().iter().map(String::as_str).collect();
     let options = named::PrintOptions { free_variables: &free_variables, ..Default::default() };
-    let print = |term| named::print_with(&store, term, &options);
+    let print = |term| named::print_with(&store, term, options);
     let expectation = match decoded.expectation {
         Expectation::NormalForm(normal_form) => Expectation::NormalForm(print(normal_form)),
         Expectation::Diverges => Expectation::Diverges,

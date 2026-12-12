@@ -162,7 +162,7 @@ impl Library {
     /// lambda nor defined.
     pub fn parse(&mut self, source: &str) -> Result<TermId, SyntaxError> {
         let options = ParseOptions { free_variables: &[], definitions: &self.namespace };
-        named::parse_with(source, &mut self.store, &options)
+        named::parse_with(source, &mut self.store, options)
     }
 
     /// The canonical term for `value`. See [`Encoding::encode`].

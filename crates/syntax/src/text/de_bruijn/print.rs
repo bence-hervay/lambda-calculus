@@ -42,12 +42,12 @@ impl PrintOptions {
 /// in memory.
 #[must_use]
 pub fn print(store: &TermStore, term: TermId, base: IndexBase) -> String {
-    print_with(store, term, &PrintOptions::new(base))
+    print_with(store, term, PrintOptions::new(base))
 }
 
 /// Prints a term as specified by `options`.
 #[must_use]
-pub fn print_with(store: &TermStore, term: TermId, options: &PrintOptions) -> String {
+pub fn print_with(store: &TermStore, term: TermId, options: PrintOptions) -> String {
     printer::print(store, term, &mut NamelessNotation::new(store, term, options))
 }
 
@@ -65,13 +65,13 @@ pub fn print_with(store: &TermStore, term: TermId, options: &PrintOptions) -> St
 /// depends on how deep its binder is.
 #[must_use]
 pub fn printed_length(store: &TermStore, term: TermId, base: IndexBase) -> u64 {
-    printed_length_with(store, term, &PrintOptions::new(base))
+    printed_length_with(store, term, PrintOptions::new(base))
 }
 
 /// The number of bytes [`print_with`] produces for `term` with these
 /// options, computed without printing. Saturates at `u64::MAX`.
 #[must_use]
-pub fn printed_length_with(store: &TermStore, term: TermId, options: &PrintOptions) -> u64 {
+pub fn printed_length_with(store: &TermStore, term: TermId, options: PrintOptions) -> u64 {
     printer::length(store, term, &NamelessNotation::new(store, term, options))
 }
 
@@ -88,7 +88,7 @@ pub fn print_within(
     base: IndexBase,
     limit: TextLimit,
 ) -> Result<String, TextTooLong> {
-    print_within_with(store, term, &PrintOptions::new(base), limit)
+    print_within_with(store, term, PrintOptions::new(base), limit)
 }
 
 /// Prints a term as specified by `options` if its text is no longer than
@@ -101,7 +101,7 @@ pub fn print_within(
 pub fn print_within_with(
     store: &TermStore,
     term: TermId,
-    options: &PrintOptions,
+    options: PrintOptions,
     limit: TextLimit,
 ) -> Result<String, TextTooLong> {
     printer::print_within(store, term, &mut NamelessNotation::new(store, term, options), limit)
@@ -122,7 +122,7 @@ pub fn write(
     base: IndexBase,
     writer: impl io::Write,
 ) -> io::Result<()> {
-    write_with(store, term, &PrintOptions::new(base), writer)
+    write_with(store, term, PrintOptions::new(base), writer)
 }
 
 /// Writes the text [`print_with`] produces for `term` with these options to
@@ -134,7 +134,7 @@ pub fn write(
 pub fn write_with(
     store: &TermStore,
     term: TermId,
-    options: &PrintOptions,
+    options: PrintOptions,
     writer: impl io::Write,
 ) -> io::Result<()> {
     printer::write_to(store, term, &mut NamelessNotation::new(store, term, options), writer)
@@ -150,7 +150,7 @@ pub(crate) struct NamelessNotation {
 }
 
 impl NamelessNotation {
-    pub(crate) fn new(store: &TermStore, term: TermId, options: &PrintOptions) -> Self {
+    pub(crate) fn new(store: &TermStore, term: TermId, options: PrintOptions) -> Self {
         Self {
             base: options.base,
             lambda: options.lambda,

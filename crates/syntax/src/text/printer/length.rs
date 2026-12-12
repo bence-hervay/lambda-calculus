@@ -289,7 +289,7 @@ mod tests {
     }
 
     fn measured(store: &TermStore, term: TermId, revisits: usize) -> Measured {
-        let notation = NamedNotation::new(store, term, &PrintOptions::default());
+        let notation = NamedNotation::new(store, term, PrintOptions::default());
         measure_with(store, term, &notation, |_, _| revisits)
     }
 
@@ -319,7 +319,7 @@ mod tests {
         // of a graph of under 800 nodes.
         let mut store = TermStore::new();
         let term = ladder(&mut store, 260, 262);
-        let notation = NamedNotation::new(&store, term, &PrintOptions::default());
+        let notation = NamedNotation::new(&store, term, PrintOptions::default());
         let exact = measure(&store, term, &notation, TextLimit::UNLIMITED);
         let allowed = exact.distinct_subterms * REVISITS_PER_SUBTERM + REVISITS_ALLOWED_ANYWAY;
         assert!(exact.distinct_subterms < 800, "{} subterms", exact.distinct_subterms);
@@ -355,7 +355,7 @@ mod tests {
         // subterm is entered twice, whatever the limit.
         let mut store = TermStore::new();
         let term = ladder(&mut store, 12, 12);
-        let notation = NamedNotation::new(&store, term, &PrintOptions::default());
+        let notation = NamedNotation::new(&store, term, PrintOptions::default());
         let exact = measure(&store, term, &notation, TextLimit::UNLIMITED);
         assert_eq!(exact.revisited_for_names, 0);
         assert_eq!(exact.length, TextLength::Exactly(named::print(&store, term).len() as u64));
@@ -373,7 +373,7 @@ mod tests {
             term = store.app(term, term);
         }
         let term = store.abs_many(30, term);
-        let notation = NamedNotation::new(&store, term, &PrintOptions::default());
+        let notation = NamedNotation::new(&store, term, PrintOptions::default());
         for limit in [TextLimit::UNLIMITED, TextLimit::DEFAULT, TextLimit::bytes(0)] {
             let measured = measure(&store, term, &notation, limit);
             assert_eq!(measured.length, TextLength::AtLeast(u64::MAX));

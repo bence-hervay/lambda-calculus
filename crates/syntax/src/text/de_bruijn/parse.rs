@@ -37,7 +37,7 @@ impl ParseOptions {
 /// Fails on malformed text, on any index that reaches past its binders, and
 /// on a number too large to be an index.
 pub fn parse(source: &str, store: &mut TermStore, base: IndexBase) -> Result<TermId, SyntaxError> {
-    parse_with(source, store, &ParseOptions::new(base))
+    parse_with(source, store, ParseOptions::new(base))
 }
 
 /// Parses a term as specified by `options`.
@@ -49,7 +49,7 @@ pub fn parse(source: &str, store: &mut TermStore, base: IndexBase) -> Result<Ter
 pub fn parse_with(
     source: &str,
     store: &mut TermStore,
-    options: &ParseOptions,
+    options: ParseOptions,
 ) -> Result<TermId, SyntaxError> {
     let mut dialect = Nameless { base: options.base, binders: options.free_depth.get() };
     parser::parse(source, store, &mut dialect)

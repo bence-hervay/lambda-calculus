@@ -278,7 +278,7 @@ impl<'source> Reader<'source> {
         free_variables: &[&str],
     ) -> Result<TermId, ReadError> {
         let options = ParseOptions { free_variables, definitions: &self.defined };
-        named::parse_with(term.text, &mut self.scratch, &options)
+        named::parse_with(term.text, &mut self.scratch, options)
             .map_err(|error| ReadError::in_term(error, term.offset))
     }
 

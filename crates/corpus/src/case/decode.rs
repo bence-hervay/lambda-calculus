@@ -113,18 +113,18 @@ fn decode_named(
     let mut definitions: HashMap<&str, TermId> = HashMap::with_capacity(case.definitions.len());
     for definition in case.definitions.iter() {
         let options = ParseOptions { free_variables: &[], definitions: &definitions };
-        let term = named::parse_with(&definition.source, store, &options).map_err(|error| {
+        let term = named::parse_with(&definition.source, store, options).map_err(|error| {
             (CasePart::Definition(definition.name.clone()), DecodeCause::Named(error))
         })?;
         definitions.insert(&definition.name, term);
     }
     let free_variables: Vec<&str> = case.free_variables.iter().map(String::as_str).collect();
     let options = ParseOptions { free_variables: &free_variables, definitions: &definitions };
-    let term = named::parse_with(&case.term, store, &options)
+    let term = named::parse_with(&case.term, store, options)
         .map_err(|error| (CasePart::Term, DecodeCause::Named(error)))?;
     let expectation = match &case.expectation {
         Expectation::NormalForm(normal_form) => Expectation::NormalForm(
-            named::parse_with(normal_form, store, &options)
+            named::parse_with(normal_form, store, options)
                 .map_err(|error| (CasePart::NormalForm, DecodeCause::Named(error)))?,
         ),
         Expectation::Diverges => Expectation::Diverges,
@@ -199,14 +199,14 @@ mod tests {
         let decoded = case.decode(&mut store).unwrap();
         let options = named::PrintOptions { free_variables: &["a", "b"], ..Default::default() };
         assert_eq!(
-            named::print_with(&store, decoded.term, &options),
+            named::print_with(&store, decoded.term, options),
             "(λc d. c) (λc d. c) a b",
             "definitions are spliced in"
         );
         let Expectation::NormalForm(normal_form) = decoded.expectation else {
             panic!("the case expects a normal form");
         };
-        assert_eq!(named::print_with(&store, normal_form, &options), "λc. b");
+        assert_eq!(named::print_with(&store, normal_form, options), "λc. b");
     }
 
     #[test]

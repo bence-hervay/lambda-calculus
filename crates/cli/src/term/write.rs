@@ -146,12 +146,12 @@ impl Notation {
                 }
                 let names = self.names();
                 let options = self.named_options(&names);
-                let length = named::printed_length_with(store, term, &options, self.text_limit);
+                let length = named::printed_length_with(store, term, options, self.text_limit);
                 self.check_text(length)
             }
             Shape::DeBruijn(base) => {
                 let options = de_bruijn::PrintOptions { base, lambda: self.lambda };
-                let length = de_bruijn::printed_length_with(store, term, &options);
+                let length = de_bruijn::printed_length_with(store, term, options);
                 self.check_text(match length {
                     u64::MAX => TextLength::AtLeast(length),
                     exact => TextLength::Exactly(exact),
@@ -185,11 +185,11 @@ impl Notation {
         match self.format.shape() {
             Shape::Named => {
                 let names = self.names();
-                named::write_with(store, term, &self.named_options(&names), writer)
+                named::write_with(store, term, self.named_options(&names), writer)
             }
             Shape::DeBruijn(base) => {
                 let options = de_bruijn::PrintOptions { base, lambda: self.lambda };
-                de_bruijn::write_with(store, term, &options, writer)
+                de_bruijn::write_with(store, term, options, writer)
             }
             Shape::BitText => blc::write_text(store, term, writer),
             Shape::BitBytes => blc::write(store, term, writer),

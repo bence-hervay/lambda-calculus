@@ -63,7 +63,7 @@ fn limits_around(text: &str) -> (TextLimit, Option<TextLimit>) {
 fn assert_named_agrees(
     store: &TermStore,
     term: TermId,
-    options: &named::PrintOptions<'_>,
+    options: named::PrintOptions<'_>,
     expected: &str,
 ) {
     let length = expected.len() as u64;
@@ -97,7 +97,7 @@ fn assert_named_agrees(
 fn assert_de_bruijn_agrees(
     store: &TermStore,
     term: TermId,
-    options: &de_bruijn::PrintOptions,
+    options: de_bruijn::PrintOptions,
     expected: &str,
 ) {
     let length = expected.len() as u64;
@@ -118,12 +118,12 @@ fn assert_de_bruijn_agrees(
 fn assert_lengths_are_those_of_the_texts(store: &TermStore, term: TermId, names: &[&str]) {
     for lambda in SYMBOLS {
         let options = named::PrintOptions { free_variables: names, lambda };
-        let text = named::print_with(store, term, &options);
-        assert_named_agrees(store, term, &options, &text);
+        let text = named::print_with(store, term, options);
+        assert_named_agrees(store, term, options, &text);
         for base in BASES {
             let options = de_bruijn::PrintOptions { base, lambda };
-            let text = de_bruijn::print_with(store, term, &options);
-            assert_de_bruijn_agrees(store, term, &options, &text);
+            let text = de_bruijn::print_with(store, term, options);
+            assert_de_bruijn_agrees(store, term, options, &text);
         }
     }
 }
@@ -149,7 +149,7 @@ mod small_terms {
                 for lambda in SYMBOLS {
                     let options = named::PrintOptions { free_variables: &names, lambda };
                     let expected = specification::named(tree, &names, lambda);
-                    assert_named_agrees(&store, term, &options, &expected);
+                    assert_named_agrees(&store, term, options, &expected);
                 }
             }
         }
@@ -163,7 +163,7 @@ mod small_terms {
             for (base, lambda) in BASES.into_iter().flat_map(|base| SYMBOLS.map(|l| (base, l))) {
                 let options = de_bruijn::PrintOptions { base, lambda };
                 let expected = specification::de_bruijn(&tree, base, lambda);
-                assert_de_bruijn_agrees(&store, term, &options, &expected);
+                assert_de_bruijn_agrees(&store, term, options, &expected);
             }
         }
     }
@@ -282,7 +282,7 @@ mod large_terms {
         // A name of five bytes for the variable: four more bytes for each.
         let options = named::PrintOptions { free_variables: &["value"], ..Default::default() };
         assert_eq!(
-            named::printed_length_with(&store, term, &options, limit),
+            named::printed_length_with(&store, term, options, limit),
             TextLength::Exactly(length + 4 * (1 << 40))
         );
         // An index of two digits.
@@ -346,7 +346,7 @@ mod large_terms {
         }
         let numeral = store.abs_many(2, body);
         let options = named::PrintOptions::default();
-        let notation = named::NamedNotation::new(&store, numeral, &options);
+        let notation = named::NamedNotation::new(&store, numeral, options);
         let measured = measure(&store, numeral, &notation, TextLimit::UNLIMITED);
         assert_eq!(measured.distinct_subterms, 2 + 1_000 + 2);
         assert_eq!(measured.revisited_for_names, 0);
@@ -355,11 +355,11 @@ mod large_terms {
         // The doubled variable, and the same under binders of two bytes.
         let variable = store.var(Index::ZERO);
         let term = doubled_term(&mut store, variable, 40);
-        let notation = named::NamedNotation::new(&store, term, &options);
+        let notation = named::NamedNotation::new(&store, term, options);
         let measured = measure(&store, term, &notation, TextLimit::UNLIMITED);
         assert_eq!((measured.distinct_subterms, measured.revisited_for_names), (41, 0));
         let deep = store.abs_many(40, term);
-        let notation = named::NamedNotation::new(&store, deep, &options);
+        let notation = named::NamedNotation::new(&store, deep, options);
         let measured = measure(&store, deep, &notation, TextLimit::UNLIMITED);
         assert_eq!(measured.distinct_subterms, 41 + 40);
         // Only the binders above the step from `z` to `a1` are entered.
@@ -382,7 +382,7 @@ mod large_terms {
         }
         let term = store.abs_many(300, term);
         let options = de_bruijn::PrintOptions::new(IndexBase::Zero);
-        let notation = de_bruijn::NamelessNotation::new(&store, term, &options);
+        let notation = de_bruijn::NamelessNotation::new(&store, term, options);
         let measured = measure(&store, term, &notation, TextLimit::UNLIMITED);
         assert_eq!(measured.revisited_for_names, 0);
         assert_eq!(measured.distinct_subterms, measure_term(&store, term).distinct_nodes);
@@ -462,11 +462,11 @@ proptest! {
         let term = store.insert_tree(&tree);
         for lambda in SYMBOLS {
             let options = named::PrintOptions { free_variables: &names, lambda };
-            assert_named_agrees(&store, term, &options, &specification::named(&tree, &names, lambda));
+            assert_named_agrees(&store, term, options, &specification::named(&tree, &names, lambda));
             for base in BASES {
                 let options = de_bruijn::PrintOptions { base, lambda };
                 let expected = specification::de_bruijn(&tree, base, lambda);
-                assert_de_bruijn_agrees(&store, term, &options, &expected);
+                assert_de_bruijn_agrees(&store, term, options, &expected);
             }
         }
     }
@@ -483,7 +483,7 @@ proptest! {
             let tree = store.extract_tree(term);
             let expected = specification::named(&tree, &names, LambdaSymbol::Greek);
             let options = named::PrintOptions { free_variables: &names, ..Default::default() };
-            prop_assert_eq!(named::print_with(&store, term, &options), expected);
+            prop_assert_eq!(named::print_with(&store, term, options), expected);
         }
     }
 
@@ -513,7 +513,7 @@ proptest! {
         );
         let options = named::PrintOptions { free_variables: &["free", "b"], ..Default::default() };
         let named_length = |term| {
-            named::printed_length_with(&store, term, &options, TextLimit::UNLIMITED).bytes()
+            named::printed_length_with(&store, term, options, TextLimit::UNLIMITED).bytes()
         };
         prop_assert_eq!(named_length(large), doubled(named_length(term)));
     }

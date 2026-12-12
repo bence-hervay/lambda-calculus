@@ -24,20 +24,20 @@ fn written(write: impl FnOnce(&mut Vec<u8>) -> std::io::Result<()>) -> Vec<u8> {
 /// length and not within one less.
 fn assert_every_format_knows_the_size(store: &TermStore, term: TermId) {
     let options = named::PrintOptions { free_variables: &["x"], lambda: LambdaSymbol::Backslash };
-    let text = named::print_with(store, term, &options);
+    let text = named::print_with(store, term, options);
     let length = text.len() as u64;
-    assert_eq!(written(|writer| named::write_with(store, term, &options, writer)), text.as_bytes());
+    assert_eq!(written(|writer| named::write_with(store, term, options, writer)), text.as_bytes());
     let exact = TextLimit::bytes(length);
     let short = TextLimit::bytes(length - 1);
     for limit in [TextLimit::UNLIMITED, exact, short] {
-        let measured = named::printed_length_with(store, term, &options, limit);
+        let measured = named::printed_length_with(store, term, options, limit);
         assert_eq!(measured, TextLength::Exactly(length), "under a limit of {limit}");
     }
-    assert_eq!(named::print_within_with(store, term, &options, exact).as_ref(), Ok(&text));
+    assert_eq!(named::print_within_with(store, term, options, exact).as_ref(), Ok(&text));
     let refusal = TextTooLong { length: TextLength::Exactly(length), limit: short };
-    assert_eq!(named::print_within_with(store, term, &options, short), Err(refusal));
-    assert_eq!(named::bounded_with(store, term, &options, exact).to_string(), text);
-    assert!(named::bounded_with(store, term, &options, short).to_string().starts_with("a term of"));
+    assert_eq!(named::print_within_with(store, term, options, short), Err(refusal));
+    assert_eq!(named::bounded_with(store, term, options, exact).to_string(), text);
+    assert!(named::bounded_with(store, term, options, short).to_string().starts_with("a term of"));
 
     let base = IndexBase::One;
     let text = de_bruijn::print(store, term, base);

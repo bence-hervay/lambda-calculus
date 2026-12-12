@@ -41,12 +41,12 @@ pub struct PrintOptions<'context> {
 /// and [`write()`] prints without holding the text in memory.
 #[must_use]
 pub fn print(store: &TermStore, term: TermId) -> String {
-    print_with(store, term, &PrintOptions::default())
+    print_with(store, term, PrintOptions::default())
 }
 
 /// Prints a term as specified by `options`.
 #[must_use]
-pub fn print_with(store: &TermStore, term: TermId, options: &PrintOptions<'_>) -> String {
+pub fn print_with(store: &TermStore, term: TermId, options: PrintOptions<'_>) -> String {
     printer::print(store, term, &mut NamedNotation::new(store, term, options))
 }
 
@@ -115,7 +115,7 @@ pub fn print_with(store: &TermStore, term: TermId, options: &PrintOptions<'_>) -
 ///   then a lower bound: the number of those bytes.
 #[must_use]
 pub fn printed_length(store: &TermStore, term: TermId, limit: TextLimit) -> TextLength {
-    printed_length_with(store, term, &PrintOptions::default(), limit)
+    printed_length_with(store, term, PrintOptions::default(), limit)
 }
 
 /// How long the text [`print_with`] produces for `term` with these options
@@ -128,7 +128,7 @@ pub fn printed_length(store: &TermStore, term: TermId, limit: TextLimit) -> Text
 pub fn printed_length_with(
     store: &TermStore,
     term: TermId,
-    options: &PrintOptions<'_>,
+    options: PrintOptions<'_>,
     limit: TextLimit,
 ) -> TextLength {
     printer::length_within(store, term, &NamedNotation::new(store, term, options), limit)
@@ -145,7 +145,7 @@ pub fn print_within(
     term: TermId,
     limit: TextLimit,
 ) -> Result<String, TextTooLong> {
-    print_within_with(store, term, &PrintOptions::default(), limit)
+    print_within_with(store, term, PrintOptions::default(), limit)
 }
 
 /// Prints a term as specified by `options` if its text is no longer than
@@ -158,7 +158,7 @@ pub fn print_within(
 pub fn print_within_with(
     store: &TermStore,
     term: TermId,
-    options: &PrintOptions<'_>,
+    options: PrintOptions<'_>,
     limit: TextLimit,
 ) -> Result<String, TextTooLong> {
     printer::print_within(store, term, &mut NamedNotation::new(store, term, options), limit)
@@ -174,7 +174,7 @@ pub fn print_within_with(
 ///
 /// Fails if the writer does. Part of the text may have been written by then.
 pub fn write(store: &TermStore, term: TermId, writer: impl io::Write) -> io::Result<()> {
-    write_with(store, term, &PrintOptions::default(), writer)
+    write_with(store, term, PrintOptions::default(), writer)
 }
 
 /// Writes the text [`print_with`] produces for `term` with these options to
@@ -186,7 +186,7 @@ pub fn write(store: &TermStore, term: TermId, writer: impl io::Write) -> io::Res
 pub fn write_with(
     store: &TermStore,
     term: TermId,
-    options: &PrintOptions<'_>,
+    options: PrintOptions<'_>,
     writer: impl io::Write,
 ) -> io::Result<()> {
     printer::write_to(store, term, &mut NamedNotation::new(store, term, options), writer)
@@ -232,10 +232,10 @@ pub fn bounded(store: &TermStore, term: TermId, limit: TextLimit) -> Bounded<'_>
 pub fn bounded_with<'context>(
     store: &'context TermStore,
     term: TermId,
-    options: &PrintOptions<'context>,
+    options: PrintOptions<'context>,
     limit: TextLimit,
 ) -> Bounded<'context> {
-    Bounded::new(store, term, *options, limit)
+    Bounded::new(store, term, options, limit)
 }
 
 /// A term that displays as its text in the named notation, or as a note of
@@ -261,7 +261,7 @@ impl<'context> Bounded<'context> {
         options: PrintOptions<'context>,
         limit: TextLimit,
     ) -> Self {
-        let notation = NamedNotation::new(store, term, &options);
+        let notation = NamedNotation::new(store, term, options);
         let is_printed = printer::is_within(store, term, &notation, limit);
         Self { store, term, options, limit, is_printed }
     }
@@ -289,7 +289,7 @@ impl<'context> Bounded<'context> {
 impl fmt::Display for Bounded<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_printed() {
-            let mut notation = NamedNotation::new(self.store, self.term, &self.options);
+            let mut notation = NamedNotation::new(self.store, self.term, self.options);
             return printer::format(self.store, self.term, &mut notation, formatter);
         }
         let nodes = measure(self.store, self.term).tree_nodes;
@@ -306,7 +306,7 @@ pub(crate) struct NamedNotation<'context> {
 }
 
 impl<'context> NamedNotation<'context> {
-    pub(crate) fn new(store: &TermStore, term: TermId, options: &PrintOptions<'context>) -> Self {
+    pub(crate) fn new(store: &TermStore, term: TermId, options: PrintOptions<'context>) -> Self {
         Self {
             lambda: options.lambda,
             scope: Scope::new(options.free_variables, store.free_depth(term)),
@@ -363,12 +363,12 @@ mod tests {
         let variable = store.var(Index::MAX);
         let term = store.abs(variable);
         assert_eq!(store.free_depth(term), Depth::new(Index::MAX.get()));
-        let mut notation = NamedNotation::new(&store, term, &PrintOptions::default());
+        let mut notation = NamedNotation::new(&store, term, PrintOptions::default());
         let text = printer::print(&store, term, &mut notation);
         assert_eq!(text, "λw82595524. a");
         // The two names that were written, one at a time, and a few
         // numbers: what the scope of a closed term holds too.
-        let mut closed = NamedNotation::new(&store, variable, &PrintOptions::default());
+        let mut closed = NamedNotation::new(&store, variable, PrintOptions::default());
         let _ = printer::print(&store, variable, &mut closed);
         let held = notation.scope.held_bytes();
         assert!(held <= 1024, "{held} bytes");

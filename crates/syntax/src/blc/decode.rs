@@ -98,7 +98,7 @@ impl DecodeError {
 ///
 /// Fails if the bits are not exactly one closed term.
 pub fn decode(bits: &Bits, store: &mut TermStore) -> Result<TermId, DecodeError> {
-    decode_with(bits, store, &DecodeOptions::default())
+    decode_with(bits, store, DecodeOptions::default())
 }
 
 /// Decodes a term that spans the whole bit string, as specified by
@@ -111,7 +111,7 @@ pub fn decode(bits: &Bits, store: &mut TermStore) -> Result<TermId, DecodeError>
 pub fn decode_with(
     bits: &Bits,
     store: &mut TermStore,
-    options: &DecodeOptions,
+    options: DecodeOptions,
 ) -> Result<TermId, DecodeError> {
     let (term, end) = decode_prefix_with(bits, store, options)?;
     if end == bits.end() {
@@ -143,7 +143,7 @@ pub fn decode_prefix(
     bits: &Bits,
     store: &mut TermStore,
 ) -> Result<(TermId, BitPosition), DecodeError> {
-    decode_prefix_with(bits, store, &DecodeOptions::default())
+    decode_prefix_with(bits, store, DecodeOptions::default())
 }
 
 /// Decodes the term at the start of the bit string as specified by
@@ -156,7 +156,7 @@ pub fn decode_prefix(
 pub fn decode_prefix_with(
     bits: &Bits,
     store: &mut TermStore,
-    options: &DecodeOptions,
+    options: DecodeOptions,
 ) -> Result<(TermId, BitPosition), DecodeError> {
     let mut position = 0;
     let mut binders = options.free_depth.get();
@@ -319,7 +319,7 @@ mod tests {
         // The plain form is the form with the default options.
         let options = DecodeOptions::default();
         assert_eq!(options.free_depth, Depth::ZERO);
-        assert_eq!(decode_prefix_with(&bits, &mut store, &options), Ok((term, end)));
+        assert_eq!(decode_prefix_with(&bits, &mut store, options), Ok((term, end)));
         // A prefix must be a closed term too.
         let open = Bits::from_text("10 0010").unwrap();
         assert_eq!(decode_prefix(&open, &mut store), Err(error(unbound(0, 0), 0)));
@@ -330,14 +330,14 @@ mod tests {
         let mut store = TermStore::new();
         let options = DecodeOptions { free_depth: Depth::new(2) };
         let bits = Bits::from_text("0110110").unwrap();
-        let (term, end) = decode_prefix_with(&bits, &mut store, &options).unwrap();
+        let (term, end) = decode_prefix_with(&bits, &mut store, options).unwrap();
         assert_eq!(store.extract_tree(term), TermTree::app(TermTree::var(0), TermTree::var(1)));
         assert_eq!(end, bits.end());
         // The index just past the allowance, and the same under a binder.
         let past = Bits::from_text("1110").unwrap();
-        assert_eq!(decode_prefix_with(&past, &mut store, &options), Err(error(unbound(2, 2), 0)));
+        assert_eq!(decode_prefix_with(&past, &mut store, options), Err(error(unbound(2, 2), 0)));
         let past = Bits::from_text("0011110").unwrap();
-        assert_eq!(decode_prefix_with(&past, &mut store, &options), Err(error(unbound(3, 3), 2)));
+        assert_eq!(decode_prefix_with(&past, &mut store, options), Err(error(unbound(3, 3), 2)));
     }
 
     #[test]
@@ -346,7 +346,7 @@ mod tests {
         let options = DecodeOptions { free_depth: Depth::new(2) };
         // λ. 2 0: the outer of the two free variables applied to the bound one.
         let bits = Bits::from_text("00 01 1110 10").unwrap();
-        let term = decode_with(&bits, &mut store, &options).unwrap();
+        let term = decode_with(&bits, &mut store, options).unwrap();
         assert_eq!(
             store.extract_tree(term),
             TermTree::abs(TermTree::app(TermTree::var(2), TermTree::var(0)))
@@ -355,17 +355,17 @@ mod tests {
         // What the options do not allow is refused as by the plain form.
         assert_eq!(decode(&bits, &mut store), Err(error(unbound(2, 1), 4)));
         let closed = DecodeOptions::default();
-        assert_eq!(decode_with(&bits, &mut store, &closed), decode(&bits, &mut store));
+        assert_eq!(decode_with(&bits, &mut store, closed), decode(&bits, &mut store));
         let deeper = Bits::from_text("00 01 11110 10").unwrap();
-        assert_eq!(decode_with(&deeper, &mut store, &options), Err(error(unbound(3, 3), 4)));
+        assert_eq!(decode_with(&deeper, &mut store, options), Err(error(unbound(3, 3), 4)));
         // And the whole string must still be one term.
         let trailing = Bits::from_text("110 10").unwrap();
         assert_eq!(
-            decode_with(&trailing, &mut store, &options),
+            decode_with(&trailing, &mut store, options),
             Err(error(DecodeErrorKind::TrailingBits, 3))
         );
         assert_eq!(
-            decode_with(&Bits::from_text("01 110").unwrap(), &mut store, &options),
+            decode_with(&Bits::from_text("01 110").unwrap(), &mut store, options),
             Err(error(DecodeErrorKind::UnexpectedEnd, 5))
         );
     }

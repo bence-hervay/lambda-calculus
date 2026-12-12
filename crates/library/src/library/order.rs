@@ -96,7 +96,7 @@ fn load_order(files: &[DefinitionFile<'_>]) -> Result<Vec<usize>, LoadError> {
             let mentions = Mentions { placeholder, names: RefCell::new(Vec::new()) };
             let options = ParseOptions { free_variables: &[], definitions: &mentions };
             // A malformed term mentions nothing here; loading reports it.
-            let _ = named::parse_with(entry.term, &mut scratch, &options);
+            let _ = named::parse_with(entry.term, &mut scratch, options);
             for name in mentions.names.into_inner() {
                 let provider = match (name.starts_with('_'), file.family) {
                     (false, _) => public.get(name.as_str()),

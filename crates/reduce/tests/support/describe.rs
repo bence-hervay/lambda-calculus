@@ -20,5 +20,5 @@ pub fn describe(store: &TermStore, term: TermId, free_variables: &[String]) -> S
     }
     let free_variables: Vec<&str> = free_variables.iter().map(String::as_str).collect();
     let options = named::PrintOptions { free_variables: &free_variables, ..Default::default() };
-    named::print_with(store, term, &options)
+    named::print_with(store, term, options)
 }

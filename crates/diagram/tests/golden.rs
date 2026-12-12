@@ -20,7 +20,7 @@ fn assert_picture(source: &str, free_variables: &[&str], style: Style, picture: 
     let expected = rows(picture);
     let mut store = TermStore::new();
     let options = ParseOptions { free_variables, ..ParseOptions::default() };
-    let term = named::parse_with(source, &mut store, &options).expect("the term parses");
+    let term = named::parse_with(source, &mut store, options).expect("the term parses");
 
     let diagram =
         layout_with(&store, term, LayoutOptions { style, ..LayoutOptions::default() }).unwrap();

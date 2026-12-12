@@ -25,11 +25,11 @@ fn names_in_scope(store: &TermStore, term: TermId, given: &[&str]) -> Vec<String
 /// reads the text back with every name in scope.
 fn printed_and_read_back(store: &mut TermStore, term: TermId, given: &[&str]) -> (String, TermId) {
     let print_options = named::PrintOptions { free_variables: given, ..Default::default() };
-    let text = named::print_with(store, term, &print_options);
+    let text = named::print_with(store, term, print_options);
     let names = names_in_scope(store, term, given);
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let parse_options = named::ParseOptions { free_variables: &names, ..Default::default() };
-    let read = named::parse_with(&text, store, &parse_options)
+    let read = named::parse_with(&text, store, parse_options)
         .unwrap_or_else(|error| panic!("{}", error.render(&text)));
     (text, read)
 }
@@ -77,10 +77,10 @@ proptest! {
         let term = store.insert_tree(&tree);
         let print_options =
             named::PrintOptions { free_variables: &FREE_NAMES, ..Default::default() };
-        let text = named::print_with(&store, term, &print_options);
+        let text = named::print_with(&store, term, print_options);
         let parse_options =
             named::ParseOptions { free_variables: &FREE_NAMES, ..Default::default() };
-        prop_assert_eq!(named::parse_with(&text, &mut store, &parse_options), Ok(term), "text: {}", text);
+        prop_assert_eq!(named::parse_with(&text, &mut store, parse_options), Ok(term), "text: {}", text);
     }
 
     #[test]
@@ -102,7 +102,7 @@ proptest! {
         for base in [IndexBase::Zero, IndexBase::One] {
             let text = de_bruijn::print(&store, term, base);
             let options = de_bruijn::ParseOptions { base, free_depth: Depth::new(2) };
-            prop_assert_eq!(de_bruijn::parse_with(&text, &mut store, &options), Ok(term), "text: {}", text);
+            prop_assert_eq!(de_bruijn::parse_with(&text, &mut store, options), Ok(term), "text: {}", text);
         }
     }
 

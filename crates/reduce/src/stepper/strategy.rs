@@ -147,7 +147,7 @@ mod tests {
             free_variables: &["a", "b"],
             ..Default::default()
         };
-        lambda_syntax::named::parse_with(source, store, &options).unwrap_or_else(|error| {
+        lambda_syntax::named::parse_with(source, store, options).unwrap_or_else(|error| {
             panic!("test term does not parse:\n{}", error.render(source));
         })
     }

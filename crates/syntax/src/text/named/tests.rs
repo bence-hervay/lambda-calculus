@@ -14,7 +14,7 @@ fn parse_tree(source: &str) -> Result<TermTree, SyntaxError> {
 fn parse_open(source: &str, free_variables: &[&str]) -> Result<TermTree, SyntaxError> {
     let mut store = TermStore::new();
     let options = ParseOptions { free_variables, definitions: &NoDefinitions };
-    parse_with(source, &mut store, &options).map(|term| store.extract_tree(term))
+    parse_with(source, &mut store, options).map(|term| store.extract_tree(term))
 }
 
 fn print_tree(tree: &TermTree) -> String {
@@ -102,15 +102,15 @@ mod parsing {
         let definitions: HashMap<&str, TermId> = HashMap::from([("id", identity)]);
         let options = ParseOptions { free_variables: &["free"], definitions: &definitions };
 
-        let applied = parse_with("λy. id y", &mut store, &options).unwrap();
+        let applied = parse_with("λy. id y", &mut store, options).unwrap();
         assert_eq!(store.extract_tree(applied), abs(app(abs(var(0)), var(0))));
 
-        let shadowed = parse_with("λid. id", &mut store, &options).unwrap();
+        let shadowed = parse_with("λid. id", &mut store, options).unwrap();
         assert_eq!(store.extract_tree(shadowed), abs(var(0)));
 
         let owned: HashMap<String, TermId> = HashMap::from([("free".to_owned(), identity)]);
         let options = ParseOptions { free_variables: &["free"], definitions: &owned };
-        let free_wins = parse_with("free", &mut store, &options).unwrap();
+        let free_wins = parse_with("free", &mut store, options).unwrap();
         assert_eq!(store.extract_tree(free_wins), var(0));
     }
 
@@ -121,7 +121,7 @@ mod parsing {
         let definitions: HashMap<&str, TermId> = HashMap::from([("open", open)]);
         let options = ParseOptions { free_variables: &[], definitions: &definitions };
         assert_eq!(
-            parse_with("λx. open", &mut store, &options),
+            parse_with("λx. open", &mut store, options),
             Err(error(SyntaxErrorKind::DefinitionNotClosed("open".into()), 5, 9))
         );
     }
@@ -224,7 +224,7 @@ mod printing {
         let mut store = TermStore::new();
         let term = store.insert_tree(&abs(abs(var(1))));
         let options = PrintOptions { free_variables: &[], lambda: LambdaSymbol::Backslash };
-        assert_eq!(print_with(&store, term, &options), "\\a b. a");
+        assert_eq!(print_with(&store, term, options), "\\a b. a");
     }
 
     #[test]
@@ -232,7 +232,7 @@ mod printing {
         let mut store = TermStore::new();
         let term = store.insert_tree(&abs(app(app(var(2), var(0)), var(1))));
         let options = PrintOptions { free_variables: &["f", "x"], ..PrintOptions::default() };
-        assert_eq!(print_with(&store, term, &options), "λa. f a x");
+        assert_eq!(print_with(&store, term, options), "λa. f a x");
     }
 
     #[test]
@@ -240,7 +240,7 @@ mod printing {
         let mut store = TermStore::new();
         let term = store.insert_tree(&abs(abs(app(app(var(3), var(2)), app(var(1), var(0))))));
         let options = PrintOptions { free_variables: &["b", "a"], ..PrintOptions::default() };
-        assert_eq!(print_with(&store, term, &options), "λc d. b a (c d)");
+        assert_eq!(print_with(&store, term, options), "λc d. b a (c d)");
     }
 
     #[test]
@@ -260,7 +260,7 @@ mod printing {
         // Three free variables, only the innermost of which has a name.
         let term = store.insert_tree(&app(app(var(2), var(1)), var(0)));
         let options = PrintOptions { free_variables: &["x"], ..PrintOptions::default() };
-        assert_eq!(print_with(&store, term, &options), "a b x");
+        assert_eq!(print_with(&store, term, options), "a b x");
         assert_eq!(print(&store, term), "a b c");
 
         let reparsed = parse_open("a b c", &["a", "b", "c"]).unwrap();

@@ -44,7 +44,7 @@ fn machine_options() -> [MachineOptions; 4] {
 
 fn parse(store: &mut TermStore, source: &str) -> TermId {
     let options = named::ParseOptions { free_variables: &["p", "q"], ..Default::default() };
-    named::parse_with(source, store, &options).unwrap_or_else(|error| {
+    named::parse_with(source, store, options).unwrap_or_else(|error| {
         panic!("test term does not parse:\n{}", error.render(source));
     })
 }

@@ -34,7 +34,7 @@ pub fn format_sizes(
                     let names = free.names();
                     let options =
                         named::PrintOptions { free_variables: &names, ..Default::default() };
-                    let length = named::printed_length_with(store, term, &options, limit);
+                    let length = named::printed_length_with(store, term, options, limit);
                     (format!("{name}_bytes"), text_length_value(length))
                 }
                 Shape::DeBruijn(base) => {

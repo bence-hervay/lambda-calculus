@@ -223,7 +223,7 @@ mod tests {
                 named::ParseOptions { free_variables: &[candidate], ..Default::default() };
             let variable = store.var(Index::ZERO);
             let parses_as_itself =
-                named::parse_with(candidate, &mut store, &options) == Ok(variable);
+                named::parse_with(candidate, &mut store, options) == Ok(variable);
             assert_eq!(is_name(candidate), parses_as_itself, "{candidate:?}");
         }
     }

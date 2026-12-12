@@ -60,7 +60,7 @@ mod tests {
     /// Reads `text`, which may have free variables.
     fn parse(text: &str, store: &mut TermStore) -> TermId {
         let options = ParseOptions { base: IndexBase::Zero, free_depth: Depth::new(10) };
-        de_bruijn::parse_with(text, store, &options).unwrap()
+        de_bruijn::parse_with(text, store, options).unwrap()
     }
 
     fn reduced(text: &str) -> String {

@@ -324,7 +324,7 @@ mod tests {
         let free_variables: Vec<&str> =
             ["a", "b"].into_iter().chain(binders.iter().copied()).collect();
         let options = named::ParseOptions { free_variables: &free_variables, ..Default::default() };
-        named::parse_with(source, store, &options).unwrap_or_else(|error| {
+        named::parse_with(source, store, options).unwrap_or_else(|error| {
             panic!("test term does not parse:\n{}", error.render(source));
         })
     }

@@ -28,7 +28,7 @@ const OMEGA: &str = "((λw. w w) (λw. w w))";
 fn parse_under(store: &mut TermStore, source: &str, binders: &[&str]) -> TermId {
     let free_variables: Vec<&str> = ["a", "b"].into_iter().chain(binders.iter().copied()).collect();
     let options = named::ParseOptions { free_variables: &free_variables, ..Default::default() };
-    named::parse_with(source, store, &options).unwrap_or_else(|error| {
+    named::parse_with(source, store, options).unwrap_or_else(|error| {
         panic!("test term does not parse:\n{}", error.render(source));
     })
 }
@@ -39,7 +39,7 @@ fn parse(store: &mut TermStore, source: &str) -> TermId {
 
 fn print(store: &TermStore, term: TermId) -> String {
     let options = named::PrintOptions { free_variables: &["a", "b"], ..Default::default() };
-    named::print_with(store, term, &options)
+    named::print_with(store, term, options)
 }
 
 /// Reduces `source` and returns the run together with its result as text.
