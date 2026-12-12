@@ -969,6 +969,12 @@ mod running {
         }
         let error = parse_value::<Binary>("-1").unwrap_err();
         assert_eq!((error.expected, error.given.as_str()), ("natural number", "-1"));
+        for text in ["0", "120", "-120", "123456789012345678901234567890"] {
+            let value = parse_value::<Signed>(text).unwrap();
+            assert_eq!(print_value::<Signed>(&value), text);
+        }
+        assert_eq!(print_value::<Signed>(&Integer::from(0)), "0");
+        assert_eq!(print_value::<Binary>(&Natural::from(7_u64)), "7");
     }
 
     #[test]

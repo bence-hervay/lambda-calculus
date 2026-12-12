@@ -121,6 +121,14 @@ pub fn parse<N: Arithmetic>(source: &str) -> Result<NamedProgram<N>, ParseError>
     parser::program(source, tokens)
 }
 
+/// `value` as a program writes it: in decimal, with a minus sign if it is
+/// negative.
+#[must_use]
+pub fn print_value<N: Arithmetic>(value: &N::Value) -> String {
+    let (negative, magnitude) = N::sign_and_magnitude(value);
+    if negative { format!("-{magnitude}") } else { magnitude.to_string() }
+}
+
 /// The number `text` writes in decimal, with a minus sign if it is
 /// negative: how a number is written in a program, or given to one.
 ///

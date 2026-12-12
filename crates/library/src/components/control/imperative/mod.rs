@@ -132,6 +132,7 @@ mod compile;
 mod execute;
 mod interpret;
 mod laws;
+mod numbers;
 pub mod programs;
 mod syntax;
 #[cfg(test)]
@@ -140,8 +141,11 @@ pub mod text;
 
 pub use self::arithmetic::{Arithmetic, Decision, Operation, Operations, UnaryOperation};
 pub use self::compile::{Assignment, CompileOptions, compile, compile_with};
-pub use self::execute::{ExecuteError, ExecuteOptions, Execution, execute, execute_with};
+pub use self::execute::{
+    ExecuteError, ExecuteOptions, Execution, applied, applied_with, execute, execute_with,
+};
 pub use self::interpret::{Interpretation, OutOfSteps, ProgramMetrics, StepLimit, interpret};
+pub use self::numbers::Numbers;
 pub use self::syntax::{
     BlockIndex, Command, Expression, MAXIMUM_NESTING, Operator, Program, ProgramError, Relation,
     Test, UnaryOperator,
