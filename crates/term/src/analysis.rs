@@ -1,7 +1,8 @@
 //! Measurements of terms.
 
 use crate::store::{TermId, TermStore};
-use crate::traversal::{FoldMemo, Folded, fold};
+use crate::table::TermTable;
+use crate::traversal::{Folded, tabulate};
 
 /// Sizes of a term, both as the graph that is stored and as the tree it denotes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,11 +25,12 @@ struct Partial {
     height: u32,
 }
 
-/// Measures a term in time linear in its number of distinct nodes.
+/// Measures a term in time linear in its number of distinct nodes: one
+/// visit to each, without hashing, as [`tabulate`] describes.
 #[must_use]
 pub fn measure(store: &TermStore, term: TermId) -> Measurements {
-    let mut memo: FoldMemo<Partial> = FoldMemo::default();
-    let total = fold(store, term, &mut memo, |_, folded| match folded {
+    let mut table: TermTable<Partial> = TermTable::new();
+    let total = tabulate(store, term, &mut table, |_, folded| match folded {
         Folded::Var(_) => Partial { tree_nodes: 1, variable_occurrences: 1, height: 0 },
         Folded::Abs(body) => Partial {
             tree_nodes: body.tree_nodes.saturating_add(1),
@@ -44,7 +46,7 @@ pub fn measure(store: &TermStore, term: TermId) -> Measurements {
         },
     });
     Measurements {
-        distinct_nodes: memo.len(),
+        distinct_nodes: table.len(),
         tree_nodes: total.tree_nodes,
         variable_occurrences: total.variable_occurrences,
         height: total.height,

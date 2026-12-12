@@ -178,12 +178,7 @@ next
             assert_eq!(last.line().get(), 49_999 * 5 + 1);
             assert_eq!(last.whole().span().text(&source), last.whole().text);
         };
-        std::thread::Builder::new()
-            .stack_size(128 * 1024)
-            .spawn(test)
-            .expect("thread spawns")
-            .join()
-            .expect("the test passes on a small stack");
+        lambda_term::testing::with_small_stack(test);
     }
 }
 

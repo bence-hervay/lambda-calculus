@@ -25,7 +25,7 @@ pub mod operations;
 pub mod option;
 pub mod store;
 pub mod table;
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod traversal;
 pub mod tree;

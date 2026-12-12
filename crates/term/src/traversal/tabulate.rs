@@ -127,6 +127,7 @@ mod tests {
     use super::super::fold::{FoldMemo, fold};
     use super::*;
     use crate::binding::Index;
+    use crate::testing::with_small_stack;
 
     /// The number of leaves of the tree a node stands for.
     fn leaves(folded: Folded<u64>) -> u64 {
@@ -281,17 +282,6 @@ mod tests {
                 assert_eq!(table.get(*term), Some(value));
             }
         }
-    }
-
-    /// Runs `test` on a thread whose stack is far too small for recursion in
-    /// proportion to a deep term.
-    fn with_small_stack(test: impl FnOnce() + Send + 'static) {
-        std::thread::Builder::new()
-            .stack_size(128 * 1024)
-            .spawn(test)
-            .expect("thread spawns")
-            .join()
-            .expect("the test passes on a small stack");
     }
 
     #[test]
