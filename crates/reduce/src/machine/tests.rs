@@ -376,6 +376,53 @@ mod memory {
         assert!(metrics.peak_heap_objects < 256, "garbage must be reclaimed: {metrics:?}");
     }
 
+    /// The flipping loop in a program that also holds a table of `entries`
+    /// closed terms, each different from the others, which the loop does
+    /// not use: its result picks between the identity and something made
+    /// from the table at the end.
+    fn loop_beside_a_table(iterations: u32, entries: u32) -> String {
+        let mut table = String::from("λc n. ");
+        for entry in 0..entries {
+            table.push_str(&format!("c {} (", church(entry)));
+        }
+        table.push('n');
+        table.push_str(&")".repeat(entries as usize));
+        format!("(λt. {} {IDENTITY} (t {IDENTITY} t)) ({table})", flipping_loop(iterations))
+    }
+
+    #[test]
+    fn a_collection_costs_what_can_still_run_and_not_what_the_program_holds() {
+        let config = MachineConfig {
+            share_closed_subterms: true,
+            collection: CollectionPolicy { minimum_objects: 64, growth_factor: 2 },
+        };
+        // What the collections of a run looked at, the collections, and the
+        // size of the program.
+        let traced = |entries: u32| {
+            let mut store = TermStore::new();
+            let term = parse(&mut store, &loop_beside_a_table(2_000, entries));
+            let mut machine = Machine::new(&store, term, config);
+            assert_eq!(machine.run(&mut store, Fuel::UNLIMITED), Outcome::Finished);
+            assert_eq!(machine.result(), Some(parse(&mut store, IDENTITY)));
+            let instructions = machine.code.len();
+            let globals = machine.code.global_count();
+            (machine.tracing.visited(), machine.metrics.collections, instructions, globals)
+        };
+        let (small_visits, small_collections, small_program, small_globals) = traced(2);
+        let (large_visits, large_collections, large_program, large_globals) = traced(200);
+        assert!(large_program >= small_program + 500, "{large_program} and {small_program}");
+        assert!(large_globals >= small_globals + 198, "{large_globals} and {small_globals}");
+        assert!(small_collections > 10, "{small_collections} collections");
+        assert_eq!(large_collections, small_collections);
+
+        // Two hundred more constants in the program, and not one more
+        // instruction or global to look at: the table cannot run while the
+        // loop does.
+        assert_eq!(large_visits, small_visits);
+        // And what there is to look at is a handful of things each time.
+        assert!(small_visits < 64 * small_collections, "{small_visits} visits");
+    }
+
     /// The work a run did, which must not depend on when memory was
     /// reclaimed.
     fn work(source: &str, config: MachineConfig) -> (u64, u64, u64, u64) {

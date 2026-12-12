@@ -1,13 +1,25 @@
 //! Copying garbage collection.
 //!
-//! The collector copies everything reachable from the roots into fresh
-//! arenas and drops the old ones. Its cost is proportional to what survives,
-//! and survivors end up packed together. It follows Cheney's algorithm: the
-//! new arenas double as the queue of objects whose references still point
-//! into the old ones, so no recursion and no extra memory are needed.
+//! The collector copies everything reachable from the roots into a second
+//! set of arenas, packed together. Its cost is proportional to what
+//! survives. It follows Cheney's algorithm: the second arenas double as the
+//! queue of objects whose references still point into the first ones, so no
+//! recursion and no extra memory are needed.
+//!
+//! What becomes of the copies depends on how many there are. If at most
+//! half of the heap survived, they are moved back to the start of the
+//! arenas they came from. That is one sequential copy on top of the
+//! scattered one that found them, and it buys that the machine goes on
+//! allocating in the same memory: the second arenas need only be as large
+//! as the survivors, and nothing new is asked of the allocator once the
+//! first have reached their working size. If more survived, the two sets of
+//! arenas change places instead. Moving that much back would cost more than
+//! it saves, since the second set had to grow to nearly the size of the
+//! first in any case.
 //!
 //! Indirections do not survive a collection: a handle to an indirection is
-//! replaced by a handle to the thunk it leads to.
+//! replaced by a handle to the thunk it leads to. A thunk's normal form, if
+//! it has one, moves with it.
 //!
 //! The heap does not know what code is, only that thunks refer to it. While
 //! copying, the collector reports every piece of code a surviving thunk
@@ -15,7 +27,7 @@
 
 use super::Heap;
 use super::list::{Cell, Environment, ListId};
-use super::thunk::{Thunk, ThunkId};
+use super::thunk::{NormalForm, Thunk, ThunkId};
 use crate::machine::code::CodeId;
 
 /// A collection in progress. Hand it every root, then call
@@ -25,12 +37,22 @@ pub(crate) struct Collection<'heap> {
     heap: &'heap mut Heap,
     thunks: Vec<Thunk>,
     cells: Vec<Cell>,
+    /// Never longer than `thunks`: see [`Heap::normal_forms`].
+    normal_forms: Vec<NormalForm>,
 }
 
 impl Heap {
     /// Starts a collection.
     pub(crate) fn collect(&mut self) -> Collection<'_> {
-        Collection { heap: self, thunks: vec![Thunk::UNUSED], cells: vec![Cell::EMPTY_LIST] }
+        let mut thunks = std::mem::take(&mut self.spare_thunks);
+        let mut cells = std::mem::take(&mut self.spare_cells);
+        let mut normal_forms = std::mem::take(&mut self.spare_normal_forms);
+        thunks.clear();
+        cells.clear();
+        normal_forms.clear();
+        thunks.push(Thunk::UNUSED);
+        cells.push(Cell::EMPTY_LIST);
+        Collection { heap: self, thunks, cells, normal_forms }
     }
 }
 
@@ -73,10 +95,31 @@ impl Collection<'_> {
                 scanned_cells += 1;
             }
         }
-        self.heap.thunks = self.thunks;
-        self.heap.cells = self.cells;
+        // What is left in the heap's arenas is garbage and forwarding
+        // markers. The survivors take its place, at the positions their
+        // handles already name.
+        let survivors = self.thunks.len() + self.cells.len();
+        let before = self.heap.thunks.len() + self.heap.cells.len();
+        if survivors <= before / Self::MOVED_BACK_UP_TO_ONE_IN {
+            refill(&mut self.heap.thunks, &self.thunks);
+            refill(&mut self.heap.cells, &self.cells);
+            refill(&mut self.heap.normal_forms, &self.normal_forms);
+            self.heap.spare_thunks = self.thunks;
+            self.heap.spare_cells = self.cells;
+            self.heap.spare_normal_forms = self.normal_forms;
+        } else {
+            self.heap.spare_thunks = std::mem::replace(&mut self.heap.thunks, self.thunks);
+            self.heap.spare_cells = std::mem::replace(&mut self.heap.cells, self.cells);
+            self.heap.spare_normal_forms =
+                std::mem::replace(&mut self.heap.normal_forms, self.normal_forms);
+        }
         self.heap.objects()
     }
+
+    /// The survivors are moved back into the arenas they came from if they
+    /// are at most this fraction of what the arenas held; otherwise the
+    /// arenas they were copied into become the heap's.
+    const MOVED_BACK_UP_TO_ONE_IN: usize = 2;
 
     fn move_thunk(&mut self, thunk: ThunkId) -> ThunkId {
         // Skip to the end of any chain of indirections.
@@ -91,6 +134,13 @@ impl Collection<'_> {
                 let destination = ThunkId::new(self.thunks.len());
                 self.thunks.push(*old);
                 *old = Thunk::forward_to(destination);
+                let normal_form = self.heap.normal_forms.get(end.position()).copied();
+                if let Some(normal_form) = normal_form.filter(|known| known.is_known()) {
+                    // Thunks are copied to ever higher positions, so the
+                    // new table is still shorter than this one's place.
+                    self.normal_forms.resize(destination.position(), NormalForm::UNKNOWN);
+                    self.normal_forms.push(normal_form);
+                }
                 destination
             }
         };
@@ -113,9 +163,16 @@ impl Collection<'_> {
     }
 }
 
+/// Replaces the contents of `arena` by `survivors`, in the memory `arena`
+/// already has.
+fn refill<T: Copy>(arena: &mut Vec<T>, survivors: &[T]) {
+    arena.clear();
+    arena.extend_from_slice(survivors);
+}
+
 #[cfg(test)]
 mod tests {
-    use lambda_term::{Index, Level};
+    use lambda_term::{Depth, Index, Level, TermId};
 
     use super::*;
     use crate::machine::code::CodeId;
@@ -230,6 +287,59 @@ mod tests {
     }
 
     #[test]
+    fn a_normal_form_moves_with_its_thunk_and_with_no_other() {
+        let term = |raw: u32| TermId::from_raw(std::num::NonZeroU32::new(raw).unwrap());
+        let mut heap = Heap::new();
+        let mut thunks: Vec<ThunkId> = (0..8).map(|level| variable(&mut heap, level)).collect();
+        // Every other thunk has been read back, each to its own term.
+        for (position, &thunk) in
+            thunks.iter().enumerate().filter(|(position, _)| position % 2 == 1)
+        {
+            let position = u32::try_from(position).unwrap();
+            heap.record_normal_form(thunk, Depth::new(position), term(100 + position));
+        }
+        // An indirection hands on its target's normal form, not its own.
+        let delayed =
+            ThunkState::Delayed { code: CodeId::from_raw(5), environment: Environment::EMPTY };
+        let mut indirection = heap.allocate(delayed);
+        heap.record_normal_form(indirection, Depth::new(9), term(999));
+        heap.redirect(indirection, thunks[3]);
+
+        // Keep the last five and drop the first three, so that every
+        // survivor changes its position.
+        let mut collection = heap.collect();
+        for thunk in &mut thunks[3..] {
+            collection.thunk(thunk);
+        }
+        collection.thunk(&mut indirection);
+        assert_eq!(collection.finish(|_, _| {}), 5);
+
+        for (position, &thunk) in thunks.iter().enumerate().skip(3) {
+            let level = u32::try_from(position).unwrap();
+            assert_eq!(
+                heap.state(thunk),
+                ThunkState::Evaluated(Value::Neutral {
+                    level: Level::new(level),
+                    spine: Spine::EMPTY
+                })
+            );
+            let expected = (position % 2 == 1).then(|| (Depth::new(level), term(100 + level)));
+            assert_eq!(heap.normal_form(thunk), expected, "thunk {position}");
+        }
+        assert_eq!(indirection, thunks[3]);
+        assert!(heap.normal_forms.len() <= heap.thunks.len());
+
+        // A second collection finds them in the table the first one wrote.
+        let mut last = thunks[7];
+        let mut collection = heap.collect();
+        collection.thunk(&mut last);
+        assert_eq!(collection.finish(|_, _| {}), 1);
+        assert_eq!(heap.normal_form(last), Some((Depth::new(7), term(107))));
+        let fresh = variable(&mut heap, 0);
+        assert_eq!(heap.normal_form(fresh), None);
+    }
+
+    #[test]
     fn roots_named_while_scanning_are_kept_too() {
         let mut heap = Heap::new();
         let mut late = variable(&mut heap, 4);
@@ -262,6 +372,95 @@ mod tests {
             heap.lookup(environment, Index::new(499_999)),
             heap.lookup(environment, Index::ZERO)
         );
+    }
+
+    #[test]
+    fn the_heap_stays_in_the_memory_it_has() {
+        let mut heap = Heap::new();
+        let kept = variable(&mut heap, 7);
+        let mut environment = heap.bind(Environment::EMPTY, kept);
+        let fill = |heap: &mut Heap| {
+            for level in 0..1_000 {
+                let garbage = variable(heap, level);
+                heap.bind(Environment::EMPTY, garbage);
+            }
+        };
+        let collect = |heap: &mut Heap, environment: &mut Environment| {
+            let mut collection = heap.collect();
+            collection.environment(environment);
+            assert_eq!(collection.finish(|_, _| {}), 2);
+        };
+        // Where each arena is and how much it holds: all of it changes if
+        // anything is allocated or given back.
+        let memory = |heap: &Heap| {
+            [
+                (heap.thunks.as_ptr() as usize, heap.thunks.capacity()),
+                (heap.cells.as_ptr() as usize, heap.cells.capacity()),
+                (heap.spare_thunks.as_ptr() as usize, heap.spare_thunks.capacity()),
+                (heap.spare_cells.as_ptr() as usize, heap.spare_cells.capacity()),
+            ]
+        };
+
+        // The first round brings every arena to its working size.
+        fill(&mut heap);
+        collect(&mut heap, &mut environment);
+        let settled = memory(&heap);
+        let [thunks, cells, spare_thunks, spare_cells] = settled.map(|(_, capacity)| capacity);
+        assert!(thunks > 1_000 && cells > 1_000, "room for a round of garbage: {settled:?}");
+        // The arenas the survivors pass through are only as large as they.
+        assert!(spare_thunks < 16 && spare_cells < 16, "room for two survivors: {settled:?}");
+
+        // From then on nothing is allocated and nothing moves.
+        for _ in 0..5 {
+            fill(&mut heap);
+            assert_eq!(memory(&heap), settled);
+            collect(&mut heap, &mut environment);
+            assert_eq!(memory(&heap), settled);
+        }
+        let moved = heap.lookup(environment, Index::ZERO);
+        assert_eq!(
+            heap.state(moved),
+            ThunkState::Evaluated(Value::Neutral { level: Level::new(7), spine: Spine::EMPTY })
+        );
+    }
+
+    #[test]
+    fn survivors_that_are_most_of_the_heap_are_not_moved_back() {
+        let mut heap = Heap::new();
+        let mut environment = Environment::EMPTY;
+        for level in 0..1_000 {
+            let kept = variable(&mut heap, level);
+            environment = heap.bind(environment, kept);
+        }
+        let before = (heap.thunks.as_ptr(), heap.cells.as_ptr());
+        assert!(heap.spare_thunks.capacity() == 0 && heap.spare_cells.capacity() == 0);
+
+        let mut collection = heap.collect();
+        collection.environment(&mut environment);
+        assert_eq!(collection.finish(|_, _| {}), 2_000);
+
+        // The arenas the heap had are now the spare ones, as they were, and
+        // the heap lives in those the survivors were copied into.
+        assert_eq!((heap.spare_thunks.as_ptr(), heap.spare_cells.as_ptr()), before);
+        assert_ne!((heap.thunks.as_ptr(), heap.cells.as_ptr()), before);
+        for index in [0_u32, 1, 500, 999] {
+            let moved = heap.lookup(environment, Index::new(index));
+            let level = Level::new(999 - index);
+            assert_eq!(
+                heap.state(moved),
+                ThunkState::Evaluated(Value::Neutral { level, spine: Spine::EMPTY })
+            );
+        }
+
+        // Half of them at most are moved back: here, none of the garbage
+        // and both of the two that are kept.
+        let kept = heap.lookup(environment, Index::ZERO);
+        let mut environment = heap.bind(Environment::EMPTY, kept);
+        let home = (heap.thunks.as_ptr(), heap.cells.as_ptr());
+        let mut collection = heap.collect();
+        collection.environment(&mut environment);
+        assert_eq!(collection.finish(|_, _| {}), 2);
+        assert_eq!((heap.thunks.as_ptr(), heap.cells.as_ptr()), home);
     }
 
     #[test]

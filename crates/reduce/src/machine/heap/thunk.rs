@@ -53,19 +53,48 @@ pub(crate) enum ThunkState {
     Evaluated(Value),
 }
 
-/// A thunk in sixteen bytes.
+/// A thunk in eight bytes.
 ///
 /// `tagged` holds a three-bit tag and, above it, a code position or a level.
 /// `link` holds the environment or spine, or for an indirection the thunk it
-/// points to. The last two words cache the thunk's full normal form, once it
-/// has been read back, and the depth at which that was done.
+/// points to.
+///
+/// The full normal form of a thunk, once it has been read back, is not kept
+/// here but in a [`NormalForm`] beside the thunks. Most thunks never get
+/// one, and those that do get it at the end; while a term is evaluated,
+/// twice as many thunks then fit in the processor's cache and the collector
+/// moves half as much.
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub(super) struct Thunk {
     tagged: u32,
     link: u32,
-    normal_form: u32,
-    normal_depth: u32,
+}
+
+/// The full normal form of a thunk and the depth at which it was read back,
+/// or the fact that it has not been read back yet.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct NormalForm {
+    term: Option<TermId>,
+    depth: Depth,
+}
+
+impl NormalForm {
+    /// What a thunk has before it is read back.
+    pub(super) const UNKNOWN: Self = Self { term: None, depth: Depth::ZERO };
+
+    pub(super) const fn new(depth: Depth, term: TermId) -> Self {
+        Self { term: Some(term), depth }
+    }
+
+    /// The depth the thunk was read back at and the term that gave.
+    pub(super) fn get(self) -> Option<(Depth, TermId)> {
+        Some((self.depth, self.term?))
+    }
+
+    pub(super) const fn is_known(self) -> bool {
+        self.term.is_some()
+    }
 }
 
 /// The number of low bits of `tagged` taken by the tag.
@@ -81,12 +110,11 @@ const TAG_FORWARDED: u32 = 4;
 
 impl Thunk {
     /// Fills slot zero of the heap, which no handle refers to.
-    pub(super) const UNUSED: Self =
-        Self { tagged: TAG_FORWARDED, link: 0, normal_form: 0, normal_depth: 0 };
+    pub(super) const UNUSED: Self = Self { tagged: TAG_FORWARDED, link: 0 };
 
     pub(super) fn new(state: ThunkState) -> Self {
         let (tagged, link) = pack(state);
-        Self { tagged, link, normal_form: 0, normal_depth: 0 }
+        Self { tagged, link }
     }
 
     /// The thunk this one defers to, if it is an indirection.
@@ -96,7 +124,7 @@ impl Thunk {
 
     /// Makes this thunk defer to `target` from now on.
     pub(super) fn redirect(&mut self, target: ThunkId) {
-        *self = Self { tagged: TAG_INDIRECTION, link: target.to_raw(), ..*self };
+        *self = Self { tagged: TAG_INDIRECTION, link: target.to_raw() };
     }
 
     /// The state of a thunk that is not an indirection.
@@ -120,19 +148,9 @@ impl Thunk {
         }
     }
 
-    /// Replaces the state, keeping any cached normal form.
+    /// Replaces the state.
     pub(super) fn set_state(&mut self, state: ThunkState) {
         (self.tagged, self.link) = pack(state);
-    }
-
-    pub(super) fn normal_form(self) -> Option<(Depth, TermId)> {
-        let term = TermId::from_raw(NonZeroU32::new(self.normal_form)?);
-        Some((Depth::new(self.normal_depth), term))
-    }
-
-    pub(super) fn set_normal_form(&mut self, depth: Depth, term: TermId) {
-        self.normal_form = term.to_raw().get();
-        self.normal_depth = depth.get();
     }
 
     /// The code this thunk will run or, for a closure, can run. Neutral
@@ -165,7 +183,7 @@ impl Thunk {
 
     /// The marker the collector leaves behind after moving a thunk.
     pub(super) fn forward_to(destination: ThunkId) -> Self {
-        Self { tagged: TAG_FORWARDED, link: destination.to_raw(), normal_form: 0, normal_depth: 0 }
+        Self { tagged: TAG_FORWARDED, link: destination.to_raw() }
     }
 }
 
@@ -189,9 +207,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_thunk_is_sixteen_bytes() {
-        assert_eq!(size_of::<Thunk>(), 16);
+    fn a_thunk_and_a_normal_form_are_eight_bytes_each() {
+        assert_eq!(size_of::<Thunk>(), 8);
+        assert_eq!(size_of::<NormalForm>(), 8);
         assert_eq!(size_of::<Option<ThunkId>>(), 4);
+    }
+
+    #[test]
+    fn a_normal_form_is_unknown_until_it_is_given() {
+        assert_eq!(NormalForm::UNKNOWN.get(), None);
+        assert!(!NormalForm::UNKNOWN.is_known());
+        let term = TermId::from_raw(NonZeroU32::new(9).unwrap());
+        let known = NormalForm::new(Depth::new(4), term);
+        assert_eq!(known.get(), Some((Depth::new(4), term)));
+        assert!(known.is_known());
+        // Depth zero is a depth like any other, not the mark of "unknown".
+        let at_the_root = NormalForm::new(Depth::ZERO, term);
+        assert_eq!(at_the_root.get(), Some((Depth::ZERO, term)));
+        assert_ne!(at_the_root, NormalForm::UNKNOWN);
     }
 
     #[test]
@@ -209,33 +242,16 @@ mod tests {
             let thunk = Thunk::new(state);
             assert_eq!(thunk.state(), state);
             assert_eq!(thunk.forwarded(), None);
-            assert_eq!(thunk.normal_form(), None);
         }
     }
 
     #[test]
-    fn updating_the_state_keeps_the_cached_normal_form() {
-        let term = TermId::from_raw(NonZeroU32::new(9).unwrap());
-        let mut thunk = Thunk::new(ThunkState::Delayed {
-            code: CodeId::from_raw(3),
-            environment: Environment::EMPTY,
-        });
-        thunk.set_normal_form(Depth::new(4), term);
-        let value = Value::Neutral { level: Level::new(1), spine: Spine::EMPTY };
-        thunk.set_state(ThunkState::Evaluated(value));
-        assert_eq!(thunk.state(), ThunkState::Evaluated(value));
-        assert_eq!(thunk.normal_form(), Some((Depth::new(4), term)));
-    }
-
-    #[test]
-    fn an_indirection_remembers_its_target_and_nothing_else_changes() {
-        let term = TermId::from_raw(NonZeroU32::new(9).unwrap());
+    fn an_indirection_remembers_its_target_and_nothing_else() {
         let mut thunk = Thunk::new(ThunkState::Delayed {
             code: CodeId::from_raw(3),
             environment: Environment::EMPTY,
         });
         assert_eq!(thunk.indirection(), None);
-        thunk.set_normal_form(Depth::new(1), term);
         thunk.redirect(ThunkId::new(12));
         assert_eq!(thunk.indirection(), Some(ThunkId::new(12)));
         assert_eq!(thunk.forwarded(), None);

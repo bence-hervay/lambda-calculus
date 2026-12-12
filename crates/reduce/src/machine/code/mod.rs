@@ -8,6 +8,22 @@ use lambda_term::TermId;
 pub(crate) use self::compile::compile;
 pub(crate) use self::instruction::{CodeId, GlobalId, Instruction};
 
+/// What a global is to the collector, which decides how it is kept alive.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum GlobalKind {
+    /// A closed abstraction whose code reaches no shared computation. Its
+    /// thunk holds on to nothing, so it is kept for as long as the machine
+    /// runs, and no code is followed to find out whether it is mentioned.
+    PlainConstant,
+    /// A closed abstraction whose code can reach a shared computation. It
+    /// is kept while code that can still run mentions it, and its own code
+    /// is then followed in turn.
+    ConstantReachingComputation,
+    /// A closed application: a computation that runs at most once. It is
+    /// kept while code that can still run mentions it.
+    SharedComputation,
+}
+
 /// A compiled term.
 ///
 /// Every instruction remembers the subterm it was compiled from, so a machine
@@ -19,6 +35,8 @@ pub(crate) struct Code {
     sources: Vec<TermId>,
     /// The code of each closed subterm that exists once for the whole program.
     globals: Vec<CodeId>,
+    /// What each of them is to the collector.
+    global_kinds: Vec<GlobalKind>,
     /// For each instruction, whether running it can ever reach a shared
     /// computation: a global that is not simply a closed abstraction.
     reaches_computation: Vec<bool>,
@@ -48,10 +66,9 @@ impl Code {
         self.instructions.len()
     }
 
-    /// Whether a global is a computation, to be run at most once, as opposed
-    /// to a closed abstraction, which is a constant.
-    pub(crate) fn is_computation(&self, global: GlobalId) -> bool {
-        !matches!(self.instruction(self.global_body(global)), Instruction::ClosedAbstraction { .. })
+    /// What a global is to the collector.
+    pub(crate) fn global_kind(&self, global: GlobalId) -> GlobalKind {
+        self.global_kinds[global.position()]
     }
 
     /// Whether running `code` can ever reach a shared computation. The
@@ -62,8 +79,10 @@ impl Code {
 
     fn emit(&mut self, instruction: Instruction, source: TermId) -> CodeId {
         let reaches = |code: CodeId| self.reaches_computation[code.position()];
-        let reaches_global =
-            |global: GlobalId| self.is_computation(global) || reaches(self.global_body(global));
+        let reaches_global = |global: GlobalId| match self.global_kind(global) {
+            GlobalKind::PlainConstant => false,
+            GlobalKind::ConstantReachingComputation | GlobalKind::SharedComputation => true,
+        };
         let reaches_computation = match instruction {
             Instruction::Variable(_) => false,
             Instruction::Global(global) => reaches_global(global),
@@ -85,8 +104,22 @@ impl Code {
     }
 
     fn declare_global(&mut self, body: CodeId) -> GlobalId {
+        let kind = match self.instruction(body) {
+            Instruction::ClosedAbstraction { .. } if self.reaches_computation(body) => {
+                GlobalKind::ConstantReachingComputation
+            }
+            Instruction::ClosedAbstraction { .. } => GlobalKind::PlainConstant,
+            Instruction::Variable(_)
+            | Instruction::Global(_)
+            | Instruction::Abstraction { .. }
+            | Instruction::Apply { .. }
+            | Instruction::ApplyVariable { .. }
+            | Instruction::ApplyGlobal { .. }
+            | Instruction::ApplyAbstraction { .. } => GlobalKind::SharedComputation,
+        };
         let global = GlobalId::new(self.globals.len());
         self.globals.push(body);
+        self.global_kinds.push(kind);
         global
     }
 }

@@ -208,7 +208,11 @@ impl Machine {
     /// This is what keeps the stack flat across tail calls: without it, a
     /// loop that selects its continuation through a thunk would push one
     /// update per iteration.
-    #[inline]
+    ///
+    /// Always inlined: left to itself the compiler keeps this as a function
+    /// that the two hottest instructions call, and the benchmarks that
+    /// compute run 4 to 12% longer for it.
+    #[inline(always)]
     fn enter(&mut self, thunk: ThunkId) -> ThunkState {
         let thunk = self.heap.resolve(thunk);
         let state = self.heap.state(thunk);
@@ -249,6 +253,7 @@ impl Machine {
         };
         let thunk = self.heap.allocate(state);
         self.globals[global.position()] = Some(thunk);
+        self.created_globals.push(global);
         thunk
     }
 

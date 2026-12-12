@@ -50,7 +50,8 @@ mod tests;
 use lambda_term::operations::Shifter;
 use lambda_term::{Depth, TermId, TermStore};
 
-use self::code::{Code, CodeId};
+use self::code::{Code, CodeId, GlobalId};
+use self::collection::Tracing;
 pub use self::config::{CollectionPolicy, MachineConfig};
 use self::frame::Frame;
 use self::heap::{Environment, Heap, Spine, ThunkId, ThunkState, Value};
@@ -83,6 +84,11 @@ pub struct Machine {
     depth: Depth,
     /// The thunk of each shared closed subterm, once it has been referenced.
     globals: Vec<Option<ThunkId>>,
+    /// The shared closed subterms that have a thunk, in no particular
+    /// order: what a collection has to go through, instead of all there are.
+    created_globals: Vec<GlobalId>,
+    /// What the collector's tracing of globals keeps between collections.
+    tracing: Tracing,
     shifter: Shifter,
     config: MachineConfig,
     /// The heap size at which the next collection happens.
@@ -127,6 +133,8 @@ impl Machine {
         }
         Self {
             globals: vec![None; code.global_count()],
+            created_globals: Vec::new(),
+            tracing: Tracing::default(),
             code,
             heap,
             stack: Vec::new(),

@@ -3,6 +3,10 @@
 //! Both kinds of object have a fixed size and live in their own arena,
 //! addressed by 32-bit handles. Nothing here is aware of what the machine is
 //! doing; the heap only allocates, reads, writes and collects.
+//!
+//! The normal forms of thunks that have been read back are kept in a third
+//! arena, beside the thunks they belong to, which is only as long as the
+//! last thunk that has one.
 
 mod collect;
 mod list;
@@ -13,13 +17,27 @@ use lambda_term::{Depth, Index, TermId};
 pub(crate) use self::collect::Collection;
 use self::list::{Cell, ListId};
 pub(crate) use self::list::{Environment, Spine};
-use self::thunk::Thunk;
+use self::thunk::{NormalForm, Thunk};
 pub(crate) use self::thunk::{TAG_BITS, ThunkId, ThunkState, Value};
 
 /// The heap of a machine.
 pub(crate) struct Heap {
     thunks: Vec<Thunk>,
     cells: Vec<Cell>,
+    /// The normal form of the thunk at the same position in `thunks`, for
+    /// the thunks that have one. Shorter than `thunks` as a rule, and empty
+    /// until the first thunk has been read back: a thunk past the end has
+    /// no normal form yet.
+    normal_forms: Vec<NormalForm>,
+    /// The arenas a collection copies the survivors into, kept from one
+    /// collection to the next. While no more than half of the heap
+    /// survives, the survivors are moved back afterwards and these stay as
+    /// small as the most that ever survived: the machine goes on allocating
+    /// in the memory it was already using, and once it has reached its
+    /// working size it stops asking the allocator for any.
+    spare_thunks: Vec<Thunk>,
+    spare_cells: Vec<Cell>,
+    spare_normal_forms: Vec<NormalForm>,
 }
 
 /// The size of a heap at some moment, to return to later.
@@ -31,7 +49,14 @@ pub(crate) struct HeapMark {
 
 impl Heap {
     pub(crate) fn new() -> Self {
-        Self { thunks: vec![Thunk::UNUSED], cells: vec![Cell::EMPTY_LIST] }
+        Self {
+            thunks: vec![Thunk::UNUSED],
+            cells: vec![Cell::EMPTY_LIST],
+            normal_forms: Vec::new(),
+            spare_thunks: Vec::new(),
+            spare_cells: Vec::new(),
+            spare_normal_forms: Vec::new(),
+        }
     }
 
     /// The number of objects allocated and not yet reclaimed.
@@ -90,12 +115,16 @@ impl Heap {
     /// The full normal form of a resolved thunk and the depth it was read
     /// back at, if that has happened.
     pub(crate) fn normal_form(&self, thunk: ThunkId) -> Option<(Depth, TermId)> {
-        self.thunks[thunk.position()].normal_form()
+        self.normal_forms.get(thunk.position()).copied().and_then(NormalForm::get)
     }
 
     /// Caches the full normal form of a resolved thunk.
     pub(crate) fn record_normal_form(&mut self, thunk: ThunkId, depth: Depth, term: TermId) {
-        self.thunks[thunk.position()].set_normal_form(depth, term);
+        let position = thunk.position();
+        if self.normal_forms.len() <= position {
+            self.normal_forms.resize(position + 1, NormalForm::UNKNOWN);
+        }
+        self.normal_forms[position] = NormalForm::new(depth, term);
     }
 
     /// The environment that binds one more variable, innermost, to `thunk`.
@@ -140,6 +169,8 @@ impl Heap {
     pub(crate) fn release(&mut self, mark: HeapMark) {
         self.thunks.truncate(mark.thunks);
         self.cells.truncate(mark.cells);
+        // A later thunk at the same position must not inherit a normal form.
+        self.normal_forms.truncate(mark.thunks);
     }
 
     fn prepend(&mut self, list: ListId, thunk: ThunkId) -> ListId {
@@ -233,6 +264,49 @@ mod tests {
         heap.update(third, value);
         let resolved = heap.resolve(first);
         assert_eq!(heap.state(resolved), ThunkState::Evaluated(value));
+    }
+
+    #[test]
+    fn a_normal_form_belongs_to_the_thunk_it_was_recorded_for() {
+        let term = |raw: u32| TermId::from_raw(std::num::NonZeroU32::new(raw).unwrap());
+        let mut heap = Heap::new();
+        let thunks: Vec<ThunkId> = (0..6).map(|level| variable(&mut heap, level)).collect();
+        assert!(thunks.iter().all(|&thunk| heap.normal_form(thunk).is_none()));
+
+        heap.record_normal_form(thunks[3], Depth::new(2), term(40));
+        heap.record_normal_form(thunks[1], Depth::ZERO, term(41));
+        assert_eq!(heap.normal_form(thunks[3]), Some((Depth::new(2), term(40))));
+        assert_eq!(heap.normal_form(thunks[1]), Some((Depth::ZERO, term(41))));
+        for other in [0, 2, 4, 5] {
+            assert_eq!(heap.normal_form(thunks[other]), None, "thunk {other}");
+        }
+        // The table ends at the last thunk that has a normal form.
+        assert_eq!(heap.normal_forms.len(), thunks[3].position() + 1);
+
+        // A new value for the thunk leaves its normal form alone; a second
+        // reading replaces it.
+        let value = Value::Closure { body: CodeId::from_raw(8), environment: Environment::EMPTY };
+        heap.update(thunks[3], value);
+        assert_eq!(heap.normal_form(thunks[3]), Some((Depth::new(2), term(40))));
+        heap.record_normal_form(thunks[3], Depth::new(5), term(42));
+        assert_eq!(heap.normal_form(thunks[3]), Some((Depth::new(5), term(42))));
+    }
+
+    #[test]
+    fn a_thunk_allocated_after_a_release_has_no_normal_form() {
+        let term = TermId::from_raw(std::num::NonZeroU32::new(9).unwrap());
+        let mut heap = Heap::new();
+        let kept = variable(&mut heap, 0);
+        heap.record_normal_form(kept, Depth::new(1), term);
+        let mark = heap.mark();
+        let temporary = variable(&mut heap, 1);
+        heap.record_normal_form(temporary, Depth::new(1), term);
+        heap.release(mark);
+
+        let reused = variable(&mut heap, 2);
+        assert_eq!(reused, temporary, "the position is used again");
+        assert_eq!(heap.normal_form(reused), None);
+        assert_eq!(heap.normal_form(kept), Some((Depth::new(1), term)));
     }
 
     #[test]
