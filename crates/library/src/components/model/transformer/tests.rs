@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 use super::{
     Block, BlockWeights, DEMONSTRATION_SCALE, Demonstration, DemonstrationModel, FeedForward,
-    FeedForwardWeights, Selecting, Transformer, Weights,
+    FeedForwardWeights, SelectionRule, Transformer, Weights,
 };
 use crate::components::model::attention::HeadWeights;
 use crate::components::model::layer::tests::{integers, tokens};
@@ -33,7 +33,7 @@ fn demonstrated(
     library: &mut Library,
     transformers: super::Transformers,
     demonstration: Demonstration,
-    rule: Selecting,
+    rule: SelectionRule,
 ) -> Specified<Function<Vector<Binary, 4>, Vector<Binary, 4>>> {
     let store = library.store_mut();
     transformers
@@ -47,7 +47,7 @@ fn demonstrated(
 fn assert_does_its_task(demonstration: Demonstration) {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let weights = demonstration.weights();
-    for rule in Selecting::ALL {
+    for rule in SelectionRule::ALL {
         let model = demonstrated(&mut library, components.model.transformer, demonstration, rule);
         for input in Demonstration::inputs() {
             let expected = demonstration.task(&input);
@@ -86,7 +86,7 @@ fn a_model_with_its_weights_is_one_closed_term_and_links_to_a_pure_one() {
         &mut library,
         components.model.transformer,
         Demonstration::Reversal,
-        Selecting::Hard,
+        SelectionRule::Hard,
     );
     let linked = library.link(model.term().term());
     let store = library.store_mut();
@@ -271,7 +271,7 @@ proptest! {
             ],
             unembedding: integers(unembedding),
         };
-        for rule in Selecting::ALL {
+        for rule in SelectionRule::ALL {
             let store = library.store_mut();
             let chosen = components
                 .model
@@ -308,7 +308,7 @@ fn the_parts_are_measured_on_models_of_one_block_only() {
     let _ = super::PassCosts::measure::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>(
         &mut library,
         &components,
-        Selecting::Hard,
+        SelectionRule::Hard,
         &weights,
         &tokens([0, 1, 2, 3]),
         FUEL,

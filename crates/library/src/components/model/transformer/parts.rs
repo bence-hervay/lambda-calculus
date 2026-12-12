@@ -7,7 +7,7 @@ use lambda_term::TermId;
 use lambda_term::option::named_option;
 
 use super::demonstration::{DEMONSTRATION_SCALE, Demonstration};
-use super::native::Selecting;
+use super::native::SelectionRule;
 use super::weights::Weights;
 use crate::components::Components;
 use crate::cost::{CostError, MeasureOptions, measure_with};
@@ -174,7 +174,7 @@ impl PassCosts {
     >(
         library: &mut Library,
         components: &Components,
-        rule: Selecting,
+        rule: SelectionRule,
         weights: &Weights<V, T, D, K, H>,
         tokens: &[Natural; T],
         fuel: Fuel,
@@ -247,7 +247,7 @@ impl PassCosts {
         Self::measure::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>(
             &mut library,
             &components,
-            Selecting::Hard,
+            SelectionRule::Hard,
             &weights,
             &tokens,
             Fuel::steps(10_000_000),
@@ -266,7 +266,7 @@ impl PassCosts {
     >(
         library: &mut Library,
         components: &Components,
-        rule: Selecting,
+        rule: SelectionRule,
         weights: &Weights<V, T, D, K, H>,
         tokens: &[Natural; T],
         given: Option<Stage>,
@@ -276,8 +276,8 @@ impl PassCosts {
         let block = &weights.blocks[0];
         let scale = S as u64;
         let select = match rule {
-            Selecting::Hard => heads.select_hard::<S, T, D>(),
-            Selecting::Normalised => heads.select_normalised::<S, T, D>(),
+            SelectionRule::Hard => heads.select_hard::<S, T, D>(),
+            SelectionRule::Normalised => heads.select_normalised::<S, T, D>(),
         };
         let store = library.store_mut();
         let embedded = layers

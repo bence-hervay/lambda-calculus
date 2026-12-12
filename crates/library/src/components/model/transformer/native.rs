@@ -77,7 +77,7 @@ pub(crate) fn forward<
 
 /// Which rule of selection a model's heads use.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Selecting {
+pub enum SelectionRule {
     /// The value of the position with the greatest score, the first of
     /// several: [`select_hard`](crate::Attention::select_hard).
     Hard,
@@ -87,7 +87,7 @@ pub enum Selecting {
 }
 
 named_option! {
-    Selecting: "rule of selection" {
+    SelectionRule: "rule of selection" {
         Hard => "hard",
         Normalised => "normalised",
     }
@@ -108,7 +108,11 @@ impl<const V: usize, const T: usize, const D: usize, const K: usize, const H: us
     /// Panics if there are no positions (`T = 0`) and the model has
     /// blocks: a head needs at least one position to select from.
     #[must_use]
-    pub fn forward<const S: usize>(&self, rule: Selecting, tokens: &[Natural; T]) -> [Natural; T] {
+    pub fn forward<const S: usize>(
+        &self,
+        rule: SelectionRule,
+        tokens: &[Natural; T],
+    ) -> [Natural; T] {
         let scale = S as u64;
         forward(&self::rule(rule, scale), scale, self, tokens)
             .unwrap_or_else(|_| unreachable!("the native rules do not overflow"))
@@ -117,11 +121,14 @@ impl<const V: usize, const T: usize, const D: usize, const K: usize, const H: us
 
 /// One of the rules of the [attention group](crate::Attention), as a
 /// native function.
-pub(super) fn rule<const T: usize, const D: usize>(rule: Selecting, scale: u64) -> impl Rule<T, D> {
+pub(super) fn rule<const T: usize, const D: usize>(
+    rule: SelectionRule,
+    scale: u64,
+) -> impl Rule<T, D> {
     move |scores: &[Integer; T], values: &Sequence<T, D>| {
         Ok(match rule {
-            Selecting::Hard => select_hard(scores, values),
-            Selecting::Normalised => select_normalised(scale, scores, values),
+            SelectionRule::Hard => select_hard(scores, values),
+            SelectionRule::Normalised => select_normalised(scale, scores, values),
         })
     }
 }

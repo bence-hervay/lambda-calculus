@@ -148,7 +148,7 @@ pub use self::model::ModelFamily;
 pub use self::model::attention::{Attention, Head, HeadWeights, Selection};
 pub use self::model::layer::Layers;
 pub use self::model::transformer::{
-    Block, BlockWeights, FeedForward, FeedForwardWeights, Selecting, Transformer, Transformers,
+    Block, BlockWeights, FeedForward, FeedForwardWeights, SelectionRule, Transformer, Transformers,
     Weights,
 };
 pub use self::natural::NaturalFamily;

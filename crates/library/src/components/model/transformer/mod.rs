@@ -80,7 +80,7 @@ pub use self::demonstration::{
     DEMONSTRATION_SCALE, Demonstration, DemonstrationModel, DemonstrationWeights, indirection,
     reversal,
 };
-pub use self::native::Selecting;
+pub use self::native::SelectionRule;
 pub use self::parts::{Part, PartCost, PassCosts};
 pub use self::weights::{
     Block, BlockWeights, FeedForward, FeedForwardWeights, Transformer, Weights,
@@ -155,7 +155,7 @@ component_group! {
     forward_hard[S = 4, V = 3, T = 2, D = 2, K = 1, H = 2] = "model_forward_hard":
         Function3<Church, Transformer<S, V, T, D, K, H>, Vector<Binary, T>, Vector<Binary, T>>
         => ternary(|scale: u64, weights: Weights<V, T, D, K, H>, tokens: [Natural; T]| {
-            native::forward(&native::rule(Selecting::Hard, scale), scale, &weights, &tokens)
+            native::forward(&native::rule(SelectionRule::Hard, scale), scale, &weights, &tokens)
         });
 
     /// `model_forward_normalised s weights tokens`: the model with the
@@ -163,7 +163,7 @@ component_group! {
     forward_normalised[S = 4, V = 3, T = 2, D = 2, K = 1, H = 2] = "model_forward_normalised":
         Function3<Church, Transformer<S, V, T, D, K, H>, Vector<Binary, T>, Vector<Binary, T>>
         => ternary(|scale: u64, weights: Weights<V, T, D, K, H>, tokens: [Natural; T]| {
-            native::forward(&native::rule(Selecting::Normalised, scale), scale, &weights, &tokens)
+            native::forward(&native::rule(SelectionRule::Normalised, scale), scale, &weights, &tokens)
         });
 }
 
@@ -181,13 +181,13 @@ impl Transformers {
         const H: usize,
     >(
         self,
-        rule: Selecting,
+        rule: SelectionRule,
     ) -> Specified<
         Function3<Church, Transformer<S, V, T, D, K, H>, Vector<Binary, T>, Vector<Binary, T>>,
     > {
         match rule {
-            Selecting::Hard => self.forward_hard(),
-            Selecting::Normalised => self.forward_normalised(),
+            SelectionRule::Hard => self.forward_hard(),
+            SelectionRule::Normalised => self.forward_normalised(),
         }
     }
 }

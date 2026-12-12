@@ -30,12 +30,12 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use lambda_library::components::model::transformer::{DEMONSTRATION_SCALE, Demonstration};
-use lambda_library::{Binary, Natural, Selecting, StandardLibrary, TermSize, Typed, Vector};
+use lambda_library::{Binary, Natural, SelectionRule, StandardLibrary, TermSize, Typed, Vector};
 use lambda_syntax::blc::{self, BitLimit};
 
 /// What the command line asked for.
 struct Request {
-    rule: Selecting,
+    rule: SelectionRule,
     demonstration: Demonstration,
     tokens: Option<[Natural; 4]>,
 }
@@ -43,7 +43,7 @@ struct Request {
 /// Reads the command line: `[--rule RULE] DEMONSTRATION [T0 T1 T2 T3]`.
 fn request(mut arguments: impl Iterator<Item = String>) -> Result<Request, String> {
     let mut first = arguments.next();
-    let mut rule = Selecting::Hard;
+    let mut rule = SelectionRule::Hard;
     if first.as_deref() == Some("--rule") {
         let name = arguments.next().ok_or("`--rule` needs a rule: hard or normalised")?;
         rule = name.parse().map_err(|error| format!("{error}"))?;

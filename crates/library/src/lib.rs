@@ -85,7 +85,7 @@ pub use components::{
     Optionals, Pairs, Recursion, RecursionFamily, StandardLibrary, Tuples,
 };
 pub use components::{
-    Block, BlockWeights, FeedForward, FeedForwardWeights, Selecting, Transformer, Transformers,
+    Block, BlockWeights, FeedForward, FeedForwardWeights, SelectionRule, Transformer, Transformers,
     Weights,
 };
 pub use components::{ControlFamily, Forces, Loops};
