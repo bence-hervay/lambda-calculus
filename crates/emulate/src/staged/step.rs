@@ -7,6 +7,8 @@ use lambda_term::option::named_option;
 /// natively where the component has no term yet.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Step {
+    /// A text to its tokens, by the library's tokenizer.
+    TokenEncode,
     /// A library model's embedding: tokens to rows.
     Embed,
     /// A library model's block: attention and feed-forward layer.
@@ -19,31 +21,41 @@ pub enum Step {
     Normalisation,
     /// An exact product of a weight matrix and a vector.
     WeightProduct,
+    /// A product of a weight matrix and a vector of floats, every dot
+    /// product a loop from +0 in index order.
+    FloatWeightProduct,
     /// Exact products rescaled: by a row's multiplier, or by the softmax's
     /// reciprocal.
     Rescale,
     /// The rotary turn of queries and keys.
     Rotation,
-    /// The exact scores of a head: its cached keys times its query.
+    /// The scores of a head: its cached keys times its query, exactly in
+    /// integers and as a loop of floats.
     Scores,
-    /// A head's powers from its scores, and the reciprocal of their sum.
+    /// A head's weights from its scores: in integers its powers and the
+    /// reciprocal of their sum, in floats the scores scaled and their
+    /// softmax.
     Softmax,
-    /// The exact sum of a head's values weighted by its powers.
+    /// The sum of a head's values weighted by its powers or its weights.
     WeightedValues,
     /// An addition to the residual stream.
     Residual,
-    /// The gate function by its table, times the up projection.
+    /// The gate function, times the up projection.
     GatedUnit,
+    /// A token to its bytes, by the library's tokenizer.
+    TokenDecode,
 }
 
 named_option! {
     Step: "step" {
+        TokenEncode => "token-encode",
         Embed => "embed",
         Block => "block",
         Unembed => "unembed",
         Embedding => "embedding",
         Normalisation => "normalisation",
         WeightProduct => "weight-product",
+        FloatWeightProduct => "float-weight-product",
         Rescale => "rescale",
         Rotation => "rotation",
         Scores => "scores",
@@ -51,6 +63,7 @@ named_option! {
         WeightedValues => "weighted-values",
         Residual => "residual",
         GatedUnit => "gated-unit",
+        TokenDecode => "token-decode",
     }
 }
 
@@ -60,12 +73,15 @@ impl Step {
     #[must_use]
     pub const fn has_term(self) -> bool {
         match self {
-            Self::Embed
+            Self::TokenEncode
+            | Self::Embed
             | Self::Block
             | Self::Unembed
             | Self::WeightProduct
+            | Self::FloatWeightProduct
             | Self::Scores
-            | Self::WeightedValues => true,
+            | Self::WeightedValues
+            | Self::TokenDecode => true,
             Self::Embedding
             | Self::Normalisation
             | Self::Rescale

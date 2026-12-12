@@ -1,20 +1,25 @@
 //! Staged runs against the whole term and the native passes: the library's
-//! transformers under every policy, a disagreement stopping a run, and
-//! the integer pass with its products reduced.
+//! transformers under every policy, a disagreement stopping a run, the
+//! integer and the float pass with their products reduced, and llama2.c's
+//! text through the library's tokenizer as terms.
 
 use std::rc::Rc;
 
 use lambda_library::components::model::transformer::{
     DEMONSTRATION_SCALE, DENSE_BITS, dense_tokens, dense_weights, indirection, period, reversal,
 };
+use lambda_library::components::text::token::specification::DecodeError;
+use lambda_library::cost::NodeLimit;
 use lambda_library::cost::law::{Pattern, Seed};
 use lambda_library::{Natural, SelectionRule, Specified, StandardLibrary};
 use lambda_reduce::Fuel;
 
 use super::*;
+use crate::float::FloatForward;
 use crate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
+use crate::llama2c::{self, BEGINNING, EncodeOptions};
 use crate::model::TokenId;
-use crate::testing::random_model;
+use crate::testing::{TEXTS, pieces, random_model};
 
 const POLICIES: [Policy; 4] =
     [Policy::Compare, Policy::Sample { one_in: 2 }, Policy::Lambda, Policy::Native];
@@ -166,32 +171,111 @@ fn the_integer_pass_with_its_products_reduced_is_the_native_pass() {
     for policy in [Policy::Compare, Policy::Lambda] {
         let mut runner = runner(policy);
         let mut forward = IntegerForward::new(&model);
-        let mut steps = TermSteps::new(&mut runner, library.store_mut(), &components);
+        let mut steps = IntegerTermSteps::new(&mut runner, library.store_mut(), &components);
         for (token, expected) in tokens.iter().zip(&expected) {
             let logits = forward.step_with(*token, &mut steps).expect("agreeing steps");
             assert_eq!(logits, expected.as_slice(), "{policy}");
         }
-        let shapes = steps.shapes().clone();
         let report = runner.take_report();
         for step in Step::ALL {
             let kind = report.get(step);
             match step {
-                Step::Embed | Step::Block | Step::Unembed => assert_eq!(kind.steps, 0),
                 Step::WeightProduct | Step::Scores | Step::WeightedValues => {
                     assert_eq!(kind.reduced, kind.steps, "{step}");
                     let compared = if policy == Policy::Compare { kind.steps } else { 0 };
                     assert_eq!(kind.compared, compared, "{step}");
                     assert!(kind.products > 0 && kind.beta_steps > 0, "{step}");
                 }
-                _ => assert!(kind.steps > 0 && kind.reduced == 0, "{step}"),
+                Step::Embedding
+                | Step::Normalisation
+                | Step::Rescale
+                | Step::Rotation
+                | Step::Softmax
+                | Step::Residual
+                | Step::GatedUnit => assert!(kind.steps > 0 && kind.reduced == 0, "{step}"),
+                _ => assert_eq!(kind.steps, 0, "{step}"),
             }
         }
         // Per token: seven weight matrices a layer of two, and the classifier.
         assert_eq!(report.get(Step::WeightProduct).steps, 3 * (2 * 7 + 1));
-        let classifier = shapes[&(Step::WeightProduct, 20, 16)];
-        assert_eq!(classifier.reduced, 3);
+        let classifier = ProductShape { rows: 20, columns: 16 };
+        assert_eq!(report.shapes()[&(Step::WeightProduct, classifier)].reduced, 3);
+        let shapes: u64 = report.shapes().values().map(|cost| cost.beta_steps).sum();
+        let kinds = [Step::WeightProduct, Step::Scores, Step::WeightedValues];
+        assert_eq!(shapes, kinds.iter().map(|&step| report.get(step).beta_steps).sum());
         assert!(report.to_string().contains("| softmax | 24 | native only: no term yet"));
     }
+}
+
+#[test]
+fn the_float_pass_with_its_products_reduced_is_the_native_pass_bit_for_bit() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let model = random_model(5);
+    let tokens = [3, 11].map(TokenId::new);
+    let mut native = FloatForward::new(&model);
+    let expected: Vec<Vec<u32>> = tokens
+        .iter()
+        .map(|&token| native.step(token).expect("in range").iter().map(|x| x.to_bits()).collect())
+        .collect();
+    for (policy, positions) in [(Policy::Compare, 2), (Policy::Lambda, 1)] {
+        let mut runner = runner(policy);
+        let mut forward = FloatForward::new(&model);
+        let mut steps = FloatTermSteps::new(&mut runner, library.store_mut(), &components);
+        for (token, expected) in tokens.iter().zip(&expected).take(positions) {
+            let logits = forward.step_with(*token, &mut steps).expect("agreeing steps");
+            let logits: Vec<u32> = logits.iter().map(|x| x.to_bits()).collect();
+            assert_eq!(&logits, expected, "{policy}");
+        }
+        let report = runner.take_report();
+        let positions = positions as u64;
+        assert_eq!(report.get(Step::FloatWeightProduct).reduced, positions * (2 * 7 + 1));
+        // Every head of every layer at every position, over one position
+        // and then two.
+        let heads = 2 * 4 * if positions == 2 { 2 } else { 1 };
+        assert_eq!(report.get(Step::Scores).reduced, heads);
+        assert_eq!(report.get(Step::WeightedValues).reduced, heads);
+        assert_eq!(report.get(Step::Softmax).reduced, 0);
+        assert!(report.get(Step::Softmax).steps > 0);
+    }
+}
+
+#[test]
+fn the_token_steps_give_what_llama2c_gives() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let store = library.store_mut();
+    let vocabulary = Rc::new(llama2c::vocabulary(&pieces(&TEXTS)).expect("a vocabulary"));
+    let steps = TokenSteps::new(&vocabulary, store, &components, NodeLimit::DEFAULT)
+        .expect("a small vocabulary");
+    let mut runner = runner(Policy::Compare);
+    let options = [EncodeOptions::PROMPT, EncodeOptions { beginning: true, end: true }];
+    for text in ["ab", "ba", "", "\u{e9}", "a b ab", "abba  ab\n"] {
+        for options in options.into_iter().chain([EncodeOptions::default()]) {
+            let staged = steps.encode(&mut runner, store, text.as_bytes(), options);
+            assert_eq!(
+                staged,
+                Ok(llama2c::encode(&vocabulary, text.as_bytes(), options)),
+                "{text:?}"
+            );
+        }
+    }
+    for previous in [BEGINNING, TokenId::new(259)] {
+        for token in
+            (0..vocabulary.token_count()).map(|index| TokenId::from_index(index).expect("a token"))
+        {
+            let (mut staged, mut native) = (b"so far".to_vec(), b"so far".to_vec());
+            steps.decode(&mut runner, store, previous, token, &mut staged).expect("a token");
+            llama2c::decode(&vocabulary, previous, token, &mut native).expect("a token");
+            assert_eq!(staged, native, "{token} after {previous}");
+        }
+    }
+    let past = TokenId::new(265);
+    assert_eq!(
+        steps.decode(&mut runner, store, BEGINNING, past, &mut Vec::new()),
+        Err(StagedError::Token(DecodeError { position: 0, token: past, count: 265 }))
+    );
+    let report = runner.report();
+    assert_eq!(report.get(Step::TokenEncode).compared, 5 * 3);
+    assert_eq!(report.get(Step::TokenDecode).compared, 2 * 265);
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! What the tests of several modules build.
 
+use crate::llama2c::{Piece, Pieces};
 use crate::model::{
     Classifier, Constants, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Shape, Sizes,
 };
@@ -46,3 +47,17 @@ pub(crate) fn random_model(seed: u64) -> FloatModel {
     };
     FloatModel::new(shape, Constants::LLAMA, weights).expect("weights that fit")
 }
+
+/// llama2.c's pieces: its three specials, the 256 bytes, then `texts`
+/// from token 259 on.
+pub(crate) fn pieces(texts: &[(&str, f32)]) -> Pieces {
+    let piece = |bytes: &[u8], score| Piece { bytes: bytes.to_vec(), score };
+    let mut all = vec![piece(b"<unk>", 0.0), piece(b"\n<s>\n", 0.0), piece(b"\n</s>\n", 0.0)];
+    all.extend((0..=u8::MAX).map(|byte| piece(format!("<0x{byte:02X}>").as_bytes(), 0.0)));
+    all.extend(texts.iter().map(|&(text, score)| piece(text.as_bytes(), score)));
+    Pieces::new(all, 8).expect("pieces of one to eight bytes")
+}
+
+/// Token 259 is a space, then `a`, `b`, ` a`, `ab` and ` ab`.
+pub(crate) const TEXTS: [(&str, f32); 6] =
+    [(" ", -1.0), ("a", -2.0), ("b", -3.0), (" a", -0.5), ("ab", -0.7), (" ab", -0.6)];

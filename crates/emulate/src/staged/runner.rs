@@ -9,7 +9,7 @@ use lambda_term::TermStore;
 
 use super::error::{StagedError, StepDisagreement};
 use super::policy::{Policies, Policy};
-use super::report::Report;
+use super::report::{ProductShape, Report};
 use super::step::Step;
 use super::value::Staged;
 use crate::sampling::SplitMix64;
@@ -108,8 +108,9 @@ impl Runner {
     /// One step of kind `step`: `application` builds its term, the
     /// component applied to the canonical terms of its inputs, and
     /// `native` computes its result natively. Which of them run, the
-    /// policy says. `products` is how many products of two numbers the
-    /// step is, or zero if it is not counted so.
+    /// policy says. `shape` is the shape of the step if it is a product of
+    /// a matrix and a vector, for the report to count its products and
+    /// its cost by shape.
     ///
     /// # Errors
     ///
@@ -120,7 +121,7 @@ impl Runner {
         &mut self,
         store: &mut TermStore,
         step: Step,
-        products: u64,
+        shape: Option<ProductShape>,
         application: impl FnOnce(&mut TermStore) -> Typed<B>,
         native: impl FnOnce() -> Result<B::Value, ReferenceOverflow>,
     ) -> Result<Staged<B>, StagedError> {
@@ -158,9 +159,14 @@ impl Runner {
             normal_form,
             error,
         })?;
+        if let Some(shape) = shape {
+            let cost = self.report.shape_mut(step, shape);
+            cost.reduced += 1;
+            cost.beta_steps += reduction.metrics.beta_steps;
+        }
         let report = self.report.get_mut(step);
         report.reduced += 1;
-        report.products += products;
+        report.products += shape.map_or(0, ProductShape::products);
         report.beta_steps += reduction.metrics.beta_steps;
         report.instructions += reduction.metrics.instructions;
         report.reduction_time += started.elapsed();
@@ -198,7 +204,7 @@ impl Runner {
         self.run(
             store,
             step,
-            0,
+            None,
             |store| {
                 let argument = input.term(store);
                 function.term().apply(argument, store)

@@ -1,5 +1,6 @@
 //! What a run did, kind of step by kind of step.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -39,10 +40,38 @@ impl StepReport {
     }
 }
 
-/// A [`StepReport`] for every kind of step.
+/// The shape of a product of a matrix and a vector.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct ProductShape {
+    /// The rows of the matrix: the length of the result.
+    pub rows: usize,
+    /// The columns of the matrix: the length of the vector.
+    pub columns: usize,
+}
+
+impl ProductShape {
+    /// The products of two numbers it takes: rows times columns.
+    #[must_use]
+    pub const fn products(self) -> u64 {
+        (self.rows as u64).saturating_mul(self.columns as u64)
+    }
+}
+
+/// What the reduced steps of one kind and one shape cost.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct ShapeCost {
+    /// How many were reduced.
+    pub reduced: u64,
+    /// Their beta-steps.
+    pub beta_steps: u64,
+}
+
+/// A [`StepReport`] for every kind of step, and the cost of the reduced
+/// products by kind and shape.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Report {
     by_step: [StepReport; Step::ALL.len()],
+    by_shape: BTreeMap<(Step, ProductShape), ShapeCost>,
 }
 
 impl Report {
@@ -57,6 +86,18 @@ impl Report {
         &mut self.by_step[step.index()]
     }
 
+    /// The cost of the reduced products of every kind and shape.
+    #[must_use]
+    pub const fn shapes(&self) -> &BTreeMap<(Step, ProductShape), ShapeCost> {
+        &self.by_shape
+    }
+
+    /// The cost of the reduced products of kind `step` and shape `shape`,
+    /// to add to.
+    pub fn shape_mut(&mut self, step: Step, shape: ProductShape) -> &mut ShapeCost {
+        self.by_shape.entry((step, shape)).or_default()
+    }
+
     /// Every kind with at least one step, and its report.
     pub fn kinds(&self) -> impl Iterator<Item = (Step, &StepReport)> {
         Step::ALL
@@ -66,7 +107,8 @@ impl Report {
     }
 }
 
-/// A table of the kinds that ran.
+/// A table of the kinds that ran, and one of the shapes of the reduced
+/// products if there were any.
 impl fmt::Display for Report {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
@@ -98,6 +140,23 @@ impl fmt::Display for Report {
                 report.beta_steps,
                 report.reduction_time.as_secs_f64(),
                 report.native_time.as_secs_f64()
+            )?;
+        }
+        if self.by_shape.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            formatter,
+            "\n| step | rows | columns | reduced | beta-steps a step | beta-steps a product |"
+        )?;
+        writeln!(formatter, "|---|---|---|---|---|---|")?;
+        for (&(step, shape), cost) in &self.by_shape {
+            let a_step = cost.beta_steps as f64 / cost.reduced.max(1) as f64;
+            let a_product = a_step / shape.products().max(1) as f64;
+            writeln!(
+                formatter,
+                "| {step} | {} | {} | {} | {a_step:.0} | {a_product:.1} |",
+                shape.rows, shape.columns, cost.reduced
             )?;
         }
         Ok(())

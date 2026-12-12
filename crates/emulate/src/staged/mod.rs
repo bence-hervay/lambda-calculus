@@ -22,16 +22,27 @@
 //! the steps run, reduced and compared, the disagreements, the beta-steps
 //! and the time.
 //!
-//! Two passes are staged so far: the library's own transformers
-//! ([`demonstration::forward`]), whose every step has a term, and the
-//! integer definition of a released model ([`TermSteps`] as the
-//! [`Steps`](crate::integer::Steps) of an
-//! [`IntegerForward`](crate::integer::IntegerForward)), whose products of
-//! matrices and vectors are the library's `integer_matrix_apply` and whose
-//! other steps have no term yet.
+//! Three passes are staged so far:
+//!
+//! * the library's own transformers ([`demonstration::forward`]), whose
+//!   every step has a term;
+//! * the integer definition of a released model ([`IntegerTermSteps`] as
+//!   the [`Steps`](crate::integer::Steps) of an
+//!   [`IntegerForward`](crate::integer::IntegerForward)), whose products
+//!   of matrices and vectors are the library's `integer_matrix_apply`;
+//! * the float definition ([`FloatTermSteps`] as the
+//!   [`FloatSteps`](crate::float::FloatSteps) of a
+//!   [`FloatForward`](crate::float::FloatForward)), whose products are
+//!   `float_matrix_apply` in binary32, equal to the float pass bit for
+//!   bit.
+//!
+//! Around either of the last two, the prompt is encoded and every token
+//! decoded by the library's tokenizer as terms ([`TokenSteps`]). The
+//! other steps of the passes have no term yet.
 
 pub mod demonstration;
 mod error;
+mod float;
 mod integer;
 mod policy;
 mod report;
@@ -39,12 +50,15 @@ mod runner;
 mod step;
 #[cfg(test)]
 mod tests;
+mod text;
 mod value;
 
 pub use self::error::{StagedError, StepDisagreement};
-pub use self::integer::{ShapeCost, TermSteps};
+pub use self::float::FloatTermSteps;
+pub use self::integer::IntegerTermSteps;
 pub use self::policy::{Policies, Policy, UnknownPolicy};
-pub use self::report::{Report, StepReport};
+pub use self::report::{ProductShape, Report, ShapeCost, StepReport};
 pub use self::runner::{RunOptions, Runner};
 pub use self::step::Step;
+pub use self::text::TokenSteps;
 pub use self::value::Staged;

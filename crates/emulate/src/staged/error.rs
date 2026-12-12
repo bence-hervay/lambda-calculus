@@ -2,11 +2,13 @@
 
 use std::fmt;
 
+use lambda_library::components::text::token::specification::DecodeError as TokenDecodeError;
 use lambda_library::{DecodeError, ReferenceOverflow};
 use lambda_reduce::{Fuel, MachineError};
 use lambda_term::TermId;
 
 use super::step::Step;
+use crate::float::ForwardError;
 use crate::integer::IntegerError;
 
 /// A reduced step whose normal form is not its native result. The run
@@ -68,6 +70,10 @@ pub enum StagedError {
     Disagreement(Box<StepDisagreement>),
     /// The integer pass could not go on.
     Integer(IntegerError),
+    /// The float pass could not go on.
+    Float(ForwardError),
+    /// A token to decode is no token of the vocabulary.
+    Token(TokenDecodeError),
 }
 
 impl fmt::Display for StagedError {
@@ -94,6 +100,8 @@ impl fmt::Display for StagedError {
                 disagreement.index, disagreement.step, disagreement.reduced, disagreement.native
             ),
             Self::Integer(error) => error.fmt(formatter),
+            Self::Float(error) => error.fmt(formatter),
+            Self::Token(error) => error.fmt(formatter),
         }
     }
 }
@@ -103,5 +111,17 @@ impl std::error::Error for StagedError {}
 impl From<IntegerError> for StagedError {
     fn from(error: IntegerError) -> Self {
         Self::Integer(error)
+    }
+}
+
+impl From<ForwardError> for StagedError {
+    fn from(error: ForwardError) -> Self {
+        Self::Float(error)
+    }
+}
+
+impl From<TokenDecodeError> for StagedError {
+    fn from(error: TokenDecodeError) -> Self {
+        Self::Token(error)
     }
 }
