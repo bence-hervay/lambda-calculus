@@ -165,6 +165,10 @@ cargo fmt --all
   on purpose, regenerate the table with
   `cargo run -p lambda-library --example cost_table > crates/library/src/cost/table.md`
   and say why in the commit message.
+  `normal_order.md` beside it holds the counts of normal-order reduction,
+  which belong to the definitions and not to an engine: no change to
+  `lambda-reduce` may move it, and it is regenerated only when a
+  definition changes.
 * Small machinery is written once, in the lowest crate that can hold it:
   reading definition files and showing source excerpts in `lambda-syntax`,
   named options and tables keyed by `TermId` in `lambda-term`. Before
