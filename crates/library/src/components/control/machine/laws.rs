@@ -120,9 +120,9 @@ pub(super) fn laws(_machines: &Machines) -> Vec<Growth> {
         // until the end: a few objects a round, somewhat more without
         // closed sharing. The countdown reads its number every round and
         // keeps the same objects however long it runs.
-        (Form::Threaded, 310..=760, 80..=155),
+        (Form::Threaded, 310..=750, 80..=155),
         // Listed, the same shapes, a little higher.
-        (Form::Listed, 400..=880, 85..=170),
+        (Form::Listed, 400..=880, 85..=160),
     ] {
         laws.push(law(
             format!("counter machine, r1 := r0 + r1 from r0 = 64k, {form}"),

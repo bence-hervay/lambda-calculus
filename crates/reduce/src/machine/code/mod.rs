@@ -3,6 +3,7 @@
 mod compile;
 mod free_variables;
 mod instruction;
+pub(crate) mod reach;
 
 use lambda_term::TermId;
 
@@ -11,17 +12,19 @@ pub(crate) use self::compile::Compiler;
 pub(crate) use self::compile::compile;
 pub(crate) use self::free_variables::{FreeVariableTable, FreeVariables};
 pub(crate) use self::instruction::{CodeId, GlobalId, Head, HeadKind, Instruction};
+pub(crate) use self::reach::{Reach, ReachTable};
 
 /// What a global is to the collector, which decides how it is kept alive.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum GlobalKind {
     /// A closed abstraction whose code reaches no shared computation. Its
-    /// thunk holds on to nothing, so it is kept for as long as the machine
-    /// runs, and no code is followed to find out whether it is mentioned.
+    /// thunk holds on to nothing; it is kept while it is in use or carries
+    /// the normal form found for it, and made again, at no cost in
+    /// beta-steps, when it is mentioned after that.
     PlainConstant,
-    /// A closed abstraction whose code can reach a shared computation. It
-    /// is kept while code that can still run mentions it, and its own code
-    /// is then followed in turn.
+    /// A closed abstraction whose code can reach a shared computation. Its
+    /// thunk is kept as a plain constant's is; the shared computations its
+    /// code can reach are kept while code that can still run mentions it.
     ConstantReachingComputation,
     /// A closed application: a computation that runs at most once. It is
     /// kept while code that can still run mentions it.

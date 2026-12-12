@@ -8,6 +8,7 @@
 //! | [`free_variables`] | variables bound outside the term                        |
 //! | [`pauses`]         | that pausing changes nothing that is counted            |
 //! | [`memory`]         | collection, and what the peak figures mean              |
+//! | [`reach`]          | which shared computations a collection keeps, and cost  |
 //! | [`snapshots`]      | the term a paused machine stands for, and its cost      |
 //! | [`worker`]         | that a normalizer's runs do not depend on those before  |
 
@@ -16,6 +17,7 @@ mod free_variables;
 mod limits;
 mod memory;
 mod pauses;
+mod reach;
 mod results;
 mod snapshots;
 mod worker;

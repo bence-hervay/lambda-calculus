@@ -28,13 +28,15 @@
 //! keeps one thunk for each: a closed abstraction is a constant that is never
 //! copied, and a closed application is a computation that runs at most once
 //! (if [`MachineOptions::share_closed_subterms`] is on). Such a shared
-//! computation is kept only for as long as code that can still run refers to
-//! it, so that a finished loop does not hold on to everything it unfolded.
-//! A constant that leads to no computation is kept only while its thunk is
-//! in use or carries the normal form found for it; otherwise its thunk is
-//! made again, at no cost in beta-steps, when it is next mentioned. A list
-//! written out in the program is thus dropped cell by cell as a walk passes
-//! it, like a list the program builds.
+//! computation is kept only for as long as code that can still run can
+//! start it, so that a finished loop does not hold on to everything it
+//! unfolded; what a piece of code can start is found once, not at every
+//! collection, so collecting costs nothing for the program around the code
+//! that runs. A constant is kept only while its thunk is in use or carries
+//! the normal form found for it; otherwise its thunk is made again, at no
+//! cost in beta-steps, when it is next mentioned. A list written out in the
+//! program, or the rows of a matrix, are thus dropped one by one as a walk
+//! passes them, like a list the program builds.
 //!
 //! # Guarantees
 //!
