@@ -92,7 +92,7 @@ pub(super) fn laws(arithmetic: &FloatArithmetic) -> Vec<Growth> {
     vec![
         law("float_add, a sum of k numbers in binary32", chain(add), 560, 940),
         law("float_multiply, a product of k numbers in binary32", chain(multiply), 2250, 3750),
-        law("float_divide, a quotient of k numbers in binary32", chain(divide), 10_200, 17_000),
+        law("float_divide, a quotient of k numbers in binary32", chain(divide), 4_100, 6_900),
         law(
             "float_square_root, the roots of k numbers in binary32",
             roots(square_root),

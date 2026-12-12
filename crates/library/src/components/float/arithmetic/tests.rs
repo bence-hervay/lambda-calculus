@@ -135,6 +135,18 @@ fn ties_carries_and_the_edges_of_the_range_round_as_the_host_does() {
         (f32::from_bits(2), 1.0),
         (f32::from_bits(0x0000_0400), 1.0),
         (4.0, 1.0),
+        // Quotients of normal numbers that leave the normal range: just
+        // the smallest normal number, the largest subnormal one, a tie
+        // among the subnormals, a little below and a little past the
+        // largest number.
+        (f32::from_bits(0x0100_0000), 2.0),
+        (f32::from_bits(0x017F_FFFF), 2.0),
+        (f32::from_bits(0x017F_FFFF), 2.000_000_2),
+        (f32::from_bits(0x0100_0000), 3.0),
+        (f32::from_bits(0x0180_0003), 8.0),
+        (f32::MAX, 1.000_000_1),
+        (f32::MAX, 0.999_999_94),
+        (f32::MAX, 0.5),
     ];
     for (left, right) in cases {
         agrees(&mut standard, number(left), number(right)).unwrap();
