@@ -70,23 +70,26 @@ pub(super) fn laws(generation: &Generation) -> Vec<Law> {
         // n² products a position; the query, the feed-forward layer and the
         // unembedding only at the last, which is all a step reads. The
         // terms in n² weigh about eight times the cube's coefficient, so
-        // the law is stated from a width of 10, where they are under half.
+        // the law is stated from a width of 10, where they are under half:
+        // from 393n³ to 430n³, and to 494n³ on the machine that shares no
+        // closed subterm.
         Law::Growth(growth(
             "model_generate_step (model_forward_causal_hard s) (dense weights, width n, 4 bits) 0 tokens",
             Workload::new(dense_step),
             &DENSE_PATTERNS,
             10..=12,
-            Shape::Bounded { degree: 3, leading: 300..=600 },
+            Shape::Bounded { degree: 3, leading: 300..=550 },
         )),
         // Every step from a full window of one token costs the same: n
         // steps are n times one, with no cache of keys and values to make
-        // a later step cheaper.
+        // a later step cheaper: 12 972 to 12 980 a step (13 851 on the
+        // machine that shares no closed subterm).
         Law::Growth(growth(
             "model_generate_hard s period 0 n tokens",
             period_steps(generation),
             &CONSTANT_PROMPTS,
             1..=8,
-            Shape::Polynomial { degree: 1, leading: 12_000..=22_000 },
+            Shape::Polynomial { degree: 1, leading: 9_700..=16_200 },
         )),
         // The strict loop evaluates every window before the next step reads
         // it, so a step leaves the window behind and nothing else: what is

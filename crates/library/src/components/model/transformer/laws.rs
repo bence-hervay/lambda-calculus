@@ -251,13 +251,15 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
     vec![
         // Every matrix of the block is n × n and is applied to n positions:
         // n³ products of a weight and an entry, each with its sum, in each
-        // of the seven matrix products and in the scores.
+        // of the seven matrix products and in the scores: from 1 494n³ to
+        // 1 771n³, and to 2 029n³ on the machine that shares no closed
+        // subterm.
         Law::Growth(growth(
             "model_forward_hard s (dense weights, width n, 4 bits) tokens",
             Workload::new(by_width),
             &DENSE_PATTERNS,
             3..=8,
-            Shape::Bounded { degree: 3, leading: 1_200..=2_300 },
+            Shape::Bounded { degree: 3, leading: 1_200..=2_200 },
         )),
         // A product adds its second operand once for every signed digit of
         // its first that is not zero, and a sum or a rounding costs a few
@@ -271,22 +273,25 @@ pub(super) fn laws(transformers: &Transformers) -> Vec<Law> {
             Shape::Bounded { degree: 2, leading: 1_800..=3_500 },
         )),
         // From the third copy of the block on, every copy costs what the
-        // third does: an exact count a block for given tokens.
+        // third does: an exact count a block for given tokens, 30 578 to
+        // 30 644 (32 098 on the machine that shares no closed subterm).
         Law::Growth(growth(
             "model_forward_hard (reversal with its block k times) tokens",
             stacked(transformers, Demonstration::Reversal),
             &TOKEN_PATTERNS,
             2..=6,
-            Shape::Polynomial { degree: 1, leading: 31_000..=52_000 },
+            Shape::Polynomial { degree: 1, leading: 23_000..=38_000 },
         )),
         // The same, with a count a block that depends on which positions
         // the tokens point at: only the value rows selected are computed.
+        // 24 672 to 26 646 (27 959 on the machine that shares no closed
+        // subterm).
         Law::Growth(growth(
             "model_forward_hard (indirection with its block k times) tokens",
             stacked(transformers, Demonstration::Indirection),
             &TOKEN_PATTERNS,
             2..=6,
-            Shape::Polynomial { degree: 1, leading: 24_000..=44_000 },
+            Shape::Polynomial { degree: 1, leading: 18_500..=33_000 },
         )),
         // What is alive at once grows with the weights and the sequence,
         // both n²: the peak on a machine that collects whenever the heap

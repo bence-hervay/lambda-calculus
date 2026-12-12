@@ -36,24 +36,24 @@ matrix_multiply_with = λadd multiply zero a b.
 
 -- The same two for a multiplication that reads its first operand before
 -- it asks for the second, as the binary and the integer ones do. Every
--- entry of the left matrix is turned into the multiplication by it once,
--- before anything else is asked for, and every row of multipliers is
--- applied entry by entry. The product of m with a vector, kept and applied
--- to many vectors, then reads every entry of m once and not once a
--- vector. Where the multiplication does nothing until it has both
--- operands, as the Church one does, the multipliers would cost a few
--- steps an entry and save none.
-_matrix_multipliers = λmultiply m. map (map multiply) m
-_matrix_applied_dot = λadd zero. vector_dot_with add (λf x. f x) zero
+-- row of the left matrix is compiled into its dot product, a function of
+-- the vector holding the multiplication by every entry of the row, made
+-- the first time it is applied: λv. add (m₁ v₁) (add (m₂ v₂) (… zero)).
+-- The product of m with a vector, kept and applied to many vectors, then
+-- reads every entry of m once and not once a vector, and applied once it
+-- costs about three steps an entry more than the plain form. Where the
+-- multiplication does nothing until it has both operands, as the Church
+-- one does, those steps would buy nothing.
+_matrix_row_dot = λadd multiply zero. fix (λself row.
+    row (λv. zero) (λx r. (λf g v. v zero (λy s. add (f y) (g s))) (multiply x) (self r)))
 
 _matrix_apply_staged_with = λadd multiply zero m.
-    (λdot rows v. map (λrow. dot row v) rows)
-    (_matrix_applied_dot add zero)
-    (_matrix_multipliers multiply m)
+    (λrows v. map (λrow. row v) rows)
+    (map (_matrix_row_dot add multiply zero) m)
 
 _matrix_multiply_staged_with = λadd multiply zero a b.
-    (λdot columns. map (λrow. map (dot row) columns) (_matrix_multipliers multiply a))
-    (_matrix_applied_dot add zero)
+    (λrows columns. map (λrow. map row columns) rows)
+    (map (_matrix_row_dot add multiply zero) a)
     (matrix_transpose b)
 
 church_matrix_apply    = matrix_apply_with church_add church_multiply church_zero

@@ -44,16 +44,26 @@
 //! [vectors](super::vector), and the `church_`, `binary_` and `integer_`
 //! forms apply them to the operations of a number system.
 //!
-//! The binary and integer forms first turn every entry of the left matrix
-//! into the multiplication by it. Their multiplications read the first
-//! number before they ask for the second, so `integer_matrix_apply m`,
-//! kept and applied to many vectors, as a layer of a model applies its
-//! weights to every position, reads every entry of `m` once and not once
-//! a vector: a layer of eight positions of width eight with entries of
-//! four or seven bits takes a tenth fewer steps for it. The `_with` forms
-//! and the Church ones do not, since a multiplication that does nothing
-//! until it has both numbers would gain nothing for the few steps an
-//! entry the multipliers cost.
+//! The binary and integer forms compile every row of the left matrix into
+//! its dot product, a function of the vector that holds the
+//! multiplication by every entry of the row. Their multiplications read
+//! the first number before they ask for the second, so
+//! `integer_matrix_apply m`, kept and applied to many vectors, as a layer
+//! of a model applies its weights to every position, reads every entry of
+//! `m` once and not once a vector: a layer of eight positions of width
+//! eight with entries of four or seven bits takes about an eighth fewer
+//! steps for it. Applied to a single vector it costs about three steps an
+//! entry more than the plain form, so the product is best kept. The
+//! `_with` forms and the Church ones do not compile their rows, since a
+//! multiplication that does nothing until it has both numbers would gain
+//! nothing for those steps.
+//!
+//! What lost: turning the entries into a matrix of multipliers and taking
+//! the dot product of a row of them with the vector costs about twelve
+//! steps an entry more than the plain form when applied once. A pass of
+//! the reversing demonstration took 34 492 beta-steps with it and takes
+//! 26 224 with compiled rows, and one of the dense model of width eight
+//! 878 628 and 853 122.
 //!
 //! The `fixed_` forms take the scale `s` first and are the integer forms
 //! with every entry rescaled once, by a map over the result: each entry is
