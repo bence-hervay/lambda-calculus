@@ -199,6 +199,26 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `integer_shift_right_rounded -x k` | random(k, seed 1) | 2 to 24 | 5k + 44 | 11k + 108 | k + 9 | 0 |
 | `integer_shift_right_floored -x k` | ones(k) | 2 to 24 | 5k + 31 | 11k + 80 | k + 8 | 0 |
 | `integer_shift_right_floored -x k` | power(k) | 2 to 24 | 13k + 20 | 29k + 56 | 3k + 6 | 0 |
+| `accumulator_add_prepared x acc (x of 2k bits, acc of 81)` | ones(k) | 1 to 12 | 39k + 45 | 83k + 354 | 10k + 18 | 0 |
+| `accumulator_add_prepared x acc (x of 2k bits, acc of 81)` | power(k) | 1 to 12 | 39k + 45 | 83k + 354 | 10k + 17 | 0 |
+| `accumulator_add_prepared x acc (x of 2k bits, acc of 81)` | alternating(k) | 1 to 12 | 39k + 45 | 83k + 354 | 10k + 17 | 0 |
+| `accumulator_add_prepared x acc (x of 2k bits, acc of 81)` | random(k, seed 1) | 1 to 12 | 39k + 45 | 83k + 354 | - | 0 |
+| `accumulator_add_prepared 181 acc (acc of 2k bits)` | power(k) | 6 to 20 | 201 | 6k + 440 | 58 | 0 |
+| `accumulator_add_prepared 181 acc (acc of 2k bits)` | alternating(k) | 6 to 20 | 211 | 6k + 461 | 59 | 0 |
+| `accumulator_subtract_prepared 181 acc (acc of 2k bits)` | ones(k) | 6 to 20 | 201 | 6k + 440 | 58 | 0 |
+| `accumulator_subtract_prepared 181 acc (acc of 2k bits)` | alternating(k) | 6 to 20 | 211 | 6k + 461 | 59 | 0 |
+| `accumulator_add acc 181 (acc of 2k bits)` | power(k) | 6 to 20 | 93 | 6k + 207 | 17 | 0 |
+| `accumulator_add acc 181 (acc of 2k bits)` | alternating(k) | 6 to 20 | 122 | 6k + 270 | 24 | 0 |
+| `accumulator_subtract acc 181 (acc of 2k bits)` | ones(k) | 6 to 20 | 93 | 6k + 207 | 17 | 0 |
+| `accumulator_subtract acc 181 (acc of 2k bits)` | alternating(k) | 6 to 20 | 122 | 6k + 270 | 24 | 0 |
+| `accumulator_add acc x (x of 2k bits, acc of 81)` | ones(k) | 1 to 12 | 18k + 21 | 38k + 301 | 3k + 5 | 0 |
+| `accumulator_add acc x (x of 2k bits, acc of 81)` | power(k) | 1 to 12 | 18k + 21 | 38k + 301 | 3k + 5 | 0 |
+| `accumulator_add acc x (x of 2k bits, acc of 81)` | alternating(k) | 1 to 12 | 18k + 21 | 38k + 301 | 3k + 5 | 0 |
+| `accumulator_add acc x (x of 2k bits, acc of 81)` | random(k, seed 1) | 1 to 12 | 18k + 21 | 38k + 301 | 3k + 5 | 0 |
+| `accumulator_value x (2k bits)` | ones(k) | 1 to 12 | 16k + 15 | 43k + 40 | 3k + 4 | 0 |
+| `accumulator_value x (2k bits)` | power(k) | 1 to 12 | 16k + 15 | 43k + 40 | 3k + 4 | 0 |
+| `accumulator_value x (2k bits)` | alternating(k) | 1 to 12 | 16k + 15 | 43k + 40 | 3k + 4 | 0 |
+| `accumulator_value x (2k bits)` | random(k, seed 1) | 1 to 12 | 16k + 15 | 43k + 40 | - | 0 |
 | `fixed_multiply_rounded 2k -x x (2k bits)` | ones(k) | 2 to 12 | 68k + 100 | 158k + 227 | 16k + 21 | 0 |
 | `fixed_multiply_rounded k -x x` | power(k) | 2 to 24 | 15k + 65 | 38k + 145 | 4k + 13 | 0 |
 | `fixed_multiply_floored 2k -x x (2k bits)` | ones(k) | 2 to 12 | 68k + 92 | 158k + 210 | 16k + 20 | 0 |

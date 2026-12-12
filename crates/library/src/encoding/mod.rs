@@ -23,6 +23,7 @@
 //! | [`Decimal`]                  | 205                  | the list of the digits 2, 0, 5            |
 //! | [`Float32`](Float)           | −1.5                 | `λz f i n. f true e m`, with `e` = 126 and `m` = 3 · 2²² |
 //! | [`FloatFormat<24, 8>`](FloatFormat) | binary32      | `λk. k 24 8`, Church numerals             |
+//! | [`Accumulator`]              | 6, −6                | the digits 2, 1 before the end `λe a b c d. e false`; 2, 2 before `… e true` |
 //!
 //! All but the Church numerals are *Scott encodings*: a value is a function
 //! that takes one handler per constructor and calls the handler of its own
@@ -75,6 +76,7 @@
 //! [`specification`] has the same encodings as plain recursive functions on
 //! trees; the encoders are tested against it.
 
+pub(crate) mod accumulator;
 pub(crate) mod binary;
 mod boolean;
 mod church;
@@ -104,8 +106,8 @@ pub use self::error::{DecodeError, DecodeStep, Found};
 use crate::typed::number::Binary;
 #[cfg(doc)]
 use crate::typed::{
-    Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, Float, FloatFormat, List, Optional,
-    Pair, Signed, Tuple, Unary, Vector, Word,
+    Accumulator, Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, Float, FloatFormat,
+    List, Optional, Pair, Signed, Tuple, Unary, Vector, Word,
 };
 use crate::typed::{TermType, Typed};
 

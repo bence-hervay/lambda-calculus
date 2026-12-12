@@ -1,0 +1,227 @@
+//! How the costs of the accumulator grow: with the bits of what is added,
+//! and not with the length of the accumulator it is added into.
+//!
+//! The laws that matter are those of an eight-bit number added into
+//! accumulators of every length: each is a constant. `integer_add`, in
+//! sign and magnitude, walks the longer of its two numbers when their signs
+//! differ (its law `integer_add x -x` grows with both), which is what
+//! adding a small activation into a long sum of a row of either sign
+//! comes to. Should an addition here come to walk the accumulator again,
+//! these laws fail.
+
+use lambda_reduce::MachineOptions;
+
+use super::Accumulators;
+use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
+use crate::number::{Integer, Natural};
+use crate::reference::Specified;
+use crate::typed::{Accumulator, Function2, Prepared, Signed};
+
+/// Every input pattern, for operations that cost the same on all numbers of
+/// a length.
+const EVERY_PATTERN: [Pattern; 4] =
+    [Pattern::Ones, Pattern::Power, Pattern::Alternating, Pattern::Random(Seed(1))];
+
+/// The eight-bit number that is added into accumulators of every length:
+/// 1011 0101, digits of every kind.
+const EIGHT_BITS: i64 = 181;
+
+/// An accumulator far longer than anything added in the laws of the bits
+/// of what is added: 4⁴⁰, zeros below a one, so that no carry runs into
+/// it.
+fn long_accumulator() -> Integer {
+    Integer::from(Natural::from(1_u64) << 80)
+}
+
+/// A law of the beta-steps on the default machine.
+fn law(
+    name: &'static str,
+    workload: Workload,
+    patterns: &[Pattern],
+    sizes: std::ops::RangeInclusive<u64>,
+    shape: Shape,
+) -> Growth {
+    Growth {
+        name: name.into(),
+        workload,
+        patterns: patterns.to_vec(),
+        sizes,
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
+        shape,
+    }
+}
+
+/// A polynomial law of degree `degree` with the band `low..=high`.
+const fn polynomial(degree: u32, low: u64, high: u64) -> Shape {
+    Shape::Polynomial { degree, leading: low..=high }
+}
+
+/// `operation (accumulator_prepare x) acc`, with `x` and `acc` made of the
+/// input.
+fn prepared_into(
+    accumulators: &Accumulators,
+    operation: Specified<Function2<Prepared, Accumulator, Accumulator>>,
+    x: impl Fn(Input) -> Integer + 'static,
+    accumulator: impl Fn(Input) -> Integer + 'static,
+) -> Workload {
+    let prepare = accumulators.prepare();
+    Workload::new(move |library, input| {
+        let store = library.store_mut();
+        let prepared = prepare.apply_to(x(input), store);
+        let into = Specified::<Accumulator>::value(accumulator(input), store);
+        operation.apply(&prepared, store).apply(&into, store).term().term()
+    })
+}
+
+/// `operation acc x`, with `acc` and `x` made of the input.
+fn by_name(
+    operation: Specified<Function2<Accumulator, Signed, Accumulator>>,
+    accumulator: impl Fn(Input) -> Integer + 'static,
+    x: impl Fn(Input) -> Integer + 'static,
+) -> Workload {
+    Workload::new(move |library, input| {
+        let store = library.store_mut();
+        let into = Specified::<Accumulator>::value(accumulator(input), store);
+        operation.apply(&into, store).apply_to(x(input), store).term().term()
+    })
+}
+
+/// The input on twice its bits, as a positive integer.
+fn in_pairs(input: Input) -> Integer {
+    Integer::from(input.in_pairs().natural())
+}
+
+/// A ternary matrix of sixteen rows and `k` columns, about 42% of it zero
+/// as in a model of ternary weights, and `k` activations from −127 to 127,
+/// drawn from the seed of the input.
+fn ternary_rows(input: Input) -> (Vec<Vec<Integer>>, Vec<Integer>) {
+    let Pattern::Random(Seed(seed)) = input.pattern else {
+        unreachable!("the law of rows is measured on random inputs only")
+    };
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ input.size.wrapping_add(1);
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let columns = usize::try_from(input.size).expect("a law's size fits a usize");
+    let matrix = (0..16)
+        .map(|_| {
+            (0..columns)
+                .map(|_| {
+                    let draw = next() % 100;
+                    Integer::from(if draw < 42 {
+                        0
+                    } else if draw % 2 == 0 {
+                        1
+                    } else {
+                        -1
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    let vector = (0..columns).map(|_| Integer::from((next() % 255) as i64 - 127)).collect();
+    (matrix, vector)
+}
+
+/// The laws of the group.
+pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
+    let rows = accumulators.rows();
+    let value = accumulators.value();
+    vec![
+        // What a prepared activation costs, preparing it included: the
+        // bits of the activation, two a step, whatever the accumulator.
+        law(
+            "accumulator_add_prepared x acc (x of 2k bits, acc of 81)",
+            prepared_into(accumulators, accumulators.add_prepared(), in_pairs, |_| {
+                long_accumulator()
+            }),
+            &EVERY_PATTERN,
+            1..=12,
+            polynomial(1, 30, 48),
+        ),
+        // The claim of the group: an eight-bit number costs the same added
+        // into an accumulator of any length. On zeros (power) and on digits
+        // that take a carry without passing it on (alternating) no carry
+        // runs past the number; a run of threes would carry through all of
+        // them, as it must.
+        law(
+            "accumulator_add_prepared 181 acc (acc of 2k bits)",
+            prepared_into(
+                accumulators,
+                accumulators.add_prepared(),
+                |_| Integer::from(EIGHT_BITS),
+                in_pairs,
+            ),
+            &[Pattern::Power, Pattern::Alternating],
+            6..=20,
+            polynomial(0, 152, 251),
+        ),
+        // Taking away borrows through zeros as adding carries through
+        // threes, so the law is on threes (ones) instead of zeros.
+        law(
+            "accumulator_subtract_prepared 181 acc (acc of 2k bits)",
+            prepared_into(
+                accumulators,
+                accumulators.subtract_prepared(),
+                |_| Integer::from(EIGHT_BITS),
+                in_pairs,
+            ),
+            &[Pattern::Ones, Pattern::Alternating],
+            6..=20,
+            polynomial(0, 152, 251),
+        ),
+        law(
+            "accumulator_add acc 181 (acc of 2k bits)",
+            by_name(accumulators.add(), in_pairs, |_| Integer::from(EIGHT_BITS)),
+            &[Pattern::Power, Pattern::Alternating],
+            6..=20,
+            polynomial(0, 92, 138),
+        ),
+        law(
+            "accumulator_subtract acc 181 (acc of 2k bits)",
+            by_name(accumulators.subtract(), in_pairs, |_| Integer::from(EIGHT_BITS)),
+            &[Pattern::Ones, Pattern::Alternating],
+            6..=20,
+            polynomial(0, 92, 138),
+        ),
+        law(
+            "accumulator_add acc x (x of 2k bits, acc of 81)",
+            by_name(accumulators.add(), |_| long_accumulator(), in_pairs),
+            &EVERY_PATTERN,
+            1..=12,
+            polynomial(1, 14, 22),
+        ),
+        law(
+            "accumulator_value x (2k bits)",
+            Workload::new(move |library, input| {
+                value.apply_to(in_pairs(input), library.store_mut()).term().term()
+            }),
+            &EVERY_PATTERN,
+            1..=12,
+            polynomial(1, 12, 20),
+        ),
+        // A matrix of ternary weights, sixteen rows of k: each column is an
+        // activation prepared once and added or taken away by the rows
+        // whose weight is not zero. Per column, the sixteen weights and the
+        // preparation, which a matrix of more rows shares further; the
+        // reading back of the rows counts against the band at the small
+        // sizes, and random weights make the count no polynomial. The band
+        // covers the machine that shares no closed subterm, which repeats
+        // a little of the preparation.
+        law(
+            "accumulator_rows m v (16 × k ternary, 8-bit activations)",
+            Workload::new(move |library, input| {
+                let (matrix, vector) = ternary_rows(input);
+                let store = library.store_mut();
+                rows.apply_to(matrix, store).apply_to(vector, store).term().term()
+            }),
+            &[Pattern::Random(Seed(1)), Pattern::Random(Seed(2))],
+            16..=48,
+            Shape::Bounded { degree: 1, leading: 690..=1150 },
+        ),
+    ]
+}

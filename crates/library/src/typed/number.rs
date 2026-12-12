@@ -1,5 +1,5 @@
-//! Numbers: unary, binary, decimal, signed and fixed-point, and the bits
-//! and digits they are made of.
+//! Numbers: unary, binary, decimal, signed and fixed-point, the bits and
+//! digits they are made of, and the accumulators that add up integers.
 //!
 //! | marker          | value                                  | term                                        |
 //! |-----------------|----------------------------------------|---------------------------------------------|
@@ -10,6 +10,8 @@
 //! | [`Word<N>`]     | [`Natural`] below 2ᴺ                   | exactly `N` bits, zeros on top included     |
 //! | [`Signed`]      | [`Integer`], a whole number of any size | zero, or a sign and a [`Binary`] magnitude |
 //! | [`Fixed<S>`]    | [`Integer`] i, standing for i / 2ˢ      | the [`Signed`] integer i                   |
+//! | [`Accumulator`] | [`Integer`]                            | base-four digits, two's complement          |
+//! | [`Prepared`]    | [`Integer`]                            | functions that add it and take it away      |
 //! | [`Digit`]       | `u8` from 0 to 9                       | one of ten constructors, `λd0 … d9. di`     |
 //! | [`Decimal`]     | [`Natural`]                            | its digits, most significant first          |
 //!
@@ -86,6 +88,33 @@ pub struct Word<const N: usize>(());
 /// every integer has exactly one term, and the sign is known without
 /// looking at a single bit.
 pub struct Signed(());
+
+/// An integer in two's complement, in base four, least significant digit
+/// first: `λe a b c d. a rest` is the digit zero in front of `rest`, `b`, `c`
+/// and `d` the digits one to three, and `λe a b c d. e s` the end, which
+/// stands for zeros for ever when the [`Boolean`](super::Boolean) `s` is
+/// false and for threes for ever when it is true. Minus one is the end
+/// alone, with `s` true.
+///
+/// It is what the [accumulator](crate::components::integer::accumulator)
+/// adds up into: adding a number of either sign walks that number's digits
+/// and stops where its carry does, whatever the length of the accumulator.
+/// An integer has many terms (zeros above a positive one, threes above a
+/// negative one, change nothing), and every one of them is read back.
+///
+/// The native value is the [`Integer`].
+pub struct Accumulator(());
+
+/// An integer prepared for adding into an [`Accumulator`]:
+/// `λk. k add subtract more`, where `add` and `subtract` are functions from
+/// accumulators to accumulators that add the integer and take it away,
+/// digit by digit, and `more` holds the same for twice and three times the
+/// integer, and the integer itself. It is made once and used for every
+/// addition, so the work of taking the integer apart is not done again.
+///
+/// It has no canonical term and no encoding: a prepared integer is what
+/// `accumulator_prepare` makes. The native value is the integer.
+pub struct Prepared(());
 
 /// A number with `S` binary digits after the point: the [`Signed`]
 /// integer `i` stands for `i / 2ˢ`.
@@ -165,6 +194,22 @@ impl TermType for Signed {
 
     fn signature() -> Signature {
         Signature::named("Signed")
+    }
+}
+
+impl TermType for Accumulator {
+    type Value = Integer;
+
+    fn signature() -> Signature {
+        Signature::named("Accumulator")
+    }
+}
+
+impl TermType for Prepared {
+    type Value = Integer;
+
+    fn signature() -> Signature {
+        Signature::named("Prepared")
     }
 }
 

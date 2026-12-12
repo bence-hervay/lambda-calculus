@@ -1,0 +1,260 @@
+//! Tests of the accumulator.
+
+use proptest::prelude::*;
+
+use super::*;
+use crate::StandardLibrary;
+use crate::catalogue::TermSize;
+use crate::encoding::Encoding;
+use crate::number::Natural;
+use crate::testing::{FUEL, agrees, assert_agrees};
+
+/// `4ⁿ`, the first integer with `n + 1` digits.
+fn power_of_four(n: u64) -> Integer {
+    Integer::from(Natural::from(1_u64) << (2 * n))
+}
+
+/// The integers next to the bounds of every number of digits up to six,
+/// of both signs: where a digit is added or an end changes.
+fn bounds() -> Vec<Integer> {
+    let one = Integer::from(1);
+    let mut values = vec![Integer::zero(), one.clone(), -&one];
+    for n in 1..=6 {
+        let power = power_of_four(n);
+        for value in [&power - &one, power.clone(), &power + &one] {
+            values.push(-&value);
+            values.push(value);
+        }
+    }
+    values
+}
+
+#[test]
+fn every_component_agrees_with_its_reference() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let checked = components.integer.accumulator.check(&mut library, FUEL).unwrap();
+    assert_eq!(checked.len(), Accumulators::NAMES.len());
+    for component in checked {
+        assert!(component.evaluations > 0, "{} was checked on nothing", component.name);
+    }
+}
+
+#[test]
+fn an_accumulator_is_read_back_at_the_bounds_of_its_digits() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let accumulator = components.integer.accumulator;
+    for value in bounds() {
+        let store = library.store_mut();
+        let read = accumulator.value().apply_to(value.clone(), store);
+        assert_agrees(&mut library, &read);
+        // The same integer arrived at by adding it to zero, by name and
+        // prepared, and taken away again.
+        let store = library.store_mut();
+        let by_name =
+            accumulator.add().apply(&accumulator.zero(), store).apply_to(value.clone(), store);
+        let prepared = accumulator.prepare().apply_to(value.clone(), store);
+        let added =
+            accumulator.add_prepared().apply(&prepared, store).apply(&accumulator.zero(), store);
+        let gone = accumulator.subtract_prepared().apply(&prepared, store).apply(&added, store);
+        for sum in [by_name, added, gone] {
+            let read = accumulator.value().apply(&sum, library.store_mut());
+            assert_agrees(&mut library, &read);
+        }
+    }
+}
+
+#[test]
+fn digits_to_spare_in_an_accumulator_change_no_sum() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let accumulator = components.integer.accumulator;
+    let spare = [
+        (&[0, 0, 0, 0][..], false, 0),
+        (&[3, 3, 3][..], true, -1),
+        (&[2, 0, 0][..], false, 2),
+        (&[1, 3, 3, 3][..], true, -3),
+    ];
+    for (digits, negative, value) in spare {
+        for x in [0, 1, -1, 3, -4, 61, -64, 1000, -1000] {
+            let store = library.store_mut();
+            let into: Specified<Accumulator> = Specified::new(
+                Typed::assume(write_digits(digits, negative, store)),
+                Integer::from(value),
+            );
+            let prepared = accumulator.prepare().apply_to(Integer::from(x), store);
+            let sums = [
+                accumulator.add().apply(&into, store).apply_to(Integer::from(x), store),
+                accumulator.subtract().apply(&into, store).apply_to(Integer::from(x), store),
+                accumulator.add_prepared().apply(&prepared, store).apply(&into, store),
+                accumulator.subtract_prepared().apply(&prepared, store).apply(&into, store),
+            ];
+            for sum in sums {
+                assert_agrees(&mut library, &sum);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_number_longer_than_the_accumulator_takes_the_end_with_it() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let accumulator = components.integer.accumulator;
+    let long = Integer::from(Natural::from(1_u64) << 40);
+    let one = Integer::from(1);
+    for start in [0, 1, -1, 2, -2] {
+        for x in [long.clone(), -&long, &long - &one, -(&long - &one), &long + &one] {
+            let store = library.store_mut();
+            let into = Specified::<Accumulator>::value(Integer::from(start), store);
+            let prepared = accumulator.prepare().apply_to(x.clone(), store);
+            let sums = [
+                accumulator.add().apply(&into, store).apply_to(x.clone(), store),
+                accumulator.subtract().apply(&into, store).apply_to(x.clone(), store),
+                accumulator.add_prepared().apply(&prepared, store).apply(&into, store),
+                accumulator.subtract_prepared().apply(&prepared, store).apply(&into, store),
+            ];
+            for sum in sums {
+                assert_agrees(&mut library, &sum);
+            }
+        }
+    }
+}
+
+#[test]
+fn weights_of_every_level_add_their_products() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let accumulator = components.integer.accumulator;
+    let mut weights: Vec<i64> = (-17..=17).collect();
+    weights.extend([255, -256, 257, 4095, -4096, 65_535, -65_536, 65_537, 1 << 20]);
+    for w in weights {
+        for x in [0, 1, -1, 7, -255, 70_000] {
+            let store = library.store_mut();
+            let weighed = accumulator.weight().apply_to(Integer::from(w), store);
+            let prepared = accumulator.prepare().apply_to(Integer::from(x), store);
+            let into = Specified::<Accumulator>::value(Integer::from(-100), store);
+            let sum = weighed.apply(&prepared, store).apply(&into, store);
+            let read = accumulator.value().apply(&sum, store);
+            assert_agrees(&mut library, &read);
+        }
+    }
+}
+
+/// A matrix of `rows` rows of `columns` weights, each drawn below
+/// `2^bits` with a sign, a third of them zero.
+fn matrix(rows: usize, columns: usize, bits: u32) -> impl Strategy<Value = Vec<Vec<Integer>>> {
+    let weight = prop_oneof![
+        1 => Just(0_i64),
+        2 => (1_i64..(1_i64 << bits), any::<bool>())
+            .prop_map(|(magnitude, negative)| if negative { -magnitude } else { magnitude }),
+    ];
+    prop::collection::vec(
+        prop::collection::vec(weight.prop_map(Integer::from), columns..=columns),
+        rows..=rows,
+    )
+}
+
+/// A vector of activations of up to twelve bits, from two shorter than the
+/// rows to two longer.
+fn vector(columns: usize) -> impl Strategy<Value = Vec<Integer>> {
+    prop::collection::vec(
+        (-4095_i64..=4095).prop_map(Integer::from),
+        columns.saturating_sub(2)..=columns + 2,
+    )
+}
+
+/// Rows, a weight size and a vector, for every path a row can take: fewer
+/// than eight rows, eight and more, ternary weights, and weights past
+/// sixteen and sixty-five thousand.
+fn product_case() -> impl Strategy<Value = (Vec<Vec<Integer>>, Vec<Integer>)> {
+    (
+        prop::sample::select(vec![1_usize, 3, 7, 8, 9, 12]),
+        prop::sample::select(vec![0_usize, 1, 4, 11]),
+        prop::sample::select(vec![1_u32, 2, 4, 8, 12, 18]),
+    )
+        .prop_flat_map(|(rows, columns, bits)| (matrix(rows, columns, bits), vector(columns)))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn rows_are_the_product_of_integers_on_every_path((m, v) in product_case()) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let rows = components.integer.accumulator.rows();
+        let store = library.store_mut();
+        let applied = rows.apply_to(m, store).apply_to(v, store);
+        agrees(&mut library, &applied)?;
+    }
+
+    #[test]
+    fn a_prepared_integer_adds_what_the_integer_adds(
+        start in -100_000_i64..100_000,
+        x in -100_000_i64..100_000,
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let accumulator = components.integer.accumulator;
+        let store = library.store_mut();
+        let into = Specified::<Accumulator>::value(Integer::from(start), store);
+        let prepared = accumulator.prepare().apply_to(Integer::from(x), store);
+        let sum = accumulator.add_prepared().apply(&prepared, store).apply(&into, store);
+        agrees(&mut library, &sum)?;
+        let store = library.store_mut();
+        let difference = accumulator.subtract().apply(&into, store).apply_to(Integer::from(x), store);
+        agrees(&mut library, &difference)?;
+    }
+}
+
+#[test]
+fn products_that_cancel_read_back_zero_on_both_paths() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let rows = components.integer.accumulator.rows();
+    let cancelling = |count: usize| -> Vec<Vec<Integer>> {
+        (0..count)
+            .map(|row| {
+                let w = i64::try_from(row).expect("few rows") + 1;
+                [w, -w, 3 * w, -3 * w].map(Integer::from).into()
+            })
+            .collect()
+    };
+    let vector: Vec<Integer> = [12, 12, -7, -7].map(Integer::from).into();
+    for count in [3, 8, 10] {
+        let store = library.store_mut();
+        let applied = rows.apply_to(cancelling(count), store).apply_to(vector.clone(), store);
+        assert_eq!(applied.reference(), Ok(&vec![Integer::zero(); count]));
+        assert_agrees(&mut library, &applied);
+    }
+}
+
+#[test]
+fn the_generated_text_is_as_large_as_it_was() {
+    // What the generator writes, pinned: a change to it that makes the
+    // text or its terms larger has to change these numbers too.
+    let source = Accumulators::definitions();
+    let file = source.file(Accumulators::FAMILY);
+    let entries = file.entries().unwrap();
+    let public = entries.iter().filter(|entry| !entry.is_internal()).count();
+    assert_eq!((entries.len(), public), (DEFINITIONS, Accumulators::NAMES.len()));
+    assert_eq!(source.text.len(), TEXT_BYTES);
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let accumulator = components.integer.accumulator;
+    let sizes: Vec<usize> = accumulator
+        .listing()
+        .iter()
+        .map(|listed| TermSize::of(library.store(), listed.term).graph_nodes)
+        .collect();
+    assert_eq!(sizes, GRAPH_NODES);
+}
+
+/// How many definitions the generated text has, the internal ones included.
+const DEFINITIONS: usize = 142;
+/// How long the generated text is, in bytes.
+const TEXT_BYTES: usize = 38_937;
+/// The size on the graph of every component, in the order of the listing.
+const GRAPH_NODES: [usize; 9] = [105, 13, 354, 354, 569, 10, 9, 1356, 3829];
+
+#[test]
+fn an_accumulator_is_its_integer() {
+    let mut store = lambda_term::TermStore::new();
+    for value in bounds() {
+        let term = Accumulator::encode(&value, &mut store).term();
+        assert_eq!(Accumulator::decode(&store, term), Ok(value));
+    }
+}

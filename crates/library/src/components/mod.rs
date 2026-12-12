@@ -28,6 +28,7 @@
 //! |               | [`trie`](data::trie)              | [`Tries`]          | tables keyed by binary numerals: lookup, writes, building from a list |
 //! | [`composite`] | [`numeric`](composite::numeric)   | [`Composites`]     | factorial and dot product in both numeral systems |
 //! | [`integer`]   | [`signed`](integer::signed)       | [`SignedIntegers`] | integers in sign and magnitude           |
+//! |               | [`accumulator`](integer::accumulator) | [`Accumulators`] | sums of products, in base four           |
 //! | [`fraction`]  | [`fixed`](fraction::fixed)        | [`FixedPoint`]     | fixed-point numbers, scaled integers     |
 //! | [`float`]     | [`formats`](float::formats)       | [`FloatFormats`]   | float formats, constructors and signs    |
 //! |               | [`arithmetic`](float::arithmetic) | [`FloatArithmetic`] | correctly rounded sums and products     |
@@ -152,6 +153,7 @@ pub use self::group::{
     Checked, ComponentGroup, GroupSource, Listed, ListedGroup, Naming, bind_definitions, bind_named,
 };
 pub use self::integer::IntegerFamily;
+pub use self::integer::accumulator::Accumulators;
 pub use self::integer::signed::SignedIntegers;
 pub use self::logic::LogicFamily;
 pub use self::logic::boolean::Booleans;

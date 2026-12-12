@@ -77,6 +77,7 @@ pub use components::Imperatives;
 pub use components::Machines;
 pub use components::Randoms;
 pub use components::Tries;
+pub use components::{Accumulators, FixedPoint, FractionFamily, IntegerFamily, SignedIntegers};
 pub use components::{Attention, Head, HeadWeights, Layers, ModelFamily, Selection};
 pub use components::{BinaryArithmetic, BinaryBits, BinaryText, UnaryNumerals};
 pub use components::{
@@ -91,7 +92,6 @@ pub use components::{
 };
 pub use components::{ControlFamily, Forces, Loops};
 pub use components::{Escapes, Statements};
-pub use components::{FixedPoint, FractionFamily, IntegerFamily, SignedIntegers};
 pub use components::{FloatArithmetic, FloatConversions, FloatFamily, FloatFormats};
 pub use components::{ForwardPass, Generation, Generator};
 pub use components::{Matrices, Vectors};
@@ -110,6 +110,7 @@ pub use reference::{
 pub use typed::Force;
 pub use typed::Trie;
 pub use typed::number::Binary;
+pub use typed::{Accumulator, Prepared};
 pub use typed::{BFloat16, Float, Float16, Float32, Float64, FloatFormat};
 pub use typed::{
     Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, Function, Function2, Function3, List,

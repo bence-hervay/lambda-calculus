@@ -8,7 +8,8 @@
 //! * a **marker** is a zero-sized type that names a meaning. It is never
 //!   instantiated. The markers come in families, a module each: [`logic`]
 //!   ([`Boolean`], [`Comparison`]), [`number`] ([`Church`], [`Unary`], [`Binary`],
-//!   [`Bits`], [`Word`], [`Signed`], [`Fixed`], [`Digit`], [`Decimal`]), [`data`] ([`Pair`],
+//!   [`Bits`], [`Word`], [`Signed`], [`Fixed`], [`Digit`], [`Decimal`], [`Accumulator`],
+//!   [`Prepared`]), [`data`] ([`Pair`],
 //!   [`List`], [`Optional`], [`Vector`], [`Matrix`], [`Tuple`], [`Trie`]),
 //!   [`float`] ([`Float`], [`FloatFormat`]) and
 //!   [`function`] ([`Function`], [`Parameter`]). Each is also exported
@@ -64,5 +65,7 @@ pub use self::function::{Function4, Function5};
 pub use self::handle::Typed;
 pub use self::logic::{Boolean, Comparison};
 pub use self::marker::{NativeFunction, Represented, TermType};
-pub use self::number::{Binary, Bits, Church, Decimal, Digit, Fixed, Signed, Unary, Word};
+pub use self::number::{
+    Accumulator, Binary, Bits, Church, Decimal, Digit, Fixed, Prepared, Signed, Unary, Word,
+};
 pub use self::signature::{ParameterName, Signature, SignatureArgument};
