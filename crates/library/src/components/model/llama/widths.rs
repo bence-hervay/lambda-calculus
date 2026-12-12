@@ -13,6 +13,12 @@ impl Fraction {
     }
 }
 
+/// How many places a product is shifted right by, rounding a half away
+/// from zero, to be at the fraction of its result; a negative number of
+/// places shifts left, exactly.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Places(pub i64);
+
 /// The fraction of every quantity the forward pass computes. Every field
 /// is part of the definition of what the model computes: two models with
 /// different widths compute different things. The residual stream and
@@ -78,15 +84,15 @@ impl Widths {
 
     /// The places a normalised entry `x · ι` is shifted right by.
     #[must_use]
-    pub const fn normalisation_places(&self) -> i64 {
-        self.norm_reciprocal.places() - self.normalised.places()
+    pub const fn normalisation_places(&self) -> Places {
+        Places(self.norm_reciprocal.places() - self.normalised.places())
     }
 
     /// The places a score's distance below the greatest is shifted right
     /// by, to be the table's input.
     #[must_use]
-    pub const fn exponent_places(&self) -> i64 {
-        self.query.places() + self.key.places() - self.exponent.places()
+    pub const fn exponent_places(&self) -> Places {
+        Places(self.query.places() + self.key.places() - self.exponent.places())
     }
 
     /// The fraction of the reciprocal of a sum of powers.
@@ -98,14 +104,15 @@ impl Widths {
     /// The places `ρ · Σ e v` is shifted right by, to be what a head
     /// receives.
     #[must_use]
-    pub const fn attended_places(&self) -> i64 {
-        self.attention_reciprocal_fraction().places() + self.value.places() - self.attended.places()
+    pub const fn attended_places(&self) -> Places {
+        let fraction = self.attention_reciprocal_fraction();
+        Places(fraction.places() + self.value.places() - self.attended.places())
     }
 
     /// The places `σ(g) · u` is shifted right by, to be the gated unit.
     #[must_use]
-    pub const fn hidden_places(&self) -> i64 {
-        self.gate.places() + self.up.places() - self.hidden.places()
+    pub const fn hidden_places(&self) -> Places {
+        Places(self.gate.places() + self.up.places() - self.hidden.places())
     }
 }
 

@@ -3,20 +3,42 @@ use super::native::{
 };
 use super::{
     ForwardError, Fraction, GateTable, LayerWeights, MatrixError, MatrixRole, ModelForward,
-    ModelWeights, Multiplier, PowerTable, RotaryTable, Shape, ShapeError, Size, Sizes,
+    ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape, ShapeError, Size, Sizes,
     WeightMatrix, WeightsError, Widths,
 };
-use crate::TokenId;
 use crate::components::model::draws::Draws;
 use crate::cost::law::{Pattern, Seed};
+use crate::encoding::Encoding;
+use crate::library::Library;
 use crate::number::{Integer, Natural};
+use crate::reference::Specified;
+use crate::testing::FUEL;
+use crate::{StandardLibrary, TokenId};
 
 fn integers(values: &[i64]) -> Vec<Integer> {
     values.iter().map(|&value| Integer::from(value)).collect()
 }
 
-fn multiplier(multiplier: u64, shift: u32) -> Multiplier {
+fn multiplier(multiplier: u64, shift: u64) -> Multiplier {
     Multiplier { multiplier: Natural::from(multiplier), shift }
+}
+
+/// `stream` normalised with no ε at the default widths.
+fn normalised_by_default(stream: &[Integer]) -> Vec<Integer> {
+    let widths = Widths::DEFAULT;
+    normalise(stream, &Natural::zero(), widths.norm_reciprocal, widths.normalisation_places())
+}
+
+/// What `query` receives at `widths`.
+fn attended(
+    query: &[Integer],
+    keys: &[&[Integer]],
+    values: &[&[Integer]],
+    powers: &PowerTable,
+    widths: &Widths,
+) -> Vec<Integer> {
+    let (exponent, attended) = (widths.exponent_places(), widths.attended_places());
+    attend(query, keys, values, powers, exponent, widths.attention_reciprocal_fraction(), attended)
 }
 
 const STORIES: Sizes = Sizes {
@@ -70,7 +92,7 @@ fn sizes_that_do_not_divide_each_other_are_refused() {
 
 #[test]
 fn a_rescaled_half_goes_away_from_zero() {
-    let rescaled = |x: i64, m: u64, s: u32| rescale(&Integer::from(x), &multiplier(m, s));
+    let rescaled = |x: i64, m: u64, s: u64| rescale(&Integer::from(x), &multiplier(m, s));
     assert_eq!(vec![rescaled(5, 1, 1), rescaled(-5, 1, 1)], integers(&[3, -3]));
     assert_eq!(vec![rescaled(7, 3, 2), rescaled(-7, 3, 2)], integers(&[5, -5]));
     assert_eq!(rescaled(-7, 0, 0), Integer::zero());
@@ -78,8 +100,8 @@ fn a_rescaled_half_goes_away_from_zero() {
 
 #[test]
 fn a_shift_by_negative_places_multiplies() {
-    assert_eq!(shift_rounded(&Integer::from(-3), -2), Integer::from(-12));
-    assert_eq!(shift_rounded(&Integer::from(-6), 2), Integer::from(-2));
+    assert_eq!(shift_rounded(&Integer::from(-3), Places(-2)), Integer::from(-12));
+    assert_eq!(shift_rounded(&Integer::from(-6), Places(2)), Integer::from(-2));
 }
 
 #[test]
@@ -101,13 +123,10 @@ fn a_normalised_vector_is_the_vector_over_its_root() {
     // 3 and 4 at the residual's ten bits: the root is 5 · 2^10, and the
     // entries 0.6 and 0.8 at ten bits are 614.4 and 819.2.
     let stream = integers(&[3 << 10, -(4 << 10)]);
-    let normalised = normalise(&stream, &Natural::zero(), &Widths::DEFAULT);
+    let normalised = normalised_by_default(&stream);
     assert_eq!(normalised, integers(&[614, -819]));
     // A stream of zeros has a root of zero, and a reciprocal of zero.
-    assert_eq!(
-        normalise(&integers(&[0, 0]), &Natural::zero(), &Widths::DEFAULT),
-        integers(&[0, 0])
-    );
+    assert_eq!(normalised_by_default(&integers(&[0, 0])), integers(&[0, 0]));
 }
 
 #[test]
@@ -118,11 +137,21 @@ fn epsilon_is_added_under_the_root() {
     // 3 · 171 and 4 · 171.
     let widths =
         Widths { norm_reciprocal: Fraction(10), normalised: Fraction(0), ..Widths::DEFAULT };
-    let normalised = normalise(&integers(&[3, 4]), &Natural::from(11_u64), &widths);
+    let normalised = normalise(
+        &integers(&[3, 4]),
+        &Natural::from(11_u64),
+        widths.norm_reciprocal,
+        widths.normalisation_places(),
+    );
     assert_eq!(normalised, integers(&[1, 1]));
     let widths =
         Widths { norm_reciprocal: Fraction(10), normalised: Fraction(10), ..Widths::DEFAULT };
-    let normalised = normalise(&integers(&[3, 4]), &Natural::from(11_u64), &widths);
+    let normalised = normalise(
+        &integers(&[3, 4]),
+        &Natural::from(11_u64),
+        widths.norm_reciprocal,
+        widths.normalisation_places(),
+    );
     assert_eq!(normalised, integers(&[513, 684]));
 }
 
@@ -190,10 +219,10 @@ fn one_position_receives_its_value_and_equal_scores_their_mean() {
     let query = integers(&[3, 1]);
     let key = integers(&[1, 2]);
     let value = integers(&[100]);
-    let one = attend(&query, &[&key], &[&value], &powers, &widths);
+    let one = attended(&query, &[&key], &[&value], &powers, &widths);
     assert_eq!(one, value);
     let other = integers(&[201]);
-    let two = attend(&query, &[&key, &key], &[&value, &other], &powers, &widths);
+    let two = attended(&query, &[&key, &key], &[&value, &other], &powers, &widths);
     assert_eq!(two, integers(&[151]), "150.5, a half away from zero");
 }
 
@@ -204,7 +233,7 @@ fn a_score_past_the_table_receives_nothing() {
     let query = integers(&[1 << 20]);
     let (near, far) = (integers(&[1 << 20]), integers(&[0]));
     let (kept, lost) = (integers(&[-37, 5]), integers(&[1_000, 1_000]));
-    let received = attend(&query, &[&near, &far], &[&kept, &lost], &powers, &widths);
+    let received = attended(&query, &[&near, &far], &[&kept, &lost], &powers, &widths);
     assert_eq!(received, kept);
 }
 
@@ -213,7 +242,8 @@ fn the_gated_unit_is_the_gate_function_times_the_up_projection() {
     let widths = Widths::DEFAULT;
     let gates = GateTable::new(widths.gate);
     // silu(1) · 2 at eight bits: 187 · 512 / 256.
-    let hidden = gated(&integers(&[256, -5_000]), &integers(&[512, 7]), &gates, &widths);
+    let hidden =
+        gated(&integers(&[256, -5_000]), &integers(&[512, 7]), &gates, widths.hidden_places());
     assert_eq!(hidden, integers(&[374, 0]));
 }
 
@@ -394,4 +424,112 @@ fn a_key_value_head_shared_by_a_group_is_a_copy_of_it_for_every_head() {
 /// `items` followed by a copy of them.
 fn twice<T: Clone>(items: Vec<T>) -> Vec<T> {
     [items.clone(), items].concat()
+}
+
+/// The value `specified` reduces to, checked against its reference.
+fn reduced<T: Encoding>(library: &mut Library, specified: &Specified<T>) -> T::Value
+where
+    T::Value: PartialEq + std::fmt::Debug,
+{
+    let value = library.evaluate(specified.term(), FUEL).expect("a normal form that decodes");
+    assert_eq!(Ok(&value), specified.reference(), "the term and its reference");
+    value
+}
+
+/// The keys or the values of the positions kept, a row a position.
+type Rows = Vec<Vec<Integer>>;
+
+#[test]
+fn the_components_applied_one_at_a_time_compute_the_model() {
+    // Every quantity of three positions of a drawn model with grouped
+    // heads, each computed by one application of a component's term to
+    // the values the ones before computed, as the emulator runs them.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let llama = components.model.llama;
+    let weights = model(small(1), 11);
+    let (shape, widths) = (*weights.shape(), *weights.widths());
+    let head_width = shape.head_width();
+    let mut forward = ModelForward::new(&weights);
+    let mut kept: Vec<(Rows, Rows)> = vec![(Vec::new(), Vec::new()); shape.layers()];
+    for (position, token) in [4, 0, 2].into_iter().enumerate() {
+        let store = library.store_mut();
+        let normalise = llama
+            .normalise()
+            .apply_to(weights.epsilon().clone(), store)
+            .apply_to(u64::from(widths.norm_reciprocal.0), store)
+            .apply_to(widths.normalisation_places(), store);
+        let attend = llama
+            .attend()
+            .apply_to(widths.exponent_places(), store)
+            .apply_to(weights.powers().clone(), store)
+            .apply_to(u64::from(widths.attention_reciprocal_fraction().0), store)
+            .apply_to(widths.attended_places(), store);
+        let rotate = llama
+            .rotate()
+            .apply_to(u64::from(widths.rotary.0), store)
+            .apply_to(weights.rotary().row(position).to_vec(), store);
+        let gated = llama
+            .gated()
+            .apply_to(weights.gates().clone(), store)
+            .apply_to(widths.hidden_places(), store);
+        let mut stream = weights.embedding(TokenId::new(token)).to_vec();
+        let run = |library: &mut Library,
+                   function: &Specified<_>,
+                   argument: Vec<Integer>|
+         -> Vec<Integer> {
+            let applied = function.apply_to(argument, library.store_mut());
+            reduced(library, &applied)
+        };
+        for (layer, (keys, values)) in weights.layers().iter().zip(&mut kept) {
+            let normalised = run(&mut library, &normalise, stream.clone());
+            let product = |library: &mut Library, matrix: &WeightMatrix, x: &[Integer]| {
+                let applied = llama
+                    .apply()
+                    .apply_to(matrix.clone(), library.store_mut())
+                    .apply_to(x.to_vec(), library.store_mut());
+                reduced(library, &applied)
+            };
+            let query = product(&mut library, &layer.query, &normalised);
+            let query = run(&mut library, &rotate, query);
+            let key = product(&mut library, &layer.key, &normalised);
+            keys.push(run(&mut library, &rotate, key));
+            values.push(product(&mut library, &layer.value, &normalised));
+            let mut received = Vec::new();
+            for head in 0..shape.heads() {
+                let offset = (head / shape.group()) * head_width;
+                let part = |rows: &[Vec<Integer>]| -> Vec<Vec<Integer>> {
+                    rows.iter().map(|row| row[offset..][..head_width].to_vec()).collect()
+                };
+                let store = library.store_mut();
+                let applied = attend
+                    .apply_to(query[head * head_width..][..head_width].to_vec(), store)
+                    .apply_to(part(keys), store)
+                    .apply_to(part(values), store);
+                received.extend(reduced(&mut library, &applied));
+            }
+            let added = product(&mut library, &layer.output, &received);
+            let residual = |library: &mut Library, stream: Vec<Integer>, added: Vec<Integer>| {
+                let store = library.store_mut();
+                let applied = llama.residual().apply_to(stream, store).apply_to(added, store);
+                reduced(library, &applied)
+            };
+            stream = residual(&mut library, stream, added);
+            let normalised = run(&mut library, &normalise, stream.clone());
+            let gate = product(&mut library, &layer.gate, &normalised);
+            let up = product(&mut library, &layer.up, &normalised);
+            let store = library.store_mut();
+            let hidden = gated.apply_to(gate, store).apply_to(up, store);
+            let hidden = reduced(&mut library, &hidden);
+            let added = product(&mut library, &layer.down, &hidden);
+            stream = residual(&mut library, stream, added);
+        }
+        let normalised = run(&mut library, &normalise, stream);
+        let store = library.store_mut();
+        let logits =
+            llama.apply().apply_to(weights.classifier().clone(), store).apply_to(normalised, store);
+        let logits = reduced(&mut library, &logits);
+        assert_eq!(Ok(logits.clone()), forward.step(TokenId::new(token)), "position {position}");
+        let choice = llama.choose().apply_to(logits.clone(), library.store_mut());
+        assert_eq!(reduced(&mut library, &choice), choose(&logits));
+    }
 }

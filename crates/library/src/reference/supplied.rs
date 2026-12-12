@@ -94,6 +94,9 @@ supplied_arguments!(A 0);
 supplied_arguments!(A 0, B 1);
 supplied_arguments!(A 0, B 1, C 2);
 supplied_arguments!(A 0, B 1, C 2, D 3);
+supplied_arguments!(A 0, B 1, C 2, D 3, E 4);
+supplied_arguments!(A 0, B 1, C 2, D 3, E 4, G 5);
+supplied_arguments!(A 0, B 1, C 2, D 3, E 4, G 5, H 6);
 
 /// Compares a function with its reference after supplying it with each
 /// tuple of arguments that `supply` takes from the library, on every

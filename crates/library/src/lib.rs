@@ -80,6 +80,7 @@ pub use components::Samples;
 pub use components::Tries;
 pub use components::text::token::{TokenId, Vocabulary};
 pub use components::{Accumulators, FixedPoint, FractionFamily, IntegerFamily, SignedIntegers};
+pub use components::{Attend, Gates, Llama, PlacesNumeral, Powers, RescaledRows, Rescaling};
 pub use components::{Attention, Head, HeadWeights, Layers, ModelFamily, Selection};
 pub use components::{BinaryArithmetic, BinaryBits, BinaryText, UnaryNumerals};
 pub use components::{
@@ -103,7 +104,7 @@ pub use components::{
 };
 pub use components::{
     ForwardError, Fraction, GateTable, LayerWeights, MatrixError, MatrixRole, ModelForward,
-    ModelWeights, Multiplier, PowerTable, RotaryTable, Shape, ShapeError, Size, Sizes,
+    ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape, ShapeError, Size, Sizes,
     WeightMatrix, WeightsError, Widths,
 };
 pub use components::{ForwardPass, Generation, Generator};

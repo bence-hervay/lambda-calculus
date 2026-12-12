@@ -1,0 +1,80 @@
+-- The components of a Llama-style model in integers, each the native
+-- definition in `native.rs` as a term, on lists of any length: the
+-- emulator reduces them one application at a time on the values of a
+-- model read from a file. ⟦x⟧ is x shifted right and rounded, a half
+-- away from zero.
+
+-- x shifted by places p: λleft right. right c shifts right by c,
+-- rounding; λleft right. left c shifts left by c.
+_model_llama_shift = λx p. p (integer_shift_left x) (integer_shift_right_rounded x)
+
+-- The magnitude of an integer, a binary numeral.
+_model_llama_magnitude = λi. i binary_zero (λm. m) (λm. m)
+
+-- round(2^f / d), a half up, as (2^f + ⌊d/2⌋) / d rounded down; zero for
+-- a divisor of zero, as a quotient by zero is.
+_model_llama_reciprocal = λf d.
+  binary_quotient (binary_add (binary_shift_left binary_one f) (binary_halve d)) d
+
+-- ⟦z · m⟧_s for a rescaling λg. g m s, the multiplier read first.
+model_llama_rescale = λz r. r (λm s. integer_shift_right_rounded (integer_multiply (integer_from_natural m) z) s)
+
+-- Every row's exact dot product with x, rescaled by the row's multiplier.
+model_llama_apply = λw x. w (λrows rescalings.
+  zip_with model_llama_rescale (integer_matrix_apply rows x) rescalings)
+
+-- The normalisation: r = ⌊√(Σ x² + e)⌋, one reciprocal ι = round(2^n / r),
+-- and every entry ⟦x · ι⟧ shifted by p, the multiplier by ι made once.
+model_llama_normalise = λe n p x.
+  (λscale. map (λi. _model_llama_shift (scale i) p) x)
+  (integer_multiply (integer_from_natural (_model_llama_reciprocal n
+    (binary_square_root (binary_add (binary_sum (map (λi.
+      (λm. binary_multiply m m) (_model_llama_magnitude i)) x)) e)))))
+
+-- Every pair (a, b) of x turned by the next angle of the row, the row
+-- begun again at every head: (⟦a c − b s⟧_t, ⟦a s + b c⟧_t).
+model_llama_rotate = λt row. fix (λself angles x.
+  angles (self row x) (λangle rest.
+    x nil (λa after. after nil (λb more. angle (λc s.
+      cons (integer_shift_right_rounded
+             (integer_subtract (integer_multiply c a) (integer_multiply s b)) t)
+        (cons (integer_shift_right_rounded
+                (integer_add (integer_multiply s a) (integer_multiply c b)) t)
+          (self rest more))))))) row
+
+-- What a query head receives: exact scores against the keys; their
+-- distances below the greatest, shifted by d, read in the table of
+-- powers, zero past it; one reciprocal of the powers' sum at f; and every
+-- entry of the values weighted by the powers, times the reciprocal,
+-- shifted by o.
+model_llama_attend = λd powers f o query keys values.
+  (λtable scores. (λgreatest.
+    (λweights. (λscale.
+        map (λsum. _model_llama_shift (scale sum) o)
+          (integer_matrix_apply (matrix_transpose values) (map integer_from_natural weights)))
+      (integer_multiply (integer_from_natural (_model_llama_reciprocal f (binary_sum weights)))))
+    (map (λz. table (_model_llama_magnitude (_model_llama_shift (integer_subtract greatest z) d)))
+      scores))
+    (scores integer_zero (fold integer_maximum)))
+  (trie_from_list binary_zero powers)
+  (integer_matrix_apply keys query)
+
+-- The gate function by its table: zero below −limit, the gate itself at
+-- limit and above, and the entry at g + limit between.
+_model_llama_gate = λgates. gates (λlimit entries.
+  (λtable g. (λindex.
+      integer_less index integer_zero integer_zero
+        (integer_less g limit (table (_model_llama_magnitude index)) g))
+    (integer_add g limit))
+  (trie_from_list integer_zero entries))
+
+-- The gated unit ⟦σ(g) · u⟧, shifted by h, entry by entry.
+model_llama_gated = λgates h gate up. (λsigma.
+    zip_with (λg u. _model_llama_shift (integer_multiply (sigma g) u) h) gate up)
+  (_model_llama_gate gates)
+
+-- The stream with what a layer adds, exactly.
+model_llama_residual = zip_with integer_add
+
+-- The token of the first greatest logit.
+model_llama_choose = integer_vector_argmax

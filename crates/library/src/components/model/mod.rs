@@ -38,5 +38,7 @@ crate::component_family! {
         generation: generation::Generation,
         /// Generation that reads every token once, keeping keys and values.
         cache: cache::Caches,
+        /// A Llama-style model in integers, on lists of any length.
+        llama: llama::Llama,
     }
 }

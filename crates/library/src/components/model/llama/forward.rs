@@ -104,8 +104,12 @@ impl<'weights> ModelForward<'weights> {
         let head_width = shape.head_width();
         let angles = weights.rotary().row(self.position);
         let mut stream = weights.embedding(token).to_vec();
+        let normalisation = |stream: &[Integer]| {
+            let places = widths.normalisation_places();
+            normalise(stream, weights.epsilon(), widths.norm_reciprocal, places)
+        };
         for (layer, kept) in weights.layers().iter().zip(&mut self.kept) {
-            let normalised = normalise(&stream, weights.epsilon(), widths);
+            let normalised = normalisation(&stream);
             let query = rotate(&apply(&layer.query, &normalised), angles, widths.rotary);
             kept.keys.push(rotate(&apply(&layer.key, &normalised), angles, widths.rotary));
             kept.values.push(apply(&layer.value, &normalised));
@@ -115,17 +119,25 @@ impl<'weights> ModelForward<'weights> {
                     let offset = (head / shape.group()) * head_width;
                     let keys = columns(&kept.keys, offset, head_width);
                     let values = columns(&kept.values, offset, head_width);
-                    attend(query, &keys, &values, weights.powers(), widths)
+                    attend(
+                        query,
+                        &keys,
+                        &values,
+                        weights.powers(),
+                        widths.exponent_places(),
+                        widths.attention_reciprocal_fraction(),
+                        widths.attended_places(),
+                    )
                 })
                 .collect();
             stream = residual(&stream, &apply(&layer.output, &attended));
-            let normalised = normalise(&stream, weights.epsilon(), widths);
+            let normalised = normalisation(&stream);
             let gate = apply(&layer.gate, &normalised);
             let up = apply(&layer.up, &normalised);
-            let hidden = gated(&gate, &up, weights.gates(), widths);
+            let hidden = gated(&gate, &up, weights.gates(), widths.hidden_places());
             stream = residual(&stream, &apply(&layer.down, &hidden));
         }
-        let normalised = normalise(&stream, weights.epsilon(), widths);
+        let normalised = normalisation(&stream);
         self.position += 1;
         Ok(apply(weights.classifier(), &normalised))
     }

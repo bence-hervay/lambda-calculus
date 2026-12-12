@@ -5,17 +5,17 @@
 
 use super::tables::{GateTable, PowerTable};
 use super::weights::{Multiplier, WeightMatrix};
-use super::widths::{Fraction, Widths};
+use super::widths::{Fraction, Places};
 use crate::TokenId;
 use crate::number::{Integer, Natural};
 
 /// `⟦x⟧_places`, or `x · 2^−places` for a negative number of places.
 #[must_use]
-pub fn shift_rounded(x: &Integer, places: i64) -> Integer {
-    if places >= 0 {
-        x.shift_right_rounded(places.unsigned_abs())
+pub fn shift_rounded(x: &Integer, places: Places) -> Integer {
+    if places.0 >= 0 {
+        x.shift_right_rounded(places.0.unsigned_abs())
     } else {
-        x.shift_left(places.unsigned_abs())
+        x.shift_left(places.0.unsigned_abs())
     }
 }
 
@@ -23,7 +23,7 @@ pub fn shift_rounded(x: &Integer, places: i64) -> Integer {
 #[must_use]
 pub fn rescale(x: &Integer, multiplier: &Multiplier) -> Integer {
     let product = x * Integer::from(multiplier.multiplier.clone());
-    product.shift_right_rounded(u64::from(multiplier.shift))
+    product.shift_right_rounded(multiplier.shift)
 }
 
 /// `round(2^f / divisor)`, a half up, for the fraction `f`; zero for a
@@ -60,16 +60,19 @@ pub fn apply(matrix: &WeightMatrix, input: &[Integer]) -> Vec<Integer> {
 }
 
 /// The root-mean-square normalisation of `stream`: `r = ⌊√(Σ x² + ε)⌋`,
-/// one reciprocal `ι = round(2^N / r)` at the
-/// [`norm_reciprocal`](Widths::norm_reciprocal) fraction `N`, and every
-/// entry `⟦x · ι⟧_(N − A)` at the [`normalised`](Widths::normalised)
-/// fraction `A`.
+/// one reciprocal `ι = round(2^N / r)` at the fraction
+/// `reciprocal_fraction`, and every entry `⟦x · ι⟧` shifted by `places`,
+/// `N − A` for the normalised fraction `A` (see [`Widths`](super::Widths)).
 #[must_use]
-pub fn normalise(stream: &[Integer], epsilon: &Natural, widths: &Widths) -> Vec<Integer> {
+pub fn normalise(
+    stream: &[Integer],
+    epsilon: &Natural,
+    reciprocal_fraction: Fraction,
+    places: Places,
+) -> Vec<Integer> {
     let squares: Natural = stream.iter().map(|x| x.magnitude() * x.magnitude()).sum();
     let root = (squares + epsilon).square_root();
-    let inverse = Integer::from(reciprocal(&root, widths.norm_reciprocal));
-    let places = widths.normalisation_places();
+    let inverse = Integer::from(reciprocal(&root, reciprocal_fraction));
     stream.iter().map(|x| shift_rounded(&(x * &inverse), places)).collect()
 }
 
@@ -103,10 +106,11 @@ pub fn rotate(vector: &[Integer], row: &[(Integer, Integer)], rotary: Fraction) 
 
 /// What one query head receives from the positions kept: the exact
 /// scores `z_u` of `query` against `keys`; every distance
-/// `d_u = ⟦max z − z_u⟧` at the [`exponent`](Widths::exponent) fraction;
-/// the powers `e_u = 2^−d_u` from `powers`; one reciprocal
-/// `ρ = round(2^(P + R) / Σ e)`; and every entry `⟦ρ · Σ_u e_u v_u⟧` of
-/// what the head receives at the [`attended`](Widths::attended) fraction.
+/// `d_u = ⟦max z − z_u⟧` shifted by `exponent`, to the fraction of the
+/// table's input; the powers `e_u = 2^−d_u` from `powers`; one reciprocal
+/// `ρ = round(2^(P + R) / Σ e)` at the fraction `reciprocal_fraction`,
+/// `P + R`; and every entry `⟦ρ · Σ_u e_u v_u⟧` of what the head receives
+/// shifted by `attended` (see [`Widths`](super::Widths)).
 ///
 /// # Panics
 ///
@@ -117,7 +121,9 @@ pub fn attend(
     keys: &[&[Integer]],
     values: &[&[Integer]],
     powers: &PowerTable,
-    widths: &Widths,
+    exponent: Places,
+    reciprocal_fraction: Fraction,
+    attended: Places,
 ) -> Vec<Integer> {
     assert!(!keys.is_empty() && keys.len() == values.len(), "a value for each of the keys");
     let scores: Vec<Integer> = keys.iter().map(|key| dot(query, key)).collect();
@@ -125,36 +131,34 @@ pub fn attend(
     let weights: Vec<Natural> = scores
         .iter()
         .map(|score| {
-            let distance = shift_rounded(&(greatest - score), widths.exponent_places());
+            let distance = shift_rounded(&(greatest - score), exponent);
             powers.get(&distance.magnitude())
         })
         .collect();
     let sum: Natural = weights.iter().sum();
-    let inverse = Integer::from(reciprocal(&sum, widths.attention_reciprocal_fraction()));
+    let inverse = Integer::from(reciprocal(&sum, reciprocal_fraction));
     let weights: Vec<Integer> = weights.into_iter().map(Integer::from).collect();
     (0..values[0].len())
         .map(|entry| {
             let weighted: Integer =
                 weights.iter().zip(values).map(|(weight, value)| weight * &value[entry]).sum();
-            shift_rounded(&(weighted * &inverse), widths.attended_places())
+            shift_rounded(&(weighted * &inverse), attended)
         })
         .collect()
 }
 
-/// The gated unit of a feed-forward layer: `⟦σ(g) · u⟧` at the
-/// [`hidden`](Widths::hidden) fraction, for the gate function `σ` of
-/// `gates`, entry by entry.
+/// The gated unit of a feed-forward layer: `⟦σ(g) · u⟧` shifted by
+/// `places`, `G + U − H` for the fractions of the gate, the up projection
+/// and the unit (see [`Widths`](super::Widths)), for the gate function `σ`
+/// of `gates`, entry by entry.
 ///
 /// # Panics
 ///
 /// Panics if `gate` and `up` are not as long as each other.
 #[must_use]
-pub fn gated(gate: &[Integer], up: &[Integer], gates: &GateTable, widths: &Widths) -> Vec<Integer> {
+pub fn gated(gate: &[Integer], up: &[Integer], gates: &GateTable, places: Places) -> Vec<Integer> {
     assert_eq!(gate.len(), up.len(), "a gate for every entry of the up projection");
-    gate.iter()
-        .zip(up)
-        .map(|(g, u)| shift_rounded(&(gates.get(g) * u), widths.hidden_places()))
-        .collect()
+    gate.iter().zip(up).map(|(g, u)| shift_rounded(&(gates.get(g) * u), places)).collect()
 }
 
 /// `stream + added`, entry by entry, exactly.

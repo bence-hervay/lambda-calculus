@@ -53,6 +53,11 @@ impl PowerTable {
     pub fn entries(&self) -> &[Natural] {
         &self.entries
     }
+
+    /// The table of `entries`, as a term holds it.
+    pub(super) const fn of(entries: Vec<Natural>) -> Self {
+        Self { entries }
+    }
 }
 
 /// The gate function on numbers whose magnitude is below this many ones;
@@ -116,6 +121,13 @@ impl GateTable {
     #[must_use]
     pub fn entries(&self) -> &[Integer] {
         &self.entries
+    }
+
+    /// The table of `entries` from the gate `−limit` up, as a term holds
+    /// it, or none if there are not `2 · limit` of them.
+    pub(super) fn of(limit: i64, entries: Vec<Integer>) -> Option<Self> {
+        let length = usize::try_from(limit.checked_mul(2)?).ok()?;
+        (entries.len() == length).then_some(Self { limit, entries })
     }
 }
 

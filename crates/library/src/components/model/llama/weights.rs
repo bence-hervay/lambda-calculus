@@ -18,7 +18,7 @@ pub struct Multiplier {
     /// The factor, of a few bits.
     pub multiplier: Natural,
     /// The places the product is shifted right by.
-    pub shift: u32,
+    pub shift: u64,
 }
 
 /// A matrix of integers with a [`Multiplier`] for every row: output `i` is

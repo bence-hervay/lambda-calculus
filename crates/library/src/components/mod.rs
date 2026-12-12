@@ -49,6 +49,7 @@
 //! |               | [`transformer`](model::transformer) | [`Transformers`] | a whole model from tokens to tokens, its weights as one value |
 //! |               | [`generation`](model::generation) | [`Generation`]     | a model generating one token after another, in a window |
 //! |               | [`cache`](model::cache)           | [`Caches`]         | keys and values kept, grouped heads, generation reading every token once |
+//! |               | [`llama`](model::llama)           | [`Llama`]          | a Llama-style model in integers, sized at run time, a component at a time |
 //! | [`text`]      | [`token`](text::token)            | [`Tokens`]         | byte strings encoded into tokens and decoded |
 //!
 //! [`Components::load`] loads every group but the generated one into a
@@ -176,8 +177,11 @@ pub use self::model::cache::{
 pub use self::model::generation::{ForwardPass, Generation, Generator};
 pub use self::model::layer::Layers;
 pub use self::model::llama::{
+    Attend, Gates, Llama, PlacesNumeral, Powers, RescaledRows, Rescaling,
+};
+pub use self::model::llama::{
     ForwardError, Fraction, GateTable, LayerWeights, MatrixError, MatrixRole, ModelForward,
-    ModelWeights, Multiplier, PowerTable, RotaryTable, Shape, ShapeError, Size, Sizes,
+    ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape, ShapeError, Size, Sizes,
     WeightMatrix, WeightsError, Widths,
 };
 pub use self::model::transformer::{

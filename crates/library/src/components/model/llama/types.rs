@@ -1,0 +1,216 @@
+//! The values of the Llama group as terms: a row's multiplier, a matrix
+//! rescaled row by row, places to shift by, and the tables of powers and
+//! of the gate function.
+
+use lambda_term::{TermId, TermStore};
+
+use super::tables::{GateTable, PowerTable};
+use super::weights::{Multiplier, WeightMatrix};
+use super::widths::{Fraction, Places};
+use crate::encoding::scott::Constructors;
+use crate::encoding::{DecodeError, Encoding, Found};
+use crate::number::{Integer, Natural};
+use crate::reference::{Sampled, Specified};
+use crate::typed::number::Binary;
+use crate::typed::{Church, List, Pair, Signature, Signed, TermType, Typed};
+
+/// A row's [`Multiplier`]: the [`Pair`] of the factor, a [`Binary`]
+/// numeral, and the shift, a [`Church`] numeral.
+pub struct Rescaling(());
+
+/// A [`WeightMatrix`]: the [`Pair`] of its rows, a [`List`] of lists of
+/// [`Signed`] weights, and their [`Rescaling`]s, one a row.
+pub struct RescaledRows(());
+
+/// [`Places`] to shift by: `λleft right. right c` to shift right by the
+/// [`Church`] numeral `c`, rounding, and `λleft right. left c` to shift
+/// left by it.
+pub struct PlacesNumeral(());
+
+/// A [`PowerTable`]: the [`List`] of its entries, [`Binary`] numerals.
+pub struct Powers(());
+
+/// A [`GateTable`]: the [`Pair`] of its limit, a [`Signed`] integer, and
+/// the [`List`] of its entries from the gate `−limit` up.
+pub struct Gates(());
+
+impl TermType for Rescaling {
+    type Value = Multiplier;
+
+    fn signature() -> Signature {
+        Signature::named("Rescaling")
+    }
+}
+
+impl TermType for RescaledRows {
+    type Value = WeightMatrix;
+
+    fn signature() -> Signature {
+        Signature::named("RescaledRows")
+    }
+}
+
+impl TermType for PlacesNumeral {
+    type Value = Places;
+
+    fn signature() -> Signature {
+        Signature::named("Places")
+    }
+}
+
+impl TermType for Powers {
+    type Value = PowerTable;
+
+    fn signature() -> Signature {
+        Signature::named("Powers")
+    }
+}
+
+impl TermType for Gates {
+    type Value = GateTable;
+
+    fn signature() -> Signature {
+        Signature::named("Gates")
+    }
+}
+
+/// The term of a value, and a value from a term, through another type's
+/// encoding.
+fn through<T: Encoding>(value: &T::Value, store: &mut TermStore) -> TermId {
+    T::encode(value, store).term()
+}
+
+/// A decoding error of `term` as an `A`.
+fn wrong<A: TermType>(found: Found, term: TermId) -> DecodeError {
+    DecodeError::new(A::signature(), found, term)
+}
+
+/// The same error, as an `A`.
+fn as_one<A: TermType>(error: DecodeError) -> DecodeError {
+    DecodeError { expected: A::signature(), ..error }
+}
+
+impl Encoding for Rescaling {
+    fn encode(value: &Multiplier, store: &mut TermStore) -> Typed<Self> {
+        let pair = (value.multiplier.clone(), value.shift);
+        Typed::assume(through::<Pair<Binary, Church>>(&pair, store))
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<Multiplier, DecodeError> {
+        let (multiplier, shift) =
+            <Pair<Binary, Church>>::decode(store, term).map_err(as_one::<Self>)?;
+        Ok(Multiplier { multiplier, shift })
+    }
+}
+
+/// The rows and the rescalings of a matrix.
+type Parts = Pair<List<List<Signed>>, List<Rescaling>>;
+
+impl Encoding for RescaledRows {
+    fn encode(value: &WeightMatrix, store: &mut TermStore) -> Typed<Self> {
+        let (rows, multipliers): (Vec<Vec<Integer>>, Vec<Multiplier>) = value
+            .rows_with_multipliers()
+            .map(|(row, multiplier)| (row.to_vec(), multiplier.clone()))
+            .unzip();
+        Typed::assume(through::<Parts>(&(rows, multipliers), store))
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<WeightMatrix, DecodeError> {
+        let (rows, multipliers) = Parts::decode(store, term).map_err(as_one::<Self>)?;
+        let (count, rescalings) = (rows.len() as u64, multipliers.len() as u64);
+        WeightMatrix::new(rows, multipliers)
+            .map_err(|_| wrong::<Self>(Found::Length { expected: count, found: rescalings }, term))
+    }
+}
+
+/// Shifting left has the first constructor, shifting right the second.
+const PLACES: Constructors<'static> = Constructors::new(&[1, 1]);
+const LEFT: u32 = 0;
+const RIGHT: u32 = 1;
+
+impl Encoding for PlacesNumeral {
+    fn encode(value: &Places, store: &mut TermStore) -> Typed<Self> {
+        let count = Church::encode(&value.0.unsigned_abs(), store).term();
+        let side = if value.0 < 0 { LEFT } else { RIGHT };
+        Typed::assume(PLACES.construct(side, &[count], store))
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<Places, DecodeError> {
+        let mut fields = Vec::new();
+        let side =
+            PLACES.inspect(store, term, &mut fields).map_err(|found| wrong::<Self>(found, term))?;
+        let [count] = fields[..] else {
+            unreachable!("inspection checked the constructor against its field count");
+        };
+        let count = Church::decode(store, count).map_err(as_one::<Self>)?;
+        let width =
+            Found::Width { expected: 63, found: u64::from(u64::BITS - count.leading_zeros()) };
+        let magnitude = i64::try_from(count).map_err(|_| wrong::<Self>(width, term))?;
+        Ok(Places(if side == LEFT { -magnitude } else { magnitude }))
+    }
+}
+
+impl Encoding for Powers {
+    fn encode(value: &PowerTable, store: &mut TermStore) -> Typed<Self> {
+        Typed::assume(through::<List<Binary>>(&value.entries().to_vec(), store))
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<PowerTable, DecodeError> {
+        let entries = <List<Binary>>::decode(store, term).map_err(as_one::<Self>)?;
+        Ok(PowerTable::of(entries))
+    }
+}
+
+impl Encoding for Gates {
+    fn encode(value: &GateTable, store: &mut TermStore) -> Typed<Self> {
+        let pair = (Integer::from(value.limit()), value.entries().to_vec());
+        Typed::assume(through::<Pair<Signed, List<Signed>>>(&pair, store))
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<GateTable, DecodeError> {
+        let (limit, entries) =
+            <Pair<Signed, List<Signed>>>::decode(store, term).map_err(as_one::<Self>)?;
+        let length = entries.len() as u64;
+        let limit = i64::try_from(&limit).ok();
+        let expected = limit.map_or(0, |limit| limit.unsigned_abs().saturating_mul(2));
+        limit
+            .and_then(|limit| GateTable::of(limit, entries))
+            .ok_or_else(|| wrong::<Self>(Found::Length { expected, found: length }, term))
+    }
+}
+
+/// A rescaling of nothing, one that keeps a product, and ones that round.
+impl Sampled for Rescaling {
+    fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
+        [(0, 0), (1, 0), (3, 1), (5, 2), (181, 7)]
+            .map(|(multiplier, shift)| {
+                Specified::value(Multiplier { multiplier: Natural::from(multiplier), shift }, store)
+            })
+            .into()
+    }
+}
+
+/// Shifts both ways, and none.
+impl Sampled for PlacesNumeral {
+    fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
+        [0, 1, 3, -2].map(|places| Specified::value(Places(places), store)).into()
+    }
+}
+
+/// Small tables, which a few samples of distances run past.
+impl Sampled for Powers {
+    fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
+        [(0, 3), (1, 2)]
+            .map(|(exponent, power)| {
+                Specified::value(PowerTable::new(Fraction(exponent), Fraction(power)), store)
+            })
+            .into()
+    }
+}
+
+/// The tables of gates with no bits and with one bit after the point.
+impl Sampled for Gates {
+    fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
+        [0, 1].map(|gate| Specified::value(GateTable::new(Fraction(gate)), store)).into()
+    }
+}
