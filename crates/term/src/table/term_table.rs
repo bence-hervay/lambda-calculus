@@ -219,6 +219,7 @@ mod tests {
             assert_eq!(table.contains(*term), expected.is_some());
         }
         assert_eq!(table.len(), 334);
+        assert!(!table.is_empty());
         assert_eq!(table[terms[999]], 10_000);
     }
 

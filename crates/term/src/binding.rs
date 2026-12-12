@@ -236,6 +236,14 @@ mod tests {
     }
 
     #[test]
+    fn indices_levels_and_depths_display_as_their_numbers() {
+        assert_eq!(Index::new(3).to_string(), "3");
+        assert_eq!(Level::new(4).to_string(), "4");
+        assert_eq!(Depth::new(5).to_string(), "5");
+        assert_eq!(Depth::MAX.to_string(), Index::MAX.get().saturating_add(1).to_string());
+    }
+
+    #[test]
     #[should_panic(expected = "not in scope")]
     fn a_level_outside_the_depth_has_no_index() {
         let _ = Level::new(2).index_at(Depth::new(2));

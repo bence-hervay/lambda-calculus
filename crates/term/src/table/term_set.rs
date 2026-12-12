@@ -96,6 +96,7 @@ mod tests {
         for term in terms.iter().step_by(2) {
             assert!(set.insert(*term));
         }
+        assert!(!set.is_empty());
         for term in terms.iter().step_by(4) {
             assert!(!set.insert(*term), "{term:?} was inserted before");
         }

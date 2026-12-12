@@ -313,6 +313,26 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_handed_another_destination_for_the_same_source_starts_again() {
+        let mut source = TermStore::new();
+        let x = source.var(Index::ZERO);
+        let identity = source.abs(x);
+        let mut first = TermStore::new();
+        let mut second = TermStore::new();
+        // The second destination gives out other handles for the same terms.
+        let filler = second.var(Index::new(5));
+        let mut importer = Importer::new();
+        let into_first = importer.import(&source, identity, &mut first);
+        let into_second = importer.import(&source, identity, &mut second);
+        assert_eq!(second.extract_tree(into_second), source.extract_tree(identity));
+        assert_ne!(into_second, into_first);
+        assert_eq!(second.node(filler), Node::Var(Index::new(5)));
+        // Going back to the first destination starts again too.
+        assert_eq!(importer.import(&source, identity, &mut first), into_first);
+        assert_eq!(importer.metrics().subterms_copied, 6);
+    }
+
+    #[test]
     #[should_panic(expected = "index out of bounds")]
     fn a_handle_of_another_store_is_refused() {
         let mut source = TermStore::new();

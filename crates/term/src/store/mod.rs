@@ -316,6 +316,8 @@ mod tests {
 
         let open = store.abs(x2);
         assert_eq!(store.free_depth(open), Depth::new(2));
+        assert!(!store.is_closed(open));
+        assert!(!store.is_closed(x0));
 
         let mixed = store.app(identity, open);
         assert_eq!(store.free_depth(mixed), Depth::new(2));
@@ -334,6 +336,7 @@ mod tests {
         let redex = store.app(identity, x);
         assert!(store.is_redex(redex));
         assert!(store.has_redex(redex));
+        assert!(!store.is_normal(redex));
 
         let under_binder = store.abs(redex);
         assert!(store.has_redex(under_binder));
@@ -342,6 +345,7 @@ mod tests {
         let in_argument = store.app(x, under_binder);
         assert!(store.has_redex(in_argument));
         assert!(!store.is_redex(in_argument));
+        assert!(!store.is_normal(in_argument));
 
         let stuck = store.app(x, identity);
         assert!(store.is_normal(stuck));
@@ -365,10 +369,13 @@ mod tests {
 
     #[test]
     fn a_fresh_store_is_empty() {
-        let store = TermStore::with_capacity(16);
+        let mut store = TermStore::with_capacity(16);
         assert!(store.is_empty());
         assert_eq!(store.len(), 0);
         assert_eq!(format!("{store:?}"), "TermStore { nodes: 0 }");
+        store.var(Index::ZERO);
+        assert!(!store.is_empty());
+        assert_eq!(store.len(), 1);
     }
 
     /// Every node of `store`, in handle order.

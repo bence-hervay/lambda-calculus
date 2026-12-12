@@ -50,6 +50,8 @@ fn decode(choices: &mut impl Iterator<Item = u8>, binders: u32, height_left: u32
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
     use crate::binding::Depth;
     use crate::testing::small_trees;
@@ -58,6 +60,55 @@ mod tests {
     fn empty_choices_decode_to_the_smallest_term() {
         assert_eq!(tree_from_choices(&[], 0), TermTree::abs(TermTree::var(0)));
         assert_eq!(tree_from_choices(&[], 2), TermTree::var(0));
+    }
+
+    /// The number of edges on the longest path from the root to a leaf.
+    fn height(tree: &TermTree) -> u32 {
+        match tree {
+            TermTree::Var(_) => 0,
+            TermTree::Abs(body) => 1 + height(body),
+            TermTree::App(function, argument) => 1 + height(function).max(height(argument)),
+        }
+    }
+
+    #[test]
+    fn a_decoded_term_is_no_deeper_than_the_height_limit_however_many_choices_it_has() {
+        for first in 0..8 {
+            for second in 0..8 {
+                let choices: Vec<u8> = [first, second].repeat(1_000);
+                for free_variables in [0, 2] {
+                    let tree = tree_from_choices(&choices, free_variables);
+                    // A path may end in the smallest closed term, `λ0`, at
+                    // the full height.
+                    assert!(height(&tree) <= MAX_HEIGHT + 1, "{first}, {second}: {tree:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_small_term_is_decoded_from_some_short_choices() {
+        // Bytes below eight are enough: a choice is read modulo eight.
+        let mut sequences: Vec<Vec<u8>> = vec![Vec::new()];
+        let mut decoded: [HashSet<TermTree>; 2] = [HashSet::new(), HashSet::new()];
+        for _ in 0..6 {
+            sequences = sequences
+                .iter()
+                .flat_map(|sequence| {
+                    (0..8).map(move |byte| [sequence.as_slice(), &[byte]].concat())
+                })
+                .collect();
+            for sequence in &sequences {
+                for (free_variables, found) in (0..).zip(&mut decoded) {
+                    found.insert(tree_from_choices(sequence, free_variables));
+                }
+            }
+        }
+        for (free_variables, found) in (0..).zip(&decoded) {
+            for tree in small_trees(4, free_variables) {
+                assert!(found.contains(&tree), "{tree:?} is never decoded");
+            }
+        }
     }
 
     proptest! {
