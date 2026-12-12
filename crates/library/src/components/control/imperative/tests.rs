@@ -10,6 +10,8 @@ use crate::StandardLibrary;
 use crate::components::control::state::store::{StoreLayout, StoreValue, TupleTree, Variable};
 use crate::library::Library;
 use crate::number::{Integer, Natural};
+use crate::reference::Specified;
+use crate::testing::assert_agrees;
 use crate::typed::number::{Binary, Signed};
 
 /// Enough beta-steps for every program the tests compile.
@@ -135,7 +137,7 @@ fn natural_subtraction_stops_at_zero_and_integer_subtraction_goes_below_it() {
 
 /// Checks that `N::operate` and `Relation::holds` agree with the
 /// references of the components on every pair of `values`.
-fn assert_arithmetic_agrees<N: Arithmetic>(library: &Library, values: &[N::Value]) {
+fn assert_arithmetic_agrees<N: Arithmetic>(library: &mut Library, values: &[N::Value]) {
     let operations = N::operations(library).expect("standard");
     let operators = [
         Operator::Add,
@@ -144,6 +146,24 @@ fn assert_arithmetic_agrees<N: Arithmetic>(library: &Library, values: &[N::Value
         Operator::Quotient,
         Operator::Remainder,
     ];
+    for value in values {
+        for operator in [UnaryOperator::Halve, UnaryOperator::Double] {
+            let reference = operations.unary(operator).reference().expect("a component");
+            assert_eq!(
+                Ok(N::operate_on_one(operator, value)),
+                reference(value.clone()),
+                "{operator:?} {value:?}"
+            );
+            let argument = Specified::value(value.clone(), library.store_mut());
+            let applied = operations.unary(operator).apply(&argument, library.store_mut());
+            assert_agrees(library, &applied);
+        }
+        let reference = operations.is_odd.reference().expect("a component");
+        assert_eq!(Ok(N::is_odd(value)), reference(value.clone()), "odd {value:?}");
+        let argument = Specified::value(value.clone(), library.store_mut());
+        let applied = operations.is_odd.apply(&argument, library.store_mut());
+        assert_agrees(library, &applied);
+    }
     for left in values {
         for right in values {
             for operator in operators {
@@ -170,11 +190,16 @@ fn assert_arithmetic_agrees<N: Arithmetic>(library: &Library, values: &[N::Value
 
 #[test]
 fn the_native_arithmetic_is_that_of_the_components() {
-    let StandardLibrary { library, .. } = StandardLibrary::new();
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let naturals: Vec<Natural> = [0, 1, 2, 3, 6, 13].map(Natural::from).to_vec();
-    assert_arithmetic_agrees::<Binary>(&library, &naturals);
-    let integers: Vec<Integer> = [-13, -6, -2, -1, 0, 1, 2, 3, 6, 13].map(Integer::from).to_vec();
-    assert_arithmetic_agrees::<Signed>(&library, &integers);
+    assert_arithmetic_agrees::<Binary>(&mut library, &naturals);
+    let integers: Vec<Integer> =
+        [-13, -6, -3, -2, -1, 0, 1, 2, 3, 6, 13].map(Integer::from).to_vec();
+    assert_arithmetic_agrees::<Signed>(&mut library, &integers);
+    // Halving rounds down, away from zero for a negative odd number.
+    assert_eq!(Signed::operate_on_one(UnaryOperator::Halve, &Integer::from(-3)), Integer::from(-2));
+    assert_eq!(Signed::operate_on_one(UnaryOperator::Halve, &Integer::from(3)), Integer::from(1));
+    assert!(Signed::is_odd(&Integer::from(-3)));
 }
 
 #[test]
@@ -336,6 +361,14 @@ impl<N: Arithmetic> Measured<'_, N> {
         let term = store.app_many(function, [left, right]);
         self.beta_steps += self.library.normalize(term, FUEL).expect("ends").metrics.beta_steps;
     }
+
+    /// Adds the beta-steps of `function value`.
+    fn measure_one(&mut self, function: TermId, value: &N::Value) {
+        let store = self.library.store_mut();
+        let value = N::encode(value, store).term();
+        let term = store.app(function, value);
+        self.beta_steps += self.library.normalize(term, FUEL).expect("ends").metrics.beta_steps;
+    }
 }
 
 impl<N: Arithmetic> Evaluate<N> for Measured<'_, N> {
@@ -347,6 +380,16 @@ impl<N: Arithmetic> Evaluate<N> for Measured<'_, N> {
     fn decide(&mut self, relation: Relation, left: &N::Value, right: &N::Value) -> bool {
         self.measure(self.operations.relation(relation).term().term(), left, right);
         relation.holds(left, right)
+    }
+
+    fn operate_on_one(&mut self, operator: UnaryOperator, value: &N::Value) -> N::Value {
+        self.measure_one(self.operations.unary(operator).term().term(), value);
+        N::operate_on_one(operator, value)
+    }
+
+    fn is_odd(&mut self, value: &N::Value) -> bool {
+        self.measure_one(self.operations.is_odd.term().term(), value);
+        N::is_odd(value)
     }
 }
 
@@ -398,4 +441,52 @@ fn a_lazy_program_costs_at_most_its_arithmetic_and_twenty_one_beta_steps_a_step(
             "{program:?} on {values:?}: {total} > {arithmetic} + 21 · {steps}"
         );
     }
+}
+
+#[test]
+fn collatz_by_parity_and_halving_costs_a_fifth_of_collatz_by_division() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let start = vec![Natural::from(27), Natural::zero()];
+    let by_halving = programs::collatz_steps::<Binary>();
+    let by_division = programs::collatz_steps_by_division::<Binary>();
+    assert_eq!(run(&mut library, &by_halving, start.clone())[1], Natural::from(111));
+    assert_eq!(run(&mut library, &by_division, start.clone())[1], Natural::from(111));
+    let (halving, _, steps) = costs(&mut library, &by_halving, start.clone());
+    let (division, _, same_steps) = costs(&mut library, &by_division, start);
+    assert_eq!((steps, same_steps), (446, 446));
+    assert!(5 * halving < division, "{halving} against {division}");
+}
+
+/// `v0 := v0 · 2 · 2 ⋯`, `doublings` times: a program that nests
+/// `doublings + 2` deep.
+fn doubled(doublings: usize) -> Command<Binary> {
+    let mut expression = read(0);
+    for _ in 0..doublings {
+        expression = expression.double();
+    }
+    assign(0, expression)
+}
+
+#[test]
+fn a_program_nests_no_deeper_than_the_maximum_and_runs_at_it() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let layout = TupleTree::new(1);
+    let deepest = Program::new(layout, doubled(MAXIMUM_NESTING - 2)).unwrap();
+    let end = run(&mut library, &deepest, vec![Natural::one()]);
+    assert_eq!(end, [Natural::one() << 254]);
+    let error = Program::new(layout, doubled(MAXIMUM_NESTING - 1)).unwrap_err();
+    assert_eq!(error, ProgramError::TooDeep { depth: 257, maximum: 256 });
+    assert_eq!(
+        error.to_string(),
+        "the program nests 257 deep, and its walks recurse no deeper than 256 (every command, \
+         test and expression is a level)"
+    );
+    // Commands count as well, blocks inside blocks; and the depth is the
+    // program's, not where the walk first passed the maximum.
+    let mut blocks = Command::<Binary>::Skip;
+    for _ in 0..299 {
+        blocks = Command::block(blocks);
+    }
+    let error = Program::new(layout, blocks).unwrap_err();
+    assert_eq!(error, ProgramError::TooDeep { depth: 300, maximum: 256 });
 }

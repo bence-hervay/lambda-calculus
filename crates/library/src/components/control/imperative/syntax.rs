@@ -6,10 +6,12 @@
 //! tests).
 //! A [`Program`] checks it once against its store, and keeps it as it is.
 //!
-//! The walks over a tree recurse on how deeply its commands, tests and
-//! expressions nest, which a program written by hand keeps small, as the
-//! `Drop` of the boxed tree does anyway; they do not recurse on how long
-//! a program runs.
+//! The walks over a program (compiling it, running it natively) recurse on
+//! how deeply its commands, tests and expressions nest, as the `Drop` of
+//! the boxed tree does anyway, and never on how long it runs. A program is
+//! refused if it nests deeper than [`MAXIMUM_NESTING`], which its check
+//! measures with a stack of its own, so the walks recurse at most that
+//! deep.
 
 use std::fmt;
 use std::ops;
@@ -32,6 +34,16 @@ pub enum Operator {
     /// The remainder, with the sign of the dividend; the dividend for a
     /// divisor of zero.
     Remainder,
+}
+
+/// An operation on one number.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum UnaryOperator {
+    /// Half the number, rounded down: a negative odd number goes away from
+    /// zero, so that halving -3 gives -2.
+    Halve,
+    /// Twice the number.
+    Double,
 }
 
 /// A relation between two numbers.
@@ -65,6 +77,8 @@ pub enum Expression<N: Arithmetic> {
     Read(Variable),
     /// An operation on the values of two expressions.
     Operation(Operator, Box<Expression<N>>, Box<Expression<N>>),
+    /// An operation on the value of one expression.
+    Unary(UnaryOperator, Box<Expression<N>>),
 }
 
 impl<N: Arithmetic> Expression<N> {
@@ -91,6 +105,18 @@ impl<N: Arithmetic> Expression<N> {
     pub fn operation(operator: Operator, left: Self, right: Self) -> Self {
         Self::Operation(operator, Box::new(left), Box::new(right))
     }
+
+    /// Half the value, rounded down.
+    #[must_use]
+    pub fn halve(self) -> Self {
+        Self::Unary(UnaryOperator::Halve, Box::new(self))
+    }
+
+    /// Twice the value.
+    #[must_use]
+    pub fn double(self) -> Self {
+        Self::Unary(UnaryOperator::Double, Box::new(self))
+    }
 }
 
 impl<N: Arithmetic> Clone for Expression<N> {
@@ -101,6 +127,7 @@ impl<N: Arithmetic> Clone for Expression<N> {
             Self::Operation(operator, left, right) => {
                 Self::Operation(*operator, left.clone(), right.clone())
             }
+            Self::Unary(operator, operand) => Self::Unary(*operator, operand.clone()),
         }
     }
 }
@@ -114,7 +141,10 @@ impl<N: Arithmetic> PartialEq for Expression<N> {
                 Self::Operation(operator, left, right),
                 Self::Operation(other, other_left, other_right),
             ) => operator == other && left == other_left && right == other_right,
-            (Self::Constant(_) | Self::Read(_) | Self::Operation(..), _) => false,
+            (Self::Unary(operator, operand), Self::Unary(other, other_operand)) => {
+                operator == other && operand == other_operand
+            }
+            (Self::Constant(_) | Self::Read(_) | Self::Operation(..) | Self::Unary(..), _) => false,
         }
     }
 }
@@ -126,6 +156,9 @@ impl<N: Arithmetic> fmt::Debug for Expression<N> {
             Self::Read(variable) => formatter.debug_tuple("Read").field(variable).finish(),
             Self::Operation(operator, left, right) => {
                 formatter.debug_tuple("Operation").field(operator).field(left).field(right).finish()
+            }
+            Self::Unary(operator, operand) => {
+                formatter.debug_tuple("Unary").field(operator).field(operand).finish()
             }
         }
     }
@@ -157,6 +190,8 @@ operators! {
 pub enum Test<N: Arithmetic> {
     /// Whether the values of two expressions stand in a relation.
     Compare(Relation, Expression<N>, Expression<N>),
+    /// Whether the value of an expression is odd.
+    Odd(Expression<N>),
     /// Whether a test fails.
     Not(Box<Test<N>>),
     /// Whether both tests pass; the second is not asked if the first fails.
@@ -203,6 +238,18 @@ impl<N: Arithmetic> Test<N> {
         Self::less_or_equal(right, left)
     }
 
+    /// Whether the value is odd.
+    #[must_use]
+    pub const fn odd(value: Expression<N>) -> Self {
+        Self::Odd(value)
+    }
+
+    /// Whether the value is even.
+    #[must_use]
+    pub fn even(value: Expression<N>) -> Self {
+        !Self::odd(value)
+    }
+
     /// Whether both pass.
     #[must_use]
     pub fn and(first: Self, second: Self) -> Self {
@@ -231,6 +278,7 @@ impl<N: Arithmetic> Clone for Test<N> {
             Self::Compare(relation, left, right) => {
                 Self::Compare(*relation, left.clone(), right.clone())
             }
+            Self::Odd(value) => Self::Odd(value.clone()),
             Self::Not(test) => Self::Not(test.clone()),
             Self::And(first, second) => Self::And(first.clone(), second.clone()),
             Self::Or(first, second) => Self::Or(first.clone(), second.clone()),
@@ -245,12 +293,15 @@ impl<N: Arithmetic> PartialEq for Test<N> {
                 Self::Compare(relation, left, right),
                 Self::Compare(other, other_left, other_right),
             ) => relation == other && left == other_left && right == other_right,
+            (Self::Odd(value), Self::Odd(other)) => value == other,
             (Self::Not(test), Self::Not(other)) => test == other,
             (Self::And(first, second), Self::And(other_first, other_second))
             | (Self::Or(first, second), Self::Or(other_first, other_second)) => {
                 first == other_first && second == other_second
             }
-            (Self::Compare(..) | Self::Not(_) | Self::And(..) | Self::Or(..), _) => false,
+            (Self::Compare(..) | Self::Odd(_) | Self::Not(_) | Self::And(..) | Self::Or(..), _) => {
+                false
+            }
         }
     }
 }
@@ -261,6 +312,7 @@ impl<N: Arithmetic> fmt::Debug for Test<N> {
             Self::Compare(relation, left, right) => {
                 formatter.debug_tuple("Compare").field(relation).field(left).field(right).finish()
             }
+            Self::Odd(value) => formatter.debug_tuple("Odd").field(value).finish(),
             Self::Not(test) => formatter.debug_tuple("Not").field(test).finish(),
             Self::And(first, second) => {
                 formatter.debug_tuple("And").field(first).field(second).finish()
@@ -447,8 +499,15 @@ impl<N: Arithmetic> fmt::Debug for Command<N> {
     }
 }
 
+/// The deepest that the commands, tests and expressions of a program may
+/// nest, each of them a level. The walks over a program (checking,
+/// compiling, running natively) recurse on its nesting, so they recurse no
+/// deeper than this; a program written by hand stays far below it.
+pub const MAXIMUM_NESTING: usize = 256;
+
 /// A command over a store of a given layout, in which every variable is
-/// one of the store's and every leave leaves a block of the program.
+/// one of the store's, every leave leaves a block of the program, and
+/// nothing nests deeper than [`MAXIMUM_NESTING`].
 pub struct Program<N: Arithmetic, L: StoreLayout> {
     layout: L,
     body: Command<N>,
@@ -459,11 +518,11 @@ impl<N: Arithmetic, L: StoreLayout> Program<N, L> {
     ///
     /// # Errors
     ///
-    /// Fails if `body` reads or assigns a variable the layout does not
-    /// have, or leaves a block it is not inside: a program that would jump
-    /// outside itself.
+    /// Fails if `body` nests deeper than [`MAXIMUM_NESTING`], reads or
+    /// assigns a variable the layout does not have, or leaves a block it is
+    /// not inside: a program that would jump outside itself.
     pub fn new(layout: L, body: Command<N>) -> Result<Self, ProgramError> {
-        check_command(&body, layout.variables(), 0)?;
+        check(&body, layout.variables())?;
         Ok(Self { layout, body })
     }
 
@@ -507,6 +566,14 @@ impl<N: Arithmetic, L: StoreLayout> fmt::Debug for Program<N, L> {
 pub enum ProgramError {
     /// The command reads or assigns a variable the store does not have.
     NoSuchVariable(NoSuchVariable),
+    /// The commands, tests and expressions nest deeper than
+    /// [`MAXIMUM_NESTING`].
+    TooDeep {
+        /// How deep they nest.
+        depth: usize,
+        /// The deepest they may.
+        maximum: usize,
+    },
     /// The command leaves a block it is not inside.
     LeavesOutside {
         /// The block the leave names.
@@ -520,6 +587,11 @@ impl fmt::Display for ProgramError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoSuchVariable(error) => error.fmt(formatter),
+            Self::TooDeep { depth, maximum } => write!(
+                formatter,
+                "the program nests {depth} deep, and its walks recurse no deeper than {maximum} \
+                 (every command, test and expression is a level)"
+            ),
             Self::LeavesOutside { block, blocks } => write!(
                 formatter,
                 "a leave of {block} inside {blocks} block(s) would jump outside the program \
@@ -533,7 +605,7 @@ impl std::error::Error for ProgramError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::NoSuchVariable(error) => Some(error),
-            Self::LeavesOutside { .. } => None,
+            Self::TooDeep { .. } | Self::LeavesOutside { .. } => None,
         }
     }
 }
@@ -553,68 +625,87 @@ fn check_variable(variable: Variable, variables: usize) -> Result<(), ProgramErr
     }
 }
 
-/// Checks the variables of an expression.
-fn check_expression<N: Arithmetic>(
-    expression: &Expression<N>,
-    variables: usize,
-) -> Result<(), ProgramError> {
-    match expression {
-        Expression::Constant(_) => Ok(()),
-        Expression::Read(variable) => check_variable(*variable, variables),
-        Expression::Operation(_, left, right) => {
-            check_expression(left, variables)?;
-            check_expression(right, variables)
-        }
-    }
+/// A node of a program: a command, a test or an expression.
+enum Node<'program, N: Arithmetic> {
+    Command(&'program Command<N>),
+    Test(&'program Test<N>),
+    Expression(&'program Expression<N>),
 }
 
-/// Checks the variables of a test.
-fn check_test<N: Arithmetic>(test: &Test<N>, variables: usize) -> Result<(), ProgramError> {
-    match test {
-        Test::Compare(_, left, right) => {
-            check_expression(left, variables)?;
-            check_expression(right, variables)
+/// Checks that every variable of `body` is one of `variables`, that every
+/// leave leaves a block around it, and that it nests no deeper than
+/// [`MAXIMUM_NESTING`]. The walk keeps its own stack, so that it measures
+/// a tree of any depth.
+fn check<N: Arithmetic>(body: &Command<N>, variables: usize) -> Result<(), ProgramError> {
+    // The nodes still to visit, each with its depth (the body is at one)
+    // and the number of blocks around it.
+    let mut stack = vec![(Node::Command(body), 1_usize, 0_u32)];
+    let mut deepest = 0;
+    let mut first_error = None;
+    while let Some((node, depth, blocks)) = stack.pop() {
+        deepest = deepest.max(depth);
+        let below = depth.saturating_add(1);
+        let mut found = Ok(());
+        match node {
+            Node::Expression(expression) => match expression {
+                Expression::Constant(_) => {}
+                Expression::Read(variable) => found = check_variable(*variable, variables),
+                Expression::Operation(_, left, right) => {
+                    stack.push((Node::Expression(right), below, blocks));
+                    stack.push((Node::Expression(left), below, blocks));
+                }
+                Expression::Unary(_, operand) => {
+                    stack.push((Node::Expression(operand), below, blocks));
+                }
+            },
+            Node::Test(test) => match test {
+                Test::Compare(_, left, right) => {
+                    stack.push((Node::Expression(right), below, blocks));
+                    stack.push((Node::Expression(left), below, blocks));
+                }
+                Test::Odd(value) => stack.push((Node::Expression(value), below, blocks)),
+                Test::Not(test) => stack.push((Node::Test(test), below, blocks)),
+                Test::And(first, second) | Test::Or(first, second) => {
+                    stack.push((Node::Test(second), below, blocks));
+                    stack.push((Node::Test(first), below, blocks));
+                }
+            },
+            Node::Command(command) => match command {
+                Command::Skip => {}
+                Command::Assign(variable, expression) => {
+                    found = check_variable(*variable, variables);
+                    stack.push((Node::Expression(expression), below, blocks));
+                }
+                Command::Sequence(commands) => {
+                    for command in commands.iter().rev() {
+                        stack.push((Node::Command(command), below, blocks));
+                    }
+                }
+                Command::If(test, then, otherwise) => {
+                    stack.push((Node::Command(otherwise), below, blocks));
+                    stack.push((Node::Command(then), below, blocks));
+                    stack.push((Node::Test(test), below, blocks));
+                }
+                Command::While(test, body) => {
+                    stack.push((Node::Command(body), below, blocks));
+                    stack.push((Node::Test(test), below, blocks));
+                }
+                Command::Block(body) => {
+                    stack.push((Node::Command(body), below, blocks.saturating_add(1)));
+                }
+                Command::Leave(block) => {
+                    if block.0 >= blocks {
+                        found = Err(ProgramError::LeavesOutside { block: *block, blocks });
+                    }
+                }
+            },
         }
-        Test::Not(test) => check_test(test, variables),
-        Test::And(first, second) | Test::Or(first, second) => {
-            check_test(first, variables)?;
-            check_test(second, variables)
+        if first_error.is_none() {
+            first_error = found.err();
         }
     }
-}
-
-/// Checks the variables of a command inside `blocks` blocks, and that it
-/// leaves none but those.
-fn check_command<N: Arithmetic>(
-    command: &Command<N>,
-    variables: usize,
-    blocks: u32,
-) -> Result<(), ProgramError> {
-    match command {
-        Command::Skip => Ok(()),
-        Command::Assign(variable, expression) => {
-            check_variable(*variable, variables)?;
-            check_expression(expression, variables)
-        }
-        Command::Sequence(commands) => {
-            commands.iter().try_for_each(|command| check_command(command, variables, blocks))
-        }
-        Command::If(test, then, otherwise) => {
-            check_test(test, variables)?;
-            check_command(then, variables, blocks)?;
-            check_command(otherwise, variables, blocks)
-        }
-        Command::While(test, body) => {
-            check_test(test, variables)?;
-            check_command(body, variables, blocks)
-        }
-        Command::Block(body) => check_command(body, variables, blocks.saturating_add(1)),
-        Command::Leave(block) => {
-            if block.0 < blocks {
-                Ok(())
-            } else {
-                Err(ProgramError::LeavesOutside { block: *block, blocks })
-            }
-        }
+    if deepest > MAXIMUM_NESTING {
+        return Err(ProgramError::TooDeep { depth: deepest, maximum: MAXIMUM_NESTING });
     }
+    first_error.map_or(Ok(()), Err)
 }

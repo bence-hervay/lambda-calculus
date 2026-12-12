@@ -2,7 +2,8 @@
 //! a store of the [default layout](TupleTree::new) for its variables.
 //!
 //! Each says which variables hold its input and its result; the others
-//! start with any value, which the program sets before it reads.
+//! start with any value, which the program sets before it reads. Beside
+//! Collatz stands the form of it that lost, by division.
 
 use super::arithmetic::Arithmetic;
 use super::syntax::{BlockIndex, Command, Expression, Program, Test};
@@ -76,10 +77,42 @@ pub fn greatest_common_divisor<N: Arithmetic>() -> Program<N, TupleTree> {
 ///
 /// ```text
 /// s := 0;
-/// while 1 < n { if n % 2 = 0 { n := n / 2 } else { n := 3 · n + 1 }; s := s + 1 }
+/// while 1 < n { if odd n { n := 3 · n + 1 } else { n := halve n }; s := s + 1 }
 /// ```
 #[must_use]
 pub fn collatz_steps<N: Arithmetic>() -> Program<N, TupleTree> {
+    let (n, s) = (0, 1);
+    program(
+        2,
+        Command::sequence([
+            assign(s, number(0)),
+            Command::while_loop(
+                Test::less(number(1), read(n)),
+                Command::sequence([
+                    Command::if_else(
+                        Test::odd(read(n)),
+                        assign(n, number(3) * read(n) + number(1)),
+                        assign(n, read(n).halve()),
+                    ),
+                    assign(s, read(s) + number(1)),
+                ]),
+            ),
+        ]),
+    )
+}
+
+/// The same as [`collatz_steps`] with a remainder and a quotient where it
+/// asks for parity and halves: the loser. From 27 it takes 116 245
+/// beta-steps against 20 266 with lazy assignment, and 126 626 against
+/// 30 647 with strict, because dividing by two walks the numeral as any
+/// division does, where halving drops its last bit.
+///
+/// ```text
+/// s := 0;
+/// while 1 < n { if n % 2 = 0 { n := n / 2 } else { n := 3 · n + 1 }; s := s + 1 }
+/// ```
+#[must_use]
+pub fn collatz_steps_by_division<N: Arithmetic>() -> Program<N, TupleTree> {
     let (n, s) = (0, 1);
     program(
         2,

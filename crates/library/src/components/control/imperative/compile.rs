@@ -100,7 +100,7 @@ struct Parts<N: Arithmetic> {
 
 impl<N: Arithmetic> Parts<N> {
     /// The parts in `library`.
-    fn bind(library: &Library) -> Result<Self, LoadError> {
+    fn bind(library: &mut Library) -> Result<Self, LoadError> {
         Ok(Self {
             statements: Statements::bind(library)?,
             escapes: Escapes::bind(library)?,
@@ -140,7 +140,18 @@ impl<N: Arithmetic, L: StoreLayout> Compiler<'_, '_, N, L> {
                 let operation = self.parts.operations.operation(*operator).term().term();
                 self.apply2(operation, left, right)
             }
+            Expression::Unary(operator, operand) => {
+                let operation = self.parts.operations.unary(*operator).term().term();
+                self.apply(operation, operand)
+            }
         }
+    }
+
+    /// `imperative_apply operation operand`.
+    fn apply(&mut self, operation: TermId, operand: &Expression<N>) -> TermId {
+        let apply = self.parts.imperatives.apply::<State, State, State>().term().term();
+        let operand = self.expression(operand);
+        self.store.app_many(apply, [operation, operand])
     }
 
     /// `imperative_apply2 operation left right`.
@@ -157,6 +168,10 @@ impl<N: Arithmetic, L: StoreLayout> Compiler<'_, '_, N, L> {
             Test::Compare(relation, left, right) => {
                 let decision = self.parts.operations.relation(*relation).term().term();
                 self.apply2(decision, left, right)
+            }
+            Test::Odd(value) => {
+                let is_odd = self.parts.operations.is_odd.term().term();
+                self.apply(is_odd, value)
             }
             Test::Not(test) => {
                 let apply = self.parts.imperatives.apply::<State, State, State>().term().term();

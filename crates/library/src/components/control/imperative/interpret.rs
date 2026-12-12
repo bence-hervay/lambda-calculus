@@ -5,7 +5,7 @@
 use std::fmt;
 
 use super::arithmetic::Arithmetic;
-use super::syntax::{Command, Expression, Operator, Program, Relation, Test};
+use super::syntax::{Command, Expression, Operator, Program, Relation, Test, UnaryOperator};
 use crate::components::control::state::store::{StoreLayout, StoreValue};
 
 /// The number of steps a native run is allowed to take: assignments,
@@ -121,6 +121,12 @@ pub(super) trait Evaluate<N: Arithmetic> {
 
     /// Whether `left` and `right` stand in `relation`.
     fn decide(&mut self, relation: Relation, left: &N::Value, right: &N::Value) -> bool;
+
+    /// The value of `operator value`.
+    fn operate_on_one(&mut self, operator: UnaryOperator, value: &N::Value) -> N::Value;
+
+    /// Whether `value` is odd.
+    fn is_odd(&mut self, value: &N::Value) -> bool;
 }
 
 /// Computing natively, as the [`Arithmetic`] says.
@@ -133,6 +139,14 @@ impl<N: Arithmetic> Evaluate<N> for Natively {
 
     fn decide(&mut self, relation: Relation, left: &N::Value, right: &N::Value) -> bool {
         relation.holds(left, right)
+    }
+
+    fn operate_on_one(&mut self, operator: UnaryOperator, value: &N::Value) -> N::Value {
+        N::operate_on_one(operator, value)
+    }
+
+    fn is_odd(&mut self, value: &N::Value) -> bool {
+        N::is_odd(value)
     }
 }
 
@@ -195,6 +209,10 @@ impl<N: Arithmetic, E: Evaluate<N>> Run<'_, N, E> {
                 let right = self.value(right);
                 self.evaluate.operate(*operator, &left, &right)
             }
+            Expression::Unary(operator, operand) => {
+                let value = self.value(operand);
+                self.evaluate.operate_on_one(*operator, &value)
+            }
         }
     }
 
@@ -205,6 +223,10 @@ impl<N: Arithmetic, E: Evaluate<N>> Run<'_, N, E> {
                 let left = self.value(left);
                 let right = self.value(right);
                 self.evaluate.decide(*relation, &left, &right)
+            }
+            Test::Odd(value) => {
+                let value = self.value(value);
+                self.evaluate.is_odd(&value)
             }
             Test::Not(test) => !self.passes(test),
             Test::And(first, second) => self.passes(first) && self.passes(second),

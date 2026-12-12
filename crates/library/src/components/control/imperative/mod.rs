@@ -4,7 +4,9 @@
 //! A [`Program`] is a [`Command`] over a [store](super::state::store) of
 //! a given layout: assignments of [expressions](Expression) to variables,
 //! sequences, `if`, `while`, and blocks that a [`leave`](Command::Leave)
-//! inside ends early. Its variables hold numbers of one
+//! inside ends early. An expression adds, subtracts, multiplies, divides,
+//! halves and doubles; a [test](Test) compares, asks for parity, and
+//! combines tests with not, and, or. Its variables hold numbers of one
 //! [`Arithmetic`]: natural numbers as [`Binary`] numerals, or
 //! [`Signed`](crate::typed::number::Signed) integers.
 //!
@@ -86,7 +88,7 @@
 //! | :-- | --: | --: | --: | --: | --: |
 //! | factorial of 20 | 62 | 25 803 | 30 434 | 905 | 967 |
 //! | gcd of 832 040 and 514 229 | 113 | 16 148 | 21 059 | 552 | 512 |
-//! | Collatz steps of 27 | 446 | 116 245 | 126 626 | 2 926 | 426 |
+//! | Collatz steps of 27 | 446 | 20 266 | 30 647 | 2 018 | 254 |
 //! | sum of squares to 100 | 303 | 63 936 | 76 277 | 4 305 | 356 |
 //! | sum of squares to 1000 | 3 003 | 1 151 942 | 1 339 573 | 58 884 | 453 |
 //! | primes below 100 | 1 052 | 161 186 | 171 697 | 904 | 508 |
@@ -96,9 +98,7 @@
 //! on its own and in full, it leaves at most 20 beta-steps a step to the
 //! lazy programs, and less than nothing where the numbers are large,
 //! because a lazy program evaluates the bits no test looks at only once,
-//! at the end. Collatz pays a division for `n % 2` and another for
-//! `n / 2`; written with parity and halving, the research's draft took
-//! 20 485 beta-steps.
+//! at the end.
 //!
 //! # What lost
 //!
@@ -106,6 +106,11 @@
 //!   any of them can leave: 0.7 to 1.0 beta-steps a step more on these
 //!   programs, by the research's measurement, for programs that mostly
 //!   never leave.
+//! * Collatz by division, `n % 2 = 0` and `n / 2` for parity and halving:
+//!   116 245 beta-steps from 27 against 20 266 lazily (126 626 against
+//!   30 647 strictly), since a division by two walks the whole numeral
+//!   where halving drops a bit
+//!   ([`programs::collatz_steps_by_division`]).
 //! * Lazy assignment as the default: fewer beta-steps (6 to 23 % on these
 //!   programs), and memory that grows with the run, 58 884 objects against
 //!   453 for the squares to 1000.
@@ -120,11 +125,12 @@ mod syntax;
 #[cfg(test)]
 mod tests;
 
-pub use self::arithmetic::{Arithmetic, Decision, Operation, Operations};
+pub use self::arithmetic::{Arithmetic, Decision, Operation, Operations, UnaryOperation};
 pub use self::compile::{Assignment, CompileOptions, compile, compile_with};
 pub use self::interpret::{Interpretation, OutOfSteps, ProgramMetrics, StepLimit, interpret};
 pub use self::syntax::{
-    BlockIndex, Command, Expression, Operator, Program, ProgramError, Relation, Test,
+    BlockIndex, Command, Expression, MAXIMUM_NESTING, Operator, Program, ProgramError, Relation,
+    Test, UnaryOperator,
 };
 
 use crate::component_group;
