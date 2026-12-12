@@ -92,7 +92,8 @@ fn the_help_names_every_subcommand_and_every_exit_status() {
            2  the command line was wrong\n  \
            3  a reduction stopped before it finished\n  \
            4  a file or stream could not be read or written\n  \
-           5  a self-test failed: a case of the corpus, or a measurement of the library\n"
+           5  a self-test failed: a corpus case, a library measurement, or a program whose two runs \
+              disagree\n"
     );
     for status in ExitStatus::ALL {
         let line = format!("  {}  {}\n", status.code(), status.meaning());
