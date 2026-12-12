@@ -2,6 +2,7 @@
 
 mod id;
 mod identity;
+mod import;
 mod metadata;
 mod node;
 
@@ -14,6 +15,7 @@ use rustc_hash::FxBuildHasher;
 
 pub use self::id::TermId;
 pub use self::identity::StoreId;
+pub use self::import::{ImportMetrics, Importer};
 use self::metadata::Metadata;
 pub use self::node::Node;
 use self::node::PackedNode;
@@ -46,9 +48,10 @@ use crate::binding::{Depth, Index};
 ///
 /// # Identity
 ///
-/// Handles of one store mean nothing in another, so every store has an
-/// [`identity`](Self::identity) by which whatever keeps handles between calls
-/// can tell stores apart. A clone is a different store with an identity of
+/// Handles of one store mean nothing in another: a term is carried over by
+/// [`import`](Self::import), which finds or builds it in the other store.
+/// Every store has an [`identity`](Self::identity) by which whatever keeps
+/// handles between calls can tell stores apart. A clone is a different store with an identity of
 /// its own: it starts with the same terms under the same handles, but the two
 /// diverge with the first new term built in either.
 pub struct TermStore {

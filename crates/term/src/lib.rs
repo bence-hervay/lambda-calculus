@@ -8,6 +8,9 @@
 //!   an integer comparison and repeated subterms cost no extra memory.
 //! * [`Index`], [`Level`] and [`Depth`] are distinct types for the three ways of
 //!   counting binders, so that they cannot be mixed up silently.
+//! * [`TermStore::import`] copies a term from one store into another, and
+//!   an [`Importer`] does so for many terms, each costing only the
+//!   subterms it has not copied before.
 //! * [`TermTree`] is the plain textbook tree. It exists for specifications,
 //!   tests and small examples, never for the hot path.
 //! * [`TermTable`] and [`TermSet`] hold facts about the terms of a store by
@@ -31,6 +34,6 @@ pub mod traversal;
 pub mod tree;
 
 pub use binding::{Depth, Index, Level};
-pub use store::{Node, StoreId, TermId, TermStore};
+pub use store::{ImportMetrics, Importer, Node, StoreId, TermId, TermStore};
 pub use table::{TermSet, TermTable};
 pub use tree::TermTree;
