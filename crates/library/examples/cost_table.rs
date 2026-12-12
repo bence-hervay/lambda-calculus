@@ -21,8 +21,18 @@
 //! cargo run -p lambda-library --example cost_table closed-forms \
 //!     > crates/library/src/cost/law/closed_forms.md
 //! ```
+//!
+//! Where the beta-steps of the reversal model's forward pass go, which the
+//! documentation of `lambda_library::components::model::transformer`
+//! includes and which moves with the machine:
+//!
+//! ```sh
+//! cargo run -p lambda-library --example cost_table model-parts \
+//!     > crates/library/src/components/model/transformer/parts.md
+//! ```
 
 use lambda_library::StandardLibrary;
+use lambda_library::components::model::transformer::PassCosts;
 use lambda_library::cost::law::ClosedForms;
 use lambda_library::cost::{CostColumns, CostTable};
 
@@ -38,12 +48,22 @@ fn main() {
         }
         return;
     }
+    if argument.as_deref() == Some("model-parts") {
+        match PassCosts::reversal() {
+            Ok(costs) => print!("{costs}"),
+            Err(error) => {
+                eprintln!("the forward pass could not be measured: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let columns = match argument {
         None => CostColumns::Machine,
         Some(name) => match name.parse() {
             Ok(columns) => columns,
             Err(error) => {
-                eprintln!("{error} (or `closed-forms`)");
+                eprintln!("{error} (or `closed-forms` or `model-parts`)");
                 std::process::exit(2);
             }
         },

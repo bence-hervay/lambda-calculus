@@ -36,6 +36,7 @@
 //! |               | [`imperative`](control::imperative) | [`Imperatives`] | a small imperative language, compiled and run natively |
 //! | [`model`]     | [`layer`](model::layer)           | [`Layers`]         | embedding, linear maps, rectifier, residual sum, unembedding |
 //! |               | [`attention`](model::attention)   | [`Attention`]      | one head of attention and its rules of selection |
+//! |               | [`transformer`](model::transformer) | [`Transformers`] | a whole model from tokens to tokens, its weights as one value |
 //!
 //! [`Components::load`] loads every group but the generated one into a
 //! library, each after the groups whose definitions it mentions, and
@@ -144,6 +145,10 @@ pub use self::logic::comparison::Comparisons;
 pub use self::model::ModelFamily;
 pub use self::model::attention::{Attention, Head, HeadWeights, Selection};
 pub use self::model::layer::Layers;
+pub use self::model::transformer::{
+    Block, BlockWeights, FeedForward, FeedForwardWeights, Selecting, Transformer, Transformers,
+    Weights,
+};
 pub use self::natural::NaturalFamily;
 pub use self::natural::binary::BinaryNumerals;
 pub use self::natural::binary_arithmetic::BinaryArithmetic;

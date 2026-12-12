@@ -2,7 +2,9 @@
 //!
 //! [`layer`] has what a token becomes on the way in, the linear maps, the
 //! rectifier and the residual sum, and the token chosen on the way out;
-//! [`attention`] has one head of attention with its rules of selection.
+//! [`attention`] has one head of attention with its rules of selection;
+//! [`transformer`] puts them together into a model whose weights are one
+//! value, and has two models with weights written by hand.
 //! Every name starts with `model`.
 //!
 //! Numbers are [`Fixed`](crate::Fixed) of one scale throughout, and every
@@ -13,6 +15,7 @@
 pub mod attention;
 pub mod layer;
 mod record;
+pub mod transformer;
 
 crate::component_family! {
     /// The groups of the model family.
@@ -21,5 +24,7 @@ crate::component_family! {
         layer: layer::Layers,
         /// One head of attention.
         attention: attention::Attention,
+        /// A whole model, from tokens to tokens.
+        transformer: transformer::Transformers,
     }
 }

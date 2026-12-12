@@ -1,0 +1,29 @@
+-- A transformer, on fixed-point numbers of scale s: blocks of attention
+-- and feed-forward layers between an embedding and an unembedding, all
+-- weights handed over as one value.
+
+-- The feed-forward layer of a block, `λf. f hidden hidden_bias output
+-- output_bias`: W₂ relu(W₁ x + b₁) + b₂ for every position x.
+model_feed_forward = λs layer sequence. layer (λhidden hidden_bias output output_bias.
+    model_linear s output output_bias
+        (model_positive_part (model_linear s hidden hidden_bias sequence)))
+
+-- A block, `λb. b head feed_forward`: the head's selections added to the
+-- sequence, then the feed-forward layer's output added to that.
+model_block_with = λselect s block sequence. block (λhead feed_forward.
+    (λmixed. model_residual mixed (model_feed_forward s feed_forward mixed))
+    (model_residual sequence (model_attention_with select s head sequence)))
+
+-- The blocks, the first applied first, each to what the one before made.
+_model_blocks = λselect s. fix (λself blocks sequence.
+    blocks sequence (λblock rest. self rest (model_block_with select s block sequence)))
+
+-- The whole model, `λw. w embedding positions blocks unembedding`, from a
+-- sequence of tokens to the token chosen at every position.
+model_forward_with = λselect s weights tokens.
+    weights (λembedding positions blocks unembedding.
+    model_unembed unembedding
+        (_model_blocks select s blocks (model_embed embedding positions tokens)))
+
+model_forward_hard       = model_forward_with model_select_hard
+model_forward_normalised = model_forward_with model_select_normalised

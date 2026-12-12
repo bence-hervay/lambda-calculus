@@ -1,0 +1,316 @@
+//! Tests of the transformer group.
+
+use lambda_term::TermStore;
+use proptest::prelude::*;
+
+use super::{
+    Block, BlockWeights, DEMONSTRATION_SCALE, Demonstration, DemonstrationModel, FeedForward,
+    FeedForwardWeights, Selecting, Transformer, Weights,
+};
+use crate::components::model::attention::HeadWeights;
+use crate::components::model::layer::tests::{integers, tokens};
+use crate::cost::{MeasureOptions, measure_with};
+use crate::encoding::Encoding;
+use crate::library::Library;
+use crate::number::Integer;
+use crate::reference::Specified;
+use crate::testing::{FUEL, agrees, assert_agrees};
+use crate::typed::number::Binary;
+use crate::typed::{Fixed, Function, List, Matrix, TermType, Typed, Vector};
+use crate::{DecodeStep, Found, StandardLibrary};
+
+/// What evaluating `term` costs on the default machine.
+fn beta_steps(library: &Library, term: lambda_term::TermId) -> u64 {
+    measure_with(library.store(), term, FUEL, MeasureOptions::MACHINE_ONLY)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .machine
+        .beta_steps
+}
+
+/// The demonstration's model with the heads selecting by `rule`: one term
+/// from four tokens to four tokens.
+fn demonstrated(
+    library: &mut Library,
+    transformers: super::Transformers,
+    demonstration: Demonstration,
+    rule: Selecting,
+) -> Specified<Function<Vector<Binary, 4>, Vector<Binary, 4>>> {
+    let store = library.store_mut();
+    transformers
+        .forward::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>(rule)
+        .apply_to(DEMONSTRATION_SCALE as u64, store)
+        .apply_to(demonstration.weights(), store)
+}
+
+/// Checks a demonstration on every input of its task, under both rules,
+/// natively and as a term.
+fn assert_does_its_task(demonstration: Demonstration) {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let weights = demonstration.weights();
+    for rule in Selecting::ALL {
+        let model = demonstrated(&mut library, components.model.transformer, demonstration, rule);
+        for input in Demonstration::inputs() {
+            let expected = demonstration.task(&input);
+            assert_eq!(weights.forward::<DEMONSTRATION_SCALE>(rule, &input), expected);
+            let applied = model.apply_to(input.clone(), library.store_mut());
+            assert_eq!(applied.reference(), Ok(&expected), "{demonstration}, {rule}, {input:?}");
+            assert_agrees(&mut library, &applied);
+        }
+    }
+}
+
+#[test]
+fn the_reversal_model_reverses_every_sequence_of_four_tokens() {
+    assert_does_its_task(Demonstration::Reversal);
+}
+
+#[test]
+fn the_indirection_model_follows_every_pointer() {
+    assert_does_its_task(Demonstration::Indirection);
+}
+
+#[test]
+fn the_tasks_mean_what_their_names_say() {
+    let input = tokens([2, 0, 3, 3]);
+    assert_eq!(Demonstration::Reversal.task(&input), tokens([3, 3, 0, 2]));
+    assert_eq!(Demonstration::Indirection.task(&input), tokens([3, 2, 3, 3]));
+    assert_eq!(Demonstration::inputs().count(), 256);
+    assert_eq!(Demonstration::inputs().nth(27), Some(tokens([0, 1, 2, 3])));
+    assert_eq!("indirection".parse(), Ok(Demonstration::Indirection));
+}
+
+#[test]
+fn a_model_with_its_weights_is_one_closed_term_and_links_to_a_pure_one() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let model = demonstrated(
+        &mut library,
+        components.model.transformer,
+        Demonstration::Reversal,
+        Selecting::Hard,
+    );
+    let linked = library.link(model.term().term());
+    let store = library.store_mut();
+    assert!(store.is_closed(model.term().term()));
+    assert!(store.is_closed(linked.term));
+    let input = Typed::<Vector<Binary, 4>>::encode(&tokens([1, 2, 3, 0]), store);
+    let applied = store.app(linked.term, input.term());
+    let output = library.evaluate(Typed::<Vector<Binary, 4>>::assume(applied), FUEL);
+    assert_eq!(output, Ok(tokens([0, 3, 2, 1])));
+}
+
+#[test]
+fn the_fold_over_the_blocks_costs_a_few_beta_steps_a_block() {
+    // The model against the same blocks composed when the term is built.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let layers = components.model.layer;
+    let transformer = components.model.transformer;
+    let rule = components.model.attention.select_hard::<DEMONSTRATION_SCALE, 4, 12>();
+    let reversal = Demonstration::Reversal.weights();
+    let input = tokens([2, 0, 3, 1]);
+    let mut extra = Vec::new();
+    for count in 0..4 {
+        // Blocks that differ only in a hidden bias that a zero output
+        // matrix ignores: no two of them are the same term.
+        let blocks = (0..count)
+            .map(|bias| {
+                let mut block = reversal.blocks[0].clone();
+                block.feed_forward.hidden_bias = [Integer::from(bias)];
+                block
+            })
+            .collect();
+        let weights = Weights { blocks, ..reversal.clone() };
+        let store = library.store_mut();
+        let folded = transformer
+            .forward_hard::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>()
+            .apply_to(DEMONSTRATION_SCALE as u64, store)
+            .apply_to(weights.clone(), store)
+            .apply_to(input.clone(), store);
+        let mut sequence = layers
+            .embed::<DEMONSTRATION_SCALE, 4, 4, 12>()
+            .apply_to(weights.embedding.clone(), store)
+            .apply_to(weights.positions.clone(), store)
+            .apply_to(input.clone(), store);
+        for block in &weights.blocks {
+            sequence = transformer
+                .block_with::<DEMONSTRATION_SCALE, 4, 12, 4, 1>()
+                .apply(&rule, store)
+                .apply_to(DEMONSTRATION_SCALE as u64, store)
+                .apply_to(block.clone(), store)
+                .apply(&sequence, store);
+        }
+        let composed = layers
+            .unembed::<DEMONSTRATION_SCALE, 4, 4, 12>()
+            .apply_to(weights.unembedding.clone(), store)
+            .apply(&sequence, store);
+        assert_eq!(folded.reference(), composed.reference());
+        let folded = beta_steps(&library, folded.term().term());
+        let composed = beta_steps(&library, composed.term().term());
+        extra.push(folded - composed);
+    }
+    // The record of weights is taken apart once, and every block costs the
+    // fold a case of the list and a call; composing saves two more steps a
+    // block after the first because the machine shares the closed
+    // `model_block_with model_select_hard 2` the blocks are applied with.
+    let per_block: Vec<u64> = extra.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    assert_eq!(extra[0], 18, "the fold's extra cost {extra:?}");
+    assert!(per_block.iter().all(|&steps| (6..=FOLD_PER_BLOCK).contains(&steps)), "{extra:?}");
+}
+
+/// The most the fold over the blocks costs a block, in beta-steps: stated
+/// in the module documentation.
+const FOLD_PER_BLOCK: u64 = 10;
+
+#[test]
+fn a_model_reads_back_as_written() {
+    let mut store = TermStore::new();
+    let weights = Demonstration::Indirection.weights();
+    let term = DemonstrationModel::encode(&weights, &mut store).term();
+    assert_eq!(DemonstrationModel::decode(&store, term), Ok(weights));
+}
+
+#[test]
+fn a_feed_forward_layer_with_a_bias_too_short_is_reported_where_it_lies() {
+    // The second block's feed-forward layer, of width 3, has an output bias
+    // of two entries.
+    let mut store = TermStore::new();
+    let head = HeadWeights::<3, 1> {
+        query: integers([[1, 0, 0]]),
+        key: integers([[0, 1, 0]]),
+        value: integers([[1, 0, 0], [0, 1, 0], [0, 0, 1]]),
+    };
+    let head = <crate::Head<4, 3, 1>>::encode(&head, &mut store).term();
+    let layer = FeedForwardWeights::<3, 1> {
+        hidden: integers([[1, 2, 3]]),
+        hidden_bias: [Integer::from(0)],
+        output: integers([[1], [2], [3]]),
+        output_bias: [1, 2, 3].map(Integer::from),
+    };
+    let layer = <FeedForward<4, 3, 1>>::encode(&layer, &mut store).term();
+    let good = super::weights::BLOCK.construct([head, layer], &mut store);
+    let signature = FeedForward::<4, 3, 1>::signature();
+    let mut fields = super::weights::FEED_FORWARD.fields(&store, layer, signature).unwrap();
+    fields[3] = <Vector<Fixed<4>, 2>>::encode(&[1, 2].map(Integer::from), &mut store).term();
+    let short = super::weights::FEED_FORWARD.construct(fields, &mut store);
+    let bad = super::weights::BLOCK.construct([head, short], &mut store);
+    let blocks = <List<Block<4, 3, 1, 1>>>::encode(&Vec::new(), &mut store).term();
+    let list = crate::encoding::list::CONSTRUCTORS;
+    let blocks = list.construct(crate::encoding::list::CELL, &[bad, blocks], &mut store);
+    let blocks = list.construct(crate::encoding::list::CELL, &[good, blocks], &mut store);
+    let table = <Matrix<Fixed<4>, 1, 3>>::encode(&integers([[1, 2, 3]]), &mut store).term();
+    let model = super::weights::MODEL.construct([table, table, blocks, table], &mut store);
+    let error = <Transformer<4, 1, 1, 3, 1, 1>>::decode(&store, model).unwrap_err();
+    assert_eq!(error.found, Found::Length { expected: 3, found: 2 });
+    assert_eq!(
+        error.path,
+        [
+            DecodeStep::Field { constructor: "model", position: 2 },
+            DecodeStep::Element(1),
+            DecodeStep::Field { constructor: "block", position: 1 },
+            DecodeStep::Field { constructor: "feed-forward layer", position: 3 },
+        ]
+    );
+}
+
+#[test]
+fn a_model_that_is_not_a_record_of_four_is_refused() {
+    let mut store = TermStore::new();
+    let table = <Matrix<Fixed<4>, 1, 3>>::encode(&integers([[1, 2, 3]]), &mut store).term();
+    let two = super::weights::BLOCK.construct([table, table], &mut store);
+    let error = <Transformer<4, 1, 1, 3, 1, 1>>::decode(&store, two).unwrap_err();
+    assert_eq!(error.found, Found::Fields { alternative: 0, expected: 4, found: 2 });
+    assert!(error.path.is_empty());
+}
+
+/// The weights of a block from machine numbers.
+fn block(
+    query: [[i64; 3]; 2],
+    key: [[i64; 3]; 2],
+    value: [[i64; 3]; 3],
+    hidden: [[i64; 3]; 2],
+    output: [[i64; 2]; 3],
+) -> BlockWeights<3, 2, 2> {
+    BlockWeights {
+        attention: HeadWeights {
+            query: integers(query),
+            key: integers(key),
+            value: integers(value),
+        },
+        feed_forward: FeedForwardWeights {
+            hidden: integers(hidden),
+            hidden_bias: [3, -5].map(Integer::from),
+            output: integers(output),
+            output_bias: [0, 1, -1].map(Integer::from),
+        },
+    }
+}
+
+/// A matrix of `M` rows of `N` entries between −40 and 40.
+fn matrix<const N: usize, const M: usize>() -> impl Strategy<Value = [[i64; N]; M]> {
+    proptest::array::uniform::<_, M>(proptest::array::uniform::<_, N>(-40_i64..40))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(12))]
+
+    #[test]
+    fn a_model_of_two_blocks_agrees_with_its_reference_under_both_rules(
+        embedding in matrix::<3, 4>(),
+        positions in matrix::<3, 3>(),
+        first in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        second in (matrix::<3, 2>(), matrix::<3, 2>(), matrix::<3, 3>(), matrix::<3, 2>(), matrix::<2, 3>()),
+        unembedding in matrix::<3, 4>(),
+        input in proptest::array::uniform3(0_u64..5),
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let weights = Weights::<4, 3, 3, 2, 2> {
+            embedding: integers(embedding),
+            positions: integers(positions),
+            blocks: vec![
+                block(first.0, first.1, first.2, first.3, first.4),
+                block(second.0, second.1, second.2, second.3, second.4),
+            ],
+            unembedding: integers(unembedding),
+        };
+        for rule in Selecting::ALL {
+            let store = library.store_mut();
+            let chosen = components
+                .model
+                .transformer
+                .forward::<4, 4, 3, 3, 2, 2>(rule)
+                .apply_to(4, store)
+                .apply_to(weights.clone(), store)
+                .apply_to(tokens(input), store);
+            prop_assert_eq!(chosen.reference(), Ok(&weights.forward::<4>(rule, &tokens(input))));
+            agrees(&mut library, &chosen)?;
+        }
+    }
+}
+
+#[test]
+fn the_parts_of_the_reversal_pass_are_those_in_the_documentation() {
+    let costs = super::PassCosts::reversal().unwrap();
+    let parts: i64 = costs.parts.iter().map(|cost| cost.beta_steps).sum();
+    assert_eq!(u64::try_from(parts), Ok(costs.total), "the parts add up to the pass");
+    assert!(costs.parts.iter().all(|cost| cost.beta_steps >= 0), "{costs:?}");
+    assert_eq!(
+        costs.to_string(),
+        include_str!("parts.md"),
+        "regenerate with `cargo run -p lambda-library --example cost_table model-parts > \
+         crates/library/src/components/model/transformer/parts.md` and say why the numbers moved"
+    );
+}
+
+#[test]
+#[should_panic(expected = "the parts are those of a model of one block")]
+fn the_parts_are_measured_on_models_of_one_block_only() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let weights = Weights { blocks: Vec::new(), ..Demonstration::Reversal.weights() };
+    let _ = super::PassCosts::measure::<DEMONSTRATION_SCALE, 4, 4, 12, 4, 1>(
+        &mut library,
+        &components,
+        Selecting::Hard,
+        &weights,
+        &tokens([0, 1, 2, 3]),
+        FUEL,
+    );
+}

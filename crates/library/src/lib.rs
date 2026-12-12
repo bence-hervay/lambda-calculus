@@ -83,6 +83,10 @@ pub use components::{
     GroupSource, Listed, ListedGroup, Lists, LogicFamily, Naming, NaturalFamily, NoSuchField,
     Optionals, Pairs, Recursion, RecursionFamily, StandardLibrary, Tuples,
 };
+pub use components::{
+    Block, BlockWeights, FeedForward, FeedForwardWeights, Selecting, Transformer, Transformers,
+    Weights,
+};
 pub use components::{ControlFamily, Forces, Loops};
 pub use components::{Escapes, Statements};
 pub use components::{FixedPoint, FractionFamily, IntegerFamily, SignedIntegers};
