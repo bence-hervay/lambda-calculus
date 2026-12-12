@@ -3,7 +3,8 @@
 use std::fmt;
 
 use super::{
-    Workload, binary, church, corpus, library, loops, program, read_back, scott, side_by_side,
+    Workload, binary, church, corpus, library, loops, model, program, read_back, scott,
+    side_by_side,
 };
 
 /// A group of workloads that exercise the same thing. Each family is a
@@ -36,13 +37,15 @@ pub enum Family {
     Library,
     /// Terms that are large before anything is reduced.
     Program,
+    /// Transformers from the component library, run as one term.
+    Model,
     /// The same term on the machine and on the stepper.
     SideBySide,
 }
 
 impl Family {
     /// Every family, in the order reports list them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Loop,
         Self::Church,
         Self::Scott,
@@ -51,6 +54,7 @@ impl Family {
         Self::Corpus,
         Self::Library,
         Self::Program,
+        Self::Model,
         Self::SideBySide,
     ];
 
@@ -67,6 +71,7 @@ impl Family {
             Self::Corpus => "corpus",
             Self::Library => "library",
             Self::Program => "program",
+            Self::Model => "model",
             Self::SideBySide => "side-by-side",
         }
     }
@@ -83,6 +88,7 @@ impl Family {
             Self::Corpus => corpus::workloads(),
             Self::Library => library::workloads(),
             Self::Program => program::workloads(),
+            Self::Model => model::workloads(),
             Self::SideBySide => side_by_side::workloads(),
         }
     }

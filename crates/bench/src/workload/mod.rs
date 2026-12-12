@@ -16,6 +16,7 @@
 //! | `corpus`       | [`corpus`]       | many small terms taken from elsewhere         |
 //! | `library`      | [`library`]      | component-library arithmetic, Church and binary |
 //! | `program`      | [`program`]      | a small reduction inside a large program      |
+//! | `model`        | [`model`]        | transformers from the component library       |
 //! | `side-by-side` | [`side_by_side`] | one term on the machine and on the stepper    |
 //!
 //! [`Family`] says where the families that are still to come belong.
@@ -31,6 +32,7 @@ pub mod expectation;
 mod family;
 pub mod library;
 pub mod loops;
+pub mod model;
 mod problem;
 pub mod program;
 pub mod read_back;

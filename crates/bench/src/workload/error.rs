@@ -20,6 +20,14 @@ pub enum WorkloadError {
         /// The largest size the workload accepts.
         maximum: Size,
     },
+    /// The size is below what the workload can build: a model needs a
+    /// width of one at least.
+    SizeTooSmall {
+        /// The size that was asked for.
+        size: Size,
+        /// The smallest size the workload accepts.
+        minimum: Size,
+    },
     /// A term of the workload does not parse. The terms are written in this
     /// crate, so this is a mistake in the crate.
     Syntax {
@@ -41,6 +49,12 @@ impl fmt::Display for WorkloadError {
                 write!(
                     formatter,
                     "size {size} is past the largest this workload accepts, {maximum}"
+                )
+            }
+            Self::SizeTooSmall { size, minimum } => {
+                write!(
+                    formatter,
+                    "size {size} is below the smallest this workload accepts, {minimum}"
                 )
             }
             Self::Syntax { source, error } => {

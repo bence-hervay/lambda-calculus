@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use lambda_library::Encoding;
-use lambda_library::typed::{Binary, Boolean, Church, Comparison};
+use lambda_library::typed::{Binary, Boolean, Church, Comparison, List};
 use lambda_term::{Index, Node, TermId, TermStore};
 
 use super::terms::transplant;
@@ -37,6 +37,9 @@ pub enum Expectation {
     /// A three-way comparison: `λl e g. l` for less, `λl e g. e` for equal
     /// and `λl e g. g` for greater.
     Comparison(Ordering),
+    /// A list of binary numerals, such as the tokens a model chooses, in
+    /// the encoding of the component library's lists.
+    BinaryNumerals(Vec<u64>),
     /// This term, kept in a store of its own.
     NormalForm(Reference),
 }
@@ -84,6 +87,9 @@ impl Expectation {
                 Binary::decode(store, result).is_ok_and(|number| number == *expected)
             }
             Self::Comparison(expected) => Comparison::decode(store, result) == Ok(*expected),
+            Self::BinaryNumerals(expected) => {
+                binary_numerals(store, result).as_ref() == Some(expected)
+            }
             Self::NormalForm(reference) => {
                 transplant(&reference.store, reference.term, store) == result
             }
@@ -105,6 +111,9 @@ impl fmt::Display for Expectation {
             Self::BinaryNumeral(number) => write!(formatter, "the binary numeral {number}"),
             Self::Comparison(ordering) => {
                 write!(formatter, "the comparison {}", comparison_name(*ordering))
+            }
+            Self::BinaryNumerals(numbers) => {
+                write!(formatter, "the list of binary numerals {numbers:?}")
             }
             Self::NormalForm(reference) => {
                 write!(formatter, "the reference normal form ({} nodes)", reference.store.len())
@@ -137,12 +146,14 @@ impl Expectation {
             u64::try_from(number).ok().map(Self::BinaryNumeral)
         };
         let comparison = || Comparison::decode(store, term).ok().map(Self::Comparison);
+        let binary_numerals = || binary_numerals(store, term).map(Self::BinaryNumerals);
         let of_the_expected_kind = match self {
             Self::Boolean(_) => boolean(),
             Self::ChurchNumeral(_) => church(),
             Self::ScottNumeral(_) => scott(),
             Self::BinaryNumeral(_) => binary(),
             Self::Comparison(_) => comparison(),
+            Self::BinaryNumerals(_) => binary_numerals(),
             Self::NormalForm(_) => None,
         };
         let reading = of_the_expected_kind
@@ -150,13 +161,21 @@ impl Expectation {
             .or_else(boolean)
             .or_else(scott)
             .or_else(binary)
-            .or_else(comparison);
+            .or_else(comparison)
+            .or_else(binary_numerals);
         match reading {
             Some(value) => value.to_string(),
             None if store.is_normal(term) => "a normal form that is none of these".to_owned(),
             None => "a term with a redex".to_owned(),
         }
     }
+}
+
+/// The numbers `term` encodes, if it is a list of binary numerals each
+/// smaller than 2^64.
+fn binary_numerals(store: &TermStore, term: TermId) -> Option<Vec<u64>> {
+    let numbers = <List<Binary>>::decode(store, term).ok()?;
+    numbers.into_iter().map(|number| u64::try_from(number).ok()).collect()
 }
 
 /// The body of two nested abstractions, if `term` starts with two.
@@ -193,6 +212,7 @@ pub fn scott_numeral(store: &TermStore, term: TermId) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use lambda_library::Natural;
     use lambda_syntax::named;
 
     use super::*;
@@ -277,6 +297,28 @@ mod tests {
         assert_eq!(check(&Expectation::Comparison(Ordering::Less), "λl e g. l"), Ok(()));
         assert_eq!(check(&Expectation::Comparison(Ordering::Equal), "λl e g. e"), Ok(()));
         assert_eq!(check(&Expectation::Comparison(Ordering::Greater), "λl e g. g"), Ok(()));
+    }
+
+    #[test]
+    fn a_list_of_binary_numerals_is_recognised_in_order() {
+        let mut store = TermStore::new();
+        let numbers = [6, 0, 1].map(Natural::from).to_vec();
+        let list = <List<Binary>>::encode(&numbers, &mut store).term();
+        let expectation = Expectation::BinaryNumerals(vec![6, 0, 1]);
+        assert_eq!(expectation.check(&mut store, list), Ok(()));
+        let mismatch = Expectation::BinaryNumerals(vec![6, 1, 0]).check(&mut store, list);
+        assert_eq!(
+            mismatch.unwrap_err().to_string(),
+            "expected the list of binary numerals [6, 1, 0], \
+             found the list of binary numerals [6, 0, 1]"
+        );
+        let shorter = <List<Binary>>::encode(&numbers[..2].to_vec(), &mut store).term();
+        assert!(expectation.check(&mut store, shorter).is_err());
+        // A numeral is not a list of one.
+        let six = <Binary>::encode(&Natural::from(6_u64), &mut store).term();
+        assert!(Expectation::BinaryNumerals(vec![6]).check(&mut store, six).is_err());
+        let empty = <List<Binary>>::encode(&Vec::new(), &mut store).term();
+        assert_eq!(Expectation::BinaryNumerals(Vec::new()).check(&mut store, empty), Ok(()));
     }
 
     #[test]
