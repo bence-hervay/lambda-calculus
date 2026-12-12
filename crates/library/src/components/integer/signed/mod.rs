@@ -14,7 +14,9 @@
 //! Division comes in two conventions, each with its quotient and its
 //! remainder: [truncated](SignedIntegers::divide_truncated), which rounds
 //! the quotient towards zero, and [floored](SignedIntegers::divide_floored),
-//! which rounds it down.
+//! which rounds it down. Shifts multiply and divide by powers of two, and
+//! a shift to the right names its rounding the same way, with
+//! [rounded](SignedIntegers::shift_right_rounded) besides.
 
 mod laws;
 #[cfg(test)]
@@ -25,7 +27,7 @@ use crate::components::Naming;
 use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, unary};
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, Comparison, Function, Function2, Optional, Pair, Signed};
+use crate::typed::{Boolean, Church, Comparison, Function, Function2, Optional, Pair, Signed};
 
 /// The result of a division by zero: nothing goes in, and the dividend is
 /// left over.
@@ -186,4 +188,22 @@ component_group! {
         => binary(|left: Integer, right: Integer| {
             left.divide_floored(&right).unwrap_or_else(|| by_zero(&left)).1
         });
+
+    /// `i · 2^c`, for a Church numeral `c`.
+    shift_left = "integer_shift_left": Function2<Signed, Church, Signed> => binary(
+        |number: Integer, places: u64| number.shift_left(places),
+    );
+
+    /// `i / 2^c`, rounded towards zero.
+    shift_right_truncated = "integer_shift_right_truncated": Function2<Signed, Church, Signed>
+        => binary(|number: Integer, places: u64| number.shift_right_truncated(places));
+
+    /// `i / 2^c`, rounded down.
+    shift_right_floored = "integer_shift_right_floored": Function2<Signed, Church, Signed>
+        => binary(|number: Integer, places: u64| number.shift_right_floored(places));
+
+    /// `i / 2^c`, rounded to the nearest integer, and a half away from
+    /// zero.
+    shift_right_rounded = "integer_shift_right_rounded": Function2<Signed, Church, Signed>
+        => binary(|number: Integer, places: u64| number.shift_right_rounded(places));
 }

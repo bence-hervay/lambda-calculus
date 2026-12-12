@@ -143,3 +143,28 @@ integer_divide_floored = λi j.
            (λb. binary_divide a b (λq m. pair (integer_from_natural q) (integer_from_negated_natural m))))
 integer_quotient_floored  = λi j. first  (integer_divide_floored i j)
 integer_remainder_floored = λi j. second (integer_divide_floored i j)
+
+-- Multiplying and dividing by 2^c, for a Church numeral c, by shifting the
+-- magnitude. To the left the sign stays; to the right bits fall off, and
+-- the name says how what they leave is rounded: towards zero, down, or to
+-- the nearest integer with a half away from zero.
+integer_shift_left = λi c.
+  i integer_zero (λm. _positive (binary_shift_left m c)) (λm. _negative (binary_shift_left m c))
+integer_shift_right_truncated = λi c.
+  i integer_zero
+    (λm. integer_from_natural (binary_shift_right m c))
+    (λm. integer_from_negated_natural (binary_shift_right m c))
+-- -m rounded down is -(m rounded up), and m / 2^c rounded up is
+-- (m - 1) / 2^c rounded down, plus one: never zero.
+integer_shift_right_floored = λi c.
+  i integer_zero
+    (λm. integer_from_natural (binary_shift_right m c))
+    (λm. _negative (binary_successor (binary_shift_right (binary_predecessor m) c)))
+-- m / 2^c to the nearest, a half up, is (2m / 2^c rounded down, plus one)
+-- halved: the bit below the point decides, and no addition of wide numbers
+-- is needed.
+_rounded_shift = λm c. binary_halve (binary_successor (binary_shift_right (binary_double m) c))
+integer_shift_right_rounded = λi c.
+  i integer_zero
+    (λm. integer_from_natural (_rounded_shift m c))
+    (λm. integer_from_negated_natural (_rounded_shift m c))

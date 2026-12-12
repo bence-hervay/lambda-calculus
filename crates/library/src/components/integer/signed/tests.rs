@@ -243,6 +243,47 @@ fn the_conventions_round_as_their_names_say() {
     }
 }
 
+#[test]
+fn shifts_are_right_for_both_signs_and_round_as_their_names_say() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let integers = components.integer.signed;
+    for number in edges() {
+        for places in [0, 1, 2, 7, 31, 64, 70] {
+            let store = library.store_mut();
+            let results = [
+                (integers.shift_left(), number.shift_left(places)),
+                (integers.shift_right_truncated(), number.shift_right_truncated(places)),
+                (integers.shift_right_floored(), number.shift_right_floored(places)),
+                (integers.shift_right_rounded(), number.shift_right_rounded(places)),
+            ]
+            .map(|(shift, expected)| {
+                (shift.apply_to(number.clone(), store).apply_to(places, store), expected)
+            });
+            for (result, expected) in &results {
+                assert_eq!(result.reference().unwrap(), expected, "{number} by {places}");
+                assert_agrees(&mut library, result);
+            }
+        }
+    }
+    // Halves: down, towards zero, and away from it.
+    for (number, truncated, floored, rounded) in [
+        (5, 2, 2, 3),
+        (-5, -2, -3, -3),
+        (7, 3, 3, 4),
+        (-7, -3, -4, -4),
+        (-1, 0, -1, -1),
+        (6, 3, 3, 3),
+    ] {
+        let number = Integer::from(number);
+        assert_eq!(number.shift_right_truncated(1), truncated);
+        assert_eq!(number.shift_right_floored(1), floored);
+        assert_eq!(number.shift_right_rounded(1), rounded);
+    }
+    assert_eq!(Integer::from(-5).shift_right_rounded(2), -1, "-1.25");
+    assert_eq!(Integer::from(-6).shift_right_rounded(2), -2, "-1.5");
+    assert_eq!(Integer::from(9).shift_right_rounded(0), 9);
+}
+
 /// What `workload` costs on every pattern and size, in beta-steps.
 fn beta_steps(
     library: &mut Library,
@@ -384,6 +425,32 @@ proptest! {
         agrees(&mut library, &truncated)?;
         agrees(&mut library, &floored)?;
         agrees(&mut library, &difference)?;
+    }
+
+    #[test]
+    fn shifts_agree_with_their_references_on_wide_integers(
+        number in wide_integers(),
+        places in 0_u64..200,
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let integers = components.integer.signed;
+        for shift in [
+            integers.shift_left(),
+            integers.shift_right_truncated(),
+            integers.shift_right_floored(),
+            integers.shift_right_rounded(),
+        ] {
+            let shifted = shift.apply_to(number.clone(), library.store_mut()).apply_to(places, library.store_mut());
+            agrees(&mut library, &shifted)?;
+        }
+        // Rounded down, towards zero and to the nearest, the three lie
+        // within one of each other and of the exact quotient.
+        let floored = number.shift_right_floored(places);
+        let truncated = number.shift_right_truncated(places);
+        let rounded = number.shift_right_rounded(places);
+        prop_assert!(floored <= truncated && floored <= rounded);
+        prop_assert!(truncated <= &floored + &Integer::from(1));
+        prop_assert!(rounded <= &floored + &Integer::from(1));
     }
 
     #[test]

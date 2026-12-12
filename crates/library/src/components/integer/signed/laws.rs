@@ -5,7 +5,7 @@ use super::SignedIntegers;
 use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Workload};
 use crate::number::Integer;
 use crate::reference::Specified;
-use crate::typed::{Function, Function2, Signed, TermType};
+use crate::typed::{Church, Function, Function2, Signed, TermType};
 
 /// Every input pattern, for operations that cost the same on all numbers of
 /// a length.
@@ -46,6 +46,18 @@ fn applied_to_one<B: TermType + 'static>(
 ) -> Workload {
     Workload::new(move |library, input| {
         function.apply_to(make(input), library.store_mut()).term().term()
+    })
+}
+
+/// `function i k`, a shift of the integer `make` makes of the input by as
+/// many places as it has bits.
+fn by_places(
+    function: Specified<Function2<Signed, Church, Signed>>,
+    make: impl Fn(Input) -> Integer + 'static,
+) -> Workload {
+    Workload::new(move |library, input| {
+        let store = library.store_mut();
+        function.apply_to(make(input), store).apply_to(input.size, store).term().term()
     })
 }
 
@@ -190,6 +202,48 @@ pub(super) fn laws(integers: &SignedIntegers) -> Vec<Growth> {
             applied(integers.divide_floored(), ones_twice_as_long, positive),
             &[Pattern::Power],
             polynomial(2, 12, 22),
+        ),
+        // Shifts by k places: those of the magnitude, a step per place to
+        // the left and a halving per place to the right. Rounding to the
+        // nearest looks at one bit more, and costs a constant.
+        law(
+            "integer_shift_left -x k",
+            by_places(integers.shift_left(), negative),
+            &EVERY_PATTERN,
+            polynomial(1, 1, 1),
+        ),
+        law(
+            "integer_shift_right_truncated -x k",
+            by_places(integers.shift_right_truncated(), negative),
+            &EVERY_PATTERN,
+            polynomial(1, 4, 6),
+        ),
+        law(
+            "integer_shift_right_rounded -x k",
+            by_places(integers.shift_right_rounded(), negative),
+            &EVERY_PATTERN,
+            polynomial(1, 4, 6),
+        ),
+        // Rounding a negative number down subtracts one from its magnitude
+        // first, which borrows through its low zeros: nothing to borrow on
+        // all ones, every bit on a power of two.
+        law(
+            "integer_shift_right_floored -x k",
+            by_places(integers.shift_right_floored(), negative),
+            &[Pattern::Ones],
+            polynomial(1, 4, 6),
+        ),
+        law(
+            "integer_shift_right_floored -x k",
+            by_places(integers.shift_right_floored(), negative),
+            &[Pattern::Power],
+            polynomial(1, 10, 16),
+        ),
+        law(
+            "integer_shift_right_floored -x k",
+            by_places(integers.shift_right_floored(), negative),
+            &IN_BETWEEN,
+            Shape::Between { lowest: Pattern::Ones, highest: Pattern::Power },
         ),
     ]
 }

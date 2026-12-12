@@ -43,6 +43,7 @@ mod integer;
 mod natural;
 mod power;
 mod signed_division;
+mod signed_shift;
 #[cfg(test)]
 mod tests;
 

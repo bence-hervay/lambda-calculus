@@ -117,6 +117,20 @@ Measured on the machine with closed subterms shared, and garbage collected from 
 | `integer_divide_truncated -x(2k) x(k)` | power(k) | 2 to 24 | 78k + 92 | 170k + 219 | 15k + 25 |
 | `integer_divide_truncated -ones(2k) x(k)` | power(k) | 2 to 24 | 17k² + 72k + 92 | 36k² + 163k + 219 | 5k² + 16k + 25 |
 | `integer_divide_floored -ones(2k) x(k)` | power(k) | 2 to 24 | 17k² + 100k + 101 | 36k² + 219k + 256 | 5k² + 23k + 33 |
+| `integer_shift_left -x k` | ones(k) | 2 to 24 | k + 15 | 11k + 40 | k + 2 |
+| `integer_shift_left -x k` | power(k) | 2 to 24 | k + 15 | 11k + 40 | k + 2 |
+| `integer_shift_left -x k` | alternating(k) | 2 to 24 | k + 15 | 11k + 40 | k + 2 |
+| `integer_shift_left -x k` | random(k, seed 1) | 2 to 24 | k + 15 | 11k + 40 | k + 2 |
+| `integer_shift_right_truncated -x k` | ones(k) | 2 to 24 | 5k + 14 | 11k + 34 | k + 2 |
+| `integer_shift_right_truncated -x k` | power(k) | 2 to 24 | 5k + 14 | 11k + 34 | k + 2 |
+| `integer_shift_right_truncated -x k` | alternating(k) | 2 to 24 | 5k + 14 | 11k + 34 | k + 2 |
+| `integer_shift_right_truncated -x k` | random(k, seed 1) | 2 to 24 | 5k + 14 | 11k + 34 | k + 2 |
+| `integer_shift_right_rounded -x k` | ones(k) | 2 to 24 | 5k + 44 | 11k + 108 | k + 9 |
+| `integer_shift_right_rounded -x k` | power(k) | 2 to 24 | 5k + 44 | 11k + 108 | k + 9 |
+| `integer_shift_right_rounded -x k` | alternating(k) | 2 to 24 | 5k + 44 | 11k + 108 | k + 9 |
+| `integer_shift_right_rounded -x k` | random(k, seed 1) | 2 to 24 | 5k + 44 | 11k + 108 | k + 9 |
+| `integer_shift_right_floored -x k` | ones(k) | 2 to 24 | 5k + 31 | 11k + 80 | k + 8 |
+| `integer_shift_right_floored -x k` | power(k) | 2 to 24 | 13k + 20 | 29k + 56 | 3k + 6 |
 | `force_binary x 0` | ones(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 |
 | `force_binary x 0` | power(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 |
 | `force_binary x 0` | alternating(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 |
