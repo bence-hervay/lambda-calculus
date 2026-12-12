@@ -28,6 +28,13 @@ pub struct PrintOptions<'context> {
 /// alpha-equivalent terms print as the same text. The output parses back to
 /// the same term.
 ///
+/// Free variables are named the same way, outermost first, and the binders
+/// of the term after all of them, whether the term uses them all or not:
+/// `λ. 9`, under nine free variables, prints as `λj. a`. Reading it back
+/// takes [`ParseOptions::free_variables`](super::ParseOptions::free_variables)
+/// with the nine names `a` to `i`, which [`default_name`](super::default_name)
+/// gives.
+///
 /// The text is as large as the term written out as a tree, which sharing can
 /// make exponentially larger than the stored graph. [`printed_length`] says
 /// how large without printing, [`print_within`] prints only up to a limit,
@@ -339,5 +346,42 @@ impl Notation for NamedNotation<'_> {
 
     fn uniform_name_length(&self, levels: std::ops::Range<ScopeLevel>) -> Option<u64> {
         self.scope.uniform_name_length(levels)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lambda_term::Depth;
+
+    use super::*;
+
+    #[test]
+    fn a_free_depth_near_the_largest_costs_no_more_than_a_closed_term() {
+        // The outermost of two thousand million free variables, under a
+        // binder that is named after all of them.
+        let mut store = TermStore::new();
+        let variable = store.var(Index::MAX);
+        let term = store.abs(variable);
+        assert_eq!(store.free_depth(term), Depth::new(Index::MAX.get()));
+        let mut notation = NamedNotation::new(&store, term, &PrintOptions::default());
+        let text = printer::print(&store, term, &mut notation);
+        assert_eq!(text, "λw82595524. a");
+        // The two names that were written, one at a time, and a few
+        // numbers: what the scope of a closed term holds too.
+        let mut closed = NamedNotation::new(&store, variable, &PrintOptions::default());
+        let _ = printer::print(&store, variable, &mut closed);
+        let held = notation.scope.held_bytes();
+        assert!(held <= 1024, "{held} bytes");
+        assert!(held <= closed.scope.held_bytes() + 32, "{held} bytes");
+
+        // Every way of writing the term agrees.
+        assert_eq!(print(&store, term), text);
+        let length = TextLength::Exactly(text.len() as u64);
+        assert_eq!(printed_length(&store, term, TextLimit::DEFAULT), length);
+        assert_eq!(print_within(&store, term, TextLimit::bytes(14)).as_deref(), Ok(text.as_str()));
+        assert_eq!(bounded(&store, term, TextLimit::DEFAULT).to_string(), text);
+        let mut written = Vec::new();
+        write(&store, term, &mut written).expect("a vector takes every byte");
+        assert_eq!(written, text.as_bytes());
     }
 }

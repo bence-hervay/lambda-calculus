@@ -244,6 +244,17 @@ mod printing {
     }
 
     #[test]
+    fn binders_are_named_after_every_free_variable_in_scope() {
+        // Nine free variables, of which only the outermost occurs.
+        let mut store = TermStore::new();
+        let term = store.insert_tree(&abs(var(9)));
+        assert_eq!(print(&store, term), "λj. a");
+        let names: Vec<String> = (0..9).map(crate::named::default_name).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        assert_eq!(parse_open("λj. a", &names), Ok(abs(var(9))));
+    }
+
+    #[test]
     fn unnamed_free_variables_get_generated_names_outside_the_given_ones() {
         let mut store = TermStore::new();
         // Three free variables, only the innermost of which has a name.

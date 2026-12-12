@@ -3,10 +3,64 @@
 use lambda_syntax::de_bruijn::{self, IndexBase};
 use lambda_syntax::{blc, named};
 use lambda_term::testing::{closed_trees, trees};
-use lambda_term::{Depth, TermStore};
+use lambda_term::{Depth, Index, TermId, TermStore};
 use proptest::prelude::*;
 
 const FREE_NAMES: [&str; 3] = ["free_outer", "b", "free_inner"];
+
+/// The names in scope around `term` when it is printed with `given` names
+/// for its innermost free variables, outermost first: generated names that
+/// are not among `given` for the free variables beyond them, then `given`.
+/// What it takes to read the text back.
+fn names_in_scope(store: &TermStore, term: TermId, given: &[&str]) -> Vec<String> {
+    let free_depth = store.free_depth(term).get() as usize;
+    let generated = (0..)
+        .map(named::default_name)
+        .filter(|name| !given.contains(&name.as_str()))
+        .take(free_depth.saturating_sub(given.len()));
+    generated.chain(given.iter().map(|&name| name.to_owned())).collect()
+}
+
+/// Prints `term` with `given` names for its innermost free variables and
+/// reads the text back with every name in scope.
+fn printed_and_read_back(store: &mut TermStore, term: TermId, given: &[&str]) -> (String, TermId) {
+    let print_options = named::PrintOptions { free_variables: given, ..Default::default() };
+    let text = named::print_with(store, term, &print_options);
+    let names = names_in_scope(store, term, given);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let parse_options = named::ParseOptions { free_variables: &names, ..Default::default() };
+    let read = named::parse_with(&text, store, &parse_options)
+        .unwrap_or_else(|error| panic!("{}", error.render(&text)));
+    (text, read)
+}
+
+#[test]
+fn binders_named_past_many_free_variables_read_back() {
+    // λ λ λ. 1002 0 (2 500), with a thousand free variables of which two
+    // occur: the outermost, and the one at level 502. The binders are
+    // named after all thousand.
+    let mut store = TermStore::new();
+    let outermost = store.var(Index::new(1_002));
+    let innermost_binder = store.var(Index::ZERO);
+    let outermost_binder = store.var(Index::new(2));
+    let middle = store.var(Index::new(500));
+    let left = store.app(outermost, innermost_binder);
+    let right = store.app(outermost_binder, middle);
+    let body = store.app(left, right);
+    let term = store.abs_many(3, body);
+    assert_eq!(store.free_depth(term), Depth::new(1_000));
+
+    let (text, read) = printed_and_read_back(&mut store, term, &[]);
+    assert_eq!(text, "λm38 n38 o38. a o38 (m38 i19)");
+    assert_eq!(read, term);
+
+    // Given names for the innermost two that are generated names too: the
+    // free variables beyond them are named around them, and the binders
+    // after all thousand, as before.
+    let (text, read) = printed_and_read_back(&mut store, term, &["a", "i19"]);
+    assert_eq!(text, "λm38 n38 o38. b o38 (m38 k19)");
+    assert_eq!(read, term);
+}
 
 proptest! {
     #[test]
@@ -27,6 +81,18 @@ proptest! {
         let parse_options =
             named::ParseOptions { free_variables: &FREE_NAMES, ..Default::default() };
         prop_assert_eq!(named::parse_with(&text, &mut store, &parse_options), Ok(term), "text: {}", text);
+    }
+
+    #[test]
+    fn named_text_round_trips_with_generated_names_for_free_variables(tree in trees(160, 3)) {
+        let mut store = TermStore::new();
+        let term = store.insert_tree(&tree);
+        let (text, read) = printed_and_read_back(&mut store, term, &[]);
+        prop_assert_eq!(read, term, "text: {}", text);
+        // A name given to the innermost free variable that is also a
+        // generated name.
+        let (text, read) = printed_and_read_back(&mut store, term, &["b"]);
+        prop_assert_eq!(read, term, "text: {}", text);
     }
 
     #[test]

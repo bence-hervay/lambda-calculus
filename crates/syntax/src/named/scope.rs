@@ -24,7 +24,26 @@ use crate::printer::ScopeLevel;
 /// printer asks as it writes, and how *long* it is, which is asked when the
 /// length of a text is computed without writing it. The second never
 /// generates a name: lengths are worked out from where the supply's names
-/// gain a digit.
+/// gain a digit. The first generates the one name asked for, whatever the
+/// level: a scope holds the given names, a few numbers about the supply,
+/// and the last name it handed out, and nothing in proportion to the
+/// number of levels.
+///
+/// # Why binders avoid every free variable
+///
+/// The binders of the term are named after all free variables in scope,
+/// whether the term uses them or not, so `λ. 9` with nine free variables
+/// prints as `λj. a`, its binder skipping `a` to `i`. Avoiding only the
+/// free variables that occur would read better, but which ones occur is a
+/// fact about every position of the term as a tree: one shared subterm
+/// reaches different free variables at different depths. Finding them takes
+/// a visit for each depth at which each subterm with free variables
+/// occurs, a number that can grow with the square of the graph, while
+/// measuring the text takes one visit for each distinct subterm. Naming by
+/// level keeps the name of a level a function of the level alone, and that
+/// is what lets the length be measured on the graph. A binder pays for it
+/// with a longer name: under the most free variables a term can have, eight
+/// bytes longer at most.
 pub(super) struct Scope<'names> {
     given: &'names [&'names str],
     /// How many free variables receive generated names.
@@ -63,10 +82,7 @@ impl<'names> Scope<'names> {
     pub(super) fn name(&mut self, level: ScopeLevel) -> &str {
         match self.place(level) {
             Place::Given(position) => self.given[position],
-            Place::Generated(position) => {
-                let position = usize::try_from(position).expect("more names than memory holds");
-                self.supply.name(position)
-            }
+            Place::Generated(position) => self.supply.name(position),
         }
     }
 
@@ -92,6 +108,14 @@ impl<'names> Scope<'names> {
 
     fn given_count(&self) -> u64 {
         self.given.len() as u64
+    }
+
+    /// The bytes the scope holds besides the names it was given: what it
+    /// knows about the supply, and the last name it handed out.
+    #[cfg(test)]
+    pub(super) fn held_bytes(&self) -> usize {
+        let numbers = self.length_steps.capacity() + self.length_changes.capacity();
+        numbers * size_of::<u64>() + self.supply.held_bytes()
     }
 
     /// Where the name at `level` comes from.
