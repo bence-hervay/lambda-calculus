@@ -165,9 +165,13 @@ total         68      68       0           0
 ```
 
 `library costs` measures arithmetic on Church and on binary numerals in
-beta-steps, and `corpus run` checks an engine against terms with known normal
-forms (289 written for this repository and 1,197 taken from elsewhere; see
-[corpus/README.md](corpus/README.md)).
+beta-steps, and `library laws` lists the laws those costs are held to by the
+tests (`binary_add x x`: a polynomial of degree 1 in the number of bits, with
+a leading coefficient of 12 to 20). `library show --linked` writes a component
+with each definition it uses bound once by a λ instead of copied in:
+`binary_add` is 353 bytes that way and 619 copied in. `corpus run` checks an
+engine against terms with known normal forms (289 written for this repository
+and 1,197 taken from elsewhere; see [corpus/README.md](corpus/README.md)).
 
 ### Exit status
 

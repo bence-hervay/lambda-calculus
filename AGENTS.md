@@ -154,11 +154,16 @@ cargo fmt --all
 * Commit small, coherent steps and push them regularly.
 * A commit message says what changed and why, in the imperative.
 * Keep this file and the README in step with the code.
-* When several people or agents work at once, each stays inside the
-  directories it was given, formats and checks only its own crate
-  (`cargo fmt -p`, `cargo clippy -p`, `cargo test -p`), and leaves commits to
-  whoever coordinates the work. A problem found in someone else's crate is
-  reported, with a failing test if possible, rather than patched in passing.
+* When several people or agents work at once, each has a working copy and
+  a branch of its own (`git worktree`), stays inside the directories it was
+  given, and commits there in small green steps; whoever coordinates checks
+  each branch against the whole workspace and brings it onto `main`. A
+  problem found in someone else's crate is reported, with a failing test if
+  possible, rather than patched in passing.
+* A breaking change to a public item is made by the owner of that item, in
+  one commit that also makes the edit it forces at every call site in the
+  other crates, and nothing else there, so that the workspace is green at
+  every commit.
 * The cost table in `crates/library/src/cost/table.md` pins the machine's
   beta-step, instruction and thunk counts. A change to `lambda-reduce` is
   also checked with `cargo test -p lambda-library cost`. If the counts moved
