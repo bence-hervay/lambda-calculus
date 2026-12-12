@@ -17,7 +17,7 @@ use lambda_term::{Depth, Index, TermId};
 pub(crate) use self::collect::Collection;
 use self::list::{Cell, ListId};
 pub(crate) use self::list::{Environment, Spine};
-use self::thunk::{NormalForm, Thunk};
+use self::thunk::{Contents, NormalForm, Thunk};
 pub(crate) use self::thunk::{TAG_BITS, ThunkId, ThunkState, Value};
 
 /// The heap of a machine.
@@ -109,6 +109,20 @@ impl Heap {
     pub(crate) fn redirect(&mut self, thunk: ThunkId, target: ThunkId) {
         debug_assert_ne!(thunk, target, "a thunk cannot defer to itself");
         self.thunks[thunk.position()].redirect(target);
+    }
+
+    /// [`resolve`](Self::resolve) and [`state`](Self::state) together:
+    /// the thunk at the end of the indirections from `thunk`, and its state.
+    /// When there are none, which is almost always, the thunk is read once.
+    #[inline]
+    pub(crate) fn resolve_state(&mut self, thunk: ThunkId) -> (ThunkId, ThunkState) {
+        match self.thunks[thunk.position()].contents() {
+            Contents::State(state) => (thunk, state),
+            Contents::Indirection(target) => {
+                let resolved = self.resolve_chain(thunk, target);
+                (resolved, self.state(resolved))
+            }
+        }
     }
 
     /// The state of a resolved thunk.
@@ -295,6 +309,35 @@ mod tests {
         heap.update(third, value);
         let resolved = heap.resolve(first);
         assert_eq!(heap.state(resolved), ThunkState::Evaluated(value));
+    }
+
+    #[test]
+    fn resolving_with_the_state_agrees_with_resolving_and_then_reading_it() {
+        let mut heap = Heap::new();
+        let delayed =
+            ThunkState::Delayed { code: CodeId::from_raw(1), environment: Environment::EMPTY };
+        let value = Value::Closure { body: CodeId::from_raw(2), environment: Environment::EMPTY };
+        let neutral = Value::Neutral { level: Level::new(0), spine: Spine::EMPTY };
+        let alone = heap.allocate(delayed);
+        let closure = heap.allocate(ThunkState::Evaluated(value));
+        let variable = heap.allocate(ThunkState::Evaluated(neutral));
+        let first = heap.allocate(delayed);
+        let second = heap.allocate(delayed);
+        heap.redirect(first, second);
+        heap.redirect(second, closure);
+
+        for thunk in [alone, closure, variable, second, first] {
+            let mut separately = Heap { thunks: heap.thunks.clone(), ..Heap::new() };
+            let resolved = separately.resolve(thunk);
+            let expected = (resolved, separately.state(resolved));
+            assert_eq!(heap.resolve_state(thunk), expected, "thunk {}", thunk.position());
+        }
+        assert_eq!(heap.resolve_state(first), (closure, ThunkState::Evaluated(value)));
+        assert_eq!(
+            heap.thunks[first.position()].indirection(),
+            Some(closure),
+            "path is compressed"
+        );
     }
 
     #[test]

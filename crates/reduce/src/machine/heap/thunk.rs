@@ -53,6 +53,14 @@ pub(crate) enum ThunkState {
     Evaluated(Value),
 }
 
+/// What a thunk holds, indirections included.
+pub(super) enum Contents {
+    /// A state of its own.
+    State(ThunkState),
+    /// Whatever the other thunk holds.
+    Indirection(ThunkId),
+}
+
 /// A thunk in eight bytes.
 ///
 /// `tagged` holds a three-bit tag and, above it, a code position or a level.
@@ -120,6 +128,24 @@ impl Thunk {
     /// The thunk this one defers to, if it is an indirection.
     pub(super) fn indirection(self) -> Option<ThunkId> {
         if self.tagged & TAG_MASK == TAG_INDIRECTION { ThunkId::from_raw(self.link) } else { None }
+    }
+
+    /// What the thunk holds: its state, or the thunk it defers to, from one
+    /// read of the thunk.
+    ///
+    /// The indirection is tested on its own first: decoding all four tags
+    /// in one `match` becomes a jump table, and the indirect jump costs
+    /// more than the test.
+    #[inline]
+    pub(super) fn contents(self) -> Contents {
+        if self.tagged & TAG_MASK == TAG_INDIRECTION {
+            match ThunkId::from_raw(self.link) {
+                Some(target) => Contents::Indirection(target),
+                None => unreachable!("an indirection points at a thunk"),
+            }
+        } else {
+            Contents::State(self.state())
+        }
     }
 
     /// Makes this thunk defer to `target` from now on.

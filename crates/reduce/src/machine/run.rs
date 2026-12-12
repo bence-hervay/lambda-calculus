@@ -364,8 +364,7 @@ impl Machine {
     /// compute run 4 to 12% longer for it.
     #[inline(always)]
     fn enter(&mut self, thunk: ThunkId) -> ThunkState {
-        let thunk = self.heap.resolve(thunk);
-        let state = self.heap.state(thunk);
+        let (thunk, state) = self.heap.resolve_state(thunk);
         if let ThunkState::Delayed { .. } = state {
             self.metrics.thunks_forced += 1;
             if let Some(Frame::Update(waiting)) = self.stack.last_mut() {
