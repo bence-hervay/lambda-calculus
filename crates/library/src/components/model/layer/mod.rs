@@ -22,7 +22,10 @@
 //!   logits.
 //!
 //! What lost: rounding the logits before the argmax, which costs a shift
-//! an entry and can only turn an order into a tie.
+//! an entry and can only turn an order into a tie; and applying
+//! `integer_matrix_apply weights` to each position inside the walk over
+//! them, which makes the weights into multipliers again for every
+//! position: 2 007 beta-steps more on a pass of the reversal model.
 
 pub(crate) mod native;
 #[cfg(test)]

@@ -35,11 +35,12 @@ _model_normalise = λs scores.
 
 -- The rest of a weighted sum of rows: the sum so far, exact at scale 2s,
 -- then the weights and the rows left. The weight is the first operand of
--- every product.
+-- every product, made into a multiplier once for its whole row.
 _model_weighted_sum = fix (λself sum weights values.
     weights sum (λw ws.
     values sum (λv vs.
-    self (zip_with (λa x. integer_add a (integer_multiply w x)) sum v) ws vs)))
+    (λmultiply. self (zip_with (λa x. integer_add a (multiply x)) sum v) ws vs)
+        (integer_multiply w))))
 
 -- The rows of the values, each times its weight, added up exactly and
 -- rounded once an entry.

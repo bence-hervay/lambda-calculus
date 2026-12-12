@@ -54,7 +54,11 @@
 //! ```
 //!
 //! What lost: rounding the scores to the scale before selecting, which
-//! costs a shift a score and changes neither rule except by making ties.
+//! costs a shift a score and changes neither rule except by making ties;
+//! and, in the normalised rule's sum, multiplying by a weight inside the
+//! walk over the entries of its row, which reads the weight again for
+//! every entry: 150 beta-steps more on a normalised pass of the reversal
+//! model.
 
 pub(crate) mod head;
 pub(crate) mod native;

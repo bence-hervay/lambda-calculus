@@ -33,6 +33,8 @@ model_residual = matrix_zip_with fixed_add
 -- For every position, the token whose row of the unembedding scores
 -- highest with the position's row, the first of several: the argmax of
 -- the exact logits, which are not rounded, since rounding could only make
--- ties.
-model_unembed = λweights sequence. map (λx. integer_vector_argmax (integer_matrix_apply weights x))
-    sequence
+-- ties. The weights are made into multipliers once, outside the walk over
+-- the positions.
+model_unembed = λweights.
+    (λapply sequence. map (λx. integer_vector_argmax (apply x)) sequence)
+    (integer_matrix_apply weights)
