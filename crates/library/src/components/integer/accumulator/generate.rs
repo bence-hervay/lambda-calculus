@@ -187,9 +187,8 @@ _prepare_vector = fix (λself v. v _zeros (λx rest. _entry x (self rest)))
 
 /// Rows: dense ones on the prepared vector, plain ones on the integers.
 const ROWS: &str = "
--- A dense row reads back its two accumulators and the integer of the
--- largest weights.
-_finish     = λV P0 P1. P1 (accumulator_value P0) (λQ B. integer_add (integer_add (accumulator_value P0) (accumulator_value (_digit0 (_digit0 Q)))) B)
+-- A dense row reads back its two accumulators.
+_finish     = λV P0 P1. P1 (accumulator_value P0) (λQ. integer_add (accumulator_value P0) (accumulator_value (_digit0 (_digit0 Q))))
 _dense_row  = fix (λself row. row _finish (λw rest. _compile_weight w (self rest)))
 
 -- A plain row multiplies and adds integers, as the product did before
@@ -499,11 +498,12 @@ fn weights(text: &mut String) {
     text.push_str(
         "\n-- In a dense row, bits four to fifteen of a weight add into a second\n\
          -- accumulator that counts sixteens, made when a weight first needs it;\n\
-         -- past sixteen bits, the product of integers goes into an integer.\n\
+         -- past sixteen bits, the whole weight is read by its digits into the\n\
+         -- first.\n\
          _no_high      = λnone some. none\n\
-         _high         = λf P1. P1 (λnone some. some (f _positive_end) integer_zero) (λQ B none some. some (f Q) B)\n\
-         _high_product = λy P1. P1 (λnone some. some _positive_end y) (λQ B none some. some Q (integer_add y B))\n\
-         _general_step = λnext M V P0 P1. V (λa1 s1 E V2. next V2 P0 (E (λa2 s2 a3 s3 x. _high_product (M x) P1)))\n",
+         _high         = λf P1. P1 (λnone some. some (f _positive_end)) (λQ none some. some (f Q))\n\
+         _general_step = λnext w V P0 P1. V (λa1 s1 E V2. next V2\n    \
+         (E (λa2 s2 a3 s3 x. w P0 (λm. _times a1 a2 a3 m P0) (λm. _times s1 s2 s3 m P0))) P1)\n",
     );
     for sign in Sign::ALL {
         for value in 0..16 {
@@ -517,7 +517,7 @@ fn weights(text: &mut String) {
         let name = sign.name();
         let _ = writeln!(
             text,
-            "_{name}_beyond_four = λstep u whole next. _{name}_level_one u step (_general_step next (integer_multiply whole))"
+            "_{name}_beyond_four = λstep u whole next. _{name}_level_one u step (_general_step next whole)"
         );
     }
     let step = |value: usize, sign: Sign| {

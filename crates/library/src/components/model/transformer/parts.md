@@ -26,7 +26,7 @@ A model of one block of width 8 with dense random weights of 4 bits (seed 1) at 
 | queries | a matrix of weights applied to every position | 66793 | 11.0 % |
 | keys | a matrix of weights applied to every position | 65790 | 10.8 % |
 | values | a matrix of weights applied to the positions selected | 35390 | 5.8 % |
-| scores | every query times every key, exactly | 92935 | 15.3 % |
+| scores | every query times every key, exactly | 92015 | 15.1 % |
 | selection | the rule on every position's row of scores | 6107 | 1.0 % |
 | head output | the output projection of what every position receives | 75800 | 12.5 % |
 | attention sum | what the head adds, added to the sequence | 5487 | 0.9 % |
@@ -36,4 +36,4 @@ A model of one block of width 8 with dense random weights of 4 bits (seed 1) at 
 | feed-forward sum | the output added to the sequence | 7350 | 1.2 % |
 | unembedding | a logit a token at every position, and their argmax | 91674 | 15.1 % |
 | plumbing | taking the weights apart, the fold over the blocks | 112 | 0.0 % |
-| total | | 608640 | 100 % |
+| total | | 607720 | 100 % |

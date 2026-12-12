@@ -339,11 +339,11 @@ fn the_generated_text_is_as_large_as_it_was() {
 }
 
 /// How many definitions the generated text has, the internal ones included.
-const DEFINITIONS: usize = 150;
+const DEFINITIONS: usize = 149;
 /// How long the generated text is, in bytes.
-const TEXT_BYTES: usize = 40_710;
+const TEXT_BYTES: usize = 40_542;
 /// The size on the graph of every component, in the order of the listing.
-const GRAPH_NODES: [usize; 12] = [105, 13, 354, 354, 569, 10, 9, 879, 3829, 691, 813, 153];
+const GRAPH_NODES: [usize; 12] = [105, 13, 354, 354, 569, 10, 9, 879, 3850, 691, 813, 153];
 
 #[test]
 fn an_accumulator_is_its_integer() {

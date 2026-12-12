@@ -64,8 +64,9 @@
 //! returns prepares each vector once for all the rows. A weight below
 //! sixteen becomes the function of its two digits, found by a tree over its
 //! four bits when the row is compiled; bits four to fifteen go into a
-//! second accumulator that counts sixteens, and larger weights are
-//! multiplied as integers. A row with at most one weight that is not zero,
+//! second accumulator that counts sixteens, and a larger weight is read
+//! by its digits, as the multiplier reads a number. A row with at most one
+//! weight that is not zero,
 //! and every row of a matrix of fewer than eight rows, is multiplied and
 //! added as integers instead: there is nothing to add up, or too few rows
 //! read the vector to pay for preparing it. Each row is read back once.
