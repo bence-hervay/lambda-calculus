@@ -2,7 +2,7 @@
 
 use clap::{ArgAction, Parser, Subcommand};
 
-use crate::command::{convert, corpus, diagram, frames, library, measure, reduce};
+use crate::command::{convert, corpus, diagram, frames, library, measure, program, reduce};
 use crate::error::Error;
 use crate::help::wrap;
 use crate::status::ExitStatus;
@@ -63,6 +63,9 @@ pub enum Command {
     /// List the corpus of terms with known normal forms, and check an engine against it
     #[command(long_about = corpus::description())]
     Corpus(corpus::Arguments),
+    /// Run, print and compile programs of the small imperative language of the library
+    #[command(long_about = program::description())]
+    Program(program::Arguments),
 }
 
 impl Command {
@@ -80,6 +83,7 @@ impl Command {
             Self::Measure(arguments) => measure::run(arguments, streams),
             Self::Library(arguments) => library::run(arguments, streams),
             Self::Corpus(arguments) => corpus::run(arguments, streams),
+            Self::Program(arguments) => program::run(arguments, streams),
         }
     }
 }

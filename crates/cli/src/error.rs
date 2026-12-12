@@ -22,6 +22,7 @@ use lambda_syntax::blc::{DecodeError, EncodingTooLong, InvalidBitCharacter};
 use lambda_syntax::{SyntaxError, TextTooLong};
 use std::path::PathBuf;
 
+use crate::command::program::ProgramError;
 use crate::status::ExitStatus;
 
 /// A failure of the command.
@@ -101,6 +102,8 @@ pub enum Error {
     /// A suite of the corpus, which is built into the command, does not
     /// read, or one of its cases does not decode into terms.
     Corpus(lambda_corpus::Error),
+    /// A program, a value given to it, or one of its runs.
+    Program(ProgramError),
 }
 
 /// A refusal by lambda-syntax together with the text it is about.
@@ -149,6 +152,7 @@ impl Error {
             },
             Self::Frame { error, .. } => error.status(),
             Self::Cost(_) | Self::Corpus(_) => ExitStatus::CheckFailed,
+            Self::Program(error) => error.status(),
         }
     }
 
@@ -214,6 +218,7 @@ impl fmt::Display for Error {
             }
             Self::Cost(error) => write!(formatter, "the cost table could not be measured: {error}"),
             Self::Corpus(error) => write!(formatter, "the corpus is damaged: {error}"),
+            Self::Program(error) => error.fmt(formatter),
         }
     }
 }
@@ -407,6 +412,12 @@ impl From<lambda_corpus::SuiteError> for Error {
 impl From<lambda_corpus::CaseError> for Error {
     fn from(error: lambda_corpus::CaseError) -> Self {
         Self::Corpus(error.into())
+    }
+}
+
+impl From<ProgramError> for Error {
+    fn from(error: ProgramError) -> Self {
+        Self::Program(error)
     }
 }
 

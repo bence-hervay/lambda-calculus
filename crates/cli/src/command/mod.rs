@@ -13,6 +13,7 @@
 //! | `measure`  | `lambda measure` | sizes of a term, and costs of reducing it            |
 //! | `library`  | `lambda library` | the catalogue, a component, the costs and their laws |
 //! | `corpus`   | `lambda corpus`  | the suites, and an engine checked against them       |
+//! | `program`  | `lambda program` | a program run natively and as a term, or compiled    |
 
 pub mod convert;
 pub mod corpus;
@@ -20,4 +21,5 @@ pub mod diagram;
 pub mod frames;
 pub mod library;
 pub mod measure;
+pub mod program;
 pub mod reduce;

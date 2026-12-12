@@ -63,7 +63,11 @@ fn the_subcommands_are_the_ones_the_documentation_names() {
             "library laws",
             "corpus",
             "corpus list",
-            "corpus run"
+            "corpus run",
+            "program",
+            "program run",
+            "program print",
+            "program term"
         ]
     );
 }
@@ -75,7 +79,9 @@ fn the_help_names_every_subcommand_and_every_exit_status() {
         "Parse, convert, reduce, measure and draw terms of the pure untyped lambda\ncalculus.\n"
     ));
     assert!(help.contains("Usage: lambda <COMMAND>"), "{help}");
-    for subcommand in ["convert", "reduce", "diagram", "frames", "measure", "library", "corpus"] {
+    let subcommands =
+        ["convert", "reduce", "diagram", "frames", "measure", "library", "corpus", "program"];
+    for subcommand in subcommands {
         assert!(help.contains(&format!("\n  {subcommand} ")), "{subcommand}");
     }
     let statuses = help.split_once("Exit status:\n").expect("the statuses are in the help").1;
@@ -162,14 +168,28 @@ fn every_option_with_a_choice_lists_its_values() {
     }
 }
 
+/// How much of its output an example shows: `| head -N` keeps lines and
+/// `| head -c N` characters.
+#[derive(Clone, Copy)]
+enum Head {
+    Lines(usize),
+    Characters(usize),
+}
+
 /// The example at the end of a help text: the words of its command and
 /// the output it promises.
-fn example(help: &str) -> (Vec<String>, Option<usize>, String) {
+fn example(help: &str) -> (Vec<String>, Option<Head>, String) {
     let example = help.split_once("\nExample:\n").expect("every leaf command has an example").1;
     let mut lines = example.lines().map(|line| line.strip_prefix("  ").unwrap_or(line));
     let command = lines.next().unwrap().strip_prefix("$ lambda ").expect("a command of lambda");
     let (command, head) = match command.split_once(" | head -") {
-        Some((command, count)) => (command, Some(count.parse().expect("a number of lines"))),
+        Some((command, count)) => {
+            let head = match count.strip_prefix("c ") {
+                Some(count) => Head::Characters(count.parse().expect("a number of characters")),
+                None => Head::Lines(count.parse().expect("a number of lines")),
+            };
+            (command, Some(head))
+        }
         None => (command, None),
     };
     // The words of the command: a quoted word may hold spaces.
@@ -204,13 +224,31 @@ fn the_example_of_every_subcommand_is_what_the_command_really_prints() {
             words[position] = scratch.path(&named);
             named
         });
+        // A program is one of the library's.
+        for word in &mut words {
+            if word.ends_with(".imp") {
+                *word = format!(
+                    "{}/../library/src/components/control/imperative/programs/{word}",
+                    env!("CARGO_MANIFEST_DIR")
+                );
+            }
+        }
         let arguments: Vec<&str> = words.iter().map(String::as_str).collect();
         let mut printed = output(&arguments);
         if let (Some(position), Some(named)) = (directory, named) {
             printed = printed.replace(&words[position], &named);
         }
-        let lines = printed.lines().take(head.unwrap_or(usize::MAX));
-        let printed: String = lines.map(|line| format!("{line}\n")).collect();
+        let printed: String = match head {
+            None => printed.lines().map(|line| format!("{line}\n")).collect(),
+            Some(Head::Lines(count)) => {
+                printed.lines().take(count).map(|line| format!("{line}\n")).collect()
+            }
+            // What `head -c` leaves has no line break at its end; the help
+            // ends the line.
+            Some(Head::Characters(count)) => {
+                format!("{}\n", printed.chars().take(count).collect::<String>())
+            }
+        };
         assert_eq!(printed, expected, "{name}");
     }
 }

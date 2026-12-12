@@ -13,5 +13,6 @@ mod help;
 mod input;
 mod library;
 mod measure;
+mod program;
 mod reduce;
 mod support;

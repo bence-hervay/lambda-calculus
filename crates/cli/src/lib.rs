@@ -9,6 +9,7 @@
 //! lambda measure   the sizes of a term, and what reducing it costs
 //! lambda library   the standard library of typed components
 //! lambda corpus    terms with known normal forms, as a self-test
+//! lambda program   programs of a small imperative language, natively and as terms
 //! ```
 //!
 //! The crate is a library with a thin `main`. Everything goes through
