@@ -1,0 +1,71 @@
+//! Why a workload could not be set up.
+
+use std::fmt;
+
+use lambda_corpus::DecodeError;
+use lambda_corpus::external::pairs::PairsError;
+use lambda_syntax::SyntaxError;
+
+use super::Size;
+
+/// A workload that could not build its terms.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum WorkloadError {
+    /// The size is past what the workload can check: its expected result
+    /// would not fit the integer the check counts in, or the suite it reads
+    /// has fewer cases.
+    SizeTooLarge {
+        /// The size that was asked for.
+        size: Size,
+        /// The largest size the workload accepts.
+        maximum: Size,
+    },
+    /// A term of the workload does not parse. The terms are written in this
+    /// crate, so this is a mistake in the crate.
+    Syntax {
+        /// The text that does not parse.
+        source: String,
+        /// What is wrong with it.
+        error: SyntaxError,
+    },
+    /// A line of a vendored suite cannot be read.
+    Suite(PairsError),
+    /// A case of a vendored suite is not a pair of terms.
+    Case(DecodeError),
+}
+
+impl fmt::Display for WorkloadError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SizeTooLarge { size, maximum } => {
+                write!(
+                    formatter,
+                    "size {size} is past the largest this workload accepts, {maximum}"
+                )
+            }
+            Self::Syntax { source, error } => {
+                write!(
+                    formatter,
+                    "a term of the workload does not parse:\n{}",
+                    error.render(source)
+                )
+            }
+            Self::Suite(error) => write!(formatter, "the suite cannot be read: {error}"),
+            Self::Case(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for WorkloadError {}
+
+impl From<PairsError> for WorkloadError {
+    fn from(error: PairsError) -> Self {
+        Self::Suite(error)
+    }
+}
+
+impl From<DecodeError> for WorkloadError {
+    fn from(error: DecodeError) -> Self {
+        Self::Case(error)
+    }
+}
