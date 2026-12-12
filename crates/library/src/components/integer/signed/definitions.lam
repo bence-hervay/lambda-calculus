@@ -1,0 +1,145 @@
+-- Integers in sign and magnitude: zero, or a sign and a binary numeral
+-- that is not zero.
+--
+--   zero           λz p n. z
+--   positive m     λz p n. p m
+--   negative m     λz p n. n m
+--
+-- A magnitude is never zero, so every integer has exactly one term, and
+-- the sign is read in one step: an operation cases on the signs and hands
+-- the magnitudes to the operation on naturals.
+
+integer_zero = λz p n. z
+
+-- The constructors take the magnitude as an argument, so that one computed
+-- for them is computed once, whoever reads it.
+_positive = λm z p n. p m
+_negative = λm z p n. n m
+
+-- Between naturals and integers.
+integer_from_natural         = λm. m integer_zero (λr. _positive m) (λr. _positive m)
+integer_from_negated_natural = λm. m integer_zero (λr. _negative m) (λr. _negative m)
+integer_magnitude            = λi. i binary_zero (λm. m) (λm. m)
+integer_to_natural           = λi. i (some binary_zero) some (λm. none)
+
+-- The sign, read off the constructor.
+integer_negate        = λi. i integer_zero _negative _positive
+integer_absolute      = λi. i integer_zero (λm. i) _positive
+integer_sign          = λi. i comparison_equal (λm. comparison_greater) (λm. comparison_less)
+integer_positive_part = λi. i integer_zero (λm. i) (λm. integer_zero)
+
+-- a - b for two naturals, in one pass. `lower` is how the bits below the
+-- ones still to be looked at compare: it is the borrow of a - b when they
+-- are less and of b - a when they are greater. Which of the two is not
+-- negative is known only at the most significant bit, so the walk grows
+-- two continuations, one that writes the bits of a - b and one that writes
+-- those of b - a, and runs the one the last bit chooses: `positive (a - b)`
+-- when a is at least b, zero only when they are equal, and `negative
+-- (b - a)` otherwise, never zero.
+_difference = fix (λself lower a b positive negative.
+  a (b (lower (negative binary_zero) (positive binary_zero) (positive binary_zero))
+       (λs. negative (lower b b (binary_predecessor b)))
+       (λs. negative (lower b b (binary_predecessor b))))
+    (λr. b (positive (lower (binary_predecessor a) a a))
+           (λs. lower (self comparison_less r s
+                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double d)))
+                      (self comparison_equal r s
+                         (λd. positive (binary_double d)) (λd. negative (binary_double d)))
+                      (self comparison_greater r s
+                         (λd. positive (binary_double d)) (λd. negative (binary_double_plus_one d))))
+           (λs. lower (self comparison_less r s
+                         (λd. positive (binary_double d)) (λd. negative (binary_double_plus_one d)))
+                      (self comparison_less r s
+                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double_plus_one d)))
+                      (self comparison_less r s
+                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double d)))))
+    (λr. b (positive (lower (binary_predecessor a) a a))
+           (λs. lower (self comparison_greater r s
+                         (λd. positive (binary_double d)) (λd. negative (binary_double_plus_one d)))
+                      (self comparison_greater r s
+                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double_plus_one d)))
+                      (self comparison_greater r s
+                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double d))))
+           (λs. lower (self comparison_less r s
+                         (λd. positive (binary_double_plus_one d)) (λd. negative (binary_double d)))
+                      (self comparison_equal r s
+                         (λd. positive (binary_double d)) (λd. negative (binary_double d)))
+                      (self comparison_greater r s
+                         (λd. positive (binary_double d)) (λd. negative (binary_double_plus_one d))))))
+
+integer_difference = λa b. _difference comparison_equal a b integer_from_natural _negative
+
+-- Same signs add the magnitudes; different signs take their difference.
+integer_add = λi j.
+  i j
+    (λa. j i (λb. _positive (binary_add a b)) (λb. integer_difference a b))
+    (λa. j i (λb. integer_difference b a) (λb. _negative (binary_add a b)))
+integer_subtract = λi j. integer_add i (integer_negate j)
+
+integer_successor = λi.
+  i (_positive binary_one)
+    (λa. _positive (binary_successor a))
+    (λa. integer_from_negated_natural (binary_predecessor a))
+integer_predecessor = λi.
+  i (_negative binary_one)
+    (λa. integer_from_natural (binary_predecessor a))
+    (λa. _negative (binary_successor a))
+
+-- The product of the magnitudes, with the sign the two signs give.
+integer_multiply = λi j.
+  i integer_zero
+    (λa. j integer_zero (λb. _positive (binary_multiply a b)) (λb. _negative (binary_multiply a b)))
+    (λa. j integer_zero (λb. _negative (binary_multiply a b)) (λb. _positive (binary_multiply a b)))
+
+-- Different signs decide at once; two negative numbers compare as their
+-- magnitudes the other way round.
+integer_compare = λi j.
+  i (j comparison_equal (λb. comparison_less) (λb. comparison_greater))
+    (λa. j comparison_greater (λb. binary_compare a b) (λb. comparison_greater))
+    (λa. j comparison_less (λb. comparison_less) (λb. binary_compare b a))
+integer_equal = λi j.
+  i (j true (λb. false) (λb. false))
+    (λa. j false (λb. binary_equal a b) (λb. false))
+    (λa. j false (λb. false) (λb. binary_equal a b))
+integer_less_or_equal = λi j. is_at_most (integer_compare i j)
+integer_less          = λi j. is_less    (integer_compare i j)
+integer_minimum       = λi j. integer_less_or_equal i j i j
+integer_maximum       = λi j. integer_less_or_equal i j j i
+
+-- Division with remainder, as `pair quotient remainder` with
+-- dividend = quotient · divisor + remainder. Dividing by zero gives
+-- `pair 0 dividend`, as binary_divide does. The magnitudes are divided as
+-- naturals and the signs put on afterwards.
+--
+-- Truncated: the quotient is rounded towards zero, and the remainder has
+-- the sign of the dividend.
+integer_divide_truncated = λi j.
+  i (pair integer_zero integer_zero)
+    (λa. j (pair integer_zero i)
+           (λb. binary_divide a b (λq m. pair (integer_from_natural q) (integer_from_natural m)))
+           (λb. binary_divide a b (λq m. pair (integer_from_negated_natural q) (integer_from_natural m))))
+    (λa. j (pair integer_zero i)
+           (λb. binary_divide a b
+                  (λq m. pair (integer_from_negated_natural q) (integer_from_negated_natural m)))
+           (λb. binary_divide a b (λq m. pair (integer_from_natural q) (integer_from_negated_natural m))))
+integer_quotient_truncated  = λi j. first  (integer_divide_truncated i j)
+integer_remainder_truncated = λi j. second (integer_divide_truncated i j)
+
+-- Floored: the quotient is rounded down, and the remainder has the sign of
+-- the divisor. Where the signs differ and something is left over, the
+-- quotient is one further from zero and the remainder what the leftover
+-- lacks of the divisor.
+integer_divide_floored = λi j.
+  i (pair integer_zero integer_zero)
+    (λa. j (pair integer_zero i)
+           (λb. binary_divide a b (λq m. pair (integer_from_natural q) (integer_from_natural m)))
+           (λb. binary_divide a b (λq m. binary_is_zero m
+                  (pair (integer_from_negated_natural q) integer_zero)
+                  (pair (_negative (binary_successor q)) (_negative (binary_subtract b m))))))
+    (λa. j (pair integer_zero i)
+           (λb. binary_divide a b (λq m. binary_is_zero m
+                  (pair (integer_from_negated_natural q) integer_zero)
+                  (pair (_negative (binary_successor q)) (_positive (binary_subtract b m)))))
+           (λb. binary_divide a b (λq m. pair (integer_from_natural q) (integer_from_negated_natural m))))
+integer_quotient_floored  = λi j. first  (integer_divide_floored i j)
+integer_remainder_floored = λi j. second (integer_divide_floored i j)

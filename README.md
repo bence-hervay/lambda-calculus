@@ -203,8 +203,8 @@ The crates are documented in their sources; `cargo doc --workspace --no-deps
 --open` builds the reference.
 
 The component library holds closed lambda terms with types: booleans, pairs,
-optionals, lists, Church numerals, binary numerals, and what computes with
-them. Each component is defined in a `.lam` file next to a native reference it
+optionals, lists, Church numerals, binary numerals, integers, and what
+computes with them. Each component is defined in a `.lam` file next to a native reference it
 is tested against, and its cost in beta-steps can be measured, which is how
 the library shows that binary arithmetic takes time in the length of a number
 where Church arithmetic takes time in its value.

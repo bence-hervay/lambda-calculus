@@ -81,6 +81,7 @@ pub use components::{
     Optionals, Pairs, Recursion, RecursionFamily, StandardLibrary, Tuples,
 };
 pub use components::{ControlFamily, Forces, Loops};
+pub use components::{IntegerFamily, SignedIntegers};
 pub use cost::{CostError, Measurement};
 pub use encoding::{DecodeError, DecodeStep, Encoding, Found};
 pub use error::Error;

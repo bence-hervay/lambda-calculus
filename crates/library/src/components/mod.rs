@@ -22,6 +22,7 @@
 //! |               | [`list`](data::list)              | [`Lists`]          | Scott lists, maps, folds and sums        |
 //! |               | [`tuple`](data::tuple)            | [`Tuples`]         | tuples of `N` fields; generated, loaded on request |
 //! | [`composite`] | [`numeric`](composite::numeric)   | [`Composites`]     | factorial and dot product in both numeral systems |
+//! | [`integer`]   | [`signed`](integer::signed)       | [`SignedIntegers`] | integers in sign and magnitude           |
 //! | [`control`]   | [`force`](control::force)         | [`Forces`]         | evaluating a value before going on       |
 //! |               | [`iteration`](control::iteration) | [`Loops`]          | loops of every kind, lazy and strict     |
 //!
@@ -91,6 +92,7 @@ pub mod control;
 pub mod data;
 mod family;
 mod group;
+pub mod integer;
 pub mod logic;
 pub mod natural;
 pub mod recursion;
@@ -114,6 +116,8 @@ pub use self::group::expansion;
 pub use self::group::{
     Checked, ComponentGroup, GroupSource, Listed, ListedGroup, Naming, bind_definitions, bind_named,
 };
+pub use self::integer::IntegerFamily;
+pub use self::integer::signed::SignedIntegers;
 pub use self::logic::LogicFamily;
 pub use self::logic::boolean::Booleans;
 pub use self::logic::comparison::Comparisons;

@@ -71,6 +71,52 @@ Measured on the machine with closed subterms shared, and garbage collected from 
 | `index x (k - 1)` | ones(k) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
 | `index x (k - 1)` | alternating(k) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
 | `index x (k - 1)` | random(k, seed 1) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 |
+| `integer_add x x` | ones(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 |
+| `integer_add x x` | power(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 |
+| `integer_add x x` | alternating(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 |
+| `integer_add x x` | random(k, seed 1) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 |
+| `integer_add -x -x` | ones(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 |
+| `integer_add -x -x` | power(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 |
+| `integer_add -x -x` | alternating(k) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 |
+| `integer_add -x -x` | random(k, seed 1) | 2 to 24 | 16k + 29 | 38k + 78 | 4k + 10 |
+| `integer_add x -x` | ones(k) | 2 to 24 | 23k + 33 | 49k + 77 | 7k + 10 |
+| `integer_add x -x` | power(k) | 2 to 24 | 23k + 33 | 49k + 77 | 7k + 10 |
+| `integer_add x -x` | alternating(k) | 2 to 24 | 23k + 33 | 49k + 77 | 7k + 10 |
+| `integer_add x -x` | random(k, seed 1) | 2 to 24 | 23k + 33 | 49k + 77 | 7k + 10 |
+| `integer_subtract x x` | ones(k) | 2 to 24 | 23k + 40 | 49k + 92 | 7k + 11 |
+| `integer_subtract x x` | power(k) | 2 to 24 | 23k + 40 | 49k + 92 | 7k + 11 |
+| `integer_subtract x x` | alternating(k) | 2 to 24 | 23k + 40 | 49k + 92 | 7k + 11 |
+| `integer_subtract x x` | random(k, seed 1) | 2 to 24 | 23k + 40 | 49k + 92 | 7k + 11 |
+| `integer_difference x x` | ones(k) | 2 to 24 | 23k + 23 | 49k + 57 | 7k + 10 |
+| `integer_difference x x` | power(k) | 2 to 24 | 23k + 23 | 49k + 57 | 7k + 10 |
+| `integer_difference x x` | alternating(k) | 2 to 24 | 23k + 23 | 49k + 57 | 7k + 10 |
+| `integer_difference x x` | random(k, seed 1) | 2 to 24 | 23k + 23 | 49k + 57 | 7k + 10 |
+| `integer_multiply -x x` | ones(k) | 2 to 24 | 14k² + 20k + 18 | 29k² + 54k + 50 | 3k² + 4k + 11 |
+| `integer_multiply -x x` | power(k) | 2 to 24 | 14k + 32 | 38k + 76 | 2k + 12 |
+| `integer_compare -x -x` | ones(k) | 2 to 24 | 13k + 22 | 27k + 53 | 2k + 7 |
+| `integer_compare -x -x` | power(k) | 2 to 24 | 13k + 22 | 27k + 53 | 2k + 7 |
+| `integer_compare -x -x` | alternating(k) | 2 to 24 | 13k + 22 | 27k + 53 | 2k + 7 |
+| `integer_compare -x -x` | random(k, seed 1) | 2 to 24 | 13k + 22 | 27k + 53 | 2k + 7 |
+| `integer_compare x -x` | ones(k) | 2 to 24 | 10 | 26 | 3 |
+| `integer_compare x -x` | power(k) | 2 to 24 | 10 | 26 | 3 |
+| `integer_compare x -x` | alternating(k) | 2 to 24 | 10 | 26 | 3 |
+| `integer_compare x -x` | random(k, seed 1) | 2 to 24 | 10 | 26 | 3 |
+| `integer_equal -x -x` | ones(k) | 2 to 24 | 12k + 21 | 25k + 49 | 2k + 6 |
+| `integer_equal -x -x` | power(k) | 2 to 24 | 12k + 21 | 25k + 49 | 2k + 6 |
+| `integer_equal -x -x` | alternating(k) | 2 to 24 | 12k + 21 | 25k + 49 | 2k + 6 |
+| `integer_equal -x -x` | random(k, seed 1) | 2 to 24 | 12k + 21 | 25k + 49 | 2k + 6 |
+| `integer_negate x` | ones(k) | 2 to 24 | 5 | 4k + 19 | 1 |
+| `integer_negate x` | power(k) | 2 to 24 | 5 | 4k + 19 | 1 |
+| `integer_negate x` | alternating(k) | 2 to 24 | 5 | 4k + 19 | 1 |
+| `integer_negate x` | random(k, seed 1) | 2 to 24 | 5 | 4k + 19 | 1 |
+| `integer_sign -x` | ones(k) | 2 to 24 | 5 | 15 | 1 |
+| `integer_sign -x` | power(k) | 2 to 24 | 5 | 15 | 1 |
+| `integer_sign -x` | alternating(k) | 2 to 24 | 5 | 15 | 1 |
+| `integer_sign -x` | random(k, seed 1) | 2 to 24 | 5 | 15 | 1 |
+| `integer_divide_truncated -x(2k) x(k)` | ones(k) | 2 to 24 | (15k² + 175k + 168) / 2 | (31k² + 381k + 408) / 2 | 2k² + 18k + 26 |
+| `integer_divide_truncated -x(2k) x(k)` | power(k) | 2 to 24 | 78k + 92 | 170k + 219 | 15k + 25 |
+| `integer_divide_truncated -ones(2k) x(k)` | power(k) | 2 to 24 | 17k² + 72k + 92 | 36k² + 163k + 219 | 5k² + 16k + 25 |
+| `integer_divide_floored -ones(2k) x(k)` | power(k) | 2 to 24 | 17k² + 100k + 101 | 36k² + 219k + 256 | 5k² + 23k + 33 |
 | `force_binary x 0` | ones(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 |
 | `force_binary x 0` | power(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 |
 | `force_binary x 0` | alternating(k) | 2 to 24 | 5k + 9 | 11k + 23 | 2k + 4 |

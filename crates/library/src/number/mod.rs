@@ -42,6 +42,7 @@ mod divisibility;
 mod integer;
 mod natural;
 mod power;
+mod signed_division;
 #[cfg(test)]
 mod tests;
 

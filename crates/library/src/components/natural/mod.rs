@@ -15,7 +15,7 @@ pub mod binary_arithmetic;
 pub mod binary_bits;
 pub mod church;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 crate::component_family! {
     /// The groups of the natural family.

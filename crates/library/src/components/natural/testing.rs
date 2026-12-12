@@ -7,24 +7,24 @@ use crate::number::Natural;
 
 /// Numbers of every length up to 64 bits: a random number shifted right by
 /// a random amount, so that short numerals are as likely as long ones.
-pub(super) fn numbers() -> impl Strategy<Value = u64> {
+pub(crate) fn numbers() -> impl Strategy<Value = u64> {
     (any::<u64>(), 0_u32..64).prop_map(|(number, shift)| number >> shift)
 }
 
 /// Numbers of every length up to 160 bits, where no machine word and no
 /// pair of them holds the number any more.
-pub(super) fn wide_numbers() -> impl Strategy<Value = Natural> {
+pub(crate) fn wide_numbers() -> impl Strategy<Value = Natural> {
     proptest::collection::vec(any::<bool>(), 0..160).prop_map(Natural::from_bits)
 }
 
 /// A machine number as a number of any size.
-pub(super) fn natural(number: u128) -> Natural {
+pub(crate) fn natural(number: u128) -> Natural {
     Natural::from_u128(number)
 }
 
 /// The numbers where the operations change the length of a numeral or run a
 /// carry through all of it.
-pub(super) const EDGES: [u64; 16] = [
+pub(crate) const EDGES: [u64; 16] = [
     0,
     1,
     2,
