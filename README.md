@@ -267,8 +267,8 @@ The component library holds closed lambda terms with types, in families:
 |-------------|----------------------------------------------------------------------------|
 | `logic`     | booleans and three-way comparisons                                         |
 | `recursion` | fixed points                                                               |
-| `natural`   | Church numerals; unary numerals as data; binary numerals with add, subtract, multiply, divide, power, gcd, shifts and bitwise operations, written and read as decimal digits |
-| `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts; an accumulator in base four, two's complement, for sums of products: vectors prepared once, weights compiled by their value |
+| `natural`   | Church numerals; unary numerals as data; binary numerals with add, subtract, multiply, divide, power, gcd, square root, shifts and bitwise operations, written and read as decimal digits |
+| `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts; an accumulator in base four, two's complement, for sums of products: vectors prepared once, weights compiled by their value, and two computed numbers multiplied with one of them prepared once and the other read by its digits |
 | `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product over naturals, integers and fixed point; tries, tables keyed by binary numerals |
 | `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
 | `float`     | IEEE 754 binary floating point, bit for bit, in binary16, bfloat16, binary32 and binary64 from one definition: sums, differences, products, quotients, square roots and scalings by powers of two rounded to the nearest; comparisons, the total order, minimum and maximum; dot products and matrix-vector products in the order of a plain loop, rows compiled once; the exponential of binary32 by a stated table-driven algorithm; bit patterns; one NaN |
