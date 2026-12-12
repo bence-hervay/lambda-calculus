@@ -118,12 +118,31 @@ pub(in crate::components::model) fn dense_model(
     bits: u64,
     pattern: Pattern,
 ) -> TermId {
-    let mut draws = Draws::new(pattern, count(width), bits);
+    dense_model_with_positions(store, width, width, bits, pattern)
+}
+
+/// The dense model of width `width` with `positions` positions in place of
+/// `width`: the same weights as [`dense_model`] where the two are equal,
+/// and otherwise every weight drawn in the same order from a draw of the
+/// new number of weights.
+///
+/// # Panics
+///
+/// Panics if `bits` is zero or more than 32.
+pub(in crate::components::model) fn dense_model_with_positions(
+    store: &mut TermStore,
+    width: u64,
+    positions: u64,
+    bits: u64,
+    pattern: Pattern,
+) -> TermId {
+    let weights = count(width) - width * width + positions * width;
+    let mut draws = Draws::new(pattern, weights, bits);
     let mut matrix = |store: &mut TermStore, rows: u64, columns: u64| {
         <List<List<Signed>>>::encode(&draws.matrix(rows, columns), store).term()
     };
     let embedding = matrix(store, width, width);
-    let positions = matrix(store, width, width);
+    let positions = matrix(store, positions, width);
     let query = matrix(store, width, width);
     let key = matrix(store, width, width);
     let value = matrix(store, width, width);
@@ -141,4 +160,39 @@ pub(in crate::components::model) fn dense_model(
     let block = BLOCK.construct([heads, layer], store);
     let blocks = list::CONSTRUCTORS.construct(list::CELL, &[block, empty], store);
     MODEL.construct([embedding, positions, blocks, unembedding], store)
+}
+
+/// The block of a dense model of width `width`, drawn from `draws` in the
+/// order of [`dense_weights`]: the head's four matrices, the feed-forward
+/// layer's two, and the two biases, [`block_count`] weights in all.
+///
+/// # Panics
+///
+/// Panics if `draws` has fewer weights left than the block takes.
+pub(in crate::components::model) fn dense_block(
+    store: &mut TermStore,
+    width: u64,
+    draws: &mut Draws,
+) -> TermId {
+    let mut matrix = |store: &mut TermStore| {
+        <List<List<Signed>>>::encode(&draws.matrix(width, width), store).term()
+    };
+    let query = matrix(store);
+    let key = matrix(store);
+    let value = matrix(store);
+    let projection = matrix(store);
+    let hidden = matrix(store);
+    let output = matrix(store);
+    let hidden_bias = <List<Signed>>::encode(&draws.vector(width), store).term();
+    let output_bias = <List<Signed>>::encode(&draws.vector(width), store).term();
+    let head = HEAD.construct([query, key, value, projection], store);
+    let layer = FEED_FORWARD.construct([hidden, hidden_bias, output, output_bias], store);
+    let empty = list::CONSTRUCTORS.construct(list::EMPTY, &[], store);
+    let heads = list::CONSTRUCTORS.construct(list::CELL, &[head, empty], store);
+    BLOCK.construct([heads, layer], store)
+}
+
+/// How many weights [`dense_block`] draws for a width.
+pub(in crate::components::model) const fn block_count(width: u64) -> u64 {
+    6 * width * width + 2 * width
 }

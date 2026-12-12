@@ -11,6 +11,7 @@ use super::dense::{DENSE_BITS, dense_tokens, dense_weights};
 use super::native::SelectionRule;
 use super::weights::Weights;
 use crate::components::Components;
+use crate::components::model::cache::StepCosts;
 use crate::cost::law::{Pattern, Seed};
 use crate::cost::{CostError, MeasureOptions, measure_with};
 use crate::encoding::Encoding;
@@ -293,18 +294,25 @@ impl PassCosts {
 
     /// The tables the documentation of the transformer group shows: the
     /// pass of the [reversal](Self::reversal) model and that of the
-    /// [dense](Self::dense) one, each under a sentence that says which.
+    /// [dense](Self::dense) one, and the [step with the
+    /// cache](StepCosts::dense) of the dense one, each under a sentence that
+    /// says which.
     ///
     /// # Errors
     ///
-    /// Fails as measuring either does.
+    /// Fails as measuring any of them does.
     pub fn documentation() -> Result<String, CostError> {
         Ok(format!(
             "The reversal model on the tokens 3 1 2 0, with the hard rule:\n\n{}\n\
              A model of one block of width 8 with dense random weights of 4 bits \
-             (seed 1) at scale 4, on the tokens 0 to 7, with the hard rule:\n\n{}",
+             (seed 1) at scale 4, on the tokens 0 to 7, with the hard rule:\n\n{}\n\
+             The same model generating with the cache of keys and values, its last step \
+             after the tokens 0 to 6: the token it chooses read at the last position, the \
+             keys and the values of the seven before it kept, with the hard rule. Every \
+             product is the plain one.\n\n{}",
             Self::reversal()?,
             Self::dense()?,
+            StepCosts::dense()?,
         ))
     }
 

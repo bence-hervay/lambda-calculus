@@ -98,7 +98,7 @@
 //! pass and saves nothing, as the padded positions are never computed.
 
 mod laws;
-mod native;
+pub(in crate::components::model) mod native;
 #[cfg(test)]
 mod tests;
 

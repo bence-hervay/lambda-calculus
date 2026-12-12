@@ -78,6 +78,12 @@
 //! That is the cost of a dot product of fixed-point numbers, and the place
 //! where a cheaper multiplication pays.
 //!
+//! With the [cache of keys and values](crate::components::model::cache),
+//! the last step of the dense model reads only the new position: its
+//! products of a matrix with one vector and its scores against the keys
+//! kept again take nearly all of it, and the step costs between a sixth
+//! and a seventh of the pass that reads the whole window.
+//!
 //! After a change to the machine or to a definition that moves the tables,
 //! regenerate them and say why they moved:
 //!

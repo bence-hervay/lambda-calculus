@@ -14,6 +14,7 @@
 //! rounding on [`Integer`](crate::Integer)s, and is checked against it.
 
 pub mod attention;
+pub mod cache;
 mod draws;
 pub mod generation;
 pub mod layer;
@@ -31,5 +32,7 @@ crate::component_family! {
         transformer: transformer::Transformers,
         /// A model generating one token after another.
         generation: generation::Generation,
+        /// Generation that reads every token once, keeping keys and values.
+        cache: cache::Caches,
     }
 }

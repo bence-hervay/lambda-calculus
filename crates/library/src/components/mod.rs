@@ -48,6 +48,7 @@
 //! |               | [`attention`](model::attention)   | [`Attention`]      | heads of attention and their rules of selection  |
 //! |               | [`transformer`](model::transformer) | [`Transformers`] | a whole model from tokens to tokens, its weights as one value |
 //! |               | [`generation`](model::generation) | [`Generation`]     | a model generating one token after another, in a window |
+//! |               | [`cache`](model::cache)           | [`Caches`]         | keys and values kept, grouped heads, generation reading every token once |
 //! | [`text`]      | [`token`](text::token)            | [`Tokens`]         | byte strings encoded into tokens and decoded |
 //!
 //! [`Components::load`] loads every group but the generated one into a
@@ -169,6 +170,9 @@ pub use self::logic::boolean::Booleans;
 pub use self::logic::comparison::Comparisons;
 pub use self::model::ModelFamily;
 pub use self::model::attention::{Attention, Head, HeadWeights, Selection};
+pub use self::model::cache::{
+    CacheRule, Caches, Group, GroupWeights, KeyValueCache, KeyValues, QueryHead, QueryWeights,
+};
 pub use self::model::generation::{ForwardPass, Generation, Generator};
 pub use self::model::layer::Layers;
 pub use self::model::transformer::{

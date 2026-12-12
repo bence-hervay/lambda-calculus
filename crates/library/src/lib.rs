@@ -92,6 +92,9 @@ pub use components::{
     Block, BlockWeights, FeedForward, FeedForwardWeights, SelectionRule, Transformer, Transformers,
     Weights,
 };
+pub use components::{
+    CacheRule, Caches, Group, GroupWeights, KeyValueCache, KeyValues, QueryHead, QueryWeights,
+};
 pub use components::{ControlFamily, Forces, Loops};
 pub use components::{Escapes, Statements};
 pub use components::{

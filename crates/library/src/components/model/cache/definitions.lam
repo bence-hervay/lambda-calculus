@@ -1,0 +1,133 @@
+-- The cache of keys and values: what a model keeps of every position it
+-- has read, so that a step reads only the new one. A cache of one group
+-- of heads is the pair of its keys and its values, the oldest first.
+
+model_cache_empty = pair nil nil
+
+-- A vector evaluated to its last digit.
+_model_cache_force = force_list force_integer
+
+-- The cache with the key and the value of one more position, both
+-- evaluated before they are kept, so that a cache never holds the
+-- computation of an entry, only the entry.
+model_cache_push = λcache key value.
+    _model_cache_force key (_model_cache_force value (cache (λkeys values.
+        pair (append keys (cons key nil)) (append values (cons value nil)))))
+
+-- The product of a matrix with one vector at a step: the plain one, which
+-- reads the rows and keeps nothing, as a step meets every matrix once.
+_model_cache_product = integer_matrix_apply_plain
+_model_cache_project = λs m x. map (fixed_rescale_rounded s) (_model_cache_product m x)
+
+-- What a query receives from a cache: the exact dot products of the query
+-- with the keys, and what `select` makes of them and the values.
+model_cache_attend_with = λselect s cache query. cache (λkeys values.
+    select s (_model_cache_product keys query) values)
+
+-- The sum of a list of vectors, or `zero` if there are none.
+_model_cache_sum = λzero vectors. vectors zero (λfirst rest. fold (zip_with integer_add) first rest)
+
+-- A group of query heads that share a key and a value, `λg. g key value
+-- heads`, each head `λh. h query output`. At a new position x: the key
+-- and the value of x pushed onto the group's cache, and every head of the
+-- group attending to it with its own query, what it receives projected by
+-- its own output. The pair of the sum of what the heads add, exact, and
+-- the cache.
+model_group_step_with = λselect s group cache x. group (λkey value heads.
+    (λpushed. pair
+        (_model_cache_sum (map (λy. integer_zero) x) (map (λhead. head (λquery output.
+            _model_cache_product output
+                (model_cache_attend_with select s pushed (_model_cache_project s query x))))
+            heads))
+        pushed)
+    (model_cache_push cache (_model_cache_project s key x) (_model_cache_project s value x)))
+
+-- The groups of a layer at a new position x, each with its cache, in the
+-- same order: the pair of what they add to x, added up exactly and
+-- rounded once, and their caches.
+model_attention_step_with = λselect s groups caches x.
+    (λsteps. pair
+        (map (fixed_rescale_rounded s)
+            (_model_cache_sum (map (λy. integer_zero) x) (map first steps)))
+        (map second steps))
+    (zip_with (λgroup cache. model_group_step_with select s group cache x) groups caches)
+
+-- The heads of a block of the transformer as groups, each of one head
+-- with a key and a value of its own.
+model_groups_of_heads = map (λhead. head (λquery key value output.
+    λg. g key value (cons (λh. h query output) nil)))
+
+-- The feed-forward layer of a block on one position.
+_model_cache_feed_forward = λs layer x. layer (λhidden hidden_bias output output_bias.
+    fixed_vector_add
+        (_model_cache_project s output
+            (map fixed_positive_part (fixed_vector_add (_model_cache_project s hidden x) hidden_bias)))
+        output_bias)
+
+-- A block of the transformer at a new position x, with the caches of its
+-- heads: what the heads add to x, then the feed-forward layer's output
+-- added to that. The pair of the position after the block and the caches.
+model_block_step_with = λselect s block caches x. block (λheads feed_forward.
+    model_attention_step_with select s (model_groups_of_heads heads) caches x (λattended caches.
+        (λmixed. pair (fixed_vector_add mixed (_model_cache_feed_forward s feed_forward mixed)) caches)
+        (fixed_vector_add x attended)))
+
+-- The blocks in order at a new position, each with its caches: the pair
+-- of the position after the last and the caches of every block.
+_model_cache_blocks = λselect s. fix (λself blocks caches x.
+    blocks (pair x nil) (λblock rest. caches (pair x nil) (λcache others.
+        model_block_step_with select s block cache x (λy cache.
+            self rest others y (λz caches. pair z (cons cache caches))))))
+
+-- The model at one more position: the token's row of the embedding plus
+-- the positional row, every block's step, and the token chosen there.
+-- The pair of that token and the caches.
+_model_cache_feed = λselect s rows blocks unembedding caches row token.
+    _model_cache_blocks select s blocks caches (fixed_vector_add (trie_get token rows) row)
+        (λx caches. pair (integer_vector_argmax (_model_cache_product unembedding x)) caches)
+
+-- A state of generation, `λf. f window caches positions chosen`: the last
+-- tokens, the caches of every block, the positional rows not yet used,
+-- and the token chosen at the last position read, if any.
+_model_cache_state_force = λstate next. state (λwindow caches positions chosen.
+    force_list force_binary window
+        (force_list (force_list (force_pair (force_list force_nothing) (force_list force_nothing))) caches
+        (force_list force_nothing positions
+        (force_optional force_binary chosen next))))
+
+-- The tokens of the prompt read one after another at the first positions.
+_model_cache_prompt = λfeed. fix (λself caches positions chosen tokens.
+    tokens (λf. f caches positions chosen) (λtoken rest.
+        positions (λf. f caches positions chosen) (λrow others.
+            feed caches row token (λnext caches. self caches others (some next) rest))))
+
+-- One step: the token chosen last appended to the window, which keeps its
+-- last T tokens, and read at the next position. Past the last position
+-- nothing more is chosen, and the steps after that change nothing.
+_model_cache_step = λfeed all state. state (λwindow caches positions chosen.
+    chosen state (λtoken.
+        (λwindow. positions
+            (λf. f window caches nil none)
+            (λrow others. feed caches row token (λnext caches. λf. f window caches others (some next))))
+        (_model_last all (append window (cons token nil)))))
+
+-- `steps` steps of generation with the cache, from the last T tokens of
+-- the prompt: the window after them. Every token is read once, at its
+-- own position, so a step costs the new position and not the window; and
+-- since the positions are the model's own rows, a generation stops at the
+-- last of them: the last token chosen is appended, and the steps after it
+-- change nothing. Until then it is what the generation without a cache
+-- gives.
+model_generate_cached_with = λselect s weights steps prompt.
+    weights (λembedding positions blocks unembedding.
+    (λfeed. (λwindow.
+        _model_cache_prompt feed
+            (map (λblock. block (λheads feed_forward. map (λhead. model_cache_empty) heads)) blocks)
+            positions none window
+            (λcaches rest chosen. (loop_repeat_strict _model_cache_state_force steps
+                (_model_cache_step feed positions)
+                (λf. f window caches rest chosen)) (λwindow caches positions chosen. window)))
+        (_model_last positions prompt))
+    (_model_cache_feed select s
+        (trie_from_rows (positions nil (λfirst rest. _model_zero_row first)) embedding)
+        blocks unembedding))
