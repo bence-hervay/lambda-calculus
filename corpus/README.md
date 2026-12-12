@@ -27,6 +27,10 @@ beta-normal form or the statement that it has none.
 | `sharing.txt`     |    16 | duplicated work, and normal forms far larger than their terms                |
 | `divergence.txt`  |    20 | terms without a normal form: loops, growth, divergence that cannot be dropped |
 
+In the code, `lambda_corpus::SUITES` lists these suites, then the external
+one; the topic column above is each suite's description, and a test holds
+this table to the code.
+
 Two of the files promise more than their cases say one by one, and the tests
 hold them to it: every term of `strategies.txt` has a normal form that
 applicative order fails to reach, and `divergence.txt` is the only file with
