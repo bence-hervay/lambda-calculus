@@ -7,8 +7,13 @@
 //! the tests of the group hold to its exact number. The bits of the input do
 //! not matter to a loop, only their number: the lists the loops walk are
 //! lists of the bits, and a count is the size itself.
+//!
+//! The laws of memory count what survives a collection, on a machine that
+//! collects at every chance, and run a loop for `64k` rounds: the machine
+//! sees memory only when it collects, at moments that the size decides, and
+//! over more rounds those moments matter less.
 
-use lambda_reduce::MachineOptions;
+use lambda_reduce::{CollectionPolicy, MachineOptions};
 use lambda_term::{Index, TermId, TermStore};
 
 use super::Loops;
@@ -87,6 +92,14 @@ fn list(library: &mut Library, input: Input) -> TermId {
 fn church(library: &mut Library, count: u64) -> TermId {
     Church::encode(&count, library.store_mut()).term()
 }
+
+/// The machine of the laws of memory: it collects whenever the heap has
+/// doubled, from the start.
+const COLLECTING: MachineOptions =
+    MachineOptions { collection: CollectionPolicy::STRESS, ..MachineOptions::DEFAULT };
+
+/// The rounds of a loop in a law of memory, for each unit of the size.
+const ROUNDS_PER_SIZE: u64 = 64;
 
 /// A law of degree one over sizes 2 to 24.
 fn linear(
@@ -196,5 +209,40 @@ pub(super) fn laws(loops: &Loops) -> Vec<Growth> {
             }),
             10..=16,
         ),
+        // A lazy loop leaves the state as a chain of `not`s, a thunk a
+        // round, that only the end forces: about one object a round
+        // survives. The machine looks when the heap has doubled, so what it
+        // sees runs from 52 to 65 objects a size (51 to 64 without closed
+        // sharing), and the band covers both.
+        Growth {
+            name: "loop_repeat (64k) not true".into(),
+            workload: Workload::new(move |library, input| {
+                let parts = Parts::new(library.store_mut());
+                let count = church(library, ROUNDS_PER_SIZE * input.size);
+                library.store_mut().app_many(repeat, [count, parts.not, parts.truth])
+            }),
+            patterns: SIZE_ONLY.to_vec(),
+            sizes: 2..=16,
+            unit: Unit::PeakSurvivors,
+            machine: COLLECTING,
+            shape: Shape::Bounded { degree: 1, leading: 45..=72 },
+        },
+        // A strict loop forces the state every round, and keeps the same 24
+        // objects however many rounds it runs.
+        Growth {
+            name: "loop_repeat_strict force_boolean (64k) not true".into(),
+            workload: Workload::new(move |library, input| {
+                let parts = Parts::new(library.store_mut());
+                let count = church(library, ROUNDS_PER_SIZE * input.size);
+                library
+                    .store_mut()
+                    .app_many(repeat_strict, [parts.force_boolean, count, parts.not, parts.truth])
+            }),
+            patterns: SIZE_ONLY.to_vec(),
+            sizes: 2..=16,
+            unit: Unit::PeakSurvivors,
+            machine: COLLECTING,
+            shape: Shape::Bounded { degree: 0, leading: 18..=30 },
+        },
     ]
 }

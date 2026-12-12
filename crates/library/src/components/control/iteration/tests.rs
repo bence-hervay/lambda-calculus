@@ -5,7 +5,7 @@ use proptest::prelude::*;
 use super::laws::{Parts, SIZE_ONLY};
 use crate::StandardLibrary;
 use crate::components::ComponentGroup;
-use crate::cost::law::{Input, SharingPair, Workload};
+use crate::cost::law::{Growth, Input, SharingPair, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Natural;
@@ -314,7 +314,14 @@ fn round(library: &mut Library, workload: &Workload) -> u64 {
 #[test]
 fn a_round_costs_what_its_parts_cost_and_two_beta_steps_for_the_loop() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
-    let laws = components.control.iteration.laws();
+    // The laws of the work of a round; those of memory come after them.
+    let laws: Vec<Growth> = components
+        .control
+        .iteration
+        .laws()
+        .into_iter()
+        .filter(|law| law.unit == Unit::BetaSteps)
+        .collect();
     let parts = Parts::new(library.store_mut());
     let store = library.store_mut();
     let list = <List<Boolean>>::encode(&vec![true, false], store).term();
