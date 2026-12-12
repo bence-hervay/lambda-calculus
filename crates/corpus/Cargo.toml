@@ -11,5 +11,9 @@ flate2.workspace = true
 lambda-syntax.workspace = true
 lambda-term.workspace = true
 
+[dev-dependencies]
+lambda-term = { workspace = true, features = ["testing"] }
+proptest.workspace = true
+
 [lints]
 workspace = true
