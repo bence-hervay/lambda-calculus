@@ -1,13 +1,12 @@
 //! Tests of the matrix group.
 
-use lambda_reduce::MachineOptions;
 use proptest::prelude::*;
 
 use super::laws::square;
 use crate::StandardLibrary;
 use crate::components::data::vector::laws::{applied, booleans, dearer, same};
 use crate::components::data::vector::tests::beta_steps;
-use crate::cost::law::{Input, Pattern, SharingPair, Unit, Workload};
+use crate::cost::law::{Input, Pattern};
 use crate::encoding::Encoding;
 use crate::library::{EvaluateError, Library};
 use crate::number::{Integer, Natural};
@@ -243,42 +242,6 @@ fn a_product_of_n_by_n_matrices_multiplies_and_adds_n_cubed_times() {
         let squared = n * n;
         assert_eq!(operations(&mut library, apply_with, n, true), (squared, squared), "n = {n}");
     }
-}
-
-#[test]
-fn the_columns_are_transposed_once_and_not_for_every_row() {
-    // The rule the product is written by: what does not depend on the row
-    // is computed outside its binder. Written under it, the transposition
-    // is done again for every row.
-    let StandardLibrary { mut library, .. } = StandardLibrary::new();
-    let unshared = library
-        .parse(
-            "λadd multiply zero a b. \
-             (λdot. map (λrow. map (dot row) (matrix_transpose b)) a) \
-             (vector_dot_with add multiply zero)",
-        )
-        .unwrap();
-    let shared = library.lookup("matrix_multiply_with").unwrap();
-    let product_of = |function: lambda_term::TermId| {
-        Workload::new(move |library: &mut Library, input: Input| {
-            let matrix = square(library, input);
-            let store = library.store_mut();
-            let same = same(store).term();
-            let truth = Boolean::encode(&true, store).term();
-            applied(store, function, &[same, same, truth, matrix, matrix])
-        })
-    };
-    let pair = SharingPair {
-        rule: "what does not depend on a binder is computed outside it".into(),
-        unshared: product_of(unshared),
-        shared: product_of(shared),
-        input: Input { size: 8, pattern: Pattern::Alternating },
-        unit: Unit::BetaSteps,
-        machine: MachineOptions::DEFAULT,
-        at_least_percent: 140,
-    };
-    let gap = pair.check(&mut library, FUEL).unwrap_or_else(|failure| panic!("{failure}"));
-    println!("transposed for every row: {} beta-steps, once: {}", gap.unshared, gap.shared);
 }
 
 proptest! {

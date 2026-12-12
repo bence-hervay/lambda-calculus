@@ -9,7 +9,7 @@
 //!   instantiated. The markers come in families, a module each: [`logic`]
 //!   ([`Boolean`], [`Comparison`]), [`number`] ([`Church`], [`Binary`],
 //!   [`Bits`], [`Word`], [`Signed`], [`Fixed`]), [`data`] ([`Pair`],
-//!   [`List`], [`Optional`], [`Vector`], [`Matrix`], [`Tuple`]) and
+//!   [`List`], [`Optional`], [`Vector`], [`Matrix`], [`Tuple`], [`Trie`]) and
 //!   [`function`] ([`Function`], [`Parameter`]). Each is also exported
 //!   here;
 //! * a **handle** [`Typed<T>`] is a [`TermId`](lambda_term::TermId) that

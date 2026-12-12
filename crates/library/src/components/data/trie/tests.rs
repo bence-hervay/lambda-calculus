@@ -239,7 +239,10 @@ fn a_lazy_write_is_built_where_a_lookup_goes_and_a_strict_one_down_to_its_key() 
 fn lazy_writes_in_a_forced_loop_keep_objects_each_and_strict_writes_keep_none() {
     // Measured: about 16 objects a lazy write with closed subterms shared,
     // about 22 without; the same 247 or 243 objects however many strict
-    // writes there were.
+    // writes there were. The strict writes are a law of the group; the
+    // lazy ones are not, because no band holds both 16 and 22 objects a
+    // write and stays below half as much again as the default machine's
+    // count, so the test holds them between bounds instead.
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let tries = components.data.trie;
     let [force, set, set_strict] = [

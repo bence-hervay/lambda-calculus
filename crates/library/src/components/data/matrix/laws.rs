@@ -17,7 +17,7 @@ use super::Matrices;
 use crate::components::data::vector::laws::{
     ANY_ENTRIES, applied, booleans, integers, negation, numerals, same, signed_pair, two_numbers,
 };
-use crate::cost::law::{Growth, Input, Pattern, Shape, Unit, Workload};
+use crate::cost::law::{Growth, Input, Law, Pattern, Shape, SharingPair, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::typed::number::Binary;
@@ -48,8 +48,46 @@ fn square_of_integers(library: &mut Library, input: Input) -> TermId {
     <List<List<Signed>>>::encode(&rows, library.store_mut()).term()
 }
 
-/// The laws of the group.
-pub(super) fn laws(matrices: &Matrices) -> Vec<Growth> {
+/// The laws of the group: how its costs grow, and the rule its product is
+/// written by.
+pub(super) fn laws(matrices: &Matrices) -> Vec<Law> {
+    let mut laws: Vec<Law> = growth(matrices).into_iter().map(Law::from).collect();
+    laws.push(Law::Sharing(transposed_once()));
+    laws
+}
+
+/// The rule the product is written by: what does not depend on the row is
+/// computed outside its binder. Written under it, the transposition is done
+/// again for every row, which at `n = 8` costs more than half as much
+/// again.
+fn transposed_once() -> SharingPair {
+    let product_of = |function: &'static str| {
+        Workload::new(move |library: &mut Library, input: Input| {
+            let function = library.parse(function).expect("the data family is defined");
+            let matrix = square(library, input);
+            let store = library.store_mut();
+            let same = same(store).term();
+            let truth = Boolean::encode(&true, store).term();
+            applied(store, function, &[same, same, truth, matrix, matrix])
+        })
+    };
+    SharingPair {
+        rule: "what does not depend on a binder is computed outside it".into(),
+        unshared: product_of(
+            "λadd multiply zero a b. \
+             (λdot. map (λrow. map (dot row) (matrix_transpose b)) a) \
+             (vector_dot_with add multiply zero)",
+        ),
+        shared: product_of("matrix_multiply_with"),
+        input: Input { size: 8, pattern: Pattern::Alternating },
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
+        at_least_percent: 140,
+    }
+}
+
+/// The laws of growth of the group.
+fn growth(matrices: &Matrices) -> Vec<Growth> {
     // The dimensions are the inputs', so the handles are used as bare
     // terms and the sizes of their types are placeholders.
     let transpose = matrices.transpose::<Boolean, 0, 0>().term().term();
