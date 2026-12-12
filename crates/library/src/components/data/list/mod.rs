@@ -7,9 +7,9 @@
 //! Every walk costs a fixed number of beta-steps per element, besides what
 //! its operation costs ([laws](crate::cost::law) in `laws.rs`): `reverse`
 //! ten, `fold_left` nine, `index` five per position it passes.
-//! `binary_length` adds a successor per element, twelve steps and six more
-//! per bit it carries through: between 12 and 18 per element, and twice as
-//! much for a list twice as long.
+//! `binary_length` adds a binary successor per element, twelve steps and
+//! six more for every bit it carries through, which follows no polynomial:
+//! from 17 to 19.5 steps an element in all, a law of bounds.
 //!
 //! What lost: `reverse` as a left fold of `cons` with its arguments
 //! exchanged costs three steps more per element than the direct loop, and

@@ -24,6 +24,7 @@ pub(super) fn laws(lists: &Lists) -> Vec<Growth> {
     let reverse = lists.reverse::<Boolean>();
     let fold_left = lists.fold_left::<Boolean, Boolean>();
     let index = lists.index::<Boolean>();
+    let binary_length = lists.binary_length::<Boolean>();
     vec![
         // One cell taken apart and one built, per element.
         Growth {
@@ -54,7 +55,7 @@ pub(super) fn laws(lists: &Lists) -> Vec<Growth> {
             }),
             patterns: ANY_ELEMENTS.to_vec(),
             sizes: 2..=24,
-            shape: Shape::Polynomial { degree: 1, leading: 10..=16 },
+            shape: Shape::Polynomial { degree: 1, leading: 8..=14 },
         },
         // The last element: a tail for every position before it.
         Growth {
@@ -68,6 +69,20 @@ pub(super) fn laws(lists: &Lists) -> Vec<Growth> {
             patterns: ANY_ELEMENTS.to_vec(),
             sizes: 2..=24,
             shape: Shape::Polynomial { degree: 1, leading: 4..=6 },
+        },
+        // A binary successor per element: twelve steps, and six more for
+        // every bit it carries through, which follows no polynomial in the
+        // length: from 16.9k to 19.5k beta-steps, and from 19k to 22.9k on
+        // the machine that shares no closed subterm.
+        Growth {
+            name: "binary_length x".into(),
+            workload: Workload::new(move |library, input| {
+                let list = list(library, input);
+                binary_length.term().apply(list, library.store_mut()).term()
+            }),
+            patterns: ANY_ELEMENTS.to_vec(),
+            sizes: 2..=64,
+            shape: Shape::Bounded { degree: 1, leading: 14..=23 },
         },
     ]
 }
