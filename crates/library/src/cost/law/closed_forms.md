@@ -229,3 +229,6 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `escape_run (escape_sequence escape_exit (k skips, to the right))` | ones(k) | 2 to 24 | 6 | 19 | 6 | 0 |
 | `escape_run (escape_sequence (escape_sequence escape_exit …) escape_skip): k, to the left` | ones(k) | 2 to 24 | 3k + 3 | 8k + 11 | 3k + 2 | 0 |
 | `escape_run (escape_while (λl. l false (λh t. true)) (escape_statement (λl. l l (λh t. t)))) x` | ones(k) | 2 to 24 | 16k + 14 | 35k + 37 | 4k + 7 | 0 |
+| `k copies of v1 := v0, lazy` | ones(k) | 2 to 12 | 14k + 7 | 30k + 29 | 3k + 2 | 0 |
+| `k copies of v1 := v0, strict` | ones(k) | 2 to 12 | 30k + 2 | 64k + 19 | 6k + 3 | 0 |
+| `k copies of if v0 = 0 { v1 := v0 }, lazy` | ones(k) | 2 to 12 | 33k + 16 | 72k + 54 | 8k + 10 | 0 |

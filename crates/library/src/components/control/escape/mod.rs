@@ -172,6 +172,11 @@ component_group! {
     /// `escape_while condition body next state`: while the condition holds
     /// of the state, the body, handed the next round as what follows it;
     /// then `next`.
+    ///
+    /// The reference runs the rounds one after the other rather than one
+    /// inside the next, and so assumes of the body what every statement
+    /// made of these components does: that it hands the state to what
+    /// follows it as the last thing it does, or not at all when it leaves.
     while_loop<S = Binary> = "escape_while": Function2<Condition<S>, Escapable<S>, Escapable<S>>
         => binary(repeated::<S>),
         checked with checks::loops;

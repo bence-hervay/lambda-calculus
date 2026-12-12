@@ -31,6 +31,7 @@
 //! |               | [`iteration`](control::iteration) | [`Loops`]          | loops of every kind, lazy and strict     |
 //! |               | [`state`](control::state)         | [`Statements`]     | statements, and stores of variables      |
 //! |               | [`escape`](control::escape)       | [`Escapes`]        | statements that can leave early          |
+//! |               | [`imperative`](control::imperative) | [`Imperatives`] | a small imperative language, compiled and run natively |
 //!
 //! [`Components::load`] loads every group but the generated one into a
 //! library, each after the groups whose definitions it mentions, and
@@ -111,6 +112,7 @@ pub use self::composite::CompositeFamily;
 pub use self::composite::numeric::Composites;
 pub use self::control::ControlFamily;
 pub use self::control::force::Forces;
+pub use self::control::imperative::Imperatives;
 pub use self::control::iteration::Loops;
 pub use self::control::{escape::Escapes, state::Statements};
 pub use self::data::DataFamily;

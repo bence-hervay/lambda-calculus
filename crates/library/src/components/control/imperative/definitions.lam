@@ -1,0 +1,19 @@
+-- An imperative language as combinators. The state of a program is a store
+-- of variables; an expression is a function from the store to a value, so
+-- that a variable is its own getter and a number `value` is `λstore. value`;
+-- a statement is a function from the store to the store, and the components
+-- of `state` and `escape` put statements together.
+
+-- An operation on the value of one expression, or on the values of two.
+imperative_apply  = λoperation a store. operation (a store)
+imperative_apply2 = λoperation a b store. operation (a store) (b store)
+
+-- variable := expression, with the setter of the variable. The value is
+-- left suspended for whoever reads the variable: a value that is never read
+-- is never computed, and a value read only at the end is a chain of
+-- suspended assignments until then.
+imperative_assign = λset expression store. set (expression store) store
+
+-- variable := expression, with the value forced before the new store is
+-- made, so that nothing of it stays suspended.
+imperative_assign_strict = λforce set expression store. (λvalue. force value (set value store)) (expression store)

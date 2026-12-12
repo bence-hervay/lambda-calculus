@@ -73,6 +73,7 @@ pub mod typed;
 // Every type of this crate that appears in the signature of something
 // exported here is exported here as well.
 pub use catalogue::{Catalogue, CatalogueEntry, TermSize};
+pub use components::Imperatives;
 pub use components::Tries;
 pub use components::{BinaryArithmetic, BinaryBits};
 pub use components::{
