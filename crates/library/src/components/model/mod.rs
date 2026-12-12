@@ -5,7 +5,10 @@
 //! [`attention`] has heads of attention with their rules of selection;
 //! [`transformer`] puts them together into a model whose weights are one
 //! value, and has three models with weights written by hand;
-//! [`generation`] runs a model one token after another.
+//! [`generation`] runs a model one token after another, and [`cache`]
+//! does it keeping the keys and the values of every position.
+//! [`llama`] is a Llama-style model in integers sized at run time, the
+//! definition its terms are to compute.
 //! Every name starts with `model`.
 //!
 //! Numbers are [`Fixed`](crate::Fixed) of one scale throughout, and every
@@ -18,6 +21,7 @@ pub mod cache;
 mod draws;
 pub mod generation;
 pub mod layer;
+pub mod llama;
 mod record;
 pub mod transformer;
 

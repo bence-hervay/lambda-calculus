@@ -101,6 +101,11 @@ pub use components::{
     FloatArithmetic, FloatComparisons, FloatConversions, FloatElementary, FloatFamily,
     FloatFormats, FloatLinear,
 };
+pub use components::{
+    ForwardError, Fraction, GateTable, LayerWeights, MatrixError, MatrixRole, ModelForward,
+    ModelWeights, Multiplier, PowerTable, RotaryTable, Shape, ShapeError, Size, Sizes,
+    WeightMatrix, WeightsError, Widths,
+};
 pub use components::{ForwardPass, Generation, Generator};
 pub use components::{Matrices, Vectors};
 pub use components::{TextFamily, Tokens};

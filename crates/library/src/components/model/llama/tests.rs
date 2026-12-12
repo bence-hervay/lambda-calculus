@@ -1,0 +1,397 @@
+use super::native::{
+    apply, attend, choose, gated, normalise, reciprocal, rescale, residual, rotate, shift_rounded,
+};
+use super::{
+    ForwardError, Fraction, GateTable, LayerWeights, MatrixError, MatrixRole, ModelForward,
+    ModelWeights, Multiplier, PowerTable, RotaryTable, Shape, ShapeError, Size, Sizes,
+    WeightMatrix, WeightsError, Widths,
+};
+use crate::TokenId;
+use crate::components::model::draws::Draws;
+use crate::cost::law::{Pattern, Seed};
+use crate::number::{Integer, Natural};
+
+fn integers(values: &[i64]) -> Vec<Integer> {
+    values.iter().map(|&value| Integer::from(value)).collect()
+}
+
+fn multiplier(multiplier: u64, shift: u32) -> Multiplier {
+    Multiplier { multiplier: Natural::from(multiplier), shift }
+}
+
+const STORIES: Sizes = Sizes {
+    width: 64,
+    hidden: 172,
+    layers: 5,
+    heads: 8,
+    key_value_heads: 4,
+    vocabulary: 512,
+    context: 512,
+};
+
+#[test]
+fn stories260k_has_heads_of_eight_in_groups_of_two() {
+    let shape = Shape::new(STORIES).expect("a shape");
+    assert_eq!((shape.head_width(), shape.pairs(), shape.key_value_width()), (8, 4, 32));
+    assert_eq!(shape.group(), 2);
+}
+
+#[test]
+fn every_size_of_zero_is_named_in_its_error() {
+    for size in Size::ALL {
+        let mut sizes = STORIES;
+        match size {
+            Size::Width => sizes.width = 0,
+            Size::Hidden => sizes.hidden = 0,
+            Size::Layers => sizes.layers = 0,
+            Size::Heads => sizes.heads = 0,
+            Size::KeyValueHeads => sizes.key_value_heads = 0,
+            Size::Vocabulary => sizes.vocabulary = 0,
+            Size::Context => sizes.context = 0,
+        }
+        let error = Shape::new(sizes).expect_err("a size of zero");
+        assert_eq!(error, ShapeError::Zero { size });
+        assert!(error.to_string().contains(size.name()), "{error}");
+    }
+}
+
+#[test]
+fn sizes_that_do_not_divide_each_other_are_refused() {
+    let heads = Shape::new(Sizes { heads: 6, ..STORIES });
+    assert_eq!(heads, Err(ShapeError::HeadsDoNotDivideWidth { width: 64, heads: 6 }));
+    let groups = Shape::new(Sizes { key_value_heads: 3, ..STORIES });
+    assert_eq!(
+        groups,
+        Err(ShapeError::KeyValueHeadsDoNotDivideHeads { heads: 8, key_value_heads: 3 })
+    );
+    let odd = Shape::new(Sizes { width: 24, ..STORIES });
+    assert_eq!(odd, Err(ShapeError::OddHeadWidth { head_width: 3 }));
+}
+
+#[test]
+fn a_rescaled_half_goes_away_from_zero() {
+    let rescaled = |x: i64, m: u64, s: u32| rescale(&Integer::from(x), &multiplier(m, s));
+    assert_eq!(vec![rescaled(5, 1, 1), rescaled(-5, 1, 1)], integers(&[3, -3]));
+    assert_eq!(vec![rescaled(7, 3, 2), rescaled(-7, 3, 2)], integers(&[5, -5]));
+    assert_eq!(rescaled(-7, 0, 0), Integer::zero());
+}
+
+#[test]
+fn a_shift_by_negative_places_multiplies() {
+    assert_eq!(shift_rounded(&Integer::from(-3), -2), Integer::from(-12));
+    assert_eq!(shift_rounded(&Integer::from(-6), 2), Integer::from(-2));
+}
+
+#[test]
+fn the_reciprocal_is_the_power_and_half_the_divisor_over_the_divisor() {
+    // The numbers engineer's form, `(2^k + ⌊d/2⌋) / d` rounded down.
+    for fraction in 0..12 {
+        for divisor in 1..200_u64 {
+            let power = 1_u64 << fraction;
+            let expected = (power + divisor / 2) / divisor;
+            let found = reciprocal(&Natural::from(divisor), Fraction(fraction));
+            assert_eq!(found, Natural::from(expected), "2^{fraction} / {divisor}");
+        }
+    }
+    assert_eq!(reciprocal(&Natural::zero(), Fraction(10)), Natural::zero());
+}
+
+#[test]
+fn a_normalised_vector_is_the_vector_over_its_root() {
+    // 3 and 4 at the residual's ten bits: the root is 5 · 2^10, and the
+    // entries 0.6 and 0.8 at ten bits are 614.4 and 819.2.
+    let stream = integers(&[3 << 10, -(4 << 10)]);
+    let normalised = normalise(&stream, &Natural::zero(), &Widths::DEFAULT);
+    assert_eq!(normalised, integers(&[614, -819]));
+    // A stream of zeros has a root of zero, and a reciprocal of zero.
+    assert_eq!(
+        normalise(&integers(&[0, 0]), &Natural::zero(), &Widths::DEFAULT),
+        integers(&[0, 0])
+    );
+}
+
+#[test]
+fn epsilon_is_added_under_the_root() {
+    // 3² + 4² + 11 = 36: the root is 6, and its reciprocal at ten bits is
+    // round(1024 / 6) = 171. At no bits after the point, 3 · 171 / 1024
+    // and 4 · 171 / 1024 both round to one; at ten, the entries are
+    // 3 · 171 and 4 · 171.
+    let widths =
+        Widths { norm_reciprocal: Fraction(10), normalised: Fraction(0), ..Widths::DEFAULT };
+    let normalised = normalise(&integers(&[3, 4]), &Natural::from(11_u64), &widths);
+    assert_eq!(normalised, integers(&[1, 1]));
+    let widths =
+        Widths { norm_reciprocal: Fraction(10), normalised: Fraction(10), ..Widths::DEFAULT };
+    let normalised = normalise(&integers(&[3, 4]), &Natural::from(11_u64), &widths);
+    assert_eq!(normalised, integers(&[513, 684]));
+}
+
+#[test]
+fn the_rotary_table_holds_the_cosine_and_sine_of_every_pair() {
+    let table = RotaryTable::new(3, 2, 10_000.0, Fraction(14));
+    assert_eq!(table.positions(), 3);
+    let row = |position| -> Vec<(i64, i64)> {
+        table
+            .row(position)
+            .iter()
+            .map(|(c, s)| (i64::try_from(c).unwrap(), i64::try_from(s).unwrap()))
+            .collect()
+    };
+    assert_eq!(row(0), [(16_384, 0), (16_384, 0)]);
+    // An angle of one radian, and of a hundredth: 10 000^(−2/4) = 0.01.
+    assert_eq!(row(1), [(8_852, 13_787), (16_383, 164)]);
+}
+
+#[test]
+fn the_first_position_turns_nothing_and_a_quarter_turn_swaps_a_pair() {
+    let vector = integers(&[3, -5, 7, 11]);
+    let still = [(Integer::from(1 << 14), Integer::zero())];
+    assert_eq!(rotate(&vector, &still, Fraction(14)), vector);
+    let quarter = [(Integer::zero(), Integer::from(1 << 14))];
+    assert_eq!(rotate(&vector, &quarter, Fraction(14)), integers(&[5, 3, -11, 7]));
+}
+
+#[test]
+fn the_power_table_halves_every_sixteen_distances_and_ends_in_zero() {
+    let table = PowerTable::new(Fraction(4), Fraction(10));
+    let get = |distance: u64| table.get(&Natural::from(distance));
+    assert_eq!(table.entries().len(), 178);
+    assert_eq!([get(0), get(16), get(32)], [1024, 512, 256].map(Natural::from));
+    // 2^(10 − 176/16) is a half, which rounds up to one; after it zero.
+    assert_eq!([get(176), get(177), get(178)], [1, 0, 0].map(Natural::from));
+    assert_eq!(table.get(&(Natural::one() << 100)), Natural::zero());
+}
+
+#[test]
+fn the_gate_function_is_zero_below_the_table_and_the_identity_above() {
+    let table = GateTable::new(Fraction(8));
+    assert_eq!(table.limit(), 4_096);
+    let get = |g: i64| table.get(&Integer::from(g));
+    // silu(1) = 0.731, silu(−1) = −0.269, at eight bits.
+    assert_eq!(vec![get(0), get(256), get(-256)], integers(&[0, 187, -69]));
+    assert_eq!(vec![get(-4_097), get(4_096), get(5_000)], integers(&[0, 4_096, 5_000]));
+    let huge = Integer::from(1).shift_left(70);
+    assert_eq!(table.get(&huge), huge);
+    assert_eq!(table.get(&-huge.clone()), Integer::zero());
+}
+
+#[test]
+fn every_row_is_rescaled_by_its_own_multiplier() {
+    let rows = vec![integers(&[1, 2]), integers(&[3, -4])];
+    let matrix = WeightMatrix::new(rows, vec![multiplier(1, 0), multiplier(3, 1)]).unwrap();
+    // 17, and −9 · 3 / 2 = −13.5.
+    assert_eq!(apply(&matrix, &integers(&[5, 6])), integers(&[17, -14]));
+}
+
+#[test]
+fn one_position_receives_its_value_and_equal_scores_their_mean() {
+    let widths = Widths::DEFAULT;
+    let powers = PowerTable::new(widths.exponent, widths.power);
+    let query = integers(&[3, 1]);
+    let key = integers(&[1, 2]);
+    let value = integers(&[100]);
+    let one = attend(&query, &[&key], &[&value], &powers, &widths);
+    assert_eq!(one, value);
+    let other = integers(&[201]);
+    let two = attend(&query, &[&key, &key], &[&value, &other], &powers, &widths);
+    assert_eq!(two, integers(&[151]), "150.5, a half away from zero");
+}
+
+#[test]
+fn a_score_past_the_table_receives_nothing() {
+    let widths = Widths::DEFAULT;
+    let powers = PowerTable::new(widths.exponent, widths.power);
+    let query = integers(&[1 << 20]);
+    let (near, far) = (integers(&[1 << 20]), integers(&[0]));
+    let (kept, lost) = (integers(&[-37, 5]), integers(&[1_000, 1_000]));
+    let received = attend(&query, &[&near, &far], &[&kept, &lost], &powers, &widths);
+    assert_eq!(received, kept);
+}
+
+#[test]
+fn the_gated_unit_is_the_gate_function_times_the_up_projection() {
+    let widths = Widths::DEFAULT;
+    let gates = GateTable::new(widths.gate);
+    // silu(1) · 2 at eight bits: 187 · 512 / 256.
+    let hidden = gated(&integers(&[256, -5_000]), &integers(&[512, 7]), &gates, &widths);
+    assert_eq!(hidden, integers(&[374, 0]));
+}
+
+#[test]
+fn the_first_greatest_logit_is_chosen() {
+    assert_eq!(choose(&integers(&[1, 5, 5, 2])), TokenId::new(1));
+    assert_eq!(residual(&integers(&[1, 2]), &integers(&[-3, 4])), integers(&[-2, 6]));
+}
+
+#[test]
+fn matrices_with_ragged_rows_or_missing_multipliers_are_refused() {
+    assert_eq!(WeightMatrix::new(Vec::new(), Vec::new()), Err(MatrixError::NoRows));
+    let ragged = WeightMatrix::new(
+        vec![integers(&[1, 2]), integers(&[3])],
+        vec![multiplier(1, 0), multiplier(1, 0)],
+    );
+    assert_eq!(ragged, Err(MatrixError::Ragged { row: 1, length: 1, columns: 2 }));
+    let missing = WeightMatrix::new(vec![integers(&[1])], Vec::new());
+    assert_eq!(missing, Err(MatrixError::Multipliers { rows: 1, multipliers: 0 }));
+}
+
+/// A small shape: width 4, two heads of width 2.
+fn small(key_value_heads: usize) -> Shape {
+    Shape::new(Sizes {
+        width: 4,
+        hidden: 6,
+        layers: 2,
+        heads: 2,
+        key_value_heads,
+        vocabulary: 5,
+        context: 4,
+    })
+    .expect("a shape")
+}
+
+/// A matrix of `rows × columns` weights of four bits, each row rescaled
+/// by a multiplier of eight bits and a shift of ten.
+fn drawn(draws: &mut Draws, rows: usize, columns: usize) -> WeightMatrix {
+    let weights = draws.matrix(rows as u64, columns as u64);
+    let multipliers = draws
+        .vector(rows as u64)
+        .into_iter()
+        .map(|factor| Multiplier { multiplier: factor.magnitude(), shift: 10 })
+        .collect();
+    WeightMatrix::new(weights, multipliers).expect("a matrix")
+}
+
+/// The matrices of a block of `shape`, drawn.
+fn block(draws: &mut Draws, shape: &Shape) -> LayerWeights {
+    let (width, hidden, key_value) = (shape.width(), shape.hidden(), shape.key_value_width());
+    LayerWeights {
+        query: drawn(draws, width, width),
+        key: drawn(draws, key_value, width),
+        value: drawn(draws, key_value, width),
+        output: drawn(draws, width, width),
+        gate: drawn(draws, hidden, width),
+        up: drawn(draws, hidden, width),
+        down: drawn(draws, width, hidden),
+    }
+}
+
+/// A model of `shape` with weights drawn from `seed`.
+fn model(shape: Shape, seed: u64) -> ModelWeights {
+    let mut draws = Draws::new(Pattern::Random(Seed(seed)), 1_000, 4);
+    let layers = (0..shape.layers()).map(|_| block(&mut draws, &shape)).collect();
+    let classifier = drawn(&mut draws, shape.vocabulary(), shape.width());
+    let mut embedding = Draws::new(Pattern::Random(Seed(seed + 1)), 100, 12);
+    let embedding = embedding.matrix(shape.vocabulary() as u64, shape.width() as u64);
+    let epsilon = Natural::from(10_u64);
+    ModelWeights::new(shape, Widths::DEFAULT, embedding, layers, classifier, epsilon, 10_000.0)
+        .expect("weights that fit")
+}
+
+fn run(weights: &ModelWeights, tokens: &[u32]) -> Vec<Vec<Integer>> {
+    let mut forward = ModelForward::new(weights);
+    tokens.iter().map(|&token| forward.step(TokenId::new(token)).expect("a step")).collect()
+}
+
+#[test]
+fn weights_that_do_not_fit_the_shape_are_refused_with_the_matrix_named() {
+    let shape = small(1);
+    let fitting = model(shape, 1);
+    let layers = fitting.layers().to_vec();
+    let embedding: Vec<Vec<Integer>> =
+        (0..5).map(|token| fitting.embedding(TokenId::new(token)).to_vec()).collect();
+    let classifier = fitting.classifier().clone();
+    let make = |embedding: Vec<Vec<Integer>>, layers: Vec<LayerWeights>, classifier| {
+        let epsilon = Natural::zero();
+        ModelWeights::new(shape, Widths::DEFAULT, embedding, layers, classifier, epsilon, 10_000.0)
+    };
+    let fewer = make(embedding.clone(), layers[..1].to_vec(), classifier.clone());
+    assert_eq!(fewer, Err(WeightsError::Layers { layers: 1, expected: 2 }));
+    let tokens = make(embedding[..4].to_vec(), layers.clone(), classifier.clone());
+    assert_eq!(tokens, Err(WeightsError::Tokens { rows: 4, vocabulary: 5 }));
+    let mut narrow = embedding.clone();
+    narrow[3].pop();
+    let narrow = make(narrow, layers.clone(), classifier.clone());
+    assert_eq!(narrow, Err(WeightsError::EmbeddingRow { token: 3, length: 3, width: 4 }));
+    let mut wrong = layers.clone();
+    wrong[1].key = layers[1].query.clone();
+    let error = make(embedding.clone(), wrong, classifier.clone()).expect_err("a key too tall");
+    let size = WeightsError::Size {
+        role: MatrixRole::Key,
+        layer: Some(1),
+        size: (4, 4),
+        expected: (2, 4),
+    };
+    assert_eq!(error, size);
+    assert!(error.to_string().contains("key matrix of block 1"), "{error}");
+    let classifier = layers[0].gate.clone();
+    let error = make(embedding, layers, classifier).expect_err("a classifier of the wrong size");
+    assert!(matches!(error, WeightsError::Size { role: MatrixRole::Classifier, layer: None, .. }));
+}
+
+#[test]
+fn a_token_past_the_vocabulary_or_past_the_context_changes_nothing() {
+    let weights = model(small(1), 3);
+    let mut forward = ModelForward::new(&weights);
+    let first = forward.step(TokenId::new(2)).expect("a step");
+    let past = forward.step(TokenId::new(5));
+    assert_eq!(past, Err(ForwardError::TokenOutOfRange { token: TokenId::new(5), vocabulary: 5 }));
+    assert_eq!(forward.position(), 1);
+    for token in [0, 1, 4] {
+        forward.step(TokenId::new(token)).expect("a step");
+    }
+    assert_eq!(forward.step(TokenId::new(0)), Err(ForwardError::ContextFull { context: 4 }));
+    forward.reset();
+    assert_eq!(forward.step(TokenId::new(2)), Ok(first));
+}
+
+#[test]
+fn a_later_position_reads_the_earlier_ones() {
+    let weights = model(small(1), 5);
+    let [_, after_zero] = <[_; 2]>::try_from(run(&weights, &[0, 3])).unwrap();
+    let [_, after_one] = <[_; 2]>::try_from(run(&weights, &[1, 3])).unwrap();
+    assert_ne!(after_zero, after_one);
+}
+
+#[test]
+fn a_key_value_head_shared_by_a_group_is_a_copy_of_it_for_every_head() {
+    // The same model with one key-value head for both query heads, and
+    // with a copy of its key and value rows for each.
+    for seed in [7, 8, 9] {
+        let shared = model(small(1), seed);
+        let copies = |matrix: &WeightMatrix| {
+            let (rows, multipliers): (Vec<_>, Vec<_>) = matrix
+                .rows_with_multipliers()
+                .map(|(row, multiplier)| (row.to_vec(), multiplier.clone()))
+                .unzip();
+            WeightMatrix::new(twice(rows), twice(multipliers)).expect("a matrix")
+        };
+        let layers = shared
+            .layers()
+            .iter()
+            .map(|layer| LayerWeights {
+                key: copies(&layer.key),
+                value: copies(&layer.value),
+                ..layer.clone()
+            })
+            .collect();
+        let embedding =
+            (0..5).map(|token| shared.embedding(TokenId::new(token)).to_vec()).collect();
+        let apart = ModelWeights::new(
+            small(2),
+            Widths::DEFAULT,
+            embedding,
+            layers,
+            shared.classifier().clone(),
+            shared.epsilon().clone(),
+            10_000.0,
+        )
+        .expect("weights that fit");
+        let tokens = [4, 0, 2, 2];
+        assert_eq!(run(&shared, &tokens), run(&apart, &tokens), "seed {seed}");
+    }
+}
+
+/// `items` followed by a copy of them.
+fn twice<T: Clone>(items: Vec<T>) -> Vec<T> {
+    [items.clone(), items].concat()
+}
