@@ -53,6 +53,21 @@
 //! # Ok::<(), lambda_library::cost::law::LawFailure>(())
 //! ```
 //!
+//! # How wide a band is
+//!
+//! A band is there to fail when the component gets slower, and it should
+//! fail before the cost has grown by half: its top is below one and a half
+//! times the coefficient it was measured at. It runs from about three
+//! quarters to about five quarters of that coefficient, as `12..=20`
+//! around the 16 of `binary_add`. Patterns whose coefficients differ get a
+//! law each, so that no band has to cover two of them. A law holds on
+//! every machine the tests check it on, the one that shares no closed
+//! subterm included, so where that machine takes more the band covers both
+//! and says so beside it. A [`Bounded`](Shape::Bounded) law has to cover
+//! the cost per `k^d` at every size, which lower terms make wider at small
+//! sizes; such a law starts at a size where its band can still meet the
+//! rule, and says beside it what the cost spans.
+//!
 //! A group states its laws in its own table, with a function of its
 //! handles, and so the laws of every group are found without a list of
 //! them anywhere ([`Components::laws`](crate::Components::laws)):

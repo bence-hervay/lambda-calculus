@@ -170,6 +170,44 @@ mod growth {
     }
 
     #[test]
+    fn every_band_of_the_standard_library_fails_a_cost_half_again_as_high() {
+        // The top of a band is below one and a half times what the default
+        // machine measures: the leading coefficient of a polynomial, and
+        // the cost per k^d at every size of a bounded law.
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let machine = ClosedForms::standard().unwrap().machine();
+        let below_half_again = |top: u64, numerator: i128, denominator: i128| {
+            2 * i128::from(top) * denominator < 3 * numerator
+        };
+        let mut loose = Vec::new();
+        for law in components.laws() {
+            let (degree, top) = match &law.shape {
+                Shape::Polynomial { degree, leading } | Shape::Bounded { degree, leading } => {
+                    (*degree, *leading.end())
+                }
+                Shape::Between { .. } => continue,
+            };
+            for series in law.measure_with(&mut library, FUEL, machine).unwrap() {
+                let steps = series.beta_steps();
+                let holds = match law.shape {
+                    Shape::Polynomial { .. } => {
+                        let (numerator, denominator) =
+                            Polynomial::fit(series.first, &steps).unwrap().leading();
+                        below_half_again(top, numerator, denominator)
+                    }
+                    _ => (series.first..).zip(&steps).all(|(size, &cost)| {
+                        below_half_again(top, i128::from(cost), i128::from(size).pow(degree))
+                    }),
+                };
+                if !holds {
+                    loose.push(format!("{} on {}", law.name, series.pattern));
+                }
+            }
+        }
+        assert!(loose.is_empty(), "{loose:#?}");
+    }
+
+    #[test]
     fn the_laws_hold_on_a_machine_that_shares_no_closed_subterm_and_collects_often() {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
         let machine = MachineOptions {

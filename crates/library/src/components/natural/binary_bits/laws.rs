@@ -35,7 +35,7 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: by_places(bits.shift_left()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 2..=24,
-            shape: Shape::Polynomial { degree: 1, leading: 1..=4 },
+            shape: Shape::Polynomial { degree: 1, leading: 1..=1 },
         },
         // A halving per place.
         Growth {
@@ -43,16 +43,23 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: by_places(bits.shift_right()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 2..=24,
-            shape: Shape::Polynomial { degree: 1, leading: 2..=8 },
+            shape: Shape::Polynomial { degree: 1, leading: 3..=7 },
         },
         // A step per bit kept; a zero bit is dearer than a one, because
         // it goes in front through binary_double, which looks for zero.
         Growth {
             name: "binary_low_bits x k".into(),
             workload: by_places(low_bits.clone()),
-            patterns: vec![Pattern::Ones, Pattern::Power],
+            patterns: vec![Pattern::Ones],
             sizes: 2..=24,
-            shape: Shape::Polynomial { degree: 1, leading: 4..=16 },
+            shape: Shape::Polynomial { degree: 1, leading: 5..=9 },
+        },
+        Growth {
+            name: "binary_low_bits x k".into(),
+            workload: by_places(low_bits.clone()),
+            patterns: vec![Pattern::Power],
+            sizes: 2..=24,
+            shape: Shape::Polynomial { degree: 1, leading: 9..=15 },
         },
         Growth {
             name: "binary_low_bits x k".into(),
@@ -66,9 +73,16 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
         Growth {
             name: "binary_and x x".into(),
             workload: Workload::diagonal(and.clone()),
-            patterns: vec![Pattern::Ones, Pattern::Power],
+            patterns: vec![Pattern::Ones],
             sizes: 2..=24,
-            shape: Shape::Polynomial { degree: 1, leading: 8..=24 },
+            shape: Shape::Polynomial { degree: 1, leading: 9..=17 },
+        },
+        Growth {
+            name: "binary_and x x".into(),
+            workload: Workload::diagonal(and.clone()),
+            patterns: vec![Pattern::Power],
+            sizes: 2..=24,
+            shape: Shape::Polynomial { degree: 1, leading: 13..=23 },
         },
         Growth {
             name: "binary_and x x".into(),
@@ -82,23 +96,25 @@ pub(super) fn laws(bits: &BinaryBits) -> Vec<Growth> {
             workload: Workload::diagonal(bits.or()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 2..=24,
-            shape: Shape::Polynomial { degree: 1, leading: 8..=24 },
+            shape: Shape::Polynomial { degree: 1, leading: 9..=17 },
         },
         Growth {
             name: "binary_xor x x".into(),
             workload: Workload::diagonal(bits.xor()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 2..=24,
-            shape: Shape::Polynomial { degree: 1, leading: 8..=24 },
+            shape: Shape::Polynomial { degree: 1, leading: 12..=20 },
         },
-        // Counting the bits by successors: a carry now and then, a few
-        // steps per bit on the whole.
+        // Counting the bits by successors: a carry now and then, so the
+        // cost per bit goes up and down with the length, from 17.0 to 19.2
+        // beta-steps whatever the bits are, and from 20.1 to 22.9 without
+        // closed subterms shared.
         Growth {
             name: "binary_bit_length x".into(),
             workload: Workload::unary(bits.bit_length()),
             patterns: EVERY_PATTERN.to_vec(),
             sizes: 4..=64,
-            shape: Shape::Bounded { degree: 1, leading: 8..=30 },
+            shape: Shape::Bounded { degree: 1, leading: 12..=25 },
         },
     ]
 }
