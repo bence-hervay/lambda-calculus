@@ -343,6 +343,15 @@ fn a_redex_is_written_as_a_term_of_its_own() {
 }
 
 #[test]
+fn a_term_already_in_normal_form_is_traced_once() {
+    for engine in ["machine", "stepper", "specification"] {
+        assert_eq!(output(&["reduce", "--trace", "-e", engine, "λx. x"]), "0: λa. a\n", "{engine}");
+        let every = ["reduce", "--trace", "--every", "3", "-e", engine, "λx. x"];
+        assert_eq!(output(&every), "0: λa. a\n", "{engine}");
+    }
+}
+
+#[test]
 fn a_trace_at_intervals_shows_the_start_every_interval_and_the_end() {
     assert_eq!(
         output(&["reduce", "--trace", "--every", "2", TWO_TWO]),
@@ -467,6 +476,53 @@ fn the_specification_is_kept_to_small_terms() {
          the other engines have no such bound\n"
     );
     assert_eq!(output(&["reduce", &large]), "λa. a\n");
+    // One application fewer: 2,000 nodes, as many as it takes.
+    let largest = format!("{}λx. x{}", "(".repeat(666), " (λx. x))".repeat(666));
+    assert_eq!(output(&["reduce", "-e", "specification", &largest]), "λa. a\n");
+}
+
+#[test]
+fn a_term_that_grows_to_exactly_the_bound_of_the_specification_is_reduced_on() {
+    // (λx. x x x) A with A of 666 nodes is A A A after one step: 2,000
+    // nodes. Two more steps leave λa. a … a with 332 occurrences.
+    let body = ["a"; 332].join(" ");
+    let growing = format!("(λx. x x x) (λy z a. {body})");
+    let run = lambda(&["reduce", "-e", "specification", "--metrics", &growing]);
+    assert_eq!(run.status, ExitStatus::Success, "{}", run.error);
+    assert_eq!(run.text(), format!("λa. {body}\n"));
+    assert!(run.error.contains("outcome     finished\nbeta steps  3\n"), "{}", run.error);
+}
+
+#[test]
+fn a_free_variable_as_far_out_as_the_specification_allows_is_reduced_and_one_further_is_refused() {
+    let within = [
+        "reduce",
+        "-e",
+        "specification",
+        "--from",
+        "de-bruijn-0",
+        "--free-depth",
+        "1073741824",
+        "--to",
+        "de-bruijn-0",
+        "1073741823",
+    ];
+    assert_eq!(output(&within), "1073741823\n");
+    let beyond = [
+        "reduce",
+        "-e",
+        "specification",
+        "--from",
+        "de-bruijn-0",
+        "--free-depth",
+        "1073741825",
+        "1073741824",
+    ];
+    assert_eq!(
+        refusal(&beyond),
+        "error: the term has 1073741825 free variables, and the specification is run on at \
+         most 1073741824; the other engines have no such bound\n"
+    );
 }
 
 #[test]

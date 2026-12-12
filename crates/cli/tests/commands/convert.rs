@@ -16,6 +16,14 @@ const TWO: [(&str, &str); 4] = [
 const TWO_BYTES: [u8; 2] = [0x07, 0x3a];
 
 #[test]
+#[cfg(target_os = "linux")]
+fn output_that_does_not_reach_its_file_is_an_output_failure() {
+    // The device takes the file but none of its bytes.
+    let message = lambda(&["convert", "-o", "/dev/full", "λx. x"]).failed(ExitStatus::InputOutput);
+    assert!(message.starts_with("error: cannot write /dev/full: "), "{message}");
+}
+
+#[test]
 fn every_text_format_converts_to_every_other() {
     for (from, text) in TWO {
         for (to, expected) in TWO {

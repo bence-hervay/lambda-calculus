@@ -189,3 +189,14 @@ fn the_corpus_command_needs_a_subcommand() {
     let message = lambda(&["corpus"]).failed(ExitStatus::Usage);
     assert!(message.contains("Usage: lambda corpus <COMMAND>"), "{message}");
 }
+
+#[test]
+fn the_help_of_the_fuel_gives_the_default_of_every_engine() {
+    let help = output(&["corpus", "run", "--help"]);
+    let fuel = help.split("--fuel <STEPS>").nth(1).expect("the help has --fuel");
+    let paragraph = fuel.split("\n\n  ").next().unwrap_or(fuel);
+    assert!(paragraph.contains("The most beta-steps a case with a normal form may take"), "{fuel}");
+    for engine in ["machine", "stepper", "specification"] {
+        assert!(paragraph.contains(&format!(" for the {engine}")), "{engine}: {paragraph}");
+    }
+}

@@ -127,6 +127,18 @@ impl Tally {
         self.passed + self.failed + self.unfinished
     }
 
+    /// The exit status of a run with these counts: a case that failed
+    /// decides it before a case that is unfinished.
+    const fn status(self) -> ExitStatus {
+        if self.failed > 0 {
+            ExitStatus::CheckFailed
+        } else if self.unfinished > 0 {
+            ExitStatus::Unfinished
+        } else {
+            ExitStatus::Success
+        }
+    }
+
     /// The counts, in the order of the columns of the report.
     fn values(self) -> [Value; 4] {
         [self.cases(), self.passed, self.failed, self.unfinished].map(Value::Count)
@@ -219,13 +231,7 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
             listed.write_text(streams.output)?;
         }
     }
-    Ok(if total.failed > 0 {
-        ExitStatus::CheckFailed
-    } else if total.unfinished > 0 {
-        ExitStatus::Unfinished
-    } else {
-        ExitStatus::Success
-    })
+    Ok(total.status())
 }
 
 /// The suite with the given name.
@@ -366,6 +372,16 @@ mod tests {
         let mut total = tally;
         total.add(tally);
         assert_eq!(total.values(), [8, 4, 2, 2].map(Value::Count));
+    }
+
+    #[test]
+    fn a_failed_case_decides_the_status_before_an_unfinished_one() {
+        let tally = |passed, failed, unfinished| Tally { passed, failed, unfinished };
+        assert_eq!(tally(3, 1, 1).status(), ExitStatus::CheckFailed);
+        assert_eq!(tally(0, 1, 0).status(), ExitStatus::CheckFailed);
+        assert_eq!(tally(3, 0, 1).status(), ExitStatus::Unfinished);
+        assert_eq!(tally(3, 0, 0).status(), ExitStatus::Success);
+        assert_eq!(Tally::default().status(), ExitStatus::Success);
     }
 
     #[test]

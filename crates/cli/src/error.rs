@@ -513,6 +513,27 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_to_read_or_write_gives_the_failure_of_the_stream_as_its_source() {
+        use std::error::Error as _;
+        let gone = || io::Error::new(io::ErrorKind::NotFound, "gone");
+        let failures = [
+            Error::Read { origin: "terms.txt".to_owned(), error: gone() },
+            Error::Write { target: "term.txt".to_owned(), error: gone() },
+            Error::Output(gone()),
+            Error::SpecificationUnavailable(gone()),
+        ];
+        for failure in failures {
+            let source = failure.source().map(ToString::to_string);
+            assert_eq!(source.as_deref(), Some("gone"), "{failure}");
+            // A frame that failed gives the failure of that frame.
+            let frame =
+                Error::Frame { frame: 3, directory: "frames".into(), error: Box::new(failure) };
+            assert!(frame.source().is_some_and(|source| source.source().is_some()));
+        }
+        assert!(Error::usage("no").source().is_none());
+    }
+
+    #[test]
     fn input_and_output_failures_have_a_status_of_their_own() {
         let missing = || io::Error::from(io::ErrorKind::NotFound);
         let read = Error::Read { origin: "terms.txt".to_owned(), error: missing() };

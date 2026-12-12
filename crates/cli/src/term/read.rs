@@ -249,5 +249,13 @@ mod tests {
                 "{bytes:?}"
             );
         }
+        // λλλ0 is a whole byte, 00000010: a zero byte after it is eight
+        // bits too many, and nothing after it is no padding at all.
+        let whole_byte = Bits::from_bytes(&[0b0000_0010, 0]);
+        let at_eight =
+            DecodeError { kind: DecodeErrorKind::TrailingBits, position: BitPosition::new(8) };
+        assert_eq!(decode(&whole_byte, Padding::Allowed, &mut store, options), Err(at_eight));
+        let exact = Bits::from_bytes(&[0b0000_0010]);
+        assert!(decode(&exact, Padding::Allowed, &mut store, options).is_ok());
     }
 }

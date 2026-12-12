@@ -114,6 +114,15 @@ mod tests {
     }
 
     #[test]
+    fn a_word_longer_than_the_width_stays_whole_on_a_line_of_its_own() {
+        let long = "x".repeat(WIDTH + 20);
+        assert_eq!(wrap(&long), long);
+        assert_eq!(wrap(&format!("a {long} b")), format!("a\n{long}\nb"));
+        let exact = "y".repeat(WIDTH);
+        assert_eq!(wrap(&format!("{exact} b")), format!("{exact}\nb"));
+    }
+
+    #[test]
     fn the_lines_of_a_paragraph_are_joined_before_they_are_broken() {
         assert_eq!(wrap("one\ntwo\nthree"), "one two three");
         assert_eq!(wrap("one\ntwo\n\nthree\nfour"), "one two\n\nthree four");
