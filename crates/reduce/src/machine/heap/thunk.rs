@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use lambda_term::{Depth, Level, TermId};
 
 use super::list::{Environment, ListId, Spine};
-use crate::machine::code::{CodeId, FreeVariables, Reach};
+use crate::machine::code::{CodeId, FreeVariables};
 
 /// Handle to a thunk on the heap.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -211,8 +211,10 @@ impl Thunk {
         (self.tagged, self.link) = pack(state);
     }
 
-    /// What a collection follows from this thunk, which it has copied.
-    pub(super) fn traced(self, reach: &[Reach]) -> Traced {
+    /// What a collection follows from this thunk, which it has copied, given
+    /// the free variables of every piece of code.
+    #[inline(always)]
+    pub(super) fn traced(self, free_variables: impl FnOnce(CodeId) -> FreeVariables) -> Traced {
         // A collection asks this of every thunk it copies, so the tags are
         // tested one by one, the commonest first, rather than through a
         // table of jumps.
@@ -222,9 +224,8 @@ impl Thunk {
             Traced::Spine(list)
         } else if tag == TAG_DELAYED || tag == TAG_CLOSURE {
             let code = CodeId::from_raw(self.tagged >> TAG_BITS);
-            let free_variables = reach[code.position()].free_variables;
-            let uses =
-                if tag == TAG_CLOSURE { free_variables.under_binder() } else { free_variables };
+            let free = free_variables(code);
+            let uses = if tag == TAG_CLOSURE { free.under_binder() } else { free };
             Traced::Code { code, environment: list, uses }
         } else {
             debug_assert!(
@@ -326,7 +327,7 @@ mod tests {
     #[test]
     fn a_thunk_being_evaluated_refers_to_nothing() {
         let thunk = Thunk::EVALUATING;
-        assert_eq!(thunk.traced(&[]), Traced::Nothing);
+        assert_eq!(thunk.traced(|_| unreachable!()), Traced::Nothing);
         assert_eq!(thunk.indirection(), None);
         assert_eq!(thunk.forwarded(), None);
     }
@@ -334,20 +335,22 @@ mod tests {
     #[test]
     fn a_collection_follows_what_a_thunk_uses_of_its_list() {
         let used = FreeVariables::variable(lambda_term::Index::new(2));
-        let reach = [Reach { free_variables: used, computation: false }];
         let code = CodeId::from_raw(0);
         let list = ListId::from_raw(7);
         let environment = Environment::from_list(list);
         let delayed = Thunk::new(ThunkState::Delayed { code, environment });
-        assert_eq!(delayed.traced(&reach), Traced::Code { code, environment: list, uses: used });
+        assert_eq!(delayed.traced(|_| used), Traced::Code { code, environment: list, uses: used });
         let closure = Thunk::new(ThunkState::Evaluated(Value::Closure { body: code, environment }));
         let outside = FreeVariables::variable(lambda_term::Index::new(1));
-        assert_eq!(closure.traced(&reach), Traced::Code { code, environment: list, uses: outside });
+        assert_eq!(
+            closure.traced(|_| used),
+            Traced::Code { code, environment: list, uses: outside }
+        );
         let spine = Spine::from_list(list);
         let neutral =
             Thunk::new(ThunkState::Evaluated(Value::Neutral { level: Level::new(3), spine }));
-        assert_eq!(neutral.traced(&reach), Traced::Spine(list));
-        assert_eq!(Thunk::HOLE.traced(&reach), Traced::Nothing);
+        assert_eq!(neutral.traced(|_| used), Traced::Spine(list));
+        assert_eq!(Thunk::HOLE.traced(|_| used), Traced::Nothing);
     }
 
     #[test]

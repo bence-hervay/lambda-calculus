@@ -275,30 +275,19 @@ impl Machine {
     #[inline(never)]
     fn collect(&mut self, next: CodeId, environment: &mut Environment) {
         self.metrics.peak_heap_objects = self.metrics.peak_heap_objects.max(self.heap.objects());
+        self.free_variables.prepare(&self.code);
+        let mut collection = self.heap.collect(&self.code, &mut self.free_variables);
+        collection.environment(environment, next);
         // A thunk whose update is on the stack is being evaluated, and still
-        // holds the code and environment it was delayed with. Kept, they
-        // would keep everything they mention for as long as the evaluation
-        // runs, which for the program itself is the whole run. The thunks
-        // are marked here, before anything is traced, rather than when they
-        // are entered: that would cost every evaluation a store, and only a
-        // collection can tell the difference.
-        for frame in &self.stack {
-            match *frame {
-                Frame::Update(thunk) => self.heap.start_evaluating(thunk),
-                Frame::Argument(_)
-                | Frame::SpineArgument(_)
-                | Frame::CacheNormalForm(_)
-                | Frame::Abstraction
-                | Frame::SpineFunction(_) => {}
-            }
-        }
-        let reach = self.code.reach();
-        let mut collection = self.heap.collect(reach);
-        collection.environment(environment, reach[next.position()].free_variables);
+        // holds the code and environment it was delayed with. The
+        // collection is told so here, as the stack is passed before anything
+        // is traced, rather than the thunk being marked when it is entered:
+        // that would cost every evaluation a store, and only a collection
+        // can tell the difference.
         for frame in &mut self.stack {
             match frame {
+                Frame::Update(thunk) => collection.evaluating(thunk),
                 Frame::Argument(thunk)
-                | Frame::Update(thunk)
                 | Frame::SpineArgument(thunk)
                 | Frame::CacheNormalForm(thunk) => collection.thunk(thunk),
                 Frame::Abstraction | Frame::SpineFunction(_) => {}

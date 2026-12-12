@@ -64,7 +64,7 @@ use lambda_term::operations::Shifter;
 use lambda_term::{Depth, Index, StoreId, TermId, TermStore};
 
 use self::capacity::Capacity;
-use self::code::{Code, CodeId, GlobalId};
+use self::code::{Code, CodeId, FreeVariableTable, GlobalId};
 use self::collection::Tracing;
 pub use self::error::MachineError;
 use self::frame::Frame;
@@ -115,6 +115,9 @@ pub struct Machine {
     created_globals: Vec<GlobalId>,
     /// What the collector's tracing of globals keeps between collections.
     tracing: Tracing,
+    /// The free variables of the code, as far as collections have needed
+    /// them.
+    free_variables: FreeVariableTable,
     shifter: Shifter,
     /// What decoding a snapshot keeps between snapshots.
     decoder: Decoder,
@@ -176,6 +179,7 @@ impl Machine {
             globals: vec![None; code.global_count()],
             created_globals: Vec::new(),
             tracing: Tracing::default(),
+            free_variables: FreeVariableTable::default(),
             code,
             heap: Heap::new(),
             stack: Vec::new(),

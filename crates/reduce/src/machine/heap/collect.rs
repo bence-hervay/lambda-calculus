@@ -5,18 +5,18 @@
 //! survives. It follows Cheney's algorithm: the second arena of thunks
 //! doubles as the queue of thunks whose references still point into the
 //! first one, so no recursion is needed. Cells are copied as the lists they
-//! belong to are walked, as below, and the only memory needed beside the
-//! arenas is one word for each cell copied.
+//! belong to are walked, as below, each beside one word that the walks
+//! need, and are moved back to the arena they came from at the end.
 //!
-//! What becomes of the copies depends on how many there are. If at most
-//! half of the heap survived, they are moved back to the start of the
-//! arenas they came from. That is one sequential copy on top of the
+//! What becomes of the copied thunks depends on how many there are. If at
+//! most half of the heap survived, they are moved back to the start of the
+//! arena they came from. That is one sequential copy on top of the
 //! scattered one that found them, and it buys that the machine goes on
-//! allocating in the same memory: the second arenas need only be as large
+//! allocating in the same memory: the second arena need only be as large
 //! as the survivors, and nothing new is asked of the allocator once the
-//! first have reached their working size. If more survived, the two sets of
-//! arenas change places instead. Moving that much back would cost more than
-//! it saves, since the second set had to grow to nearly the size of the
+//! first has reached its working size. If more survived, the two arenas
+//! change places instead. Moving that much back would cost more than it
+//! saves, since the second arena had to grow to nearly the size of the
 //! first in any case.
 //!
 //! Indirections do not survive a collection: a handle to an indirection is
@@ -41,14 +41,15 @@
 //! remembers, which it can do only as often as there are indices to ask
 //! for, so the collection stays linear in what survives.
 //!
-//! The heap does not know what code is, only that thunks refer to it. While
+//! The heap does not know what code does, only that thunks refer to it and,
+//! from a [`FreeVariableTable`], which bindings it can look up. While
 //! copying, the collector reports every piece of code a surviving thunk
 //! refers to, and whoever owns the code may answer by naming further roots.
 
 use super::Heap;
 use super::list::{Cell, Environment, ListId};
 use super::thunk::{NormalForm, Thunk, ThunkId, Traced};
-use crate::machine::code::{CodeId, FreeVariables, Reach};
+use crate::machine::code::{Code, CodeId, FreeVariableTable, FreeVariables};
 
 /// What a collection kept, and what it cost beyond copying it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -60,20 +61,45 @@ pub(crate) struct Collected {
     pub(crate) cells_walked: u64,
 }
 
+/// A cell copied by a collection, and what has been asked of the list from
+/// it on, as the indices that code running in that list uses. Its binding
+/// has been traced if the first is asked for, and its link if any other is;
+/// a reference not traced still names an object of the old heap. The two
+/// are side by side because a walk reads them together.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CopiedCell {
+    cell: Cell,
+    demanded: FreeVariables,
+}
+
+impl CopiedCell {
+    /// The cell as the heap keeps it once the collection is over: a
+    /// reference that was never traced names nothing that survives, a
+    /// binding no code can look up or the rest of a list that nothing
+    /// reads.
+    fn into_cell(self) -> Cell {
+        let Self { cell, demanded } = self;
+        Cell {
+            thunk: if demanded.includes_first() { cell.thunk } else { ThunkId::HOLE.to_raw() },
+            next: if demanded.under_binder() == FreeVariables::NONE {
+                ListId::EMPTY.to_raw()
+            } else {
+                cell.next
+            },
+        }
+    }
+}
+
 /// A collection in progress. Hand it every root, then call
 /// [`finish`](Self::finish); any handle not passed through here is invalid
 /// afterwards.
 pub(crate) struct Collection<'heap> {
     heap: &'heap mut Heap,
-    /// What every piece of code the thunks refer to can reach.
-    reach: &'heap [Reach],
+    /// The program the thunks run, and the free variables of its code.
+    code: &'heap Code,
+    free_variables: &'heap mut FreeVariableTable,
     thunks: Vec<Thunk>,
-    cells: Vec<Cell>,
-    /// For each copied cell, what has been asked of the list from it on, as
-    /// the indices that code running in that list uses. Its binding has
-    /// been traced if the first is asked for, and its link if any other is;
-    /// a reference not traced still names an object of the old heap.
-    demanded: Vec<FreeVariables>,
+    cells: Vec<CopiedCell>,
     /// The number of times a walk went on past a cell.
     cells_walked: u64,
     /// Never longer than `thunks`: see [`Heap::normal_forms`].
@@ -83,21 +109,23 @@ pub(crate) struct Collection<'heap> {
 }
 
 impl Heap {
-    /// Starts a collection of a heap whose thunks run code that can reach
-    /// what `reach` says.
-    pub(crate) fn collect<'heap>(&'heap mut self, reach: &'heap [Reach]) -> Collection<'heap> {
+    /// Starts a collection of a heap whose thunks run `code`, whose free
+    /// variables `free_variables` gives. The table must have been
+    /// [prepared](FreeVariableTable::prepare) for the code.
+    pub(crate) fn collect<'heap>(
+        &'heap mut self,
+        code: &'heap Code,
+        free_variables: &'heap mut FreeVariableTable,
+    ) -> Collection<'heap> {
         let mut thunks = std::mem::take(&mut self.spare_thunks);
         let mut cells = std::mem::take(&mut self.spare_cells);
         let mut normal_forms = std::mem::take(&mut self.spare_normal_forms);
-        let mut demanded = std::mem::take(&mut self.spare_demands);
         thunks.clear();
         cells.clear();
         normal_forms.clear();
-        demanded.clear();
         thunks.extend([Thunk::UNUSED, Thunk::HOLE]);
-        cells.push(Cell::EMPTY_LIST);
         // Every walk stops at the empty list.
-        demanded.push(FreeVariables::ALL);
+        cells.push(CopiedCell { cell: Cell::EMPTY_LIST, demanded: FreeVariables::ALL });
         // The hole stays where it is.
         self.thunks[ThunkId::HOLE.position()] = Thunk::forward_to(ThunkId::HOLE);
         // The cells left behind are not read as lists again: they are
@@ -106,10 +134,10 @@ impl Heap {
         self.cells[0] = Cell::MOVED_EMPTY_LIST;
         Collection {
             heap: self,
-            reach,
+            code,
+            free_variables,
             thunks,
             cells,
-            demanded,
             cells_walked: 0,
             normal_forms,
             scanned_thunks: 2,
@@ -123,9 +151,29 @@ impl Collection<'_> {
         *thunk = self.move_thunk(*thunk);
     }
 
-    /// Keeps the bindings of an environment that code with the given free
-    /// variables can look up, and updates the handle to its new place.
-    pub(crate) fn environment(&mut self, environment: &mut Environment, uses: FreeVariables) {
+    /// Keeps a thunk that is being evaluated, and updates the handle to its
+    /// new place. Until its evaluation updates it, such a thunk stands for
+    /// the work in progress, and the code and environment it was delayed
+    /// with are the evaluation's: kept, they would keep everything they
+    /// mention for as long as the evaluation runs, which for the program
+    /// itself is the whole run. So the copy holds nothing.
+    ///
+    /// Nothing can need the thunk's value before the update: its evaluation
+    /// cannot reach it, because what a thunk's code and environment reach
+    /// was all made before the thunk, or by evaluations that start from
+    /// there. Every thunk being evaluated must be passed here before
+    /// anything is [traced](Self::trace).
+    pub(crate) fn evaluating(&mut self, thunk: &mut ThunkId) {
+        let copy = self.move_thunk(*thunk);
+        debug_assert!(copy.position() >= self.scanned_thunks, "nothing has been traced yet");
+        self.thunks[copy.position()] = Thunk::EVALUATING;
+        *thunk = copy;
+    }
+
+    /// Keeps the bindings of an environment that `code` can look up, and
+    /// updates the handle to its new place.
+    pub(crate) fn environment(&mut self, environment: &mut Environment, code: CodeId) {
+        let uses = self.free_variables.of(self.code, code);
         *environment = Environment::from_list(self.demand(environment.list(), uses));
     }
 
@@ -141,7 +189,8 @@ impl Collection<'_> {
         while self.scanned_thunks < self.thunks.len() {
             let position = self.scanned_thunks;
             self.scanned_thunks += 1;
-            match self.thunks[position].traced(self.reach) {
+            let (code, free_variables) = (self.code, &mut *self.free_variables);
+            match self.thunks[position].traced(|traced| free_variables.of(code, traced)) {
                 Traced::Code { code, environment, uses } => {
                     let moved = self.demand(environment, uses);
                     self.thunks[position].set_list(moved);
@@ -168,15 +217,16 @@ impl Collection<'_> {
         let mut walked = 0;
         loop {
             let position = cell.position();
-            let before = self.demanded[position];
+            let copied = &mut self.cells[position];
+            let before = copied.demanded;
             if uses.is_within(before) {
                 break;
             }
-            self.demanded[position] = before.union(uses);
-            let Cell { thunk, next } = self.cells[position];
+            copied.demanded = before.union(uses);
+            let Cell { thunk, next } = copied.cell;
             if uses.includes_first() && !before.includes_first() {
                 let thunk = ThunkId::from_raw(thunk).expect("a copied cell holds a thunk");
-                self.cells[position].thunk = self.move_thunk(thunk).to_raw();
+                self.cells[position].cell.thunk = self.move_thunk(thunk).to_raw();
             }
             uses = uses.under_binder();
             if uses == FreeVariables::NONE {
@@ -185,7 +235,7 @@ impl Collection<'_> {
             walked += 1;
             cell = if before.under_binder() == FreeVariables::NONE {
                 let next = self.move_list(ListId::from_raw(next));
-                self.cells[position].next = next.to_raw();
+                self.cells[position].cell.next = next.to_raw();
                 next
             } else {
                 ListId::from_raw(next)
@@ -207,35 +257,56 @@ impl Collection<'_> {
         self.heap.normal_form(self.end_of_chain(thunk)).is_some()
     }
 
-    /// Copies all of `list`, as [`demand`](Self::demand) does when every
+    /// Copies all of `spine`, as [`demand`](Self::demand) does when every
     /// binding is used, and returns the copy of its first cell.
+    ///
+    /// Only spines are copied whole and only here, and no environment
+    /// shares a cell with a spine, so a copied cell of a spine has had all
+    /// of the spine from it on copied already: the walk stops at the first.
     #[inline(always)]
-    fn demand_all(&mut self, list: ListId) -> ListId {
-        let first = self.move_list(list);
+    fn demand_all(&mut self, spine: ListId) -> ListId {
+        let Some(first) = self.copy_whole(spine) else {
+            return self.copied(spine);
+        };
         let mut cell = first;
         let mut walked = 0;
         loop {
-            let position = cell.position();
-            let before = std::mem::replace(&mut self.demanded[position], FreeVariables::ALL);
-            if before == FreeVariables::ALL {
-                break;
-            }
-            let Cell { thunk, next } = self.cells[position];
-            if !before.includes_first() {
-                let thunk = ThunkId::from_raw(thunk).expect("a copied cell holds a thunk");
-                self.cells[position].thunk = self.move_thunk(thunk).to_raw();
-            }
             walked += 1;
-            cell = if before.under_binder() == FreeVariables::NONE {
-                let next = self.move_list(ListId::from_raw(next));
-                self.cells[position].next = next.to_raw();
-                next
-            } else {
-                ListId::from_raw(next)
-            };
+            let mut copy = self.cells[cell.position()].cell;
+            let thunk = ThunkId::from_raw(copy.thunk).expect("a spine holds thunks");
+            copy.thunk = self.move_thunk(thunk).to_raw();
+            let next = ListId::from_raw(copy.next);
+            let copied_next = self.copy_whole(next);
+            copy.next = copied_next.unwrap_or_else(|| self.copied(next)).to_raw();
+            self.cells[cell.position()].cell = copy;
+            match copied_next {
+                Some(next) => cell = next,
+                None => break,
+            }
         }
         self.cells_walked += walked;
         first
+    }
+
+    /// Copies the cell at the head of `list` as one all of whose list is
+    /// needed, if it has not been copied yet, and returns where.
+    #[inline(always)]
+    fn copy_whole(&mut self, list: ListId) -> Option<ListId> {
+        let old = &mut self.heap.cells[list.position()];
+        if old.thunk == 0 {
+            return None;
+        }
+        let destination = ListId::new(self.cells.len());
+        self.cells.push(CopiedCell { cell: *old, demanded: FreeVariables::ALL });
+        *old = Cell { thunk: 0, next: destination.to_raw() };
+        Some(destination)
+    }
+
+    /// Where the head of `list`, which has been copied whole, was copied to.
+    fn copied(&self, list: ListId) -> ListId {
+        let copy = ListId::from_raw(self.heap.cells[list.position()].next);
+        debug_assert_eq!(self.cells[copy.position()].demanded, FreeVariables::ALL, "a spine");
+        copy
     }
 
     /// The thunk at the end of the indirections from `thunk`.
@@ -253,42 +324,28 @@ impl Collection<'_> {
     /// `on_code` is called as by [`trace`](Self::trace).
     pub(crate) fn finish(mut self, on_code: impl FnMut(CodeId, &mut Self)) -> Collected {
         self.trace(on_code);
-        // A reference that was never traced names nothing that survives: a
-        // binding no code can look up, or the rest of a list that nothing
-        // reads.
-        for (cell, &demanded) in self.cells.iter_mut().zip(&self.demanded).skip(1) {
-            if !demanded.includes_first() {
-                cell.thunk = ThunkId::HOLE.to_raw();
-            }
-            if demanded.under_binder() == FreeVariables::NONE {
-                cell.next = ListId::EMPTY.to_raw();
-            }
-        }
-        self.heap.spare_demands = std::mem::take(&mut self.demanded);
         // What is left in the heap's arenas is garbage and forwarding
         // markers. The survivors take its place, at the positions their
         // handles already name.
-        let survivors = self.thunks.len() + self.cells.len();
-        let before = self.heap.thunks.len() + self.heap.cells.len();
-        if survivors <= before / Self::MOVED_BACK_UP_TO_ONE_IN {
+        self.heap.cells.clear();
+        self.heap.cells.extend(self.cells.iter().map(|copied| copied.into_cell()));
+        self.heap.spare_cells = self.cells;
+        if self.thunks.len() <= self.heap.thunks.len() / Self::MOVED_BACK_UP_TO_ONE_IN {
             refill(&mut self.heap.thunks, &self.thunks);
-            refill(&mut self.heap.cells, &self.cells);
             refill(&mut self.heap.normal_forms, &self.normal_forms);
             self.heap.spare_thunks = self.thunks;
-            self.heap.spare_cells = self.cells;
             self.heap.spare_normal_forms = self.normal_forms;
         } else {
             self.heap.spare_thunks = std::mem::replace(&mut self.heap.thunks, self.thunks);
-            self.heap.spare_cells = std::mem::replace(&mut self.heap.cells, self.cells);
             self.heap.spare_normal_forms =
                 std::mem::replace(&mut self.heap.normal_forms, self.normal_forms);
         }
         Collected { objects: self.heap.objects(), cells_walked: self.cells_walked }
     }
 
-    /// The survivors are moved back into the arenas they came from if they
-    /// are at most this fraction of what the arenas held; otherwise the
-    /// arenas they were copied into become the heap's.
+    /// The thunks that survive are moved back into the arena they came from
+    /// if they are at most this fraction of what it held; otherwise the
+    /// arena they were copied into becomes the heap's.
     const MOVED_BACK_UP_TO_ONE_IN: usize = 2;
 
     fn move_thunk(&mut self, thunk: ThunkId) -> ThunkId {
@@ -324,8 +381,7 @@ impl Collection<'_> {
             return ListId::from_raw(old.next);
         }
         let destination = ListId::new(self.cells.len());
-        self.cells.push(*old);
-        self.demanded.push(FreeVariables::NONE);
+        self.cells.push(CopiedCell { cell: *old, demanded: FreeVariables::NONE });
         *old = Cell { thunk: 0, next: destination.to_raw() };
         destination
     }
@@ -343,18 +399,37 @@ mod tests {
     use lambda_term::{Depth, Index, Level, TermId};
 
     use super::*;
-
-    /// What the code of every thunk in these tests reaches: every binding,
-    /// so that the collector keeps them all.
-    const EVERYTHING: [Reach; 16] =
-        [Reach { free_variables: FreeVariables::ALL, computation: false }; 16];
-
-    /// What code with these free variables reaches.
-    fn reach(free_variables: FreeVariables) -> Reach {
-        Reach { free_variables, computation: false }
-    }
     use crate::machine::code::CodeId;
     use crate::machine::heap::{Binding, Spine, ThunkState, Value};
+
+    /// The code the thunks of a test run, as far as a collection sees it:
+    /// the code at position `i` has the free variables at `i` of the table.
+    struct Program {
+        code: Code,
+        free_variables: FreeVariableTable,
+    }
+
+    impl Program {
+        fn new(free_variables: &[FreeVariables]) -> Self {
+            Self {
+                code: Code::default(),
+                free_variables: FreeVariableTable::knowing(free_variables),
+            }
+        }
+
+        /// Code at every position the tests use that can look up every
+        /// binding, so that the collector keeps them all.
+        fn everything() -> Self {
+            Self::new(&[FreeVariables::ALL; 16])
+        }
+
+        fn collect<'heap>(&'heap mut self, heap: &'heap mut Heap) -> Collection<'heap> {
+            heap.collect(&self.code, &mut self.free_variables)
+        }
+    }
+
+    /// Code that can look up every binding, in [`Program::everything`].
+    const EVERY_BINDING: CodeId = CodeId::from_raw(0);
 
     fn variable(heap: &mut Heap, level: u32) -> ThunkId {
         heap.allocate(ThunkState::Evaluated(Value::Neutral {
@@ -378,8 +453,9 @@ mod tests {
         let kept = variable(&mut heap, 7);
         let mut environment = heap.bind(Environment::EMPTY, kept);
         for round in 0..3 {
-            let mut collection = heap.collect(&EVERYTHING);
-            collection.environment(&mut environment, FreeVariables::ALL);
+            let mut program = Program::everything();
+            let mut collection = program.collect(&mut heap);
+            collection.environment(&mut environment, EVERY_BINDING);
             collection.finish(|_, _| {});
             assert_eq!(heap.cells[0], Cell::EMPTY_LIST, "round {round}");
             assert_eq!(
@@ -433,8 +509,9 @@ mod tests {
     fn only_the_bindings_the_code_uses_survive_and_the_list_ends_after_the_last() {
         let mut heap = Heap::new();
         let mut environment = levels(&mut heap, 4);
-        let mut collection = heap.collect(&EVERYTHING);
-        collection.environment(&mut environment, uses(&[0, 2]));
+        let mut program = Program::new(&[uses(&[0, 2])]);
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut environment, CodeId::from_raw(0));
         assert_eq!(collection.finish(|_, _| {}).objects, 5, "two thunks and three cells");
 
         assert_eq!(level_at(&heap, environment, 0), Some(0));
@@ -452,9 +529,10 @@ mod tests {
         let mut left = heap.bind(base, left);
         let mut right = heap.bind(base, right);
 
-        let mut collection = heap.collect(&EVERYTHING);
-        collection.environment(&mut left, uses(&[2]));
-        collection.environment(&mut right, uses(&[1]));
+        let mut program = Program::new(&[uses(&[2]), uses(&[1])]);
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut left, CodeId::from_raw(0));
+        collection.environment(&mut right, CodeId::from_raw(1));
         assert_eq!(collection.finish(|_, _| {}).objects, 6, "two thunks and four cells");
 
         assert_eq!(level_at(&heap, left, 0), None);
@@ -467,16 +545,17 @@ mod tests {
 
     #[test]
     fn a_thunk_keeps_what_its_code_uses_and_a_closure_what_its_body_uses_outside_its_binder() {
-        let mut table = EVERYTHING;
-        table[11] = reach(uses(&[0, 2]));
-        table[12] = reach(FreeVariables::NONE);
+        let mut table = [FreeVariables::ALL; 16];
+        table[11] = uses(&[0, 2]);
+        table[12] = FreeVariables::NONE;
         // A thunk over three bindings, collected alone: the heap after, the
         // thunk, what survived and the environment it kept.
         let collected = |state: fn(Environment) -> ThunkState| {
             let mut heap = Heap::new();
             let environment = levels(&mut heap, 3);
             let mut thunk = heap.allocate(state(environment));
-            let mut collection = heap.collect(&table);
+            let mut program = Program::new(&table);
+            let mut collection = program.collect(&mut heap);
             collection.thunk(&mut thunk);
             let live = collection.finish(|_, _| {}).objects;
             let kept = match heap.state(thunk) {
@@ -518,19 +597,20 @@ mod tests {
     }
 
     #[test]
-    fn a_use_past_sixty_two_keeps_everything_from_sixty_three_on() {
+    fn a_use_past_sixty_one_keeps_everything_from_sixty_two_on() {
         let mut heap = Heap::new();
         let mut environment = levels(&mut heap, 70);
-        let mut collection = heap.collect(&EVERYTHING);
-        collection.environment(&mut environment, uses(&[5, 64]));
+        let mut program = Program::new(&[uses(&[5, 64])]);
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut environment, CodeId::from_raw(0));
         assert_eq!(
             collection.finish(|_, _| {}).objects,
-            70 + 1 + 7,
-            "every cell, and thunks 5 and 63 on"
+            70 + 1 + 8,
+            "every cell, and thunks 5 and 62 on"
         );
         assert_eq!(level_at(&heap, environment, 5), Some(5));
-        assert_eq!(level_at(&heap, environment, 62), None);
-        assert!((63..70).all(|index| level_at(&heap, environment, index) == Some(index)));
+        assert_eq!(level_at(&heap, environment, 61), None);
+        assert!((62..70).all(|index| level_at(&heap, environment, index) == Some(index)));
     }
 
     #[test]
@@ -538,29 +618,30 @@ mod tests {
         // Thunk `i` runs code that uses index `i` of one shared list of
         // `size` cells. Walking from the head each time would pass
         // `size * size / 2` cells; remembering what each cell has been
-        // asked for passes each at most 64 times.
+        // asked for passes each at most 63 times.
         let size: u32 = 3_000;
         let mut heap = Heap::new();
         let environment = levels(&mut heap, size);
-        let table: Vec<Reach> = (0..size).map(|index| reach(uses(&[index]))).collect();
+        let table: Vec<FreeVariables> = (0..size).map(|index| uses(&[index])).collect();
         let mut thunks: Vec<ThunkId> = (0..size)
             .map(|code| {
                 let code = CodeId::from_raw(code);
                 heap.allocate(ThunkState::Delayed { code, environment })
             })
             .collect();
-        let mut collection = heap.collect(&table);
+        let mut program = Program::new(&table);
+        let mut collection = program.collect(&mut heap);
         for thunk in &mut thunks {
             collection.thunk(thunk);
         }
         let collected = collection.finish(|_, _| {});
         let size = u64::from(size);
         assert_eq!(collected.objects as u64, 3 * size);
-        assert!(collected.cells_walked <= 64 * size, "{collected:?}");
-        // The first 63 thunks ask for something new of each cell they
-        // pass; the others all ask for "63 and beyond", and only the first
+        assert!(collected.cells_walked <= 63 * size, "{collected:?}");
+        // The first 62 thunks ask for something new of each cell they
+        // pass; the others all ask for "62 and beyond", and only the first
         // of them walks on, past every cell to the end of the list.
-        assert_eq!(collected.cells_walked, (0..63).sum::<u64>() + size);
+        assert_eq!(collected.cells_walked, (0..62).sum::<u64>() + size);
     }
 
     #[test]
@@ -574,8 +655,9 @@ mod tests {
         let mut environment = heap.bind(Environment::EMPTY, kept);
         assert_eq!(heap.objects(), 202);
 
-        let mut collection = heap.collect(&EVERYTHING);
-        collection.environment(&mut environment, FreeVariables::ALL);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut environment, EVERY_BINDING);
         assert_eq!(collection.finish(|_, _| {}).objects, 2);
 
         let moved = bound(&heap, environment, Index::ZERO);
@@ -593,9 +675,10 @@ mod tests {
         let mut left = heap.bind(base, shared);
         let mut right = heap.bind(base, shared);
 
-        let mut collection = heap.collect(&EVERYTHING);
-        collection.environment(&mut left, FreeVariables::ALL);
-        collection.environment(&mut right, FreeVariables::ALL);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut left, EVERY_BINDING);
+        collection.environment(&mut right, EVERY_BINDING);
         assert_eq!(collection.finish(|_, _| {}).objects, 4, "one thunk and three cells");
 
         let through_left = bound(&heap, left, Index::new(1));
@@ -615,7 +698,8 @@ mod tests {
         let neutral = Value::Neutral { level: Level::new(1), spine };
         let mut neutral = heap.allocate(ThunkState::Evaluated(neutral));
 
-        let mut collection = heap.collect(&EVERYTHING);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
         collection.thunk(&mut closure);
         collection.thunk(&mut neutral);
         let mut reported = Vec::new();
@@ -650,7 +734,8 @@ mod tests {
         heap.redirect(middle, end);
         let mut also_start = start;
 
-        let mut collection = heap.collect(&EVERYTHING);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
         collection.thunk(&mut start);
         collection.thunk(&mut also_start);
         collection.thunk(&mut end);
@@ -685,7 +770,8 @@ mod tests {
 
         // Keep the last five and drop the first three, so that every
         // survivor changes its position.
-        let mut collection = heap.collect(&EVERYTHING);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
         for thunk in &mut thunks[3..] {
             collection.thunk(thunk);
         }
@@ -709,7 +795,8 @@ mod tests {
 
         // A second collection finds them in the table the first one wrote.
         let mut last = thunks[7];
-        let mut collection = heap.collect(&EVERYTHING);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
         collection.thunk(&mut last);
         assert_eq!(collection.finish(|_, _| {}).objects, 1);
         assert_eq!(heap.normal_form(last), Some((Depth::new(7), term(107))));
@@ -725,7 +812,8 @@ mod tests {
             code: CodeId::from_raw(1),
             environment: Environment::EMPTY,
         });
-        let mut collection = heap.collect(&EVERYTHING);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
         collection.thunk(&mut early);
         let live = collection.finish(|_, collection| collection.thunk(&mut late)).objects;
         assert_eq!(live, 2);
@@ -743,8 +831,9 @@ mod tests {
         for _ in 0..500_000 {
             environment = heap.bind(environment, thunk);
         }
-        let mut collection = heap.collect(&EVERYTHING);
-        collection.environment(&mut environment, FreeVariables::ALL);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut environment, EVERY_BINDING);
         assert_eq!(collection.finish(|_, _| {}).objects, 500_001);
         assert_eq!(
             bound(&heap, environment, Index::new(499_999)),
@@ -764,8 +853,9 @@ mod tests {
             }
         };
         let collect = |heap: &mut Heap, environment: &mut Environment| {
-            let mut collection = heap.collect(&EVERYTHING);
-            collection.environment(environment, FreeVariables::ALL);
+            let mut program = Program::everything();
+            let mut collection = program.collect(heap);
+            collection.environment(environment, EVERY_BINDING);
             assert_eq!(collection.finish(|_, _| {}).objects, 2);
         };
         // Where each arena is and how much it holds: all of it changes if
@@ -803,7 +893,7 @@ mod tests {
     }
 
     #[test]
-    fn survivors_that_are_most_of_the_heap_are_not_moved_back() {
+    fn thunks_that_are_most_of_their_arena_are_not_moved_back_and_cells_always_are() {
         let mut heap = Heap::new();
         let mut environment = Environment::EMPTY;
         for level in 0..1_000 {
@@ -813,14 +903,17 @@ mod tests {
         let before = (heap.thunks.as_ptr(), heap.cells.as_ptr());
         assert!(heap.spare_thunks.capacity() == 0 && heap.spare_cells.capacity() == 0);
 
-        let mut collection = heap.collect(&EVERYTHING);
-        collection.environment(&mut environment, FreeVariables::ALL);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut environment, EVERY_BINDING);
         assert_eq!(collection.finish(|_, _| {}).objects, 2_000);
 
-        // The arenas the heap had are now the spare ones, as they were, and
-        // the heap lives in those the survivors were copied into.
-        assert_eq!((heap.spare_thunks.as_ptr(), heap.spare_cells.as_ptr()), before);
-        assert_ne!((heap.thunks.as_ptr(), heap.cells.as_ptr()), before);
+        // The arena of thunks the heap had is now the spare one, as it was,
+        // and the heap's thunks live in the one they were copied into. The
+        // cells are back where they were.
+        assert_eq!(heap.spare_thunks.as_ptr(), before.0);
+        assert_ne!(heap.thunks.as_ptr(), before.0);
+        assert_eq!(heap.cells.as_ptr(), before.1);
         for index in [0_u32, 1, 500, 999] {
             let moved = bound(&heap, environment, Index::new(index));
             let level = Level::new(999 - index);
@@ -835,8 +928,9 @@ mod tests {
         let kept = bound(&heap, environment, Index::ZERO);
         let mut environment = heap.bind(Environment::EMPTY, kept);
         let home = (heap.thunks.as_ptr(), heap.cells.as_ptr());
-        let mut collection = heap.collect(&EVERYTHING);
-        collection.environment(&mut environment, FreeVariables::ALL);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut environment, EVERY_BINDING);
         assert_eq!(collection.finish(|_, _| {}).objects, 2);
         assert_eq!((heap.thunks.as_ptr(), heap.cells.as_ptr()), home);
     }
@@ -846,7 +940,7 @@ mod tests {
         let mut heap = Heap::new();
         let thunk = variable(&mut heap, 0);
         heap.bind(Environment::EMPTY, thunk);
-        assert_eq!(heap.collect(&EVERYTHING).finish(|_, _| {}).objects, 0);
+        assert_eq!(Program::everything().collect(&mut heap).finish(|_, _| {}).objects, 0);
         assert_eq!(heap.objects(), 0);
     }
 }
