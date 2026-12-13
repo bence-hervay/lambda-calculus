@@ -30,10 +30,18 @@
 //! what a faster one computes, and its laws are the cost such a one has
 //! to beat.
 //!
+//! The best token is found in two passes ([`classifier`]): every token
+//! scored in integers with a bound on how far each integer score is from
+//! the score in floating point, and only the tokens the bound cannot rule
+//! out scored in floating point. The embedding, which the classifier
+//! reads too, is an [`Embedding`] held natively, sixteen bits a number.
+//!
 //! Attention waits for an exponential of binary64 with a term; until then
 //! the group has what a step needs besides it.
 
+pub mod classifier;
 pub mod components;
+mod embedding;
 mod laws;
 mod matrix;
 #[cfg(test)]
@@ -41,6 +49,7 @@ mod tests;
 mod types;
 mod weights;
 
+pub use self::embedding::{Bfloat16, Embedding, EmbeddingError};
 pub use self::matrix::{TernaryMatrix, TernaryMatrixError, TernaryRow, Trit};
 pub use self::types::{
     FeedForwardParts, PreparedActivations, ScaledTernaryRows, SignedTrit, SignedTrits,
