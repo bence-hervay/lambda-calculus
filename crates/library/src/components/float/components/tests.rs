@@ -9,8 +9,8 @@ use crate::evaluation::{
     native,
 };
 use crate::library::Library;
-use crate::number::Floating;
 use crate::number::float::{network, specification};
+use crate::number::{Floating, Integer};
 
 type Single = Floating<24, 8>;
 type Narrow = Floating<8, 8>;
@@ -130,7 +130,35 @@ fn every_scalar_agrees_with_its_term_on_every_kind_of_number() {
         let turn = (y, specification::convert::<8, 8, 24, 8>(w));
         let turned = agrees::<Turn<24, 8>>(&mut library, (&(), &turn, &x, &y));
         assert_eq!(turned, network::turn(turn, x, y));
+        agrees::<Maximum<24, 8>>(&mut library, (&x, &y));
+        agrees::<SquaredRectifier<24, 8>>(&mut library, (&(), &x));
+        agrees::<SquaredRectifier<24, 8>>(&mut library, (&(), &-x));
+        agrees::<ToIntegerSaturated<24, 8>>(&mut library, (&(), &8, &x));
+        agrees::<ToIntegerSaturated<24, 8>>(&mut library, (&(), &32, &y));
+        agrees::<Widen<8, 8, 24, 8>>(&mut library, (&(), &(), &w));
+        agrees::<Convert<24, 8, 8, 8>>(&mut library, (&(), &(), &x));
+        agrees::<Convert<24, 8, 11, 5>>(&mut library, (&(), &(), &x));
     }
+    for integer in [0, 1, -127, 1 << 24, (1 << 24) + 1, -(1 << 40) - 3] {
+        agrees::<FromInteger<24, 8>>(&mut library, (&(), &Integer::from(integer)));
+    }
+}
+
+#[test]
+fn at_the_widths_of_bitnet_its_pieces_agree_with_their_terms_and_parts() {
+    // BitNet b1.58 2B4T: a width of 2,560 and a hidden layer of 6,912; here
+    // a slice of each, the cost of every entry being the same.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let stream = activations(110, 256);
+    let floor = Single::from_f32(1.0e-5);
+    let largest = agrees::<LargestMagnitude<24, 8>>(&mut library, (&stream,));
+    assert_eq!(largest, network::largest_magnitude(&stream));
+    let quantised = agrees::<Quantize<24, 8>>(&mut library, (&(), &8, &floor, &stream));
+    assert_eq!(quantised, network::quantize(8, floor, &stream));
+    assert!(quantised.1.iter().any(|integer| *integer == 127));
+    let (gate, up) = (activations(120, 64), activations(121, 64));
+    let gated = agrees::<SquaredGated<24, 8>>(&mut library, (&(), &gate, &up));
+    assert_eq!(gated, network::squared_gated_unit(&gate, &up));
 }
 
 #[test]

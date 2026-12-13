@@ -7,9 +7,9 @@
 //!
 //! | level  | components |
 //! |--------|------------|
-//! | scalar | [`Add`], [`Subtract`], [`Multiply`], [`MultiplyWidened`], [`Divide`], [`SquareRoot`], [`Exponential`], [`Turn`] (of [`Multiply`], [`Subtract`], [`Add`]), [`Silu`] (of [`Exponential`], [`Add`], [`Divide`], [`Multiply`]) |
+//! | scalar | [`Add`], [`Subtract`], [`Multiply`], [`MultiplyWidened`], [`Divide`], [`SquareRoot`], [`Exponential`], [`Maximum`], [`FromInteger`], [`ToIntegerSaturated`], [`Widen`], [`Convert`], [`Turn`] (of [`Multiply`], [`Subtract`], [`Add`]), [`Silu`] (of [`Exponential`], [`Add`], [`Divide`], [`Multiply`]), [`SquaredRectifier`] (of [`Multiply`]) |
 //! | row    | [`Dot`] (of [`Multiply`], [`Add`]), [`DotWidened`] (of [`MultiplyWidened`], [`Add`]) |
-//! | vector | [`Apply`], [`ApplyWidened`], [`Residual`], [`Normalise`], [`Rotate`], [`Softmax`], [`Gated`] |
+//! | vector | [`Apply`], [`ApplyWidened`], [`Residual`], [`Normalise`], [`Rotate`], [`Softmax`], [`Gated`], [`SquaredGated`], [`LargestMagnitude`] (of [`Maximum`]), [`Quantize`] (of [`LargestMagnitude`], [`Maximum`], [`Divide`], [`Multiply`], [`ToIntegerSaturated`]) |
 //! | head   | [`Attend`] (of [`Dot`], [`Divide`], [`Softmax`], [`Multiply`], [`Add`]) |
 //!
 //! A native definition is the order of operations of
@@ -41,6 +41,10 @@ mod vector;
 pub use self::head::Attend;
 pub use self::row::{Dot, DotWidened};
 pub use self::scalar::{
-    Add, Divide, Exponential, Multiply, MultiplyWidened, Silu, SquareRoot, Subtract, Turn,
+    Add, Convert, Divide, Exponential, FromInteger, Maximum, Multiply, MultiplyWidened, Silu,
+    SquareRoot, SquaredRectifier, Subtract, ToIntegerSaturated, Turn, Widen,
 };
-pub use self::vector::{Apply, ApplyWidened, Gated, Normalise, Residual, Rotate, Softmax};
+pub use self::vector::{
+    Apply, ApplyWidened, Gated, LargestMagnitude, Normalise, Quantize, Residual, Rotate, Softmax,
+    SquaredGated,
+};

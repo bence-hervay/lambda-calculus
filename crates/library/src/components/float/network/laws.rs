@@ -1,6 +1,8 @@
 //! What the pieces of a layer cost, per entry, in binary32: each law's
 //! input is `k` entries (or positions of a head eight wide), between 1/2
-//! and 2 of either sign, as activations are.
+//! and 2 of either sign, as activations are. A quantisation's scale is
+//! worked out once for its vector, and counts against the band of a short
+//! one.
 
 use lambda_reduce::MachineOptions;
 use lambda_term::{Index, TermId, TermStore};
@@ -10,8 +12,8 @@ use crate::components::float::operands::{RANDOM, bound, near_one};
 use crate::cost::law::{Growth, Input, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::encoding::float::format;
-use crate::number::Floating;
-use crate::typed::{Float, List, Pair};
+use crate::number::{FloatParts, Floating};
+use crate::typed::{Church, Float, List, Pair};
 
 /// Binary32.
 type Single = Floating<24, 8>;
@@ -51,6 +53,18 @@ fn law(name: &'static str, workload: Workload, low: u64, high: u64) -> Growth {
         unit: Unit::BetaSteps,
         machine: MachineOptions::DEFAULT,
         shape: Shape::Bounded { degree: 1, leading: low..=high },
+    }
+}
+
+/// The number of the same sign and significand between 1 and 2: numbers
+/// of one binade compare their significands, the dearest comparison.
+fn one_binade(number: Single) -> Single {
+    match number.parts() {
+        FloatParts::Finite { negative, significand, .. } => {
+            let parts = FloatParts::Finite { negative, exponent: 126, significand };
+            Floating::from_parts(parts).expect("a normal significand")
+        }
+        _ => unreachable!("the operands are normal numbers"),
     }
 }
 
@@ -98,6 +112,9 @@ pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
     let silu = network.silu().term().term();
     let gated_unit = network.gated_unit::<3>().term().term();
     let attention_head = network.attention_head::<2, 3>().term().term();
+    let squared_gated_unit = network.squared_gated_unit::<24, 8, 3>().term().term();
+    let largest_magnitude = network.vector_largest_magnitude::<24, 8, 3>().term().term();
+    let quantize = network.quantize::<24, 8, 3>().term().term();
     vec![
         law(
             "float_vector_add, two vectors of k entries in binary32",
@@ -179,6 +196,43 @@ pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
                 }),
                 54_600,
                 95_000,
+            )
+        },
+        law(
+            "float_squared_gated_unit, two vectors of k entries in binary32, every gate above zero",
+            Workload::new(move |library, input| {
+                let store = library.store_mut();
+                let drawn = numbers(input, 2 * input.size);
+                let (gate, up) = drawn.split_at(drawn.len() / 2);
+                let gate: Vec<Single> = gate.iter().map(|g| g.absolute()).collect();
+                let arguments = [format(24, 8, store), list(&gate, store), list(up, store)];
+                store.app_many(squared_gated_unit, arguments)
+            }),
+            5_300,
+            9_400,
+        ),
+        law(
+            "float_vector_largest_magnitude, k entries in binary32 of one binade",
+            Workload::new(move |library, input| {
+                let store = library.store_mut();
+                let entries: Vec<Single> =
+                    numbers(input, input.size).into_iter().map(one_binade).collect();
+                let entries = list(&entries, store);
+                store.app(largest_magnitude, entries)
+            }),
+            290,
+            520,
+        ),
+        Growth {
+            sizes: 16..=48,
+            ..law(
+                "float_quantize, k entries of binary32 to eight bits",
+                on_entries(quantize, |_, store| {
+                    let floor = Float::<24, 8>::encode(&Floating::from_f32(1.0e-5), store).term();
+                    vec![format(24, 8, store), Church::encode(&8, store).term(), floor]
+                }),
+                2_500,
+                4_500,
             )
         },
     ]

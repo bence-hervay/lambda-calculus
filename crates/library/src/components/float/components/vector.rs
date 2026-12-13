@@ -1,15 +1,18 @@
 //! The operations on whole vectors: the products of a matrix with a
-//! vector, the residual sum, the normalisation, the rotation, the softmax
-//! and the gated unit.
+//! vector, the residual sum, the normalisation, the rotation, the softmax,
+//! the gated units, the largest magnitude and the quantisation.
 
 use std::cmp::Ordering;
 
 use super::row::{Dot, DotWidened};
-use super::scalar::{Add, Divide, Exponential, Multiply, Silu, SquareRoot, Subtract, Turn};
+use super::scalar::{
+    Add, Divide, Exponential, Maximum, Multiply, Silu, SquareRoot, SquaredRectifier, Subtract,
+    ToIntegerSaturated, Turn,
+};
 use crate::evaluation::{Component, Constant, Evaluator, Passed};
-use crate::number::float::specification;
-use crate::number::{Floating, Natural};
-use crate::typed::{Float, Float32, FloatFormat, List, Pair};
+use crate::number::float::{network, specification};
+use crate::number::{Floating, Integer, Natural};
+use crate::typed::{Church, Float, Float32, FloatFormat, List, Pair, Signed};
 
 /// Binary32.
 type Single = Floating<24, 8>;
@@ -195,5 +198,79 @@ impl Component for Gated {
                 evaluator.apply::<Multiply<24, 8>>((&(), &silu, u))
             })
             .collect()
+    }
+}
+
+/// `float_squared_gated_unit format gate up`: `sq(g) · u` entry by entry,
+/// a [`SquaredRectifier`] and a [`Multiply`] each, as far as the shorter
+/// goes.
+pub struct SquaredGated<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for SquaredGated<P, W> {
+    const NAME: &'static str = "float_squared_gated_unit";
+    type Arguments = (FloatFormat<P, W>, List<Float<P, W>>, List<Float<P, W>>);
+    type Result = List<Float<P, W>>;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        ((), gate, up): Passed<'_, Self>,
+    ) -> Result<Vec<Floating<P, W>>, E::Error> {
+        gate.iter()
+            .zip(up)
+            .map(|(g, u)| {
+                let square = evaluator.apply::<SquaredRectifier<P, W>>((&(), g))?;
+                evaluator.apply::<Multiply<P, W>>((&(), &square, u))
+            })
+            .collect()
+    }
+}
+
+/// `float_vector_largest_magnitude x`: the [`Maximum`] of every entry's
+/// magnitude and the largest before it, from `+0`.
+pub struct LargestMagnitude<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for LargestMagnitude<P, W> {
+    const NAME: &'static str = "float_vector_largest_magnitude";
+    type Arguments = (List<Float<P, W>>,);
+    type Result = Float<P, W>;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        (x,): Passed<'_, Self>,
+    ) -> Result<Floating<P, W>, E::Error> {
+        x.iter().try_fold(Floating::ZERO, |largest, entry| {
+            evaluator.apply::<Maximum<P, W>>((&largest, &entry.absolute()))
+        })
+    }
+}
+
+/// `float_quantize format b f x`: the [`LargestMagnitude`] of `x`, its
+/// [`Maximum`] with the floor `f`, and the scale `(2^(b−1) − 1)` over it, a
+/// [`Divide`]; and every entry times the scale, a [`Multiply`], held to the
+/// nearest integer of `b` bits, a [`ToIntegerSaturated`]. The result is the
+/// scale and the integers.
+pub struct Quantize<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for Quantize<P, W> {
+    const NAME: &'static str = "float_quantize";
+    type Arguments = (FloatFormat<P, W>, Church, Float<P, W>, List<Float<P, W>>);
+    type Result = Pair<Float<P, W>, List<Signed>>;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        ((), width, floor, x): Passed<'_, Self>,
+    ) -> Result<(Floating<P, W>, Vec<Integer>), E::Error> {
+        let largest = evaluator.apply::<LargestMagnitude<P, W>>((x,))?;
+        let held = evaluator.apply::<Maximum<P, W>>((floor, &largest))?;
+        let most = network::largest_of_width::<P, W>(*width);
+        let scale = evaluator.apply::<Divide<P, W>>((&(), &most, &held))?;
+        let integers = x
+            .iter()
+            .map(|entry| {
+                let product = evaluator.apply::<Multiply<P, W>>((&(), &scale, entry))?;
+                evaluator.apply::<ToIntegerSaturated<P, W>>((&(), width, &product))
+            })
+            .collect::<Result<Vec<Integer>, E::Error>>()?;
+        Ok((scale, integers))
     }
 }

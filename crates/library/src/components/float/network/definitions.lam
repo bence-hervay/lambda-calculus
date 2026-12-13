@@ -87,3 +87,36 @@ float32_attention_head = (λadd multiply by softmax scale. (λover q keys values
     (softmax (map over (_float_matrix_apply add multiply keys q))))
     (by scale))
   (float_add float32) (float_multiply float32) (float_divide_by float32) float32_softmax
+
+-- The pieces of BitNet b1.58's layer that a Llama's has not, of any
+-- format.
+
+-- max(x, 0)², rounded once as a product is: +0 at and below zero and for
+-- −∞, +∞ for +∞, and the NaN for the NaN.
+float_squared_rectifier = λformat. (λmultiply x.
+    x (λs. float_zero) (λs e m. s float_zero (multiply x x)) (λs. s float_zero x) float_nan)
+  (float_multiply format)
+
+-- sq(g_i) · u_i, entry by entry: the gated unit of the squared rectifier.
+float_squared_gated_unit = λformat. (λmultiply square. zip_with (λg u. multiply (square g) u))
+  (float_multiply format) (float_squared_rectifier format)
+
+-- The largest magnitude of the entries of v, from +0: the NaN if any entry
+-- is the NaN, which the maximum keeps.
+float_vector_largest_magnitude = fold_left (λg y. float_maximum g (float_absolute y)) float_zero
+
+-- float_quantize format b f v: v quantised to integers of b bits, as BitNet
+-- quantises the activations of a linear map. The scale is 2^(b−1) − 1, a
+-- number of the format, over the larger of the floor f and the largest
+-- magnitude of v; every entry is multiplied by the scale, the scale
+-- prepared once for all of them, and held to the nearest integer of b
+-- bits. The result is the pair of the scale and the integers. A format
+-- and a width applied once and kept have worked out the bounds once.
+float_quantize = λformat. (λmultiply divide saturated. λwidth.
+    (λhold most. λfloor v.
+       (λscale. (λtimes. pair scale (map (λx. hold (times x)) v)) (multiply scale))
+       (divide most (float_maximum floor (float_vector_largest_magnitude v))))
+    (saturated width)
+    (float_from_integer format
+       (integer_from_natural (binary_predecessor (binary_shift_left binary_one (church_predecessor width))))))
+  (float_multiply format) (float_divide format) (float_to_integer_saturated format)

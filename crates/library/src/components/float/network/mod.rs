@@ -2,7 +2,9 @@
 //! root-mean-square normalisation, the rotary turn of one pair and of a
 //! vector, the softmax, the
 //! sigmoid-weighted linear unit and the gated unit, and one head of
-//! attention.
+//! attention; and those `BitNet` b1.58's layer adds: the squared
+//! rectifier and its gated unit, the largest magnitude of a vector, and
+//! the quantisation of a vector to integers of a stated width by it.
 //!
 //! Each follows the order of operations of
 //! [`number::float::network`](crate::number::float::network), its
@@ -31,7 +33,22 @@
 //! an exponential, a sum, a quotient and two products an entry; a head of
 //! attention, per position, two dot products of its width, a quotient and
 //! the softmax's entry. The exponential is most of every piece that has
-//! one.
+//! one. The squared gated unit is two products an entry; the largest
+//! magnitude a comparison an entry; and a quantisation that comparison, a
+//! product by the scale, prepared once for the vector, and a conversion
+//! to an integer an entry, the product most of it.
+//!
+//! # Quantisation
+//!
+//! `float_quantize format b f x` is the quantisation of `BitNet` b1.58's
+//! activations: the scale `s = (2^(b−1) − 1) / max(f, max_j |x_j|)`, with
+//! the floor `f` keeping it from a vector of zeros, and every entry the
+//! nearest integer to `x_j · s`, a tie to the even one, held to `b` bits
+//! (`float_to_integer_saturated`); the result is the pair of `s` and the
+//! integers, which a product of ternary weights sums exactly and
+//! `float_from_integer` brings back. A NaN among the entries makes the
+//! scale the NaN and every integer zero, and an infinity makes the scale
+//! zero.
 
 mod laws;
 #[cfg(test)]
@@ -43,7 +60,8 @@ use crate::number::Floating;
 use crate::number::float::network;
 use crate::reference::native::{binary, curried, ternary, unary};
 use crate::typed::{
-    Float, FloatFormat, Function, Function2, Function3, Function4, Matrix, Pair, Vector,
+    Church, Float, FloatFormat, Function, Function2, Function3, Function4, Matrix, Pair, Signed,
+    Vector,
 };
 
 /// Binary32.
@@ -58,7 +76,7 @@ fn entries<T, const N: usize>(entries: Vec<T>) -> [T; N] {
 }
 
 component_group! {
-    /// The pieces of a Llama layer.
+    /// The pieces of a Llama layer and of `BitNet` b1.58's.
     pub struct FloatNetwork {
         family: "float",
         group: "network",
@@ -143,5 +161,42 @@ component_group! {
         Function4<Float32, Vector<Float32, H>, Matrix<Float32, S, H>, Matrix<Float32, S, H>, Vector<Float32, H>>
         => curried(|scale: Single, query: [Single; H], keys: [[Single; H]; S], values: [[Single; H]; S]| {
             entries::<_, H>(network::attention_head(scale, &query, &keys, &values))
+        });
+
+    /// `max(x, 0)²`, rounded once as a product is: `+0` at and below zero,
+    /// and the NaN for the NaN.
+    squared_rectifier[P = 24, W = 8] = "float_squared_rectifier":
+        Function2<FloatFormat<P, W>, Float<P, W>, Float<P, W>>
+        => binary(|(): (), x: Floating<P, W>| network::squared_rectifier(x));
+
+    /// `sq(g_i) · u_i`, entry by entry: the gated unit of the squared
+    /// rectifier, as `BitNet` b1.58 has it.
+    squared_gated_unit[P = 24, W = 8, N = 3] = "float_squared_gated_unit":
+        Function3<FloatFormat<P, W>, Vector<Float<P, W>, N>, Vector<Float<P, W>, N>, Vector<Float<P, W>, N>>
+        => ternary(|(): (), gate: [Floating<P, W>; N], up: [Floating<P, W>; N]| {
+            entries::<_, N>(network::squared_gated_unit(&gate, &up))
+        });
+
+    /// The largest magnitude of the entries, from `+0`; the NaN if any
+    /// entry is the NaN.
+    vector_largest_magnitude[P = 24, W = 8, N = 3] = "float_vector_largest_magnitude":
+        Function<Vector<Float<P, W>, N>, Float<P, W>>
+        => unary(|vector: [Floating<P, W>; N]| network::largest_magnitude(&vector));
+
+    /// `float_quantize format b f x`: the scale `s = (2^(b−1) − 1) /
+    /// max(f, largest magnitude of x)` and every entry the nearest integer
+    /// to `x_j · s` held to `b` bits, as `BitNet` b1.58 quantises the
+    /// activations of a linear map.
+    quantize[P = 24, W = 8, N = 3] = "float_quantize":
+        Function4<
+            FloatFormat<P, W>,
+            Church,
+            Float<P, W>,
+            Vector<Float<P, W>, N>,
+            Pair<Float<P, W>, Vector<Signed, N>>,
+        >
+        => curried(|(): (), width: u64, floor: Floating<P, W>, vector: [Floating<P, W>; N]| {
+            let (scale, integers) = network::quantize(width, floor, &vector);
+            (scale, entries::<_, N>(integers))
         });
 }

@@ -24,11 +24,26 @@
 //!   `u`, each `dot` the fold of `[k_(u,i) · q_i]`; `p` the softmax of `z`;
 //!   and entry `i` of the result the fold over `u` of `[v_(u,i) · p_u]`.
 //!
+//! The pieces of `BitNet` b1.58's layer that are not a Llama's are of any
+//! format:
+//!
+//! * [`squared_rectifier`]: `max(x, 0)²`, rounded once as a product is,
+//!   `[x · x]` for `x` above zero, `+0` at and below it, and the NaN for
+//!   the NaN; and [`squared_gated_unit`]: `[sq(g_i) · u_i]`.
+//! * [`largest_magnitude`]: the fold from `+0` of `max(·, |x_j|)`, the NaN
+//!   if any entry is.
+//! * [`quantize`] of `x` to integers of `b` bits with the floor `f`:
+//!   `s = [(2^(b−1) − 1) / max(f, largest_magnitude(x))]`, and every entry
+//!   the nearest integer to `[x_j · s]`, a tie to the even one, held to
+//!   `−2^(b−1)` and `2^(b−1) − 1` ([`Floating::to_integer_saturated`]): an
+//!   activation quantised to eight bits by its largest magnitude, which
+//!   the floor keeps from zero.
+//!
 //! The exponential is [`Floating::exp`], binary32's, so the pieces that
 //! take it are of binary32.
 
 use super::{Floating, specification};
-use crate::number::Natural;
+use crate::number::{FloatParts, Integer, Natural};
 
 /// Binary32.
 type Single = Floating<24, 8>;
@@ -138,4 +153,58 @@ pub fn attention_head<K: AsRef<[Single]>>(
         }
     }
     received
+}
+
+/// `max(x, 0)²`, rounded once: `[x · x]` above zero, `+0` at and below
+/// it, and the NaN for the NaN.
+#[must_use]
+pub fn squared_rectifier<const P: usize, const W: usize>(x: Floating<P, W>) -> Floating<P, W> {
+    match x.parts() {
+        FloatParts::Finite { negative: false, .. } => x * x,
+        FloatParts::Infinite { negative: false } | FloatParts::NotANumber => x,
+        FloatParts::Zero { .. }
+        | FloatParts::Finite { negative: true, .. }
+        | FloatParts::Infinite { negative: true } => Floating::ZERO,
+    }
+}
+
+/// `[sq(g_i) · u_i]` for every `i`, as far as the shorter goes: the gated
+/// unit of the squared rectifier.
+#[must_use]
+pub fn squared_gated_unit<const P: usize, const W: usize>(
+    gate: &[Floating<P, W>],
+    up: &[Floating<P, W>],
+) -> Vec<Floating<P, W>> {
+    gate.iter().zip(up).map(|(&g, &u)| squared_rectifier(g) * u).collect()
+}
+
+/// The largest magnitude of the entries, from `+0`; the NaN if any entry
+/// is the NaN.
+#[must_use]
+pub fn largest_magnitude<const P: usize, const W: usize>(
+    vector: &[Floating<P, W>],
+) -> Floating<P, W> {
+    vector.iter().fold(Floating::ZERO, |largest, x| largest.maximum(x.absolute()))
+}
+
+/// The largest integer of `width` bits of two's complement, `2^(width−1) −
+/// 1`, as a number of the format: a width of zero is taken as one.
+#[must_use]
+pub fn largest_of_width<const P: usize, const W: usize>(width: u64) -> Floating<P, W> {
+    let half = Natural::one() << width.saturating_sub(1);
+    Floating::from_integer(&Integer::from(half.predecessor()))
+}
+
+/// `x` quantised to integers of `width` bits with the floor `floor`, as
+/// the module says: the scale and the integers.
+#[must_use]
+pub fn quantize<const P: usize, const W: usize>(
+    width: u64,
+    floor: Floating<P, W>,
+    vector: &[Floating<P, W>],
+) -> (Floating<P, W>, Vec<Integer>) {
+    let largest = floor.maximum(largest_magnitude(vector));
+    let scale = largest_of_width::<P, W>(width) / largest;
+    let integers = vector.iter().map(|&x| (x * scale).to_integer_saturated(width)).collect();
+    (scale, integers)
 }

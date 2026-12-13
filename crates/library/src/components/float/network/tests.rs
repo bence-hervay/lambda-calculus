@@ -6,9 +6,9 @@ use proptest::test_runner::{Config, TestRunner};
 use crate::StandardLibrary;
 use crate::components::{ComponentGroup, FloatNetwork};
 use crate::library::Library;
-use crate::number::Floating;
 use crate::number::float::network;
 use crate::number::float::testing::{any_bits, hard, host32};
+use crate::number::{Floating, Integer};
 use crate::reference::Specified;
 use crate::testing::{FUEL, agrees, assert_agrees};
 
@@ -91,6 +91,64 @@ mod pass {
             })
             .collect()
     }
+}
+
+/// The pieces of `BitNet` b1.58 on the host's `f32`, as its activation
+/// quantisation and its squared rectifier are written.
+mod bitnet {
+    pub(super) fn squared_gated(gate: &[f32], up: &[f32]) -> Vec<f32> {
+        let square = |g: f32| if g > 0.0 || g.is_nan() { g * g } else { 0.0 };
+        gate.iter().zip(up).map(|(&g, &u)| square(g) * u).collect()
+    }
+
+    /// The scale and the integers of eight bits: `127 / max(|x|)`, the
+    /// maximum held to the floor, and every `x · scale` rounded to the
+    /// nearest, a tie to the even, and cast as the host casts, which
+    /// saturates and takes the NaN to zero.
+    pub(super) fn quantize(x: &[f32], floor: f32) -> (f32, Vec<i64>) {
+        let largest = x.iter().fold(0.0_f32, |largest, &entry| {
+            if largest.is_nan() || entry.is_nan() { f32::NAN } else { largest.max(entry.abs()) }
+        });
+        let held = if largest.is_nan() { largest } else { largest.max(floor) };
+        let scale = 127.0 / held;
+        let integers = x.iter().map(|&entry| i64::from((entry * scale).round_ties_even() as i8));
+        (scale, integers.collect())
+    }
+}
+
+/// Checks the pieces of `BitNet` b1.58 on these numbers against their
+/// references, and the references against the host.
+fn bitnet_pieces_agree(
+    library: &mut Library,
+    pieces: FloatNetwork,
+    x: [Single; 4],
+    y: [Single; 4],
+    floor: Single,
+) -> Result<(), TestCaseError> {
+    let store = library.store_mut();
+    let format = Specified::value((), store);
+    let gated = pieces.squared_gated_unit::<24, 8, 4>().apply(&format, store);
+    let gated = gated.apply_to(x, store).apply_to(y, store);
+    let host = bitnet::squared_gated(&to_host(&x), &to_host(&y));
+    prop_assert_eq!(gated.reference().map(|found| found.to_vec()), Ok(from_host(&host)));
+    agrees(library, &gated)?;
+
+    let store = library.store_mut();
+    let largest = pieces.vector_largest_magnitude::<24, 8, 4>().apply_to(x, store);
+    agrees(library, &largest)?;
+
+    let store = library.store_mut();
+    let format = Specified::value((), store);
+    let quantize = pieces.quantize::<24, 8, 4>().apply(&format, store).apply_to(8, store);
+    let quantize = quantize.apply_to(floor, store).apply_to(x, store);
+    let (scale, integers) = bitnet::quantize(&to_host(&x), floor.to_f32());
+    let integers: Vec<Integer> = integers.into_iter().map(Integer::from).collect();
+    prop_assert_eq!(
+        quantize.reference().map(|(scale, found)| (*scale, found.to_vec())),
+        Ok((host32(scale), integers))
+    );
+    agrees(library, &quantize)?;
+    Ok(())
 }
 
 fn to_host(numbers: &[Single]) -> Vec<f32> {
@@ -194,6 +252,82 @@ fn every_piece_agrees_with_its_reference_and_the_float_pass() {
 }
 
 #[test]
+fn the_pieces_of_bitnet_agree_with_their_references_and_the_host() {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let pieces = components.float.network;
+    let library = RefCell::new(library);
+    let mut runner =
+        TestRunner::new(Config { failure_persistence: None, ..Config::with_cases(40) });
+    let vector = || prop::array::uniform4(entries());
+    let floor = prop_oneof![Just(Single::from_f32(1.0e-5)), entries()];
+    runner
+        .run(&(vector(), vector(), floor), |(x, y, floor)| {
+            bitnet_pieces_agree(&mut library.borrow_mut(), pieces, x, y, floor)
+        })
+        .unwrap_or_else(|failure| panic!("{failure}"));
+}
+
+#[test]
+fn the_edges_of_bitnet_s_pieces_follow_the_host() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let pieces = components.float.network;
+    let number = Single::from_f32;
+    let cases: [[f32; 4]; 7] = [
+        // Zeros of both signs: the scale is the floor's.
+        [0.0, -0.0, 0.0, -0.0],
+        // Ties at the halves of the scaled entries, and the largest.
+        [127.0, 0.5, -1.5, 2.5],
+        [-63.5, 127.0, 0.25, -0.5],
+        // An infinity: the scale is zero, and the NaN of ∞ · 0 is zero.
+        [f32::INFINITY, 1.0, -2.0, 0.0],
+        // The NaN: the scale is the NaN, and every integer zero.
+        [1.0, f32::NAN, 2.0, 0.5],
+        // Below the floor, and subnormal.
+        [1.0e-7, -1.0e-6, 1.0e-45, -1.0e-45],
+        [3.0e38, -3.0e38, 1.0, -1.0],
+    ];
+    for x in cases {
+        let y = [0.5, -2.0, 1.0e-3, 7.0].map(number);
+        bitnet_pieces_agree(&mut library, pieces, x.map(number), y, number(1.0e-5)).unwrap();
+    }
+}
+
+/// The squared gated unit and the quantisation of the format of `P` and
+/// `W` on its special values and its integral boundaries, against their
+/// references, to `width` bits.
+fn bitnet_pieces_agree_in<const P: usize, const W: usize>(
+    library: &mut Library,
+    pieces: FloatNetwork,
+    width: u64,
+) {
+    let numbers = crate::number::float::testing::integral_boundaries::<P, W>();
+    let floor = Floating::<P, W>::MIN_POSITIVE;
+    for chunk in numbers.chunks_exact(4) {
+        let x: [Floating<P, W>; 4] = chunk.try_into().expect("chunks of four");
+        let store = library.store_mut();
+        let format = Specified::value((), store);
+        let gated = pieces.squared_gated_unit::<P, W, 4>().apply(&format, store);
+        let gated = gated.apply_to(x, store).apply_to([x[3], x[2], x[1], x[0]], store);
+        assert_agrees(library, &gated);
+        let store = library.store_mut();
+        let format = Specified::value((), store);
+        let quantize = pieces.quantize::<P, W, 4>().apply(&format, store).apply_to(width, store);
+        let quantize = quantize.apply_to(floor, store).apply_to(x, store);
+        assert_agrees(library, &quantize);
+    }
+}
+
+#[test]
+fn the_pieces_of_bitnet_agree_with_their_references_in_every_format() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let pieces = components.float.network;
+    bitnet_pieces_agree_in::<11, 5>(&mut library, pieces, 4);
+    bitnet_pieces_agree_in::<8, 8>(&mut library, pieces, 8);
+    bitnet_pieces_agree_in::<24, 8>(&mut library, pieces, 16);
+    bitnet_pieces_agree_in::<53, 11>(&mut library, pieces, 1);
+}
+
+#[test]
 fn the_edges_of_each_piece_follow_the_float_pass() {
     let StandardLibrary { library, components } = StandardLibrary::new();
     let pieces = components.float.network;
@@ -254,4 +388,53 @@ fn the_rotary_table_starts_again_at_every_head_and_leaves_what_has_no_turn() {
 fn the_group_checks() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     assert!(components.float.network.check(&mut library, FUEL).is_ok());
+}
+
+/// Prints what quantising a vector of `BitNet` b1.58's widths costs, the
+/// residual stream's 2,560 entries and the hidden layer's 6,912, in
+/// binary32 to eight bits: the beta-steps of the whole quantisation, the
+/// format and the width worked out once, over the entries.
+#[test]
+#[ignore = "prints what a quantisation of BitNet's widths costs; minutes in release"]
+fn probe_bitnet_quantisation() {
+    use lambda_reduce::Fuel;
+
+    use crate::encoding::Encoding;
+    use crate::typed::{Church, Float, List, Pair, Signed};
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let quantize = components.float.network.quantize::<24, 8, 3>().term().term();
+    let largest = components.float.network.vector_largest_magnitude::<24, 8, 3>().term().term();
+    for width in [2_560_usize, 6_912] {
+        let mut state = 0x2545_F491_4F6C_DD1D_u64 ^ width as u64;
+        let entries: Vec<Single> = (0..width)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let unit =
+                    f64::from(u32::try_from(state >> 40).expect("24 bits")) / f64::from(1 << 24);
+                Floating::from_f32((4.0 * unit - 2.0) as f32)
+            })
+            .collect();
+        let store = library.store_mut();
+        let vector = List::<Float<24, 8>>::encode(&entries, store).term();
+        let format = crate::encoding::float::format(24, 8, store);
+        let eight = Church::encode(&8, store).term();
+        let floor = Float::<24, 8>::encode(&Floating::from_f32(1.0e-5), store).term();
+        let whole = store.app_many(quantize, [format, eight, floor, vector]);
+        let alone = store.app(largest, vector);
+        let per_entry = |steps: u64| steps as f64 / width as f64;
+        let normalized = library.normalize(alone, Fuel::UNLIMITED).unwrap();
+        let steps = normalized.metrics.beta_steps;
+        println!(
+            "float_vector_largest_magnitude of {width}: {steps}, {:.1} an entry",
+            per_entry(steps)
+        );
+        let normalized = library.normalize(whole, Fuel::UNLIMITED).unwrap();
+        let steps = normalized.metrics.beta_steps;
+        println!("float_quantize of {width}: {steps}, {:.1} an entry", per_entry(steps));
+        let expected = network::quantize(8, Floating::from_f32(1.0e-5), &entries);
+        let found = Pair::<Float<24, 8>, List<Signed>>::decode(library.store(), normalized.term);
+        assert_eq!(found.unwrap(), expected);
+    }
 }

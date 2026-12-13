@@ -1,11 +1,12 @@
 //! The scalar operations: the leaves of the hierarchy, each one operation
-//! of the format rounded once, and the two that are a few of them, the
-//! rotary pair and the sigmoid-weighted linear unit.
+//! of the format rounded once or one conversion, and the three that are a
+//! few of them, the rotary pair, the sigmoid-weighted linear unit and the
+//! squared rectifier.
 
 use crate::evaluation::{Component, Evaluator, Passed};
-use crate::number::Floating;
 use crate::number::float::specification;
-use crate::typed::{Float, Float32, FloatFormat, Pair};
+use crate::number::{FloatParts, Floating, Integer};
+use crate::typed::{Church, Float, Float32, FloatFormat, Pair, Signed};
 
 /// Binary32.
 type Single = Floating<24, 8>;
@@ -168,5 +169,124 @@ impl Component for Silu {
         let denominator = evaluator.apply::<Add<24, 8>>((&(), &one, &exponential))?;
         let sigmoid = evaluator.apply::<Divide<24, 8>>((&(), &one, &denominator))?;
         evaluator.apply::<Multiply<24, 8>>((&(), g, &sigmoid))
+    }
+}
+
+/// `float_maximum x y`: the larger, the NaN if either is, `+0` above `−0`.
+pub struct Maximum<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for Maximum<P, W> {
+    const NAME: &'static str = "float_maximum";
+    type Arguments = (Float<P, W>, Float<P, W>);
+    type Result = Float<P, W>;
+
+    #[inline]
+    fn native<E: Evaluator>(
+        _: &mut E,
+        (x, y): Passed<'_, Self>,
+    ) -> Result<Floating<P, W>, E::Error> {
+        Ok(x.maximum(*y))
+    }
+}
+
+/// `float_from_integer format i`: the integer `i` as a number of the
+/// format, rounded.
+pub struct FromInteger<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for FromInteger<P, W> {
+    const NAME: &'static str = "float_from_integer";
+    type Arguments = (FloatFormat<P, W>, Signed);
+    type Result = Float<P, W>;
+
+    #[inline]
+    fn native<E: Evaluator>(
+        _: &mut E,
+        ((), integer): Passed<'_, Self>,
+    ) -> Result<Floating<P, W>, E::Error> {
+        Ok(Floating::from_integer(integer))
+    }
+}
+
+/// `float_to_integer_saturated format b x`: the integer nearest `x`, a tie
+/// to the even one, held to `b` bits.
+pub struct ToIntegerSaturated<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for ToIntegerSaturated<P, W> {
+    const NAME: &'static str = "float_to_integer_saturated";
+    type Arguments = (FloatFormat<P, W>, Church, Float<P, W>);
+    type Result = Signed;
+
+    #[inline]
+    fn native<E: Evaluator>(
+        _: &mut E,
+        ((), width, x): Passed<'_, Self>,
+    ) -> Result<Integer, E::Error> {
+        Ok(x.to_integer_saturated(*width))
+    }
+}
+
+/// `float_widen narrow format x`: `x` of the narrow format of `Q` and `V`
+/// as a number of the format that holds it, exactly.
+pub struct Widen<const Q: usize, const V: usize, const P: usize, const W: usize>;
+
+impl<const Q: usize, const V: usize, const P: usize, const W: usize> Component
+    for Widen<Q, V, P, W>
+{
+    const NAME: &'static str = "float_widen";
+    type Arguments = (FloatFormat<Q, V>, FloatFormat<P, W>, Float<Q, V>);
+    type Result = Float<P, W>;
+
+    #[inline]
+    fn native<E: Evaluator>(
+        _: &mut E,
+        ((), (), x): Passed<'_, Self>,
+    ) -> Result<Floating<P, W>, E::Error> {
+        Ok(x.convert())
+    }
+}
+
+/// `float_convert source target x`: `x` as a number of the target format
+/// of `Q` and `V`, rounded.
+pub struct Convert<const P: usize, const W: usize, const Q: usize, const V: usize>;
+
+impl<const P: usize, const W: usize, const Q: usize, const V: usize> Component
+    for Convert<P, W, Q, V>
+{
+    const NAME: &'static str = "float_convert";
+    type Arguments = (FloatFormat<P, W>, FloatFormat<Q, V>, Float<P, W>);
+    type Result = Float<Q, V>;
+
+    #[inline]
+    fn native<E: Evaluator>(
+        _: &mut E,
+        ((), (), x): Passed<'_, Self>,
+    ) -> Result<Floating<Q, V>, E::Error> {
+        Ok(x.convert())
+    }
+}
+
+/// `float_squared_rectifier format x`: `max(x, 0)²`, a [`Multiply`] of a
+/// number above zero by itself; `+0` at and below zero, and `+∞` and the
+/// NaN as they are.
+pub struct SquaredRectifier<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for SquaredRectifier<P, W> {
+    const NAME: &'static str = "float_squared_rectifier";
+    type Arguments = (FloatFormat<P, W>, Float<P, W>);
+    type Result = Float<P, W>;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        ((), x): Passed<'_, Self>,
+    ) -> Result<Floating<P, W>, E::Error> {
+        match x.parts() {
+            FloatParts::Finite { negative: false, .. } => {
+                evaluator.apply::<Multiply<P, W>>((&(), x, x))
+            }
+            FloatParts::Infinite { negative: false } | FloatParts::NotANumber => Ok(*x),
+            FloatParts::Zero { .. }
+            | FloatParts::Finite { negative: true, .. }
+            | FloatParts::Infinite { negative: true } => Ok(Floating::ZERO),
+        }
     }
 }
