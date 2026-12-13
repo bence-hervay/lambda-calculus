@@ -210,13 +210,14 @@ fn a_normal_form_of_another_type_is_an_error_of_its_component() {
 }
 
 /// What a journal keeps of an application: the component, the stage,
-/// the depth, whether it was reduced, and the names of the inputs held.
-type Entry = (&'static str, Stage, usize, bool, Vec<String>);
+/// the descents around it, whether it was reduced, and the names of the
+/// inputs held.
+type Entry = (&'static str, Stage, u32, bool, Vec<String>);
 
 /// A journal of every application.
 #[derive(Default)]
 struct Journal {
-    entered: Vec<(&'static str, usize, Vec<String>)>,
+    entered: Vec<(&'static str, u32, Vec<String>)>,
     finished: Vec<Entry>,
 }
 
@@ -242,7 +243,7 @@ impl Observer for Journal {
     fn entered<C: Component>(&mut self, application: &Application, arguments: &Passed<'_, C>) {
         let mut names = Names::default();
         C::Arguments::visit(arguments, &mut names);
-        self.entered.push((application.component.name, application.depth, names.0));
+        self.entered.push((application.component.name, application.descents.get(), names.0));
     }
 
     fn finished<C: Component>(&mut self, application: &Application, _: &Output<C>) {
@@ -250,12 +251,12 @@ impl Observer for Journal {
         let held = self.entered.iter().rev().find(|entered| entered.0 == name);
         let names = held.map(|entered| entered.2.clone()).unwrap_or_default();
         let reduced = application.reduction.is_some();
-        self.finished.push((name, application.stage, application.depth, reduced, names));
+        self.finished.push((name, application.stage, application.descents.get(), reduced, names));
     }
 }
 
 #[test]
-fn a_journal_has_an_entry_an_application_at_its_depth_with_its_inputs_by_name() {
+fn a_journal_has_an_entry_an_application_inside_its_descents_with_its_inputs_by_name() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let multiplier = |m: u64, s: u64| Multiplier { multiplier: Natural::from(m), shift: s };
     let rows = vec![integers(&[1, 2, -3]), integers(&[0, 4, 5])];
@@ -272,8 +273,8 @@ fn a_journal_has_an_entry_an_application_at_its_depth_with_its_inputs_by_name() 
     let product = staged.apply::<Apply>((&matrix, &x)).expect("a product");
     assert_eq!(product, native::<Apply>((&matrix, &x)));
     let journal = staged.into_observer();
-    let names: Vec<(&str, usize)> =
-        journal.finished.iter().map(|(name, _, depth, _, _)| (*name, *depth)).collect();
+    let names: Vec<(&str, u32)> =
+        journal.finished.iter().map(|(name, _, descents, _, _)| (*name, *descents)).collect();
     let entry = [("integer_multiply", 2), ("integer_add", 2)];
     let mut expected = Vec::new();
     for _ in 0..2 {

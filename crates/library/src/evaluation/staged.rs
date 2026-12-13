@@ -49,6 +49,34 @@ impl<F: FnMut(&ComponentIdentity) -> Stage> Policy for F {
     }
 }
 
+/// How many descents enclose an application: none for one the caller
+/// asked for, one for a child applied by the native definition of a
+/// component descended into, and so on.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub struct Descents(u32);
+
+impl Descents {
+    /// No descent: an application the caller asked for.
+    pub const NONE: Self = Self(0);
+
+    /// The number of descents.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// One descent further in.
+    const fn deeper(self) -> Self {
+        Self(self.0 + 1)
+    }
+}
+
+impl fmt::Display for Descents {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
+
 /// One application a staged evaluator has finished.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Application {
@@ -56,9 +84,8 @@ pub struct Application {
     pub component: ComponentIdentity,
     /// How it was computed.
     pub stage: Stage,
-    /// How many applications enclose it: zero for one the caller asked
-    /// for, one for a child of that one, and so on.
-    pub depth: usize,
+    /// How many descents enclose it.
+    pub descents: Descents,
     /// What reducing it cost, if it was reduced.
     pub reduction: Option<MachineMetrics>,
 }
@@ -142,7 +169,7 @@ pub struct Staged<'l, P, O = ()> {
     observer: O,
     fuel: Fuel,
     components: HashMap<&'static str, (TermId, ComponentIdentity)>,
-    depth: usize,
+    descents: Descents,
 }
 
 impl<'l, P: Policy> Staged<'l, P> {
@@ -156,7 +183,14 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
     /// A staged evaluator on `library` that tells `observer` of every
     /// application.
     pub fn with_observer(library: &'l mut Library, policy: P, observer: O, fuel: Fuel) -> Self {
-        Self { library, policy, observer, fuel, components: HashMap::new(), depth: 0 }
+        Self {
+            library,
+            policy,
+            observer,
+            fuel,
+            components: HashMap::new(),
+            descents: Descents::NONE,
+        }
     }
 
     /// The observer.
@@ -207,7 +241,8 @@ impl<P: Policy, O: Observer> Evaluator for Staged<'_, P, O> {
     fn apply<C: Component>(&mut self, arguments: Passed<'_, C>) -> Result<Output<C>, StagedError> {
         let (term, component) = self.component::<C>()?;
         let stage = self.policy.stage(&component);
-        let mut application = Application { component, stage, depth: self.depth, reduction: None };
+        let mut application =
+            Application { component, stage, descents: self.descents, reduction: None };
         self.observer.entered::<C>(&application, &arguments);
         let output = match stage {
             Stage::Native => native::<C>(arguments),
@@ -230,9 +265,10 @@ impl<P: Policy, O: Observer> Evaluator for Staged<'_, P, O> {
                 reduced
             }
             Stage::Descend => {
-                self.depth += 1;
+                let outside = self.descents;
+                self.descents = outside.deeper();
                 let output = C::native(self, arguments);
-                self.depth -= 1;
+                self.descents = outside;
                 output?
             }
         };

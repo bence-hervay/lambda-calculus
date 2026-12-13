@@ -120,8 +120,8 @@ pub use encoding::{DecodeError, DecodeStep, Encoding, Found};
 pub use error::Error;
 pub use evaluation::{
     Application, Argument, ArgumentVisitor, Arguments, Component, ComponentIdentity, Constant,
-    Evaluator, Held, HeldName, Kept, Log, Native, Observer, Output, Owned, Passed, Policy, Stage,
-    Staged, StagedError, TermDigest,
+    Descents, Evaluator, Held, HeldName, Kept, Log, Native, Observer, Output, Owned, Passed,
+    Policy, Stage, Staged, StagedError, TermDigest,
 };
 pub use library::{
     DefineError, Definition, DefinitionFile, EvaluateError, Library, Linked, LoadError,

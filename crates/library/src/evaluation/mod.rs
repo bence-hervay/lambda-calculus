@@ -71,4 +71,4 @@ pub use self::component::{Component, ComponentIdentity, Output, Passed};
 pub use self::digest::{TermDigest, term_digest};
 pub use self::evaluator::{Evaluator, Native, native};
 pub use self::held::{Held, HeldName, Kept};
-pub use self::staged::{Application, Observer, Policy, Stage, Staged, StagedError};
+pub use self::staged::{Application, Descents, Observer, Policy, Stage, Staged, StagedError};
