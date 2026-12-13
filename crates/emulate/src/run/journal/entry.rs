@@ -56,6 +56,11 @@ handle!(
     KeptId,
     "kept lists"
 );
+handle!(
+    /// A definition of the library a run applied to a value to prepare it.
+    DefinitionId,
+    "definitions"
+);
 
 /// What reducing an application cost on the machine.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
@@ -118,6 +123,50 @@ pub enum Argument {
         /// The entry, from the first.
         entry: u32,
     },
+    /// A value with a definition of the library applied to it, made once
+    /// a step and read by every application of the step that takes it: a
+    /// vector a product prepares once for all its rows.
+    Prepared {
+        /// The definition.
+        by: DefinitionId,
+        /// The value.
+        from: Source,
+    },
+}
+
+/// What a prepared value was prepared from: a value as an argument names
+/// one, held as the session holds it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Source {
+    /// A value no earlier entry returned.
+    Value(ValueId),
+    /// The result of an earlier entry.
+    Result(EntryIndex),
+    /// A row of a matrix held by name.
+    Row {
+        /// The matrix.
+        matrix: NameId,
+        /// The row.
+        row: u32,
+    },
+    /// An entry of a kept list.
+    Entry {
+        /// The list's history.
+        list: KeptId,
+        /// The entry, from the first.
+        entry: u32,
+    },
+}
+
+impl From<Source> for Argument {
+    fn from(source: Source) -> Self {
+        match source {
+            Source::Value(value) => Self::Value(value),
+            Source::Result(entry) => Self::Result(entry),
+            Source::Row { matrix, row } => Self::Row { matrix, row },
+            Source::Entry { list, entry } => Self::Entry { list, entry },
+        }
+    }
 }
 
 /// The first argument of an entry in the journal's table of arguments,

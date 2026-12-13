@@ -7,7 +7,7 @@ use lambda_library::evaluation::{
 use lambda_library::{Encoding, TermType};
 use lambda_syntax::blc::EncodingTooLong;
 
-use super::entry::{Argument, KeptId};
+use super::entry::{Argument, KeptId, Source};
 use super::value::ValueId;
 use super::{Journal, KeptHistory};
 
@@ -16,22 +16,16 @@ use super::{Journal, KeptHistory};
 pub(super) struct Recorder<'j> {
     journal: &'j mut Journal,
     failure: Option<EncodingTooLong>,
-    prepared: Option<&'static str>,
 }
 
 impl<'j> Recorder<'j> {
     pub(super) const fn new(journal: &'j mut Journal) -> Self {
-        Self { journal, failure: None, prepared: None }
+        Self { journal, failure: None }
     }
 
     /// The first value that was too long, if any.
     pub(super) const fn into_failure(self) -> Option<EncodingTooLong> {
         self.failure
-    }
-
-    /// The definition of the first argument prepared by one, if any.
-    pub(super) const fn prepared(&self) -> Option<&'static str> {
-        self.prepared
     }
 
     /// `value` kept, or the failure noted.
@@ -54,12 +48,8 @@ impl ArgumentVisitor for Recorder<'_> {
     /// A value an earlier application returned is named as its result,
     /// any other kept as a value.
     fn value<M: Encoding>(&mut self, value: &M::Value) {
-        if let Some(value) = Self::value::<M>(self, value) {
-            let argument = match self.journal.value(value).producer() {
-                Some(producer) => Argument::Result(producer),
-                None => Argument::Value(value),
-            };
-            self.push(argument);
+        if let Some(source) = self.value_source::<M>(value) {
+            self.push(source.into());
         }
     }
 
@@ -69,28 +59,20 @@ impl ArgumentVisitor for Recorder<'_> {
     /// an entry of a list the journal has not seen, is kept as any other
     /// value.
     fn shared<M: Encoding>(&mut self, shared: &SharedValue<'_, M::Value>) {
-        match shared.origin() {
-            Origin::Row { of, row } => {
-                let matrix = self.journal.intern_name(of);
-                let row = u32::try_from(row).expect("fewer than 2^32 rows");
-                self.push(Argument::Row { matrix, row });
-            }
-            Origin::Entry { of, entry } => {
-                let name = self.journal.intern_name(of);
-                let list = self.journal.current_kept.get(&name).copied().filter(|list| {
-                    self.journal.kept[list.index()].entries.len() > entry
-                        && Self::value::<M>(self, shared.value())
-                            == Some(self.journal.kept[list.index()].entries[entry])
-                });
-                match list {
-                    Some(list) => {
-                        let entry = u32::try_from(entry).expect("fewer than 2^32 entries");
-                        self.push(Argument::Entry { list, entry });
-                    }
-                    None => <Self as ArgumentVisitor>::value::<M>(self, shared.value()),
-                }
-            }
-            Origin::Value => <Self as ArgumentVisitor>::value::<M>(self, shared.value()),
+        if let Some(source) = self.source::<M>(shared) {
+            self.push(source.into());
+        }
+    }
+
+    /// A prepared value is named by its definition and the value, as a
+    /// shared value is.
+    fn prepared<P: Preparation>(
+        &mut self,
+        prepared: &PreparedValue<'_, <P::Input as TermType>::Value>,
+    ) {
+        if let Some(from) = self.source::<P::Input>(&prepared.shared()) {
+            let by = self.journal.intern_definition(P::NAME);
+            self.push(Argument::Prepared { by, from });
         }
     }
 
@@ -137,15 +119,46 @@ impl ArgumentVisitor for Recorder<'_> {
         let name = self.journal.intern_name(held.name());
         self.push(Argument::Built(name));
     }
-
-    /// A prepared value is not kept yet: it is noted, so that the entry is
-    /// reported as one the journal cannot stand for.
-    fn prepared<P: Preparation>(&mut self, _: &PreparedValue<'_, <P::Input as TermType>::Value>) {
-        self.prepared.get_or_insert(P::NAME);
-    }
 }
 
 impl Recorder<'_> {
+    /// What stands for `shared` in the journal, or nothing if it is too
+    /// long to keep.
+    fn source<M: Encoding>(&mut self, shared: &SharedValue<'_, M::Value>) -> Option<Source> {
+        match shared.origin() {
+            Origin::Row { of, row } => {
+                let matrix = self.journal.intern_name(of);
+                let row = u32::try_from(row).expect("fewer than 2^32 rows");
+                Some(Source::Row { matrix, row })
+            }
+            Origin::Entry { of, entry } => {
+                let name = self.journal.intern_name(of);
+                let list = self.journal.current_kept.get(&name).copied().filter(|list| {
+                    self.journal.kept[list.index()].entries.len() > entry
+                        && Self::value::<M>(self, shared.value())
+                            == Some(self.journal.kept[list.index()].entries[entry])
+                });
+                match list {
+                    Some(list) => {
+                        let entry = u32::try_from(entry).expect("fewer than 2^32 entries");
+                        Some(Source::Entry { list, entry })
+                    }
+                    None => self.value_source::<M>(shared.value()),
+                }
+            }
+            Origin::Value => self.value_source::<M>(shared.value()),
+        }
+    }
+
+    /// `value` as the result of the entry that made it, or kept.
+    fn value_source<M: Encoding>(&mut self, value: &M::Value) -> Option<Source> {
+        let value = Self::value::<M>(self, value)?;
+        Some(match self.journal.value(value).producer() {
+            Some(producer) => Source::Result(producer),
+            None => Source::Value(value),
+        })
+    }
+
     /// A new history of the list `name` with `entries`, made its current
     /// one.
     fn new_history(&mut self, name: super::NameId, entries: Vec<ValueId>) -> KeptId {

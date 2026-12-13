@@ -360,24 +360,6 @@ fn library_with_a_preparation() -> Library {
     library
 }
 
-#[test]
-fn a_prepared_argument_is_a_failure_the_journal_names() {
-    let mut library = library_with_a_preparation();
-    let (x, one) = (Integer::from(5), Integer::from(1));
-    let (value, prepared) = (TermCell::new(), TermCell::new());
-    let p = PreparedValue::new(SharedValue::new(&x, &value), &prepared);
-    let journal = Journal::new(BitLimit::DEFAULT);
-    let mut staged = Staged::with_observer(&mut library, native, journal, Fuel::UNLIMITED);
-    assert_eq!(staged.apply::<AddPrepared>((p, &one)), Ok(Integer::from(6)));
-    let journal = staged.into_observer();
-    match journal.failure() {
-        Some(RecordError::Prepared { component, definition }) => {
-            assert_eq!((component.name, *definition), ("integer_add", "test_prepare"));
-        }
-        other => panic!("{other:?}"),
-    }
-}
-
 /// The application of the component named `name` at its `nth` entry.
 fn nth_entry(journal: &Journal, name: &str, nth: usize) -> EntryIndex {
     entries_of(journal, name)[nth].0
@@ -619,4 +601,62 @@ fn a_run_computed_natively_binds_nothing_and_one_that_hides_its_passings_is_refu
     let sources = Sources { journal: &journal, library: &library, held: &held };
     let refused = unpacker.chain(sources, NodeLimit::UNLIMITED).map(|chain| chain.bindings);
     assert_eq!(refused, Err(UnpackError::NoPassings { entry: EntryIndex::new(first) }));
+}
+
+#[test]
+fn a_prepared_value_is_journaled_by_its_definition_and_bound_once_a_step() {
+    let mut library = library_with_a_preparation();
+    let (x, one) = (Integer::from(5), Integer::from(1));
+    let (value, prepared) = (TermCell::new(), TermCell::new());
+    let p = PreparedValue::new(SharedValue::new(&x, &value), &prepared);
+    let compare = |_: &ComponentIdentity| Stage::Compare;
+    let journal = Journal::new(BitLimit::DEFAULT);
+    let mut staged = Staged::with_observer(&mut library, compare, journal, Fuel::UNLIMITED);
+    // Two sums of a step read one preparation; the next step makes it
+    // again.
+    for position in [0, 0, 1] {
+        staged.observer().set_position(Position(position));
+        assert_eq!(staged.apply::<AddPrepared>((p, &one)), Ok(Integer::from(6)));
+        if position == 1 {
+            staged.finish_step();
+        }
+        if staged.observer().len() == 2 {
+            staged.finish_step();
+        }
+    }
+    let mut journal = staged.into_observer();
+    for entry in journal.entries() {
+        let Argument::Prepared { by, from: Source::Value(_) } = journal.arguments(entry)[0] else {
+            panic!("{:?}", journal.arguments(entry))
+        };
+        assert_eq!(journal.definition(by), "test_prepare");
+        assert_eq!(entry.passings.and_then(|passings| passings.get(0)), Some(Passing::Root));
+    }
+    // The second sum of the step found the preparation forced, which the
+    // next step makes again (the first also forced the sum's own term):
+    // by the preparation's three beta-steps.
+    let costs: Vec<u64> = journal
+        .entries()
+        .iter()
+        .map(|entry| entry.cost_in_run.expect("reduced").beta_steps)
+        .collect();
+    assert!(costs[1] < costs[0] && costs[2] == costs[1] + 3, "{costs:?}");
+    // Rebuilt alone, each applies the preparation itself.
+    let held = HeldTable::new();
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    for (index, &in_run) in costs.iter().enumerate() {
+        let entry = EntryIndex::new(index);
+        let checked = unpacker.check(&mut journal, &library, &held, entry, Fuel::UNLIMITED);
+        let Ok(Checked::Agrees(alone)) = checked else { panic!("{checked:?}") };
+        assert!(alone.beta_steps >= in_run, "{alone:?}, {in_run}");
+    }
+    // In the run's term the sum's term and the preparation's are one
+    // binding each, the value and its preparation one a step, and each sum
+    // has its second argument and its application: it takes what the run
+    // took, and one beta-step a binding.
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let mut chain = unpacker.chain(sources, NodeLimit::UNLIMITED).expect("built");
+    assert_eq!(chain.bindings, 2 + 2 * 2 + 3 * 2);
+    let in_run: u64 = costs.iter().sum();
+    assert_eq!(reduce_chain(&journal, &mut chain), chain.bindings as u64 + in_run);
 }

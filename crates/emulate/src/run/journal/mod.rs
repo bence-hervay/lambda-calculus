@@ -21,7 +21,9 @@
 //!   cache holds, each entry kept once as a value when the list is first
 //!   seen with it, so that a cache read at every position costs the
 //!   journal one entry a position and not the whole list again, and an
-//!   entry of one by the list and the entry's number.
+//!   entry of one by the list and the entry's number;
+//! * a value prepared by a definition of the library, by the definition's
+//!   name and the value.
 //!
 //! An entry the run reduced says, too, how each argument reached the
 //! reduction ([`Passings`](lambda_library::evaluation::Passings)): entered
@@ -66,7 +68,9 @@ use lambda_syntax::blc::{BitLimit, EncodingTooLong};
 use lambda_term::{Digester, TermStore};
 
 pub use self::chain::Chain;
-pub use self::entry::{Argument, Arguments, ComponentId, Cost, Entry, EntryIndex, KeptId, NameId};
+pub use self::entry::{
+    Argument, Arguments, ComponentId, Cost, DefinitionId, Entry, EntryIndex, KeptId, NameId, Source,
+};
 pub use self::held::{HeldError, HeldTable};
 use self::record::Recorder;
 pub use self::unpack::{Checked, Reached, Sources, UnpackError, Unpacker};
@@ -85,14 +89,6 @@ pub enum RecordError {
         /// How long it is, and the limit.
         error: EncodingTooLong,
     },
-    /// An argument was a value prepared by a definition, which the journal
-    /// does not keep yet.
-    Prepared {
-        /// The application it was an argument of.
-        component: ComponentIdentity,
-        /// The definition's name.
-        definition: &'static str,
-    },
 }
 
 impl fmt::Display for RecordError {
@@ -101,11 +97,6 @@ impl fmt::Display for RecordError {
             Self::ValueTooLong { component, error } => {
                 write!(formatter, "a value of an application of {component}: {error}")
             }
-            Self::Prepared { component, definition } => write!(
-                formatter,
-                "an argument of an application of {component} prepared by `{definition}`, which \
-                 the journal does not keep"
-            ),
         }
     }
 }
@@ -128,6 +119,8 @@ pub struct Journal {
     component_places: HashMap<ComponentIdentity, ComponentId>,
     names: Vec<HeldName>,
     name_places: HashMap<HeldName, NameId>,
+    definitions: Vec<&'static str>,
+    definition_places: HashMap<&'static str, DefinitionId>,
     kept: Vec<KeptHistory>,
     /// The current history of each kept list, by its name.
     current_kept: HashMap<NameId, KeptId>,
@@ -176,6 +169,8 @@ impl Journal {
             component_places: HashMap::new(),
             names: Vec::new(),
             name_places: HashMap::new(),
+            definitions: Vec::new(),
+            definition_places: HashMap::new(),
             kept: Vec::new(),
             current_kept: HashMap::new(),
             values: Values::default(),
@@ -287,6 +282,17 @@ impl Journal {
         &self.names[name.index()]
     }
 
+    /// The name of the definition `definition`, which a run applied to a
+    /// value to prepare it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the journal has no such definition.
+    #[must_use]
+    pub fn definition(&self, definition: DefinitionId) -> &'static str {
+        self.definitions[definition.index()]
+    }
+
     /// The name of the kept list `list`, and the values of its entries.
     ///
     /// # Panics
@@ -348,6 +354,16 @@ impl Journal {
     }
 
     /// The place of `name`, added if it is new.
+    fn intern_definition(&mut self, name: &'static str) -> DefinitionId {
+        if let Some(&place) = self.definition_places.get(name) {
+            return place;
+        }
+        let place = DefinitionId::new(self.definitions.len());
+        self.definitions.push(name);
+        self.definition_places.insert(name, place);
+        place
+    }
+
     fn intern_name(&mut self, name: &HeldName) -> NameId {
         if let Some(&place) = self.name_places.get(name) {
             return place;
@@ -382,11 +398,7 @@ impl Observer for Journal {
         let first = self.arguments.len();
         let mut recorder = Recorder::new(self);
         C::Arguments::visit(arguments, &mut recorder);
-        let prepared = recorder.prepared();
         let failure = recorder.into_failure();
-        if let Some(definition) = prepared {
-            self.fail(RecordError::Prepared { component: application.component, definition });
-        }
         if let Some(error) = failure {
             self.fail(RecordError::ValueTooLong { component: application.component, error });
         }

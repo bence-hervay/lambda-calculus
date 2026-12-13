@@ -24,7 +24,8 @@ const LIST: Constructors<'static> = Constructors::new(&[0, 2]);
 /// What stops an entry from being rebuilt or reduced.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum UnpackError {
-    /// The library has no definition of the component the entry applied.
+    /// The library has no definition of the component the entry applied,
+    /// or of a definition it prepared an argument by.
     UnknownComponent {
         /// Its name.
         name: &'static str,
@@ -287,7 +288,25 @@ impl Unpacker {
                 let (_, entries) = journal.kept(list);
                 journal.value(entries[entry as usize]).term(store)
             }
+            Argument::Prepared { by, from } => {
+                let definition = self.definition_term(sources, journal.definition(by), store)?;
+                let value = self.argument_term(sources, from.into(), store)?;
+                store.app(definition, value)
+            }
         })
+    }
+
+    /// The term of the library's definition `name`, imported into
+    /// `store`.
+    pub(super) fn definition_term(
+        &mut self,
+        sources: Sources<'_, '_>,
+        name: &'static str,
+        store: &mut TermStore,
+    ) -> Result<TermId, UnpackError> {
+        let library = sources.library;
+        let term = library.lookup(name).ok_or(UnpackError::UnknownComponent { name })?;
+        Ok(self.importer.import(library.store(), term, store))
     }
 
     /// Rebuilds `entry`, reduces it alone with `fuel`, and checks it

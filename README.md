@@ -527,7 +527,8 @@ journal holds an entry an application, in order and under the one it
 was descended from: the component by its name and the digest of its
 term, each argument as a value stored once, the result of an earlier
 entry, a constant held by name, a row of one, a kept list by its name and
-length or an entry of one, so that it grows with the number of
+length or an entry of one, or any of these prepared by a definition of
+the library, made once a step, so that it grows with the number of
 applications and not with their terms, and for each application the run
 reduced, whether each argument was entered for it alone or was a root
 of the run's session held from before. The third of them rebuilds every

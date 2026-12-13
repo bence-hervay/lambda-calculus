@@ -29,7 +29,7 @@ use lambda_reduce::{Fuel, Machine, Outcome, ReadBackLimit};
 use lambda_term::{Index, NodeLimit, StoreId, TermId, TermStore};
 
 use super::Journal;
-use super::entry::{Argument, ComponentId, EntryIndex, KeptId, NameId};
+use super::entry::{Argument, ComponentId, DefinitionId, EntryIndex, KeptId, NameId, Source};
 use super::unpack::{Reached, Sources, UnpackError, Unpacker};
 use super::value::ValueId;
 use crate::model::Position;
@@ -56,6 +56,8 @@ pub struct Chain {
 enum Definition {
     /// A component's term.
     Component(ComponentId),
+    /// The term of a definition of the library an argument is prepared by.
+    Library(&'static str),
     /// An argument, built as an entry rebuilt alone builds it.
     Argument(Argument),
     /// The binding at `function` applied to those at `arguments`.
@@ -65,7 +67,11 @@ enum Definition {
 /// A root a later application finds again.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Held {
-    Component(ComponentId),
+    /// A component's term, or a definition's: the session holds both by
+    /// name.
+    Definition(&'static str),
+    /// A value prepared by a definition, to the end of the step.
+    Prepared(DefinitionId, Source, Position),
     Constant(NameId),
     Row(NameId, u32),
     Entry(KeptId, u32),
@@ -89,6 +95,7 @@ fn held(journal: &Journal, argument: Argument, position: Position) -> Result<Hel
         Argument::Row { matrix, row } => Held::Row(matrix, row),
         Argument::Entry { list, entry } => Held::Entry(list, entry),
         Argument::Kept { list, length } => Held::Kept(list, length),
+        Argument::Prepared { by, from } => Held::Prepared(by, from, position),
         Argument::Value(value) => Held::Shared(value, position),
         Argument::Result(earlier) => {
             let result = journal.entry(earlier).result;
@@ -97,17 +104,36 @@ fn held(journal: &Journal, argument: Argument, position: Position) -> Result<Hel
     })
 }
 
+/// The bindings of a plan so far, and the roots a later application finds
+/// again among them.
+#[derive(Default)]
+struct Planner {
+    definitions: Vec<Definition>,
+    found: HashMap<Held, usize>,
+}
+
+impl Planner {
+    /// A new binding of `definition`.
+    fn push(&mut self, definition: Definition) -> usize {
+        self.definitions.push(definition);
+        self.definitions.len() - 1
+    }
+
+    /// The binding held as `key`, made of `definition` the first time.
+    fn root(&mut self, key: Held, definition: Definition) -> usize {
+        if let Some(&place) = self.found.get(&key) {
+            return place;
+        }
+        let place = self.push(definition);
+        self.found.insert(key, place);
+        place
+    }
+}
+
 /// The roots of the run's session in the order it made them.
 fn plan(journal: &Journal) -> Result<Plan, UnpackError> {
-    let mut definitions = Vec::new();
+    let mut planner = Planner::default();
     let mut applications = Vec::new();
-    let mut found: HashMap<Held, usize> = HashMap::new();
-    let mut root = |key: Held, definition: Definition, definitions: &mut Vec<Definition>| {
-        *found.entry(key).or_insert_with(|| {
-            definitions.push(definition);
-            definitions.len() - 1
-        })
-    };
     for index in 0..journal.len() {
         let place = EntryIndex::new(index);
         let entry = journal.entry(place);
@@ -119,26 +145,45 @@ fn plan(journal: &Journal) -> Result<Plan, UnpackError> {
             .passings
             .filter(|passings| passings.len() == arguments.len())
             .ok_or(UnpackError::NoPassings { entry: place })?;
-        let component = Held::Component(entry.component);
-        let function = root(component, Definition::Component(entry.component), &mut definitions);
+        let component = Held::Definition(journal.component(entry.component).name);
+        let function = planner.root(component, Definition::Component(entry.component));
+        // The definitions the arguments are prepared by, before the
+        // arguments.
+        for argument in arguments {
+            if let Argument::Prepared { by, .. } = *argument {
+                let name = journal.definition(by);
+                planner.root(Held::Definition(name), Definition::Library(name));
+            }
+        }
         let mut places = Vec::with_capacity(arguments.len());
         for (index, &argument) in arguments.iter().enumerate() {
-            let place = match passings.get(index) {
-                Some(Passing::Root) => {
+            let place = match (passings.get(index), argument) {
+                // A prepared value made this step, or made now of its
+                // definition's root and its value's.
+                (Some(Passing::Root), Argument::Prepared { by, from }) => {
+                    let key = Held::Prepared(by, from, entry.position);
+                    if let Some(&place) = planner.found.get(&key) {
+                        place
+                    } else {
+                        let value = held(journal, from.into(), entry.position)?;
+                        let value = planner.root(value, Definition::Argument(from.into()));
+                        let definition = planner.found[&Held::Definition(journal.definition(by))];
+                        let arguments = vec![value];
+                        planner.root(key, Definition::Apply { function: definition, arguments })
+                    }
+                }
+                (Some(Passing::Root), _) => {
                     let key = held(journal, argument, entry.position)?;
-                    root(key, Definition::Argument(argument), &mut definitions)
+                    planner.root(key, Definition::Argument(argument))
                 }
-                Some(Passing::Entered) | None => {
-                    definitions.push(Definition::Argument(argument));
-                    definitions.len() - 1
-                }
+                (Some(Passing::Entered) | None, _) => planner.push(Definition::Argument(argument)),
             };
             places.push(place);
         }
-        definitions.push(Definition::Apply { function, arguments: places });
-        applications.push((place, definitions.len() - 1));
+        let application = planner.push(Definition::Apply { function, arguments: places });
+        applications.push((place, application));
     }
-    Ok(Plan { definitions, applications })
+    Ok(Plan { definitions: planner.definitions, applications })
 }
 
 /// The variable of the binding at place `bound`, seen from inside the
@@ -193,16 +238,16 @@ impl Unpacker {
         let mut value_nodes = |value: ValueId| {
             if values.insert(value) { journal.value(value).nodes() } else { 0 }
         };
+        let term_nodes = |name: &'static str| {
+            let term = library.lookup(name).ok_or(UnpackError::UnknownComponent { name })?;
+            let mut seen = lambda_term::TermTable::new();
+            lambda_term::traversal::tabulate(library.store(), term, &mut seen, |_, _| ());
+            Ok::<u64, UnpackError>(seen.len() as u64)
+        };
         for definition in &plan.definitions {
             let extra = match definition {
-                Definition::Component(component) => {
-                    let name = journal.component(*component).name;
-                    let term =
-                        library.lookup(name).ok_or(UnpackError::UnknownComponent { name })?;
-                    let mut seen = lambda_term::TermTable::new();
-                    lambda_term::traversal::tabulate(library.store(), term, &mut seen, |_, _| ());
-                    seen.len() as u64
-                }
+                Definition::Component(component) => term_nodes(journal.component(*component).name)?,
+                Definition::Library(name) => term_nodes(name)?,
                 Definition::Argument(argument) => match *argument {
                     Argument::Value(value) => value_nodes(value),
                     Argument::Result(earlier) => {
@@ -219,6 +264,22 @@ impl Unpacker {
                     Argument::Entry { list, entry } => {
                         let (_, entries) = journal.kept(list);
                         value_nodes(entries[entry as usize])
+                    }
+                    Argument::Prepared { from, .. } => {
+                        let value = match from {
+                            Source::Value(value) => Some(value),
+                            Source::Result(earlier) => Some(
+                                journal
+                                    .entry(earlier)
+                                    .result
+                                    .ok_or(UnpackError::NoResult { entry: earlier })?,
+                            ),
+                            Source::Entry { list, entry } => {
+                                Some(journal.kept(list).1[entry as usize])
+                            }
+                            Source::Row { .. } => None,
+                        };
+                        value.map_or(0, &mut value_nodes).saturating_add(1)
                     }
                     Argument::Constant(_) | Argument::Built(_) | Argument::Row { .. } => 0,
                 },
@@ -250,6 +311,7 @@ impl Unpacker {
                 Definition::Component(component) => {
                     self.component_term(sources, *component, store)?
                 }
+                Definition::Library(name) => self.definition_term(sources, name, store)?,
                 Definition::Argument(argument) => self.argument_term(sources, *argument, store)?,
                 Definition::Apply { function, arguments } => {
                     let function = variable(store, place, *function);
