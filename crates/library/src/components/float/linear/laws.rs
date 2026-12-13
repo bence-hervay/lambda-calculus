@@ -2,7 +2,9 @@
 //! matrix times a vector, and a matrix of `k` rows of eight entries times
 //! a vector, whose entries are prepared once for all the rows, so that
 //! every row costs its eight products and sums alone; and the second with
-//! weights of bfloat16, read in their own bits.
+//! weights of bfloat16, read in their own bits; and the exactly rounded
+//! dot product of `k` entries in binary32 and in binary64, its one
+//! rounding counted against the band of a short one.
 
 use lambda_reduce::MachineOptions;
 use lambda_term::{TermId, TermStore};
@@ -83,6 +85,20 @@ fn dot_widened(vector_dot: TermId) -> Workload {
     })
 }
 
+/// `float_vector_dot_exact format w x` for `k` weights and `k` activations
+/// of the format of `P` and `W`, drawn as the steps of a dot product are.
+fn dot_exact<const P: usize, const W: usize>(vector_dot_exact: TermId) -> Workload {
+    Workload::new(move |library, input| {
+        let steps = dot_steps::<P, W>(input);
+        let store = library.store_mut();
+        let (weights, activations): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
+        let weights = List::<Float<P, W>>::encode(&weights, store).term();
+        let activations = List::<Float<P, W>>::encode(&activations, store).term();
+        let format = format(P as u64, W as u64, store);
+        store.app_many(vector_dot_exact, [format, weights, activations])
+    })
+}
+
 /// A law of the beta-steps on the default machine.
 fn law(name: &'static str, workload: Workload, degree: u32, low: u64, high: u64) -> Growth {
     Growth {
@@ -101,6 +117,7 @@ pub(super) fn laws(linear: &FloatLinear) -> Vec<Growth> {
     let matrix_apply = linear.matrix_apply::<24, 8, 2, 3>().term().term();
     let matrix_apply_widened = linear.matrix_apply_widened::<8, 24, 8, 2, 3>().term().term();
     let vector_dot_widened = linear.vector_dot_widened::<8, 24, 8, 3>().term().term();
+    let vector_dot_exact = linear.vector_dot_exact::<24, 8, 3>().term().term();
     vec![
         Growth {
             sizes: 4..=24,
@@ -137,6 +154,26 @@ pub(super) fn laws(linear: &FloatLinear) -> Vec<Growth> {
                 1,
                 10_400,
                 17_900,
+            )
+        },
+        Growth {
+            sizes: 16..=48,
+            ..law(
+                "float_vector_dot_exact, k entries of binary32 summed exactly",
+                dot_exact::<24, 8>(vector_dot_exact),
+                1,
+                2_200,
+                3_840,
+            )
+        },
+        Growth {
+            sizes: 16..=48,
+            ..law(
+                "float_vector_dot_exact, k entries of binary64 summed exactly",
+                dot_exact::<53, 11>(vector_dot_exact),
+                1,
+                6_030,
+                10_550,
             )
         },
     ]

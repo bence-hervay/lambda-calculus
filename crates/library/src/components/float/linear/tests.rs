@@ -7,6 +7,7 @@ use crate::StandardLibrary;
 use crate::components::{ComponentGroup, FloatLinear};
 use crate::library::Library;
 use crate::number::Floating;
+use crate::number::float::specification;
 use crate::number::float::testing::{any_bits, hard, host32};
 use crate::reference::Specified;
 use crate::testing::{FUEL, agrees, assert_agrees};
@@ -179,6 +180,108 @@ fn a_bfloat16_matrix_times_a_binary32_vector_agrees_with_a_loop_on_the_host() {
     let number = Floating::<24, 8>::from_f32;
     let vector = [number(0.75), number(-3.0e-30), number(1.0e38), number(2.0), number(-1.5)];
     widened_product_agrees(&mut library.borrow_mut(), linear, matrix, vector).unwrap();
+}
+
+/// Checks the exactly rounded dot product of `left` and `right` against
+/// its reference.
+fn exact_dot_agrees<const P: usize, const W: usize, const N: usize>(
+    library: &mut Library,
+    linear: FloatLinear,
+    left: [Floating<P, W>; N],
+    right: [Floating<P, W>; N],
+) -> Result<(), TestCaseError> {
+    let store = library.store_mut();
+    let format = Specified::value((), store);
+    let dot = linear.vector_dot_exact::<P, W, N>().apply(&format, store);
+    let dot = dot.apply_to(left, store).apply_to(right, store);
+    agrees(library, &dot)
+}
+
+#[test]
+fn the_exact_dot_product_agrees_with_its_reference_in_every_format() {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let linear = components.float.linear;
+    let library = RefCell::new(library);
+    let mut runner =
+        TestRunner::new(Config { failure_persistence: None, ..Config::with_cases(60) });
+    let strategy = (prop::array::uniform5(entries()), prop::array::uniform5(entries()));
+    runner
+        .run(&strategy, |(left, right)| {
+            exact_dot_agrees(&mut library.borrow_mut(), linear, left, right)
+        })
+        .unwrap_or_else(|failure| panic!("{failure}"));
+    let mut runner =
+        TestRunner::new(Config { failure_persistence: None, ..Config::with_cases(20) });
+    macro_rules! in_format {
+        ($p:literal, $w:literal) => {
+            let entries = || prop_oneof![any_bits::<$p, $w>(), hard::<$p, $w>()];
+            let strategy = (prop::array::uniform4(entries()), prop::array::uniform4(entries()));
+            runner
+                .run(&strategy, |(left, right)| {
+                    exact_dot_agrees(&mut library.borrow_mut(), linear, left, right)
+                })
+                .unwrap_or_else(|failure| panic!("{failure}"));
+        };
+    }
+    in_format!(11, 5);
+    in_format!(8, 8);
+    in_format!(53, 11);
+}
+
+#[test]
+fn the_exact_dot_product_rounds_once_and_meets_no_overflow_on_the_way() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let linear = components.float.linear;
+    let number = Floating::<24, 8>::from_f32;
+    let one = number(1.0);
+    let smallest = number(f32::from_bits(1));
+    let cases: [([Binary32; 3], [Binary32; 3], Binary32); 9] = [
+        // 1e8 + 1 − 1e8 is 1 exactly, where the loop's sums lose the 1.
+        ([number(1.0e8), one, number(-1.0e8)], [one; 3], one),
+        // Products past the largest number that cancel: the loop's sum is
+        // an infinity less an infinity.
+        ([number(f32::MAX), number(f32::MAX), one], [number(2.0), number(-2.0), one], one),
+        // A sum past the largest number is an infinity.
+        ([number(f32::MAX), number(f32::MAX), one], [one, one, one], number(f32::INFINITY)),
+        // Products below the smallest subnormal that add up to it, and to
+        // half of it, which rounds to the even +0.
+        ([smallest, smallest, smallest], [number(0.5), number(0.25), number(0.25)], smallest),
+        ([smallest, smallest, number(0.0)], [number(0.25), number(0.25), one], number(0.0)),
+        // Zeros of either sign, and products that cancel exactly: +0.
+        ([number(-0.0), one, number(-0.0)], [one, number(-0.0), one], number(0.0)),
+        (
+            [number(3.0), number(-3.0), number(-0.0)],
+            [number(5.0), number(5.0), number(-0.0)],
+            number(0.0),
+        ),
+        // Infinities of one sign stay; of both, and zero times one, the NaN.
+        (
+            [number(f32::INFINITY), one, number(-2.0)],
+            [one, number(f32::MAX), number(f32::MAX)],
+            number(f32::INFINITY),
+        ),
+        (
+            [number(f32::INFINITY), number(0.0), one],
+            [one, number(f32::INFINITY), one],
+            number(f32::NAN),
+        ),
+    ];
+    for (left, right, expected) in cases {
+        assert_eq!(specification::dot_exact(&left, &right), expected, "{left:?} · {right:?}");
+        let store = library.store_mut();
+        let format = Specified::value((), store);
+        let dot = linear.vector_dot_exact::<24, 8, 3>().apply(&format, store);
+        let dot = dot.apply_to(left, store).apply_to(right, store);
+        assert_agrees(&mut library, &dot);
+    }
+    let infinities = [number(f32::INFINITY), number(f32::NEG_INFINITY)];
+    assert_eq!(specification::dot_exact(&infinities, &[one, one]), number(f32::NAN));
+    let store = library.store_mut();
+    let format = Specified::value((), store);
+    let empty = linear.vector_dot_exact::<24, 8, 0>().apply(&format, store).apply_to([], store);
+    let empty = empty.apply_to([], store);
+    assert_eq!(empty.reference(), Ok(&Floating::ZERO));
+    assert_agrees(&mut library, &empty);
 }
 
 #[test]

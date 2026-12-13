@@ -36,3 +36,68 @@ float_matrix_apply = λformat. _float_matrix_apply (float_add format) (float_mul
 -- binary32 would have twenty-four.
 float_matrix_apply_widened = λnarrow format.
   _float_matrix_apply (float_add format) (float_multiply_widened narrow format)
+
+-- The exactly rounded dot product: Σ wᵢ · xᵢ worked out exactly and
+-- rounded once, by a long accumulator (Kulisch and Miranker). The sum so
+-- far is a state, λz u i n.: z for nothing yet but zeros, u acc E for the
+-- exact sum acc · 2^(E − 2L) of the finite products, acc an accumulator of
+-- the integer family and E the lowest exponent of a product added, i s
+-- for an infinity of sign s, and n for the NaN.
+_float_exact_nothing = λz u i n. z
+_float_exact_sum     = λacc E z u i n. u acc E
+_float_exact_endless = λs z u i n. i s
+_float_exact_nan     = λz u i n. n
+
+-- An infinite product of sign t: the NaN beside one of the other sign.
+_float_exact_infinity = λt state. state (_float_exact_endless t) (λacc E. _float_exact_endless t)
+  (λs. xor s t _float_exact_nan (_float_exact_endless s)) _float_exact_nan
+
+-- An accumulator times 2^d: read back, shifted and written again, which a
+-- dot product does each time a product comes below every one before it.
+_float_exact_lower = λacc d. (λc. accumulator_value acc accumulator_zero
+    (λm. accumulator_add accumulator_zero (integer_from_natural (binary_shift_left m c)))
+    (λm. accumulator_add accumulator_zero (integer_from_negated_natural (binary_shift_left m c))))
+  (binary_to_church d)
+
+-- The finite product of w = (s, e, m), whose times adds m · y to an
+-- accumulator for an integer y with the sign of w already in it, and
+-- x = (t, f, n): m · n · 2^(e + f − 2L). At E it is added as it is; above,
+-- n is shifted up to E first; below, the sum so far is.
+_float_exact_add = λtimes e t f n state. (λF signed. state
+    (_float_exact_sum (times (signed n) accumulator_zero) F)
+    (λacc E. integer_difference F E
+      (_float_exact_sum (times (signed n) acc) E)
+      (λd. _float_exact_sum (times (signed (binary_shift_left n (binary_to_church d))) acc) E)
+      (λd. _float_exact_sum (times (signed n) (_float_exact_lower acc d)) F))
+    (λs. state)
+    state)
+  (binary_add e f) (λy. t (integer_from_negated_natural y) (integer_from_natural y))
+
+-- w made into the step that adds w · x to a state: a finite w has its
+-- significand, with its sign, prepared once as a multiplier.
+_float_exact_step = λw. w
+  (λs x state. x (λt. state) (λt f n. state) (λt. _float_exact_nan) _float_exact_nan)
+  (λs e m. (λtimes. λx state. x (λt. state) (λt f n. _float_exact_add times e t f n state)
+                                (λt. _float_exact_infinity (xor s t) state) _float_exact_nan)
+           (accumulator_multiplier (s (integer_from_negated_natural m) (integer_from_natural m))))
+  (λs x state. x (λt. _float_exact_nan) (λt f n. _float_exact_infinity (xor s t) state)
+                 (λt. _float_exact_infinity (xor s t) state) _float_exact_nan)
+  (λx state. _float_exact_nan)
+
+-- The steps of w taken along x, as far as the shorter goes.
+_float_exact_walk = fix (λself state steps xs.
+  steps state (λstep rest. xs state (λx more. self (step x state) rest more)))
+
+-- The state rounded: +0 for an exact zero, as a sum from +0 has it.
+_float_exact_round = λround offset state. state float_zero
+  (λacc E. (λT. accumulator_value acc float_zero (λm. round false m T) (λm. round true m T))
+           (integer_difference E offset))
+  _float_infinite float_nan
+
+-- float_vector_dot_exact format w x: applied to w once and kept, it has
+-- prepared every entry of w for every vector it is given.
+float_vector_dot_exact = λformat. _float_constants format
+  (λbp emax emax1 offset lead top half walker dropper bounded.
+    (λround w. (λsteps x. _float_exact_round round offset (_float_exact_walk _float_exact_nothing steps x))
+               (map _float_exact_step w))
+    (_float_round bp emax top half))

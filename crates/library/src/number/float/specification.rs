@@ -148,6 +148,58 @@ pub fn multiply<const P: usize, const W: usize>(
     }
 }
 
+/// The dot product worked out exactly and rounded once: `+0` plus the sum
+/// of every `leftᵢ · rightᵢ`, as far as the shorter vector goes. The NaN
+/// if any product is (a NaN, or a zero times an infinity) or if infinite
+/// products of both signs meet; otherwise the infinity of the infinite
+/// products if there are any; otherwise the exact sum of the finite
+/// products rounded, `+0` where it is zero, as a sum from `+0` is.
+#[must_use]
+pub fn dot_exact<const P: usize, const W: usize>(
+    left: &[Floating<P, W>],
+    right: &[Floating<P, W>],
+) -> Floating<P, W> {
+    let mut infinite: Option<bool> = None;
+    let mut finite: Vec<(bool, Natural, i64)> = Vec::new();
+    for (&first, &second) in left.iter().zip(right) {
+        // The class of the exact product, from its factors: a product of
+        // finite numbers is finite however large, and only rounding would
+        // make it an infinity.
+        match (exact_value(first), exact_value(second)) {
+            (Some((a, a_unit)), Some((b, b_unit))) => {
+                let negative = a.is_negative() != b.is_negative();
+                finite.push((negative, a.magnitude() * b.magnitude(), a_unit + b_unit));
+            }
+            _ => match multiply(first, second).parts() {
+                FloatParts::Infinite { negative } => match infinite {
+                    Some(sign) if sign != negative => return Floating::NAN,
+                    _ => infinite = Some(negative),
+                },
+                FloatParts::NotANumber => return Floating::NAN,
+                // A zero times a finite number adds nothing; a factor here
+                // is not finite, so nothing else is.
+                FloatParts::Zero { .. } | FloatParts::Finite { .. } => {}
+            },
+        }
+    }
+    if let Some(negative) = infinite {
+        return Floating::from_parts(FloatParts::Infinite { negative }).unwrap_or(Floating::NAN);
+    }
+    let Some(unit) = finite.iter().map(|&(_, _, unit)| unit).min() else {
+        return Floating::ZERO;
+    };
+    let sum: Integer = finite
+        .into_iter()
+        .map(|(negative, product, from)| {
+            Integer::from_sign_and_magnitude(negative, product << from.abs_diff(unit))
+        })
+        .sum();
+    if sum.is_zero() {
+        return Floating::ZERO;
+    }
+    round(sum.is_negative(), &sum.magnitude(), unit)
+}
+
 /// The quotient. The exact quotient of two finite numbers is no finite
 /// binary fraction in general, so it is cut to an integer quotient `q` of
 /// at least `P + 2` bits and a remainder, and handed to [`round`] as

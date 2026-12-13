@@ -25,6 +25,33 @@
 //! is `float_matrix_apply float32` on the weights widened, which is exact,
 //! and reads every weight in its own eight bits of significand;
 //! `float_vector_dot_widened bfloat16 float32` is one of its rows.
+//!
+//! # The exact dot product
+//!
+//! `float_vector_dot_exact format w x` is another function: the sum of
+//! the products worked out exactly and rounded once,
+//! [`specification::dot_exact`]. It keeps the finite products in a long
+//! accumulator, as U. Kulisch and W. L. Miranker propose ("The arithmetic
+//! of the digital computer: a new approach", SIAM Review 28(1), 1986):
+//! every product of two significands is exact, `m · n · 2^(e + f − 2L)`,
+//! and is added into one accumulator of the integer family
+//! ([`accumulator`](crate::components::integer::accumulator)) at the
+//! lowest exponent met so far, `n` shifted up to it, or the sum so far
+//! shifted down when a product comes below it. The significand of every
+//! entry of `w`, with its sign, is prepared once as a multiplier, so a
+//! product adds its digits straight into the sum: it is neither read back
+//! nor rounded, and there is no rounded sum. The NaN comes of a NaN, of a
+//! zero times an infinity, and of infinite products of both signs; an
+//! infinite product of one sign gives its infinity whatever the finite
+//! ones add up to; and no sum of finite products overflows on the way, as
+//! the loop's may. An exact zero is `+0`, as a sum from `+0` is.
+//!
+//! It differs from the loop by the loop's roundings and the one of its
+//! own: the loop is within `γₙ Σ |wᵢ xᵢ|` of the exact sum, with
+//! `γₙ = n·u / (1 − n·u)` and `u` the unit roundoff, `2^−P` (N. J. Higham,
+//! *Accuracy and Stability of Numerical Algorithms*, second edition,
+//! section 3.1), which is small beside the result except where the
+//! products cancel.
 
 mod laws;
 #[cfg(test)]
@@ -97,5 +124,13 @@ component_group! {
         >
         => curried(|(): (), (): (), matrix: [[Floating<Q, W>; N]; M], vector: [Floating<P, W>; N]| {
             matrix.map(|row| Floating::dot(&row.map(specification::convert::<Q, W, P, W>), &vector))
+        });
+
+    /// The dot product of two vectors worked out exactly and rounded once,
+    /// `+0` for an exact zero.
+    vector_dot_exact[P = 24, W = 8, N = 3] = "float_vector_dot_exact":
+        Function3<FloatFormat<P, W>, Vector<Float<P, W>, N>, Vector<Float<P, W>, N>, Float<P, W>>
+        => ternary(|(): (), left: [Floating<P, W>; N], right: [Floating<P, W>; N]| {
+            specification::dot_exact(&left, &right)
         });
 }
