@@ -8,7 +8,7 @@ use lambda_term::{Node, TermStore};
 use super::read::{row_slots, texture_bands};
 use super::*;
 use crate::StandardLibrary;
-use crate::components::display::pixel::PixelSize;
+use crate::components::display::pixel::{Gradient, PixelSize};
 use crate::testing::FUEL;
 
 fn size(k: u32) -> PixelSize {
@@ -422,4 +422,92 @@ fn in_applicative_order_the_display_is_whole_between_writes() {
         }
     }
     assert_eq!(seen, wholes.len(), "the display was whole before the first {seen} writes only");
+}
+
+/// The table of the default gradient averaged in boxes: for every box side
+/// that divides a cell, the mean of each level and, in parentheses, how far
+/// its lightest box is from its darkest.
+///
+/// Every level is a square of 2 × 2 cells of a display two rows high, and a
+/// cell is the square of `4P` pixels a side from a pixel's selector, four
+/// rows above its own binder: the pitch of the display in both directions.
+fn box_means(picture: &Bitmap, gradient: Gradient, shape: Shape, sides: &[u32]) -> String {
+    let size = gradient.size();
+    let cell = 4 * size.pitch().0;
+    let lit = |column: u32, row: u32| {
+        picture
+            .get(PictureColumn::new(column), PictureRow::new(row))
+            .is_some_and(lambda_diagram::Pixel::is_lit)
+    };
+    // The pixel's own binder: the lowest of the lines that run across it.
+    let first = 8;
+    let across = |row: u32| (first..first + size.side()).all(|column| lit(column, row));
+    let mut binder = (0..picture.dimensions().height.get()).find(|&row| across(row)).unwrap();
+    while across(binder + 2) {
+        binder += 2;
+    }
+    let top = binder - 4;
+    // A point of the picture of the levels side by side, a level a square.
+    let at = |x: u32, y: u32| {
+        let (row, down) = (y / cell, y % cell);
+        let start = 4 * (u64::from(row) * row_slots(size, shape) + 1);
+        lit(u32::try_from(start).unwrap() + x, top + down)
+    };
+    let span = 2 * cell;
+    let mut table = String::new();
+    for &side in sides {
+        table.push_str(&format!("s = {side:3}  "));
+        for level in 0..gradient.levels() {
+            let mut counts = Vec::new();
+            for box_row in 0..span / side {
+                for box_column in 0..span / side {
+                    let count = (0..side)
+                        .flat_map(|dy| (0..side).map(move |dx| (dx, dy)))
+                        .filter(|&(dx, dy)| {
+                            at(level * span + box_column * side + dx, box_row * side + dy)
+                        })
+                        .count();
+                    counts.push(count as f64);
+                }
+            }
+            let area = f64::from(side * side);
+            let mean = counts.iter().sum::<f64>() / counts.len() as f64 / area;
+            let spread = (counts.iter().copied().fold(f64::MIN, f64::max)
+                - counts.iter().copied().fold(f64::MAX, f64::min))
+                / area;
+            table.push_str(&format!(" {mean:.3} ({spread:.3})"));
+        }
+        table.push('\n');
+    }
+    table
+}
+
+#[test]
+fn the_default_gradient_rises_evenly_at_every_box_size() {
+    let gradient = Gradient::DEFAULT;
+    let levels = gradient.levels();
+    let shape = Shape { columns: 2 * levels, rows: 2 };
+    let shades = gradient.shades();
+    let canvas = Canvas::new(
+        shape,
+        (0..shape.pixels())
+            .map(|index| shades[(index % u64::from(shape.columns) / 2) as usize])
+            .collect(),
+    )
+    .unwrap();
+    let mut store = TermStore::new();
+    let term = Display::encode(&canvas, &mut store).term();
+    let picture = draw(&store, term).unwrap();
+    assert_eq!(read(&picture, gradient.size(), shape), Ok(canvas));
+    // Every box side lands on the same means, each level about a twentieth
+    // above the one before, a little less where the pixels' borders dilute
+    // the texture; the spread comes from the boxes that hold a pixel's head
+    // or foot, and shrinks as the boxes grow.
+    let table = box_means(&picture, gradient, shape, &[40, 80, 160, 320]);
+    let pinned = "\
+s =  40   0.116 (0.113) 0.162 (0.130) 0.206 (0.141) 0.253 (0.147) 0.296 (0.159) 0.344 (0.165) 0.389 (0.176) 0.432 (0.193)\n\
+s =  80   0.116 (0.053) 0.162 (0.061) 0.206 (0.068) 0.253 (0.072) 0.296 (0.077) 0.344 (0.082) 0.389 (0.087) 0.432 (0.096)\n\
+s = 160   0.116 (0.023) 0.162 (0.027) 0.206 (0.030) 0.253 (0.032) 0.296 (0.035) 0.344 (0.037) 0.389 (0.039) 0.432 (0.043)\n\
+s = 320   0.116 (0.000) 0.162 (0.003) 0.206 (0.000) 0.253 (0.003) 0.296 (0.000) 0.344 (0.003) 0.389 (0.003) 0.432 (0.000)\n";
+    assert_eq!(table, pinned, "\n{table}");
 }

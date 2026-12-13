@@ -230,3 +230,63 @@ fn every_shade_decodes_from_its_term_and_nothing_else_does() {
         "expected a value of type `Pixel`, found a body of a different form"
     );
 }
+
+#[test]
+fn a_gradient_that_would_not_repeat_across_pixels_is_refused() {
+    assert_eq!(Gradient::new(size(8), 2), Err(GradientError::UnitTooShort { unit: 2 }));
+    assert_eq!(
+        Gradient::new(size(8), 12),
+        Err(GradientError::UnitDoesNotDivide { unit: 12, pitch: 80 })
+    );
+    assert_eq!(Gradient::new(size(8), 10), Ok(Gradient::DEFAULT));
+    assert_eq!(Gradient::DEFAULT.shade(Gradient::DEFAULT.levels()), None);
+}
+
+#[test]
+fn a_gradient_goes_up_in_equal_steps_of_one_texture_a_unit() {
+    for k in 2..=12 {
+        let size = size(k);
+        let pitch = size.pitch().0;
+        for unit in (3..=pitch).filter(|unit| pitch % unit == 0) {
+            let gradient = Gradient::new(size, unit).unwrap();
+            let shades = gradient.shades();
+            assert_eq!(shades.len(), unit as usize - 2, "{gradient}");
+            assert_eq!(shades.first().map(|shade| shade.lined()), Some(0), "{gradient}");
+            for (level, shade) in (0..).zip(&shades) {
+                let texture = shade.texture();
+                assert_eq!(
+                    2 * u64::from(unit) * texture.lit,
+                    u64::from(2 + level) * texture.area,
+                    "{gradient}, level {level}"
+                );
+                let dark = "f".repeat((unit - 3 - level) as usize);
+                let lined = "c".repeat(level as usize);
+                let one = format!("ee{dark}{lined}b");
+                assert_eq!(
+                    shade.to_string(),
+                    one.repeat((pitch / unit) as usize),
+                    "{gradient}, level {level}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_default_gradient_is_drawn_as_its_patterns_say() {
+    let gradient = Gradient::DEFAULT;
+    let size = gradient.size();
+    let mut store = TermStore::new();
+    let mut lit_before = 0;
+    for shade in gradient.shades() {
+        let bitmap = drawn(&mut store, shade);
+        let dimensions = bitmap.dimensions();
+        assert_eq!((dimensions.width.get(), dimensions.height.get()), (size.side(), size.side()));
+        let own = &shade.pattern()[1..];
+        for band in size.texture_bands() {
+            assert_eq!(slots_in_band(&bitmap, band, 0, size.slots().0), own, "{shade}");
+        }
+        assert!(bitmap.lit_pixel_count() > lit_before, "{shade}");
+        lit_before = bitmap.lit_pixel_count();
+    }
+}

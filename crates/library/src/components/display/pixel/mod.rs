@@ -28,7 +28,9 @@
 //! own head, is itself the mark `b e e`, so a field of one shade is one
 //! texture, its marks the same distance apart across a border as inside a
 //! pixel. The [`ladder`](PixelSize::ladder) is every shade whose texture is
-//! even in that way, from [`Shade::empty`] to [`Shade::full`].
+//! even in that way, from [`Shade::empty`] to [`Shade::full`]; a
+//! [`Gradient`] is a few of them in equal steps, along one parameter, and
+//! [`Gradient::DEFAULT`] is the ladder a display is drawn in.
 //!
 //! # Laws
 //!
@@ -62,6 +64,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod gradient;
 mod shade;
 mod size;
 pub(crate) mod term;
@@ -71,6 +74,7 @@ mod tests;
 use lambda_term::analysis::measure;
 use lambda_term::{Importer, Node, TermId, TermStore};
 
+pub use self::gradient::{Gradient, GradientError};
 pub use self::shade::{Density, Shade, ShadeError, Slot};
 pub use self::size::{PixelSize, PixelSizeOutOfRange, Slots};
 use crate::encoding::{DecodeError, Encoding, Found};
