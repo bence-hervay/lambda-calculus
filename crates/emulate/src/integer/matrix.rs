@@ -6,12 +6,70 @@ use crate::model::FloatMatrix;
 
 /// A matrix of integers of at most `bits` bits each, with a multiplier for
 /// every row: output `i` is `rescale(Σ_j w[i][j] · x[j], multiplier[i])`.
+/// The weights take sixteen bits each where they have that few, as a
+/// model's of twelve or fourteen bits do, and thirty-two otherwise.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct IntegerMatrix {
     rows: usize,
     columns: usize,
-    weights: Vec<i32>,
+    weights: Stored,
     multipliers: Vec<Multiplier>,
+}
+
+/// The weights of a matrix, row after row, as they are kept.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Stored {
+    Narrow(Vec<i16>),
+    Wide(Vec<i32>),
+}
+
+/// The weights of an [`IntegerMatrix`], row after row, in the width they
+/// are kept in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MatrixWeights<'a> {
+    /// Weights of at most sixteen bits.
+    Narrow(&'a [i16]),
+    /// Weights of more.
+    Wide(&'a [i32]),
+}
+
+impl MatrixWeights<'_> {
+    /// How many weights there are.
+    #[must_use]
+    pub const fn len(self) -> usize {
+        match self {
+            Self::Narrow(weights) => weights.len(),
+            Self::Wide(weights) => weights.len(),
+        }
+    }
+
+    /// Whether there is no weight.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.len() == 0
+    }
+
+    /// The weight at `index`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is past the last weight.
+    #[must_use]
+    pub fn get(self, index: usize) -> i32 {
+        match self {
+            Self::Narrow(weights) => i32::from(weights[index]),
+            Self::Wide(weights) => weights[index],
+        }
+    }
+
+    /// The bytes the weights take.
+    #[must_use]
+    pub const fn bytes(self) -> usize {
+        match self {
+            Self::Narrow(weights) => size_of_val(weights),
+            Self::Wide(weights) => size_of_val(weights),
+        }
+    }
 }
 
 /// How a float matrix becomes an integer one.
@@ -61,6 +119,12 @@ impl IntegerMatrix {
             weights.extend(scaled.iter().map(|entry| (entry / step).round() as i32));
             multipliers.push(Multiplier::of(step * factor, multiplier_bits));
         }
+        let weights = if bits <= 16 {
+            let narrow = |weight| i16::try_from(weight).expect("a weight of at most sixteen bits");
+            Stored::Narrow(weights.into_iter().map(narrow).collect())
+        } else {
+            Stored::Wide(weights)
+        };
         Self { rows: matrix.rows(), columns: matrix.columns(), weights, multipliers }
     }
 
@@ -78,14 +142,30 @@ impl IntegerMatrix {
 
     /// Every weight, row after row.
     #[must_use]
-    pub fn weights(&self) -> &[i32] {
-        &self.weights
+    pub fn weights(&self) -> MatrixWeights<'_> {
+        match &self.weights {
+            Stored::Narrow(weights) => MatrixWeights::Narrow(weights.as_slice()),
+            Stored::Wide(weights) => MatrixWeights::Wide(weights.as_slice()),
+        }
     }
 
     /// Row `row`'s weights.
     #[must_use]
-    pub fn row(&self, row: usize) -> &[i32] {
-        &self.weights[row * self.columns..(row + 1) * self.columns]
+    pub fn row(&self, row: usize) -> Vec<i32> {
+        let range = row * self.columns..(row + 1) * self.columns;
+        match &self.weights {
+            Stored::Narrow(weights) => {
+                weights[range].iter().map(|&weight| i32::from(weight)).collect()
+            }
+            Stored::Wide(weights) => weights[range].to_vec(),
+        }
+    }
+
+    /// The bytes the matrix keeps on the heap: its weights, two or four
+    /// each, and its multipliers.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.weights().bytes() + size_of::<Multiplier>() * self.multipliers.capacity()
     }
 
     /// Row `row`'s multiplier.
@@ -97,17 +177,20 @@ impl IntegerMatrix {
     /// The weights that are zero.
     #[must_use]
     pub fn zeros(&self) -> usize {
-        self.weights.iter().filter(|&&weight| weight == 0).count()
+        match &self.weights {
+            Stored::Narrow(weights) => weights.iter().filter(|&&weight| weight == 0).count(),
+            Stored::Wide(weights) => weights.iter().filter(|&&weight| weight == 0).count(),
+        }
     }
 
     /// The exact dot product of row `row` with `input`.
     #[must_use]
     pub fn dot(&self, row: usize, input: &[i64]) -> i128 {
-        let mut sum = 0_i128;
-        for (weight, x) in self.row(row).iter().zip(input) {
-            sum += i128::from(*weight) * i128::from(*x);
+        let range = row * self.columns..(row + 1) * self.columns;
+        match &self.weights {
+            Stored::Narrow(weights) => exact_dot(&weights[range], input),
+            Stored::Wide(weights) => exact_dot(&weights[range], input),
         }
-        sum
     }
 
     /// Every row's exact product, `products[i]`, rescaled by the row's
@@ -151,4 +234,9 @@ impl IntegerMatrix {
         }
         Ok(())
     }
+}
+
+/// The exact dot product of `weights` with `input`.
+fn exact_dot<W: Copy + Into<i128>>(weights: &[W], input: &[i64]) -> i128 {
+    weights.iter().zip(input).map(|(&weight, &x)| weight.into() * i128::from(x)).sum()
 }

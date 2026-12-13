@@ -10,8 +10,8 @@ use lambda_library::components::model::llama::{
     self, LayerWeights, ModelWeights, ShapeError, WeightMatrix, WeightsError, Widths,
 };
 
-use super::matrix::IntegerMatrix;
-use super::model::IntegerModel;
+use super::matrix::{IntegerMatrix, MatrixWeights};
+use super::model::{Embedding, IntegerModel};
 
 /// Why an integer model is not a model of the library's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,8 +46,12 @@ fn weight_matrix(matrix: &IntegerMatrix) -> WeightMatrix {
             }
         })
         .collect();
-    WeightMatrix::from_small(matrix.columns(), matrix.weights(), multipliers)
-        .unwrap_or_else(|_| unreachable!("a matrix has rows of one length and a multiplier each"))
+    let columns = matrix.columns();
+    match matrix.weights() {
+        MatrixWeights::Narrow(weights) => WeightMatrix::from_small(columns, weights, multipliers),
+        MatrixWeights::Wide(weights) => WeightMatrix::from_small(columns, weights, multipliers),
+    }
+    .unwrap_or_else(|_| unreachable!("a matrix has rows of one length and a multiplier each"))
 }
 
 impl IntegerModel {
@@ -97,7 +101,11 @@ impl IntegerModel {
             context: sizes.context,
         })
         .map_err(LibraryError::Shape)?;
-        let embedding = llama::EmbeddingTable::from_small(sizes.width, &self.embedding);
+        let embedding = match &self.embedding {
+            Embedding::Narrow(entries) => llama::EmbeddingTable::from_small(sizes.width, entries),
+            Embedding::Wide(entries) => llama::EmbeddingTable::from_small(sizes.width, entries),
+            Embedding::Full(entries) => llama::EmbeddingTable::from_small(sizes.width, entries),
+        };
         let layers = self
             .layers()
             .iter()

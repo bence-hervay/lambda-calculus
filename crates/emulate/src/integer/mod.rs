@@ -90,7 +90,7 @@ pub use self::error::{IntegerError, Quantity};
 pub use self::forward::IntegerForward;
 pub use self::library::LibraryError;
 pub use self::magnitudes::Magnitudes;
-pub use self::matrix::IntegerMatrix;
+pub use self::matrix::{IntegerMatrix, MatrixWeights};
 pub use self::model::{IntegerLayer, IntegerModel};
 pub use self::options::{Fraction, QuantiseOptions};
 pub use self::tables::{GATE_LIMIT, GateTable, PowerTable, rotary_row};

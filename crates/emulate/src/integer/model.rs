@@ -32,7 +32,7 @@ pub struct IntegerModel {
     shape: Shape,
     options: QuantiseOptions,
     /// Every token's row at the residual's fraction.
-    pub(super) embedding: Vec<i64>,
+    pub(super) embedding: Embedding,
     pub(super) layers: Vec<IntegerLayer>,
     /// The classifier with the final gains and `√width` folded in.
     pub(super) classifier: IntegerMatrix,
@@ -127,7 +127,8 @@ impl IntegerModel {
                     Err(IntegerError::TooLarge { quantity: Quantity::Residual })
                 }
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<_, _>>()
+            .map(Embedding::new)?;
         let epsilon = (shape.width() as f64
             * f64::from(constants.norm_epsilon)
             * residual
@@ -192,5 +193,68 @@ impl IntegerModel {
         matrices.fold((0, 0), |(zeros, all), matrix| {
             (zeros + matrix.zeros(), all + matrix.rows() * matrix.columns())
         })
+    }
+
+    /// The bytes its weights and its embedding keep on the heap: two a
+    /// weight of up to sixteen bits, four of more, and the embedding's
+    /// entries in the narrowest of sixteen, thirty-two or sixty-four bits
+    /// that holds them all. The tables are not counted.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        let blocks: usize = self
+            .layers
+            .iter()
+            .flat_map(|layer| {
+                let IntegerLayer { query, key, value, output, gate, up, down } = layer;
+                [query, key, value, output, gate, up, down]
+            })
+            .map(|matrix| size_of::<IntegerMatrix>() + matrix.heap_bytes())
+            .sum();
+        self.embedding.bytes() + blocks + self.classifier.heap_bytes()
+    }
+}
+
+/// Every token's row of the embedding, row after row, in the narrowest of
+/// sixteen, thirty-two or sixty-four bits that holds every entry.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum Embedding {
+    Narrow(Vec<i16>),
+    Wide(Vec<i32>),
+    Full(Vec<i64>),
+}
+
+impl Embedding {
+    /// `entries`, as narrow as they all fit.
+    pub(super) fn new(entries: Vec<i64>) -> Self {
+        if let Ok(narrow) = entries.iter().map(|&entry| i16::try_from(entry)).collect() {
+            return Self::Narrow(narrow);
+        }
+        match entries.iter().map(|&entry| i32::try_from(entry)).collect() {
+            Ok(wide) => Self::Wide(wide),
+            Err(_) => Self::Full(entries),
+        }
+    }
+
+    /// The entries from `start` on written over `row`.
+    pub(super) fn copy_row(&self, start: usize, row: &mut [i64]) {
+        let end = start + row.len();
+        match self {
+            Self::Narrow(entries) => {
+                row.iter_mut().zip(&entries[start..end]).for_each(|(x, &e)| *x = i64::from(e));
+            }
+            Self::Wide(entries) => {
+                row.iter_mut().zip(&entries[start..end]).for_each(|(x, &e)| *x = i64::from(e));
+            }
+            Self::Full(entries) => row.copy_from_slice(&entries[start..end]),
+        }
+    }
+
+    /// The bytes the entries take.
+    pub(super) fn bytes(&self) -> usize {
+        match self {
+            Self::Narrow(entries) => size_of_val(entries.as_slice()),
+            Self::Wide(entries) => size_of_val(entries.as_slice()),
+            Self::Full(entries) => size_of_val(entries.as_slice()),
+        }
     }
 }

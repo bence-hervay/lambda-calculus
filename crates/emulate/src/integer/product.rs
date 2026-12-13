@@ -1,12 +1,14 @@
 //! The exact products of matrices and vectors of the integer pass,
 //! summed as fast as the host sums them.
 
+use super::matrix::MatrixWeights;
+
 /// The rows of a matrix, row after row, every row `columns` long: weights
 /// of a model, or activations a pass has cached.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Rows<'a> {
     /// Quantised weights.
-    Weights(&'a [i32]),
+    Weights(MatrixWeights<'a>),
     /// Activations: keys, or values turned on their side.
     Activations(&'a [i64]),
 }
@@ -25,7 +27,7 @@ impl Rows<'_> {
     #[cfg(test)]
     pub(super) fn get(self, index: usize) -> i64 {
         match self {
-            Self::Weights(entries) => i64::from(entries[index]),
+            Self::Weights(entries) => i64::from(entries.get(index)),
             Self::Activations(entries) => entries[index],
         }
     }
@@ -63,16 +65,12 @@ impl Product<'_> {
             return vec![0; rows];
         }
         match self.rows {
-            Rows::Weights(entries) => match narrow(self.input) {
-                Some((narrowed, block)) => entries
-                    .chunks_exact(self.columns)
-                    .map(|row| blocked_dot(row, &narrowed, block))
-                    .collect(),
-                None => entries
-                    .chunks_exact(self.columns)
-                    .map(|row| wide_dot(row, self.input))
-                    .collect(),
-            },
+            Rows::Weights(MatrixWeights::Narrow(entries)) => {
+                weighted(entries, self.columns, self.input)
+            }
+            Rows::Weights(MatrixWeights::Wide(entries)) => {
+                weighted(entries, self.columns, self.input)
+            }
             Rows::Activations(entries) => {
                 entries.chunks_exact(self.columns).map(|row| wide_dot(row, self.input)).collect()
             }
@@ -83,6 +81,21 @@ impl Product<'_> {
     pub(super) fn native_into(&self, output: &mut Vec<i128>) {
         output.clear();
         output.extend(self.native());
+    }
+}
+
+/// Every row's exact product with `input` of the weights `entries`, rows
+/// of `columns` each.
+fn weighted<W: Copy + Into<i64> + Into<i128>>(
+    entries: &[W],
+    columns: usize,
+    input: &[i64],
+) -> Vec<i128> {
+    match narrow(input) {
+        Some((narrowed, block)) => {
+            entries.chunks_exact(columns).map(|row| blocked_dot(row, &narrowed, block)).collect()
+        }
+        None => entries.chunks_exact(columns).map(|row| wide_dot(row, input)).collect(),
     }
 }
 
@@ -100,12 +113,12 @@ fn narrow(input: &[i64]) -> Option<(Vec<i32>, usize)> {
 
 /// The exact dot product of `row` with `input`, summed in 64 bits a block
 /// of `block` products at a time.
-fn blocked_dot(row: &[i32], input: &[i32], block: usize) -> i128 {
+fn blocked_dot<W: Copy + Into<i64>>(row: &[W], input: &[i32], block: usize) -> i128 {
     row.chunks(block)
         .zip(input.chunks(block))
         .map(|(weights, inputs)| {
             let partial: i64 =
-                weights.iter().zip(inputs).map(|(&w, &x)| i64::from(w) * i64::from(x)).sum();
+                weights.iter().zip(inputs).map(|(&w, &x)| w.into() * i64::from(x)).sum();
             i128::from(partial)
         })
         .sum()

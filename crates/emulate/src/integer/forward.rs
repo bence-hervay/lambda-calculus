@@ -145,7 +145,7 @@ impl<'model> IntegerForward<'model> {
         let rotary = rotary_row(position.0, head_width / 2, model.rotary_base, options.rotary);
         let magnitudes = &mut self.magnitudes;
         let scratch = &mut self.scratch;
-        scratch.stream.copy_from_slice(&model.embedding[token.index() * width..][..width]);
+        model.embedding.copy_row(token.index() * width, &mut scratch.stream);
         magnitudes.note_all(Quantity::Residual, &scratch.stream);
         let positions = self.position + 1;
         let exponent_shift =

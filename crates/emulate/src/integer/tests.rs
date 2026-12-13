@@ -244,14 +244,28 @@ fn a_product_is_exact_whatever_its_sums_are_kept_in() {
         let weights: Vec<i32> =
             (0..3 * columns).map(|_| i32::try_from(draw(weight_bits)).expect("32 bits")).collect();
         let input: Vec<i64> = (0..columns).map(|_| draw(input_bits)).collect();
-        let product = Product { rows: Rows::Weights(&weights), columns, input: &input };
+        let rows = Rows::Weights(MatrixWeights::Wide(&weights));
+        let product = Product { rows, columns, input: &input };
         assert_eq!(product.native(), defined_product(&product), "{columns} × {input_bits}");
+        // The same weights kept in sixteen bits, where they fit.
+        let narrow: Option<Vec<i16>> = weights.iter().map(|&w| i16::try_from(w).ok()).collect();
+        if let Some(narrow) = narrow {
+            let rows = Rows::Weights(MatrixWeights::Narrow(&narrow));
+            let narrowed = Product { rows, columns, input: &input };
+            assert_eq!(narrowed.native(), product.native(), "{columns} × {input_bits}");
+        }
     }
-    // The extremes: every weight and every entry the least of 32 bits.
+    // The extremes: every weight and every entry the least of 32 bits, and
+    // of 16 bits for the weights.
     let weights = vec![i32::MIN; 4 * 1024];
     let input = vec![i64::from(i32::MIN); 1024];
-    let product = Product { rows: Rows::Weights(&weights), columns: 1024, input: &input };
+    let rows = Rows::Weights(MatrixWeights::Wide(&weights));
+    let product = Product { rows, columns: 1024, input: &input };
     assert_eq!(product.native(), vec![1024 * (1_i128 << 62); 4]);
+    let weights = vec![i16::MIN; 4 * 1024];
+    let rows = Rows::Weights(MatrixWeights::Narrow(&weights));
+    let product = Product { rows, columns: 1024, input: &input };
+    assert_eq!(product.native(), vec![1024 * (1_i128 << 46); 4]);
     // Activations, and an empty matrix.
     let activations: Vec<i64> = (0..60).map(|_| draw(50)).collect();
     let input: Vec<i64> = (0..20).map(|_| draw(40)).collect();
@@ -277,7 +291,9 @@ fn the_librarys_llama_computes_what_the_integer_pass_computes() {
         gate: Fraction(5),
         ..QuantiseOptions::DEFAULT
     };
-    for options in [QuantiseOptions::DEFAULT, narrow] {
+    // Weights of twenty bits are kept in thirty-two, the others in sixteen.
+    let wide = QuantiseOptions::DEFAULT.with_widths(20, Fraction(12));
+    for options in [QuantiseOptions::DEFAULT, narrow, wide] {
         let integer = IntegerModel::quantise(&model, options).expect("fits");
         let weights = integer.model_weights().expect("the library takes the model");
         let mut ours = IntegerForward::new(&integer);
@@ -361,4 +377,62 @@ fn a_stream_near_two_to_the_fifteen_needs_a_reciprocal_more_than_twenty_bits_fin
         (small_coarse - small_fine).abs() < 0.1 * small_fine,
         "{small_coarse} against {small_fine}"
     );
+}
+
+#[test]
+fn weights_of_sixteen_bits_or_fewer_take_two_bytes_each_and_wider_ones_four() {
+    let model = random_model(5);
+    for (bits, bytes) in [(2, 2), (12, 2), (16, 2), (17, 4), (31, 4)] {
+        let options = QuantiseOptions::DEFAULT.with_widths(bits, Fraction(12));
+        let integer = IntegerModel::quantise(&model, options).expect("fits");
+        let matrices: Vec<&IntegerMatrix> = integer
+            .layers()
+            .iter()
+            .flat_map(|layer| {
+                [&layer.query, &layer.key, &layer.value, &layer.output].into_iter().chain([
+                    &layer.gate,
+                    &layer.up,
+                    &layer.down,
+                ])
+            })
+            .chain([integer.classifier()])
+            .collect();
+        let (mut weights, mut rows) = (0, 0);
+        for matrix in matrices {
+            let count = matrix.rows() * matrix.columns();
+            assert_eq!(matrix.weights().bytes(), bytes * count, "{bits} bits");
+            assert_eq!(matches!(matrix.weights(), MatrixWeights::Narrow(_)), bytes == 2);
+            let read: Vec<i32> = (0..count).map(|index| matrix.weights().get(index)).collect();
+            let rows_read: Vec<i32> = (0..matrix.rows()).flat_map(|row| matrix.row(row)).collect();
+            assert_eq!(read, rows_read);
+            (weights, rows) = (weights + count, rows + matrix.rows());
+        }
+        // The model keeps its weights at their width, a multiplier a row,
+        // the matrices of its blocks, and its embedding.
+        let multipliers = size_of::<Multiplier>() * rows;
+        let blocks = size_of::<IntegerMatrix>() * 7 * model.shape().layers();
+        let embedding = integer.embedding.bytes();
+        assert_eq!(integer.heap_bytes(), bytes * weights + multipliers + blocks + embedding);
+    }
+}
+
+#[test]
+fn an_embedding_is_kept_in_the_narrowest_width_that_holds_every_entry() {
+    let cases: [(Vec<i64>, usize); 3] = [
+        (vec![1, -32_768, 32_767, 0], 2),
+        (vec![1, -32_769, 0, 2_147_483_647], 4),
+        (vec![1, 0, -(1 << 40), 5], 8),
+    ];
+    for (entries, width) in cases {
+        let embedding = model::Embedding::new(entries.clone());
+        let kind = match &embedding {
+            model::Embedding::Narrow(_) => 2,
+            model::Embedding::Wide(_) => 4,
+            model::Embedding::Full(_) => 8,
+        };
+        assert_eq!(kind, width, "{entries:?}");
+        let mut row = [0; 2];
+        embedding.copy_row(2, &mut row);
+        assert_eq!(row[..], entries[2..]);
+    }
 }
