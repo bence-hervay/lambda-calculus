@@ -167,6 +167,7 @@ frame stretched to fill the picture.*
 
 ```sh
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --tokens 2
+cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --window 64,32 --tokens 64 --write-program stories260K-program.blc
 printf 'Once upon a time' | lambda run --file stories260K-program.blc   # the model, its tokenizer and its loop as one term
 cargo run --release -p lambda-emulate --example llama -- compare SmolLM2-135M reference/SmolLM2-135M
 cargo run --release -p lambda-emulate --example llama -- token SmolLM2-135M --configuration smollm2-135m --prompt 'Once upon a time' --generate 8 --young 524288
