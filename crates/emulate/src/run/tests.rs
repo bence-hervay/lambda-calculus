@@ -64,7 +64,7 @@ fn a_run_steps_and_chooses_as_the_native_pass_and_tells_its_journal_and_ledger_a
         token = chosen;
     }
     assert_eq!(runner.position(), 3);
-    assert_eq!(runner.encode(b"a"), Err(RunError::NoVocabulary));
+    assert_eq!(runner.encode(b"a"), Err(RunError::NoTokenizer));
     let (journal, ledger) = runner.finish();
     let applications: u64 =
         ledger.components().iter().map(|(_, evidence)| evidence.applications).sum();
@@ -85,7 +85,13 @@ fn text_is_encoded_and_decoded_by_the_vocabulary_held_once() {
             .expect("held");
     let policy = ComponentPolicy::new(Rule::Stage(Stage::Compare));
     let forward = ModelForward::new(&weights);
-    let mut runner = Runner::new(&mut library, forward, Some(&held), policy, RunOptions::DEFAULT);
+    let mut runner = Runner::new(
+        &mut library,
+        forward,
+        Some(RunTokenizer::Vocabulary(&held)),
+        policy,
+        RunOptions::DEFAULT,
+    );
     let text = b"abcab";
     let tokens = runner.encode(text).expect("encoded");
     assert_eq!(tokens, specification::encode(&vocabulary, text));
@@ -96,6 +102,72 @@ fn text_is_encoded_and_decoded_by_the_vocabulary_held_once() {
             Argument::Built(held) => assert_eq!(journal.name(held), &name),
             other => panic!("the vocabulary passed as {other:?}"),
         }
+    }
+}
+
+#[test]
+fn text_is_encoded_and_decoded_by_a_whole_tokenizer_held_once() {
+    use lambda_library::components::text::pipeline::{Pipeline, PipelineParts};
+    use lambda_library::components::text::split::SplitStep;
+    use lambda_library::components::text::token::Shortcut;
+    use lambda_reduce::Fuel;
+    use lambda_reduce::MachineOptions;
+
+    use crate::run::journal::{Checked, EntryIndex, HeldTable, Unpacker};
+
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    // The 256 bytes; " t" (256), " th" (257), " the" (258) and the
+    // special token "<|end|>" (259).
+    let mut tokens: Vec<Vec<u8>> = (0..=u8::MAX).map(|byte| vec![byte]).collect();
+    tokens.extend([&b" t"[..], b" th", b" the", b"<|end|>"].map(<[u8]>::to_vec));
+    let byte = |byte: u8| TokenId::new(u32::from(byte));
+    let pipeline = Pipeline::new(PipelineParts {
+        tokens,
+        merges: vec![
+            (byte(b' '), byte(b't')),
+            (TokenId::new(256), byte(b'h')),
+            (TokenId::new(257), byte(b'e')),
+        ],
+        split: vec![SplitStep::Gpt2],
+        special: vec![TokenId::new(259)],
+        shortcut: Shortcut::Never,
+        begin: None,
+    })
+    .expect("a tokenizer");
+    let pipeline = Rc::new(pipeline);
+    let name = HeldName::new("tokenizer");
+    let held =
+        hold_pipeline(&mut library, name.clone(), Rc::clone(&pipeline), NodeLimit::UNLIMITED)
+            .expect("held");
+    let policy = ComponentPolicy::new(Rule::Stage(Stage::Compare));
+    let forward = ModelForward::new(&weights);
+    let tokenizer = Some(RunTokenizer::Pipeline(&held));
+    let mut runner = Runner::new(&mut library, forward, tokenizer, policy, RunOptions::DEFAULT);
+    let text = " the theme<|end|> é";
+    let tokens = runner.encode(text.as_bytes()).expect("encoded");
+    assert_eq!(tokens, pipeline.encode(text));
+    assert_eq!(tokens[..3], [TokenId::new(258), TokenId::new(258), byte(b'm')]);
+    assert_eq!(runner.decode(&tokens).expect("decoded"), text.as_bytes());
+    // Bytes that are no text are refused before anything is applied.
+    let not_text = runner.encode(b" th\xC3(").expect_err("no text");
+    assert_eq!(not_text, RunError::NotText { valid_up_to: 3 });
+    assert_eq!(not_text.to_string(), "the bytes to encode are no UTF-8 text past their first 3");
+    assert_eq!(runner.inputs().len(), 2);
+    let (mut journal, _) = runner.finish();
+    assert_eq!(journal.len(), 2);
+    let mut table = HeldTable::new();
+    table.pipeline(&held, NodeLimit::UNLIMITED);
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    for (index, component) in ["pipeline_encode", "pipeline_decode"].into_iter().enumerate() {
+        let entry = EntryIndex::new(index);
+        assert_eq!(journal.component(journal.entry(entry).component).name, component);
+        match journal.arguments(journal.entry(entry))[0] {
+            Argument::Built(held) => assert_eq!(journal.name(held), &name),
+            other => panic!("the tokenizer passed as {other:?}"),
+        }
+        let checked = unpacker.check(&mut journal, &library, &table, entry, Fuel::UNLIMITED);
+        assert!(matches!(checked, Ok(Checked::Agrees(_))), "{component}: {checked:?}");
     }
 }
 
@@ -115,7 +187,13 @@ fn a_run_made_again_from_its_inputs_with_another_policy_is_the_same_run() {
         .expect("held");
     let native = || ComponentPolicy::new(Rule::Stage(Stage::Native));
     let forward = ModelForward::new(&weights);
-    let mut runner = Runner::new(&mut library, forward, Some(&held), native(), RunOptions::DEFAULT);
+    let mut runner = Runner::new(
+        &mut library,
+        forward,
+        Some(RunTokenizer::Vocabulary(&held)),
+        native(),
+        RunOptions::DEFAULT,
+    );
     let tokens = runner.encode(b"abcab").expect("encoded");
     let mut drawn = IntegerChoice::Drawn { table: &table, state: Natural::from(7_u64) };
     let mut token = TokenId::new(3);
@@ -146,7 +224,13 @@ fn a_run_made_again_from_its_inputs_with_another_policy_is_the_same_run() {
     let policy: ComponentPolicy =
         "native,model_llama_apply=descend,accumulator_dot=compare".parse().expect("a policy");
     let forward = ModelForward::new(&weights);
-    let mut again = Runner::new(&mut library, forward, Some(&held), policy, RunOptions::DEFAULT);
+    let mut again = Runner::new(
+        &mut library,
+        forward,
+        Some(RunTokenizer::Vocabulary(&held)),
+        policy,
+        RunOptions::DEFAULT,
+    );
     again.replay(&inputs, &[&table]).expect("the same run");
     let (second, ledger) = again.finish();
     assert_eq!(second.inputs(), inputs.as_slice());
@@ -164,7 +248,13 @@ fn a_run_made_again_from_its_inputs_with_another_policy_is_the_same_run() {
     // Inputs it cannot make again stop it where they are.
     let replay = |inputs: &[RunInput], tables: &[&HeldSamplingTable], library: &mut _| {
         let forward = ModelForward::new(&weights);
-        let mut runner = Runner::new(library, forward, Some(&held), native(), RunOptions::DEFAULT);
+        let mut runner = Runner::new(
+            library,
+            forward,
+            Some(RunTokenizer::Vocabulary(&held)),
+            native(),
+            RunOptions::DEFAULT,
+        );
         runner.replay(inputs, tables).map_err(|error| (error.input, error.problem))
     };
     let mut changed = inputs.clone();

@@ -6,8 +6,9 @@
 //! float pass on the library's binary32 components: every step of the
 //! model by its `step_with`, the next token of the integer pass chosen by
 //! the library's `model_llama_choose` or `sample_logits`, a text encoded and
-//! decoded by its tokenizer's components, all through one evaluator for
-//! the whole run, so that what it has compiled is compiled once. What
+//! decoded by its tokenizer's components, a vocabulary's or a whole
+//! tokenizer's ([`RunTokenizer`]), all through one evaluator for the
+//! whole run, so that what it has compiled is compiled once. What
 //! each component is computed by is a [`ComponentPolicy`]: a [`Rule`] for
 //! each component named, and one for the rest.
 //!
@@ -28,7 +29,9 @@ use lambda_library::evaluation::{Application, Component, Observer, Output, Passe
 
 pub use self::inputs::{Chosen, ReplayError, ReplayProblem, RunInput};
 pub use self::policy::{ComponentPolicy, Rule, UnknownPolicy, UnknownRule};
-pub use self::runner::{IntegerChoice, Pass, RunError, RunOptions, Runner, hold_vocabulary};
+pub use self::runner::{
+    IntegerChoice, Pass, RunError, RunOptions, RunTokenizer, Runner, hold_pipeline, hold_vocabulary,
+};
 
 /// Two observers of one run, each told of every application: the journal
 /// and the ledger, say.

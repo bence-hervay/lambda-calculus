@@ -56,7 +56,7 @@ use lambda_emulate::llama2c::{
 };
 use lambda_emulate::run::journal::{Checked, EntryIndex, HeldTable, Journal, Sources, Unpacker};
 use lambda_emulate::run::{
-    ComponentPolicy, IntegerChoice, Pass, RunOptions, Runner, hold_vocabulary,
+    ComponentPolicy, IntegerChoice, Pass, RunOptions, RunTokenizer, Runner, hold_vocabulary,
 };
 use lambda_emulate::{Choice, Sampler, TokenId};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
@@ -312,14 +312,14 @@ fn run(request: &Request) -> Result<(), String> {
         Staging::Rules(rules)
     };
     let options = RunOptions::DEFAULT;
+    let tokenizer = Some(RunTokenizer::Vocabulary(&held_vocabulary));
     let text_bytes = request.prompt.as_bytes();
     let mut text = Vec::new();
     let started = Instant::now();
     let (positions, journal, ledger, session) = match request.definition {
         Definition::Integer => {
             let pass = ModelForward::new(&weights);
-            let mut runner =
-                Runner::new(&mut library, pass, Some(&held_vocabulary), policy, options);
+            let mut runner = Runner::new(&mut library, pass, tokenizer, policy, options);
             let prompt = prompt(&mut runner, &vocabulary, text_bytes)?;
             let mut native = IntegerForward::new(&integer);
             let positions = generate(
@@ -341,8 +341,7 @@ fn run(request: &Request) -> Result<(), String> {
         }
         Definition::Float => {
             let pass = FloatComponentForward::new(&held_float);
-            let mut runner =
-                Runner::new(&mut library, pass, Some(&held_vocabulary), policy, options);
+            let mut runner = Runner::new(&mut library, pass, tokenizer, policy, options);
             let prompt = prompt(&mut runner, &vocabulary, text_bytes)?;
             let mut native = FloatForward::new_with(&model, Mathematics::Defined);
             let positions = generate(

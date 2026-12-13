@@ -6,6 +6,7 @@ use std::fmt;
 
 use lambda_library::components::model::llama::components::HeldSamplingTable;
 use lambda_library::components::model::llama::{Gates, ModelWeights, Powers, RescaledRows};
+use lambda_library::components::text::pipeline::{HeldPipeline, pipeline_term};
 use lambda_library::components::text::token::{HeldVocabulary, vocabulary_term};
 use lambda_library::evaluation::{Held, HeldName, HeldTerm, Rows};
 use lambda_library::typed::{Float32, List, Pair, Signed};
@@ -123,6 +124,14 @@ impl<'a> HeldTable<'a> {
     pub fn vocabulary(&mut self, held: &'a HeldVocabulary, limit: NodeLimit) {
         self.built(held, move |vocabulary, store| {
             vocabulary_term(vocabulary, store, limit).map(|term| term.term().term())
+        });
+    }
+
+    /// The whole tokenizer held as `held`, its term built within `limit`
+    /// nodes.
+    pub fn pipeline(&mut self, held: &'a HeldPipeline, limit: NodeLimit) {
+        self.built(held, move |pipeline, store| {
+            pipeline_term(pipeline, store, limit).map(|term| term.term().term())
         });
     }
 

@@ -7,9 +7,8 @@ use std::rc::Rc;
 
 use lambda_library::components::model::llama::components::{Choose, HeldSamplingTable, Sample};
 use lambda_library::components::model::llama::{ForwardError, ModelForward, StepError};
-use lambda_library::components::text::token::{
-    Decode, Encode, HeldVocabulary, TooManyNodes, Vocabulary, hold,
-};
+use lambda_library::components::text::pipeline::{self, HeldPipeline, Pipeline};
+use lambda_library::components::text::token::{self, HeldVocabulary, TooManyNodes, Vocabulary};
 use lambda_library::evaluation::{Evaluator, HeldName, Policy, Staged, StagedError};
 use lambda_library::number::Natural;
 use lambda_library::{Integer, Library};
@@ -34,8 +33,14 @@ pub enum RunError {
     Staged(StagedError),
     /// The journal could not record an application.
     Journal(RecordError),
-    /// The run holds no vocabulary to encode or decode with.
-    NoVocabulary,
+    /// The run holds no tokenizer to encode or decode with.
+    NoTokenizer,
+    /// The bytes to encode are no UTF-8 text, which a whole tokenizer
+    /// takes.
+    NotText {
+        /// The length of their longest prefix that is UTF-8.
+        valid_up_to: usize,
+    },
     /// The pass's scores have no component to choose a token from them.
     NoChoice,
 }
@@ -46,7 +51,11 @@ impl fmt::Display for RunError {
             Self::Forward(error) => error.fmt(formatter),
             Self::Staged(error) => error.fmt(formatter),
             Self::Journal(error) => error.fmt(formatter),
-            Self::NoVocabulary => formatter.write_str("the run holds no vocabulary"),
+            Self::NoTokenizer => formatter.write_str("the run holds no tokenizer"),
+            Self::NotText { valid_up_to } => write!(
+                formatter,
+                "the bytes to encode are no UTF-8 text past their first {valid_up_to}"
+            ),
             Self::NoChoice => {
                 formatter.write_str("the library has no component that chooses from these scores")
             }
@@ -116,7 +125,48 @@ pub fn hold_vocabulary(
     vocabulary: Rc<Vocabulary>,
     limit: NodeLimit,
 ) -> Result<HeldVocabulary, TooManyNodes> {
-    hold(name, vocabulary, library.store_mut(), limit)
+    token::hold(name, vocabulary, library.store_mut(), limit)
+}
+
+/// The tokenizer `pipeline` held as `name` for a run on `library`, its
+/// term built once.
+///
+/// # Errors
+///
+/// Fails, having built nothing, if the term would take more than `limit`
+/// nodes.
+pub fn hold_pipeline(
+    library: &mut Library,
+    name: HeldName,
+    pipeline: Rc<Pipeline>,
+    limit: NodeLimit,
+) -> Result<HeldPipeline, TooManyNodes> {
+    pipeline::hold(name, pipeline, library.store_mut(), limit)
+}
+
+/// What a run encodes text and decodes tokens with, held in its library.
+#[derive(Clone, Copy)]
+pub enum RunTokenizer<'l> {
+    /// A vocabulary alone, applied as `token_encode` to the bytes and as
+    /// `token_decode` to the tokens, the caller framing both: llama2.c's
+    /// tokenizer.
+    Vocabulary(&'l HeldVocabulary),
+    /// A whole tokenizer, its special tokens, its split and its
+    /// vocabulary, applied as `pipeline_encode` to a text and as
+    /// `pipeline_decode` to the tokens: a `tokenizer.json` of Hugging
+    /// Face's.
+    Pipeline(&'l HeldPipeline),
+}
+
+impl fmt::Debug for RunTokenizer<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Vocabulary(held) => {
+                formatter.debug_tuple("Vocabulary").field(held.name()).finish()
+            }
+            Self::Pipeline(held) => formatter.debug_tuple("Pipeline").field(held.name()).finish(),
+        }
+    }
 }
 
 /// A forward pass a run steps through its evaluator: the library's
@@ -230,7 +280,7 @@ impl Pass for FloatComponentForward<'_, '_> {
 pub struct Runner<'l, P, F: Pass> {
     staged: Staged<'l, P, Both<Journal, Ledger>>,
     pass: F,
-    vocabulary: Option<&'l HeldVocabulary>,
+    tokenizer: Option<RunTokenizer<'l>>,
     /// The first application that failed, for the ledger.
     failed: Option<StagedError>,
     /// Every call so far that gave what it was asked for.
@@ -251,11 +301,11 @@ impl<P: Policy, F: Pass> fmt::Debug for Runner<'_, P, F> {
 
 impl<'l, P: Policy, F: Pass> Runner<'l, P, F> {
     /// A run of `pass` on `library` with `policy`, encoding and decoding
-    /// by `vocabulary` if there is one, held in `library`.
+    /// by `tokenizer` if there is one, held in `library`.
     pub fn new(
         library: &'l mut Library,
         pass: F,
-        vocabulary: Option<&'l HeldVocabulary>,
+        tokenizer: Option<RunTokenizer<'l>>,
         policy: P,
         options: RunOptions,
     ) -> Self {
@@ -263,7 +313,7 @@ impl<'l, P: Policy, F: Pass> Runner<'l, P, F> {
         Self {
             staged: Staged::with_observer(library, policy, observers, options.fuel),
             pass,
-            vocabulary,
+            tokenizer,
             failed: None,
             inputs: Vec::new(),
             last_scores: None,
@@ -330,30 +380,46 @@ impl<'l, P: Policy, F: Pass> Runner<'l, P, F> {
         Ok(logits)
     }
 
-    /// The tokens of `bytes`, by the run's vocabulary.
+    /// The tokens of `bytes`, by the run's tokenizer: a text, if it is a
+    /// whole tokenizer.
     ///
     /// # Errors
     ///
-    /// Fails if the run holds no vocabulary, or the application fails or
-    /// cannot be recorded.
+    /// Fails if the run holds no tokenizer, if it holds a whole one and
+    /// the bytes are no UTF-8 text, or if the application fails or cannot
+    /// be recorded.
     pub fn encode(&mut self, bytes: &[u8]) -> Result<Vec<TokenId>, RunError> {
-        let vocabulary = self.vocabulary.ok_or(RunError::NoVocabulary)?;
-        let encoded = self.staged.apply::<Encode>((vocabulary, &bytes.to_vec()));
+        let encoded = match self.tokenizer.ok_or(RunError::NoTokenizer)? {
+            RunTokenizer::Vocabulary(vocabulary) => {
+                self.staged.apply::<token::Encode>((vocabulary, &bytes.to_vec()))
+            }
+            RunTokenizer::Pipeline(pipeline) => {
+                let text = std::str::from_utf8(bytes)
+                    .map_err(|error| RunError::NotText { valid_up_to: error.valid_up_to() })?;
+                self.staged.apply::<pipeline::Encode>((pipeline, &text.to_owned()))
+            }
+        };
         let encoded = self.note(encoded)?;
         self.journal_failure()?;
         self.inputs.push(RunInput::Encode { bytes: bytes.to_vec(), tokens: encoded.clone() });
         Ok(encoded)
     }
 
-    /// The bytes of `tokens`, by the run's vocabulary.
+    /// The bytes of `tokens`, by the run's tokenizer.
     ///
     /// # Errors
     ///
-    /// Fails if the run holds no vocabulary, or the application fails or
+    /// Fails if the run holds no tokenizer, or the application fails or
     /// cannot be recorded.
     pub fn decode(&mut self, tokens: &[TokenId]) -> Result<Vec<u8>, RunError> {
-        let vocabulary = self.vocabulary.ok_or(RunError::NoVocabulary)?;
-        let decoded = self.staged.apply::<Decode>((vocabulary, &tokens.to_vec()));
+        let decoded = match self.tokenizer.ok_or(RunError::NoTokenizer)? {
+            RunTokenizer::Vocabulary(vocabulary) => {
+                self.staged.apply::<token::Decode>((vocabulary, &tokens.to_vec()))
+            }
+            RunTokenizer::Pipeline(pipeline) => {
+                self.staged.apply::<pipeline::Decode>((pipeline, &tokens.to_vec()))
+            }
+        };
         let decoded = self.note(decoded)?;
         self.journal_failure()?;
         self.inputs.push(RunInput::Decode { tokens: tokens.to_vec(), bytes: decoded.clone() });
