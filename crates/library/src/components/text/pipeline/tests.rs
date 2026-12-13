@@ -31,6 +31,7 @@ fn parts() -> PipelineParts {
         split: vec![SplitStep::Digits, SplitStep::Gpt2],
         special: vec![id(260), id(261)],
         shortcut: Shortcut::Never,
+        begin: None,
     }
 }
 
@@ -92,6 +93,24 @@ fn a_special_token_must_be_a_token_with_a_text() {
     let error = Pipeline::new(empty).unwrap_err();
     assert_eq!(error, PipelineError::Special(SpecialTokensError::Empty { token: id(261) }));
     assert_eq!(error.to_string(), "special token 261 has no text");
+}
+
+#[test]
+fn a_token_of_the_beginning_comes_before_every_text_and_must_be_a_token() {
+    let begun =
+        Pipeline::new(PipelineParts { begin: Some(id(261)), ..parts() }).expect("a tokenizer");
+    assert_eq!(begun.begin(), Some(id(261)));
+    assert_eq!(begun.encode(""), [id(261)]);
+    assert_eq!(begun.encode("in<|end|>"), [id(261), id(259), id(260)]);
+    assert_eq!(begun.decode(&begun.encode("in")), Ok(b"<|ein".to_vec()));
+    assert_eq!(Pipeline::new(parts()).expect("a tokenizer").begin(), None);
+
+    let error = Pipeline::new(PipelineParts { begin: Some(id(262)), ..parts() }).unwrap_err();
+    assert_eq!(error, PipelineError::BeginOutOfRange { token: id(262), count: 262 });
+    assert_eq!(
+        error.to_string(),
+        "the token of the beginning 262 is not one of the 262 tokens of the vocabulary"
+    );
 }
 
 #[test]
@@ -175,7 +194,7 @@ mod staged {
 
     use super::{id, parts};
     use crate::StandardLibrary;
-    use crate::components::text::pipeline::Pipeline;
+    use crate::components::text::pipeline::{Pipeline, PipelineParts};
     use crate::components::text::token::TooManyNodes;
     use crate::cost::DEFAULT_NODE_LIMIT;
     use crate::evaluation::{ComponentIdentity, HeldName, Native, Stage, Staged};
@@ -206,6 +225,21 @@ mod staged {
             // A number that is no token decodes to nothing, as the term does.
             let decoded = pipeline.decode_with(&mut staged, &held, &[id(105), id(9_999), id(110)]);
             assert_eq!(decoded, Ok(b"in".to_vec()), "by {stage:?}");
+        }
+    }
+
+    #[test]
+    fn a_staged_run_puts_the_token_of_the_beginning_first() {
+        let begun = PipelineParts { begin: Some(id(261)), ..parts() };
+        let pipeline = Pipeline::new(begun).expect("a tokenizer");
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let name = HeldName::new("the vocabulary");
+        let held = pipeline.hold_vocabulary(name, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
+        let mut staged = Staged::new(&mut library, |_: &ComponentIdentity| Stage::Compare, FUEL);
+        for text in TEXTS {
+            let tokens = pipeline.encode(text);
+            assert_eq!(tokens.first(), Some(&id(261)), "{text:?}");
+            assert_eq!(pipeline.encode_with(&mut staged, &held, text), Ok(tokens), "{text:?}");
         }
     }
 
@@ -257,7 +291,9 @@ mod term {
     use super::super::checks::{TEXTS, parts};
     use super::super::laws::{PROSE, prose};
     use crate::StandardLibrary;
-    use crate::components::text::pipeline::{Decode, Encode, Pipeline, hold, pipeline_term};
+    use crate::components::text::pipeline::{
+        Decode, Encode, Pipeline, PipelineParts, hold, pipeline_term,
+    };
     use crate::components::text::split::SplitStep;
     use crate::components::text::token::{Shortcut, TokenId, TooManyNodes};
     use crate::cost::DEFAULT_NODE_LIMIT;
@@ -317,6 +353,25 @@ mod term {
             }
             let numbers = vec![TokenId::new(105), TokenId::new(9_999), TokenId::new(110)];
             assert_eq!(staged.apply::<Decode>((&held, &numbers)), Ok(b"in".to_vec()), "{stage:?}");
+        }
+    }
+
+    #[test]
+    fn the_term_puts_the_token_of_the_beginning_first() {
+        let both = vec![SplitStep::Digits, SplitStep::Gpt2];
+        let begun =
+            PipelineParts { begin: Some(TokenId::new(261)), ..parts(both, Shortcut::Never) };
+        let pipeline = Rc::new(Pipeline::new(begun).expect("a tokenizer"));
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let name = HeldName::new("begun");
+        let held =
+            hold(name, Rc::clone(&pipeline), library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
+        // Compared: the term is reduced and must give the native tokens.
+        let mut staged = Staged::new(&mut library, |_: &ComponentIdentity| Stage::Compare, FUEL);
+        for text in ["", "in the end<|end|>"] {
+            let tokens = pipeline.encode(text);
+            assert_eq!(tokens.first(), Some(&TokenId::new(261)), "{text:?}");
+            assert_eq!(staged.apply::<Encode>((&held, &text.to_owned())), Ok(tokens), "{text:?}");
         }
     }
 

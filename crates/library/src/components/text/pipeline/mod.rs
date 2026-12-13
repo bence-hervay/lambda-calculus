@@ -23,6 +23,7 @@
 //!     split: vec![SplitStep::Digits, SplitStep::Gpt2],
 //!     special: vec![id(259)],
 //!     shortcut: Shortcut::Never,
+//!     begin: None,
 //! };
 //! let pipeline = Pipeline::new(parts)?;
 //! let tokens = pipeline.encode("in the end<|end|>");

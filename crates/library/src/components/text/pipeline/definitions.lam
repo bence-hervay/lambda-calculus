@@ -1,12 +1,12 @@
 -- A tokenizer as a whole, from text to tokens: the tuple
 --
---     λt. t vocabulary splitter special
+--     λt. t vocabulary splitter special begin
 --
 -- that `pipeline_term` makes natively, of the term of its vocabulary, the
--- term of its splitter, and a trie of byte strings of its special tokens,
+-- term of its splitter, a trie of byte strings of its special tokens,
 -- whose nodes are pairs of the token whose text ends there, if one does,
 -- and a trie from the next byte to the next node, if any text goes on
--- with it.
+-- with it, and the token put before the tokens of every text, if any.
 
 -- The longest special token at the start of `bytes`, from `node` on, and
 -- the bytes after it, as `some (pair token after)`: `found`, the longest
@@ -32,15 +32,17 @@ _pipeline_scan = λspecial. fix (λself bytes. bytes (pair nil nil) (λbyte rest
         (λfound. found (λtoken after.
             pair nil (cons (_pipeline_special_part token) (_pipeline_parts (self after)))))))
 
--- The tokens of a text: its special tokens as they are, and every piece
--- of the text between them encoded on its own.
-pipeline_encode = λtokenizer text. tokenizer (λvocabulary splitter special.
-    _split_flat_map
+-- The tokens of a text: the token of the beginning, if there is one; then
+-- its special tokens as they are, and every piece of the text between
+-- them encoded on its own.
+pipeline_encode = λtokenizer text. tokenizer (λvocabulary splitter special begin.
+    (λtokens. begin tokens (λtoken. cons token tokens))
+    (_split_flat_map
         (λpart. part (λtoken. cons token nil)
             (λbytes. _split_flat_map (token_encode vocabulary) (split_pieces splitter bytes)))
-        (_pipeline_parts (_pipeline_scan special text)))
+        (_pipeline_parts (_pipeline_scan special text))))
 
 -- The bytes of every token, one token after another; none for a number
 -- that is no token.
-pipeline_decode = λtokenizer tokens. tokenizer (λvocabulary splitter special.
+pipeline_decode = λtokenizer tokens. tokenizer (λvocabulary splitter special begin.
     token_decode vocabulary tokens)

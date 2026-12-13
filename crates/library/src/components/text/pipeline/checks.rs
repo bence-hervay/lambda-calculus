@@ -40,11 +40,13 @@ pub(super) fn parts(split: Vec<SplitStep>, shortcut: Shortcut) -> PipelineParts 
         split,
         special: vec![id(260), id(261)],
         shortcut,
+        begin: None,
     }
 }
 
 /// The tokenizers: `SmolLM2`'s split, the split in the other order with
-/// the shortcut, and no split and no special tokens.
+/// the shortcut and a token of the beginning, and no split and no special
+/// tokens.
 fn pipelines() -> [Rc<Pipeline>; 3] {
     let both = vec![SplitStep::Digits, SplitStep::Gpt2];
     let mut bare = parts(Vec::new(), Shortcut::Never);
@@ -52,8 +54,11 @@ fn pipelines() -> [Rc<Pipeline>; 3] {
     [
         Rc::new(Pipeline::new(parts(both, Shortcut::Never)).expect("a tokenizer")),
         Rc::new(
-            Pipeline::new(parts(vec![SplitStep::Gpt2, SplitStep::Digits], Shortcut::WholePiece))
-                .expect("a tokenizer"),
+            Pipeline::new(PipelineParts {
+                begin: Some(id(261)),
+                ..parts(vec![SplitStep::Gpt2, SplitStep::Digits], Shortcut::WholePiece)
+            })
+            .expect("a tokenizer"),
         ),
         Rc::new(Pipeline::new(bare).expect("a tokenizer")),
     ]

@@ -25,6 +25,10 @@ pub struct PipelineParts {
     /// Whether a piece that is a token is that token before any merge:
     /// Hugging Face's `ignore_merges`.
     pub shortcut: Shortcut,
+    /// The token put before the tokens of every text, if any: the template
+    /// of Hugging Face's `TemplateProcessing` whose single sequence is that
+    /// token and then the text, as a model's beginning of text.
+    pub begin: Option<TokenId>,
 }
 
 /// A byte-level BPE tokenizer as a whole: its special tokens, its split
@@ -44,6 +48,7 @@ pub struct Pipeline {
     vocabulary: Rc<Vocabulary>,
     split: Vec<SplitStep>,
     special: SpecialTokens,
+    begin: Option<TokenId>,
 }
 
 impl Pipeline {
@@ -56,13 +61,16 @@ impl Pipeline {
     ///
     /// # Errors
     ///
-    /// Fails if a special token is no token, if the special tokens cannot
-    /// be found in text, and if the tokens and merges do not make a
-    /// vocabulary: two texts with the same bytes, or a merge that
-    /// [`Vocabulary::with_merges`] refuses.
+    /// Fails if a special token or the token of the beginning is no token,
+    /// if the special tokens cannot be found in text, and if the tokens and
+    /// merges do not make a vocabulary: two texts with the same bytes, or a
+    /// merge that [`Vocabulary::with_merges`] refuses.
     pub fn new(parts: PipelineParts) -> Result<Self, PipelineError> {
-        let PipelineParts { tokens, merges, split, special, shortcut } = parts;
+        let PipelineParts { tokens, merges, split, special, shortcut, begin } = parts;
         let count = tokens.len();
+        if let Some(token) = begin.filter(|token| token.index() >= count) {
+            return Err(PipelineError::BeginOutOfRange { token, count });
+        }
         let mut is_special = vec![false; count];
         for &token in &special {
             match is_special.get_mut(token.index()) {
@@ -85,7 +93,7 @@ impl Pipeline {
             )
             .collect();
         let vocabulary = Vocabulary::with_merges(entries, Start::KnownBytes, shortcut, &merges)?;
-        Ok(Self { vocabulary: Rc::new(vocabulary), split, special })
+        Ok(Self { vocabulary: Rc::new(vocabulary), split, special, begin })
     }
 
     /// The vocabulary, whose pairs are the merges.
@@ -106,11 +114,18 @@ impl Pipeline {
         &self.special
     }
 
-    /// The tokens of `text`: its special tokens as they are, and every
-    /// piece of the text between them encoded on its own.
+    /// The token put before the tokens of every text, if any.
+    #[must_use]
+    pub const fn begin(&self) -> Option<TokenId> {
+        self.begin
+    }
+
+    /// The tokens of `text`: the token of the beginning, if there is one;
+    /// then its special tokens as they are, and every piece of the text
+    /// between them encoded on its own.
     #[must_use]
     pub fn encode(&self, text: &str) -> Vec<TokenId> {
-        let mut tokens = Vec::new();
+        let mut tokens: Vec<TokenId> = self.begin.into_iter().collect();
         for segment in self.segments(text) {
             match segment {
                 Segment::Special(token) => tokens.push(token),

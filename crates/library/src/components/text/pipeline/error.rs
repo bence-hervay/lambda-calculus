@@ -19,6 +19,13 @@ pub enum PipelineError {
     },
     /// The special tokens cannot be found in text.
     Special(SpecialTokensError),
+    /// The token of the beginning is not one of the tokens.
+    BeginOutOfRange {
+        /// The token of the beginning.
+        token: TokenId,
+        /// How many tokens there are.
+        count: usize,
+    },
 }
 
 impl fmt::Display for PipelineError {
@@ -30,6 +37,11 @@ impl fmt::Display for PipelineError {
                 "special token {token} is not one of the {count} tokens of the vocabulary"
             ),
             Self::Special(error) => write!(formatter, "{error}"),
+            Self::BeginOutOfRange { token, count } => write!(
+                formatter,
+                "the token of the beginning {token} is not one of the {count} tokens of the \
+                 vocabulary"
+            ),
         }
     }
 }
@@ -39,7 +51,7 @@ impl std::error::Error for PipelineError {
         match self {
             Self::Vocabulary(error) => Some(error),
             Self::Special(error) => Some(error),
-            Self::SpecialOutOfRange { .. } => None,
+            Self::SpecialOutOfRange { .. } | Self::BeginOutOfRange { .. } => None,
         }
     }
 }

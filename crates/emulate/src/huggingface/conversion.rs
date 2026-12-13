@@ -121,6 +121,7 @@ pub fn tokenizer_parts(file: &TokenizerFile) -> Result<PipelineParts, TokenizerC
         split,
         special,
         shortcut: if model.ignore_merges { Shortcut::WholePiece } else { Shortcut::Never },
+        begin: None,
     })
 }
 

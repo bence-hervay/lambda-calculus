@@ -29,8 +29,8 @@ impl Pipeline {
     /// The tokens of `text`, as [`encode`](Self::encode) gives them, with
     /// every piece encoded by an application of [`Encode`] through
     /// `evaluator`, which reduces it, computes it natively or compares the
-    /// two, as its policy says. The special tokens and the pieces are
-    /// found natively.
+    /// two, as its policy says. The token of the beginning, the special
+    /// tokens and the pieces are found natively.
     ///
     /// # Errors
     ///
@@ -48,7 +48,7 @@ impl Pipeline {
         text: &str,
     ) -> Result<Vec<TokenId>, E::Error> {
         self.check_held(vocabulary);
-        let mut tokens = Vec::new();
+        let mut tokens: Vec<TokenId> = self.begin().into_iter().collect();
         for segment in self.segments(text) {
             match segment {
                 Segment::Special(special) => tokens.push(special),

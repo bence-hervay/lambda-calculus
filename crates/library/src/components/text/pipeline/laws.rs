@@ -92,6 +92,7 @@ pub(super) fn prose() -> Pipeline {
         split: vec![SplitStep::Digits, SplitStep::Gpt2],
         special: vec![special],
         shortcut: Shortcut::Never,
+        begin: None,
     };
     Pipeline::new(parts).expect("the merges make a tokenizer")
 }

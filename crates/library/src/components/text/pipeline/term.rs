@@ -1,5 +1,5 @@
-//! A whole tokenizer as a term: its vocabulary, its splitter and its
-//! special tokens.
+//! A whole tokenizer as a term: its vocabulary, its splitter, its special
+//! tokens and the token of its beginning.
 
 use std::rc::Rc;
 
@@ -15,7 +15,8 @@ use crate::typed::{TextTokenizer, Typed};
 impl Pipeline {
     /// An upper bound on the nodes that [`pipeline_term`] adds to a store,
     /// counted without making any: the count of the vocabulary's term,
-    /// which is most of it, the splitter's and the special tokens'.
+    /// which is most of it, the splitter's, the special tokens' and the
+    /// beginning's.
     #[must_use]
     pub fn term_nodes(&self) -> usize {
         let mut count = Count(0);
@@ -26,13 +27,14 @@ impl Pipeline {
 
 /// The term of `pipeline`, which the components of
 /// [`pipeline`](super) read: the tuple `λt. t vocabulary splitter
-/// special` of the term of its vocabulary
+/// special begin` of the term of its vocabulary
 /// ([`vocabulary_term`](crate::components::text::token::vocabulary_term)),
 /// the term of its splitter
 /// ([`split_term`](crate::components::text::split::split_term)) and a
 /// trie of byte strings of its special tokens, whose nodes are pairs of
 /// `some token` or `none` and a trie from the next byte to `some node`,
-/// or `none` for a byte that no special token goes on with. The size is
+/// or `none` for a byte that no special token goes on with; and `some
+/// token` for the token of its beginning, or `none`. The size is
 /// counted first ([`Pipeline::term_nodes`]) and checked against `limit`,
 /// and only then is the term made.
 ///
@@ -69,6 +71,13 @@ fn build<N: Nodes>(pipeline: &Pipeline, nodes: &mut N) -> N::Node {
         shared.made[root]
     };
     let mut data = DataBuilder::new(nodes);
-    let body = data.apply(data.variables[0], &[vocabulary, splitter, special]);
+    let begin = match pipeline.begin() {
+        Some(token) => {
+            let numeral = data.numeral(u64::from(token.get()));
+            data.some(numeral)
+        }
+        None => data.none,
+    };
+    let body = data.apply(data.variables[0], &[vocabulary, splitter, special, begin]);
     data.nodes.abs(body)
 }
