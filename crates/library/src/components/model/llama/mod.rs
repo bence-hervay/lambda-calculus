@@ -57,10 +57,45 @@
 //! [`FractionNumeral`], [`Powers`] and [`Gates`]) and then to the values
 //! of every position. The tables are lists, which each application makes
 //! into a trie as far as its lookups reach.
+//!
+//! # The cache against recomputing
+//!
+//! A step with the cache computes one position and reads the keys and the
+//! values kept from the others; recomputing the same position from the
+//! whole text computes every position again, and makes exactly the
+//! applications of the cached steps up to it, less the scores of the
+//! positions before it. The tables below, measured by
+//! [`RecomputeCosts`], add up those applications at the sizes of two
+//! released models, each part reduced once at its size on inputs drawn
+//! as the model's are. Work adds up across applications, each reduced by
+//! a machine of its own; memory does not, so the peak survivors of a step
+//! are those of its largest application, and the same for the cache and
+//! for recomputing. Until the run is one term, the cache is held natively
+//! between applications and costs the machine nothing there.
+//!
+#![doc = include_str!("recompute.md")]
+//!
+//! A figure marked ≈ adds up positions between those measured, each
+//! estimated in proportion to its distance from them; a product at the
+//! size of `SmolLM2`-135M is reduced on its first rows and its work scaled
+//! by its rows, and its memory is then a lower bound.
+//!
+//! Recomputing costs nearly as many steps with the cache as there are
+//! positions, at both sizes: the products, most of a step, are paid again
+//! at every position, and so is the attention of every position before,
+//! which makes recomputing grow with the square of the position where a
+//! step with the cache grows with the position. At the 256th position
+//! recomputing is about two hundred times the step with the cache. The
+//! peak survivors do not tell the two apart: in a staged run every
+//! application is reduced by a machine of its own, and the largest is a
+//! product either way. What the keys and the values of the positions cost
+//! while a head reads them is a law of the group: the peak survivors of a
+//! head's attention grow in proportion to the positions it reads.
 
 pub mod components;
 mod forward;
 mod laws;
+pub mod recompute;
 mod shape;
 mod tables;
 #[cfg(test)]
@@ -83,6 +118,7 @@ use crate::typed::number::Binary;
 use crate::typed::{Function, Function2, Function3, Function4, List, Pair, Signed, Token};
 
 pub use self::forward::{ForwardError, HeadCache, ModelForward, StepError};
+pub use self::recompute::RecomputeCosts;
 pub use self::shape::{Shape, ShapeError, Size, Sizes};
 pub use self::tables::{GATE_LIMIT, GateTable, PowerTable, RotaryTable};
 pub use self::types::{FractionNumeral, Gates, PlacesNumeral, Powers, RescaledRows, Rescaling};

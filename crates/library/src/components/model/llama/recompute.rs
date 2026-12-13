@@ -1,0 +1,698 @@
+//! What a step costs with the cache of keys and values, against the same
+//! position recomputed from the whole text, at the sizes of stories260K
+//! and of `SmolLM2`-135M: the tables the documentation of the group
+//! includes.
+//!
+//! A step is a straight line of applications. Recomputing position `p`
+//! from the whole text makes the applications of the steps with the cache
+//! at positions 1 to `p`, less the final normalisation and the classifier
+//! at every position before `p`, whose scores nobody reads; a test holds
+//! that identity exactly on a small model. The tables add up its parts:
+//! every part reduced once at its size, on inputs drawn as a released
+//! model's are, and counted as often as a step makes it.
+
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::fmt;
+
+use lambda_reduce::{CollectionPolicy, Fuel, MachineMetrics, MachineOptions};
+
+use super::components::{Apply, Attend, Gated, Normalise, Residual, Rotate};
+use super::shape::{Shape, Sizes};
+use super::tables::{GateTable, PowerTable, RotaryTable};
+use super::weights::{Multiplier, WeightMatrix};
+use super::widths::Widths;
+use crate::StandardLibrary;
+use crate::components::model::draws::{Draws, normalised, quantised};
+use crate::cost::CostError;
+use crate::cost::law::{Pattern, Seed};
+use crate::evaluation::{Arguments, Component, Held, HeldName, Kept, Passed};
+use crate::library::{Library, NormalizeError};
+use crate::number::{Integer, Natural};
+
+/// The positions the tables give.
+pub const POSITIONS: [usize; 4] = [1, 16, 64, 256];
+
+/// The machine every part is reduced on: closed subterms shared, and a
+/// collection whenever the heap has doubled from 64 objects, so that the
+/// memory a part keeps is seen.
+pub const COLLECTING: MachineOptions = MachineOptions {
+    collection: CollectionPolicy { minimum_objects: 64, growth_factor: 2 },
+    ..MachineOptions::DEFAULT
+};
+
+/// The most weights of a product reduced whole. A larger product is
+/// reduced on as many of its first rows as hold this many weights, and its
+/// work scaled by its rows.
+const MEASURED_WEIGHTS: usize = 1 << 15;
+
+/// The bits of a weight and of a row's multiplier, as the emulation
+/// quantises a released model, and the shift of every row.
+const WEIGHT_BITS: u64 = 9;
+const MULTIPLIER_BITS: u64 = 16;
+const SHIFT: u64 = 28;
+
+/// The places of the activations a part receives: ten after a
+/// normalisation, eight for every other.
+const NORMALISED_PLACES: u32 = 10;
+const ACTIVATION_PLACES: u32 = 8;
+
+/// The fuel of one part, far more than the largest needs.
+const FUEL: Fuel = Fuel::steps(1 << 32);
+
+/// A released model whose sizes the tables are drawn at.
+struct Released {
+    name: &'static str,
+    sizes: Sizes,
+    rotary_base: f64,
+}
+
+/// stories260K, as its llama2.c file states it.
+const STORIES260K: Released = Released {
+    name: "stories260K",
+    sizes: Sizes {
+        width: 64,
+        hidden: 172,
+        layers: 5,
+        heads: 8,
+        key_value_heads: 4,
+        vocabulary: 512,
+        context: 512,
+    },
+    rotary_base: 10_000.0,
+};
+
+/// `SmolLM2`-135M, as its configuration states it.
+const SMOLLM2_135M: Released = Released {
+    name: "SmolLM2-135M",
+    sizes: Sizes {
+        width: 576,
+        hidden: 1536,
+        layers: 30,
+        heads: 9,
+        key_value_heads: 3,
+        vocabulary: 49_152,
+        context: 8_192,
+    },
+    rotary_base: 100_000.0,
+};
+
+/// What reducing something cost.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Cost {
+    /// Its beta-steps.
+    pub beta_steps: u64,
+    /// The machine's instructions.
+    pub instructions: u64,
+    /// The most objects that survived one collection, on [`COLLECTING`].
+    pub peak_survivors: usize,
+}
+
+impl Cost {
+    fn of(metrics: &MachineMetrics) -> Self {
+        Self {
+            beta_steps: metrics.beta_steps,
+            instructions: metrics.instructions,
+            peak_survivors: metrics.peak_survivors,
+        }
+    }
+
+    /// `count` such reductions one after another, each by a machine of its
+    /// own: their work adds up, their memory does not.
+    const fn times(self, count: u64) -> Self {
+        Self {
+            beta_steps: self.beta_steps.saturating_mul(count),
+            instructions: self.instructions.saturating_mul(count),
+            peak_survivors: self.peak_survivors,
+        }
+    }
+
+    /// This reduction and then `other`, by machines of their own.
+    fn then(self, other: Self) -> Self {
+        Self {
+            beta_steps: self.beta_steps.saturating_add(other.beta_steps),
+            instructions: self.instructions.saturating_add(other.instructions),
+            peak_survivors: self.peak_survivors.max(other.peak_survivors),
+        }
+    }
+}
+
+/// When a step makes a part's applications.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum When {
+    /// At every position.
+    EveryPosition,
+    /// Once, for the position whose scores are read.
+    Read,
+}
+
+/// The rows of a product that were reduced, when it was not reduced
+/// whole.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Scaled {
+    /// The first rows reduced.
+    pub rows: usize,
+    /// The rows of the product.
+    pub of: usize,
+    /// What reducing those rows cost.
+    pub measured: Cost,
+}
+
+/// One application of a part whose cost is the same at every position.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PartCost {
+    /// The part at its size: `query 64 × 64`.
+    pub part: String,
+    /// How many times a step makes it.
+    pub applications: u64,
+    /// When.
+    pub when: When,
+    /// One application. If only some of its rows were reduced, its work
+    /// is theirs scaled by its rows, and its memory theirs.
+    pub cost: Cost,
+    /// The rows reduced, if not all.
+    pub scaled: Option<Scaled>,
+}
+
+/// One application of a part whose cost changes with the position: the
+/// rotation by the position's angles, and a head's attention over the
+/// positions kept.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PositionalCost {
+    /// The part at its size: `attend, a head of 8`.
+    pub part: String,
+    /// How many times a step makes it.
+    pub applications: u64,
+    /// One application at each of the [`POSITIONS`], in order.
+    pub costs: Vec<Cost>,
+}
+
+impl PositionalCost {
+    /// One application at `position`: measured at the [`POSITIONS`], and
+    /// between two of them in proportion to the distance from each, its
+    /// memory that of the earlier.
+    fn at(&self, position: usize) -> Cost {
+        assert!(position > 0, "positions are counted from one");
+        let measured = POSITIONS.iter().zip(&self.costs);
+        let mut before = (POSITIONS[0], self.costs[0]);
+        for (&next, &cost) in measured {
+            if next == position {
+                return cost;
+            }
+            if next > position {
+                let (start, from) = before;
+                let between = |a: u64, b: u64| {
+                    let (span, along) = ((next - start) as u128, (position - start) as u128);
+                    let a = a as u128;
+                    let b = b as u128;
+                    ((a * (span - along) + b * along + span / 2) / span) as u64
+                };
+                return Cost {
+                    beta_steps: between(from.beta_steps, cost.beta_steps),
+                    instructions: between(from.instructions, cost.instructions),
+                    peak_survivors: from.peak_survivors,
+                };
+            }
+            before = (next, cost);
+        }
+        panic!("position {position} is past the positions measured")
+    }
+}
+
+/// What a step and its recomputation cost at the sizes of one model.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ModelCosts {
+    /// The model whose sizes these are.
+    pub name: &'static str,
+    /// Its sizes.
+    pub sizes: Sizes,
+    /// The parts that cost the same at every position, in the order of a
+    /// step.
+    pub parts: Vec<PartCost>,
+    /// The parts whose cost changes with the position.
+    pub positional: Vec<PositionalCost>,
+}
+
+impl ModelCosts {
+    /// A step at `position`, one of the [`POSITIONS`], with the keys and
+    /// values of the positions before it kept.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `position` is not one of the [`POSITIONS`].
+    #[must_use]
+    pub fn cached(&self, position: usize) -> Cost {
+        let index = POSITIONS.iter().position(|&p| p == position).expect("a position measured");
+        let parts = self.parts.iter().map(|part| part.cost.times(part.applications));
+        let positional =
+            self.positional.iter().map(|part| part.costs[index].times(part.applications));
+        parts.chain(positional).fold(Cost::default(), Cost::then)
+    }
+
+    /// Position `position` recomputed from the whole text: every part of
+    /// every position up to it, and the scores of the last alone. The
+    /// positional parts between the [`POSITIONS`] are estimated as
+    /// [`PositionalCost`] says, so the result is exact only at the first.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `position` is zero or past the last of the
+    /// [`POSITIONS`].
+    #[must_use]
+    pub fn recomputed(&self, position: usize) -> Cost {
+        let count = position as u64;
+        let parts = self.parts.iter().map(|part| match part.when {
+            When::EveryPosition => part.cost.times(part.applications * count),
+            When::Read => part.cost.times(part.applications),
+        });
+        let positional = self
+            .positional
+            .iter()
+            .flat_map(|part| (1..=position).map(move |at| part.at(at).times(part.applications)));
+        parts.chain(positional).fold(Cost::default(), Cost::then)
+    }
+
+    /// Whether a part of the step was scaled from some of its rows.
+    fn scaled(&self) -> bool {
+        self.parts.iter().any(|part| part.scaled.is_some())
+    }
+}
+
+/// What a step with the cache costs against the same position recomputed
+/// from the whole text, at the sizes of stories260K and of `SmolLM2`-135M.
+/// The documentation of the group includes them as tables, and a test
+/// holds the tables to what the library measures.
+#[derive(Clone, PartialEq, Debug)]
+pub struct RecomputeCosts {
+    /// One table a model.
+    pub models: Vec<ModelCosts>,
+}
+
+impl RecomputeCosts {
+    /// Measures every part at the sizes of both models.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a part does not reduce within its fuel or does not fit the
+    /// machine.
+    pub fn standard() -> Result<Self, CostError> {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let models = [STORIES260K, SMOLLM2_135M]
+            .iter()
+            .map(|released| measure(&mut library, released))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { models })
+    }
+}
+
+/// What a part receives, at its size.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Input {
+    /// A matrix of `rows × columns` weights and a vector at `places`.
+    Product { rows: usize, columns: usize, places: u32 },
+    /// A vector of `width` entries to normalise.
+    Normalise { width: usize },
+    /// A vector of `width` entries to turn by the angles of a position.
+    Rotate { width: usize },
+    /// A head's query of `width` entries and the keys and values of the
+    /// positions up to its own.
+    Attend { width: usize },
+    /// Two vectors of `width` entries to add.
+    Residual { width: usize },
+    /// `width` gates and as many up projections.
+    Gated { width: usize },
+}
+
+#[cfg(test)]
+impl Input {
+    /// The component applied.
+    const fn component(self) -> &'static str {
+        match self {
+            Self::Product { .. } => Apply::NAME,
+            Self::Normalise { .. } => Normalise::NAME,
+            Self::Rotate { .. } => Rotate::NAME,
+            Self::Attend { .. } => Attend::NAME,
+            Self::Residual { .. } => Residual::NAME,
+            Self::Gated { .. } => Gated::NAME,
+        }
+    }
+}
+
+/// How often a step makes a part, and when.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Count {
+    /// This many times at every position, at the same cost.
+    EveryPosition(usize),
+    /// This many times at every position, at a cost that changes with it.
+    ByPosition(usize),
+    /// This many times, for the position whose scores are read.
+    Read(usize),
+}
+
+/// The parts of a step of `shape`, in its order: what each is, what it
+/// receives and how often a step makes it.
+fn parts(shape: &Shape) -> Vec<(String, Input, Count)> {
+    let (width, hidden, layers) = (shape.width(), shape.hidden(), shape.layers());
+    let (key_value, vocabulary) = (shape.key_value_width(), shape.vocabulary());
+    let product = |rows, columns, places| Input::Product { rows, columns, places };
+    let (normalised, activation) = (NORMALISED_PLACES, ACTIVATION_PLACES);
+    let (every, by_position, read) = (Count::EveryPosition, Count::ByPosition, Count::Read);
+    vec![
+        (format!("normalise {width}"), Input::Normalise { width }, every(2 * layers)),
+        (format!("query {width} × {width}"), product(width, width, normalised), every(layers)),
+        (
+            format!("key, value {key_value} × {width}"),
+            product(key_value, width, normalised),
+            every(2 * layers),
+        ),
+        (format!("rotate query {width}"), Input::Rotate { width }, by_position(layers)),
+        (
+            format!("rotate key {key_value}"),
+            Input::Rotate { width: key_value },
+            by_position(layers),
+        ),
+        (
+            format!("attend, a head of {}", shape.head_width()),
+            Input::Attend { width: shape.head_width() },
+            by_position(layers * shape.heads()),
+        ),
+        (format!("output {width} × {width}"), product(width, width, activation), every(layers)),
+        (format!("residual {width}"), Input::Residual { width }, every(2 * layers)),
+        (
+            format!("gate, up {hidden} × {width}"),
+            product(hidden, width, normalised),
+            every(2 * layers),
+        ),
+        (format!("gated {hidden}"), Input::Gated { width: hidden }, every(layers)),
+        (format!("down {width} × {hidden}"), product(width, hidden, activation), every(layers)),
+        (format!("final normalise {width}"), Input::Normalise { width }, read(1)),
+        (
+            format!("classifier {vocabulary} × {width}"),
+            product(vocabulary, width, normalised),
+            read(1),
+        ),
+    ]
+}
+
+/// The applications of every component a step of `shape` makes.
+#[cfg(test)]
+pub(super) fn applications(shape: &Shape) -> BTreeMap<&'static str, usize> {
+    let mut counts = BTreeMap::new();
+    for (_, input, count) in parts(shape) {
+        let (Count::EveryPosition(times) | Count::ByPosition(times) | Count::Read(times)) = count;
+        *counts.entry(input.component()).or_default() += times;
+    }
+    counts
+}
+
+/// The tables and the constants every part of a model is drawn with.
+struct Constants {
+    widths: Widths,
+    epsilon: Natural,
+    powers: Held<PowerTable>,
+    gates: Held<GateTable>,
+    rotary: RotaryTable,
+}
+
+/// Every part of a step at the sizes of `released`, reduced.
+fn measure(library: &mut Library, released: &Released) -> Result<ModelCosts, CostError> {
+    let shape = Shape::new(released.sizes).expect("the sizes of a released model");
+    let widths = Widths::DEFAULT;
+    let last = POSITIONS[POSITIONS.len() - 1];
+    let constants = Constants {
+        widths,
+        epsilon: Natural::from(10_u64),
+        powers: Held::new(HeldName::new("powers"), PowerTable::new(widths.exponent, widths.power)),
+        gates: Held::new(HeldName::new("gates"), GateTable::new(widths.gate)),
+        rotary: RotaryTable::new(last, shape.pairs(), released.rotary_base, widths.rotary),
+    };
+    let (mut fixed, mut positional) = (Vec::new(), Vec::new());
+    for (index, (part, input, count)) in parts(&shape).into_iter().enumerate() {
+        let seed = 1_000 * index as u64;
+        match count {
+            Count::EveryPosition(times) | Count::Read(times) => {
+                let (cost, scaled) = reduce_part(library, &constants, input, 1, seed)?;
+                let when =
+                    if matches!(count, Count::Read(_)) { When::Read } else { When::EveryPosition };
+                fixed.push(PartCost { part, applications: times as u64, when, cost, scaled });
+            }
+            Count::ByPosition(times) => {
+                let costs = POSITIONS
+                    .iter()
+                    .map(|&position| {
+                        let (cost, _) = reduce_part(library, &constants, input, position, seed)?;
+                        Ok(cost)
+                    })
+                    .collect::<Result<_, CostError>>()?;
+                positional.push(PositionalCost { part, applications: times as u64, costs });
+            }
+        }
+    }
+    Ok(ModelCosts { name: released.name, sizes: released.sizes, parts: fixed, positional })
+}
+
+/// One application of the part that receives `input` at `position`, on
+/// inputs drawn from `seed`: what it cost, scaled by its rows if only some
+/// were reduced.
+fn reduce_part(
+    library: &mut Library,
+    constants: &Constants,
+    input: Input,
+    position: usize,
+    seed: u64,
+) -> Result<(Cost, Option<Scaled>), CostError> {
+    let Constants { widths, epsilon, powers, gates, rotary } = constants;
+    let vector = |offset: u64, length: usize, places: u32| {
+        normalised(Seed(seed + offset), length as u64, places)
+    };
+    let cost = match input {
+        Input::Product { rows, columns, places } => {
+            let reduced = rows.min((MEASURED_WEIGHTS / columns).max(1));
+            let weights = quantised(Seed(seed), reduced as u64, columns as u64, WEIGHT_BITS);
+            let mut multipliers =
+                Draws::new(Pattern::Random(Seed(seed + 1)), reduced as u64, MULTIPLIER_BITS);
+            let multipliers = multipliers
+                .vector(reduced as u64)
+                .into_iter()
+                .map(|factor| Multiplier { multiplier: factor.magnitude(), shift: SHIFT })
+                .collect();
+            let matrix = WeightMatrix::new(weights, multipliers).expect("a matrix");
+            let matrix = Held::new(HeldName::new("matrix"), matrix);
+            let measured = reduce::<Apply>(library, (&matrix, &vector(2, columns, places)))?;
+            if reduced == rows {
+                return Ok((measured, None));
+            }
+            let scale = |count: u64| {
+                let scaled = u128::from(count) * rows as u128 / reduced as u128;
+                u64::try_from(scaled).unwrap_or(u64::MAX)
+            };
+            let cost = Cost {
+                beta_steps: scale(measured.beta_steps),
+                instructions: scale(measured.instructions),
+                peak_survivors: measured.peak_survivors,
+            };
+            return Ok((cost, Some(Scaled { rows: reduced, of: rows, measured })));
+        }
+        Input::Normalise { width } => {
+            let stream = vector(0, width, ACTIVATION_PLACES);
+            let reciprocal = widths.norm_reciprocal;
+            let places = widths.normalisation_places();
+            reduce::<Normalise>(library, (epsilon, &reciprocal, &places, &stream))?
+        }
+        Input::Rotate { width } => {
+            let row = Held::new(HeldName::new("angles"), rotary.row(position - 1).to_vec());
+            let x = vector(0, width, ACTIVATION_PLACES);
+            reduce::<Rotate>(library, (&widths.rotary, &row, &x))?
+        }
+        Input::Attend { width } => {
+            let query = vector(0, width, ACTIVATION_PLACES);
+            let rows = |offset: u64| {
+                let entries = vector(offset, position * width, ACTIVATION_PLACES);
+                let rows = entries.chunks_exact(width).map(<[Integer]>::to_vec).collect();
+                Kept::with_entries(HeldName::new("kept"), rows)
+            };
+            let (keys, values) = (rows(1), rows(2));
+            let exponent = widths.exponent_places();
+            let fraction = widths.attention_reciprocal_fraction();
+            let attended = widths.attended_places();
+            let arguments = (&exponent, powers, &fraction, &attended, &query, &keys, &values);
+            reduce::<Attend>(library, arguments)?
+        }
+        Input::Residual { width } => {
+            let (stream, added) =
+                (vector(0, width, ACTIVATION_PLACES), vector(1, width, ACTIVATION_PLACES));
+            reduce::<Residual>(library, (&stream, &added))?
+        }
+        Input::Gated { width } => {
+            let (gate, up) =
+                (vector(0, width, ACTIVATION_PLACES), vector(1, width, ACTIVATION_PLACES));
+            reduce::<Gated>(library, (gates, &widths.hidden_places(), &gate, &up))?
+        }
+    };
+    Ok((cost, None))
+}
+
+/// `C` applied to `arguments`, reduced on [`COLLECTING`] as a staged
+/// evaluator reduces it.
+fn reduce<C: Component>(
+    library: &mut Library,
+    arguments: Passed<'_, C>,
+) -> Result<Cost, CostError> {
+    let function = library.lookup(C::NAME).expect("the model family is loaded");
+    let store = library.store_mut();
+    let terms = C::Arguments::encode(&arguments, store);
+    let applied = store.app_many(function, terms);
+    let normal = library.normalize_with(applied, FUEL, COLLECTING).map_err(cost_error)?;
+    Ok(Cost::of(&normal.metrics))
+}
+
+fn cost_error(error: NormalizeError) -> CostError {
+    match error {
+        NormalizeError::OutOfFuel(out_of_fuel) => CostError::OutOfFuel { fuel: out_of_fuel.fuel },
+        NormalizeError::Machine(error) => CostError::Reduce(error.into()),
+    }
+}
+
+/// A part's applications, as the table gives them.
+fn applications_text(applications: u64, when: When) -> String {
+    match when {
+        When::EveryPosition => format!("{applications} a position"),
+        When::Read => format!("{applications} for the scores read"),
+    }
+}
+
+/// The tables in Markdown: for each model, one application of every part,
+/// then the step with the cache against the same position recomputed.
+impl fmt::Display for RecomputeCosts {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, model) in self.models.iter().enumerate() {
+            if index > 0 {
+                writeln!(formatter)?;
+            }
+            write_model(formatter, model)?;
+        }
+        Ok(())
+    }
+}
+
+fn write_model(formatter: &mut fmt::Formatter<'_>, model: &ModelCosts) -> fmt::Result {
+    let sizes = &model.sizes;
+    writeln!(
+        formatter,
+        "At the sizes of {} (width {}, hidden {}, {} blocks of {} heads on {} key-value heads, \
+         {} tokens), one application of each part, on weights of nine bits drawn as the \
+         model's are and activations as its normalisations leave them, on a machine that \
+         collects whenever its heap has doubled from 64 objects:\n",
+        model.name,
+        sizes.width,
+        sizes.hidden,
+        sizes.layers,
+        sizes.heads,
+        sizes.key_value_heads,
+        sizes.vocabulary,
+    )?;
+    writeln!(formatter, "| part | applications | beta-steps | instructions | peak survivors |")?;
+    writeln!(formatter, "|------|-------------:|-----------:|-------------:|---------------:|")?;
+    for part in &model.parts {
+        let applications = applications_text(part.applications, part.when);
+        let Cost { beta_steps, instructions, peak_survivors } = part.cost;
+        match part.scaled {
+            None => writeln!(
+                formatter,
+                "| {} | {applications} | {beta_steps} | {instructions} | {peak_survivors} |",
+                part.part
+            )?,
+            Some(Scaled { rows, of, measured }) => writeln!(
+                formatter,
+                "| {} | {applications} | {beta_steps}, scaled from {} on {rows} of its {of} rows \
+                 | {instructions}, scaled from {} | at least {peak_survivors}, on {rows} rows |",
+                part.part, measured.beta_steps, measured.instructions
+            )?,
+        }
+    }
+    for part in &model.positional {
+        for (position, cost) in POSITIONS.iter().zip(&part.costs) {
+            let applications = applications_text(part.applications, When::EveryPosition);
+            let Cost { beta_steps, instructions, peak_survivors } = *cost;
+            writeln!(
+                formatter,
+                "| {}, at position {position} | {applications} | {beta_steps} | {instructions} \
+                 | {peak_survivors} |",
+                part.part
+            )?;
+        }
+    }
+    let scaled = model.scaled();
+    writeln!(
+        formatter,
+        "\nA step with the cache, and the same position recomputed from the whole text{}:\n",
+        if scaled { " (every figure includes the scaled parts above)" } else { "" }
+    )?;
+    writeln!(
+        formatter,
+        "| position | beta-steps, cached | instructions, cached | peak survivors, cached \
+         | beta-steps, recomputed | instructions, recomputed | peak survivors, recomputed \
+         | recomputed over cached |"
+    )?;
+    writeln!(formatter, "|---------:|------:|------:|------:|------:|------:|------:|------:|")?;
+    for position in POSITIONS {
+        let (cached, recomputed) = (model.cached(position), model.recomputed(position));
+        let estimated = if position == POSITIONS[0] { "" } else { "≈ " };
+        let least = if scaled { "at least " } else { "" };
+        let ratio = recomputed.beta_steps as f64 / cached.beta_steps as f64;
+        writeln!(
+            formatter,
+            "| {position} | {} | {} | {least}{} | {estimated}{} | {estimated}{} | {least}{} \
+             | {estimated}{ratio:.1} |",
+            cached.beta_steps,
+            cached.instructions,
+            cached.peak_survivors,
+            recomputed.beta_steps,
+            recomputed.instructions,
+            recomputed.peak_survivors,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_costs_of_the_cache_and_of_recomputing_are_those_in_the_documentation() {
+        assert_eq!(
+            RecomputeCosts::standard().unwrap().to_string(),
+            include_str!("recompute.md"),
+            "regenerate with `cargo run -p lambda-library --example cost_table llama-cache > \
+             crates/library/src/components/model/llama/recompute.md` and say why the numbers \
+             moved"
+        );
+    }
+
+    #[test]
+    fn a_position_between_two_measured_is_estimated_in_proportion() {
+        let cost =
+            |beta_steps, peak_survivors| Cost { beta_steps, instructions: 0, peak_survivors };
+        let part = PositionalCost {
+            part: "part".into(),
+            applications: 1,
+            costs: vec![cost(10, 1), cost(160, 2), cost(640, 3), cost(2560, 4)],
+        };
+        assert_eq!(part.at(1), cost(10, 1));
+        assert_eq!(part.at(16), cost(160, 2));
+        assert_eq!(part.at(6), cost(60, 1));
+        assert_eq!(part.at(40), cost(400, 2));
+    }
+
+    #[test]
+    #[should_panic(expected = "position 257 is past the positions measured")]
+    fn a_position_past_those_measured_is_refused() {
+        let part = PositionalCost {
+            part: "part".into(),
+            applications: 1,
+            costs: vec![Cost::default(); POSITIONS.len()],
+        };
+        let _ = part.at(257);
+    }
+}

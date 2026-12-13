@@ -6,6 +6,7 @@ use lambda_reduce::MachineOptions;
 use lambda_term::TermId;
 
 use super::Llama;
+use super::recompute::COLLECTING;
 use super::tables::{GateTable, PowerTable, RotaryTable};
 use super::types::{FractionNumeral, Gates, PlacesNumeral, Powers, RescaledRows};
 use super::weights::{Multiplier, WeightMatrix};
@@ -212,6 +213,17 @@ pub(super) fn laws(_llama: &Llama) -> Vec<Law> {
             shape,
         })
     };
+    let survivors = |name: &'static str, build: fn(&mut Library, Input) -> TermId, sizes, shape| {
+        Law::Growth(Growth {
+            name: name.into(),
+            workload: Workload::new(build),
+            patterns: PATTERNS.to_vec(),
+            sizes,
+            unit: Unit::PeakSurvivors,
+            machine: COLLECTING,
+            shape,
+        })
+    };
     vec![
         // 157n²–165n², and 165n²–174n² unshared; the lower terms still
         // count a little at 24.
@@ -281,6 +293,17 @@ pub(super) fn laws(_llama: &Llama) -> Vec<Law> {
             quantised_rescaled_product,
             24..=28,
             Shape::Bounded { degree: 2, leading: 230..=415 },
+        ),
+        // What a head holds while it reads the keys and the values of n
+        // positions, collecting whenever the heap has doubled from 64
+        // objects: 411n–440n, 436n–470n unshared and 404n–443n collecting
+        // as often as possible; still 394n–425n at 128 and 256 positions.
+        survivors(
+            "model_llama_attend (default widths) q keys values (head of 4, n positions of 8 \
+             bits), peak survivors",
+            head_in_context,
+            32..=40,
+            Shape::Bounded { degree: 1, leading: 310..=545 },
         ),
     ]
 }

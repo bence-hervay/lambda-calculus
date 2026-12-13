@@ -40,9 +40,21 @@
 //! cargo run -p lambda-library --example cost_table control-programs \
 //!     > crates/library/src/components/control/costs.md
 //! ```
+//!
+//! What a step of a Llama-style model costs with the cache of keys and
+//! values, against the same position recomputed from the whole text, at
+//! the sizes of two released models, which the documentation of
+//! `lambda_library::components::model::llama` includes and which moves
+//! with the machine and with the arithmetic:
+//!
+//! ```sh
+//! cargo run -p lambda-library --example cost_table llama-cache \
+//!     > crates/library/src/components/model/llama/recompute.md
+//! ```
 
 use lambda_library::StandardLibrary;
 use lambda_library::components::control::ProgramCosts;
+use lambda_library::components::model::llama::RecomputeCosts;
 use lambda_library::components::model::transformer::PassCosts;
 use lambda_library::cost::law::ClosedForms;
 use lambda_library::cost::{CostColumns, CostTable};
@@ -79,12 +91,25 @@ fn main() {
         }
         return;
     }
+    if argument.as_deref() == Some("llama-cache") {
+        match RecomputeCosts::standard() {
+            Ok(costs) => print!("{costs}"),
+            Err(error) => {
+                eprintln!("the steps could not be measured: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let columns = match argument {
         None => CostColumns::Machine,
         Some(name) => match name.parse() {
             Ok(columns) => columns,
             Err(error) => {
-                eprintln!("{error} (or `closed-forms`, `model-parts` or `control-programs`)");
+                eprintln!(
+                    "{error} (or `closed-forms`, `model-parts`, `control-programs` or \
+                     `llama-cache`)"
+                );
                 std::process::exit(2);
             }
         },

@@ -175,6 +175,37 @@ impl<'weights> ModelForward<'weights> {
         evaluator: &mut E,
         token: TokenId,
     ) -> Result<Vec<Integer>, StepError<E::Error>> {
+        let stream = self.advance(evaluator, token)?;
+        match self.scores(evaluator, stream) {
+            Ok(logits) => Ok(logits),
+            Err(error) => {
+                self.position -= 1;
+                self.truncate(self.position);
+                Err(StepError::Evaluation(error))
+            }
+        }
+    }
+
+    /// Computes the next position with `token` at it through `evaluator`,
+    /// keeping its keys and values, without the scores of the position
+    /// after: a position of a text recomputed whole, whose last position
+    /// alone is read.
+    #[cfg(test)]
+    pub(super) fn advance_with<E: Evaluator>(
+        &mut self,
+        evaluator: &mut E,
+        token: TokenId,
+    ) -> Result<(), StepError<E::Error>> {
+        self.advance(evaluator, token).map(drop)
+    }
+
+    /// The blocks at the next position, which they keep the keys and the
+    /// values of: the stream they leave.
+    fn advance<E: Evaluator>(
+        &mut self,
+        evaluator: &mut E,
+        token: TokenId,
+    ) -> Result<Vec<Integer>, StepError<E::Error>> {
         let shape = self.weights.shape();
         if token.index() >= shape.vocabulary() {
             let vocabulary = shape.vocabulary();
@@ -184,10 +215,10 @@ impl<'weights> ModelForward<'weights> {
             let context = shape.context();
             return Err(StepError::Forward(ForwardError::ContextFull { context }));
         }
-        match self.compute(evaluator, token) {
-            Ok(logits) => {
+        match self.blocks(evaluator, token) {
+            Ok(stream) => {
                 self.position += 1;
-                Ok(logits)
+                Ok(stream)
             }
             Err(error) => {
                 self.truncate(self.position);
@@ -204,8 +235,9 @@ impl<'weights> ModelForward<'weights> {
         }
     }
 
-    /// The step at the current position, keeping its keys and values.
-    fn compute<E: Evaluator>(
+    /// The blocks at the current position, keeping its keys and values:
+    /// the stream they leave.
+    fn blocks<E: Evaluator>(
         &mut self,
         evaluator: &mut E,
         token: TokenId,
@@ -269,6 +301,21 @@ impl<'weights> ModelForward<'weights> {
             let down = evaluator.apply::<Apply>((&layer.down, &hidden))?;
             stream = evaluator.apply::<Residual>((&stream, &down))?;
         }
+        Ok(stream)
+    }
+
+    /// Every token's score after `stream`: the final normalisation and the
+    /// classifier.
+    fn scores<E: Evaluator>(
+        &self,
+        evaluator: &mut E,
+        stream: Vec<Integer>,
+    ) -> Result<Vec<Integer>, E::Error> {
+        let weights = self.weights;
+        let widths = weights.widths();
+        let (normalisation, norm_reciprocal) =
+            (widths.normalisation_places(), widths.norm_reciprocal);
+        let epsilon = weights.epsilon();
         let normalised =
             evaluator.apply::<Normalise>((epsilon, &norm_reciprocal, &normalisation, &stream))?;
         evaluator.apply::<Apply>((weights.classifier(), &normalised))
