@@ -18,7 +18,7 @@ recoverable as an actual term.
 | ✅ | **Pictures** | Tromp diagrams of any size, frames and timelapses of whole reductions |
 | ✅ | **Library** | binary, integer, fixed-point and IEEE float arithmetic; lists, matrices, tries; loops and a small imperative language; tokenizers; transformers; Game of Life |
 | ✅ | **stories260K** | every component of a real model's forward pass reduced as a term, every step recoverable |
-| 🚧 | **SmolLM2-135M** | float pass and tokenizer match the reference; matrix products as terms measured on the real model; the whole token next (about 2·10¹⁰ beta-steps, projected) |
+| ✅ | **SmolLM2-135M** | a whole token as terms: every application reduced and checked, none disagreeing; about 1.5·10¹⁰ beta-steps, 12 minutes on one core |
 | ⏸️ | **BitNet b1.58 2B** | float pass and tokenizer match the reference; first components built; resumes after SmolLM2 |
 
 ## How it fits together
@@ -153,12 +153,13 @@ any journal entry rebuilds as a term and reduces on its own.
 | model | native pass | tokenizer | as terms |
 |---|---|---|---|
 | stories260K (llama2.c) | bit for bit with the reference C | ✅ | every application, with journal and replay |
-| SmolLM2-135M | matches the reference's scores | ✅ as a term | matrix products measured on real vectors |
+| SmolLM2-135M | matches the reference's scores | ✅ as a term | a whole token, every application checked |
 | BitNet b1.58 2B | binary64 within 2·10⁻¹³ of the reference | ✅ as a term | rotation, ternary linear map, feed-forward, classifier |
 
 ```sh
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --tokens 2
 cargo run --release -p lambda-emulate --example llama -- compare SmolLM2-135M reference/SmolLM2-135M
+cargo run --release -p lambda-emulate --example llama -- token SmolLM2-135M --configuration smollm2-135m --ids 17921
 cargo run --release -p lambda-emulate --example bitnet -- compare bitnet-b1.58-2B-4T reference/bitnet-b1.58-2B-4T-binary64
 ```
 
