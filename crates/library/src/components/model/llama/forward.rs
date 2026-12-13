@@ -179,15 +179,17 @@ impl<'weights> ModelForward<'weights> {
         evaluator: &mut E,
         token: TokenId,
     ) -> Result<Vec<Integer>, StepError<E::Error>> {
-        let stream = self.advance(evaluator, token)?;
-        match self.scores(evaluator, stream) {
+        let advanced = self.advance(evaluator, token);
+        let scored = advanced.and_then(|stream| match self.scores(evaluator, stream) {
             Ok(logits) => Ok(logits),
             Err(error) => {
                 self.position -= 1;
                 self.truncate(self.position);
                 Err(StepError::Evaluation(error))
             }
-        }
+        });
+        evaluator.finish_step();
+        scored
     }
 
     /// Computes the next position with `token` at it through `evaluator`,
@@ -200,7 +202,9 @@ impl<'weights> ModelForward<'weights> {
         evaluator: &mut E,
         token: TokenId,
     ) -> Result<(), StepError<E::Error>> {
-        self.advance(evaluator, token).map(drop)
+        let advanced = self.advance(evaluator, token).map(drop);
+        evaluator.finish_step();
+        advanced
     }
 
     /// The blocks at the next position, which they keep the keys and the

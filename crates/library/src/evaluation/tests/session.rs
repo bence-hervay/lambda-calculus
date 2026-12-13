@@ -1,0 +1,175 @@
+//! A staged evaluator reducing in one session: what it enters, what it
+//! holds and for how long, and what each application records of it.
+
+use lambda_reduce::Fuel;
+
+use super::super::{
+    Application, Arguments, Component, Evaluator, Held, HeldName, Kept, Observer, Output, Passed,
+    Passing, Passings, SharedValue, Stage, Staged, StagedError, TermCell, native,
+};
+use super::{Apply, Dot, SharedApply, SharedDot, always, integers};
+use crate::StandardLibrary;
+use crate::components::model::llama::{Multiplier, WeightMatrix};
+use crate::library::NormalizeError;
+use crate::number::Natural;
+
+/// Every application finished, in order.
+#[derive(Default)]
+struct Applications(Vec<Application>);
+
+impl Observer for Applications {
+    fn entered<C: Component>(&mut self, _: &Application, _: &Passed<'_, C>) {}
+
+    fn finished<C: Component>(&mut self, application: &Application, _: &Output<C>) {
+        self.0.push(*application);
+    }
+}
+
+/// A matrix of three rows held by name.
+fn held_matrix() -> Held<WeightMatrix> {
+    let multiplier = |m: u64, s: u64| Multiplier { multiplier: Natural::from(m), shift: s };
+    let rows = vec![integers(&[1, 2, -3]), integers(&[0, 4, 5]), integers(&[-6, 0, 7])];
+    let multipliers = vec![multiplier(3, 1), multiplier(1, 0), multiplier(181, 7)];
+    Held::new(HeldName::new("m"), WeightMatrix::new(rows, multipliers).unwrap())
+}
+
+#[test]
+fn a_held_matrix_applied_again_finds_what_its_first_application_forced() {
+    // The first application stands for its term alone, and counts what a
+    // machine made for that term counts; the second shares the matrix's
+    // root, and what the first forced of it, and takes fewer beta-steps.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let matrix = held_matrix();
+    let x = integers(&[5, -6, 7]);
+    let fuel = Fuel::steps(1_000_000);
+    let mut staged =
+        Staged::with_observer(&mut library, always(Stage::Reduce), Applications::default(), fuel);
+    let first = staged.apply::<Apply>((&matrix, &x)).expect("a product");
+    let second = staged.apply::<Apply>((&matrix, &x)).expect("a product");
+    assert_eq!((&first, &second), (&native::<Apply>((&matrix, &x)), &first));
+    let session = *staged.session_metrics();
+    let applications = staged.into_observer().0;
+    let reductions: Vec<_> = applications.iter().filter_map(|done| done.reduction).collect();
+    assert_eq!(reductions.len(), 2);
+    assert!(reductions[1].beta_steps < reductions[0].beta_steps, "{reductions:?}");
+    assert_eq!(session.beta_steps, reductions[0].beta_steps + reductions[1].beta_steps);
+    let function = library.lookup(Apply::NAME).expect("the model family");
+    let store = library.store_mut();
+    let terms = <<Apply as Component>::Arguments as Arguments>::encode(&(&matrix, &x), store);
+    let applied = store.app_many(function, terms);
+    let fresh = library.normalize(applied, fuel).expect("a normal form");
+    assert_eq!(reductions[0].beta_steps, fresh.metrics.beta_steps);
+}
+
+#[test]
+fn an_application_records_which_argument_was_entered_and_which_was_a_held_root() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let matrix = held_matrix();
+    let x = integers(&[5, -6, 7]);
+    let mut staged = Staged::with_observer(
+        &mut library,
+        always(Stage::Compare),
+        Applications::default(),
+        Fuel::steps(1_000_000),
+    );
+    let _ = staged.apply::<Apply>((&matrix, &x)).expect("a product");
+    let _ = staged.apply::<Dot>((&x, &x)).expect("a dot product");
+    let passings: Vec<_> =
+        staged.into_observer().0.iter().map(|done| done.passings.expect("reduced")).collect();
+    assert_eq!(
+        passings,
+        [
+            Passings::new(&[Passing::Root, Passing::Entered]),
+            Passings::new(&[Passing::Entered, Passing::Entered])
+        ]
+    );
+    assert_eq!(passings[0].get(0), Some(Passing::Root));
+    assert_eq!((passings[0].len(), passings[0].get(2)), (2, None));
+}
+
+#[test]
+fn a_native_application_records_no_passings() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let x = integers(&[5, -6, 7]);
+    let mut staged = Staged::with_observer(
+        &mut library,
+        always(Stage::Native),
+        Applications::default(),
+        Fuel::steps(1_000),
+    );
+    let _ = staged.apply::<Dot>((&x, &x)).expect("a dot product");
+    assert_eq!(staged.into_observer().0[0].passings, None);
+}
+
+#[test]
+fn a_value_passed_to_many_applications_is_one_root_until_the_step_is_finished() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let matrix = held_matrix();
+    let x = integers(&[5, -6, 7]);
+    let policy = |component: &super::ComponentIdentity| match component.name {
+        "model_llama_apply" => Stage::Descend,
+        _ => Stage::Reduce,
+    };
+    let mut staged =
+        Staged::with_observer(&mut library, policy, Applications::default(), Fuel::steps(100_000));
+    let product = staged.apply::<SharedApply>((&matrix, &x)).expect("a product");
+    assert_eq!(product, native::<Apply>((&matrix, &x)));
+    // The rows are held for the session; the vector, to the end of the step.
+    assert_eq!(staged.roots_held_for_the_step(), 1);
+    staged.finish_step();
+    assert_eq!(staged.roots_held_for_the_step(), 0);
+    let again = staged.apply::<SharedApply>((&matrix, &x)).expect("a product");
+    assert_eq!((again, staged.roots_held_for_the_step()), (product, 1));
+    let dots: Vec<Passings> = staged
+        .into_observer()
+        .0
+        .iter()
+        .filter(|done| done.component.name == SharedDot::NAME)
+        .map(|done| done.passings.expect("reduced"))
+        .collect();
+    assert_eq!(dots, [Passings::new(&[Passing::Root, Passing::Root]); 6]);
+}
+
+#[test]
+fn a_row_of_a_held_matrix_and_an_entry_kept_are_held_for_the_session() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let matrix = Held::new(HeldName::new("m"), vec![integers(&[1, 2]), integers(&[3, 4])]);
+    let kept = Kept::with_entries(HeldName::new("k"), vec![integers(&[5, 6])]);
+    let mut staged = Staged::with_observer(
+        &mut library,
+        always(Stage::Reduce),
+        Applications::default(),
+        Fuel::steps(100_000),
+    );
+    let product = staged.apply::<SharedDot>((matrix.row(1), kept.entry(0))).expect("a product");
+    assert_eq!(product, integers(&[39])[0]);
+    assert_eq!(staged.roots_held_for_the_step(), 0);
+    let applications = staged.into_observer().0;
+    assert_eq!(applications[0].passings, Some(Passings::new(&[Passing::Root, Passing::Root])));
+}
+
+#[test]
+fn a_run_out_of_fuel_leaves_the_evaluator_able_to_reduce_again() {
+    // Temporary: the evaluator starts a new session, and enters everything
+    // held again, until a session can abandon a paused run.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let matrix = held_matrix();
+    let x = integers(&[5, -6, 7]);
+    let long = integers(&[9_999; 40]);
+    let mut staged = Staged::new(&mut library, always(Stage::Reduce), Fuel::steps(5_000));
+    let _ = staged.apply::<Apply>((&matrix, &x)).expect("a product within the fuel");
+    let error = staged.apply::<Dot>((&long, &long)).expect_err("past the fuel");
+    assert!(
+        matches!(&error, StagedError::Reduction { error, .. }
+            if matches!(**error, NormalizeError::OutOfFuel(_))),
+        "{error}"
+    );
+    let cell = TermCell::new();
+    let shared = SharedValue::new(&x, &cell);
+    assert_eq!(
+        staged.apply::<SharedDot>((shared, shared)).expect("a dot product"),
+        integers(&[110])[0]
+    );
+    let again = staged.apply::<Apply>((&matrix, &x)).expect("a product within the fuel");
+    assert_eq!(again, native::<Apply>((&matrix, &x)));
+}

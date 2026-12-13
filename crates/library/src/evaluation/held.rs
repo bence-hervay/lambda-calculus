@@ -79,6 +79,11 @@ impl<T> Held<T> {
     pub(crate) fn term<M: Encoding<Value = T>>(&self, store: &mut TermStore) -> TermId {
         self.term.term::<M>(&self.value, store)
     }
+
+    /// The cell of the term, and of the root it is entered as.
+    pub(crate) const fn cell(&self) -> &TermCell {
+        &self.term
+    }
 }
 
 impl<T: Rows> Held<T> {

@@ -18,6 +18,11 @@ pub trait Evaluator: Sized {
     /// Fails as the evaluator may: a reduction that runs out of fuel, a
     /// comparison that disagrees.
     fn apply<C: Component>(&mut self, arguments: Passed<'_, C>) -> Result<Output<C>, Self::Error>;
+
+    /// Says that a step of a run is over: what the evaluator held for the
+    /// step alone it may let go. Nothing, unless the evaluator holds
+    /// something.
+    fn finish_step(&mut self) {}
 }
 
 /// The plain evaluator: every application computed by its native

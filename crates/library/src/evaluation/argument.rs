@@ -3,10 +3,12 @@
 
 use std::marker::PhantomData;
 
+use lambda_reduce::SessionError;
 use lambda_term::{TermId, TermStore};
 
+use super::entering::{Entered, Entering};
 use super::held::{Held, HeldTerm, Kept};
-use super::shared::SharedValue;
+use super::shared::{Origin, SharedValue};
 use crate::encoding::Encoding;
 use crate::encoding::list::write_list_of_terms;
 use crate::typed::TermType;
@@ -24,6 +26,17 @@ pub trait Argument: 'static {
     /// The term of the argument: its canonical term, or the term built
     /// for it.
     fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId;
+
+    /// The argument as a root of the session `entering` enters into: its
+    /// term entered for this application, or the root it is held as.
+    ///
+    /// # Errors
+    ///
+    /// Fails where the session's program has no room for the term.
+    fn enter(
+        passed: &Self::Passed<'_>,
+        entering: &mut Entering<'_>,
+    ) -> Result<Entered, SessionError>;
 
     /// Shows the argument to `visitor`.
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor);
@@ -59,6 +72,14 @@ impl<M: Encoding> Argument for M {
         M::encode(passed, store).term()
     }
 
+    fn enter(
+        passed: &Self::Passed<'_>,
+        entering: &mut Entering<'_>,
+    ) -> Result<Entered, SessionError> {
+        let term = M::encode(passed, entering.store).term();
+        entering.transient(term)
+    }
+
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
         visitor.value::<M>(passed);
     }
@@ -73,6 +94,14 @@ impl<M: Encoding> Argument for Owned<M> {
 
     fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId {
         M::encode(passed, store).term()
+    }
+
+    fn enter(
+        passed: &Self::Passed<'_>,
+        entering: &mut Entering<'_>,
+    ) -> Result<Entered, SessionError> {
+        let term = M::encode(passed, entering.store).term();
+        entering.transient(term)
     }
 
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
@@ -92,6 +121,13 @@ impl<M: Encoding> Argument for Constant<M> {
         passed.term::<M>(store)
     }
 
+    fn enter(
+        passed: &Self::Passed<'_>,
+        entering: &mut Entering<'_>,
+    ) -> Result<Entered, SessionError> {
+        entering.held(passed.cell(), true, |store| passed.term::<M>(store))
+    }
+
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
         visitor.held::<M>(passed);
     }
@@ -108,6 +144,14 @@ impl<M: Encoding> Argument for Log<M> {
     fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId {
         let entries = passed.entry_terms::<M>(store);
         write_list_of_terms(&entries, store)
+    }
+
+    fn enter(
+        passed: &Self::Passed<'_>,
+        entering: &mut Entering<'_>,
+    ) -> Result<Entered, SessionError> {
+        let term = Self::encode(passed, entering.store);
+        entering.transient(term)
     }
 
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
@@ -137,6 +181,17 @@ impl<M: Encoding> Argument for Shared<M> {
         passed.term::<M>(store)
     }
 
+    fn enter(
+        passed: &Self::Passed<'_>,
+        entering: &mut Entering<'_>,
+    ) -> Result<Entered, SessionError> {
+        let for_the_session = match passed.origin() {
+            Origin::Row { .. } | Origin::Entry { .. } => true,
+            Origin::Value => false,
+        };
+        entering.held(passed.cell(), for_the_session, |store| passed.term::<M>(store))
+    }
+
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
         visitor.shared::<M>(passed);
     }
@@ -154,6 +209,13 @@ impl<V: 'static, T: TermType + 'static> Argument for Built<V, T> {
         passed.term(store).term()
     }
 
+    fn enter(
+        passed: &Self::Passed<'_>,
+        entering: &mut Entering<'_>,
+    ) -> Result<Entered, SessionError> {
+        entering.held(passed.held().cell(), true, |store| passed.term(store).term())
+    }
+
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
         visitor.built::<V, T>(passed);
     }
@@ -167,6 +229,17 @@ pub trait Arguments: 'static {
     /// The canonical terms of the arguments, in order.
     fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> Vec<TermId>;
 
+    /// The arguments as roots of the session `entering` enters into, in
+    /// order.
+    ///
+    /// # Errors
+    ///
+    /// Fails where the session's program has no room for a term.
+    fn enter(
+        passed: &Self::Passed<'_>,
+        entering: &mut Entering<'_>,
+    ) -> Result<Vec<Entered>, SessionError>;
+
     /// Shows every argument to `visitor`, in order.
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor);
 }
@@ -179,6 +252,13 @@ macro_rules! arguments {
 
             fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> Vec<TermId> {
                 vec![$($argument::encode(&passed.$field, store)),+]
+            }
+
+            fn enter(
+                passed: &Self::Passed<'_>,
+                entering: &mut Entering<'_>,
+            ) -> Result<Vec<Entered>, SessionError> {
+                Ok(vec![$($argument::enter(&passed.$field, entering)?),+])
             }
 
             fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {

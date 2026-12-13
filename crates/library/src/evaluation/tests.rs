@@ -1,3 +1,5 @@
+mod session;
+
 use std::cell::Cell;
 
 use lambda_reduce::Fuel;
@@ -418,45 +420,6 @@ fn a_held_matrix_is_encoded_as_its_value() {
     let terms = <<Apply as Component>::Arguments as Arguments>::encode(&(&held, &x), store);
     assert_eq!(terms[0], RescaledRows::encode(&matrix, store).term());
     assert_eq!(terms.len(), 2);
-}
-
-/// The metrics of every application reduced, in order.
-#[derive(Default)]
-struct Reductions(Vec<lambda_reduce::MachineMetrics>);
-
-impl Observer for Reductions {
-    fn entered<C: Component>(&mut self, _: &Application, _: &Passed<'_, C>) {}
-
-    fn finished<C: Component>(&mut self, application: &Application, _: &Output<C>) {
-        self.0.extend(application.reduction);
-    }
-}
-
-#[test]
-fn a_held_matrix_applied_again_costs_what_a_fresh_machine_counts() {
-    // The second application finds the matrix compiled by the first, and
-    // still counts what a machine made for its term alone counts.
-    let StandardLibrary { mut library, .. } = StandardLibrary::new();
-    let multiplier = |m: u64, s: u64| Multiplier { multiplier: Natural::from(m), shift: s };
-    let rows = vec![integers(&[1, 2, -3]), integers(&[0, 4, 5]), integers(&[-6, 0, 7])];
-    let multipliers = vec![multiplier(3, 1), multiplier(1, 0), multiplier(181, 7)];
-    let matrix = Held::new(HeldName::new("m"), WeightMatrix::new(rows, multipliers).unwrap());
-    let x = integers(&[5, -6, 7]);
-    let fuel = Fuel::steps(1_000_000);
-    let mut staged =
-        Staged::with_observer(&mut library, always(Stage::Reduce), Reductions::default(), fuel);
-    let first = staged.apply::<Apply>((&matrix, &x)).expect("a product");
-    let second = staged.apply::<Apply>((&matrix, &x)).expect("a product");
-    assert_eq!((&first, &second), (&native::<Apply>((&matrix, &x)), &first));
-    let reductions = staged.into_observer().0;
-    assert_eq!(reductions.len(), 2);
-    assert_eq!(reductions[1], reductions[0]);
-    let function = library.lookup(Apply::NAME).expect("the model family");
-    let store = library.store_mut();
-    let terms = <<Apply as Component>::Arguments as Arguments>::encode(&(&matrix, &x), store);
-    let applied = store.app_many(function, terms);
-    let fresh = library.normalize(applied, fuel).expect("a normal form");
-    assert_eq!(reductions[0], fresh.metrics);
 }
 
 thread_local! {

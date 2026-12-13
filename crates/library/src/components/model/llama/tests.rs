@@ -977,7 +977,8 @@ fn recomputing_a_position_makes_the_applications_of_the_cached_steps_less_the_sc
     // The identity the table of the cache against recomputing is built on,
     // exact in every count of every application: recomputing position p
     // from the whole text is the cached steps at 1 to p, less the final
-    // normalisation and the classifier before p.
+    // normalisation and the classifier before p. Each position is reduced
+    // in a session of its own, as each step of the table is.
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = model(three_heads_on_one_cache(), 29);
     let tokens = [3_u32, 1, 4, 1];
@@ -995,16 +996,21 @@ fn recomputing_a_position_makes_the_applications_of_the_cached_steps_less_the_sc
         }
         expected.extend(step);
     }
-    let mut staged =
-        Staged::with_observer(&mut library, reduce_everything, Reductions::default(), FUEL);
     let mut again = ModelForward::new(&weights);
     let (last, text) = tokens.split_last().expect("a text");
+    let mut recomputing = Vec::new();
     for &token in text {
+        let mut staged =
+            Staged::with_observer(&mut library, reduce_everything, Reductions::default(), FUEL);
         again.advance_with(&mut staged, TokenId::new(token)).expect("a position");
+        recomputing.extend(staged.into_observer().0);
     }
+    let mut staged =
+        Staged::with_observer(&mut library, reduce_everything, Reductions::default(), FUEL);
     let recomputed = again.step_with(&mut staged, TokenId::new(*last)).expect("the last position");
+    recomputing.extend(staged.into_observer().0);
     assert_eq!(recomputed, cached);
-    assert_eq!(staged.into_observer().0, expected);
+    assert_eq!(recomputing, expected);
 }
 
 #[test]

@@ -39,6 +39,16 @@
 //! that a row is passed as the subterm of its matrix's term and a journal
 //! names it by the matrix and the row ([`Origin`]).
 //!
+//! A staged evaluator reduces in one [`Session`](lambda_reduce::Session)
+//! of the machine, so that its reductions together stand for one chain of
+//! bindings rather than for terms reduced apart. A held constant, a row of
+//! one and an entry of a kept list are entered once and held as roots for
+//! the session's life, with whatever their reductions forced; a shared
+//! value is entered once and held to the end of the step
+//! ([`Evaluator::finish_step`]); any other value is entered for its
+//! application alone. Each application records which of its arguments
+//! were entered and which were roots held from before ([`Passings`]).
+//!
 //! ```
 //! use lambda_library::evaluation::{
 //!     Component, ComponentIdentity, Evaluator, Passed, Stage, Staged, native,
@@ -71,6 +81,7 @@
 
 mod argument;
 mod component;
+mod entering;
 mod evaluator;
 mod held;
 mod shared;
@@ -82,6 +93,7 @@ pub use self::argument::{
     Argument, ArgumentVisitor, Arguments, Built, Constant, Log, Owned, Shared,
 };
 pub use self::component::{Component, ComponentIdentity, Output, Passed};
+pub use self::entering::{Entered, Entering, Passing, Passings};
 pub use self::evaluator::{Evaluator, Native, native};
 pub use self::held::{Held, HeldName, HeldTerm, Kept, Rows};
 pub use self::shared::{Origin, SharedValue, TermCell};

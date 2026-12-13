@@ -6,6 +6,7 @@ use std::fmt;
 use std::ops::Deref;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use lambda_reduce::RootId;
 use lambda_term::{StoreId, TermId, TermStore};
 
 use super::held::HeldName;
@@ -15,6 +16,11 @@ use crate::encoding::Encoding;
 /// and found again by every later one: what a native definition keeps
 /// beside a value it passes to many applications, and what a [`Held`]
 /// constant keeps for itself and for each of its rows.
+///
+/// In a staged evaluator, which reduces in a [`Session`](lambda_reduce::Session),
+/// it also remembers the root the value was entered as, or made as: for as
+/// long as the session lives if it is a constant, a row or an entry, or
+/// until the end of the step otherwise.
 ///
 /// It remembers one term: the last one built, with the store and the
 /// encoding it was built for. Asked for that store and that encoding, it
@@ -28,7 +34,45 @@ use crate::encoding::Encoding;
 ///
 /// [`Held`]: super::Held
 #[derive(Default)]
-pub struct TermCell(Mutex<Option<BuiltTerm>>);
+pub struct TermCell(Mutex<Remembered>);
+
+/// What a cell remembers: a term, a root, both or neither.
+#[derive(Clone, Copy, Default)]
+struct Remembered {
+    built: Option<BuiltTerm>,
+    root: Option<HeldRoot>,
+}
+
+/// Which session of a staged evaluator a root is of: every session it
+/// starts has a stamp of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct SessionStamp(u64);
+
+impl SessionStamp {
+    /// A stamp no session has had.
+    pub(crate) fn fresh() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+/// How long a root is held.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Keeping {
+    /// For as long as the session lives: a constant, a row of one, an
+    /// entry of a kept list.
+    ForTheSession,
+    /// Until the end of the step it was made in, whose number it carries.
+    ForTheStep(u64),
+}
+
+/// A root of a session, with how long it is held.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct HeldRoot {
+    session: SessionStamp,
+    keeping: Keeping,
+    root: RootId,
+}
 
 /// A term built for a value, with where and how it was built.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -42,7 +86,7 @@ impl TermCell {
     /// A cell with no term yet.
     #[must_use]
     pub const fn new() -> Self {
-        Self(Mutex::new(None))
+        Self(Mutex::new(Remembered { built: None, root: None }))
     }
 
     /// The term of `value` in the encoding `M`, in `store`: the one built
@@ -50,42 +94,61 @@ impl TermCell {
     /// remembered in its place.
     pub(crate) fn term<M: Encoding>(&self, value: &M::Value, store: &mut TermStore) -> TermId {
         let (identity, encoding) = (store.identity(), TypeId::of::<M>());
-        let remembered = *self.built();
+        let remembered = self.remembered().built;
         if let Some(built) =
             remembered.filter(|built| (built.store, built.encoding) == (identity, encoding))
         {
             return built.term;
         }
         let term = M::encode(value, store).term();
-        *self.built() = Some(BuiltTerm { store: identity, encoding, term });
+        self.remembered().built = Some(BuiltTerm { store: identity, encoding, term });
         term
     }
 
     /// Whether a term has been built, in any store.
     #[must_use]
     pub fn is_built(&self) -> bool {
-        self.built().is_some()
+        self.remembered().built.is_some()
+    }
+
+    /// The root the value is held as in the session stamped `session`, if
+    /// it is held there still at step `step`.
+    pub(crate) fn root(&self, session: SessionStamp, step: u64) -> Option<RootId> {
+        let held = self.remembered().root?;
+        let alive = match held.keeping {
+            Keeping::ForTheSession => true,
+            Keeping::ForTheStep(made) => made == step,
+        };
+        (held.session == session && alive).then_some(held.root)
+    }
+
+    /// Remembers `root` of the session stamped `session`, held as
+    /// `keeping` says, in place of any root before.
+    pub(crate) fn hold(&self, session: SessionStamp, keeping: Keeping, root: RootId) {
+        self.remembered().root = Some(HeldRoot { session, keeping, root });
     }
 
     /// What the cell remembers. Nothing panics while holding it, so a
-    /// poisoned lock still holds a term built whole, or none.
-    fn built(&self) -> MutexGuard<'_, Option<BuiltTerm>> {
+    /// poisoned lock still holds what was written whole.
+    fn remembered(&self) -> MutexGuard<'_, Remembered> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl Clone for TermCell {
     fn clone(&self) -> Self {
-        Self(Mutex::new(*self.built()))
+        Self(Mutex::new(*self.remembered()))
     }
 }
 
 impl fmt::Debug for TermCell {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self.built() {
-            Some(built) => write!(formatter, "TermCell({:?})", built.term),
-            None => formatter.write_str("TermCell(not built)"),
-        }
+        let remembered = *self.remembered();
+        formatter
+            .debug_struct("TermCell")
+            .field("term", &remembered.built.map(|built| built.term))
+            .field("root", &remembered.root.map(|held| held.root))
+            .finish()
     }
 }
 
@@ -149,6 +212,11 @@ impl<'a, V> SharedValue<'a, V> {
     /// Its term in the encoding `M`, in `store`, built at most once there.
     pub(crate) fn term<M: Encoding<Value = V>>(&self, store: &mut TermStore) -> TermId {
         self.cell.term::<M>(self.value, store)
+    }
+
+    /// The cell of its term.
+    pub(crate) const fn cell(&self) -> &'a TermCell {
+        self.cell
     }
 }
 

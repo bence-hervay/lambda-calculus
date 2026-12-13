@@ -4,13 +4,18 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, Normalizer, Outcome, ReadBackLimit};
+use lambda_reduce::{
+    Fuel, MachineError, MachineMetrics, MachineOptions, Outcome, ReadBackLimit, RootId, Session,
+    SessionError,
+};
 use lambda_term::option::named_option;
 use lambda_term::{TermId, term_digest};
 
 use super::argument::Arguments;
 use super::component::{Component, ComponentIdentity, Output, Passed};
+use super::entering::{Entering, Passing, Passings};
 use super::evaluator::{Evaluator, native};
+use super::shared::SessionStamp;
 use crate::encoding::{DecodeError, Encoding};
 use crate::library::{Library, NormalizeError, OutOfFuel};
 
@@ -87,6 +92,9 @@ pub struct Application {
     pub descents: Descents,
     /// What reducing it cost, if it was reduced.
     pub reduction: Option<MachineMetrics>,
+    /// How each argument reached the reduction, if it was reduced: which
+    /// chain of bindings the reduction stands for.
+    pub passings: Option<Passings>,
 }
 
 /// Is told of every application a staged evaluator makes: a journal.
@@ -163,23 +171,44 @@ impl std::error::Error for StagedError {}
 /// for each reduction. It keeps the term and the identity of every
 /// component it has met.
 ///
-/// It reduces every application with one [`Normalizer`] for its life, on
-/// the library's store, so that an application compiles only the
-/// subterms no application before it had: a matrix or a vocabulary held
-/// by name is compiled at its first application and found at every later
-/// one. Each reduction still starts from an empty heap and gives the
-/// normal form and the metrics a fresh machine gives. The normalizer keeps
-/// alive, until the evaluator is dropped, the program of every term it has
-/// reduced in that store, at most two instructions a node of the store,
-/// and as much memory as its largest reduction needed.
+/// It reduces in one [`Session`] of the machine, which stands for the
+/// chain of bindings of everything it has entered and applied: every
+/// reduction is the root of a component's term applied to the roots of its
+/// arguments. A component's term, a constant held by name, a row of one
+/// and an entry of a kept list are entered once and held for the
+/// session's life, with what their runs forced: a matrix is compiled once,
+/// and a definition applied to a constant is prepared once however many
+/// applications follow. A value passed to many applications is entered
+/// once and held to the end of the step; any other value is entered for
+/// its application alone, and let go with it. Every application records,
+/// in [`Application::passings`], which argument was entered and which was
+/// a root held from before.
+///
+/// The session keeps alive, until the evaluator is dropped, a store of
+/// every term entered and every normal form read back, the program of
+/// every distinct subterm entered, and one entry for every root made,
+/// released or not, which nothing compacts yet. What only released roots
+/// held is reclaimed at its next collection.
 pub struct Staged<'l, P, O = ()> {
     library: &'l mut Library,
     policy: P,
     observer: O,
     fuel: Fuel,
-    normalizer: Normalizer,
-    components: HashMap<&'static str, (TermId, ComponentIdentity)>,
+    session: Session,
+    stamp: SessionStamp,
+    step: u64,
+    /// Roots held to the end of the step.
+    stepped: Vec<RootId>,
+    components: HashMap<&'static str, Known>,
     descents: Descents,
+}
+
+/// A component met: its term, its identity, and its root in the session.
+#[derive(Clone, Copy)]
+struct Known {
+    term: TermId,
+    identity: ComponentIdentity,
+    root: Option<RootId>,
 }
 
 impl<'l, P: Policy> Staged<'l, P> {
@@ -198,7 +227,10 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             policy,
             observer,
             fuel,
-            normalizer: Normalizer::new(MachineOptions::DEFAULT),
+            session: Session::new(MachineOptions::DEFAULT),
+            stamp: SessionStamp::fresh(),
+            step: 0,
+            stepped: Vec::new(),
             components: HashMap::new(),
             descents: Descents::NONE,
         }
@@ -214,65 +246,202 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         self.observer
     }
 
+    /// What every reduction in the session has cost.
+    pub fn session_metrics(&self) -> &MachineMetrics {
+        self.session.metrics()
+    }
+
+    /// How many roots are held to the end of the step.
+    #[cfg(test)]
+    pub(crate) fn roots_held_for_the_step(&self) -> usize {
+        self.stepped.len()
+    }
+
     /// The term and the identity of `C`.
-    fn component<C: Component>(&mut self) -> Result<(TermId, ComponentIdentity), StagedError> {
+    fn component<C: Component>(&mut self) -> Result<Known, StagedError> {
         if let Some(&found) = self.components.get(C::NAME) {
             return Ok(found);
         }
         let term = self.library.lookup(C::NAME).ok_or(StagedError::Undefined { name: C::NAME })?;
         let identity =
             ComponentIdentity { name: C::NAME, digest: term_digest(self.library.store(), term) };
-        self.components.insert(C::NAME, (term, identity));
-        Ok((term, identity))
+        let known = Known { term, identity, root: None };
+        self.components.insert(C::NAME, known);
+        Ok(known)
     }
 
-    /// `C` applied to `arguments` by reducing its term.
+    /// The root of `known`'s term in the session, entered the first time.
+    fn component_root(&mut self, known: Known) -> Result<RootId, SessionError> {
+        if let Some(root) = known.root {
+            return Ok(root);
+        }
+        let root = self.session.enter(self.library.store(), known.term)?;
+        self.components.insert(known.identity.name, Known { root: Some(root), ..known });
+        Ok(root)
+    }
+
+    /// `C` applied to `arguments` by reducing its term in the session.
     fn reduce<C: Component>(
         &mut self,
-        term: TermId,
-        component: ComponentIdentity,
+        known: Known,
         arguments: &Passed<'_, C>,
-    ) -> Result<(Output<C>, MachineMetrics), StagedError> {
-        let store = self.library.store_mut();
-        let terms = C::Arguments::encode(arguments, store);
-        let applied = store.app_many(term, terms);
-        let failed = |error| StagedError::Reduction { component, error: Box::new(error) };
-        let reduction = self
-            .normalizer
-            .normalize(store, applied, self.fuel, ReadBackLimit::UNLIMITED)
-            .map_err(|error| failed(NormalizeError::Machine(error)))?;
-        let normal = match reduction.outcome {
-            Outcome::Finished(normal) => normal,
-            Outcome::OutOfFuel(_) => {
-                return Err(failed(NormalizeError::OutOfFuel(OutOfFuel { fuel: self.fuel })));
+    ) -> Result<(Output<C>, MachineMetrics, Passings), StagedError> {
+        let component = known.identity;
+        let mut transient = Vec::new();
+        let reduced = self.reduce_entered::<C>(known, arguments, &mut transient);
+        match reduced {
+            Err(Ending::SessionStopped(error)) => {
+                self.start_again();
+                Err(StagedError::Reduction { component, error: Box::new(error) })
             }
-            Outcome::OutOfReadBack(_) => unreachable!("reading back is not limited"),
-        };
-        let output = C::Result::decode(self.library.store(), normal)
-            .map_err(|error| StagedError::Decode { component, error: Box::new(error) })?;
-        Ok((output, reduction.metrics))
+            Err(Ending::Failed(error)) => {
+                self.release(transient);
+                Err(StagedError::Reduction {
+                    component,
+                    error: Box::new(NormalizeError::Machine(error)),
+                })
+            }
+            Ok((normal, metrics, passings)) => {
+                self.release(transient);
+                let output = C::Result::decode(self.library.store(), normal)
+                    .map_err(|error| StagedError::Decode { component, error: Box::new(error) })?;
+                Ok((output, metrics, passings))
+            }
+        }
     }
+
+    /// The normal form of `C` applied to `arguments` in the session, with
+    /// the roots made for this application alone pushed on `transient`.
+    fn reduce_entered<C: Component>(
+        &mut self,
+        known: Known,
+        arguments: &Passed<'_, C>,
+        transient: &mut Vec<RootId>,
+    ) -> Result<(TermId, MachineMetrics, Passings), Ending> {
+        let function = self.component_root(known).map_err(Ending::entering)?;
+        let mut entering = Entering {
+            store: self.library.store_mut(),
+            session: &mut self.session,
+            stamp: self.stamp,
+            step: self.step,
+            transient,
+            stepped: &mut self.stepped,
+        };
+        let entered = C::Arguments::enter(arguments, &mut entering).map_err(Ending::entering)?;
+        let roots: Vec<RootId> = entered.iter().map(|entered| entered.root).collect();
+        let passings: Vec<Passing> = entered.iter().map(|entered| entered.passing).collect();
+        let applied = self.session.apply(function, &roots).map_err(Ending::entering)?;
+        transient.push(applied);
+        let reduction = self
+            .session
+            .normalize(applied, self.fuel, ReadBackLimit::UNLIMITED)
+            .map_err(|error| match error {
+                SessionError::Machine(error) => {
+                    Ending::SessionStopped(NormalizeError::Machine(error))
+                }
+                other => broken(&other),
+            })?;
+        match reduction.outcome {
+            Outcome::Finished(_) => {}
+            Outcome::OutOfFuel(()) => {
+                return Err(Ending::SessionStopped(NormalizeError::OutOfFuel(OutOfFuel {
+                    fuel: self.fuel,
+                })));
+            }
+            Outcome::OutOfReadBack(()) => unreachable!("reading back is not limited"),
+        }
+        let normal = self
+            .session
+            .read(applied, self.library.store_mut())
+            .unwrap_or_else(|error| broken(&error))
+            .unwrap_or_else(|| unreachable!("a root normalised has its normal form"));
+        Ok((normal, reduction.metrics, Passings::new(&passings)))
+    }
+
+    /// Lets go of `roots`.
+    fn release(&mut self, roots: Vec<RootId>) {
+        for root in roots {
+            self.session.release(root).unwrap_or_else(|error| broken(&error));
+        }
+    }
+
+    /// A new session in place of one whose run stopped, at its fuel or at a
+    /// limit of the machine, which runs nothing more: everything held is
+    /// entered again as it is needed.
+    ///
+    /// Temporary: once a session can abandon a paused run with its roots
+    /// intact, a run out of fuel leaves the session going on, keeping what
+    /// was entered.
+    fn start_again(&mut self) {
+        self.session = Session::new(MachineOptions::DEFAULT);
+        self.stamp = SessionStamp::fresh();
+        self.stepped.clear();
+        for known in self.components.values_mut() {
+            known.root = None;
+        }
+    }
+
+    /// Lets go of every root held to the end of the step, and begins the
+    /// next.
+    fn finish(&mut self) {
+        let stepped = std::mem::take(&mut self.stepped);
+        self.release(stepped);
+        self.step += 1;
+    }
+}
+
+/// Why reducing in the session ended without a normal form.
+enum Ending {
+    /// Entering or applying met a limit of the machine; the session is as
+    /// it was.
+    Failed(MachineError),
+    /// The run stopped, and the session runs nothing more.
+    SessionStopped(NormalizeError),
+}
+
+impl Ending {
+    /// The ending of a failure to enter or apply.
+    fn entering(error: SessionError) -> Self {
+        match error {
+            SessionError::Machine(error) => Self::Failed(error),
+            other => broken(&other),
+        }
+    }
+}
+
+/// A staged evaluator met an error only a broken contract with its session
+/// gives: a root released twice, of another session, or a run left busy.
+fn broken(error: &SessionError) -> ! {
+    panic!("a staged evaluator keeps its session's contract: {error}")
 }
 
 impl<P: Policy, O: Observer> Evaluator for Staged<'_, P, O> {
     type Error = StagedError;
 
     fn apply<C: Component>(&mut self, arguments: Passed<'_, C>) -> Result<Output<C>, StagedError> {
-        let (term, component) = self.component::<C>()?;
+        let known = self.component::<C>()?;
+        let component = known.identity;
         let stage = self.policy.stage(&component);
-        let mut application =
-            Application { component, stage, descents: self.descents, reduction: None };
+        let mut application = Application {
+            component,
+            stage,
+            descents: self.descents,
+            reduction: None,
+            passings: None,
+        };
         self.observer.entered::<C>(&application, &arguments);
         let output = match stage {
             Stage::Native => native::<C>(arguments),
             Stage::Reduce => {
-                let (output, metrics) = self.reduce::<C>(term, component, &arguments)?;
+                let (output, metrics, passings) = self.reduce::<C>(known, &arguments)?;
                 application.reduction = Some(metrics);
+                application.passings = Some(passings);
                 output
             }
             Stage::Compare => {
-                let (reduced, metrics) = self.reduce::<C>(term, component, &arguments)?;
+                let (reduced, metrics, passings) = self.reduce::<C>(known, &arguments)?;
                 application.reduction = Some(metrics);
+                application.passings = Some(passings);
                 let computed = native::<C>(arguments);
                 if reduced != computed {
                     return Err(StagedError::Disagreement {
@@ -293,5 +462,9 @@ impl<P: Policy, O: Observer> Evaluator for Staged<'_, P, O> {
         };
         self.observer.finished::<C>(&application, &output);
         Ok(output)
+    }
+
+    fn finish_step(&mut self) {
+        self.finish();
     }
 }
