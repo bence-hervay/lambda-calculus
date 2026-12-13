@@ -18,7 +18,7 @@ recoverable as an actual term.
 | ✅ | **Pictures** | Tromp diagrams of any size, frames and timelapses of whole reductions |
 | ✅ | **Library** | binary, integer, fixed-point and IEEE float arithmetic; lists, matrices, tries; loops and a small imperative language; tokenizers; transformers; Game of Life |
 | ✅ | **stories260K** | every component of a real model's forward pass reduced as a term, every step recoverable |
-| ✅ | **SmolLM2-135M** | a whole token as terms: every application reduced and checked, none disagreeing; about 1.5·10¹⁰ beta-steps, 9 minutes and 9.5 GB on one core |
+| ✅ | **SmolLM2-135M** | writes English as terms: *Once upon a time* → *, there was a little girl named Lily*, every application reduced and checked; about 1.7·10¹⁰ beta-steps and 10–14 minutes a token on one core |
 | ⏸️ | **BitNet b1.58 2B** | float pass and tokenizer match the reference; first components built; resumes after SmolLM2 |
 
 ## How it fits together
@@ -159,13 +159,13 @@ frame stretched to fill the picture.*
 | model | native pass | tokenizer | as terms |
 |---|---|---|---|
 | stories260K (llama2.c) | bit for bit with the reference C | ✅ | every application, with journal and replay |
-| SmolLM2-135M | matches the reference's scores | ✅ as a term | a whole token, every application checked |
+| SmolLM2-135M | matches the reference's scores | ✅ as a term | eight tokens of English, every application checked |
 | BitNet b1.58 2B | binary64 within 2·10⁻¹³ of the reference | ✅ as a term | rotation, ternary linear map, feed-forward, classifier |
 
 ```sh
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --tokens 2
 cargo run --release -p lambda-emulate --example llama -- compare SmolLM2-135M reference/SmolLM2-135M
-cargo run --release -p lambda-emulate --example llama -- token SmolLM2-135M --configuration smollm2-135m --ids 17921 --young 524288
+cargo run --release -p lambda-emulate --example llama -- token SmolLM2-135M --configuration smollm2-135m --prompt 'Once upon a time' --generate 8 --young 524288
 cargo run --release -p lambda-emulate --example bitnet -- compare bitnet-b1.58-2B-4T reference/bitnet-b1.58-2B-4T-binary64
 ```
 
