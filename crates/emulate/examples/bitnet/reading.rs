@@ -5,9 +5,13 @@ use std::time::Instant;
 
 use lambda_emulate::TokenId;
 use lambda_emulate::bitnet::BitNetModel;
-use lambda_emulate::huggingface::bitnet::{self, BitNetTensors};
-use lambda_emulate::huggingface::{Checkpoint, INDEX_FILE, SINGLE_FILE, ShardIndex, read_index};
+use lambda_emulate::huggingface::bitnet::{self, BitNetConfig, BitNetTensors};
+use lambda_emulate::huggingface::tokenizer::read_tokenizer_file;
+use lambda_emulate::huggingface::{
+    Checkpoint, INDEX_FILE, SINGLE_FILE, ShardIndex, pipeline, read_index,
+};
 use lambda_emulate::safetensors::{self, Safetensors};
+use lambda_library::components::text::pipeline::Pipeline;
 
 /// Reads the file `name` of `directory`.
 pub fn read_file(directory: &str, name: &str) -> Result<Vec<u8>, String> {
@@ -56,14 +60,44 @@ fn read_checkpoint(
     Ok((files, checkpoint))
 }
 
+/// The configuration of the model of `directory`.
+pub fn read_config(directory: &str) -> Result<BitNetConfig, String> {
+    bitnet::read_config(&read_file(directory, "config.json")?)
+        .map_err(|error| format!("config.json: {error}"))
+}
+
+/// The library's tokenizer, converted from the `tokenizer.json` of
+/// `directory`.
+pub fn read_pipeline(directory: &str) -> Result<Pipeline, String> {
+    let file = read_tokenizer_file(&read_file(directory, "tokenizer.json")?)
+        .map_err(|error| format!("{directory}/tokenizer.json: {error}"))?;
+    pipeline(&file).map_err(|error| format!("{directory}/tokenizer.json: {error}"))
+}
+
+/// The tokens of `text` by `pipeline`, refused if there are none.
+pub fn encode(pipeline: &Pipeline, text: &str) -> Result<Vec<TokenId>, String> {
+    let tokens = pipeline.encode(text);
+    if tokens.is_empty() {
+        return Err(format!("`{text}` has no tokens"));
+    }
+    Ok(tokens)
+}
+
+/// The tokens of a case's `prompt.txt`, without the line's end the file
+/// closes with.
+pub fn read_prompt(case: &str, pipeline: &Pipeline) -> Result<Vec<TokenId>, String> {
+    let text = String::from_utf8(read_file(case, "prompt.txt")?)
+        .map_err(|_| format!("{case}/prompt.txt is not UTF-8"))?;
+    encode(pipeline, text.strip_suffix('\n').unwrap_or(&text))
+}
+
 /// Reads the model of `directory` and hands it to `work`.
 pub fn with_model<T>(
     directory: &str,
     work: impl FnOnce(&BitNetModel<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let started = Instant::now();
-    let config = bitnet::read_config(&read_file(directory, "config.json")?)
-        .map_err(|error| format!("config.json: {error}"))?;
+    let config = read_config(directory)?;
     let bytes = read_checkpoint_bytes(directory)?;
     let (_files, checkpoint) = read_checkpoint(&bytes)?;
     let tensors = BitNetTensors::new(&config, &checkpoint).map_err(|error| error.to_string())?;

@@ -7,7 +7,12 @@ use lambda_emulate::bitnet::{BitNetForward, BitNetModel, Float, StreamStage};
 use lambda_emulate::float::argmax;
 use lambda_emulate::{Shape, TokenId};
 
-use crate::reading::{case_names, gigabytes, memory, read_ids, read_rows, with_model};
+use lambda_library::components::text::pipeline::Pipeline;
+
+use crate::format::Format;
+use crate::reading::{
+    case_names, gigabytes, memory, read_ids, read_pipeline, read_prompt, read_rows, with_model,
+};
 use crate::threads::run_on_threads;
 
 /// A reference case.
@@ -24,8 +29,20 @@ struct Case {
     hidden: Vec<Vec<Vec<f64>>>,
 }
 
-fn read_case(path: &str, name: String, shape: &Shape) -> Result<Case, String> {
-    let (prompt, generated) = read_ids(path)?;
+/// The case of `path`: its prompt from `prompt.txt` through `pipeline`,
+/// which must give the ids of the first line of `ids.txt`, and the rest
+/// as the reference wrote it.
+fn read_case(path: &str, name: String, shape: &Shape, pipeline: &Pipeline) -> Result<Case, String> {
+    let (ids, generated) = read_ids(path)?;
+    let prompt = read_prompt(path, pipeline)?;
+    if prompt != ids {
+        let at = prompt.iter().zip(&ids).take_while(|(ours, theirs)| ours == theirs).count();
+        return Err(format!(
+            "{path}/prompt.txt encodes to {} ids and ids.txt has {}; they part at position {at}",
+            prompt.len(),
+            ids.len()
+        ));
+    }
     let vocabulary = shape.vocabulary();
     let stages = shape.layers() + 1;
     let hidden = read_rows(path, "hidden.f64", stages * prompt.len(), shape.width())?;
@@ -148,30 +165,6 @@ fn run_case<F: Float>(model: &BitNetModel<'_>, case: &Case) -> Result<Outcome, S
     Ok(outcome)
 }
 
-/// A format the comparison runs.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Format {
-    Binary64,
-    Binary32,
-}
-
-impl Format {
-    fn parse(name: &str) -> Result<Self, String> {
-        match name {
-            "binary64" => Ok(Self::Binary64),
-            "binary32" => Ok(Self::Binary32),
-            _ => Err(format!("`{name}` is no format; the formats are binary64 and binary32")),
-        }
-    }
-
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Binary64 => "binary64",
-            Self::Binary32 => "binary32",
-        }
-    }
-}
-
 struct Options {
     formats: Vec<Format>,
     threads: usize,
@@ -219,12 +212,17 @@ fn options(arguments: &[String]) -> Result<Options, String> {
 
 pub fn compare(directory: &str, reference: &str, arguments: &[String]) -> Result<(), String> {
     let options = options(arguments)?;
+    let pipeline = read_pipeline(directory)?;
     with_model(directory, |model| {
         let shape = *model.shape();
         let cases = case_names(reference, options.cases.as_deref())?
             .into_iter()
-            .map(|name| read_case(&format!("{reference}/{name}"), name, &shape))
+            .map(|name| read_case(&format!("{reference}/{name}"), name, &shape, &pipeline))
             .collect::<Result<Vec<_>, _>>()?;
+        println!(
+            "the prompt.txt of each of the {} cases encodes to the ids of its ids.txt",
+            cases.len()
+        );
         report(model, &cases, &options)
     })
 }
