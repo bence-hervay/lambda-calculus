@@ -2,7 +2,9 @@
 
 use clap::{ArgAction, Parser, Subcommand};
 
-use crate::command::{convert, corpus, diagram, frames, library, measure, program, reduce, tokens};
+use crate::command::{
+    convert, corpus, diagram, frames, library, measure, program, reduce, run, tokens,
+};
 use crate::error::Error;
 use crate::help::wrap;
 use crate::status::ExitStatus;
@@ -69,6 +71,9 @@ pub enum Command {
     /// Encode bytes as the tokens of a vocabulary and decode them, natively and as terms
     #[command(long_about = tokens::description())]
     Tokens(tokens::Arguments),
+    /// Apply a program to bytes and write the bytes it reduces to
+    #[command(long_about = run::description())]
+    Run(run::Arguments),
 }
 
 impl Command {
@@ -88,6 +93,7 @@ impl Command {
             Self::Corpus(arguments) => corpus::run(arguments, streams),
             Self::Program(arguments) => program::run(arguments, streams),
             Self::Tokens(arguments) => tokens::run(arguments, streams),
+            Self::Run(arguments) => run::run(arguments, streams),
         }
     }
 }

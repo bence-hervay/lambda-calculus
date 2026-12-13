@@ -313,6 +313,8 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `split_pieces (llama3) (k × line)` | ones(k) | 1 to 16 | 4976k + 131 | 10577k + 520 | 552k + 60 | 0 |
 | `map (token_encode prose) (pieces of k × line)` | ones(k) | 1 to 12 | 36696k + 65 | 77218k + 569 | 5940k + 40 | 0 |
 | `utf8_repair (k × line)` | ones(k) | 1 to 16 | 2876k + 31 | 6056k + 423 | 469k + 29 | 0 |
+| `blc_from_bytes (k × line)` | ones(k) | 1 to 16 | 1328k + 6 | 3233k + 21 | 270k + 3 | 0 |
+| `blc_to_bytes (k × line)` | ones(k) | 1 to 16 | 1886k + 27 | 4548k + 73 | 405k + 15 | 0 |
 | `life_step x (side 2k)` | ones(k) | 1 to 8 | 98k² + 176k + 31 | 214k² + 374k + 81 | 2k² + 20k + 15 | 0 |
 | `life_step x (side 2k)` | power(k) | 1 to 8 | 98k² + 176k + 31 | 214k² + 374k + 81 | 2k² + 20k + 15 | 0 |
 | `life_step x (side 2k)` | alternating(k) | 1 to 8 | 98k² + 176k + 31 | 214k² + 374k + 81 | 2k² + 20k + 15 | 0 |

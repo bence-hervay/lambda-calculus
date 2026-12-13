@@ -11,6 +11,7 @@
 //! lambda corpus    terms with known normal forms, as a self-test
 //! lambda program   programs of a small imperative language, natively and as terms
 //! lambda tokens    bytes to the tokens of a vocabulary and back, natively and as terms
+//! lambda run       a program applied to bytes, writing the bytes it reduces to
 //! ```
 //!
 //! The crate is a library with a thin `main`. Everything goes through

@@ -1,0 +1,41 @@
+-- Bytes in the convention of binary lambda calculus, the input and output
+-- of a program in its byte-oriented form: the bit 0 is λx y. x and the
+-- bit 1 is λx y. y, a pair is λz. z head tail and the end is λx y. y; a
+-- byte is the list of its eight bits, the most significant first, and a
+-- stream is the list of its bytes.
+
+_blc_zero = λx y. x
+_blc_one  = λx y. y
+_blc_nil  = λx y. y
+_blc_pair = λh t z. z h t
+
+-- The lowest bit of a numeral, as a bit of the convention, and the numeral
+-- above it, handed to `k`; past the last bit, the bit 0 and zero.
+_blc_low = λn k. n (k _blc_zero binary_zero) (λr. k _blc_zero r) (λr. k _blc_one r)
+
+-- The byte a numeral below 256 is: its eight bits, the most significant
+-- first.
+blc_from_byte = λn. _blc_low n (λa n. _blc_low n (λb n. _blc_low n (λc n.
+    _blc_low n (λd n. _blc_low n (λe n. _blc_low n (λf n.
+    _blc_low n (λg n. _blc_low n (λh n.
+        _blc_pair h (_blc_pair g (_blc_pair f (_blc_pair e
+            (_blc_pair d (_blc_pair c (_blc_pair b (_blc_pair a _blc_nil)))))))))))))))
+
+-- The list s folded from its first element: f applied to each element and
+-- what the elements before it made, from z. A pair applied to a function
+-- of three arguments hands it the head, the tail and z; the end applied to
+-- it gives z.
+_blc_fold = fix (λself f z s. s (λh t rest. self f (f h z) t) z)
+
+-- The numeral of a byte: every bit, from the most significant, doubles
+-- what the bits before it made, and adds one for the bit 1.
+blc_to_byte = _blc_fold (λbit n. bit (binary_double n) (binary_double_plus_one n)) binary_zero
+
+-- The stream of a list of bytes, and the list of bytes of a stream.
+blc_from_bytes = fix (λself l. l _blc_nil (λh t. _blc_pair (blc_from_byte h) (self t)))
+blc_to_bytes   = fix (λself s. s (λh t rest. cons (blc_to_byte h) (self t)) nil)
+
+-- A text is the list of its bytes; the text of a stream has every part
+-- that is no UTF-8 replaced, as utf8_repair does.
+blc_from_text = blc_from_bytes
+blc_to_text   = λs. utf8_repair (blc_to_bytes s)

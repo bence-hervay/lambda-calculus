@@ -49,7 +49,9 @@
 //! [`blc::InvalidBitCharacter`] and [`blc::DecodeError`] for bits, and
 //! [`TextTooLong`] and [`blc::EncodingTooLong`] for an output past its
 //! limit. [`Error`] is any of them, for code that runs several stages in a
-//! row and wants to use `?` throughout.
+//! row and wants to use `?` throughout. Reading the bytes a program writes
+//! is a step of its own, after a reduction:
+//! [`blc::stream::StreamError`] says where its output stops being bytes.
 //!
 //! # Pieces of a larger text
 //!

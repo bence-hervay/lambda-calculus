@@ -27,6 +27,11 @@
 //! is a plain number that costs one visit to every distinct subterm. Of the
 //! three formats only the [named notation](crate::named) cannot offer that:
 //! there a length takes a limit and may come back as a lower bound.
+//!
+//! # What a program reads and writes
+//!
+//! A program in the byte-oriented form is applied to a [`stream`] of
+//! bytes and reduces to one: [`stream::encode`] and [`stream::decode`].
 
 mod bits;
 mod decode;
@@ -34,6 +39,7 @@ mod encode;
 mod limit;
 mod position;
 mod sink;
+pub mod stream;
 
 pub use self::bits::{Bits, InvalidBitCharacter};
 pub use self::decode::{

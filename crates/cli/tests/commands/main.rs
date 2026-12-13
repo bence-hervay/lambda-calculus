@@ -15,5 +15,6 @@ mod library;
 mod measure;
 mod program;
 mod reduce;
+mod run;
 mod support;
 mod tokens;

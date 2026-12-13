@@ -23,6 +23,7 @@ use lambda_syntax::{SyntaxError, TextTooLong};
 use std::path::PathBuf;
 
 use crate::command::program::ProgramError;
+use crate::command::run::RunError;
 use crate::command::tokens::TokensError;
 use crate::status::ExitStatus;
 
@@ -107,6 +108,8 @@ pub enum Error {
     Program(ProgramError),
     /// A vocabulary, an input to encode or decode, or one of their runs.
     Tokens(TokensError),
+    /// The bytes a program writes.
+    Run(RunError),
 }
 
 /// A refusal by lambda-syntax together with the text it is about.
@@ -158,6 +161,7 @@ impl Error {
             Self::Cost(_) | Self::Corpus(_) => ExitStatus::CheckFailed,
             Self::Program(error) => error.status(),
             Self::Tokens(error) => error.status(),
+            Self::Run(error) => error.status(),
         }
     }
 
@@ -225,6 +229,7 @@ impl fmt::Display for Error {
             Self::Corpus(error) => write!(formatter, "the corpus is damaged: {error}"),
             Self::Program(error) => error.fmt(formatter),
             Self::Tokens(error) => error.fmt(formatter),
+            Self::Run(error) => error.fmt(formatter),
         }
     }
 }
@@ -433,6 +438,12 @@ impl From<ProgramError> for Error {
 impl From<TokensError> for Error {
     fn from(error: TokensError) -> Self {
         Self::Tokens(error)
+    }
+}
+
+impl From<RunError> for Error {
+    fn from(error: RunError) -> Self {
+        Self::Run(error)
     }
 }
 

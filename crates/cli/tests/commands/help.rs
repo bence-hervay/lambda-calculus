@@ -72,7 +72,8 @@ fn the_subcommands_are_the_ones_the_documentation_names() {
             "tokens check",
             "tokens encode",
             "tokens decode",
-            "tokens term"
+            "tokens term",
+            "run"
         ]
     );
 }
@@ -86,7 +87,7 @@ fn the_help_names_every_subcommand_and_every_exit_status() {
     assert!(help.contains("Usage: lambda <COMMAND>"), "{help}");
     let subcommands = [
         "convert", "reduce", "diagram", "frames", "measure", "library", "corpus", "program",
-        "tokens",
+        "tokens", "run",
     ];
     for subcommand in subcommands {
         assert!(help.contains(&format!("\n  {subcommand} ")), "{subcommand}");

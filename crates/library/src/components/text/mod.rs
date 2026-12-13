@@ -10,7 +10,12 @@
 //! [`pipeline`] puts the two together as a released byte-level BPE
 //! tokenizer does, from text to tokens and back. [`utf8`] makes the bytes
 //! that tokens decode to a text, as a decoder does at the end.
+//!
+//! [`blc`] converts bytes and text to the convention of binary lambda
+//! calculus and back, so that a model is a program that reads its prompt
+//! and writes its continuation as bytes.
 
+pub mod blc;
 pub mod pipeline;
 pub mod split;
 pub mod token;
@@ -27,5 +32,7 @@ crate::component_family! {
         pipeline: pipeline::Pipelines,
         /// Bytes made a text, every part that is no UTF-8 replaced.
         utf8: utf8::Utf8s,
+        /// Bytes and text to the convention of binary lambda calculus and back.
+        blc: blc::Blcs,
     }
 }
