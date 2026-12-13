@@ -6,9 +6,11 @@ use std::fmt::Debug;
 
 use lambda_reduce::Fuel;
 
-use super::components::{ACTIVATION_BITS, Linear, RotateHalves, TernaryApply};
+use super::components::{ACTIVATION_BITS, FeedForward, Linear, RotateHalves, TernaryApply};
+use super::held;
 use super::{
-    ScaledTernaryRows, SignedTrit, SignedTrits, TernaryMatrix, TernaryMatrixError, TernaryRow, Trit,
+    FeedForwardParts, FeedForwardWeights, ScaledTernaryRows, SignedTrit, SignedTrits,
+    TernaryMatrix, TernaryMatrixError, TernaryRow, Trit,
 };
 use crate::StandardLibrary;
 use crate::components::ComponentGroup;
@@ -336,4 +338,109 @@ fn the_query_the_key_and_the_value_read_one_prepared_vector() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     three_matrices_read_one_preparation::<53, 11>(&mut library);
     three_matrices_read_one_preparation::<24, 8>(&mut library);
+}
+
+/// A feed-forward part eight wide with a hidden layer of twelve, its
+/// weights drawn from `seed`, its matrices held for `lifetime`.
+fn feed_forward_weights<const P: usize, const W: usize>(
+    seed: u64,
+    lifetime: Lifetime,
+) -> FeedForwardWeights<P, W> {
+    let mut state = seed;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let mut matrix = |rows: usize, columns: usize, scale: f64| {
+        let rows = (0..rows)
+            .map(|_| (0..columns).map(|_| Trit::ALL[(next() % 3) as usize]).collect())
+            .collect();
+        TernaryMatrix::new(rows, numbers::<P, W>(&[scale])[0]).expect("a matrix")
+    };
+    let gate = matrix(12, 8, 1.5);
+    let up = matrix(12, 8, 0.8125);
+    let down = matrix(8, 12, 2.75);
+    let gains = numbers::<P, W>(&[1.0, 0.5, -2.0, 1.25, 0.75, 3.0, 1.0, -0.25]);
+    let hidden_gains =
+        numbers::<P, W>(&[0.5, 1.0, 1.5, 2.0, -1.0, 1.0, 0.25, 4.0, 1.0, 1.0, 0.5, 2.5]);
+    FeedForwardWeights::new(2, gains, [gate, up, down], hidden_gains, lifetime)
+}
+
+/// The feed-forward part by the float family's references, in the order
+/// of the pass.
+fn feed_forward_by_hand<const P: usize, const W: usize>(
+    epsilon: Floating<P, W>,
+    floor: Floating<P, W>,
+    parts: &FeedForwardWeights<P, W>,
+    x: &[Floating<P, W>],
+) -> Vec<Floating<P, W>> {
+    let normalised = network::rms_norm(epsilon, parts.gains.value(), x);
+    let (scale, integers) = network::quantize::<P, W>(ACTIVATION_BITS, floor, &normalised);
+    let apply = |matrix: &TernaryMatrix<P, W>| {
+        let factor = *matrix.scale() / scale;
+        matrix
+            .rows()
+            .iter()
+            .map(|row| {
+                let sum: Integer = row
+                    .values()
+                    .into_iter()
+                    .zip(&integers)
+                    .map(|(weight, integer)| Integer::from(i64::from(weight)) * integer)
+                    .sum();
+                Floating::from_integer(&sum) * factor
+            })
+            .collect::<Vec<_>>()
+    };
+    let hidden = network::squared_gated_unit(&apply(parts.gate.value()), &apply(parts.up.value()));
+    let hidden = network::rms_norm(epsilon, parts.hidden_gains.value(), &hidden);
+    let added = linear_by_hand(floor, parts.down.value(), &hidden);
+    network::vector_add(x, &added)
+}
+
+fn feed_forward_parts_agree<const P: usize, const W: usize>(library: &mut Library) {
+    let [epsilon, floor] = <[_; 2]>::try_from(numbers::<P, W>(&[1e-5, 1e-5])).expect("two");
+    let x = numbers::<P, W>(&[0.3, -1.7, 2.25, 0.001, -0.5, 1.0, 3.1, -0.02]);
+    for lifetime in Lifetime::ALL {
+        let parts = feed_forward_weights::<P, W>(0x2545_F491_4F6C_DD1D, lifetime);
+        let held = held(parts.clone());
+        let added = agrees::<FeedForward<P, W>>(library, (&(), &epsilon, &floor, &held, &x));
+        assert_eq!(added, feed_forward_by_hand(epsilon, floor, &parts, &x));
+    }
+}
+
+#[test]
+fn a_feed_forward_part_is_its_norms_its_three_matrices_and_the_residual() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    feed_forward_parts_agree::<53, 11>(&mut library);
+    feed_forward_parts_agree::<24, 8>(&mut library);
+}
+
+#[test]
+fn the_parts_of_a_feed_forward_part_go_through_their_term_and_back_under_the_names_of_their_roles()
+{
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let store = library.store_mut();
+    let parts = feed_forward_weights::<24, 8>(7, Lifetime::Application);
+    let term = FeedForwardParts::<24, 8>::encode(&parts, store).term();
+    let decoded = FeedForwardParts::<24, 8>::decode(store, term).expect("the parts");
+    assert_eq!(decoded.gate.name().as_str(), "gate");
+    assert_eq!(parts.gate.name().as_str(), "layer 2 gate");
+    let values = |parts: &FeedForwardWeights<24, 8>| {
+        (
+            parts.gains.value().clone(),
+            parts.gate.value().clone(),
+            parts.up.value().clone(),
+            parts.hidden_gains.value().clone(),
+            parts.down.value().clone(),
+        )
+    };
+    assert_eq!(values(&decoded), values(&parts));
+    // A part that is no matrix is named by its place.
+    let gains = List::<crate::typed::Float<24, 8>>::encode(parts.gains.value(), store).term();
+    let wrong = crate::encoding::scott::Constructors::new(&[5]).construct(0, &[gains; 5], store);
+    let error = FeedForwardParts::<24, 8>::decode(store, wrong).expect_err("gains are no matrix");
+    assert_eq!(error.path[0], DecodeStep::Field { constructor: "feed-forward part", position: 1 });
 }

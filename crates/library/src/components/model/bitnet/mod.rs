@@ -23,7 +23,7 @@
 //! the model more than the store has handles. A [`TernaryMatrix`] is held
 //! natively, four weights a byte, and a row is a term only while a product
 //! reads it: a released model's matrices are held for each application
-//! ([`Lifetime::Application`](crate::evaluation::Lifetime::Application)).
+//! ([`Lifetime::Application`]).
 //! The linear map is written against the two pieces of a product of
 //! ternary rows, a preparation of the quantised vector and a row on the
 //! prepared vector; the pieces here are the plain product, which states
@@ -39,21 +39,28 @@ mod matrix;
 #[cfg(test)]
 mod tests;
 mod types;
+mod weights;
 
 pub use self::matrix::{TernaryMatrix, TernaryMatrixError, TernaryRow, Trit};
-pub use self::types::{PreparedActivations, ScaledTernaryRows, SignedTrit, SignedTrits};
+pub use self::types::{
+    FeedForwardParts, PreparedActivations, ScaledTernaryRows, SignedTrit, SignedTrits,
+};
+pub use self::weights::FeedForwardWeights;
 
-use self::components::{Linear, PrepareTernary, RotateHalves, TernaryApply, TernaryRowProduct};
+use self::components::{
+    FeedForward, Linear, PrepareTernary, RotateHalves, TernaryApply, TernaryRowProduct,
+};
 use crate::components::Naming;
 use crate::evaluation::{
-    Held, HeldName, Preparation, PreparedValue, SharedValue, TermCell, native,
+    Held, HeldName, Lifetime, Preparation, PreparedValue, SharedValue, TermCell, native,
 };
 use crate::library::Library;
 use crate::number::{Floating, Integer};
 use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{Specified, Supply};
 use crate::typed::{
-    Float, FloatFormat, Function, Function2, Function3, Function4, List, Pair, Signed, Vector,
+    Float, FloatFormat, Function, Function2, Function3, Function4, Function5, List, Pair, Signed,
+    Vector,
 };
 
 /// The entries of a vector of `N`, from a native definition that gives as
@@ -147,6 +154,47 @@ fn ternary_maps<const P: usize, const W: usize>(
             )
         })
         .collect())
+}
+
+/// The constants of a feed-forward part: the format, `ε`, the floor and
+/// the parts.
+type FeedForwardArguments<const P: usize, const W: usize> = (
+    Specified<FloatFormat<P, W>>,
+    Specified<Float<P, W>>,
+    Specified<Float<P, W>>,
+    Specified<FeedForwardParts<P, W>>,
+);
+
+/// The parts of a feed-forward part two wide with a hidden layer of
+/// three, with the epsilon and the floor of `BitNet` and with larger ones.
+fn feed_forward_parts<const P: usize, const W: usize>(
+    library: &mut Library,
+) -> Supply<FeedForwardArguments<P, W>> {
+    let number = |x: f64| Floating::<53, 11>::from_f64(x).convert::<P, W>();
+    let numbers = |entries: &[f64]| entries.iter().map(|&x| number(x)).collect::<Vec<_>>();
+    let matrix = |rows: &[&[i8]], scale: f64| {
+        TernaryMatrix::new(rows.iter().map(|row| trits(row)).collect(), number(scale))
+            .expect("rows of one length")
+    };
+    let gate = matrix(&[&[1, -1], &[0, 0], &[-1, 1]], 1.5);
+    let up = matrix(&[&[1, 1], &[-1, 1], &[0, -1]], 0.625);
+    let down = matrix(&[&[1, 0, -1], &[-1, 1, 1]], 2.25);
+    let parts = FeedForwardWeights::new(
+        0,
+        numbers(&[1.0, -2.0]),
+        [gate, up, down],
+        numbers(&[0.75, 1.5, -0.5]),
+        Lifetime::Session,
+    );
+    let store = library.store_mut();
+    let format = Specified::value((), store);
+    let parts = Specified::value(parts, store);
+    Ok([(1e-5, 1e-5), (0.25, 0.5)]
+        .map(|(epsilon, floor)| {
+            let epsilon = Specified::value(number(epsilon), store);
+            (format.clone(), epsilon, Specified::value(number(floor), store), parts.clone())
+        })
+        .into())
 }
 
 /// A linear map's arguments: the format, the floor, a matrix and a vector.
@@ -275,4 +323,28 @@ crate::component_group! {
             },
         ),
         checked with linear_maps::<P, W>;
+
+    /// `model_bitnet_feed_forward format ε floor parts x`: the stream `x`
+    /// with the feed-forward part of `parts` added; checked in binary16,
+    /// where its every operation is cheapest.
+    feed_forward[P = 11, W = 5, N = 2] = "model_bitnet_feed_forward":
+        Function5<
+            FloatFormat<P, W>,
+            Float<P, W>,
+            Float<P, W>,
+            FeedForwardParts<P, W>,
+            Vector<Float<P, W>, N>,
+            Vector<Float<P, W>, N>,
+        >
+        => curried(
+            |(): (),
+             epsilon: Floating<P, W>,
+             floor: Floating<P, W>,
+             parts: FeedForwardWeights<P, W>,
+             x: [Floating<P, W>; N]| {
+                let added = native::<FeedForward<P, W>>((&(), &epsilon, &floor, &held(parts), &x.to_vec()));
+                entries::<_, N>(added)
+            },
+        ),
+        checked with feed_forward_parts::<P, W>;
 }

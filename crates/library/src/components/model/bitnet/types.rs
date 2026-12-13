@@ -1,16 +1,18 @@
 //! The values of the `BitNet` group as terms: a ternary weight, a row of
-//! them, a matrix with its scale, and a vector of activations prepared for
-//! the rows of a ternary matrix.
+//! them, a matrix with its scale, a vector of activations prepared for the
+//! rows of a ternary matrix, and the weights of a part of a layer.
 
 use lambda_reduce::Fuel;
 use lambda_term::{TermId, TermStore};
 
 use super::components::{TernaryRowProduct, ternary_sum};
 use super::matrix::{TernaryMatrix, TernaryMatrixError, TernaryRow, Trit};
+use super::weights::FeedForwardWeights;
 use crate::encoding::list::write_list_of_terms;
 use crate::encoding::pair::CONSTRUCTORS as PAIR;
-use crate::encoding::{DecodeError, Encoding, Found};
-use crate::evaluation::Component;
+use crate::encoding::scott::Constructors;
+use crate::encoding::{DecodeError, DecodeStep, Encoding, Found};
+use crate::evaluation::{Component, Held, HeldName};
 use crate::library::Library;
 use crate::number::Integer;
 use crate::reference::native::binary;
@@ -29,6 +31,10 @@ pub struct SignedTrits(());
 /// A [`TernaryMatrix`]: the [`Pair`] of its scale, a [`Float`], and its
 /// rows, a [`List`] of [`SignedTrits`].
 pub struct ScaledTernaryRows<const P: usize, const W: usize>(());
+
+/// [`FeedForwardWeights`]: `λs. s gains gate up hidden_gains down`, the
+/// gains [`List`]s of [`Float`]s and the matrices [`ScaledTernaryRows`].
+pub struct FeedForwardParts<const P: usize, const W: usize>(());
 
 /// A vector of integers prepared once for every row of a ternary matrix
 /// that reads it: `model_bitnet_prepare_ternary` of the vector. Its term
@@ -58,6 +64,17 @@ impl<const P: usize, const W: usize> TermType for ScaledTernaryRows<P, W> {
     fn signature() -> Signature {
         Signature::data(
             "ScaledTernaryRows",
+            [SignatureArgument::Size(P as u64), SignatureArgument::Size(W as u64)],
+        )
+    }
+}
+
+impl<const P: usize, const W: usize> TermType for FeedForwardParts<P, W> {
+    type Value = FeedForwardWeights<P, W>;
+
+    fn signature() -> Signature {
+        Signature::data(
+            "FeedForwardParts",
             [SignatureArgument::Size(P as u64), SignatureArgument::Size(W as u64)],
         )
     }
@@ -140,6 +157,62 @@ impl<const P: usize, const W: usize> Encoding for ScaledTernaryRows<P, W> {
                 }
             };
             DecodeError::new(Self::signature(), found, term)
+        })
+    }
+}
+
+/// The one constructor of the parts of a feed-forward part, of five fields.
+const FEED_FORWARD: Constructors<'static> = Constructors::new(&[5]);
+
+/// A decoded part, held under the name of its role: what was decoded has
+/// no name of its own.
+fn decoded<T>(role: &str, value: T) -> Held<T> {
+    Held::new(HeldName::new(role), value)
+}
+
+impl<const P: usize, const W: usize> Encoding for FeedForwardParts<P, W> {
+    fn encode(value: &FeedForwardWeights<P, W>, store: &mut TermStore) -> Typed<Self> {
+        let gains = |gains: &Held<Vec<_>>, store: &mut TermStore| {
+            List::<Float<P, W>>::encode(gains.value(), store).term()
+        };
+        let matrix = |matrix: &Held<TernaryMatrix<P, W>>, store: &mut TermStore| {
+            ScaledTernaryRows::<P, W>::encode(matrix.value(), store).term()
+        };
+        let fields = [
+            gains(&value.gains, store),
+            matrix(&value.gate, store),
+            matrix(&value.up, store),
+            gains(&value.hidden_gains, store),
+            matrix(&value.down, store),
+        ];
+        Typed::assume(FEED_FORWARD.construct(0, &fields, store))
+    }
+
+    /// The parts are held under the names of their roles, `gate` and so
+    /// on, as a term does not name them.
+    fn decode(store: &TermStore, term: TermId) -> Result<FeedForwardWeights<P, W>, DecodeError> {
+        let mut fields = Vec::new();
+        FEED_FORWARD
+            .inspect(store, term, &mut fields)
+            .map_err(|found| DecodeError::new(Self::signature(), found, term))?;
+        let step = |field: usize| DecodeStep::Field {
+            constructor: "feed-forward part",
+            position: u32::try_from(field).unwrap_or(u32::MAX),
+        };
+        let gains = |field: usize| {
+            List::<Float<P, W>>::decode(store, fields[field])
+                .map_err(|error| error.within(step(field)))
+        };
+        let matrix = |field: usize| {
+            ScaledTernaryRows::<P, W>::decode(store, fields[field])
+                .map_err(|error| error.within(step(field)))
+        };
+        Ok(FeedForwardWeights {
+            gains: decoded("feed-forward gains", gains(0)?),
+            gate: decoded("gate", matrix(1)?),
+            up: decoded("up", matrix(2)?),
+            hidden_gains: decoded("hidden gains", gains(3)?),
+            down: decoded("down", matrix(4)?),
         })
     }
 }

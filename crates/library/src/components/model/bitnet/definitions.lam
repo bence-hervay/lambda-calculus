@@ -65,3 +65,20 @@ model_bitnet_linear = λformat.
   (float_quantize format (church_double (church_double (church_double church_one))))
   (model_bitnet_ternary_apply format)
 
+-- model_bitnet_feed_forward format ε floor parts x: the stream x with the
+-- feed-forward part added: x normalised with the parts' gains, quantised
+-- once for the gate and the up matrices, the two joined by the squared
+-- rectifier, normalised with the hidden gains, the down matrix applied,
+-- and the result added to x.
+model_bitnet_feed_forward = λformat.
+  (λnormalise quantize apply gated linear add. λepsilon floor parts x.
+    parts (λgains gate up hidden_gains down.
+      quantize floor (normalise epsilon gains x) (λscale integers.
+        (λprepared.
+            add x (linear floor down
+              (normalise epsilon hidden_gains (gated (apply gate scale prepared) (apply up scale prepared)))))
+          (model_bitnet_prepare_ternary integers))))
+  (float_rms_norm format)
+  (float_quantize format (church_double (church_double (church_double church_one))))
+  (model_bitnet_ternary_apply format) (float_squared_gated_unit format) (model_bitnet_linear format)
+  (float_vector_add format)

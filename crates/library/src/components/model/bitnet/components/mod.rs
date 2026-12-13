@@ -10,6 +10,7 @@
 //! |--------|------------|
 //! | row    | [`TernaryRowProduct`] on a vector prepared by [`PrepareTernary`] |
 //! | vector | [`TernaryApply`] (of `Divide`, [`TernaryRowProduct`], `FromInteger`, `Multiply`), [`Linear`] (of `Quantize`, [`TernaryApply`]), [`RotateHalves`] (of `Turn`) |
+//! | block  | [`FeedForward`] (of `Normalise`, `Quantize`, [`TernaryApply`], `SquaredGated`, [`Linear`], `Residual`) |
 //!
 //! [`RotateHalves`] is written for no model in particular, on the float
 //! family's operations alone, so that the day a second model turns its
@@ -22,11 +23,13 @@
 //! product, which states what any faster one computes.
 
 mod apply;
+mod feed_forward;
 mod linear;
 mod product;
 mod rotate;
 
 pub use self::apply::TernaryApply;
+pub use self::feed_forward::FeedForward;
 pub use self::linear::{ACTIVATION_BITS, Linear};
 pub(in crate::components::model::bitnet) use self::product::ternary_sum;
 pub use self::product::{PrepareTernary, TernaryRowProduct};
