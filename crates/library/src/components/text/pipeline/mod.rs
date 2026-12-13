@@ -31,19 +31,67 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! In a staged run, [`Pipeline::encode_with`] finds the special tokens and
-//! the pieces natively and encodes every piece by an application of the
-//! component [`Encode`](super::token::Encode), with the vocabulary that
-//! [`Pipeline::hold`] builds once in the run's store; the run's policy
-//! says whether each is reduced as a term, computed natively, or both and
-//! compared. The split is not yet a term, so a pipeline is not yet a
-//! component of its own.
+//! # As a term
+//!
+//! [`pipeline_term`] makes the term of a whole tokenizer, a
+//! [`TextTokenizer`]: the terms of its vocabulary and of its splitter, and
+//! a trie of its special tokens. `pipeline_encode t text` is
+//! [`Pipeline::encode`], from a [`Text`] to its tokens, all of it a
+//! reduction: the special tokens found at every byte, the text between
+//! them read into characters and split, and every piece encoded.
+//! `pipeline_decode t tokens` writes the bytes of the tokens back.
+//!
+//! In a staged run, [`Encode`] and [`Decode`] are the two as components,
+//! the tokenizer held under its name by [`hold`], which builds its term
+//! once in the run's store. [`Pipeline::encode_with`] stages it a piece at
+//! a time instead: it finds the special tokens and the pieces natively
+//! and encodes every piece by an application of the component
+//! [`token::Encode`](super::token::Encode), with the vocabulary that
+//! [`Pipeline::hold_vocabulary`] builds once.
 
+mod checks;
+mod component;
 mod error;
+mod laws;
 mod parts;
 mod staged;
+mod term;
 #[cfg(test)]
 mod tests;
 
+pub use self::component::{Decode, Encode, HeldPipeline, hold};
 pub use self::error::PipelineError;
 pub use self::parts::{Pipeline, PipelineParts};
+pub use self::term::pipeline_term;
+
+use std::rc::Rc;
+
+use crate::component_group;
+use crate::components::Naming;
+use crate::components::text::token::TokenId;
+use crate::components::text::token::specification::decode_total;
+use crate::reference::native::binary;
+use crate::typed::{Byte, Function2, List, Text, TextTokenizer, Token};
+
+component_group! {
+    /// A whole tokenizer, from text to tokens and back.
+    pub struct Pipelines {
+        family: "text",
+        group: "pipeline",
+        names: Naming::Prefixed(&["pipeline"]),
+        definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
+    }
+
+    /// The tokens of a text: [`Pipeline::encode`].
+    encode = "pipeline_encode": Function2<TextTokenizer, Text, List<Token>>
+        => binary(|pipeline: Rc<Pipeline>, text: String| pipeline.encode(&text)),
+        checked with checks::texts;
+    /// The bytes of every token, none for a number that is no token, where
+    /// [`Pipeline::decode`] rejects it: [`decode_total`].
+    decode = "pipeline_decode": Function2<TextTokenizer, List<Token>, List<Byte>>
+        => binary(|pipeline: Rc<Pipeline>, tokens: Vec<TokenId>| {
+            decode_total(pipeline.vocabulary(), &tokens)
+        }),
+        checked with checks::token_lists;
+}

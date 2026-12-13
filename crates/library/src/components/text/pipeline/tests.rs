@@ -192,7 +192,8 @@ mod staged {
         for stage in [Stage::Compare, Stage::Reduce, Stage::Native, Stage::Descend] {
             let StandardLibrary { mut library, .. } = StandardLibrary::new();
             let name = HeldName::new("the vocabulary");
-            let held = pipeline.hold(name, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
+            let held =
+                pipeline.hold_vocabulary(name, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
             let policy = move |_: &ComponentIdentity| stage;
             let mut staged = Staged::new(&mut library, policy, FUEL);
             for text in TEXTS {
@@ -213,7 +214,7 @@ mod staged {
         let pipeline = Pipeline::new(parts()).expect("a tokenizer");
         let StandardLibrary { mut library, .. } = StandardLibrary::new();
         let name = HeldName::new("the vocabulary");
-        let held = pipeline.hold(name, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
+        let held = pipeline.hold_vocabulary(name, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
         for text in TEXTS {
             assert_eq!(pipeline.encode_with(&mut Native, &held, text), Ok(pipeline.encode(text)));
         }
@@ -226,7 +227,8 @@ mod staged {
         let nodes = pipeline.vocabulary().term_nodes();
         let before = library.store().len();
         let limit = NodeLimit::nodes(nodes as u64 - 1);
-        let refused = pipeline.hold(HeldName::new("too large"), library.store_mut(), limit);
+        let refused =
+            pipeline.hold_vocabulary(HeldName::new("too large"), library.store_mut(), limit);
         assert_eq!(refused.err(), Some(TooManyNodes { nodes, limit }));
         assert_eq!(library.store().len(), before);
     }
@@ -237,7 +239,95 @@ mod staged {
         let pipeline = Pipeline::new(parts()).expect("a tokenizer");
         let other = Pipeline::new(parts()).expect("a tokenizer");
         let StandardLibrary { mut library, .. } = StandardLibrary::new();
-        let held = other.hold(HeldName::new("another"), library.store_mut(), DEFAULT_NODE_LIMIT);
+        let held = other.hold_vocabulary(
+            HeldName::new("another"),
+            library.store_mut(),
+            DEFAULT_NODE_LIMIT,
+        );
         let _ = pipeline.encode_with(&mut Native, &held.unwrap(), "in");
+    }
+}
+
+mod term {
+    use std::rc::Rc;
+
+    use lambda_reduce::Fuel;
+    use lambda_term::{NodeLimit, TermStore};
+
+    use super::super::checks::{TEXTS, parts};
+    use super::super::laws::{PROSE, prose};
+    use crate::StandardLibrary;
+    use crate::components::text::pipeline::{Decode, Encode, Pipeline, hold, pipeline_term};
+    use crate::components::text::split::SplitStep;
+    use crate::components::text::token::{Shortcut, TokenId, TooManyNodes};
+    use crate::cost::DEFAULT_NODE_LIMIT;
+    use crate::evaluation::{ComponentIdentity, Evaluator, HeldName, Stage, Staged, native};
+
+    /// Enough for every text here.
+    const FUEL: Fuel = Fuel::steps(50_000_000);
+
+    fn smollm2_like() -> Rc<Pipeline> {
+        let both = vec![SplitStep::Digits, SplitStep::Gpt2];
+        Rc::new(Pipeline::new(parts(both, Shortcut::Never)).expect("a tokenizer"))
+    }
+
+    #[test]
+    fn the_count_of_nodes_bounds_the_nodes_the_term_adds() {
+        for pipeline in [smollm2_like(), Rc::new(prose())] {
+            let mut store = TermStore::new();
+            let nodes = pipeline.term_nodes();
+            pipeline_term(&pipeline, &mut store, NodeLimit::nodes(nodes as u64)).unwrap();
+            assert!(store.len() <= nodes, "{} nodes added, {nodes} counted", store.len());
+            assert!(store.len() * 3 > nodes * 2, "{} nodes added, {nodes} counted", store.len());
+        }
+    }
+
+    #[test]
+    fn a_tokenizer_whose_term_passes_the_limit_makes_nothing() {
+        let pipeline = smollm2_like();
+        let nodes = pipeline.term_nodes();
+        let mut store = TermStore::new();
+        let limit = NodeLimit::nodes(nodes as u64 - 1);
+        assert_eq!(
+            pipeline_term(&pipeline, &mut store, limit).err(),
+            Some(TooManyNodes { nodes, limit })
+        );
+        assert!(store.is_empty());
+        let held = hold(HeldName::new("too large"), pipeline, &mut store, limit);
+        assert_eq!(held.err(), Some(TooManyNodes { nodes, limit }));
+        assert!(store.is_empty());
+    }
+
+    #[test]
+    fn the_whole_tokenizer_is_one_component_at_every_stage() {
+        let pipeline = smollm2_like();
+        for stage in [Stage::Compare, Stage::Reduce, Stage::Native, Stage::Descend] {
+            let StandardLibrary { mut library, .. } = StandardLibrary::new();
+            let name = HeldName::new("the tokenizer");
+            let held =
+                hold(name, Rc::clone(&pipeline), library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
+            let policy = move |_: &ComponentIdentity| stage;
+            let mut staged = Staged::new(&mut library, policy, FUEL);
+            for text in TEXTS.into_iter().chain([PROSE]) {
+                let tokens = pipeline.encode(text);
+                let encoded = staged.apply::<Encode>((&held, &text.to_owned()));
+                assert_eq!(encoded, Ok(tokens.clone()), "{text:?} by {stage:?}");
+                let decoded = staged.apply::<Decode>((&held, &tokens));
+                assert_eq!(decoded, Ok(text.as_bytes().to_vec()), "{text:?} by {stage:?}");
+            }
+            let numbers = vec![TokenId::new(105), TokenId::new(9_999), TokenId::new(110)];
+            assert_eq!(staged.apply::<Decode>((&held, &numbers)), Ok(b"in".to_vec()), "{stage:?}");
+        }
+    }
+
+    #[test]
+    fn the_native_evaluator_computes_the_pipeline() {
+        let pipeline = Rc::new(prose());
+        let mut store = TermStore::new();
+        let held =
+            hold(HeldName::new("prose"), Rc::clone(&pipeline), &mut store, DEFAULT_NODE_LIMIT)
+                .unwrap();
+        let text = PROSE.repeat(3);
+        assert_eq!(native::<Encode>((&held, &text)), pipeline.encode(&text));
     }
 }

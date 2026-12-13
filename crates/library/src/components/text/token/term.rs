@@ -17,8 +17,10 @@ use crate::typed::{Tokenizer, Typed};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TooManyNodes {
     /// An upper bound on the nodes the term adds to a store, as its count
-    /// counts them: [`Vocabulary::term_nodes`] or
-    /// [`split_term_nodes`](crate::components::text::split::split_term_nodes).
+    /// counts them: [`Vocabulary::term_nodes`],
+    /// [`split_term_nodes`](crate::components::text::split::split_term_nodes)
+    /// or
+    /// [`Pipeline::term_nodes`](crate::components::text::pipeline::Pipeline::term_nodes).
     pub nodes: usize,
     /// The limit.
     pub limit: NodeLimit,
@@ -180,7 +182,10 @@ struct Open<Node> {
 }
 
 /// Makes the term of `vocabulary` with `nodes`.
-fn build<N: Nodes>(vocabulary: &Vocabulary, nodes: &mut N) -> N::Node {
+pub(in crate::components::text) fn build<N: Nodes>(
+    vocabulary: &Vocabulary,
+    nodes: &mut N,
+) -> N::Node {
     let mut builder = DataBuilder::new(nodes);
     let none = builder.none;
     let nothing_anywhere = builder.constant(none);

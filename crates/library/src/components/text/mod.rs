@@ -21,5 +21,7 @@ crate::component_family! {
         token: token::Tokens,
         /// Cutting a text into the pieces that are encoded each on its own.
         split: split::Splits,
+        /// A whole tokenizer, from text to tokens and back.
+        pipeline: pipeline::Pipelines,
     }
 }

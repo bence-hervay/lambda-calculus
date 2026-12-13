@@ -71,4 +71,4 @@ pub use self::number::{
 };
 pub use self::signature::{ParameterName, Signature, SignatureArgument};
 pub use self::text::{Byte, Token, Tokenizer};
-pub use self::text::{Splitter, Text};
+pub use self::text::{Splitter, Text, TextTokenizer};

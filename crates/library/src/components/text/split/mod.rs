@@ -51,6 +51,7 @@ mod tests;
 pub use self::class::{CharacterClass, is_digit};
 pub use self::special::{Piece, SpecialTokens, SpecialTokensError};
 pub use self::step::{SplitStep, split};
+pub(in crate::components::text) use self::term::{Automaton, Shared, build as build_splitter};
 pub use self::term::{split_term, split_term_nodes};
 
 use crate::component_group;

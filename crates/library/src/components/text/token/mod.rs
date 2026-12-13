@@ -145,6 +145,7 @@ pub use self::identity::TokenId;
 pub use self::merges::{Merge, MergesError};
 pub use self::rank::{Rank, ScoreError};
 pub use self::scheme::{Pairs, Shortcut, Start};
+pub(in crate::components::text) use self::term::build as build_vocabulary;
 pub use self::term::{TooManyNodes, vocabulary_term};
 pub use self::vocabulary::Vocabulary;
 

@@ -1,9 +1,11 @@
 //! The markers of text: bytes, texts, tokens, the vocabularies that turn
-//! one into the other, and the splitters that cut a text before.
+//! one into the other, the splitters that cut a text before, and whole
+//! tokenizers.
 
 use std::rc::Rc;
 
 use super::{Binary, List, Represented, Signature, TermType};
+use crate::components::text::pipeline::Pipeline;
 use crate::components::text::split::SplitStep;
 use crate::components::text::token;
 use crate::number::Natural;
@@ -36,6 +38,14 @@ pub struct Text(());
 /// checked through the pieces it cuts, not decoded. The native value is
 /// the list of its steps.
 pub struct Splitter(());
+
+/// A whole tokenizer as a term, from text to tokens and back: the terms of
+/// its vocabulary and its splitter and a table of its special tokens, made
+/// by [`pipeline_term`](crate::components::text::pipeline::pipeline_term).
+/// Its vocabulary has no normal form, and so it has none: it is checked
+/// through the tokens it encodes and the bytes it decodes. The native
+/// value is the [`Pipeline`], shared.
+pub struct TextTokenizer(());
 
 impl TermType for Byte {
     type Value = u8;
@@ -74,6 +84,14 @@ impl TermType for Splitter {
 
     fn signature() -> Signature {
         Signature::named("Splitter")
+    }
+}
+
+impl TermType for TextTokenizer {
+    type Value = Rc<Pipeline>;
+
+    fn signature() -> Signature {
+        Signature::named("TextTokenizer")
     }
 }
 

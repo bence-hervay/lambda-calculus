@@ -17,7 +17,7 @@ impl Pipeline {
     ///
     /// Fails with [`TooManyNodes`], having built nothing, if the term would
     /// add more than `limit` nodes.
-    pub fn hold(
+    pub fn hold_vocabulary(
         &self,
         name: HeldName,
         store: &mut TermStore,
@@ -39,7 +39,8 @@ impl Pipeline {
     /// # Panics
     ///
     /// Panics if `vocabulary` holds another vocabulary than the
-    /// pipeline's, as [`hold`](Self::hold) makes it.
+    /// pipeline's, as [`hold_vocabulary`](Self::hold_vocabulary) makes
+    /// it.
     pub fn encode_with<E: Evaluator>(
         &self,
         evaluator: &mut E,
