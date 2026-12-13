@@ -119,6 +119,7 @@ pub mod automaton;
 pub mod composite;
 pub mod control;
 pub mod data;
+pub mod display;
 mod family;
 pub mod float;
 pub mod fraction;

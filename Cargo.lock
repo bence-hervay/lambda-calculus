@@ -292,6 +292,7 @@ name = "lambda-library"
 version = "0.1.0"
 dependencies = [
  "lambda-corpus",
+ "lambda-diagram",
  "lambda-reduce",
  "lambda-syntax",
  "lambda-term",
