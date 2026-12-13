@@ -298,6 +298,7 @@ The component library holds closed lambda terms with types, in families:
 | `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict; statements with sequence, `if` and `while`; blocks that can be left early; stores of variables; a small imperative language over them with arrays, written as text, compiled to one term and checked against a native interpreter; a counter machine and a stack machine, as threaded code and as instruction lists; a seeded generator of uniform numbers (the minimal standard one, `std::minstd_rand`), held to the 10,000th number the C++ standard requires |
 | `model`     | a transformer as one term: embedding through a trie, linear maps, rectifier, residual sums, unembedding by argmax; attention as a list of heads, each with its query, key, value and output matrices, under a hard or a normalised rule, masked causally or not; a model of any number of blocks whose weights are one value; generation of one token after another on a strict loop; four models with weights written by hand (reversal, indirection, period, and a sum of neighbours that needs two heads) |
 | `text`      | byte strings into the tokens of a model's vocabulary and back: a vocabulary made into a term of tries, counted against a limit on nodes before it is built; encoding by a start as bytes or as characters with byte fallback and merges by rank in a balanced tree, n log n; checked against a native specification that encodes as llama2.c and tiktoken do |
+| `automaton` | Conway's Game of Life on a square board of any side, the cells outside it dead: one generation and many on a strict loop, as the fastest term found and as the smallest |
 
 Each component is defined in a `.lam` file next to a native reference it is
 tested against, and its cost is stated as a law that the tests hold: adding
@@ -353,6 +354,23 @@ lambda reduce --from blc --file generated.blc --metrics  # the window 2 3 1 2
 
 Every step costs the same, and the objects alive stay bounded however many
 steps it runs; the laws of the generation group state both.
+
+The automaton family runs Conway's Game of Life on a board that is a list of
+rows of bits. Its fastest term does no arithmetic: the sum of a column of
+three cells is which of four functions is running, each reads two columns a
+round, and the cell that waits for the next column is passed on as the four
+rows it could start, so a generation costs the same on every board of a side
+and grows with its cells. Its smallest term lets every live cell of a block
+drop one answer from a short list. Both evaluate each generation before the
+next, so that a long run keeps one board; the laws of the life group state
+time and memory, and `lambda library list` the sizes.
+
+```sh
+printf '.O...\n..O..\nOOO..\n.....\n.....\n' > glider.txt
+cargo run -q -p lambda-library --example life -- --generations 4 glider.txt
+cargo run -q -p lambda-library --example life -- --small --term glider.txt > step.blc
+lambda frames --from blc --file step.blc --engine machine --directory frames
+```
 
 `lambda-emulate` is the way from a released model to that: it reads a
 model's own files, runs it natively in a fixed order of operations, defines
