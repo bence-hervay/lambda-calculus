@@ -61,6 +61,17 @@
 //! a multiplication that does nothing until it has both numbers would gain
 //! nothing for those steps.
 //!
+//! A model's matrix carries the form of its product as data, chosen when
+//! its weights are encoded: a [`crate::FormedMatrix`], whose term as a
+//! value, [`TaggedRows`], is the pair of its form as a
+//! [`FormTag`] and its rows in the form's own encoding.
+//! `integer_matrix_apply_formed m v` is its product with `v` in every
+//! form, one definition generated from the forms: it chooses the form's
+//! preparation and row by the tag once a product and maps the rows, each
+//! made by the row, over one preparation of `v`, by `accumulator_apply`.
+//! It takes a fixed handful of beta-steps a product beyond the form's own
+//! whole product, whatever the rows.
+//!
 //! What a compiled row costs in memory decides against keeping it for a
 //! large matrix: kept for a second vector, the compiled rows hold close to
 //! thirty objects of the heap an entry, many times what the entry takes in
@@ -103,21 +114,24 @@
 //! transposing saves the `n²` additions of zero but costs
 //! `20n³ + 5n² + 22n + 16`.
 
+mod formed;
 mod laws;
 #[cfg(test)]
 mod tests;
 
+pub use self::formed::{FormTag, TaggedRows};
 use super::vector::{Operation, dot_operations, try_map};
 use crate::component_group;
 use crate::components::Naming;
+use crate::components::integer::accumulator::{FormedMatrix, ProductForm};
 use crate::library::Library;
 use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, curried, ternary, unary};
-use crate::reference::{IntoReference, ReferenceOverflow, projections};
+use crate::reference::{IntoReference, ReferenceOverflow, Specified, Supply, projections};
 use crate::typed::number::Binary;
 use crate::typed::{
-    Church, Fixed, Function, Function2, Function3, Function5, Matrix, NativeFunction, Optional,
-    Signed, TermType, Vector,
+    Church, Fixed, Function, Function2, Function3, Function5, List, Matrix, NativeFunction,
+    Optional, Signed, TermType, Vector,
 };
 
 component_group! {
@@ -133,7 +147,7 @@ component_group! {
             "integer_matrix",
             "fixed_matrix",
         ]),
-        definitions: include_str!("definitions.lam"),
+        definitions: formed::definitions(),
         laws: laws::laws,
     }
 
@@ -283,6 +297,53 @@ component_group! {
         => binary(|matrix: [[Integer; N]; M], vector: [Integer; N]| {
             matrix.map(|row| integer_dot(&row, &vector))
         });
+
+    /// `integer_matrix_apply_formed m v`: the product of a matrix held in
+    /// a form, as [data](TaggedRows), with `v`: the form chosen by its tag,
+    /// and the rows made by the form's row mapped over one preparation of
+    /// `v` by `accumulator_apply`.
+    integer_apply_formed = "integer_matrix_apply_formed":
+        Function2<TaggedRows, List<Signed>, List<Signed>>
+        => binary(|matrix: FormedMatrix, vector: Vec<Integer>| matrix.product(&vector)),
+        checked with formed_matrices_and_vectors;
+}
+
+/// Matrices in every form with vectors as long as their rows: no row, a
+/// single weight, rows of zeros and of one weight, rows of weights past
+/// sixteen bits, and more rows than the plain form is chosen for.
+fn formed_matrices_and_vectors(
+    library: &mut Library,
+) -> Supply<(Specified<TaggedRows>, Specified<List<Signed>>)> {
+    let tall: Vec<Vec<i64>> =
+        (0..9).map(|row| vec![row * 457 - 2_047, 0, 2_047 - row * 300]).collect();
+    let tall: Vec<&[i64]> = tall.iter().map(Vec::as_slice).collect();
+    let cases: [(Entries<'_>, Entries<'_>); 5] = [
+        (&[], &[&[2, 1]]),
+        (&[&[3]], &[&[-7], &[0]]),
+        (&[&[1, 2, -3], &[0, 0, 0], &[0, -4, 0]], &[&[5, -6, 7], &[1, 1, 1]]),
+        (&[&[40_000, -70_000], &[-1, 1]], &[&[3, -2]]),
+        (&tall, &[&[13, -11, 1_023], &[-1_024, 0, 7]]),
+    ];
+    let store = library.store_mut();
+    let mut supplied = Vec::new();
+    for form in ProductForm::ALL {
+        for (rows, vectors) in cases {
+            let rows = rows.iter().map(|row| integers(row)).collect();
+            let matrix = Specified::value(FormedMatrix { form, rows }, store);
+            for vector in vectors {
+                supplied.push((matrix.clone(), Specified::value(integers(vector), store)));
+            }
+        }
+    }
+    Ok(supplied)
+}
+
+/// Rows of entries, or vectors.
+type Entries<'a> = &'a [&'a [i64]];
+
+/// `values` as integers.
+fn integers(values: &[i64]) -> Vec<Integer> {
+    values.iter().map(|&value| Integer::from(value)).collect()
 }
 
 /// The columns of a matrix as rows.

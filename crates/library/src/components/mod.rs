@@ -148,6 +148,7 @@ pub use self::control::{escape::Escapes, state::Statements};
 pub use self::data::DataFamily;
 pub use self::data::list::Lists;
 pub use self::data::matrix::Matrices;
+pub use self::data::matrix::{FormTag, TaggedRows};
 pub use self::data::optional::Optionals;
 pub use self::data::pair::Pairs;
 pub use self::data::trie::Tries;

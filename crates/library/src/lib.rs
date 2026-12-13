@@ -107,6 +107,7 @@ pub use components::{
     FloatArithmetic, FloatComparisons, FloatConversions, FloatElementary, FloatFamily,
     FloatFormats, FloatLinear, FloatNetwork,
 };
+pub use components::{FormTag, TaggedRows};
 pub use components::{FormedMatrix, ProductForm};
 pub use components::{
     ForwardError, Fraction, GateTable, HeadCache, HeldLayer, LayerWeights, MatrixError, MatrixRole,
