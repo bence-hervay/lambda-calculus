@@ -9,6 +9,7 @@ use lambda_library::typed::Signed;
 use lambda_library::{Integer, Library, StandardLibrary};
 use lambda_reduce::Fuel;
 use lambda_syntax::blc::BitLimit;
+use lambda_term::{NodeLimit, TermStore};
 
 use super::*;
 use crate::integer::{IntegerModel, QuantiseOptions};
@@ -305,4 +306,158 @@ fn a_prepared_argument_is_a_failure_the_journal_names() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// The application of the component named `name` at its `nth` entry.
+fn nth_entry(journal: &Journal, name: &str, nth: usize) -> EntryIndex {
+    entries_of(journal, name)[nth].0
+}
+
+#[test]
+fn every_entry_rebuilt_alone_reduces_to_its_recorded_result_at_no_less_than_the_runs_cost() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let mut journal = journal_of(&mut library, &weights, rows_compared, &[3]);
+    let held = HeldTable::llama(&weights);
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    for index in 0..journal.len() {
+        let entry = EntryIndex::new(index);
+        let checked = unpacker.check(&mut journal, &library, &held, entry, Fuel::UNLIMITED);
+        let Ok(Checked::Agrees(cost)) = checked else { panic!("entry {index}: {checked:?}") };
+        let recorded = journal.entry(entry);
+        assert_eq!(recorded.cost_alone, Some(cost));
+        // Alone, an application forces again what the run's session had
+        // forced before it: its term, the constants it reads.
+        if let Some(in_run) = recorded.cost_in_run {
+            assert!(cost.beta_steps >= in_run.beta_steps, "entry {index}: {cost:?}, {in_run:?}");
+        }
+    }
+}
+
+#[test]
+fn an_application_computed_natively_and_one_descended_into_unpack_to_the_same_result() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let mut native_run = journal_of(&mut library, &weights, native, &[3]);
+    // The products descended into their rows, the rows into their scalar
+    // operations, those reduced.
+    let descend = |component: &ComponentIdentity| match component.name {
+        "model_llama_apply" | "accumulator_dot" => Stage::Descend,
+        "model_llama_rescale" | "model_llama_multiply_add" => Stage::Reduce,
+        _ => Stage::Native,
+    };
+    let mut descended_run = journal_of(&mut library, &weights, descend, &[3]);
+    let held = HeldTable::llama(&weights);
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let computed = nth_entry(&native_run, "model_llama_apply", 0);
+    let descended = nth_entry(&descended_run, "model_llama_apply", 0);
+    assert_eq!(native_run.entry(computed).stage, Stage::Native);
+    assert_eq!(descended_run.entry(descended).stage, Stage::Descend);
+    for (journal, entry) in [(&mut native_run, computed), (&mut descended_run, descended)] {
+        let checked = unpacker.check(journal, &library, &held, entry, Fuel::UNLIMITED);
+        assert!(matches!(checked, Ok(Checked::Agrees(_))), "{checked:?}");
+    }
+    let result = |journal: &Journal, entry: EntryIndex| {
+        journal.value(journal.entry(entry).result.expect("finished")).digest()
+    };
+    assert_eq!(result(&native_run, computed), result(&descended_run, descended));
+    // Every row and every scalar operation below it, reduced in the run,
+    // reduces alone to what the run recorded, at the cost the run paid.
+    let rows: Vec<EntryIndex> = descended_run.children(descended).collect();
+    // A row reads its row of the matrix by name and number, and the
+    // vector the normalisation returned.
+    let normalised = nth_entry(&descended_run, "model_llama_normalise", 0);
+    let normalised = descended_run.entry(normalised).result.expect("finished");
+    let is_dot = |entry: &EntryIndex| {
+        descended_run.component(descended_run.entry(*entry).component).name == "accumulator_dot"
+    };
+    let dots: Vec<EntryIndex> = rows.iter().copied().filter(is_dot).collect();
+    assert_eq!(dots.len(), weights.shape().width());
+    for (number, &row) in dots.iter().enumerate() {
+        let arguments = descended_run.arguments(descended_run.entry(row));
+        let Argument::Row { matrix, row } = arguments[0] else { panic!("{arguments:?}") };
+        assert_eq!((descended_run.name(matrix).as_str(), row as usize), ("layer 0 query", number));
+        assert_eq!(arguments[1], Argument::Value(normalised));
+    }
+    let mut scalars = 0;
+    for row in rows {
+        let below: Vec<EntryIndex> = descended_run.children(row).collect();
+        scalars += below.len();
+        for entry in below.into_iter().chain([row]) {
+            let checked =
+                unpacker.check(&mut descended_run, &library, &held, entry, Fuel::UNLIMITED);
+            let Ok(Checked::Agrees(cost)) = checked else { panic!("{checked:?}") };
+            let recorded = descended_run.entry(entry);
+            if let Some(in_run) = recorded.cost_in_run {
+                assert!(cost.beta_steps >= in_run.beta_steps, "{cost:?}, {in_run:?}");
+            }
+        }
+    }
+    let shape = weights.shape();
+    // A multiplication and addition an entry of every row of the query.
+    assert_eq!(scalars, shape.width() * shape.width());
+}
+
+#[test]
+fn a_reduction_paused_at_a_beta_step_goes_on_where_it_stopped() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let journal = journal_of(&mut library, &weights, rows_compared, &[3]);
+    let held = HeldTable::llama(&weights);
+    let dot = nth_entry(&journal, "accumulator_dot", 0);
+    let total = journal.entry(dot).cost_in_run.expect("reduced").beta_steps;
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let mut store = TermStore::new();
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let mut at = |beta_steps, store: &mut TermStore, limit| {
+        unpacker.term_at(sources, dot, beta_steps, store, limit)
+    };
+    let half = at(total / 2, &mut store, NodeLimit::UNLIMITED).expect("reached");
+    assert_eq!((half.beta_steps, half.finished), (total / 2, false));
+    // Too few nodes to build it: nothing built, the machine kept.
+    let refused = at(total / 2 + 1, &mut store, NodeLimit::nodes(1));
+    assert!(matches!(refused, Err(UnpackError::Machine(_))), "{refused:?}");
+    let end = at(total, &mut store, NodeLimit::UNLIMITED).expect("reached");
+    let result = journal.entry(dot).result.expect("finished");
+    assert!(end.finished);
+    assert_eq!(end.term, journal.value(result).term(&mut store));
+    // An earlier beta-step starts again, and reaches the same term.
+    let again = at(total / 2, &mut store, NodeLimit::UNLIMITED).expect("reached");
+    assert_eq!(again.term, half.term);
+}
+
+#[test]
+fn an_entry_that_cannot_be_rebuilt_says_why() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let mut journal = journal_of(&mut library, &weights, native, &[3]);
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let product = nth_entry(&journal, "model_llama_apply", 0);
+    let checked =
+        unpacker.check(&mut journal, &library, &HeldTable::new(), product, Fuel::UNLIMITED);
+    assert_eq!(
+        checked,
+        Err(UnpackError::Held(HeldError::Unknown { name: HeldName::new("layer 0 query") }))
+    );
+    // Too little fuel is an outcome, not an error.
+    let held = HeldTable::llama(&weights);
+    let checked = unpacker.check(&mut journal, &library, &held, product, Fuel::steps(10));
+    assert!(
+        matches!(checked, Ok(Checked::OutOfFuel(cost)) if cost.beta_steps == 10),
+        "{checked:?}"
+    );
+    assert_eq!(journal.entry(product).cost_alone, None);
+    // A row past the matrix, a row of a constant not held by rows, and a
+    // row of no constant.
+    let mut store = TermStore::new();
+    let query = HeldName::new("layer 0 query");
+    let past = weights.shape().width();
+    let error = HeldError::NoRow { name: query.clone(), row: past };
+    assert_eq!(held.row_term(&query, past, &mut store), Err(error));
+    let powers = HeldName::new("powers");
+    let error = HeldError::NoRow { name: powers.clone(), row: 0 };
+    assert_eq!(held.row_term(&powers, 0, &mut store), Err(error));
+    let nothing = HeldName::new("nothing");
+    let error = HeldError::Unknown { name: nothing.clone() };
+    assert_eq!(held.row_term(&nothing, 0, &mut store), Err(error));
 }

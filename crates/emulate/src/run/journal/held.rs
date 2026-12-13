@@ -1,0 +1,183 @@
+//! The constants a run held, by name: what an unpacker builds their terms
+//! from, since a journal names them and never copies them in.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use lambda_library::components::model::llama::{Gates, ModelWeights, Powers, RescaledRows};
+use lambda_library::evaluation::{Held, HeldName, HeldTerm, Rows};
+use lambda_library::typed::{List, Pair, Signed};
+use lambda_library::{Encoding, TermType};
+use lambda_term::{TermId, TermStore};
+
+/// Why the term of a held constant could not be built.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum HeldError {
+    /// No constant of the table has the name.
+    Unknown {
+        /// The name.
+        name: HeldName,
+    },
+    /// The constant has no row of the number, or is not held by rows.
+    NoRow {
+        /// The name.
+        name: HeldName,
+        /// The row.
+        row: usize,
+    },
+    /// The constant's builder refused.
+    Build {
+        /// The name.
+        name: HeldName,
+        /// Why, as the builder said.
+        reason: String,
+    },
+}
+
+impl fmt::Display for HeldError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unknown { name } => write!(formatter, "no constant is held as `{name}`"),
+            Self::NoRow { name, row } => write!(formatter, "`{name}` has no row {row} held"),
+            Self::Build { name, reason } => {
+                write!(formatter, "building the term of `{name}`: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for HeldError {}
+
+/// How the term of one constant is built.
+type Builder<'a> = Box<dyn Fn(&mut TermStore) -> Result<TermId, String> + 'a>;
+
+/// How the term of a row of one constant is built, if it has the row.
+type RowBuilder<'a> = Box<dyn Fn(usize, &mut TermStore) -> Option<TermId> + 'a>;
+
+/// The constants of a run by name, each with the way its term is built:
+/// its canonical term for a constant passed as an encoding, the builder's
+/// for one whose term was built once. It borrows the constants, so that
+/// nothing is copied.
+#[derive(Default)]
+pub struct HeldTable<'a> {
+    builders: HashMap<HeldName, Builder<'a>>,
+    /// Builders of a row of a constant held by rows, by its name.
+    rows: HashMap<HeldName, RowBuilder<'a>>,
+}
+
+impl fmt::Debug for HeldTable<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut names: Vec<&HeldName> = self.builders.keys().collect();
+        names.sort();
+        formatter.debug_struct("HeldTable").field("names", &names).finish()
+    }
+}
+
+impl<'a> HeldTable<'a> {
+    /// A table that holds nothing.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Holds `held`, passed as a constant of the encoding `M`: its term is
+    /// the canonical term of its value.
+    pub fn constant<M: Encoding>(&mut self, held: &'a Held<M::Value>) {
+        let builder = move |store: &mut TermStore| Ok(M::encode(held.value(), store).term());
+        self.builders.insert(held.name().clone(), Box::new(builder));
+    }
+
+    /// Holds `held`, passed as a constant of the encoding `M`, and each of
+    /// its rows, passed alone as a value of the encoding `R`: the subterm
+    /// of the constant's term that is the row.
+    pub fn constant_with_rows<M: Encoding, R: Encoding>(&mut self, held: &'a Held<M::Value>)
+    where
+        M::Value: Rows<Row = R::Value>,
+    {
+        self.constant::<M>(held);
+        let rows = move |row: usize, store: &mut TermStore| {
+            held.value().rows().get(row).map(|row| R::encode(row, store).term())
+        };
+        self.rows.insert(held.name().clone(), Box::new(rows));
+    }
+
+    /// Holds `held`, whose term `build` makes again as the run made it
+    /// once, or says why it cannot.
+    pub fn built<V, T: TermType, E: fmt::Display>(
+        &mut self,
+        held: &'a HeldTerm<V, T>,
+        build: impl Fn(&V, &mut TermStore) -> Result<TermId, E> + 'a,
+    ) {
+        let builder = move |store: &mut TermStore| {
+            build(held.value(), store).map_err(|error| error.to_string())
+        };
+        self.builders.insert(held.name().clone(), Box::new(builder));
+    }
+
+    /// Every constant of the library's Llama `weights`: its embedding, its
+    /// matrices, its classifier, its rows of rotary angles and its two
+    /// tables.
+    #[must_use]
+    pub fn llama(weights: &'a ModelWeights) -> Self {
+        let mut table = Self::new();
+        for layer in weights.layers() {
+            for matrix in [
+                &layer.query,
+                &layer.key,
+                &layer.value,
+                &layer.output,
+                &layer.gate,
+                &layer.up,
+                &layer.down,
+            ] {
+                table.constant_with_rows::<RescaledRows, List<Signed>>(matrix);
+            }
+        }
+        table.constant_with_rows::<RescaledRows, List<Signed>>(weights.classifier());
+        table.constant_with_rows::<List<List<Signed>>, List<Signed>>(weights.embedding_table());
+        for position in 0..weights.shape().context() {
+            table.constant::<List<Pair<Signed, Signed>>>(weights.rotary_row(position));
+        }
+        table.constant::<Powers>(weights.powers());
+        table.constant::<Gates>(weights.gates());
+        table
+    }
+
+    /// Whether a constant is held as `name`.
+    #[must_use]
+    pub fn holds(&self, name: &HeldName) -> bool {
+        self.builders.contains_key(name)
+    }
+
+    /// The term of row `row` of the constant held as `name`, built in
+    /// `store`.
+    ///
+    /// # Errors
+    ///
+    /// Fails if no constant has the name, or it is not held by rows, or
+    /// has no such row.
+    pub fn row_term(
+        &self,
+        name: &HeldName,
+        row: usize,
+        store: &mut TermStore,
+    ) -> Result<TermId, HeldError> {
+        if !self.builders.contains_key(name) {
+            return Err(HeldError::Unknown { name: name.clone() });
+        }
+        let no_row = || HeldError::NoRow { name: name.clone(), row };
+        let rows = self.rows.get(name).ok_or_else(no_row)?;
+        rows(row, store).ok_or_else(no_row)
+    }
+
+    /// The term of the constant held as `name`, built in `store`.
+    ///
+    /// # Errors
+    ///
+    /// Fails if no constant has the name, or its builder refuses.
+    pub fn term(&self, name: &HeldName, store: &mut TermStore) -> Result<TermId, HeldError> {
+        let builder =
+            self.builders.get(name).ok_or_else(|| HeldError::Unknown { name: name.clone() })?;
+        builder(store).map_err(|reason| HeldError::Build { name: name.clone(), reason })
+    }
+}

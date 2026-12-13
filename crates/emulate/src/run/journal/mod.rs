@@ -25,14 +25,23 @@
 //! Its result is a value too, and the costs of its reduction: what it
 //! cost the run, if the run reduced it, and what it costs alone, once it
 //! has been rebuilt from the journal and reduced on a machine of its own.
+//!
+//! An [`Unpacker`] rebuilds an entry's application in a store of its own
+//! from the journal, the library and the run's constants by name (a
+//! [`HeldTable`]), whatever stage the run computed it at, and reduces it:
+//! to its normal form, checked against the recorded result, or to any
+//! beta-step, where the machine's shared form is read off within a limit
+//! on nodes.
 //! A journal grows with the number of applications and the values they
 //! pass, never with the size of the terms: weights are named, and a
 //! component's term is never copied in.
 
 mod entry;
+mod held;
 mod record;
 #[cfg(test)]
 mod tests;
+mod unpack;
 mod value;
 
 use std::cell::Cell;
@@ -47,7 +56,9 @@ use lambda_syntax::blc::{BitLimit, EncodingTooLong};
 use lambda_term::{Digester, TermStore};
 
 pub use self::entry::{Argument, Arguments, ComponentId, Cost, Entry, EntryIndex, KeptId, NameId};
+pub use self::held::{HeldError, HeldTable};
 use self::record::Recorder;
+pub use self::unpack::{Checked, Reached, Sources, UnpackError, Unpacker};
 use self::value::Values;
 pub use self::value::{StoredValue, ValueId};
 use crate::model::Position;
