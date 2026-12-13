@@ -1,0 +1,175 @@
+//! Frames of many terms: what a layouter adds to draw at a reduced scale.
+
+use std::ops::ControlFlow;
+
+use lambda_term::{TermId, TermStore};
+
+use super::accumulate::{Accumulator, add_up};
+use super::coverage::{Coverages, grey_of};
+use super::error::{FrameError, is_countable};
+use super::framing::{Frame, Framing};
+use super::rounding::Rounding;
+use crate::bitmap::PixelLimit;
+use crate::error::Error;
+use crate::greymap::Greymap;
+use crate::layout::Layouter;
+
+impl Layouter {
+    /// The frame `framing` asks for, for the picture of `term`: its size
+    /// measured on the term as a graph, without laying anything out.
+    ///
+    /// For the frames of a reduction at one fixed scale, give
+    /// [`Framing::frame`] the size that
+    /// [encloses](crate::Dimensions::enclosing) every picture instead, and
+    /// draw each term into the frame it returns.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the picture would be larger than a picture can be, or the
+    /// frame larger than a frame can be.
+    pub fn frame_for(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        framing: Framing,
+    ) -> Result<Frame, Error> {
+        let picture = self.dimensions(store, term)?;
+        Ok(framing.frame(picture)?)
+    }
+
+    /// Draws the diagram of `term` into `frame`: every pixel the grey of
+    /// how much of the box of the picture it stands for is lit, rounded as
+    /// `rounding` says. The full picture is never built; see
+    /// [`frame`](mod@crate::frame) for what is counted and what it costs.
+    ///
+    /// ```
+    /// use lambda_diagram::{Dimensions, Framing, Height, Layouter, PixelLimit, Rounding, Style, Width};
+    /// use lambda_term::{Index, TermStore};
+    ///
+    /// let mut store = TermStore::new();
+    /// let x = store.var(Index::ZERO);
+    /// let identity = store.abs(x);
+    ///
+    /// // `###`, `.#.`, `.#.` in a frame of two by two pixels.
+    /// let mut layouter = Layouter::new(Style::Standard);
+    /// let size = Dimensions::new(Width::new(2), Height::new(2));
+    /// let frame = layouter.frame_for(&store, identity, Framing::Fit(size))?;
+    /// let greymap = layouter.draw_frame(&store, identity, frame, Rounding::Nearest, PixelLimit::DEFAULT)?;
+    /// // An output pixel is a box of one and a half pixels a side: the two
+    /// // upper boxes are seven ninths lit, the lower ones three ninths.
+    /// assert_eq!(greymap.as_bytes(), [198, 198, 85, 85]);
+    /// # Ok::<(), lambda_diagram::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails, before anything is drawn, if the picture would be larger
+    /// than a picture can be, if the frame holds more pixels than `limit`
+    /// allows or splits pixels more finely than 64-bit counts follow, and
+    /// fails if there is no memory for it.
+    pub fn draw_frame(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        frame: Frame,
+        rounding: Rounding,
+        limit: PixelLimit,
+    ) -> Result<Greymap, Error> {
+        let mut greymap = Greymap::new(frame.dimensions, limit)?;
+        self.redraw_frame(store, term, frame, rounding, &mut greymap)?;
+        Ok(greymap)
+    }
+
+    /// Draws the diagram of `term` into `frame` as
+    /// [`draw_frame`](Self::draw_frame) does, onto `greymap`, which keeps
+    /// its memory: the frames of a reduction then cost no allocation
+    /// beyond the first.
+    ///
+    /// # Errors
+    ///
+    /// Fails, with `greymap` as it was, if the picture would be larger
+    /// than a picture can be or the frame splits pixels more finely than
+    /// 64-bit counts follow, and fails if there is no memory for the
+    /// counts.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `greymap` is not the size of `frame`.
+    pub fn redraw_frame(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        frame: Frame,
+        rounding: Rounding,
+        greymap: &mut Greymap,
+    ) -> Result<(), Error> {
+        assert_eq!(greymap.dimensions(), frame.dimensions, "the greymap is the size of the frame");
+        let area = self.accumulate(store, term, frame)?;
+        let width = frame.dimensions.width.get() as usize;
+        let mut rows = greymap.as_bytes_mut().chunks_exact_mut(width.max(1));
+        add_up(&mut self.sums.values, width, |counts| {
+            let row = rows.next().expect("a row of greys for every row of counts");
+            for (grey, &lit) in row.iter_mut().zip(counts) {
+                *grey = grey_of(lit, area, rounding);
+            }
+        });
+        Ok(())
+    }
+
+    /// The exact coverage of every pixel of the diagram of `term` drawn
+    /// into `frame`: what [`draw_frame`](Self::draw_frame) rounds to
+    /// greys.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`draw_frame`](Self::draw_frame) does.
+    pub fn frame_coverage(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        frame: Frame,
+        limit: PixelLimit,
+    ) -> Result<Coverages, Error> {
+        let size = frame.dimensions;
+        if size.pixel_count() > limit.get() {
+            return Err(FrameError::TooManyPixels { frame: size, limit }.into());
+        }
+        let area = self.accumulate(store, term, frame)?;
+        let width = size.width.get() as usize;
+        let mut lit = Vec::new();
+        let bytes = size.pixel_count().saturating_mul(8);
+        lit.try_reserve_exact(size.pixel_count() as usize)
+            .map_err(|_| FrameError::OutOfMemory { frame: size, bytes })?;
+        add_up(&mut self.sums.values, width, |counts| lit.extend_from_slice(counts));
+        Ok(Coverages::from_parts(size, area, lit))
+    }
+
+    /// Counts the lit cells of every output pixel into the worker's sums,
+    /// and returns the cells of one output pixel.
+    fn accumulate(&mut self, store: &TermStore, term: TermId, frame: Frame) -> Result<u64, Error> {
+        let picture = self.dimensions(store, term)?;
+        if !is_countable(picture, frame) {
+            return Err(FrameError::TooFine { picture, frame }.into());
+        }
+        let size = frame.dimensions;
+        let numbers = (u64::from(size.width.get()) + 1) * u64::from(size.height.get());
+        let bytes = numbers.saturating_mul(8);
+        let out_of_memory = FrameError::OutOfMemory { frame: size, bytes };
+        let numbers = usize::try_from(numbers).map_err(|_| out_of_memory)?;
+        let mut sums = std::mem::take(&mut self.sums);
+        sums.values.clear();
+        if sums.values.try_reserve_exact(numbers).is_err() {
+            self.sums = sums;
+            return Err(out_of_memory.into());
+        }
+        sums.values.resize(numbers, 0);
+        let free_depth = store.free_depth(term);
+        let mut accumulator = Accumulator::new(&mut sums.values, frame, self.style(), free_depth);
+        let placed = self.place(store, term, &mut accumulator);
+        let steps = accumulator.steps();
+        self.sums = sums;
+        let ControlFlow::Continue(()) = placed?;
+        self.count_frame_steps(steps + size.pixel_count());
+        Ok(frame.horizontal.denominator() * frame.vertical.denominator())
+    }
+}

@@ -407,7 +407,8 @@ fn a_second_layout_of_a_term_measures_nothing() {
             subterms_measured: 6,
             nodes_placed: 7,
             segments_emitted: 10,
-            bitmap_bytes_written: 0
+            bitmap_bytes_written: 0,
+            frame_steps: 0,
         }
     );
     let second = layouter.layout(&store, outer, SegmentLimit::DEFAULT).unwrap();
@@ -825,5 +826,45 @@ proptest! {
             pending.extend(subterms.into_iter().rev());
         }
         prop_assert_eq!(position, segments.len());
+    }
+}
+
+proptest! {
+    /// Every lit pixel of a diagram is accounted for by exactly one
+    /// segment, and nothing else is: what the reduced renderer counts is
+    /// the bitmap.
+    #[test]
+    fn the_exclusive_pixels_of_the_segments_are_the_lit_pixels_each_once(
+        tree in trees(120, 4),
+        alternative in any::<bool>(),
+    ) {
+        let style = style_of(alternative);
+        let mut store = TermStore::new();
+        let term = store.insert_tree(&tree);
+        let diagram = Layouter::new(style).layout(&store, term, SegmentLimit::DEFAULT).unwrap();
+        let bitmap = diagram.bitmap(PixelLimit::DEFAULT).unwrap();
+        let size = diagram.dimensions();
+        let (width, height) = (size.width.get(), size.height.get());
+        let mut counts = vec![0_u32; (width * height) as usize];
+        let mut total = 0;
+        for &segment in diagram.segments() {
+            let owned = exclusive::exclusive(segment, style, diagram.free_depth());
+            total += owned.pixel_count();
+            for row in 0..height {
+                for column in 0..width {
+                    if owned.contains(Column::new(column), Row::new(row)) {
+                        counts[(row * width + column) as usize] += 1;
+                    }
+                }
+            }
+        }
+        for row in 0..height {
+            for column in 0..width {
+                let lit = bitmap.get(Column::new(column), Row::new(row)).unwrap().is_lit();
+                let count = counts[(row * width + column) as usize];
+                prop_assert_eq!(count, u32::from(lit), "column {} row {}", column, row);
+            }
+        }
+        prop_assert_eq!(total, bitmap.lit_pixel_count());
     }
 }

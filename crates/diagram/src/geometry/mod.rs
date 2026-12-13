@@ -8,16 +8,19 @@
 //!
 //! Everything a diagram draws is a [`Line`]: one pixel wide, horizontal or
 //! vertical (its [`Orientation`]), with both of its end pixels included. A
-//! [`Scale`] is the whole factor by which a picture is enlarged.
+//! [`Scale`] is the whole factor by which a picture is enlarged, and a
+//! [`ScaleRatio`] a fraction by which it is drawn smaller or larger.
 //!
 //! Nothing here knows about lambda terms.
 
 mod coordinate;
 mod dimensions;
 mod line;
+mod ratio;
 mod scale;
 
 pub use self::coordinate::{Column, Position, Row};
 pub use self::dimensions::{Dimensions, Height, Width};
 pub use self::line::{Line, Orientation};
+pub use self::ratio::{InvalidScaleRatio, ScaleRatio};
 pub use self::scale::Scale;

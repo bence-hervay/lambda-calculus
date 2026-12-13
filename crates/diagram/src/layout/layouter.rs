@@ -13,6 +13,7 @@ use super::placement::{Pending, Placed, place};
 use crate::bitmap::{Bitmap, Painter, PixelLimit};
 use crate::diagram::{Diagram, Segment, SegmentConsumer, Style};
 use crate::error::Error;
+use crate::frame::Sums;
 use crate::geometry::{Dimensions, Position};
 
 /// Lays out diagrams in one [`Style`], remembering what it has learnt about
@@ -64,6 +65,8 @@ pub struct Layouter {
     footprints: Footprints,
     /// The stack of placement, kept for its capacity.
     pending: Vec<Pending>,
+    /// The counts of the last frame drawn, kept for their capacity.
+    pub(crate) sums: Sums,
     metrics: LayoutMetrics,
 }
 
@@ -84,11 +87,13 @@ impl Layouter {
             style,
             footprints: Footprints::new(),
             pending: Vec::new(),
+            sums: Sums::new(),
             metrics: LayoutMetrics {
                 subterms_measured: 0,
                 nodes_placed: 0,
                 segments_emitted: 0,
                 bitmap_bytes_written: 0,
+                frame_steps: 0,
             },
         }
     }
@@ -103,6 +108,11 @@ impl Layouter {
     #[must_use]
     pub const fn metrics(&self) -> LayoutMetrics {
         self.metrics
+    }
+
+    /// Adds `steps` of drawing into frames to the metrics.
+    pub(crate) const fn count_frame_steps(&mut self, steps: u64) {
+        self.metrics.frame_steps += steps;
     }
 
     /// The number of subterms the worker remembers. Its memory is 24 bytes
@@ -144,6 +154,11 @@ impl Layouter {
     ///   of 64 bits.
     /// * The tables grow by doubling, so up to twice the memory in use can
     ///   be held.
+    ///
+    /// A worker that has drawn into a [frame](mod@crate::frame) also keeps
+    /// the counts of the largest frame it has drawn, eight bytes for every
+    /// pixel and for every row, for the frames to come; clearing keeps them
+    /// too.
     ///
     /// ```
     /// use lambda_diagram::{Layouter, Style};

@@ -27,6 +27,7 @@
 
 mod band;
 mod error;
+pub(crate) mod exclusive;
 mod extent;
 mod footprint;
 mod layouter;

@@ -147,6 +147,7 @@ impl Error {
                 lambda_diagram::Error::Export(ExportError::Io(_)) => ExitStatus::InputOutput,
                 lambda_diagram::Error::Layout(_)
                 | lambda_diagram::Error::Bitmap(_)
+                | lambda_diagram::Error::Frame(_)
                 | lambda_diagram::Error::Export(
                     ExportError::EmptyImage { .. }
                     | ExportError::TooLargeForFormat { .. }

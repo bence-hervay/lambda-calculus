@@ -4,6 +4,7 @@ use std::fmt;
 
 use crate::bitmap::BitmapError;
 use crate::export::ExportError;
+use crate::frame::FrameError;
 use crate::layout::LayoutError;
 
 /// The error of any stage of the crate: laying a term out, drawing it, or
@@ -18,6 +19,8 @@ pub enum Error {
     Layout(LayoutError),
     /// The picture could not be made a bitmap.
     Bitmap(BitmapError),
+    /// The picture could not be drawn into a frame.
+    Frame(FrameError),
     /// The picture could not be written.
     Export(ExportError),
 }
@@ -27,6 +30,7 @@ impl fmt::Display for Error {
         match self {
             Self::Layout(error) => error.fmt(formatter),
             Self::Bitmap(error) => error.fmt(formatter),
+            Self::Frame(error) => error.fmt(formatter),
             Self::Export(error) => error.fmt(formatter),
         }
     }
@@ -35,7 +39,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Layout(_) | Self::Bitmap(_) => None,
+            Self::Layout(_) | Self::Bitmap(_) | Self::Frame(_) => None,
             Self::Export(error) => error.source(),
         }
     }
@@ -50,6 +54,12 @@ impl From<LayoutError> for Error {
 impl From<BitmapError> for Error {
     fn from(error: BitmapError) -> Self {
         Self::Bitmap(error)
+    }
+}
+
+impl From<FrameError> for Error {
+    fn from(error: FrameError) -> Self {
+        Self::Frame(error)
     }
 }
 

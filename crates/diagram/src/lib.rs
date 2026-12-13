@@ -27,12 +27,16 @@
 //! | [`draw()`]                       | [`Bitmap`]  | one bit per pixel, every line one pixel wide |
 //! | [`layout()`]                     | [`Diagram`] | the lines, as a list of typed [`Segment`]s   |
 //! | [`Diagram::bitmap`]              | [`Bitmap`]  | the same bitmap, from the list               |
+//! | [`frame()`]                      | [`Greymap`] | the picture shrunk into a frame of a chosen size, a grey per pixel |
 //! | [`export`]                       | files       | PBM, BMP, PNG, SVG and text                  |
 //! | [`render()`]                     | a file      | all of the above in one call, in a [`PictureFormat`] chosen while the program runs |
 //!
 //! [`draw()`] is the short way to a picture; [`layout()`] is for whoever
 //! wants to know which line stands for which node, or wants vector
-//! graphics. [`render()`] is for whoever is told the format by a user. A
+//! graphics. [`frame()`] is for a term whose picture is too large to look
+//! at: every output pixel is how much of the part of the picture it stands
+//! for is lit, counted exactly. [`render()`] is for whoever is told the
+//! format by a user. A
 //! [`Layouter`] does any of them for many terms of one store, such as the
 //! frames of a reduction, and remembers what the terms share.
 //! [`specification`] holds the definition all of it is tested against.
@@ -184,6 +188,7 @@
 //! | placing its segments | one step per node of the tree; at most one more than there are segments |
 //! | drawing them         | at most two byte writes per segment and nine per eight lit pixels |
 //! | a new bitmap         | one byte cleared per eight pixels                           |
+//! | a frame              | one step per segment and per output pixel a segment crosses, and a pass over the frame |
 //! | a raster file        | every byte of the bitmap read once, every byte of the file written once |
 //!
 //! The counts are [`LayoutMetrics`], which every [`Layouter`] keeps, and
@@ -195,7 +200,9 @@ pub mod bitmap;
 mod diagram;
 mod error;
 pub mod export;
+pub mod frame;
 pub mod geometry;
+mod greymap;
 mod layout;
 mod render;
 pub mod specification;
@@ -208,7 +215,14 @@ pub use error::Error;
 pub use export::{
     BitmapEncoding, ExportError, ExportOptions, PictureFormat, Polarity, RasterFormat,
 };
-pub use geometry::{Column, Dimensions, Height, Line, Orientation, Position, Row, Scale, Width};
+pub use frame::{
+    Coverage, Coverages, Frame, FrameError, FrameOptions, Framing, Rounding, frame, frame_with,
+};
+pub use geometry::{
+    Column, Dimensions, Height, InvalidScaleRatio, Line, Orientation, Position, Row, Scale,
+    ScaleRatio, Width,
+};
+pub use greymap::{Grey, Greymap};
 pub use layout::{
     DrawOptions, Extent, LayoutError, LayoutMetrics, LayoutOptions, Layouter, PictureTooLarge,
     SegmentLimit, draw, draw_with, layout, layout_with,
