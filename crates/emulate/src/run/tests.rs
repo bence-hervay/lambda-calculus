@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::model::llama::ModelForward;
-use lambda_library::components::model::llama::components::Sample;
+use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
 use lambda_library::components::text::token::specification;
 use lambda_library::evaluation::{ComponentIdentity, HeldName, Policy, Stage};
 use lambda_library::number::Natural;
@@ -100,6 +100,100 @@ fn text_is_encoded_and_decoded_by_the_vocabulary_held_once() {
 }
 
 #[test]
+fn a_run_made_again_from_its_inputs_with_another_policy_is_the_same_run() {
+    use crate::run::journal::Journal;
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let pieces = crate::testing::pieces(&[(" ", 0.0), ("ab", 2.0), ("abc", 3.0)]);
+    let vocabulary = Rc::new(crate::llama2c::vocabulary(&pieces).expect("a vocabulary"));
+    let name = HeldName::new("vocabulary");
+    let held = hold_vocabulary(&mut library, name, vocabulary, NodeLimit::UNLIMITED).expect("held");
+    let table =
+        SamplingTable::exponential(TableOptions::DEFAULT, LengthLimit::DEFAULT).expect("a table");
+    let sampling = HeldName::new("sampling");
+    let table = Sample::hold(sampling.clone(), table, library.store_mut(), NodeLimit::UNLIMITED)
+        .expect("held");
+    let native = || ComponentPolicy::new(Rule::Stage(Stage::Native));
+    let forward = ModelForward::new(&weights);
+    let mut runner = Runner::new(&mut library, forward, Some(&held), native(), RunOptions::DEFAULT);
+    let tokens = runner.encode(b"abcab").expect("encoded");
+    let mut drawn = IntegerChoice::Drawn { table: &table, state: Natural::from(7_u64) };
+    let mut token = TokenId::new(3);
+    for step in 0..4 {
+        let logits = runner.step(token).expect("a step");
+        let mut greatest = IntegerChoice::Greatest;
+        let choice = if step % 2 == 0 { &mut drawn } else { &mut greatest };
+        token = runner.choose(&logits, choice).expect("chosen");
+    }
+    runner.decode(&tokens).expect("decoded");
+    runner.reset();
+    runner.step(TokenId::new(1)).expect("a step");
+    let (first, _) = runner.finish();
+    let inputs = first.inputs().to_vec();
+    // The text encoded, four steps each with its choice, the tokens
+    // decoded, and a new sequence of one step.
+    assert_eq!(inputs.len(), 12);
+    let drawn_first = Chosen::Drawn { table: sampling.clone(), state: Natural::from(7_u64) };
+    assert!(
+        matches!(&inputs[2], RunInput::Choose { chosen, from_last_step: true, .. } if *chosen == drawn_first)
+    );
+    assert_eq!(
+        (&inputs[10], &inputs[11]),
+        (&RunInput::Reset, &RunInput::Step { token: TokenId::new(1) })
+    );
+    // Made again with every product descended into and its rows
+    // compared, it is the same run, journaled finer.
+    let policy: ComponentPolicy =
+        "native,model_llama_apply=descend,accumulator_dot=compare".parse().expect("a policy");
+    let forward = ModelForward::new(&weights);
+    let mut again = Runner::new(&mut library, forward, Some(&held), policy, RunOptions::DEFAULT);
+    again.replay(&inputs, &[&table]).expect("the same run");
+    let (second, ledger) = again.finish();
+    assert_eq!(second.inputs(), inputs.as_slice());
+    assert!(ledger.get(&named("accumulator_dot")).expect("descended into").agreements > 0);
+    let top = |journal: &Journal| -> Vec<_> {
+        let top = journal.entries().iter().filter(|entry| entry.parent.is_none());
+        top.map(|entry| {
+            let result = entry.result.map(|result| journal.value(result).digest());
+            (journal.component(entry.component).name, result)
+        })
+        .collect()
+    };
+    assert!(second.len() > first.len());
+    assert_eq!(top(&second), top(&first));
+    // Inputs it cannot make again stop it where they are.
+    let replay = |inputs: &[RunInput], tables: &[&HeldSamplingTable], library: &mut _| {
+        let forward = ModelForward::new(&weights);
+        let mut runner = Runner::new(library, forward, Some(&held), native(), RunOptions::DEFAULT);
+        runner.replay(inputs, tables).map_err(|error| (error.input, error.problem))
+    };
+    let mut changed = inputs.clone();
+    let RunInput::Choose { token, .. } = &mut changed[4] else { panic!("{:?}", changed[4]) };
+    *token = TokenId::from_index(token.index() ^ 1).expect("a token");
+    assert_eq!(replay(&changed, &[&table], &mut library), Err((4, ReplayProblem::Differs)));
+    let missing = ReplayProblem::NoTable { name: sampling };
+    assert_eq!(replay(&inputs, &[], &mut library), Err((2, missing)));
+    let mut elsewhere = inputs.clone();
+    let RunInput::Choose { from_last_step, .. } = &mut elsewhere[4] else { panic!("a choice") };
+    *from_last_step = false;
+    assert_eq!(replay(&elsewhere, &[&table], &mut library), Err((4, ReplayProblem::ScoresNotKept)));
+    // A choice from scores other than the step's before it says so.
+    let forward = ModelForward::new(&weights);
+    let mut runner = Runner::new(&mut library, forward, None, native(), RunOptions::DEFAULT);
+    let logits = runner.step(TokenId::new(2)).expect("a step");
+    let other: Vec<Integer> = logits.iter().rev().cloned().collect();
+    runner.choose(&other, &mut IntegerChoice::Greatest).expect("chosen");
+    assert!(matches!(runner.inputs()[1], RunInput::Choose { from_last_step: false, .. }));
+    // The float pass's scores have no component to choose from them.
+    let model = crate::testing::random_model(5);
+    let held_float = crate::float::HeldFloatModel::new(&model);
+    let forward = crate::float::FloatComponentForward::new(&held_float);
+    let mut float = Runner::new(&mut library, forward, None, native(), RunOptions::DEFAULT);
+    let scores = float.step(TokenId::new(1)).expect("a step");
+    assert_eq!(float.choose(&scores, &mut IntegerChoice::Greatest), Err(RunError::NoChoice));
+}
+
+#[test]
 fn a_drawn_token_is_the_samplers_and_moves_its_state_on() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = weights();
@@ -113,7 +207,7 @@ fn a_drawn_token_is_the_samplers_and_moves_its_state_on() {
     )
     .expect("held");
     let state = Natural::from(20_261_213_u64);
-    let mut choice = IntegerChoice::Drawn { table: held, state: state.clone() };
+    let mut choice = IntegerChoice::Drawn { table: &held, state: state.clone() };
     let policy = ComponentPolicy::new(Rule::Stage(Stage::Compare));
     let forward = ModelForward::new(&weights);
     let mut runner = Runner::new(&mut library, forward, None, policy, RunOptions::DEFAULT);

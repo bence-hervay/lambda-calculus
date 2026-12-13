@@ -536,7 +536,9 @@ natively included, reduces it alone and checks it reaches the recorded
 result, then writes the whole run as one term, the program the run's
 session ran with every root bound in order, checks that it takes what
 the run took and one beta-step a binding, and gives the run's term at a
-beta-step of the run.
+beta-step of the run. The journal keeps the run's inputs too, every call
+it was made with and what each gave, and a run with another policy
+replays them and checks it is the same run.
 
 ## Benchmarks
 

@@ -72,6 +72,7 @@ use self::record::Recorder;
 pub use self::unpack::{Checked, Reached, Sources, UnpackError, Unpacker};
 use self::value::Values;
 pub use self::value::{StoredValue, ValueId};
+use super::inputs::RunInput;
 use crate::model::Position;
 
 /// Why a journal could not record an application.
@@ -139,6 +140,8 @@ pub struct Journal {
     store: TermStore,
     digester: Digester,
     limit: BitLimit,
+    /// The calls the run was made with, once it has finished.
+    inputs: Vec<RunInput>,
 }
 
 /// How large a journal is, in the things it holds.
@@ -182,7 +185,21 @@ impl Journal {
             store: TermStore::new(),
             digester: Digester::new(),
             limit,
+            inputs: Vec::new(),
         }
+    }
+
+    /// The calls the run was made with, in order, and what each gave, as
+    /// the [`Runner`](super::Runner) that wrote the journal kept them:
+    /// what a run with another policy [replays](super::Runner::replay).
+    #[must_use]
+    pub fn inputs(&self) -> &[RunInput] {
+        &self.inputs
+    }
+
+    /// Keeps `inputs` as the run's.
+    pub(crate) fn set_inputs(&mut self, inputs: Vec<RunInput>) {
+        self.inputs = inputs;
     }
 
     /// Notes that the applications from now on belong to `position`.

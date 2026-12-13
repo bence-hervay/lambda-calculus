@@ -11,8 +11,13 @@
 //! each component is computed by is a [`ComponentPolicy`]: a [`Rule`] for
 //! each component named, and one for the rest.
 //!
+//! The run's inputs, every call it was made with and what each gave
+//! ([`RunInput`]), are kept with its journal, and a run with another
+//! policy [replays](Runner::replay) them and checks it is the same run.
+//!
 //! [`Staged`]: lambda_library::evaluation::Staged
 
+mod inputs;
 pub mod journal;
 mod policy;
 mod runner;
@@ -21,6 +26,7 @@ mod tests;
 
 use lambda_library::evaluation::{Application, Component, Observer, Output, Passed};
 
+pub use self::inputs::{Chosen, ReplayError, ReplayProblem, RunInput};
 pub use self::policy::{ComponentPolicy, Rule, UnknownPolicy, UnknownRule};
 pub use self::runner::{IntegerChoice, Pass, RunError, RunOptions, Runner, hold_vocabulary};
 

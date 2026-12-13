@@ -274,7 +274,7 @@ fn run(request: &Request) -> Result<(), String> {
     )
     .map_err(|error| error.to_string())?;
     let drawn = request.temperature > 0.0;
-    let mut choice = if drawn {
+    let table = if drawn {
         let options = TableOptions {
             temperature: request.temperature,
             logits: integer.options().logits.0,
@@ -285,9 +285,13 @@ fn run(request: &Request) -> Result<(), String> {
         let table =
             Sample::hold(HeldName::new("sampling"), table, library.store_mut(), DEFAULT_NODE_LIMIT)
                 .map_err(|error| error.to_string())?;
-        IntegerChoice::Drawn { table, state: Natural::from(request.seed) }
+        Some(table)
     } else {
-        IntegerChoice::Greatest
+        None
+    };
+    let mut choice = match &table {
+        Some(table) => IntegerChoice::Drawn { table, state: Natural::from(request.seed) },
+        None => IntegerChoice::Greatest,
     };
     let float_choice =
         if drawn { Choice::Temperature(request.temperature) } else { Choice::Greedy };
@@ -379,7 +383,7 @@ fn run(request: &Request) -> Result<(), String> {
             Definition::Float => HeldTable::float_llama(&held_float),
         };
         held.vocabulary(&held_vocabulary, DEFAULT_NODE_LIMIT);
-        if let IntegerChoice::Drawn { table, .. } = &choice {
+        if let Some(table) = &table {
             held.sampling(table, DEFAULT_NODE_LIMIT);
         }
         check_journal(request, journal, session, &library, &held)?;
