@@ -1,31 +1,37 @@
 -- The split: a text cut into pieces, each of which is encoded on its own,
 -- as a released tokenizer cuts it. A splitter is the tuple
 --
---     λs. s classes contractions steps
+--     λs. s classes contractions caseless steps
 --
 -- that `split_term` makes natively. `classes` reads the characters of a
 -- text out of its UTF-8 bytes: it is the first state of an automaton whose
 -- states are tries from a byte to an outcome, `λdone more. done kind` for
 -- a byte that ends a character and `λdone more. more state` for one after
 -- which the character goes on. A kind is `λs. s class digit space
--- apostrophe`: the class of the character to the pattern of GPT-2, one of
+-- apostrophe newline`: the class of the character to the patterns, one of
 -- `λl n w o. l` (a letter), `n` (a number), `w` (white space) and `o`
--- (anything else); whether the step Digits cuts it off; and whether it is
--- the space U+0020, and whether the apostrophe. `contractions` is a trie
--- of byte strings, as a vocabulary's are, of what makes a contraction
--- after an apostrophe, and `steps` the list of the steps, each `λdigits
--- gpt2. …`.
+-- (anything else); whether the step Digits cuts it off; whether it is the
+-- space U+0020; whether the apostrophe; and whether a carriage return or
+-- a line feed. `contractions` is a trie of byte strings, as a
+-- vocabulary's are, of what makes a contraction after an apostrophe to
+-- the pattern of GPT-2, `caseless` the same to the pattern of Llama 3,
+-- which ignores case, and `steps` the list of the steps, each `λdigits
+-- gpt2 llama3. …`.
 --
 -- A character is `pair kind bytes`, and a piece a list of characters until
 -- the end, where each piece is written out as its bytes.
 
 _split_kind       = λc. c (λkind bytes. kind)
 _split_bytes      = λc. c (λkind bytes. bytes)
-_split_class      = λc. _split_kind c (λclass digit space apostrophe. class)
-_split_digit      = λc. _split_kind c (λclass digit space apostrophe. digit)
-_split_space      = λc. _split_kind c (λclass digit space apostrophe. space)
-_split_apostrophe = λc. _split_kind c (λclass digit space apostrophe. apostrophe)
+_split_class      = λc. _split_kind c (λclass digit space apostrophe newline. class)
+_split_digit      = λc. _split_kind c (λclass digit space apostrophe newline. digit)
+_split_space      = λc. _split_kind c (λclass digit space apostrophe newline. space)
+_split_apostrophe = λc. _split_kind c (λclass digit space apostrophe newline. apostrophe)
+_split_newline    = λc. _split_kind c (λclass digit space apostrophe newline. newline)
+_split_letter     = λc. _split_class c true false false false
+_split_number     = λc. _split_class c false true false false
 _split_white      = λc. _split_class c false false true false
+_split_other      = λc. _split_class c false false false true
 
 -- Whether a character is of `class`: the class picks the one question
 -- about the character's own class that it answers yes to.
@@ -35,8 +41,8 @@ _split_of = λclass c. (λown.
     (_split_class c)
 
 -- The kind of a character cut short by the end of the bytes, which no text
--- has: anything else, and none of the three.
-_split_broken = λs. s (λl n w o. o) false false false
+-- has: anything else, and none of the four.
+_split_broken = λs. s (λl n w o. o) false false false false
 
 -- The character that starts with `byte` in `state`, and the bytes after
 -- it, handed to `k` as its kind, its bytes and the rest.
@@ -64,16 +70,20 @@ _split_digits = fix (λself characters. characters nil (λc rest.
         (_split_span (λc. _split_digit c false true) characters (λrun after.
             cons run (self after)))))
 
+-- The node that `bytes` lead to from `node` in a trie of byte strings,
+-- handed to `found`, or `missing` if they lead nowhere.
+_split_walk = fix (λself node bytes found missing. bytes (found node) (λbyte rest.
+    node (λentry children. children byte missing (λnext. self next rest found missing))))
+
 -- After an apostrophe, the characters that make a contraction with it and
 -- what follows them, handed to `found`, or `missing` if there is none.
--- Each character is walked down `contractions` by its first byte, and the
--- walk ends at the first node that ends a contraction, as no contraction
--- goes on to make another.
+-- Each character is walked down `contractions` by its bytes, and the walk
+-- ends at the first node that ends a contraction, as no contraction goes
+-- on to make another.
 _split_contraction = fix (λself node characters found missing. node (λentry children.
     entry
-        (characters missing (λc rest. _split_bytes c missing (λbyte others.
-            children byte missing (λnext.
-                self next rest (λtaken after. found (cons c taken) after) missing))))
+        (characters missing (λc rest. _split_walk node (_split_bytes c) (λnext.
+            self next rest (λtaken after. found (cons c taken) after) missing) missing))
         (λending. found nil characters)))
 
 -- White space from `first` on, handed to `k` with what follows it: all of
@@ -107,11 +117,69 @@ _split_gpt2_piece = λcontractions first rest k.
 _split_gpt2 = λcontractions. fix (λself characters. characters nil (λfirst rest.
     _split_gpt2_piece contractions first rest (λpiece after. cons piece (self after))))
 
+-- The characters of `run` up to its last carriage return or line feed,
+-- and those after it, handed to `k`: none and all of them if it has none.
+_split_last_newline = fix (λself run k. run (k nil nil) (λc rest. self rest (λupto beyond.
+    upto (_split_newline c (k (cons c nil) beyond) (k nil (cons c beyond)))
+         (λh t. k (cons c upto) beyond))))
+
+-- One to three numbers from `first` on, handed to `k` with what follows.
+_split_numbers = λfirst rest k. rest (k (cons first nil) nil) (λsecond others.
+    _split_number second
+        (others (k (cons first (cons second nil)) nil) (λthird more.
+            _split_number third
+                (k (cons first (cons second (cons third nil))) more)
+                (k (cons first (cons second nil)) others)))
+        (k (cons first nil) rest))
+
+-- A run of other characters from `first` on, with the carriage returns and
+-- line feeds after it, handed to `k` with what follows.
+_split_others = λfirst rest k.
+    _split_span _split_other (cons first rest) (λrun after.
+        _split_span _split_newline after (λbreaks others. k (append run breaks) others))
+
+-- The piece of the pattern of Llama 3 that starts with `first`, followed
+-- by `rest`, and what follows the piece, handed to `k`: a contraction in
+-- either case; or a run of letters, after one character that is no
+-- letter, number or line break; or one to three numbers; or an optional
+-- space and a run of other characters with the line breaks after it; or
+-- white space up to its last line break; or other white space.
+_split_llama3_piece = λcaseless first rest k.
+    (λletters. _split_apostrophe first
+        (_split_contraction caseless rest (λtaken after. k (cons first taken) after) letters)
+        letters)
+    (_split_letter first
+        (_split_span _split_letter (cons first rest) k)
+        ((λnumbers. rest numbers (λsecond others.
+            (_split_number first false (_split_newline first false true))
+                (_split_letter second
+                    (_split_span _split_letter rest (λrun after. k (cons first run) after))
+                    numbers)
+                numbers))
+         (_split_number first
+            (_split_numbers first rest k)
+            (_split_other first
+                (_split_others first rest k)
+                ((λwhite. _split_space first
+                    (rest white (λsecond others. _split_other second
+                        (_split_others second others (λrun after. k (cons first run) after))
+                        white))
+                    white)
+                 (_split_span _split_white (cons first rest) (λrun after.
+                    _split_last_newline run (λupto beyond.
+                        upto (_split_white_run first rest k)
+                             (λh t. k upto (append beyond after))))))))))
+
+-- The step of the pattern of Llama 3: its pieces one after another.
+_split_llama3 = λcaseless. fix (λself characters. characters nil (λfirst rest.
+    _split_llama3_piece caseless first rest (λpiece after. cons piece (self after))))
+
 -- The pieces of a text, each as its bytes: its characters as one piece,
 -- if there are any, cut by every step in turn.
-split_pieces = λsplitter text. splitter (λclasses contractions steps.
+split_pieces = λsplitter text. splitter (λclasses contractions caseless steps.
     (λcharacters. map (fold (λc bytes. append (_split_bytes c) bytes) nil)
-        (fold_left (λpieces step. _split_flat_map (step _split_digits (_split_gpt2 contractions)) pieces)
+        (fold_left (λpieces step.
+                _split_flat_map (step _split_digits (_split_gpt2 contractions) (_split_llama3 caseless)) pieces)
             (characters nil (λc rest. cons characters nil))
             steps))
     (_split_characters classes text))

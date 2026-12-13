@@ -133,6 +133,22 @@ proptest! {
 }
 
 #[test]
+fn the_long_s_makes_a_contraction_in_the_term_and_its_first_byte_alone_does_not() {
+    // `ſ` is the bytes C5 BF, and `Ł` is C5 81: the walk down the caseless
+    // contractions takes every byte of a character, not only its first.
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let steps = [SplitStep::Llama3];
+    let splitter = split_term(&steps, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
+    let pieces = components.text.split.pieces().apply(&splitter, library.store_mut());
+    for text in ["it'ſ", "'Łx", "IT'S"] {
+        let applied = pieces.apply_to(text.to_owned(), library.store_mut());
+        assert_eq!(library.evaluate(applied.term(), FUEL), Ok(expected(&steps, text)), "{text:?}");
+    }
+    assert_eq!(expected(&steps, "it'ſ"), [&b"it"[..], "'ſ".as_bytes()]);
+    assert_eq!(expected(&steps, "'Łx"), ["'Łx".as_bytes()]);
+}
+
+#[test]
 fn the_term_of_a_splitter_is_small_as_a_graph_and_large_as_a_tree() {
     // Pinned: the nodes the store holds, and the bits of the term written
     // out in binary lambda calculus, where every shared state is written
@@ -140,5 +156,5 @@ fn the_term_of_a_splitter_is_small_as_a_graph_and_large_as_a_tree() {
     let mut store = TermStore::new();
     let splitter = split_term(&BOTH, &mut store, DEFAULT_NODE_LIMIT).unwrap();
     let bits = lambda_syntax::blc::encoded_length(&store, splitter.term().term());
-    assert_eq!((store.len(), bits), (11_293, 974_883_973));
+    assert_eq!((store.len(), bits), (11_442, 1_119_563_296));
 }

@@ -10,6 +10,8 @@ pub(super) enum Pattern {
     Literal(char),
     /// Any one character that passes the test.
     Class(fn(char) -> bool),
+    /// Any one of the characters.
+    AnyOf(&'static [char]),
     /// The patterns one after another.
     Sequence(Vec<Pattern>),
     /// The first of the patterns that leads to a match.
@@ -31,6 +33,10 @@ impl Pattern {
             Self::Literal(expected) => text.get(position) == Some(expected) && then(position + 1),
             Self::Class(test) => {
                 text.get(position).is_some_and(|&character| test(character)) && then(position + 1)
+            }
+            Self::AnyOf(characters) => {
+                text.get(position).is_some_and(|character| characters.contains(character))
+                    && then(position + 1)
             }
             Self::Sequence(parts) => sequence(parts, text, position, then),
             Self::Alternation(options) => {
@@ -123,6 +129,15 @@ fn other(character: char) -> bool {
     CharacterClass::of(character) == CharacterClass::Other
 }
 
+fn newline(character: char) -> bool {
+    matches!(character, '\r' | '\n')
+}
+
+/// `[^\r\n\p{L}\p{N}]`
+fn before_letters(character: char) -> bool {
+    !newline(character) && !letter(character) && !number(character)
+}
+
 /// `'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+`
 pub(super) fn gpt2() -> Pattern {
     use Pattern::{Alternation, Class, Literal, NotFollowedBy, OneOrMore, Optional, Sequence};
@@ -145,6 +160,52 @@ pub(super) fn gpt2() -> Pattern {
         spaced_run(other),
         Sequence(vec![OneOrMore(Box::new(Class(white_space))), NotFollowedBy(not_white_space)]),
         OneOrMore(Box::new(Class(white_space))),
+    ])
+}
+
+/// `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
+///
+/// Without case, a letter of a contraction is itself in either case, and
+/// `s` is also `ſ`, which Unicode folds to it.
+pub(super) fn llama3() -> Pattern {
+    use Pattern::{
+        Alternation, AnyOf, Class, Literal, NotFollowedBy, OneOrMore, Optional, Sequence,
+    };
+    let caseless = |letter: char| -> Pattern {
+        AnyOf(match letter {
+            's' => &['s', 'S', 'ſ'],
+            't' => &['t', 'T'],
+            'r' => &['r', 'R'],
+            'e' => &['e', 'E'],
+            'v' => &['v', 'V'],
+            'm' => &['m', 'M'],
+            'l' => &['l', 'L'],
+            'd' => &['d', 'D'],
+            _ => unreachable!("a letter of a contraction"),
+        })
+    };
+    let contraction = |ending: &str| {
+        Sequence(std::iter::once(Literal('\'')).chain(ending.chars().map(caseless)).collect())
+    };
+    let optional = |pattern: Pattern| Optional(Box::new(pattern));
+    let some = |pattern: Pattern| OneOrMore(Box::new(pattern));
+    Alternation(vec![
+        contraction("s"),
+        contraction("t"),
+        contraction("re"),
+        contraction("ve"),
+        contraction("m"),
+        contraction("ll"),
+        contraction("d"),
+        Sequence(vec![optional(Class(before_letters)), some(Class(letter))]),
+        Sequence(vec![
+            Class(number),
+            optional(Sequence(vec![Class(number), optional(Class(number))])),
+        ]),
+        Sequence(vec![optional(Literal(' ')), some(Class(other)), optional(some(Class(newline)))]),
+        Sequence(vec![optional(some(Class(white_space))), some(Class(newline))]),
+        Sequence(vec![some(Class(white_space)), NotFollowedBy(not_white_space)]),
+        some(Class(white_space)),
     ])
 }
 

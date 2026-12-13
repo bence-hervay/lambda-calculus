@@ -3,7 +3,7 @@
 
 use proptest::prelude::*;
 
-use super::matcher::gpt2;
+use super::matcher::{gpt2, llama3};
 use crate::components::text::split::{SplitStep, is_digit, split};
 
 /// Characters of every class and of every literal of the patterns.
@@ -26,6 +26,12 @@ const ALPHABET: &[char] = &[
     'L',
     'v',
     'V',
+    'E',
+    'M',
+    'D',
+    'ﬆ',
+    '\u{85}',
+    '\u{2028}',
     '1',
     '٣',
     '９',
@@ -70,8 +76,16 @@ proptest! {
     }
 
     #[test]
+    fn llama3_cuts_as_the_matcher_does(text in text()) {
+        let pieces: Vec<&str> =
+            split(&[SplitStep::Llama3], &text).into_iter().map(|piece| &text[piece]).collect();
+        prop_assert_eq!(pieces, llama3().pieces(&text));
+    }
+
+    #[test]
     fn every_split_tiles_its_text(text in text()) {
-        for steps in [&[SplitStep::Gpt2][..], &[SplitStep::Digits], &[SplitStep::Digits, SplitStep::Gpt2]] {
+        let all = [&[SplitStep::Gpt2][..], &[SplitStep::Llama3], &[SplitStep::Digits], &[SplitStep::Digits, SplitStep::Gpt2]];
+        for steps in all {
             prop_assert!(tiles(&split(steps, &text), &text), "{:?} on {:?}", steps, text);
         }
     }

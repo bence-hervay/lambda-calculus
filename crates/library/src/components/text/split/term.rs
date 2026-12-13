@@ -1,6 +1,6 @@
 //! A splitter as a term: the automaton that reads the characters of a
 //! text and their kinds out of its UTF-8 bytes, the contractions of the
-//! pattern of GPT-2, and the steps.
+//! patterns of GPT-2 and of Llama 3, and the steps.
 
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 use lambda_term::{NodeLimit, TermStore};
 
 use super::gpt2::CONTRACTIONS;
+use super::llama3::is_newline;
 use super::{CharacterClass, SplitStep, is_digit};
 use crate::components::text::token::TooManyNodes;
 use crate::encoding::build::{Count, DataBuilder, Nodes};
@@ -16,20 +17,27 @@ use crate::reference::Specified;
 use crate::typed::{Splitter, Typed};
 
 /// What the steps of a split know of a character: its class, whether the
-/// step Digits cuts it off, and whether it is the space `U+0020` or the
-/// apostrophe, which the pattern of GPT-2 treats apart.
+/// step Digits cuts it off, whether it is the space `U+0020` or the
+/// apostrophe, which the patterns treat apart, and whether it is a
+/// carriage return or a line feed, which the pattern of Llama 3 does.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) struct Kind {
     class: CharacterClass,
     digit: bool,
     space: bool,
     apostrophe: bool,
+    newline: bool,
 }
 
 impl Kind {
     /// The kind of a character cut short, which no text has.
-    pub(super) const BROKEN: Self =
-        Self { class: CharacterClass::Other, digit: false, space: false, apostrophe: false };
+    pub(super) const BROKEN: Self = Self {
+        class: CharacterClass::Other,
+        digit: false,
+        space: false,
+        apostrophe: false,
+        newline: false,
+    };
 
     /// The kind of `character`.
     pub(super) fn of(character: char) -> Self {
@@ -38,8 +46,32 @@ impl Kind {
             digit: is_digit(character),
             space: character == ' ',
             apostrophe: character == '\'',
+            newline: is_newline(character),
         }
     }
+}
+
+/// The endings that make a contraction after an apostrophe when case is
+/// ignored, as the pattern of Llama 3 ignores it: every ending of
+/// [`CONTRACTIONS`] with each letter in either case, and `ſ` for `s`, as
+/// their UTF-8 bytes.
+fn caseless_contractions() -> Vec<Vec<u8>> {
+    let mut endings = Vec::new();
+    for ending in CONTRACTIONS {
+        let mut spellings = vec![String::new()];
+        for letter in ending.chars() {
+            let mut cases = vec![letter, letter.to_ascii_uppercase()];
+            if letter == 's' {
+                cases.push('ſ');
+            }
+            spellings = spellings
+                .iter()
+                .flat_map(|spelling| cases.iter().map(move |case| format!("{spelling}{case}")))
+                .collect();
+        }
+        endings.extend(spellings.into_iter().map(String::into_bytes));
+    }
+    endings
 }
 
 /// What a byte does in a state of the automaton.
@@ -171,21 +203,23 @@ pub fn split_term_nodes(steps: &[SplitStep]) -> usize {
 
 /// The term of a splitter with `steps`, which the component
 /// [`split_pieces`](super::Splits::pieces) reads: the tuple `λs. s classes
-/// contractions steps`.
+/// contractions caseless steps`.
 ///
 /// * `classes` is the first state of an automaton that reads a character
 ///   out of UTF-8 and tells its kind. A state is a trie from a byte to
 ///   `λdone more. done kind` if the byte ends a character, or `λdone more.
 ///   more state` if the character goes on; a byte that goes on with no
 ///   character ends a broken one. A kind is `λs. s class digit space
-///   apostrophe`, the class one of `λl n w o. …` for a letter, a number,
-///   white space and anything else ([`CharacterClass`]).
+///   apostrophe newline`, the class one of `λl n w o. …` for a letter, a
+///   number, white space and anything else ([`CharacterClass`]).
 /// * `contractions` is a trie of byte strings, whose nodes are pairs of an
 ///   optional entry and a trie from a byte to an optional node, of the
-///   endings that make a contraction after an apostrophe.
-/// * `steps` is the list of the steps, `λdigits gpt2. digits` for
-///   [`SplitStep::Digits`] and `λdigits gpt2. gpt2` for
-///   [`SplitStep::Gpt2`].
+///   endings that make a contraction after an apostrophe to the pattern
+///   of GPT-2, and `caseless` the same to the pattern of Llama 3, which
+///   ignores case.
+/// * `steps` is the list of the steps, `λdigits gpt2 llama3. digits` for
+///   [`SplitStep::Digits`], `… gpt2` for [`SplitStep::Gpt2`] and `…
+///   llama3` for [`SplitStep::Llama3`].
 ///
 /// Every trie is keyed by bytes, and so is finite: the term is a normal
 /// form. Its size is counted first ([`split_term_nodes`]) and checked
@@ -216,23 +250,32 @@ pub(in crate::components::text) fn build<N: Nodes>(
 ) -> N::Node {
     let mut builder = Shared::new(DataBuilder::new(nodes));
     let classes = builder.automaton(automaton);
-    let contractions: Vec<(&[u8], usize)> = {
-        let marker = builder.marker();
-        let mut endings: Vec<(&[u8], usize)> =
-            CONTRACTIONS.iter().map(|ending| (ending.as_bytes(), marker)).collect();
-        endings.sort_unstable();
-        endings
-    };
-    let contractions = builder.byte_strings(&contractions);
+    let marker = builder.marker();
+    let mut endings: Vec<&[u8]> = CONTRACTIONS.iter().map(|ending| ending.as_bytes()).collect();
+    endings.sort_unstable();
+    let entries: Vec<(&[u8], usize)> = endings.into_iter().map(|ending| (ending, marker)).collect();
+    let contractions = builder.byte_strings(&entries);
+    let mut caseless = caseless_contractions();
+    caseless.sort_unstable();
+    let entries: Vec<(&[u8], usize)> =
+        caseless.iter().map(|ending| (ending.as_slice(), marker)).collect();
+    let caseless = builder.byte_strings(&entries);
     let mut list = builder.data.nil;
     for step in steps.iter().rev() {
-        let selector = builder.data.boolean(*step == SplitStep::Digits);
+        let chosen = match step {
+            SplitStep::Digits => 2,
+            SplitStep::Gpt2 => 1,
+            SplitStep::Llama3 => 0,
+        };
+        let variable = builder.data.nodes.var(chosen);
+        let selector = builder.data.lambdas(3, variable);
         let body = builder.data.apply(builder.data.variables[0], &[selector, list]);
         list = builder.data.lambdas(2, body);
     }
-    let classes = builder.made[classes];
-    let contractions = builder.made[contractions];
-    let body = builder.data.apply(builder.data.variables[0], &[classes, contractions, list]);
+    let [classes, contractions, caseless] =
+        [classes, contractions, caseless].map(|name| builder.made[name]);
+    let body =
+        builder.data.apply(builder.data.variables[0], &[classes, contractions, caseless, list]);
     builder.data.nodes.abs(body)
 }
 
@@ -257,6 +300,8 @@ pub(in crate::components::text) struct Shared<'a, N: Nodes> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Name {
     Kind(Kind),
+    Class(CharacterClass),
+    Boolean(bool),
     Done(usize),
     More(usize),
     Some(usize),
@@ -318,9 +363,13 @@ impl<'a, N: Nodes> Shared<'a, N> {
         self.made.len() - 1
     }
 
-    /// `λs. s class digit space apostrophe`.
+    /// `λs. s class digit space apostrophe newline`, made once, and so is
+    /// every node in it, as kinds share their class and their flags.
     fn kind(&mut self, kind: Kind) -> usize {
-        self.name(Name::Kind(kind), |data, _| {
+        if let Some(&known) = self.named.get(&Name::Kind(kind)) {
+            return known;
+        }
+        let class = self.name(Name::Class(kind.class), |data, _| {
             let chosen = match kind.class {
                 CharacterClass::Letter => 3,
                 CharacterClass::Number => 2,
@@ -328,11 +377,20 @@ impl<'a, N: Nodes> Shared<'a, N> {
                 CharacterClass::Other => 0,
             };
             let variable = data.nodes.var(chosen);
-            let class = data.lambdas(4, variable);
-            let flags = [kind.digit, kind.space, kind.apostrophe].map(|flag| data.boolean(flag));
-            let body = data.apply(data.variables[0], &[class, flags[0], flags[1], flags[2]]);
-            data.nodes.abs(body)
-        })
+            data.lambdas(4, variable)
+        });
+        let flags = [kind.digit, kind.space, kind.apostrophe, kind.newline]
+            .map(|flag| self.name(Name::Boolean(flag), |data, _| data.boolean(flag)));
+        let selector = self.name(Name::Variable(0), |data, _| data.variables[0]);
+        let body = std::iter::once(class).chain(flags).fold(selector, |function, argument| {
+            self.name(Name::Apply(function, argument), |data, made| {
+                data.nodes.app(made[function], made[argument])
+            })
+        });
+        let node = self.data.nodes.abs(self.made[body]);
+        let name = self.adopt(node);
+        self.named.insert(Name::Kind(kind), name);
+        name
     }
 
     /// `λdone more. done kind` or `λdone more. more state`.

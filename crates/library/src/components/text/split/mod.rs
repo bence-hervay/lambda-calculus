@@ -7,7 +7,8 @@
 //! encodes each piece on its own. The cutting is a sequence of
 //! [`SplitStep`]s, each of which cuts every piece the one before made;
 //! the tokenizer of `SmolLM2` cuts off every digit and then cuts by the
-//! pattern of GPT-2.
+//! pattern of GPT-2, and that of Llama 3 and of `BitNet` by a pattern of
+//! its own.
 //!
 //! The classes follow the Unicode version of the tokenizer they reproduce,
 //! not that of the compiler: [`CharacterClass`] is that of the regular
@@ -29,18 +30,19 @@
 //! a state for every distinct way the rest of a character can go, each a
 //! trie from a byte to the next state or to the kind of the character
 //! that the byte ends. A kind is what the steps ask of a character: its
-//! [`CharacterClass`], whether it is a digit, and whether it is the space
-//! or the apostrophe. The steps are written in the definitions of the
-//! group: Digits takes runs of characters that are not digits, and the
-//! pattern of GPT-2 is the cases of its scanner, each piece found by
-//! looking at the characters that start it and taking the longest run of
-//! a class.
+//! [`CharacterClass`], whether it is a digit, whether it is the space or
+//! the apostrophe, and whether it is a line break. The steps are written
+//! in the definitions of the group: Digits takes runs of characters that
+//! are not digits, and each pattern is the cases of its scanner, each
+//! piece found by looking at the characters that start it and taking the
+//! longest run of a class.
 
 mod checks;
 mod class;
 mod digits;
 mod gpt2;
 mod laws;
+mod llama3;
 mod special;
 mod step;
 mod tables;
