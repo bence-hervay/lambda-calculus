@@ -1,9 +1,7 @@
 //! Recording the arguments of an application as a journal stands for
 //! them.
 
-use lambda_library::evaluation::{
-    ArgumentVisitor, Held, HeldTerm, Kept, Origin, Preparation, PreparedValue, SharedValue,
-};
+use lambda_library::evaluation::{ArgumentVisitor, Held, HeldTerm, Kept, Origin, SharedValue};
 use lambda_library::{Encoding, TermType};
 use lambda_syntax::blc::EncodingTooLong;
 
@@ -64,14 +62,15 @@ impl ArgumentVisitor for Recorder<'_> {
         }
     }
 
-    /// A prepared value is named by its definition and the value, as a
-    /// shared value is.
-    fn prepared<P: Preparation>(
+    /// A value with a definition applied to it is named by the definition
+    /// and the value, as a shared value is.
+    fn applied<M: Encoding>(
         &mut self,
-        prepared: &PreparedValue<'_, <P::Input as TermType>::Value>,
+        definition: &'static str,
+        value: &SharedValue<'_, M::Value>,
     ) {
-        if let Some(from) = self.source::<P::Input>(&prepared.shared()) {
-            let by = self.journal.intern_definition(P::NAME);
+        if let Some(from) = self.source::<M>(value) {
+            let by = self.journal.intern_definition(definition);
             self.push(Argument::Prepared { by, from });
         }
     }

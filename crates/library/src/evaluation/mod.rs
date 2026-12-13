@@ -53,7 +53,10 @@
 //! vector made into what every row of a matrix reads of it, is passed
 //! [`PreparedBy`] a [`Preparation`]: the definition applied to the value's
 //! root, one root a step, which the first application to need it forces
-//! and the rest find forced. Each application records which of its
+//! and the rest find forced. [`AppliedBy`] passes a value with a definition
+//! named at run time applied to it, held as long as the value is: what the
+//! form of a matrix held as data names, its preparation of a vector and
+//! its row. Each application records which of its
 //! arguments were entered and which were roots held from before
 //! ([`Passings`]).
 //!
@@ -100,13 +103,14 @@ mod staged;
 mod tests;
 
 pub use self::argument::{
-    Argument, ArgumentVisitor, Arguments, Built, Constant, Log, Owned, PreparedBy, Shared,
+    AppliedBy, Argument, ArgumentVisitor, Arguments, Built, Constant, Log, Owned, PreparedBy,
+    Shared,
 };
 pub use self::component::{Component, ComponentIdentity, Output, Passed};
 pub use self::entering::{Entered, Entering, Passing, Passings};
 pub use self::evaluator::{Evaluator, Native, native};
 pub use self::held::{Held, HeldName, HeldTerm, Kept, Rows};
 pub use self::lifetime::Lifetime;
-pub use self::prepared::{Preparation, PreparedValue};
+pub use self::prepared::{AppliedValue, Preparation, PreparedValue};
 pub use self::shared::{Origin, SharedValue, TermCell};
 pub use self::staged::{Application, Descents, Observer, Policy, Stage, Staged, StagedError};

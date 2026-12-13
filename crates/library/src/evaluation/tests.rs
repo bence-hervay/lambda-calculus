@@ -1,3 +1,4 @@
+mod applied;
 mod prepared;
 mod session;
 
@@ -9,7 +10,7 @@ use lambda_term::{Index, TermDigest, TermId, TermStore, term_digest};
 use super::{
     Application, ArgumentVisitor, Arguments, Built, Component, ComponentIdentity, Constant,
     Evaluator, Held, HeldName, HeldTerm, Kept, Log, Native, Observer, Origin, Output, Passed,
-    Preparation, PreparedValue, Shared, SharedValue, Stage, Staged, StagedError, TermCell, native,
+    Shared, SharedValue, Stage, Staged, StagedError, TermCell, native,
 };
 use crate::components::model::llama::{Multiplier, RescaledRows, Rescaling, WeightMatrix};
 use crate::encoding::{DecodeError, Encoding};
@@ -255,8 +256,8 @@ impl ArgumentVisitor for Names {
         });
     }
 
-    fn prepared<P: Preparation>(&mut self, _: &PreparedValue<'_, <P::Input as TermType>::Value>) {
-        self.0.push(format!("shared value prepared by {}", P::NAME));
+    fn applied<M: Encoding>(&mut self, definition: &'static str, _: &SharedValue<'_, M::Value>) {
+        self.0.push(format!("shared value prepared by {definition}"));
     }
 }
 

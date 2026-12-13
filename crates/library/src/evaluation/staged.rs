@@ -383,7 +383,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
     ) -> Result<(TermId, MachineMetrics, Passings), Ending> {
         let function = self.definition_root(C::NAME, |_| Some(known.term))?;
         let mut applied = Vec::new();
-        C::Arguments::definitions(&mut |name| applied.push(name));
+        C::Arguments::definitions(arguments, &mut |name| applied.push(name));
         for name in applied {
             self.definition_root(name, |library| library.lookup(name))?;
         }

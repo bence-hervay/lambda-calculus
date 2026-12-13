@@ -6,11 +6,11 @@ use std::marker::PhantomData;
 use lambda_reduce::SessionError;
 use lambda_term::TermId;
 
-use super::entering::{Entered, Entering};
+use super::entering::{Applying, Entered, Entering};
 use super::held::{Held, HeldTerm, Kept};
 use super::lifetime::Holding;
-use super::prepared::{Preparation, PreparedValue};
-use super::shared::SharedValue;
+use super::prepared::{AppliedValue, Preparation, PreparedValue};
+use super::shared::{SharedValue, TermCell};
 use crate::encoding::Encoding;
 use crate::encoding::list::write_list_of_terms;
 use crate::library::Library;
@@ -21,21 +21,26 @@ use crate::typed::TermType;
 /// and encoded at every application; [`Owned`], [`Constant`], [`Log`] and
 /// [`Shared`] pass it otherwise, the last three with terms built at most
 /// once a store, [`Built`] passes a constant whose term was built once
-/// and is not an encoding, and [`PreparedBy`] a value with a definition of
-/// the library applied to it.
+/// and is not an encoding, and [`PreparedBy`] and [`AppliedBy`] a value
+/// with a definition of the library applied to it.
 pub trait Argument: 'static {
     /// What the native definition receives.
     type Passed<'a>;
 
-    /// The definitions of the library the argument's term applies.
-    const DEFINITIONS: &'static [&'static str] = &[];
+    /// Tells `each` the name of every definition of the library the term
+    /// of `passed` applies, which may depend on the value: none, unless
+    /// the argument applies one.
+    fn definitions(passed: &Self::Passed<'_>, each: &mut impl FnMut(&'static str)) {
+        let _ = (passed, each);
+    }
 
     /// The term of the argument in the store of `library`: its canonical
     /// term, or the term built for it.
     ///
     /// # Panics
     ///
-    /// Panics if `library` lacks one of [`DEFINITIONS`](Self::DEFINITIONS).
+    /// Panics if `library` lacks one of the
+    /// [`definitions`](Self::definitions).
     fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId;
 
     /// The argument as a root of the session `entering` enters into: its
@@ -47,8 +52,8 @@ pub trait Argument: 'static {
     ///
     /// # Panics
     ///
-    /// Panics if `entering` was not given the roots of
-    /// [`DEFINITIONS`](Self::DEFINITIONS).
+    /// Panics if `entering` was not given the roots of the
+    /// [`definitions`](Self::definitions).
     fn enter(
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
@@ -80,12 +85,11 @@ pub trait ArgumentVisitor {
     /// says.
     fn shared<M: Encoding>(&mut self, shared: &SharedValue<'_, M::Value>);
 
-    /// A value of the encoding `P::Input` passed prepared by the
-    /// definition `P` names.
-    fn prepared<P: Preparation>(
-        &mut self,
-        prepared: &PreparedValue<'_, <P::Input as TermType>::Value>,
-    );
+    /// A value of the encoding `M` passed with the definition of the
+    /// library named `definition` applied to it, the value shown as a
+    /// shared one is: a value prepared by a [`Preparation`], or one passed
+    /// [`AppliedBy`] a definition named at run time.
+    fn applied<M: Encoding>(&mut self, definition: &'static str, value: &SharedValue<'_, M::Value>);
 }
 
 impl<M: Encoding> Argument for M {
@@ -259,17 +263,12 @@ pub struct PreparedBy<P>(PhantomData<P>);
 impl<P: Preparation> Argument for PreparedBy<P> {
     type Passed<'a> = PreparedValue<'a, <P::Input as TermType>::Value>;
 
-    const DEFINITIONS: &'static [&'static str] = &[P::NAME];
+    fn definitions(_: &Self::Passed<'_>, each: &mut impl FnMut(&'static str)) {
+        each(P::NAME);
+    }
 
     fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId {
-        let definition = library
-            .lookup(P::NAME)
-            .unwrap_or_else(|| panic!("the library has no definition of `{}`", P::NAME));
-        let store = library.store_mut();
-        passed.cell().term_built_by::<Self>(store, |store| {
-            let value = passed.shared().term::<P::Input>(store);
-            store.app(definition, value)
-        })
+        applied_term::<Self, P::Input>(P::NAME, passed.shared(), passed.cell(), library)
     }
 
     fn enter(
@@ -277,14 +276,73 @@ impl<P: Preparation> Argument for PreparedBy<P> {
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
         let value = passed.shared();
-        entering.prepared(P::NAME, passed.cell(), value.cell(), value.holding(), |store| {
+        let holding = Applying { value: value.holding(), applied: Holding::Step };
+        entering.applied(P::NAME, passed.cell(), value.cell(), holding, |store| {
             value.term::<P::Input>(store)
         })
     }
 
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
-        visitor.prepared::<P>(passed);
+        visitor.applied::<P::Input>(P::NAME, &passed.shared());
     }
+}
+
+/// A value of the encoding `M` with a definition of the library applied
+/// to it, the definition named at run time by the [`AppliedValue`]: a
+/// vector prepared by the preparation of the form its matrix is held in,
+/// or a row made by the form's row. The application is made once and held
+/// as long as the value is (to the end of the step for a value a native
+/// definition passes, for the session for a row of a constant held for
+/// it, for one application for a row of a constant entered for each), so
+/// that what the first application to need it forces the rest find
+/// forced. The native definition receives the value.
+pub struct AppliedBy<M>(PhantomData<M>);
+
+impl<M: Encoding> Argument for AppliedBy<M> {
+    type Passed<'a> = AppliedValue<'a, M::Value>;
+
+    fn definitions(passed: &Self::Passed<'_>, each: &mut impl FnMut(&'static str)) {
+        each(passed.definition());
+    }
+
+    fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId {
+        applied_term::<Self, M>(passed.definition(), passed.shared(), passed.cell(), library)
+    }
+
+    fn enter(
+        passed: &Self::Passed<'_>,
+        entering: &mut Entering<'_>,
+    ) -> Result<Entered, SessionError> {
+        let value = passed.shared();
+        let holding = Applying { value: value.holding(), applied: value.holding() };
+        entering.applied(passed.definition(), passed.cell(), value.cell(), holding, |store| {
+            value.term::<M>(store)
+        })
+    }
+
+    fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
+        visitor.applied::<M>(passed.definition(), &passed.shared());
+    }
+}
+
+/// The term of the definition `name` applied to the term of `value`, in
+/// the store of `library`, built once in `cell` by the argument `K`.
+///
+/// # Panics
+///
+/// Panics if `library` has no definition of `name`.
+fn applied_term<K: 'static, M: Encoding>(
+    name: &'static str,
+    value: SharedValue<'_, M::Value>,
+    cell: &TermCell,
+    library: &mut Library,
+) -> TermId {
+    let definition =
+        library.lookup(name).unwrap_or_else(|| panic!("the library has no definition of `{name}`"));
+    cell.term_built_by::<K>(library.store_mut(), |store| {
+        let value = value.term::<M>(store);
+        store.app(definition, value)
+    })
 }
 
 /// The arguments of a component, in order: a tuple of [`Argument`]s.
@@ -292,9 +350,9 @@ pub trait Arguments: 'static {
     /// What the native definition receives: a tuple, an entry an argument.
     type Passed<'a>;
 
-    /// Tells `each` the name of every definition of the library the
-    /// arguments' terms apply, in order, with repetitions.
-    fn definitions(each: &mut impl FnMut(&'static str));
+    /// Tells `each` the name of every definition of the library the terms
+    /// of `passed` apply, in order, with repetitions.
+    fn definitions(passed: &Self::Passed<'_>, each: &mut impl FnMut(&'static str));
 
     /// The terms of the arguments in the store of `library`, in order.
     ///
@@ -325,8 +383,8 @@ macro_rules! arguments {
         impl<$($argument: Argument),+> Arguments for ($($argument,)+) {
             type Passed<'a> = ($($argument::Passed<'a>,)+);
 
-            fn definitions(each: &mut impl FnMut(&'static str)) {
-                $($argument::DEFINITIONS.iter().for_each(|name| each(name));)+
+            fn definitions(passed: &Self::Passed<'_>, each: &mut impl FnMut(&'static str)) {
+                $($argument::definitions(&passed.$field, each);)+
             }
 
             fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> Vec<TermId> {

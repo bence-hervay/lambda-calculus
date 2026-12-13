@@ -85,6 +85,16 @@ pub struct Entered {
     pub passing: Passing,
 }
 
+/// How long a value with a definition applied to it is held, and how long
+/// the application.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Applying {
+    /// How long the value's own root is held.
+    pub(crate) value: Holding,
+    /// How long the application is held.
+    pub(crate) applied: Holding,
+}
+
 /// What entering the arguments of one application needs: the library,
 /// in whose store what is held for the session is built; a scratch store,
 /// in which what is entered for this application or for this step alone
@@ -166,28 +176,41 @@ impl Entering<'_> {
 
     /// The root `cell` holds in this session, or the definition `name`
     /// applied to the root of a value, which [`held`](Self::held) gives
-    /// with the value's cell, `holding` and `build`, held to the end of the
-    /// step: a cell a native definition makes for one step does not keep a
-    /// root alive past it.
-    pub(crate) fn prepared(
+    /// with the value's cell, `holding.value` and `build`, and held in
+    /// `cell` as `holding.applied` says: a cell a native definition makes
+    /// for one step does not keep a root alive past it, and an application
+    /// made for one application alone is not kept.
+    pub(crate) fn applied(
         &mut self,
         name: &'static str,
         cell: &TermCell,
         value: &TermCell,
-        holding: Holding,
+        holding: Applying,
         build: impl FnOnce(&mut TermStore) -> TermId,
     ) -> Result<Entered, SessionError> {
-        if let Some(root) = cell.root(self.session, self.step) {
+        if holding.applied != Holding::Application
+            && let Some(root) = cell.root(self.session, self.step)
+        {
             return Ok(Entered { root, passing: Passing::Root });
         }
-        let value = self.held(value, holding, build)?.root;
+        let value = self.held(value, holding.value, build)?.root;
         let definition = *self
             .definitions
             .get(name)
             .unwrap_or_else(|| panic!("the root of `{name}` was entered before its arguments"));
         let root = self.session.apply(definition, &[value])?;
-        self.stepped.push(root);
-        cell.hold(Keeping::ForTheStep(self.step), root);
+        let keeping = match holding.applied {
+            Holding::Application => {
+                self.transient.push(root);
+                return Ok(Entered { root, passing: Passing::Entered });
+            }
+            Holding::Step => {
+                self.stepped.push(root);
+                Keeping::ForTheStep(self.step)
+            }
+            Holding::Session => Keeping::ForTheSession,
+        };
+        cell.hold(keeping, root);
         Ok(Entered { root, passing: Passing::Root })
     }
 }
