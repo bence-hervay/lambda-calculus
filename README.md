@@ -505,7 +505,10 @@ on the model, beside a binary64 control in the same order, and holds both
 against a reference's scores at every step. Its `widths` mode feeds prose
 to integer forms of the model at several widths of weights and
 activations, and says how often each chooses the float pass's token, or
-has it among its first five; `project` runs a form as the library's
+has it among its first five; a configuration belongs to the model it was
+measured on, and the table of those measured, with the default a model
+not measured starts from, is in the documentation of `QuantiseOptions`;
+`project` runs a form as the library's
 Llama, reduces a sample of its applications as terms, and projects the
 beta-steps a token takes. The three before those run a definition staged:
 every step a

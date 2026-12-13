@@ -62,8 +62,12 @@ pub struct Configuration {
 /// What a configuration starts from.
 #[derive(Clone, Copy)]
 enum Base {
-    /// [`QuantiseOptions::DEFAULT`].
+    /// [`QuantiseOptions::DEFAULT`], what a model not measured starts from.
     Default,
+    /// [`QuantiseOptions::STORIES_260K`].
+    Stories260K,
+    /// [`QuantiseOptions::SMOLLM2_135M`].
+    SmolLM2_135M,
     /// Every width wide, the softmax's and the rotation's too: how near
     /// the integer definition comes at all.
     Wide,
@@ -78,45 +82,25 @@ enum Base {
 }
 
 impl Base {
-    /// For [`Widths`](Self::Widths): weights of `weights` bits in the
-    /// blocks and the classifier; queries, keys, values, what a head
-    /// receives, the gate, the up projection and the gated unit at the
-    /// fraction `activations`; the residual stream and a normalised vector
-    /// two bits finer; the reciprocal of a normalisation's root 32 bits
-    /// beyond the residual's fraction, which keeps 16 bits of it where
-    /// the stream's root reaches 2^16; every other width the default's.
+    /// For [`Widths`](Self::Widths), stories260K's widths with the weights
+    /// and activations changed, as [`QuantiseOptions::with_widths`] says.
     fn options(self) -> QuantiseOptions {
-        let (weights, activations) = match self {
-            Self::Default => return QuantiseOptions::DEFAULT,
-            Self::Wide => {
-                return QuantiseOptions {
-                    multiplier_bits: 24,
-                    rotary: Fraction(20),
-                    exponent: Fraction(8),
-                    power: Fraction(20),
-                    attention_reciprocal_bits: 24,
-                    logits: Fraction(12),
-                    ..Self::Widths { weights: 16, activations: 16 }.options()
-                };
+        match self {
+            Self::Default => QuantiseOptions::DEFAULT,
+            Self::Stories260K => QuantiseOptions::STORIES_260K,
+            Self::SmolLM2_135M => QuantiseOptions::SMOLLM2_135M,
+            Self::Wide => QuantiseOptions {
+                multiplier_bits: 24,
+                rotary: Fraction(20),
+                exponent: Fraction(8),
+                power: Fraction(20),
+                attention_reciprocal_bits: 24,
+                logits: Fraction(12),
+                ..Self::Widths { weights: 16, activations: 16 }.options()
+            },
+            Self::Widths { weights, activations } => {
+                QuantiseOptions::STORIES_260K.with_widths(weights, Fraction(activations))
             }
-            Self::Widths { weights, activations } => (weights, activations),
-        };
-        let activation = Fraction(activations);
-        let finer = Fraction(activations + 2);
-        QuantiseOptions {
-            weight_bits: weights,
-            classifier_bits: weights,
-            residual: finer,
-            normalised: finer,
-            norm_reciprocal_bits: finer.0 + 32,
-            query: activation,
-            key: activation,
-            value: activation,
-            attended: activation,
-            gate: activation,
-            up: activation,
-            hidden: activation,
-            ..QuantiseOptions::DEFAULT
         }
     }
 }
@@ -187,11 +171,14 @@ impl std::str::FromStr for Configuration {
         let base = parts.next().unwrap_or_default();
         let invalid = || {
             format!(
-                "`{base}` is not `default`, `wide` or `wWaA`, such as `w8a6`, before `+name=value`"
+                "`{base}` is not `default`, `stories260k`, `smollm2-135m`, `wide` or `wWaA`, \
+                 such as `w8a6`, before `+name=value`"
             )
         };
         let base = match base {
             "default" => Base::Default,
+            "stories260k" => Base::Stories260K,
+            "smollm2-135m" => Base::SmolLM2_135M,
             "wide" => Base::Wide,
             _ => {
                 let rest = base.strip_prefix('w').ok_or_else(invalid)?;
@@ -223,10 +210,9 @@ impl std::str::FromStr for Configuration {
 }
 
 /// Everything wide, the weights and activations wide, then the weights
-/// narrowed alone, the activations alone, and the default with the
-/// normalisation's reciprocal widened and not.
-const CONFIGURATIONS: &str =
-    "wide,w16a16,w12a16,w10a16,w8a16,w6a16,w16a10,w16a8,w16a6,w16a4,w9a8,default";
+/// narrowed alone, the activations alone, stories260K's widths, and the
+/// choice measured for SmolLM2-135M and the default.
+const CONFIGURATIONS: &str = "wide,w16a16,w12a16,w10a16,w8a16,w6a16,w16a10,w16a8,w16a6,w16a4,w9a8,stories260k,smollm2-135m,default";
 
 /// `work` on every job, on `threads` threads, the longest first: the
 /// results in the order of the jobs.

@@ -185,7 +185,7 @@ fn run(request: &Request) -> Result<(), String> {
     let pieces = read_tokenizer(&read(&request.tokenizer)?, model.shape().vocabulary())
         .map_err(|error| format!("{}: {error}", request.tokenizer))?;
     let vocabulary = Rc::new(vocabulary(&pieces).map_err(|error| error.to_string())?);
-    let integer = IntegerModel::quantise(&model, QuantiseOptions::DEFAULT)
+    let integer = IntegerModel::quantise(&model, QuantiseOptions::STORIES_260K)
         .map_err(|error| error.to_string())?;
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let policies =

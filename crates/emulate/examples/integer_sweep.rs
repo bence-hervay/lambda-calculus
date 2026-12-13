@@ -27,7 +27,7 @@ struct Configuration {
 
 /// The default, then the default with one width changed at a time.
 fn configurations(base: QuantiseOptions) -> Vec<Configuration> {
-    let mut all = vec![Configuration { name: "default".to_owned(), options: base }];
+    let mut all = vec![Configuration { name: "stories260k".to_owned(), options: base }];
     let mut vary = |name: &str, values: &[u32], set: fn(&mut QuantiseOptions, u32)| {
         for &value in values {
             let mut options = base;
@@ -123,15 +123,15 @@ fn combinations() -> Vec<Configuration> {
         ..LEAN
     };
     vec![
-        named("default", QuantiseOptions::DEFAULT),
-        named("default, weights 8", weights(QuantiseOptions::DEFAULT, 8)),
+        named("stories260k", QuantiseOptions::STORIES_260K),
+        named("stories260k, weights 8", weights(QuantiseOptions::STORIES_260K, 8)),
         named(
-            "default, classifier 8",
-            QuantiseOptions { classifier_bits: 8, ..QuantiseOptions::DEFAULT },
+            "stories260k, classifier 8",
+            QuantiseOptions { classifier_bits: 8, ..QuantiseOptions::STORIES_260K },
         ),
         named("wide", WIDE),
         named("wide, weights 8", weights(WIDE, 8)),
-        named("default, weights 10", weights(QuantiseOptions::DEFAULT, 10)),
+        named("stories260k, weights 10", weights(QuantiseOptions::STORIES_260K, 10)),
         named("lean", LEAN),
         named("lean, weights 10", weights(LEAN, 10)),
         named("narrower", narrower),
@@ -243,8 +243,11 @@ fn run(request: &Request) -> Result<(), String> {
         "| configuration | same choice % | divergence (nats) | largest | float loss | integer loss | zero weights % | residual bits | root | normalised | query | key | value | score | attended | gate | up | hidden | logit |"
     );
     println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
-    let mut configurations =
-        if request.combined { combinations() } else { configurations(QuantiseOptions::DEFAULT) };
+    let mut configurations = if request.combined {
+        combinations()
+    } else {
+        configurations(QuantiseOptions::STORIES_260K)
+    };
     if request.only_default {
         configurations.truncate(1);
     }
