@@ -1,7 +1,17 @@
 //! A tokenizer file converted and built into the library's tokenizer
 //! encodes as the reference implementation does.
 
-use lambda_library::components::text::pipeline::{Pipeline, PipelineError, PipelineParts};
+use std::rc::Rc;
+
+use lambda_library::StandardLibrary;
+use lambda_library::components::text::pipeline::{
+    Decode, Pipeline, PipelineError, PipelineParts, hold,
+};
+use lambda_library::components::text::token::specification::decode_total;
+use lambda_library::components::text::utf8::Repair;
+use lambda_library::evaluation::{ComponentIdentity, Evaluator, HeldName, Stage, Staged};
+use lambda_reduce::Fuel;
+use lambda_term::NodeLimit;
 
 use super::tokenizer::{TokenizerFile, read_tokenizer_file};
 use super::{TokenizerConversionError, byte_level_string, pipeline, tokenizer_parts};
@@ -199,6 +209,47 @@ fn a_made_up_tokenizer_with_bitnets_steps_encodes_as_the_reference_does() {
         assert_eq!(tokens, ids(expected), "{text:?}");
         let decoded = built.decode(&tokens[1..]).expect("every token decodes");
         assert_eq!(decoded, text.replace('\u{4}', "").as_bytes(), "{text:?}");
+    }
+}
+
+#[test]
+fn a_made_up_tokenizer_with_bitnets_steps_decodes_as_the_reference_does() {
+    // The texts the reference implementation (Hugging Face's tokenizers,
+    // 0.23.3) decoded the same ids to, special tokens kept: a special
+    // token as its text, a character cut between tokens joined, every
+    // part that is no UTF-8 one U+FFFD, and a number past the vocabulary
+    // left out. The tokens decode to bytes, natively and as the term
+    // `pipeline_decode`, and the bytes are made a text by `utf8_repair`.
+    let reference: [(&[u32], &str); 12] = [
+        (&[1, 117, 258, 267, 0, 259], "<|start|>the end<|end|> the"),
+        (&[196, 170], "\u{E9}"),
+        (&[196], "\u{FFFD}"),
+        (&[196, 259], "\u{FFFD} the"),
+        (&[227, 153, 132], "\u{2603}"),
+        (&[227, 153, 0], "\u{FFFD}<|end|>"),
+        (&[241, 160, 153], "\u{FFFD}"),
+        (&[241, 160, 153, 129, 1], "\u{1F600}<|start|>"),
+        (&[117, 268, 1000, 258], "the"),
+        (&[193, 176, 238, 161, 129, 263], "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}en"),
+        (&[153, 265, 256], "\u{FFFD}'s\u{FFFD}"),
+        (&[262, 11, 257, 245, 145], "20\u{A} t\u{FFFD}\u{FFFD}"),
+    ];
+    let file = read_tokenizer_file(small_bitnet_like().as_bytes()).expect("the reader takes it");
+    let built = Rc::new(pipeline(&file).expect("it converts and builds"));
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let name = HeldName::new("tokenizer");
+    let held = hold(name, Rc::clone(&built), library.store_mut(), NodeLimit::UNLIMITED)
+        .expect("a small tokenizer is held");
+    let compare = |_: &ComponentIdentity| Stage::Compare;
+    let mut staged = Staged::new(&mut library, compare, Fuel::steps(10_000_000));
+    for (numbers, text) in reference {
+        let tokens = ids(numbers);
+        let bytes = decode_total(built.vocabulary(), &tokens);
+        assert_eq!(String::from_utf8_lossy(&bytes), text, "{numbers:?}");
+        let decoded = staged.apply::<Decode>((&held, &tokens)).expect("the term agrees");
+        assert_eq!(decoded, bytes, "{numbers:?}");
+        let repaired = staged.apply::<Repair>((&decoded,)).expect("the term agrees");
+        assert_eq!(repaired, text, "{numbers:?}");
     }
 }
 

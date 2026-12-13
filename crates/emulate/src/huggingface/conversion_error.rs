@@ -88,6 +88,15 @@ pub enum TokenizerConversionError {
         /// Its text.
         content: String,
     },
+    /// An added token is written all in the byte-level alphabet with a
+    /// character that is not printable ASCII, so the byte-level decoder
+    /// would write the bytes its characters stand for, not its text.
+    AddedTokenDecodedOtherwise {
+        /// Its number.
+        id: TokenId,
+        /// Its text.
+        content: String,
+    },
     /// An added token's number past the vocabulary leaves a number with no
     /// token.
     AddedTokenGap {
@@ -157,6 +166,12 @@ impl fmt::Display for TokenizerConversionError {
                 "the added token {} ({content:?}) repeats the number or the text of another",
                 id.get()
             ),
+            Self::AddedTokenDecodedOtherwise { id, content } => write!(
+                formatter,
+                "the added token {} ({content:?}) is written in the byte-level alphabet, which \
+                 its decoder would turn into other bytes than its text",
+                id.get()
+            ),
             Self::AddedTokenGap { id, expected } => write!(
                 formatter,
                 "the added token {} leaves number {} without a token",
@@ -193,6 +208,7 @@ impl std::error::Error for TokenizerConversionError {
             | Self::Model(_)
             | Self::AddedToken { .. }
             | Self::AddedTokenTwice { .. }
+            | Self::AddedTokenDecodedOtherwise { .. }
             | Self::AddedTokenGap { .. }
             | Self::OutsideAlphabet { .. }
             | Self::MergeOfAddedToken { .. } => None,

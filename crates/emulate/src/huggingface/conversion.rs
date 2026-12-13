@@ -56,8 +56,10 @@ pub fn pipeline(file: &TokenizerFile) -> Result<Pipeline, TokenizerConversionErr
 /// splits by GPT-2's pattern or, after a split by Llama 3's, not at all;
 /// if its model has an
 /// unknown token or falls back to bytes; if an added token is not special
-/// or sets `single_word`, `lstrip`, `rstrip` or `normalized`, repeats
-/// another's number or text, or leaves a number without a token; if a token
+/// or sets `single_word`, `lstrip`, `rstrip` or `normalized`, is written
+/// in the byte-level alphabet so that the byte-level decoder would write
+/// it otherwise, repeats another's number or text, or leaves a number
+/// without a token; if a token
 /// that is no added token has a character outside the byte-level alphabet;
 /// or if a merge involves an added token.
 pub fn tokenizer_parts(file: &TokenizerFile) -> Result<PipelineParts, TokenizerConversionError> {
@@ -95,6 +97,10 @@ pub fn tokenizer_parts(file: &TokenizerFile) -> Result<PipelineParts, TokenizerC
             if set {
                 return Err(TokenizerConversionError::AddedToken { id, setting });
             }
+        }
+        if decoded_otherwise(&token.content) {
+            let content = token.content.clone();
+            return Err(TokenizerConversionError::AddedTokenDecodedOtherwise { id, content });
         }
         let twice =
             || TokenizerConversionError::AddedTokenTwice { id, content: token.content.clone() };
@@ -207,6 +213,18 @@ fn alphabet_bytes(index: usize, token: &str) -> Result<Vec<u8>, TokenizerConvers
             })
         })
         .collect()
+}
+
+/// Whether the byte-level decoder writes other bytes than the UTF-8 of an
+/// added token's `text`. As the reference implementation was seen to do,
+/// it writes the bytes the characters stand for when every character is
+/// in the byte-level alphabet, and the text as it is when one is not; the
+/// two differ when every character is in the alphabet and one of them is
+/// not printable ASCII, the only characters that stand for their own
+/// UTF-8.
+fn decoded_otherwise(text: &str) -> bool {
+    text.chars().all(|character| byte_level_byte(character).is_some())
+        && !text.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 /// Checks that no merge involves an added token. A token may be made by
@@ -326,6 +344,29 @@ mod tests {
         let mut same_number = file(&VOCABULARY, &MERGES);
         same_number.added_tokens.push(special(0, "<|other|>"));
         assert!(matches!(refused(&same_number), TokenizerConversionError::AddedTokenTwice { .. }));
+    }
+
+    #[test]
+    fn an_added_token_its_decoder_would_write_otherwise_is_refused() {
+        // The reference implementation (Hugging Face's tokenizers, 0.23.3)
+        // decodes an added token by the byte-level alphabet when every
+        // character is in it, and as its text when one is not: "Ġx"
+        // decoded to " x" and "<é>" to the bytes 3C E9 3E, where "<a b>",
+        // "<Ā x>" and "中" decoded to themselves.
+        for content in ["Ġx", "<é>", "Ā"] {
+            let mut written = file(&VOCABULARY, &MERGES);
+            written.added_tokens.push(special(7, content));
+            let content = content.to_owned();
+            assert_eq!(
+                refused(&written),
+                TokenizerConversionError::AddedTokenDecodedOtherwise { id: token(7), content }
+            );
+        }
+        for content in ["<a b>", "<Ā x>", "中", "<|im_end|>"] {
+            let mut raw = file(&VOCABULARY, &MERGES);
+            raw.added_tokens.push(special(7, content));
+            assert_eq!(tokenizer_parts(&raw).expect("converts").tokens[7], content.as_bytes());
+        }
     }
 
     #[test]
@@ -531,6 +572,13 @@ mod tests {
         assert_eq!(
             refused(&changed).to_string(),
             "the added token 0 is lstrip, which the conversion does not take"
+        );
+        let mut written = file(&VOCABULARY, &MERGES);
+        written.added_tokens.push(special(7, "Ġx"));
+        assert_eq!(
+            refused(&written).to_string(),
+            "the added token 7 (\"Ġx\") is written in the byte-level alphabet, which its decoder \
+             would turn into other bytes than its text"
         );
         assert_eq!(byte_level_string(b" ab\n"), "ĠabĊ");
     }
