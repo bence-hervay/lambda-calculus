@@ -357,7 +357,10 @@ steps it runs; the laws of the generation group state both.
 `lambda-emulate` is the way from a released model to that: it reads a
 model's own files, runs it natively in a fixed order of operations, defines
 it in integers, and reduces it as terms one component application at a
-time, comparing each with the native pass. Today it reads llama2.c's checkpoints and tokenizers; its `f32` pass
+time, comparing each with the native pass. Today it reads llama2.c's checkpoints and tokenizers, and a Llama
+released on Hugging Face (`config.json`, `model.safetensors`,
+`tokenizer.json`) through strict JSON and safetensors readers of its own
+that refuse whatever they do not know. Its `f32` pass
 gives the scores of the reference C program bit for bit when that is built
 without reordering or fused multiply-adds, and its tokenizer, which is the
 library's, gives the reference's ids. The model files are not part of this
@@ -369,10 +372,13 @@ cargo run --release -p lambda-emulate --example llama2c -- generate \
 cargo run --release -p lambda-emulate --example integer_sweep -- stories260K.bin --tokens 10000
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --tokens 2
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --pass float
+cargo run --release -p lambda-emulate --example huggingface -- inspect SmolLM2-135M --float
 ```
 
 The second measures how closely the integer definition follows the float
-model, width by width. The last two run a definition staged: every step a
+model, width by width. The last prints what a model's directory holds (its
+shape, every tensor, the parameter count) and reads it into the float
+model. The two before it run a definition staged: every step a
 component application, the prompt encoded and every token decoded by the
 library's tokenizer as terms, the products of matrices and vectors reduced
 as the library's integer or float terms and compared with the native pass
