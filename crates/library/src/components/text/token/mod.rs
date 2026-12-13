@@ -133,6 +133,7 @@ mod identity;
 mod laws;
 mod merges;
 mod rank;
+mod sampled;
 mod scheme;
 pub mod specification;
 mod term;

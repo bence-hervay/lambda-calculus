@@ -30,3 +30,11 @@ The programs of the machines, natively in instructions carried out, and as terms
 | counter: multiply 30 by 30 | 4592 | 124565 (27.1) | 222282 (48.4) | 12286 | 14687 |
 | stack: count down from 3000 | 21003 | 307496 (14.6) | 631570 (30.1) | 139 | 141 |
 | stack: the factorial of 20 | 225 | 10322 (45.9) | 14067 (62.5) | 582 | 628 |
+
+The loop of a model, on made-up models, natively in tokens generated, and as terms in beta-steps, with the beta-steps a token after them, and in objects kept, the state forced every round or never:
+
+| run | tokens | beta-steps, strict | beta-steps, lazy | memory, strict | memory, lazy |
+|-----|-------:|-----:|-----:|-----:|-----:|
+| a flag negated every round, 1000 tokens | 1000 | 50982 (51.0) | 45985 (46.0) | 4024 | 6603 |
+| the tiny model, 300 tokens | 300 | 69286 (231.0) | 65696 (219.0) | 1533 | 1536 |
+| the tiny model, to its first token 3 | 5 | 1197 (239.4) | 1152 (230.4) | 146 | 145 |

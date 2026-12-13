@@ -5,6 +5,7 @@ use std::fmt;
 use lambda_reduce::{Fuel, MachineOptions};
 use lambda_term::TermId;
 
+use super::generate::tiny;
 use super::imperative::{
     self, Arithmetic, ArrayValue, Assignment, CompileOptions, ExecuteError, ExecuteOptions, Kind,
     SlotValue, StepLimit,
@@ -13,12 +14,13 @@ use super::machine::{self, Form, counter, stack};
 use super::memory::COLLECTING;
 use super::state::store::{StoreLayout, StoreValue, TupleTree};
 use crate::StandardLibrary;
+use crate::components::text::token::TokenId;
 use crate::cost::CostError;
 use crate::encoding::Encoding;
 use crate::library::{Library, NormalizeError};
 use crate::number::Natural;
-use crate::typed::Unary;
 use crate::typed::number::{Binary, Signed};
+use crate::typed::{List, Optional, Token, Unary};
 
 /// What one run of a program as a term costs.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -58,10 +60,25 @@ pub struct MachineCost {
     pub listed: RunCost,
 }
 
+/// What a run of a model's loop costs, natively and as a term with its
+/// state forced every round or never.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GenerationCost {
+    /// The model and the run.
+    pub run: &'static str,
+    /// The tokens its native loop generates.
+    pub tokens: u64,
+    /// The run as a term, its state forced every round.
+    pub strict: RunCost,
+    /// The run as a term, its state never forced.
+    pub lazy: RunCost,
+}
+
 /// What the programs of the control family cost: those of the imperative
-/// language, on natural numbers and on integers, and those of the
-/// machines. The documentation of the family includes them as tables, and
-/// a test holds the tables to what the library measures.
+/// language, on natural numbers and on integers, those of the machines,
+/// and runs of the loop of made-up models. The documentation of the family
+/// includes them as tables, and a test holds the tables to what the
+/// library measures.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ProgramCosts {
     /// The programs of the imperative language on binary numerals.
@@ -70,6 +87,8 @@ pub struct ProgramCosts {
     pub integer: Vec<ProgramCost>,
     /// The programs of the counter and the stack machine.
     pub machines: Vec<MachineCost>,
+    /// Runs of the loop of made-up models.
+    pub generations: Vec<GenerationCost>,
 }
 
 impl ProgramCosts {
@@ -89,7 +108,8 @@ impl ProgramCosts {
         let natural = imperative_costs::<Binary>(&mut library)?;
         let integer = imperative_costs::<Signed>(&mut library)?;
         let machines = machine_costs(&mut library)?;
-        Ok(Self { natural, integer, machines })
+        let generations = generation_costs(&mut library)?;
+        Ok(Self { natural, integer, machines, generations })
     }
 }
 
@@ -192,6 +212,102 @@ fn machine_costs(library: &mut Library) -> Result<Vec<MachineCost>, CostError> {
     Ok(costs)
 }
 
+/// The runs of the loop in the tables: a flag negated every round, whose
+/// unforced state is a chain of negations, and the tiny model of the
+/// tests, to its count and to its end.
+fn generation_costs(library: &mut Library) -> Result<Vec<GenerationCost>, CostError> {
+    let table = tiny::table();
+    let tiny_step = tiny::step(library);
+    let table_term = tiny::Table::encode(&table, library.store_mut()).term();
+    let tiny_step = library.store_mut().app(tiny_step, table_term);
+    let negate = parsed(library, "λstate token. pair (not state) token");
+    let [zero, one, three] = [0, 1, 3].map(TokenId::new);
+    let tiny_run = |name, end| GenerationRun {
+        name,
+        forces: ["force_binary", "force_nothing"],
+        step: tiny_step,
+        choose: "model_llama_choose",
+        count: 300,
+        end,
+        state: "binary_zero",
+        token: one,
+        native: tiny::generated(&table, 300, end, (zero, one)),
+    };
+    let runs = [
+        GenerationRun {
+            name: "a flag negated every round, 1000 tokens",
+            forces: ["force_boolean", "force_nothing"],
+            step: negate,
+            choose: "λscores. scores",
+            count: 1000,
+            end: None,
+            state: "true",
+            token: zero,
+            native: vec![zero; 1000],
+        },
+        tiny_run("the tiny model, 300 tokens", None),
+        tiny_run("the tiny model, to its first token 3", Some(three)),
+    ];
+    let mut costs = Vec::with_capacity(runs.len());
+    for run in runs {
+        let mut cost = |force| -> Result<RunCost, CostError> {
+            let term = run.term(library, force);
+            let normal = library.normalize(term, Fuel::DEFAULT).map_err(cost_error)?;
+            let tokens = <List<Token>>::decode(library.store(), normal.term);
+            assert_eq!(tokens.as_ref(), Ok(&run.native), "{} generates alike either way", run.name);
+            let peak_survivors = memory(library, term)?;
+            Ok(RunCost { beta_steps: normal.metrics.beta_steps, peak_survivors })
+        };
+        let strict = cost(run.forces[0])?;
+        let lazy = cost(run.forces[1])?;
+        let tokens = u64::try_from(run.native.len()).expect("a small count");
+        costs.push(GenerationCost { run: run.name, tokens, strict, lazy });
+    }
+    Ok(costs)
+}
+
+/// A run of the loop in the tables: its parts, the source of each but the
+/// step's, and what its native loop generates.
+struct GenerationRun {
+    /// The model and the run.
+    name: &'static str,
+    /// The force of its state, and the force that forces nothing.
+    forces: [&'static str; 2],
+    /// The step.
+    step: TermId,
+    /// The choice.
+    choose: &'static str,
+    /// The most tokens it generates.
+    count: u64,
+    /// The token it ends at, if any.
+    end: Option<TokenId>,
+    /// The state it starts from.
+    state: &'static str,
+    /// The token it starts from.
+    token: TokenId,
+    /// The tokens it generates natively.
+    native: Vec<TokenId>,
+}
+
+impl GenerationRun {
+    /// The run as a term, its state under `force`.
+    fn term(&self, library: &mut Library, force: &str) -> TermId {
+        let generate = parsed(library, "generate_tokens");
+        let [force, choose, state] =
+            [force, self.choose, self.state].map(|source| parsed(library, source));
+        let store = library.store_mut();
+        let count = Binary::encode(&Natural::from(self.count), store).term();
+        let end = <Optional<Token>>::encode(&self.end, store).term();
+        let token = Token::encode(&self.token, store).term();
+        store.app_many(generate, [force, self.step, choose, count, end, state, token])
+    }
+}
+
+/// The term of `source`, which is written for the tables and parses.
+fn parsed(library: &mut Library, source: &str) -> TermId {
+    library.parse(source).unwrap_or_else(|error| panic!("{source}: {error}"))
+}
+
 /// `compiled` applied to the store of `start`, its values encoded as `E`.
 fn applied<E: Encoding, L: StoreLayout>(
     library: &mut Library,
@@ -278,6 +394,33 @@ impl fmt::Display for ProgramCosts {
                 per_instruction(cost.listed),
                 cost.threaded.peak_survivors,
                 cost.listed.peak_survivors
+            )?;
+        }
+        writeln!(
+            formatter,
+            "\nThe loop of a model, on made-up models, natively in tokens generated, and as \
+             terms in beta-steps, with the beta-steps a token after them, and in objects kept, \
+             the state forced every round or never:\n"
+        )?;
+        writeln!(
+            formatter,
+            "| run | tokens | beta-steps, strict | beta-steps, lazy | memory, strict | memory, \
+             lazy |"
+        )?;
+        writeln!(formatter, "|-----|-------:|-----:|-----:|-----:|-----:|")?;
+        for cost in &self.generations {
+            let per_token = |run: RunCost| run.beta_steps as f64 / cost.tokens as f64;
+            writeln!(
+                formatter,
+                "| {} | {} | {} ({:.1}) | {} ({:.1}) | {} | {} |",
+                cost.run,
+                cost.tokens,
+                cost.strict.beta_steps,
+                per_token(cost.strict),
+                cost.lazy.beta_steps,
+                per_token(cost.lazy),
+                cost.strict.peak_survivors,
+                cost.lazy.peak_survivors
             )?;
         }
         Ok(())

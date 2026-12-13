@@ -1,0 +1,31 @@
+-- Generation: the loop of a language model. A step takes the model's
+-- state and a token and gives `pair next scores`, the next state and the
+-- scores of every token; a choice picks a token from the scores. From a
+-- state and a token, the loop feeds the token to the step, puts out the
+-- token the choice picks and feeds that in turn, round after round, until
+-- it has put out `count` tokens or put out `end`, if there is one: the
+-- whole run of a model is one term.
+--
+-- The loop goes round as those of the iteration group do, by applying a
+-- function to itself inside its own closed definition, where only the
+-- force, the step, the choice and the end are in scope, so that the loop
+-- keeps no state from one round to the next. It forces the state at the
+-- start of every round, as the strict loops do: a state the scores do not
+-- read in full would otherwise be a chain of suspended steps, one a
+-- round. The tokens come out as a list made as it is read, each round the
+-- head of a cell whose tail is the rest of the run.
+
+-- Whether `token` is `end`, if there is an end.
+_generate_ends = λend token. end false (λlast. binary_equal token last)
+
+-- The rounds of the loop, from `count`, `state` and `token`.
+_generate_rounds = λforce step choose end. (λs. s s) (λs count state token.
+    binary_is_zero count nil
+        (force state (step state token (λnext scores. (λchosen.
+            cons chosen (_generate_ends end chosen nil
+                (s s (binary_predecessor count) next chosen)))
+            (choose scores)))))
+
+-- The tokens a model generates from `state` and `token`: `count` of them,
+-- or fewer if the last is `end`.
+generate_tokens = λforce step choose count end. _generate_rounds force step choose end count

@@ -12,7 +12,9 @@
 //! [`machine`] has a counter machine and a stack machine, whose programs
 //! are compiled to closures or run as data by one term. [`random`] has a
 //! seeded generator of uniform numbers, whose steps a strict loop takes
-//! beside the rest of its state.
+//! beside the rest of its state. [`generate`] has the loop of a language
+//! model, one term whose reduction is a whole run, and the component of a
+//! staged run that steps and chooses through its evaluator.
 //!
 //! The imperative language shows that the library is Turing-complete in
 //! the way a programmer would: any program of structured commands and
@@ -26,10 +28,11 @@
 //!
 //! # What programs cost
 //!
-//! [`ProgramCosts`] runs the programs of [`imperative`] and of [`machine`]
-//! natively and as terms. A term's beta-steps are counted on the default
-//! machine, and the memory it keeps is the most objects that survive a
-//! collection on a machine that collects whenever its heap has doubled.
+//! [`ProgramCosts`] runs the programs of [`imperative`] and of [`machine`],
+//! and the loop of [`generate`] on made-up models, natively and as terms.
+//! A term's beta-steps are counted on the default machine, and the memory
+//! it keeps is the most objects that survive a collection on a machine
+//! that collects whenever its heap has doubled.
 //! A program with arrays reads them out of its end store as a term, and
 //! both counts include that reading. The tables are measured, and a test
 //! holds them to what the library measures:
@@ -46,7 +49,11 @@
 //! asks for parity, which is cheap on a binary numeral and dearer on its
 //! sign and magnitude. Of the machines, the countdown keeps the same
 //! memory however long it runs, and the counter machine's unary registers
-//! grow with the sum.
+//! grow with the sum. Of the loops, the tiny model's state, the token
+//! before, is the token the run has just put out, so that forcing it
+//! changes nothing; a flag that only the end would read is a chain of
+//! negations unless it is forced. Either keeps a few objects a token while
+//! the tokens are read back, the output's own size.
 //!
 //! After a change to the machine, the arithmetic or a definition that moves
 //! the tables, regenerate them and say why they moved:
@@ -59,6 +66,7 @@
 mod costs;
 pub mod escape;
 pub mod force;
+pub mod generate;
 pub mod imperative;
 pub mod iteration;
 pub mod machine;
@@ -67,7 +75,7 @@ pub mod random;
 pub mod sample;
 pub mod state;
 
-pub use self::costs::{MachineCost, ProgramCost, ProgramCosts, RunCost};
+pub use self::costs::{GenerationCost, MachineCost, ProgramCost, ProgramCosts, RunCost};
 
 crate::component_family! {
     /// The groups of the control family.
@@ -88,5 +96,7 @@ crate::component_family! {
         random: random::Randoms,
         /// Drawing an index by weights, and a token from logits.
         sample: sample::Samples,
+        /// The loop of a language model.
+        generate: generate::Generations,
     }
 }
