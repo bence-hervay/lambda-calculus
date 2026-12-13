@@ -6,8 +6,10 @@
 //! comparisons and the smaller and the larger of two, [`linear`] dot
 //! products and products of matrices with vectors, [`elementary`] the
 //! exponential, [`network`] the pieces of a Llama layer in the order of
-//! its float pass. Every name starts with `float` (`float_add`), but for
-//! the format `bfloat16`.
+//! its float pass. [`components`] makes these terms components of
+//! [`evaluation`](crate::evaluation), from a scalar operation through a
+//! row and a vector to a head of attention. Every name starts with
+//! `float` (`float_add`), but for the format `bfloat16`.
 //!
 //! # A float as a term
 //!
@@ -96,6 +98,7 @@
 
 pub mod arithmetic;
 pub mod comparison;
+pub mod components;
 pub mod conversions;
 pub mod elementary;
 pub mod formats;

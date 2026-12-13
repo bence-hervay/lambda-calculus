@@ -1,0 +1,43 @@
+//! The pieces of a Llama step in floating point as a hierarchy of
+//! [`Component`](crate::evaluation::Component)s. Each is a term of the
+//! family and a native definition written against an
+//! [`Evaluator`](crate::evaluation::Evaluator) of the components below it,
+//! so that a staged run can compute any of them natively, reduce it,
+//! compare the two, or descend into it:
+//!
+//! | level  | components |
+//! |--------|------------|
+//! | scalar | [`Add`], [`Subtract`], [`Multiply`], [`MultiplyWidened`], [`Divide`], [`SquareRoot`], [`Exponential`], [`Turn`] (of [`Multiply`], [`Subtract`], [`Add`]), [`Silu`] (of [`Exponential`], [`Add`], [`Divide`], [`Multiply`]) |
+//! | row    | [`Dot`] (of [`Multiply`], [`Add`]), [`DotWidened`] (of [`MultiplyWidened`], [`Add`]) |
+//! | vector | [`Apply`], [`ApplyWidened`], [`Residual`], [`Normalise`], [`Rotate`], [`Softmax`], [`Gated`] |
+//! | head   | [`Attend`] (of [`Dot`], [`Divide`], [`Softmax`], [`Multiply`], [`Add`]) |
+//!
+//! A native definition is the order of operations of
+//! [`number::float::network`](crate::number::float::network), which is
+//! that of `lambda-emulate`'s float pass, written as the applications of
+//! its children; the term computes the same operations on the same
+//! numbers, so a descent, the term and the native definition agree to the
+//! bit. Where a term prepares an operand once for many products (the
+//! vector of a matrix product, the cosine and sine of a turn for every
+//! head), the products are the same, being commutative. The format comes
+//! first, as in the terms: a component of a format takes `&()` for it.
+//! The matrices, the gains and the rotary table are [`Constant`]s, held by
+//! name; the keys and values of a head are [`Log`]s, kept lists that a run
+//! adds to.
+//!
+//! [`Constant`]: crate::evaluation::Constant
+//! [`Log`]: crate::evaluation::Log
+
+mod head;
+mod row;
+mod scalar;
+#[cfg(test)]
+mod tests;
+mod vector;
+
+pub use self::head::Attend;
+pub use self::row::{Dot, DotWidened};
+pub use self::scalar::{
+    Add, Divide, Exponential, Multiply, MultiplyWidened, Silu, SquareRoot, Subtract, Turn,
+};
+pub use self::vector::{Apply, ApplyWidened, Gated, Normalise, Residual, Rotate, Softmax};
