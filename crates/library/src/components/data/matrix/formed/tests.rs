@@ -1,5 +1,7 @@
 //! Tests of a matrix held in a form as data: its term, and its product.
 
+use std::cmp::Ordering;
+
 use lambda_reduce::{Fuel, ReadBackLimit};
 use lambda_term::{TermId, TermStore};
 
@@ -16,7 +18,7 @@ use crate::evaluation::{
 use crate::library::Library;
 use crate::number::Integer;
 use crate::reference::Specified;
-use crate::typed::{Boolean, List, LookupRow, Pair, Signed};
+use crate::typed::{Boolean, List, LookupRow, Pair, Signed, TernaryRow};
 
 fn integers(values: &[i64]) -> Vec<Integer> {
     values.iter().map(|&value| Integer::from(value)).collect()
@@ -24,6 +26,15 @@ fn integers(values: &[i64]) -> Vec<Integer> {
 
 fn rows(values: &[&[i64]]) -> Vec<Vec<Integer>> {
     values.iter().map(|row| integers(row)).collect()
+}
+
+/// `weights`, each cut down to the widest the form holds with its sign
+/// kept: the ternary form's are their signs.
+fn held_by(form: ProductForm, weights: &[Vec<Integer>]) -> Vec<Vec<Integer>> {
+    let Some(maximum) = form.maximum_weight() else { return weights.to_vec() };
+    let maximum = Integer::from(maximum);
+    let cut = |weight: &Integer| weight.clone().clamp(-maximum.clone(), maximum.clone());
+    weights.iter().map(|row| row.iter().map(cut).collect()).collect()
 }
 
 #[test]
@@ -41,10 +52,11 @@ fn every_form_is_a_tag_of_its_own() {
 #[test]
 fn a_matrix_in_every_form_is_the_pair_of_its_tag_and_its_rows() {
     let mut store = TermStore::new();
-    let cases: [&[&[i64]]; 4] = [
+    let cases: [&[&[i64]]; 5] = [
         &[&[1, -2, 0], &[3, 2_047, -2_047]],
         &[&[8_191, -6_000, 0], &[4_096, 1, -4_097]],
         &[&[1_000_000, 0, -1]],
+        &[&[1, -1, 0, 0, -1], &[0, 1]],
         &[],
     ];
     for form in ProductForm::ALL {
@@ -69,6 +81,9 @@ fn a_matrix_in_every_form_is_the_pair_of_its_tag_and_its_rows() {
                 }
                 ProductForm::LookupWide => {
                     <Pair<FormTag, List<LookupRow<3, 3>>>>::encode(&value, &mut store).term()
+                }
+                ProductForm::Ternary => {
+                    <Pair<FormTag, List<TernaryRow<4>>>>::encode(&value, &mut store).term()
                 }
             };
             assert_eq!(term, pair, "{form}");
@@ -137,12 +152,24 @@ fn the_product_by_the_tag_is_the_form_s_own_with_the_choice_beyond_it() {
         .collect();
     let mut wide = matrix.clone();
     wide[3][1] = Integer::from(90_001);
+    let trits: Vec<Vec<Integer>> = matrix
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|weight| match weight.sign() {
+                    Ordering::Less => Integer::from(-1),
+                    Ordering::Equal => Integer::zero(),
+                    Ordering::Greater => Integer::from(1),
+                })
+                .collect()
+        })
+        .collect();
     let vector = integers(&[700, -1_023, 5, 0, 300]);
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let tagged = library.lookup("integer_matrix_apply_formed").expect("defined");
     for form in ProductForm::ALL {
         let whole = library.lookup(form.product()).expect("defined");
-        for rows in [&matrix[..3], &matrix[..], &wide[..]] {
+        for rows in [&matrix[..3], &matrix[..], &wide[..], &trits[..]] {
             // A form holds weights up to its maximum only.
             let Ok(value) = FormedMatrix::new(form, rows.to_vec()) else { continue };
             let expected = value.product(&vector);
@@ -166,7 +193,8 @@ fn a_row_in_every_form_is_the_pair_of_its_tag_and_its_row() {
     // pair of its tag and its row in the form's encoding, and reads back
     // as it was.
     let mut store = TermStore::new();
-    let cases: [&[i64]; 4] = [&[1, -2, 0, 2_047], &[40_000, -1], &[1 << 40], &[]];
+    let cases: [&[i64]; 5] =
+        [&[1, -2, 0, 2_047], &[40_000, -1], &[1 << 40], &[1, -1, 0, 0, 1], &[]];
     for form in ProductForm::ALL {
         for case in cases {
             let Ok(matrix) = FormedMatrix::new(form, vec![integers(case)]) else {
@@ -191,6 +219,9 @@ fn a_row_in_every_form_is_the_pair_of_its_tag_and_its_row() {
                 }
                 ProductForm::LookupWide => {
                     <Pair<FormTag, LookupRow<3, 3>>>::encode(&value, &mut store).term()
+                }
+                ProductForm::Ternary => {
+                    <Pair<FormTag, TernaryRow<4>>>::encode(&value, &mut store).term()
                 }
             };
             assert_eq!(term, pair, "{form}");
@@ -244,7 +275,8 @@ fn a_row_made_by_the_tag_is_the_form_s_own_with_the_choice_beyond_it() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let by_tag = library.lookup("integer_matrix_row_formed").expect("defined");
     for form in ProductForm::ALL {
-        let matrix = FormedMatrix::new(form, vec![weights.clone()]).expect("narrow weights");
+        let weights = held_by(form, std::slice::from_ref(&weights));
+        let matrix = FormedMatrix::new(form, weights).expect("narrow weights");
         let row = matrix.row(0);
         let expected = row.dot(&vector);
         let own_row = library.lookup(form.row()).expect("defined");
@@ -302,9 +334,11 @@ fn a_held_matrix_in_every_form_applied_a_row_at_a_time_is_its_product() {
     // time. What the session's definitions force is forced by the time
     // the same vector comes a second time: the third and the fourth step
     // cost the same, and less held than entered.
+    // Cut down to signs for the ternary form, the rows stay distinct, since
+    // a row entered twice in a session is made already.
     let weights = rows(&[&[1, -2, 3], &[2_047, 0, -2_047], &[5, 5, 5], &[0, 0, 0]]);
     for form in ProductForm::ALL {
-        let matrix = FormedMatrix::new(form, weights.clone()).expect("narrow weights");
+        let matrix = FormedMatrix::new(form, held_by(form, &weights)).expect("narrow weights");
         let (held, held_steps) = by_rows(&matrix, Lifetime::Session);
         let (entered, entered_steps) = by_rows(&matrix, Lifetime::Application);
         let later = matrix.product(&integers(&[-1, 0, 77]));
@@ -330,9 +364,14 @@ fn a_held_matrix_in_every_form_applied_a_row_at_a_time_is_its_product() {
 fn a_row_built_over_the_weights_its_store_holds_is_the_row_and_adds_its_spine() {
     // A row whose weights the store holds already, each found by value:
     // the row's own term, and no more nodes than its spine, n + 2 in the
-    // lookup form and a cell a weight in the forms of lists.
+    // lookup form and a cell a weight in the forms of lists. The ternary
+    // form's spine, over the blocks its store holds, is counted with the
+    // accumulator's tests.
     let weights = rows(&[&[7, -7, 300, 0, 2_047], &[300, 2_047, 7, -7, 0, 7]]);
     for form in ProductForm::ALL {
+        if form == ProductForm::Ternary {
+            continue;
+        }
         let matrix = FormedMatrix::new(form, weights.clone()).expect("narrow weights");
         let (mut store, mut letters) = (TermStore::new(), Letters::default());
         let first = matrix.row(0).encode_over(&mut store, &mut letters).term();

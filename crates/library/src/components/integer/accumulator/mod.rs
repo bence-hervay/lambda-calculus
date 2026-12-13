@@ -106,6 +106,14 @@
 //! addition of an entry where the third digit is not zero, into an
 //! accumulator of its own.
 //!
+//! [`ternary_rows`](Accumulators::ternary_rows) does the same for weights
+//! −1, 0 and 1, by blocks: every block of four activations (or five) keeps
+//! a table of its sums with the signs of a pattern, and a row is written
+//! natively, every block of weights as the path of its pattern into the
+//! table of its block of activations ([`TernaryRow`]). A block of weights
+//! is one addition of an entry, and a row a node a block past the blocks
+//! it shares with every other row.
+//!
 //! [`plain_rows`](Accumulators::plain_rows) multiplies and adds integers in
 //! every row, on the vector as it is: for a matrix of a few rows, which
 //! read the vector too few times to pay for preparing it. The integers'
@@ -120,7 +128,9 @@
 //! [`plain_vector`](Accumulators::plain_vector),
 //! [`tabled_vector`](Accumulators::tabled_vector),
 //! [`digit_vector`](Accumulators::digit_vector),
-//! [`multiplier_vector`](Accumulators::multiplier_vector)), a row on a
+//! [`multiplier_vector`](Accumulators::multiplier_vector),
+//! [`lookup_vector`](Accumulators::lookup_vector),
+//! [`ternary_vector`](Accumulators::ternary_vector)), a row on a
 //! prepared vector ([`row`](Accumulators::row) and the like), and the whole
 //! product, which is exactly the two composed: the rows, each compiled
 //! once, mapped over one preparation of the vector,
@@ -179,6 +189,23 @@
 //! of the cheapest split at every shape and the fewest at two of the four:
 //! a third digit is rarely needed, and when it is, it costs one more entry
 //! added, where the others' tables are four times as large.
+//! On the matrices of `BitNet` b1.58 2B itself (2,560 and 6,912 rows of
+//! 2,560 and 2,560 rows of 6,912, two fifths to a half of their weights
+//! zero, activations of eight bits),
+//! [`ternary_rows`](Accumulators::ternary_rows) in blocks of four takes
+//! a little under two fifths of the beta-steps of the lookup form and
+//! about half its time, and keeps about four times as much alive at its
+//! peak: a block's table holds up to 81 sums, where the lookup form builds
+//! one entry a column for weights of magnitude one. On weights drawn as
+//! that model's are, from 640 rows up, blocks of four cost from about a
+//! third to a half of what the lookups, the rows and the multipliers do,
+//! the least at the most rows, since a column's share of its block's table
+//! costs what some hundred and sixty of its weights do.
+//! Blocks of five cost about a twentieth less over a layer, and less still
+//! at 6,912 rows, but keep more than twice as much alive at their peak;
+//! blocks of three cost about a sixth more, and blocks of six cost more at
+//! 640 rows and keep five times as much alive. Blocks of four are the
+//! ternary form.
 //!
 //! Which form suits a matrix whose rows are kept compiled, measured with the
 //! rows compiled once and the vector prepared once for all of them, on rows
@@ -271,6 +298,7 @@ mod form;
 mod generate;
 mod laws;
 mod lookup;
+mod ternary;
 #[cfg(test)]
 mod tests;
 mod weights;
@@ -296,7 +324,7 @@ use crate::typed::number::{Binary, Church};
 use crate::typed::{
     Accumulator, Boolean, DigitVector, FormedRows, Function, Function2, Function3, List, LookupRow,
     LookupVector, MultiplierVector, Pair, Prepared, PreparedVector, Signed, TabledVector, TermType,
-    Typed,
+    TernaryRow, TernaryVector, Typed,
 };
 
 /// The accumulator's components: see the [module](self).
@@ -334,6 +362,11 @@ pub struct Accumulators {
     lookup_rows: TermId,
     lookup_wide_row: TermId,
     lookup_wide_rows: TermId,
+    ternary_row: TermId,
+    ternary_four_vector: TermId,
+    ternary_four_rows: TermId,
+    ternary_five_vector: TermId,
+    ternary_five_rows: TermId,
     apply: TermId,
 }
 
@@ -394,7 +427,7 @@ where
 
 impl Accumulators {
     /// The names of the components, in the order of their definitions.
-    pub const NAMES: [&'static str; 33] = [
+    pub const NAMES: [&'static str; 38] = [
         "accumulator_value",
         "accumulator_zero",
         "accumulator_add",
@@ -427,6 +460,11 @@ impl Accumulators {
         "accumulator_lookup_rows",
         "accumulator_lookup_wide_row",
         "accumulator_lookup_wide_rows",
+        "accumulator_ternary_row",
+        "accumulator_ternary_four_vector",
+        "accumulator_ternary_four_rows",
+        "accumulator_ternary_five_vector",
+        "accumulator_ternary_five_rows",
         "accumulator_apply",
     ];
 
@@ -578,6 +616,54 @@ impl Accumulators {
             Typed::assume(self.lookup_wide_rows),
             binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
         )
+    }
+
+    /// A vector prepared for [`ternary_row`](Self::ternary_row) in blocks
+    /// of `K`, four or five: every block of `K` activations, the last
+    /// padded with zeros, with a table of its 3ᴷ sums with the signs of a
+    /// pattern, each entry built the first time a row asks for it.
+    #[must_use]
+    pub fn ternary_vector<const K: usize>(&self) -> Specified<Preparation<TernaryVector<K>>> {
+        preparation(self.ternary_block::<K>()[0])
+    }
+
+    /// A row of ternary blocks on a [vector of tables](Self::ternary_vector)
+    /// in blocks of `K`, four or five: every block of `K` weights adds or
+    /// takes away the entry its pattern names, and the accumulator is read
+    /// back at the end. The row is written natively ([`TernaryRow`]),
+    /// nothing of it is compiled, and it is the same term for every `K`.
+    #[must_use]
+    pub fn ternary_row<const K: usize>(
+        &self,
+    ) -> Specified<Function2<TernaryRow<K>, TernaryVector<K>, Signed>> {
+        let _ = self.ternary_block::<K>();
+        row_on(self.ternary_row)
+    }
+
+    /// The product of a matrix of rows of ternary blocks of `K`, four or
+    /// five, with a vector: [`ternary_row`](Self::ternary_row) mapped over
+    /// one [preparation](Self::ternary_vector) of the vector.
+    #[must_use]
+    pub fn ternary_rows<const K: usize>(
+        &self,
+    ) -> Specified<Function2<List<TernaryRow<K>>, List<Signed>, List<Signed>>> {
+        Specified::new(
+            Typed::assume(self.ternary_block::<K>()[1]),
+            binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
+        )
+    }
+
+    /// The preparation and the whole product of the ternary blocks of
+    /// `K`, which the library has for four and five only.
+    fn ternary_block<const K: usize>(&self) -> [TermId; 2] {
+        const {
+            assert!(K == 4 || K == 5, "the library has ternary blocks of four and of five");
+        };
+        if K == 4 {
+            [self.ternary_four_vector, self.ternary_four_rows]
+        } else {
+            [self.ternary_five_vector, self.ternary_five_rows]
+        }
     }
 
     /// The product of a matrix held in any form with a vector:
@@ -899,7 +985,32 @@ fn sample_matrices() -> Vec<Vec<Vec<Integer>>> {
         row(&[8191, -8191, 4096, -4096, 2016, -2017, 133_120, -133_121]),
         row(&[262_143, -262_143, 0, 6000, -7000, 1, 4095, -64]),
     ];
-    vec![Vec::new(), few, many, lookups, wide]
+    // Ternary weights, for the rows of ternary blocks: every pattern of a
+    // block of two, rows that fill their last block of four or of five and
+    // rows that leave it short, and a row longer than most vectors.
+    let ternary = vec![
+        row(&[1, -1, 0, 1, -1, -1, 0, 0, 1, 1]),
+        row(&[0, 0, 0, 0, -1, 0, 1, 0]),
+        row(&[-1, 1, 1, -1, 0]),
+        row(&[1]),
+        row(&[0, -1, 0, 1, 1, 0, -1, -1, 1, 0, 0, 1, -1, 1, 0, 1, -1, 0, 0, -1, 1]),
+    ];
+    vec![Vec::new(), few, many, lookups, wide, ternary]
+}
+
+impl<const K: usize> Sampled for TernaryRow<K> {
+    /// The rows the products are checked on whose weights are all −1, 0
+    /// or 1.
+    fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
+        let held =
+            |row: &Vec<Integer>| row.iter().all(|weight| weight.magnitude() <= Natural::one());
+        sample_matrices()
+            .into_iter()
+            .flatten()
+            .filter(held)
+            .map(|row| Specified::value(row, store))
+            .collect()
+    }
 }
 
 impl<const D: usize, const N: usize> Sampled for LookupRow<D, N> {
@@ -992,6 +1103,11 @@ impl ComponentGroup for Accumulators {
             lookup_rows,
             lookup_wide_row,
             lookup_wide_rows,
+            ternary_row,
+            ternary_four_vector,
+            ternary_four_rows,
+            ternary_five_vector,
+            ternary_five_rows,
             apply,
         ] = bind_definitions(library, &Self::definitions(), Self::NAMES)?;
         Ok(Self {
@@ -1027,6 +1143,11 @@ impl ComponentGroup for Accumulators {
             lookup_rows,
             lookup_wide_row,
             lookup_wide_rows,
+            ternary_row,
+            ternary_four_vector,
+            ternary_four_rows,
+            ternary_five_vector,
+            ternary_five_rows,
             apply,
         })
     }
@@ -1123,6 +1244,31 @@ impl ComponentGroup for Accumulators {
             ),
             listed(
                 Self::NAMES[32],
+                <Function2<TernaryRow<4>, TernaryVector<4>, Signed>>::signature(),
+                self.ternary_row,
+            ),
+            listed(
+                Self::NAMES[33],
+                Preparation::<TernaryVector<4>>::signature(),
+                self.ternary_four_vector,
+            ),
+            listed(
+                Self::NAMES[34],
+                <Function2<List<TernaryRow<4>>, List<Signed>, List<Signed>>>::signature(),
+                self.ternary_four_rows,
+            ),
+            listed(
+                Self::NAMES[35],
+                Preparation::<TernaryVector<5>>::signature(),
+                self.ternary_five_vector,
+            ),
+            listed(
+                Self::NAMES[36],
+                <Function2<List<TernaryRow<5>>, List<Signed>, List<Signed>>>::signature(),
+                self.ternary_five_rows,
+            ),
+            listed(
+                Self::NAMES[37],
                 <Function2<FormedRows, List<Signed>, List<Signed>>>::signature(),
                 self.apply,
             ),
@@ -1250,7 +1396,25 @@ impl ComponentGroup for Accumulators {
             Self::NAMES[31],
             Checkable::check_with(&self.lookup_wide_rows(), library, fuel, options),
         )?;
-        record(Self::NAMES[32], check_supplied(&self.apply(), formed, library, fuel, options))?;
+        let (four_through, four_on_prepared) =
+            check_form(self.ternary_vector::<4>(), self.ternary_row::<4>(), library, fuel, options);
+        let (five_through, five_on_prepared) =
+            check_form(self.ternary_vector::<5>(), self.ternary_row::<5>(), library, fuel, options);
+        record(
+            Self::NAMES[32],
+            four_on_prepared.and_then(|four| five_on_prepared.map(|five| four + five)),
+        )?;
+        record(Self::NAMES[33], four_through)?;
+        record(
+            Self::NAMES[34],
+            Checkable::check_with(&self.ternary_rows::<4>(), library, fuel, options),
+        )?;
+        record(Self::NAMES[35], five_through)?;
+        record(
+            Self::NAMES[36],
+            Checkable::check_with(&self.ternary_rows::<5>(), library, fuel, options),
+        )?;
+        record(Self::NAMES[37], check_supplied(&self.apply(), formed, library, fuel, options))?;
         Ok(checked)
     }
 

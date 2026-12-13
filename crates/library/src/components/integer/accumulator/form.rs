@@ -10,11 +10,14 @@ use lambda_term::{TermId, TermStore};
 
 use crate::encoding::list::write_list_of_terms;
 use crate::encoding::lookup::{maximum_weight, write_one_weight, write_row_of_weights};
+use crate::encoding::ternary::{write_one_trit, write_row_of_trits};
 use crate::encoding::{DecodeError, Encoding, pair};
 use crate::evaluation::Rows;
 use crate::library::Library;
 use crate::number::{Integer, Natural};
-use crate::typed::{FormedRow, FormedRows, FormedWeight, List, LookupRow, MadeRow, Signed, Typed};
+use crate::typed::{
+    FormedRow, FormedRows, FormedWeight, List, LookupRow, MadeRow, Signed, TernaryRow, Typed,
+};
 
 use super::weights::WeightRow;
 
@@ -32,8 +35,9 @@ use super::weights::WeightRow;
 /// each form ([`PreparedVector`](crate::PreparedVector),
 /// [`TabledVector`](crate::TabledVector),
 /// [`DigitVector`](crate::DigitVector),
-/// [`MultiplierVector`](crate::MultiplierVector) and
-/// [`LookupVector`](crate::LookupVector)), but for the plain form,
+/// [`MultiplierVector`](crate::MultiplierVector),
+/// [`LookupVector`](crate::LookupVector) and
+/// [`TernaryVector`](crate::TernaryVector)), but for the plain form,
 /// which prepares nothing and runs on the vector as it is: the row of one
 /// form does not run on another's preparation. Which form suits which matrix is told
 /// in the [module](super).
@@ -71,6 +75,13 @@ pub enum ProductForm {
     /// them: for weights past twelve bits, the third digit one more
     /// addition of an entry, and nothing when it is zero.
     LookupWide,
+    /// Every block of four activations with a table of its sums with the
+    /// signs of a pattern, and every block of four ternary weights written
+    /// natively as the path of its pattern into it
+    /// ([`TernaryRow`](crate::TernaryRow)): for a matrix of weights −1, 0
+    /// and 1, a row is nothing to compile, and a block of four weights is
+    /// one addition of an entry.
+    Ternary,
 }
 
 named_option! {
@@ -82,6 +93,7 @@ named_option! {
         Multipliers => "multipliers",
         Lookup => "lookup",
         LookupWide => "lookup-wide",
+        Ternary => "ternary",
     }
 }
 
@@ -96,6 +108,7 @@ impl ProductForm {
             Self::Digits => "accumulator_digit_vector",
             Self::Multipliers => "accumulator_multiplier_vector",
             Self::Lookup | Self::LookupWide => "accumulator_lookup_vector",
+            Self::Ternary => "accumulator_ternary_four_vector",
         }
     }
 
@@ -111,6 +124,7 @@ impl ProductForm {
             Self::Multipliers => "accumulator_multiplier_row",
             Self::Lookup => "accumulator_lookup_row",
             Self::LookupWide => "accumulator_lookup_wide_row",
+            Self::Ternary => "accumulator_ternary_row",
         }
     }
 
@@ -126,6 +140,7 @@ impl ProductForm {
             Self::LookupWide => Some(Natural::from(
                 maximum_weight::<LOOKUP_DEPTH, WIDE_LOOKUP_DIGITS>().unsigned_abs(),
             )),
+            Self::Ternary => Some(Natural::from(1_u64)),
         }
     }
 
@@ -133,13 +148,19 @@ impl ProductForm {
     /// in that encoding is built over ([`row_of_weights`](Self::row_of_weights)).
     /// For the forms that compile their rows it is the [`Signed`]
     /// integer; for [`Lookup`](Self::Lookup), the paths of its two digits,
-    /// and for [`LookupWide`](Self::LookupWide) of its three.
+    /// and for [`LookupWide`](Self::LookupWide) of its three; for
+    /// [`Ternary`](Self::Ternary), its choice of a level of a table,
+    /// `λc0 c1 c2. cj` for −1, 0 and 1.
     ///
     /// A store that keeps the term of every distinct weight, the alphabet
     /// of the weights (4,095 paths and zero, of either sign, at twelve
     /// bits), builds every further row on top of it: a row of `n` weights
     /// adds `n + 2` nodes in the lookup forms, its spine, and at most `4n`
     /// in the forms of lists, a cell a weight, whatever the rows before it.
+    /// The ternary form writes a row by blocks of four, and a block, like
+    /// every term, is stored once: a store that holds the 81 blocks and
+    /// the end of a row holds the alphabet of its rows, and a row of `n`
+    /// weights adds `⌈n/4⌉ + 2` nodes on top of it, its spine.
     ///
     /// # Panics
     ///
@@ -158,12 +179,18 @@ impl ProductForm {
             Self::LookupWide => {
                 Typed::assume(write_one_weight::<LOOKUP_DEPTH, WIDE_LOOKUP_DIGITS>(weight, store))
             }
+            Self::Ternary => Typed::assume(write_one_trit::<TERNARY_BLOCK>(weight, store)),
         }
     }
 
     /// The row of `weights`, each in the form's own encoding
     /// ([`encode_weight`](Self::encode_weight)), in that encoding: what the
     /// form's [row](Self::row) takes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a weight was encoded by a form whose weights are not
+    /// this one's: a ternary row is built of the choices of its weights.
     #[must_use]
     pub fn row_of_weights(
         self,
@@ -179,6 +206,7 @@ impl ProductForm {
             Self::LookupWide => {
                 Typed::assume(write_row_of_weights::<WIDE_LOOKUP_DIGITS>(&terms, store))
             }
+            Self::Ternary => Typed::assume(write_row_of_trits::<TERNARY_BLOCK>(&terms, store)),
         }
     }
 
@@ -188,7 +216,8 @@ impl ProductForm {
     /// For the forms that compile their rows it is the [`List`](crate::List)
     /// of the weights; for [`Lookup`](Self::Lookup) and
     /// [`LookupWide`](Self::LookupWide), the [`LookupRow`](crate::LookupRow)
-    /// of their paths.
+    /// of their paths; for [`Ternary`](Self::Ternary), the
+    /// [`TernaryRow`](crate::TernaryRow) of their blocks of four.
     ///
     /// # Panics
     ///
@@ -221,6 +250,7 @@ impl ProductForm {
             }
             Self::Lookup => <LookupRow<LOOKUP_DEPTH, LOOKUP_DIGITS>>::decode(store, term),
             Self::LookupWide => <LookupRow<LOOKUP_DEPTH, WIDE_LOOKUP_DIGITS>>::decode(store, term),
+            Self::Ternary => <TernaryRow<TERNARY_BLOCK>>::decode(store, term),
         }
     }
 
@@ -251,6 +281,7 @@ impl ProductForm {
             Self::Multipliers => "accumulator_multiplier_rows",
             Self::Lookup => "accumulator_lookup_rows",
             Self::LookupWide => "accumulator_lookup_wide_rows",
+            Self::Ternary => "accumulator_ternary_four_rows",
         }
     }
 }
@@ -380,6 +411,8 @@ const LOOKUP_DIGITS: usize = 2;
 /// The digits of a weight in the [wide lookup](ProductForm::LookupWide)
 /// form.
 const WIDE_LOOKUP_DIGITS: usize = 3;
+/// The weights of a block in the [ternary](ProductForm::Ternary) form.
+pub(super) const TERNARY_BLOCK: usize = 4;
 
 /// The form's row `row` applied to `weights`.
 fn made_row(row: TermId, weights: Typed<FormedRow>, store: &mut TermStore) -> Typed<MadeRow> {

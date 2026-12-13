@@ -197,6 +197,16 @@ fn wide_lookup_case() -> impl Strategy<Value = (Vec<Vec<Integer>>, Vec<Integer>)
         .prop_flat_map(|(rows, columns, bits)| (matrix(rows, columns, bits), vector(columns)))
 }
 
+/// Rows of ternary weights and a vector, of every length about a block of
+/// four and of five: none, short of one, one, past one and past two.
+fn ternary_case() -> impl Strategy<Value = (Vec<Vec<Integer>>, Vec<Integer>)> {
+    (
+        prop::sample::select(vec![1_usize, 3, 8, 12]),
+        prop::sample::select(vec![0_usize, 1, 3, 4, 5, 9, 11, 20]),
+    )
+        .prop_flat_map(|(rows, columns)| (matrix(rows, columns, 1), vector(columns)))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -209,6 +219,20 @@ proptest! {
         let store = library.store_mut();
         let applied = rows.apply_to(m, store).apply_to(v, store);
         agrees(&mut library, &applied)?;
+    }
+
+    #[test]
+    fn ternary_rows_are_the_product_of_integers_in_blocks_of_four_and_of_five(
+        (m, v) in ternary_case(),
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let four = components.integer.accumulator.ternary_rows::<4>();
+        let five = components.integer.accumulator.ternary_rows::<5>();
+        let store = library.store_mut();
+        let by_four = four.apply_to(m.clone(), store).apply_to(v.clone(), store);
+        let by_five = five.apply_to(m, store).apply_to(v, store);
+        agrees(&mut library, &by_four)?;
+        agrees(&mut library, &by_five)?;
     }
 
     #[test]
@@ -508,13 +532,13 @@ fn the_generated_text_is_as_large_as_it_was() {
 }
 
 /// How many definitions the generated text has, the internal ones included.
-const DEFINITIONS: usize = 212;
+const DEFINITIONS: usize = 239;
 /// How long the generated text is, in bytes.
-const TEXT_BYTES: usize = 68_723;
+const TEXT_BYTES: usize = 74_052;
 /// The size on the graph of every component, in the order of the listing.
-const GRAPH_NODES: [usize; 33] = [
+const GRAPH_NODES: [usize; 38] = [
     105, 13, 354, 354, 569, 10, 9, 608, 879, 3198, 3765, 2, 600, 628, 691, 813, 721, 122, 840, 153,
-    483, 735, 383, 1103, 792, 1490, 2256, 708, 528, 1221, 541, 1234, 43,
+    483, 735, 383, 1103, 792, 1490, 2256, 708, 528, 1221, 541, 1234, 138, 825, 874, 865, 914, 43,
 ];
 
 #[test]
@@ -601,15 +625,29 @@ fn the_pieces_of_every_form_and_its_held_matrix_cost_what_the_whole_costs() {
                 .collect()
         })
         .collect();
+    // And a matrix of ternary weights, which every form holds: no two rows
+    // alike, since a row entered again is made already in a session.
+    let trits: Vec<Vec<Integer>> = (0..48_i64)
+        .map(|r| (0..6).map(|c| Integer::from((r * 13 + 5) / 3_i64.pow(c) % 3 - 1)).collect())
+        .collect();
     let vector: Vec<Integer> = [700, -1023, 5, 0, 300, -64].map(Integer::from).into();
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     for form in ProductForm::ALL {
-        for rows in [16, 48] {
-            let Costs { whole, held, pieces } =
-                whole_and_pieces(&mut library, form, &matrix[..rows], &vector);
-            let rows = rows as u64;
-            assert_eq!(whole, pieces + GLUE_A_ROW * rows + GLUE, "{form} at {rows} rows");
-            assert_eq!(whole, held + MAKING_A_ROW * rows + MAKING, "{form} held at {rows} rows");
+        for weights in [&matrix, &trits] {
+            if FormedMatrix::new(form, weights.clone()).is_err() {
+                continue;
+            }
+            for rows in [16, 48] {
+                let Costs { whole, held, pieces } =
+                    whole_and_pieces(&mut library, form, &weights[..rows], &vector);
+                let rows = rows as u64;
+                assert_eq!(whole, pieces + GLUE_A_ROW * rows + GLUE, "{form} at {rows} rows");
+                assert_eq!(
+                    whole,
+                    held + MAKING_A_ROW * rows + MAKING,
+                    "{form} held at {rows} rows"
+                );
+            }
         }
     }
 }
@@ -631,8 +669,8 @@ fn a_held_matrix_is_its_form_s_preparation_and_its_rows_made_by_the_form() {
     // The term of a row passed alone, the form's row applied to the row in
     // the form's encoding, is the very subterm of the held matrix's term, in
     // every form; and that encoding is the list of the weights in every form
-    // that compiles its rows, and their paths in the lookup form, each read
-    // back by the form.
+    // that compiles its rows, their paths in the lookup form and their
+    // blocks in the ternary form, each read back by the form.
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     for form in ProductForm::ALL {
         for rows in sample_matrices() {
@@ -653,6 +691,7 @@ fn a_held_matrix_is_its_form_s_preparation_and_its_rows_made_by_the_form() {
                     | ProductForm::Multipliers => <List<Signed>>::encode(weights, store).term(),
                     ProductForm::Lookup => <LookupRow<3, 2>>::encode(weights, store).term(),
                     ProductForm::LookupWide => <LookupRow<3, 3>>::encode(weights, store).term(),
+                    ProductForm::Ternary => <TernaryRow<4>>::encode(weights, store).term(),
                 };
                 assert_eq!(encoded, expected, "{form}");
                 assert_eq!(row.encode(library.store_mut()).term(), encoded, "{form}");
@@ -710,9 +749,11 @@ fn a_weight_too_wide_for_the_lookup_form_is_told_where_it_is_and_what_the_form_h
     // The wide lookup form holds it, and every form that compiles its
     // rows.
     for form in ProductForm::ALL {
-        let bounded = matches!(form, ProductForm::Lookup | ProductForm::LookupWide);
+        let bounded =
+            matches!(form, ProductForm::Lookup | ProductForm::LookupWide | ProductForm::Ternary);
         assert_eq!(form.maximum_weight().is_some(), bounded, "{form}");
     }
+    assert_eq!(ProductForm::Ternary.maximum_weight(), Some(Natural::one()));
     assert!(FormedMatrix::new(ProductForm::Digits, rows.clone()).is_ok());
     assert!(FormedMatrix::new(ProductForm::LookupWide, rows).is_ok());
     let widest = vec![vec![Integer::from(262_143), Integer::from(-262_144)]];
@@ -762,4 +803,116 @@ fn a_row_over_the_alphabet_of_its_weights_adds_its_spine_and_nothing_more() {
             assert_eq!(form.decode_row(&store, made.term()), Ok(expected), "{form}");
         }
     }
+}
+
+#[test]
+fn a_ternary_row_over_its_blocks_adds_a_node_a_block_and_two_more() {
+    // The ternary form writes its rows by blocks of four: a store that
+    // holds the 81 blocks and the end, as an evaluator's does from row to
+    // row, builds a row of 2,560 weights from the choices of its weights
+    // as 640 nodes of blocks and two more, and reads it back.
+    let form = ProductForm::Ternary;
+    let mut store = lambda_term::TermStore::new();
+    let trit = |index: i64| Integer::from(index.rem_euclid(3) - 1);
+    let every_block: Vec<Integer> = (0..81_i64)
+        .flat_map(|block| (0..4).map(move |place| trit(block / 3_i64.pow(place))))
+        .collect();
+    let _ = form.encode_row(&every_block, &mut store);
+    let choices: Vec<Typed<FormedWeight>> =
+        (-1_i64..=1).map(|weight| form.encode_weight(&Integer::from(weight), &mut store)).collect();
+    for row in 0..3_i64 {
+        let weights: Vec<i64> =
+            (0..2_560_i64).map(|column| (row * 2_560 + column) * 7_919 % 3 - 1).collect();
+        let encoded: Vec<Typed<FormedWeight>> = weights
+            .iter()
+            .map(|&weight| choices[usize::try_from(weight + 1).expect("a trit")])
+            .collect();
+        let before = store.len();
+        let made = form.row_of_weights(&encoded, &mut store);
+        assert_eq!(store.len() - before, 2_560 / 4 + 2, "row {row}");
+        let expected: Vec<Integer> = weights.into_iter().map(Integer::from).collect();
+        assert_eq!(form.decode_row(&store, made.term()), Ok(expected), "row {row}");
+    }
+}
+
+#[test]
+fn ternary_rows_of_the_edge_blocks_are_their_products() {
+    // Blocks all zero, all of one sign and of both, as whole rows and
+    // beside each other, and rows whose length is no multiple of four, the
+    // last block padded with zeros: in blocks of four, through the form's
+    // own product, every row read back as it was written. The product by
+    // the tag is checked on such rows with the matrices of every form.
+    let cases: [(&[&[i64]], &[i64]); 5] = [
+        (
+            &[
+                &[0, 0, 0, 0, 0, 0, 0, 0],
+                &[1, 1, 1, 1, 1, 1, 1, 1],
+                &[-1, -1, -1, -1, -1, -1, -1, -1],
+                &[0, 0, 0, 0, 1, 1, 1, 1],
+                &[-1, -1, -1, -1, 0, 0, 0, 0],
+                &[1, 1, 1, 1, -1, -1, -1, -1],
+            ],
+            &[3, -4, 1_000, 7, -2, 90_000, 0, -255],
+        ),
+        (
+            &[&[0, 0, 0, 0, 0, 0, 0], &[1, 1, 1, 1, 1, 1, 1], &[-1, 0, 1, 1, -1, -1, -1]],
+            &[127, -128, 5, 0, 1, -1, 64],
+        ),
+        (&[&[0, 0, 0, 0, 0], &[-1, -1, -1, -1, -1], &[0, 0, 0, 0, 1]], &[9, 8, 7, 6, -5]),
+        (&[&[0], &[1], &[-1]], &[-77]),
+        (&[&[0, 0], &[1, -1], &[1, 1]], &[100, 100]),
+    ];
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let rows = components.integer.accumulator.ternary_rows::<4>();
+    for (weights, vector) in cases {
+        let matrix: Vec<Vec<Integer>> =
+            weights.iter().map(|row| row.iter().map(|&w| Integer::from(w)).collect()).collect();
+        let vector: Vec<Integer> = vector.iter().map(|&x| Integer::from(x)).collect();
+        let store = library.store_mut();
+        for row in &matrix {
+            let written = ProductForm::Ternary.encode_row(row, store).term();
+            assert_eq!(ProductForm::Ternary.decode_row(store, written).as_ref(), Ok(row));
+        }
+        let by_form = rows.apply_to(matrix, store).apply_to(vector.clone(), store);
+        assert_agrees(&mut library, &by_form);
+    }
+}
+
+#[test]
+fn a_ternary_row_of_any_length_is_written_as_from_its_weights_and_read_back() {
+    // Through the choices of its weights or from the weights themselves,
+    // a row of every length from none to past two blocks is the same term,
+    // its last block padded, and reads back as it was.
+    let form = ProductForm::Ternary;
+    let mut store = lambda_term::TermStore::new();
+    for length in 0..=9_i64 {
+        let weights: Vec<Integer> =
+            (0..length).map(|column| Integer::from((column * 5 + length) % 3 - 1)).collect();
+        let direct = form.encode_row(&weights, &mut store);
+        let encoded: Vec<Typed<FormedWeight>> =
+            weights.iter().map(|weight| form.encode_weight(weight, &mut store)).collect();
+        let built = form.row_of_weights(&encoded, &mut store);
+        assert_eq!(direct.term(), built.term(), "{length} weights");
+        assert_eq!(form.decode_row(&store, direct.term()), Ok(weights), "{length} weights");
+    }
+}
+
+#[test]
+#[should_panic(expected = "a weight of a ternary row is the choice of −1, 0 or 1")]
+fn a_weight_of_another_form_in_a_ternary_row_panics() {
+    let mut store = lambda_term::TermStore::new();
+    let weight = ProductForm::Lookup.encode_weight(&Integer::from(1), &mut store);
+    let _ = ProductForm::Ternary.row_of_weights(&[weight], &mut store);
+}
+
+#[test]
+fn a_weight_past_one_is_too_wide_for_the_ternary_form() {
+    let rows =
+        vec![vec![Integer::from(1), Integer::from(0)], vec![Integer::from(-1), Integer::from(2)]];
+    let error = FormedMatrix::new(ProductForm::Ternary, rows).unwrap_err();
+    assert_eq!((error.row, error.column, &error.maximum), (1, 1, &Natural::one()));
+    assert_eq!(
+        error.to_string(),
+        "the weight 2 in row 1, column 1 is wider than the 1 the ternary form holds"
+    );
 }

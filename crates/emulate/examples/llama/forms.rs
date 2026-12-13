@@ -46,7 +46,7 @@ use lambda_library::evaluation::{
     PreparedValue, Shared, SharedValue, Stage, Staged, TermCell,
 };
 use lambda_library::typed::{List, Signed};
-use lambda_library::{Encoding, Integer, LookupRow, StandardLibrary, TermType};
+use lambda_library::{Encoding, Integer, LookupRow, StandardLibrary, TermType, TernaryRow};
 use lambda_reduce::Fuel;
 use lambda_term::TermStore;
 
@@ -91,6 +91,7 @@ form!(DigitPreparation, DigitRow, ProductForm::Digits, List<Signed>);
 form!(MultiplierPreparation, MultiplierRow, ProductForm::Multipliers, List<Signed>);
 form!(LookupPreparation, LookupRowOnTables, ProductForm::Lookup, LookupRow<3, 2>);
 form!(WidePreparation, WideRowOnTables, ProductForm::LookupWide, LookupRow<3, 3>);
+form!(TernaryPreparation, TernaryRowOnTables, ProductForm::Ternary, TernaryRow<4>);
 
 /// The roles of a layer's matrices, in the order of the table.
 const ROLES: [&str; 7] = ["query", "key", "value", "output", "gate", "up", "down"];
@@ -313,6 +314,9 @@ fn run_job(job: &Job, rescale_sample: usize, alone: bool) -> Result<Measured, St
         }),
         ProductForm::LookupWide => holds(job).and_then(|()| {
             measure::<WideRowOnTables, WidePreparation, LookupRow<3, 3>>(job, sample, alone)
+        }),
+        ProductForm::Ternary => holds(job).and_then(|()| {
+            measure::<TernaryRowOnTables, TernaryPreparation, TernaryRow<4>>(job, sample, alone)
         }),
         ProductForm::Plain => Err("the plain form prepares no vector".to_owned()),
     }

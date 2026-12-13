@@ -94,6 +94,7 @@ pub(crate) mod pair;
 pub mod scott;
 pub(crate) mod signed;
 pub mod specification;
+pub(crate) mod ternary;
 #[cfg(test)]
 mod tests;
 mod text;

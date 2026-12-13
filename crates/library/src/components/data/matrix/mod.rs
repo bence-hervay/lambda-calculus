@@ -326,17 +326,21 @@ component_group! {
 /// Matrices in every form with vectors as long as their rows: no row, a
 /// single weight, rows of zeros and of one weight, rows of weights past
 /// sixteen bits in the forms that hold them, rows of the widest weights of
-/// the lookup form, and more rows than the plain form is chosen for.
+/// the lookup form, rows of ternary weights a block of four and more long,
+/// with blocks all zero and all of one sign, and more rows than the plain
+/// form is chosen for.
 fn formed_cases() -> Vec<(FormedMatrix, Vec<Vec<Integer>>)> {
     let tall: Vec<Vec<i64>> =
         (0..9).map(|row| vec![row * 457 - 2_047, 0, 2_047 - row * 300]).collect();
     let tall: Vec<&[i64]> = tall.iter().map(Vec::as_slice).collect();
-    let cases: [(Entries<'_>, Entries<'_>); 6] = [
+    let cases: [(Entries<'_>, Entries<'_>); 8] = [
         (&[], &[&[2, 1]]),
         (&[&[3]], &[&[-7], &[0]]),
         (&[&[1, 2, -3], &[0, 0, 0], &[0, -4, 0]], &[&[5, -6, 7], &[1, 1, 1]]),
         (&[&[40_000, -70_000], &[-1, 1]], &[&[3, -2]]),
         (&[&[4_095, -4_095, 2_080], &[-4_064, 64, -2_081]], &[&[1_023, -1_024, 5]]),
+        (&[&[1, 0, -1, 1, -1], &[0, 0, 0, 0, 0], &[-1, -1, 1, 0, 1]], &[&[5, -6, 7, 0, 3]]),
+        (&[&[1, 1, 1, 1, 1, 1, 1], &[-1, -1, -1, -1, 0, 0, 0]], &[&[9, -8, 7, 1_023, 0, -1, 2]]),
         (&tall, &[&[13, -11, 1_023], &[-1_024, 0, 7]]),
     ];
     let mut formed = Vec::new();

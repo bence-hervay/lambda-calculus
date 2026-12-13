@@ -62,14 +62,19 @@ impl Words {
             }
             term
         });
-        let first = store.var(Index::new(1));
-        let first = store.abs(first);
-        let add = store.abs(first);
-        let second = store.var(Index::ZERO);
-        let second = store.abs(second);
-        let subtract = store.abs(second);
+        let [add, subtract] = fields(store);
         Self { choices, add, subtract }
     }
+}
+
+/// The fields of an entry: `λa s. a`, which adds it, and `λa s. s`,
+/// which takes it away.
+pub(super) fn fields(store: &mut TermStore) -> [TermId; 2] {
+    [1, 0].map(|index| {
+        let body = store.var(Index::new(index));
+        let inner = store.abs(body);
+        store.abs(inner)
+    })
 }
 
 /// `λt a0 … a(N−1) k. k e0 … e(N−1)` for the digits `digits` of a weight.
@@ -229,7 +234,7 @@ fn held_weight<const D: usize, const N: usize>(weight: &Integer) -> i64 {
 
 /// How many abstractions `term` starts with, up to `most`, and what is
 /// under them.
-fn binders(store: &TermStore, term: TermId, most: u32) -> (u32, TermId) {
+pub(super) fn binders(store: &TermStore, term: TermId, most: u32) -> (u32, TermId) {
     let (mut count, mut body) = (0, term);
     while count < most + 1 {
         match store.node(body) {
@@ -245,7 +250,7 @@ fn binders(store: &TermStore, term: TermId, most: u32) -> (u32, TermId) {
 
 /// The arguments of `head` in the application `term`, in order, if its
 /// head is the variable `head`.
-fn spine(store: &TermStore, term: TermId, head: Index) -> Option<Vec<TermId>> {
+pub(super) fn spine(store: &TermStore, term: TermId, head: Index) -> Option<Vec<TermId>> {
     let mut arguments = Vec::new();
     let mut function = term;
     while let Node::App(applied, argument) = store.node(function) {
@@ -320,7 +325,7 @@ fn read_choice(store: &TermStore, term: TermId) -> Option<i64> {
 }
 
 /// Whether the field `term` adds (`λa s. a`) or takes away (`λa s. s`).
-fn read_field(store: &TermStore, term: TermId) -> Option<bool> {
+pub(super) fn read_field(store: &TermStore, term: TermId) -> Option<bool> {
     match binders(store, term, 2) {
         (2, body) => match store.node(body) {
             Node::Var(index) if index.get() == 1 => Some(true),

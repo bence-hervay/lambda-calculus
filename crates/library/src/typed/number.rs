@@ -15,6 +15,8 @@
 //! | [`PreparedVector`], [`TabledVector`], [`DigitVector`], [`MultiplierVector`] | `Vec<Integer>` | a vector made ready for the rows of one form of product |
 //! | [`LookupRow<D, N>`] | `Vec<Integer>`                     | every weight as the paths of its `N` digits into its activation's table |
 //! | [`LookupVector<D>`] | `Vec<Integer>`                     | every activation with a table of its multiples below 4ᴰ |
+//! | [`TernaryRow<K>`] | `Vec<Integer>`                       | every block of `K` ternary weights as the path of its pattern into its table |
+//! | [`TernaryVector<K>`] | `Vec<Integer>`                    | every block of `K` activations with a table of its sums with signs |
 //! | [`FormedWeight`] | [`Integer`]                           | a weight in a form's own encoding            |
 //! | [`FormedRow`]   | `Vec<Integer>`                         | the weights in a form's own encoding         |
 //! | [`MadeRow`]     | `Vec<Integer>`                         | a form's row applied to a [`FormedRow`]      |
@@ -179,10 +181,33 @@ pub struct LookupRow<const D: usize, const N: usize>(());
 /// value is the vector.
 pub struct LookupVector<const D: usize>(());
 
+/// A row of ternary weights written for blocks of `K`: every block of `K`
+/// weights, the last padded with zeros, as the path of its pattern into
+/// the table of its block of activations, made canonical so that its first
+/// weight that is not zero is 1, and the field that gives the sign back.
+/// The row is `λs. s b1 … bm end`; a block is `λT acc k. k (T c1 … cK f
+/// acc)`, every `ci` the choice `λc0 c1 c2. cj` of the weight −1, 0 or 1,
+/// `f` the field `λa s. a` that adds the entry or `λa s. s` that takes it
+/// away, and a block of zeros `λT acc k. k acc`; the end is
+/// `λT acc k f. f acc r`, which hands the accumulator to the finish with
+/// the Church numeral `r` of the zeros the last block is padded with. A
+/// block that occurs again in a row is the same term. The native value is
+/// the weights, each −1, 0 or 1.
+pub struct TernaryRow<const K: usize>(());
+
+/// A vector of integers prepared for rows of ternary blocks of `K`: every
+/// block of `K` activations, the last padded with zeros, with a table of
+/// its 3ᴷ sums with the signs of a pattern, `K` choices of three deep, each
+/// entry built the first time a row asks for it. The native value is the
+/// vector.
+pub struct TernaryVector<const K: usize>(());
+
 /// An integer weight in the own encoding of a form of product: what a row
 /// in that encoding is built over, written natively by
 /// [`ProductForm::encode_weight`]. For the forms that compile their rows,
-/// it is the [`Signed`] integer. The native value is the weight.
+/// it is the [`Signed`] integer; for a form of lookups, the paths of its
+/// digits; for a form of ternary blocks, its choice of a level of a table.
+/// The native value is the weight.
 ///
 /// [`ProductForm::encode_weight`]: crate::ProductForm::encode_weight
 pub struct FormedWeight(());
@@ -361,6 +386,22 @@ impl<const D: usize> TermType for LookupVector<D> {
 
     fn signature() -> Signature {
         Signature::data("LookupVector", [SignatureArgument::Size(D as u64)])
+    }
+}
+
+impl<const K: usize> TermType for TernaryRow<K> {
+    type Value = Vec<Integer>;
+
+    fn signature() -> Signature {
+        Signature::data("TernaryRow", [SignatureArgument::Size(K as u64)])
+    }
+}
+
+impl<const K: usize> TermType for TernaryVector<K> {
+    type Value = Vec<Integer>;
+
+    fn signature() -> Signature {
+        Signature::data("TernaryVector", [SignatureArgument::Size(K as u64)])
     }
 }
 

@@ -179,6 +179,10 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
     let multiplier_rows = accumulators.multiplier_rows();
     let lookup_rows = accumulators.lookup_rows();
     let lookup_wide_rows = accumulators.lookup_wide_rows();
+    let ternary_four = accumulators.ternary_rows::<4>();
+    let ternary_four_columns = ternary_four.clone();
+    let ternary_five = accumulators.ternary_rows::<5>();
+    let ternary_five_columns = ternary_five.clone();
     let digit_rows_kept = digit_rows.clone();
     let digit_rows_digits = digit_rows.clone();
     let dot = accumulators.dot();
@@ -372,6 +376,62 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             &[Pattern::Random(Seed(1)), Pattern::Random(Seed(2))],
             16..=48,
             Shape::Bounded { degree: 1, leading: 690..=1150 },
+        ),
+        // The same matrices by ternary blocks of four and of five: every
+        // block of activations builds the entries of its table that the
+        // sixteen rows ask for, and every block of weights adds one. Per
+        // column, a share of the table and of the sixteen additions of its
+        // block; random weights make the count no polynomial.
+        law(
+            "accumulator_ternary_four_rows m v (16 × k ternary, 8-bit activations)",
+            Workload::new(move |library, input| {
+                let (matrix, vector) = ternary_rows(input);
+                let store = library.store_mut();
+                ternary_four_columns.apply_to(matrix, store).apply_to(vector, store).term().term()
+            }),
+            &[Pattern::Random(Seed(1)), Pattern::Random(Seed(2))],
+            16..=48,
+            // 1 117 to 1 385 a column with sharing, and up to 1 574 on the
+            // machine without it.
+            Shape::Bounded { degree: 1, leading: 840..=1_650 },
+        ),
+        law(
+            "accumulator_ternary_five_rows m v (16 × k ternary, 8-bit activations)",
+            Workload::new(move |library, input| {
+                let (matrix, vector) = ternary_rows(input);
+                let store = library.store_mut();
+                ternary_five_columns.apply_to(matrix, store).apply_to(vector, store).term().term()
+            }),
+            &[Pattern::Random(Seed(1)), Pattern::Random(Seed(2))],
+            16..=48,
+            // 1 117 to 1 385 a column with sharing, and up to 1 574 on the
+            // machine without it.
+            Shape::Bounded { degree: 1, leading: 840..=1_650 },
+        ),
+        // Ternary rows that repeat every 64 rows: the tables are built in
+        // the first block, and every further block adds an entry for each
+        // block of weights and compiles nothing.
+        law(
+            "accumulator_ternary_four_rows m v (64k rows of 60 ternary)",
+            Workload::new(move |library, input| {
+                let (matrix, vector) = ternary_blocks_case(64 * input.size);
+                let store = library.store_mut();
+                ternary_four.apply_to(matrix, store).apply_to(vector, store).term().term()
+            }),
+            &[Pattern::Ones],
+            1..=6,
+            polynomial(1, 46_900, 78_200),
+        ),
+        law(
+            "accumulator_ternary_five_rows m v (64k rows of 60 ternary)",
+            Workload::new(move |library, input| {
+                let (matrix, vector) = ternary_blocks_case(64 * input.size);
+                let store = library.store_mut();
+                ternary_five.apply_to(matrix, store).apply_to(vector, store).term().term()
+            }),
+            &[Pattern::Ones],
+            1..=6,
+            polynomial(1, 41_100, 68_400),
         ),
         // Tabled rows whose columns hold the same 64 magnitudes in every 64
         // rows: the tables are built once, and every further block of rows
@@ -620,6 +680,30 @@ fn tabled(rows: u64, distinct: u64) -> (Vec<Vec<Integer>>, Vec<Integer>) {
         })
         .collect();
     let vector = [1_234_i64, -2_047, 777, -1_500].map(Integer::from).to_vec();
+    (matrix, vector)
+}
+
+/// A matrix of `rows` rows of 60 ternary weights, which repeat every 64
+/// rows, a third of them zero, drawn by a hash of their place, so that a
+/// block of four takes some 45 patterns in 64 rows and one of five some
+/// 55; and 60 activations of eight bits, a third negative.
+fn ternary_blocks_case(rows: u64) -> (Vec<Vec<Integer>>, Vec<Integer>) {
+    let trit = |place: u64| {
+        let mut mixed = place.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        mixed ^= mixed >> 31;
+        mixed = mixed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed ^= mixed >> 29;
+        Integer::from(i64::try_from(mixed % 3).expect("a trit") - 1)
+    };
+    let matrix = (0..rows)
+        .map(|row| (0..60_u64).map(|column| trit(row % 64 * 60 + column)).collect())
+        .collect();
+    let vector = (0..60_i64)
+        .map(|column| {
+            let magnitude = column * 37 % 128;
+            Integer::from(if column % 3 == 0 { -magnitude } else { magnitude })
+        })
+        .collect();
     (matrix, vector)
 }
 

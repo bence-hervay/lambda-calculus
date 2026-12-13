@@ -141,7 +141,7 @@ pub use typed::Trie;
 pub use typed::number::Binary;
 pub use typed::{
     Accumulator, DigitVector, FormedRow, FormedRows, FormedWeight, LookupRow, LookupVector,
-    MadeRow, MultiplierVector, Prepared, PreparedVector, TabledVector,
+    MadeRow, MultiplierVector, Prepared, PreparedVector, TabledVector, TernaryRow, TernaryVector,
 };
 pub use typed::{BFloat16, Float, Float16, Float32, Float64, FloatFormat};
 pub use typed::{

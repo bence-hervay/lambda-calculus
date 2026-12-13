@@ -69,7 +69,7 @@ pub use self::marker::{NativeFunction, Represented, TermType};
 pub use self::number::{
     Accumulator, Binary, Bits, Church, Decimal, Digit, DigitVector, Fixed, FormedRow, FormedRows,
     FormedWeight, LookupRow, LookupVector, MadeRow, MultiplierVector, Prepared, PreparedVector,
-    Signed, TabledVector, Unary, Word,
+    Signed, TabledVector, TernaryRow, TernaryVector, Unary, Word,
 };
 pub use self::signature::{ParameterName, Signature, SignatureArgument};
 pub use self::text::{Byte, Token, Tokenizer};
