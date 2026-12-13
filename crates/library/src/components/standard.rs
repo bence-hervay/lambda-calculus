@@ -137,6 +137,9 @@ standard_families! {
     /// Automata, which make the next state of every cell from its
     /// neighbours: the Game of Life.
     automaton: super::automaton::AutomatonFamily,
+    /// Displays: pictures that are terms, seen through their diagrams, and
+    /// written a pixel at a time.
+    display: super::display::DisplayFamily,
 }
 
 impl Components {

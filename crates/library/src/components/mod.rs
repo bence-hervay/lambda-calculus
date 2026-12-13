@@ -53,6 +53,7 @@
 //! |               | [`llama`](model::llama)           | [`Llama`]          | a Llama-style model in integers, sized at run time, a component at a time |
 //! | [`text`]      | [`token`](text::token)            | [`Tokens`]         | byte strings encoded into tokens and decoded |
 //! | [`automaton`] | [`life`](automaton::life)         | [`Life`]           | Conway's Game of Life on a square board, one generation and many |
+//! | [`display`]   | [`grid`](display::grid)           | [`DisplayGrid`]    | pictures that are terms, written a pixel at a time |
 //!
 //! [`Components::load`] loads every group but the generated one into a
 //! library, each after the groups whose definitions it mentions, and
@@ -155,6 +156,8 @@ pub use self::data::pair::Pairs;
 pub use self::data::trie::Tries;
 pub use self::data::tuple::{FieldMap, FieldSetter, NoSuchField, Tuples};
 pub use self::data::vector::Vectors;
+pub use self::display::DisplayFamily;
+pub use self::display::grid::DisplayGrid;
 pub use self::family::ComponentFamily;
 pub use self::float::FloatFamily;
 pub use self::float::arithmetic::FloatArithmetic;

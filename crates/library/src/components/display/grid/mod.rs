@@ -21,6 +21,19 @@
 //! [`read`] reads a canvas back from the picture of its term, pixel by
 //! pixel, from the slots its texture shows.
 //!
+//! # Writing
+//!
+//! `display_write display column row pixel` is the display with one pixel
+//! replaced. A [`Column`] and a [`Row`] are [`Path`]s written as lenses:
+//! the way to a cell of a trie, as a term that takes apart and builds again
+//! only the nodes on that way. A write therefore costs four beta-steps a
+//! level of each trie and a few more, a logarithm of the side, whatever the
+//! pixels are and however large; the laws of the group state it. The old
+//! pixel is dropped unread and the rest of the display is shared, so in
+//! the frames of a reduction the display stays whole: the nodes being
+//! built again, with the new pixel, move through it to their place, and
+//! the pixels after them stand aside by as many slots as they take.
+//!
 //! ```
 //! use lambda_diagram::draw;
 //! use lambda_library::components::display::grid::{Canvas, Display, Position, Shape, read};
@@ -42,6 +55,8 @@
 //! ```
 
 mod canvas;
+mod laws;
+mod path;
 mod read;
 #[cfg(test)]
 mod tests;
@@ -52,11 +67,15 @@ use std::collections::HashMap;
 use lambda_term::{Importer, Index, Node, TermId, TermStore};
 
 pub use self::canvas::{Canvas, CanvasError, Position, Shape};
+pub use self::path::{NoSuchCell, Path, Step, Turn};
 pub use self::read::{ReadError, read};
-use super::pixel::{self, Shade};
+use super::pixel::{self, Pixel, Shade};
+use crate::component_group;
+use crate::components::Naming;
 use crate::encoding::{DecodeError, DecodeStep, Encoding, Found};
+use crate::reference::native::curried;
 use crate::reference::{Sampled, Specified};
-use crate::typed::{Signature, TermType, Typed};
+use crate::typed::{Function4, Signature, TermType, Typed};
 
 /// A display as a term: `λd.` a pre-order trie of rows, each a pre-order
 /// trie of pixels. Its native value is a [`Canvas`].
@@ -190,23 +209,109 @@ impl Encoding for Display {
     }
 }
 
-/// Displays of size two: one pixel, a row, a column and a small checkerboard.
+/// The shape every sample of a [`Display`], a [`Column`] and a [`Row`] has,
+/// so that every column and row sampled is on every display sampled.
+const SAMPLE_SHAPE: Shape = Shape { columns: 3, rows: 2 };
+
+/// Displays of three by two pixels of the smallest size: empty, full, a
+/// checkerboard and every shade of the ladder in turn.
 impl Sampled for Display {
     fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
-        let Ok(size) = pixel::PixelSize::new(2) else { return Vec::new() };
+        let Ok(size) = pixel::PixelSize::new(pixel::PixelSize::MIN) else { return Vec::new() };
+        let ladder = size.ladder();
         let (empty, full) = (Shade::empty(size), Shade::full(size));
-        let shapes = [(1, 1), (3, 1), (1, 3), (3, 2)];
-        shapes
+        let pixels = SAMPLE_SHAPE.pixels() as usize;
+        let canvases = [
+            vec![empty; pixels],
+            vec![full; pixels],
+            (0..pixels).map(|index| if index % 2 == 0 { full } else { empty }).collect(),
+            (0..pixels).map(|index| ladder[(3 * index + 1) % ladder.len()]).collect(),
+        ];
+        canvases
             .into_iter()
-            .filter_map(|(columns, rows)| {
-                let shape = Shape { columns, rows };
-                let shades = (0..rows)
-                    .flat_map(|row| (0..columns).map(move |column| (column + row) % 2 == 0))
-                    .map(|light| if light { full } else { empty })
-                    .collect();
-                Canvas::new(shape, shades).ok()
-            })
+            .filter_map(|shades| Canvas::new(SAMPLE_SHAPE, shades).ok())
             .map(|canvas| Specified::value(canvas, store))
             .collect()
     }
+}
+
+/// A column of a display as a term: the [`Path`] to it in the trie of a
+/// row, written as its lens.
+pub struct Column(());
+
+/// A row of a display as a term: the [`Path`] to it in the trie of the
+/// rows, written as its lens.
+pub struct Row(());
+
+macro_rules! lens_type {
+    ($type:ident, $name:literal, $count:expr) => {
+        impl TermType for $type {
+            type Value = Path;
+
+            fn signature() -> Signature {
+                Signature::named($name)
+            }
+        }
+
+        /// Written as its lens. Read back by its form, then built again and
+        /// compared, and only if some trie has the path.
+        impl Encoding for $type {
+            fn encode(path: &Path, store: &mut TermStore) -> Typed<Self> {
+                Typed::assume(path.lens(store))
+            }
+
+            fn decode(store: &TermStore, term: TermId) -> Result<Path, DecodeError> {
+                let error = DecodeError::new(Self::signature(), Found::Body, term);
+                let path = Path::of_lens(store, term).ok_or_else(|| error.clone())?;
+                path.counts().ok_or_else(|| error.clone())?;
+                let mut scratch = TermStore::new();
+                let canonical = path.lens(&mut scratch);
+                let copy = Importer::new().import(store, term, &mut scratch);
+                if copy == canonical { Ok(path) } else { Err(error) }
+            }
+        }
+
+        /// Every one of the samples of a [`Display`].
+        impl Sampled for $type {
+            fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
+                let count: u32 = $count;
+                (0..count)
+                    .filter_map(|index| Path::to(index, count).ok())
+                    .map(|path| Specified::value(path, store))
+                    .collect()
+            }
+        }
+    };
+}
+
+lens_type!(Column, "Column", SAMPLE_SHAPE.columns);
+lens_type!(Row, "Row", SAMPLE_SHAPE.rows);
+
+/// `canvas` with the pixel at `column` and `row` set to `shade`, if the
+/// paths lead to a pixel of its shape and the shade is of its size: the
+/// meaning of `display_write`.
+pub fn written(mut canvas: Canvas, column: &Path, row: &Path, shade: Shade) -> Option<Canvas> {
+    let shape = canvas.shape();
+    let position =
+        Position { column: column.index_in(shape.columns)?, row: row.index_in(shape.rows)? };
+    canvas.set(position, shade).ok()?;
+    Some(canvas)
+}
+
+component_group! {
+    /// Writing into a display: a pixel at a time, at a column and a row.
+    pub struct DisplayGrid {
+        family: "display",
+        group: "grid",
+        names: Naming::Prefixed(&["display"]),
+        definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
+    }
+
+    /// `display_write display column row pixel`: the display with the
+    /// pixel at the column and the row replaced.
+    write = "display_write": Function4<Display, Column, Row, Pixel, Display>
+        => curried(|canvas: Canvas, column: Path, row: Path, shade: Shade| {
+            written(canvas, &column, &row, shade)
+        });
 }

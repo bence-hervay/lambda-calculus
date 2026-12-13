@@ -125,13 +125,15 @@ pub(crate) fn shade_of(store: &TermStore, pixel: TermId) -> Option<Shade> {
     Shade::new(size, marks, u32::try_from(lined).ok()?, u32::try_from(stems).ok()?).ok()
 }
 
-/// The shades of the ladders of the two smallest sizes.
+/// The shades of the ladder of the smallest size, the size of the samples
+/// of a [`Display`](super::grid::Display), so that every sample can be
+/// written into every display.
 impl Sampled for Pixel {
     fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
-        [2, 3]
+        PixelSize::new(PixelSize::MIN)
+            .map(PixelSize::ladder)
+            .unwrap_or_default()
             .into_iter()
-            .filter_map(|k| PixelSize::new(k).ok())
-            .flat_map(PixelSize::ladder)
             .map(|shade| Specified::value(shade, store))
             .collect()
     }
