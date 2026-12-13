@@ -12,11 +12,13 @@ use crate::encoding::build::{Count, DataBuilder, Nodes};
 use crate::reference::Specified;
 use crate::typed::{Tokenizer, Typed};
 
-/// The term of a vocabulary would take more nodes than the limit allows.
+/// A term made natively, the term of a vocabulary, of a splitter or of a
+/// whole tokenizer, would take more nodes than the limit allows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TooManyNodes {
-    /// An upper bound on the nodes the term adds to a store, as
-    /// [`Vocabulary::term_nodes`] counts them.
+    /// An upper bound on the nodes the term adds to a store, as its count
+    /// counts them: [`Vocabulary::term_nodes`] or
+    /// [`split_term_nodes`](crate::components::text::split::split_term_nodes).
     pub nodes: usize,
     /// The limit.
     pub limit: NodeLimit,
@@ -26,10 +28,7 @@ impl fmt::Display for TooManyNodes {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { nodes, limit } = self;
         let limit = limit.get();
-        write!(
-            formatter,
-            "the term of the vocabulary takes up to {nodes} nodes, more than the limit of {limit}"
-        )
+        write!(formatter, "the term takes up to {nodes} nodes, more than the limit of {limit}")
     }
 }
 

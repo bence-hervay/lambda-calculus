@@ -44,7 +44,7 @@ const ALPHABET: &[char] = &[
     'x',
 ];
 
-fn text() -> impl Strategy<Value = String> {
+pub(super) fn text() -> impl Strategy<Value = String> {
     proptest::collection::vec(proptest::sample::select(ALPHABET), 0..12)
         .prop_map(|characters| characters.into_iter().collect())
 }

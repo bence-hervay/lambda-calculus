@@ -19,16 +19,61 @@
 //!
 //! Text here is a `str`, as for the tokenizers reproduced, which take
 //! nothing else.
+//!
+//! # The term
+//!
+//! [`split_term`] makes the term of a splitter, a [`Splitter`], and the
+//! component `split_pieces s text` cuts a [`Text`] into its pieces, each a
+//! list of bytes, as [`split`] does. The term reads the characters of the
+//! text out of its bytes with an automaton made natively from the tables:
+//! a state for every distinct way the rest of a character can go, each a
+//! trie from a byte to the next state or to the kind of the character
+//! that the byte ends. A kind is what the steps ask of a character: its
+//! [`CharacterClass`], whether it is a digit, and whether it is the space
+//! or the apostrophe. The steps are written in the definitions of the
+//! group: Digits takes runs of characters that are not digits, and the
+//! pattern of GPT-2 is the cases of its scanner, each piece found by
+//! looking at the characters that start it and taking the longest run of
+//! a class.
 
+mod checks;
 mod class;
 mod digits;
 mod gpt2;
+mod laws;
 mod special;
 mod step;
 mod tables;
+mod term;
 #[cfg(test)]
 mod tests;
 
 pub use self::class::{CharacterClass, is_digit};
 pub use self::special::{Piece, SpecialTokens, SpecialTokensError};
 pub use self::step::{SplitStep, split};
+pub use self::term::{split_term, split_term_nodes};
+
+use crate::component_group;
+use crate::components::Naming;
+use crate::reference::native::binary;
+use crate::typed::{Byte, Function2, List, Splitter, Text};
+
+component_group! {
+    /// Cutting a text into the pieces that a tokenizer encodes each on its
+    /// own.
+    pub struct Splits {
+        family: "text",
+        group: "split",
+        names: Naming::Prefixed(&["split"]),
+        definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
+    }
+
+    /// The pieces of a text by the steps of a splitter, each as its bytes:
+    /// [`split`].
+    pieces = "split_pieces": Function2<Splitter, Text, List<List<Byte>>>
+        => binary(|steps: Vec<SplitStep>, text: String| {
+            split(&steps, &text).into_iter().map(|piece| text.as_bytes()[piece].to_vec()).collect::<Vec<_>>()
+        }),
+        checked with checks::texts;
+}

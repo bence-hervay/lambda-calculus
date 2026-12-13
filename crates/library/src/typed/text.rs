@@ -1,9 +1,10 @@
-//! The markers of text: bytes, texts, tokens, and the vocabularies that
-//! turn one into the other.
+//! The markers of text: bytes, texts, tokens, the vocabularies that turn
+//! one into the other, and the splitters that cut a text before.
 
 use std::rc::Rc;
 
 use super::{Binary, List, Represented, Signature, TermType};
+use crate::components::text::split::SplitStep;
 use crate::components::text::token;
 use crate::number::Natural;
 
@@ -26,6 +27,15 @@ pub struct Tokenizer(());
 /// A text: the list of its bytes, which are UTF-8. The native value is a
 /// `String`.
 pub struct Text(());
+
+/// A splitter as a term, which cuts a text into the pieces a tokenizer
+/// encodes each on its own: the automaton that reads characters out of
+/// UTF-8 and the steps that [`split`](crate::components::text::split)
+/// reads, made by
+/// [`split_term`](crate::components::text::split::split_term). It is
+/// checked through the pieces it cuts, not decoded. The native value is
+/// the list of its steps.
+pub struct Splitter(());
 
 impl TermType for Byte {
     type Value = u8;
@@ -56,6 +66,14 @@ impl TermType for Text {
 
     fn signature() -> Signature {
         Signature::named("Text")
+    }
+}
+
+impl TermType for Splitter {
+    type Value = Vec<SplitStep>;
+
+    fn signature() -> Signature {
+        Signature::named("Splitter")
     }
 }
 

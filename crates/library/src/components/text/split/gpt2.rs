@@ -27,7 +27,7 @@
 use super::class::CharacterClass;
 
 /// The contractions of case 1, after their apostrophe.
-const CONTRACTIONS: [&str; 7] = ["s", "t", "re", "ve", "m", "ll", "d"];
+pub(super) const CONTRACTIONS: [&str; 7] = ["s", "t", "re", "ve", "m", "ll", "d"];
 
 /// The end of the piece of `text` that starts at `start`, a boundary of a
 /// character before the end of `text`.

@@ -70,5 +70,5 @@ pub use self::number::{
     Accumulator, Binary, Bits, Church, Decimal, Digit, Fixed, Prepared, Signed, Unary, Word,
 };
 pub use self::signature::{ParameterName, Signature, SignatureArgument};
-pub use self::text::Text;
 pub use self::text::{Byte, Token, Tokenizer};
+pub use self::text::{Splitter, Text};

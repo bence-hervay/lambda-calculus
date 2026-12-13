@@ -57,10 +57,7 @@ fn a_vocabulary_whose_term_passes_the_limit_makes_nothing() {
     assert!(store.is_empty());
     assert_eq!(
         error.unwrap().to_string(),
-        format!(
-            "the term of the vocabulary takes up to {nodes} nodes, more than the limit of {}",
-            nodes - 1
-        )
+        format!("the term takes up to {nodes} nodes, more than the limit of {}", nodes - 1)
     );
 }
 

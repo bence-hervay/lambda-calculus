@@ -1,0 +1,117 @@
+-- The split: a text cut into pieces, each of which is encoded on its own,
+-- as a released tokenizer cuts it. A splitter is the tuple
+--
+--     λs. s classes contractions steps
+--
+-- that `split_term` makes natively. `classes` reads the characters of a
+-- text out of its UTF-8 bytes: it is the first state of an automaton whose
+-- states are tries from a byte to an outcome, `λdone more. done kind` for
+-- a byte that ends a character and `λdone more. more state` for one after
+-- which the character goes on. A kind is `λs. s class digit space
+-- apostrophe`: the class of the character to the pattern of GPT-2, one of
+-- `λl n w o. l` (a letter), `n` (a number), `w` (white space) and `o`
+-- (anything else); whether the step Digits cuts it off; and whether it is
+-- the space U+0020, and whether the apostrophe. `contractions` is a trie
+-- of byte strings, as a vocabulary's are, of what makes a contraction
+-- after an apostrophe, and `steps` the list of the steps, each `λdigits
+-- gpt2. …`.
+--
+-- A character is `pair kind bytes`, and a piece a list of characters until
+-- the end, where each piece is written out as its bytes.
+
+_split_kind       = λc. c (λkind bytes. kind)
+_split_bytes      = λc. c (λkind bytes. bytes)
+_split_class      = λc. _split_kind c (λclass digit space apostrophe. class)
+_split_digit      = λc. _split_kind c (λclass digit space apostrophe. digit)
+_split_space      = λc. _split_kind c (λclass digit space apostrophe. space)
+_split_apostrophe = λc. _split_kind c (λclass digit space apostrophe. apostrophe)
+_split_white      = λc. _split_class c false false true false
+
+-- Whether a character is of `class`: the class picks the one question
+-- about the character's own class that it answers yes to.
+_split_of = λclass c. (λown.
+    class (own true false false false) (own false true false false)
+          (own false false true false) (own false false false true))
+    (_split_class c)
+
+-- The kind of a character cut short by the end of the bytes, which no text
+-- has: anything else, and none of the three.
+_split_broken = λs. s (λl n w o. o) false false false
+
+-- The character that starts with `byte` in `state`, and the bytes after
+-- it, handed to `k` as its kind, its bytes and the rest.
+_split_read = fix (λself state byte rest k. state byte
+    (λkind. k kind (cons byte nil) rest)
+    (λnext. rest (k _split_broken (cons byte nil) nil) (λfollowing more.
+        self next following more (λkind bytes after. k kind (cons byte bytes) after))))
+
+-- The characters of a text, read from its bytes one after another.
+_split_characters = λclasses. fix (λself bytes. bytes nil (λbyte rest.
+    _split_read classes byte rest (λkind bytes after. cons (pair kind bytes) (self after))))
+
+-- The longest start of `characters` whose every character passes `test`,
+-- and what follows it, handed to `k`.
+_split_span = λtest. fix (λself characters k. characters (k nil nil) (λc rest.
+    test c (self rest (λrun after. k (cons c run) after)) (k nil characters)))
+
+-- The pieces of a list `f` makes of every element of a list, one list.
+_split_flat_map = λf. fix (λself l. l nil (λh t. append (f h) (self t)))
+
+-- The step Digits: every digit a piece of its own, and every run of other
+-- characters between them one piece.
+_split_digits = fix (λself characters. characters nil (λc rest.
+    _split_digit c (cons (cons c nil) (self rest))
+        (_split_span (λc. _split_digit c false true) characters (λrun after.
+            cons run (self after)))))
+
+-- After an apostrophe, the characters that make a contraction with it and
+-- what follows them, handed to `found`, or `missing` if there is none.
+-- Each character is walked down `contractions` by its first byte, and the
+-- walk ends at the first node that ends a contraction, as no contraction
+-- goes on to make another.
+_split_contraction = fix (λself node characters found missing. node (λentry children.
+    entry
+        (characters missing (λc rest. _split_bytes c missing (λbyte others.
+            children byte missing (λnext.
+                self next rest (λtaken after. found (cons c taken) after) missing))))
+        (λending. found nil characters)))
+
+-- White space from `first` on, handed to `k` with what follows it: all of
+-- it if the text ends with it, and otherwise all but its last character,
+-- which belongs to what follows, unless that would leave nothing.
+_split_white_run = λfirst rest k.
+    fix (λself previous characters k. characters (k (cons previous nil) nil) (λc others.
+            _split_white c
+                (self c others (λrun after. k (cons previous run) after))
+                (k nil (cons previous characters))))
+        first rest (λrun after. run (k (cons first nil) rest) (λh t. k run after))
+
+-- The piece of the pattern of GPT-2 that starts with `first`, followed by
+-- `rest`, and what follows the piece, handed to `k`: a contraction; or an
+-- optional space and a run of letters, of numbers or of anything else; or
+-- white space.
+_split_gpt2_piece = λcontractions first rest k.
+    (λclassed. _split_apostrophe first
+        (_split_contraction contractions rest (λtaken after. k (cons first taken) after) classed)
+        classed)
+    ((λalone. _split_space first
+        (rest alone (λsecond others. _split_white second alone
+            (_split_span (_split_of (_split_class second)) rest (λrun after.
+                k (cons first run) after))))
+        alone)
+     (_split_white first
+        (_split_white_run first rest k)
+        (_split_span (_split_of (_split_class first)) (cons first rest) k)))
+
+-- The step of the pattern of GPT-2: its pieces one after another.
+_split_gpt2 = λcontractions. fix (λself characters. characters nil (λfirst rest.
+    _split_gpt2_piece contractions first rest (λpiece after. cons piece (self after))))
+
+-- The pieces of a text, each as its bytes: its characters as one piece,
+-- if there are any, cut by every step in turn.
+split_pieces = λsplitter text. splitter (λclasses contractions steps.
+    (λcharacters. map (fold (λc bytes. append (_split_bytes c) bytes) nil)
+        (fold_left (λpieces step. _split_flat_map (step _split_digits (_split_gpt2 contractions)) pieces)
+            (characters nil (λc rest. cons characters nil))
+            steps))
+    (_split_characters classes text))

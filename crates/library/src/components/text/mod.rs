@@ -19,5 +19,7 @@ crate::component_family! {
     pub struct TextFamily in "text" {
         /// Encoding byte strings into tokens and decoding tokens into bytes.
         token: token::Tokens,
+        /// Cutting a text into the pieces that are encoded each on its own.
+        split: split::Splits,
     }
 }

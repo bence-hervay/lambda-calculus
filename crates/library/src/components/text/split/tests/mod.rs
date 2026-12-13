@@ -6,6 +6,7 @@ mod cases;
 mod matcher;
 mod properties;
 mod special;
+mod term;
 
 use super::{SplitStep, split};
 

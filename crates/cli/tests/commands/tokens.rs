@@ -255,7 +255,7 @@ fn a_vocabulary_whose_term_is_over_the_limit_is_refused() {
     let path = scratch.write("vocabulary.txt", file::text(&characters()).as_bytes());
     let refused = lambda_reading(&["tokens", "encode", &path, "--nodes", "100"], b"ab");
     let message = refused.failed(ExitStatus::Refused);
-    assert!(message.starts_with("error: the term of the vocabulary takes up to "), "{message}");
+    assert!(message.starts_with("error: the term takes up to "), "{message}");
     assert!(message.ends_with(" nodes, more than the limit of 100; --nodes sets the limit\n"));
     for subcommand in ["decode", "check", "term"] {
         let finished = lambda_reading(&["tokens", subcommand, &path, "--nodes", "100"], b"");
