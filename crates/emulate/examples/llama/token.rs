@@ -7,6 +7,13 @@
 //! chosen by the library's choice, reduced too. Every position's logits
 //! must be the plain integer pass's, and the token its first greatest.
 //!
+//! `--prompt TEXT` encodes a prompt by the model's own tokenizer, natively,
+//! in place of `--ids`; `--generate N` then reduces every step, the
+//! prompt's and those of the `N` tokens it generates greedily, the cache
+//! carried from step to step in the one session, and decodes the text.
+//! The resident memory is printed as the run goes, its peak set back
+//! before every step reduced.
+//!
 //! `--young OBJECTS` collects the young objects of the session's heap
 //! alone in a window of that many between collections of the whole heap.
 //!
@@ -22,8 +29,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
+use lambda_emulate::TokenId;
+use lambda_emulate::huggingface::pipeline;
+use lambda_emulate::huggingface::tokenizer::read_tokenizer_file;
 use lambda_emulate::integer::{IntegerForward, IntegerModel};
-use lambda_emulate::run::journal::{EntryIndex, HeldTable, Journal, Sources, Unpacker};
+use lambda_emulate::run::journal::{
+    Argument, Entry, EntryIndex, HeldTable, Journal, Sources, Unpacker,
+};
 use lambda_emulate::run::{ComponentPolicy, IntegerChoice, RunOptions, Runner};
 use lambda_library::components::model::llama::ModelForward;
 use lambda_library::evaluation::{ComponentIdentity, Policy, Stage};
@@ -32,7 +44,7 @@ use lambda_reduce::{CollectionPolicy, MachineOptions};
 use lambda_syntax::blc;
 use lambda_term::TermStore;
 
-use crate::reading::{parse_ids, read_model};
+use crate::reading::{parse_ids, read_file, read_model};
 use crate::widths::Configuration;
 
 pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
@@ -40,6 +52,8 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let mut configuration: Configuration = "smollm2-135m".parse()?;
     let mut rules = "compare,model_llama_apply=descend".to_owned();
     let mut list = None;
+    let mut prompt = None;
+    let mut generate = 0;
     let mut young = None;
     let mut suggested = None;
     let mut entries: Vec<(usize, String)> = Vec::new();
@@ -48,6 +62,10 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         let value = options.next().ok_or_else(|| format!("`{option}` needs a value"))?;
         match option.as_str() {
             "--ids" => ids = parse_ids(value)?,
+            "--prompt" => prompt = Some(value.clone()),
+            "--generate" => {
+                generate = value.parse().map_err(|_| format!("`{value}` is no count"))?;
+            }
             "--configuration" => configuration = value.parse()?,
             "--policy" => rules.clone_from(value),
             "--list" => list = Some(value.clone()),
@@ -62,14 +80,31 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
             _ => return Err(format!("`{option}` is not an option")),
         }
     }
-    let Some(&last) = ids.last() else { return Err("no prompt: --ids".to_owned()) };
     let mut rules: ComponentPolicy = rules.parse().map_err(|error| format!("{error}"))?;
+    memory("at the start");
     let (model, _) = read_model(directory)?;
+    memory("the float model read");
+    let pipeline = match (&prompt, generate) {
+        (None, 0) => None,
+        _ => {
+            let file = read_tokenizer_file(&read_file(directory, "tokenizer.json")?)
+                .map_err(|error| format!("tokenizer.json: {error}"))?;
+            Some(pipeline(&file).map_err(|error| format!("tokenizer.json: {error}"))?)
+        }
+    };
+    if let (Some(text), Some(pipeline)) = (&prompt, &pipeline) {
+        ids = pipeline.encode(text);
+    }
+    if ids.is_empty() {
+        return Err("no prompt: --ids or --prompt".to_owned());
+    }
     let name = configuration.name();
     let integer = IntegerModel::quantise(&model, configuration.options())
         .map_err(|error| format!("{name}: {error}"))?;
+    memory("quantised");
     drop(model);
     let weights = integer.model_weights().map_err(|error| format!("{name}: {error}"))?;
+    memory("the float model let go, the library's weights made");
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let measuring = Rc::new(Cell::new(false));
     let policy = {
@@ -86,12 +121,26 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let options = RunOptions { collection, ..RunOptions::DEFAULT };
     let mut runner = Runner::new(&mut library, forward, None, policy, options);
     let mut check = IntegerForward::new(&integer);
+    memory("the library and the run made");
+    // With a generation every step is reduced; without one, the last.
+    let steps = if generate > 0 { ids.len() + generate - 1 } else { ids.len() };
+    let mut fed = ids.clone();
+    let mut generated = Vec::new();
     let started = Instant::now();
-    for (position, &token) in ids.iter().enumerate() {
-        measuring.set(position + 1 == ids.len());
-        if measuring.get() {
-            println!("{} positions natively in {:.1} s", position, started.elapsed().as_secs_f64());
+    for position in 0..steps {
+        let token = fed[position];
+        let choosing = position + 1 >= ids.len();
+        measuring.set(generate > 0 || position + 1 == ids.len());
+        if !measuring.get() {
+            runner.step(token).map_err(|error| format!("at {position}: {error}"))?;
+            check.step(token).map_err(|error| format!("at {position}: {error}"))?;
+            continue;
         }
+        if position > 0 && generate == 0 {
+            println!("{position} positions natively in {:.1} s", started.elapsed().as_secs_f64());
+        }
+        reset_peak();
+        let before = runner.session_metrics().beta_steps;
         let step = Instant::now();
         let logits = runner.step(token).map_err(|error| format!("at {position}: {error}"))?;
         let expected = check.step(token).map_err(|error| format!("at {position}: {error}"))?;
@@ -99,35 +148,61 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         if logits != expected {
             return Err(format!("at position {position}: the logits differ from the integer pass"));
         }
-        if !measuring.get() {
-            continue;
+        let mut next = String::new();
+        if choosing {
+            let chosen = runner
+                .choose(&logits, &mut IntegerChoice::Greatest)
+                .map_err(|error| format!("choice: {error}"))?;
+            let greatest = (0..logits.len())
+                .fold(0, |best, index| if logits[index] > logits[best] { index } else { best });
+            if chosen.index() != greatest {
+                return Err(format!(
+                    "at position {position}: the choice is not the greatest logit"
+                ));
+            }
+            next = format!(", next token {} (its first greatest logit)", chosen.index());
+            generated.push(chosen);
+            fed.push(chosen);
         }
-        let chosen = runner
-            .choose(&logits, &mut IntegerChoice::Greatest)
-            .map_err(|error| format!("choice: {error}"))?;
-        let greatest = (0..logits.len())
-            .fold(0, |best, index| if logits[index] > logits[best] { index } else { best });
-        let metrics = *runner.session_metrics();
         let size = runner.session_size();
         println!(
-            "position {position}, token {last}: {} beta-steps in {:.1} s, next token {} ({}), \
-             the logits the integer pass's",
-            metrics.beta_steps,
+            "position {position}, token {}: {} beta-steps in {:.1} s{next}, the logits the \
+             integer pass's; the session {} nodes, {} instructions, {} objects on the heap",
+            token.index(),
+            runner.session_metrics().beta_steps - before,
             step.elapsed().as_secs_f64(),
-            chosen.index(),
-            if chosen.index() == greatest {
-                "its first greatest logit"
-            } else {
-                "NOT the greatest"
-            },
+            size.nodes,
+            size.instructions,
+            size.heap_objects,
         );
+        let metrics = runner.session_metrics();
         println!(
-            "the session at the end: {} nodes, {} instructions, {} objects on the heap, {} roots",
-            size.nodes, size.instructions, size.heap_objects, size.root_entries
+            "the heap so far: {} objects at the most, {} surviving a collection at the most, \
+             {} collections",
+            metrics.peak_heap_objects, metrics.peak_survivors, metrics.collections
+        );
+        memory("after the step");
+    }
+    if let Some(pipeline) = &pipeline {
+        let text = |tokens: &[TokenId]| {
+            pipeline.decode(tokens).map_or_else(
+                |error| format!("({error:?})"),
+                |bytes| String::from_utf8_lossy(&bytes).into_owned(),
+            )
+        };
+        println!(
+            "the text: {:?} + {:?}, in {:.0} s",
+            text(&ids),
+            text(&generated),
+            started.elapsed().as_secs_f64()
         );
     }
     let (journal, ledger) = runner.finish();
     let size = journal.size();
+    let in_memory = size.entries * std::mem::size_of::<Entry>()
+        + size.arguments * std::mem::size_of::<Argument>()
+        + usize::try_from(size.value_bits.div_ceil(8)).unwrap_or(usize::MAX);
+    println!("journal: about {:.1} MB in memory", in_memory as f64 / 1e6);
     println!(
         "journal: {} entries, {} arguments, {} components, {} values in {} bytes{}",
         size.entries,
@@ -173,6 +248,30 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         write_entry(&mut unpacker, sources, EntryIndex::new(*entry), path)?;
     }
     Ok(())
+}
+
+/// A line of `/proc/self/status`, in kilobytes.
+fn status_kilobytes(field: &str) -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with(field))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// Prints the resident memory now and at its peak since it was last set
+/// back.
+fn memory(when: &str) {
+    let megabytes =
+        |field| status_kilobytes(field).map_or(0.0, |kilobytes| kilobytes as f64 / 1024.0);
+    println!(
+        "memory {when}: {:.0} MB resident, {:.0} MB at the peak",
+        megabytes("VmRSS:"),
+        megabytes("VmHWM:")
+    );
+}
+
+/// Sets the process's peak resident memory back to what it holds now.
+fn reset_peak() {
+    let _ = std::fs::write("/proc/self/clear_refs", "5");
 }
 
 /// Every entry of `journal`, one a line.
