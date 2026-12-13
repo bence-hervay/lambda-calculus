@@ -105,17 +105,17 @@ mod weights;
 mod widths;
 
 use self::components::{
-    Apply, Attend as Attending, Choose, GateUnit, Gated, Mix, MultiplyAdd, Normalise, Power,
-    Reciprocal, Rescale, Residual, Rotate, Scale, Shift, SquaredGated, SquaredUnit, Turn,
+    Apply, Attend as Attending, Choose, Embed, GateUnit, Gated, Mix, MultiplyAdd, Normalise, Power,
+    Reciprocal, Rescale, Residual, Rotate, Scale, Shift, Slice, SquaredGated, SquaredUnit, Turn,
 };
 use crate::components::Naming;
-use crate::evaluation::{Held, HeldName, Kept, native};
+use crate::evaluation::{Held, HeldName, Kept, SharedValue, TermCell, native};
 use crate::library::Library;
 use crate::number::{Integer, Natural};
-use crate::reference::native::{binary, curried, unary};
+use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{Specified, Supply};
 use crate::typed::number::Binary;
-use crate::typed::{Function, Function2, Function3, Function4, List, Pair, Signed, Token};
+use crate::typed::{Church, Function, Function2, Function3, Function4, List, Pair, Signed, Token};
 
 pub use self::forward::{ForwardError, HeadCache, ModelForward, StepError};
 pub use self::recompute::RecomputeCosts;
@@ -302,6 +302,18 @@ crate::component_group! {
     choose = "model_llama_choose": Function<List<Signed>, Token>
         => unary(|logits: Vec<Integer>| native::<Choose>((&logits,))),
         checked with logits;
+
+    /// `model_llama_slice s c x`: the `c` entries of `x` from the `s`th
+    /// on, the vector of one head.
+    slice = "model_llama_slice": Function3<Church, Church, List<Signed>, List<Signed>>
+        => ternary(|start: u64, count: u64, x: Vec<Integer>| {
+            native::<Slice>((&start, &count, SharedValue::new(&x, &TermCell::new())))
+        });
+
+    /// `model_llama_embed table t`: row `t` of the embedding, or the empty
+    /// row past the end.
+    embed = "model_llama_embed": Function2<List<List<Signed>>, Church, List<Signed>>
+        => binary(|table: Vec<Vec<Integer>>, token: u64| native::<Embed>((&held(table), &token)));
 }
 
 /// `values` as integers.

@@ -297,7 +297,7 @@ fn check(
 pub struct ModelWeights {
     shape: Shape,
     widths: Widths,
-    embedding: Vec<Vec<Integer>>,
+    embedding: Held<Vec<Vec<Integer>>>,
     layers: Vec<HeldLayer>,
     classifier: Held<WeightMatrix>,
     epsilon: Natural,
@@ -415,7 +415,7 @@ impl ModelWeights {
         Ok(Self {
             shape,
             widths,
-            embedding,
+            embedding: Held::new(HeldName::new("embedding"), embedding),
             layers: layers
                 .into_iter()
                 .enumerate()
@@ -449,7 +449,14 @@ impl ModelWeights {
     /// Panics if `token` is past the vocabulary.
     #[must_use]
     pub fn embedding(&self, token: TokenId) -> &[Integer] {
-        &self.embedding[token.index()]
+        &self.embedding.value()[token.index()]
+    }
+
+    /// Every token's row, held under its name: what a step looks a token
+    /// up in.
+    #[must_use]
+    pub const fn embedding_table(&self) -> &Held<Vec<Vec<Integer>>> {
+        &self.embedding
     }
 
     /// The blocks.

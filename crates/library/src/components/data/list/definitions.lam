@@ -42,3 +42,10 @@ binary_length = fix (λself l. l binary_zero (λh t. binary_successor (self t)))
 -- The element at a Church index, counted from zero, or none past the end:
 -- the head of what is left after taking the tail that many times.
 index = λl i. head (i tail l)
+
+-- The first n elements, given as a Church numeral, or all of them if
+-- there are fewer: the numeral builds a loop that copies one cell a turn.
+take = λn. n (λk l. l nil (λh t. cons h (k t))) (λl. nil)
+
+-- What is left after the first n elements: the tail taken n times.
+drop = λn l. n tail l

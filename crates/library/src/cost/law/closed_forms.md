@@ -84,6 +84,12 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `index x (k - 1)` | ones(k) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 | 0 |
 | `index x (k - 1)` | alternating(k) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 | 0 |
 | `index x (k - 1)` | random(k, seed 1) | 2 to 24 | 5k + 5 | 11k + 17 | k + 1 | 0 |
+| `take k x` | ones(k) | 2 to 24 | 8k + 4 | 22k + 14 | 2k + 1 | 0 |
+| `take k x` | alternating(k) | 2 to 24 | 8k + 4 | 22k + 16 | 2k + 1 | 0 |
+| `take k x` | random(k, seed 1) | 2 to 24 | 8k + 4 | - | 2k + 1 | 0 |
+| `drop k x` | ones(k) | 2 to 24 | 5k + 4 | 11k + 12 | k + 1 | 0 |
+| `drop k x` | alternating(k) | 2 to 24 | 5k + 4 | 11k + 12 | k + 1 | 0 |
+| `drop k x` | random(k, seed 1) | 2 to 24 | 5k + 4 | 11k + 12 | k + 1 | 0 |
 | `vector_dot_with same same true x x` | ones(k) | 2 to 24 | 24k + 10 | 53k + 28 | 7k + 6 | 0 |
 | `vector_dot_with same same true x x` | alternating(k) | 2 to 24 | 24k + 10 | 53k + 28 | 7k + 6 | 0 |
 | `vector_dot_with same same true x x` | random(k, seed 1) | 2 to 24 | 24k + 10 | 53k + 28 | 7k + 6 | 0 |

@@ -2,9 +2,13 @@ At the sizes of stories260K (width 64, hidden 172, 5 blocks of 8 heads on 4 key-
 
 | part | applications | beta-steps | instructions | peak survivors |
 |------|-------------:|-----------:|-------------:|---------------:|
+| embed, a row of 64 of 512 | 1 a position | 2570 | 6667 | 482 |
 | normalise 64 | 10 a position | 106132 | 227315 | 13120 |
 | query 64 × 64 | 5 a position | 1038994 | 2200292 | 29578 |
 | key, value 32 × 64 | 10 a position | 530639 | 1123297 | 28771 |
+| key, value cut into 4 heads | 10 a position | 540 | 2113 | 81 |
+| query cut into 8 heads | 5 a position | 1720 | 5621 | 83 |
+| heads joined, 8 of 8 | 5 a position | 609 | 6717 | 271 |
 | output 64 × 64 | 5 a position | 925987 | 1958723 | 23781 |
 | residual 64 | 10 a position | 7955 | 19209 | 1273 |
 | gate, up 172 × 64 | 10 a position | 2711783 | 5744017 | 31567 |
@@ -29,18 +33,22 @@ A step with the cache, and the same position recomputed from the whole text:
 
 | position | beta-steps, cached | instructions, cached | peak survivors, cached | beta-steps, recomputed | instructions, recomputed | peak survivors, recomputed | recomputed over cached |
 |---------:|------:|------:|------:|------:|------:|------:|------:|
-| 1 | 65660714 | 139072854 | 62904 | 65660714 | 139072854 | 62904 | 1.0 |
-| 16 | 69307129 | 146806199 | 62904 | ≈ 962067834 | ≈ 2037812089 | 62904 | ≈ 13.9 |
-| 64 | 76815334 | 162728464 | 62904 | ≈ 4096201404 | ≈ 8677100144 | 62904 | ≈ 53.3 |
-| 256 | 104652179 | 221779599 | 62904 | ≈ 20024762349 | ≈ 42429379539 | 62904 | ≈ 191.3 |
+| 1 | 65680329 | 139162341 | 62904 | 65680329 | 139162341 | 62904 | 1.0 |
+| 16 | 69326744 | 146895686 | 62904 | ≈ 962381674 | ≈ 2039243881 | 62904 | ≈ 13.9 |
+| 64 | 76834949 | 162817951 | 62904 | ≈ 4097456764 | ≈ 8682827312 | 62904 | ≈ 53.3 |
+| 256 | 104671794 | 221869086 | 62904 | ≈ 20029783789 | ≈ 42452288211 | 62904 | ≈ 191.4 |
 
 At the sizes of SmolLM2-135M (width 576, hidden 1536, 30 blocks of 9 heads on 3 key-value heads, 49152 tokens), one application of each part, on weights of nine bits drawn as the model's are and activations as its normalisations leave them, on a machine that collects whenever its heap has doubled from 64 objects:
 
 | part | applications | beta-steps | instructions | peak survivors |
 |------|-------------:|-----------:|-------------:|---------------:|
+| embed, a row of 576 of 49152 | 1 a position | 245770 | 545447 | 47784 |
 | normalise 576 | 60 a position | 893590 | 1912769 | 117372 |
 | query 576 × 576 | 30 a position | 70431294, scaled from 6847487 on 56 of its 576 rows | 148952036, scaled from 14481448 | at least 246594, on 56 rows |
 | key, value 192 × 576 | 60 a position | 23499531, scaled from 6854030 on 56 of its 192 rows | 49702734, scaled from 14496631 | at least 247558, on 56 rows |
+| key, value cut into 3 heads | 60 a position | 2529 | 8759 | 386 |
+| query cut into 9 heads | 30 a position | 16227 | 45435 | 494 |
+| heads joined, 9 of 64 | 30 a position | 5176 | 38560 | 1307 |
 | output 576 × 576 | 30 a position | 63575197, scaled from 6180922 on 56 of its 576 rows | 134301980, scaled from 13057137 | at least 206951, on 56 rows |
 | residual 576 | 60 a position | 72422 | 173876 | 11086 |
 | gate, up 1536 × 576 | 60 a position | 188430528, scaled from 6869863 on 56 of its 1536 rows | 398551817, scaled from 14530535 | at least 249466, on 56 rows |
@@ -65,7 +73,7 @@ A step with the cache, and the same position recomputed from the whole text (eve
 
 | position | beta-steps, cached | instructions, cached | peak survivors, cached | beta-steps, recomputed | instructions, recomputed | peak survivors, recomputed | recomputed over cached |
 |---------:|------:|------:|------:|------:|------:|------:|------:|
-| 1 | 28249857617 | 59731597245 | at least 554057 | 28249857617 | 59731597245 | at least 554057 | 1.0 |
-| 16 | 28361999807 | 59969810385 | at least 554057 | ≈ 363226661687 | ≈ 767971435965 | at least 554057 | ≈ 12.8 |
-| 64 | 28553646257 | 60377636655 | at least 554057 | ≈ 1442359758377 | ≈ 3049666638495 | at least 554057 | ≈ 50.5 |
-| 256 | 29380990097 | 62137902915 | at least 554057 | ≈ 5856745589957 | ≈ 12384648809835 | at least 554057 | ≈ 199.3 |
+| 1 | 28250897217 | 59735188082 | at least 554057 | 28250897217 | 59735188082 | at least 554057 | 1.0 |
+| 16 | 28363039407 | 59973401222 | at least 554057 | ≈ 363243295287 | ≈ 768028889357 | at least 554057 | ≈ 12.8 |
+| 64 | 28554685857 | 60381227492 | at least 554057 | ≈ 1442426292777 | ≈ 3049896452063 | at least 554057 | ≈ 50.5 |
+| 256 | 29382029697 | 62141493752 | at least 554057 | ≈ 5857011727557 | ≈ 12385568064107 | at least 554057 | ≈ 199.3 |

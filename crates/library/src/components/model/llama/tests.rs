@@ -1,8 +1,8 @@
 use lambda_term::NodeLimit;
 
 use super::components::{
-    Apply, Attend, Choose, Gated, HeldSamplingTable, Normalise, Reciprocal, Rescale, Residual,
-    Rotate, Sample, Shift, SquaredGated,
+    Apply, Attend, Choose, Embed, Gated, HeldSamplingTable, Normalise, Reciprocal, Rescale,
+    Residual, Rotate, Sample, Shift, Slice, SquaredGated,
 };
 use super::{
     ForwardError, Fraction, GateTable, HeldLayer, LayerWeights, MatrixError, MatrixRole,
@@ -16,7 +16,7 @@ use crate::cost::law::{Pattern, Seed};
 use crate::encoding::Encoding;
 use crate::evaluation::{
     Application, Component, ComponentIdentity, Evaluator, Held, HeldName, Kept, Observer, Output,
-    Passed, Stage, Staged, StagedError, native,
+    Passed, SharedValue, Stage, Staged, StagedError, TermCell, native,
 };
 use crate::library::Library;
 use crate::number::{Integer, Natural};
@@ -625,11 +625,14 @@ fn the_squared_rectifier_squares_what_is_above_zero_and_drops_the_rest() {
 
 /// The components a step applies directly, then the rows they are made of;
 /// every other component of a step is a scalar operation.
-const VECTORS: [&str; 6] = [
+const VECTORS: [&str; 9] = [
+    "model_llama_embed",
     "model_llama_apply",
     "model_llama_normalise",
     "model_llama_rotate",
+    "model_llama_slice",
     "model_llama_attend",
+    "append",
     "model_llama_gated",
     "model_llama_residual",
 ];
@@ -1018,4 +1021,22 @@ fn the_table_of_the_cache_counts_the_applications_a_step_makes() {
         *counted.entry(name).or_default() += 1;
     }
     assert_eq!(counted, super::recompute::applications(&shape));
+}
+
+#[test]
+fn a_slice_past_the_end_of_a_vector_is_shorter() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let (x, cell) = (integers(&[4, -5, 6, -7, 8]), TermCell::new());
+    let x = SharedValue::new(&x, &cell);
+    assert_eq!(agrees::<Slice>(&mut library, (&1, &2, x)), integers(&[-5, 6]));
+    assert_eq!(agrees::<Slice>(&mut library, (&3, &4, x)), integers(&[-7, 8]));
+    assert_eq!(agrees::<Slice>(&mut library, (&6, &1, x)), integers(&[]));
+}
+
+#[test]
+fn a_token_past_the_embedding_looks_up_the_empty_row() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let table = held(vec![integers(&[1, 2]), integers(&[-3, 4])]);
+    assert_eq!(agrees::<Embed>(&mut library, (&table, &1)), integers(&[-3, 4]));
+    assert_eq!(agrees::<Embed>(&mut library, (&table, &2)), integers(&[]));
 }

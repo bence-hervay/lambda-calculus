@@ -107,3 +107,11 @@ model_llama_residual = zip_with integer_add
 
 -- The token of the first greatest logit.
 model_llama_choose = integer_vector_argmax
+
+-- The c entries of x from the sth on, both Church numerals: the vector of
+-- one head of the query, the key or the value.
+model_llama_slice = λs c x. take c (drop s x)
+
+-- Row t of the embedding, t a Church numeral, or the empty row past the
+-- end: the stream a step begins with.
+model_llama_embed = λtable t. index table t nil (λrow. row)

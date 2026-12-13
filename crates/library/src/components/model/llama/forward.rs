@@ -5,10 +5,10 @@
 use std::convert::Infallible;
 use std::fmt;
 
-use super::components::{Apply, Attend, Gated, Normalise, Residual, Rotate};
+use super::components::{Append, Apply, Attend, Embed, Gated, Normalise, Residual, Rotate, Slice};
 use super::weights::ModelWeights;
 use crate::TokenId;
-use crate::evaluation::{Evaluator, HeldName, Kept, Native};
+use crate::evaluation::{Evaluator, HeldName, Kept, Native, SharedValue, TermCell};
 use crate::number::Integer;
 
 /// Why a position could not be computed.
@@ -96,17 +96,21 @@ impl HeadCache {
 /// the values of every position: the definition of what the model's
 /// terms compute, with every quantity an exact [`Integer`].
 ///
-/// At a position, for every block: the stream normalised; the query, the
-/// key and the value by their matrices; the query and the key turned by
-/// the position's rotary angles; the key and the value kept; every query
-/// head attending to the keys and values of its key-value head; the heads'
-/// output added to the stream; the stream normalised again; the gated
-/// unit of the gate and the up projection; the down projection added to
-/// the stream. After the blocks, the stream normalised once more and the
-/// classifier's score for every token.
+/// At a position, the token's row of the embedding; then for every block:
+/// the stream normalised; the query, the key and the value by their
+/// matrices; the query and the key turned by the position's rotary
+/// angles; the key and the value cut into their heads and kept; the query
+/// cut into its heads, each attending to the keys and values of its
+/// key-value head; what the heads receive joined and its output added to
+/// the stream; the stream normalised again; the gated unit of the gate and
+/// the up projection; the down projection added to the stream. After the
+/// blocks, the stream normalised once more and the classifier's score for
+/// every token.
 ///
 /// Every one of those is an application of a [component](super::components)
-/// through an [`Evaluator`]: [`step`](Self::step) computes them natively,
+/// through an [`Evaluator`], the lookup, the cuts and the joins included,
+/// so that every value a step passes is the result of an application or a
+/// constant held by name: [`step`](Self::step) computes them natively,
 /// [`step_with`](Self::step_with) through the evaluator given, which may
 /// reduce any of them as a term instead. The weights and the tables are
 /// passed [held](crate::evaluation::Held) and the cache
@@ -252,7 +256,10 @@ impl<'weights> ModelForward<'weights> {
         let (exponent, attended) = (widths.exponent_places(), widths.attended_places());
         let attention_reciprocal = widths.attention_reciprocal_fraction();
         let hidden_places = widths.hidden_places();
-        let mut stream = weights.embedding(token).to_vec();
+        let token = token.index() as u64;
+        let mut stream = evaluator.apply::<Embed>((weights.embedding_table(), &token))?;
+        let width = head_width as u64;
+        let start = |head: usize| (head * head_width) as u64;
         for (layer, cache) in weights.layers().iter().zip(&mut self.cache) {
             let normalised = evaluator.apply::<Normalise>((
                 epsilon,
@@ -265,27 +272,34 @@ impl<'weights> ModelForward<'weights> {
             let key = evaluator.apply::<Apply>((&layer.key, &normalised))?;
             let key = evaluator.apply::<Rotate>((rotary, angles, &key))?;
             let value = evaluator.apply::<Apply>((&layer.value, &normalised))?;
-            for ((head, key), value) in cache
-                .iter_mut()
-                .zip(key.chunks_exact(head_width))
-                .zip(value.chunks_exact(head_width))
-            {
-                head.keys.push(key.to_vec());
-                head.values.push(value.to_vec());
+            let (key_cell, value_cell, query_cell) =
+                (TermCell::new(), TermCell::new(), TermCell::new());
+            let key = SharedValue::new(&key, &key_cell);
+            let value = SharedValue::new(&value, &value_cell);
+            let query = SharedValue::new(&query, &query_cell);
+            for (index, head) in cache.iter_mut().enumerate() {
+                head.keys.push(evaluator.apply::<Slice>((&start(index), &width, key))?);
+                head.values.push(evaluator.apply::<Slice>((&start(index), &width, value))?);
             }
-            let mut heads = Vec::with_capacity(shape.width());
-            for (index, query) in query.chunks_exact(head_width).enumerate() {
+            let mut received = Vec::with_capacity(shape.heads());
+            for index in 0..shape.heads() {
+                let query = evaluator.apply::<Slice>((&start(index), &width, query))?;
                 let head = &cache[index / shape.group()];
-                let received = evaluator.apply::<Attend>((
+                received.push(evaluator.apply::<Attend>((
                     &exponent,
                     weights.powers(),
                     &attention_reciprocal,
                     &attended,
-                    &query.to_vec(),
+                    &query,
                     &head.keys,
                     &head.values,
-                ))?;
-                heads.extend(received);
+                ))?);
+            }
+            // Joined from the last head back, so that every append walks
+            // one head.
+            let mut heads = received.pop().unwrap_or_else(|| unreachable!("a model has heads"));
+            while let Some(head) = received.pop() {
+                heads = evaluator.apply::<Append>((&head, &heads))?;
             }
             let output = evaluator.apply::<Apply>((&layer.output, &heads))?;
             stream = evaluator.apply::<Residual>((&stream, &output))?;

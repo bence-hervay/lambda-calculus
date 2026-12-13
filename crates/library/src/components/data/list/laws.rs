@@ -27,6 +27,8 @@ pub(super) fn laws(lists: &Lists) -> Vec<Growth> {
     let fold_left = lists.fold_left::<Boolean, Boolean>();
     let index = lists.index::<Boolean>();
     let binary_length = lists.binary_length::<Boolean>();
+    let take = lists.take::<Boolean>();
+    let drop = lists.drop::<Boolean>();
     vec![
         // One cell taken apart and one built, per element.
         Growth {
@@ -93,6 +95,37 @@ pub(super) fn laws(lists: &Lists) -> Vec<Growth> {
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 1, leading: 14..=23 },
+        },
+        // Every element: a turn of the loop the numeral builds, a cell
+        // taken apart and one built.
+        Growth {
+            name: "take k x".into(),
+            workload: Workload::new(move |library, input| {
+                let list = list(library, input);
+                let store = library.store_mut();
+                let all = Church::encode(&input.size, store);
+                take.term().apply(all, store).apply(list, store).term()
+            }),
+            patterns: ANY_ELEMENTS.to_vec(),
+            sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Polynomial { degree: 1, leading: 6..=10 },
+        },
+        // Every element: a tail.
+        Growth {
+            name: "drop k x".into(),
+            workload: Workload::new(move |library, input| {
+                let list = list(library, input);
+                let store = library.store_mut();
+                let all = Church::encode(&input.size, store);
+                drop.term().apply(all, store).apply(list, store).term()
+            }),
+            patterns: ANY_ELEMENTS.to_vec(),
+            sizes: 2..=24,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Polynomial { degree: 1, leading: 4..=6 },
         },
     ]
 }

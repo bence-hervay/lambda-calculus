@@ -1,12 +1,33 @@
-//! The next token drawn at random, by the control family's sampler.
+//! A token's row of the embedding, where a step begins, and the next token
+//! drawn at random by the control family's sampler, where it ends.
 
 use lambda_term::{NodeLimit, TermStore};
 
 use crate::components::control::sample::{SamplingTable, TableTooLarge};
-use crate::evaluation::{Built, Component, Evaluator, Held, HeldName, HeldTerm, Passed};
-use crate::number::Natural;
+use crate::evaluation::{Built, Component, Constant, Evaluator, Held, HeldName, HeldTerm, Passed};
+use crate::number::{Integer, Natural};
 use crate::typed::number::Binary;
-use crate::typed::{List, Pair, Signed, Trie};
+use crate::typed::{Church, List, Pair, Signed, Trie};
+
+/// `model_llama_embed table t`: row `t` of the embedding `table`, the
+/// token a Church numeral, `index table t` with the empty row past the
+/// end: the stream a step begins with, looked up by an application so
+/// that it is the result of one.
+pub struct Embed;
+
+impl Component for Embed {
+    const NAME: &'static str = "model_llama_embed";
+    type Arguments = (Constant<List<List<Signed>>>, Church);
+    type Result = List<Signed>;
+
+    fn native<E: Evaluator>(
+        _: &mut E,
+        (table, token): Passed<'_, Self>,
+    ) -> Result<Vec<Integer>, E::Error> {
+        let row = usize::try_from(*token).ok().and_then(|token| table.value().get(token));
+        Ok(row.cloned().unwrap_or_default())
+    }
+}
 
 /// The term of a [`SamplingTable`]: its length and a trie from a distance
 /// below the greatest logit to a weight.

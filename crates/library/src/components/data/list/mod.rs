@@ -6,7 +6,8 @@
 //!
 //! Every walk costs a fixed number of beta-steps per element, besides what
 //! its operation costs ([laws](crate::cost::law) in `laws.rs`): `reverse`
-//! ten, `fold_left` nine, `index` five per position it passes.
+//! ten, `fold_left` nine, `index` and `drop` five per position they pass,
+//! `take` eight per element it copies.
 //! `binary_length` adds a binary successor per element, twelve steps and
 //! six more for every bit it carries through, which follows no polynomial:
 //! from 17 to 19.5 steps an element in all, a law of bounds.
@@ -142,6 +143,24 @@ component_group! {
     index<A> = "index": Function2<List<A>, Church, Optional<A>> => binary(
         |list: Vec<A::Value>, position: u64| {
             usize::try_from(position).ok().and_then(|position| list.into_iter().nth(position))
+        },
+    );
+
+    /// The first elements of a list, as many as a Church numeral says, or
+    /// all of them if there are fewer.
+    take<A> = "take": Function2<Church, List<A>, List<A>> => binary(
+        |count: u64, list: Vec<A::Value>| {
+            let count = usize::try_from(count).unwrap_or(usize::MAX);
+            list.into_iter().take(count).collect::<Vec<_>>()
+        },
+    );
+
+    /// A list without its first elements, as many as a Church numeral
+    /// says; the empty list if it has no more.
+    drop<A> = "drop": Function2<Church, List<A>, List<A>> => binary(
+        |count: u64, list: Vec<A::Value>| {
+            let count = usize::try_from(count).unwrap_or(usize::MAX);
+            list.into_iter().skip(count).collect::<Vec<_>>()
         },
     );
 }

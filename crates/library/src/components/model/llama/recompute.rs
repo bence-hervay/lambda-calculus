@@ -16,8 +16,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use lambda_reduce::{CollectionPolicy, Fuel, MachineMetrics, MachineOptions};
+use lambda_term::TermId;
 
-use super::components::{Apply, Attend, Gated, Normalise, Residual, Rotate};
+use super::components::{Append, Apply, Attend, Embed, Gated, Normalise, Residual, Rotate, Slice};
 use super::shape::{Shape, Sizes};
 use super::tables::{GateTable, PowerTable, RotaryTable};
 use super::weights::{Multiplier, WeightMatrix};
@@ -26,9 +27,14 @@ use crate::StandardLibrary;
 use crate::components::model::draws::{Draws, normalised, quantised};
 use crate::cost::CostError;
 use crate::cost::law::{Pattern, Seed};
-use crate::evaluation::{Arguments, Component, Held, HeldName, Kept, Passed};
+use crate::encoding::Encoding;
+use crate::encoding::list::{CELL, CONSTRUCTORS, EMPTY};
+use crate::evaluation::{
+    Arguments, Component, Held, HeldName, Kept, Passed, SharedValue, TermCell,
+};
 use crate::library::{Library, NormalizeError};
 use crate::number::{Integer, Natural};
+use crate::typed::{Church, List, Signed};
 
 /// The positions the tables give.
 pub const POSITIONS: [usize; 4] = [1, 16, 64, 256];
@@ -321,6 +327,15 @@ enum Input {
     Residual { width: usize },
     /// `width` gates and as many up projections.
     Gated { width: usize },
+    /// A token's row of an embedding of `rows` rows of `width` entries:
+    /// the last row, which the lookup walks furthest for.
+    Embed { rows: usize, width: usize },
+    /// A vector cut into `pieces` heads of `width` entries, a slice a
+    /// head.
+    Cut { width: usize, pieces: usize },
+    /// The vectors of `pieces` heads of `width` entries joined, from the
+    /// last back, an append a head but the last.
+    Join { width: usize, pieces: usize },
 }
 
 #[cfg(test)]
@@ -334,6 +349,24 @@ impl Input {
             Self::Attend { .. } => Attend::NAME,
             Self::Residual { .. } => Residual::NAME,
             Self::Gated { .. } => Gated::NAME,
+            Self::Embed { .. } => Embed::NAME,
+            Self::Cut { .. } => Slice::NAME,
+            Self::Join { .. } => Append::NAME,
+        }
+    }
+
+    /// The applications of the component that one of the part makes.
+    const fn applications(self) -> usize {
+        match self {
+            Self::Cut { pieces, .. } => pieces,
+            Self::Join { pieces, .. } => pieces - 1,
+            Self::Product { .. }
+            | Self::Normalise { .. }
+            | Self::Rotate { .. }
+            | Self::Attend { .. }
+            | Self::Residual { .. }
+            | Self::Gated { .. }
+            | Self::Embed { .. } => 1,
         }
     }
 }
@@ -350,46 +383,79 @@ enum Count {
 }
 
 /// The parts of a step of `shape`, in its order: what each is, what it
-/// receives and how often a step makes it.
-fn parts(shape: &Shape) -> Vec<(String, Input, Count)> {
+/// receives, how often a step makes it, and the number its inputs are
+/// drawn from, its own, so that a part added does not change the inputs
+/// of the others.
+fn parts(shape: &Shape) -> Vec<(String, Input, Count, u64)> {
     let (width, hidden, layers) = (shape.width(), shape.hidden(), shape.layers());
     let (key_value, vocabulary) = (shape.key_value_width(), shape.vocabulary());
     let product = |rows, columns, places| Input::Product { rows, columns, places };
     let (normalised, activation) = (NORMALISED_PLACES, ACTIVATION_PLACES);
     let (every, by_position, read) = (Count::EveryPosition, Count::ByPosition, Count::Read);
+    let (heads, key_value_heads, head) =
+        (shape.heads(), shape.key_value_heads(), shape.head_width());
     vec![
-        (format!("normalise {width}"), Input::Normalise { width }, every(2 * layers)),
-        (format!("query {width} × {width}"), product(width, width, normalised), every(layers)),
+        (
+            format!("embed, a row of {width} of {vocabulary}"),
+            Input::Embed { rows: vocabulary, width },
+            every(1),
+            13,
+        ),
+        (format!("normalise {width}"), Input::Normalise { width }, every(2 * layers), 0),
+        (format!("query {width} × {width}"), product(width, width, normalised), every(layers), 1),
         (
             format!("key, value {key_value} × {width}"),
             product(key_value, width, normalised),
             every(2 * layers),
+            2,
         ),
-        (format!("rotate query {width}"), Input::Rotate { width }, by_position(layers)),
+        (format!("rotate query {width}"), Input::Rotate { width }, by_position(layers), 3),
         (
             format!("rotate key {key_value}"),
             Input::Rotate { width: key_value },
             by_position(layers),
+            4,
+        ),
+        (
+            format!("key, value cut into {key_value_heads} heads"),
+            Input::Cut { width: head, pieces: key_value_heads },
+            every(2 * layers),
+            14,
+        ),
+        (
+            format!("query cut into {heads} heads"),
+            Input::Cut { width: head, pieces: heads },
+            every(layers),
+            15,
         ),
         (
             format!("attend, a head of {}", shape.head_width()),
             Input::Attend { width: shape.head_width() },
             by_position(layers * shape.heads()),
+            5,
         ),
-        (format!("output {width} × {width}"), product(width, width, activation), every(layers)),
-        (format!("residual {width}"), Input::Residual { width }, every(2 * layers)),
+        (
+            format!("heads joined, {heads} of {head}"),
+            Input::Join { width: head, pieces: heads },
+            every(layers),
+            16,
+        ),
+        (format!("output {width} × {width}"), product(width, width, activation), every(layers), 6),
+        (format!("residual {width}"), Input::Residual { width }, every(2 * layers), 7),
         (
             format!("gate, up {hidden} × {width}"),
             product(hidden, width, normalised),
             every(2 * layers),
+            8,
         ),
-        (format!("gated {hidden}"), Input::Gated { width: hidden }, every(layers)),
-        (format!("down {width} × {hidden}"), product(width, hidden, activation), every(layers)),
-        (format!("final normalise {width}"), Input::Normalise { width }, read(1)),
+        (format!("gated {hidden}"), Input::Gated { width: hidden }, every(layers), 9),
+        (format!("down {width} × {hidden}"), product(width, hidden, activation), every(layers), 10),
+        (format!("final normalise {width}"), Input::Normalise { width }, read(1), 11),
         (
             format!("classifier {vocabulary} × {width}"),
             product(vocabulary, width, normalised),
             read(1),
+            12,
         ),
     ]
 }
@@ -398,9 +464,9 @@ fn parts(shape: &Shape) -> Vec<(String, Input, Count)> {
 #[cfg(test)]
 pub(super) fn applications(shape: &Shape) -> BTreeMap<&'static str, usize> {
     let mut counts = BTreeMap::new();
-    for (_, input, count) in parts(shape) {
+    for (_, input, count, _) in parts(shape) {
         let (Count::EveryPosition(times) | Count::ByPosition(times) | Count::Read(times)) = count;
-        *counts.entry(input.component()).or_default() += times;
+        *counts.entry(input.component()).or_default() += times * input.applications();
     }
     counts
 }
@@ -427,8 +493,8 @@ fn measure(library: &mut Library, released: &Released) -> Result<ModelCosts, Cos
         rotary: RotaryTable::new(last, shape.pairs(), released.rotary_base, widths.rotary),
     };
     let (mut fixed, mut positional) = (Vec::new(), Vec::new());
-    for (index, (part, input, count)) in parts(&shape).into_iter().enumerate() {
-        let seed = 1_000 * index as u64;
+    for (part, input, count, draws) in parts(&shape) {
+        let seed = 1_000 * draws;
         match count {
             Count::EveryPosition(times) | Count::Read(times) => {
                 let (cost, scaled) = reduce_part(library, &constants, input, 1, seed)?;
@@ -528,6 +594,41 @@ fn reduce_part(
                 (vector(0, width, ACTIVATION_PLACES), vector(1, width, ACTIVATION_PLACES));
             reduce::<Gated>(library, (gates, &widths.hidden_places(), &gate, &up))?
         }
+        Input::Embed { rows, width } => {
+            // The lookup walks the rows before the one it finds without
+            // reading them, so they are all one row, and the table is
+            // built from its term without encoding that row again.
+            let store = library.store_mut();
+            let row = <List<Signed>>::encode(&vector(0, width, ACTIVATION_PLACES), store).term();
+            let mut table = CONSTRUCTORS.construct(EMPTY, &[], store);
+            for _ in 0..rows {
+                table = CONSTRUCTORS.construct(CELL, &[row, table], store);
+            }
+            let token = Church::encode(&(rows as u64 - 1), store).term();
+            reduce_applied(library, Embed::NAME, &[table, token])?
+        }
+        Input::Cut { width, pieces } => {
+            let x = vector(0, width * pieces, ACTIVATION_PLACES);
+            let cell = TermCell::new();
+            let x = SharedValue::new(&x, &cell);
+            let count = width as u64;
+            let mut cost = Cost::default();
+            for head in 0..pieces {
+                let start = (head * width) as u64;
+                cost = cost.then(reduce::<Slice>(library, (&start, &count, x))?);
+            }
+            cost
+        }
+        Input::Join { width, pieces } => {
+            let mut joined = vector(0, width, ACTIVATION_PLACES);
+            let mut cost = Cost::default();
+            for head in 1..pieces {
+                let front = vector(head as u64, width, ACTIVATION_PLACES);
+                cost = cost.then(reduce::<Append>(library, (&front, &joined))?);
+                joined = front.into_iter().chain(joined).collect();
+            }
+            cost
+        }
     };
     Ok((cost, None))
 }
@@ -538,10 +639,19 @@ fn reduce<C: Component>(
     library: &mut Library,
     arguments: Passed<'_, C>,
 ) -> Result<Cost, CostError> {
-    let function = library.lookup(C::NAME).expect("the model family is loaded");
-    let store = library.store_mut();
-    let terms = C::Arguments::encode(&arguments, store);
-    let applied = store.app_many(function, terms);
+    let terms = C::Arguments::encode(&arguments, library.store_mut());
+    reduce_applied(library, C::NAME, &terms)
+}
+
+/// The definition `name` applied to `arguments`, reduced on
+/// [`COLLECTING`].
+fn reduce_applied(
+    library: &mut Library,
+    name: &str,
+    arguments: &[TermId],
+) -> Result<Cost, CostError> {
+    let function = library.lookup(name).expect("the model family is loaded");
+    let applied = library.store_mut().app_many(function, arguments.iter().copied());
     let normal = library.normalize_with(applied, FUEL, COLLECTING).map_err(cost_error)?;
     Ok(Cost::of(&normal.metrics))
 }
