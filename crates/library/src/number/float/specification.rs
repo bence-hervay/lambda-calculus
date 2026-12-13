@@ -12,7 +12,7 @@
 //! binary32 and binary64, and is the reference of the terms on every
 //! format.
 
-use super::{FloatParts, Floating, exact};
+use super::{FloatParts, Floating, RoundingDirection, exact};
 use crate::number::{Integer, Natural};
 
 /// `±magnitude · 2^exponent`, rounded to the nearest number of the format,
@@ -266,6 +266,75 @@ pub fn convert<const P: usize, const W: usize, const Q: usize, const V: usize>(
         FloatParts::Finite { negative, exponent, significand } => {
             let (negative, magnitude, unit) = exact::<P, W>(negative, exponent, significand);
             round(negative, &magnitude, unit)
+        }
+    }
+}
+
+/// The number of an integer: its magnitude at the unit 1, rounded.
+#[must_use]
+pub fn from_integer<const P: usize, const W: usize>(integer: &Integer) -> Floating<P, W> {
+    round(integer.is_negative(), &integer.magnitude(), 0)
+}
+
+/// The magnitude of a finite number, `significand · 2^unit`, rounded to an
+/// integer in `direction` for a number of this sign: the bits below the
+/// unit 1 are cut, and the integer part goes up by one or not as the
+/// direction says from the first of them and the rest.
+fn integer_magnitude(
+    negative: bool,
+    significand: &Natural,
+    unit: i64,
+    direction: RoundingDirection,
+) -> Natural {
+    if unit >= 0 {
+        return significand << unit.unsigned_abs();
+    }
+    let cut = unit.unsigned_abs();
+    let kept = significand >> cut;
+    let round = significand.bit(cut - 1);
+    let sticky = !significand.low_bits(cut - 1).is_zero();
+    if direction.rounds_up(negative, kept.is_odd(), round, sticky) {
+        kept.successor()
+    } else {
+        kept
+    }
+}
+
+/// The integer a number rounds to in `direction`; `None` for the NaN and
+/// the infinities.
+#[must_use]
+pub fn to_integer<const P: usize, const W: usize>(
+    number: Floating<P, W>,
+    direction: RoundingDirection,
+) -> Option<Integer> {
+    match number.parts() {
+        FloatParts::Zero { .. } => Some(Integer::zero()),
+        FloatParts::Infinite { .. } | FloatParts::NotANumber => None,
+        FloatParts::Finite { negative, exponent, significand } => {
+            let (negative, magnitude, unit) = exact::<P, W>(negative, exponent, significand);
+            let magnitude = integer_magnitude(negative, &magnitude, unit, direction);
+            Some(Integer::from_sign_and_magnitude(negative, magnitude))
+        }
+    }
+}
+
+/// A number rounded to an integer in `direction`, as a number of its
+/// format: the zero of its sign where nothing is left.
+#[must_use]
+pub fn round_to_integral<const P: usize, const W: usize>(
+    number: Floating<P, W>,
+    direction: RoundingDirection,
+) -> Floating<P, W> {
+    match number.parts() {
+        FloatParts::Zero { .. } | FloatParts::Infinite { .. } | FloatParts::NotANumber => number,
+        FloatParts::Finite { negative, exponent, significand } => {
+            let (negative, magnitude, unit) = exact::<P, W>(negative, exponent, significand);
+            let magnitude = integer_magnitude(negative, &magnitude, unit, direction);
+            if magnitude.is_zero() {
+                Floating::from_parts(FloatParts::Zero { negative }).unwrap_or(Floating::NAN)
+            } else {
+                round(negative, &magnitude, 0)
+            }
         }
     }
 }

@@ -4,6 +4,7 @@
 use proptest::prelude::*;
 
 use super::{FloatParts, Floating};
+use crate::number::{Integer, Natural};
 
 /// The number with these parts, which the caller has made valid.
 fn finite<const P: usize, const W: usize>(
@@ -43,6 +44,69 @@ pub(crate) fn special_values<const P: usize, const W: usize>() -> Vec<Floating<P
     let mut values: Vec<Floating<P, W>> = positive.iter().map(|value| value.negate()).collect();
     values.append(&mut positive);
     values.push(Floating::NAN);
+    values
+}
+
+/// The numbers where rounding to an integer changes its behaviour, each
+/// with both signs: the quarters up to ten, the halves among them the
+/// ties; the numbers around `2^(P−1)`, the first binade without a
+/// fraction, and around `2^P`, past the largest integer the format holds
+/// with all its neighbours, at a few units around one; and the
+/// [special values](special_values), with the subnormals and both zeros.
+pub(crate) fn integral_boundaries<const P: usize, const W: usize>() -> Vec<Floating<P, W>> {
+    let mut positive: Vec<Floating<P, W>> = (0..=40_u64)
+        .map(|quarters| super::specification::round(false, &Natural::from(quarters), -2))
+        .collect();
+    let top = 1_u64 << P;
+    for unit in -3..=2_i64 {
+        for step in 0..4 {
+            for significand in [top - 1 - step, top / 2 + step] {
+                positive.push(super::specification::round(
+                    false,
+                    &Natural::from(significand),
+                    unit,
+                ));
+            }
+        }
+    }
+    let mut values: Vec<Floating<P, W>> = positive.iter().map(|value| value.negate()).collect();
+    values.append(&mut positive);
+    values.extend(special_values::<P, W>());
+    values
+}
+
+/// Integers where a conversion to a float changes its behaviour, each
+/// with both signs: zero, every power of two up to past the precision and
+/// its neighbours, the largest integer the format holds with all its
+/// neighbours and the first it does not, `2^P + 1`, the ties above it,
+/// and integers past the largest number.
+pub(crate) fn integer_boundaries<const P: usize, const W: usize>() -> Vec<Integer> {
+    let mut magnitudes = vec![Natural::zero()];
+    for power in 0..(P as u64 + 4) {
+        let base = Natural::one() << power;
+        magnitudes.push(base.clone());
+        magnitudes.push(base.successor());
+        if power > 0 {
+            magnitudes.push(base.predecessor());
+        }
+    }
+    let top = Natural::one() << P as u64;
+    for step in 0..8_u64 {
+        magnitudes.push(&(&top << 1) + &Natural::from(step));
+        magnitudes.push(&(&top << 2) + &Natural::from(2 * step));
+    }
+    let largest = Floating::<P, W>::MAX.to_integer(super::RoundingDirection::TowardZero);
+    let largest = largest.expect("the largest number is finite").magnitude();
+    let unit_of_largest = Natural::one() << (largest.bit_length() - P as u64);
+    let half_unit = &unit_of_largest >> 1;
+    magnitudes.push(largest.clone());
+    magnitudes.push(&largest + &half_unit.predecessor());
+    magnitudes.push(&largest + &half_unit);
+    magnitudes.push(&largest + &unit_of_largest);
+    magnitudes.push(&largest << 3);
+    let mut values: Vec<Integer> =
+        magnitudes.iter().map(|m| Integer::from_sign_and_magnitude(true, m.clone())).collect();
+    values.extend(magnitudes.into_iter().map(Integer::from));
     values
 }
 

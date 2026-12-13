@@ -1,8 +1,11 @@
 use proptest::prelude::*;
 
-use super::testing::{any_bits, close_pairs, hard, host32, host64, special_values};
-use super::{FloatDefect, FloatParts, Floating, specification};
-use crate::number::{DoesNotFit, Natural};
+use super::testing::{
+    any_bits, close_pairs, hard, host32, host64, integer_boundaries, integral_boundaries,
+    special_values,
+};
+use super::{FloatDefect, FloatParts, Floating, RoundingDirection, specification};
+use crate::number::{DoesNotFit, Integer, Natural};
 
 type Single = Floating<24, 8>;
 type Double = Floating<53, 11>;
@@ -265,5 +268,169 @@ proptest! {
         agrees_with_f32(left, right)?;
         agrees_with_f32(right, left)?;
         agrees_with_f64(wide_left, wide_right)?;
+    }
+}
+
+/// The host's rounding of an `f64` to an integral `f64` in each direction.
+fn host_integral(value: f64, direction: RoundingDirection) -> f64 {
+    match direction {
+        RoundingDirection::NearestEven => value.round_ties_even(),
+        RoundingDirection::TowardZero => value.trunc(),
+        RoundingDirection::TowardNegative => value.floor(),
+        RoundingDirection::TowardPositive => value.ceil(),
+    }
+}
+
+/// The integer of an integral `f64` that fits an `i128`, by the host.
+fn host_integer(integral: f64) -> Option<Integer> {
+    let fits = integral.is_finite() && integral.abs() < 2.0_f64.powi(127);
+    let integer = integral as i128;
+    fits.then(|| {
+        Integer::from_sign_and_magnitude(integer < 0, Natural::from_u128(integer.unsigned_abs()))
+    })
+}
+
+/// Checks the conversions of a number of a format that `f64` holds,
+/// widened exactly, against the host's on it: the integral number in
+/// every direction, bit for bit and narrowed back exactly, the integer
+/// where an `i128` holds it, and the saturating conversions to 8, 16, 32
+/// and 64 bits against the host's casts.
+fn integer_conversions_agree<const P: usize, const W: usize>(value: Floating<P, W>) {
+    let host = value.to_f64();
+    for direction in RoundingDirection::ALL {
+        let integral = host_integral(host, direction);
+        let expected: Floating<P, W> = Floating::<53, 11>::from_f64(integral).convert();
+        assert_eq!(value.round_to_integral(direction), expected, "{value:?} {direction}");
+        let integer = value.to_integer(direction);
+        match host_integer(integral) {
+            Some(expected) => assert_eq!(integer, Some(expected), "{value:?} {direction}"),
+            None if integral.is_finite() => {
+                let integer = integer.expect("a finite number has an integer");
+                assert_eq!(Floating::<P, W>::from_integer(&integer), value, "{value:?}");
+            }
+            None => assert_eq!(integer, None, "{value:?} {direction}"),
+        }
+    }
+    let nearest = host.round_ties_even();
+    let casts = [
+        (8, Integer::from(i64::from(nearest as i8))),
+        (16, Integer::from(i64::from(nearest as i16))),
+        (32, Integer::from(i64::from(nearest as i32))),
+        (64, Integer::from(nearest as i64)),
+    ];
+    for (width, expected) in casts {
+        assert_eq!(value.to_integer_saturated(width), expected, "{value:?} to {width} bits");
+    }
+}
+
+#[test]
+fn integers_round_to_floats_as_the_host_does() {
+    let check = |integer: &Integer| {
+        let host = u128::try_from(&integer.magnitude()).ok().and_then(|magnitude| {
+            let magnitude = i128::try_from(magnitude).ok()?;
+            Some(if integer.is_negative() { -magnitude } else { magnitude })
+        });
+        if let Some(host) = host {
+            let (single, double) = (host as f32, host as f64);
+            assert_eq!(Single::from_integer(integer), host32(single), "{integer}");
+            assert_eq!(Double::from_integer(integer), host64(double), "{integer}");
+        }
+    };
+    for integer in integer_boundaries::<24, 8>().iter().chain(&integer_boundaries::<53, 11>()) {
+        check(integer);
+    }
+    let unsigned = Integer::from(Natural::from_u128(u128::MAX));
+    assert_eq!(Single::from_integer(&unsigned), Single::INFINITY);
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    for _ in 0..20_000 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let length = state % 64;
+        let magnitude = (state >> 1) >> (63 - length.min(63));
+        check(&Integer::from_sign_and_magnitude(state & 1 == 1, Natural::from(magnitude)));
+    }
+}
+
+#[test]
+fn integers_convert_exactly_where_the_format_holds_them() {
+    for integer in integer_boundaries::<11, 5>() {
+        let half = Half::from_integer(&integer);
+        if integer.magnitude().bit_length() <= 11 {
+            assert_eq!(half.to_integer(RoundingDirection::TowardZero), Some(integer.clone()));
+        }
+        let brain = Brain::from_integer(&integer);
+        let wide = Single::from_integer(&integer);
+        assert_eq!(brain, wide.convert::<8, 8>(), "{integer}: binary32 holds more than bfloat16");
+    }
+    assert_eq!(Half::from_integer(&Integer::from(65_504)).to_bits(), 0x7BFF);
+    assert_eq!(Half::from_integer(&Integer::from(65_519)).to_bits(), 0x7BFF);
+    assert_eq!(Half::from_integer(&Integer::from(65_520)), Half::INFINITY);
+    assert_eq!(Half::from_integer(&Integer::from(-65_520)), Half::NEGATIVE_INFINITY);
+    assert_eq!(Half::from_integer(&Integer::zero()), Half::ZERO);
+}
+
+#[test]
+fn numbers_round_to_integers_as_the_host_does_in_every_format() {
+    integral_boundaries::<11, 5>().into_iter().for_each(integer_conversions_agree);
+    integral_boundaries::<8, 8>().into_iter().for_each(integer_conversions_agree);
+    integral_boundaries::<24, 8>().into_iter().for_each(integer_conversions_agree);
+    integral_boundaries::<53, 11>().into_iter().for_each(integer_conversions_agree);
+}
+
+#[test]
+fn the_directions_go_their_ways_on_halves_and_keep_the_sign_of_a_zero() {
+    let directions = RoundingDirection::ALL;
+    let integral = |value: f32| {
+        directions.map(|direction| Single::from_f32(value).round_to_integral(direction).to_f32())
+    };
+    assert_eq!(integral(2.5), [2.0, 2.0, 2.0, 3.0]);
+    assert_eq!(integral(3.5), [4.0, 3.0, 3.0, 4.0]);
+    assert_eq!(integral(-2.5), [-2.0, -2.0, -3.0, -2.0]);
+    let negative_zero = Single::NEGATIVE_ZERO;
+    for direction in directions {
+        assert_eq!(Single::from_f32(-0.25).round_to_integral(direction).to_bits() >> 31, 1);
+        assert_eq!(negative_zero.to_integer(direction), Some(Integer::zero()));
+        assert_eq!(Single::NAN.to_integer(direction), None);
+        assert_eq!(Single::NEGATIVE_INFINITY.to_integer(direction), None);
+        assert_eq!(Single::INFINITY.round_to_integral(direction), Single::INFINITY);
+    }
+    assert_eq!(
+        Single::from_f32(-0.25).round_to_integral(RoundingDirection::TowardNegative).to_f32(),
+        -1.0
+    );
+    assert_eq!(Single::NAN.to_integer_saturated(8), Integer::zero());
+    assert_eq!(Single::INFINITY.to_integer_saturated(1), Integer::zero());
+    assert_eq!(Single::from_f32(-0.75).to_integer_saturated(1), Integer::from(-1));
+    assert_eq!(Single::from_f32(-0.75).to_integer_saturated(0), Integer::from(-1));
+    assert_eq!("toward-zero".parse(), Ok(RoundingDirection::TowardZero));
+}
+
+#[test]
+fn bfloat16_widens_to_binary32_as_its_top_sixteen_bits() {
+    for bits in 0..=u16::MAX {
+        let brain = Brain::from_bits(u64::from(bits)).expect("sixteen bits fit");
+        let host = f32::from_bits(u32::from(bits) << 16);
+        assert_eq!(brain.convert::<24, 8>(), host32(host), "{bits:#06x}");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2000))]
+
+    #[test]
+    fn numbers_round_to_integers_as_the_host_does_on_random_patterns(
+        single in any_bits::<24, 8>(),
+        double in any_bits::<53, 11>(),
+        half in any_bits::<11, 5>(),
+        brain in any_bits::<8, 8>(),
+    ) {
+        integer_conversions_agree(single);
+        integer_conversions_agree(double);
+        integer_conversions_agree(half);
+        integer_conversions_agree(brain);
+        let narrowed: Single = double.convert();
+        prop_assert_eq!(narrowed, host32(f64::from_bits(double.to_bits()) as f32), "{:?}", double);
+        prop_assert_eq!(single.convert::<53, 11>(), host64(f64::from(single.to_f32())));
     }
 }

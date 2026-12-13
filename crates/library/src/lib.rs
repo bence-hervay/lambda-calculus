@@ -127,7 +127,7 @@ pub use library::{
     DefineError, Definition, DefinitionFile, EvaluateError, Library, LinkMeasure, LinkOptions,
     Linked, LoadError, LoadErrorKind, Mention, NormalizeError, Normalized, Origin, OutOfFuel,
 };
-pub use number::{FloatDefect, FloatParts, Floating, Integer, Natural};
+pub use number::{FloatDefect, FloatParts, Floating, Integer, Natural, RoundingDirection};
 pub use reference::{
     CheckOptions, Checkable, Disagreement, DisagreementKind, IntoReference, NativeArgument,
     ReferenceOverflow, Sampled, Specified, TermForm,

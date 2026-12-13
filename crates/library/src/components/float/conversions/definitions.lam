@@ -59,3 +59,160 @@ float_to_bits = λformat. format (λp w.
   (_float_replacer w)
   (binary_shift_left (binary_predecessor (binary_shift_left binary_one w)) (church_predecessor p))
   (binary_shift_left (binary_shift_left binary_one w) (church_predecessor p)))
+
+-- Conversions between floats and integers: convertFromInt (IEEE 754
+-- clause 5.4.1), convertToInteger in four directions (5.8) and
+-- roundToIntegral in the same four (5.3.1), whose integers are those of
+-- integer/signed. A float has no integer for the NaN or an infinity, so
+-- convertToInteger gives an optional integer, none for those; the
+-- saturating conversion gives an integer of a stated width for every
+-- number.
+
+-- The kept bits of an integer's rounding, checked against the largest
+-- exponent, which an integer of many bits may pass by far.
+_float_kept_integer = λtop half emax.
+  _float_kept top half (λsign e q. binary_less emax e (_float_infinite sign) (_float_finite sign e q))
+
+-- The number of an integer, rounded: its magnitude is a significand at the
+-- exponent of the unit 1, offset, rounded as an exact sum is, by walking
+-- it against the walker of p bits.
+float_from_integer = λformat. _float_constants format
+  (λbp emax emax1 offset lead top half walker dropper bounded.
+    (λsum i. i float_zero (λm. sum false m offset) (λm. sum true m offset))
+    (_float_sum walker (_float_kept_integer top half emax)))
+
+-- Which way a magnitude cut to an integer goes: up sign q r t is q, the
+-- integer part of the magnitude, or q + 1, from the sign of the number,
+-- the round bit r (the first bit below the unit) and the sticky bit t
+-- (whether any bit below that is a one).
+_float_nearest_even    = λsign q r t. r (or t (binary_is_odd q) (binary_successor q) q) q
+_float_toward_zero     = λsign q r t. q
+_float_toward_negative = λsign q r t. sign (or r t (binary_successor q) q) q
+_float_toward_positive = λsign q r t. sign q (or r t (binary_successor q) q)
+
+-- The magnitude m · 2^−d, d > 0, rounded to an integer by up: the d bits
+-- of m below the unit are dropped, the last of them the round bit. Past
+-- as many as bounded counts, more than p + 2, the magnitude is below a
+-- quarter: nothing is kept, the round bit is a zero and the sticky bit a
+-- one.
+_float_cut = λup bounded s m d.
+  bounded d (λc. c _float_drop_step (up s) m false false) (up s binary_zero false true)
+
+-- The magnitude of the finite number ±m · 2^(e − L) rounded to an integer
+-- by up: below the exponent of the unit 1, offset, its bits below the unit
+-- are cut; at or above it, it is an integer already, m shifted up.
+_float_magnitude = λup offset bounded s e m.
+  integer_difference offset e m (_float_cut up bounded s m) (λd. binary_shift_left m (binary_to_church d))
+
+-- The integer nearest x in the direction up, none for the NaN and the
+-- infinities.
+_float_to_integer = λup format. _float_constants format
+  (λbp emax emax1 offset lead top half walker dropper bounded.
+    λx. x (λs. some integer_zero)
+          (λs e m. some ((λq. s (integer_from_negated_natural q) (integer_from_natural q))
+                         (_float_magnitude up offset bounded s e m)))
+          (λs. none)
+          none)
+
+float_to_integer_nearest         = _float_to_integer _float_nearest_even
+float_to_integer_toward_zero     = _float_to_integer _float_toward_zero
+float_to_integer_toward_negative = _float_to_integer _float_toward_negative
+float_to_integer_toward_positive = _float_to_integer _float_toward_positive
+
+-- x rounded to an integer in the direction up, as a number of its format:
+-- a number at or above the exponent of the unit is one already, and one
+-- below it is its magnitude cut and made a number again, the zero of its
+-- sign if nothing is left.
+_float_to_integral = λup format. _float_constants format
+  (λbp emax emax1 offset lead top half walker dropper bounded.
+    (λsum x. x _float_zero
+       (λs e m. integer_difference offset e x
+          (λd. (λq. binary_is_zero q (_float_zero s) (sum s q offset)) (_float_cut up bounded s m d))
+          (λd. x))
+       _float_infinite
+       float_nan)
+    (_float_sum walker (_float_kept_integer top half emax)))
+
+float_to_integral_nearest         = _float_to_integral _float_nearest_even
+float_to_integral_toward_zero     = _float_to_integral _float_toward_zero
+float_to_integral_toward_negative = _float_to_integral _float_toward_negative
+float_to_integral_toward_positive = _float_to_integral _float_toward_positive
+
+-- The integer nearest x, a tie to the even one, held to the width b: from
+-- −2^(b−1) to 2^(b−1) − 1, an infinity to the end of its sign and the NaN
+-- to zero, as a saturating conversion does; a width of zero is taken as
+-- one. A normal number whose exponent is at least offset − p + b, limit,
+-- has a magnitude of at least 2^(b−1) and is held without being rounded;
+-- any other is rounded and then held, which only 2^(b−1) itself may need.
+float_to_integer_saturated = λformat. _float_constants format
+  (λbp emax emax1 offset lead top half walker dropper bounded.
+    λwidth. (λB. (λBm1 limit. (λleast most.
+        λx. x (λs. integer_zero)
+              (λs e m. (binary_is_zero e false (binary_less_or_equal limit e))
+                         (s least most)
+                         ((λq. s (binary_less B q least (integer_from_negated_natural q))
+                                 (binary_less Bm1 q most (integer_from_natural q)))
+                          (_float_magnitude _float_nearest_even offset bounded s e m)))
+              (λs. s least most)
+              integer_zero)
+        (integer_from_negated_natural B) (integer_from_natural Bm1))
+      (binary_predecessor B)
+      (binary_subtract (binary_add offset (binary_successor (binary_from_church (church_predecessor width)))) bp))
+    (binary_shift_left binary_one (church_predecessor width)))
+
+-- Conversions between formats (IEEE 754 clause 5.4.2, convertFormat).
+
+-- x of narrow as a number of format, which has at least its precision and
+-- its exponent width: exact. A normal significand of narrow is shifted up
+-- to the precision of format, at an exponent moved by the difference of
+-- the two formats' leads, 2^(w−1) − 2; a significand at the exponent zero,
+-- which may be normal in format, is made a number of format in the
+-- general way, at the exponent offset − offset of narrow of its unit.
+float_widen = λnarrow format. _float_constants narrow
+  (λbq emaxq emaxq1 offsetq leadq topq halfq walkerq dropperq boundedq.
+    _float_constants format
+      (λbp emax emax1 offset lead top half walker dropper bounded.
+        (λround raise shift E x.
+            x _float_zero
+              (λs e m. binary_is_zero e (round s m E) (_float_finite s (raise e) (shift m)))
+              _float_infinite
+              float_nan)
+          (_float_round bp emax top half)
+          ((λdelta. binary_is_zero delta (λe. e) (λe. binary_add e delta)) (binary_subtract lead leadq))
+          ((λc m. c _float_zero_bit m) (binary_to_church (binary_subtract bp bq)))
+          (integer_difference offset offsetq)))
+
+-- x of source as a number of target, rounded to the nearest, a tie to the
+-- even significand, past the largest number to an infinity and among the
+-- subnormals gradually, as the arithmetic rounds. Which way is worked out
+-- from the two formats once: a target that holds the source widens; one of
+-- fewer bits of precision and no more of exponent narrows, a normal number
+-- that stays normal by dropping bits below the target's precision, the
+-- last of them the round bit; and any other number, and every number
+-- between two formats of which neither holds the other, is rounded in the
+-- general way at the exponent of its unit in the target, e + offset of
+-- target − offset of source.
+float_convert = λsource target. _float_constants source
+  (λbq emaxq emaxq1 offsetq leadq topq halfq walkerq dropperq boundedq.
+    _float_constants target
+      (λbp emax emax1 offset lead top half walker dropper bounded.
+        (λround E. (λgeneral.
+            binary_less_or_equal bq bp
+              (binary_less_or_equal leadq lead (float_widen source target) general)
+              (binary_less_or_equal lead leadq
+                 ((λdrop kept lower x.
+                     x _float_zero
+                       (λs e m. (λslow. binary_is_zero e slow (lower e slow (λf.
+                                   drop m (λrest t. rest float_nan (λq. kept s q f false t) (λq. kept s q f true t)))))
+                                (round s m (integer_add (integer_from_natural e) E)))
+                       _float_infinite
+                       float_nan)
+                  (_float_dropper (church_predecessor (binary_to_church (binary_subtract bq bp))))
+                  (_float_kept_integer top half emax)
+                  ((λdelta. binary_is_zero delta (λe slow at. at e)
+                              (λe slow at. integer_difference e delta (at binary_zero) at (λd. slow)))
+                   (binary_subtract leadq lead)))
+                 general))
+          (λx. x _float_zero (λs e m. round s m (integer_add (integer_from_natural e) E)) _float_infinite float_nan))
+        (_float_round bp emax top half)
+        (integer_difference offset offsetq)))

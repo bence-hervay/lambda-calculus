@@ -51,6 +51,7 @@
 
 pub mod exponential;
 pub mod network;
+mod rounding;
 pub mod specification;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -61,7 +62,8 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
-use super::{DoesNotFit, Natural};
+pub use self::rounding::RoundingDirection;
+use super::{DoesNotFit, Integer, Natural};
 
 /// A number of the IEEE 754 binary format of precision `P` and exponent
 /// width `W`, held as its bit pattern: the sign bit on top, `W` bits of
@@ -479,6 +481,70 @@ impl<const P: usize, const W: usize> Floating<P, W> {
         left.iter()
             .zip(right)
             .fold(Self::ZERO, |sum, (&first, &second)| sum.add_product(first, second))
+    }
+
+    /// The number of an integer, rounded to the nearest, a tie to the even
+    /// significand, and past the largest number to an infinity (IEEE 754
+    /// `convertFromInt`): exact where the integer has at most `P`
+    /// significant bits. Zero is +0.
+    #[must_use]
+    pub fn from_integer(integer: &Integer) -> Self {
+        specification::from_integer(integer)
+    }
+
+    /// The integer this number rounds to in `direction` (IEEE 754
+    /// `convertToInteger`), of any size; `None` for the NaN and the
+    /// infinities, for which the standard signals the invalid operation.
+    #[must_use]
+    pub fn to_integer(self, direction: RoundingDirection) -> Option<Integer> {
+        specification::to_integer(self, direction)
+    }
+
+    /// The integer nearest this number, a tie to the even one, held to
+    /// the `width` bits of two's complement, from `−2^(width−1)` to
+    /// `2^(width−1) − 1`: an infinity goes to the end of its sign, and the
+    /// NaN to zero, as a saturating conversion does. A width of zero,
+    /// which holds no integer, is taken as one.
+    #[must_use]
+    pub fn to_integer_saturated(self, width: u64) -> Integer {
+        let half = Natural::one() << width.saturating_sub(1);
+        let least = Integer::from_sign_and_magnitude(true, half.clone());
+        let most = Integer::from(half.predecessor());
+        match (self.parts(), self.to_integer(RoundingDirection::NearestEven)) {
+            (FloatParts::Infinite { negative: true }, _) => least,
+            (FloatParts::Infinite { negative: false }, _) => most,
+            (_, None) => Integer::zero(),
+            (_, Some(integer)) if integer.is_negative() => {
+                if integer.magnitude() > half {
+                    least
+                } else {
+                    integer
+                }
+            }
+            (_, Some(integer)) => {
+                if integer > most {
+                    most
+                } else {
+                    integer
+                }
+            }
+        }
+    }
+
+    /// This number rounded to an integer in `direction`, as a number of the
+    /// format (IEEE 754 `roundToIntegral`): a zero result keeps the sign of
+    /// the number, and the NaN and the infinities stay as they are.
+    #[must_use]
+    pub fn round_to_integral(self, direction: RoundingDirection) -> Self {
+        specification::round_to_integral(self, direction)
+    }
+
+    /// This number in the format of precision `Q` and exponent width `V`,
+    /// rounded to the nearest, a tie to the even significand, if it has no
+    /// exact counterpart there (IEEE 754 `convertFormat`).
+    #[must_use]
+    pub fn convert<const Q: usize, const V: usize>(self) -> Floating<Q, V> {
+        specification::convert(self)
     }
 
     /// The number as a binary64 number, rounded if it does not fit; exact

@@ -2,14 +2,14 @@
 //!
 //! [`formats`] has the formats and the constructors of a number,
 //! [`arithmetic`] sums, differences, products, quotients, square roots and
-//! scalings by powers of two, [`conversions`] bit patterns, [`comparison`]
-//! comparisons and the smaller and the larger of two, [`linear`] dot
-//! products and products of matrices with vectors, [`elementary`] the
-//! exponential, [`network`] the pieces of a Llama layer in the order of
-//! its float pass. [`components`] makes these terms components of
-//! [`evaluation`](crate::evaluation), from a scalar operation through a
-//! row and a vector to a head of attention. Every name starts with
-//! `float` (`float_add`), but for the format `bfloat16`.
+//! scalings by powers of two, [`conversions`] bit patterns, integers and
+//! other formats, [`comparison`] comparisons and the smaller and the
+//! larger of two, [`linear`] dot products and products of matrices with
+//! vectors, [`elementary`] the exponential, [`network`] the pieces of a
+//! Llama layer in the order of its float pass. [`components`] makes these
+//! terms components of [`evaluation`](crate::evaluation), from a scalar
+//! operation through a row and a vector to a head of attention. Every name
+//! starts with `float` (`float_add`), but for the format `bfloat16`.
 //!
 //! # A float as a term
 //!
@@ -60,8 +60,17 @@
 //! taking its absolute value leaves it as it is, where the standard's
 //! bit-level negate would flip the sign of its pattern.
 //!
+//! An integer has no NaN and no infinity, so a conversion of a float to
+//! an integer (`float_to_integer_nearest` and the others) gives an
+//! optional integer, none where the standard signals the invalid
+//! operation; the saturating conversion of a quantisation takes the NaN
+//! to zero and an infinity to the end of its sign instead.
+//!
 //! Every operation rounds to the nearest, a tie to the even significand
-//! (IEEE 754 clause 4.3.1), and raises no flags. Another rounding
+//! (IEEE 754 clause 4.3.1), and raises no flags. The conversions to
+//! integers and to integral numbers are the exception the standard makes:
+//! each of the four directions of clause 4.3 is a definition of its own,
+//! as the standard has them. Another rounding
 //! direction would be a parameter beside the format, read where the kept
 //! bits are rounded (`_float_kept`): up or not from the round bit, the
 //! bits below it and the sign, and to infinity or the largest number on
@@ -91,8 +100,10 @@
 //! # References
 //!
 //! IEEE Std 754-2019, *IEEE Standard for Floating-Point Arithmetic*:
-//! clause 3.4 for the bit patterns, 4.3.1 for rounding to the nearest,
-//! 5.4.1 for the arithmetic operations and 6.2 for NaNs. Rounding with a
+//! clause 3.4 for the bit patterns, 4.3 for the rounding directions and
+//! 4.3.1 for rounding to the nearest, 5.3.1 for roundToIntegral, 5.4.1 for
+//! the arithmetic operations and convertFromInt, 5.4.2 for convertFormat,
+//! 5.8 for convertToInteger and 6.2 for NaNs. Rounding with a
 //! round bit and a sticky bit as in J.-M. Muller et al., *Handbook of
 //! Floating-Point Arithmetic*, 2nd ed., Birkhäuser 2018, chapter 7.
 
@@ -115,7 +126,7 @@ crate::component_family! {
         formats: formats::FloatFormats,
         /// Sums, differences and products.
         arithmetic: arithmetic::FloatArithmetic,
-        /// Bit patterns.
+        /// Bit patterns, integers and other formats.
         conversions: conversions::FloatConversions,
         /// Comparisons, the smaller and the larger.
         comparison: comparison::FloatComparisons,
