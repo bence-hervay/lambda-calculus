@@ -22,4 +22,4 @@ pub use lambda_diagram::{Dimensions, Extent, Layouter, Picture, PictureFormat, R
 
 pub use self::arguments::PictureArguments;
 pub use self::file_name::format_of_path;
-pub use self::frame::FrameArguments;
+pub use self::frame::{FrameArguments, with_frame};

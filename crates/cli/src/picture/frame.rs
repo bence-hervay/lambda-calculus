@@ -1,14 +1,18 @@
 //! The options of a picture drawn into a frame of a chosen size.
 
+use std::num::NonZeroU32;
+
 use clap::Args;
 use lambda_diagram::{
-    Dimensions, Framing, Height, PictureFormat, Rendering, Rounding, ScaleRatio, Width,
+    Bands, Dimensions, Frame, Framing, Height, PictureFormat, Rendering, Rounding, ScaleRatio,
+    Width,
 };
 
 use super::arguments::given;
 use crate::choice::choice;
 use crate::error::Error;
 use crate::help::with_default_among;
+use crate::report::{Record, Value};
 
 /// How a picture is drawn into a frame: its size, or the scale at which
 /// the picture is reduced, and how the share of a pixel of the frame that
@@ -32,6 +36,22 @@ pub struct FrameArguments {
     /// Fill the whole frame, the width and the height each reduced on its own
     #[arg(long, requires = "frame")]
     pub stretch: bool,
+
+    /// Stack the picture in bands, like lines of text: as many as fill the frame, or COUNT
+    #[arg(
+        long,
+        value_name = "COUNT",
+        num_args = 0..=1,
+        require_equals = true,
+        value_parser = parse_bands,
+        requires = "frame",
+        conflicts_with = "stretch"
+    )]
+    pub bands: Option<Option<NonZeroU32>>,
+
+    /// The empty rows of the frame between two bands [default: 2]
+    #[arg(long, value_name = "ROWS", requires = "bands")]
+    pub band_gap: Option<u32>,
 
     /// Draw the picture in greys at this scale, such as 1/8, into a frame just large enough
     #[arg(long, value_name = "RATIO", value_parser = parse_ratio, conflicts_with = "scale")]
@@ -69,6 +89,35 @@ fn parse_frame(text: &str) -> Result<Dimensions, String> {
     }
 }
 
+/// The empty rows between two bands unless `--band-gap` says otherwise.
+pub const DEFAULT_BAND_GAP: u32 = 2;
+
+/// Reads a number of bands: a whole number of at least one.
+fn parse_bands(text: &str) -> Result<NonZeroU32, String> {
+    let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    digits.then(|| text.parse().ok()).flatten().ok_or_else(|| {
+        format!("{text:?} is not a number of bands: expected a whole number from 1 to {}", u32::MAX)
+    })
+}
+
+/// `record` with what a report says of `frame`: the scale of the picture
+/// in it, one for both axes or one for each, and how many bands and how
+/// wide, if the picture is cut into bands.
+#[must_use]
+pub fn with_frame(record: Record, frame: Frame) -> Record {
+    let scale = match frame.horizontal == frame.vertical {
+        true => frame.horizontal.to_string(),
+        false => format!("{} × {}", frame.horizontal, frame.vertical),
+    };
+    let record = record.with("scale", Value::text(scale));
+    match frame.bands == Bands::ONE {
+        true => record,
+        false => record
+            .with("bands", Value::Count(u64::from(frame.bands.count.get())))
+            .with("band_width", Value::Count(frame.bands.width.get())),
+    }
+}
+
 /// Reads a scale: `3`, `1/8` or `3/2`.
 fn parse_ratio(text: &str) -> Result<ScaleRatio, String> {
     text.parse().map_err(|_| {
@@ -84,11 +133,18 @@ impl FrameArguments {
     /// The framing these options ask for, if they ask for one.
     #[must_use]
     pub const fn framing(&self) -> Option<Framing> {
-        match (self.frame, self.stretch, self.ratio) {
-            (Some(frame), false, _) => Some(Framing::Fit(frame)),
-            (Some(frame), true, _) => Some(Framing::Stretch(frame)),
-            (None, _, Some(ratio)) => Some(Framing::Scaled(ratio)),
-            (None, _, None) => None,
+        let gap = match self.band_gap {
+            Some(rows) => rows,
+            None => DEFAULT_BAND_GAP,
+        };
+        match (self.frame, self.stretch, self.bands, self.ratio) {
+            (Some(frame), _, Some(count), _) => {
+                Some(Framing::Bands { frame, count, gap: Height::new(gap) })
+            }
+            (Some(frame), false, None, _) => Some(Framing::Fit(frame)),
+            (Some(frame), true, None, _) => Some(Framing::Stretch(frame)),
+            (None, _, _, Some(ratio)) => Some(Framing::Scaled(ratio)),
+            (None, _, _, None) => None,
         }
     }
 
@@ -168,16 +224,43 @@ mod tests {
     }
 
     #[test]
+    fn a_number_of_bands_is_a_whole_number_of_at_least_one() {
+        assert_eq!(parse_bands("1"), Ok(NonZeroU32::MIN));
+        assert_eq!(parse_bands("4294967295"), Ok(NonZeroU32::MAX));
+        for given in ["", "0", "-1", "2.5", "+3", " 4", "4294967296", "many"] {
+            assert_eq!(
+                parse_bands(given),
+                Err(format!(
+                    "{given:?} is not a number of bands: expected a whole number from 1 to \
+                     4294967295"
+                ))
+            );
+        }
+    }
+
+    #[test]
     fn the_options_ask_for_one_framing_or_none() {
         let frame = size(640, 360);
         let half = ScaleRatio::new(1, 2).unwrap();
         let framing = |frame, stretch, ratio| {
-            FrameArguments { frame, stretch, ratio, rounding: None }.framing()
+            FrameArguments { frame, stretch, ratio, ..FrameArguments::default() }.framing()
         };
         assert_eq!(framing(None, false, None), None);
         assert_eq!(framing(Some(frame), false, None), Some(Framing::Fit(frame)));
         assert_eq!(framing(Some(frame), true, None), Some(Framing::Stretch(frame)));
         assert_eq!(framing(None, false, Some(half)), Some(Framing::Scaled(half)));
+        let bands = |count, band_gap| {
+            let frame = Some(frame);
+            FrameArguments { frame, bands: Some(count), band_gap, ..FrameArguments::default() }
+                .framing()
+        };
+        let gap = |rows| Height::new(rows);
+        assert_eq!(
+            bands(None, None),
+            Some(Framing::Bands { frame, count: None, gap: gap(DEFAULT_BAND_GAP) })
+        );
+        let four = NonZeroU32::new(4);
+        assert_eq!(bands(four, Some(0)), Some(Framing::Bands { frame, count: four, gap: gap(0) }));
     }
 
     #[test]

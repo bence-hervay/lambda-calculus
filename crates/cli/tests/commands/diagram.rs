@@ -345,11 +345,8 @@ fn the_options_of_a_frame_are_refused_where_they_mean_nothing() {
         "error: --rounding is for a picture drawn into a frame, and the format png is not: \
          add --frame or --ratio, with a format of pgm, plain-pgm, png\n"
     );
-    for options in [["--frame", "8x8"], ["--ratio", "1/2"], ["--rounding", "nearest"]] {
-        let arguments: Vec<&str> =
-            ["diagram", "--extent"].into_iter().chain(options).chain([TWO]).collect();
-        assert!(usage_error(&arguments).contains("cannot be used with"), "{options:?}");
-    }
+    let extent = ["diagram", "--extent", "--rounding", "nearest", TWO];
+    assert!(usage_error(&extent).contains("cannot be used with"), "{extent:?}");
     let refused = refusal(&[
         "diagram",
         "--format",
@@ -364,5 +361,82 @@ fn the_options_of_a_frame_are_refused_where_they_mean_nothing() {
         refused,
         "error: a frame of 100 × 100 pixels, 10000 in all, was asked for, more than the limit \
          of 9999; --pixel-limit sets the limit\n"
+    );
+}
+
+/// A balanced tree of 256 applications of the identity: a picture about
+/// fifty times wider than high.
+fn wide() -> String {
+    let mut term = "(λx. x)".to_owned();
+    for _ in 0..8 {
+        term = format!("({term}) ({term})");
+    }
+    term
+}
+
+/// The number a JSON report gives for `key`.
+fn number(report: &str, key: &str) -> u64 {
+    let line = report.lines().find(|line| line.contains(&format!("\"{key}\""))).expect(key);
+    line.trim().trim_end_matches(',').rsplit(' ').next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn the_extent_with_a_frame_says_the_frame_the_scale_and_the_bands() {
+    // Two is 11 × 9: fitted into 22 × 9 at its own size.
+    assert_eq!(
+        output(&["diagram", "--extent", "--frame", "22x9", TWO]),
+        "width         11\nheight        9\nsegments      9\nframe width   22\n\
+         frame height  9\nscale         1\n"
+    );
+    let stretched = output(&["diagram", "--extent", "--frame", "4x3", "--stretch", TWO]);
+    assert!(stretched.ends_with("scale         4/11 × 1/3\n"), "{stretched}");
+    let reduced = output(&["diagram", "--extent", "--ratio", "1/3", TWO]);
+    assert!(reduced.contains("frame width   4\nframe height  3\nscale         1/3\n"), "{reduced}");
+    // A wide picture in bands: they cover its columns and fit the frame.
+    let wide = wide();
+    let report = output(&["diagram", "--extent", "--json", "--frame", "64x48", "--bands", &wide]);
+    let (width, bands) = (number(&report, "width"), number(&report, "bands"));
+    let band_width = number(&report, "band_width");
+    assert!(bands > 1, "{report}");
+    assert!(bands * band_width >= width && (bands - 1) * band_width < width, "{report}");
+    assert_eq!((number(&report, "frame_width"), number(&report, "frame_height")), (64, 48));
+    // So many bands as asked for.
+    let four = output(&["diagram", "--extent", "--json", "--frame", "64x48", "--bands=4", &wide]);
+    assert_eq!(number(&four, "bands"), 4, "{four}");
+}
+
+#[test]
+fn a_picture_in_bands_fills_its_frame_line_by_line() {
+    let wide = wide();
+    let arguments = ["diagram", "--format", "plain-pgm", "--frame", "64x48", "--bands=4"];
+    let framed =
+        output(&arguments.into_iter().chain(["--band-gap", "3", &wide]).collect::<Vec<_>>());
+    assert!(framed.starts_with("P2\n64 48\n255\n"), "{framed}");
+    let greys: Vec<u32> =
+        framed.split_whitespace().skip(4).map(|grey| grey.parse().unwrap()).collect();
+    // Four runs of rows with something lit, three or more empty rows
+    // between two.
+    let lit: Vec<bool> = greys.chunks(64).map(|row| row.iter().any(|&grey| grey > 0)).collect();
+    let runs = lit.windows(2).filter(|pair| pair[1] && !pair[0]).count() + usize::from(lit[0]);
+    assert_eq!(runs, 4, "{lit:?}");
+    // The term after --bands is the term, not a count.
+    let blocks = output(&["diagram", "--format", "plain-pgm", "--frame", "4x3", "--bands", TWO]);
+    assert!(blocks.starts_with("P2\n4 3\n255\n"), "{blocks}");
+}
+
+#[test]
+fn the_options_of_bands_are_refused_where_they_mean_nothing() {
+    let message = usage_error(&["diagram", "--format", "png", "--bands", TWO]);
+    assert!(message.contains("--frame <WIDTHxHEIGHT>"), "{message}");
+    let message = usage_error(&["diagram", "--frame", "8x8", "--bands", "--stretch", TWO]);
+    assert!(message.contains("cannot be used with"), "{message}");
+    let message = usage_error(&["diagram", "--frame", "8x8", "--band-gap", "1", TWO]);
+    assert!(message.contains("--bands"), "{message}");
+    let message = usage_error(&["diagram", "--frame", "8x8", "--bands=0", TWO]);
+    assert!(message.contains("\"0\" is not a number of bands"), "{message}");
+    assert_eq!(
+        refusal(&["diagram", "--format", "pgm", "--frame", "8x8", "--bands=4", TWO]),
+        "error: 4 bands were asked for in a frame of 8 × 8 pixels, and it holds at most 3: \
+         one row each and 2 between two\n"
     );
 }

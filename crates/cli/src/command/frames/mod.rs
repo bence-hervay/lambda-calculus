@@ -14,6 +14,7 @@ use crate::help::{with_default, wrap};
 use crate::limit::Limit;
 use crate::picture::{
     Dimensions, FrameArguments, Layouter, Picture, PictureArguments, PictureFormat, Rendering,
+    with_frame,
 };
 use crate::report::{JsonWriter, Record, Value};
 use crate::status::ExitStatus;
@@ -53,10 +54,12 @@ pub fn description() -> String {
          A frame is as large as its diagram. --same-size draws every frame in the top \
          left corner of a canvas large enough for the largest, which is what a program \
          that joins the frames into an animation expects.\n\n\
-         --frame draws each picture into a frame of a chosen size, in greys. With \
-         --same-size the scale is that of the largest picture, fixed for the whole run so \
-         that the frames neither zoom nor jump; without, each picture fills the frame at \
-         a scale of its own. Either way the run ends before the first frame is written.\n\n\
+         --frame draws each picture into a frame of a chosen size, in greys; --bands cuts \
+         it into bands stacked like lines of text, which suits the pictures of a long run: \
+         they are far wider than high. With --same-size the scale is that of the largest \
+         picture, and the bands its bands, fixed for the whole run so that the frames \
+         neither zoom nor jump; without, each picture fills the frame at a scale of its \
+         own. Either way the run ends before the first frame is written.\n\n\
          The fuel bounds the number of files. A run that uses it up has drawn every \
          frame it reached and exits with status 3. If a frame cannot be drawn or \
          written, the frames before it stay where they are.",
@@ -245,13 +248,10 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
         .with("outcome", Value::text(run.ending.name()))
         .with("width", Value::Count(u64::from(largest.width.get())))
         .with("height", Value::Count(u64::from(largest.height.get())));
-    // A scale fixed for the whole run is one fact about it.
+    // A scale fixed for the whole run is one fact about it, and so are
+    // the bands.
     if let Some(frame) = canvas.as_ref().and_then(Picture::frame) {
-        let scale = match frame.horizontal == frame.vertical {
-            true => frame.horizontal.to_string(),
-            false => format!("{} × {}", frame.horizontal, frame.vertical),
-        };
-        report.push("scale", Value::text(scale));
+        report = with_frame(report, frame);
     }
     if arguments.json {
         report.write_json(&mut JsonWriter::new(&mut *streams.output))?;

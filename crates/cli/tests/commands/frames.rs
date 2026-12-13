@@ -479,6 +479,37 @@ fn every_picture_is_drawn_into_a_frame_of_the_size_asked_for() {
 }
 
 #[test]
+fn frames_in_bands_keep_their_bands_for_the_whole_run() {
+    let scratch = Scratch::new("frames-bands");
+    let fixed = scratch.path("fixed");
+    let arguments = ["--format", "plain-pgm", "--frame", "64x48", "--bands=3"];
+    let with = |directory: &str, more: &[&str]| -> Vec<String> {
+        ["frames", "-d", directory]
+            .iter()
+            .chain(&arguments)
+            .chain(more)
+            .chain(&[TWO_TWO])
+            .map(|argument| (*argument).to_owned())
+            .collect()
+    };
+    let run =
+        |arguments: Vec<String>| output(&arguments.iter().map(String::as_str).collect::<Vec<_>>());
+    let report = run(with(&fixed, &["--same-size"]));
+    assert!(report.contains("bands       3\n"), "{report}");
+    assert!(report.contains("band width  "), "{report}");
+    for file in scratch.files("fixed") {
+        let (width, height, greys) = plain_pgm(&scratch.read(&format!("fixed/{file}")));
+        assert_eq!((width, height), (64, 48), "{file}");
+        assert!(greys.iter().any(|&grey| grey > 0), "{file}");
+    }
+    // Without --same-size each picture is cut on its own: the run has no
+    // bands to report.
+    let own = scratch.path("own");
+    let report = run(with(&own, &[]));
+    assert!(!report.lines().any(|line| line.starts_with("band")), "{report}");
+}
+
+#[test]
 fn frames_of_the_same_size_keep_one_scale_for_the_whole_run() {
     let scratch = Scratch::new("frames-fixed-scale");
     let fixed = scratch.path("fixed");

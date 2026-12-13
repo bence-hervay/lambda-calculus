@@ -7,7 +7,7 @@ use lambda_term::{TermId, TermStore};
 
 use crate::error::Error;
 use crate::help::wrap;
-use crate::picture::{Extent, FrameArguments, Layouter, PictureArguments, Rendering};
+use crate::picture::{Extent, FrameArguments, Layouter, PictureArguments, Rendering, with_frame};
 use crate::report::{JsonWriter, Record, Value};
 use crate::status::ExitStatus;
 use crate::stream::{Destination, Streams};
@@ -27,10 +27,13 @@ pub fn description() -> String {
          pixels for a picture made of lines.\n\n\
          --frame fits the picture into a frame of a chosen size, in greys, as PNG or PGM: \
          every pixel is as light as the share of it that lines cover, so a diagram far \
-         larger than a screen is seen whole.\n\n\
+         larger than a screen is seen whole. --bands cuts a picture far wider than high \
+         into bands stacked like lines of text, all at one scale, so that it fills the \
+         frame.\n\n\
          A term is stored as a graph, and its diagram can be far larger than the term \
          that was typed. --extent says how large it is without drawing it, at a cost \
-         that does not depend on the answer.",
+         that does not depend on the answer; with --frame or --ratio, also the scale it \
+         would be drawn at, and its bands.",
     )
 }
 
@@ -60,7 +63,7 @@ pub struct Arguments {
     #[arg(short, long, value_name = "PATH", help_heading = "Output")]
     pub output: Option<PathBuf>,
 
-    /// Draw nothing: report the width, the height and the number of segments of the diagram
+    /// Draw nothing: report how large the diagram is, and the frame and scale it would get
     #[arg(
         long,
         conflicts_with_all = [
@@ -71,9 +74,6 @@ pub struct Arguments {
             "compression",
             "pixel_limit",
             "segment_limit",
-            "frame",
-            "stretch",
-            "ratio",
             "rounding",
         ],
         help_heading = "Output"
@@ -95,7 +95,16 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
     let mut layouter = Layouter::new(arguments.picture.style);
     if arguments.extent {
         let loaded = arguments.input.load(streams.input)?;
-        let record = extent_record(layouter.extent(&loaded.workspace.store, loaded.term));
+        let (store, term) = (&loaded.workspace.store, loaded.term);
+        let mut record = extent_record(layouter.extent(store, term));
+        if let Some(framing) = arguments.frame.framing() {
+            let frame = layouter.frame_for(store, term, framing)?;
+            let size = frame.dimensions;
+            record = record
+                .with("frame_width", Value::Count(u64::from(size.width.get())))
+                .with("frame_height", Value::Count(u64::from(size.height.get())));
+            record = with_frame(record, frame);
+        }
         if arguments.json {
             record.write_json(&mut JsonWriter::new(&mut *streams.output))?;
         } else {
