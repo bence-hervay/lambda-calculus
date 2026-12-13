@@ -351,3 +351,26 @@ fn a_float_run_is_journaled_and_every_application_unpacks_to_its_result() {
     }
     assert_eq!(seen.len(), 6, "{seen:?}");
 }
+
+#[test]
+fn a_session_compacted_at_every_reduction_runs_as_one_never_compacted_and_holds_less() {
+    let weights = weights();
+    let policy =
+        || -> ComponentPolicy { "native,model_llama_residual=compare".parse().expect("a policy") };
+    let run = |compaction| {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let options = RunOptions { compaction, ..RunOptions::DEFAULT };
+        let forward = ModelForward::new(&weights);
+        let mut runner = Runner::new(&mut library, forward, None, policy(), options);
+        let logits: Vec<Vec<Integer>> = [3, 1, 4]
+            .iter()
+            .map(|&token| runner.step(TokenId::new(token)).expect("a step"))
+            .collect();
+        (logits, runner.session_metrics().beta_steps, runner.session_size().nodes)
+    };
+    let (never, never_steps, never_nodes) = run(lambda_reduce::CompactionPolicy::NEVER);
+    let (always, always_steps, always_nodes) = run(lambda_reduce::CompactionPolicy::STRESS);
+    assert_eq!(always, never);
+    assert_eq!(always_steps, never_steps);
+    assert!(always_nodes < never_nodes, "{always_nodes} against {never_nodes}");
+}

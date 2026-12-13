@@ -12,7 +12,7 @@ use lambda_library::components::text::token::{self, HeldVocabulary, TooManyNodes
 use lambda_library::evaluation::{Evaluator, HeldName, Policy, Staged, StagedError};
 use lambda_library::number::Natural;
 use lambda_library::{Integer, Library};
-use lambda_reduce::{Fuel, MachineMetrics};
+use lambda_reduce::{CompactionPolicy, Fuel, MachineMetrics, SessionSize};
 use lambda_syntax::blc::BitLimit;
 use lambda_term::NodeLimit;
 
@@ -99,11 +99,20 @@ pub struct RunOptions {
     pub fuel: Fuel,
     /// The longest value the journal keeps, in bits.
     pub value_limit: BitLimit,
+    /// When the run's session takes back what no root still reaches: what
+    /// was entered for one application or one step, a row of a constant
+    /// entered for each application among them.
+    pub compaction: CompactionPolicy,
 }
 
 impl RunOptions {
-    /// No limit on a reduction but memory, and values of up to 2²⁹ bits.
-    pub const DEFAULT: Self = Self { fuel: Fuel::UNLIMITED, value_limit: BitLimit::DEFAULT };
+    /// No limit on a reduction but memory, values of up to 2²⁹ bits, and
+    /// the session compacted by the machine's default policy.
+    pub const DEFAULT: Self = Self {
+        fuel: Fuel::UNLIMITED,
+        value_limit: BitLimit::DEFAULT,
+        compaction: CompactionPolicy::DEFAULT,
+    };
 }
 
 impl Default for RunOptions {
@@ -311,7 +320,8 @@ impl<'l, P: Policy, F: Pass> Runner<'l, P, F> {
     ) -> Self {
         let observers = Both { first: Journal::new(options.value_limit), second: Ledger::new() };
         Self {
-            staged: Staged::with_observer(library, policy, observers, options.fuel),
+            staged: Staged::with_observer(library, policy, observers, options.fuel)
+                .compacting(options.compaction),
             pass,
             tokenizer,
             failed: None,
@@ -332,6 +342,12 @@ impl<'l, P: Policy, F: Pass> Runner<'l, P, F> {
     #[must_use]
     pub fn session_metrics(&self) -> &MachineMetrics {
         self.staged.session_metrics()
+    }
+
+    /// What the run's session holds now.
+    #[must_use]
+    pub fn session_size(&self) -> SessionSize {
+        self.staged.session_size()
     }
 
     /// The journal so far.
