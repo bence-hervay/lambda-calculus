@@ -89,6 +89,7 @@ mod options;
 mod read_back_limit;
 mod reindex;
 mod run;
+mod session;
 #[cfg(test)]
 mod tests;
 
@@ -109,6 +110,7 @@ pub use self::node_limit::{DEFAULT_NODE_LIMIT, TooManyNodes};
 pub use self::options::{CollectionPolicy, MachineOptions};
 pub use self::read_back_limit::ReadBackLimit;
 use self::reindex::Reindexer;
+pub use self::session::{RootId, Session, SessionError};
 use crate::error::Error;
 use crate::fuel::Fuel;
 use crate::reduction::{Outcome, Reducer, Reduction};
@@ -153,6 +155,9 @@ pub struct Machine {
     created_globals: Vec<GlobalId>,
     /// What the collector's tracing of globals keeps between collections.
     tracing: Tracing,
+    /// The thunks a [`Session`] holds on to between its runs, by root, and
+    /// `None` for a root released; none in a machine of one term.
+    roots: Vec<Option<ThunkId>>,
     /// The free variables of the code, as far as collections have needed
     /// them.
     free_variables: FreeVariableTable,
@@ -205,13 +210,22 @@ impl Machine {
         options: MachineOptions,
         capacity: Capacity,
     ) -> Result<Self, MachineError> {
-        let mut machine = Self {
+        let mut machine = Self::blank(store, options, capacity);
+        machine.load(store, term)?;
+        Ok(machine)
+    }
+
+    /// A machine with no term, for `store`: the program is empty, and so are
+    /// the heap and the stack.
+    fn blank(store: &TermStore, options: MachineOptions, capacity: Capacity) -> Self {
+        Self {
             store: store.identity(),
             code: Code::default(),
             compiler: Compiler::default(),
             heap: Heap::new(),
             stack: Vec::new(),
-            // Set by `load`, like everything that is about the term.
+            // Set by `load`, like everything that is about the term, or
+            // by a session for each run.
             control: Control::Evaluate {
                 code: CodeId::from_raw(0),
                 environment: Environment::EMPTY,
@@ -221,17 +235,16 @@ impl Machine {
             globals: Vec::new(),
             created_globals: Vec::new(),
             tracing: Tracing::default(),
+            roots: Vec::new(),
             free_variables: FreeVariableTable::default(),
             reindexer: Reindexer::default(),
             decoder: Decoder::default(),
             sharing: Sharing::default(),
             options,
             capacity,
-            collection_threshold: 0,
+            collection_threshold: options.collection.next_threshold(0),
             metrics: MachineMetrics::default(),
-        };
-        machine.load(store, term)?;
-        Ok(machine)
+        }
     }
 
     /// Loads `term`, of `store`, in place of what the machine held, and
@@ -283,6 +296,7 @@ impl Machine {
             globals,
             created_globals,
             tracing,
+            roots,
             free_variables,
             reindexer,
             // Start over at every decoding.
@@ -316,6 +330,7 @@ impl Machine {
         }
         globals.resize(code.global_count(), None);
         created_globals.clear();
+        roots.clear();
         reindexer.forget();
         *collection_threshold = self.options.collection.next_threshold(0);
         *metrics = MachineMetrics::default();

@@ -46,7 +46,11 @@ one, a call-by-need machine that shares the work on every argument and reads
 its state back as a term, in two forms: the reduct, the state written out by
 substitution, a term the start reduces to; and the shared form, in proportion
 to the state, which keeps the machine's sharing as redexes and gives the
-reduct once exactly those are contracted.
+reduct once exactly those are contracted. A `Normalizer` keeps one machine
+and the program of every term of a store from run to run; a `Session` keeps
+terms too, its roots, entered or applied to each other and normalised one at
+a time, each run sharing what the runs before it forced, at the beta-steps of
+the chain of bindings it stands for, less one a binding.
 
 ```console
 $ lambda reduce --engine stepper --trace '(λx. x x) ((λy. y) (λz. z))'

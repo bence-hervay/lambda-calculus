@@ -479,6 +479,10 @@ impl Machine {
                 Frame::Abstraction | Frame::SpineFunction(_) => {}
             }
         }
+        // What a session holds on to between its runs.
+        for root in self.roots.iter_mut().flatten() {
+            collection.thunk(root);
+        }
         let mut tracer = GlobalTracer::new(
             &self.code,
             &mut self.globals,

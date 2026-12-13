@@ -23,6 +23,7 @@ mod reach;
 mod read_back;
 mod reducts;
 mod results;
+mod session;
 mod shared_forms;
 mod worker;
 

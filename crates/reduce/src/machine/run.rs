@@ -474,7 +474,7 @@ impl Machine {
     /// remembers, so that the run, continued, pays only for the rest: the
     /// moving first, so that a run continued with a single step more still
     /// gets on.
-    fn normalize_thunk(
+    pub(super) fn normalize_thunk(
         &mut self,
         store: &mut TermStore,
         thunk: ThunkId,

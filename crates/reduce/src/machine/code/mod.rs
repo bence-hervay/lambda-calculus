@@ -65,6 +65,18 @@ impl Code {
         *missing = 0;
     }
 
+    /// Forgets the instructions from `instructions` on and the globals from
+    /// `globals` on, which nothing kept refers to: those of a term that did
+    /// not fit beside the program.
+    fn truncate(&mut self, instructions: usize, globals: usize) {
+        self.instructions.truncate(instructions);
+        self.sources.truncate(instructions);
+        self.reaches_computation.truncate(instructions);
+        self.globals.truncate(globals);
+        self.global_kinds.truncate(globals);
+        self.missing = 0;
+    }
+
     /// Where the arrays of the program are and how much each can hold.
     #[cfg(test)]
     pub(crate) fn arenas(&self) -> [(usize, usize); 5] {

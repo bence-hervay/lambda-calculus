@@ -69,6 +69,9 @@ pub(crate) struct Compiler {
     /// nothing that can be added to, before the first term and after a
     /// term that did not fit.
     program_of: Option<(StoreId, bool)>,
+    /// The subterms a term compiled beside a running program added to the
+    /// table, to be taken out again if it did not fit.
+    added: Vec<TermId>,
 }
 
 /// What compiling a term did to the program that was there.
@@ -103,9 +106,16 @@ impl Compiler {
     ) -> Result<(CodeId, Program), MachineError> {
         let program_of = (store.identity(), share_closed_subterms);
         if self.program_of == Some(program_of) {
-            let added =
-                compile_with(code, &mut self.compiled, store, root, share_closed_subterms, limit);
-            if let Ok(entry) = added {
+            let entry = compile_with(
+                code,
+                &mut self.compiled,
+                None,
+                store,
+                root,
+                share_closed_subterms,
+                limit,
+            );
+            if let Ok(entry) = entry {
                 return Ok((entry, Program::Extended));
             }
         }
@@ -113,10 +123,74 @@ impl Compiler {
         self.program_of = None;
         self.compiled.clear();
         code.clear();
-        let entry =
-            compile_with(code, &mut self.compiled, store, root, share_closed_subterms, limit)?;
+        let entry = compile_with(
+            code,
+            &mut self.compiled,
+            None,
+            store,
+            root,
+            share_closed_subterms,
+            limit,
+        )?;
         self.program_of = Some(program_of);
         Ok((entry, Program::Replaced))
+    }
+
+    /// [`compile`], into `code`, added to the program it holds, which
+    /// stays as it is: for a machine with code of earlier terms still to
+    /// run. The program must be of earlier terms of `store`, compiled with
+    /// the same choice of sharing, unless it is empty.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`compile`], when the term does not fit beside the program
+    /// within `limit`; the instructions it states are those the program
+    /// would have needed. Nothing has changed then.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the program is of another store or another choice of
+    /// sharing.
+    pub(crate) fn compile_beside(
+        &mut self,
+        code: &mut Code,
+        store: &TermStore,
+        root: TermId,
+        share_closed_subterms: bool,
+        limit: u32,
+    ) -> Result<CodeId, MachineError> {
+        let program_of = (store.identity(), share_closed_subterms);
+        match self.program_of {
+            Some(held) => assert_eq!(held, program_of, "a program is added to by its own store"),
+            None => {
+                assert_eq!(code.len(), 0, "a program is added to by its own store");
+                self.compiled.clear();
+            }
+        }
+        let (instructions, globals) = (code.len(), code.global_count());
+        self.added.clear();
+        let added = Some(&mut self.added);
+        match compile_with(
+            code,
+            &mut self.compiled,
+            added,
+            store,
+            root,
+            share_closed_subterms,
+            limit,
+        ) {
+            Ok(entry) => {
+                self.program_of = Some(program_of);
+                Ok(entry)
+            }
+            Err(error) => {
+                code.truncate(instructions, globals);
+                for term in self.added.drain(..) {
+                    self.compiled.remove(&term);
+                }
+                Err(error)
+            }
+        }
     }
 
     /// The number of subterms whose code the table holds.
@@ -127,16 +201,21 @@ impl Compiler {
 }
 
 /// [`Compiler::compile_into`], adding to `code` and to the table `memo` of
-/// what it holds, which describe one program with nothing missing.
+/// what it holds, which describe one program with nothing missing, and
+/// noting in `added`, if given, each subterm added to the table.
 fn compile_with(
     code: &mut Code,
     memo: &mut FoldMemo<Compiled>,
+    mut added: Option<&mut Vec<TermId>>,
     store: &TermStore,
     root: TermId,
     share_closed_subterms: bool,
     limit: u32,
 ) -> Result<CodeId, MachineError> {
     let entry = fold(store, root, memo, |term, folded| {
+        if let Some(added) = added.as_deref_mut() {
+            added.push(term);
+        }
         let shared_application =
             matches!(folded, Folded::App(..)) && share_closed_subterms && store.is_closed(term);
         let needed = if shared_application { 2 } else { 1 };
@@ -424,5 +503,36 @@ mod tests {
         let (entry, program) = compiler.compile_into(&mut code, &store, small, true, 3).unwrap();
         assert_eq!((program, code.len()), (Program::Replaced, 2));
         assert_eq!(code.source(entry), small);
+    }
+
+    #[test]
+    fn a_term_that_does_not_fit_beside_a_running_program_changes_nothing() {
+        let mut store = TermStore::new();
+        let first = store.insert_tree(&TermTree::abs(TermTree::var(0)));
+        // λ. 0 (λ λ. 1), too large, and λ λ. 1, part of it, which fits.
+        let part = TermTree::abs(TermTree::abs(TermTree::var(1)));
+        let large =
+            store.insert_tree(&TermTree::abs(TermTree::app(TermTree::var(0), part.clone())));
+        let part = store.insert_tree(&part);
+        let (mut code, mut compiler) = (Code::default(), Compiler::default());
+        let limit = 5;
+        compiler.compile_beside(&mut code, &store, first, true, limit).unwrap();
+        let before = emitted(&code, 0);
+        assert_eq!(
+            compiler.compile_beside(&mut code, &store, large, true, limit),
+            Err(MachineError::ProgramTooLarge { instructions: 7, limit })
+        );
+        assert_eq!(emitted(&code, 0), before);
+        assert_eq!(compiler.remembered(), before.len());
+        // What the large term had compiled of its part before it ran out of
+        // room is forgotten with it, so the part is compiled whole.
+        let entry = compiler.compile_beside(&mut code, &store, part, true, limit).unwrap();
+        assert_eq!(code.source(entry), part);
+        assert_eq!(code.len(), 5);
+        let sources = |code: &Code, start| -> Vec<TermId> {
+            emitted(code, start).into_iter().map(|(_, source)| source).collect()
+        };
+        let (alone, _) = super::compile(&store, part, true, limit).unwrap();
+        assert_eq!(sources(&alone, 0), sources(&code, 2));
     }
 }
