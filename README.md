@@ -274,7 +274,7 @@ Each depends only on the ones above it.
 
 | crate            | directory         | purpose                                             |
 |------------------|-------------------|-----------------------------------------------------|
-| `lambda-term`    | `crates/term`     | the store, binders, tables by term, instantiation   |
+| `lambda-term`    | `crates/term`     | the store, binders, tables, digests, instantiation  |
 | `lambda-syntax`  | `crates/syntax`   | text formats and binary lambda calculus             |
 | `lambda-corpus`  | `crates/corpus`   | collections of terms with known normal forms        |
 | `lambda-reduce`  | `crates/reduce`   | specification, stepper and machine                  |
@@ -329,7 +329,16 @@ native definition and stage every child the same way, and tells an
 observer of each application. A component is known by its name and a
 digest of its term, so what was learned about it by comparison belongs to
 that term and to no later definition under the same name. The Llama's step
-is one straight line of such applications, the same for every evaluator.
+is one straight line of such applications, the same for every evaluator,
+and drawing the next token from the scores it ends in is one more. The
+digest is `lambda_term::term_digest`, a fixed function of the term alone,
+so a record written by one run names the same component in the next.
+
+The Llama keeps every position's keys and values, and a table in the
+library sets a step with that cache beside the same position recomputed
+from the whole text, part by part, at the sizes of stories260K and of
+SmolLM2-135M: recomputing costs most of a cached step for every position
+read, and no less memory at its peak.
 The float family's pieces are components too, from a scalar operation
 through a row and a vector to a head of attention, so a staged run can
 descend from a head to its single products and sums.
@@ -396,9 +405,9 @@ lambda frames --from blc --file step.blc --engine machine --directory frames
 model's own files, runs it natively in a fixed order of operations, defines
 it in integers, and reduces it as terms one component application at a
 time, comparing each with the native pass. Today it reads llama2.c's checkpoints and tokenizers, and a Llama
-released on Hugging Face (`config.json`, `model.safetensors`,
-`tokenizer.json`) through strict JSON and safetensors readers of its own
-that refuse whatever they do not know. Its `f32` pass
+released on Hugging Face (`config.json`, `model.safetensors` or the files
+its index names, `tokenizer.json`) through strict JSON and safetensors
+readers of its own that refuse whatever they do not know. Its `f32` pass
 gives the scores of the reference C program bit for bit when that is built
 without reordering or fused multiply-adds, and its tokenizer, which is the
 library's, gives the reference's ids. The model files are not part of this
@@ -413,12 +422,15 @@ cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin \
     --policy native --journal check --chain-limit 6000000 --term-at 1000000
 cargo run --release -p lambda-emulate --example huggingface -- inspect SmolLM2-135M --float
+cargo run --release -p lambda-emulate --example huggingface -- encode SmolLM2-135M "Once upon a time"
 ```
 
 The second measures how closely the integer definition follows the float
-model, width by width. The last prints what a model's directory holds (its
+model, width by width. The sixth prints what a model's directory holds (its
 shape, every tensor, the parameter count) and reads it into the float
-model. The three before it run a definition staged: every step a
+model, and the last builds the model's tokenizer into the library's
+pipeline and prints the ids of a text. The three before those run a
+definition staged: every step a
 component application, the prompt encoded and every token decoded by the
 library's tokenizer as terms, the products of matrices and vectors reduced
 as the library's integer or float terms and compared with the native pass

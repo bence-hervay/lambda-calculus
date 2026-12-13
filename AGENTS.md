@@ -58,7 +58,7 @@ Crates live in `crates/` and depend on each other only downwards in this list:
 
 | crate            | directory         | purpose                                             |
 |------------------|-------------------|-----------------------------------------------------|
-| `lambda-term`    | `crates/term`     | the store, binders, tables by term, instantiation   |
+| `lambda-term`    | `crates/term`     | the store, binders, tables, digests, instantiation  |
 | `lambda-syntax`  | `crates/syntax`   | text formats and binary lambda calculus             |
 | `lambda-corpus`  | `crates/corpus`   | collections of terms with known normal forms        |
 | `lambda-reduce`  | `crates/reduce`   | specification, stepper and machine                  |
@@ -209,6 +209,10 @@ cargo fmt --all
   cost, natively and as terms (the imperative programs on both arithmetics,
   lazy and strict, and the machines' programs in both forms), and is
   regenerated the same way (`cost_table control-programs`).
+  `components/model/llama/recompute.md` sets a step of the Llama with its
+  cache beside the same position recomputed from the whole text, part by
+  part and at the sizes of two released models, and is regenerated the
+  same way (`cost_table llama-cache`).
   Prose quotes no count that a table holds: it points at the table, or
   states a ratio or a shape, so that a cheaper definition cannot leave it
   stale.
@@ -235,5 +239,6 @@ cargo fmt --all
   re-export. Nothing else is edited to register either.
 * Small machinery is written once, in the lowest crate that can hold it:
   reading definition files and showing source excerpts in `lambda-syntax`,
-  named options and tables keyed by `TermId` in `lambda-term`. Before
+  named options, tables keyed by `TermId`, the digest of a term and the
+  limit on nodes in `lambda-term`. Before
   writing a helper, look for it below; if two crates need it, move it down.
