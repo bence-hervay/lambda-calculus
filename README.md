@@ -18,7 +18,7 @@ recoverable as an actual term.
 | ✅ | **Pictures** | Tromp diagrams of any size, frames and timelapses of whole reductions |
 | ✅ | **Library** | binary, integer, fixed-point and IEEE float arithmetic; lists, matrices, tries; loops and a small imperative language; tokenizers; transformers; Game of Life |
 | ✅ | **stories260K** | every component of a real model's forward pass reduced as a term, every step recoverable |
-| ✅ | **SmolLM2-135M** | a whole token as terms: every application reduced and checked, none disagreeing; about 1.5·10¹⁰ beta-steps, 12 minutes on one core |
+| ✅ | **SmolLM2-135M** | a whole token as terms: every application reduced and checked, none disagreeing; about 1.5·10¹⁰ beta-steps, 9 minutes and 9.5 GB on one core |
 | ⏸️ | **BitNet b1.58 2B** | float pass and tokenizer match the reference; first components built; resumes after SmolLM2 |
 
 ## How it fits together
@@ -150,6 +150,12 @@ A component is computed natively only after its term has been reduced and
 compared on the model's real inputs. Everything skipped stays recoverable:
 any journal entry rebuilds as a term and reduces on its own.
 
+![One attention head of SmolLM2-135M's first token, rebuilt from the journal and reduced as a term](docs/images/attention-head.gif)
+
+*One attention head of SmolLM2-135M's first token, rebuilt from its journal
+entry and reduced: 72,372 beta-steps, root at the bottom left, pixels drawn
+twenty times as high as wide.*
+
 | model | native pass | tokenizer | as terms |
 |---|---|---|---|
 | stories260K (llama2.c) | bit for bit with the reference C | ✅ | every application, with journal and replay |
@@ -159,7 +165,7 @@ any journal entry rebuilds as a term and reduces on its own.
 ```sh
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --tokens 2
 cargo run --release -p lambda-emulate --example llama -- compare SmolLM2-135M reference/SmolLM2-135M
-cargo run --release -p lambda-emulate --example llama -- token SmolLM2-135M --configuration smollm2-135m --ids 17921
+cargo run --release -p lambda-emulate --example llama -- token SmolLM2-135M --configuration smollm2-135m --ids 17921 --young 524288
 cargo run --release -p lambda-emulate --example bitnet -- compare bitnet-b1.58-2B-4T reference/bitnet-b1.58-2B-4T-binary64
 ```
 
