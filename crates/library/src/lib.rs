@@ -121,7 +121,7 @@ pub use error::Error;
 pub use evaluation::{
     Application, Argument, ArgumentVisitor, Arguments, Built, Component, ComponentIdentity,
     Constant, Descents, Evaluator, Held, HeldName, HeldTerm, Kept, Log, Native, Observer, Output,
-    Owned, Passed, Policy, Stage, Staged, StagedError, TermDigest,
+    Owned, Passed, Policy, Stage, Staged, StagedError,
 };
 pub use library::{
     DefineError, Definition, DefinitionFile, EvaluateError, Library, Linked, LoadError,

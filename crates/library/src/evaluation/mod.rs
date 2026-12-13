@@ -19,7 +19,7 @@
 //!   of a run is made from.
 //!
 //! A component is known by its [`ComponentIdentity`], the name of its
-//! definition and the [`TermDigest`] of its term, so that evidence about a
+//! definition and the [`TermDigest`](lambda_term::TermDigest) of its term, so that evidence about a
 //! component belongs to the term it was gathered on. Its arguments are
 //! [`Encoding`](crate::Encoding) values, passed to the native definition by
 //! reference, or [`Owned`] where the definition takes them over; a large
@@ -62,7 +62,6 @@
 
 mod argument;
 mod component;
-mod digest;
 mod evaluator;
 mod held;
 mod staged;
@@ -71,7 +70,6 @@ mod tests;
 
 pub use self::argument::{Argument, ArgumentVisitor, Arguments, Built, Constant, Log, Owned};
 pub use self::component::{Component, ComponentIdentity, Output, Passed};
-pub use self::digest::{TermDigest, term_digest};
 pub use self::evaluator::{Evaluator, Native, native};
 pub use self::held::{Held, HeldName, HeldTerm, Kept};
 pub use self::staged::{Application, Descents, Observer, Policy, Stage, Staged, StagedError};

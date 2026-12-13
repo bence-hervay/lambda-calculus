@@ -1,10 +1,10 @@
 use lambda_reduce::Fuel;
-use lambda_term::{Index, TermStore};
+use lambda_term::{Index, TermDigest, TermStore, term_digest};
 
 use super::{
     Application, ArgumentVisitor, Arguments, Built, Component, ComponentIdentity, Constant,
     Evaluator, Held, HeldName, HeldTerm, Kept, Native, Observer, Output, Passed, Stage, Staged,
-    StagedError, TermDigest, native, term_digest,
+    StagedError, native,
 };
 use crate::StandardLibrary;
 use crate::components::model::llama::{Multiplier, RescaledRows, Rescaling, WeightMatrix};

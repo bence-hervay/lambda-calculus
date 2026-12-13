@@ -3,8 +3,9 @@
 
 use std::fmt;
 
+use lambda_term::{TermDigest, term_digest};
+
 use super::argument::Arguments;
-use super::digest::{TermDigest, term_digest};
 use super::evaluator::Evaluator;
 use crate::encoding::Encoding;
 use crate::library::Library;

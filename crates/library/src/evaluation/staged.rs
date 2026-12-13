@@ -5,12 +5,11 @@ use std::collections::HashMap;
 use std::fmt;
 
 use lambda_reduce::{Fuel, MachineMetrics};
-use lambda_term::TermId;
 use lambda_term::option::named_option;
+use lambda_term::{TermId, term_digest};
 
 use super::argument::Arguments;
 use super::component::{Component, ComponentIdentity, Output, Passed};
-use super::digest::term_digest;
 use super::evaluator::{Evaluator, native};
 use crate::encoding::{DecodeError, Encoding};
 use crate::library::{Library, NormalizeError};
