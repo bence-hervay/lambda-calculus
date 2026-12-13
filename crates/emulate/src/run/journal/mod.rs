@@ -1,0 +1,400 @@
+//! The journal of a staged run: an [`Observer`] of the library's
+//! [`Staged`](lambda_library::evaluation::Staged) evaluator that writes
+//! one entry for every application, in the order they began, from which
+//! any application is rebuilt as a term and reduced on its own.
+//!
+//! An entry names its component by its [`ComponentIdentity`], says how
+//! the run computed it
+//! ([`Stage`](lambda_library::evaluation::Stage)), where it sits in the
+//! hierarchy (the entry it was descended from, if any) and at which
+//! position of the run, and lists its arguments ([`Argument`]):
+//!
+//! * a value, kept once as its canonical term in binary lambda calculus
+//!   and found by the term's [`TermDigest`](lambda_term::TermDigest),
+//!   however many applications pass or make it; the first entry that made
+//!   it is where it comes from;
+//! * a constant by its name: a matrix of weights, a table, never copied
+//!   in;
+//! * a kept list by its name and its length: the keys or the values a
+//!   cache holds, each entry kept once as a value when the list is first
+//!   seen with it, so that a cache read at every position costs the
+//!   journal one entry a position and not the whole list again;
+//! * the result of an earlier entry, or a row of a held matrix, for the
+//!   evaluators that pass those as such.
+//!
+//! Its result is a value too, and the costs of its reduction: what it
+//! cost the run, if the run reduced it, and what it costs alone, once it
+//! has been rebuilt from the journal and reduced on a machine of its own.
+//! A journal grows with the number of applications and the values they
+//! pass, never with the size of the terms: weights are named, and a
+//! component's term is never copied in.
+
+mod entry;
+mod record;
+#[cfg(test)]
+mod tests;
+mod value;
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::fmt;
+
+use lambda_library::Encoding;
+use lambda_library::evaluation::{
+    Application, Arguments as _, Component, ComponentIdentity, HeldName, Observer, Output, Passed,
+};
+use lambda_syntax::blc::{BitLimit, EncodingTooLong};
+use lambda_term::{Digester, TermStore};
+
+pub use self::entry::{Argument, Arguments, ComponentId, Cost, Entry, EntryIndex, KeptId, NameId};
+use self::record::Recorder;
+use self::value::Values;
+pub use self::value::{StoredValue, ValueId};
+use crate::model::Position;
+
+/// Why a journal could not record an application.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum RecordError {
+    /// A value's canonical term is longer than the journal keeps.
+    ValueTooLong {
+        /// The application it was an argument or the result of.
+        component: ComponentIdentity,
+        /// How long it is, and the limit.
+        error: EncodingTooLong,
+    },
+    /// An argument was a value prepared by a definition, which the journal
+    /// does not keep yet.
+    Prepared {
+        /// The application it was an argument of.
+        component: ComponentIdentity,
+        /// The definition's name.
+        definition: &'static str,
+    },
+}
+
+impl fmt::Display for RecordError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ValueTooLong { component, error } => {
+                write!(formatter, "a value of an application of {component}: {error}")
+            }
+            Self::Prepared { component, definition } => write!(
+                formatter,
+                "an argument of an application of {component} prepared by `{definition}`, which \
+                 the journal does not keep"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RecordError {}
+
+/// One history of a kept list.
+#[derive(Clone, Debug)]
+struct KeptHistory {
+    name: NameId,
+    entries: Vec<ValueId>,
+}
+
+/// The applications of a run, in order, with the values they passed.
+#[derive(Debug)]
+pub struct Journal {
+    entries: Vec<Entry>,
+    arguments: Vec<Argument>,
+    components: Vec<ComponentIdentity>,
+    component_places: HashMap<ComponentIdentity, ComponentId>,
+    names: Vec<HeldName>,
+    name_places: HashMap<HeldName, NameId>,
+    kept: Vec<KeptHistory>,
+    /// The current history of each kept list, by its name.
+    current_kept: HashMap<NameId, KeptId>,
+    values: Values,
+    /// The applications begun and not yet finished, the innermost last.
+    open: Vec<EntryIndex>,
+    position: Cell<Position>,
+    failure: Option<RecordError>,
+    /// Where values are encoded before they are kept.
+    store: TermStore,
+    digester: Digester,
+    limit: BitLimit,
+}
+
+/// How large a journal is, in the things it holds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct JournalSize {
+    /// Entries: one an application.
+    pub entries: usize,
+    /// Arguments of all entries.
+    pub arguments: usize,
+    /// Components.
+    pub components: usize,
+    /// Names of constants and kept lists.
+    pub names: usize,
+    /// Values.
+    pub values: usize,
+    /// The bits of all values.
+    pub value_bits: u64,
+}
+
+/// The store values are encoded in is started again past this many nodes,
+/// so that its memory is that of the values of a few applications.
+const STORE_NODES: usize = 1 << 22;
+
+impl Journal {
+    /// An empty journal that keeps values of up to `limit` bits.
+    #[must_use]
+    pub fn new(limit: BitLimit) -> Self {
+        Self {
+            entries: Vec::new(),
+            arguments: Vec::new(),
+            components: Vec::new(),
+            component_places: HashMap::new(),
+            names: Vec::new(),
+            name_places: HashMap::new(),
+            kept: Vec::new(),
+            current_kept: HashMap::new(),
+            values: Values::default(),
+            open: Vec::new(),
+            position: Cell::new(Position::ZERO),
+            failure: None,
+            store: TermStore::new(),
+            digester: Digester::new(),
+            limit,
+        }
+    }
+
+    /// Notes that the applications from now on belong to `position`.
+    pub fn set_position(&self, position: Position) {
+        self.position.set(position);
+    }
+
+    /// The position the applications from now on belong to.
+    #[must_use]
+    pub fn position(&self) -> Position {
+        self.position.get()
+    }
+
+    /// Forgets the histories of the kept lists: their next entries start
+    /// new ones. For a run that starts its cache again.
+    pub fn forget_kept(&mut self) {
+        self.current_kept.clear();
+    }
+
+    /// The first application the journal could not record, if any: the
+    /// journal is incomplete from it on.
+    #[must_use]
+    pub const fn failure(&self) -> Option<&RecordError> {
+        self.failure.as_ref()
+    }
+
+    /// The entries, in the order the applications began.
+    #[must_use]
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// The entry at `entry`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the journal has no such entry.
+    #[must_use]
+    pub fn entry(&self, entry: EntryIndex) -> &Entry {
+        &self.entries[entry.index()]
+    }
+
+    /// How many entries there are.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether nothing has been recorded.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The arguments of `entry`, in order.
+    #[must_use]
+    pub fn arguments(&self, entry: &Entry) -> &[Argument] {
+        let first = entry.arguments.first as usize;
+        &self.arguments[first..first + entry.arguments.count as usize]
+    }
+
+    /// The entries `entry` was descended into, in order: those whose
+    /// parent it is.
+    pub fn children(&self, entry: EntryIndex) -> impl Iterator<Item = EntryIndex> + '_ {
+        // Children begin after their parent and before its next sibling.
+        self.entries[entry.index() + 1..]
+            .iter()
+            .enumerate()
+            .take_while(move |(_, later)| later.descents > self.entry(entry).descents)
+            .filter(move |(_, later)| later.parent == Some(entry))
+            .map(move |(offset, _)| EntryIndex::new(entry.index() + 1 + offset))
+    }
+
+    /// The identity of `component`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the journal has no such component.
+    #[must_use]
+    pub fn component(&self, component: ComponentId) -> ComponentIdentity {
+        self.components[component.index()]
+    }
+
+    /// The name at `name`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the journal has no such name.
+    #[must_use]
+    pub fn name(&self, name: NameId) -> &HeldName {
+        &self.names[name.index()]
+    }
+
+    /// The name of the kept list `list`, and the values of its entries.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the journal has no such list.
+    #[must_use]
+    pub fn kept(&self, list: KeptId) -> (&HeldName, &[ValueId]) {
+        let history = &self.kept[list.index()];
+        (self.name(history.name), &history.entries)
+    }
+
+    /// The value at `value`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the journal has no such value.
+    #[must_use]
+    pub fn value(&self, value: ValueId) -> &StoredValue {
+        self.values.get(value)
+    }
+
+    /// What the journal holds.
+    #[must_use]
+    pub fn size(&self) -> JournalSize {
+        JournalSize {
+            entries: self.entries.len(),
+            arguments: self.arguments.len(),
+            components: self.components.len(),
+            names: self.names.len(),
+            values: self.values.len(),
+            value_bits: self.values.bits(),
+        }
+    }
+
+    /// Records what reducing `entry` alone costs, found by rebuilding it
+    /// from the journal.
+    ///
+    /// Returns the cost recorded before, if there was one, and keeps it.
+    pub fn record_cost_alone(&mut self, entry: EntryIndex, cost: Cost) -> Option<Cost> {
+        let recorded = &mut self.entries[entry.index()].cost_alone;
+        match *recorded {
+            Some(before) => Some(before),
+            None => {
+                *recorded = Some(cost);
+                None
+            }
+        }
+    }
+
+    /// The place of `component`, added if it is new.
+    fn intern_component(&mut self, component: ComponentIdentity) -> ComponentId {
+        if let Some(&place) = self.component_places.get(&component) {
+            return place;
+        }
+        let place = ComponentId::new(self.components.len());
+        self.components.push(component);
+        self.component_places.insert(component, place);
+        place
+    }
+
+    /// The place of `name`, added if it is new.
+    fn intern_name(&mut self, name: &HeldName) -> NameId {
+        if let Some(&place) = self.name_places.get(name) {
+            return place;
+        }
+        let place = NameId::new(self.names.len());
+        self.names.push(name.clone());
+        self.name_places.insert(name.clone(), place);
+        place
+    }
+
+    /// The place of the canonical term of `value`, added if it is new.
+    fn intern_value<M: Encoding>(&mut self, value: &M::Value) -> Result<ValueId, EncodingTooLong> {
+        if self.store.len() > STORE_NODES {
+            // The digester's table belongs to the store it was made on.
+            self.store = TermStore::new();
+            self.digester = Digester::new();
+        }
+        let term = M::encode(value, &mut self.store).term();
+        self.values.intern(&self.store, term, &mut self.digester, self.limit)
+    }
+
+    /// Notes the first failure.
+    fn fail(&mut self, failure: RecordError) {
+        self.failure.get_or_insert(failure);
+    }
+}
+
+/// Every application begins an entry, and its end gives the entry its
+/// result and the cost of its reduction.
+impl Observer for Journal {
+    fn entered<C: Component>(&mut self, application: &Application, arguments: &Passed<'_, C>) {
+        let first = self.arguments.len();
+        let mut recorder = Recorder::new(self);
+        C::Arguments::visit(arguments, &mut recorder);
+        let prepared = recorder.prepared();
+        let failure = recorder.into_failure();
+        if let Some(definition) = prepared {
+            self.fail(RecordError::Prepared { component: application.component, definition });
+        }
+        if let Some(error) = failure {
+            self.fail(RecordError::ValueTooLong { component: application.component, error });
+        }
+        let count = self.arguments.len() - first;
+        let entry = Entry {
+            component: self.intern_component(application.component),
+            stage: application.stage,
+            descents: application.descents,
+            parent: self.open.last().copied(),
+            position: self.position(),
+            arguments: Arguments {
+                first: u32::try_from(first).expect("fewer than 2^32 arguments"),
+                count: u32::try_from(count).expect("fewer than 2^32 arguments"),
+            },
+            result: None,
+            cost_in_run: None,
+            cost_alone: None,
+        };
+        let place = EntryIndex::new(self.entries.len());
+        self.entries.push(entry);
+        self.open.push(place);
+    }
+
+    fn finished<C: Component>(&mut self, application: &Application, output: &Output<C>) {
+        // An application that failed below it left entries open.
+        let place = loop {
+            let Some(place) = self.open.pop() else { return };
+            if self.entries[place.index()].descents == application.descents {
+                break place;
+            }
+        };
+        match self.intern_value::<C::Result>(output) {
+            Ok(result) => {
+                self.values.produced(result, place);
+                let entry = &mut self.entries[place.index()];
+                entry.result = Some(result);
+                entry.cost_in_run = application.reduction.as_ref().map(Cost::of);
+            }
+            Err(error) => {
+                self.fail(RecordError::ValueTooLong { component: application.component, error });
+            }
+        }
+    }
+}

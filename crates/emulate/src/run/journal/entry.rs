@@ -1,0 +1,149 @@
+//! An entry of a journal: one application of a component, and what its
+//! arguments were.
+
+use lambda_library::evaluation::{Descents, Stage};
+use lambda_reduce::MachineMetrics;
+
+use super::value::ValueId;
+use crate::model::Position;
+
+/// A handle into one of a journal's tables, counted from zero in the
+/// order the table grew.
+macro_rules! handle {
+    ($(#[$meta:meta])* $name:ident, $what:literal) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+        pub struct $name(u32);
+
+        impl $name {
+            /// The place in its table.
+            #[must_use]
+            pub const fn index(self) -> usize {
+                self.0 as usize
+            }
+
+            /// The handle of place `index`.
+            ///
+            /// # Panics
+            ///
+            #[doc = concat!("Panics if `index` is 2³² or more, more ", $what, " than a journal holds.")]
+            #[must_use]
+            pub fn new(index: usize) -> Self {
+                Self(u32::try_from(index).expect(concat!("fewer than 2^32 ", $what)))
+            }
+        }
+    };
+}
+
+handle!(
+    /// Where an entry is in its journal: the order the applications began.
+    EntryIndex,
+    "entries"
+);
+handle!(
+    /// A component a journal has met, by its identity.
+    ComponentId,
+    "components"
+);
+handle!(
+    /// A name a run gave a large input: a constant or a kept list.
+    NameId,
+    "names"
+);
+handle!(
+    /// One history of a kept list: the entries it had, in order, from its
+    /// start or from where it was last cut back.
+    KeptId,
+    "kept lists"
+);
+
+/// What reducing an application cost on the machine.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+pub struct Cost {
+    /// Beta-steps.
+    pub beta_steps: u64,
+    /// Instructions.
+    pub instructions: u64,
+    /// Steps of reading the normal form back.
+    pub read_back_steps: u64,
+}
+
+impl Cost {
+    /// The cost the machine's metrics state.
+    #[must_use]
+    pub const fn of(metrics: &MachineMetrics) -> Self {
+        Self {
+            beta_steps: metrics.beta_steps,
+            instructions: metrics.instructions,
+            read_back_steps: metrics.read_back_steps,
+        }
+    }
+}
+
+/// One argument of an application, by what stands for it in the journal.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Argument {
+    /// A value, kept once by its canonical term.
+    Value(ValueId),
+    /// The result of an earlier entry, passed as that entry's result.
+    Result(EntryIndex),
+    /// A constant held by name: a matrix of weights, a table.
+    Constant(NameId),
+    /// A constant held by name with a term built for it once: a
+    /// vocabulary, a sampling table.
+    Built(NameId),
+    /// The first `length` entries of a kept list.
+    Kept {
+        /// The list's history.
+        list: KeptId,
+        /// How many of its entries.
+        length: u32,
+    },
+    /// One row of a matrix held by name, as a product descended into
+    /// passes it to its dot products: the subterm of the matrix's term,
+    /// kept in the journal by the two numbers alone.
+    Row {
+        /// The matrix.
+        matrix: NameId,
+        /// The row.
+        row: u32,
+    },
+}
+
+/// The first argument of an entry in the journal's table of arguments,
+/// and how many there are.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Arguments {
+    /// The place of the first.
+    pub first: u32,
+    /// How many.
+    pub count: u32,
+}
+
+/// One application of a component, as the run made it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Entry {
+    /// The component applied.
+    pub component: ComponentId,
+    /// How the run computed it.
+    pub stage: Stage,
+    /// How many descents enclose it.
+    pub descents: Descents,
+    /// The application it was made by, descended into, if any.
+    pub parent: Option<EntryIndex>,
+    /// The position of the run it belongs to.
+    pub position: Position,
+    /// Its arguments.
+    pub arguments: Arguments,
+    /// What it gave; none if it did not finish, as when its reduction and
+    /// its native definition disagreed.
+    pub result: Option<ValueId>,
+    /// What reducing it cost the run, if the run reduced it: the cost of
+    /// the binding in the run, which shares with the applications before
+    /// it whatever the run's machine shares.
+    pub cost_in_run: Option<Cost>,
+    /// What reducing it costs alone, rebuilt from the journal on a machine
+    /// of its own, once that has been done. The two differ by what the
+    /// run's machine shared.
+    pub cost_alone: Option<Cost>,
+}
