@@ -8,8 +8,11 @@ fn the_choices_read_back_their_names() {
     for shortcut in Shortcut::ALL {
         assert_eq!(shortcut.to_string().parse(), Ok(shortcut));
     }
-    assert_eq!(Start::NAMES, ["bytes", "characters"]);
+    assert_eq!(Start::NAMES, ["bytes", "known-bytes", "characters"]);
     assert_eq!(Shortcut::NAMES, ["never", "whole-piece"]);
     let error = "words".parse::<Start>().unwrap_err();
-    assert_eq!(error.to_string(), "unknown start \"words\": expected bytes or characters");
+    assert_eq!(
+        error.to_string(),
+        "unknown start \"words\": expected bytes, known-bytes or characters"
+    );
 }

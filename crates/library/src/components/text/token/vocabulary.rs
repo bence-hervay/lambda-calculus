@@ -82,6 +82,7 @@ impl Vocabulary {
                     return Err(VocabularyError::MissingByte { byte });
                 }
             }
+            Start::KnownBytes => {}
             Start::Characters => {
                 if let Some(byte) =
                     (0..=u8::MAX).find(|byte| fallbacks[usize::from(*byte)].is_none())

@@ -40,6 +40,10 @@ pub fn start(vocabulary: &Vocabulary, bytes: &[u8]) -> Vec<TokenId> {
             .iter()
             .map(|&byte| vocabulary.text(&[byte]).expect("every byte is a text"))
             .collect(),
+        Start::KnownBytes => bytes
+            .iter()
+            .filter_map(|&byte| vocabulary.text(&[byte]).or_else(|| vocabulary.fallback(byte)))
+            .collect(),
         Start::Characters => {
             let mut tokens = Vec::with_capacity(bytes.len());
             let mut first = 0;

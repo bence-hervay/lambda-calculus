@@ -38,7 +38,8 @@
 //!   [`Vocabulary::with_merges`] makes a vocabulary whose pairs are the
 //!   list alone ([`Pairs::Listed`]), which merges as Hugging Face's BPE
 //!   does; [`Vocabulary::check_merges`] tells whether a list agrees with
-//!   the ranks of every split instead.
+//!   the ranks of every split instead. Such a BPE leaves out a byte that
+//!   is no token, which [`Start::KnownBytes`] does too.
 //!
 //! What a tokenizer does around these steps is left to its caller:
 //! llama2.c puts a space before the text and the token that starts a

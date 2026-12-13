@@ -7,11 +7,13 @@
 -- `texts` gives each token its list of bytes, `pairs` gives a token and a
 -- token the pair of the rank and the token of the text they make, if they
 -- make one, `starts` and `whole` are tries of byte strings, `fallbacks`
--- gives each byte the token it falls back to, and `characters` says
--- whether a text starts as characters or as bytes. A node of a trie of
--- byte strings is the pair of the token of the string that ends there, if
--- it is a text, and a trie from the next byte to the next node, if there
--- is one: a walk stops at the first byte that no text goes on with.
+-- gives each byte a function that puts the token it falls back to in
+-- front of a list, or leaves the list alone for a byte without one, and
+-- `characters` says whether a text starts as characters or as bytes. A
+-- node of a trie of byte strings is the pair of the token of the string
+-- that ends there, if it is a text, and a trie from the next byte to the
+-- next node, if there is one: a walk stops at the first byte that no text
+-- goes on with.
 
 -- Decoding: the bytes of every token, one after the other. A number that
 -- is no token of the vocabulary has no bytes.
@@ -37,17 +39,17 @@ _token_walk = fix (λself node bytes. node (λentry children.
 -- a piece, which takes in the bytes that continue a character after it,
 -- up to four bytes in all, if the vocabulary starts as characters. A
 -- piece that is a text is its token, and any other piece is the tokens
--- its bytes fall back to. A piece is walked down `starts` as it is read,
--- and its fallbacks are kept as a function that puts them in front of
--- what follows.
+-- its bytes fall back to, if they have any. A piece is walked down
+-- `starts` as it is read, and its fallbacks are kept as a function that
+-- puts them in front of what follows.
 _token_start_with = λstarts fallbacks characters. fix (λself bytes.
     (λfinish. (λextend.
         bytes nil (λbyte rest.
             characters (extend (extend (extend finish))) finish
-                (_token_child byte (some starts)) (cons (fallbacks byte)) rest))
+                (_token_child byte (some starts)) (fallbacks byte) rest))
         (λk position fallback bytes. bytes (finish position fallback bytes) (λbyte rest.
             _token_continues byte
-                (k (_token_child byte position) (λafter. fallback (cons (fallbacks byte) after)) rest)
+                (k (_token_child byte position) (λafter. fallback (fallbacks byte after)) rest)
                 (finish position fallback bytes))))
     (λposition fallback bytes. (λafter.
         position (fallback after) (λnode. node (λentry children.

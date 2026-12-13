@@ -61,7 +61,9 @@ impl Vocabulary {
 ///   of `some token` or `none` and a trie from the next byte to `some
 ///   node` or `none`: the texts a byte string can start as, which are
 ///   those of one byte or of one character.
-/// * `fallbacks` is a trie from every byte to the token it falls back to.
+/// * `fallbacks` is a trie from every byte to a function that puts the
+///   token it falls back to in front of a list, or that leaves the list as
+///   it is if the byte has none.
 /// * `whole` is a root of the same kind: the texts that the shortcut takes
 ///   and that merging their bytes would not make, which in a trained
 ///   vocabulary are few or none, and none without the shortcut.
@@ -222,16 +224,20 @@ fn build<N: Nodes>(vocabulary: &Vocabulary, nodes: &mut N) -> N::Node {
     whole.sort_unstable();
     let starts = builder.byte_trie(&starts, nothing_anywhere);
     let whole = builder.byte_trie(&whole, nothing_anywhere);
-    // Fallbacks.
+    // What a byte falls back to: `λafter. cons token after` for a byte
+    // with a token to fall back to, and `λafter. after` for any other.
+    let (first, third) = (builder.variables[0], builder.variables[2]);
     let mut fallbacks = Vec::new();
     for byte in 0..=u8::MAX {
         if let Some(token) = vocabulary.fallback(byte) {
-            fallbacks.push((u64::from(byte), builder.token(token)));
+            let token = builder.token(token);
+            let body = builder.apply(first, &[token, third]);
+            fallbacks.push((u64::from(byte), builder.lambdas(3, body)));
         }
     }
-    let zero = builder.numeral(0);
-    let zero_everywhere = builder.constant(zero);
-    let fallbacks = builder.trie(&fallbacks, zero, zero_everywhere);
+    let nothing = builder.lambdas(1, first);
+    let nothing_everywhere = builder.constant(nothing);
+    let fallbacks = builder.trie(&fallbacks, nothing, nothing_everywhere);
     let characters = builder.boolean(vocabulary.start() == Start::Characters);
     let variable = builder.variables[0];
     let body = builder.apply(variable, &[texts, pairs, starts, fallbacks, whole, characters]);
@@ -242,7 +248,7 @@ fn build<N: Nodes>(vocabulary: &Vocabulary, nodes: &mut N) -> N::Node {
 /// `bytes`: a single byte, or a single character.
 fn starts_as_one(start: Start, bytes: &[u8]) -> bool {
     match start {
-        Start::Bytes => bytes.len() == 1,
+        Start::Bytes | Start::KnownBytes => bytes.len() == 1,
         Start::Characters => {
             bytes.len() <= 4 && bytes[1..].iter().all(|byte| byte & 0b1100_0000 == 0b1000_0000)
         }

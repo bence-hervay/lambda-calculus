@@ -8,6 +8,17 @@ pub enum Start {
     /// Every byte as its text of one byte, as byte-level BPE does
     /// (GPT-2, tiktoken, Llama 3). Every byte must have such a text.
     Bytes,
+    /// Every byte that has a text of one byte as that text, any other as
+    /// the token it falls back to, if it has one, and left out if not, so
+    /// that the bytes on either side of it can merge.
+    ///
+    /// This is what Hugging Face's BPE does without a token for unknowns:
+    /// it drops a byte that is no token. `SmolLM2` has no token for 21
+    /// bytes: the control characters `0x04`, `0x06`, `0x13`, `0x14`, `0x16`
+    /// and `0x1D`; `0xC0`, `0xC1` and `0xF5` to `0xFF`, which UTF-8 never
+    /// uses; and `0xF1` and `0xF2`, which begin the characters of planes 4
+    /// to 11. Its tokenizer encodes `"\u{4}"` as no tokens at all.
+    KnownBytes,
     /// Every character as its text, and a character that is no text as
     /// the tokens its bytes fall back to, as llama2.c does. A character is
     /// a byte and the continuation bytes (`0b10xx_xxxx`) after it, four
@@ -19,6 +30,7 @@ pub enum Start {
 named_option! {
     Start: "start" {
         Bytes => "bytes",
+        KnownBytes => "known-bytes",
         Characters => "characters",
     }
 }

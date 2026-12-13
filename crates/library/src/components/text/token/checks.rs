@@ -1,6 +1,6 @@
-//! The vocabularies and inputs the components are checked on: two small
-//! vocabularies built for the purpose, one of each kind, with byte strings
-//! and lists of tokens that take every path through encoding.
+//! The vocabularies and inputs the components are checked on: three small
+//! vocabularies built for the purpose, one of each start, with byte
+//! strings and lists of tokens that take every path through encoding.
 
 use std::rc::Rc;
 
@@ -67,11 +67,54 @@ pub(super) fn characters_vocabulary() -> Vocabulary {
     Vocabulary::new(entries, Start::Characters, Shortcut::Never).expect("a vocabulary")
 }
 
+/// A vocabulary that starts as the bytes it knows and merges only the
+/// pairs it lists, as Hugging Face's BPE does: no text for the bytes
+/// `0x04`, `z` and `0xFF`, a byte to fall back on for `0xFF`, and texts
+/// that no listed pair makes, among them `abc` as `a` and `bc`.
+pub(super) fn known_bytes_vocabulary() -> Vocabulary {
+    let unknown = [0x04, b'z', 0xFF];
+    let mut entries: Vec<Entry> = (0..=u8::MAX)
+        .filter(|byte| !unknown.contains(byte))
+        .map(|byte| text(&[byte], u32::from(byte)))
+        .collect();
+    entries.push(Entry::Byte(0xFF));
+    let made = [
+        ("ab", 300),
+        ("bc", 301),
+        ("abc", 302),
+        ("xy", 303),
+        ("yx", 304),
+        ("aa", 305),
+        ("aaaa", 306),
+        ("é", 307),
+    ];
+    entries.extend(made.iter().map(|(bytes, rank)| text(bytes.as_bytes(), *rank)));
+    let token = |bytes: &[u8]| {
+        let index = entries
+            .iter()
+            .position(|entry| matches!(entry, Entry::Text { bytes: own, .. } if own == bytes))
+            .expect("a text of the vocabulary");
+        TokenId::from_index(index).expect("a small vocabulary")
+    };
+    let merges = [
+        (token(b"a"), token(b"b")),
+        (token(b"b"), token(b"c")),
+        (token(b"ab"), token(b"c")),
+        (token(b"x"), token(b"y")),
+        (token(b"a"), token(b"a")),
+        (token(b"aa"), token(b"aa")),
+        (token(&[0xC3]), token(&[0xA9])),
+    ];
+    Vocabulary::with_merges(entries, Start::KnownBytes, Shortcut::Never, &merges)
+        .expect("a vocabulary")
+}
+
 /// The byte strings the components are checked on: the empty string,
 /// texts, strings that merge in several ways, characters of two and four
-/// bytes, and bytes that are no character.
+/// bytes, bytes that are no character, and bytes that some vocabulary
+/// has no token for.
 pub(super) fn byte_strings() -> Vec<Vec<u8>> {
-    let strings: [&[u8]; 15] = [
+    let strings: [&[u8]; 16] = [
         b"",
         b"a",
         b"abc",
@@ -87,13 +130,18 @@ pub(super) fn byte_strings() -> Vec<Vec<u8>> {
         &[0xF0, 0x9F, 0x98, 0x80, 0x80, b'a'],
         &[0x80, 0x80, 0x80, 0x80, 0x80],
         &[0, 0xFF],
+        &[b'a', 0x04, b'b', b'c', b'y', b'x', b'z'],
     ];
     strings.map(<[u8]>::to_vec).into()
 }
 
-/// The two vocabularies, shared.
-fn vocabularies() -> [Rc<Vocabulary>; 2] {
-    [Rc::new(bytes_vocabulary()), Rc::new(characters_vocabulary())]
+/// The three vocabularies, shared.
+fn vocabularies() -> [Rc<Vocabulary>; 3] {
+    [
+        Rc::new(bytes_vocabulary()),
+        Rc::new(characters_vocabulary()),
+        Rc::new(known_bytes_vocabulary()),
+    ]
 }
 
 /// The term of `vocabulary` in the library's store.

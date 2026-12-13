@@ -51,7 +51,8 @@ pub fn description() -> String {
          \x20 text 259 12 \" t\"               -- the number, the rank, the bytes\n\n\
          PAIRS may be left out. Where it is `listed`, lines `merge LEFT RIGHT` name the pairs \
          that merge, the first to merge first.\n\n\
-         Encoding starts from the bytes, or from the characters with bytes to fall back on, and \
+         Encoding starts from the bytes, from the bytes that are tokens (known-bytes, which \
+         leaves the others out), or from the characters with bytes to fall back on, and \
          merges the adjacent pair whose text has the least rank until no pair merges: any two \
          tokens whose bytes together are a token, as llama2.c and tiktoken merge, or only the \
          listed pairs, as Hugging Face's BPE does. The shortcut whole-piece takes a text that \

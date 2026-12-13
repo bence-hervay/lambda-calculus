@@ -4,6 +4,7 @@
 use lambda_syntax::Span;
 use lambda_syntax::entries::EntriesErrorKind;
 
+use super::super::checks::known_bytes_vocabulary;
 use super::super::file::{self, Field, FileError, FileErrorKind};
 use super::super::specification;
 use super::super::{Entry, Pairs, Rank, Shortcut, Start, TokenId, Vocabulary, VocabularyError};
@@ -148,7 +149,10 @@ fn the_start_and_the_shortcut_are_named_as_their_options_are() {
     let source = "vocabulary words never\n";
     let refused = error(source);
     assert_eq!(refused.span, last(source, "words"));
-    assert_eq!(refused.kind.to_string(), "unknown start \"words\": expected bytes or characters");
+    assert_eq!(
+        refused.kind.to_string(),
+        "unknown start \"words\": expected bytes, known-bytes or characters"
+    );
     let source = "vocabulary bytes always\n";
     let refused = error(source);
     assert_eq!(refused.span, last(source, "always"));
@@ -339,6 +343,18 @@ fn a_vocabulary_of_listed_pairs_is_written_with_its_merges_and_reads_back() {
     assert_eq!(read, listed);
     // A file of splits says nothing of pairs, and reads back as splits.
     assert!(file::text(vocabulary).starts_with("vocabulary bytes never\n"));
+}
+
+#[test]
+fn a_vocabulary_that_starts_as_the_bytes_it_knows_reads_back() {
+    let vocabulary = known_bytes_vocabulary();
+    let written = file::text(&vocabulary);
+    assert!(written.starts_with("vocabulary known-bytes never listed\n"), "{written}");
+    assert_eq!(file::read(&written), Ok(vocabulary));
+    // Without a text for every byte, a vocabulary cannot start as bytes.
+    let as_bytes = written.replacen("known-bytes", "bytes", 1);
+    let refused = error(&as_bytes);
+    assert_eq!(refused.kind, FileErrorKind::Vocabulary(VocabularyError::MissingByte { byte: 4 }));
 }
 
 #[test]
