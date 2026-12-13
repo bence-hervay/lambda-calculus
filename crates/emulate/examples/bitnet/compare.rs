@@ -1,113 +1,14 @@
-//! Runs `BitNet` b1.58, read from its directory by this crate's own
-//! readers, with the forward pass of `lambda_emulate::bitnet`, and holds
-//! it against a reference's scores and streams.
-//!
-//! ```sh
-//! cargo run --release -p lambda-emulate --example bitnet -- compare \
-//!     bitnet-b1.58-2B-4T reference/bitnet-b1.58-2B-4T-binary64
-//! ```
-//!
-//! `compare` reads every `case-*` directory of the reference: `ids.txt`
-//! (the prompt's ids on the first line, the ids generated after it on the
-//! second), and, little-endian binary64, `prompt.f64` (the scores of every
-//! token after each position of the prompt), `steps.f64` (the scores
-//! before each generated id) and `hidden.f64` (the stream after the
-//! embedding and after each layer, at every position of the prompt). It
-//! feeds the same ids to the pass in each format named by `--format`
-//! (`binary64,binary32` by default) and reports, case by case: the largest
-//! difference of a score on the prompt and on the steps; the first stream
-//! that differs by more than `--threshold` (10⁻⁹ by default), and the
-//! largest difference of each stream with `--layers`, where the streams
-//! are those after the embedding, after each layer but the last, and the
-//! last normalised with the final gains, which is what the reference's
-//! last stream is; at how many positions the best token is the reference's;
-//! and the seconds a position took. With both formats it holds binary32
-//! against binary64 at every position compared. Cases run on `--threads`
-//! threads (one by default, so that a position's time is that of one
-//! core); the peak memory of the process is printed at the end.
-//!
-//! The files are read by this crate's own readers; nothing in the
-//! directories is executed.
+//! `compare`: the pass held against a reference's scores and streams,
+//! case by case, in each format.
 
-use std::process::ExitCode;
 use std::time::Instant;
 
 use lambda_emulate::bitnet::{BitNetForward, BitNetModel, Float, StreamStage};
 use lambda_emulate::float::argmax;
-use lambda_emulate::huggingface::bitnet::{self, BitNetTensors};
-use lambda_emulate::huggingface::{Checkpoint, INDEX_FILE, SINGLE_FILE, ShardIndex, read_index};
-use lambda_emulate::safetensors::{self, Safetensors};
 use lambda_emulate::{Shape, TokenId};
 
-/// Reads the file `name` of `directory`.
-fn read_file(directory: &str, name: &str) -> Result<Vec<u8>, String> {
-    let path = format!("{directory}/{name}");
-    std::fs::read(&path).map_err(|error| format!("{path}: {error}"))
-}
-
-/// The bytes of a checkpoint's files: `model.safetensors` alone, or the
-/// index and the files it names, in its order.
-struct CheckpointBytes {
-    index: Option<ShardIndex>,
-    files: Vec<Vec<u8>>,
-}
-
-fn read_checkpoint_bytes(directory: &str) -> Result<CheckpointBytes, String> {
-    if std::path::Path::new(&format!("{directory}/{SINGLE_FILE}")).exists() {
-        return Ok(CheckpointBytes {
-            index: None,
-            files: vec![read_file(directory, SINGLE_FILE)?],
-        });
-    }
-    let index = read_index(&read_file(directory, INDEX_FILE)?)
-        .map_err(|error| format!("{INDEX_FILE}: {error}"))?;
-    let files =
-        index.files().iter().map(|name| read_file(directory, name)).collect::<Result<_, _>>()?;
-    Ok(CheckpointBytes { index: Some(index), files })
-}
-
-fn read_checkpoint(
-    bytes: &CheckpointBytes,
-) -> Result<(Vec<Safetensors<'_>>, Checkpoint<'_>), String> {
-    let names: Vec<&str> = match &bytes.index {
-        Some(index) => index.files().iter().map(String::as_str).collect(),
-        None => vec![SINGLE_FILE],
-    };
-    let files = bytes
-        .files
-        .iter()
-        .zip(&names)
-        .map(|(file, name)| safetensors::read(file).map_err(|error| format!("{name}: {error}")))
-        .collect::<Result<Vec<_>, _>>()?;
-    let checkpoint = match &bytes.index {
-        Some(index) => Checkpoint::sharded(index, &files).map_err(|error| error.to_string())?,
-        None => Checkpoint::single(&files[0]),
-    };
-    Ok((files, checkpoint))
-}
-
-/// Ids written as numbers between white space.
-fn parse_ids(text: &str) -> Result<Vec<TokenId>, String> {
-    text.split_whitespace()
-        .map(|word| word.parse().map(TokenId::new).map_err(|_| format!("`{word}` is no id")))
-        .collect()
-}
-
-/// `rows` rows of `columns` little-endian binary64 numbers.
-fn read_rows(case: &str, name: &str, rows: usize, columns: usize) -> Result<Vec<Vec<f64>>, String> {
-    let bytes = read_file(case, name)?;
-    if bytes.len() != rows * columns * 8 {
-        return Err(format!("{case}/{name} has {} bytes, not {rows} × {columns} × 8", bytes.len()));
-    }
-    Ok(bytes
-        .chunks_exact(columns * 8)
-        .map(|row| {
-            row.chunks_exact(8)
-                .map(|chunk| f64::from_le_bytes(chunk.try_into().unwrap_or_default()))
-                .collect()
-        })
-        .collect())
-}
+use crate::reading::{case_names, gigabytes, memory, read_ids, read_rows, with_model};
+use crate::threads::run_on_threads;
 
 /// A reference case.
 struct Case {
@@ -124,14 +25,7 @@ struct Case {
 }
 
 fn read_case(path: &str, name: String, shape: &Shape) -> Result<Case, String> {
-    let text = String::from_utf8(read_file(path, "ids.txt")?)
-        .map_err(|_| format!("{path}/ids.txt is not UTF-8"))?;
-    let mut lines = text.lines();
-    let prompt = parse_ids(lines.next().unwrap_or_default())?;
-    let generated = parse_ids(lines.next().unwrap_or_default())?;
-    if prompt.is_empty() || generated.is_empty() {
-        return Err(format!("{path}/ids.txt needs a prompt and generated ids"));
-    }
+    let (prompt, generated) = read_ids(path)?;
     let vocabulary = shape.vocabulary();
     let stages = shape.layers() + 1;
     let hidden = read_rows(path, "hidden.f64", stages * prompt.len(), shape.width())?;
@@ -152,7 +46,7 @@ fn largest_difference(ours: &[f64], theirs: &[f64]) -> f64 {
 }
 
 /// The first greatest entry.
-fn best(scores: &[f64]) -> usize {
+pub fn best(scores: &[f64]) -> usize {
     let mut best = 0;
     for (index, &score) in scores.iter().enumerate() {
         if score > scores[best] {
@@ -278,22 +172,6 @@ impl Format {
     }
 }
 
-/// The peak and current resident memory of the process, in bytes, where
-/// the system says.
-fn memory() -> Option<(u64, u64)> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let field = |name: &str| -> Option<u64> {
-        let line = status.lines().find(|line| line.starts_with(name))?;
-        let kilobytes: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
-        Some(kilobytes * 1024)
-    };
-    Some((field("VmHWM:")?, field("VmRSS:")?))
-}
-
-fn gigabytes(bytes: u64) -> f64 {
-    bytes as f64 / 1e9
-}
-
 struct Options {
     formats: Vec<Format>,
     threads: usize,
@@ -339,66 +217,38 @@ fn options(arguments: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
-fn compare(directory: &str, reference: &str, arguments: &[String]) -> Result<(), String> {
+pub fn compare(directory: &str, reference: &str, arguments: &[String]) -> Result<(), String> {
     let options = options(arguments)?;
-    let started = Instant::now();
-    let config = bitnet::read_config(&read_file(directory, "config.json")?)
-        .map_err(|error| format!("config.json: {error}"))?;
-    let bytes = read_checkpoint_bytes(directory)?;
-    let (_files, checkpoint) = read_checkpoint(&bytes)?;
-    let tensors = BitNetTensors::new(&config, &checkpoint).map_err(|error| error.to_string())?;
-    let model = BitNetModel::new(&config, &tensors).map_err(|error| error.to_string())?;
+    with_model(directory, |model| {
+        let shape = *model.shape();
+        let cases = case_names(reference, options.cases.as_deref())?
+            .into_iter()
+            .map(|name| read_case(&format!("{reference}/{name}"), name, &shape))
+            .collect::<Result<Vec<_>, _>>()?;
+        report(model, &cases, &options)
+    })
+}
+
+/// Runs every case in every format and prints what they give.
+fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Options) -> Result<(), String> {
     let shape = *model.shape();
-    let resident = memory().map_or(0, |(_, resident)| resident);
-    eprintln!(
-        "read {directory} in {:.2?}; {:.2} GB resident",
-        started.elapsed(),
-        gigabytes(resident)
-    );
-    let mut names: Vec<String> = std::fs::read_dir(reference)
-        .map_err(|error| format!("{reference}: {error}"))?
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.starts_with("case-"))
-        .filter(|name| options.cases.as_ref().is_none_or(|cases| cases.contains(name)))
-        .collect();
-    names.sort();
-    let cases = names
-        .into_iter()
-        .map(|name| read_case(&format!("{reference}/{name}"), name, &shape))
-        .collect::<Result<Vec<_>, _>>()?;
     let jobs: Vec<(Format, usize)> = options
         .formats
         .iter()
         .flat_map(|&format| (0..cases.len()).map(move |case| (format, case)))
         .collect();
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let results: Vec<Vec<(usize, Result<Outcome, String>)>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..options.threads.min(jobs.len()))
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut done = Vec::new();
-                    loop {
-                        let job = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(format, case)) = jobs.get(job) else { break };
-                        let outcome = match format {
-                            Format::Binary64 => run_case::<f64>(&model, &cases[case]),
-                            Format::Binary32 => run_case::<f32>(&model, &cases[case]),
-                        };
-                        done.push((job, outcome));
-                    }
-                    done
-                })
-            })
-            .collect();
-        handles.into_iter().map(|handle| handle.join().unwrap_or_default()).collect()
-    });
-    let mut outcomes: Vec<Option<Outcome>> = (0..jobs.len()).map(|_| None).collect();
-    for (job, outcome) in results.into_iter().flatten() {
-        outcomes[job] = Some(outcome?);
-    }
+    let outcomes = run_on_threads(jobs.len(), options.threads, |job| {
+        let (format, case) = jobs[job];
+        match format {
+            Format::Binary64 => run_case::<f64>(model, &cases[case]),
+            Format::Binary32 => run_case::<f32>(model, &cases[case]),
+        }
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
     let outcome = |format: Format, case: usize| {
         let job = jobs.iter().position(|&job| job == (format, case)).expect("every job");
-        outcomes[job].as_ref().expect("every job ran")
+        &outcomes[job]
     };
     for &format in &options.formats {
         println!("{}:", format.name());
@@ -488,21 +338,4 @@ fn compare(directory: &str, reference: &str, arguments: &[String]) -> Result<(),
         println!("peak resident memory {:.2} GB", gigabytes(peak));
     }
     Ok(())
-}
-
-fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let result = match arguments.as_slice() {
-        [command, directory, reference, rest @ ..] if command == "compare" => {
-            compare(directory, reference, rest)
-        }
-        _ => Err("usage: bitnet compare MODEL_DIRECTORY REFERENCE_DIRECTORY [--format binary64,binary32] [--threads N] [--threshold X] [--cases case-00,...] [--layers]".to_owned()),
-    };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("bitnet: {error}");
-            ExitCode::FAILURE
-        }
-    }
 }
