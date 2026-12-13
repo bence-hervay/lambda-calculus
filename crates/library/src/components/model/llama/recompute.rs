@@ -639,7 +639,7 @@ fn reduce<C: Component>(
     library: &mut Library,
     arguments: Passed<'_, C>,
 ) -> Result<Cost, CostError> {
-    let terms = C::Arguments::encode(&arguments, library.store_mut());
+    let terms = C::Arguments::encode(&arguments, library);
     reduce_applied(library, C::NAME, &terms)
 }
 

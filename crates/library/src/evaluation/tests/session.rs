@@ -54,9 +54,9 @@ fn a_held_matrix_applied_again_finds_what_its_first_application_forced() {
     assert!(reductions[1].beta_steps < reductions[0].beta_steps, "{reductions:?}");
     assert_eq!(session.beta_steps, reductions[0].beta_steps + reductions[1].beta_steps);
     let function = library.lookup(Apply::NAME).expect("the model family");
-    let store = library.store_mut();
-    let terms = <<Apply as Component>::Arguments as Arguments>::encode(&(&matrix, &x), store);
-    let applied = store.app_many(function, terms);
+    let terms =
+        <<Apply as Component>::Arguments as Arguments>::encode(&(&matrix, &x), &mut library);
+    let applied = library.store_mut().app_many(function, terms);
     let fresh = library.normalize(applied, fuel).expect("a normal form");
     assert_eq!(reductions[0].beta_steps, fresh.metrics.beta_steps);
 }

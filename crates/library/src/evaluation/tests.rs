@@ -1,3 +1,4 @@
+mod prepared;
 mod session;
 
 use std::cell::Cell;
@@ -8,13 +9,13 @@ use lambda_term::{Index, TermDigest, TermId, TermStore, term_digest};
 use super::{
     Application, ArgumentVisitor, Arguments, Built, Component, ComponentIdentity, Constant,
     Evaluator, Held, HeldName, HeldTerm, Kept, Log, Native, Observer, Origin, Output, Passed,
-    Shared, SharedValue, Stage, Staged, StagedError, TermCell, native,
+    Preparation, PreparedValue, Shared, SharedValue, Stage, Staged, StagedError, TermCell, native,
 };
-use crate::StandardLibrary;
 use crate::components::model::llama::{Multiplier, RescaledRows, Rescaling, WeightMatrix};
 use crate::encoding::{DecodeError, Encoding};
 use crate::number::{Integer, Natural};
 use crate::typed::{List, Signature, Signed, TermType, Typed};
+use crate::{Library, StandardLibrary};
 
 /// `integer_add x y`: `x + y`.
 struct Add;
@@ -253,6 +254,10 @@ impl ArgumentVisitor for Names {
             Origin::Entry { of, entry } => format!("{of} entry {entry}"),
         });
     }
+
+    fn prepared<P: Preparation>(&mut self, _: &PreparedValue<'_, <P::Input as TermType>::Value>) {
+        self.0.push(format!("shared value prepared by {}", P::NAME));
+    }
 }
 
 impl Observer for Journal {
@@ -416,9 +421,8 @@ fn a_held_matrix_is_encoded_as_its_value() {
     let matrix = WeightMatrix::new(vec![integers(&[1, -1])], vec![multiplier]).unwrap();
     let held = Held::new(HeldName::new("m"), matrix.clone());
     let x = integers(&[2, 3]);
-    let store = library.store_mut();
-    let terms = <<Apply as Component>::Arguments as Arguments>::encode(&(&held, &x), store);
-    assert_eq!(terms[0], RescaledRows::encode(&matrix, store).term());
+    let terms = <<Apply as Component>::Arguments as Arguments>::encode(&(&held, &x), &mut library);
+    assert_eq!(terms[0], RescaledRows::encode(&matrix, library.store_mut()).term());
     assert_eq!(terms.len(), 2);
 }
 
@@ -427,9 +431,9 @@ thread_local! {
     static ENCODINGS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The term of an argument of the kind `A`.
-fn encoded<A: super::Argument>(passed: &A::Passed<'_>, store: &mut TermStore) -> TermId {
-    A::encode(passed, store)
+/// The term of an argument of the kind `A`, in the store of `library`.
+fn encoded<A: super::Argument>(passed: &A::Passed<'_>, library: &mut Library) -> TermId {
+    A::encode(passed, library)
 }
 
 /// How often [`Counted`] has encoded a value on this thread.
@@ -475,16 +479,16 @@ impl Component for SharedDot {
 #[test]
 fn a_held_constant_is_encoded_once_in_each_store_a_run_moves_on_to() {
     let held = Held::new(HeldName::new("c"), integers(&[4, -1, 7]));
-    let (mut first, mut second) = (TermStore::new(), TermStore::new());
+    let (mut first, mut second) = (Library::new(), Library::new());
     let start = encodings();
     let term = encoded::<Constant<Counted>>(&&held, &mut first);
     assert_eq!(encoded::<Constant<Counted>>(&&held, &mut first), term);
     assert_eq!(encodings() - start, 1);
-    assert_eq!(term, <List<Signed>>::encode(held.value(), &mut first).term());
+    assert_eq!(term, <List<Signed>>::encode(held.value(), first.store_mut()).term());
     let moved = encoded::<Constant<Counted>>(&&held, &mut second);
     assert_eq!(encoded::<Constant<Counted>>(&&held, &mut second), moved);
     assert_eq!(encodings() - start, 2, "once in each store");
-    assert_eq!(moved, <List<Signed>>::encode(held.value(), &mut second).term());
+    assert_eq!(moved, <List<Signed>>::encode(held.value(), second.store_mut()).term());
     // Used alternately, two stores build the term at every change.
     assert_eq!(encoded::<Constant<Counted>>(&&held, &mut first), term);
     assert_eq!(encoded::<Constant<Counted>>(&&held, &mut second), moved);
@@ -512,19 +516,19 @@ fn a_vector_passed_to_every_row_and_every_row_are_encoded_once_however_often_app
 
 #[test]
 fn a_row_of_a_held_matrix_and_an_entry_kept_are_subterms_of_the_whole() {
-    let mut store = TermStore::new();
+    let mut library = Library::new();
     let rows = vec![integers(&[1, 2]), integers(&[-3, 4]), integers(&[5, -6])];
     let matrix = Held::new(HeldName::new("m"), rows.clone());
-    let whole = encoded::<Constant<List<List<Signed>>>>(&&matrix, &mut store);
-    let size = store.len();
+    let whole = encoded::<Constant<List<List<Signed>>>>(&&matrix, &mut library);
+    let size = library.store().len();
     for row in 0..rows.len() {
-        let _ = encoded::<Shared<List<Signed>>>(&matrix.row(row), &mut store);
+        let _ = encoded::<Shared<List<Signed>>>(&matrix.row(row), &mut library);
     }
-    assert_eq!(store.len(), size, "the rows were in the matrix's term");
+    assert_eq!(library.store().len(), size, "the rows were in the matrix's term");
     let kept = Kept::with_entries(HeldName::new("k"), rows);
-    assert_eq!(encoded::<Log<List<Signed>>>(&&kept, &mut store), whole);
-    let _ = encoded::<Shared<List<Signed>>>(&kept.entry(2), &mut store);
-    assert_eq!(store.len(), size);
+    assert_eq!(encoded::<Log<List<Signed>>>(&&kept, &mut library), whole);
+    let _ = encoded::<Shared<List<Signed>>>(&kept.entry(2), &mut library);
+    assert_eq!(library.store().len(), size);
 }
 
 /// `model_llama_apply m x` whose native passes every row of `m` and `x`

@@ -4,28 +4,38 @@
 use std::marker::PhantomData;
 
 use lambda_reduce::SessionError;
-use lambda_term::{TermId, TermStore};
+use lambda_term::TermId;
 
 use super::entering::{Entered, Entering};
 use super::held::{Held, HeldTerm, Kept};
+use super::prepared::{Preparation, PreparedValue};
 use super::shared::{Origin, SharedValue};
 use crate::encoding::Encoding;
 use crate::encoding::list::write_list_of_terms;
+use crate::library::Library;
 use crate::typed::TermType;
 
 /// One argument of a component: its term, and what its native definition
 /// receives for it. Every [`Encoding`] is an argument passed by reference
 /// and encoded at every application; [`Owned`], [`Constant`], [`Log`] and
 /// [`Shared`] pass it otherwise, the last three with terms built at most
-/// once a store, and [`Built`] passes a constant whose term was built once
-/// and is not an encoding.
+/// once a store, [`Built`] passes a constant whose term was built once
+/// and is not an encoding, and [`PreparedBy`] a value with a definition of
+/// the library applied to it.
 pub trait Argument: 'static {
     /// What the native definition receives.
     type Passed<'a>;
 
-    /// The term of the argument: its canonical term, or the term built
-    /// for it.
-    fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId;
+    /// The definitions of the library the argument's term applies.
+    const DEFINITIONS: &'static [&'static str] = &[];
+
+    /// The term of the argument in the store of `library`: its canonical
+    /// term, or the term built for it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `library` lacks one of [`DEFINITIONS`](Self::DEFINITIONS).
+    fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId;
 
     /// The argument as a root of the session `entering` enters into: its
     /// term entered for this application, or the root it is held as.
@@ -33,6 +43,11 @@ pub trait Argument: 'static {
     /// # Errors
     ///
     /// Fails where the session's program has no room for the term.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `entering` was not given the roots of
+    /// [`DEFINITIONS`](Self::DEFINITIONS).
     fn enter(
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
@@ -63,20 +78,27 @@ pub trait ArgumentVisitor {
     /// an entry of a kept list, as its [`origin`](SharedValue::origin)
     /// says.
     fn shared<M: Encoding>(&mut self, shared: &SharedValue<'_, M::Value>);
+
+    /// A value of the encoding `P::Input` passed prepared by the
+    /// definition `P` names.
+    fn prepared<P: Preparation>(
+        &mut self,
+        prepared: &PreparedValue<'_, <P::Input as TermType>::Value>,
+    );
 }
 
 impl<M: Encoding> Argument for M {
     type Passed<'a> = &'a M::Value;
 
-    fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId {
-        M::encode(passed, store).term()
+    fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId {
+        M::encode(passed, library.store_mut()).term()
     }
 
     fn enter(
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
-        let term = M::encode(passed, entering.store).term();
+        let term = M::encode(passed, entering.store()).term();
         entering.transient(term)
     }
 
@@ -92,15 +114,15 @@ pub struct Owned<M>(PhantomData<M>);
 impl<M: Encoding> Argument for Owned<M> {
     type Passed<'a> = M::Value;
 
-    fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId {
-        M::encode(passed, store).term()
+    fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId {
+        M::encode(passed, library.store_mut()).term()
     }
 
     fn enter(
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
-        let term = M::encode(passed, entering.store).term();
+        let term = M::encode(passed, entering.store()).term();
         entering.transient(term)
     }
 
@@ -117,8 +139,8 @@ pub struct Constant<M>(PhantomData<M>);
 impl<M: Encoding> Argument for Constant<M> {
     type Passed<'a> = &'a Held<M::Value>;
 
-    fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId {
-        passed.term::<M>(store)
+    fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId {
+        passed.term::<M>(library.store_mut())
     }
 
     fn enter(
@@ -141,7 +163,8 @@ pub struct Log<M>(PhantomData<M>);
 impl<M: Encoding> Argument for Log<M> {
     type Passed<'a> = &'a Kept<M::Value>;
 
-    fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId {
+    fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId {
+        let store = library.store_mut();
         let entries = passed.entry_terms::<M>(store);
         write_list_of_terms(&entries, store)
     }
@@ -150,7 +173,7 @@ impl<M: Encoding> Argument for Log<M> {
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
-        let term = Self::encode(passed, entering.store);
+        let term = Self::encode(passed, entering.library);
         entering.transient(term)
     }
 
@@ -177,18 +200,15 @@ pub struct Shared<M>(PhantomData<M>);
 impl<M: Encoding> Argument for Shared<M> {
     type Passed<'a> = SharedValue<'a, M::Value>;
 
-    fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId {
-        passed.term::<M>(store)
+    fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId {
+        passed.term::<M>(library.store_mut())
     }
 
     fn enter(
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
-        let for_the_session = match passed.origin() {
-            Origin::Row { .. } | Origin::Entry { .. } => true,
-            Origin::Value => false,
-        };
+        let for_the_session = held_for_the_session(passed.origin());
         entering.held(passed.cell(), for_the_session, |store| passed.term::<M>(store))
     }
 
@@ -205,8 +225,8 @@ pub struct Built<V, T>(PhantomData<(V, T)>);
 impl<V: 'static, T: TermType + 'static> Argument for Built<V, T> {
     type Passed<'a> = &'a HeldTerm<V, T>;
 
-    fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId {
-        passed.term(store).term()
+    fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId {
+        passed.term(library.store_mut()).term()
     }
 
     fn enter(
@@ -221,13 +241,60 @@ impl<V: 'static, T: TermType + 'static> Argument for Built<V, T> {
     }
 }
 
+/// A value prepared by the definition `P` names: the application of that
+/// definition to the value, made once a step and passed to every
+/// application that takes it, so that what the first forces of it the
+/// rest find forced. The native definition receives the value.
+pub struct PreparedBy<P>(PhantomData<P>);
+
+impl<P: Preparation> Argument for PreparedBy<P> {
+    type Passed<'a> = PreparedValue<'a, <P::Input as TermType>::Value>;
+
+    const DEFINITIONS: &'static [&'static str] = &[P::NAME];
+
+    fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId {
+        let definition = library
+            .lookup(P::NAME)
+            .unwrap_or_else(|| panic!("the library has no definition of `{}`", P::NAME));
+        let store = library.store_mut();
+        passed.cell().term_built_by::<Self>(store, |store| {
+            let value = passed.shared().term::<P::Input>(store);
+            store.app(definition, value)
+        })
+    }
+
+    fn enter(
+        passed: &Self::Passed<'_>,
+        entering: &mut Entering<'_>,
+    ) -> Result<Entered, SessionError> {
+        let value = passed.shared();
+        let for_the_session = held_for_the_session(value.origin());
+        entering.prepared(P::NAME, passed.cell(), value.cell(), for_the_session, |store| {
+            value.term::<P::Input>(store)
+        })
+    }
+
+    fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
+        visitor.prepared::<P>(passed);
+    }
+}
+
 /// The arguments of a component, in order: a tuple of [`Argument`]s.
 pub trait Arguments: 'static {
     /// What the native definition receives: a tuple, an entry an argument.
     type Passed<'a>;
 
-    /// The canonical terms of the arguments, in order.
-    fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> Vec<TermId>;
+    /// Tells `each` the name of every definition of the library the
+    /// arguments' terms apply, in order, with repetitions.
+    fn definitions(each: &mut impl FnMut(&'static str));
+
+    /// The terms of the arguments in the store of `library`, in order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `library` lacks one of the
+    /// [`definitions`](Self::definitions).
+    fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> Vec<TermId>;
 
     /// The arguments as roots of the session `entering` enters into, in
     /// order.
@@ -244,14 +311,28 @@ pub trait Arguments: 'static {
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor);
 }
 
+/// Whether a shared value from `origin` is held for the session: a row of
+/// a held constant or an entry of a kept list is; a value a native
+/// definition passes is held to the end of the step.
+const fn held_for_the_session(origin: Origin<'_>) -> bool {
+    match origin {
+        Origin::Row { .. } | Origin::Entry { .. } => true,
+        Origin::Value => false,
+    }
+}
+
 /// [`Arguments`] for a tuple of the given argument types and fields.
 macro_rules! arguments {
     ($($argument:ident $field:tt),+) => {
         impl<$($argument: Argument),+> Arguments for ($($argument,)+) {
             type Passed<'a> = ($($argument::Passed<'a>,)+);
 
-            fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> Vec<TermId> {
-                vec![$($argument::encode(&passed.$field, store)),+]
+            fn definitions(each: &mut impl FnMut(&'static str)) {
+                $($argument::DEFINITIONS.iter().for_each(|name| each(name));)+
+            }
+
+            fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> Vec<TermId> {
+                vec![$($argument::encode(&passed.$field, library)),+]
             }
 
             fn enter(

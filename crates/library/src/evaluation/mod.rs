@@ -46,8 +46,13 @@
 //! the session's life, with whatever their reductions forced; a shared
 //! value is entered once and held to the end of the step
 //! ([`Evaluator::finish_step`]); any other value is entered for its
-//! application alone. Each application records which of its arguments
-//! were entered and which were roots held from before ([`Passings`]).
+//! application alone. A value many applications read prepared, such as a
+//! vector made into what every row of a matrix reads of it, is passed
+//! [`PreparedBy`] a [`Preparation`]: the definition applied to the value's
+//! root, one root a step, which the first application to need it forces
+//! and the rest find forced. Each application records which of its
+//! arguments were entered and which were roots held from before
+//! ([`Passings`]).
 //!
 //! ```
 //! use lambda_library::evaluation::{
@@ -84,17 +89,19 @@ mod component;
 mod entering;
 mod evaluator;
 mod held;
+mod prepared;
 mod shared;
 mod staged;
 #[cfg(test)]
 mod tests;
 
 pub use self::argument::{
-    Argument, ArgumentVisitor, Arguments, Built, Constant, Log, Owned, Shared,
+    Argument, ArgumentVisitor, Arguments, Built, Constant, Log, Owned, PreparedBy, Shared,
 };
 pub use self::component::{Component, ComponentIdentity, Output, Passed};
 pub use self::entering::{Entered, Entering, Passing, Passings};
 pub use self::evaluator::{Evaluator, Native, native};
 pub use self::held::{Held, HeldName, HeldTerm, Kept, Rows};
+pub use self::prepared::{Preparation, PreparedValue};
 pub use self::shared::{Origin, SharedValue, TermCell};
 pub use self::staged::{Application, Descents, Observer, Policy, Stage, Staged, StagedError};

@@ -200,15 +200,17 @@ pub struct Staged<'l, P, O = ()> {
     /// Roots held to the end of the step.
     stepped: Vec<RootId>,
     components: HashMap<&'static str, Known>,
+    /// The root of every definition entered in the session, by name: the
+    /// components', and those their arguments apply.
+    definitions: HashMap<&'static str, RootId>,
     descents: Descents,
 }
 
-/// A component met: its term, its identity, and its root in the session.
+/// A component met: its term and its identity.
 #[derive(Clone, Copy)]
 struct Known {
     term: TermId,
     identity: ComponentIdentity,
-    root: Option<RootId>,
 }
 
 impl<'l, P: Policy> Staged<'l, P> {
@@ -232,6 +234,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             step: 0,
             stepped: Vec::new(),
             components: HashMap::new(),
+            definitions: HashMap::new(),
             descents: Descents::NONE,
         }
     }
@@ -265,18 +268,24 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         let term = self.library.lookup(C::NAME).ok_or(StagedError::Undefined { name: C::NAME })?;
         let identity =
             ComponentIdentity { name: C::NAME, digest: term_digest(self.library.store(), term) };
-        let known = Known { term, identity, root: None };
+        let known = Known { term, identity };
         self.components.insert(C::NAME, known);
         Ok(known)
     }
 
-    /// The root of `known`'s term in the session, entered the first time.
-    fn component_root(&mut self, known: Known) -> Result<RootId, SessionError> {
-        if let Some(root) = known.root {
+    /// The root of the definition `name` in the session, entered the
+    /// first time with its term, which `term` gives.
+    fn definition_root(
+        &mut self,
+        name: &'static str,
+        term: impl FnOnce(&Library) -> Option<TermId>,
+    ) -> Result<RootId, Ending> {
+        if let Some(&root) = self.definitions.get(name) {
             return Ok(root);
         }
-        let root = self.session.enter(self.library.store(), known.term)?;
-        self.components.insert(known.identity.name, Known { root: Some(root), ..known });
+        let term = term(&*self.library).ok_or(Ending::Undefined(name))?;
+        let root = self.session.enter(self.library.store(), term).map_err(Ending::entering)?;
+        self.definitions.insert(name, root);
         Ok(root)
     }
 
@@ -293,6 +302,10 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             Err(Ending::SessionStopped(error)) => {
                 self.start_again();
                 Err(StagedError::Reduction { component, error: Box::new(error) })
+            }
+            Err(Ending::Undefined(name)) => {
+                self.release(transient);
+                Err(StagedError::Undefined { name })
             }
             Err(Ending::Failed(error)) => {
                 self.release(transient);
@@ -318,10 +331,16 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         arguments: &Passed<'_, C>,
         transient: &mut Vec<RootId>,
     ) -> Result<(TermId, MachineMetrics, Passings), Ending> {
-        let function = self.component_root(known).map_err(Ending::entering)?;
+        let function = self.definition_root(C::NAME, |_| Some(known.term))?;
+        let mut applied = Vec::new();
+        C::Arguments::definitions(&mut |name| applied.push(name));
+        for name in applied {
+            self.definition_root(name, |library| library.lookup(name))?;
+        }
         let mut entering = Entering {
-            store: self.library.store_mut(),
+            library: &mut *self.library,
             session: &mut self.session,
+            definitions: &self.definitions,
             stamp: self.stamp,
             step: self.step,
             transient,
@@ -376,9 +395,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         self.session = Session::new(MachineOptions::DEFAULT);
         self.stamp = SessionStamp::fresh();
         self.stepped.clear();
-        for known in self.components.values_mut() {
-            known.root = None;
-        }
+        self.definitions.clear();
     }
 
     /// Lets go of every root held to the end of the step, and begins the
@@ -392,6 +409,8 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
 
 /// Why reducing in the session ended without a normal form.
 enum Ending {
+    /// An argument applies a definition the library lacks.
+    Undefined(&'static str),
     /// Entering or applying met a limit of the machine; the session is as
     /// it was.
     Failed(MachineError),

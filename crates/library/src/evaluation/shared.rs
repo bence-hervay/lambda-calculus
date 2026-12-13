@@ -93,14 +93,25 @@ impl TermCell {
     /// last if it was built there in that encoding, otherwise built now and
     /// remembered in its place.
     pub(crate) fn term<M: Encoding>(&self, value: &M::Value, store: &mut TermStore) -> TermId {
-        let (identity, encoding) = (store.identity(), TypeId::of::<M>());
+        self.term_built_by::<M>(store, |store| M::encode(value, store).term())
+    }
+
+    /// The term `build` builds in `store` for the kind of term `K`: the one
+    /// built last if it was built there for that kind, otherwise built now
+    /// and remembered in its place.
+    pub(crate) fn term_built_by<K: 'static>(
+        &self,
+        store: &mut TermStore,
+        build: impl FnOnce(&mut TermStore) -> TermId,
+    ) -> TermId {
+        let (identity, encoding) = (store.identity(), TypeId::of::<K>());
         let remembered = self.remembered().built;
         if let Some(built) =
             remembered.filter(|built| (built.store, built.encoding) == (identity, encoding))
         {
             return built.term;
         }
-        let term = M::encode(value, store).term();
+        let term = build(store);
         self.remembered().built = Some(BuiltTerm { store: identity, encoding, term });
         term
     }
