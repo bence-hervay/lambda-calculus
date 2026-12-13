@@ -65,6 +65,8 @@
 
 mod laws;
 #[cfg(test)]
+mod probes;
+#[cfg(test)]
 mod tests;
 
 use crate::component_group;
