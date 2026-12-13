@@ -428,8 +428,19 @@ pub fn definitions() -> String {
     text.push_str(ROWS);
     text.push_str(PRODUCTS);
     super::digits::digit_rows(&mut text);
+    text.push_str(APPLY);
     text
 }
+
+/// The product of a matrix held in any form with a vector.
+const APPLY: &str = "
+-- A matrix held in a form: the pair of the form's preparation and its
+-- rows, each made by the form's row. Its product with a vector maps the
+-- rows over one preparation of the vector, whatever the form: the whole
+-- product of a form is this, given its preparation and its row mapped
+-- over the matrix.
+accumulator_apply = λm v. m (λprepare rows. (λp. map (λr. r p) rows) (prepare v))
+";
 
 /// One more, one less, the complement and a copy built of constructors.
 fn whole_operations(text: &mut String) {

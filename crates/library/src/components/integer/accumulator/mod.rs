@@ -124,6 +124,15 @@
 //! another's preparation; the plain form prepares nothing, and its rows run
 //! on the vector as it is.
 //!
+//! A matrix is held in a form as a [`FormedMatrix`]: the form, chosen when
+//! the weights are encoded, and the rows, whose term is the pair of the
+//! form's preparation and the rows, each in the form's own encoding
+//! ([`ProductForm::encode_row`]) and made by the form's row
+//! ([`ProductForm::make_row`]). [`apply`](Accumulators::apply) is its
+//! product with a vector, one definition for every form: the whole product
+//! of a form is `apply` of the pair of its preparation and its row mapped
+//! over the matrix, and costs that map more than the held matrix does.
+//!
 //! # Which form
 //!
 //! Which form suits a matrix, measured with the rows compiled once and the
@@ -222,7 +231,7 @@ mod tests;
 use lambda_reduce::Fuel;
 use lambda_term::{Index, TermId, TermStore};
 
-pub use self::form::ProductForm;
+pub use self::form::{FormedMatrix, ProductForm};
 pub use self::generate::definitions;
 use crate::components::{Checked, ComponentGroup, GroupSource, Listed, Naming, bind_definitions};
 use crate::cost::law::Law;
@@ -236,8 +245,8 @@ use crate::reference::{
 };
 use crate::typed::number::{Binary, Church};
 use crate::typed::{
-    Accumulator, Boolean, DigitVector, Function, Function2, Function3, List, MultiplierVector,
-    Pair, Prepared, PreparedVector, Signed, TabledVector, TermType, Typed,
+    Accumulator, Boolean, DigitVector, FormedRows, Function, Function2, Function3, List,
+    MultiplierVector, Pair, Prepared, PreparedVector, Signed, TabledVector, TermType, Typed,
 };
 
 /// The accumulator's components: see the [module](self).
@@ -270,6 +279,7 @@ pub struct Accumulators {
     digit_vector: TermId,
     digit_row: TermId,
     digit_rows: TermId,
+    apply: TermId,
 }
 
 /// The type of [`Accumulators::rows`] and of every [form](ProductForm) of
@@ -325,7 +335,7 @@ fn row_on<V: TermType<Value = Vec<Integer>>>(term: TermId) -> Specified<Row<V>> 
 
 impl Accumulators {
     /// The names of the components, in the order of their definitions.
-    pub const NAMES: [&'static str; 27] = [
+    pub const NAMES: [&'static str; 28] = [
         "accumulator_value",
         "accumulator_zero",
         "accumulator_add",
@@ -353,6 +363,7 @@ impl Accumulators {
         "accumulator_digit_vector",
         "accumulator_digit_row",
         "accumulator_digit_rows",
+        "accumulator_apply",
     ];
 
     /// Zero, as the end that stands for zeros.
@@ -462,6 +473,21 @@ impl Accumulators {
             ProductForm::Digits => self.digit_rows,
             ProductForm::Multipliers => self.multiplier_rows,
         })
+    }
+
+    /// The product of a matrix held in any form with a vector:
+    /// `accumulator_apply m v` maps the rows of `m`, each made by its form's
+    /// row, over one preparation of `v` by its form's preparation
+    /// ([`FormedMatrix`]). The whole product of every form is this product
+    /// of the pair of its preparation and its row mapped over the matrix,
+    /// `λk. k prepare (map row m)`; a matrix held in a form has its rows
+    /// made already, so that what applies it never names the form.
+    #[must_use]
+    pub fn apply(&self) -> Specified<Function2<FormedRows, List<Signed>, List<Signed>>> {
+        Specified::new(
+            Typed::assume(self.apply),
+            binary(|matrix: FormedMatrix, vector: Vec<Integer>| matrix.product(&vector)),
+        )
     }
 
     /// The vector as it is, for [`plain_row`](Self::plain_row): nothing is
@@ -819,6 +845,7 @@ impl ComponentGroup for Accumulators {
             digit_vector,
             digit_row,
             digit_rows,
+            apply,
         ] = bind_definitions(library, &Self::definitions(), Self::NAMES)?;
         Ok(Self {
             zero,
@@ -848,6 +875,7 @@ impl ComponentGroup for Accumulators {
             digit_vector,
             digit_row,
             digit_rows,
+            apply,
         })
     }
 
@@ -916,6 +944,11 @@ impl ComponentGroup for Accumulators {
             listed(Self::NAMES[24], Preparation::<DigitVector>::signature(), self.digit_vector),
             listed(Self::NAMES[25], Row::<DigitVector>::signature(), self.digit_row),
             listed(Self::NAMES[26], rows, self.digit_rows),
+            listed(
+                Self::NAMES[27],
+                <Function2<FormedRows, List<Signed>, List<Signed>>>::signature(),
+                self.apply,
+            ),
         ]
     }
 
@@ -1014,6 +1047,17 @@ impl ComponentGroup for Accumulators {
         record(Self::NAMES[24], through)?;
         record(Self::NAMES[25], on_prepared)?;
         record(Self::NAMES[26], Checkable::check_with(&self.digit_rows(), library, fuel, options))?;
+        let formed = |library: &mut Library| -> Supply<(Specified<FormedRows>,)> {
+            let mut supplied = Vec::new();
+            for form in ProductForm::ALL {
+                for rows in sample_matrices() {
+                    let matrix = FormedMatrix { form, rows };
+                    supplied.push((Specified::new(matrix.term(library), matrix),));
+                }
+            }
+            Ok(supplied)
+        };
+        record(Self::NAMES[27], check_supplied(&self.apply(), formed, library, fuel, options))?;
         Ok(checked)
     }
 

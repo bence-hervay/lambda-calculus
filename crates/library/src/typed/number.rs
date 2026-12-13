@@ -13,6 +13,9 @@
 //! | [`Accumulator`] | [`Integer`]                            | base-four digits, two's complement          |
 //! | [`Prepared`]    | [`Integer`]                            | functions that add it and take it away      |
 //! | [`PreparedVector`], [`TabledVector`], [`DigitVector`], [`MultiplierVector`] | `Vec<Integer>` | a vector made ready for the rows of one form of product |
+//! | [`FormedRow`]   | `Vec<Integer>`                         | the weights in a form's own encoding         |
+//! | [`MadeRow`]     | `Vec<Integer>`                         | a form's row applied to a [`FormedRow`]      |
+//! | [`FormedRows`]  | [`FormedMatrix`]                       | the pair of a form's preparation and its rows |
 //! | [`Digit`]       | `u8` from 0 to 9                       | one of ten constructors, `λd0 … d9. di`     |
 //! | [`Decimal`]     | [`Natural`]                            | its digits, most significant first          |
 //!
@@ -36,6 +39,7 @@
 
 use super::marker::{Represented, TermType};
 use super::signature::{Signature, SignatureArgument};
+use crate::components::integer::accumulator::FormedMatrix;
 use crate::number::{Integer, Natural};
 
 /// A natural number in unary, as a Church numeral: `λf x. f (f (… x))` with
@@ -152,6 +156,35 @@ pub struct DigitVector(());
 ///
 /// [`accumulator_multiplier_row`]: crate::components::integer::accumulator::Accumulators::multiplier_row
 pub struct MultiplierVector(());
+
+/// A row of integer weights in the own encoding of a form of product: what
+/// the form's row takes, written natively by
+/// [`ProductForm::encode_row`]. For the forms that compile their rows, it
+/// is the [`List`](super::List) of the weights. The native value is the
+/// weights.
+///
+/// [`ProductForm::encode_row`]: crate::ProductForm::encode_row
+pub struct FormedRow(());
+
+/// A row made by the row of a form of product: the form's row applied to a
+/// [`FormedRow`], a redex that makes the row when it is first reduced, and
+/// a function of a vector prepared for that form to the row's dot product
+/// with it. The native value is the weights.
+///
+/// [`ProductForm::make_row`] writes one.
+///
+/// [`ProductForm::make_row`]: crate::ProductForm::make_row
+pub struct MadeRow(());
+
+/// A matrix of integer weights held in a form of product: the [`Pair`] of
+/// the form's preparation of a vector and the [`List`](super::List) of its
+/// rows, each a [`MadeRow`]. The native value is the [`FormedMatrix`], the form and the
+/// rows; [`FormedMatrix::term`] writes it, and
+/// [`apply`](crate::Accumulators::apply) multiplies it with a vector
+/// whatever its form.
+///
+/// [`Pair`]: super::Pair
+pub struct FormedRows(());
 
 /// A number with `S` binary digits after the point: the [`Signed`]
 /// integer `i` stands for `i / 2ˢ`.
@@ -271,6 +304,30 @@ impl TermType for DigitVector {
 
     fn signature() -> Signature {
         Signature::named("DigitVector")
+    }
+}
+
+impl TermType for FormedRow {
+    type Value = Vec<Integer>;
+
+    fn signature() -> Signature {
+        Signature::named("FormedRow")
+    }
+}
+
+impl TermType for MadeRow {
+    type Value = Vec<Integer>;
+
+    fn signature() -> Signature {
+        Signature::named("MadeRow")
+    }
+}
+
+impl TermType for FormedRows {
+    type Value = FormedMatrix;
+
+    fn signature() -> Signature {
+        Signature::named("FormedRows")
     }
 }
 

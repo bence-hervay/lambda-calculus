@@ -170,7 +170,7 @@ pub use self::group::{
     Checked, ComponentGroup, GroupSource, Listed, ListedGroup, Naming, bind_definitions, bind_named,
 };
 pub use self::integer::IntegerFamily;
-pub use self::integer::accumulator::Accumulators;
+pub use self::integer::accumulator::{Accumulators, FormedMatrix, ProductForm};
 pub use self::integer::signed::SignedIntegers;
 pub use self::logic::LogicFamily;
 pub use self::logic::boolean::Booleans;

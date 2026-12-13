@@ -462,13 +462,13 @@ fn the_generated_text_is_as_large_as_it_was() {
 }
 
 /// How many definitions the generated text has, the internal ones included.
-const DEFINITIONS: usize = 200;
+const DEFINITIONS: usize = 201;
 /// How long the generated text is, in bytes.
-const TEXT_BYTES: usize = 65_748;
+const TEXT_BYTES: usize = 66_143;
 /// The size on the graph of every component, in the order of the listing.
-const GRAPH_NODES: [usize; 27] = [
+const GRAPH_NODES: [usize; 28] = [
     105, 13, 354, 354, 569, 10, 9, 608, 879, 3198, 3765, 2, 600, 628, 691, 813, 721, 122, 840, 153,
-    483, 735, 383, 1103, 792, 1490, 2256,
+    483, 735, 383, 1103, 792, 1490, 2256, 43,
 ];
 
 #[test]
@@ -480,17 +480,26 @@ fn an_accumulator_is_its_integer() {
     }
 }
 
-/// What the product of a form costs reduced whole, and what its pieces
-/// cost in a session of the machine: the vector prepared as one root, and
-/// every row compiled as a root of its own, applied to it and normalised,
-/// one after the other. Each row's result is checked against the native
-/// dot product.
+/// What the product of a form costs: reduced whole; as
+/// `accumulator_apply` of the matrix held in the form; and in its pieces,
+/// in a session of the machine, the vector prepared as one root, and every
+/// row compiled as a root of its own, applied to it and normalised, one
+/// after the other. Each row's result is checked against the native dot
+/// product, and the held matrix's against the whole's.
+struct Costs {
+    whole: u64,
+    held: u64,
+    pieces: u64,
+}
+
 fn whole_and_pieces(
     library: &mut Library,
     form: ProductForm,
     matrix: &[Vec<Integer>],
     vector: &[Integer],
-) -> (u64, u64) {
+) -> Costs {
+    let held = FormedMatrix { form, rows: matrix.to_vec() }.term(library).term();
+    let apply = library.lookup("accumulator_apply").expect("accumulator_apply is defined");
     let [product, preparation, row] = [form.product(), form.preparation(), form.row()]
         .map(|name| library.lookup(name).unwrap_or_else(|| panic!("{name} is defined")));
     let store = library.store_mut();
@@ -505,6 +514,12 @@ fn whole_and_pieces(
     let reduced =
         lambda_reduce::normalize(store, whole, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED).unwrap();
     assert!(reduced.finished().is_some(), "{form} finishes whole");
+    let applied = store.app(apply, held);
+    let applied = store.app(applied, v);
+    let by_held =
+        lambda_reduce::normalize(store, applied, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED)
+            .unwrap();
+    assert_eq!(by_held.finished(), reduced.finished(), "{form} held computes the whole's product");
     let mut session = Session::new(MachineOptions::DEFAULT);
     let prepared = store.app(preparation, v);
     let prepared = session.enter(store, prepared).unwrap();
@@ -519,16 +534,18 @@ fn whole_and_pieces(
         let expected: Integer = weights.iter().zip(vector).map(|(w, x)| w * x).sum();
         assert_eq!(Signed::decode(store, normal_form).unwrap(), expected, "{form}");
     }
-    (reduced.metrics.beta_steps, pieces)
+    Costs { whole: reduced.metrics.beta_steps, held: by_held.metrics.beta_steps, pieces }
 }
 
 #[test]
-fn the_pieces_of_every_form_in_a_session_cost_what_the_whole_costs() {
+fn the_pieces_of_every_form_and_its_held_matrix_cost_what_the_whole_costs() {
     // A matrix as a model's: twelve-bit weights, a third of them negative,
     // and rows of a single weight, which multiply integers, with a vector
     // of activations of ten bits and a zero. Whole, the product takes the
     // steps of its pieces and those of the two maps over the rows and of
-    // applying each row to the prepared vector, the same in every form.
+    // applying each row to the prepared vector, the same in every form; the
+    // matrix held in the form, its rows made, takes the steps of the whole
+    // less those of mapping the form's row over the matrix.
     let matrix: Vec<Vec<Integer>> = (0..48_i64)
         .map(|r| {
             (0..6)
@@ -544,8 +561,11 @@ fn the_pieces_of_every_form_in_a_session_cost_what_the_whole_costs() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     for form in ProductForm::ALL {
         for rows in [16, 48] {
-            let (whole, pieces) = whole_and_pieces(&mut library, form, &matrix[..rows], &vector);
-            assert_eq!(whole, pieces + GLUE_A_ROW * rows as u64 + GLUE, "{form} at {rows} rows");
+            let Costs { whole, held, pieces } =
+                whole_and_pieces(&mut library, form, &matrix[..rows], &vector);
+            let rows = rows as u64;
+            assert_eq!(whole, pieces + GLUE_A_ROW * rows + GLUE, "{form} at {rows} rows");
+            assert_eq!(whole, held + MAKING_A_ROW * rows + MAKING, "{form} held at {rows} rows");
         }
     }
 }
@@ -555,3 +575,51 @@ fn the_pieces_of_every_form_in_a_session_cost_what_the_whole_costs() {
 const GLUE_A_ROW: u64 = 19;
 /// The beta-steps that bind the matrix and the vector, and end the maps.
 const GLUE: u64 = 15;
+/// The beta-steps of mapping a form's row over the matrix, a row, that a
+/// matrix held in the form has taken already.
+const MAKING_A_ROW: u64 = 8;
+/// The beta-steps of binding the matrix and ending that map, less those of
+/// taking the held matrix apart.
+const MAKING: u64 = 2;
+
+#[test]
+fn a_held_matrix_is_its_form_s_preparation_and_its_rows_made_by_the_form() {
+    // The term of a row passed alone, the form's row applied to the row in
+    // the form's encoding, is the very subterm of the held matrix's term, in
+    // every form; and that encoding is the list of the weights in every form
+    // that compiles its rows.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    for form in ProductForm::ALL {
+        for rows in sample_matrices() {
+            let matrix = FormedMatrix { form, rows };
+            let held = matrix.term(&mut library).term();
+            for weights in &matrix.rows {
+                let encoded = form.encode_row(weights, library.store_mut()).term();
+                let list = <List<Signed>>::encode(weights, library.store_mut()).term();
+                assert_eq!(encoded, list, "{form}");
+            }
+            let made: Vec<TermId> = matrix
+                .rows
+                .iter()
+                .map(|weights| {
+                    let weights = form.encode_row(weights, library.store_mut());
+                    form.make_row(weights, &mut library).term()
+                })
+                .collect();
+            let preparation = library.lookup(form.preparation()).expect("the form is defined");
+            let store = library.store_mut();
+            let made = crate::encoding::list::write_list_of_terms(&made, store);
+            let pair =
+                crate::encoding::pair::CONSTRUCTORS.construct(0, &[preparation, made], store);
+            assert_eq!(held, pair, "{form}");
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "the library has no definition of `accumulator_digit_row`")]
+fn making_a_row_in_a_library_without_its_form_s_row_panics() {
+    let mut library = Library::new();
+    let weights = ProductForm::Digits.encode_row(&[Integer::from(3)], library.store_mut());
+    let _ = ProductForm::Digits.make_row(weights, &mut library);
+}

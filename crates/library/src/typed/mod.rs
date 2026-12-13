@@ -67,8 +67,8 @@ pub use self::handle::Typed;
 pub use self::logic::{Boolean, Comparison};
 pub use self::marker::{NativeFunction, Represented, TermType};
 pub use self::number::{
-    Accumulator, Binary, Bits, Church, Decimal, Digit, DigitVector, Fixed, MultiplierVector,
-    Prepared, PreparedVector, Signed, TabledVector, Unary, Word,
+    Accumulator, Binary, Bits, Church, Decimal, Digit, DigitVector, Fixed, FormedRow, FormedRows,
+    MadeRow, MultiplierVector, Prepared, PreparedVector, Signed, TabledVector, Unary, Word,
 };
 pub use self::signature::{ParameterName, Signature, SignatureArgument};
 pub use self::text::{Byte, Token, Tokenizer};

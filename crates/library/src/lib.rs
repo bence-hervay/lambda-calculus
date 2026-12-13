@@ -107,6 +107,7 @@ pub use components::{
     FloatArithmetic, FloatComparisons, FloatConversions, FloatElementary, FloatFamily,
     FloatFormats, FloatLinear, FloatNetwork,
 };
+pub use components::{FormedMatrix, ProductForm};
 pub use components::{
     ForwardError, Fraction, GateTable, HeadCache, HeldLayer, LayerWeights, MatrixError, MatrixRole,
     ModelForward, ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape, ShapeError,
@@ -137,7 +138,8 @@ pub use typed::Force;
 pub use typed::Trie;
 pub use typed::number::Binary;
 pub use typed::{
-    Accumulator, DigitVector, MultiplierVector, Prepared, PreparedVector, TabledVector,
+    Accumulator, DigitVector, FormedRow, FormedRows, MadeRow, MultiplierVector, Prepared,
+    PreparedVector, TabledVector,
 };
 pub use typed::{BFloat16, Float, Float16, Float32, Float64, FloatFormat};
 pub use typed::{
