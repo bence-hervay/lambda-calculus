@@ -26,6 +26,12 @@
 //! natively: the library has no component that chooses from binary32
 //! scores.
 //!
+//! `--ledger FILE` reads the evidence of earlier runs from FILE, if it
+//! exists: every component that has agreed at a position after the first
+//! and never disagreed is computed natively, and every other one the
+//! policy would compute natively is compared instead; the run's ledger is
+//! added to it and written back.
+//!
 //! `--journal check` then rebuilds every application no descent encloses
 //! from the run's journal, reduces it on its own and checks it reaches
 //! the recorded result, at the cost the run recorded where the run
@@ -40,6 +46,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Instant;
 
+use lambda_emulate::evidence::{EvidencePolicy, Ledger, Requirement};
 use lambda_emulate::float::{FloatComponentForward, FloatForward, HeldFloatModel, Mathematics};
 use lambda_emulate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
 use lambda_emulate::llama2c::{
@@ -55,7 +62,7 @@ use lambda_library::components::model::llama::ModelForward;
 use lambda_library::components::model::llama::components::Sample;
 use lambda_library::components::text::token::{Entry, Vocabulary};
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
-use lambda_library::evaluation::HeldName;
+use lambda_library::evaluation::{ComponentIdentity, HeldName, Policy, Stage};
 use lambda_library::number::Natural;
 use lambda_library::{Library, StandardLibrary};
 use lambda_reduce::{Fuel, MachineOptions, Normalizer, ReadBackLimit};
@@ -95,6 +102,7 @@ struct Request {
     temperature: f64,
     seed: u64,
     power: u32,
+    ledger: Option<String>,
     journal: bool,
     chain_limit: Option<u64>,
     term_at: Option<u64>,
@@ -105,8 +113,8 @@ fn request(arguments: &[String]) -> Result<Request, String> {
     let [checkpoint, tokenizer, options @ ..] = arguments else {
         return Err("CHECKPOINT TOKENIZER [--prompt TEXT] [--tokens N] [--pass PASS] \
                     [--policy POLICY] [--temperature T] [--seed S] [--power P] \
-                    [--journal check] [--chain-limit NODES] [--term-at BETA-STEPS] \
-                    [--write-term FILE]"
+                    [--ledger FILE] [--journal check] [--chain-limit NODES] \
+                    [--term-at BETA-STEPS] [--write-term FILE]"
             .to_owned());
     };
     let mut request = Request {
@@ -119,6 +127,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         temperature: 0.0,
         seed: 1,
         power: TableOptions::DEFAULT.power,
+        ledger: None,
         journal: false,
         chain_limit: None,
         term_at: None,
@@ -142,6 +151,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
             }
             "--seed" => request.seed = count(value)?,
             "--power" => request.power = count(value)?,
+            "--ledger" => request.ledger = Some(value.clone()),
             "--journal" if value == "check" => request.journal = true,
             "--chain-limit" => request.chain_limit = Some(count(value)?),
             "--term-at" => request.term_at = Some(count(value)?),
@@ -168,11 +178,28 @@ fn framed<'b>(
     }
 }
 
+/// The policy's rules alone, or under the evidence of earlier runs.
+enum Staging<'l, F> {
+    /// The rules.
+    Rules(ComponentPolicy),
+    /// The evidence, and the rules for what has none.
+    Evidence(EvidencePolicy<'l, F>),
+}
+
+impl<F: FnMut(&ComponentIdentity) -> Stage> Policy for Staging<'_, F> {
+    fn stage(&mut self, component: &ComponentIdentity) -> Stage {
+        match self {
+            Self::Rules(rules) => rules.stage(component),
+            Self::Evidence(evidence) => evidence.stage(component),
+        }
+    }
+}
+
 /// The tokens of a prompt as llama2.c frames them, the beginning token and
 /// the library's encoding of a space and the text, the encoding an
 /// application of the run.
-fn prompt<P: Pass>(
-    runner: &mut Runner<'_, ComponentPolicy, P>,
+fn prompt<Q: Policy, P: Pass>(
+    runner: &mut Runner<'_, Q, P>,
     vocabulary: &Vocabulary,
     text: &[u8],
 ) -> Result<Vec<TokenId>, String> {
@@ -191,13 +218,13 @@ fn prompt<P: Pass>(
 /// position's scores with `check` and choosing the next token after the
 /// prompt with `choose`, the text decoded into `text`: how many positions
 /// it ran.
-fn generate<P: Pass>(
-    runner: &mut Runner<'_, ComponentPolicy, P>,
+fn generate<Q: Policy, P: Pass>(
+    runner: &mut Runner<'_, Q, P>,
     vocabulary: &Vocabulary,
     (prompt, tokens): (&[TokenId], usize),
     text: &mut Vec<u8>,
     mut check: impl FnMut(TokenId, &[P::Score]) -> Result<(), String>,
-    mut choose: impl FnMut(&mut Runner<'_, ComponentPolicy, P>, &[P::Score]) -> Result<TokenId, String>,
+    mut choose: impl FnMut(&mut Runner<'_, Q, P>, &[P::Score]) -> Result<TokenId, String>,
 ) -> Result<usize, String> {
     let mut token = prompt[0];
     let positions = prompt.len() - 1 + tokens;
@@ -263,7 +290,22 @@ fn run(request: &Request) -> Result<(), String> {
     let float_choice =
         if drawn { Choice::Temperature(request.temperature) } else { Choice::Greedy };
     let mut sampler = Sampler::new(float_choice, request.seed);
-    let (policy, options) = (request.policy.clone(), RunOptions::DEFAULT);
+    let mut stored = match &request.ledger {
+        Some(path) if std::path::Path::new(path).exists() => {
+            let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+            Ledger::read(&text).map_err(|error| format!("{path}: {error}"))?
+        }
+        Some(_) | None => Ledger::new(),
+    };
+    let rules = request.policy.clone();
+    let policy = if request.ledger.is_some() {
+        let mut rules = rules;
+        let otherwise = move |component: &ComponentIdentity| rules.stage(component);
+        Staging::Evidence(EvidencePolicy::new(&stored, Requirement::DEFAULT, otherwise))
+    } else {
+        Staging::Rules(rules)
+    };
+    let options = RunOptions::DEFAULT;
     let text_bytes = request.prompt.as_bytes();
     let mut text = Vec::new();
     let started = Instant::now();
@@ -321,6 +363,12 @@ fn run(request: &Request) -> Result<(), String> {
         library.store().len()
     );
     print!("{ledger}");
+    if let Some(path) = &request.ledger {
+        stored.absorb(&ledger);
+        let file = std::fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
+        stored.write(std::io::BufWriter::new(file)).map_err(|error| format!("{path}: {error}"))?;
+        println!("\nThe evidence of this run and those before is in {path}.");
+    }
     if request.journal {
         let mut held = match request.definition {
             Definition::Integer => HeldTable::llama(&weights),

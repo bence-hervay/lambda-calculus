@@ -1,5 +1,6 @@
 //! What a staged run showed about each component.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -9,7 +10,40 @@ use lambda_library::evaluation::{
     Application, Component, ComponentIdentity, Observer, Output, Passed, Stage, StagedError,
 };
 
+use lambda_term::TermDigest;
+
 use crate::model::Position;
+
+/// A component as a ledger knows it: the name of its definition and the
+/// digest of its term, as a [`ComponentIdentity`] says them. A ledger
+/// read from a file knows components this program may not define, so it
+/// owns the names it read.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct KnownComponent {
+    /// The name of the definition.
+    pub name: Cow<'static, str>,
+    /// The digest of its term.
+    pub digest: TermDigest,
+}
+
+impl From<&ComponentIdentity> for KnownComponent {
+    fn from(identity: &ComponentIdentity) -> Self {
+        Self { name: Cow::Borrowed(identity.name), digest: identity.digest }
+    }
+}
+
+impl PartialEq<ComponentIdentity> for KnownComponent {
+    fn eq(&self, identity: &ComponentIdentity) -> bool {
+        self.name == identity.name && self.digest == identity.digest
+    }
+}
+
+/// The name and the digest, as a [`ComponentIdentity`] shows them.
+impl fmt::Display for KnownComponent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{} {}", self.name, self.digest)
+    }
+}
 
 /// What runs showed about one component.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -86,7 +120,7 @@ impl Evidence {
 #[derive(Debug)]
 pub struct Ledger {
     position: Cell<Position>,
-    evidence: HashMap<ComponentIdentity, Evidence>,
+    pub(super) evidence: HashMap<KnownComponent, Evidence>,
     /// When each native application still open began.
     started: Vec<Option<Instant>>,
 }
@@ -118,14 +152,14 @@ impl Ledger {
     /// The evidence of `component`, if it was applied.
     #[must_use]
     pub fn get(&self, component: &ComponentIdentity) -> Option<&Evidence> {
-        self.evidence.get(component)
+        self.evidence.get(&KnownComponent::from(component))
     }
 
     /// Every component's evidence, by name and then digest.
     #[must_use]
-    pub fn components(&self) -> Vec<(&ComponentIdentity, &Evidence)> {
+    pub fn components(&self) -> Vec<(&KnownComponent, &Evidence)> {
         let mut all: Vec<_> = self.evidence.iter().collect();
-        all.sort_by(|a, b| (a.0.name, a.0.digest).cmp(&(b.0.name, b.0.digest)));
+        all.sort_by(|a, b| a.0.cmp(b.0));
         all
     }
 
@@ -134,7 +168,7 @@ impl Ledger {
     pub fn record_error(&mut self, error: &StagedError) {
         if let StagedError::Disagreement { component, reduced, native } = error {
             let position = self.position.get();
-            let evidence = self.evidence.entry(*component).or_default();
+            let evidence = self.evidence.entry(KnownComponent::from(component)).or_default();
             evidence.applications += 1;
             evidence.disagreements += 1;
             if evidence.first_disagreement.is_none() {
@@ -149,7 +183,7 @@ impl Ledger {
     /// Adds what `other` showed, as if one run had shown both.
     pub fn absorb(&mut self, other: &Self) {
         for (component, evidence) in &other.evidence {
-            self.evidence.entry(*component).or_default().absorb(evidence);
+            self.evidence.entry(component.clone()).or_default().absorb(evidence);
         }
     }
 }
@@ -163,7 +197,8 @@ impl Observer for Ledger {
     fn finished<C: Component>(&mut self, application: &Application, _: &Output<C>) {
         let started = self.started.pop().flatten();
         let position = self.position.get();
-        let evidence = self.evidence.entry(application.component).or_default();
+        let evidence =
+            self.evidence.entry(KnownComponent::from(&application.component)).or_default();
         evidence.applications += 1;
         if let Some(metrics) = application.reduction {
             evidence.reduced += 1;

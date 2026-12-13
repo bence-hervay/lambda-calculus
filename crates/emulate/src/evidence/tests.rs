@@ -170,3 +170,67 @@ fn evidence_belongs_to_the_term_and_ledgers_add_up() {
     assert_eq!(both.agreements, agreements + second.get(&dot).expect("applied").agreements);
     assert_eq!(both.positions.len(), 2);
 }
+
+#[test]
+fn a_ledger_written_and_read_back_is_the_same_and_its_evidence_counts_again() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let (mut ledger, _) = run(&mut library, &weights, rows_compared, &[3, 1]);
+    let dot = identity(&library, "accumulator_dot");
+    let rescale = identity(&library, "model_llama_rescale");
+    ledger.set_position(Position(4));
+    ledger.record_error(&StagedError::Disagreement {
+        component: rescale,
+        reduced: "a\ttab, a line\nbreak and a \\".to_owned(),
+        native: "2".to_owned(),
+    });
+    let mut written = Vec::new();
+    ledger.write(&mut written).expect("written");
+    let text = String::from_utf8(written).expect("text");
+    let read = Ledger::read(&text).expect("read");
+    assert_eq!(read.components(), ledger.components());
+    let policy =
+        EvidencePolicy::new(&read, Requirement::DEFAULT, |_: &ComponentIdentity| Stage::Native);
+    assert!(policy.has_evidence(&dot) && !policy.has_evidence(&rescale));
+    // Read back and added to a new run's, it is as if one run had shown
+    // both.
+    let (mut next, _) = run(&mut library, &weights, rows_compared, &[2]);
+    let agreements = next.get(&dot).expect("applied").agreements;
+    next.absorb(&read);
+    let both = next.get(&dot).expect("applied").agreements;
+    assert_eq!(both, agreements + ledger.get(&dot).expect("applied").agreements);
+}
+
+#[test]
+fn a_malformed_ledger_says_which_line_and_what_is_wrong() {
+    let digest = "0123456789abcdef0123456789abcdef";
+    let line = |fields: &[&str]| fields.join("\t");
+    let good = ["dot", digest, "4", "2", "1", "0,1", "0", "2", "100", "300", "2", "500", "-"];
+    let with = |index: usize, value: &'static str| {
+        let mut fields = good;
+        fields[index] = value;
+        format!("lambda-emulate ledger 1\n{}\n", line(&fields))
+    };
+    let read = |text: &str| Ledger::read(text).map(|ledger| ledger.components().len());
+    assert_eq!(read(&format!("lambda-emulate ledger 1\n{}\n", line(&good))), Ok(1));
+    assert_eq!(read("lambda-emulate ledger 1\n"), Ok(0));
+    let fails = |text: &str, line: usize, problem: LedgerProblem| {
+        assert_eq!(read(text), Err(LedgerFileError { line, problem }), "{text}");
+    };
+    fails("", 1, LedgerProblem::NotALedger);
+    fails("lambda-emulate ledger 2\n", 1, LedgerProblem::NotALedger);
+    fails("lambda-emulate ledger 1\ndot\t1\n", 2, LedgerProblem::FieldCount { found: 2 });
+    fails(&with(0, ""), 2, LedgerProblem::EmptyName);
+    fails(&with(1, "0123"), 2, LedgerProblem::Digest { text: "0123".to_owned() });
+    let wide = "0123456789abcdef0123456789abcdeg";
+    fails(&with(1, wide), 2, LedgerProblem::Digest { text: wide.to_owned() });
+    let number = |field, text: &str| LedgerProblem::Number { field, text: text.to_owned() };
+    fails(&with(2, "-4"), 2, number("applications", "-4"));
+    fails(&with(5, "0,x"), 2, number("position", "x"));
+    fails(&with(11, "1e3"), 2, number("nanoseconds", "1e3"));
+    fails(&with(0, "a\\q"), 2, LedgerProblem::Escape { text: "a\\q".to_owned() });
+    fails(&with(12, "3:a\\"), 2, LedgerProblem::Escape { text: "a\\".to_owned() });
+    fails(&with(12, "three"), 2, LedgerProblem::Disagreement { text: "three".to_owned() });
+    let twice = format!("lambda-emulate ledger 1\n{}\n{}\n", line(&good), line(&good));
+    fails(&twice, 3, LedgerProblem::Repeated { component: format!("dot {digest}") });
+}

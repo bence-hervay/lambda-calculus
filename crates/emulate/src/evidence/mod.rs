@@ -18,11 +18,18 @@
 //! natively. As the evidence belongs to the identity, a changed definition
 //! has none until it is compared again, and a component above it, whose
 //! term contains it, has a new identity too.
+//!
+//! A ledger is [written](Ledger::write) to a file and [read](Ledger::read)
+//! back, and ledgers [add up](Ledger::absorb), so that what one run
+//! showed counts in the next: the evidence of a component whose term has
+//! changed since stays under the old digest, and counts for nothing.
 
+mod file;
 mod ledger;
 mod policy;
 #[cfg(test)]
 mod tests;
 
-pub use self::ledger::{Evidence, Ledger};
+pub use self::file::{LedgerFileError, LedgerProblem};
+pub use self::ledger::{Evidence, KnownComponent, Ledger};
 pub use self::policy::{EvidencePolicy, Requirement};
