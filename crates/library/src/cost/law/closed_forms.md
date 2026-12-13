@@ -234,6 +234,7 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `accumulator_top 2k x (x of 2k bits)` | ones(k) | 1 to 16 | 42k + 59 | 99k + 139 | 11k + 11 | 0 |
 | `accumulator_top 2k x (x of 2k bits)` | power(k) | 1 to 16 | 42k + 59 | 99k + 139 | 11k + 11 | 0 |
 | `accumulator_top 2k x (x of 2k bits)` | alternating(k) | 1 to 16 | 42k + 59 | 99k + 139 | 11k + 11 | 0 |
+| `accumulator_tabled_rows m v (64k rows of 4, 64 magnitudes a column)` | ones(k) | 1 to 8 | 54921k + 84233 | 119715k + 176819 | 6665k + 20853 | 0 |
 | `fixed_multiply_rounded 2k -x x (2k bits)` | ones(k) | 2 to 12 | 68k + 100 | 158k + 227 | 16k + 21 | 0 |
 | `fixed_multiply_rounded k -x x` | power(k) | 2 to 24 | 15k + 65 | 38k + 145 | 4k + 13 | 0 |
 | `fixed_multiply_floored 2k -x x (2k bits)` | ones(k) | 2 to 12 | 68k + 92 | 158k + 210 | 16k + 20 | 0 |

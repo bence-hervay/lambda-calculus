@@ -171,6 +171,8 @@ fn ternary_rows(input: Input) -> (Vec<Vec<Integer>>, Vec<Integer>) {
 /// The laws of the group.
 pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
     let rows = accumulators.rows();
+    let tabled_rows = accumulators.tabled_rows();
+    let tabled_rows_once = tabled_rows.clone();
     let value = accumulators.value();
     let drop_digits = accumulators.drop_digits();
     let top = accumulators.top();
@@ -361,5 +363,56 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             16..=48,
             Shape::Bounded { degree: 1, leading: 690..=1150 },
         ),
+        // Tabled rows whose columns hold the same 64 magnitudes in every 64
+        // rows: the tables are built once, and every further block of rows
+        // costs what the first did past them, one addition a weight.
+        law(
+            "accumulator_tabled_rows m v (64k rows of 4, 64 magnitudes a column)",
+            Workload::new(move |library, input| {
+                let (matrix, vector) = tabled(64 * input.size, 64);
+                let store = library.store_mut();
+                tabled_rows.apply_to(matrix, store).apply_to(vector, store).term().term()
+            }),
+            &[Pattern::Ones],
+            1..=8,
+            polynomial(1, 41_200, 68_600),
+        ),
+        // Tabled rows of as many magnitudes a column as rows: every weight
+        // builds its entry as well as adding it.
+        law(
+            "accumulator_tabled_rows m v (16k rows of 4, as many magnitudes)",
+            Workload::new(move |library, input| {
+                let (matrix, vector) = tabled(16 * input.size, 16 * input.size);
+                let store = library.store_mut();
+                tabled_rows_once.apply_to(matrix, store).apply_to(vector, store).term().term()
+            }),
+            &[Pattern::Ones],
+            2..=15,
+            // 32 400 to 35 200 for every sixteen rows with sharing, and up to
+            // 37 500 on the machine without it.
+            Shape::Bounded { degree: 1, leading: 24_300..=40_500 },
+        ),
     ]
+}
+
+/// A matrix of `rows` rows of four columns, whose columns hold `distinct`
+/// magnitudes from 1 to 255, a third of them negative, row `i` the
+/// `i mod distinct`-th, so that every `distinct` rows repeat the first; and
+/// four activations of eleven bits, two of them negative.
+fn tabled(rows: u64, distinct: u64) -> (Vec<Vec<Integer>>, Vec<Integer>) {
+    let magnitude = |index: u64| 1 + index * 254 / distinct.saturating_sub(1).max(1);
+    let matrix = (0..rows)
+        .map(|row| {
+            let index = row % distinct;
+            (0..4_u64)
+                .map(|column| {
+                    let value = i64::try_from(magnitude((index + column * 5) % distinct))
+                        .expect("a magnitude below 256");
+                    Integer::from(if (index + column) % 3 == 0 { -value } else { value })
+                })
+                .collect()
+        })
+        .collect();
+    let vector = [1_234_i64, -2_047, 777, -1_500].map(Integer::from).to_vec();
+    (matrix, vector)
 }

@@ -185,6 +185,15 @@ proptest! {
     }
 
     #[test]
+    fn tabled_rows_are_the_product_of_integers_on_every_path((m, v) in product_case()) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let rows = components.integer.accumulator.tabled_rows();
+        let store = library.store_mut();
+        let applied = rows.apply_to(m, store).apply_to(v, store);
+        agrees(&mut library, &applied)?;
+    }
+
+    #[test]
     fn a_dot_product_is_the_sum_of_the_products_of_its_entries(
         u in prop::collection::vec(-70_000_i64..70_000, 0..6),
         v in prop::collection::vec(-70_000_i64..70_000, 0..6),
@@ -313,6 +322,30 @@ fn the_top_bits_of_a_magnitude_are_found_with_the_count_and_the_sticky_bit_below
 }
 
 #[test]
+fn tabled_rows_share_entries_across_rows_for_every_magnitude_and_sign() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let rows = components.integer.accumulator.tabled_rows();
+    // Every magnitude below 300 in each column, many of them twice, with
+    // both signs, against activations of both signs, zero and one.
+    let matrix: Vec<Vec<Integer>> = (0..300_i64)
+        .map(|row| {
+            let magnitude = (row * 37) % 300;
+            let sign = if row % 3 == 0 { -1 } else { 1 };
+            vec![
+                Integer::from(sign * magnitude),
+                Integer::from(-sign * ((row * 11) % 260)),
+                Integer::from(magnitude % 7),
+                Integer::from(row % 5 - 2),
+            ]
+        })
+        .collect();
+    let vector: Vec<Integer> = [1_234_i64, -2_047, 0, 1].map(Integer::from).to_vec();
+    let store = library.store_mut();
+    let applied = rows.apply_to(matrix, store).apply_to(vector, store);
+    assert_agrees(&mut library, &applied);
+}
+
+#[test]
 fn a_dot_product_is_as_long_as_the_shorter_vector() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let dot = components.integer.accumulator.dot();
@@ -376,11 +409,12 @@ fn the_generated_text_is_as_large_as_it_was() {
 }
 
 /// How many definitions the generated text has, the internal ones included.
-const DEFINITIONS: usize = 161;
+const DEFINITIONS: usize = 181;
 /// How long the generated text is, in bytes.
-const TEXT_BYTES: usize = 46_319;
+const TEXT_BYTES: usize = 49_945;
 /// The size on the graph of every component, in the order of the listing.
-const GRAPH_NODES: [usize; 13] = [105, 13, 354, 354, 569, 10, 9, 879, 3850, 691, 813, 153, 483];
+const GRAPH_NODES: [usize; 14] =
+    [105, 13, 354, 354, 569, 10, 9, 879, 3850, 691, 813, 153, 483, 1098];
 
 #[test]
 fn an_accumulator_is_its_integer() {

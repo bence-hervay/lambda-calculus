@@ -346,6 +346,54 @@ _top_bottom = λFN neg. (λF st. st (F binary_zero binary_zero false) (λchain t
 accumulator_top = λk. (λK FN. (λup. λacc. up (_top_bottom FN) binary_zero false acc)
         (_top_up (_top_plain_digits K _top_plain) (_top_negative_digits K FN)))
     ((λt. λsel. t (λa b c. sel a b)) (_wanted k)) (_top_magnitude (binary_shift_left binary_one k))
+
+-- Rows by tables of multiples: for a long column, each activation x keeps
+-- a table of m·|x| for the magnitudes m below 256, prepared for adding and
+-- built as rows first ask for them, each from a smaller one: m·|x| is four
+-- times ⌊m/4⌋·|x| plus a multiple of x already prepared. A weight is then
+-- one addition of its entry, found by the four digits of its magnitude,
+-- however many digits that has. A weight of 256 or more is read by its
+-- digits instead. Below zero, x's table adds and subtracts the other way.
+_staged_negated = λv. _staged v (λadd add_one subtract subtract_one f. f subtract add)
+_table_three = λL a1 a2 a3 N. (λM. (λl0 l1 l2 l3. λk. k l0 l1 l2 l3) (L M) (L (a1 M)) (L (a2 M)) (L (a3 M))) (_digit0 N)
+_table_two   = λL a1 a2 a3 N. (λM. (λc0 c1 c2 c3. λk. k c0 c1 c2 c3)
+    (_table_three L a1 a2 a3 M) (_table_three L a1 a2 a3 (a1 M)) (_table_three L a1 a2 a3 (a2 M)) (_table_three L a1 a2 a3 (a3 M))) (_digit0 N)
+_table_one   = λL a1 a2 a3 N. (λM. (λc0 c1 c2 c3. λk. k c0 c1 c2 c3)
+    (_table_two L a1 a2 a3 M) (_table_two L a1 a2 a3 (a1 M)) (_table_two L a1 a2 a3 (a2 M)) (_table_two L a1 a2 a3 (a3 M))) (_digit0 N)
+_table_of = λL a1 a2 a3. (λc0 c1 c2 c3. λk. k c0 c1 c2 c3)
+    (_table_one L a1 a2 a3 _positive_end) (_table_one L a1 a2 a3 (a1 _positive_end))
+    (_table_one L a1 a2 a3 (a2 _positive_end)) (_table_one L a1 a2 a3 (a3 _positive_end))
+_table_nothing_three = (λL. λk. k L L L L) (λf. f (λx. x) (λx. x))
+_table_nothing_two   = λk. k _table_nothing_three _table_nothing_three _table_nothing_three _table_nothing_three
+_table_nothing_one   = λk. k _table_nothing_two _table_nothing_two _table_nothing_two _table_nothing_two
+_table_nothing       = λk. k _table_nothing_one _table_nothing_one _table_nothing_one _table_nothing_one
+-- A cell of a tabled vector: λc. c table prepared rest.
+_table_zeros = fix (λz. λc. c _table_nothing _prepared_zero z)
+_table_cells = fix (λself v. v _table_zeros (λx rest. (λp. (λT R. λc. c T p R)
+      (x _table_nothing
+         (λm. p (λa1 s1 E. E (λa2 s2 a3 s3 y. _table_of _stage a1 a2 a3)))
+         (λm. p (λs1 a1 E. E (λs2 a2 s3 a3 y. _table_of _staged_negated a1 a2 a3))))
+      (self rest))
+  (accumulator_prepare x)))
+-- The four digits of a magnitude as the choices that find its entry, or
+-- big if it has more than eight bits: two bits at a time.
+_table_choice0 = λc0 c1 c2 c3. c0
+_table_choice1 = λc0 c1 c2 c3. c1
+_table_choice2 = λc0 c1 c2 c3. c2
+_table_choice3 = λc0 c1 c2 c3. c3
+_table_pair = λn k. n (k _table_choice0 binary_zero)
+    (λr. r (k _table_choice0 binary_zero) (λs. k _table_choice0 s) (λs. k _table_choice2 s))
+    (λr. r (k _table_choice1 binary_zero) (λs. k _table_choice1 s) (λs. k _table_choice3 s))
+_table_digits = λm small big. _table_pair m (λd0 r0. _table_pair r0 (λd1 r1. _table_pair r1 (λd2 r2.
+    _table_pair r2 (λd3 r3. r3 (small d0 d1 d2 d3) (λr. big) (λr. big)))))
+_table_weight = λw next. w (λV acc. V (λT p V2. next V2 acc))
+    (λm. _table_digits m (λd0 d1 d2 d3. λV acc. V (λT p V2. next V2 (T d3 d2 d1 d0 _first acc)))
+                         (λV acc. V (λT p V2. next V2 (_multiplier p w acc))))
+    (λm. _table_digits m (λd0 d1 d2 d3. λV acc. V (λT p V2. next V2 (T d3 d2 d1 d0 _second acc)))
+                         (λV acc. V (λT p V2. next V2 (_multiplier p w acc))))
+_table_row = fix (λself row. row (λV acc. acc) (λw rest. _table_weight w (self rest)))
+accumulator_tabled_rows = λm. (λrows v. (λcells. map (λrow. accumulator_value (row cells _positive_end)) rows)
+    (_table_cells v)) (map _table_row m)
 ";
 
 /// The definitions of the accumulator group, as the text of a

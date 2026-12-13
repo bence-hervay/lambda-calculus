@@ -71,6 +71,14 @@
 //! added as integers instead: there is nothing to add up, or too few rows
 //! read the vector to pay for preparing it. Each row is read back once.
 //!
+//! [`tabled_rows`](Accumulators::tabled_rows) computes the same product for
+//! long columns: every activation keeps a table of its multiples by the
+//! magnitudes below 256, an entry built the first time a row asks for it
+//! from the entry of a quarter of its magnitude, so that a weight is one
+//! addition. It costs one addition a weight and the building of the
+//! entries a column uses, so it pays where a column holds each magnitude
+//! several times over; and the tables live as long as the product.
+//!
 //! # Products of computed numbers
 //!
 //! A product of two numbers that are both computed, as in attention, has
@@ -156,6 +164,7 @@ pub struct Accumulators {
     dot: TermId,
     drop_digits: TermId,
     top: TermId,
+    tabled_rows: TermId,
 }
 
 /// The type of [`Accumulators::rows`]: a matrix of integers, then a
@@ -175,7 +184,7 @@ fn product(matrix: &[Vec<Integer>], vector: &[Integer]) -> Vec<Integer> {
 
 impl Accumulators {
     /// The names of the components, in the order of their definitions.
-    pub const NAMES: [&'static str; 13] = [
+    pub const NAMES: [&'static str; 14] = [
         "accumulator_value",
         "accumulator_zero",
         "accumulator_add",
@@ -189,6 +198,7 @@ impl Accumulators {
         "accumulator_dot",
         "accumulator_drop_digits",
         "accumulator_top",
+        "accumulator_tabled_rows",
     ];
 
     /// Zero, as the end that stands for zeros.
@@ -265,6 +275,21 @@ impl Accumulators {
     pub fn rows(&self) -> Specified<Rows> {
         Specified::new(
             Typed::assume(self.rows),
+            binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
+        )
+    }
+
+    /// The product of a matrix with a vector, as [`rows`](Self::rows)
+    /// computes it, for long columns: every activation keeps a table of its
+    /// multiples by the magnitudes below 256, each built when a row first
+    /// asks for it, so that such a weight is one addition of its entry.
+    /// An entry costs a few additions to build and is kept for the whole
+    /// product, so the table pays where a column holds each magnitude
+    /// several times: thousands of rows, not tens.
+    #[must_use]
+    pub fn tabled_rows(&self) -> Specified<Rows> {
+        Specified::new(
+            Typed::assume(self.tabled_rows),
             binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
         )
     }
@@ -449,6 +474,7 @@ impl ComponentGroup for Accumulators {
             dot,
             drop_digits,
             top,
+            tabled_rows,
         ] = bind_definitions(library, &Self::definitions(), Self::NAMES)?;
         Ok(Self {
             zero,
@@ -464,6 +490,7 @@ impl ComponentGroup for Accumulators {
             dot,
             drop_digits,
             top,
+            tabled_rows,
         })
     }
 
@@ -516,6 +543,7 @@ impl ComponentGroup for Accumulators {
                 self.drop_digits,
             ),
             listed(Self::NAMES[12], <Top>::signature(), self.top),
+            listed(Self::NAMES[13], <Rows>::signature(), self.tabled_rows),
         ]
     }
 
@@ -587,6 +615,10 @@ impl ComponentGroup for Accumulators {
             Checkable::check_with(&self.drop_digits(), library, fuel, options),
         )?;
         record(Self::NAMES[12], Checkable::check_with(&self.top(), library, fuel, options))?;
+        record(
+            Self::NAMES[13],
+            Checkable::check_with(&self.tabled_rows(), library, fuel, options),
+        )?;
         Ok(checked)
     }
 
