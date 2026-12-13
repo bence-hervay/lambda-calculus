@@ -136,21 +136,35 @@ _float_combine = λsum s m t n e.
     (integer_difference m n float_zero (λd. sum s d e) (λd. sum t d e))
     (sum s (binary_add m n) e)
 
-_float_add_finite = λsum bounded x y s e m t f n.
+-- Two numbers of one sign, the larger exponent e above zero and the
+-- smaller significand n c places below the larger m: the c bits that fall
+-- off n give the round bit r and the sticky bit s, and m + (n >> c) has p
+-- bits, or with a carry p + 1, whose lowest is then the round bit with r
+-- and s sticky below it. Its exponent is e, or one more with the carry.
+_float_same = λwalker kept sign e m c n.
+  c _float_drop_step
+    (λq r s. (λsum. walker sum (λshort. float_nan) (λb. b (kept sign sum e r s) (λbb. float_nan)
+                (λbb. sum float_nan (λh. kept sign h (binary_successor e) false (or r s))
+                                    (λh. kept sign h (binary_successor e) true (or r s)))))
+             (binary_add m q))
+    n false false
+
+_float_add_finite = λsum same bounded x y s e m t f n.
   integer_difference e f
-    (_float_combine sum s m t n e)
-    (λd. bounded d (λc. _float_combine sum s (c _float_zero_bit m) t n f) x)
-    (λd. bounded d (λc. _float_combine sum t (c _float_zero_bit n) s m e) y)
+    (xor s t (_float_combine sum s m t n e)
+             (binary_is_zero e (sum s (binary_add m n) e) (same s e m church_zero n)))
+    (λd. bounded d (λc. xor s t (_float_combine sum s (c _float_zero_bit m) t n f) (same s e m c n)) x)
+    (λd. bounded d (λc. xor s t (_float_combine sum t (c _float_zero_bit n) s m e) (same s f n c m)) y)
 
 float_add = λformat. _float_constants format
   (λbp emax emax1 offset lead top half walker dropper bounded.
-    (λsum x y.
+    (λkept. (λsum same x y.
       x (λs. y (λt. _float_zero (and s t)) (λt f n. y) (λt. y) float_nan)
-        (λs e m. y (λt. x) (λt f n. _float_add_finite sum bounded x y s e m t f n) (λt. y) float_nan)
+        (λs e m. y (λt. x) (λt f n. _float_add_finite sum same bounded x y s e m t f n) (λt. y) float_nan)
         (λs. y (λt. x) (λt f n. x) (λt. xor s t float_nan x) float_nan)
         float_nan)
-    (_float_sum walker
-       (_float_kept top half (λsign e q. binary_equal e emax1 (_float_infinite sign) (_float_finite sign e q)))))
+      (_float_sum walker kept) (_float_same walker kept))
+    (_float_kept top half (λsign e q. binary_equal e emax1 (_float_infinite sign) (_float_finite sign e q))))
 
 float_subtract = λformat. (λadd x y. add x (float_negate y)) (float_add format)
 

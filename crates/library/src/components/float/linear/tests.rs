@@ -129,3 +129,130 @@ fn the_group_checks() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     assert!(components.float.linear.check(&mut library, FUEL).is_ok());
 }
+
+#[test]
+#[ignore = "prints what a multiply-accumulate costs with weights of bfloat16"]
+fn costs_with_bfloat16_weights() {
+    use crate::encoding::Encoding;
+    use crate::typed::{Float, List};
+    use proptest::strategy::ValueTree;
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let linear = components.float.linear;
+    let mut runner = TestRunner::deterministic();
+    let (rows, columns) = (16, 64);
+    let mut draw = |range: std::ops::Range<f32>| -> f32 {
+        let magnitude = range.new_tree(&mut runner).unwrap().current();
+        let sign = proptest::bool::ANY.new_tree(&mut runner).unwrap().current();
+        if sign { -magnitude } else { magnitude }
+    };
+    let weights: Vec<Vec<f32>> =
+        (0..rows).map(|_| (0..columns).map(|_| draw(0.01..0.25)).collect()).collect();
+    let vector: Vec<f32> = (0..columns).map(|_| draw(0.5..2.0)).collect();
+    // bfloat16 keeps the top 8 bits of the significand, rounded to nearest even.
+    let to_bfloat16 = |value: f32| -> Floating<8, 8> {
+        let bits = value.to_bits();
+        let rounded = bits + 0x7FFF + ((bits >> 16) & 1);
+        Floating::<8, 8>::from_bits(u64::from(rounded >> 16)).unwrap()
+    };
+    let per_product = |library: &mut Library, term: lambda_term::TermId| -> f64 {
+        let steps =
+            library.normalize(term, lambda_reduce::Fuel::UNLIMITED).unwrap().metrics.beta_steps;
+        steps as f64 / (rows * columns) as f64
+    };
+    // binary32 weights of every bit.
+    let store = library.store_mut();
+    let format = Specified::value((), store);
+    let apply32 = linear.matrix_apply::<24, 8, 1, 1>().apply(&format, store).term().term();
+    let full: Vec<Vec<Floating<24, 8>>> =
+        weights.iter().map(|row| row.iter().map(|&w| Floating::from_f32(w)).collect()).collect();
+    let cast: Vec<Vec<Floating<24, 8>>> = weights
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|&w| {
+                    Floating::from_f32(f32::from_bits((to_bfloat16(w).to_bits() as u32) << 16))
+                })
+                .collect()
+        })
+        .collect();
+    let vector32: Vec<Floating<24, 8>> = vector.iter().map(|&x| Floating::from_f32(x)).collect();
+    let v32 = List::<Float<24, 8>>::encode(&vector32, store).term();
+    let m_full = List::<List<Float<24, 8>>>::encode(&full, store).term();
+    let m_cast = List::<List<Float<24, 8>>>::encode(&cast, store).term();
+    let term_full = store.app_many(apply32, [m_full, v32]);
+    let term_cast = store.app_many(apply32, [m_cast, v32]);
+    // bfloat16 throughout.
+    let format16 = Specified::value((), store);
+    let apply16 = linear.matrix_apply::<8, 8, 1, 1>().apply(&format16, store).term().term();
+    let narrow: Vec<Vec<Floating<8, 8>>> =
+        weights.iter().map(|row| row.iter().map(|&w| to_bfloat16(w)).collect()).collect();
+    let vector16: Vec<Floating<8, 8>> = vector.iter().map(|&x| to_bfloat16(x)).collect();
+    let m16 = List::<List<Float<8, 8>>>::encode(&narrow, store).term();
+    let v16 = List::<Float<8, 8>>::encode(&vector16, store).term();
+    let term16 = store.app_many(apply16, [m16, v16]);
+    println!("binary32, weights of 24 bits: {:.0} a product", per_product(&mut library, term_full));
+    println!(
+        "binary32, weights of bfloat16 values: {:.0} a product",
+        per_product(&mut library, term_cast)
+    );
+    println!("bfloat16 throughout: {:.0} a product", per_product(&mut library, term16));
+}
+
+#[test]
+#[ignore = "prints whether a row's cost is the sum of its operations' costs"]
+fn costs_compose() {
+    use crate::encoding::Encoding;
+    use crate::typed::{Float, List};
+    use proptest::strategy::ValueTree;
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let linear = components.float.linear;
+    let arithmetic = components.float.arithmetic;
+    let mut runner = TestRunner::deterministic();
+    let mut draw = |range: std::ops::Range<f32>| -> Binary32 {
+        let magnitude = range.new_tree(&mut runner).unwrap().current();
+        let sign = proptest::bool::ANY.new_tree(&mut runner).unwrap().current();
+        Floating::from_f32(if sign { -magnitude } else { magnitude })
+    };
+    for columns in [8_usize, 16, 32] {
+        for _ in 0..4 {
+            let row: Vec<Binary32> = (0..columns).map(|_| draw(0.01..0.25)).collect();
+            let vector: Vec<Binary32> = (0..columns).map(|_| draw(0.5..2.0)).collect();
+            let store = library.store_mut();
+            let format = Specified::value((), store);
+            let apply = linear.matrix_apply::<24, 8, 1, 1>().apply(&format, store).term().term();
+            let add = arithmetic.add::<24, 8>().apply(&format, store);
+            let multiply = arithmetic.multiply::<24, 8>().apply(&format, store);
+            let matrix = List::<List<Float<24, 8>>>::encode(&vec![row.clone()], store).term();
+            let list = List::<Float<24, 8>>::encode(&vector, store).term();
+            let whole = store.app_many(apply, [matrix, list]);
+            let mut sum = Binary32::ZERO;
+            let mut parts = Vec::new();
+            for (&w, &x) in row.iter().zip(&vector) {
+                let product = x * w;
+                parts.push(multiply.apply_to(x, store).apply_to(w, store).term().term());
+                parts.push(add.apply_to(sum, store).apply_to(product, store).term().term());
+                sum = sum + product;
+            }
+            // Each part is measured after operations of its own that have
+            // worked out the formats, so that only the part is counted and
+            // no part of the row is measured as already done.
+            let pair = library.lookup("pair").expect("pairs");
+            let store = library.store_mut();
+            let (one, other) = (Floating::from_f32(1.5), Floating::from_f32(-0.375));
+            let warm_multiply = multiply.apply_to(one, store).apply_to(other, store).term().term();
+            let warm_add = add.apply_to(one, store).apply_to(other, store).term().term();
+            let warm = store.app_many(pair, [warm_multiply, warm_add]);
+            let marginal = |library: &mut Library, term| -> i64 {
+                let costs =
+                    crate::components::float::testing::marginal_costs(library, warm, &[term]);
+                i64::try_from(costs[0]).unwrap()
+            };
+            let total = marginal(&mut library, whole);
+            let separate: i64 = parts.iter().map(|&part| marginal(&mut library, part)).sum();
+            println!(
+                "{columns:3} columns: the row {total}, its operations alone {separate}, the rest {}",
+                total - separate
+            );
+        }
+    }
+}
