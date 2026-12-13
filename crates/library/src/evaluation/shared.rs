@@ -6,7 +6,7 @@ use std::fmt;
 use std::ops::Deref;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use lambda_reduce::RootId;
+use lambda_reduce::{RootId, Session};
 use lambda_term::{StoreId, TermId, TermStore};
 
 use super::held::HeldName;
@@ -43,19 +43,6 @@ struct Remembered {
     root: Option<HeldRoot>,
 }
 
-/// Which session of a staged evaluator a root is of: every session it
-/// starts has a stamp of its own.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) struct SessionStamp(u64);
-
-impl SessionStamp {
-    /// A stamp no session has had.
-    pub(crate) fn fresh() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-    }
-}
-
 /// How long a root is held.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Keeping {
@@ -69,7 +56,6 @@ pub(crate) enum Keeping {
 /// A root of a session, with how long it is held.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct HeldRoot {
-    session: SessionStamp,
     keeping: Keeping,
     root: RootId,
 }
@@ -122,21 +108,21 @@ impl TermCell {
         self.remembered().built.is_some()
     }
 
-    /// The root the value is held as in the session stamped `session`, if
-    /// it is held there still at step `step`.
-    pub(crate) fn root(&self, session: SessionStamp, step: u64) -> Option<RootId> {
+    /// The root the value is held as in `session`, if it is held there
+    /// still at step `step`.
+    pub(crate) fn root(&self, session: &Session, step: u64) -> Option<RootId> {
         let held = self.remembered().root?;
         let alive = match held.keeping {
             Keeping::ForTheSession => true,
             Keeping::ForTheStep(made) => made == step,
         };
-        (held.session == session && alive).then_some(held.root)
+        (alive && session.owns(held.root)).then_some(held.root)
     }
 
-    /// Remembers `root` of the session stamped `session`, held as
-    /// `keeping` says, in place of any root before.
-    pub(crate) fn hold(&self, session: SessionStamp, keeping: Keeping, root: RootId) {
-        self.remembered().root = Some(HeldRoot { session, keeping, root });
+    /// Remembers `root`, held as `keeping` says, in place of any root
+    /// before.
+    pub(crate) fn hold(&self, keeping: Keeping, root: RootId) {
+        self.remembered().root = Some(HeldRoot { keeping, root });
     }
 
     /// What the cell remembers. Nothing panics while holding it, so a

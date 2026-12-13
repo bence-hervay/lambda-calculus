@@ -1,7 +1,7 @@
 //! A staged evaluator reducing in one session: what it enters, what it
 //! holds and for how long, and what each application records of it.
 
-use lambda_reduce::Fuel;
+use lambda_reduce::{CompactionPolicy, Fuel, SessionSize};
 
 use super::super::{
     Application, Arguments, Component, Evaluator, Held, HeldName, Kept, Observer, Output, Passed,
@@ -149,15 +149,18 @@ fn a_row_of_a_held_matrix_and_an_entry_kept_are_held_for_the_session() {
 }
 
 #[test]
-fn a_run_out_of_fuel_leaves_the_evaluator_able_to_reduce_again() {
-    // Temporary: the evaluator starts a new session, and enters everything
-    // held again, until a session can abandon a paused run.
+fn a_run_out_of_fuel_is_abandoned_and_the_session_keeps_what_it_held() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let matrix = held_matrix();
     let x = integers(&[5, -6, 7]);
     let long = integers(&[9_999; 40]);
-    let mut staged = Staged::new(&mut library, always(Stage::Reduce), Fuel::steps(5_000));
-    let _ = staged.apply::<Apply>((&matrix, &x)).expect("a product within the fuel");
+    let mut staged = Staged::with_observer(
+        &mut library,
+        always(Stage::Reduce),
+        Applications::default(),
+        Fuel::steps(5_000),
+    );
+    let first = staged.apply::<Apply>((&matrix, &x)).expect("a product within the fuel");
     let error = staged.apply::<Dot>((&long, &long)).expect_err("past the fuel");
     assert!(
         matches!(&error, StagedError::Reduction { error, .. }
@@ -171,5 +174,58 @@ fn a_run_out_of_fuel_leaves_the_evaluator_able_to_reduce_again() {
         integers(&[110])[0]
     );
     let again = staged.apply::<Apply>((&matrix, &x)).expect("a product within the fuel");
-    assert_eq!(again, native::<Apply>((&matrix, &x)));
+    assert_eq!((&again, &first), (&native::<Apply>((&matrix, &x)), &again));
+    // The matrix's root, and what the first product forced of it, outlived
+    // the run abandoned.
+    let products: Vec<_> = staged
+        .into_observer()
+        .0
+        .iter()
+        .filter(|done| done.component.name == Apply::NAME)
+        .map(|done| done.reduction.expect("reduced").beta_steps)
+        .collect();
+    assert!(products[1] < products[0], "{products:?}");
+}
+
+/// The most a session held after each step of `steps` steps, each of
+/// which passes a vector of its own to a dot product with every row of a
+/// held matrix, in a session compacting by `compaction`.
+fn largest_session(steps: i64, compaction: CompactionPolicy) -> SessionSize {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let rows = vec![integers(&[3, -1, 4]), integers(&[1, 5, -9]), integers(&[-2, 6, 5])];
+    let matrix = Held::new(HeldName::new("m"), rows);
+    let mut staged = Staged::new(&mut library, always(Stage::Reduce), Fuel::steps(100_000))
+        .compacting(compaction);
+    let mut largest = SessionSize { nodes: 0, instructions: 0, root_entries: 0, heap_objects: 0 };
+    for step in 0..steps {
+        // Distinct values of one size: a session that kept them would grow.
+        let x = integers(&[1_024 + step, -1_024 - 2 * step, 2_048 - step]);
+        let cell = TermCell::new();
+        for row in 0..3 {
+            let _ = staged.apply::<SharedDot>((matrix.row(row), SharedValue::new(&x, &cell)));
+        }
+        staged.finish_step();
+        let size = staged.session_size();
+        largest.nodes = largest.nodes.max(size.nodes);
+        largest.instructions = largest.instructions.max(size.instructions);
+        largest.root_entries = largest.root_entries.max(size.root_entries);
+    }
+    largest
+}
+
+#[test]
+fn a_long_staged_run_holds_a_session_bounded_by_what_a_step_reaches() {
+    // Compacting whenever the store has doubled, a run of 400 steps holds
+    // at most a quarter more at any moment than a run of 40, as where the
+    // largest falls between two compactions varies; never compacting, it
+    // holds about ten times as much.
+    let doubling = CompactionPolicy { minimum_nodes: 0, growth_factor: 2 };
+    let (short, long) = (largest_session(40, doubling), largest_session(400, doubling));
+    let bounded = |long: usize, short: usize| 4 * long <= 5 * short;
+    assert!(bounded(long.nodes, short.nodes), "{long:?} against {short:?}");
+    assert!(bounded(long.instructions, short.instructions), "{long:?} against {short:?}");
+    assert!(long.root_entries <= short.root_entries, "{long:?} against {short:?}");
+    let never = CompactionPolicy::NEVER;
+    let (short, long) = (largest_session(40, never), largest_session(400, never));
+    assert!(long.nodes > 4 * short.nodes, "{long:?} against {short:?}");
 }

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use lambda_reduce::{RootId, Session, SessionError};
 use lambda_term::{TermId, TermStore};
 
-use super::shared::{Keeping, SessionStamp, TermCell};
+use super::shared::{Keeping, TermCell};
 use crate::library::Library;
 
 /// How an argument reached the reduction of its application, which says
@@ -93,7 +93,6 @@ pub struct Entering<'a> {
     pub(crate) session: &'a mut Session,
     /// The root of every definition entered, by name.
     pub(crate) definitions: &'a HashMap<&'static str, RootId>,
-    pub(crate) stamp: SessionStamp,
     pub(crate) step: u64,
     /// Roots that only this application uses.
     pub(crate) transient: &'a mut Vec<RootId>,
@@ -123,7 +122,7 @@ impl Entering<'_> {
         for_the_session: bool,
         build: impl FnOnce(&mut TermStore) -> TermId,
     ) -> Result<Entered, SessionError> {
-        if let Some(root) = cell.root(self.stamp, self.step) {
+        if let Some(root) = cell.root(self.session, self.step) {
             return Ok(Entered { root, passing: Passing::Root });
         }
         let term = build(self.library.store_mut());
@@ -145,7 +144,7 @@ impl Entering<'_> {
         for_the_session: bool,
         build: impl FnOnce(&mut TermStore) -> TermId,
     ) -> Result<Entered, SessionError> {
-        if let Some(root) = cell.root(self.stamp, self.step) {
+        if let Some(root) = cell.root(self.session, self.step) {
             return Ok(Entered { root, passing: Passing::Root });
         }
         let value = self.held(value, for_the_session, build)?.root;
@@ -167,6 +166,6 @@ impl Entering<'_> {
             self.stepped.push(root);
             Keeping::ForTheStep(self.step)
         };
-        cell.hold(self.stamp, keeping, root);
+        cell.hold(keeping, root);
     }
 }

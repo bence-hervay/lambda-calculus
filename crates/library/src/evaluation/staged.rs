@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::fmt;
 
 use lambda_reduce::{
-    Fuel, MachineError, MachineMetrics, MachineOptions, Outcome, ReadBackLimit, RootId, Session,
-    SessionError,
+    CompactionPolicy, Fuel, MachineError, MachineMetrics, MachineOptions, Outcome, ReadBackLimit,
+    RootId, Session, SessionError, SessionOptions, SessionSize,
 };
 use lambda_term::option::named_option;
 use lambda_term::{TermId, term_digest};
@@ -15,7 +15,6 @@ use super::argument::Arguments;
 use super::component::{Component, ComponentIdentity, Output, Passed};
 use super::entering::{Entering, Passing, Passings};
 use super::evaluator::{Evaluator, native};
-use super::shared::SessionStamp;
 use crate::encoding::{DecodeError, Encoding};
 use crate::library::{Library, NormalizeError, OutOfFuel};
 
@@ -184,18 +183,27 @@ impl std::error::Error for StagedError {}
 /// in [`Application::passings`], which argument was entered and which was
 /// a root held from before.
 ///
-/// The session keeps alive, until the evaluator is dropped, a store of
-/// every term entered and every normal form read back, the program of
-/// every distinct subterm entered, and one entry for every root made,
-/// released or not, which nothing compacts yet. What only released roots
-/// held is reclaimed at its next collection.
+/// The session holds what its live roots reach: the constants, their rows
+/// and the entries of kept lists, the components' terms and what their
+/// runs forced, and what the step holds until it is finished. What only
+/// released roots held is reclaimed at the next collection, and the store
+/// and the program are made again from what is live by a compaction, when
+/// a run starts, by [`CompactionPolicy::DEFAULT`] unless
+/// [`compacting`](Self::compacting) chose another; so a long run holds a
+/// session bounded by what one step reaches. The library's store, which
+/// values are encoded in and normal forms read back into, is not
+/// compacted.
+///
+/// A run that stops at its fuel or at a limit of the machine is
+/// abandoned: the session goes on with every root it holds, and a
+/// computation the run left under way, such as a preparation half done,
+/// takes up where it stopped when it is forced again.
 pub struct Staged<'l, P, O = ()> {
     library: &'l mut Library,
     policy: P,
     observer: O,
     fuel: Fuel,
     session: Session,
-    stamp: SessionStamp,
     step: u64,
     /// Roots held to the end of the step.
     stepped: Vec<RootId>,
@@ -229,8 +237,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             policy,
             observer,
             fuel,
-            session: Session::new(MachineOptions::DEFAULT),
-            stamp: SessionStamp::fresh(),
+            session: Session::new(SessionOptions::DEFAULT),
             step: 0,
             stepped: Vec::new(),
             components: HashMap::new(),
@@ -249,9 +256,26 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         self.observer
     }
 
+    /// The evaluator, reducing in a session that compacts by `compaction`
+    /// in place of [`CompactionPolicy::DEFAULT`]. What was entered is
+    /// entered again as it is needed.
+    #[must_use]
+    pub fn compacting(mut self, compaction: CompactionPolicy) -> Self {
+        let machine = MachineOptions::DEFAULT;
+        self.session = Session::new(SessionOptions { machine, compaction });
+        self.definitions.clear();
+        self.stepped.clear();
+        self
+    }
+
     /// What every reduction in the session has cost.
     pub fn session_metrics(&self) -> &MachineMetrics {
         self.session.metrics()
+    }
+
+    /// How much the session holds now.
+    pub fn session_size(&self) -> SessionSize {
+        self.session.size()
     }
 
     /// How many roots are held to the end of the step.
@@ -299,8 +323,11 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         let mut transient = Vec::new();
         let reduced = self.reduce_entered::<C>(known, arguments, &mut transient);
         match reduced {
-            Err(Ending::SessionStopped(error)) => {
-                self.start_again();
+            Err(Ending::Stopped(error)) => {
+                // The run is dropped and its root, still a root, released
+                // with the rest; what it had forced stays forced.
+                let _ = self.session.abandon().unwrap_or_else(|error| broken(&error));
+                self.release(transient);
                 Err(StagedError::Reduction { component, error: Box::new(error) })
             }
             Err(Ending::Undefined(name)) => {
@@ -341,7 +368,6 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             library: &mut *self.library,
             session: &mut self.session,
             definitions: &self.definitions,
-            stamp: self.stamp,
             step: self.step,
             transient,
             stepped: &mut self.stepped,
@@ -355,15 +381,13 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             .session
             .normalize(applied, self.fuel, ReadBackLimit::UNLIMITED)
             .map_err(|error| match error {
-                SessionError::Machine(error) => {
-                    Ending::SessionStopped(NormalizeError::Machine(error))
-                }
+                SessionError::Machine(error) => Ending::Stopped(NormalizeError::Machine(error)),
                 other => broken(&other),
             })?;
         match reduction.outcome {
             Outcome::Finished(_) => {}
             Outcome::OutOfFuel(()) => {
-                return Err(Ending::SessionStopped(NormalizeError::OutOfFuel(OutOfFuel {
+                return Err(Ending::Stopped(NormalizeError::OutOfFuel(OutOfFuel {
                     fuel: self.fuel,
                 })));
             }
@@ -384,20 +408,6 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         }
     }
 
-    /// A new session in place of one whose run stopped, at its fuel or at a
-    /// limit of the machine, which runs nothing more: everything held is
-    /// entered again as it is needed.
-    ///
-    /// Temporary: once a session can abandon a paused run with its roots
-    /// intact, a run out of fuel leaves the session going on, keeping what
-    /// was entered.
-    fn start_again(&mut self) {
-        self.session = Session::new(MachineOptions::DEFAULT);
-        self.stamp = SessionStamp::fresh();
-        self.stepped.clear();
-        self.definitions.clear();
-    }
-
     /// Lets go of every root held to the end of the step, and begins the
     /// next.
     fn finish(&mut self) {
@@ -414,8 +424,9 @@ enum Ending {
     /// Entering or applying met a limit of the machine; the session is as
     /// it was.
     Failed(MachineError),
-    /// The run stopped, and the session runs nothing more.
-    SessionStopped(NormalizeError),
+    /// The run stopped, at its fuel or at a limit of the machine, and is
+    /// to be abandoned.
+    Stopped(NormalizeError),
 }
 
 impl Ending {
