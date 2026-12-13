@@ -4,18 +4,18 @@ At the sizes of stories260K (width 64, hidden 172, 5 blocks of 8 heads on 4 key-
 |------|-------------:|-----------:|-------------:|---------------:|
 | embed, a row of 64 of 512 | 1 a position | 2570 | 6667 | 482 |
 | normalise 64 | 10 a position | 106132 | 227315 | 13120 |
-| query 64 × 64 | 5 a position | 1058569 | 2225877 | 322949 |
-| key, value 32 × 64 | 10 a position | 639014 | 1341747 | 225161 |
+| query 64 × 64 | 5 a position | 1058570 | 2225879 | 322949 |
+| key, value 32 × 64 | 10 a position | 639015 | 1341749 | 225161 |
 | key, value cut into 4 heads | 10 a position | 540 | 2113 | 81 |
 | query cut into 8 heads | 5 a position | 1720 | 5621 | 83 |
 | heads joined, 8 of 8 | 5 a position | 609 | 6717 | 271 |
-| output 64 × 64 | 5 a position | 935543 | 1965715 | 280047 |
+| output 64 × 64 | 5 a position | 935544 | 1965717 | 280047 |
 | residual 64 | 10 a position | 7955 | 19209 | 1273 |
-| gate, up 172 × 64 | 10 a position | 2246751 | 4735247 | 381887 |
+| gate, up 172 × 64 | 10 a position | 2246752 | 4735249 | 381887 |
 | gated 172 | 5 a position | 504725 | 1064866 | 44921 |
-| down 64 × 172 | 5 a position | 2284974 | 4794706 | 711609 |
+| down 64 × 172 | 5 a position | 2284975 | 4794708 | 711609 |
 | final normalise 64 | 1 for the scores read | 107706 | 230488 | 14521 |
-| classifier 512 × 64 | 1 for the scores read | 5640829 | 11902032 | 371625 |
+| classifier 512 × 64 | 1 for the scores read | 5640830 | 11902034 | 371625 |
 | rotate query 64, at position 1 | 5 a position | 17887 | 40539 | 578 |
 | rotate query 64, at position 16 | 5 a position | 88050 | 189869 | 1245 |
 | rotate query 64, at position 64 | 5 a position | 95044 | 204629 | 1264 |
@@ -33,10 +33,10 @@ A step with the cache, and the same position recomputed from the whole text:
 
 | position | beta-steps, cached | instructions, cached | peak survivors, cached | beta-steps, recomputed | instructions, recomputed | peak survivors, recomputed | recomputed over cached |
 |---------:|------:|------:|------:|------:|------:|------:|------:|
-| 1 | 60367795 | 127197277 | 711609 | 60367795 | 127197277 | 711609 | 1.0 |
-| 16 | 64014210 | 134930622 | 711609 | ≈ 908828015 | ≈ 1915035392 | 711609 | ≈ 14.2 |
-| 64 | 71522415 | 150852887 | 711609 | ≈ 3889531505 | ≈ 8199439863 | 711609 | ≈ 54.4 |
-| 256 | 99359260 | 209904022 | 711609 | ≈ 19204372130 | ≈ 40532184922 | 711609 | ≈ 193.3 |
+| 1 | 60367831 | 127197349 | 711609 | 60367831 | 127197349 | 711609 | 1.0 |
+| 16 | 64014246 | 134930694 | 711609 | ≈ 908828576 | ≈ 1915036514 | 711609 | ≈ 14.2 |
+| 64 | 71522451 | 150852959 | 711609 | ≈ 3889533746 | ≈ 8199444345 | 711609 | ≈ 54.4 |
+| 256 | 99359296 | 209904094 | 711609 | ≈ 19204381091 | ≈ 40532202844 | 711609 | ≈ 193.3 |
 
 At the sizes of SmolLM2-135M (width 576, hidden 1536, 30 blocks of 9 heads on 3 key-value heads, 49152 tokens), one application of each part, on weights of nine bits drawn as the model's are and activations as its normalisations leave them, on a machine that collects whenever its heap has doubled from 64 objects:
 
@@ -44,18 +44,18 @@ At the sizes of SmolLM2-135M (width 576, hidden 1536, 30 blocks of 9 heads on 3 
 |------|-------------:|-----------:|-------------:|---------------:|
 | embed, a row of 576 of 49152 | 1 a position | 245770 | 545447 | 47784 |
 | normalise 576 | 60 a position | 893590 | 1912769 | 117372 |
-| query 576 × 576 | 30 a position | 60390793, scaled from 7437225 on 56 of its 576 rows | 126855143, scaled from 15600809 | at least 2546845, on 56 rows |
-| key, value 192 × 576 | 60 a position | 21312892, scaled from 7450738 on 56 of its 192 rows | 44756157, scaled from 15629635 | at least 2583325, on 56 rows |
+| query 576 × 576 | 30 a position | 60390794, scaled from 7437226 on 56 of its 576 rows | 126855145, scaled from 15600811 | at least 2546845, on 56 rows |
+| key, value 192 × 576 | 60 a position | 21312893, scaled from 7450739 on 56 of its 192 rows | 44756159, scaled from 15629637 | at least 2583325, on 56 rows |
 | key, value cut into 3 heads | 60 a position | 2529 | 8759 | 386 |
 | query cut into 9 heads | 30 a position | 16227 | 45435 | 494 |
 | heads joined, 9 of 64 | 30 a position | 5176 | 38560 | 1307 |
-| output 576 × 576 | 30 a position | 53936162, scaled from 6598872 on 56 of its 576 rows | 113177739, scaled from 13832854 | at least 2296877, on 56 rows |
+| output 576 × 576 | 30 a position | 53936163, scaled from 6598873 on 56 of its 576 rows | 113177741, scaled from 13832856 | at least 2296877, on 56 rows |
 | residual 576 | 60 a position | 72422 | 173876 | 11086 |
-| gate, up 1536 × 576 | 60 a position | 159663385, scaled from 7466423 on 56 of its 1536 rows | 335462272, scaled from 15663450 | at least 2612599, on 56 rows |
+| gate, up 1536 × 576 | 60 a position | 159663386, scaled from 7466424 on 56 of its 1536 rows | 335462274, scaled from 15663452 | at least 2612599, on 56 rows |
 | gated 1536 | 30 a position | 1547121 | 3298548 | 89903 |
-| down 576 × 1536 | 30 a position | 190985908, scaled from 8758369 on 21 of its 576 rows | 400039303, scaled from 18341131 | at least 3811944, on 21 rows |
+| down 576 × 1536 | 30 a position | 190985909, scaled from 8758370 on 21 of its 576 rows | 400039305, scaled from 18341133 | at least 3811944, on 21 rows |
 | final normalise 576 | 1 for the scores read | 757909 | 1626909 | 111596 |
-| classifier 49152 × 576 | 1 for the scores read | 4960321399, scaled from 7402947 on 56 of its 49152 rows | 10421496352, scaled from 15529015 | at least 2598824, on 56 rows |
+| classifier 49152 × 576 | 1 for the scores read | 4960321400, scaled from 7402948 on 56 of its 49152 rows | 10421496354, scaled from 15529017 | at least 2598824, on 56 rows |
 | rotate query 576, at position 1 | 30 a position | 159761 | 359001 | 3767 |
 | rotate query 576, at position 16 | 30 a position | 701634 | 1512325 | 8285 |
 | rotate query 576, at position 64 | 30 a position | 777012 | 1673485 | 8999 |
@@ -73,7 +73,7 @@ A step with the cache, and the same position recomputed from the whole text (eve
 
 | position | beta-steps, cached | instructions, cached | peak survivors, cached | beta-steps, recomputed | instructions, recomputed | peak survivors, recomputed | recomputed over cached |
 |---------:|------:|------:|------:|------:|------:|------:|------:|
-| 1 | 25112741538 | 52727813118 | at least 3811944 | 25112741538 | 52727813118 | at least 3811944 | 1.0 |
-| 16 | 25224883728 | 52966026258 | at least 3811944 | ≈ 328284812508 | ≈ 689203866093 | at least 3811944 | ≈ 13.0 |
-| 64 | 25416530178 | 53373852528 | at least 3811944 | ≈ 1305642763278 | ≈ 2741254954239 | at least 3811944 | ≈ 51.4 |
-| 256 | 26243874018 | 55134118788 | at least 3811944 | ≈ 5312928011178 | ≈ 11157660668043 | at least 3811944 | ≈ 202.4 |
+| 1 | 25112741749 | 52727813540 | at least 3811944 | 25112741749 | 52727813540 | at least 3811944 | 1.0 |
+| 16 | 25224883939 | 52966026680 | at least 3811944 | ≈ 328284815869 | ≈ 689203872815 | at least 3811944 | ≈ 13.0 |
+| 64 | 25416530389 | 53373852950 | at least 3811944 | ≈ 1305642776719 | ≈ 2741254981121 | at least 3811944 | ≈ 51.4 |
+| 256 | 26243874229 | 55134119210 | at least 3811944 | ≈ 5312928064939 | ≈ 11157660775565 | at least 3811944 | ≈ 202.4 |

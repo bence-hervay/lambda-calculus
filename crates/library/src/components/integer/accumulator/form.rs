@@ -66,6 +66,11 @@ pub enum ProductForm {
     /// signed digits of six bits into it ([`LookupRow`](crate::LookupRow)): a row is nothing
     /// to compile, and a weight is two additions of entries.
     Lookup,
+    /// The [lookup](Self::Lookup) form's tables, and every weight written
+    /// natively as the paths of its three signed digits of six bits into
+    /// them: for weights past twelve bits, the third digit one more
+    /// addition of an entry, and nothing when it is zero.
+    LookupWide,
 }
 
 named_option! {
@@ -76,6 +81,7 @@ named_option! {
         Digits => "digits",
         Multipliers => "multipliers",
         Lookup => "lookup",
+        LookupWide => "lookup-wide",
     }
 }
 
@@ -89,7 +95,7 @@ impl ProductForm {
             Self::Tabled => "accumulator_tabled_vector",
             Self::Digits => "accumulator_digit_vector",
             Self::Multipliers => "accumulator_multiplier_vector",
-            Self::Lookup => "accumulator_lookup_vector",
+            Self::Lookup | Self::LookupWide => "accumulator_lookup_vector",
         }
     }
 
@@ -104,6 +110,7 @@ impl ProductForm {
             Self::Digits => "accumulator_digit_row",
             Self::Multipliers => "accumulator_multiplier_row",
             Self::Lookup => "accumulator_lookup_row",
+            Self::LookupWide => "accumulator_lookup_wide_row",
         }
     }
 
@@ -116,19 +123,23 @@ impl ProductForm {
             Self::Lookup => {
                 Some(Natural::from(maximum_weight::<LOOKUP_DEPTH, LOOKUP_DIGITS>().unsigned_abs()))
             }
+            Self::LookupWide => Some(Natural::from(
+                maximum_weight::<LOOKUP_DEPTH, WIDE_LOOKUP_DIGITS>().unsigned_abs(),
+            )),
         }
     }
 
     /// A weight in the form's own encoding, written natively: what a row
     /// in that encoding is built over ([`row_of_weights`](Self::row_of_weights)).
     /// For the forms that compile their rows it is the [`Signed`]
-    /// integer; for [`Lookup`](Self::Lookup), the paths of its two digits.
+    /// integer; for [`Lookup`](Self::Lookup), the paths of its two digits,
+    /// and for [`LookupWide`](Self::LookupWide) of its three.
     ///
     /// A store that keeps the term of every distinct weight, the alphabet
     /// of the weights (4,095 paths and zero, of either sign, at twelve
     /// bits), builds every further row on top of it: a row of `n` weights
-    /// adds `n + 2` nodes in the lookup form, its spine, and at most `4n` in the
-    /// forms of lists, a cell a weight, whatever the rows before it.
+    /// adds `n + 2` nodes in the lookup forms, its spine, and at most `4n`
+    /// in the forms of lists, a cell a weight, whatever the rows before it.
     ///
     /// # Panics
     ///
@@ -143,6 +154,9 @@ impl ProductForm {
             }
             Self::Lookup => {
                 Typed::assume(write_one_weight::<LOOKUP_DEPTH, LOOKUP_DIGITS>(weight, store))
+            }
+            Self::LookupWide => {
+                Typed::assume(write_one_weight::<LOOKUP_DEPTH, WIDE_LOOKUP_DIGITS>(weight, store))
             }
         }
     }
@@ -162,6 +176,9 @@ impl ProductForm {
                 Typed::assume(write_list_of_terms(&terms, store))
             }
             Self::Lookup => Typed::assume(write_row_of_weights::<LOOKUP_DIGITS>(&terms, store)),
+            Self::LookupWide => {
+                Typed::assume(write_row_of_weights::<WIDE_LOOKUP_DIGITS>(&terms, store))
+            }
         }
     }
 
@@ -169,8 +186,9 @@ impl ProductForm {
     /// the [row of](Self::row_of_weights) their
     /// [encodings](Self::encode_weight), each distinct weight written once.
     /// For the forms that compile their rows it is the [`List`](crate::List)
-    /// of the weights; for [`Lookup`](Self::Lookup), the
-    /// [`LookupRow`](crate::LookupRow) of their paths.
+    /// of the weights; for [`Lookup`](Self::Lookup) and
+    /// [`LookupWide`](Self::LookupWide), the [`LookupRow`](crate::LookupRow)
+    /// of their paths.
     ///
     /// # Panics
     ///
@@ -202,6 +220,7 @@ impl ProductForm {
                 <List<Signed>>::decode(store, term)
             }
             Self::Lookup => <LookupRow<LOOKUP_DEPTH, LOOKUP_DIGITS>>::decode(store, term),
+            Self::LookupWide => <LookupRow<LOOKUP_DEPTH, WIDE_LOOKUP_DIGITS>>::decode(store, term),
         }
     }
 
@@ -231,6 +250,7 @@ impl ProductForm {
             Self::Digits => "accumulator_digit_rows",
             Self::Multipliers => "accumulator_multiplier_rows",
             Self::Lookup => "accumulator_lookup_rows",
+            Self::LookupWide => "accumulator_lookup_wide_rows",
         }
     }
 }
@@ -357,6 +377,9 @@ impl std::error::Error for WeightTooWide {}
 const LOOKUP_DEPTH: usize = 3;
 /// The digits of a weight in the [lookup](ProductForm::Lookup) form.
 const LOOKUP_DIGITS: usize = 2;
+/// The digits of a weight in the [wide lookup](ProductForm::LookupWide)
+/// form.
+const WIDE_LOOKUP_DIGITS: usize = 3;
 
 /// The form's row `row` applied to `weights`.
 fn made_row(row: TermId, weights: Typed<FormedRow>, store: &mut TermStore) -> Typed<MadeRow> {

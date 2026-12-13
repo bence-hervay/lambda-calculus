@@ -90,6 +90,7 @@ form!(TabledPreparation, TabledRow, ProductForm::Tabled, List<Signed>);
 form!(DigitPreparation, DigitRow, ProductForm::Digits, List<Signed>);
 form!(MultiplierPreparation, MultiplierRow, ProductForm::Multipliers, List<Signed>);
 form!(LookupPreparation, LookupRowOnTables, ProductForm::Lookup, LookupRow<3, 2>);
+form!(WidePreparation, WideRowOnTables, ProductForm::LookupWide, LookupRow<3, 3>);
 
 /// The roles of a layer's matrices, in the order of the table.
 const ROLES: [&str; 7] = ["query", "key", "value", "output", "gate", "up", "down"];
@@ -307,19 +308,26 @@ fn run_job(job: &Job, rescale_sample: usize, alone: bool) -> Result<Measured, St
         ProductForm::Multipliers => {
             measure::<MultiplierRow, MultiplierPreparation, Lists>(job, sample, alone)
         }
-        ProductForm::Lookup => {
-            let maximum = ProductForm::Lookup.maximum_weight().unwrap_or_default();
-            let widest = job.matrix.rows.iter().flatten().map(Integer::magnitude).max();
-            match widest {
-                Some(widest) if widest > maximum => Err(format!(
-                    "a weight of {widest}, wider than the {maximum} the lookup form holds"
-                )),
-                _ => measure::<LookupRowOnTables, LookupPreparation, LookupRow<3, 2>>(
-                    job, sample, alone,
-                ),
-            }
-        }
+        ProductForm::Lookup => holds(job).and_then(|()| {
+            measure::<LookupRowOnTables, LookupPreparation, LookupRow<3, 2>>(job, sample, alone)
+        }),
+        ProductForm::LookupWide => holds(job).and_then(|()| {
+            measure::<WideRowOnTables, WidePreparation, LookupRow<3, 3>>(job, sample, alone)
+        }),
         ProductForm::Plain => Err("the plain form prepares no vector".to_owned()),
+    }
+}
+
+/// Whether the form of `job` holds every weight of its matrix.
+fn holds(job: &Job) -> Result<(), String> {
+    let maximum = job.form.maximum_weight().unwrap_or_default();
+    let widest = job.matrix.rows.iter().flatten().map(Integer::magnitude).max();
+    match widest {
+        Some(widest) if widest > maximum => Err(format!(
+            "a weight of {widest}, wider than the {maximum} the {} form holds",
+            job.form
+        )),
+        _ => Ok(()),
     }
 }
 

@@ -40,7 +40,9 @@ impl WeightMatrix {
     /// The matrix of `rows`, each rescaled by its multiplier, held in the
     /// form its weights suit: the [lookup](ProductForm::Lookup) form, the
     /// fastest at every size measured, where every weight is within its
-    /// maximum, and the [digits](ProductForm::Digits) form otherwise.
+    /// maximum, the [wide lookup](ProductForm::LookupWide) form where
+    /// every weight is within its own, and the
+    /// [digits](ProductForm::Digits) form otherwise.
     ///
     /// # Errors
     ///
@@ -48,10 +50,10 @@ impl WeightMatrix {
     /// there is not one multiplier a row.
     pub fn new(rows: Vec<Vec<Integer>>, multipliers: Vec<Multiplier>) -> Result<Self, MatrixError> {
         let fits = |maximum: Natural| rows.iter().flatten().all(|w| w.magnitude() <= maximum);
-        let form = match ProductForm::Lookup.maximum_weight() {
-            Some(maximum) if !fits(maximum.clone()) => ProductForm::Digits,
-            _ => ProductForm::Lookup,
-        };
+        let form = [ProductForm::Lookup, ProductForm::LookupWide]
+            .into_iter()
+            .find(|form| form.maximum_weight().is_none_or(&fits))
+            .unwrap_or(ProductForm::Digits);
         let matrix = FormedMatrix::new(form, rows)
             .unwrap_or_else(|_| unreachable!("the form holds every weight of the rows"));
         Self::with_form(matrix, multipliers)

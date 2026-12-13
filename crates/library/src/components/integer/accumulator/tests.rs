@@ -185,8 +185,31 @@ fn lookup_case() -> impl Strategy<Value = (Vec<Vec<Integer>>, Vec<Integer>)> {
         .prop_flat_map(|(rows, columns, bits)| (matrix(rows, columns, bits), vector(columns)))
 }
 
+/// Rows, a weight size of up to eighteen bits and a vector: what the wide
+/// rows of lookups hold, from ternary weights to the widest, fourteen bits
+/// among them.
+fn wide_lookup_case() -> impl Strategy<Value = (Vec<Vec<Integer>>, Vec<Integer>)> {
+    (
+        prop::sample::select(vec![1_usize, 3, 8, 12]),
+        prop::sample::select(vec![0_usize, 1, 4, 11]),
+        prop::sample::select(vec![1_u32, 7, 12, 13, 14, 18]),
+    )
+        .prop_flat_map(|(rows, columns, bits)| (matrix(rows, columns, bits), vector(columns)))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn wide_lookup_rows_are_the_product_of_integers_for_every_weight_of_eighteen_bits(
+        (m, v) in wide_lookup_case(),
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let rows = components.integer.accumulator.lookup_wide_rows();
+        let store = library.store_mut();
+        let applied = rows.apply_to(m, store).apply_to(v, store);
+        agrees(&mut library, &applied)?;
+    }
 
     #[test]
     fn lookup_rows_are_the_product_of_integers_for_every_weight_of_twelve_bits(
@@ -485,13 +508,13 @@ fn the_generated_text_is_as_large_as_it_was() {
 }
 
 /// How many definitions the generated text has, the internal ones included.
-const DEFINITIONS: usize = 208;
+const DEFINITIONS: usize = 212;
 /// How long the generated text is, in bytes.
-const TEXT_BYTES: usize = 67_862;
+const TEXT_BYTES: usize = 68_723;
 /// The size on the graph of every component, in the order of the listing.
-const GRAPH_NODES: [usize; 31] = [
+const GRAPH_NODES: [usize; 33] = [
     105, 13, 354, 354, 569, 10, 9, 608, 879, 3198, 3765, 2, 600, 628, 691, 813, 721, 122, 840, 153,
-    483, 735, 383, 1103, 792, 1490, 2256, 708, 528, 1221, 43,
+    483, 735, 383, 1103, 792, 1490, 2256, 708, 528, 1221, 541, 1234, 43,
 ];
 
 #[test]
@@ -614,16 +637,22 @@ fn a_held_matrix_is_its_form_s_preparation_and_its_rows_made_by_the_form() {
     for form in ProductForm::ALL {
         for rows in sample_matrices() {
             let Ok(matrix) = FormedMatrix::new(form, rows) else {
-                assert_eq!(form, ProductForm::Lookup, "only the lookup form has a widest weight");
+                assert!(form.maximum_weight().is_some(), "{form} holds every weight");
                 continue;
             };
             let held = matrix.term(&mut library).term();
             for row in matrix.rows() {
                 let weights = &row.integers();
                 let encoded = form.encode_row(weights, library.store_mut()).term();
-                let expected = match form.maximum_weight() {
-                    None => <List<Signed>>::encode(weights, library.store_mut()).term(),
-                    Some(_) => <LookupRow<3, 2>>::encode(weights, library.store_mut()).term(),
+                let store = library.store_mut();
+                let expected = match form {
+                    ProductForm::Plain
+                    | ProductForm::Rows
+                    | ProductForm::Tabled
+                    | ProductForm::Digits
+                    | ProductForm::Multipliers => <List<Signed>>::encode(weights, store).term(),
+                    ProductForm::Lookup => <LookupRow<3, 2>>::encode(weights, store).term(),
+                    ProductForm::LookupWide => <LookupRow<3, 3>>::encode(weights, store).term(),
                 };
                 assert_eq!(encoded, expected, "{form}");
                 assert_eq!(row.encode(library.store_mut()).term(), encoded, "{form}");
@@ -678,11 +707,17 @@ fn a_weight_too_wide_for_the_lookup_form_is_told_where_it_is_and_what_the_form_h
         error.to_string(),
         "the weight -4096 in row 1, column 2 is wider than the 4095 the lookup form holds"
     );
-    // Every other form holds it.
+    // The wide lookup form holds it, and every form that compiles its
+    // rows.
     for form in ProductForm::ALL {
-        assert_eq!(form.maximum_weight().is_some(), form == ProductForm::Lookup, "{form}");
+        let bounded = matches!(form, ProductForm::Lookup | ProductForm::LookupWide);
+        assert_eq!(form.maximum_weight().is_some(), bounded, "{form}");
     }
-    assert!(FormedMatrix::new(ProductForm::Digits, rows).is_ok());
+    assert!(FormedMatrix::new(ProductForm::Digits, rows.clone()).is_ok());
+    assert!(FormedMatrix::new(ProductForm::LookupWide, rows).is_ok());
+    let widest = vec![vec![Integer::from(262_143), Integer::from(-262_144)]];
+    let error = FormedMatrix::new(ProductForm::LookupWide, widest).unwrap_err();
+    assert_eq!((error.column, error.maximum), (1, Natural::from(262_143_u64)));
 }
 
 #[test]
@@ -703,7 +738,7 @@ fn a_row_over_the_alphabet_of_its_weights_adds_its_spine_and_nothing_more() {
     // does from row to row, builds every further row on top of it: in the
     // lookup form a node a weight and two more, and in the forms of lists
     // at most a cell of four nodes a weight.
-    for form in [ProductForm::Lookup, ProductForm::Digits] {
+    for form in [ProductForm::Lookup, ProductForm::LookupWide, ProductForm::Digits] {
         let mut store = lambda_term::TermStore::new();
         let alphabet: Vec<Typed<FormedWeight>> = (-4095_i64..=4095)
             .map(|weight| form.encode_weight(&Integer::from(weight), &mut store))

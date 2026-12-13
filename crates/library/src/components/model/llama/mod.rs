@@ -20,8 +20,9 @@
 //!   and one rescaling an output. The gains of a normalisation and `√D`
 //!   are folded into the columns of the matrix that follows it. A matrix
 //!   is held in the [lookup form](crate::ProductForm::Lookup) of the
-//!   product, or in [digits](crate::ProductForm::Digits) if a weight is
-//!   wider, and is passed to a product a row at a time
+//!   product, in its [wide](crate::ProductForm::LookupWide) form if a
+//!   weight is wider, or in [digits](crate::ProductForm::Digits) if a
+//!   weight is wider still, and is passed to a product a row at a time
 //!   ([`apply_by_rows`](crate::components::data::matrix::apply_by_rows)).
 //! - Normalisation: `S = Σ xⱼ²`; `r = ⌊√(S + ε)⌋`; `ι = round(2^N / r)`;
 //!   `nⱼ = ⟦xⱼ · ι⟧_(N − A)`.

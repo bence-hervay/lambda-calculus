@@ -1,13 +1,14 @@
-//! Rows by lookups: the text of `accumulator_lookup_rows`.
+//! Rows by lookups: the text of `accumulator_lookup_rows` and
+//! `accumulator_lookup_wide_rows`.
 //!
 //! Every activation keeps a table of its multiples by the magnitudes below
-//! 64, and a weight is written, natively, as the paths of its two signed
-//! digits of six bits into the table of its activation
+//! 64, and a weight is written, natively, as the paths of its signed digits
+//! of six bits, two or three, into the table of its activation
 //! ([`LookupRow`](crate::LookupRow)): nothing of a row is compiled as
 //! beta-steps.
 
-/// The definitions of the tables of magnitudes below 64 and of
-/// `accumulator_lookup_rows`.
+/// The definitions of the tables of magnitudes below 64, of
+/// `accumulator_lookup_rows` and of `accumulator_lookup_wide_rows`.
 pub(super) const LOOKUP_ROWS: &str = "
 -- Rows by lookups: each activation x keeps a table of m·|x| for the
 -- magnitudes m below 64, prepared for adding and built as rows first ask
@@ -34,4 +35,16 @@ _lookup_finish = λa0 a1. integer_add (accumulator_value a0) (accumulator_value 
 accumulator_lookup_row = λrow p. row (_lookup_step p _positive_end _positive_end) _lookup_finish
 accumulator_lookup_rows = λm. (λrows v. (λp. map (λr. r p) rows) (accumulator_lookup_vector v))
     (map accumulator_lookup_row m)
+-- Wide rows by lookups: weights of up to eighteen bits, as three signed
+-- digits of six, on the same tables. A weight is λT a0 a1 a2 k. k e0 e1 e2,
+-- the third digit's entry added into an accumulator of 4096s, and the end
+-- is λT a0 a1 a2 k f. f a0 a1 a2.
+_lookup_wide_step = fix (λself cells a0 a1 a2 w. cells (λT rest. w T a0 a1 a2 (self rest)))
+_lookup_wide_finish = λa0 a1 a2. integer_add (accumulator_value a0)
+    (integer_add (accumulator_value (_digit0 (_digit0 (_digit0 a1))))
+      (accumulator_value (_digit0 (_digit0 (_digit0 (_digit0 (_digit0 (_digit0 a2))))))))
+accumulator_lookup_wide_row = λrow p. row (_lookup_wide_step p _positive_end _positive_end _positive_end)
+    _lookup_wide_finish
+accumulator_lookup_wide_rows = λm. (λrows v. (λp. map (λr. r p) rows) (accumulator_lookup_vector v))
+    (map accumulator_lookup_wide_row m)
 ";

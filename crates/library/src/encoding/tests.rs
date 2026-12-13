@@ -1113,6 +1113,15 @@ mod lookup_rows {
     }
 
     #[test]
+    fn every_weight_of_fourteen_bits_and_the_widest_of_three_digits_are_read_back() {
+        let mut store = TermStore::new();
+        let mut weights: Vec<Integer> = (-8191_i64..=8191).map(Integer::from).collect();
+        weights.extend(integers(&[262_143, -262_143, 133_120, -131_072]));
+        let row = <LookupRow<3, 3>>::encode(&weights, &mut store);
+        assert_eq!(row.decode(&store), Ok(weights));
+    }
+
+    #[test]
     fn a_weight_split_into_other_digits_that_fit_reads_the_same() {
         // 6 as 2 + 4·1, which the encoder does not write.
         let source = format!(

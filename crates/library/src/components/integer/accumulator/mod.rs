@@ -101,6 +101,10 @@
 //! into an accumulator of units and one into one of sixty-fours; a row is
 //! a node a weight past the weights it shares with every other row, a
 //! third of what a list of integers is.
+//! [`lookup_wide_rows`](Accumulators::lookup_wide_rows) reads weights past
+//! twelve bits on the same tables, as three signed digits of six: a third
+//! addition of an entry where the third digit is not zero, into an
+//! accumulator of its own.
 //!
 //! [`plain_rows`](Accumulators::plain_rows) multiplies and adds integers in
 //! every row, on the vector as it is: for a matrix of a few rows, which
@@ -164,6 +168,17 @@
 //! twenty-third more, and two nodes a weight past what rows share instead
 //! of one. The tables keep the most alive of the forms that compile
 //! nothing, about twenty times what the multipliers keep at 576 rows.
+//!
+//! Past twelve bits, on the weights of `SmolLM2-360M` quantised to fourteen
+//! (960 to 49,152 rows of 960 and 960 rows of 2,560, activations of ten
+//! bits), [`lookup_wide_rows`](Accumulators::lookup_wide_rows) keeps the
+//! same tables and reads a weight as three signed digits of six. Of the
+//! splits measured it keeps the least alive at every shape, from a little
+//! less to a third of what two digits of seven or of six and eight keep on
+//! their tables of eight bits, and its beta-steps are within two percent
+//! of the cheapest split at every shape and the fewest at two of the four:
+//! a third digit is rarely needed, and when it is, it costs one more entry
+//! added, where the others' tables are four times as large.
 //!
 //! Which form suits a matrix whose rows are kept compiled, measured with the
 //! rows compiled once and the vector prepared once for all of them, on rows
@@ -317,6 +332,8 @@ pub struct Accumulators {
     lookup_vector: TermId,
     lookup_row: TermId,
     lookup_rows: TermId,
+    lookup_wide_row: TermId,
+    lookup_wide_rows: TermId,
     apply: TermId,
 }
 
@@ -377,7 +394,7 @@ where
 
 impl Accumulators {
     /// The names of the components, in the order of their definitions.
-    pub const NAMES: [&'static str; 31] = [
+    pub const NAMES: [&'static str; 33] = [
         "accumulator_value",
         "accumulator_zero",
         "accumulator_add",
@@ -408,6 +425,8 @@ impl Accumulators {
         "accumulator_lookup_vector",
         "accumulator_lookup_row",
         "accumulator_lookup_rows",
+        "accumulator_lookup_wide_row",
+        "accumulator_lookup_wide_rows",
         "accumulator_apply",
     ];
 
@@ -532,6 +551,31 @@ impl Accumulators {
     ) -> Specified<Function2<List<LookupRow<3, 2>>, List<Signed>, List<Signed>>> {
         Specified::new(
             Typed::assume(self.lookup_rows),
+            binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
+        )
+    }
+
+    /// A wide row of lookups on a [vector of tables](Self::lookup_vector):
+    /// every weight adds the entries its three signed digits of six bits
+    /// name, each into an accumulator of its own, and the three are read
+    /// back at the end. The row is written natively ([`LookupRow`]), and
+    /// nothing of it is compiled.
+    #[must_use]
+    pub fn lookup_wide_row(
+        &self,
+    ) -> Specified<Function2<LookupRow<3, 3>, LookupVector<3>, Signed>> {
+        row_on(self.lookup_wide_row)
+    }
+
+    /// The product of a matrix of wide rows of lookups with a vector:
+    /// [`lookup_wide_row`](Self::lookup_wide_row) mapped over one
+    /// [preparation](Self::lookup_vector) of the vector.
+    #[must_use]
+    pub fn lookup_wide_rows(
+        &self,
+    ) -> Specified<Function2<List<LookupRow<3, 3>>, List<Signed>, List<Signed>>> {
+        Specified::new(
+            Typed::assume(self.lookup_wide_rows),
             binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
         )
     }
@@ -849,7 +893,13 @@ fn sample_matrices() -> Vec<Vec<Vec<Integer>>> {
         row(&[31, -32, 32, 33, -33, 63, 0, 1]),
         row(&[4000, 0, -1, 2047, -2048, 100, 0, 7]),
     ];
-    vec![Vec::new(), few, many, lookups]
+    // Fourteen bits and the widest of eighteen, for the wide rows of
+    // lookups: a third digit of every sign, alone and with the others.
+    let wide = vec![
+        row(&[8191, -8191, 4096, -4096, 2016, -2017, 133_120, -133_121]),
+        row(&[262_143, -262_143, 0, 6000, -7000, 1, 4095, -64]),
+    ];
+    vec![Vec::new(), few, many, lookups, wide]
 }
 
 impl<const D: usize, const N: usize> Sampled for LookupRow<D, N> {
@@ -940,6 +990,8 @@ impl ComponentGroup for Accumulators {
             lookup_vector,
             lookup_row,
             lookup_rows,
+            lookup_wide_row,
+            lookup_wide_rows,
             apply,
         ] = bind_definitions(library, &Self::definitions(), Self::NAMES)?;
         Ok(Self {
@@ -973,6 +1025,8 @@ impl ComponentGroup for Accumulators {
             lookup_vector,
             lookup_row,
             lookup_rows,
+            lookup_wide_row,
+            lookup_wide_rows,
             apply,
         })
     }
@@ -1059,6 +1113,16 @@ impl ComponentGroup for Accumulators {
             ),
             listed(
                 Self::NAMES[30],
+                <Function2<LookupRow<3, 3>, LookupVector<3>, Signed>>::signature(),
+                self.lookup_wide_row,
+            ),
+            listed(
+                Self::NAMES[31],
+                <Function2<List<LookupRow<3, 3>>, List<Signed>, List<Signed>>>::signature(),
+                self.lookup_wide_rows,
+            ),
+            listed(
+                Self::NAMES[32],
                 <Function2<FormedRows, List<Signed>, List<Signed>>>::signature(),
                 self.apply,
             ),
@@ -1179,7 +1243,14 @@ impl ComponentGroup for Accumulators {
             Self::NAMES[29],
             Checkable::check_with(&self.lookup_rows(), library, fuel, options),
         )?;
-        record(Self::NAMES[30], check_supplied(&self.apply(), formed, library, fuel, options))?;
+        let (_, on_prepared) =
+            check_form(self.lookup_vector(), self.lookup_wide_row(), library, fuel, options);
+        record(Self::NAMES[30], on_prepared)?;
+        record(
+            Self::NAMES[31],
+            Checkable::check_with(&self.lookup_wide_rows(), library, fuel, options),
+        )?;
+        record(Self::NAMES[32], check_supplied(&self.apply(), formed, library, fuel, options))?;
         Ok(checked)
     }
 

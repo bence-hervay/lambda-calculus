@@ -41,11 +41,16 @@ fn every_form_is_a_tag_of_its_own() {
 #[test]
 fn a_matrix_in_every_form_is_the_pair_of_its_tag_and_its_rows() {
     let mut store = TermStore::new();
-    let cases: [&[&[i64]]; 3] = [&[&[1, -2, 0], &[3, 2_047, -2_047]], &[&[100_000, 0, -1]], &[]];
+    let cases: [&[&[i64]]; 4] = [
+        &[&[1, -2, 0], &[3, 2_047, -2_047]],
+        &[&[8_191, -6_000, 0], &[4_096, 1, -4_097]],
+        &[&[1_000_000, 0, -1]],
+        &[],
+    ];
     for form in ProductForm::ALL {
         for weights in cases {
             let Ok(matrix) = FormedMatrix::new(form, rows(weights)) else {
-                assert_eq!(form, ProductForm::Lookup, "only the lookup form has a maximum");
+                assert!(form.maximum_weight().is_some(), "{form} holds every weight");
                 continue;
             };
             let term = TaggedRows::encode(&matrix, &mut store).term();
@@ -61,6 +66,9 @@ fn a_matrix_in_every_form_is_the_pair_of_its_tag_and_its_rows() {
                 }
                 ProductForm::Lookup => {
                     <Pair<FormTag, List<LookupRow<3, 2>>>>::encode(&value, &mut store).term()
+                }
+                ProductForm::LookupWide => {
+                    <Pair<FormTag, List<LookupRow<3, 3>>>>::encode(&value, &mut store).term()
                 }
             };
             assert_eq!(term, pair, "{form}");
@@ -162,7 +170,7 @@ fn a_row_in_every_form_is_the_pair_of_its_tag_and_its_row() {
     for form in ProductForm::ALL {
         for case in cases {
             let Ok(matrix) = FormedMatrix::new(form, vec![integers(case)]) else {
-                assert_eq!(form, ProductForm::Lookup);
+                assert!(form.maximum_weight().is_some(), "{form} holds every weight");
                 continue;
             };
             let row: &WeightRow = &matrix.row(0);
@@ -170,9 +178,20 @@ fn a_row_in_every_form_is_the_pair_of_its_tag_and_its_row() {
             let term = TaggedRow::encode(row, &mut store).term();
             assert_eq!(TaggedRow::decode(&store, term).as_ref(), Ok(row));
             let value = (form, integers(case));
-            let pair = match form.maximum_weight() {
-                None => <Pair<FormTag, List<Signed>>>::encode(&value, &mut store).term(),
-                Some(_) => <Pair<FormTag, LookupRow<3, 2>>>::encode(&value, &mut store).term(),
+            let pair = match form {
+                ProductForm::Plain
+                | ProductForm::Rows
+                | ProductForm::Tabled
+                | ProductForm::Digits
+                | ProductForm::Multipliers => {
+                    <Pair<FormTag, List<Signed>>>::encode(&value, &mut store).term()
+                }
+                ProductForm::Lookup => {
+                    <Pair<FormTag, LookupRow<3, 2>>>::encode(&value, &mut store).term()
+                }
+                ProductForm::LookupWide => {
+                    <Pair<FormTag, LookupRow<3, 3>>>::encode(&value, &mut store).term()
+                }
             };
             assert_eq!(term, pair, "{form}");
         }

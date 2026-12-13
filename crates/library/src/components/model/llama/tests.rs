@@ -344,6 +344,17 @@ fn matrices_with_ragged_rows_or_missing_multipliers_are_refused() {
     assert_eq!(missing, Err(MatrixError::Multipliers { rows: 1, multipliers: 0 }));
 }
 
+#[test]
+fn a_matrix_is_held_in_the_narrowest_lookup_form_its_weights_fit() {
+    let held = |weights: &[i64]| {
+        WeightMatrix::new(vec![integers(weights)], vec![multiplier(1, 0)]).unwrap().form()
+    };
+    assert_eq!(held(&[4_095, -4_095, 0]), crate::ProductForm::Lookup);
+    assert_eq!(held(&[4_096, -8_191, 1]), crate::ProductForm::LookupWide);
+    assert_eq!(held(&[262_143, -262_143]), crate::ProductForm::LookupWide);
+    assert_eq!(held(&[262_144, 1]), crate::ProductForm::Digits);
+}
+
 /// A small shape: width 4, two heads of width 2.
 fn small(key_value_heads: usize) -> Shape {
     Shape::new(Sizes {
