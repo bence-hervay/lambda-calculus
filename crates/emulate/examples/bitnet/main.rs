@@ -34,7 +34,12 @@
 //! and the seconds a position took. With both formats it holds binary32
 //! against binary64 at every position compared. Cases run on `--threads`
 //! threads (one by default, so that a position's time is that of one
-//! core); the peak memory of the process is printed at the end.
+//! core); the peak memory of the process is printed at the end. With
+//! `--classifier` it also runs the library's classifier in two passes
+//! (eight bits a weight with a scale a row, ten fractional bits) on the
+//! final normalised stream at every position, natively, and reports at
+//! how many it gave the pass's best token and how many candidates its
+//! first pass left.
 //!
 //! `generate` feeds the tokens of `--prompt` (or of a case's `prompt.txt`
 //! with `--case`) to the pass in `--format` (binary64 by default), then
@@ -73,7 +78,7 @@ fn main() -> ExitCode {
         }
         [command, directory, rest @ ..] if command == "generate" => generate(directory, rest),
         _ => Err(concat!(
-            "usage: bitnet compare MODEL_DIRECTORY REFERENCE_DIRECTORY [--format binary64,binary32] [--threads N] [--threshold X] [--cases case-00,...] [--layers]\n",
+            "usage: bitnet compare MODEL_DIRECTORY REFERENCE_DIRECTORY [--format binary64,binary32] [--threads N] [--threshold X] [--cases case-00,...] [--layers] [--classifier]\n",
             "       bitnet generate MODEL_DIRECTORY (--prompt TEXT | --case CASE_DIRECTORY) [--format binary64|binary32] [--tokens N]\n",
             "       bitnet classifier MODEL_DIRECTORY REFERENCE_DIRECTORY [--threads N] [--fractions 6,8,10,12,14] [--widths 8,10,12] [--row-widths 4,5,6,7,8,10,12] [--second 14|none] [--sizes] [--cases case-00,...]"
         )

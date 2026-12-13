@@ -5,10 +5,10 @@
 use lambda_library::Floating;
 use lambda_library::Lifetime;
 use lambda_library::components::model::bitnet::{
-    FeedForwardWeights, TernaryMatrix, TernaryRow, Trit,
+    Bfloat16, Embedding, FeedForwardWeights, TernaryMatrix, TernaryRow, Trit,
 };
 
-use super::model::BitNetModelLayer;
+use super::model::{BitNetModel, BitNetModelLayer};
 use crate::huggingface::bitnet::{BitNetMatrix, BitNetNorm, Ternary, TernaryMatrix as Packed};
 
 /// `x` in the format of precision `P` and exponent width `W`, rounded once
@@ -69,4 +69,28 @@ pub fn feed_forward_weights<const P: usize, const W: usize>(
         numbers(layer.gains(BitNetNorm::FeedForwardSub)),
         lifetime,
     )
+}
+
+/// The embedding of `model`, whose numbers are bfloat16 read as binary32,
+/// as the library holds it.
+///
+/// # Panics
+///
+/// Panics if a number of the embedding is not a bfloat16, which the
+/// reader never gives.
+#[must_use]
+pub fn embedding(model: &BitNetModel<'_>) -> Embedding {
+    let rows = (0..model.shape().vocabulary()).map(|token| {
+        model
+            .embedding_row(token)
+            .iter()
+            .map(|&x| {
+                let number = Floating::<24, 8>::from_f32(x);
+                let narrowed: Bfloat16 = number.convert();
+                assert_eq!(narrowed.convert::<24, 8>(), number, "a bfloat16");
+                narrowed
+            })
+            .collect()
+    });
+    Embedding::new(rows).expect("an embedding of rows of one length")
 }

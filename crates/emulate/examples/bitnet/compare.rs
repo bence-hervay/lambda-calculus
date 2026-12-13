@@ -3,10 +3,13 @@
 
 use std::time::Instant;
 
-use lambda_emulate::bitnet::{BitNetForward, BitNetModel, Float, StreamStage};
+use lambda_emulate::bitnet::{BitNetForward, BitNetModel, Float, StreamStage, library};
 use lambda_emulate::float::argmax;
 use lambda_emulate::{Shape, TokenId};
 
+use lambda_library::Floating;
+use lambda_library::components::model::bitnet::Embedding;
+use lambda_library::components::model::bitnet::classifier::{Classifier, ClassifyOptions};
 use lambda_library::components::text::pipeline::Pipeline;
 
 use crate::format::Format;
@@ -91,9 +94,22 @@ struct Outcome {
     disagreements: Vec<String>,
     positions: usize,
     seconds: f64,
+    /// At how many positions the library's classifier gave the pass's best
+    /// token, how many candidates it left at each, and the seconds it took.
+    classified: usize,
+    candidates: Vec<usize>,
+    classifying: f64,
 }
 
-fn run_case<F: Float>(model: &BitNetModel<'_>, case: &Case) -> Result<Outcome, String> {
+/// The library's classifier in a format, on the final normalised stream
+/// as binary64: the best token and how many candidates the first pass left.
+type Classify<'a> = &'a (dyn Fn(&[f64]) -> (usize, usize) + Sync);
+
+fn run_case<F: Float>(
+    model: &BitNetModel<'_>,
+    case: &Case,
+    classify: Option<Classify<'_>>,
+) -> Result<Outcome, String> {
     let started = Instant::now();
     let layers = model.shape().layers();
     let mut forward = BitNetForward::<F>::new(model);
@@ -108,6 +124,19 @@ fn run_case<F: Float>(model: &BitNetModel<'_>, case: &Case) -> Result<Outcome, S
         disagreements: Vec::new(),
         positions: 0,
         seconds: 0.0,
+        classified: 0,
+        candidates: Vec::new(),
+        classifying: 0.0,
+    };
+    let mut normalised: Vec<f64> = Vec::new();
+    let classified = |outcome: &mut Outcome, normalised: &[f64], scores: &[f64]| {
+        if let Some(classify) = classify {
+            let started = Instant::now();
+            let (token, candidates) = classify(normalised);
+            outcome.classifying += started.elapsed().as_secs_f64();
+            outcome.classified += usize::from(token == best(scores));
+            outcome.candidates.push(candidates);
+        }
     };
     for (position, &token) in case.prompt.iter().enumerate() {
         let stages = &mut outcome.stages;
@@ -122,9 +151,13 @@ fn run_case<F: Float>(model: &BitNetModel<'_>, case: &Case) -> Result<Outcome, S
                 let stream: Vec<f64> = stream.iter().map(|x| x.to_f64()).collect();
                 let gap = largest_difference(&stream, &case.hidden[index][position]);
                 stages[index] = stages[index].max(gap);
+                if index == layers {
+                    normalised = stream;
+                }
             })
             .map_err(|error| error.to_string())?;
         let scores: Vec<f64> = scores.iter().map(|x| x.to_f64()).collect();
+        classified(&mut outcome, &normalised, &scores);
         let theirs = &case.prompt_scores[position];
         outcome.prompt_largest = outcome.prompt_largest.max(largest_difference(&scores, theirs));
         if best(&scores) == best(theirs) {
@@ -140,9 +173,16 @@ fn run_case<F: Float>(model: &BitNetModel<'_>, case: &Case) -> Result<Outcome, S
     }
     for step in 0..case.generated.len() {
         if step > 0 {
-            let scores =
-                forward.step(case.generated[step - 1]).map_err(|error| error.to_string())?;
-            outcome.scores.push(scores.iter().map(|x| x.to_f64()).collect());
+            let scores = forward
+                .step_observed(case.generated[step - 1], |stage, stream| {
+                    if stage == StreamStage::Final {
+                        normalised = stream.iter().map(|x| x.to_f64()).collect();
+                    }
+                })
+                .map_err(|error| error.to_string())?;
+            let scores: Vec<f64> = scores.iter().map(|x| x.to_f64()).collect();
+            classified(&mut outcome, &normalised, &scores);
+            outcome.scores.push(scores);
         }
         let scores = &outcome.scores[outcome.scores.len() - 1];
         let theirs = &case.step_scores[step];
@@ -171,6 +211,7 @@ struct Options {
     threshold: f64,
     cases: Option<Vec<String>>,
     layers: bool,
+    classifier: bool,
 }
 
 fn options(arguments: &[String]) -> Result<Options, String> {
@@ -180,11 +221,16 @@ fn options(arguments: &[String]) -> Result<Options, String> {
         threshold: 1e-9,
         cases: None,
         layers: false,
+        classifier: false,
     };
     let mut arguments = arguments.iter();
     while let Some(option) = arguments.next() {
         if option == "--layers" {
             options.layers = true;
+            continue;
+        }
+        if option == "--classifier" {
+            options.classifier = true;
             continue;
         }
         let value = arguments.next().ok_or_else(|| format!("`{option}` needs a value"))?;
@@ -235,11 +281,35 @@ fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Options) -> Result<
         .iter()
         .flat_map(|&format| (0..cases.len()).map(move |case| (format, case)))
         .collect();
+    let made = options
+        .classifier
+        .then(|| {
+            let embedding = library::embedding(model);
+            classifiers(&embedding).map(|classifiers| (embedding, classifiers))
+        })
+        .transpose()?;
+    let double = |stream: &[f64]| {
+        let (embedding, (classifier, _)) = made.as_ref().expect("made with --classifier");
+        let stream: Vec<Floating<53, 11>> = stream.iter().map(|&x| Floating::from_f64(x)).collect();
+        let classification = classifier.classify(embedding, &stream);
+        (classification.token, classification.candidates.len())
+    };
+    let single = |stream: &[f64]| {
+        let (embedding, (_, classifier)) = made.as_ref().expect("made with --classifier");
+        let stream: Vec<Floating<24, 8>> =
+            stream.iter().map(|&x| Floating::<53, 11>::from_f64(x).convert()).collect();
+        let classification = classifier.classify(embedding, &stream);
+        (classification.token, classification.candidates.len())
+    };
     let outcomes = run_on_threads(jobs.len(), options.threads, |job| {
         let (format, case) = jobs[job];
         match format {
-            Format::Binary64 => run_case::<f64>(model, &cases[case]),
-            Format::Binary32 => run_case::<f32>(model, &cases[case]),
+            Format::Binary64 => {
+                run_case::<f64>(model, &cases[case], options.classifier.then_some(&double))
+            }
+            Format::Binary32 => {
+                run_case::<f32>(model, &cases[case], options.classifier.then_some(&single))
+            }
         }
     })
     .into_iter()
@@ -289,6 +359,28 @@ fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Options) -> Result<
                 println!("  {} {}: {disagreement}", format.name(), case.name);
             }
         }
+        if options.classifier {
+            let mut counts: Vec<usize> = (0..cases.len())
+                .flat_map(|case| outcome(format, case).candidates.iter().copied())
+                .collect();
+            counts.sort_unstable();
+            let agreed: usize = (0..cases.len()).map(|case| outcome(format, case).classified).sum();
+            let seconds: f64 = (0..cases.len()).map(|case| outcome(format, case).classifying).sum();
+            let centile = |fraction: f64| {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let at = ((counts.len().saturating_sub(1)) as f64 * fraction).round() as usize;
+                counts.get(at).copied().unwrap_or(0)
+            };
+            println!(
+                "{}: the library's classifier gives the pass's best token at {agreed} of {} positions; candidates median {}, 90th centile {}, largest {}; {:.3} s a position",
+                format.name(),
+                counts.len(),
+                centile(0.5),
+                centile(0.9),
+                counts.last().copied().unwrap_or(0),
+                seconds / counts.len().max(1) as f64
+            );
+        }
         let positions: usize = (0..cases.len()).map(|case| outcome(format, case).positions).sum();
         let seconds: f64 = (0..cases.len()).map(|case| outcome(format, case).seconds).sum();
         println!(
@@ -336,4 +428,16 @@ fn report(model: &BitNetModel<'_>, cases: &[Case], options: &Options) -> Result<
         println!("peak resident memory {:.2} GB", gigabytes(peak));
     }
     Ok(())
+}
+
+/// The library's classifiers of `embedding` in binary64 and binary32,
+/// with eight bits a weight and ten fractional bits.
+fn classifiers(embedding: &Embedding) -> Result<(Classifier<53, 11>, Classifier<24, 8>), String> {
+    let started = Instant::now();
+    let double = Classifier::new(embedding, ClassifyOptions::DEFAULT);
+    let single = Classifier::new(embedding, ClassifyOptions::DEFAULT);
+    let classifiers =
+        double.and_then(|double| Ok((double, single?))).map_err(|error| error.to_string())?;
+    eprintln!("made the classifiers in {:.2?}", started.elapsed());
+    Ok(classifiers)
 }
