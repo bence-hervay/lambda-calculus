@@ -322,6 +322,25 @@ fn the_top_bits_of_a_magnitude_are_found_with_the_count_and_the_sticky_bit_below
 }
 
 #[test]
+fn a_zero_of_the_first_vector_of_a_dot_product_leaves_its_entry_of_the_second_unread() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let dot = components.integer.accumulator.dot();
+    let prepared: Vec<Integer> = [1_234_i64, 0, -77].map(Integer::from).to_vec();
+    let mut costs = Vec::new();
+    // The middle entry, against the zero, is small, then of forty bits:
+    // reading it would cost more.
+    for unread in [1_i64, 3 - (1 << 40)] {
+        let read: Vec<Integer> = [-50, unread, 2].map(Integer::from).to_vec();
+        let store = library.store_mut();
+        let applied = dot.apply_to(prepared.clone(), store).apply_to(read, store);
+        assert_agrees(&mut library, &applied);
+        let normal = library.normalize(applied.term().term(), FUEL).expect("a normal form");
+        costs.push(normal.metrics.beta_steps);
+    }
+    assert_eq!(costs[0], costs[1]);
+}
+
+#[test]
 fn tabled_rows_share_entries_across_rows_for_every_magnitude_and_sign() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let rows = components.integer.accumulator.tabled_rows();

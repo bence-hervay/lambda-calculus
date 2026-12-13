@@ -10,12 +10,14 @@
 //! these laws fail.
 
 use lambda_reduce::MachineOptions;
+use lambda_term::TermId;
 
 use super::Accumulators;
+use crate::Library;
 use crate::cost::law::{Growth, Input, Pattern, Seed, Shape, Unit, Workload};
 use crate::number::{Integer, Natural};
 use crate::reference::Specified;
-use crate::typed::{Accumulator, Function2, List, Prepared, Signed};
+use crate::typed::{Accumulator, Function2, List, Prepared, Signed, Typed};
 
 /// Every input pattern, for operations that cost the same on all numbers of
 /// a length.
@@ -173,6 +175,8 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
     let rows = accumulators.rows();
     let tabled_rows = accumulators.tabled_rows();
     let tabled_rows_once = tabled_rows.clone();
+    let dot = accumulators.dot();
+    let dot_weighted = dot.clone();
     let value = accumulators.value();
     let drop_digits = accumulators.drop_digits();
     let top = accumulators.top();
@@ -392,7 +396,110 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             // 37 500 on the machine without it.
             Shape::Bounded { degree: 1, leading: 24_300..=40_500 },
         ),
+        // Attention's scores: k keys of 64 entries against a query, both
+        // drawn as stories260K's are. Every key is a dot product with the
+        // query, prepared once, which the band absorbs at the small sizes.
+        law(
+            "map (accumulator_dot v) m (k rows of 64, as attention's scores)",
+            Workload::new(move |library, input| {
+                let (matrix, vector) = attention(input, (input.size, 64), &KEYS, &QUERIES, true);
+                rows_by_dot(library, &dot, matrix, vector)
+            }),
+            &[Pattern::Random(Seed(1)), Pattern::Random(Seed(2))],
+            8..=32,
+            // 17 000 to 18 000 a key from 24 keys on, up to 21 000 at eight,
+            // where the preparing of the query weighs; 21 800 at most on the
+            // machine without sharing.
+            Shape::Bounded { degree: 1, leading: 13_100..=22_500 },
+        ),
+        // Attention's weighted values: 64 rows of 16k values against the
+        // weights of 16k positions, drawn as stories260K's are, two in five
+        // of the weights zero; fewer positions would leave the count to the
+        // few weights drawn.
+        law(
+            "map (accumulator_dot v) m (64 rows of 16k, as attention's weighted values)",
+            Workload::new(move |library, input| {
+                let positions = 16 * input.size;
+                let (matrix, vector) = attention(input, (64, positions), &VALUES, &POWERS, false);
+                rows_by_dot(library, &dot_weighted, matrix, vector)
+            }),
+            &[Pattern::Random(Seed(1)), Pattern::Random(Seed(2))],
+            8..=12,
+            // 90 000 to 117 000 for every sixteen positions, as many weights
+            // are drawn zero or not, and 118 500 at most without sharing.
+            Shape::Bounded { degree: 1, leading: 77_000..=129_000 },
+        ),
     ]
+}
+
+/// `map (accumulator_dot vector) matrix`: every row of computed numbers a
+/// dot product with the vector, prepared once.
+fn rows_by_dot(
+    library: &mut Library,
+    dot: &Specified<Function2<List<Signed>, List<Signed>, Signed>>,
+    matrix: Vec<Vec<Integer>>,
+    vector: Vec<Integer>,
+) -> TermId {
+    let map = library.lookup("map").expect("the standard library defines map");
+    let store = library.store_mut();
+    let prepared = dot.apply_to(vector, store).term().term();
+    let matrix = Typed::<List<List<Signed>>>::encode(&matrix, store).term();
+    store.app_many(map, [prepared, matrix])
+}
+
+/// How many in a thousand of the entries of a head's keys have each number
+/// of bits, from none, in stories260K's integer pass (its default
+/// fractions, the last eight of 64 positions, greedy from the first token).
+const KEYS: [u32; 14] = [0, 1, 4, 5, 12, 22, 46, 80, 116, 186, 245, 183, 77, 23];
+/// The same of its queries.
+const QUERIES: [u32; 13] = [2, 4, 8, 15, 30, 59, 103, 153, 192, 202, 149, 69, 14];
+/// The same of its values.
+const VALUES: [u32; 11] = [4, 8, 12, 30, 62, 109, 188, 296, 238, 52, 1];
+/// The same of the weights of the positions, the powers of the scores,
+/// which are never negative.
+const POWERS: [u32; 12] = [404, 61, 52, 57, 60, 62, 65, 65, 61, 49, 32, 32];
+
+/// A matrix of `rows × columns` and a vector of `columns`, whose entries
+/// have as many bits as the histograms say in a thousand, a magnitude
+/// drawn evenly among those of that length; the matrix's entries take
+/// either sign, and the vector's too if `signed`.
+fn attention(
+    input: Input,
+    (rows, columns): (u64, u64),
+    matrix_bits: &[u32],
+    vector_bits: &[u32],
+    signed: bool,
+) -> (Vec<Vec<Integer>>, Vec<Integer>) {
+    let Pattern::Random(Seed(seed)) = input.pattern else {
+        unreachable!("the laws of attention are measured on random inputs only")
+    };
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ input.size.wrapping_add(1);
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let mut draw = |histogram: &[u32], signed: bool| {
+        let mut chosen = next() % 1000;
+        let bits = histogram
+            .iter()
+            .position(|&share| {
+                let here = chosen < u64::from(share);
+                chosen = chosen.saturating_sub(u64::from(share));
+                here
+            })
+            .unwrap_or(histogram.len() - 1);
+        let magnitude = match bits {
+            0 => 0,
+            bits => (1_i64 << (bits - 1)) + (next() % (1 << (bits - 1))) as i64,
+        };
+        Integer::from(if signed && next() % 2 == 0 { -magnitude } else { magnitude })
+    };
+    let matrix =
+        (0..rows).map(|_| (0..columns).map(|_| draw(matrix_bits, true)).collect()).collect();
+    let vector = (0..columns).map(|_| draw(vector_bits, signed)).collect();
+    (matrix, vector)
 }
 
 /// A matrix of `rows` rows of four columns, whose columns hold `distinct`

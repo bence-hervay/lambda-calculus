@@ -90,7 +90,13 @@
 //! accumulator. A product costs about the bits of one number times the
 //! digits of the other, and nothing in the length of the accumulator.
 //! [`dot`](Accumulators::dot) makes every entry of its first vector a
-//! multiplier once, for every vector it is applied to.
+//! multiplier once, for every vector it is applied to; a zero of it adds
+//! nothing, and the entry it meets is not read. A matrix of computed
+//! numbers times a vector is `map (accumulator_dot v) m`: on the operands
+//! of stories260K's attention, drawn 64 wide, it costs about six sevenths
+//! of what [`rows`](Accumulators::rows) costs for the scores, whose rows it
+//! does not compile, and about two thirds for the weighted values, where a
+//! position whose weight is zero is skipped without reading its values.
 //!
 //! The text is generated ([`definitions`]): the functions of the sixteen
 //! values and of the four digits differ only in a digit or a carry.
@@ -119,6 +125,10 @@
 //!   every addition;
 //! * digits that go on for ever instead of an end: reading back needs to
 //!   know where to stop;
+//! * for a matrix of computed numbers, the vector compiled as a row once
+//!   and every entry of the matrix prepared: an entry is used once, and
+//!   preparing it costs more than reading it by its digits, twice as much
+//!   in all on the operands of attention;
 //! * a separate pass counting a row's weights before compiling it, and an
 //!   accumulator for sixteens in every row whether a weight needs it or
 //!   not: work at every row for what few rows use.
@@ -308,7 +318,9 @@ impl Accumulators {
     /// The dot product of two vectors, as long as the shorter:
     /// `accumulator_dot u`, kept, has made every entry of `u` a
     /// [multiplier](Self::multiplier) once, for every vector it is applied
-    /// to.
+    /// to. A zero of `u` adds nothing, and the entry of `v` it meets is not
+    /// read. `map (accumulator_dot v) m` is the product of a matrix of
+    /// computed numbers with a vector.
     #[must_use]
     pub fn dot(&self) -> Specified<Function2<List<Signed>, List<Signed>, Signed>> {
         Specified::new(
