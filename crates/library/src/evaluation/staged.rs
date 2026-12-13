@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use lambda_reduce::{Fuel, MachineMetrics};
+use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, Normalizer, Outcome, ReadBackLimit};
 use lambda_term::option::named_option;
 use lambda_term::{TermId, term_digest};
 
@@ -12,7 +12,7 @@ use super::argument::Arguments;
 use super::component::{Component, ComponentIdentity, Output, Passed};
 use super::evaluator::{Evaluator, native};
 use crate::encoding::{DecodeError, Encoding};
-use crate::library::{Library, NormalizeError};
+use crate::library::{Library, NormalizeError, OutOfFuel};
 
 /// How a staged evaluator computes one application of a component.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -162,11 +162,22 @@ impl std::error::Error for StagedError {}
 /// tells an [`Observer`] of each, and reduces with a fixed limit of fuel
 /// for each reduction. It keeps the term and the identity of every
 /// component it has met.
+///
+/// It reduces every application with one [`Normalizer`] for its life, on
+/// the library's store, so that an application compiles only the
+/// subterms no application before it had: a matrix or a vocabulary held
+/// by name is compiled at its first application and found at every later
+/// one. Each reduction still starts from an empty heap and gives the
+/// normal form and the metrics a fresh machine gives. The normalizer keeps
+/// alive, until the evaluator is dropped, the program of every term it has
+/// reduced in that store, at most two instructions a node of the store,
+/// and as much memory as its largest reduction needed.
 pub struct Staged<'l, P, O = ()> {
     library: &'l mut Library,
     policy: P,
     observer: O,
     fuel: Fuel,
+    normalizer: Normalizer,
     components: HashMap<&'static str, (TermId, ComponentIdentity)>,
     descents: Descents,
 }
@@ -187,6 +198,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             policy,
             observer,
             fuel,
+            normalizer: Normalizer::new(MachineOptions::DEFAULT),
             components: HashMap::new(),
             descents: Descents::NONE,
         }
@@ -224,13 +236,21 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         let store = self.library.store_mut();
         let terms = C::Arguments::encode(arguments, store);
         let applied = store.app_many(term, terms);
-        let normal = self
-            .library
-            .normalize(applied, self.fuel)
-            .map_err(|error| StagedError::Reduction { component, error: Box::new(error) })?;
-        let output = C::Result::decode(self.library.store(), normal.term)
+        let failed = |error| StagedError::Reduction { component, error: Box::new(error) };
+        let reduction = self
+            .normalizer
+            .normalize(store, applied, self.fuel, ReadBackLimit::UNLIMITED)
+            .map_err(|error| failed(NormalizeError::Machine(error)))?;
+        let normal = match reduction.outcome {
+            Outcome::Finished(normal) => normal,
+            Outcome::OutOfFuel(_) => {
+                return Err(failed(NormalizeError::OutOfFuel(OutOfFuel { fuel: self.fuel })));
+            }
+            Outcome::OutOfReadBack(_) => unreachable!("reading back is not limited"),
+        };
+        let output = C::Result::decode(self.library.store(), normal)
             .map_err(|error| StagedError::Decode { component, error: Box::new(error) })?;
-        Ok((output, normal.metrics))
+        Ok((output, reduction.metrics))
     }
 }
 
