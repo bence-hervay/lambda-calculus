@@ -20,6 +20,7 @@ recoverable as an actual term.
 | ✅ | **stories260K** | every component of a real model's forward pass reduced as a term, every step recoverable |
 | ✅ | **SmolLM2-135M** | writes English as terms: *Once upon a time* → *, there was a little girl named Lily*, every application reduced and checked; about 1.7·10¹⁰ beta-steps and 10–14 minutes a token on one core |
 | ✅ | **SmolLM2-360M** | a whole token as terms, every application but the embedding reduced and checked; 3.9·10¹⁰ beta-steps, 21 minutes and 7.2 GB on one core |
+| ✅ | **SmolLM2-1.7B** | a whole token as terms, 1.4 million applications reduced and checked, the embedding native on recorded evidence; 1.6·10¹¹ beta-steps, 98 minutes and about 10 GB on one core |
 | ✅ | **BitNet b1.58 2B** | a whole token as terms, every application but the embedding's lookup reduced and checked, the token and the final stream the float pass's to the bit; 6.8·10¹⁰ beta-steps, 92 minutes and 6.5 GB on one core |
 
 ## How it fits together
@@ -163,6 +164,7 @@ frame stretched to fill the picture.*
 | stories260K (llama2.c) | bit for bit with the reference C | ✅ | every application, with journal and replay |
 | SmolLM2-135M | matches the reference's scores | ✅ as a term | eight tokens of English, every application checked |
 | SmolLM2-360M | float and integer passes choose the same tokens | shared with 135M | a whole token, the embedding native on recorded evidence |
+| SmolLM2-1.7B | float and integer passes choose the same tokens | shared with 135M | a whole token, the embedding native on recorded evidence |
 | BitNet b1.58 2B | binary64 within 2·10⁻¹³ of the reference | ✅ as a term | a whole token, the embedding's lookup native on the Llama's evidence |
 
 ```sh
