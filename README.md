@@ -341,7 +341,10 @@ SmolLM2-135M: recomputing costs most of a cached step for every position
 read, and no less memory at its peak.
 The float family's pieces are components too, from a scalar operation
 through a row and a vector to a head of attention, so a staged run can
-descend from a head to its single products and sums.
+descend from a head to its single products and sums. So are the
+tokenizer's two directions: a vocabulary is built into one term once and
+held without being read back, and encoding a piece of text or decoding
+tokens is an application to it, staged like any other.
 
 The model family is where the library was heading: a transformer, weights
 included, is one closed lambda term from token ids to token ids.
