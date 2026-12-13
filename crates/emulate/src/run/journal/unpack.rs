@@ -13,9 +13,9 @@ use lambda_reduce::{
 use lambda_term::{Importer, NodeLimit, StoreId, TermDigest, TermId, TermStore, term_digest};
 
 use super::Journal;
-use super::entry::{Argument, Cost, EntryIndex};
+use super::chain::PausedRun;
+use super::entry::{Argument, ComponentId, Cost, EntryIndex};
 use super::held::{HeldError, HeldTable};
-use super::value::ValueId;
 
 /// The constructors of the library's lists, the empty list and a cell:
 /// what a kept list is rebuilt with from the terms of its entries.
@@ -66,9 +66,10 @@ pub enum UnpackError {
         /// The limit.
         limit: NodeLimit,
     },
-    /// What reducing a binding before the beta-step asked for costs alone
-    /// is not known: it has not been reduced alone, by the run or since.
-    CostUnknown {
+    /// An entry the run reduced does not say how each of its arguments
+    /// reached the reduction, so the run's term cannot bind it as the run
+    /// did.
+    NoPassings {
         /// The entry.
         entry: EntryIndex,
     },
@@ -104,9 +105,9 @@ impl fmt::Display for UnpackError {
                 "the term of the run takes at least {nodes} nodes, more than the {} allowed",
                 limit.get()
             ),
-            Self::CostUnknown { entry } => write!(
+            Self::NoPassings { entry } => write!(
                 formatter,
-                "what entry {} costs alone is not known: check it first",
+                "entry {} does not say how its arguments reached its reduction",
                 entry.index()
             ),
         }
@@ -172,12 +173,14 @@ struct Paused {
 
 /// Rebuilds entries of a journal and reduces them, each on its own: one
 /// normalizer for whole reductions, and one machine kept across the
-/// pauses of the entry last asked for at a beta-step, so that asking for
-/// later and later beta-steps of it goes on where it stopped.
+/// pauses of the entry last asked for at a beta-step, and one of the
+/// run's term, so that asking for later and later beta-steps of either
+/// goes on where it stopped.
 pub struct Unpacker {
     pub(super) normalizer: Normalizer,
     importer: Importer,
     paused: Option<Paused>,
+    pub(super) paused_run: Option<PausedRun>,
 }
 
 impl fmt::Debug for Unpacker {
@@ -185,6 +188,7 @@ impl fmt::Debug for Unpacker {
         formatter
             .debug_struct("Unpacker")
             .field("paused", &self.paused.as_ref().map(|paused| paused.entry))
+            .field("paused_run", &self.paused_run.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -194,7 +198,12 @@ impl Unpacker {
     /// run, to find its costs.
     #[must_use]
     pub fn new(options: MachineOptions) -> Self {
-        Self { normalizer: Normalizer::new(options), importer: Importer::default(), paused: None }
+        Self {
+            normalizer: Normalizer::new(options),
+            importer: Importer::default(),
+            paused: None,
+            paused_run: None,
+        }
     }
 
     /// The application of `entry`, built in `store`: its component from
@@ -212,65 +221,73 @@ impl Unpacker {
         entry: EntryIndex,
         store: &mut TermStore,
     ) -> Result<TermId, UnpackError> {
-        self.build(sources, entry, store, &mut |_, _| None)
+        let recorded = sources.journal.entry(entry);
+        let component = self.component_term(sources, recorded.component, store)?;
+        let mut arguments = Vec::with_capacity(recorded.arguments.count as usize);
+        for &argument in sources.journal.arguments(recorded) {
+            arguments.push(self.argument_term(sources, argument, store)?);
+        }
+        Ok(store.app_many(component, arguments))
     }
 
-    /// [`unpack`](Self::unpack), a value that `substitute` gives a term for
-    /// written as that term: the variable of the binding that made it, in
-    /// the term of a whole run.
-    pub(super) fn build(
+    /// The term of `component` from the library, imported into `store`,
+    /// if it is the term the run applied.
+    pub(super) fn component_term(
         &mut self,
         sources: Sources<'_, '_>,
-        entry: EntryIndex,
+        component: ComponentId,
         store: &mut TermStore,
-        substitute: &mut dyn FnMut(ValueId, &mut TermStore) -> Option<TermId>,
     ) -> Result<TermId, UnpackError> {
-        let Sources { journal, library, held } = sources;
-        let recorded = journal.entry(entry);
-        let identity = journal.component(recorded.component);
+        let Sources { journal, library, .. } = sources;
+        let identity = journal.component(component);
         let name = identity.name;
         let term = library.lookup(name).ok_or(UnpackError::UnknownComponent { name })?;
         let found = term_digest(library.store(), term);
         if found != identity.digest {
             return Err(UnpackError::ComponentChanged { name, recorded: identity.digest, found });
         }
-        let component = self.importer.import(library.store(), term, store);
-        let mut arguments = Vec::with_capacity(recorded.arguments.count as usize);
-        for argument in journal.arguments(recorded) {
-            let term = match *argument {
-                Argument::Value(value) => {
-                    substitute(value, store).unwrap_or_else(|| journal.value(value).term(store))
+        Ok(self.importer.import(library.store(), term, store))
+    }
+
+    /// The term of `argument` in `store`: a value's canonical term, a held
+    /// constant's or row's as the held table builds it, a kept list of
+    /// the values the journal keeps for it.
+    pub(super) fn argument_term(
+        &mut self,
+        sources: Sources<'_, '_>,
+        argument: Argument,
+        store: &mut TermStore,
+    ) -> Result<TermId, UnpackError> {
+        let Sources { journal, held, .. } = sources;
+        Ok(match argument {
+            Argument::Value(value) => journal.value(value).term(store),
+            Argument::Result(earlier) => {
+                let value = journal
+                    .entry(earlier)
+                    .result
+                    .ok_or(UnpackError::NoResult { entry: earlier })?;
+                journal.value(value).term(store)
+            }
+            Argument::Constant(name) | Argument::Built(name) => {
+                held.term(journal.name(name), store)?
+            }
+            Argument::Kept { list, length } => {
+                let (_, entries) = journal.kept(list);
+                let mut list = LIST.construct(0, &[], store);
+                for value in entries[..length as usize].iter().rev() {
+                    let head = journal.value(*value).term(store);
+                    list = LIST.construct(1, &[head, list], store);
                 }
-                Argument::Result(earlier) => {
-                    let value = journal
-                        .entry(earlier)
-                        .result
-                        .ok_or(UnpackError::NoResult { entry: earlier })?;
-                    substitute(value, store).unwrap_or_else(|| journal.value(value).term(store))
-                }
-                Argument::Constant(name) | Argument::Built(name) => {
-                    held.term(journal.name(name), store)?
-                }
-                Argument::Kept { list, length } => {
-                    let (_, entries) = journal.kept(list);
-                    let mut list = LIST.construct(0, &[], store);
-                    for value in entries[..length as usize].iter().rev() {
-                        let head = journal.value(*value).term(store);
-                        list = LIST.construct(1, &[head, list], store);
-                    }
-                    list
-                }
-                Argument::Row { matrix, row } => {
-                    held.row_term(journal.name(matrix), row as usize, store)?
-                }
-                Argument::Entry { list, entry } => {
-                    let (_, entries) = journal.kept(list);
-                    journal.value(entries[entry as usize]).term(store)
-                }
-            };
-            arguments.push(term);
-        }
-        Ok(store.app_many(component, arguments))
+                list
+            }
+            Argument::Row { matrix, row } => {
+                held.row_term(journal.name(matrix), row as usize, store)?
+            }
+            Argument::Entry { list, entry } => {
+                let (_, entries) = journal.kept(list);
+                journal.value(entries[entry as usize]).term(store)
+            }
+        })
     }
 
     /// Rebuilds `entry`, reduces it alone with `fuel`, and checks it

@@ -13,7 +13,7 @@ use lambda_library::components::text::token::{
 use lambda_library::evaluation::{Evaluator, HeldName, Policy, Staged, StagedError};
 use lambda_library::number::Natural;
 use lambda_library::{Integer, Library};
-use lambda_reduce::Fuel;
+use lambda_reduce::{Fuel, MachineMetrics};
 use lambda_syntax::blc::BitLimit;
 use lambda_term::NodeLimit;
 
@@ -225,6 +225,14 @@ impl<'l, P: Policy, F: Pass> Runner<'l, P, F> {
     #[must_use]
     pub fn position(&self) -> usize {
         self.pass.position()
+    }
+
+    /// What every reduction of the run has cost, in the one session of
+    /// the machine the run reduces in: what the run's term costs, less one
+    /// beta-step a binding.
+    #[must_use]
+    pub fn session_metrics(&self) -> &MachineMetrics {
+        self.staged.session_metrics()
     }
 
     /// The journal so far.

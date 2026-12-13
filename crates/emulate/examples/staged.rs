@@ -32,14 +32,16 @@
 //! policy would compute natively is compared instead; the run's ledger is
 //! added to it and written back.
 //!
-//! `--journal check` then rebuilds every application no descent encloses
-//! from the run's journal, reduces it on its own and checks it reaches
-//! the recorded result, at the cost the run recorded where the run
-//! reduced it; it reports how many nodes the whole run takes as one term.
-//! `--chain-limit NODES` builds that term if it takes no more and reduces
-//! it to the results of all the applications; `--term-at BETA-STEPS`
-//! builds the run's term at that beta-step, and `--write-term FILE`
-//! writes it in binary lambda calculus if it takes no more than 2²⁹ bits.
+//! `--journal check` then rebuilds from the run's journal every
+//! application no descent encloses and every one the run reduced, reduces
+//! each on its own and checks it reaches the recorded result; it states
+//! what the run's reductions took in the run's session and what they take
+//! each alone, and how many nodes the whole run takes as one term, the
+//! program the session ran. `--chain-limit NODES` builds that term if it
+//! takes no more and reduces it, checking it takes what the run did and
+//! one beta-step a binding; `--term-at BETA-STEPS` builds the run's term
+//! at that beta-step of the run, and `--write-term FILE` writes it in
+//! binary lambda calculus if it takes no more than 2²⁹ bits.
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -309,7 +311,7 @@ fn run(request: &Request) -> Result<(), String> {
     let text_bytes = request.prompt.as_bytes();
     let mut text = Vec::new();
     let started = Instant::now();
-    let (positions, journal, ledger) = match request.definition {
+    let (positions, journal, ledger, session) = match request.definition {
         Definition::Integer => {
             let pass = ModelForward::new(&weights);
             let mut runner =
@@ -329,8 +331,9 @@ fn run(request: &Request) -> Result<(), String> {
                     runner.choose(logits, &mut choice).map_err(|error| error.to_string())
                 },
             )?;
+            let session = runner.session_metrics().beta_steps;
             let (journal, ledger) = runner.finish();
-            (positions, journal, ledger)
+            (positions, journal, ledger, session)
         }
         Definition::Float => {
             let pass = FloatComponentForward::new(&held_float);
@@ -351,8 +354,9 @@ fn run(request: &Request) -> Result<(), String> {
                 },
                 |_, scores| Ok(sampler.choose(scores)),
             )?;
+            let session = runner.session_metrics().beta_steps;
             let (journal, ledger) = runner.finish();
-            (positions, journal, ledger)
+            (positions, journal, ledger, session)
         }
     };
     println!("{}\n", String::from_utf8_lossy(&text));
@@ -378,18 +382,20 @@ fn run(request: &Request) -> Result<(), String> {
         if let IntegerChoice::Drawn { table, .. } = &choice {
             held.sampling(table, DEFAULT_NODE_LIMIT);
         }
-        check_journal(request, journal, &library, &held)?;
+        check_journal(request, journal, session, &library, &held)?;
     }
     std::io::stdout().flush().map_err(|error| error.to_string())
 }
 
 /// Rebuilds and reduces every application of `journal` no descent
-/// encloses, checks it reduces to the recorded result, at the recorded
-/// cost where the run reduced it, then writes the run as one term if the
-/// request asks.
+/// encloses and every one the run reduced, checks each reduces to the
+/// recorded result, states what they cost in the run's session, which
+/// took `session` beta-steps, and alone, then writes the run as one term
+/// if the request asks.
 fn check_journal(
     request: &Request,
     mut journal: Journal,
+    session: u64,
     library: &Library,
     held: &HeldTable<'_>,
 ) -> Result<(), String> {
@@ -405,33 +411,35 @@ fn check_journal(
     );
     let started = Instant::now();
     let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
-    let (mut checked, mut beta_steps, mut found) = (0, 0_u64, 0);
+    let (mut reduced, mut in_run, mut alone) = (0, 0_u64, 0_u64);
+    let (mut native, mut native_alone) = (0, 0_u64);
     for index in 0..journal.len() {
         let entry = EntryIndex::new(index);
-        if journal.entry(entry).parent.is_some() {
+        let recorded = *journal.entry(entry);
+        if recorded.parent.is_some() && recorded.cost_in_run.is_none() {
             continue;
         }
-        let in_run = journal.entry(entry).cost_in_run;
-        let checked_entry = unpacker
+        let checked = unpacker
             .check(&mut journal, library, held, entry, Fuel::UNLIMITED)
             .map_err(|error| format!("entry {index}: {error}"))?;
-        let Checked::Agrees(cost) = checked_entry else {
+        let Checked::Agrees(cost) = checked else {
             return Err(format!("entry {index} ran out of unlimited fuel"));
         };
-        match in_run {
-            None => found += 1,
-            Some(recorded) if recorded == cost => {}
-            Some(recorded) => {
-                return Err(format!("entry {index} cost {recorded:?} in the run, {cost:?} alone"));
-            }
+        if let Some(run) = recorded.cost_in_run {
+            reduced += 1;
+            in_run += run.beta_steps;
+            alone += cost.beta_steps;
+        } else {
+            native += 1;
+            native_alone += cost.beta_steps;
         }
-        checked += 1;
-        beta_steps += cost.beta_steps;
     }
     println!(
-        "Rebuilt and reduced {checked} applications in {:.1} s: every one to its recorded \
-         result, {beta_steps} beta-steps in all; {found} were not reduced in the run, the \
-         others at the cost the run recorded.",
+        "Rebuilt and reduced {} applications in {:.1} s, every one to its recorded result. \
+         The {reduced} the run reduced took {in_run} beta-steps in the run's session \
+         ({session} in all), and take {alone} rebuilt each alone; the {native} it did not \
+         take {native_alone} alone.",
+        reduced + native,
         started.elapsed().as_secs_f64()
     );
     let sources = Sources { journal: &journal, library, held };
@@ -450,23 +458,29 @@ fn check_journal(
     if reduction.outcome.finished() != Some(result) {
         return Err("the run's term reduces to something else than its results".to_owned());
     }
+    let bindings = chain.bindings as u64;
+    let taken = reduction.metrics.beta_steps;
     println!(
-        "Built it in {built} nodes, and reduced it to the tuple of all {} results in {} \
-         beta-steps ({:.1} s), against {beta_steps} for its bindings one at a time.",
-        chain.bindings.len(),
-        reduction.metrics.beta_steps,
-        started.elapsed().as_secs_f64()
+        "Built it in {built} nodes, {bindings} roots bound, and reduced it to the tuple of the \
+         {} results in {taken} beta-steps ({:.1} s): {bindings} to bind its roots and {} \
+         against the {in_run} the run took.",
+        chain.applications.len(),
+        started.elapsed().as_secs_f64(),
+        taken.saturating_sub(bindings)
     );
+    if taken != bindings + in_run {
+        return Err("the run's term costs other than the run and its bindings".to_owned());
+    }
     let Some(beta_steps) = request.term_at else { return Ok(()) };
     let chain = unpacker.chain_at(sources, limit, beta_steps).map_err(|error| error.to_string())?;
     // The length saturates: a tree can be longer than 2⁶⁴ bits.
     let bits = blc::encoded_length(&chain.store, chain.term);
     let written = if bits == u64::MAX { "2⁶⁴ or more".to_owned() } else { bits.to_string() };
     println!(
-        "At beta-step {beta_steps} the run's term has {} of {} bindings substituted; it takes \
-         {} nodes, and {written} bits written out.",
+        "At beta-step {beta_steps} of the run, {} of its {} applications have their normal \
+         forms; its term takes {} nodes, and {written} bits written out.",
         chain.finished,
-        chain.bindings.len(),
+        chain.applications.len(),
         chain.store.len()
     );
     if let Some(path) = &request.write_term {

@@ -1,22 +1,38 @@
-//! The whole run as one term: the applications the run made, those no
-//! descent encloses, bound one after another,
-//! `(λv₀. (λv₁. … (λf. f v₀ v₁ …) eₙ₋₁ …) e₁) e₀`, each `eₖ` reading the
-//! results of the bindings before it through their variables.
+//! The whole run as one term: the program the run's session of the
+//! machine ran, every root it made bound in the order it made it,
+//! `(λr₀. (λr₁. … (λf. f a₀ a₁ …) dₙ₋₁ …) d₁) d₀`, and at the end the
+//! tuple of the applications' roots.
 //!
-//! Reduced whole, the chain can cost fewer beta-steps than its bindings
-//! reduced one at a time, as the machine shares between bindings work
-//! that each repeats alone. Its beta-time, what
-//! [`chain_at`](Unpacker::chain_at) counts, is that of the bindings
-//! reduced alone, one after another.
+//! A root is a component's term, entered the first time the component is
+//! reduced; a constant, a row of one or an entry of a kept list, entered
+//! the first time an application reads it and read by every later one; a
+//! value passed to many applications, entered the first time a step reads
+//! it and read by the rest of that step; any other argument, entered for
+//! its application alone; and an application, the root of its component
+//! applied to the roots of its arguments. The journal says which argument
+//! reached its reduction how ([`Entry::passings`](super::Entry::passings)),
+//! so a value an earlier application returned is written as the session
+//! had it: its normal form entered again, or a root held from before.
+//!
+//! Only the applications the run reduced are bound: one computed natively
+//! or descended into made no root, and its result reaches the
+//! applications after it as a value. Reduced whole, the chain takes one
+//! beta-step a binding, as the machine puts each root in place before it
+//! reads the tuple back, and then what the run's reductions took, one
+//! application after another; [`chain_at`](Unpacker::chain_at) counts the
+//! run's beta-steps alone.
 
 use std::collections::{HashMap, HashSet};
 
-use lambda_reduce::{Fuel, Outcome, ReadBackLimit};
-use lambda_term::{Index, NodeLimit, TermId, TermStore};
+use lambda_library::evaluation::Passing;
+use lambda_reduce::{Fuel, Machine, Outcome, ReadBackLimit};
+use lambda_term::{Index, NodeLimit, StoreId, TermId, TermStore};
 
 use super::Journal;
-use super::entry::{Argument, EntryIndex};
-use super::unpack::{Sources, UnpackError, Unpacker};
+use super::entry::{Argument, ComponentId, EntryIndex, KeptId, NameId};
+use super::unpack::{Reached, Sources, UnpackError, Unpacker};
+use super::value::ValueId;
+use crate::model::Position;
 
 /// The term of a run, at the start or at some beta-step of it.
 #[derive(Debug)]
@@ -25,232 +41,352 @@ pub struct Chain {
     pub store: TermStore,
     /// The term.
     pub term: TermId,
-    /// The entries it binds, in order.
-    pub bindings: Vec<EntryIndex>,
-    /// How many of them are reduced and substituted: all those before
-    /// the beta-step asked for.
+    /// How many roots it binds.
+    pub bindings: usize,
+    /// The entries whose applications it binds, in order: those the run
+    /// reduced.
+    pub applications: Vec<EntryIndex>,
+    /// How many of them have reached their normal forms by the beta-step
+    /// asked for.
     pub finished: usize,
 }
 
-/// The entries the run's term binds: the finished applications no descent
-/// encloses, in order.
-fn bindings(journal: &Journal) -> Vec<EntryIndex> {
-    (0..journal.len())
-        .map(EntryIndex::new)
-        .filter(|&entry| {
-            let entry = journal.entry(entry);
-            entry.parent.is_none() && entry.result.is_some()
-        })
-        .collect()
+/// What a binding of the run's term is defined as.
+#[derive(Clone, Debug)]
+enum Definition {
+    /// A component's term.
+    Component(ComponentId),
+    /// An argument, built as an entry rebuilt alone builds it.
+    Argument(Argument),
+    /// The binding at `function` applied to those at `arguments`.
+    Apply { function: usize, arguments: Vec<usize> },
 }
 
-/// The variable of the binding at place `bound`, seen from inside
-/// `depth` binders of which the binding at `outermost` is the first.
-fn variable(store: &mut TermStore, depth: usize, outermost: usize, bound: usize) -> TermId {
-    let index = u32::try_from(outermost + depth - 1 - bound).expect("fewer than 2^32 bindings");
+/// A root a later application finds again.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Held {
+    Component(ComponentId),
+    Constant(NameId),
+    Row(NameId, u32),
+    Entry(KeptId, u32),
+    Kept(KeptId, u32),
+    /// A value held to the end of the step at a position.
+    Shared(ValueId, Position),
+}
+
+/// The bindings of the run's term in order, and the places of the
+/// applications among them.
+struct Plan {
+    definitions: Vec<Definition>,
+    applications: Vec<(EntryIndex, usize)>,
+}
+
+/// The root that `argument`, passed as a root held from before, is found
+/// as again.
+fn held(journal: &Journal, argument: Argument, position: Position) -> Result<Held, UnpackError> {
+    Ok(match argument {
+        Argument::Constant(name) | Argument::Built(name) => Held::Constant(name),
+        Argument::Row { matrix, row } => Held::Row(matrix, row),
+        Argument::Entry { list, entry } => Held::Entry(list, entry),
+        Argument::Kept { list, length } => Held::Kept(list, length),
+        Argument::Value(value) => Held::Shared(value, position),
+        Argument::Result(earlier) => {
+            let result = journal.entry(earlier).result;
+            Held::Shared(result.ok_or(UnpackError::NoResult { entry: earlier })?, position)
+        }
+    })
+}
+
+/// The roots of the run's session in the order it made them.
+fn plan(journal: &Journal) -> Result<Plan, UnpackError> {
+    let mut definitions = Vec::new();
+    let mut applications = Vec::new();
+    let mut found: HashMap<Held, usize> = HashMap::new();
+    let mut root = |key: Held, definition: Definition, definitions: &mut Vec<Definition>| {
+        *found.entry(key).or_insert_with(|| {
+            definitions.push(definition);
+            definitions.len() - 1
+        })
+    };
+    for index in 0..journal.len() {
+        let place = EntryIndex::new(index);
+        let entry = journal.entry(place);
+        if entry.cost_in_run.is_none() || entry.result.is_none() {
+            continue;
+        }
+        let arguments = journal.arguments(entry);
+        let passings = entry
+            .passings
+            .filter(|passings| passings.len() == arguments.len())
+            .ok_or(UnpackError::NoPassings { entry: place })?;
+        let component = Held::Component(entry.component);
+        let function = root(component, Definition::Component(entry.component), &mut definitions);
+        let mut places = Vec::with_capacity(arguments.len());
+        for (index, &argument) in arguments.iter().enumerate() {
+            let place = match passings.get(index) {
+                Some(Passing::Root) => {
+                    let key = held(journal, argument, entry.position)?;
+                    root(key, Definition::Argument(argument), &mut definitions)
+                }
+                Some(Passing::Entered) | None => {
+                    definitions.push(Definition::Argument(argument));
+                    definitions.len() - 1
+                }
+            };
+            places.push(place);
+        }
+        definitions.push(Definition::Apply { function, arguments: places });
+        applications.push((place, definitions.len() - 1));
+    }
+    Ok(Plan { definitions, applications })
+}
+
+/// The variable of the binding at place `bound`, seen from inside the
+/// first `depth` binders.
+fn variable(store: &mut TermStore, depth: usize, bound: usize) -> TermId {
+    let index = u32::try_from(depth - 1 - bound).expect("fewer than 2^32 bindings");
     store.var(Index::new(index))
+}
+
+/// How many of `applications` the run had finished after `beta_steps`
+/// of its own.
+fn finished_by(journal: &Journal, applications: &[EntryIndex], beta_steps: u64) -> usize {
+    let mut taken = 0_u64;
+    applications
+        .iter()
+        .take_while(|&&entry| {
+            let cost = journal.entry(entry).cost_in_run.map_or(0, |cost| cost.beta_steps);
+            taken = taken.saturating_add(cost);
+            taken <= beta_steps
+        })
+        .count()
+}
+
+/// A machine reducing the run's term, kept between calls.
+pub(super) struct PausedRun {
+    store: StoreId,
+    bindings: u64,
+    machine: Machine,
 }
 
 impl Unpacker {
     /// At least how many nodes the term of the run takes, before its
-    /// constants: its bindings and its tuple, every distinct component
-    /// once, and every distinct value and entry of a kept list it holds
-    /// but those it reads through the variable of an earlier binding.
+    /// constants: its bindings and its tuple, every component once, and
+    /// every distinct value it enters.
     ///
     /// # Errors
     ///
-    /// Fails if a component is missing from the library, or an argument
-    /// names the result of an application that has none.
+    /// Fails if a component is missing from the library, an argument names
+    /// the result of an application that has none, or an entry the run
+    /// reduced does not say how its arguments reached the reduction.
     pub fn chain_nodes(&self, sources: Sources<'_, '_>) -> Result<u64, UnpackError> {
+        let plan = plan(sources.journal)?;
+        Self::plan_nodes(sources, &plan)
+    }
+
+    /// What [`chain_nodes`](Self::chain_nodes) counts, of `plan`.
+    fn plan_nodes(sources: Sources<'_, '_>, plan: &Plan) -> Result<u64, UnpackError> {
         let Sources { journal, library, .. } = sources;
-        let bindings = bindings(journal);
-        let places: HashMap<EntryIndex, usize> =
-            bindings.iter().enumerate().map(|(place, &entry)| (entry, place)).collect();
-        let mut nodes = 2 * bindings.len() as u64 + bindings.len() as u64 + 2;
-        let (mut components, mut values) = (HashSet::new(), HashSet::new());
-        let value_nodes = |value, values: &mut HashSet<_>| {
+        let count = plan.definitions.len() as u64;
+        let mut nodes = 2 * count + plan.applications.len() as u64 + 2;
+        let mut values = HashSet::new();
+        let mut value_nodes = |value: ValueId| {
             if values.insert(value) { journal.value(value).nodes() } else { 0 }
         };
-        for (place, &binding) in bindings.iter().enumerate() {
-            // A value an earlier binding made is a variable, counted below.
-            let read = |value, values: &mut HashSet<_>| {
-                let producer = journal.value(value).producer();
-                match producer.and_then(|producer| places.get(&producer)) {
-                    Some(&bound) if bound < place => 0,
-                    _ => value_nodes(value, values),
+        for definition in &plan.definitions {
+            let extra = match definition {
+                Definition::Component(component) => {
+                    let name = journal.component(*component).name;
+                    let term =
+                        library.lookup(name).ok_or(UnpackError::UnknownComponent { name })?;
+                    let mut seen = lambda_term::TermTable::new();
+                    lambda_term::traversal::tabulate(library.store(), term, &mut seen, |_, _| ());
+                    seen.len() as u64
                 }
-            };
-            let entry = journal.entry(binding);
-            if components.insert(entry.component) {
-                let name = journal.component(entry.component).name;
-                let term = library.lookup(name).ok_or(UnpackError::UnknownComponent { name })?;
-                let mut seen = lambda_term::TermTable::new();
-                lambda_term::traversal::tabulate(library.store(), term, &mut seen, |_, _| ());
-                nodes = nodes.saturating_add(seen.len() as u64);
-            }
-            for argument in journal.arguments(entry) {
-                let extra = match *argument {
-                    Argument::Value(value) => read(value, &mut values),
+                Definition::Argument(argument) => match *argument {
+                    Argument::Value(value) => value_nodes(value),
                     Argument::Result(earlier) => {
                         let result = journal.entry(earlier).result;
-                        let value = result.ok_or(UnpackError::NoResult { entry: earlier })?;
-                        read(value, &mut values)
+                        value_nodes(result.ok_or(UnpackError::NoResult { entry: earlier })?)
                     }
                     Argument::Kept { list, length } => {
                         let (_, entries) = journal.kept(list);
                         entries[..length as usize]
                             .iter()
-                            .map(|&value| value_nodes(value, &mut values))
+                            .map(|&value| value_nodes(value))
                             .fold(0_u64, u64::saturating_add)
                     }
                     Argument::Entry { list, entry } => {
                         let (_, entries) = journal.kept(list);
-                        value_nodes(entries[entry as usize], &mut values)
+                        value_nodes(entries[entry as usize])
                     }
                     Argument::Constant(_) | Argument::Built(_) | Argument::Row { .. } => 0,
-                };
-                nodes = nodes.saturating_add(extra).saturating_add(1);
-            }
+                },
+                Definition::Apply { arguments, .. } => arguments.len() as u64,
+            };
+            nodes = nodes.saturating_add(extra);
         }
         Ok(nodes)
     }
 
-    /// The term of the run: every application bound in order, a later one
-    /// reading an earlier one's result through its variable, and at the
-    /// end the tuple `λf. f v₀ v₁ …` of all the results, whose normal
-    /// form is [`chain_result`](Self::chain_result).
-    ///
-    /// # Errors
-    ///
-    /// Fails where [`chain_at`](Self::chain_at) does.
-    pub fn chain(
+    /// The run's term built in `store`: its term, how many roots it binds,
+    /// and the entries whose applications it binds.
+    fn build_chain(
         &mut self,
         sources: Sources<'_, '_>,
         limit: NodeLimit,
-    ) -> Result<Chain, UnpackError> {
-        self.chain_at(sources, limit, 0)
+        store: &mut TermStore,
+    ) -> Result<(TermId, usize, Vec<EntryIndex>), UnpackError> {
+        let plan = plan(sources.journal)?;
+        let nodes = Self::plan_nodes(sources, &plan)?;
+        if !limit.allows(nodes) {
+            return Err(UnpackError::ChainTooLarge { nodes, limit });
+        }
+        let start = store.len() as u64;
+        let count = plan.definitions.len();
+        let mut definitions = Vec::with_capacity(count);
+        for (place, definition) in plan.definitions.iter().enumerate() {
+            let term = match definition {
+                Definition::Component(component) => {
+                    self.component_term(sources, *component, store)?
+                }
+                Definition::Argument(argument) => self.argument_term(sources, *argument, store)?,
+                Definition::Apply { function, arguments } => {
+                    let function = variable(store, place, *function);
+                    let arguments: Vec<TermId> =
+                        arguments.iter().map(|&bound| variable(store, place, bound)).collect();
+                    store.app_many(function, arguments)
+                }
+            };
+            definitions.push(term);
+            let nodes = store.len() as u64 - start;
+            if !limit.allows(nodes) {
+                return Err(UnpackError::ChainTooLarge { nodes, limit });
+            }
+        }
+        // The tuple of the applications, under the binders and its own.
+        let function = store.var(Index::new(0));
+        let arguments: Vec<TermId> =
+            plan.applications.iter().map(|&(_, place)| variable(store, count + 1, place)).collect();
+        let tuple = store.app_many(function, arguments);
+        let mut term = store.abs(tuple);
+        for definition in definitions.into_iter().rev() {
+            let body = store.abs(term);
+            term = store.app(body, definition);
+        }
+        let applications = plan.applications.into_iter().map(|(entry, _)| entry).collect();
+        Ok((term, count, applications))
     }
 
-    /// The term of the run after `beta_steps` beta-steps of its own
-    /// strategy, which reduces one binding at a time, in order, to its
-    /// normal form, and substitutes it: the bindings whose steps all come
-    /// before are their results, substituted where they are read; the one
-    /// the beta-step falls in is the term the machine reaches after the
-    /// rest of the steps; the bindings after it are as they were. At no
-    /// steps it is [`chain`](Self::chain), and from the sum of all the
-    /// bindings' steps on, it is the result.
-    ///
-    /// A binding's steps are what it costs reduced alone: as recorded once
-    /// it has been [checked](Self::check), or as the run paid if the run
-    /// reduced it, each of the run's reductions being of one application
-    /// on its own.
+    /// The term of the run: every root its session made bound in order,
+    /// and at the end the tuple `λf. f a₀ a₁ …` of the applications the
+    /// run reduced, whose normal form is
+    /// [`chain_result`](Self::chain_result).
     ///
     /// # Errors
     ///
     /// Fails, having built nothing, if what [`chain_nodes`](Self::chain_nodes)
     /// counts passes `limit`, and, having built at most one binding past
-    /// it, if the constants the bindings hold take the store past it; if
-    /// the cost of a binding before the beta-step is not known; and where
-    /// [`unpack`](Self::unpack) and the machine do.
+    /// it, if the constants the bindings hold take the store past it; where
+    /// [`chain_nodes`](Self::chain_nodes) does; and where
+    /// [`unpack`](Self::unpack) does.
+    pub fn chain(
+        &mut self,
+        sources: Sources<'_, '_>,
+        limit: NodeLimit,
+    ) -> Result<Chain, UnpackError> {
+        let mut store = TermStore::new();
+        let (term, bindings, applications) = self.build_chain(sources, limit, &mut store)?;
+        Ok(Chain { store, term, bindings, applications, finished: 0 })
+    }
+
+    /// The term of the run after `beta_steps` beta-steps of the run: the
+    /// machine's state, read off as its shared form within `limit` nodes,
+    /// once it has put every root in place and taken that many steps
+    /// more. At no steps it is [`chain`](Self::chain); from what the run
+    /// took on, it is the result.
+    ///
+    /// # Errors
+    ///
+    /// Fails where [`chain`](Self::chain) and the machine do.
     pub fn chain_at(
         &mut self,
         sources: Sources<'_, '_>,
         limit: NodeLimit,
         beta_steps: u64,
     ) -> Result<Chain, UnpackError> {
-        let nodes = self.chain_nodes(sources)?;
-        if !limit.allows(nodes) {
-            return Err(UnpackError::ChainTooLarge { nodes, limit });
+        let mut chain = self.chain(sources, limit)?;
+        if beta_steps > 0 {
+            let options = self.normalizer.options();
+            let mut machine = Machine::new(&chain.store, chain.term, options)?;
+            let steps = (chain.bindings as u64).saturating_add(beta_steps);
+            machine.run(&mut chain.store, Fuel::steps(steps), ReadBackLimit::UNLIMITED)?;
+            chain.term = machine.shared_form(&mut chain.store, limit)?.term();
+            chain.finished = finished_by(sources.journal, &chain.applications, beta_steps);
         }
-        let journal = sources.journal;
-        let bindings = bindings(journal);
-        let places: HashMap<EntryIndex, usize> =
-            bindings.iter().enumerate().map(|(place, &entry)| (entry, place)).collect();
-        let count = bindings.len();
-        // The binding the beta-step falls in, and the steps taken in it.
-        let (mut finished, mut inside) = (count, 0);
-        if beta_steps == 0 {
-            finished = 0;
-        } else {
-            let mut before = 0_u64;
-            for (place, &entry) in bindings.iter().enumerate() {
-                let recorded = journal.entry(entry);
-                let cost = recorded
-                    .cost_alone
-                    .or(recorded.cost_in_run)
-                    .ok_or(UnpackError::CostUnknown { entry })?;
-                if beta_steps < before.saturating_add(cost.beta_steps) {
-                    (finished, inside) = (place, beta_steps - before);
-                    break;
-                }
-                before = before.saturating_add(cost.beta_steps);
+        Ok(chain)
+    }
+
+    /// The term of the run after `beta_steps` beta-steps of the run, as
+    /// [`chain_at`](Self::chain_at) gives it, built in `store`, where a
+    /// diagram can be drawn of it. The machine is kept between calls: a
+    /// call at as many steps as the last or more, in the same store, goes
+    /// on from where the last stopped, so that frames at increasing
+    /// beta-steps cost the steps between them; any other builds the term
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// Fails where [`chain_at`](Self::chain_at) does.
+    pub fn run_term_at(
+        &mut self,
+        sources: Sources<'_, '_>,
+        beta_steps: u64,
+        store: &mut TermStore,
+        limit: NodeLimit,
+    ) -> Result<Reached, UnpackError> {
+        let reusable = self.paused_run.as_ref().is_some_and(|paused| {
+            paused.store == store.identity()
+                && paused.machine.metrics().beta_steps <= paused.bindings.saturating_add(beta_steps)
+        });
+        let mut paused = match self.paused_run.take() {
+            Some(paused) if reusable => paused,
+            _ => {
+                let (term, bindings, _) = self.build_chain(sources, limit, store)?;
+                let machine = Machine::new(store, term, self.normalizer.options())?;
+                PausedRun { store: store.identity(), bindings: bindings as u64, machine }
             }
-        }
-        let mut store = TermStore::new();
-        // Each binding from `finished` on, under the binders of those
-        // between: a value an earlier one of them made is read through
-        // its variable, any other value is written out.
-        let mut expressions = Vec::with_capacity(count - finished);
-        for (place, &entry) in bindings.iter().enumerate().skip(finished) {
-            let depth = place - finished;
-            let mut substitute = |value, store: &mut TermStore| {
-                let producer = journal.value(value).producer()?;
-                let bound = *places.get(&producer)?;
-                (finished <= bound && bound < place)
-                    .then(|| variable(store, depth, finished, bound))
-            };
-            expressions.push(self.build(sources, entry, &mut store, &mut substitute)?);
-            let nodes = store.len() as u64;
-            if !limit.allows(nodes) {
-                return Err(UnpackError::ChainTooLarge { nodes, limit });
-            }
-        }
-        if let Some(first) = expressions.first_mut().filter(|_| inside > 0) {
-            let reduction = self.normalizer.normalize(
-                &mut store,
-                *first,
-                Fuel::steps(inside),
-                ReadBackLimit::UNLIMITED,
-            )?;
-            *first = match reduction.outcome {
-                Outcome::Finished(normal_form) => normal_form,
-                Outcome::OutOfFuel(mut machine) | Outcome::OutOfReadBack(mut machine) => {
-                    machine.shared_form(&mut store, limit)?.term()
-                }
-            };
-        }
-        // The tuple of the results, under the binders and the tuple's own.
-        let open = count - finished;
-        let function = store.var(Index::new(0));
-        let mut arguments = Vec::with_capacity(count);
-        for (place, &entry) in bindings.iter().enumerate() {
-            let argument = if place < finished {
-                let result = journal.entry(entry).result.expect("a binding has finished");
-                journal.value(result).term(&mut store)
-            } else {
-                variable(&mut store, open + 1, finished, place)
-            };
-            arguments.push(argument);
-        }
-        let tuple = store.app_many(function, arguments);
-        let mut term = store.abs(tuple);
-        for expression in expressions.into_iter().rev() {
-            let body = store.abs(term);
-            term = store.app(body, expression);
-        }
-        Ok(Chain { store, term, bindings, finished })
+        };
+        let target = paused.bindings.saturating_add(beta_steps);
+        let taken = paused.machine.metrics().beta_steps;
+        let outcome =
+            paused.machine.run(store, Fuel::steps(target - taken), ReadBackLimit::UNLIMITED);
+        let reached = outcome.and_then(|outcome| {
+            let form = paused.machine.shared_form(store, limit)?;
+            let run = paused.machine.metrics().beta_steps.saturating_sub(paused.bindings);
+            Ok(Reached {
+                term: form.term(),
+                nodes: form.nodes(),
+                beta_steps: run,
+                finished: matches!(outcome, Outcome::Finished(_)),
+            })
+        });
+        self.paused_run = Some(paused);
+        Ok(reached?)
     }
 
     /// The normal form of the run's term in `store`: the tuple
-    /// `λf. f r₀ r₁ …` of the results of every binding.
+    /// `λf. f r₀ r₁ …` of the results of every application the run
+    /// reduced.
     pub fn chain_result(journal: &Journal, store: &mut TermStore) -> TermId {
         let function = store.var(Index::new(0));
-        let arguments: Vec<TermId> = bindings(journal)
-            .into_iter()
-            .map(|entry| {
-                let result = journal.entry(entry).result.expect("a binding has finished");
-                journal.value(result).term(store)
+        let arguments: Vec<TermId> = (0..journal.len())
+            .map(EntryIndex::new)
+            .filter_map(|entry| {
+                let entry = journal.entry(entry);
+                entry.cost_in_run.and(entry.result)
             })
+            .map(|result| journal.value(result).term(store))
             .collect();
         let tuple = store.app_many(function, arguments);
         store.abs(tuple)

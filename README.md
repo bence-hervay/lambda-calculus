@@ -525,14 +525,18 @@ library's own transformers stage the same way, to the tokens the whole
 term reduces to. The journal and the ledger observe the same run. The
 journal holds an entry an application, in order and under the one it
 was descended from: the component by its name and the digest of its
-term, and each argument as a value stored once, the result of an
-earlier entry, a constant held by name, or a kept list by its name and
-length, so that it grows with the number of applications and not with
-their terms. The third of them rebuilds every application from the
-journal and the model's files, those computed natively included, reduces
-it and checks it reaches the recorded result, then writes the whole run
-as one term, each application bound to the next, reduces it to the
-results of all of them, and gives the run's term at a beta-step.
+term, each argument as a value stored once, the result of an earlier
+entry, a constant held by name, a row of one, a kept list by its name and
+length or an entry of one, so that it grows with the number of
+applications and not with their terms, and for each application the run
+reduced, whether each argument was entered for it alone or was a root
+of the run's session held from before. The third of them rebuilds every
+application from the journal and the model's files, those computed
+natively included, reduces it alone and checks it reaches the recorded
+result, then writes the whole run as one term, the program the run's
+session ran with every root bound in order, checks that it takes what
+the run took and one beta-step a binding, and gives the run's term at a
+beta-step of the run.
 
 ## Benchmarks
 
