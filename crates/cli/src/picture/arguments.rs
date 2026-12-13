@@ -170,7 +170,7 @@ impl PictureArguments {
 ///
 /// Fails if a setting was given and the format of the rendering does not
 /// take it; the message names the formats that do.
-fn given<Setting: Copy>(
+pub(super) fn given<Setting: Copy>(
     option: &str,
     setting: Option<Setting>,
     rendering: Rendering,

@@ -11,12 +11,15 @@
 //! | file           | what it does                                              |
 //! |----------------|-----------------------------------------------------------|
 //! | `arguments.rs` | the options of a picture, and the rendering they ask for  |
+//! | `frame.rs`     | the options of a picture drawn into a frame               |
 //! | `file_name.rs` | the format a file name stands for                         |
 
 mod arguments;
 mod file_name;
+mod frame;
 
 pub use lambda_diagram::{Dimensions, Extent, Layouter, Picture, PictureFormat, Rendering, Style};
 
 pub use self::arguments::PictureArguments;
 pub use self::file_name::format_of_path;
+pub use self::frame::FrameArguments;

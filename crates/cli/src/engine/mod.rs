@@ -35,7 +35,7 @@ use lambda_term::{TermId, TermStore};
 
 pub use self::ending::Ending;
 pub use self::metrics::{Metrics, SpecificationMetrics};
-pub use self::observe::{Form, Interval, Observation, Observer, Watch};
+pub use self::observe::{Form, Interval, Observation, Observer, SHARED_FORM_NODE_LIMIT, Watch};
 pub use self::schedule::{LookCount, Schedule, Steps};
 use self::schedule::{Looks, Plan, check_total};
 use crate::choice::choice;

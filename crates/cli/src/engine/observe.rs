@@ -66,6 +66,10 @@ impl FromStr for Interval {
     }
 }
 
+/// The most nodes a [shared form](Form::SharedForm) may take to build
+/// when the user names no limit: that of `lambda-reduce`.
+pub const SHARED_FORM_NODE_LIMIT: NodeLimit = lambda_reduce::DEFAULT_NODE_LIMIT;
+
 /// What a look at a reduction is shown of the state it has reached.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Form {

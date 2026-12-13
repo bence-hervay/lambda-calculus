@@ -16,7 +16,7 @@
 use std::fmt;
 use std::io;
 
-use lambda_diagram::{BitmapError, ExportError, LayoutError};
+use lambda_diagram::{BitmapError, ExportError, FrameError, LayoutError};
 use lambda_library::cost::CostError;
 use lambda_syntax::blc::{DecodeError, EncodingTooLong, InvalidBitCharacter};
 use lambda_syntax::{SyntaxError, TextTooLong};
@@ -278,6 +278,9 @@ fn write_diagram(formatter: &mut fmt::Formatter<'_>, error: &lambda_diagram::Err
         lambda_diagram::Error::Bitmap(error @ BitmapError::TooManyPixels { .. }) => {
             write!(formatter, "{error}; --pixel-limit sets the limit")
         }
+        lambda_diagram::Error::Frame(error @ FrameError::TooManyPixels { .. }) => {
+            write!(formatter, "{error}; --pixel-limit sets the limit")
+        }
         lambda_diagram::Error::Export(ExportError::Io(error)) => {
             write!(formatter, "cannot write the picture: {error}")
         }
@@ -488,6 +491,12 @@ mod tests {
         assert_eq!(
             Error::from(pixels).to_string(),
             "a bitmap of 11 × 9 pixels, 99 in all, was asked for, more than the limit of 98; \
+             --pixel-limit sets the limit"
+        );
+        let frame = FrameError::TooManyPixels { frame: dimensions, limit: PixelLimit::pixels(98) };
+        assert_eq!(
+            Error::from(lambda_diagram::Error::from(frame)).to_string(),
+            "a frame of 11 × 9 pixels, 99 in all, was asked for, more than the limit of 98; \
              --pixel-limit sets the limit"
         );
     }

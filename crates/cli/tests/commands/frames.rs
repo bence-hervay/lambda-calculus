@@ -439,3 +439,177 @@ fn the_options_of_the_reduction_and_the_picture_are_checked() {
         "nothing is created for a wrong command line"
     );
 }
+
+// Frames of a chosen size.
+
+/// The width, the height and the greys of a plain PGM file.
+fn plain_pgm(file: &[u8]) -> (u32, u32, Vec<u8>) {
+    let text = std::str::from_utf8(file).expect("a plain PGM is text");
+    let mut numbers = text.split_whitespace();
+    assert_eq!(numbers.next(), Some("P2"));
+    let mut number = || numbers.next().expect("a number").parse::<u32>().expect("a number");
+    let (width, height, maximum) = (number(), number(), number());
+    assert_eq!(maximum, 255);
+    let greys: Vec<u8> = numbers.map(|grey| grey.parse().expect("a grey")).collect();
+    assert_eq!(greys.len(), (width * height) as usize);
+    (width, height, greys)
+}
+
+#[test]
+fn every_picture_is_drawn_into_a_frame_of_the_size_asked_for() {
+    let scratch = Scratch::new("frames-framed");
+    let directory = scratch.path("frames");
+    let report =
+        output(&["frames", "-d", &directory, "--format", "plain-pgm", "--frame", "16x12", TWO_TWO]);
+    assert!(report.contains("width       16\nheight      12\n"), "{report}");
+    assert!(!report.contains("scale"), "each frame has a scale of its own: {report}");
+    let files = scratch.files("frames");
+    assert_eq!(files.len(), 7);
+    for file in files {
+        let (width, height, greys) = plain_pgm(&scratch.read(&format!("frames/{file}")));
+        assert_eq!((width, height), (16, 12), "{file}");
+        assert!(greys.iter().any(|&grey| grey > 0), "{file}: a line never vanishes");
+    }
+    // A PNG file in a frame has eight bits a pixel: the colour type is grey
+    // and the depth eight.
+    let png = scratch.path("png");
+    lambda(&["frames", "-d", &png, "--frame", "16x12", TWO_TWO]).succeeded();
+    let first = scratch.read("png/frame-000000.png");
+    assert_eq!(&first[16..26], [0, 0, 0, 16, 0, 0, 0, 12, 8, 0]);
+}
+
+#[test]
+fn frames_of_the_same_size_keep_one_scale_for_the_whole_run() {
+    let scratch = Scratch::new("frames-fixed-scale");
+    let fixed = scratch.path("fixed");
+    let report = output(&[
+        "frames",
+        "-d",
+        &fixed,
+        "--format",
+        "plain-pgm",
+        "--frame",
+        "40x40",
+        "--same-size",
+        "--json",
+        TWO_TWO,
+    ]);
+    // The canvas of the run is the widest and the highest diagram, and
+    // the largest whole scale that fits it into 40 × 40 is kept for every
+    // frame.
+    let canvas = scratch.path("canvas");
+    let pictures = output(&[
+        "frames",
+        "-d",
+        &canvas,
+        "--format",
+        "plain-pbm",
+        "--same-size",
+        "--json",
+        TWO_TWO,
+    ]);
+    let number = |report: &str, key: &str| -> u32 {
+        let line = report.lines().find(|line| line.contains(key)).expect(key);
+        line.trim().trim_end_matches(',').rsplit(' ').next().unwrap().parse().unwrap()
+    };
+    let (width, height) = (number(&pictures, "\"width\""), number(&pictures, "\"height\""));
+    let scale = (40 / width).min(40 / height);
+    assert!(scale >= 1, "{width} × {height}");
+    assert!(report.contains(&format!("\"scale\": \"{scale}\"")), "{report}");
+    for file in scratch.files("fixed") {
+        let (frame_width, frame_height, _) = plain_pgm(&scratch.read(&format!("fixed/{file}")));
+        assert_eq!((frame_width, frame_height), (40, 40), "{file}");
+    }
+}
+
+#[test]
+fn frames_spread_evenly_are_counted_or_stated() {
+    let scratch = Scratch::new("frames-evenly");
+    let counted = scratch.path("counted");
+    let report = output(&["frames", "-d", &counted, "--format", "ascii", "--frames", "3", TWO_TWO]);
+    assert!(report.contains("frames      3\nbeta steps  6\n"), "{report}");
+    // The frames are the start, the term after three steps and the end.
+    let every = scratch.path("every");
+    output(&["frames", "-d", &every, "--format", "ascii", TWO_TWO]);
+    for (number, step) in [(0, 0), (1, 3), (2, 6)] {
+        assert_eq!(
+            scratch.read(&format!("counted/frame-{number:06}.txt")),
+            scratch.read(&format!("every/frame-{step:06}.txt"))
+        );
+    }
+    let stated = scratch.path("stated");
+    let arguments = ["frames", "-d", &stated, "--format", "ascii", "--frames", "3", TWO_TWO];
+    let stated_arguments: Vec<&str> = arguments.iter().copied().chain(["--total", "6"]).collect();
+    assert_eq!(output(&stated_arguments), report.replace(&counted, &stated));
+
+    let wrong = scratch.path("wrong");
+    let error = usage_error(&[
+        "frames", "-d", &wrong, "--format", "ascii", "--frames", "3", "--total", "9", TWO_TWO,
+    ]);
+    assert_eq!(
+        error,
+        "error: the reduction finished after 6 beta-steps, and 9 were stated, over which the \
+         looks were spaced; state 6, or nothing to have them counted\n"
+    );
+    assert!(!std::path::Path::new(&wrong).exists(), "nothing is written");
+}
+
+#[test]
+fn frames_at_listed_steps_have_the_first_and_the_last_besides() {
+    let scratch = Scratch::new("frames-at");
+    let directory = scratch.path("frames");
+    let report = output(&["frames", "-d", &directory, "--format", "ascii", "--at", "4,1", TWO_TWO]);
+    assert!(report.contains("frames      4\nbeta steps  6\n"), "{report}");
+}
+
+#[test]
+fn the_machine_draws_its_shared_form_on_request() {
+    let scratch = Scratch::new("frames-shared");
+    let directory = scratch.path("frames");
+    let arguments = ["frames", "-d", &directory, "--format", "plain-pbm", "--shared-form"];
+    let stepper: Vec<&str> = arguments.iter().copied().chain([TWO_TWO]).collect();
+    assert_eq!(
+        usage_error(&stepper),
+        "error: the shared form is a form of the machine's state, and the engine is the \
+         stepper, whose states are terms; add `--engine machine`\n"
+    );
+    let machine: Vec<&str> = arguments.iter().copied().chain(["-e", "machine", TWO_TWO]).collect();
+    let report = output(&machine);
+    assert!(report.contains("outcome     finished\n"), "{report}");
+    // The last frame is the normal form, which has no sharing left.
+    let files = scratch.files("frames");
+    let last = scratch.read(&format!("frames/{}", files.last().unwrap()));
+    let four = output(&["diagram", "--format", "plain-pbm", "λf x. f (f (f (f x)))"]);
+    assert_eq!(String::from_utf8(last).unwrap(), four);
+    // A limit of no nodes refuses the first shared form after the start.
+    let refused = scratch.path("refused");
+    let limited = ["frames", "-d", &refused, "-e", "machine", "--shared-form", "--node-limit", "0"];
+    let limited: Vec<&str> = limited.iter().copied().chain([TWO_TWO]).collect();
+    let run = lambda(&limited);
+    assert_eq!(run.status, ExitStatus::Refused, "{}", run.error);
+}
+
+#[test]
+fn the_options_of_a_frame_are_refused_where_they_mean_nothing() {
+    let scratch = Scratch::new("frames-refused");
+    let directory = scratch.path("frames");
+    let with = |options: &[&str]| -> String {
+        let arguments: Vec<&str> =
+            ["frames", "-d", &directory].iter().copied().chain(options.iter().copied()).collect();
+        usage_error(&arguments)
+    };
+    assert_eq!(
+        with(&["--format", "svg", "--frame", "8x8", TWO_TWO]),
+        "error: --frame is not for the format svg: it is for pgm, plain-pgm, png\n"
+    );
+    assert!(with(&["--stretch", TWO_TWO]).contains("--frame <WIDTHxHEIGHT>"));
+    assert!(with(&["--frame", "8x8", "--scale", "2", TWO_TWO]).contains("cannot be used with"));
+    assert!(with(&["--frame", "8x8", "--ratio", "1/2", TWO_TWO]).contains("cannot be used with"));
+    assert!(with(&["--frames", "3", "--at", "2", TWO_TWO]).contains("cannot be used with"));
+    assert!(with(&["--frames", "3", "--every", "2", TWO_TWO]).contains("cannot be used with"));
+    assert!(with(&["--total", "6", TWO_TWO]).contains("--frames <COUNT>"));
+    assert!(with(&["--node-limit", "6", TWO_TWO]).contains("--shared-form"));
+    assert!(with(&["--frame", "0x8", TWO_TWO]).contains("is not the size of a frame"));
+    assert!(with(&["--frames", "1", TWO_TWO]).contains("is not a number of frames"));
+    assert!(!std::path::Path::new(&directory).exists());
+}
