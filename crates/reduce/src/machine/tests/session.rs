@@ -490,3 +490,109 @@ fn a_constant_keeps_its_normal_form_through_a_compaction_while_a_root_reaches_it
     // form for as long as the session lives.
     assert_eq!(steps, [0, 0, 0, 1]);
 }
+
+#[test]
+fn a_session_collects_before_a_run_that_would_fill_the_heap_where_only_its_roots_are_live() {
+    let mut store = TermStore::new();
+    let product = parse(&mut store, "(λm n f x. m (n f) x)");
+    let (twelve, eleven) = (parse(&mut store, &church(12)), parse(&mut store, &church(11)));
+    let term = store.app_many(product, [twelve, eleven]);
+    for share_closed_subterms in [true, false] {
+        let options = |collection| MachineOptions { share_closed_subterms, collection };
+        // What one run allocates, in a session that never collects.
+        let never = CollectionPolicy { minimum_objects: usize::MAX, growth_factor: 2 };
+        let mut session = Session::new(options(never));
+        let roots = [product, twelve, eleven].map(|term| session.enter(&store, term).unwrap());
+        let applied = session.apply(roots[0], &roots[1..]).unwrap();
+        let before = session.size().heap_objects;
+        let (_, quiet) = finish(&mut session, applied);
+        let allocated = session.size().heap_objects - before;
+        // A collection in the middle of the run copies the run's work.
+        let early = CollectionPolicy { minimum_objects: allocated / 2, growth_factor: 2 };
+        let (normal_form, alone) = alone(&mut store, term, options(early));
+        assert!(alone.collections > 0);
+        // Collected when one run more would fill the heap, the session
+        // collects before each run from the second on, never in one, and
+        // keeps only what its roots hold.
+        let policy = CollectionPolicy { minimum_objects: allocated * 3 / 2, growth_factor: 2 };
+        let mut session = Session::new(options(policy));
+        let roots = [product, twelve, eleven].map(|term| session.enter(&store, term).unwrap());
+        for run in 0..6 {
+            let applied = session.apply(roots[0], &roots[1..]).unwrap();
+            let (found, call) = finish(&mut session, applied);
+            assert_eq!(found, session.normal_form(applied).unwrap().unwrap());
+            assert_eq!(session.read(applied, &mut store).unwrap(), Some(normal_form));
+            assert_eq!(call.beta_steps, quiet.beta_steps);
+            assert_eq!(call.collections, u64::from(run > 0), "run {run}");
+            assert!(
+                call.peak_survivors < alone.peak_survivors,
+                "{} kept before run {run}, {} in the middle of one",
+                call.peak_survivors,
+                alone.peak_survivors
+            );
+            session.release(applied).unwrap();
+        }
+    }
+}
+
+/// Terms that each start the computation `(λx. x) (λg. g I)`, shared by
+/// every term of the program, and then compute a product of twelve and
+/// another numeral that does not mention it again: those of the runs of
+/// [`a_computation_the_next_root_starts_survives_a_collection_before_its_run`].
+fn starting_a_shared_computation(store: &mut TermStore) -> Vec<TermId> {
+    (0..5)
+        .map(|run| {
+            let product = format!("(λm n f x. m (n f) x) {} {}", church(12), church(10 + run));
+            parse(store, &format!("(λx. x) (λg. g (λy. y)) (λv. {product})"))
+        })
+        .collect()
+}
+
+/// The beta-steps of normalising each of `terms`, entered one after the
+/// other and released once normalised, in a session with `options`.
+fn beta_steps_of_each(store: &TermStore, terms: &[TermId], options: MachineOptions) -> Vec<u64> {
+    let mut session = Session::new(options);
+    let mut steps = Vec::new();
+    for &term in terms {
+        let root = session.enter(store, term).unwrap();
+        steps.push(finish(&mut session, root).1.beta_steps);
+        session.release(root).unwrap();
+    }
+    steps
+}
+
+#[test]
+fn a_computation_the_next_root_starts_survives_a_collection_before_its_run() {
+    let mut store = TermStore::new();
+    let terms = starting_a_shared_computation(&mut store);
+    let options = |collection| MachineOptions { share_closed_subterms: true, collection };
+    let never = CollectionPolicy { minimum_objects: usize::MAX, growth_factor: 2 };
+    let uncollected = beta_steps_of_each(&store, &terms, options(never));
+    // What a run allocates, about the same for every product.
+    let mut session = Session::new(options(never));
+    let root = session.enter(&store, terms[0]).unwrap();
+    let before = session.size().heap_objects;
+    finish(&mut session, root);
+    let allocated = session.size().heap_objects - before;
+    // Collected before every run but the first, never in one (the products
+    // grow, each by less than a half): the computation the run starts
+    // first survives, as with no collection.
+    let policy = CollectionPolicy { minimum_objects: allocated * 2, growth_factor: 2 };
+    let mut session = Session::new(options(policy));
+    for (run, &term) in terms.iter().enumerate() {
+        let root = session.enter(&store, term).unwrap();
+        let call = finish(&mut session, root).1;
+        assert_eq!(call.collections, u64::from(run > 0), "run {run}");
+        assert_eq!(call.beta_steps, uncollected[run], "run {run}");
+        session.release(root).unwrap();
+    }
+    // Collected in the middle of every run, once the product has begun,
+    // where nothing that can still run starts the computation, nor the
+    // product applied to its first numeral, closed too: each run after the
+    // first computes both again, a beta-step each.
+    let stressed = beta_steps_of_each(&store, &terms, options(CollectionPolicy::STRESS));
+    assert_eq!(stressed[0], uncollected[0]);
+    for run in 1..terms.len() {
+        assert_eq!(stressed[run], uncollected[run] + 2, "run {run}");
+    }
+}

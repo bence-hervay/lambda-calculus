@@ -1,6 +1,7 @@
 //! A machine that holds terms between its runs: the [`Session`].
 
 mod abandon;
+mod collecting;
 mod compaction;
 mod form;
 mod options;
@@ -10,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use lambda_term::{Depth, Importer, Index, TermId, TermStore};
 
+use self::collecting::Allocations;
 pub use self::compaction::CompactionMetrics;
 pub use self::form::SessionForm;
 pub use self::options::{CompactionPolicy, SessionOptions};
@@ -174,6 +176,12 @@ impl From<MachineError> for SessionError {
 ///
 /// The heap holds what the roots not released reach, and the collector
 /// reclaims the rest during a run as it does for a machine of one term.
+/// When a run is expected to fill the heap to the next collection, as the
+/// last run did, the session collects before the run begins, when only
+/// what the roots hold is live, rather than in the middle of it, where the
+/// run's work would be copied too: runs that each allocate most of what
+/// the collector lets the heap grow by then begin, as a machine's run of
+/// one term does, on a heap empty but for what the session holds.
 /// The store grows by every term entered and every normal form read back,
 /// and the program by the code of every distinct subterm entered; a
 /// [compaction](CompactionPolicy), when a run starts, makes both again from
@@ -231,6 +239,9 @@ pub struct Session {
     compaction_threshold: usize,
     /// What the compactions have cost.
     compaction_metrics: CompactionMetrics,
+    /// What the runs have allocated, which says when to collect between
+    /// them.
+    allocations: Allocations,
     /// The number of the root that each entry of the table of roots holds,
     /// or held last; the thunks are the machine's.
     numbers: Vec<u32>,
@@ -284,6 +295,7 @@ impl Session {
             options,
             compaction_threshold: options.compaction.next_threshold(0),
             compaction_metrics: CompactionMetrics::default(),
+            allocations: Allocations::NONE,
             numbers: Vec::new(),
             free_entries: Vec::new(),
             next_number: 0,
@@ -449,7 +461,8 @@ impl Session {
         }
         self.begin_call();
         self.compact_if_due();
-        // Taken only now: a compaction collects, which moves thunks.
+        self.collect_if_the_run_would();
+        // Taken only now: a collection moves thunks.
         let thunk = self.thunk(root)?;
         let machine = &mut self.machine;
         machine.stack.clear();
@@ -608,6 +621,7 @@ impl Session {
         let outcome = outcome.inspect_err(|&error| self.failed = Some(error))?;
         if let Outcome::Finished(_) = outcome {
             self.running = None;
+            self.note_the_run_finished();
         }
         Ok(Reduction { outcome, metrics: call })
     }
