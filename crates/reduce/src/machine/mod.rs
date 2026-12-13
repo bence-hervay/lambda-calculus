@@ -34,7 +34,9 @@
 //! tree too large to ever be written out.
 //!
 //! Both modes keep their pending work on an explicit stack, so the host
-//! stack stays flat, and memory is reclaimed by a copying collector. A
+//! stack stays flat, and memory is reclaimed by a copying collector, which
+//! between collections of the whole heap collects the objects made since
+//! the last collection alone ([`CollectionPolicy`]). A
 //! closure or suspended computation refers to every binding in scope where
 //! it was made, but keeps through a collection only those its code can
 //! look up: a value that has been replaced, or a counter a loop has passed
@@ -99,7 +101,7 @@ use lambda_term::{Depth, Index, NodeLimit, StoreId, TermId, TermStore};
 
 use self::capacity::Capacity;
 use self::code::{Code, CodeId, Compiler, FreeVariableTable, GlobalId, Program};
-use self::collection::Tracing;
+use self::collection::{Schedule, Tracing};
 pub use self::decode::{BindingKind, Bindings, Contractor, Reduct, SharedForm};
 use self::decode::{Decoder, Sharing};
 pub use self::error::MachineError;
@@ -172,8 +174,8 @@ pub struct Machine {
     sharing: Sharing,
     options: MachineOptions,
     capacity: Capacity,
-    /// The heap size at which the next collection happens.
-    collection_threshold: usize,
+    /// When the next collection happens, and of what.
+    schedule: Schedule,
     metrics: MachineMetrics,
 }
 
@@ -245,7 +247,7 @@ impl Machine {
             sharing: Sharing::default(),
             options,
             capacity,
-            collection_threshold: options.collection.next_threshold(0),
+            schedule: Schedule::new(options.collection),
             metrics: MachineMetrics::default(),
         }
     }
@@ -308,7 +310,7 @@ impl Machine {
             // Fixed when the machine was made.
             options: _,
             capacity: _,
-            collection_threshold,
+            schedule,
             metrics,
         } = self;
         *identity = store.identity();
@@ -335,7 +337,7 @@ impl Machine {
         created_globals.clear();
         roots.clear();
         reindexer.forget();
-        *collection_threshold = self.options.collection.next_threshold(0);
+        *schedule = Schedule::new(self.options.collection);
         *metrics = MachineMetrics::default();
         Ok(())
     }

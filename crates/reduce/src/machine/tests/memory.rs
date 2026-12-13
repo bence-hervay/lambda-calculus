@@ -15,7 +15,11 @@ fn a_long_loop_runs_in_constant_space() {
     let term = parse(&mut store, &flipping_loop(2_000));
     let options = MachineOptions {
         share_closed_subterms: true,
-        collection: CollectionPolicy { minimum_objects: 64, growth_factor: 2 },
+        collection: CollectionPolicy {
+            minimum_objects: 64,
+            growth_factor: 2,
+            young_objects: usize::MAX,
+        },
     };
     let mut machine = Machine::new(&store, term, options).unwrap();
     assert!(
@@ -48,7 +52,11 @@ fn loop_beside_a_table(iterations: u32, entries: u32) -> String {
 fn a_collection_costs_what_can_still_run_and_not_what_the_program_holds() {
     let options = MachineOptions {
         share_closed_subterms: true,
-        collection: CollectionPolicy { minimum_objects: 64, growth_factor: 2 },
+        collection: CollectionPolicy {
+            minimum_objects: 64,
+            growth_factor: 2,
+            young_objects: usize::MAX,
+        },
     };
     // What the collections of a run looked at, the collections, and the
     // size of the program.
@@ -168,7 +176,8 @@ fn results_do_not_depend_on_when_collection_happens() {
     let term = parse(&mut store, &flipping_loop(37));
     let expected = normalized(&mut store, term, Fuel::UNLIMITED);
     for minimum_objects in [0, 1, 2, 3, 5, 8, 13, 100] {
-        let collection = CollectionPolicy { minimum_objects, growth_factor: 2 };
+        let collection =
+            CollectionPolicy { minimum_objects, growth_factor: 2, young_objects: usize::MAX };
         let options = MachineOptions { share_closed_subterms: true, collection };
         let reduction = reduced(options, &mut store, term, Fuel::UNLIMITED);
         assert_eq!(reduction.term(), expected.term());
@@ -223,7 +232,8 @@ fn the_peak_of_the_heap_is_counted_whether_or_not_a_collection_ran() {
     assert_eq!((paused.peak_survivors, finished.peak_survivors), (0, 0));
 
     // Collections keep the peak far below that, and never above it.
-    let small = CollectionPolicy { minimum_objects: 64, growth_factor: 2 };
+    let small =
+        CollectionPolicy { minimum_objects: 64, growth_factor: 2, young_objects: usize::MAX };
     let (_, collected) = run(&mut store, small);
     assert!(collected.collections > 0);
     assert!(collected.peak_heap_objects < finished.peak_heap_objects / 4, "{collected:?}");
@@ -246,7 +256,11 @@ fn built_list(cells: u32) -> String {
 fn peak_survivors(source: &str) -> usize {
     let options = MachineOptions {
         share_closed_subterms: true,
-        collection: CollectionPolicy { minimum_objects: 256, growth_factor: 2 },
+        collection: CollectionPolicy {
+            minimum_objects: 256,
+            growth_factor: 2,
+            young_objects: usize::MAX,
+        },
     };
     let mut store = TermStore::new();
     let term = parse(&mut store, source);

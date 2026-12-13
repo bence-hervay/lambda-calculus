@@ -133,7 +133,7 @@ impl std::error::Error for ArgumentError {}
 
 /// The options of the command, with what each takes and does. The usage
 /// text is printed from this list, so it cannot fall behind the parser.
-pub(super) const OPTIONS: [(&str, &str, &str); 19] = [
+pub(super) const OPTIONS: [(&str, &str, &str); 20] = [
     ("--list", "", "list the selected workloads instead of measuring them"),
     ("--filter", "<text>", "select the workloads whose name contains <text>; may be repeated"),
     ("--quick", "", "run each workload once at its quick size: a check, not a measurement"),
@@ -148,6 +148,11 @@ pub(super) const OPTIONS: [(&str, &str, &str); 19] = [
     ("--markdown", "<path>", "also write the report as Markdown to <path>"),
     ("--collection-minimum", "<n>", "machine: no collection below <n> heap objects"),
     ("--collection-growth", "<n>", "machine: collect at <n> times the survivors, at least 2"),
+    (
+        "--collection-young",
+        "<n>|whole",
+        "machine: collect the young objects alone when <n> have been made, or never",
+    ),
     (
         "--machine-memory",
         "<name>",
@@ -190,6 +195,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
     let mut files = Vec::new();
     let mut collection_minimum = None;
     let mut collection_growth = None;
+    let mut collection_young = None;
     let mut machine_memory = None;
     let mut before = Vec::new();
     let mut after = Vec::new();
@@ -239,6 +245,12 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
             "--collection-growth" => {
                 let option = "--collection-growth";
                 collection_growth = Some(number(option, &value(option)?, 2)?);
+            }
+            "--collection-young" => {
+                let option = "--collection-young";
+                let value = value(option)?;
+                collection_young =
+                    Some(if value == "whole" { usize::MAX } else { number(option, &value, 0)? });
             }
             "--machine-memory" => {
                 let name = value("--machine-memory")?;
@@ -310,6 +322,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Arg
     let collection = &mut options.machine.collection;
     collection.minimum_objects = collection_minimum.unwrap_or(collection.minimum_objects);
     collection.growth_factor = collection_growth.unwrap_or(collection.growth_factor);
+    collection.young_objects = collection_young.unwrap_or(collection.young_objects);
     options.machine_memory = machine_memory.unwrap_or(options.machine_memory);
     Ok(match reference {
         Some(reference) => {
@@ -399,6 +412,8 @@ mod tests {
             "4096",
             "--collection-growth",
             "2",
+            "--collection-young",
+            "1024",
             "--machine-memory",
             "kept",
         ]);
@@ -417,7 +432,10 @@ mod tests {
         );
         assert_eq!(command.options.machine.collection.minimum_objects, 4096);
         assert_eq!(command.options.machine.collection.growth_factor, 2);
+        assert_eq!(command.options.machine.collection.young_objects, 1024);
         assert_eq!(command.options.machine_memory, MachineMemory::Kept);
+        let whole = run(&["--collection-young", "whole"]).options.machine.collection;
+        assert_eq!(whole.young_objects, usize::MAX);
     }
 
     #[test]
@@ -510,6 +528,7 @@ mod tests {
             vec!["--minimum-time", "3"],
             vec!["--collection-minimum", "3"],
             vec!["--collection-growth", "3"],
+            vec!["--collection-young", "3"],
             vec!["--machine-memory", "kept"],
         ];
         for options in measuring {
@@ -527,7 +546,7 @@ mod tests {
         // its own.
         let shared =
             ["--filter", "--format", "--json", "--markdown", "--help", "--before", "--after"];
-        assert_eq!(OPTIONS.len(), 11 + shared.len() + 1);
+        assert_eq!(OPTIONS.len(), 12 + shared.len() + 1);
         assert_eq!(
             parsed(&["--before", "a.json", "--after", "b.json", "--reference", "nf"]),
             Err(ArgumentError::Conflict { first: "--before", second: "--reference" })

@@ -79,11 +79,19 @@ pub(super) fn describe_machine(options: MachineOptions) -> String {
     // option the table would not name.
     let MachineOptions {
         share_closed_subterms,
-        collection: CollectionPolicy { minimum_objects, growth_factor },
+        collection: CollectionPolicy { minimum_objects, growth_factor, young_objects },
     } = options;
+    let young = if young_objects == usize::MAX {
+        String::new()
+    } else {
+        format!(
+            ", and the young objects, those made since the last collection, collected alone \
+             whenever there are {young_objects} of them"
+        )
+    };
     format!(
         "closed subterms {}, and garbage collected from {minimum_objects} objects on, then \
-         whenever the heap has grown {growth_factor}-fold",
+         whenever the heap has grown {growth_factor}-fold{young}",
         if share_closed_subterms { "shared" } else { "not shared" }
     )
 }

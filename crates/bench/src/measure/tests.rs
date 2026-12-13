@@ -272,7 +272,13 @@ fn the_machine_is_configured_as_the_options_say() {
         entry.outcome.unwrap().counts.get(Counter::Collections).unwrap()
     };
     assert_eq!(collections(CollectionPolicy::default()), 0);
-    assert!(collections(CollectionPolicy { minimum_objects: 64, growth_factor: 2 }) > 0);
+    assert!(
+        collections(CollectionPolicy {
+            minimum_objects: 64,
+            growth_factor: 2,
+            young_objects: usize::MAX
+        }) > 0
+    );
 }
 
 #[test]

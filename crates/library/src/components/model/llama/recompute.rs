@@ -43,7 +43,11 @@ pub const POSITIONS: [usize; 4] = [1, 16, 64, 256];
 /// collection whenever the heap has doubled from 64 objects, so that the
 /// memory a part keeps is seen.
 pub const COLLECTING: MachineOptions = MachineOptions {
-    collection: CollectionPolicy { minimum_objects: 64, growth_factor: 2 },
+    collection: CollectionPolicy {
+        minimum_objects: 64,
+        growth_factor: 2,
+        young_objects: usize::MAX,
+    },
     ..MachineOptions::DEFAULT
 };
 

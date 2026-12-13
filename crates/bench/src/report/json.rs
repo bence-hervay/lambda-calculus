@@ -82,6 +82,13 @@ pub(super) fn conditions(conditions: &Conditions) -> String {
                     options.machine.collection.minimum_objects.to_string(),
                 ),
                 ("collection_growth_factor", options.machine.collection.growth_factor.to_string()),
+                (
+                    "collection_young_objects",
+                    match options.machine.collection.young_objects {
+                        usize::MAX => null(),
+                        young => young.to_string(),
+                    },
+                ),
                 ("memory", string(options.machine_memory.name())),
             ]),
         ),

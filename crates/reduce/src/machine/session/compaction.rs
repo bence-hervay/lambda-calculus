@@ -4,6 +4,7 @@ use lambda_term::{Importer, TermStore};
 
 use super::Session;
 use crate::machine::code::{CodeId, GlobalId, Liveness};
+use crate::machine::collection::Extent;
 use crate::machine::{Control, Machine};
 
 /// What a session's compactions have cost.
@@ -44,7 +45,7 @@ impl Session {
     fn compact(&mut self) {
         let machine = &mut self.machine;
         let (nodes_before, instructions_before) = (self.store.len(), machine.code.len());
-        machine.collect_between_runs();
+        machine.collect_between_runs(Extent::Whole);
         // The application to one argument is kept, so that a run can
         // always be abandoned.
         let live = machine.live(self.applications[0]);
@@ -57,7 +58,7 @@ impl Session {
             }
         }
         machine.created_globals.retain(|&global| live.has_global(global));
-        machine.collect_between_runs();
+        machine.collect_between_runs(Extent::Whole);
 
         let old = &self.store;
         let mut store = TermStore::new();

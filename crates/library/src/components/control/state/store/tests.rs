@@ -240,7 +240,11 @@ fn a_store_holds_closed_terms_only() {
 /// reduced, on a machine that collects from 256 objects on.
 fn peak_memory(library: &mut Library, term: TermId) -> usize {
     let often = MachineOptions {
-        collection: CollectionPolicy { minimum_objects: 256, growth_factor: 2 },
+        collection: CollectionPolicy {
+            minimum_objects: 256,
+            growth_factor: 2,
+            young_objects: usize::MAX,
+        },
         ..MachineOptions::DEFAULT
     };
     library.normalize_with(term, FUEL, often).unwrap().metrics.peak_survivors

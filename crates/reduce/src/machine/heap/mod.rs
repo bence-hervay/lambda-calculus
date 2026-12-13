@@ -11,6 +11,13 @@
 //! and an arena as long as the last of them would have been cleared, and
 //! its pages taken from the system, for the sake of a handful of entries.
 //!
+//! The objects that survived the last collection are old, and those made
+//! since young; see [`CollectionPolicy`](crate::machine::CollectionPolicy).
+//! Cells never change once made, so an old cell refers only to old objects,
+//! and so does an old thunk until it is written: every write to an old
+//! thunk is remembered, and a collection of the young objects starts from
+//! those thunks beside the machine's roots.
+//!
 //! What lost: the cells of spines in an arena of their own, which a
 //! collection could copy without the word of demand an environment's cell
 //! needs and without writing them back. It saved read-back 1.3% of its
@@ -54,6 +61,15 @@ pub(crate) struct Heap {
     /// The table a collection writes the normal forms of the survivors
     /// into, empty but for the chunks it keeps for use again.
     spare_normal_forms: ChunkedTable<NormalForm>,
+    /// The thunks before this position are old: they survived the last
+    /// collection that was told to [`promote`](Self::promote) them. The two
+    /// that every heap has are always old.
+    old_thunks: usize,
+    /// The cells before this position are old.
+    old_cells: usize,
+    /// The old thunks written since the last collection, some more than
+    /// once: the only old objects that can refer to young ones.
+    remembered: Vec<ThunkId>,
 }
 
 /// What an environment says about a variable.
@@ -83,8 +99,17 @@ impl Heap {
             spare_thunks: Vec::new(),
             spare_cells: Vec::new(),
             spare_normal_forms: ChunkedTable::new(NormalForm::UNKNOWN),
+            old_thunks: Self::FIXED_THUNKS,
+            old_cells: Self::FIXED_CELLS,
+            remembered: Vec::new(),
         }
     }
+
+    /// The thunks every heap has, at the start of its arena: one that no
+    /// handle names, and the hole.
+    const FIXED_THUNKS: usize = 2;
+    /// The cells every heap has: the empty list.
+    const FIXED_CELLS: usize = 1;
 
     /// Empties the heap for a new run and keeps its memory, the arenas a
     /// collection copies into included, so that the run allocates where the
@@ -95,6 +120,32 @@ impl Heap {
         self.cells.clear();
         self.cells.push(Cell::EMPTY_LIST);
         self.normal_forms.clear();
+        self.forget_generations();
+    }
+
+    /// Makes every object young but the fixed ones.
+    fn forget_generations(&mut self) {
+        self.old_thunks = Self::FIXED_THUNKS;
+        self.old_cells = Self::FIXED_CELLS;
+        self.remembered.clear();
+    }
+
+    /// Makes every object old: the next collection of the young objects
+    /// leaves them where they are. Called after a collection, when every
+    /// object has survived it.
+    pub(crate) fn promote(&mut self) {
+        self.old_thunks = self.thunks.len();
+        self.old_cells = self.cells.len();
+        debug_assert!(self.remembered.is_empty(), "a collection forgets what it remembered");
+    }
+
+    /// Notes that `thunk` has been written, which may make an old thunk
+    /// refer to young objects.
+    #[inline(always)]
+    fn written(&mut self, thunk: ThunkId) {
+        if thunk.position() < self.old_thunks {
+            self.remembered.push(thunk);
+        }
     }
 
     /// Where the arenas are and how much each can hold. The arena a
@@ -135,11 +186,15 @@ impl Heap {
     /// chain and points its start straight at the end, so that the walk is
     /// not repeated.
     #[cold]
-    fn resolve_chain(&mut self, start: ThunkId, mut target: ThunkId) -> ThunkId {
+    fn resolve_chain(&mut self, start: ThunkId, first: ThunkId) -> ThunkId {
+        let mut target = first;
         while let Some(next) = self.thunks[target.position()].indirection() {
             target = next;
         }
-        self.thunks[start.position()].redirect(target);
+        if target != first {
+            self.thunks[start.position()].redirect(target);
+            self.written(start);
+        }
         target
     }
 
@@ -148,6 +203,7 @@ impl Heap {
     pub(crate) fn redirect(&mut self, thunk: ThunkId, target: ThunkId) {
         debug_assert_ne!(thunk, target, "a thunk cannot defer to itself");
         self.thunks[thunk.position()].redirect(target);
+        self.written(thunk);
     }
 
     /// [`resolve`](Self::resolve) and [`state`](Self::state) together:
@@ -173,12 +229,14 @@ impl Heap {
     /// Records the value a delayed thunk evaluated to.
     pub(crate) fn update(&mut self, thunk: ThunkId, value: Value) {
         self.thunks[thunk.position()].set_state(ThunkState::Evaluated(value));
+        self.written(thunk);
     }
 
     /// Makes `thunk` a delayed computation again: of `code` in
     /// `environment`, which stands for what it was being evaluated to.
     pub(crate) fn suspend(&mut self, thunk: ThunkId, code: CodeId, environment: Environment) {
         self.thunks[thunk.position()].set_state(ThunkState::Delayed { code, environment });
+        self.written(thunk);
     }
 
     /// The full normal form of a resolved thunk and the depth it was read
@@ -252,6 +310,10 @@ impl Heap {
     /// Discards everything allocated since `mark`. The caller guarantees that
     /// nothing older refers to it.
     pub(crate) fn release(&mut self, mark: HeapMark) {
+        debug_assert!(
+            mark.thunks >= self.old_thunks && mark.cells >= self.old_cells,
+            "no collection since the mark"
+        );
         self.thunks.truncate(mark.thunks);
         self.cells.truncate(mark.cells);
         // A later thunk at the same position must not inherit a normal form.

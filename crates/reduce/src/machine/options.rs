@@ -21,13 +21,39 @@ pub struct MachineOptions {
 ///
 /// Collection copies what is still reachable, so its cost is proportional to
 /// the live data, not to the garbage.
+///
+/// There are two kinds of collection. One of the whole heap copies
+/// everything reachable. Between two of them, the objects made since the
+/// last collection, the young ones, can be collected on their own: only
+/// those still reachable are copied, and the objects that survived earlier
+/// collections, the old ones, are left where they are, unexamined, until
+/// the next collection of the whole heap. Most objects die young, and a
+/// run that holds large data it has forced already, such as the tables a
+/// prepared vector keeps, would otherwise copy that data at every
+/// collection. What a collection of the young objects keeps, whatever they
+/// reach and whatever an old object they were written into reaches, is
+/// old from then on.
+///
+/// Like the policy, the kind changes what is kept, never the result nor
+/// the counts of work of a term's run: a collection of the young objects
+/// gives up no shared computation, only one of the whole heap can, and only
+/// one that no code that can still run can start. A session's root entered
+/// later may start it again, and so it finds a computation that collections
+/// of the young objects alone kept.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CollectionPolicy {
-    /// No collection happens while the heap holds fewer objects than this.
+    /// No collection happens while the heap holds fewer objects than this,
+    /// and the first is of the whole heap.
     pub minimum_objects: usize,
-    /// After a collection, the next one waits until the heap has grown to
-    /// this many times the objects that survived. Must be at least two.
+    /// After a collection of the whole heap, the next one waits until the
+    /// heap has grown to this many times the objects that survived. Must
+    /// be at least two.
     pub growth_factor: usize,
+    /// After the first collection, the objects made since the last one that
+    /// set off a collection of those alone, if the heap is not due for one
+    /// of the whole heap first. [`usize::MAX`] collects the whole heap
+    /// every time.
+    pub young_objects: usize,
 }
 
 impl MachineOptions {
@@ -52,17 +78,32 @@ impl Default for CollectionPolicy {
 }
 
 impl CollectionPolicy {
-    /// The first collection when the heap holds a million objects, each
-    /// later one when it has grown to three times what survived the last.
-    pub const DEFAULT: Self = Self { minimum_objects: 1 << 20, growth_factor: 3 };
+    /// The first collection when the heap holds a million objects, of all
+    /// of it; then the young objects whenever a quarter of a million have
+    /// been made, and the whole heap when it has grown to three times what
+    /// survived the last collection of all of it.
+    pub const DEFAULT: Self =
+        Self { minimum_objects: 1 << 20, growth_factor: 3, young_objects: 1 << 18 };
 
-    /// Collects as often as possible. Slow; for testing the collector.
-    pub const STRESS: Self = Self { minimum_objects: 0, growth_factor: 2 };
+    /// Collects the whole heap as often as possible. Slow; for testing the
+    /// collector.
+    pub const STRESS: Self =
+        Self { minimum_objects: 0, growth_factor: 2, young_objects: usize::MAX };
 
-    /// The heap size that triggers the next collection, given how many
-    /// objects survived the last one.
+    /// Collects the young objects as often as possible, and the whole heap
+    /// as often as [`STRESS`](Self::STRESS) does. Slow; for testing the
+    /// collection of the young objects.
+    pub const STRESS_YOUNG: Self = Self { minimum_objects: 0, growth_factor: 2, young_objects: 0 };
+
+    /// The heap size that triggers the next collection of the whole heap,
+    /// given how many objects survived the last one.
     pub(super) fn next_threshold(self, live_objects: usize) -> usize {
         live_objects.saturating_mul(self.growth_factor.max(2)).max(self.minimum_objects)
+    }
+
+    /// Whether a collection can be one of the young objects alone.
+    pub(super) const fn has_young_collections(self) -> bool {
+        self.young_objects != usize::MAX
     }
 }
 
@@ -78,20 +119,26 @@ mod tests {
             MachineOptions::DEFAULT,
             MachineOptions {
                 share_closed_subterms: true,
-                collection: CollectionPolicy { minimum_objects: 1 << 20, growth_factor: 3 },
+                collection: CollectionPolicy {
+                    minimum_objects: 1 << 20,
+                    growth_factor: 3,
+                    young_objects: 1 << 18,
+                },
             }
         );
     }
 
     #[test]
     fn the_next_collection_waits_for_the_heap_to_grow() {
-        let policy = CollectionPolicy { minimum_objects: 100, growth_factor: 3 };
+        let policy =
+            CollectionPolicy { minimum_objects: 100, growth_factor: 3, young_objects: usize::MAX };
         assert_eq!(policy.next_threshold(0), 100);
         assert_eq!(policy.next_threshold(33), 100);
         assert_eq!(policy.next_threshold(34), 102);
         assert_eq!(policy.next_threshold(usize::MAX), usize::MAX, "saturating");
         // A factor below two would collect again at once, for ever.
-        let careless = CollectionPolicy { minimum_objects: 0, growth_factor: 1 };
+        let careless =
+            CollectionPolicy { minimum_objects: 0, growth_factor: 1, young_objects: usize::MAX };
         assert_eq!(careless.next_threshold(10), 20);
         assert_eq!(CollectionPolicy::STRESS.next_threshold(0), 0);
         assert_eq!(CollectionPolicy::STRESS.next_threshold(7), 14);

@@ -28,7 +28,9 @@ pub struct MachineMetrics {
     pub collections: u64,
     /// The largest number of heap objects that survived one collection:
     /// the most that was found reachable, at the moments the machine looked.
-    /// Zero if no collection ran, whatever the run allocated.
+    /// A collection of the young objects alone counts the old ones it left
+    /// as they are, reachable or not. Zero if no collection ran, whatever
+    /// the run allocated.
     pub peak_survivors: usize,
     /// The largest number of heap objects allocated at any one time,
     /// reachable or not.

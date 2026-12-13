@@ -27,13 +27,49 @@
 //! constant the program mentions once, such as a cell of a list written out
 //! in it or a row of a matrix, is dropped once the run has passed it.
 
-use super::Machine;
 use super::chunked::ChunkedTable;
 use super::code::{
     Code, CodeId, GlobalId, GlobalKind, Head, HeadKind, Instruction, Reach, ReachTable,
 };
 use super::frame::Frame;
 use super::heap::{Collection, Environment, ThunkId};
+use super::{CollectionPolicy, Machine};
+
+/// When the machine collects next, and what.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Schedule {
+    /// The heap size at which the next collection happens.
+    next: usize,
+    /// The heap size from which that collection is of the whole heap.
+    whole: usize,
+    /// The globals on the machine's list of those with a thunk, from this
+    /// position on, were given theirs since the last collection.
+    young_globals: usize,
+}
+
+impl Schedule {
+    /// The schedule of a machine whose heap is empty: its first collection
+    /// is of the whole heap, once it holds the policy's minimum.
+    pub(super) fn new(policy: CollectionPolicy) -> Self {
+        let whole = policy.next_threshold(0);
+        Self { next: whole, whole, young_globals: 0 }
+    }
+
+    /// The heap size at which the next collection happens.
+    pub(super) const fn next(self) -> usize {
+        self.next
+    }
+}
+
+/// How much of the heap a collection between runs looks at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Extent {
+    /// The young objects alone, unless the heap is due for a collection of
+    /// all of it.
+    AsDue,
+    /// The whole heap.
+    Whole,
+}
 
 /// The number of a collection, to mark what that collection has seen.
 /// Marks of earlier collections are simply out of date, so nothing has to
@@ -453,25 +489,83 @@ impl Machine {
     /// in: the two roots that live in the caller's local variables.
     #[inline]
     pub(super) fn collect_if_due(&mut self, next: CodeId, environment: &mut Environment) {
-        if self.heap.objects() >= self.collection_threshold {
-            self.collect(Some((next, environment)));
+        if self.heap.objects() >= self.schedule.next {
+            self.collect(Some((next, environment)), Extent::AsDue);
         }
     }
 
     /// Collects garbage while nothing runs: what the machine keeps is what
     /// a session holds and the program-wide thunks that the code of that
-    /// can start.
-    pub(super) fn collect_between_runs(&mut self) {
+    /// can start, or the young objects of that and the old ones.
+    pub(super) fn collect_between_runs(&mut self, extent: Extent) {
         debug_assert!(self.stack.is_empty(), "nothing runs between runs");
-        self.collect(None);
+        self.collect(None, extent);
     }
 
-    /// Collects garbage. `registers`, if there are any, are the code the
+    /// Collects garbage, the whole heap or, as the policy allows, the young
+    /// objects alone. `registers`, if there are any, are the code the
     /// caller is about to run and the environment it will run in.
     #[cold]
     #[inline(never)]
-    fn collect(&mut self, registers: Option<(CodeId, &mut Environment)>) {
-        self.metrics.peak_heap_objects = self.metrics.peak_heap_objects.max(self.heap.objects());
+    fn collect(&mut self, registers: Option<(CodeId, &mut Environment)>, extent: Extent) {
+        let objects = self.heap.objects();
+        self.metrics.peak_heap_objects = self.metrics.peak_heap_objects.max(objects);
+        let policy = self.options.collection;
+        let whole = extent == Extent::Whole
+            || !policy.has_young_collections()
+            || objects >= self.schedule.whole;
+        if whole {
+            self.collect_whole(registers);
+        } else {
+            self.collect_young(registers);
+        }
+        let live = self.heap.objects();
+        if whole {
+            self.schedule.whole = policy.next_threshold(live);
+        }
+        self.schedule.next = self.schedule.whole.min(live.saturating_add(policy.young_objects));
+        self.schedule.young_globals = self.created_globals.len();
+        if policy.has_young_collections() {
+            self.heap.promote();
+        }
+        self.metrics.collections += 1;
+        self.metrics.peak_survivors = self.metrics.peak_survivors.max(live);
+    }
+
+    /// Collects the young objects: copies those that the machine's roots,
+    /// the old thunks written since the last collection and the thunks
+    /// given to globals since then reach, and leaves the old ones where
+    /// they are. No global is forgotten: what code can start is found only
+    /// by a collection of the whole heap.
+    fn collect_young(&mut self, registers: Option<(CodeId, &mut Environment)>) {
+        let mut collection = self.heap.collect_young(&self.code, &mut self.free_variables);
+        if let Some((next, environment)) = registers {
+            collection.environment(environment, next);
+        }
+        for frame in &mut self.stack {
+            match frame {
+                Frame::Update(thunk) => collection.evaluating(thunk),
+                Frame::Argument(thunk)
+                | Frame::SpineArgument(thunk)
+                | Frame::CacheNormalForm(thunk) => collection.thunk(thunk),
+                Frame::Abstraction | Frame::SpineFunction(_) => {}
+            }
+        }
+        for root in self.roots.iter_mut().flatten() {
+            collection.thunk(root);
+        }
+        let young_globals = self.schedule.young_globals.min(self.created_globals.len());
+        for &global in &self.created_globals[young_globals..] {
+            let thunk = self.globals[global.position()]
+                .as_mut()
+                .expect("a global on the list of created ones has a thunk");
+            collection.thunk(thunk);
+        }
+        collection.finish(|_, _| {});
+    }
+
+    /// Collects the whole heap.
+    fn collect_whole(&mut self, registers: Option<(CodeId, &mut Environment)>) {
         let mut collection = self.heap.collect(&self.code, &mut self.free_variables);
         let next = registers.map(|(next, environment)| {
             collection.environment(environment, next);
@@ -507,14 +601,10 @@ impl Machine {
         }
         collection.trace(|code, collection| tracer.follow(code, collection));
         tracer.keep_constants(&mut collection);
-        let live = collection.finish(|code, collection| tracer.follow(code, collection)).objects;
+        collection.finish(|code, collection| tracer.follow(code, collection));
         #[cfg(test)]
         tracer.check_against_following();
         tracer.forget_unmentioned();
-
-        self.metrics.collections += 1;
-        self.metrics.peak_survivors = self.metrics.peak_survivors.max(live);
-        self.collection_threshold = self.options.collection.next_threshold(live);
     }
 }
 

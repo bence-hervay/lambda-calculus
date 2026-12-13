@@ -6,15 +6,16 @@ use lambda_reduce::{MachineMetrics, MachineOptions};
 
 /// No collection at all: the heap only grows.
 pub const NEVER: CollectionPolicy =
-    CollectionPolicy { minimum_objects: usize::MAX, growth_factor: 2 };
+    CollectionPolicy { minimum_objects: usize::MAX, growth_factor: 2, young_objects: usize::MAX };
 
 /// When to collect, from as often as possible to never. A policy changes
 /// when memory is reclaimed and nothing else, so every run is repeated
 /// under each and must come out the same.
-pub const POLICIES: [CollectionPolicy; 5] = [
+pub const POLICIES: [CollectionPolicy; 6] = [
     CollectionPolicy::STRESS,
-    CollectionPolicy { minimum_objects: 64, growth_factor: 2 },
-    CollectionPolicy { minimum_objects: 4_096, growth_factor: 3 },
+    CollectionPolicy::STRESS_YOUNG,
+    CollectionPolicy { minimum_objects: 64, growth_factor: 2, young_objects: usize::MAX },
+    CollectionPolicy { minimum_objects: 4_096, growth_factor: 3, young_objects: usize::MAX },
     CollectionPolicy::DEFAULT,
     NEVER,
 ];
@@ -37,6 +38,9 @@ pub fn name(options: MachineOptions) -> String {
     let sharing = if options.share_closed_subterms { "sharing" } else { "not sharing" };
     let collection = match options.collection {
         CollectionPolicy::STRESS => "collecting as often as possible".to_owned(),
+        CollectionPolicy::STRESS_YOUNG => {
+            "collecting the young objects as often as possible".to_owned()
+        }
         CollectionPolicy::DEFAULT => "collecting by default".to_owned(),
         NEVER => "never collecting".to_owned(),
         policy => format!(

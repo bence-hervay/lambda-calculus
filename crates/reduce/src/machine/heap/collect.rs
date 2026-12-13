@@ -41,6 +41,14 @@
 //! remembers, which it can do only as often as there are indices to ask
 //! for, so the collection stays linear in what survives.
 //!
+//! A collection of the young objects alone copies only the objects made
+//! since the last collection, appended after the old ones, which stay where
+//! they are. Its roots are the machine's and the old thunks written since
+//! the last collection, the only old objects that can refer to young ones.
+//! An old cell ends a walk: it refers only to old objects, and what code can
+//! look up through it was kept when it survived. An old thunk being
+//! evaluated is emptied where it stands, as a young one's copy is.
+//!
 //! The heap does not know what code does, only that thunks refer to it and,
 //! from a [`FreeVariableTable`], which bindings it can look up. While
 //! copying, the collector reports every piece of code a surviving thunk
@@ -103,10 +111,25 @@ pub(crate) struct Collection<'heap> {
     cells: Vec<CopiedCell>,
     /// The number of times a walk went on past a cell.
     cells_walked: u64,
-    /// The normal forms of the copied thunks, by their new positions.
+    /// The normal forms of the copied thunks, by their new positions, in a
+    /// collection of the whole heap.
     normal_forms: ChunkedTable<NormalForm>,
-    /// The copied thunks before this position refer only to copies.
+    /// The copied thunks before this position in `thunks` refer only to
+    /// copies and to old objects.
     scanned_thunks: usize,
+    /// The positions before these are of old thunks and cells, which stay
+    /// where they are; a copy's position is its place in `thunks` or
+    /// `cells` after them. None in a collection of the whole heap.
+    old_thunks: usize,
+    old_cells: usize,
+    /// Whether only the young objects are collected.
+    young: bool,
+    /// The normal forms of the copied thunks, by their new positions, in a
+    /// collection of the young objects.
+    young_normal_forms: Vec<(usize, NormalForm)>,
+    /// Whether the old thunks written since the last collection have been
+    /// traced.
+    remembered_traced: bool,
 }
 
 impl Heap {
@@ -141,6 +164,41 @@ impl Heap {
             cells_walked: 0,
             normal_forms,
             scanned_thunks: 2,
+            old_thunks: 0,
+            old_cells: 0,
+            young: false,
+            young_normal_forms: Vec::new(),
+            remembered_traced: true,
+        }
+    }
+
+    /// Starts a collection of the young objects of a heap whose thunks run
+    /// `code`: those made since the last collection. The old ones stay where
+    /// they are.
+    pub(crate) fn collect_young<'heap>(
+        &'heap mut self,
+        code: &'heap Code,
+        free_variables: &'heap mut FreeVariableTable,
+    ) -> Collection<'heap> {
+        let mut thunks = std::mem::take(&mut self.spare_thunks);
+        let mut cells = std::mem::take(&mut self.spare_cells);
+        thunks.clear();
+        cells.clear();
+        let (old_thunks, old_cells) = (self.old_thunks, self.old_cells);
+        Collection {
+            heap: self,
+            code,
+            free_variables,
+            thunks,
+            cells,
+            cells_walked: 0,
+            normal_forms: ChunkedTable::new(NormalForm::UNKNOWN),
+            scanned_thunks: 0,
+            old_thunks,
+            old_cells,
+            young: true,
+            young_normal_forms: Vec::new(),
+            remembered_traced: false,
         }
     }
 }
@@ -164,9 +222,17 @@ impl Collection<'_> {
     /// there. Every thunk being evaluated must be passed here before
     /// anything is [traced](Self::trace).
     pub(crate) fn evaluating(&mut self, thunk: &mut ThunkId) {
+        if thunk.position() < self.old_thunks {
+            debug_assert!(!self.remembered_traced, "nothing has been traced yet");
+            let old = &mut self.heap.thunks[thunk.position()];
+            debug_assert_eq!(old.indirection(), None, "a thunk being evaluated holds its code");
+            *old = Thunk::EVALUATING;
+            return;
+        }
         let copy = self.move_thunk(*thunk);
-        debug_assert!(copy.position() >= self.scanned_thunks, "nothing has been traced yet");
-        self.thunks[copy.position()] = Thunk::EVALUATING;
+        let place = copy.position() - self.old_thunks;
+        debug_assert!(place >= self.scanned_thunks, "nothing has been traced yet");
+        self.thunks[place] = Thunk::EVALUATING;
         *thunk = copy;
     }
 
@@ -184,6 +250,9 @@ impl Collection<'_> {
     /// be given afterwards, and traced by calling this again or
     /// [`finish`](Self::finish).
     pub(crate) fn trace(&mut self, mut on_code: impl FnMut(CodeId, &mut Self)) {
+        if !self.remembered_traced {
+            self.trace_remembered(&mut on_code);
+        }
         // Cells are traced as the thunks that need them are, so only the
         // thunks are queued.
         while self.scanned_thunks < self.thunks.len() {
@@ -205,6 +274,40 @@ impl Collection<'_> {
         }
     }
 
+    /// Traces the old thunks written since the last collection, each once,
+    /// as if they had been copied: what they refer to is copied, and they
+    /// are pointed at the copies where they stand.
+    fn trace_remembered(&mut self, on_code: &mut impl FnMut(CodeId, &mut Self)) {
+        self.remembered_traced = true;
+        let mut remembered = std::mem::take(&mut self.heap.remembered);
+        remembered.sort_unstable_by_key(|thunk| thunk.position());
+        remembered.dedup();
+        for &thunk in &remembered {
+            let position = thunk.position();
+            let old = self.heap.thunks[position];
+            if let Some(target) = old.indirection() {
+                let moved = self.move_thunk(target);
+                self.heap.thunks[position].redirect(moved);
+                continue;
+            }
+            let (code, free_variables) = (self.code, &mut *self.free_variables);
+            match old.traced(|traced| free_variables.of(code, traced)) {
+                Traced::Code { code, environment, uses } => {
+                    let moved = self.demand(environment, uses);
+                    self.heap.thunks[position].set_list(moved);
+                    on_code(code, self);
+                }
+                Traced::Spine(spine) => {
+                    let moved = self.demand_all(spine);
+                    self.heap.thunks[position].set_list(moved);
+                }
+                Traced::Nothing => {}
+            }
+        }
+        remembered.clear();
+        self.heap.remembered = remembered;
+    }
+
     /// Copies what `uses` needs of `list` and returns the copy of its first
     /// cell: the empty list if it needs nothing.
     #[inline(always)]
@@ -215,8 +318,10 @@ impl Collection<'_> {
         let first = self.move_list(list);
         let mut cell = first;
         let mut walked = 0;
-        loop {
-            let position = cell.position();
+        // An old cell ends the walk: it and the rest of its list refer only
+        // to old objects, which stay, and what code can look up through it
+        // was kept when it survived.
+        while let Some(position) = cell.position().checked_sub(self.old_cells) {
             let copied = &mut self.cells[position];
             let before = copied.demanded;
             if uses.is_within(before) {
@@ -248,11 +353,13 @@ impl Collection<'_> {
     /// Where `thunk` has been copied to, if it has: after [`trace`](Self::trace),
     /// whether it survives.
     pub(crate) fn kept(&self, thunk: ThunkId) -> Option<ThunkId> {
+        debug_assert!(!self.young, "asked of a collection of the whole heap");
         self.heap.thunks[self.end_of_chain(thunk).position()].forwarded()
     }
 
     /// Whether `thunk`, which has not been copied, carries a normal form.
     pub(crate) fn has_normal_form(&self, thunk: ThunkId) -> bool {
+        debug_assert!(!self.young, "asked of a collection of the whole heap");
         debug_assert_eq!(self.kept(thunk), None, "the thunk has not been copied");
         self.heap.normal_form(self.end_of_chain(thunk)).is_some()
     }
@@ -272,13 +379,14 @@ impl Collection<'_> {
         let mut walked = 0;
         loop {
             walked += 1;
-            let mut copy = self.cells[cell.position()].cell;
+            let place = cell.position() - self.old_cells;
+            let mut copy = self.cells[place].cell;
             let thunk = ThunkId::from_raw(copy.thunk).expect("a spine holds thunks");
             copy.thunk = self.move_thunk(thunk).to_raw();
             let next = ListId::from_raw(copy.next);
             let copied_next = self.copy_whole(next);
             copy.next = copied_next.unwrap_or_else(|| self.copied(next)).to_raw();
-            self.cells[cell.position()].cell = copy;
+            self.cells[place].cell = copy;
             match copied_next {
                 Some(next) => cell = next,
                 None => break,
@@ -289,30 +397,45 @@ impl Collection<'_> {
     }
 
     /// Copies the cell at the head of `list` as one all of whose list is
-    /// needed, if it has not been copied yet, and returns where.
+    /// needed, if it is young and has not been copied yet, and returns
+    /// where.
     #[inline(always)]
     fn copy_whole(&mut self, list: ListId) -> Option<ListId> {
+        if list.position() < self.old_cells {
+            return None;
+        }
         let old = &mut self.heap.cells[list.position()];
         if old.thunk == 0 {
             return None;
         }
-        let destination = ListId::new(self.cells.len());
+        let destination = ListId::new(self.old_cells + self.cells.len());
         self.cells.push(CopiedCell { cell: *old, demanded: FreeVariables::ALL });
         *old = Cell { thunk: 0, next: destination.to_raw() };
         Some(destination)
     }
 
-    /// Where the head of `list`, which has been copied whole, was copied to.
+    /// Where the head of `list`, which has been copied whole or is old, is
+    /// now.
     fn copied(&self, list: ListId) -> ListId {
+        if list.position() < self.old_cells {
+            return list;
+        }
         let copy = ListId::from_raw(self.heap.cells[list.position()].next);
-        debug_assert_eq!(self.cells[copy.position()].demanded, FreeVariables::ALL, "a spine");
+        debug_assert_eq!(
+            self.cells[copy.position() - self.old_cells].demanded,
+            FreeVariables::ALL,
+            "a spine"
+        );
         copy
     }
 
-    /// The thunk at the end of the indirections from `thunk`.
+    /// The thunk at the end of the indirections from `thunk`, or the first
+    /// old thunk on the way: an old thunk stays as it is.
     fn end_of_chain(&self, thunk: ThunkId) -> ThunkId {
         let mut end = thunk;
-        while let Some(target) = self.heap.thunks[end.position()].indirection() {
+        while end.position() >= self.old_thunks
+            && let Some(target) = self.heap.thunks[end.position()].indirection()
+        {
             end = target;
         }
         end
@@ -324,6 +447,9 @@ impl Collection<'_> {
     /// `on_code` is called as by [`trace`](Self::trace).
     pub(crate) fn finish(mut self, on_code: impl FnMut(CodeId, &mut Self)) -> Collected {
         self.trace(on_code);
+        if self.young {
+            return self.finish_young();
+        }
         // What is left in the heap's arenas is garbage and forwarding
         // markers. The survivors take its place, at the positions their
         // handles already name.
@@ -341,7 +467,25 @@ impl Collection<'_> {
         let mut old = std::mem::replace(&mut self.heap.normal_forms, self.normal_forms);
         old.clear();
         self.heap.spare_normal_forms = old;
+        self.heap.forget_generations();
         Collected { objects: self.heap.objects(), cells_walked: self.cells_walked }
+    }
+
+    /// Puts the copies after the old objects, where their handles name
+    /// them, in place of the young objects.
+    fn finish_young(self) -> Collected {
+        let heap = self.heap;
+        heap.cells.truncate(self.old_cells);
+        heap.cells.extend(self.cells.iter().map(|copied| copied.into_cell()));
+        heap.spare_cells = self.cells;
+        heap.thunks.truncate(self.old_thunks);
+        heap.thunks.extend_from_slice(&self.thunks);
+        heap.spare_thunks = self.thunks;
+        heap.normal_forms.truncate(self.old_thunks);
+        for (position, normal_form) in self.young_normal_forms {
+            heap.normal_forms.set(position, normal_form);
+        }
+        Collected { objects: heap.objects(), cells_walked: self.cells_walked }
     }
 
     /// The thunks that survive are moved back into the arena they came from
@@ -350,17 +494,25 @@ impl Collection<'_> {
     const MOVED_BACK_UP_TO_ONE_IN: usize = 2;
 
     fn move_thunk(&mut self, thunk: ThunkId) -> ThunkId {
+        if thunk.position() < self.old_thunks {
+            return thunk;
+        }
         let end = self.end_of_chain(thunk);
         let old = &mut self.heap.thunks[end.position()];
         let destination = match old.forwarded() {
             Some(destination) => destination,
+            None if end.position() < self.old_thunks => end,
             None => {
-                let destination = ThunkId::new(self.thunks.len());
+                let destination = ThunkId::new(self.old_thunks + self.thunks.len());
                 self.thunks.push(*old);
                 *old = Thunk::forward_to(destination);
                 let normal_form = self.heap.normal_forms.get(end.position());
                 if normal_form.is_known() {
-                    self.normal_forms.set(destination.position(), normal_form);
+                    if self.young {
+                        self.young_normal_forms.push((destination.position(), normal_form));
+                    } else {
+                        self.normal_forms.set(destination.position(), normal_form);
+                    }
                 }
                 destination
             }
@@ -373,12 +525,15 @@ impl Collection<'_> {
 
     #[inline]
     fn move_list(&mut self, list: ListId) -> ListId {
+        if list.position() < self.old_cells {
+            return list;
+        }
         let old = &mut self.heap.cells[list.position()];
         if old.thunk == 0 {
             // Already moved; the empty list "moves" to itself.
             return ListId::from_raw(old.next);
         }
-        let destination = ListId::new(self.cells.len());
+        let destination = ListId::new(self.old_cells + self.cells.len());
         self.cells.push(CopiedCell { cell: *old, demanded: FreeVariables::NONE });
         *old = Cell { thunk: 0, next: destination.to_raw() };
         destination
@@ -423,6 +578,10 @@ mod tests {
 
         fn collect<'heap>(&'heap mut self, heap: &'heap mut Heap) -> Collection<'heap> {
             heap.collect(&self.code, &mut self.free_variables)
+        }
+
+        fn collect_young<'heap>(&'heap mut self, heap: &'heap mut Heap) -> Collection<'heap> {
+            heap.collect_young(&self.code, &mut self.free_variables)
         }
     }
 
@@ -943,5 +1102,102 @@ mod tests {
         heap.bind(Environment::EMPTY, thunk);
         assert_eq!(Program::everything().collect(&mut heap).finish(|_, _| {}).objects, 0);
         assert_eq!(heap.objects(), 0);
+    }
+
+    /// A heap whose objects are all old: `size` neutral values, bound in an
+    /// environment that the code keeps whole, and what binds them.
+    fn old_levels(size: u32) -> (Heap, Environment) {
+        let mut heap = Heap::new();
+        let mut environment = levels(&mut heap, size);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut environment, EVERY_BINDING);
+        collection.finish(|_, _| {});
+        heap.promote();
+        (heap, environment)
+    }
+
+    #[test]
+    fn a_collection_of_the_young_objects_leaves_the_old_where_they_are() {
+        let (mut heap, mut old) = old_levels(3);
+        let old_objects = heap.objects();
+        let garbage = variable(&mut heap, 20);
+        heap.bind(old, garbage);
+        let kept = variable(&mut heap, 10);
+        let mut young = heap.bind(old, kept);
+
+        let mut program = Program::everything();
+        let mut collection = program.collect_young(&mut heap);
+        collection.environment(&mut young, EVERY_BINDING);
+        let before = old;
+        collection.environment(&mut old, EVERY_BINDING);
+        // A thunk and the cell that binds it, after the old objects.
+        assert_eq!(collection.finish(|_, _| {}).objects, old_objects + 2);
+        assert_eq!(old, before, "an old list stays where it is");
+        assert_eq!(level_at(&heap, young, 0), Some(10));
+        for index in 0..3 {
+            assert_eq!(level_at(&heap, young, index + 1), Some(index));
+            assert_eq!(level_at(&heap, old, index), Some(index));
+        }
+    }
+
+    #[test]
+    fn an_old_thunk_written_since_the_last_collection_keeps_what_it_now_refers_to() {
+        let (mut heap, environment) = old_levels(2);
+        let old = bound(&heap, environment, Index::ZERO);
+        let young = variable(&mut heap, 30);
+        let spine = heap.push_argument(Spine::EMPTY, young);
+        heap.update(old, Value::Neutral { level: Level::new(5), spine });
+
+        // No root but the old thunk's write.
+        let mut program = Program::everything();
+        assert_eq!(program.collect_young(&mut heap).finish(|_, _| {}).objects, 4 + 2);
+        let ThunkState::Evaluated(Value::Neutral { level, spine }) = heap.state(old) else {
+            panic!("the old thunk is as it was written");
+        };
+        assert_eq!(level.get(), 5);
+        let (argument, rest) = heap.last_argument(spine).expect("one argument");
+        assert_eq!(rest, Spine::EMPTY);
+        assert_eq!(
+            heap.state(argument),
+            ThunkState::Evaluated(Value::Neutral { level: Level::new(30), spine: Spine::EMPTY })
+        );
+        // Remembered no longer: the next collection of the young objects
+        // has nothing to copy.
+        heap.promote();
+        assert_eq!(program.collect_young(&mut heap).finish(|_, _| {}).objects, 6);
+    }
+
+    #[test]
+    fn an_old_indirection_to_a_young_thunk_leads_to_its_copy() {
+        let (mut heap, environment) = old_levels(1);
+        let old = bound(&heap, environment, Index::ZERO);
+        variable(&mut heap, 40);
+        let young = variable(&mut heap, 41);
+        heap.record_normal_form(young, Depth::ZERO, TermId::from_raw(std::num::NonZeroU32::MIN));
+        heap.redirect(old, young);
+
+        let mut program = Program::everything();
+        assert_eq!(program.collect_young(&mut heap).finish(|_, _| {}).objects, 2 + 1);
+        let copy = heap.resolve(old);
+        assert_ne!(copy, old);
+        assert_eq!(
+            heap.state(copy),
+            ThunkState::Evaluated(Value::Neutral { level: Level::new(41), spine: Spine::EMPTY })
+        );
+        assert!(heap.normal_form(copy).is_some(), "the normal form moved with it");
+    }
+
+    #[test]
+    fn an_old_thunk_being_evaluated_is_emptied_where_it_stands() {
+        let (mut heap, environment) = old_levels(1);
+        let mut old = bound(&heap, environment, Index::ZERO);
+        let before = old;
+        let mut program = Program::everything();
+        let mut collection = program.collect_young(&mut heap);
+        collection.evaluating(&mut old);
+        collection.finish(|_, _| {});
+        assert_eq!(old, before);
+        assert_eq!(heap.thunks[old.position()].traced(|_| unreachable!()), Traced::Nothing);
     }
 }

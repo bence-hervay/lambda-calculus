@@ -27,11 +27,17 @@ pub(super) fn lines(conditions: &Conditions) -> Vec<String> {
         options.minimum_time.as_secs_f64() * 1e3,
     ));
     let sharing = if options.machine.share_closed_subterms { "shared" } else { "not shared" };
+    let collection = options.machine.collection;
+    let young = if collection.young_objects == usize::MAX {
+        "never the young objects alone".to_owned()
+    } else {
+        format!("the young objects alone at {} made", grouped(collection.young_objects as u64))
+    };
     lines.push(format!(
-        "Machine: closed subterms {sharing}; first collection at {} objects, then at {} times \
-         the survivors.",
-        grouped(options.machine.collection.minimum_objects as u64),
-        options.machine.collection.growth_factor,
+        "Machine: closed subterms {sharing}; first collection of the whole heap at {} objects, \
+         then at {} times the survivors; {young}.",
+        grouped(collection.minimum_objects as u64),
+        collection.growth_factor,
     ));
     lines.push(
         match options.machine_memory {

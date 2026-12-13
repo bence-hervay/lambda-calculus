@@ -1,6 +1,7 @@
 //! Collecting between a session's runs, where only what it holds is live.
 
 use super::Session;
+use crate::machine::collection::Extent;
 
 /// What the session knows of its runs' allocations, to choose when to
 /// collect.
@@ -45,8 +46,8 @@ impl Session {
     pub(super) fn collect_if_the_run_would(&mut self) {
         let machine = &mut self.machine;
         let objects = machine.heap.objects();
-        if objects.saturating_add(self.allocations.expected) >= machine.collection_threshold {
-            machine.collect_between_runs();
+        if objects.saturating_add(self.allocations.expected) >= machine.schedule.next() {
+            machine.collect_between_runs(Extent::AsDue);
         }
         self.allocations.at_start = machine.heap.objects();
         self.allocations.collections_at_start =

@@ -5,13 +5,16 @@ use lambda_reduce::{Fuel, MachineMetrics, MachineOptions, Outcome, ReadBackLimit
 use lambda_term::{TermId, TermStore};
 
 /// Closed-subterm sharing on and off, each with the default collection
-/// policy and with a collection as often as possible. Settings change cost,
-/// never results, so every test of a result runs under all four.
-pub const MACHINE_OPTIONS: [MachineOptions; 4] = [
+/// policy, with a collection of the whole heap as often as possible and
+/// with one of the young objects as often as possible. Settings change
+/// cost, never results, so every test of a result runs under all six.
+pub const MACHINE_OPTIONS: [MachineOptions; 6] = [
     MachineOptions::DEFAULT,
     MachineOptions { share_closed_subterms: false, collection: CollectionPolicy::DEFAULT },
     MachineOptions { share_closed_subterms: true, collection: CollectionPolicy::STRESS },
     MachineOptions { share_closed_subterms: false, collection: CollectionPolicy::STRESS },
+    MachineOptions { share_closed_subterms: true, collection: CollectionPolicy::STRESS_YOUNG },
+    MachineOptions { share_closed_subterms: false, collection: CollectionPolicy::STRESS_YOUNG },
 ];
 
 /// A configuration in words, for failure messages.
@@ -19,6 +22,8 @@ pub fn name(options: MachineOptions) -> String {
     let sharing = if options.share_closed_subterms { "sharing" } else { "not sharing" };
     let collection = if options.collection == CollectionPolicy::STRESS {
         "collecting as often as possible".to_owned()
+    } else if options.collection == CollectionPolicy::STRESS_YOUNG {
+        "collecting the young objects as often as possible".to_owned()
     } else if options.collection == CollectionPolicy::DEFAULT {
         "collecting by default".to_owned()
     } else {

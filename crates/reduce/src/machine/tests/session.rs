@@ -500,7 +500,11 @@ fn a_session_collects_before_a_run_that_would_fill_the_heap_where_only_its_roots
     for share_closed_subterms in [true, false] {
         let options = |collection| MachineOptions { share_closed_subterms, collection };
         // What one run allocates, in a session that never collects.
-        let never = CollectionPolicy { minimum_objects: usize::MAX, growth_factor: 2 };
+        let never = CollectionPolicy {
+            minimum_objects: usize::MAX,
+            growth_factor: 2,
+            young_objects: usize::MAX,
+        };
         let mut session = Session::new(options(never));
         let roots = [product, twelve, eleven].map(|term| session.enter(&store, term).unwrap());
         let applied = session.apply(roots[0], &roots[1..]).unwrap();
@@ -508,13 +512,21 @@ fn a_session_collects_before_a_run_that_would_fill_the_heap_where_only_its_roots
         let (_, quiet) = finish(&mut session, applied);
         let allocated = session.size().heap_objects - before;
         // A collection in the middle of the run copies the run's work.
-        let early = CollectionPolicy { minimum_objects: allocated / 2, growth_factor: 2 };
+        let early = CollectionPolicy {
+            minimum_objects: allocated / 2,
+            growth_factor: 2,
+            young_objects: usize::MAX,
+        };
         let (normal_form, alone) = alone(&mut store, term, options(early));
         assert!(alone.collections > 0);
         // Collected when one run more would fill the heap, the session
         // collects before each run from the second on, never in one, and
         // keeps only what its roots hold.
-        let policy = CollectionPolicy { minimum_objects: allocated * 3 / 2, growth_factor: 2 };
+        let policy = CollectionPolicy {
+            minimum_objects: allocated * 3 / 2,
+            growth_factor: 2,
+            young_objects: usize::MAX,
+        };
         let mut session = Session::new(options(policy));
         let roots = [product, twelve, eleven].map(|term| session.enter(&store, term).unwrap());
         for run in 0..6 {
@@ -566,7 +578,11 @@ fn a_computation_the_next_root_starts_survives_a_collection_before_its_run() {
     let mut store = TermStore::new();
     let terms = starting_a_shared_computation(&mut store);
     let options = |collection| MachineOptions { share_closed_subterms: true, collection };
-    let never = CollectionPolicy { minimum_objects: usize::MAX, growth_factor: 2 };
+    let never = CollectionPolicy {
+        minimum_objects: usize::MAX,
+        growth_factor: 2,
+        young_objects: usize::MAX,
+    };
     let uncollected = beta_steps_of_each(&store, &terms, options(never));
     // What a run allocates, about the same for every product.
     let mut session = Session::new(options(never));
@@ -577,7 +593,11 @@ fn a_computation_the_next_root_starts_survives_a_collection_before_its_run() {
     // Collected before every run but the first, never in one (the products
     // grow, each by less than a half): the computation the run starts
     // first survives, as with no collection.
-    let policy = CollectionPolicy { minimum_objects: allocated * 2, growth_factor: 2 };
+    let policy = CollectionPolicy {
+        minimum_objects: allocated * 2,
+        growth_factor: 2,
+        young_objects: usize::MAX,
+    };
     let mut session = Session::new(options(policy));
     for (run, &term) in terms.iter().enumerate() {
         let root = session.enter(&store, term).unwrap();

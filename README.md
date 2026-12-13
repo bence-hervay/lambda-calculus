@@ -46,7 +46,10 @@ one, a call-by-need machine that shares the work on every argument and reads
 its state back as a term, in two forms: the reduct, the state written out by
 substitution, a term the start reduces to; and the shared form, in proportion
 to the state, which keeps the machine's sharing as redexes and gives the
-reduct once exactly those are contracted. A `Normalizer` keeps one machine
+reduct once exactly those are contracted. Its collector copies, most of the
+time, only what was made since its last collection, so data that a run has
+forced once and goes on holding is not copied again at every collection.
+A `Normalizer` keeps one machine
 and the program of every term of a store from run to run; a `Session` keeps
 terms too, its roots, entered or applied to each other and normalised one at
 a time, each run sharing what the runs before it forced, at the beta-steps of

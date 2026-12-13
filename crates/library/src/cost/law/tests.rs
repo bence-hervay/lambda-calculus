@@ -222,7 +222,8 @@ mod growth {
         // A law of work holds whenever the machine collects; a law of
         // memory counts what its own policy sees, and keeps it.
         let StandardLibrary { mut library, components } = StandardLibrary::new();
-        let often = CollectionPolicy { minimum_objects: 64, growth_factor: 2 };
+        let often =
+            CollectionPolicy { minimum_objects: 64, growth_factor: 2, young_objects: usize::MAX };
         let failures: Vec<String> = growth_laws(&components)
             .into_iter()
             .map(|law| {
@@ -242,7 +243,8 @@ mod growth {
     #[test]
     fn the_beta_steps_of_a_law_do_not_depend_on_when_the_machine_collects() {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
-        let often = CollectionPolicy { minimum_objects: 16, growth_factor: 2 };
+        let often =
+            CollectionPolicy { minimum_objects: 16, growth_factor: 2, young_objects: usize::MAX };
         for law in growth_laws(&components) {
             let collected = Growth {
                 machine: MachineOptions { collection: often, ..law.machine },

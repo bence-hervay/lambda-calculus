@@ -44,14 +44,17 @@ const IDENTITY: &str = "(λx. x)";
 const OMEGA: &str = "((λx. x x) (λx. x x))";
 
 /// Every combination of settings; results must never depend on them.
-fn machine_options() -> [MachineOptions; 4] {
+fn machine_options() -> [MachineOptions; 6] {
     let relaxed = CollectionPolicy::DEFAULT;
     let stress = CollectionPolicy::STRESS;
+    let young = CollectionPolicy::STRESS_YOUNG;
     [
         MachineOptions { share_closed_subterms: true, collection: relaxed },
         MachineOptions { share_closed_subterms: false, collection: relaxed },
         MachineOptions { share_closed_subterms: true, collection: stress },
         MachineOptions { share_closed_subterms: false, collection: stress },
+        MachineOptions { share_closed_subterms: true, collection: young },
+        MachineOptions { share_closed_subterms: false, collection: young },
     ]
 }
 

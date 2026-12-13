@@ -1,4 +1,4 @@
-The machine ran with closed subterms shared, and garbage collected from 1048576 objects on, then whenever the heap has grown 3-fold.
+The machine ran with closed subterms shared, and garbage collected from 1048576 objects on, then whenever the heap has grown 3-fold, and the young objects, those made since the last collection, collected alone whenever there are 262144 of them.
 
 | operation             |          n | numerals | machine β | instructions | thunks |
 | :-------------------- | ---------: | :------- | --------: | -----------: | -----: |
