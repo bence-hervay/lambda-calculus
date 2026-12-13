@@ -150,11 +150,11 @@ A component is computed natively only after its term has been reduced and
 compared on the model's real inputs. Everything skipped stays recoverable:
 any journal entry rebuilds as a term and reduces on its own.
 
-![One attention head of SmolLM2-135M's first token, rebuilt from the journal and reduced as a term](docs/images/attention-head.gif)
+![A whole forward pass of stories260K, written as one term and reduced](docs/images/whole-token.gif)
 
-*One attention head of SmolLM2-135M's first token, rebuilt from its journal
-entry and reduced: 72,372 beta-steps, root at the bottom left, pixels drawn
-twenty times as high as wide.*
+*A whole forward pass of stories260K, choosing its first token, written as
+one term and reduced by the plain machine: 50.6 million beta-steps, each
+frame stretched to fill the picture.*
 
 | model | native pass | tokenizer | as terms |
 |---|---|---|---|
