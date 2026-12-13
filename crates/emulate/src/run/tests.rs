@@ -355,6 +355,30 @@ fn a_float_run_is_journaled_and_every_application_unpacks_to_its_result() {
 }
 
 #[test]
+fn a_session_whose_young_objects_are_collected_alone_runs_as_one_collected_whole() {
+    let weights = weights();
+    let run = |collection| {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let options = RunOptions { collection, ..RunOptions::DEFAULT };
+        let policy: ComponentPolicy =
+            "native,model_llama_apply=descend,integer_matrix_row_apply=compare"
+                .parse()
+                .expect("a policy");
+        let forward = ModelForward::new(&weights);
+        let mut runner = Runner::new(&mut library, forward, None, policy, options);
+        let logits = runner.step(TokenId::new(3)).expect("a step");
+        (logits, runner.session_metrics().beta_steps)
+    };
+    let whole = run(lambda_reduce::CollectionPolicy::DEFAULT);
+    let young = lambda_reduce::CollectionPolicy {
+        minimum_objects: 0,
+        young_objects: 64,
+        ..lambda_reduce::CollectionPolicy::DEFAULT
+    };
+    assert_eq!(run(young), whole);
+}
+
+#[test]
 fn a_session_compacted_at_every_reduction_runs_as_one_never_compacted_and_holds_less() {
     let weights = weights();
     let policy =

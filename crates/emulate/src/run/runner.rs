@@ -12,7 +12,10 @@ use lambda_library::components::text::token::{self, HeldVocabulary, TooManyNodes
 use lambda_library::evaluation::{Evaluator, HeldName, Policy, Staged, StagedError};
 use lambda_library::number::Natural;
 use lambda_library::{Integer, Library};
-use lambda_reduce::{CompactionPolicy, Fuel, MachineMetrics, SessionSize};
+use lambda_reduce::{
+    CollectionPolicy, CompactionPolicy, Fuel, MachineMetrics, MachineOptions, SessionOptions,
+    SessionSize,
+};
 use lambda_syntax::blc::BitLimit;
 use lambda_term::NodeLimit;
 
@@ -103,15 +106,21 @@ pub struct RunOptions {
     /// was entered for one application or one step, a row of a constant
     /// entered for each application among them.
     pub compaction: CompactionPolicy,
+    /// When the machine of the run's session collects its heap: the whole
+    /// heap only by default, or the young objects alone in a window between
+    /// collections of the whole, which pays in products of large matrices.
+    pub collection: CollectionPolicy,
 }
 
 impl RunOptions {
-    /// No limit on a reduction but memory, values of up to 2²⁹ bits, and
-    /// the session compacted by the machine's default policy.
+    /// No limit on a reduction but memory, values of up to 2²⁹ bits, the
+    /// session compacted by the machine's default policy, and its heap
+    /// collected whole.
     pub const DEFAULT: Self = Self {
         fuel: Fuel::UNLIMITED,
         value_limit: BitLimit::DEFAULT,
         compaction: CompactionPolicy::DEFAULT,
+        collection: CollectionPolicy::DEFAULT,
     };
 }
 
@@ -320,8 +329,15 @@ impl<'l, P: Policy, F: Pass> Runner<'l, P, F> {
     ) -> Self {
         let observers = Both { first: Journal::new(options.value_limit), second: Ledger::new() };
         Self {
-            staged: Staged::with_observer(library, policy, observers, options.fuel)
-                .compacting(options.compaction),
+            staged: Staged::with_observer(library, policy, observers, options.fuel).in_session(
+                SessionOptions {
+                    machine: MachineOptions {
+                        collection: options.collection,
+                        ..MachineOptions::DEFAULT
+                    },
+                    compaction: options.compaction,
+                },
+            ),
             pass,
             tokenizer,
             failed: None,

@@ -126,7 +126,8 @@ fn main() -> ExitCode {
                   [--lengths 1,64,256] [--capture P] [--layers L,…] [--forms digits,multipliers] \
                   [--classifier-first N] [--classifier-sample N] [--rescale-sample N] \
                   [--attention-rate R] [--vector-rate R] [--parallel P] [--seed S]\n\
-                  token DIRECTORY --ids IDS [--configuration C] [--policy P]"
+                  token DIRECTORY --ids IDS [--configuration C] [--policy P] [--young OBJECTS] \
+                  [--list FILE] [--write-suggested DIRECTORY] [--write-entry N=FILE]"
             .to_owned()),
     };
     match result {

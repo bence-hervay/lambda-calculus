@@ -6,16 +6,31 @@
 //! descended into, its rows and rescalings reduced. The next token is
 //! chosen by the library's choice, reduced too. Every position's logits
 //! must be the plain integer pass's, and the token its first greatest.
+//!
+//! `--young OBJECTS` collects the young objects of the session's heap
+//! alone in a window of that many between collections of the whole heap.
+//!
+//! `--list FILE` writes every entry of the run's journal, one a line: its
+//! number, component, stage, parent and beta-steps in the run. The run
+//! suggests an entry of a row's product, of a normalisation, of a head's
+//! attention, and the largest it reduced within 10⁸ beta-steps;
+//! `--write-suggested DIRECTORY` writes the term of each, rebuilt from the
+//! journal and the model alone, in binary lambda calculus, and
+//! `--write-entry N=FILE` that of entry `N`.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
 use lambda_emulate::integer::{IntegerForward, IntegerModel};
+use lambda_emulate::run::journal::{EntryIndex, HeldTable, Journal, Sources, Unpacker};
 use lambda_emulate::run::{ComponentPolicy, IntegerChoice, RunOptions, Runner};
 use lambda_library::components::model::llama::ModelForward;
 use lambda_library::evaluation::{ComponentIdentity, Policy, Stage};
 use lambda_library::{Integer, StandardLibrary};
+use lambda_reduce::{CollectionPolicy, MachineOptions};
+use lambda_syntax::blc;
+use lambda_term::TermStore;
 
 use crate::reading::{parse_ids, read_model};
 use crate::widths::Configuration;
@@ -24,6 +39,10 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let mut ids = Vec::new();
     let mut configuration: Configuration = "smollm2-135m".parse()?;
     let mut rules = "compare,model_llama_apply=descend".to_owned();
+    let mut list = None;
+    let mut young = None;
+    let mut suggested = None;
+    let mut entries: Vec<(usize, String)> = Vec::new();
     let mut options = options.iter();
     while let Some(option) = options.next() {
         let value = options.next().ok_or_else(|| format!("`{option}` needs a value"))?;
@@ -31,6 +50,15 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
             "--ids" => ids = parse_ids(value)?,
             "--configuration" => configuration = value.parse()?,
             "--policy" => rules.clone_from(value),
+            "--list" => list = Some(value.clone()),
+            "--young" => young = Some(value.parse().map_err(|_| format!("`{value}` is no count"))?),
+            "--write-suggested" => suggested = Some(value.clone()),
+            "--write-entry" => {
+                let (entry, path) =
+                    value.split_once('=').ok_or_else(|| format!("`{value}` is not N=FILE"))?;
+                let entry = entry.parse().map_err(|_| format!("`{entry}` is no entry"))?;
+                entries.push((entry, path.to_owned()));
+            }
             _ => return Err(format!("`{option}` is not an option")),
         }
     }
@@ -51,7 +79,12 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         }
     };
     let forward = ModelForward::new(&weights);
-    let mut runner = Runner::new(&mut library, forward, None, policy, RunOptions::DEFAULT);
+    let collection = young.map_or(CollectionPolicy::DEFAULT, |young_objects| CollectionPolicy {
+        young_objects,
+        ..CollectionPolicy::DEFAULT
+    });
+    let options = RunOptions { collection, ..RunOptions::DEFAULT };
+    let mut runner = Runner::new(&mut library, forward, None, policy, options);
     let mut check = IntegerForward::new(&integer);
     let started = Instant::now();
     for (position, &token) in ids.iter().enumerate() {
@@ -118,5 +151,117 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         "ledger: {applications} applications, {reduced} reduced, {agreed} agreed with the native \
          definition, {disagreed} disagreed"
     );
+    if let Some(path) = &list {
+        write_list(&journal, path)?;
+    }
+    let held = HeldTable::llama(&weights);
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    for (what, entry) in suggestions(&journal) {
+        let cost = journal.entry(entry).cost_in_run.map_or(0, |cost| cost.beta_steps);
+        println!("suggested, {what}: entry {}, {cost} beta-steps", entry.index());
+        if let Some(directory) = &suggested {
+            let name = journal.component(journal.entry(entry).component).name;
+            let path = format!("{directory}/entry-{}-{name}.blc", entry.index());
+            write_entry(&mut unpacker, sources, entry, &path)?;
+        }
+    }
+    for (entry, path) in &entries {
+        if *entry >= journal.len() {
+            return Err(format!("the journal has no entry {entry}"));
+        }
+        write_entry(&mut unpacker, sources, EntryIndex::new(*entry), path)?;
+    }
+    Ok(())
+}
+
+/// Every entry of `journal`, one a line.
+fn write_list(journal: &Journal, path: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    let file = std::fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
+    let mut out = std::io::BufWriter::new(file);
+    let mut write = || -> std::io::Result<()> {
+        writeln!(out, "entry\tcomponent\tstage\tparent\tbeta-steps")?;
+        for (index, entry) in journal.entries().iter().enumerate() {
+            let parent =
+                entry.parent.map_or_else(|| "-".to_owned(), |parent| parent.index().to_string());
+            let cost = entry
+                .cost_in_run
+                .map_or_else(|| "-".to_owned(), |cost| cost.beta_steps.to_string());
+            let name = journal.component(entry.component).name;
+            writeln!(out, "{index}\t{name}\t{}\t{parent}\t{cost}", entry.stage)?;
+        }
+        out.flush()
+    };
+    write().map_err(|error| format!("{path}: {error}"))?;
+    println!("listed {} entries in {path}", journal.len());
+    Ok(())
+}
+
+/// A reduced entry of each kind worth watching: the one of median cost
+/// among a row's products, the normalisations and the heads' attention,
+/// and the largest reduced within 10⁸ beta-steps.
+fn suggestions(journal: &Journal) -> Vec<(&'static str, EntryIndex)> {
+    let reduced = |name: &str| {
+        let mut found: Vec<(u64, EntryIndex)> = journal
+            .entries()
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| journal.component(entry.component).name == name)
+            .filter_map(|(index, entry)| {
+                entry.cost_in_run.map(|cost| (cost.beta_steps, EntryIndex::new(index)))
+            })
+            .collect();
+        found.sort_unstable();
+        found.get(found.len() / 2).map(|&(_, entry)| entry)
+    };
+    let mut chosen = Vec::new();
+    for (what, name) in [
+        ("a row's product", "integer_matrix_row_apply"),
+        ("a normalisation", "model_llama_normalise"),
+        ("a head's attention", "model_llama_attend"),
+    ] {
+        if let Some(entry) = reduced(name) {
+            chosen.push((what, entry));
+        }
+    }
+    let largest = journal
+        .entries()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| entry.cost_in_run.map(|cost| (cost.beta_steps, index)))
+        .filter(|&(beta_steps, _)| beta_steps <= 100_000_000)
+        .max();
+    if let Some((_, index)) = largest {
+        chosen.push(("the largest within 10⁸ beta-steps", EntryIndex::new(index)));
+    }
+    chosen
+}
+
+/// The term of `entry`, rebuilt alone, written to `path` in binary lambda
+/// calculus.
+fn write_entry(
+    unpacker: &mut Unpacker,
+    sources: Sources<'_, '_>,
+    entry: EntryIndex,
+    path: &str,
+) -> Result<(), String> {
+    let mut store = TermStore::new();
+    let term = unpacker
+        .unpack(sources, entry, &mut store)
+        .map_err(|error| format!("entry {}: {error}", entry.index()))?;
+    let bits = blc::encoded_length(&store, term);
+    let limit = blc::BitLimit::DEFAULT;
+    if bits > limit.get() {
+        return Err(format!(
+            "entry {} takes {bits} bits written out, more than the {} allowed",
+            entry.index(),
+            limit.get()
+        ));
+    }
+    let file = std::fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
+    blc::write(&store, term, std::io::BufWriter::new(file))
+        .map_err(|error| format!("{path}: {error}"))?;
+    println!("wrote entry {} in {bits} bits to {path}", entry.index());
     Ok(())
 }
