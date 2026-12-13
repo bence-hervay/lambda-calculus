@@ -12,14 +12,19 @@
 //! |                     | [`tokenizer_parts`]    | the parts of the library's tokenizer, the byte-level alphabet undone |
 //! |                     | [`pipeline`]           | the library's tokenizer, a [`Pipeline`](lambda_library::components::text::pipeline::Pipeline) |
 //!
-//! The reader is built for one architecture, `LlamaForCausalLM`, and
-//! refuses what it does not compute rather than ignore it: a field of the
-//! configuration it does not know, a tensor of the checkpoint the model
-//! does not read, biases, scaled rotary positions. Hugging Face's Llama
-//! turns the halves of each head where this crate's forward pass turns
-//! adjacent pairs; [`pairing`] says how the reader reorders rows so that
-//! the two agree, and what that does to the order of addition.
+//! The reader above is built for one architecture, `LlamaForCausalLM`,
+//! and refuses what it does not compute rather than ignore it: a field of
+//! the configuration it does not know, a tensor of the checkpoint the
+//! model does not read, biases, scaled rotary positions. Hugging Face's
+//! Llama turns the halves of each head where this crate's forward pass
+//! turns adjacent pairs; [`pairing`] says how the reader reorders rows so
+//! that the two agree, and what that does to the order of addition.
+//!
+//! [`bitnet`] reads the configuration and the packed checkpoint of a
+//! `BitNetForCausalLM` with the same strictness, from the same
+//! [`Checkpoint`].
 
+pub mod bitnet;
 mod byte_level;
 mod checkpoint;
 mod config;

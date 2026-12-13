@@ -3,6 +3,7 @@
 use std::fmt;
 
 use crate::float::ForwardError;
+use crate::huggingface::bitnet::BitNetTensorsError;
 use crate::huggingface::tokenizer::TokenizerFileError;
 use crate::huggingface::{
     ConfigError, IndexError, ShardError, TensorsError, TokenizerConversionError,
@@ -51,6 +52,8 @@ pub enum Error {
     Shards(ShardError),
     /// The tensors of a checkpoint do not make the model of its configuration.
     Tensors(TensorsError),
+    /// The tensors of a checkpoint do not make the `BitNet` of its configuration.
+    BitNetTensors(BitNetTensorsError),
     /// A `tokenizer.json` is malformed or asks for what the reader does not do.
     TokenizerFile(TokenizerFileError),
     /// A described tokenizer asks for what the library's tokenizer does not do.
@@ -75,6 +78,7 @@ impl fmt::Display for Error {
             Self::Index(error) => error.fmt(formatter),
             Self::Shards(error) => error.fmt(formatter),
             Self::Tensors(error) => error.fmt(formatter),
+            Self::BitNetTensors(error) => error.fmt(formatter),
             Self::TokenizerFile(error) => error.fmt(formatter),
             Self::TokenizerConversion(error) => error.fmt(formatter),
         }
@@ -112,6 +116,7 @@ from_stage! {
     Index(IndexError),
     Shards(ShardError),
     Tensors(TensorsError),
+    BitNetTensors(BitNetTensorsError),
     TokenizerFile(TokenizerFileError),
     TokenizerConversion(TokenizerConversionError),
 }
