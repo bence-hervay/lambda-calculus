@@ -1,0 +1,77 @@
+-- Bytes made a text: every character of UTF-8 as it is, and the
+-- replacement character U+FFFD for every part that is none, as Rust's
+-- `String::from_utf8_lossy` does, and so the tokenizers of Hugging Face
+-- when they decode. A byte that starts no character is one part; so is
+-- the longest start of a character that the byte after it, or the end,
+-- cuts short, and the byte that cut it starts afresh.
+
+-- The lowest bit of a numeral below 256, and the numeral above it, handed
+-- to `k`; past the last bit, false and zero.
+_utf8_bit = λn k. n (k false binary_zero) (λr. k false r) (λr. k true r)
+
+-- The eight bits of a byte handed to `k`, `a` the lowest and `h` the
+-- highest.
+_utf8_bits = λn k. _utf8_bit n (λa n. _utf8_bit n (λb n. _utf8_bit n (λc n.
+    _utf8_bit n (λd n. _utf8_bit n (λe n. _utf8_bit n (λf n.
+    _utf8_bit n (λg n. _utf8_bit n (λh n. k a b c d e f g h))))))))
+
+-- Whether a byte goes on a character, 0x80 to 0xBF; and the narrower
+-- ranges that the byte after some first bytes keeps to: 0xA0 to 0xBF
+-- after 0xE0, 0x80 to 0x9F after 0xED, 0x90 to 0xBF after 0xF0, and 0x80
+-- to 0x8F after 0xF4.
+_utf8_continues   = λn. _utf8_bits n (λa b c d e f g h. h (g false true) false)
+_utf8_upper       = λn. _utf8_bits n (λa b c d e f g h. h (g false f) false)
+_utf8_lower       = λn. _utf8_bits n (λa b c d e f g h. h (g false (f false true)) false)
+_utf8_past_lowest = λn. _utf8_bits n (λa b c d e f g h. h (g false (f true e)) false)
+_utf8_lowest      = λn. _utf8_bits n (λa b c d e f g h. h (g false (f false (e false true))) false)
+
+-- The tests of the bytes a character still needs after its first.
+_utf8_one      = cons _utf8_continues nil
+_utf8_two      = cons _utf8_continues _utf8_one
+_utf8_three    = cons _utf8_continues _utf8_two
+_utf8_after_e0 = cons _utf8_upper _utf8_one
+_utf8_after_ed = cons _utf8_lower _utf8_one
+_utf8_after_f0 = cons _utf8_past_lowest _utf8_two
+_utf8_after_f4 = cons _utf8_lowest _utf8_two
+
+-- What a byte is to UTF-8: a character alone (below 0x80), the first of a
+-- character, handed the tests of the bytes it needs after it, or a byte
+-- that starts no character (a byte that goes on one, 0xC0, 0xC1 and 0xF5
+-- to 0xFF).
+_utf8_kind = λn single first broken. _utf8_bits n (λa b c d e f g h.
+    h (g (f (e (d broken
+                  (c (b broken (a broken (first _utf8_after_f4)))
+                     (b (first _utf8_three) (a (first _utf8_three) (first _utf8_after_f0)))))
+               (d (c (b (first _utf8_two) (a (first _utf8_after_ed) (first _utf8_two)))
+                     (first _utf8_two))
+                  (c (first _utf8_two) (b (first _utf8_two) (a (first _utf8_two) (first _utf8_after_e0))))))
+            (e (first _utf8_one) (d (first _utf8_one) (c (first _utf8_one) (b (first _utf8_one) broken)))))
+         broken)
+      single)
+
+-- The bytes of U+FFFD, 0xEF 0xBF 0xBD, before `rest`.
+_utf8_one_bit     = binary_double_plus_one
+_utf8_zero_bit    = λn e z o. z n
+_utf8_replacement = λrest.
+    cons (_utf8_one_bit (_utf8_one_bit (_utf8_one_bit (_utf8_one_bit (_utf8_zero_bit
+        (_utf8_one_bit (_utf8_one_bit (_utf8_one_bit binary_zero))))))))
+    (cons (_utf8_one_bit (_utf8_one_bit (_utf8_one_bit (_utf8_one_bit (_utf8_one_bit
+        (_utf8_one_bit (_utf8_zero_bit (_utf8_one_bit binary_zero))))))))
+    (cons (_utf8_one_bit (_utf8_zero_bit (_utf8_one_bit (_utf8_one_bit (_utf8_one_bit
+        (_utf8_one_bit (_utf8_zero_bit (_utf8_one_bit binary_zero))))))))
+    rest))
+
+-- A character begun: `tests` are those of the bytes it still needs, and
+-- `begun` puts the bytes it has before a list. Whole, its bytes come out
+-- before the rest `repair` makes; cut short by a byte or by the end, U+FFFD
+-- comes out instead, and the byte that cut it is read again.
+_utf8_finish = λrepair. fix (λself tests begun bytes. tests (begun (repair bytes))
+    (λtest later. bytes (_utf8_replacement nil) (λbyte rest.
+        test byte (self later (λtail. begun (cons byte tail)) rest)
+            (_utf8_replacement (repair bytes)))))
+
+-- The bytes of the text that `bytes` make.
+utf8_repair = fix (λself bytes. bytes nil (λbyte rest. _utf8_kind byte
+    (cons byte (self rest))
+    (λtests. _utf8_finish self tests (λtail. cons byte tail) rest)
+    (_utf8_replacement (self rest))))

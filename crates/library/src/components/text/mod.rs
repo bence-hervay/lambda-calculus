@@ -8,11 +8,13 @@
 //! [`split`] cuts text into the pieces a released tokenizer encodes one by
 //! one: its special tokens, then pieces by the classes of characters.
 //! [`pipeline`] puts the two together as a released byte-level BPE
-//! tokenizer does, from text to tokens and back.
+//! tokenizer does, from text to tokens and back. [`utf8`] makes the bytes
+//! that tokens decode to a text, as a decoder does at the end.
 
 pub mod pipeline;
 pub mod split;
 pub mod token;
+pub mod utf8;
 
 crate::component_family! {
     /// The groups of the text family.
@@ -23,5 +25,7 @@ crate::component_family! {
         split: split::Splits,
         /// A whole tokenizer, from text to tokens and back.
         pipeline: pipeline::Pipelines,
+        /// Bytes made a text, every part that is no UTF-8 replaced.
+        utf8: utf8::Utf8s,
     }
 }
