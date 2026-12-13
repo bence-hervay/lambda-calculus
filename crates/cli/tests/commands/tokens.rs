@@ -5,7 +5,7 @@ use lambda_cli::ExitStatus;
 use lambda_library::components::text::token::{
     Entry, Rank, Shortcut, Start, file, specification, vocabulary_term,
 };
-use lambda_library::cost::NodeLimit;
+use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::typed::{Byte, List, Token, Typed};
 use lambda_library::{Library, StandardLibrary, TokenId, Vocabulary};
 use lambda_reduce::{Fuel, MachineMetrics};
@@ -55,7 +55,7 @@ fn line(tokens: &[TokenId]) -> String {
 fn machine_metrics(vocabulary: &Vocabulary, bytes: &[u8]) -> [MachineMetrics; 2] {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let vocabulary = std::rc::Rc::new(vocabulary.clone());
-    let tokenizer = vocabulary_term(&vocabulary, library.store_mut(), NodeLimit::DEFAULT).unwrap();
+    let tokenizer = vocabulary_term(&vocabulary, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
     let tokens = specification::encode(&vocabulary, bytes);
     let store = library.store_mut();
     let encode = components.text.token.encode().apply(&tokenizer, store);
@@ -178,7 +178,7 @@ fn the_term_of_the_vocabulary_is_the_library_s() {
     let written = output(&["tokens", "term", &path, "--to", "blc"]);
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let vocabulary = std::rc::Rc::new(characters());
-    let tokenizer = vocabulary_term(&vocabulary, library.store_mut(), NodeLimit::DEFAULT).unwrap();
+    let tokenizer = vocabulary_term(&vocabulary, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
     assert_eq!(written, blc_line(&library, tokenizer.term().term()));
     // Definitions of the library occur in it, such as the booleans, and
     // linked they are bound once around it. Its tries go on for ever, so it

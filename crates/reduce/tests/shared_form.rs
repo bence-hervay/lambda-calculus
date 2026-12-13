@@ -28,11 +28,11 @@ use campaign::{Family, Recipe, configuration};
 use lambda_corpus::{Expectation, Origin, SUITES};
 use lambda_reduce::machine::MachineError;
 use lambda_reduce::{
-    Contractor, Fuel, Machine, MachineOptions, NodeLimit, Outcome, ReadBackLimit, Reducer,
-    SharedForm, Stepper, Strategy, TooManyNodes,
+    Contractor, Fuel, Machine, MachineOptions, Outcome, ReadBackLimit, Reducer, SharedForm,
+    Stepper, Strategy, TooManyNodes,
 };
 use lambda_term::analysis::measure;
-use lambda_term::{TermId, TermStore};
+use lambda_term::{NodeLimit, TermId, TermStore};
 use proptest::prelude::*;
 use support::machines::MACHINE_OPTIONS;
 

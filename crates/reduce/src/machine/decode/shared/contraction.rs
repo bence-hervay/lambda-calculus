@@ -14,12 +14,12 @@
 //! what it built, so that it can count the nodes before building them.
 
 use lambda_term::operations::ScratchMap;
-use lambda_term::{Node, TermId, TermStore};
+use lambda_term::{Node, NodeLimit, TermId, TermStore};
 
 use super::SharedForm;
 use super::bindings::Step;
 use super::sink::{Build, Count, Sink};
-use crate::machine::node_limit::{NodeLimit, TooManyNodes};
+use crate::machine::node_limit::TooManyNodes;
 
 /// A stretch of the skeleton between bindings that are definitions of
 /// their own: its binders, in order.

@@ -2,8 +2,8 @@
 //! what happens at each of its limits.
 
 use lambda_reduce::{CollectionPolicy, MachineOptions, StepperMetrics};
-use lambda_term::TermId;
 use lambda_term::analysis::measure as measure_term;
+use lambda_term::{NodeLimit, TermId};
 
 use super::*;
 
@@ -171,10 +171,8 @@ fn the_defaults_let_the_machine_go_much_further_than_the_stepper() {
     assert_eq!(MeasureOptions::DEFAULT.machine, MachineOptions::DEFAULT);
     assert_eq!(MeasureOptions::MACHINE_ONLY.normal_order, NormalOrder::Skipped);
     assert!(DEFAULT_FUEL.get() >= 100 * fuel.get());
-    assert_eq!(nodes, NodeLimit::DEFAULT);
-    assert_eq!(NodeLimit::default().get(), 500_000);
-    assert_eq!(NodeLimit::nodes(7).get(), 7);
-    assert!(NodeLimit::UNLIMITED > NodeLimit::DEFAULT);
+    assert_eq!(nodes, DEFAULT_NODE_LIMIT);
+    assert_eq!(DEFAULT_NODE_LIMIT.get(), 500_000);
 }
 
 #[test]

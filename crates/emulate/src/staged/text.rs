@@ -6,11 +6,10 @@ use std::rc::Rc;
 
 use lambda_library::components::text::token::specification::DecodeError;
 use lambda_library::components::text::token::{Entry, TooManyNodes, Vocabulary, vocabulary_term};
-use lambda_library::cost::NodeLimit;
 use lambda_library::{
     Byte, Components, Function, Function2, Library, List, Specified, Token, Tokenizer, Typed,
 };
-use lambda_term::{TermId, TermStore};
+use lambda_term::{NodeLimit, TermId, TermStore};
 
 use super::error::StagedError;
 use super::recipe::{Part, Recipe};

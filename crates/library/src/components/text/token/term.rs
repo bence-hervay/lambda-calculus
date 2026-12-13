@@ -4,11 +4,10 @@ use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
-use lambda_term::TermStore;
+use lambda_term::{NodeLimit, TermStore};
 
 use super::specification::{merge, start};
 use super::{Entry, Shortcut, Start, TokenId, Vocabulary};
-use crate::cost::NodeLimit;
 use crate::encoding::build::{Count, DataBuilder, Nodes};
 use crate::reference::Specified;
 use crate::typed::{Tokenizer, Typed};
@@ -89,7 +88,7 @@ pub fn vocabulary_term(
     limit: NodeLimit,
 ) -> Result<Specified<Tokenizer>, TooManyNodes> {
     let nodes = vocabulary.term_nodes();
-    if nodes > limit.get() {
+    if !limit.allows(nodes as u64) {
         return Err(TooManyNodes { nodes, limit });
     }
     let term = build(vocabulary, store);

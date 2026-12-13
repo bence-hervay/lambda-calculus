@@ -9,7 +9,7 @@ use lambda_term::TermId;
 
 use super::Samples;
 use super::table::{LengthLimit, SamplingTable, TableOptions};
-use crate::cost::NodeLimit;
+use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::cost::law::{Growth, Input, Pattern, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
@@ -38,7 +38,7 @@ const SIZE_ONLY: [Pattern; 1] = [Pattern::Ones];
 fn table(library: &mut Library) -> TermId {
     let table = SamplingTable::exponential(TableOptions::DEFAULT, LengthLimit::DEFAULT)
         .expect("the table at the temperature 1 is short");
-    table.term(library.store_mut(), NodeLimit::DEFAULT).expect("its term is small").term().term()
+    table.term(library.store_mut(), DEFAULT_NODE_LIMIT).expect("its term is small").term().term()
 }
 
 /// The list of `logits`.

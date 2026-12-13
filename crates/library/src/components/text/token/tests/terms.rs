@@ -4,14 +4,14 @@
 use std::rc::Rc;
 
 use lambda_reduce::Fuel;
-use lambda_term::TermStore;
+use lambda_term::{NodeLimit, TermStore};
 
 use super::super::checks::{bytes_vocabulary, characters_vocabulary};
 use super::super::{Shortcut, TooManyNodes, Vocabulary, specification, vocabulary_term};
 use super::samples;
 use super::trainer::{PARAGRAPHS, train_on_bytes, train_on_characters};
 use crate::StandardLibrary;
-use crate::cost::NodeLimit;
+use crate::cost::DEFAULT_NODE_LIMIT;
 
 /// Enough for a sample of 64 bytes, and for the paragraphs, on every
 /// vocabulary here.
@@ -36,12 +36,12 @@ fn the_count_of_nodes_bounds_the_nodes_the_term_adds() {
     for vocabulary in vocabularies {
         let mut store = TermStore::new();
         let nodes = vocabulary.term_nodes();
-        vocabulary_term(&vocabulary, &mut store, NodeLimit::nodes(nodes)).unwrap();
+        vocabulary_term(&vocabulary, &mut store, NodeLimit::nodes(nodes as u64)).unwrap();
         assert!(store.len() <= nodes, "{} nodes added, {nodes} counted", store.len());
         // Most of what the count counts is made once.
         assert!(store.len() * 3 > nodes * 2, "{} nodes added, {nodes} counted", store.len());
         let before = store.len();
-        vocabulary_term(&vocabulary, &mut store, NodeLimit::nodes(nodes)).unwrap();
+        vocabulary_term(&vocabulary, &mut store, NodeLimit::nodes(nodes as u64)).unwrap();
         assert_eq!(store.len(), before, "a second term of the same vocabulary is the first");
     }
 }
@@ -51,7 +51,7 @@ fn a_vocabulary_whose_term_passes_the_limit_makes_nothing() {
     let vocabulary = Rc::new(characters_vocabulary());
     let nodes = vocabulary.term_nodes();
     let mut store = TermStore::new();
-    let limit = NodeLimit::nodes(nodes - 1);
+    let limit = NodeLimit::nodes(nodes as u64 - 1);
     let error = vocabulary_term(&vocabulary, &mut store, limit).err();
     assert_eq!(error, Some(TooManyNodes { nodes, limit }));
     assert!(store.is_empty());
@@ -71,7 +71,7 @@ fn the_terms_encode_and_decode_as_the_specification_does_with_trained_vocabulari
     let inputs = samples();
     for vocabulary in trained() {
         let tokenizer =
-            vocabulary_term(&vocabulary, library.store_mut(), NodeLimit::DEFAULT).unwrap();
+            vocabulary_term(&vocabulary, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
         let encode = tokens.encode().apply(&tokenizer, library.store_mut());
         let decode = tokens.decode().apply(&tokenizer, library.store_mut());
         // Every word, a few paragraphs, and one in five of the pieces and
@@ -93,7 +93,7 @@ fn the_stages_are_the_specification_s_stages_with_trained_vocabularies() {
     let inputs = samples();
     for vocabulary in trained() {
         let tokenizer =
-            vocabulary_term(&vocabulary, library.store_mut(), NodeLimit::DEFAULT).unwrap();
+            vocabulary_term(&vocabulary, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
         let start = tokens.start().apply(&tokenizer, library.store_mut());
         let merge = tokens.merge().apply(&tokenizer, library.store_mut());
         for input in inputs.iter().skip(2).step_by(7) {

@@ -2,10 +2,11 @@
 //! terms.
 
 use lambda_reduce::Fuel;
+use lambda_term::NodeLimit;
 
 use super::*;
 use crate::StandardLibrary;
-use crate::cost::NodeLimit;
+use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::library::Library;
 use crate::reference::Specified;
 
@@ -44,7 +45,7 @@ fn drawn_as_term(
     state: u64,
 ) -> Drawn {
     let store = library.store_mut();
-    let term = table.term(store, NodeLimit::DEFAULT).unwrap();
+    let term = table.term(store, DEFAULT_NODE_LIMIT).unwrap();
     let drawn = samples
         .logits()
         .apply(&term, store)
@@ -122,10 +123,11 @@ fn the_count_of_nodes_bounds_the_nodes_the_term_of_a_table_adds() {
     for table in [table(1.0), table(0.25), SamplingTable::new(Vec::new())] {
         let mut store = lambda_term::TermStore::new();
         let nodes = table.term_nodes();
-        table.term(&mut store, NodeLimit::nodes(nodes)).unwrap();
+        table.term(&mut store, NodeLimit::nodes(nodes as u64)).unwrap();
         assert!(store.len() <= nodes, "{} against {nodes}", store.len());
-        let refused = table.term(&mut store, NodeLimit::nodes(nodes - 1)).err().unwrap();
-        assert_eq!(refused, TableTooLarge { nodes, limit: NodeLimit::nodes(nodes - 1) });
+        let limit = NodeLimit::nodes(nodes as u64 - 1);
+        let refused = table.term(&mut store, limit).err().unwrap();
+        assert_eq!(refused, TableTooLarge { nodes, limit });
         assert_eq!(
             refused.to_string(),
             format!(
@@ -201,7 +203,7 @@ fn a_specified_table_reads_as_its_entries() {
     let (tries, pairs) = (components.data.trie, components.data.pair);
     let table = SamplingTable::new(vec![9, 4, 0, 2]);
     let store = library.store_mut();
-    let term = table.term(store, NodeLimit::DEFAULT).unwrap();
+    let term = table.term(store, DEFAULT_NODE_LIMIT).unwrap();
     let length = pairs.first().apply(&term, store);
     assert_eq!(library.evaluate(length.term(), FUEL), Ok(Natural::from(4_u64)));
     let store = library.store_mut();

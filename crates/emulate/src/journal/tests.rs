@@ -4,11 +4,11 @@
 
 use std::rc::Rc;
 
-use lambda_library::cost::NodeLimit;
+use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::{Library, Natural, SelectionRule, StandardLibrary};
 use lambda_reduce::{Fuel, MachineOptions, ReadBackLimit};
 use lambda_syntax::blc;
-use lambda_term::{TermStore, term_digest};
+use lambda_term::{NodeLimit, TermStore, term_digest};
 
 use super::*;
 use crate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
@@ -275,7 +275,7 @@ fn unpacking_fails_where_the_journal_cannot_be_followed() {
 fn the_steps_of_text_read_the_vocabulary_by_reference() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let vocabulary = Rc::new(llama2c::vocabulary(&pieces(&TEXTS)).expect("a vocabulary"));
-    let steps = TokenSteps::new(&vocabulary, library.store_mut(), &components, NodeLimit::DEFAULT)
+    let steps = TokenSteps::new(&vocabulary, library.store_mut(), &components, DEFAULT_NODE_LIMIT)
         .expect("a small vocabulary");
     let mut runner = runner(Policy::Native);
     let tokens =
@@ -331,7 +331,7 @@ fn the_chain_of_a_run_reduces_to_the_results_of_all_its_steps() {
     let nothing: [&dyn WeightSource; 0] = [];
     let mut unpacker = Unpacker::new(journal.machine());
     let mut chain =
-        unpacker.chain(&journal, &library, &nothing, NodeLimit::DEFAULT).expect("a chain");
+        unpacker.chain(&journal, &library, &nothing, DEFAULT_NODE_LIMIT).expect("a chain");
     assert_eq!((chain.bindings.len(), chain.finished), (journal.len(), 0));
     let nodes = unpacker.chain_nodes(&journal, &library, &nothing).expect("measured");
     assert!(chain.store.len() as u64 <= nodes, "{} nodes, at most {nodes} said", chain.store.len());
@@ -374,12 +374,12 @@ fn the_chain_at_any_beta_step_reduces_to_the_same_results() {
     let costs: Vec<u64> =
         journal.entries().iter().map(|entry| entry.cost.expect("reduced").beta_steps).collect();
     let total: u64 = costs.iter().sum();
-    let start = unpacker.chain(&journal, &library, &nothing, NodeLimit::DEFAULT).expect("a chain");
+    let start = unpacker.chain(&journal, &library, &nothing, DEFAULT_NODE_LIMIT).expect("a chain");
     let start = term_digest(&start.store, start.term);
     let first = costs[0];
     for beta_steps in [0, 1, first / 2, first, first + 1, total / 2, total - 1, total, total + 5] {
         let mut chain = unpacker
-            .chain_at(&journal, &library, &nothing, NodeLimit::DEFAULT, beta_steps)
+            .chain_at(&journal, &library, &nothing, DEFAULT_NODE_LIMIT, beta_steps)
             .expect("a chain");
         let finished = costs
             .iter()

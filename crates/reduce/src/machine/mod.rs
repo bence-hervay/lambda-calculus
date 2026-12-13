@@ -94,7 +94,7 @@ mod tests;
 
 use std::fmt;
 
-use lambda_term::{Depth, Index, StoreId, TermId, TermStore};
+use lambda_term::{Depth, Index, NodeLimit, StoreId, TermId, TermStore};
 
 use self::capacity::Capacity;
 use self::code::{Code, CodeId, Compiler, FreeVariableTable, GlobalId, Program};
@@ -105,7 +105,7 @@ pub use self::error::MachineError;
 use self::frame::Frame;
 use self::heap::{Environment, Heap, Spine, ThunkId, Value};
 pub use self::metrics::MachineMetrics;
-pub use self::node_limit::{NodeLimit, TooManyNodes};
+pub use self::node_limit::{DEFAULT_NODE_LIMIT, TooManyNodes};
 pub use self::options::{CollectionPolicy, MachineOptions};
 pub use self::read_back_limit::ReadBackLimit;
 use self::reindex::Reindexer;

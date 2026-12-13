@@ -8,41 +8,9 @@ use lambda_reduce::{
 };
 use lambda_syntax::{TextLimit, named};
 use lambda_term::analysis::{Measurements, measure as measure_term};
-use lambda_term::{TermId, TermStore};
+use lambda_term::{NodeLimit, TermId, TermStore};
 
 use crate::library::{NormalizeError, run_machine};
-
-/// A limit on the number of nodes an operation may add to a store.
-///
-/// Shaped like [`Fuel`]: a small value that says exactly what it bounds.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct NodeLimit(usize);
-
-impl NodeLimit {
-    /// Half a million nodes.
-    pub const DEFAULT: Self = Self(500_000);
-
-    /// No limit but memory.
-    pub const UNLIMITED: Self = Self(usize::MAX);
-
-    /// A limit of `nodes` nodes.
-    #[must_use]
-    pub const fn nodes(nodes: usize) -> Self {
-        Self(nodes)
-    }
-
-    /// The number of nodes.
-    #[must_use]
-    pub const fn get(self) -> usize {
-        self.0
-    }
-}
-
-impl Default for NodeLimit {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
 
 /// Whether a measurement also reduces the term in normal order, and how far
 /// that may go.
@@ -68,7 +36,7 @@ pub enum NormalOrder {
 
 impl NormalOrder {
     /// Twenty thousand beta-steps and half a million nodes.
-    pub const DEFAULT: Self = Self::Within { fuel: Fuel::steps(20_000), nodes: NodeLimit::DEFAULT };
+    pub const DEFAULT: Self = Self::Within { fuel: Fuel::steps(20_000), nodes: DEFAULT_NODE_LIMIT };
 }
 
 impl Default for NormalOrder {
@@ -168,6 +136,11 @@ pub struct Measurement {
 /// The fuel a measurement gives the machine where nothing else is asked
 /// for: ten million beta-steps.
 pub const DEFAULT_FUEL: Fuel = Fuel::steps(10_000_000);
+
+/// The nodes an operation of this crate may add to a store where nothing
+/// else is asked for: half a million. The normal-order measurement, and the
+/// terms of a vocabulary and of a sampling table, are bounded by it.
+pub const DEFAULT_NODE_LIMIT: NodeLimit = NodeLimit::nodes(500_000);
 
 /// Why a term could not be measured.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -275,7 +248,7 @@ fn step_in_normal_order(
         if metrics.beta_steps == fuel.get() {
             return Ok((None, NormalOrderCost::OutOfFuel { fuel }));
         }
-        if nodes_created > nodes.get() {
+        if !nodes.allows(metrics.nodes_created) {
             return Ok((None, NormalOrderCost::TooLarge { limit: nodes }));
         }
         let step = stepper

@@ -4,12 +4,11 @@
 
 use lambda_library::components::control::random::MinimalStandard;
 use lambda_library::components::control::sample::{SamplingTable, TableTooLarge};
-use lambda_library::cost::NodeLimit;
 use lambda_library::{
     Binary, Components, Function, Function3, Integer, Library, List, Natural, Pair, Signed, Trie,
     Typed,
 };
-use lambda_term::{TermId, TermStore};
+use lambda_term::{NodeLimit, TermId, TermStore};
 
 use super::error::StagedError;
 use super::report::Work;
@@ -75,7 +74,7 @@ impl SampleSteps {
             },
             Sampling::Drawn(table) => {
                 let nodes = table.term_nodes();
-                if nodes > limit.get() {
+                if !limit.allows(nodes as u64) {
                     return Err(TableTooLarge { nodes, limit });
                 }
                 Choice::Drawn { table, sample: components.control.sample.logits().term(), limit }

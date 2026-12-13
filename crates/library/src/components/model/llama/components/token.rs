@@ -1,9 +1,8 @@
 //! The next token drawn at random, by the control family's sampler.
 
-use lambda_term::TermStore;
+use lambda_term::{NodeLimit, TermStore};
 
 use crate::components::control::sample::{SamplingTable, TableTooLarge};
-use crate::cost::NodeLimit;
 use crate::evaluation::{Built, Component, Evaluator, Held, HeldName, HeldTerm, Passed};
 use crate::number::Natural;
 use crate::typed::number::Binary;

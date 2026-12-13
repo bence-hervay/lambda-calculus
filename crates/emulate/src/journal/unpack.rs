@@ -5,9 +5,8 @@ use std::collections::HashMap;
 use std::fmt;
 
 use lambda_library::Library;
-use lambda_library::cost::NodeLimit;
 use lambda_reduce::{Fuel, MachineError, MachineOptions, Normalizer, Outcome, ReadBackLimit};
-use lambda_term::{Digester, Importer, TermDigest, TermId, TermStore};
+use lambda_term::{Digester, Importer, NodeLimit, TermDigest, TermId, TermStore};
 
 use super::Journal;
 use super::entry::{Application, Cost, EntryIndex};

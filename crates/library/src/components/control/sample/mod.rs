@@ -37,7 +37,7 @@
 //!
 //! ```
 //! use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
-//! use lambda_library::cost::NodeLimit;
+//! use lambda_library::cost::DEFAULT_NODE_LIMIT;
 //! use lambda_library::reference::Specified;
 //! use lambda_library::{Integer, Natural, StandardLibrary};
 //! use lambda_reduce::Fuel;
@@ -48,7 +48,7 @@
 //! let state = Natural::from(42_u64);
 //! let expected = table.draw(&logits, state.clone());
 //! let store = library.store_mut();
-//! let term = table.term(store, NodeLimit::DEFAULT)?;
+//! let term = table.term(store, DEFAULT_NODE_LIMIT)?;
 //! let drawn = components.control.sample.logits().apply(&term, store).apply_to(logits, store)
 //!     .apply_to(state, store);
 //! let (index, after) = library.evaluate(drawn.term(), Fuel::DEFAULT)?;

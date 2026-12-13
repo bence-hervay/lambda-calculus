@@ -8,11 +8,10 @@
 use std::rc::Rc;
 
 use lambda_reduce::MachineOptions;
-use lambda_term::TermId;
+use lambda_term::{NodeLimit, TermId};
 
 use super::checks::characters_vocabulary;
 use super::{Entry, Rank, Shortcut, Start, TokenId, Tokens, Vocabulary, vocabulary_term};
-use crate::cost::NodeLimit;
 use crate::cost::law::{Growth, Input, Pattern, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
@@ -76,7 +75,7 @@ const WIDTHS: std::ops::RangeInclusive<u64> = 8..=13;
 /// The term of `vocabulary` in the library's store.
 fn tokenizer(library: &mut Library, vocabulary: Vocabulary) -> TermId {
     let nodes = vocabulary.term_nodes();
-    vocabulary_term(&Rc::new(vocabulary), library.store_mut(), NodeLimit::nodes(nodes))
+    vocabulary_term(&Rc::new(vocabulary), library.store_mut(), NodeLimit::nodes(nodes as u64))
         .expect("the limit is the count")
         .term()
         .term()

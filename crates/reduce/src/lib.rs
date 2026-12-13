@@ -30,8 +30,8 @@ pub mod stepper;
 pub use error::Error;
 pub use fuel::Fuel;
 pub use machine::{
-    BindingKind, Bindings, CollectionPolicy, Contractor, Machine, MachineError, MachineMetrics,
-    MachineOptions, NodeLimit, Normalizer, ReadBackLimit, Reduct, SharedForm, TooManyNodes,
+    BindingKind, Bindings, CollectionPolicy, Contractor, DEFAULT_NODE_LIMIT, Machine, MachineError,
+    MachineMetrics, MachineOptions, Normalizer, ReadBackLimit, Reduct, SharedForm, TooManyNodes,
     normalize, normalize_with, shared_form_after, shared_form_after_with,
 };
 pub use reduction::{BetaSteps, Outcome, Reducer, Reduction};

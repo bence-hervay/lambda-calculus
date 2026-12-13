@@ -92,7 +92,7 @@
 //! use lambda_library::components::text::token::{
 //!     Entry, Rank, Shortcut, Start, TokenId, Vocabulary, vocabulary_term,
 //! };
-//! use lambda_library::cost::NodeLimit;
+//! use lambda_library::cost::DEFAULT_NODE_LIMIT;
 //! use lambda_library::StandardLibrary;
 //! use lambda_reduce::Fuel;
 //!
@@ -104,7 +104,7 @@
 //! let vocabulary = Rc::new(Vocabulary::new(entries, Start::Bytes, Shortcut::Never)?);
 //!
 //! let StandardLibrary { mut library, components } = StandardLibrary::new();
-//! let tokenizer = vocabulary_term(&vocabulary, library.store_mut(), NodeLimit::DEFAULT)?;
+//! let tokenizer = vocabulary_term(&vocabulary, library.store_mut(), DEFAULT_NODE_LIMIT)?;
 //! let encoded = components.text.token.encode().apply(&tokenizer, library.store_mut());
 //! let tokens = encoded.apply_to(b"cab".to_vec(), library.store_mut());
 //! assert_eq!(tokens.reference(), Ok(&vec![TokenId::new(99), TokenId::new(256)]));

@@ -21,7 +21,7 @@ mod contraction;
 mod layout;
 mod sink;
 
-use lambda_term::{Depth, TermId, TermStore};
+use lambda_term::{Depth, NodeLimit, TermId, TermStore};
 
 use self::analysis::Analysis;
 pub use self::bindings::{BindingKind, Bindings};
@@ -32,7 +32,7 @@ use self::sink::{Build, Count};
 use crate::machine::Machine;
 use crate::machine::error::MachineError;
 use crate::machine::heap::HeapMark;
-use crate::machine::node_limit::{NodeLimit, TooManyNodes};
+use crate::machine::node_limit::TooManyNodes;
 
 /// The machine's state written as a term with its sharing kept: a term
 /// that reduces to the [reduct](crate::Reduct) of the same state by

@@ -5,7 +5,6 @@ use std::fmt;
 use std::rc::Rc;
 
 use lambda_library::components::text::token::vocabulary_term;
-use lambda_library::cost::NodeLimit;
 use lambda_library::reference::Specified;
 use lambda_library::typed::{Byte, List, Token, Typed};
 use lambda_library::{
@@ -13,6 +12,7 @@ use lambda_library::{
     TokenId, Tokenizer, Tokens, Vocabulary,
 };
 use lambda_reduce::{Fuel, MachineMetrics};
+use lambda_term::NodeLimit;
 
 use super::TokensError;
 use crate::error::Error;
@@ -79,7 +79,7 @@ impl Terms {
     /// Fails if the term would take more.
     pub fn new(vocabulary: &Rc<Vocabulary>, nodes: Limit) -> Result<Self, TokensError> {
         let StandardLibrary { mut library, components } = StandardLibrary::new();
-        let limit = NodeLimit::nodes(usize::try_from(nodes.get()).unwrap_or(usize::MAX));
+        let limit = NodeLimit::nodes(nodes.get());
         let tokenizer = vocabulary_term(vocabulary, library.store_mut(), limit)
             .map_err(TokensError::TooManyNodes)?;
         Ok(Self { library, tokens: components.text.token, tokenizer })

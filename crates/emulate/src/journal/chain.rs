@@ -6,9 +6,8 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry as Slot;
 
 use lambda_library::Library;
-use lambda_library::cost::NodeLimit;
 use lambda_reduce::{Fuel, Outcome, ReadBackLimit};
-use lambda_term::{Index, TermId, TermStore};
+use lambda_term::{Index, NodeLimit, TermId, TermStore};
 
 use super::Journal;
 use super::entry::{Application, EntryIndex};
@@ -145,7 +144,7 @@ impl Unpacker {
         beta_steps: u64,
     ) -> Result<Chain, UnpackError> {
         let nodes = self.chain_nodes(journal, library, weights)?;
-        if nodes > limit.get() as u64 {
+        if !limit.allows(nodes) {
             return Err(UnpackError::ChainTooLarge { nodes, limit });
         }
         let (bindings, places) = bindings(journal);

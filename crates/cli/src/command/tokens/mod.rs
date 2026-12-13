@@ -25,7 +25,7 @@ use std::rc::Rc;
 
 use clap::{Args, Subcommand};
 use lambda_library::components::text::token::file;
-use lambda_library::cost::NodeLimit;
+use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::{TokenId, Vocabulary};
 use lambda_reduce::Fuel;
 
@@ -119,7 +119,7 @@ pub struct VocabularyArguments {
     #[arg(
         long,
         value_name = "NODES",
-        default_value_t = Limit::of(u64::try_from(NodeLimit::DEFAULT.get()).unwrap_or(u64::MAX)),
+        default_value_t = Limit::of(DEFAULT_NODE_LIMIT.get()),
         help_heading = "Limits"
     )]
     pub nodes: Limit,

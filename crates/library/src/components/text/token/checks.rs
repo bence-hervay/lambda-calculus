@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use super::{Entry, Rank, Shortcut, Start, TokenId, Vocabulary, specification, vocabulary_term};
-use crate::cost::NodeLimit;
+use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::library::Library;
 use crate::reference::{Specified, Supply};
 use crate::typed::{Byte, List, Token, Tokenizer};
@@ -146,7 +146,7 @@ fn vocabularies() -> [Rc<Vocabulary>; 3] {
 
 /// The term of `vocabulary` in the library's store.
 fn tokenizer(vocabulary: &Rc<Vocabulary>, library: &mut Library) -> Specified<Tokenizer> {
-    vocabulary_term(vocabulary, library.store_mut(), NodeLimit::DEFAULT)
+    vocabulary_term(vocabulary, library.store_mut(), DEFAULT_NODE_LIMIT)
         .expect("a small vocabulary is far below the limit")
 }
 

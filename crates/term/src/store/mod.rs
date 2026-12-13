@@ -5,6 +5,7 @@ mod identity;
 mod import;
 mod metadata;
 mod node;
+mod node_limit;
 
 use std::fmt;
 use std::hash::BuildHasher;
@@ -19,6 +20,7 @@ pub use self::import::{ImportMetrics, Importer};
 use self::metadata::Metadata;
 pub use self::node::Node;
 use self::node::PackedNode;
+pub use self::node_limit::NodeLimit;
 use crate::binding::{Depth, Index};
 
 /// An append-only arena of lambda terms with maximal sharing.

@@ -11,6 +11,8 @@
 //! * [`TermStore::import`] copies a term from one store into another, and
 //!   an [`Importer`] does so for many terms, each costing only the
 //!   subterms it has not copied before.
+//! * [`NodeLimit`] bounds how many nodes an operation may add to a store,
+//!   for every crate whose operations build terms.
 //! * [`TermTree`] is the plain textbook tree. It exists for specifications,
 //!   tests and small examples, never for the hot path.
 //! * [`TermTable`] and [`TermSet`] hold facts about the terms of a store by
@@ -38,6 +40,6 @@ pub mod tree;
 
 pub use binding::{Depth, Index, Level};
 pub use digest::{Digester, TermDigest, term_digest};
-pub use store::{ImportMetrics, Importer, Node, StoreId, TermId, TermStore};
+pub use store::{ImportMetrics, Importer, Node, NodeLimit, StoreId, TermId, TermStore};
 pub use table::{TermSet, TermTable};
 pub use tree::TermTree;

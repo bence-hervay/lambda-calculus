@@ -3,11 +3,10 @@
 mod markdown;
 
 use lambda_reduce::Fuel;
+use lambda_term::NodeLimit;
 
 pub use self::markdown::{CostColumns, CostMarkdown};
-use super::measure::{
-    CostError, MeasureOptions, Measurement, NodeLimit, NormalOrder, measure_with,
-};
+use super::measure::{CostError, MeasureOptions, Measurement, NormalOrder, measure_with};
 use super::workload::{Numerals, Operation};
 use crate::components::Components;
 use crate::library::Library;

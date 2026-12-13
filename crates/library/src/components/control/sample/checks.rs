@@ -4,7 +4,7 @@
 
 use super::table::{LengthLimit, SamplingTable, TableOptions};
 use crate::components::control::random::{MinimalStandard, redrawn};
-use crate::cost::NodeLimit;
+use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::library::Library;
 use crate::number::{Integer, Natural};
 use crate::reference::{Specified, Supply};
@@ -75,7 +75,7 @@ pub(super) fn logits(library: &mut Library) -> Supply<Logits> {
     let store = library.store_mut();
     let mut supply = Vec::new();
     for table in tables() {
-        let term = table.term(store, NodeLimit::DEFAULT).expect("a short table");
+        let term = table.term(store, DEFAULT_NODE_LIMIT).expect("a short table");
         // Logits at the edge of the table's reach: one within it, one at the
         // length below the greatest, and one past it.
         let length = table.entries().len() as i64;

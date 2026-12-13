@@ -11,10 +11,11 @@ use lambda_library::components::model::transformer::{
     DEMONSTRATION_SCALE, DENSE_BITS, dense_tokens, dense_weights, indirection, period, reversal,
 };
 use lambda_library::components::text::token::specification::DecodeError;
-use lambda_library::cost::NodeLimit;
+use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::cost::law::{Pattern, Seed};
 use lambda_library::{Natural, SelectionRule, Specified, StandardLibrary};
 use lambda_reduce::{Fuel, Outcome, ReadBackLimit};
+use lambda_term::NodeLimit;
 
 use super::*;
 use crate::float::{FloatForward, Mathematics};
@@ -311,7 +312,7 @@ fn the_token_steps_give_what_llama2c_gives() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let store = library.store_mut();
     let vocabulary = Rc::new(llama2c::vocabulary(&pieces(&TEXTS)).expect("a vocabulary"));
-    let steps = TokenSteps::new(&vocabulary, store, &components, NodeLimit::DEFAULT)
+    let steps = TokenSteps::new(&vocabulary, store, &components, DEFAULT_NODE_LIMIT)
         .expect("a small vocabulary");
     let store = &library;
     let mut runner = runner(Policy::Compare);
@@ -370,7 +371,7 @@ const LOGITS: [i64; 12] = [3, 40, 41, -200, 41, 0, 35, 12, -7, 38, 41, 20];
 fn the_greatest_logit_is_chosen_by_the_librarys_argmax() {
     let StandardLibrary { library, components } = StandardLibrary::new();
     let mut sampler =
-        SampleSteps::new(Sampling::Greatest, 1, &components, NodeLimit::DEFAULT).expect("no table");
+        SampleSteps::new(Sampling::Greatest, 1, &components, DEFAULT_NODE_LIMIT).expect("no table");
     let mut runner = runner(Policy::Compare);
     // The first of three greatest.
     assert_eq!(sampler.choose(&mut runner, &library, &LOGITS), Ok(TokenId::new(2)));
@@ -395,7 +396,7 @@ fn a_token_drawn_by_the_librarys_sampler_is_the_native_draw() {
     let logits: Vec<lambda_library::Integer> =
         LOGITS.iter().map(|&logit| lambda_library::Integer::from(logit)).collect();
     let mut sampler =
-        SampleSteps::new(Sampling::Drawn(table.clone()), seed, &components, NodeLimit::DEFAULT)
+        SampleSteps::new(Sampling::Drawn(table.clone()), seed, &components, DEFAULT_NODE_LIMIT)
             .expect("a small table");
     let mut runner = runner(Policy::Compare);
     let mut drawn = Vec::new();
@@ -420,7 +421,7 @@ fn a_token_drawn_by_the_librarys_sampler_is_the_native_draw() {
 fn a_native_draw_unpacks_to_the_token_and_the_state_it_recorded() {
     let StandardLibrary { library, components } = StandardLibrary::new();
     let mut sampler =
-        SampleSteps::new(Sampling::Drawn(small_table()), 9, &components, NodeLimit::DEFAULT)
+        SampleSteps::new(Sampling::Drawn(small_table()), 9, &components, DEFAULT_NODE_LIMIT)
             .expect("a small table");
     let mut runner = runner(Policy::Native);
     for _ in 0..3 {
@@ -441,7 +442,7 @@ fn a_native_draw_unpacks_to_the_token_and_the_state_it_recorded() {
     }
     // A choice of the greatest reads no table.
     let greatest =
-        SampleSteps::new(Sampling::Greatest, 9, &components, NodeLimit::DEFAULT).expect("no table");
+        SampleSteps::new(Sampling::Greatest, 9, &components, DEFAULT_NODE_LIMIT).expect("no table");
     let entry = crate::journal::EntryIndex::new(0);
     let error = unpacker.unpack(&journal, entry, &library, &greatest).map(|_| ()).unwrap_err();
     assert!(matches!(error, crate::journal::UnpackError::NoWeights { .. }), "{error}");
@@ -452,8 +453,12 @@ fn a_table_too_large_for_its_limit_makes_no_sampler() {
     let StandardLibrary { components, .. } = StandardLibrary::new();
     let table = small_table();
     let nodes = table.term_nodes();
-    let made =
-        SampleSteps::new(Sampling::Drawn(table), 1, &components, NodeLimit::nodes(nodes - 1));
+    let made = SampleSteps::new(
+        Sampling::Drawn(table),
+        1,
+        &components,
+        NodeLimit::nodes(nodes as u64 - 1),
+    );
     let error = made.map(|_| ()).unwrap_err();
-    assert_eq!((error.nodes, error.limit.get()), (nodes, nodes - 1));
+    assert_eq!((error.nodes, error.limit.get()), (nodes, nodes as u64 - 1));
 }

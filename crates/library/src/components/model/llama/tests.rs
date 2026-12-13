@@ -1,3 +1,5 @@
+use lambda_term::NodeLimit;
+
 use super::components::{
     Apply, Attend, Choose, Gated, HeldSamplingTable, Normalise, Reciprocal, Rescale, Residual,
     Rotate, Sample, Shift, SquaredGated,
@@ -9,7 +11,7 @@ use super::{
 };
 use crate::components::control::sample::{LengthLimit, SamplingTable, TableOptions, TableTooLarge};
 use crate::components::model::draws::Draws;
-use crate::cost::NodeLimit;
+use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::cost::law::{Pattern, Seed};
 use crate::encoding::Encoding;
 use crate::evaluation::{
@@ -874,7 +876,7 @@ fn sampling_table(library: &mut Library, temperature: f64) -> HeldSamplingTable 
     let options = TableOptions { temperature, ..TableOptions::DEFAULT };
     let table = SamplingTable::exponential(options, LengthLimit::DEFAULT).expect("a table");
     let name = HeldName::new("sampling table");
-    Sample::hold(name, table, library.store_mut(), NodeLimit::DEFAULT).expect("a small table")
+    Sample::hold(name, table, library.store_mut(), DEFAULT_NODE_LIMIT).expect("a small table")
 }
 
 /// `count` tokens after `first`, every step's token drawn from its logits

@@ -1,7 +1,9 @@
+use lambda_term::NodeLimit;
+
 use super::*;
 use crate::machine::capacity::Capacity;
 use crate::machine::error::MachineError;
-use crate::machine::{BindingKind, Contractor, NodeLimit, TooManyNodes};
+use crate::machine::{BindingKind, Contractor, TooManyNodes};
 
 /// A capacity of `levels` binders, with room for any program.
 const fn levels(levels: u32) -> Capacity {

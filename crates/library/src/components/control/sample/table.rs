@@ -4,10 +4,9 @@
 use std::fmt;
 use std::rc::Rc;
 
-use lambda_term::TermStore;
+use lambda_term::{NodeLimit, TermStore};
 
 use super::native::{Drawn, draw_weighted, weights_of};
-use crate::cost::NodeLimit;
 use crate::encoding::build::{Count, DataBuilder, Nodes};
 use crate::number::{Integer, Natural};
 use crate::reference::Specified;
@@ -278,7 +277,7 @@ impl SamplingTable {
         limit: NodeLimit,
     ) -> Result<Specified<Pair<Binary, Trie<Binary>>>, TableTooLarge> {
         let nodes = self.term_nodes();
-        if nodes > limit.get() {
+        if !limit.allows(nodes as u64) {
             return Err(TableTooLarge { nodes, limit });
         }
         let term = build(&self.entries, store);

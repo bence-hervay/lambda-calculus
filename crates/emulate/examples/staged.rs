@@ -52,10 +52,11 @@ use lambda_emulate::staged::{
 };
 use lambda_emulate::{Choice, Sampler};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
-use lambda_library::cost::NodeLimit;
+use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::{Library, StandardLibrary};
 use lambda_reduce::{Fuel, ReadBackLimit};
 use lambda_syntax::blc;
+use lambda_term::NodeLimit;
 use lambda_term::option::named_option;
 
 /// The definition of the model a run computes.
@@ -193,7 +194,7 @@ fn run(request: &Request) -> Result<(), String> {
         });
     let mut runner = Runner::new(RunOptions { policies, ..RunOptions::DEFAULT });
     let tokenizer =
-        TokenSteps::new(&vocabulary, library.store_mut(), &components, NodeLimit::DEFAULT)
+        TokenSteps::new(&vocabulary, library.store_mut(), &components, DEFAULT_NODE_LIMIT)
             .map_err(|error| error.to_string())?;
     let mut passes = match request.pass {
         Pass::Integer => Passes::Integer {
@@ -219,7 +220,7 @@ fn run(request: &Request) -> Result<(), String> {
         Sampling::Greatest
     };
     let mut integer_sampler =
-        SampleSteps::new(sampling, request.seed, &components, NodeLimit::DEFAULT)
+        SampleSteps::new(sampling, request.seed, &components, DEFAULT_NODE_LIMIT)
             .map_err(|error| error.to_string())?;
     let choice = if request.temperature > 0.0 {
         Choice::Temperature(request.temperature)
@@ -363,7 +364,7 @@ fn check_journal(
         unpacker.chain_nodes(journal, library, sources).map_err(|error| error.to_string())?;
     println!("The run as one term takes at most {nodes} nodes.");
     let Some(limit) = request.chain_limit else { return Ok(()) };
-    let limit = NodeLimit::nodes(limit);
+    let limit = NodeLimit::nodes(limit as u64);
     let started = Instant::now();
     let mut chain =
         unpacker.chain(journal, library, sources, limit).map_err(|error| error.to_string())?;

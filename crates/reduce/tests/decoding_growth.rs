@@ -65,12 +65,12 @@
 //! that built it never walked.
 
 use lambda_reduce::{
-    CollectionPolicy, Contractor, Fuel, Machine, MachineOptions, NodeLimit, ReadBackLimit,
+    CollectionPolicy, Contractor, DEFAULT_NODE_LIMIT, Fuel, Machine, MachineOptions, ReadBackLimit,
     TooManyNodes,
 };
 use lambda_syntax::named;
-use lambda_term::TermStore;
 use lambda_term::analysis::measure;
+use lambda_term::{NodeLimit, TermStore};
 
 /// A term of the campaign's deep family, whose reduct after 74 steps is
 /// costly to resume from.
@@ -98,7 +98,7 @@ fn a_shared_form_adds_to_the_store_in_proportion_to_the_state_it_decodes() {
             .expect("the run stays in range");
         assert!(!outcome.is_finished(), "the term has no normal form within the fuel");
         let before = store.len();
-        let form = machine.shared_form(&mut store, NodeLimit::DEFAULT).expect("the form fits");
+        let form = machine.shared_form(&mut store, DEFAULT_NODE_LIMIT).expect("the form fits");
         let added = (store.len() - before) as u64;
         let state = machine.metrics().peak_heap_objects as u64 + program;
         assert!(
@@ -112,7 +112,7 @@ fn a_shared_form_adds_to_the_store_in_proportion_to_the_state_it_decodes() {
     }
     // The reduct of the same state, counted first, up to the limit, and
     // refused.
-    let form = machine.shared_form(&mut store, NodeLimit::DEFAULT).expect("the form fits");
+    let form = machine.shared_form(&mut store, DEFAULT_NODE_LIMIT).expect("the form fits");
     let before = store.len();
     let limit = NodeLimit::nodes(1_000_000);
     let refused = Err(TooManyNodes { nodes: 1_000_001, limit });
@@ -142,7 +142,7 @@ fn resuming_from_a_shared_form_takes_the_steps_left_and_one_for_each_binding() {
                 .expect("the run stays in range");
             assert!(!outcome.is_finished());
             let before = machine.metrics().instructions;
-            let form = machine.shared_form(&mut store, NodeLimit::DEFAULT).expect("the form fits");
+            let form = machine.shared_form(&mut store, DEFAULT_NODE_LIMIT).expect("the form fits");
             let sizes = measure(&store, form.term());
             let mut resumed =
                 Machine::new(&store, form.term(), options).expect("the form fits the machine");
