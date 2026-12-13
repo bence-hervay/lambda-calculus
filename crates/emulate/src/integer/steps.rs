@@ -70,18 +70,63 @@ impl Product<'_> {
 
     /// `Σ_j rows[i][j] · input[j]` for every row `i`, exactly: the native
     /// meaning of the product.
+    ///
+    /// Weights times a vector whose every entry fits 32 bits are summed in
+    /// 64 bits a block at a time, each block short enough that its sum
+    /// cannot overflow, and the blocks in 128 bits; anything else in 128
+    /// bits throughout. Both are the exact sum.
     #[must_use]
     pub fn native(&self) -> Vec<i128> {
-        (0..self.row_count())
-            .map(|row| {
-                let mut sum = 0_i128;
-                for (column, &x) in self.input.iter().enumerate() {
-                    sum += i128::from(self.rows.get(row * self.columns + column)) * i128::from(x);
-                }
-                sum
-            })
-            .collect()
+        let rows = self.row_count();
+        if rows == 0 || self.columns == 0 {
+            return vec![0; rows];
+        }
+        match self.rows {
+            Rows::Weights { entries, .. } => match narrow(self.input) {
+                Some((narrowed, block)) => entries
+                    .chunks_exact(self.columns)
+                    .map(|row| blocked_dot(row, &narrowed, block))
+                    .collect(),
+                None => entries
+                    .chunks_exact(self.columns)
+                    .map(|row| wide_dot(row, self.input))
+                    .collect(),
+            },
+            Rows::Activations(entries) => {
+                entries.chunks_exact(self.columns).map(|row| wide_dot(row, self.input)).collect()
+            }
+        }
     }
+}
+
+/// `input` in 32 bits, and the longest block of products of a weight of
+/// 32 bits with an entry of it whose sum fits 64 bits; none if an entry
+/// does not fit 32 bits.
+fn narrow(input: &[i64]) -> Option<(Vec<i32>, usize)> {
+    let narrowed: Vec<i32> = input.iter().map(|&x| i32::try_from(x).ok()).collect::<Option<_>>()?;
+    let largest = narrowed.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);
+    // A product is below 2^31 · 2^bits, so 2^(32 − bits) of them sum
+    // below 2^63.
+    let bits = 32 - largest.leading_zeros();
+    Some((narrowed, 1_usize << (32 - bits).min(24)))
+}
+
+/// The exact dot product of `row` with `input`, summed in 64 bits a block
+/// of `block` products at a time.
+fn blocked_dot(row: &[i32], input: &[i32], block: usize) -> i128 {
+    row.chunks(block)
+        .zip(input.chunks(block))
+        .map(|(weights, inputs)| {
+            let partial: i64 =
+                weights.iter().zip(inputs).map(|(&w, &x)| i64::from(w) * i64::from(x)).sum();
+            i128::from(partial)
+        })
+        .sum()
+}
+
+/// The exact dot product of `row` with `input` in 128 bits.
+fn wide_dot<T: Copy + Into<i128>>(row: &[T], input: &[i64]) -> i128 {
+    row.iter().zip(input).map(|(&w, &x)| w.into() * i128::from(x)).sum()
 }
 
 /// Computes the steps of an integer pass: the exact products of matrices

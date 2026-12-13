@@ -215,3 +215,57 @@ fn a_quantity_too_large_for_the_native_pass_is_refused_by_name() {
         Err(IntegerError::TooLarge { quantity: Quantity::Value })
     );
 }
+
+/// `Σ_j rows[i][j] · input[j]`, summed in 128 bits entry by entry.
+fn defined_product(product: &Product<'_>) -> Vec<i128> {
+    (0..product.row_count())
+        .map(|row| {
+            (0..product.columns)
+                .map(|column| {
+                    i128::from(product.rows.get(row * product.columns + column))
+                        * i128::from(product.input[column])
+                })
+                .sum()
+        })
+        .collect()
+}
+
+#[test]
+fn a_product_is_exact_whatever_its_sums_are_kept_in() {
+    let mut generator = SplitMix64::new(23);
+    let mut draw = |bits: u32| {
+        let value = generator.next_u64() >> (64 - bits);
+        (value as i64) - (1_i64 << (bits - 1))
+    };
+    let step = crate::staged::Step::WeightProduct;
+    for (columns, weight_bits, input_bits) in
+        [(7, 9, 12), (300, 16, 20), (1000, 31, 31), (64, 32, 32), (50, 32, 33), (40, 12, 60)]
+    {
+        let weights: Vec<i32> =
+            (0..3 * columns).map(|_| i32::try_from(draw(weight_bits)).expect("32 bits")).collect();
+        let input: Vec<i64> = (0..columns).map(|_| draw(input_bits)).collect();
+        let rows = Rows::Weights {
+            part: crate::journal::ModelPart::model(crate::model::Tensor::Classifier),
+            entries: &weights,
+        };
+        let product = Product { step, rows, columns, input: &input };
+        assert_eq!(product.native(), defined_product(&product), "{columns} × {input_bits}");
+    }
+    // The extremes: every weight and every entry the least of 32 bits.
+    let weights = vec![i32::MIN; 4 * 1024];
+    let input = vec![i64::from(i32::MIN); 1024];
+    let rows = Rows::Weights {
+        part: crate::journal::ModelPart::model(crate::model::Tensor::Classifier),
+        entries: &weights,
+    };
+    let product = Product { step, rows, columns: 1024, input: &input };
+    assert_eq!(product.native(), vec![1024 * (1_i128 << 62); 4]);
+    // Activations, and an empty matrix.
+    let activations: Vec<i64> = (0..60).map(|_| draw(50)).collect();
+    let input: Vec<i64> = (0..20).map(|_| draw(40)).collect();
+    let product =
+        Product { step, rows: Rows::Activations(&activations), columns: 20, input: &input };
+    assert_eq!(product.native(), defined_product(&product));
+    let product = Product { step, rows: Rows::Activations(&[]), columns: 20, input: &input };
+    assert!(product.native().is_empty());
+}
