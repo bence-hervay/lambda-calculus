@@ -32,8 +32,7 @@ fn the_documented_table_names_the_options_of_the_machine() {
     assert_eq!(
         conditions,
         "The machine ran with closed subterms shared, and garbage collected from 1048576 objects \
-         on, then whenever the heap has grown 3-fold, and the young objects, those made since the \
-         last collection, collected alone whenever there are 262144 of them."
+         on, then whenever the heap has grown 3-fold."
     );
     assert!(include_str!("../table.md").starts_with(&conditions));
     assert_eq!(CostTable::OPTIONS.machine, lambda_reduce::MachineOptions::DEFAULT);

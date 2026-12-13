@@ -51,8 +51,29 @@ pub struct CollectionPolicy {
     pub growth_factor: usize,
     /// After the first collection, the objects made since the last one that
     /// set off a collection of those alone, if the heap is not due for one
-    /// of the whole heap first. [`usize::MAX`] collects the whole heap
-    /// every time.
+    /// of the whole heap first. [`usize::MAX`], the default, collects the
+    /// whole heap every time.
+    ///
+    /// A caller chooses young collections, and their window, for the runs
+    /// they pay in: 524,288 for products of large matrices with a vector,
+    /// whose prepared tables stay forced and held. The time of the 576 × 576
+    /// row products of the data family's reproduction, against collecting
+    /// the whole heap only (one processor, best of three rounds; a dash was
+    /// not measured):
+    ///
+    /// | variant                         | 262,144 | 524,288 | 1,048,576 |
+    /// | :------------------------------ | ------: | ------: | --------: |
+    /// | the matrix's product, one term  |    0.84 |    0.78 |      0.98 |
+    /// | rows on a vector prepared once  |    0.77 |    0.67 |      0.68 |
+    /// | a row a run in a session        |    1.78 |    1.69 |      0.99 |
+    /// | the same, never compacting      |    1.79 |       - |         - |
+    /// | the same, nothing read back     |    1.77 |       - |         - |
+    /// | each row's whole term a run     |    1.81 |       - |         - |
+    /// | a row a run, kept Normalizer    |    1.02 |       - |         - |
+    ///
+    /// Why a session's many small runs lose with the smaller windows is not
+    /// known: each run then has one collection of its young objects, which
+    /// costs about as much as the run's whole share of the time lost.
     pub young_objects: usize,
 }
 
@@ -78,12 +99,11 @@ impl Default for CollectionPolicy {
 }
 
 impl CollectionPolicy {
-    /// The first collection when the heap holds a million objects, of all
-    /// of it; then the young objects whenever a quarter of a million have
-    /// been made, and the whole heap when it has grown to three times what
-    /// survived the last collection of all of it.
+    /// The first collection when the heap holds a million objects, each
+    /// later one when it has grown to three times what survived the last;
+    /// every collection is of the whole heap.
     pub const DEFAULT: Self =
-        Self { minimum_objects: 1 << 20, growth_factor: 3, young_objects: 1 << 18 };
+        Self { minimum_objects: 1 << 20, growth_factor: 3, young_objects: usize::MAX };
 
     /// Collects the whole heap as often as possible. Slow; for testing the
     /// collector.
@@ -122,7 +142,7 @@ mod tests {
                 collection: CollectionPolicy {
                     minimum_objects: 1 << 20,
                     growth_factor: 3,
-                    young_objects: 1 << 18,
+                    young_objects: usize::MAX,
                 },
             }
         );

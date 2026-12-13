@@ -1,6 +1,6 @@
 A dash where the counts are no polynomial of degree 6 or less.
 
-On the machine with closed subterms shared, and garbage collected from 1048576 objects on, then whenever the heap has grown 3-fold, and the young objects, those made since the last collection, collected alone whenever there are 262144 of them:
+On the machine with closed subterms shared, and garbage collected from 1048576 objects on, then whenever the heap has grown 3-fold:
 
 | law | input | sizes | beta-steps | instructions | thunks | peak-survivors |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |

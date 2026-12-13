@@ -182,7 +182,7 @@ church/fibonacci                      6  FAILED
 Build: release.
 Sizes: each workload's own.
 Repetitions: 3 timed after 1 to warm up, each at least 10 ms long, on one thread.
-Machine: closed subterms shared; first collection of the whole heap at 1,048,576 objects, then at 3 times the survivors; the young objects alone at 262,144 made.
+Machine: closed subterms shared; first collection of the whole heap at 1,048,576 objects, then at 3 times the survivors; never the young objects alone.
 Machine memory: fresh, a new machine for every run.
 Processor: Example \"Fast\" Processor (2 logical processors).
 Load average over 1, 5 and 15 minutes: 0.50 0.25 0.12 before, 1.00 0.50 0.25 after.
@@ -273,7 +273,7 @@ fn json_has_every_number_of_the_report() {
       "share_closed_subterms": true,
       "collection_minimum_objects": 1048576,
       "collection_growth_factor": 3,
-      "collection_young_objects": 262144,
+      "collection_young_objects": null,
       "memory": "fresh"
     },
     "processor": "Example \"Fast\" Processor",

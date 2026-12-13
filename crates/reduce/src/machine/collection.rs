@@ -529,7 +529,12 @@ impl Machine {
             self.heap.promote();
         }
         self.metrics.collections += 1;
-        self.metrics.peak_survivors = self.metrics.peak_survivors.max(live);
+        // Only a collection of the whole heap finds what is reachable: one
+        // of the young objects leaves the old ones as they are, whether
+        // they are reachable or not.
+        if whole {
+            self.metrics.peak_survivors = self.metrics.peak_survivors.max(live);
+        }
     }
 
     /// Collects the young objects: copies those that the machine's roots,

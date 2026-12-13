@@ -35,8 +35,8 @@
 //!
 //! Both modes keep their pending work on an explicit stack, so the host
 //! stack stays flat, and memory is reclaimed by a copying collector, which
-//! between collections of the whole heap collects the objects made since
-//! the last collection alone ([`CollectionPolicy`]). A
+//! can collect, between collections of the whole heap, the objects made
+//! since the last collection alone ([`CollectionPolicy`]). A
 //! closure or suspended computation refers to every binding in scope where
 //! it was made, but keeps through a collection only those its code can
 //! look up: a value that has been replaced, or a counter a loop has passed

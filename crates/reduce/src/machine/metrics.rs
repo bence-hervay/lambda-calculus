@@ -26,11 +26,13 @@ pub struct MachineMetrics {
     pub thunks_forced: u64,
     /// The number of garbage collections.
     pub collections: u64,
-    /// The largest number of heap objects that survived one collection:
-    /// the most that was found reachable, at the moments the machine looked.
-    /// A collection of the young objects alone counts the old ones it left
-    /// as they are, reachable or not. Zero if no collection ran, whatever
-    /// the run allocated.
+    /// The largest number of heap objects that survived one collection of
+    /// the whole heap: the most that was found reachable, at the moments
+    /// the machine looked, which means live data whether or not the policy
+    /// collects the young objects alone. A collection of those does not
+    /// count, since it leaves the old objects as they are, reachable or
+    /// not; the first collection is of the whole heap. Zero if no
+    /// collection ran, whatever the run allocated.
     pub peak_survivors: usize,
     /// The largest number of heap objects allocated at any one time,
     /// reachable or not.
