@@ -59,9 +59,10 @@ impl PackedNode {
         self.first != 0 && self.second == 0
     }
 
-    /// The node as a single word, the key for hash-consing.
-    pub(crate) const fn key(self) -> u64 {
-        ((self.first as u64) << 32) | self.second as u64
+    /// The two words of the node, the key for hash-consing: the body or
+    /// the function, and the argument or the index.
+    pub(crate) const fn key(self) -> (u32, u32) {
+        (self.first, self.second)
     }
 }
 

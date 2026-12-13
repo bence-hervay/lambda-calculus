@@ -224,6 +224,15 @@ impl fmt::Debug for TermStore {
 }
 
 /// Hashes a node by its contents.
+///
+/// The two words are hashed one after the other, so that each reaches
+/// every bit of the hash. Hashed as one word with the body in its upper
+/// half, as it once was, an abstraction left bits 26 to 57 of its hash
+/// empty: `FxHash` multiplies, which carries the upper half of a word only
+/// into the upper half of the product, and rotates the product by 26. A
+/// table of more than 2²⁶ buckets then looked for every abstraction in its
+/// first 2²⁶, and once those filled every new one probed far: building a
+/// term slowed to a crawl at some eighty million nodes.
 fn hash_of(node: PackedNode) -> u64 {
     FxBuildHasher.hash_one(node.key())
 }
@@ -254,6 +263,29 @@ mod tests {
 
     fn var(store: &mut TermStore, index: u32) -> TermId {
         store.var(Index::new(index))
+    }
+
+    /// Every bit of the hash of a node varies with each of its words, so
+    /// that a table of any size spreads abstractions, and applications of
+    /// one function, over all of its buckets.
+    #[test]
+    fn every_bit_of_a_hash_varies_with_each_word_of_the_node() {
+        let id = |position: usize| TermId::from_position(position);
+        let mut varying_with_body = 0_u64;
+        let mut varying_with_argument = 0_u64;
+        let mut varying_with_function = 0_u64;
+        let base = hash_of(PackedNode::pack(Node::Abs(id(0))));
+        let applied = hash_of(PackedNode::pack(Node::App(id(0), id(0))));
+        for position in 1..1 << 12 {
+            varying_with_body |= base ^ hash_of(PackedNode::pack(Node::Abs(id(position))));
+            varying_with_argument |=
+                applied ^ hash_of(PackedNode::pack(Node::App(id(0), id(position))));
+            varying_with_function |=
+                applied ^ hash_of(PackedNode::pack(Node::App(id(position), id(0))));
+        }
+        assert_eq!(varying_with_body, u64::MAX, "{varying_with_body:064b}");
+        assert_eq!(varying_with_argument, u64::MAX, "{varying_with_argument:064b}");
+        assert_eq!(varying_with_function, u64::MAX, "{varying_with_function:064b}");
     }
 
     #[test]
