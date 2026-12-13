@@ -1,7 +1,9 @@
 //! A described tokenizer converted into the parts the library's tokenizer
-//! is made of: the tokens' bytes, the merges, the splits, the special
-//! tokens and the shortcut.
+//! is made of, the tokens' bytes, the merges, the splits, the special
+//! tokens and the shortcut, and built into that tokenizer.
 
+use lambda_library::components::text::pipeline::{Pipeline, PipelineParts};
+use lambda_library::components::text::split::SplitStep;
 use lambda_library::components::text::token::Shortcut;
 
 use super::byte_level::{byte_level_byte, byte_level_character};
@@ -9,36 +11,29 @@ use super::conversion_error::{AddedTokenSetting, ModelSetting, TokenizerConversi
 use super::tokenizer::{Decoder, PreTokenizer, TokenizerFile};
 use crate::model::TokenId;
 
-/// A way the library splits text into the pieces it encodes one by one.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum SplitStep {
-    /// Each digit a piece of its own.
-    Digits,
-    /// GPT-2's regular expression, which byte-level pre-tokenizing applies.
-    Gpt2,
-    /// Llama 3's regular expression.
-    Llama3,
+/// The library's tokenizer for the tokenizer `file` describes: the
+/// [parts](tokenizer_parts) of `file`, built.
+///
+/// The library works out the token each merge makes from the bytes of its
+/// two tokens; the file names it by the text of the two joined. The two
+/// agree for every file this conversion takes, as the tests check: the
+/// alphabet is undone character by character, and no merge involves an
+/// added token.
+///
+/// # Errors
+///
+/// Fails where [`tokenizer_parts`] does, and where [`Pipeline::new`]
+/// refuses the parts: a token of no text, or an added token whose content
+/// is empty, among others.
+pub fn pipeline(file: &TokenizerFile) -> Result<Pipeline, TokenizerConversionError> {
+    Ok(Pipeline::new(tokenizer_parts(file)?)?)
 }
 
-/// The parts of a tokenizer, as the library's constructor takes them.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct TokenizerParts {
-    /// Each token's bytes, by number: the byte-level alphabet undone, and
-    /// an added token's text as its UTF-8.
-    pub tokens: Vec<Vec<u8>>,
-    /// The merges in priority order, each two tokens.
-    pub merges: Vec<(TokenId, TokenId)>,
-    /// The token each merge makes, beside it, for the library to check.
-    pub merged: Vec<TokenId>,
-    /// The splits, in order.
-    pub split: Vec<SplitStep>,
-    /// The special tokens, matched in the raw text before any split.
-    pub special: Vec<TokenId>,
-    /// Whether a piece that is a token is taken whole (`ignore_merges`).
-    pub shortcut: Shortcut,
-}
-
-/// The parts of the tokenizer `file` describes.
+/// The parts of the tokenizer `file` describes, as the library's tokenizer
+/// is made of them: every token's bytes, by number, with the byte-level
+/// alphabet undone and an added token's text as its UTF-8; the merges in
+/// order; the splits; the added tokens, all special; and whether a piece
+/// that is a token is taken whole (`ignore_merges`).
 ///
 /// # Errors
 ///
@@ -51,7 +46,7 @@ pub struct TokenizerParts {
 /// that is no added token has a character outside the byte-level alphabet;
 /// or if a merge involves an added token, makes a token another merge makes
 /// too, or comes before the merge that makes one of its parts.
-pub fn tokenizer_parts(file: &TokenizerFile) -> Result<TokenizerParts, TokenizerConversionError> {
+pub fn tokenizer_parts(file: &TokenizerFile) -> Result<PipelineParts, TokenizerConversionError> {
     if let Some(normalizer) = file.normalizers.first() {
         return Err(TokenizerConversionError::Normalizer(normalizer.clone()));
     }
@@ -120,10 +115,9 @@ pub fn tokenizer_parts(file: &TokenizerFile) -> Result<TokenizerParts, Tokenizer
         })
         .collect::<Result<Vec<_>, _>>()?;
     check_merges(file, &added)?;
-    Ok(TokenizerParts {
+    Ok(PipelineParts {
         tokens,
         merges: model.merges.iter().map(|merge| (merge.left, merge.right)).collect(),
-        merged: model.merges.iter().map(|merge| merge.merged).collect(),
         split,
         special,
         shortcut: if model.ignore_merges { Shortcut::WholePiece } else { Shortcut::Never },
@@ -281,7 +275,6 @@ mod tests {
         let tokens: Vec<&[u8]> = parts.tokens.iter().map(Vec::as_slice).collect();
         assert_eq!(tokens, [&b"<|endoftext|>"[..], b"a", b"b", b" ", b"ab", b" ab", b"\n"]);
         assert_eq!(parts.merges, [(token(1), token(2)), (token(3), token(4))]);
-        assert_eq!(parts.merged, [token(4), token(5)]);
         assert_eq!(parts.split, [SplitStep::Digits, SplitStep::Gpt2]);
         assert_eq!(parts.special, [token(0)]);
         assert_eq!(parts.shortcut, Shortcut::Never);

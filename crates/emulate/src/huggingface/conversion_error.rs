@@ -1,7 +1,9 @@
 //! What keeps a described tokenizer from converting into the parts the
-//! library's tokenizer is made of.
+//! library's tokenizer is made of, or those parts from making it.
 
 use std::fmt;
+
+use lambda_library::components::text::pipeline::PipelineError;
 
 use super::tokenizer::{Decoder, Normalizer, PostProcessor, PreTokenizer};
 use crate::model::TokenId;
@@ -132,6 +134,8 @@ pub enum TokenizerConversionError {
         /// The position of the merge that makes the part.
         made_by: usize,
     },
+    /// The library's tokenizer refuses the parts.
+    Pipeline(PipelineError),
 }
 
 impl fmt::Display for TokenizerConversionError {
@@ -198,8 +202,36 @@ impl fmt::Display for TokenizerConversionError {
                 "merge {index} comes before merge {made_by}, which makes its part {}",
                 part.get()
             ),
+            Self::Pipeline(error) => {
+                write!(formatter, "the library's tokenizer refuses it: {error}")
+            }
         }
     }
 }
 
-impl std::error::Error for TokenizerConversionError {}
+impl std::error::Error for TokenizerConversionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Pipeline(error) => Some(error),
+            Self::Normalizer(_)
+            | Self::PostProcessor(_)
+            | Self::Decoders(_)
+            | Self::PreTokenizer { .. }
+            | Self::NoByteLevel
+            | Self::Model(_)
+            | Self::AddedToken { .. }
+            | Self::AddedTokenTwice { .. }
+            | Self::AddedTokenGap { .. }
+            | Self::OutsideAlphabet { .. }
+            | Self::MergeOfAddedToken { .. }
+            | Self::MergedTwice { .. }
+            | Self::MergeBeforeItsPart { .. } => None,
+        }
+    }
+}
+
+impl From<PipelineError> for TokenizerConversionError {
+    fn from(error: PipelineError) -> Self {
+        Self::Pipeline(error)
+    }
+}
