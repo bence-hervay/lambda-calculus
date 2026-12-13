@@ -51,9 +51,15 @@ impl<'j> Recorder<'j> {
 }
 
 impl ArgumentVisitor for Recorder<'_> {
+    /// A value an earlier application returned is named as its result,
+    /// any other kept as a value.
     fn value<M: Encoding>(&mut self, value: &M::Value) {
         if let Some(value) = Self::value::<M>(self, value) {
-            self.push(Argument::Value(value));
+            let argument = match self.journal.value(value).producer() {
+                Some(producer) => Argument::Result(producer),
+                None => Argument::Value(value),
+            };
+            self.push(argument);
         }
     }
 

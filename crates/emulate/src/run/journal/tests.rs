@@ -132,10 +132,11 @@ fn a_value_passed_many_times_is_kept_once_and_comes_from_the_entry_that_made_it(
     let normalised = entries_of(&journal, "model_llama_normalise")[0];
     let result = normalised.1.result.expect("finished");
     assert_eq!(journal.value(result).producer(), Some(normalised.0));
-    // The query, the key and the value of the first block read it.
+    // The query, the key and the value of the first block read it, as
+    // the normalisation's result.
     let products = entries_of(&journal, "model_llama_apply");
     for &(_, product) in &products[..3] {
-        assert_eq!(journal.arguments(product)[1], Argument::Value(result));
+        assert_eq!(journal.arguments(product)[1], Argument::Result(normalised.0));
     }
     // Each reads its matrix by name.
     let names: Vec<&str> = products[..3]
@@ -365,9 +366,8 @@ fn an_application_computed_natively_and_one_descended_into_unpack_to_the_same_re
     // reduces alone to what the run recorded, at the cost the run paid.
     let rows: Vec<EntryIndex> = descended_run.children(descended).collect();
     // A row reads its row of the matrix by name and number, and the
-    // vector the normalisation returned.
+    // vector as the result of the normalisation that made it.
     let normalised = nth_entry(&descended_run, "model_llama_normalise", 0);
-    let normalised = descended_run.entry(normalised).result.expect("finished");
     let is_dot = |entry: &EntryIndex| {
         descended_run.component(descended_run.entry(*entry).component).name == "accumulator_dot"
     };
@@ -377,7 +377,7 @@ fn an_application_computed_natively_and_one_descended_into_unpack_to_the_same_re
         let arguments = descended_run.arguments(descended_run.entry(row));
         let Argument::Row { matrix, row } = arguments[0] else { panic!("{arguments:?}") };
         assert_eq!((descended_run.name(matrix).as_str(), row as usize), ("layer 0 query", number));
-        assert_eq!(arguments[1], Argument::Value(normalised));
+        assert_eq!(arguments[1], Argument::Result(normalised));
     }
     let mut scalars = 0;
     for row in rows {

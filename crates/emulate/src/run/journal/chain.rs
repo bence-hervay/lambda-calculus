@@ -54,20 +54,32 @@ fn variable(store: &mut TermStore, depth: usize, outermost: usize, bound: usize)
 impl Unpacker {
     /// At least how many nodes the term of the run takes, before its
     /// constants: its bindings and its tuple, every distinct component
-    /// once, and every distinct value and entry of a kept list it holds.
+    /// once, and every distinct value and entry of a kept list it holds
+    /// but those it reads through the variable of an earlier binding.
     ///
     /// # Errors
     ///
-    /// Fails if a component is missing from the library.
+    /// Fails if a component is missing from the library, or an argument
+    /// names the result of an application that has none.
     pub fn chain_nodes(&self, sources: Sources<'_, '_>) -> Result<u64, UnpackError> {
         let Sources { journal, library, .. } = sources;
         let bindings = bindings(journal);
+        let places: HashMap<EntryIndex, usize> =
+            bindings.iter().enumerate().map(|(place, &entry)| (entry, place)).collect();
         let mut nodes = 2 * bindings.len() as u64 + bindings.len() as u64 + 2;
         let (mut components, mut values) = (HashSet::new(), HashSet::new());
         let value_nodes = |value, values: &mut HashSet<_>| {
             if values.insert(value) { journal.value(value).nodes() } else { 0 }
         };
-        for &binding in &bindings {
+        for (place, &binding) in bindings.iter().enumerate() {
+            // A value an earlier binding made is a variable, counted below.
+            let read = |value, values: &mut HashSet<_>| {
+                let producer = journal.value(value).producer();
+                match producer.and_then(|producer| places.get(&producer)) {
+                    Some(&bound) if bound < place => 0,
+                    _ => value_nodes(value, values),
+                }
+            };
             let entry = journal.entry(binding);
             if components.insert(entry.component) {
                 let name = journal.component(entry.component).name;
@@ -78,7 +90,12 @@ impl Unpacker {
             }
             for argument in journal.arguments(entry) {
                 let extra = match *argument {
-                    Argument::Value(value) => value_nodes(value, &mut values),
+                    Argument::Value(value) => read(value, &mut values),
+                    Argument::Result(earlier) => {
+                        let result = journal.entry(earlier).result;
+                        let value = result.ok_or(UnpackError::NoResult { entry: earlier })?;
+                        read(value, &mut values)
+                    }
                     Argument::Kept { list, length } => {
                         let (_, entries) = journal.kept(list);
                         entries[..length as usize]
@@ -86,10 +103,7 @@ impl Unpacker {
                             .map(|&value| value_nodes(value, &mut values))
                             .fold(0_u64, u64::saturating_add)
                     }
-                    Argument::Result(_)
-                    | Argument::Constant(_)
-                    | Argument::Built(_)
-                    | Argument::Row { .. } => 0,
+                    Argument::Constant(_) | Argument::Built(_) | Argument::Row { .. } => 0,
                 };
                 nodes = nodes.saturating_add(extra).saturating_add(1);
             }

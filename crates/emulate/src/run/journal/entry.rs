@@ -83,9 +83,11 @@ impl Cost {
 /// One argument of an application, by what stands for it in the journal.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Argument {
-    /// A value, kept once by its canonical term.
+    /// A value no earlier entry returned, kept once by its canonical
+    /// term.
     Value(ValueId),
-    /// The result of an earlier entry, passed as that entry's result.
+    /// The result of an earlier entry, the first that returned it: the
+    /// stream, a product, what a head received.
     Result(EntryIndex),
     /// A constant held by name: a matrix of weights, a table.
     Constant(NameId),

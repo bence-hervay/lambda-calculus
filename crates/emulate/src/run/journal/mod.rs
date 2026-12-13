@@ -9,18 +9,18 @@
 //! hierarchy (the entry it was descended from, if any) and at which
 //! position of the run, and lists its arguments ([`Argument`]):
 //!
-//! * a value, kept once as its canonical term in binary lambda calculus
-//!   and found by the term's [`TermDigest`](lambda_term::TermDigest),
-//!   however many applications pass or make it; the first entry that made
-//!   it is where it comes from;
+//! * a value no earlier entry returned, kept once as its canonical term
+//!   in binary lambda calculus and found by the term's
+//!   [`TermDigest`](lambda_term::TermDigest), however many applications
+//!   pass it;
+//! * the result of an earlier entry, the first that returned the value;
 //! * a constant by its name: a matrix of weights, a table, never copied
-//!   in;
+//!   in, and a row of a held matrix by the matrix's name and the row's
+//!   number, as a product descended into passes its rows;
 //! * a kept list by its name and its length: the keys or the values a
 //!   cache holds, each entry kept once as a value when the list is first
 //!   seen with it, so that a cache read at every position costs the
-//!   journal one entry a position and not the whole list again;
-//! * the result of an earlier entry, or a row of a held matrix, for the
-//!   evaluators that pass those as such.
+//!   journal one entry a position and not the whole list again.
 //!
 //! Its result is a value too, and the costs of its reduction: what it
 //! cost the run, if the run reduced it, and what it costs alone, once it
@@ -35,6 +35,7 @@
 //! [chain](Unpacker::chain) of the applications the run made bound one
 //! after another, and that term [at any beta-step](Unpacker::chain_at) of
 //! the run's own strategy.
+//!
 //! A journal grows with the number of applications and the values they
 //! pass, never with the size of the terms: weights are named, and a
 //! component's term is never copied in.
