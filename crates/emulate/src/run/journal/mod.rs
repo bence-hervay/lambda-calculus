@@ -20,7 +20,12 @@
 //! * a kept list by its name and its length: the keys or the values a
 //!   cache holds, each entry kept once as a value when the list is first
 //!   seen with it, so that a cache read at every position costs the
-//!   journal one entry a position and not the whole list again.
+//!   journal one entry a position and not the whole list again, and an
+//!   entry of one by the list and the entry's number.
+//!
+//! An entry the run reduced says, too, how each argument reached the
+//! reduction ([`Passings`](lambda_library::evaluation::Passings)): entered
+//! for it alone, or a root of the run's session held from before.
 //!
 //! Its result is a value too, and the costs of its reduction: what it
 //! cost the run, if the run reduced it, and what it costs alone, once it
@@ -380,6 +385,7 @@ impl Observer for Journal {
                 count: u32::try_from(count).expect("fewer than 2^32 arguments"),
             },
             result: None,
+            passings: None,
             cost_in_run: None,
             cost_alone: None,
         };
@@ -401,6 +407,7 @@ impl Observer for Journal {
                 self.values.produced(result, place);
                 let entry = &mut self.entries[place.index()];
                 entry.result = Some(result);
+                entry.passings = application.passings;
                 entry.cost_in_run = application.reduction.as_ref().map(Cost::of);
             }
             Err(error) => {

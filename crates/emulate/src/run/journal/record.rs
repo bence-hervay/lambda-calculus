@@ -63,9 +63,11 @@ impl ArgumentVisitor for Recorder<'_> {
         }
     }
 
-    /// A row of a held constant is named by the constant and the row; a
-    /// value passed to many applications, or an entry of a kept list, is
-    /// kept as any other value.
+    /// A row of a held constant is named by the constant and the row, and
+    /// an entry of a kept list by the list and the entry, if the journal
+    /// has seen the list with it; a value passed to many applications, or
+    /// an entry of a list the journal has not seen, is kept as any other
+    /// value.
     fn shared<M: Encoding>(&mut self, shared: &SharedValue<'_, M::Value>) {
         match shared.origin() {
             Origin::Row { of, row } => {
@@ -73,9 +75,22 @@ impl ArgumentVisitor for Recorder<'_> {
                 let row = u32::try_from(row).expect("fewer than 2^32 rows");
                 self.push(Argument::Row { matrix, row });
             }
-            Origin::Value | Origin::Entry { .. } => {
-                <Self as ArgumentVisitor>::value::<M>(self, shared.value());
+            Origin::Entry { of, entry } => {
+                let name = self.journal.intern_name(of);
+                let list = self.journal.current_kept.get(&name).copied().filter(|list| {
+                    self.journal.kept[list.index()].entries.len() > entry
+                        && Self::value::<M>(self, shared.value())
+                            == Some(self.journal.kept[list.index()].entries[entry])
+                });
+                match list {
+                    Some(list) => {
+                        let entry = u32::try_from(entry).expect("fewer than 2^32 entries");
+                        self.push(Argument::Entry { list, entry });
+                    }
+                    None => <Self as ArgumentVisitor>::value::<M>(self, shared.value()),
+                }
             }
+            Origin::Value => <Self as ArgumentVisitor>::value::<M>(self, shared.value()),
         }
     }
 

@@ -2,8 +2,8 @@
 
 use lambda_library::components::model::llama::{ModelForward, ModelWeights};
 use lambda_library::evaluation::{
-    Application, Component, ComponentIdentity, Descents, Evaluator, Observer, Passed, Policy,
-    Preparation, PreparedBy, PreparedValue, SharedValue, Stage, Staged, TermCell,
+    Application, Component, ComponentIdentity, Descents, Evaluator, Observer, Passed, Passing,
+    Policy, Preparation, PreparedBy, PreparedValue, SharedValue, Stage, Staged, TermCell,
 };
 use lambda_library::typed::Signed;
 use lambda_library::{Integer, Library, StandardLibrary};
@@ -147,6 +147,72 @@ fn a_value_passed_many_times_is_kept_once_and_comes_from_the_entry_that_made_it(
         })
         .collect();
     assert_eq!(names, ["layer 0 query", "layer 0 key", "layer 0 value"]);
+}
+
+#[test]
+fn how_each_argument_reached_its_reduction_is_recorded() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    // The products and the heads descended into, their dot products
+    // compared, every sum of the stream reduced.
+    let policy = |component: &ComponentIdentity| match component.name {
+        "model_llama_apply" | "model_llama_attend" => Stage::Descend,
+        "accumulator_dot" => Stage::Compare,
+        "model_llama_residual" => Stage::Reduce,
+        _ => Stage::Native,
+    };
+    let mut journal = journal_of(&mut library, &weights, policy, &[3, 1]);
+    // Every application the run reduced rebuilds, an entry of a cache
+    // from the list the journal keeps.
+    let held = HeldTable::llama(&weights);
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    for index in 0..journal.len() {
+        let entry = EntryIndex::new(index);
+        if journal.entry(entry).cost_in_run.is_some() {
+            let checked = unpacker.check(&mut journal, &library, &held, entry, Fuel::UNLIMITED);
+            assert!(matches!(checked, Ok(Checked::Agrees(_))), "entry {index}: {checked:?}");
+        }
+    }
+    let (root, entered) = (Some(Passing::Root), Some(Passing::Entered));
+    for entry in journal.entries() {
+        match entry.passings {
+            Some(passings) => {
+                assert!(entry.cost_in_run.is_some());
+                assert_eq!(passings.len(), journal.arguments(entry).len());
+            }
+            None => assert!(entry.cost_in_run.is_none()),
+        }
+    }
+    let passed = |entry: &Entry, index: usize| entry.passings.and_then(|p| p.get(index));
+    // A row of a product reads its row and the vector the product was
+    // given as roots held from before.
+    let parent = |entry: &Entry| entry.parent.map(|parent| journal.entry(parent).component);
+    let dots = entries_of(&journal, "accumulator_dot");
+    let product = |entry: &Entry| {
+        parent(entry).is_some_and(|c| journal.component(c).name == "model_llama_apply")
+    };
+    let (_, row) = *dots.iter().find(|(_, entry)| product(entry)).expect("a row");
+    assert!(matches!(journal.arguments(row)[0], Argument::Row { .. }));
+    assert_eq!((passed(row, 0), passed(row, 1)), (root, root));
+    // A head's score reads its query as a root of the step and its key
+    // as an entry of the cache, held since the key was made.
+    let scores: Vec<&Entry> =
+        dots.iter().map(|(_, entry)| *entry).filter(|entry| !product(entry)).collect();
+    assert!(!scores.is_empty());
+    for score in &scores {
+        let Argument::Entry { list, entry } = journal.arguments(score)[1] else {
+            panic!("{:?}", journal.arguments(score))
+        };
+        let (name, entries) = journal.kept(list);
+        assert!(name.as_str().ends_with("keys") && (entry as usize) < entries.len(), "{name}");
+        assert_eq!((passed(score, 0), passed(score, 1)), (root, root));
+    }
+    // At the second position a head reads two keys.
+    let last = scores.iter().filter(|score| score.position == Position(1)).count();
+    assert_eq!(last, 2 * scores.iter().filter(|score| score.position == Position::ZERO).count());
+    // A sum of the stream is given its two vectors for itself alone.
+    let (_, sum) = entries_of(&journal, "model_llama_residual")[0];
+    assert_eq!((passed(sum, 0), passed(sum, 1)), (entered, entered));
 }
 
 #[test]

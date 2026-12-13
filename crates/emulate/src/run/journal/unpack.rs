@@ -263,6 +263,10 @@ impl Unpacker {
                 Argument::Row { matrix, row } => {
                     held.row_term(journal.name(matrix), row as usize, store)?
                 }
+                Argument::Entry { list, entry } => {
+                    let (_, entries) = journal.kept(list);
+                    journal.value(entries[entry as usize]).term(store)
+                }
             };
             arguments.push(term);
         }

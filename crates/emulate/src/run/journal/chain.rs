@@ -103,6 +103,10 @@ impl Unpacker {
                             .map(|&value| value_nodes(value, &mut values))
                             .fold(0_u64, u64::saturating_add)
                     }
+                    Argument::Entry { list, entry } => {
+                        let (_, entries) = journal.kept(list);
+                        value_nodes(entries[entry as usize], &mut values)
+                    }
                     Argument::Constant(_) | Argument::Built(_) | Argument::Row { .. } => 0,
                 };
                 nodes = nodes.saturating_add(extra).saturating_add(1);

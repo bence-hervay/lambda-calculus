@@ -1,7 +1,7 @@
 //! An entry of a journal: one application of a component, and what its
 //! arguments were.
 
-use lambda_library::evaluation::{Descents, Stage};
+use lambda_library::evaluation::{Descents, Passings, Stage};
 use lambda_reduce::MachineMetrics;
 
 use super::value::ValueId;
@@ -110,6 +110,14 @@ pub enum Argument {
         /// The row.
         row: u32,
     },
+    /// One entry of a kept list, as a head descended into passes a key
+    /// or a value it holds to its dot products.
+    Entry {
+        /// The list's history.
+        list: KeptId,
+        /// The entry, from the first.
+        entry: u32,
+    },
 }
 
 /// The first argument of an entry in the journal's table of arguments,
@@ -140,6 +148,12 @@ pub struct Entry {
     /// What it gave; none if it did not finish, as when its reduction and
     /// its native definition disagreed.
     pub result: Option<ValueId>,
+    /// How each argument reached the reduction, if the run reduced it:
+    /// entered for it alone, its term a binding of its own, or a root held
+    /// from before, a binding it shares with every application that reads
+    /// the root. The two are different programs with the same normal
+    /// forms and different costs.
+    pub passings: Option<Passings>,
     /// What reducing it cost the run, if the run reduced it: the cost of
     /// the binding in the run, which shares with the applications before
     /// it whatever the run's machine shares.
