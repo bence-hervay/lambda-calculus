@@ -8,7 +8,7 @@ use super::shape::Shape;
 use super::tables::{GateTable, PowerTable, RotaryTable};
 use super::widths::Widths;
 use crate::TokenId;
-use crate::evaluation::{Held, HeldName};
+use crate::evaluation::{Held, HeldName, Rows};
 use crate::number::{Integer, Natural};
 
 /// What a row's exact dot product is multiplied by and shifted right by,
@@ -102,6 +102,15 @@ impl WeightMatrix {
     #[must_use]
     pub fn multipliers(&self) -> &[Multiplier] {
         &self.multipliers
+    }
+}
+
+/// A row of weights is passed alone, as the row of the held matrix.
+impl Rows for WeightMatrix {
+    type Row = Vec<Integer>;
+
+    fn rows(&self) -> &[Vec<Integer>] {
+        &self.rows
     }
 }
 

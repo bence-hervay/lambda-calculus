@@ -4,13 +4,15 @@
 use super::row::Dot;
 use super::scalar::{Add, GateUnit, Reciprocal, Rescale, Scale, SquareRoot, SquaredUnit, Turn};
 use crate::components::model::llama::types::{FractionNumeral, Gates, PlacesNumeral, RescaledRows};
-use crate::evaluation::{Component, Constant, Evaluator, Passed};
+use crate::evaluation::{Component, Constant, Evaluator, Passed, SharedValue, TermCell};
 use crate::number::Integer;
 use crate::typed::number::Binary;
 use crate::typed::{List, Pair, Signed};
 
 /// `model_llama_apply w x`: every row's [`Dot`] product with `x`,
-/// [`Rescale`]d by the row's multiplier.
+/// [`Rescale`]d by the row's multiplier. Every row is passed as the row of
+/// the held matrix, and `x` with one cell for all of them, so that no term
+/// is built twice in a store.
 pub struct Apply;
 
 impl Component for Apply {
@@ -22,14 +24,16 @@ impl Component for Apply {
         evaluator: &mut E,
         (matrix, x): Passed<'_, Self>,
     ) -> Result<Vec<Integer>, E::Error> {
-        let matrix = matrix.value();
-        assert_eq!(x.len(), matrix.columns(), "an input as long as a row");
+        assert_eq!(x.len(), matrix.value().columns(), "an input as long as a row");
+        let cell = TermCell::new();
+        let x = SharedValue::new(x, &cell);
         matrix
-            .row_vectors()
+            .value()
+            .multipliers()
             .iter()
-            .zip(matrix.multipliers())
+            .enumerate()
             .map(|(row, multiplier)| {
-                let sum = evaluator.apply::<Dot>((row, x))?;
+                let sum = evaluator.apply::<Dot>((matrix.row(row), x))?;
                 evaluator.apply::<Rescale>((&sum, multiplier))
             })
             .collect()
@@ -52,7 +56,9 @@ impl Component for Normalise {
         evaluator: &mut E,
         (epsilon, fraction, places, x): Passed<'_, Self>,
     ) -> Result<Vec<Integer>, E::Error> {
-        let squares = evaluator.apply::<Dot>((x, x))?.magnitude() + epsilon;
+        let cell = TermCell::new();
+        let shared = SharedValue::new(x, &cell);
+        let squares = evaluator.apply::<Dot>((shared, shared))?.magnitude() + epsilon;
         let root = evaluator.apply::<SquareRoot>((&squares,))?;
         let inverse = Integer::from(evaluator.apply::<Reciprocal>((fraction, &root))?);
         x.iter().map(|entry| evaluator.apply::<Scale>((&inverse, entry, places))).collect()

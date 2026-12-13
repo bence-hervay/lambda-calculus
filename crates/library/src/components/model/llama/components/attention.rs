@@ -3,7 +3,7 @@
 use super::row::{Dot, Mix};
 use super::scalar::{Power, Reciprocal, Scale};
 use crate::components::model::llama::types::{FractionNumeral, PlacesNumeral, Powers};
-use crate::evaluation::{Component, Constant, Evaluator, Log, Passed};
+use crate::evaluation::{Component, Constant, Evaluator, Log, Passed, SharedValue, TermCell};
 use crate::number::{Integer, Natural};
 use crate::typed::{List, Signed};
 
@@ -40,10 +40,10 @@ impl Component for Attend {
             !keys.is_empty() && keys.len() == values.len(),
             "a value for each of the keys kept"
         );
-        let scores = keys
-            .entries()
-            .iter()
-            .map(|key| evaluator.apply::<Dot>((query, key)))
+        let cell = TermCell::new();
+        let query = SharedValue::new(query, &cell);
+        let scores = (0..keys.len())
+            .map(|key| evaluator.apply::<Dot>((query, keys.entry(key))))
             .collect::<Result<Vec<_>, _>>()?;
         let greatest = scores.iter().max().unwrap_or_else(|| unreachable!("keys are kept")).clone();
         let weights = scores

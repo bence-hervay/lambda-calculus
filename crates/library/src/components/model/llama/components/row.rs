@@ -4,17 +4,19 @@
 use std::mem;
 
 use super::scalar::MultiplyAdd;
-use crate::evaluation::{Component, Evaluator, Log, Passed};
+use crate::evaluation::{Component, Evaluator, Log, Passed, Shared};
 use crate::number::Integer;
 use crate::typed::{List, Signed};
 
 /// `accumulator_dot u v`: `Σ uᵢ vᵢ`, exactly, as long as the shorter
-/// vector, a [`MultiplyAdd`] an entry.
+/// vector, a [`MultiplyAdd`] an entry. Both vectors are [`Shared`]: a row
+/// of a held matrix, a key kept, or a vector its caller passes to every
+/// row, each with its term built at most once a store.
 pub struct Dot;
 
 impl Component for Dot {
     const NAME: &'static str = "accumulator_dot";
-    type Arguments = (List<Signed>, List<Signed>);
+    type Arguments = (Shared<List<Signed>>, Shared<List<Signed>>);
     type Result = Signed;
 
     #[inline]
@@ -23,7 +25,7 @@ impl Component for Dot {
         (u, v): Passed<'_, Self>,
     ) -> Result<Integer, E::Error> {
         u.iter()
-            .zip(v)
+            .zip(v.value())
             .try_fold(Integer::zero(), |sum, (x, y)| evaluator.apply::<MultiplyAdd>((x, y, sum)))
     }
 }

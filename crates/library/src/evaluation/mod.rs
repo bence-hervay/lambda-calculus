@@ -30,6 +30,15 @@
 //! once under the limit its builder enforces and passed as a [`HeldTerm`]
 //! ([`Built`]).
 //!
+//! Nothing is encoded twice in a store that need not be. A held constant
+//! builds its term the first time it is passed and finds it after; a
+//! [`Shared`] argument is passed with the [`TermCell`] of its term, which
+//! a native definition keeps beside a value it passes to many
+//! applications, and which every row of a held constant ([`Held::row`])
+//! and every entry of a kept list ([`Kept::entry`]) has of its own, so
+//! that a row is passed as the subterm of its matrix's term and a journal
+//! names it by the matrix and the row ([`Origin`]).
+//!
 //! ```
 //! use lambda_library::evaluation::{
 //!     Component, ComponentIdentity, Evaluator, Passed, Stage, Staged, native,
@@ -64,12 +73,16 @@ mod argument;
 mod component;
 mod evaluator;
 mod held;
+mod shared;
 mod staged;
 #[cfg(test)]
 mod tests;
 
-pub use self::argument::{Argument, ArgumentVisitor, Arguments, Built, Constant, Log, Owned};
+pub use self::argument::{
+    Argument, ArgumentVisitor, Arguments, Built, Constant, Log, Owned, Shared,
+};
 pub use self::component::{Component, ComponentIdentity, Output, Passed};
 pub use self::evaluator::{Evaluator, Native, native};
-pub use self::held::{Held, HeldName, HeldTerm, Kept};
+pub use self::held::{Held, HeldName, HeldTerm, Kept, Rows};
+pub use self::shared::{Origin, SharedValue, TermCell};
 pub use self::staged::{Application, Descents, Observer, Policy, Stage, Staged, StagedError};

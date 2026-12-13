@@ -2,9 +2,12 @@
 //! term built for them, and lists it keeps adding to.
 
 use std::fmt;
+use std::sync::OnceLock;
 
-use lambda_term::{StoreId, TermStore};
+use lambda_term::{StoreId, TermId, TermStore};
 
+use super::shared::{Origin, SharedValue, TermCell};
+use crate::encoding::Encoding;
 use crate::typed::{TermType, Typed};
 
 /// The name a run gives a large input, by which a journal refers to it
@@ -33,18 +36,24 @@ impl fmt::Display for HeldName {
 }
 
 /// A large constant with its name: a matrix of weights, a table. It does
-/// not change once made, so its name stands for it for the whole run.
-#[derive(Clone, PartialEq, Debug)]
+/// not change once made, so its name stands for it for the whole run, and
+/// its term is built once: the first time an application needs it, in the
+/// store of that application, and found again by every later one there.
+/// If its value is made of [`Rows`], each row is passed with a term of its
+/// own ([`row`](Self::row)), the subterm of the constant's term.
+#[derive(Clone)]
 pub struct Held<T> {
     name: HeldName,
     value: T,
+    term: TermCell,
+    rows: OnceLock<Box<[TermCell]>>,
 }
 
 impl<T> Held<T> {
     /// `value`, held under `name`.
     #[must_use]
     pub const fn new(name: HeldName, value: T) -> Self {
-        Self { name, value }
+        Self { name, value, term: TermCell::new(), rows: OnceLock::new() }
     }
 
     /// The name.
@@ -64,28 +73,93 @@ impl<T> Held<T> {
     pub fn into_value(self) -> T {
         self.value
     }
+
+    /// The term of the value in the encoding `M`, in `store`, built at
+    /// most once there.
+    pub(crate) fn term<M: Encoding<Value = T>>(&self, store: &mut TermStore) -> TermId {
+        self.term.term::<M>(&self.value, store)
+    }
+}
+
+impl<T: Rows> Held<T> {
+    /// Row `row` of the value, passed with a term of its own, built at most
+    /// once a store: in an encoding that writes a row as the row's own
+    /// encoding, as a list of rows does, the very subterm of the
+    /// constant's term, so that a reduction given the row shares it with
+    /// one given the whole. A journal names it by the constant's name and
+    /// the row.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the value has no row `row`.
+    #[must_use]
+    pub fn row(&self, row: usize) -> SharedValue<'_, T::Row> {
+        let rows = self.value.rows();
+        let cells = self.rows.get_or_init(|| rows.iter().map(|_| TermCell::new()).collect());
+        SharedValue::with_origin(&rows[row], &cells[row], Origin::Row { of: &self.name, row })
+    }
+}
+
+/// Two constants are equal if their names and values are: what is built of
+/// them is not part of them.
+impl<T: PartialEq> PartialEq for Held<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.value == other.value
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Held<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Held")
+            .field("name", &self.name)
+            .field("value", &self.value)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A value made of rows, each of which a component may be given alone: a
+/// matrix of weights, an embedding.
+pub trait Rows {
+    /// A row.
+    type Row;
+
+    /// The rows, in order.
+    fn rows(&self) -> &[Self::Row];
+}
+
+impl<T> Rows for Vec<Vec<T>> {
+    type Row = Vec<T>;
+
+    fn rows(&self) -> &[Vec<T>] {
+        self
+    }
 }
 
 /// A list that a run only ever adds to, with its name: the keys or the
 /// values a cache keeps, one entry a position. Its name and its length
-/// stand for it at any moment, so a journal refers to it by the two.
-#[derive(Clone, PartialEq, Debug)]
+/// stand for it at any moment, so a journal refers to it by the two. The
+/// term of every entry is built at most once a store, for the list's term
+/// and for an entry passed alone ([`entry`](Self::entry)).
+#[derive(Clone)]
 pub struct Kept<T> {
     name: HeldName,
     entries: Vec<T>,
+    cells: Vec<TermCell>,
 }
 
 impl<T> Kept<T> {
     /// An empty list named `name`.
     #[must_use]
     pub const fn new(name: HeldName) -> Self {
-        Self { name, entries: Vec::new() }
+        Self { name, entries: Vec::new(), cells: Vec::new() }
     }
 
     /// A list named `name` that has `entries` already.
     #[must_use]
-    pub const fn with_entries(name: HeldName, entries: Vec<T>) -> Self {
-        Self { name, entries }
+    pub fn with_entries(name: HeldName, entries: Vec<T>) -> Self {
+        let cells = entries.iter().map(|_| TermCell::new()).collect();
+        Self { name, entries, cells }
     }
 
     /// The name.
@@ -112,14 +186,57 @@ impl<T> Kept<T> {
         self.entries.is_empty()
     }
 
+    /// Entry `entry`, counted from the first added, passed with a term
+    /// built at most once a store, the one the list's term holds. A journal
+    /// names it by the list's name and the entry.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no entry `entry`.
+    #[must_use]
+    pub fn entry(&self, entry: usize) -> SharedValue<'_, T> {
+        let origin = Origin::Entry { of: &self.name, entry };
+        SharedValue::with_origin(&self.entries[entry], &self.cells[entry], origin)
+    }
+
     /// Adds `entry` at the end.
     pub fn push(&mut self, entry: T) {
         self.entries.push(entry);
+        self.cells.push(TermCell::new());
     }
 
     /// Drops every entry from the `length`th on.
     pub fn truncate(&mut self, length: usize) {
         self.entries.truncate(length);
+        self.cells.truncate(length);
+    }
+
+    /// The terms of the entries in the encoding `M`, in `store`, the first
+    /// added first, each built at most once there.
+    pub(crate) fn entry_terms<M: Encoding<Value = T>>(&self, store: &mut TermStore) -> Vec<TermId> {
+        self.entries
+            .iter()
+            .zip(&self.cells)
+            .map(|(entry, cell)| cell.term::<M>(entry, store))
+            .collect()
+    }
+}
+
+/// Two lists are equal if their names and entries are: what is built of
+/// them is not part of them.
+impl<T: PartialEq> PartialEq for Kept<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.entries == other.entries
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Kept<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Kept")
+            .field("name", &self.name)
+            .field("entries", &self.entries)
+            .finish_non_exhaustive()
     }
 }
 

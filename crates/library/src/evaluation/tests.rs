@@ -1,16 +1,18 @@
+use std::cell::Cell;
+
 use lambda_reduce::Fuel;
-use lambda_term::{Index, TermDigest, TermStore, term_digest};
+use lambda_term::{Index, TermDigest, TermId, TermStore, term_digest};
 
 use super::{
     Application, ArgumentVisitor, Arguments, Built, Component, ComponentIdentity, Constant,
-    Evaluator, Held, HeldName, HeldTerm, Kept, Native, Observer, Output, Passed, Stage, Staged,
-    StagedError, native,
+    Evaluator, Held, HeldName, HeldTerm, Kept, Log, Native, Observer, Origin, Output, Passed,
+    Shared, SharedValue, Stage, Staged, StagedError, TermCell, native,
 };
 use crate::StandardLibrary;
 use crate::components::model::llama::{Multiplier, RescaledRows, Rescaling, WeightMatrix};
-use crate::encoding::Encoding;
+use crate::encoding::{DecodeError, Encoding};
 use crate::number::{Integer, Natural};
-use crate::typed::{List, Signed, TermType};
+use crate::typed::{List, Signature, Signed, TermType, Typed};
 
 /// `integer_add x y`: `x + y`.
 struct Add;
@@ -241,6 +243,14 @@ impl ArgumentVisitor for Names {
     fn built<V, T: TermType>(&mut self, held: &HeldTerm<V, T>) {
         self.0.push(format!("{} (built)", held.name()));
     }
+
+    fn shared<M: Encoding>(&mut self, shared: &SharedValue<'_, M::Value>) {
+        self.0.push(match shared.origin() {
+            Origin::Value => "shared value".to_owned(),
+            Origin::Row { of, row } => format!("{of} row {row}"),
+            Origin::Entry { of, entry } => format!("{of} entry {entry}"),
+        });
+    }
 }
 
 impl Observer for Journal {
@@ -447,4 +457,161 @@ fn a_held_matrix_applied_again_costs_what_a_fresh_machine_counts() {
     let applied = store.app_many(function, terms);
     let fresh = library.normalize(applied, fuel).expect("a normal form");
     assert_eq!(reductions[0], fresh.metrics);
+}
+
+thread_local! {
+    /// How often [`Counted`] has encoded a value on this thread.
+    static ENCODINGS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The term of an argument of the kind `A`.
+fn encoded<A: super::Argument>(passed: &A::Passed<'_>, store: &mut TermStore) -> TermId {
+    A::encode(passed, store)
+}
+
+/// How often [`Counted`] has encoded a value on this thread.
+fn encodings() -> usize {
+    ENCODINGS.with(Cell::get)
+}
+
+/// A list of integers, encoded as [`List`] of [`Signed`] and counted.
+struct Counted;
+
+impl TermType for Counted {
+    type Value = Vec<Integer>;
+
+    fn signature() -> Signature {
+        <List<Signed>>::signature()
+    }
+}
+
+impl Encoding for Counted {
+    fn encode(value: &Vec<Integer>, store: &mut TermStore) -> Typed<Self> {
+        ENCODINGS.with(|count| count.set(count.get() + 1));
+        Typed::assume(<List<Signed>>::encode(value, store).term())
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<Vec<Integer>, DecodeError> {
+        <List<Signed>>::decode(store, term)
+    }
+}
+
+/// `accumulator_dot u v`, both vectors shared and counted.
+struct SharedDot;
+
+impl Component for SharedDot {
+    const NAME: &'static str = "accumulator_dot";
+    type Arguments = (Shared<Counted>, Shared<Counted>);
+    type Result = Signed;
+
+    fn native<E: Evaluator>(_: &mut E, (u, v): Passed<'_, Self>) -> Result<Integer, E::Error> {
+        Ok(u.iter().zip(v.value()).map(|(x, y)| x * y).sum())
+    }
+}
+
+#[test]
+fn a_held_constant_is_encoded_once_a_store_and_at_every_application_in_another() {
+    let held = Held::new(HeldName::new("c"), integers(&[4, -1, 7]));
+    let mut store = TermStore::new();
+    let start = encodings();
+    let first = encoded::<Constant<Counted>>(&&held, &mut store);
+    let again = encoded::<Constant<Counted>>(&&held, &mut store);
+    assert_eq!((first, encodings() - start), (again, 1));
+    assert_eq!(first, <List<Signed>>::encode(held.value(), &mut store).term());
+    let mut other = TermStore::new();
+    let elsewhere = encoded::<Constant<Counted>>(&&held, &mut other);
+    let _ = encoded::<Constant<Counted>>(&&held, &mut other);
+    assert_eq!(encodings() - start, 3, "remembered for the first store only");
+    assert_eq!(elsewhere, <List<Signed>>::encode(held.value(), &mut other).term());
+}
+
+#[test]
+fn a_vector_passed_to_every_row_and_every_row_are_encoded_once_however_often_applied() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let rows = vec![integers(&[1, 2, -3]), integers(&[0, 4, 5]), integers(&[-6, 0, 7])];
+    let matrix = Held::new(HeldName::new("m"), rows.clone());
+    let x = integers(&[5, -6, 7]);
+    let cell = TermCell::new();
+    let start = encodings();
+    let mut staged = Staged::new(&mut library, always(Stage::Compare), Fuel::steps(100_000));
+    for _ in 0..2 {
+        for (index, row) in rows.iter().enumerate() {
+            let product =
+                staged.apply::<SharedDot>((matrix.row(index), SharedValue::new(&x, &cell)));
+            assert_eq!(product, Ok(native::<Dot>((row, &x))));
+        }
+    }
+    assert_eq!(encodings() - start, rows.len() + 1, "three rows and the vector");
+}
+
+#[test]
+fn a_row_of_a_held_matrix_and_an_entry_kept_are_subterms_of_the_whole() {
+    let mut store = TermStore::new();
+    let rows = vec![integers(&[1, 2]), integers(&[-3, 4]), integers(&[5, -6])];
+    let matrix = Held::new(HeldName::new("m"), rows.clone());
+    let whole = encoded::<Constant<List<List<Signed>>>>(&&matrix, &mut store);
+    let size = store.len();
+    for row in 0..rows.len() {
+        let _ = encoded::<Shared<List<Signed>>>(&matrix.row(row), &mut store);
+    }
+    assert_eq!(store.len(), size, "the rows were in the matrix's term");
+    let kept = Kept::with_entries(HeldName::new("k"), rows);
+    assert_eq!(encoded::<Log<List<Signed>>>(&&kept, &mut store), whole);
+    let _ = encoded::<Shared<List<Signed>>>(&kept.entry(2), &mut store);
+    assert_eq!(store.len(), size);
+}
+
+/// `model_llama_apply m x` whose native passes every row of `m` and `x`
+/// shared to a counted dot product.
+struct SharedApply;
+
+impl Component for SharedApply {
+    const NAME: &'static str = "model_llama_apply";
+    type Arguments = (Constant<RescaledRows>, List<Signed>);
+    type Result = List<Signed>;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        (matrix, x): Passed<'_, Self>,
+    ) -> Result<Vec<Integer>, E::Error> {
+        let cell = TermCell::new();
+        let x = SharedValue::new(x, &cell);
+        matrix
+            .value()
+            .multipliers()
+            .iter()
+            .enumerate()
+            .map(|(row, multiplier)| {
+                let sum = evaluator.apply::<SharedDot>((matrix.row(row), x))?;
+                evaluator.apply::<Rescale>((&sum, multiplier))
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn a_journal_names_a_row_of_a_held_matrix_by_the_matrix_and_the_row() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let multiplier = |m: u64, s: u64| Multiplier { multiplier: Natural::from(m), shift: s };
+    let rows = vec![integers(&[1, 2, -3]), integers(&[0, 4, 5])];
+    let matrix = WeightMatrix::new(rows, vec![multiplier(3, 1), multiplier(1, 0)]).unwrap();
+    let matrix = Held::new(HeldName::new("layer 0 query"), matrix);
+    let x = integers(&[5, -6, 7]);
+    let policy = |component: &ComponentIdentity| match component.name {
+        "model_llama_apply" => Stage::Descend,
+        _ => Stage::Reduce,
+    };
+    let mut staged =
+        Staged::with_observer(&mut library, policy, Journal::default(), Fuel::steps(100_000));
+    let product = staged.apply::<SharedApply>((&matrix, &x)).expect("a product");
+    assert_eq!(product, native::<Apply>((&matrix, &x)));
+    let journal = staged.into_observer();
+    let dots: Vec<&Vec<String>> = journal
+        .entered
+        .iter()
+        .filter(|(name, _, _)| *name == "accumulator_dot")
+        .map(|(_, _, names)| names)
+        .collect();
+    let named = |row: usize| vec![format!("layer 0 query row {row}"), "shared value".to_owned()];
+    assert_eq!(dots, [&named(0), &named(1)]);
 }

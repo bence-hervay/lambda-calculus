@@ -38,6 +38,15 @@ pub(crate) fn write_list<A: Encoding>(elements: &[A::Value], store: &mut TermSto
     list
 }
 
+/// The list of the terms `elements`, already encoded, in order.
+pub(crate) fn write_list_of_terms(elements: &[TermId], store: &mut TermStore) -> TermId {
+    let mut list = CONSTRUCTORS.construct(EMPTY, &[], store);
+    for &element in elements.iter().rev() {
+        list = CONSTRUCTORS.construct(CELL, &[element, list], store);
+    }
+    list
+}
+
 /// The elements of the list `term`. `expected` is the type to name where
 /// the term is not a list at all: that of the list, or of whatever a list
 /// represents.
