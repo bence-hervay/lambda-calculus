@@ -42,6 +42,19 @@
 //! one beta-step a binding; `--term-at BETA-STEPS` builds the run's term
 //! at that beta-step of the run, and `--write-term FILE` writes it in
 //! binary lambda calculus if it takes no more than 2²⁹ bits.
+//!
+//! `--write-chain FILE` writes the run's term at its start, the program
+//! the session ran, in packed binary lambda calculus, then reads the file
+//! back and reduces it on the plain machine, checking it reaches the
+//! run's results in the run's beta-steps and one a binding. With one token
+//! from the beginning, every application reduced and products descended
+//! into, it holds the whole forward pass and the choice of the token:
+//!
+//! ```sh
+//! cargo run --release -p lambda-emulate --example staged -- \
+//!     stories260K.bin tok512.bin --prompt "" --tokens 1 \
+//!     --policy reduce,model_llama_apply=descend,token_decode=native --write-chain chain.blc
+//! ```
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -109,6 +122,7 @@ struct Request {
     chain_limit: Option<u64>,
     term_at: Option<u64>,
     write_term: Option<String>,
+    write_chain: Option<String>,
 }
 
 fn request(arguments: &[String]) -> Result<Request, String> {
@@ -116,7 +130,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         return Err("CHECKPOINT TOKENIZER [--prompt TEXT] [--tokens N] [--pass PASS] \
                     [--policy POLICY] [--temperature T] [--seed S] [--power P] \
                     [--ledger FILE] [--journal check] [--chain-limit NODES] \
-                    [--term-at BETA-STEPS] [--write-term FILE]"
+                    [--term-at BETA-STEPS] [--write-term FILE] [--write-chain FILE]"
             .to_owned());
     };
     let mut request = Request {
@@ -134,6 +148,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         chain_limit: None,
         term_at: None,
         write_term: None,
+        write_chain: None,
     };
     fn count<T: std::str::FromStr>(value: &str) -> Result<T, String> {
         value.parse().map_err(|_| format!("`{value}` is no count"))
@@ -158,6 +173,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
             "--chain-limit" => request.chain_limit = Some(count(value)?),
             "--term-at" => request.term_at = Some(count(value)?),
             "--write-term" => request.write_term = Some(value.clone()),
+            "--write-chain" => request.write_chain = Some(value.clone()),
             _ => return Err(format!("`{option}` is not an option")),
         }
     }
@@ -376,7 +392,7 @@ fn run(request: &Request) -> Result<(), String> {
         stored.write(std::io::BufWriter::new(file)).map_err(|error| format!("{path}: {error}"))?;
         println!("\nThe evidence of this run and those before is in {path}.");
     }
-    if request.journal {
+    if request.journal || request.write_chain.is_some() {
         let mut held = match request.definition {
             Definition::Integer => HeldTable::llama(&weights),
             Definition::Float => HeldTable::float_llama(&held_float),
@@ -385,7 +401,12 @@ fn run(request: &Request) -> Result<(), String> {
         if let Some(table) = &table {
             held.sampling(table, DEFAULT_NODE_LIMIT);
         }
-        check_journal(request, journal, session, &library, &held)?;
+        if let Some(path) = &request.write_chain {
+            write_chain(request, path, &journal, &library, &held)?;
+        }
+        if request.journal {
+            check_journal(request, journal, session, &library, &held)?;
+        }
     }
     std::io::stdout().flush().map_err(|error| error.to_string())
 }
@@ -500,6 +521,82 @@ fn check_journal(
         blc::write(&chain.store, chain.term, std::io::BufWriter::new(file))
             .map_err(|error| format!("{path}: {error}"))?;
         println!("Wrote it to {path} in binary lambda calculus.");
+    }
+    Ok(())
+}
+
+/// Writes the run's term at its start to `path` in packed binary lambda
+/// calculus, reads it back and reduces it on the plain machine, and checks
+/// it reaches the run's results in the run's beta-steps and one a binding.
+fn write_chain(
+    request: &Request,
+    path: &str,
+    journal: &Journal,
+    library: &Library,
+    held: &HeldTable<'_>,
+) -> Result<(), String> {
+    let sources = Sources { journal, library, held };
+    let limit = request.chain_limit.map_or(DEFAULT_NODE_LIMIT, NodeLimit::nodes);
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    let chain = unpacker.chain(sources, limit).map_err(|error| error.to_string())?;
+    let in_run: u64 = chain
+        .applications
+        .iter()
+        .map(|&entry| journal.entry(entry).cost_in_run.map_or(0, |cost| cost.beta_steps))
+        .sum();
+    // Written out, the term is its tree, which the graph can be
+    // exponentially smaller than.
+    let bits = blc::encoded_length(&chain.store, chain.term);
+    let allowed = blc::BitLimit::DEFAULT.get() << 4;
+    if bits > allowed {
+        return Err(format!("the run's term takes {bits} bits, more than the {allowed} allowed"));
+    }
+    let file = std::fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
+    let mut writer = std::io::BufWriter::new(file);
+    blc::write(&chain.store, chain.term, &mut writer)
+        .map_err(|error| format!("{path}: {error}"))?;
+    writer.flush().map_err(|error| format!("{path}: {error}"))?;
+    println!(
+        "The run as one term: {} applications, {} roots bound, {} nodes, {bits} bits; \
+         written to {path} in {} bytes.",
+        chain.applications.len(),
+        chain.bindings,
+        chain.store.len(),
+        bits.div_ceil(8)
+    );
+    let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+    let mut store = lambda_term::TermStore::new();
+    let (term, _) = blc::decode_prefix(&blc::Bits::from_bytes(&bytes), &mut store)
+        .map_err(|error| format!("{path}: {error:?}"))?;
+    let started = Instant::now();
+    let mut normalizer = Normalizer::new(MachineOptions::DEFAULT);
+    let reduction = normalizer
+        .normalize(&mut store, term, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED)
+        .map_err(|error| error.to_string())?;
+    let seconds = started.elapsed().as_secs_f64();
+    let result = Unpacker::chain_result(journal, &mut store);
+    if reduction.outcome.finished() != Some(result) {
+        return Err("the term read back reduces to something else than the run's results".into());
+    }
+    let (taken, bindings) = (reduction.metrics.beta_steps, chain.bindings as u64);
+    println!(
+        "Read back and reduced on the plain machine to the run's results in {taken} beta-steps \
+         ({bindings} to bind its roots and the {in_run} the run took) in {seconds:.1} s, at \
+         most {} heap objects.",
+        reduction.metrics.peak_heap_objects
+    );
+    // A session that collects its whole heap may give up a computation a
+    // root entered later starts again; the one term keeps it.
+    match taken.cmp(&(bindings + in_run)) {
+        std::cmp::Ordering::Equal => {}
+        std::cmp::Ordering::Less => println!(
+            "The session's collections gave up computations it started again, {} beta-steps \
+             the one term shares.",
+            bindings + in_run - taken
+        ),
+        std::cmp::Ordering::Greater => {
+            return Err("the term read back costs more than the run and its bindings".to_owned());
+        }
     }
     Ok(())
 }

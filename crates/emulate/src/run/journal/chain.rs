@@ -32,7 +32,11 @@
 //! beta-step a binding, as the machine puts each root in place before it
 //! reads the tuple back, and then what the run's reductions took, one
 //! application after another; [`chain_at`](Unpacker::chain_at) counts the
-//! run's beta-steps alone.
+//! run's beta-steps alone. That is exact if the session never collected its
+//! whole heap: such a collection may give up a computation that a root
+//! entered later starts again
+//! ([`CollectionPolicy`](lambda_reduce::CollectionPolicy)), which the
+//! chain, one run, keeps, and then the chain takes fewer.
 
 use std::collections::{HashMap, HashSet};
 

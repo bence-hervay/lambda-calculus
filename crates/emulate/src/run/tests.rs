@@ -400,3 +400,67 @@ fn a_session_compacted_at_every_reduction_runs_as_one_never_compacted_and_holds_
     assert_eq!(always_steps, never_steps);
     assert!(always_nodes < never_nodes, "{always_nodes} against {never_nodes}");
 }
+
+#[test]
+fn a_run_written_as_its_term_and_read_back_reduces_on_the_plain_machine_to_its_results() {
+    // One token from the start, every application reduced and the
+    // products descended into, and the token chosen: the run's term in
+    // packed binary lambda calculus, read back into a store of its own,
+    // reduces with no staging to the run's results, in the run's
+    // beta-steps and one a binding.
+    let never =
+        lambda_reduce::CollectionPolicy { minimum_objects: usize::MAX, ..Default::default() };
+    let (exact, collected) = (written_and_reduced(never), written_and_reduced(Default::default()));
+    assert_eq!(exact.0, exact.1);
+    // A session that collects its whole heap may give up a computation
+    // that a root entered later starts again; the one term, a single run,
+    // keeps it, and so takes fewer.
+    assert!(collected.0 < collected.1, "{collected:?}");
+    assert_eq!(exact.0, collected.0);
+}
+
+/// The beta-steps the run's term, written and read back, takes on the
+/// plain machine, and the run's beta-steps and one a binding, for a run
+/// whose session collects its heap by `collection`.
+fn written_and_reduced(collection: lambda_reduce::CollectionPolicy) -> (u64, u64) {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let policy: ComponentPolicy = "reduce,model_llama_apply=descend".parse().expect("a policy");
+    let forward = ModelForward::new(&weights);
+    let options = RunOptions { collection, ..RunOptions::DEFAULT };
+    let mut runner = Runner::new(&mut library, forward, None, policy, options);
+    let logits = runner.step(TokenId::new(3)).expect("a step");
+    let _ = runner.choose(&logits, &mut IntegerChoice::Greatest).expect("chosen");
+    let (journal, _) = runner.finish();
+    let held = journal::HeldTable::llama(&weights);
+    let sources = journal::Sources { journal: &journal, library: &library, held: &held };
+    let mut unpacker = journal::Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let chain = unpacker.chain(sources, NodeLimit::UNLIMITED).expect("built");
+    let names: Vec<&str> = chain
+        .applications
+        .iter()
+        .map(|&entry| journal.component(journal.entry(entry).component).name)
+        .collect();
+    assert!(names.contains(&"integer_matrix_row_apply") && names.contains(&"model_llama_choose"));
+    let in_run: u64 = chain
+        .applications
+        .iter()
+        .map(|&entry| journal.entry(entry).cost_in_run.expect("reduced").beta_steps)
+        .sum();
+    let mut bytes = Vec::new();
+    lambda_syntax::blc::write(&chain.store, chain.term, &mut bytes).expect("written");
+    let bits = lambda_syntax::blc::encoded_length(&chain.store, chain.term);
+    assert_eq!(bytes.len() as u64, bits.div_ceil(8));
+    let mut store = lambda_term::TermStore::new();
+    let read = lambda_syntax::blc::Bits::from_bytes(&bytes);
+    let (term, end) = lambda_syntax::blc::decode_prefix(&read, &mut store).expect("read back");
+    assert_eq!(end.get(), bits);
+    let mut normalizer = lambda_reduce::Normalizer::new(lambda_reduce::MachineOptions::DEFAULT);
+    let unlimited = lambda_reduce::ReadBackLimit::UNLIMITED;
+    let reduction = normalizer
+        .normalize(&mut store, term, lambda_reduce::Fuel::UNLIMITED, unlimited)
+        .expect("reduces");
+    let results = journal::Unpacker::chain_result(&journal, &mut store);
+    assert_eq!(reduction.outcome.finished(), Some(results));
+    (reduction.metrics.beta_steps, chain.bindings as u64 + in_run)
+}
