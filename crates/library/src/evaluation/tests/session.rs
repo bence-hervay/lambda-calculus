@@ -3,7 +3,9 @@
 
 use std::borrow::Cow;
 
-use lambda_reduce::{CompactionPolicy, Fuel, SessionSize};
+use lambda_reduce::{
+    CollectionPolicy, CompactionPolicy, Fuel, MachineOptions, SessionOptions, SessionSize,
+};
 
 use super::super::{
     Application, Arguments, Component, Evaluator, Held, HeldName, Kept, Lifetime, Observer, Output,
@@ -508,4 +510,34 @@ fn products_of_matrices_held_for_one_application_are_given_back() {
     // a few thousand more until the session compacts.
     assert!(largest.0 < 1 << 16 && largest.1 < 1 << 16, "{largest:?}");
     assert!(staged.compactions() > 0);
+}
+
+#[test]
+fn a_session_given_its_options_collects_as_they_say_at_the_same_beta_steps() {
+    // The same products on the default machine, which a run this small
+    // never collects, and on one that collects its young objects early:
+    // the same results at the same beta-steps, and the second collects.
+    let young = CollectionPolicy { minimum_objects: 0, growth_factor: 2, young_objects: 64 };
+    let options = SessionOptions {
+        machine: MachineOptions { collection: young, ..MachineOptions::DEFAULT },
+        compaction: CompactionPolicy::DEFAULT,
+    };
+    let matrix = held_matrix();
+    let x = integers(&[5, -6, 7]);
+    let run = |options: Option<SessionOptions>| {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let staged = Staged::new(&mut library, always(Stage::Reduce), Fuel::steps(100_000));
+        let mut staged = match options {
+            Some(options) => staged.in_session(options),
+            None => staged,
+        };
+        let products: Vec<Vec<Integer>> =
+            (0..2).map(|_| staged.apply::<Apply>((&matrix, &x)).expect("a product")).collect();
+        let metrics = *staged.session_metrics();
+        (products, metrics.beta_steps, metrics.collections)
+    };
+    let (default, young) = (run(None), run(Some(options)));
+    assert_eq!((&young.0, young.1), (&default.0, default.1));
+    assert_eq!(default.2, 0);
+    assert!(young.2 > 0, "{young:?}");
 }

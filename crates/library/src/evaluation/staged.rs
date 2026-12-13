@@ -191,7 +191,8 @@ impl std::error::Error for StagedError {}
 /// released roots held is reclaimed at the next collection, and the store
 /// and the program are made again from what is live by a compaction, when
 /// a run starts, by [`CompactionPolicy::DEFAULT`] unless
-/// [`compacting`](Self::compacting) chose another; so a long run holds a
+/// [`compacting`](Self::compacting) or [`in_session`](Self::in_session)
+/// chose another; so a long run holds a
 /// session bounded by what one step reaches. What is entered for one
 /// application or one step alone (values, a row of a constant held for
 /// each application, a whole such constant) is built in a scratch store,
@@ -289,12 +290,19 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
     }
 
     /// The evaluator, reducing in a session that compacts by `compaction`
-    /// in place of [`CompactionPolicy::DEFAULT`]. What was entered is
-    /// entered again as it is needed.
+    /// in place of [`CompactionPolicy::DEFAULT`], on the default machine.
+    /// What was entered is entered again as it is needed.
     #[must_use]
-    pub fn compacting(mut self, compaction: CompactionPolicy) -> Self {
-        let machine = MachineOptions::DEFAULT;
-        self.session = Session::new(SessionOptions { machine, compaction });
+    pub fn compacting(self, compaction: CompactionPolicy) -> Self {
+        self.in_session(SessionOptions { machine: MachineOptions::DEFAULT, compaction })
+    }
+
+    /// The evaluator, reducing in a session of `options`: the machine's
+    /// options, its collection among them, and the compaction. What was
+    /// entered is entered again as it is needed.
+    #[must_use]
+    pub fn in_session(mut self, options: SessionOptions) -> Self {
+        self.session = Session::new(options);
         self.definitions.clear();
         self.stepped = Stepped::default();
         self
