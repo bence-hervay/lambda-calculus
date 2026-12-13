@@ -110,7 +110,10 @@ and is read through `lambda-corpus`. Data taken from elsewhere sits under
   heap panics like any failed allocation, and a caller who needs a bound on
   growth passes a limit on nodes. A `specification` is exempt, as
   `TermTree` is from the recursion rule: it keeps its textbook signatures
-  and states the inputs it is defined for.
+  and states the inputs it is defined for. A limit after which the work
+  can go on (fuel, the machine's reading back) is not an error but an
+  outcome that carries the paused work; a limit that ends the work is an
+  error.
 * **An operation takes exactly the limit it enforces**, as a small typed
   value shaped like `Fuel` (with `DEFAULT` and `UNLIMITED`), never a bundle
   in which some fields are ignored.
@@ -135,6 +138,25 @@ and is read through `lambda-corpus`. Data taken from elsewhere sits under
 * **Specifications beyond reduction.** A component with a fast
   implementation keeps a small, plainly correct `specification` on
   `TermTree` and is tested differentially against it.
+* **A native stand-in is chosen per component, after comparison, and
+  leaves a record.** Components form a hierarchy, from a scalar operation
+  through a row, a product of a matrix and a vector and a block to a whole
+  forward step, and each level is a term of the library with one native
+  definition, written once against an evaluator of its children. In a
+  staged run every application is reduced as its term, computed natively,
+  both and compared, or descended into, by a policy set for that component
+  alone, never for the run as a whole. A component is computed natively
+  only on evidence: its term reduced and compared with the native
+  computation on the inputs of a real run, on every path it has (the later
+  tokens of a generation and its cache, not only the first), with no
+  disagreement, and its cost measured. The evidence belongs to the term,
+  so a changed definition earns it again, from the bottom of the hierarchy
+  up. What was skipped stays recoverable: a run is a straight-line program
+  of component applications, itself a term, and its journal holds one
+  entry an application, in order, from which that application is rebuilt
+  as a term and reduced on its own, to any beta-step, and the term of the
+  whole run at that moment reconstructed. A journal grows with the number
+  of applications, never with the size of the terms.
 * **Costs are returned values.** "Metrics" means what a run cost
   (`StepperMetrics`, `MachineMetrics`); they are returned, not kept in
   statics or test-only hooks.
