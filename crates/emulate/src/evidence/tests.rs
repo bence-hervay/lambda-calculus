@@ -1,0 +1,172 @@
+//! The ledger of a run of the library's Llama, and the policy made of it.
+
+use lambda_library::StandardLibrary;
+use lambda_library::components::model::llama::{ModelForward, ModelWeights};
+use lambda_library::evaluation::{ComponentIdentity, Stage, Staged, StagedError};
+use lambda_library::{Integer, Library};
+use lambda_reduce::Fuel;
+
+use super::*;
+use crate::integer::{IntegerModel, QuantiseOptions};
+use crate::model::{Position, TokenId};
+use crate::testing::random_model;
+
+/// The weights of a small random model in the library's terms.
+fn weights() -> ModelWeights {
+    let integer = IntegerModel::quantise(&random_model(2), QuantiseOptions::DEFAULT).expect("fits");
+    integer.model_weights().expect("the library takes the model")
+}
+
+/// The rows of a product compared, every product descended into, the rest
+/// native.
+fn rows_compared(component: &ComponentIdentity) -> Stage {
+    match component.name {
+        "model_llama_apply" => Stage::Descend,
+        "accumulator_dot" | "model_llama_rescale" => Stage::Compare,
+        _ => Stage::Native,
+    }
+}
+
+/// The identity of the component named `name` in `library`.
+fn identity(library: &Library, name: &'static str) -> ComponentIdentity {
+    let term = library.lookup(name).expect("defined");
+    ComponentIdentity { name, digest: lambda_term::term_digest(library.store(), term) }
+}
+
+/// Runs `tokens` through `weights` with `policy`, the ledger told each
+/// position, and gives the ledger and the last logits.
+fn run(
+    library: &mut Library,
+    weights: &ModelWeights,
+    policy: impl lambda_library::evaluation::Policy,
+    tokens: &[u32],
+) -> (Ledger, Vec<Integer>) {
+    let mut staged = Staged::with_observer(library, policy, Ledger::new(), Fuel::UNLIMITED);
+    let mut forward = ModelForward::new(weights);
+    let mut logits = Vec::new();
+    for (position, &token) in tokens.iter().enumerate() {
+        staged.observer().set_position(Position(u32::try_from(position).expect("small")));
+        logits = forward.step_with(&mut staged, TokenId::new(token)).expect("agrees");
+    }
+    (staged.into_observer(), logits)
+}
+
+/// The rows a step of the model computes: every matrix's, and the
+/// classifier's.
+fn rows_a_step(weights: &ModelWeights) -> u64 {
+    let shape = weights.shape();
+    // Query, output and down have a row an entry of the stream; key and
+    // value one of the keys; gate and up one of the hidden layer.
+    let block = 3 * shape.width() + 2 * shape.key_value_width() + 2 * shape.hidden();
+    (shape.layers() * block + shape.vocabulary()) as u64
+}
+
+#[test]
+fn a_ledger_counts_every_comparison_and_its_position() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let (ledger, _) = run(&mut library, &weights, rows_compared, &[3, 1, 4]);
+    let dot = ledger.get(&identity(&library, "accumulator_dot")).expect("applied");
+    let rows = rows_a_step(&weights);
+    assert_eq!((dot.agreements, dot.later_agreements), (3 * rows, 2 * rows));
+    assert_eq!(dot.positions.iter().map(|p| p.0).collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!((dot.disagreements, dot.reduced, dot.native), (0, 3 * rows, 0));
+    assert!(dot.beta_steps > 0 && dot.instructions > dot.beta_steps);
+    // A normalisation was computed natively, its children unseen.
+    let normalise = ledger.get(&identity(&library, "model_llama_normalise")).expect("applied");
+    assert_eq!((normalise.native, normalise.agreements, normalise.reduced), (3 * 5, 0, 0));
+    assert!(ledger.get(&identity(&library, "binary_square_root")).is_none());
+    // A product descended into is neither compared nor native.
+    let apply = ledger.get(&identity(&library, "model_llama_apply")).expect("applied");
+    assert_eq!((apply.applications, apply.agreements, apply.native), (3 * 15, 0, 0));
+    assert!(ledger.to_string().contains("| accumulator_dot |"));
+}
+
+#[test]
+fn the_first_position_is_no_evidence_for_the_cache() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let dot = identity(&library, "accumulator_dot");
+    let (first, _) = run(&mut library, &weights, rows_compared, &[3]);
+    assert!(first.get(&dot).expect("applied").agreements > 0);
+    assert!(!Requirement::DEFAULT.met_by(first.get(&dot).expect("applied")));
+    let (two, _) = run(&mut library, &weights, rows_compared, &[3, 1]);
+    assert!(Requirement::DEFAULT.met_by(two.get(&dot).expect("applied")));
+    let two_later = Requirement { agreements: 1, later_positions: 2 };
+    assert!(!two_later.met_by(two.get(&dot).expect("applied")));
+}
+
+#[test]
+fn a_policy_from_a_ledger_computes_natively_only_what_has_evidence() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let tokens = [3, 1, 4];
+    let (evidence, _) = run(&mut library, &weights, rows_compared, &tokens);
+    let (dot, rescale) =
+        (identity(&library, "accumulator_dot"), identity(&library, "model_llama_rescale"));
+    // Without evidence everything else would be native: it is compared.
+    let otherwise = |component: &ComponentIdentity| match component.name {
+        "model_llama_apply" => Stage::Descend,
+        _ => Stage::Native,
+    };
+    let policy = EvidencePolicy::new(&evidence, Requirement::DEFAULT, otherwise);
+    assert!(policy.has_evidence(&dot) && policy.has_evidence(&rescale));
+    let (second, logits) = run(&mut library, &weights, policy, &tokens);
+    for (component, seen) in second.components() {
+        if *component == dot || *component == rescale {
+            assert_eq!((seen.agreements, seen.native), (0, seen.applications), "{component}");
+        } else if component.name == "model_llama_apply" {
+            assert_eq!((seen.agreements, seen.native), (0, 0));
+        } else {
+            assert_eq!((seen.agreements, seen.native), (seen.applications, 0), "{component}");
+        }
+    }
+    let mut native = ModelForward::new(&weights);
+    let mut expected = Vec::new();
+    for &token in &tokens {
+        expected = native.step(TokenId::new(token)).expect("fits");
+    }
+    assert_eq!(logits, expected);
+}
+
+#[test]
+fn a_disagreement_takes_the_evidence_away() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let (mut ledger, _) = run(&mut library, &weights, rows_compared, &[3, 1]);
+    let dot = identity(&library, "accumulator_dot");
+    assert!(Requirement::DEFAULT.met_by(ledger.get(&dot).expect("applied")));
+    ledger.set_position(Position(2));
+    ledger.record_error(&StagedError::Disagreement {
+        component: dot,
+        reduced: "1".to_owned(),
+        native: "2".to_owned(),
+    });
+    let evidence = ledger.get(&dot).expect("applied");
+    assert_eq!(evidence.disagreements, 1);
+    assert_eq!(evidence.first_disagreement.as_ref().map(|(p, _)| *p), Some(Position(2)));
+    assert!(!Requirement::DEFAULT.met_by(evidence));
+    // Another error is no evidence either way.
+    ledger.record_error(&StagedError::Undefined { name: "nothing" });
+    assert_eq!(ledger.get(&dot).expect("applied").disagreements, 1);
+}
+
+#[test]
+fn evidence_belongs_to_the_term_and_ledgers_add_up() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let (mut first, _) = run(&mut library, &weights, rows_compared, &[3, 1]);
+    let dot = identity(&library, "accumulator_dot");
+    let other = identity(&library, "model_llama_rescale").digest;
+    let changed = ComponentIdentity { name: dot.name, digest: other };
+    assert!(first.get(&changed).is_none());
+    let policy =
+        EvidencePolicy::new(&first, Requirement::DEFAULT, |_: &ComponentIdentity| Stage::Native);
+    assert!(policy.has_evidence(&dot) && !policy.has_evidence(&changed));
+    let agreements = first.get(&dot).expect("applied").agreements;
+    let (second, _) = run(&mut library, &weights, rows_compared, &[2]);
+    first.absorb(&second);
+    let both = first.get(&dot).expect("applied");
+    assert_eq!(both.agreements, agreements + second.get(&dot).expect("applied").agreements);
+    assert_eq!(both.positions.len(), 2);
+}

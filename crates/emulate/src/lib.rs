@@ -18,6 +18,7 @@
 //! | module         | what it is for                                                        |
 //! |----------------|-----------------------------------------------------------------------|
 //! | [`agreement`]  | teacher forcing: how closely an integer model follows the float one   |
+//! | [`evidence`]   | what a staged run showed of each component, and a policy made of it   |
 //! | [`model`]      | a Llama-style model: [`Shape`], [`TokenId`], [`Position`], weights in `f32` |
 //! | [`llama2c`]    | llama2.c's checkpoint and tokenizer files, and its way of tokenizing  |
 //! | [`huggingface`] | a Llama's `config.json`, weights and `tokenizer.json` from Hugging Face |
@@ -63,6 +64,7 @@
 
 pub mod agreement;
 mod error;
+pub mod evidence;
 pub mod float;
 pub mod huggingface;
 pub mod integer;
