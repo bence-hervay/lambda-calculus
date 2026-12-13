@@ -1,7 +1,9 @@
 //! How the cost of the components grows: in proportion to the tokens
-//! decoded and the bytes started, and as `n log n` with the `n` tokens
-//! merged. Every workload makes the term of its vocabulary in the
-//! library's store, which keeps one copy however often it is made.
+//! decoded and the bytes started, as `n log n` with the `n` tokens
+//! merged, and with the logarithm of the number of tokens in the
+//! vocabulary, the bits of a token's number that its lookups walk. Every
+//! workload makes the term of its vocabulary in the library's store, which
+//! keeps one copy however often it is made.
 
 use std::rc::Rc;
 
@@ -42,10 +44,40 @@ fn doubling() -> Vocabulary {
 /// The token of the run of two bytes `a` in [`doubling`].
 const PAIR_OF_A: TokenId = TokenId::new(256);
 
+/// The vocabulary of `2^bits + 3` tokens: the 256 bytes, each a text whose
+/// rank is its value; texts of two bytes other than `a`, as many as make
+/// `2^bits` tokens, ranked after everything else; and the runs of `a` of
+/// the lengths 2, 4 and 8, each made of two of the run before it. The
+/// runs are the tokens whose numbers have `bits + 1` bits, which their
+/// lookups walk, and every text of two bytes adds a pair to look among.
+fn widened(bits: u64) -> Vocabulary {
+    let mut entries: Vec<Entry> = (0..=u8::MAX)
+        .map(|byte| Entry::Text { bytes: vec![byte], rank: Rank::new(u32::from(byte)) })
+        .collect();
+    let others = || (0..=u8::MAX).filter(|&byte| byte != b'a');
+    let fillers = others().flat_map(|first| others().map(move |second| vec![first, second]));
+    let count = (1 << bits) - entries.len();
+    entries.extend(
+        fillers
+            .take(count)
+            .zip(1000..)
+            .map(|(bytes, rank)| Entry::Text { bytes, rank: Rank::new(rank) }),
+    );
+    for power in 1..=3 {
+        entries.push(Entry::Text { bytes: vec![b'a'; 1 << power], rank: Rank::new(255 + power) });
+    }
+    Vocabulary::new(entries, Start::Bytes, Shortcut::Never).expect("the texts make a vocabulary")
+}
+
+/// The vocabularies of the laws in the number of tokens have `2^k + 3`
+/// tokens for these `k`.
+const WIDTHS: std::ops::RangeInclusive<u64> = 8..=13;
+
 /// The term of `vocabulary` in the library's store.
 fn tokenizer(library: &mut Library, vocabulary: Vocabulary) -> TermId {
-    vocabulary_term(&Rc::new(vocabulary), library.store_mut(), NodeLimit::DEFAULT)
-        .expect("a small vocabulary is far below the limit")
+    let nodes = vocabulary.term_nodes();
+    vocabulary_term(&Rc::new(vocabulary), library.store_mut(), NodeLimit::nodes(nodes))
+        .expect("the limit is the count")
         .term()
         .term()
 }
@@ -167,6 +199,41 @@ pub(super) fn laws(tokens: &Tokens) -> Vec<Growth> {
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 1, leading: 5_300..=9_000 },
+        },
+        // Eight tokens `aa` decoded among 2^k + 3 tokens: each is looked
+        // up among the texts by the k + 1 bits of its number, at the same
+        // few beta-steps a bit with closed sharing and without.
+        Growth {
+            name: "token_decode (2^k + 3 tokens) (8 × aa)".into(),
+            workload: Workload::new(move |library, input: Input| {
+                let vocabulary = tokenizer(library, widened(input.size));
+                let pair = TokenId::new(1 << input.size);
+                let tokens = List::<Token>::encode(&vec![pair; 8], library.store_mut()).term();
+                library.store_mut().app_many(decode, [vocabulary, tokens])
+            }),
+            patterns: SIZE_ONLY.to_vec(),
+            sizes: WIDTHS,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Polynomial { degree: 1, leading: 24..=40 },
+        },
+        // A word of eight bytes `a` encoded among 2^k + 3 tokens: the
+        // pairs of the runs it merges into are looked up by the k + 1 bits
+        // of the left token and then of the right. The lookups are a small
+        // part of the whole: a vocabulary twice as large adds less than
+        // one beta-step in a hundred to the word.
+        Growth {
+            name: "token_encode (2^k + 3 tokens) aaaaaaaa".into(),
+            workload: Workload::new(move |library, input: Input| {
+                let vocabulary = tokenizer(library, widened(input.size));
+                let word = List::<Byte>::encode(&vec![b'a'; 8], library.store_mut()).term();
+                library.store_mut().app_many(encode, [vocabulary, word])
+            }),
+            patterns: SIZE_ONLY.to_vec(),
+            sizes: WIDTHS,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Polynomial { degree: 1, leading: 40..=66 },
         },
     ]
 }

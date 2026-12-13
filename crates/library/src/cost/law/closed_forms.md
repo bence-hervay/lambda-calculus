@@ -289,6 +289,8 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `token_decode doubling (k × aa)` | ones(k) | 1 to 24 | 67k + 21 | 147k + 81 | 5k + 9 | 0 |
 | `token_start doubling (k × a)` | ones(k) | 1 to 24 | 67k + 19 | 142k + 74 | 8k + 5 | 0 |
 | `token_start characters (k × é)` | ones(k) | 1 to 24 | 200k - 7 | 413k + 37 | 17k + 9 | 0 |
+| `token_decode (2^k + 3 tokens) (8 × aa)` | ones(k) | 8 to 13 | 32k + 301 | 64k + 745 | 49 | 0 |
+| `token_encode (2^k + 3 tokens) aaaaaaaa` | ones(k) | 8 to 13 | 53k + 6690 | 111k + 13924 | 2k + 972 | 0 |
 | `life_step x (side 2k)` | ones(k) | 1 to 8 | 98k² + 96k + 22 | 212k² + 210k + 58 | 14k + 9 | 0 |
 | `life_step x (side 2k)` | power(k) | 1 to 8 | 98k² + 96k + 22 | 212k² + 210k + 58 | 14k + 9 | 0 |
 | `life_step x (side 2k)` | alternating(k) | 1 to 8 | 98k² + 96k + 22 | 212k² + 210k + 58 | 14k + 9 | 0 |
