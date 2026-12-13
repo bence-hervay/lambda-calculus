@@ -1,0 +1,403 @@
+//! The pass against its specification and against arithmetic done by
+//! hand, on small models whose files are built here, the malformed ones
+//! included.
+
+use super::*;
+use crate::float::ForwardError;
+use crate::huggingface::Checkpoint;
+use crate::huggingface::bitnet::{
+    BitNetConfig, BitNetMatrix, BitNetNorm, BitNetTensors, BitNetTensorsError, EMBEDDING,
+    FINAL_NORM, Ternary, matrix_name, norm_name, read_config, scale_name,
+};
+use crate::model::TokenId;
+use crate::safetensors::{Dtype, TensorToWrite, read as read_safetensors, write_safetensors};
+use crate::sampling::SplitMix64;
+
+/// The configuration of a small `BitNet`: width 8, two heads of width 4
+/// over one key-value head, hidden width 12, two layers, ten tokens, six
+/// positions.
+const CONFIG: &str = r#"{
+  "architectures": ["BitNetForCausalLM"],
+  "bos_token_id": 1,
+  "eos_token_id": 2,
+  "hidden_act": "relu2",
+  "hidden_size": 8,
+  "intermediate_size": 12,
+  "max_position_embeddings": 6,
+  "model_type": "bitnet",
+  "rms_norm_eps": 1e-05,
+  "num_attention_heads": 2,
+  "num_hidden_layers": 2,
+  "num_key_value_heads": 1,
+  "rope_theta": 500000.0,
+  "tie_word_embeddings": true,
+  "vocab_size": 10,
+  "quantization_config": {"quant_method": "bitnet", "linear_class": "autobitlinear", "quantization_mode": "offline"}
+}"#;
+
+fn config() -> BitNetConfig {
+    read_config(CONFIG.as_bytes()).expect("a configuration the reader takes")
+}
+
+/// A tensor to write.
+struct Written {
+    name: String,
+    dtype: Dtype,
+    shape: Vec<usize>,
+    bytes: Vec<u8>,
+}
+
+/// The bfloat16 bytes of `values`, each a multiple of 1/64 below 4 in
+/// magnitude, which bfloat16 holds exactly.
+fn bf16_bytes(values: &[f32]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| {
+            assert_eq!(value.to_bits() & 0xffff, 0, "{value} is a bfloat16");
+            ((value.to_bits() >> 16) as u16).to_le_bytes()
+        })
+        .collect()
+}
+
+/// A multiple of 1/64 from `low` to `high`, drawn from `generator`.
+fn draw(generator: &mut SplitMix64, low: f32, high: f32) -> f32 {
+    let steps = ((high - low) * 64.0) as u64;
+    low + (generator.next_u64() % (steps + 1)) as f32 / 64.0
+}
+
+/// The bytes of a matrix of `rows` by `columns` weights packed as the
+/// reader documents: the four quarters of the rows in bits 0, 2, 4, 6.
+fn pack(rows: usize, columns: usize, weights: &[Ternary]) -> Vec<u8> {
+    let quarter = rows / 4;
+    let mut packed = vec![0_u8; quarter * columns];
+    for row in 0..rows {
+        for column in 0..columns {
+            let code = weights[row * columns + column].code();
+            packed[(row % quarter) * columns + column] |= code << (2 * (row / quarter));
+        }
+    }
+    packed
+}
+
+/// The tensors of a small `BitNet` drawn from `seed`, sorted by name.
+fn tensors(seed: u64) -> Vec<Written> {
+    let shape = config().shape;
+    let mut generator = SplitMix64::new(seed);
+    let mut float = |name: String, shape: Vec<usize>, low: f32, high: f32| {
+        let count: usize = shape.iter().product();
+        let values: Vec<f32> = (0..count).map(|_| draw(&mut generator, low, high)).collect();
+        Written { name, dtype: Dtype::BF16, shape, bytes: bf16_bytes(&values) }
+    };
+    let mut written =
+        vec![float(EMBEDDING.to_owned(), vec![shape.vocabulary(), shape.width()], -2.0, 2.0)];
+    for layer in 0..shape.layers() {
+        for norm in BitNetNorm::ALL {
+            written.push(float(norm_name(norm, layer), vec![norm.width(&shape)], 0.5, 1.5));
+        }
+        for matrix in BitNetMatrix::ALL {
+            written.push(float(scale_name(matrix, layer), vec![1], 0.25, 1.5));
+        }
+    }
+    written.push(float(FINAL_NORM.to_owned(), vec![shape.width()], 0.5, 1.5));
+    let mut generator = SplitMix64::new(seed ^ 0x5eed);
+    for layer in 0..shape.layers() {
+        for matrix in BitNetMatrix::ALL {
+            let (rows, columns) = matrix.size(&shape);
+            let weights: Vec<Ternary> = (0..rows * columns)
+                .map(|_| Ternary::ALL[(generator.next_u64() % 3) as usize])
+                .collect();
+            written.push(Written {
+                name: matrix_name(matrix, layer),
+                dtype: Dtype::U8,
+                shape: vec![rows / 4, columns],
+                bytes: pack(rows, columns, &weights),
+            });
+        }
+    }
+    written.sort_by(|left, right| left.name.cmp(&right.name));
+    written
+}
+
+fn file_of(written: &[Written]) -> Vec<u8> {
+    let to_write: Vec<TensorToWrite<'_>> = written
+        .iter()
+        .map(|tensor| TensorToWrite {
+            name: &tensor.name,
+            dtype: tensor.dtype,
+            shape: &tensor.shape,
+            bytes: &tensor.bytes,
+        })
+        .collect();
+    write_safetensors(&[("format", "pt")], &to_write)
+}
+
+/// What `run` makes of the model whose file is `bytes`.
+fn with_model<R>(bytes: &[u8], run: impl FnOnce(&BitNetModel<'_>) -> R) -> R {
+    let config = config();
+    let file = read_safetensors(bytes).expect("well formed");
+    let checkpoint = Checkpoint::single(&file);
+    let tensors = BitNetTensors::new(&config, &checkpoint).expect("accounted for");
+    let model = BitNetModel::new(&config, &tensors).expect("finite");
+    run(&model)
+}
+
+/// What [`BitNetModel::new`] makes of the tensors `written`.
+fn model_error(written: &[Written]) -> BitNetTensorsError {
+    let config = config();
+    let bytes = file_of(written);
+    let file = read_safetensors(&bytes).expect("well formed");
+    let checkpoint = Checkpoint::single(&file);
+    let tensors = BitNetTensors::new(&config, &checkpoint).expect("accounted for");
+    BitNetModel::new(&config, &tensors).expect_err("refused")
+}
+
+fn tokens(ids: &[u32]) -> Vec<TokenId> {
+    ids.iter().copied().map(TokenId::new).collect()
+}
+
+/// The scores of the cached pass in `F` after each of `ids`.
+fn cached<F: Float>(model: &BitNetModel<'_>, ids: &[TokenId]) -> Vec<Vec<F>> {
+    let mut forward = BitNetForward::<F>::new(model);
+    ids.iter().map(|&token| forward.step(token).expect("within the model").to_vec()).collect()
+}
+
+fn same_bits<F: Float>(left: &[Vec<F>], right: &[Vec<F>]) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left, right)| {
+            left.len() == right.len()
+                && left.iter().zip(right).all(|(a, b)| a.to_f64().to_bits() == b.to_f64().to_bits())
+        })
+}
+
+#[test]
+fn the_cached_pass_gives_the_scores_of_the_specification_to_the_bit() {
+    for seed in 0..4 {
+        with_model(&file_of(&tensors(seed)), |model| {
+            for ids in [&[1, 4, 4, 9, 0, 7][..], &[3], &[2, 2, 2, 2, 2, 2]] {
+                let ids = tokens(ids);
+                let double: Vec<Vec<f64>> = cached(model, &ids);
+                assert!(same_bits(&double, &specification(model, &ids).expect("fits")));
+                let single: Vec<Vec<f32>> = cached(model, &ids);
+                assert!(same_bits(&single, &specification(model, &ids).expect("fits")));
+                // The two formats are two evaluations of one model.
+                let largest = double
+                    .iter()
+                    .flatten()
+                    .zip(single.iter().flatten())
+                    .map(|(&a, &b)| (a - f64::from(b)).abs())
+                    .fold(0.0, f64::max);
+                assert!(largest < 1.0, "{largest}");
+            }
+        });
+    }
+}
+
+#[test]
+fn a_new_sequence_after_a_reset_has_the_scores_of_the_first() {
+    with_model(&file_of(&tensors(7)), |model| {
+        let ids = tokens(&[5, 6, 7]);
+        let mut forward = BitNetForward::<f64>::new(model);
+        let first: Vec<Vec<f64>> =
+            ids.iter().map(|&token| forward.step(token).expect("fits").to_vec()).collect();
+        assert_eq!(forward.position().0, 3);
+        forward.reset();
+        assert_eq!(forward.position().0, 0);
+        let second: Vec<Vec<f64>> =
+            ids.iter().map(|&token| forward.step(token).expect("fits").to_vec()).collect();
+        assert!(same_bits(&first, &second));
+    });
+}
+
+#[test]
+fn a_token_past_the_vocabulary_or_a_full_context_is_refused_and_changes_nothing() {
+    with_model(&file_of(&tensors(1)), |model| {
+        let mut forward = BitNetForward::<f64>::new(model);
+        assert_eq!(
+            forward.step(TokenId::new(10)).map(<[f64]>::to_vec),
+            Err(ForwardError::TokenOutOfRange { token: TokenId::new(10), vocabulary: 10 })
+        );
+        assert_eq!(forward.position().0, 0);
+        let ids = tokens(&[1, 2, 3, 4, 5, 6]);
+        let scores: Vec<Vec<f64>> =
+            ids.iter().map(|&token| forward.step(token).expect("fits").to_vec()).collect();
+        assert_eq!(
+            forward.step(TokenId::new(1)).map(<[f64]>::to_vec),
+            Err(ForwardError::ContextFull { context: 6 })
+        );
+        assert_eq!(forward.position().0, 6);
+        assert!(same_bits(&scores, &specification(model, &ids).expect("six positions")));
+        let seven = tokens(&[1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(
+            specification::<f64>(model, &seven),
+            Err(ForwardError::ContextFull { context: 6 })
+        );
+        assert_eq!(
+            specification::<f32>(model, &tokens(&[1, 10])),
+            Err(ForwardError::TokenOutOfRange { token: TokenId::new(10), vocabulary: 10 })
+        );
+        assert_eq!(specification::<f64>(model, &[]), Ok(Vec::new()));
+    });
+}
+
+#[test]
+fn the_stream_is_shown_after_the_embedding_after_every_layer_and_normalised() {
+    with_model(&file_of(&tensors(2)), |model| {
+        let mut forward = BitNetForward::<f64>::new(model);
+        let mut stages = Vec::new();
+        let mut embedded = Vec::new();
+        forward
+            .step_observed(TokenId::new(4), |stage, stream| {
+                if stage == StreamStage::Embedding {
+                    embedded = stream.to_vec();
+                }
+                stages.push(stage);
+            })
+            .expect("fits");
+        assert_eq!(
+            stages,
+            [
+                StreamStage::Embedding,
+                StreamStage::Layer(0),
+                StreamStage::Layer(1),
+                StreamStage::Final
+            ]
+        );
+        let mut row = vec![0.0; 8];
+        model.embedding_row(4, &mut row);
+        assert_eq!(embedded, row.iter().map(|&x| f64::from(x)).collect::<Vec<_>>());
+    });
+}
+
+#[test]
+fn quantisation_scales_the_largest_to_127_and_rounds_ties_to_even() {
+    let mut integers = [0_i8; 7];
+    let scale = quantise(&[127.0_f64, 0.5, 1.5, 2.5, -0.5, -2.5, -126.4], &mut integers);
+    assert_eq!(scale, 1.0);
+    assert_eq!(integers, [127, 0, 2, 2, 0, -2, -126]);
+    let scale = quantise(&[-2.0_f32, 1.0, 0.25, 0.0, 0.0, 0.0, 0.0], &mut integers);
+    assert_eq!(scale, 63.5);
+    // 63.5 is a tie, to 64; 15.875 is not.
+    assert_eq!(integers, [-127, 64, 16, 0, 0, 0, 0]);
+    // A vector smaller than the floor is scaled as if its largest were
+    // the floor, each format's own nearest 10⁻⁵.
+    let mut three = [0_i8; 3];
+    assert_eq!(quantise(&[0.0_f64; 3], &mut three), 127.0 / 1e-5);
+    assert_eq!(three, [0, 0, 0]);
+    assert_eq!(quantise(&[4e-6_f64, -1e-6, 0.0], &mut three), 127.0 / 1e-5);
+    assert_eq!(three, [51, -13, 0]);
+    assert_eq!(quantise(&[0.0_f32; 3], &mut three), 127.0 / 1e-5_f32);
+}
+
+#[test]
+fn a_constant_written_in_decimal_is_each_formats_nearest() {
+    assert_eq!(f64::from_decimal(1e-5), 1e-5_f64);
+    assert_ne!(f64::from(1e-5_f32), 1e-5_f64);
+    assert_eq!(f32::from_decimal(1e-5), 1e-5_f32);
+    assert_eq!(f64::from_decimal(500_000.0), 500_000.0);
+}
+
+#[test]
+fn binary32_holds_every_sum_below_two_to_the_twenty_fourth() {
+    assert_eq!(f32::from_integer((1 << 24) - 1), 16_777_215.0);
+    assert_eq!(f32::from_integer(-(1 << 24) + 1), -16_777_215.0);
+    assert_eq!(f64::from_integer(i32::MIN), -2_147_483_648.0);
+}
+
+#[test]
+#[should_panic(expected = "more bits than binary32")]
+fn binary32_refuses_an_integer_it_would_round() {
+    let _ = f32::from_integer(1 << 24);
+}
+
+#[test]
+fn a_ternary_product_is_one_integer_sum_times_the_scale_over_s() {
+    let bytes = file_of(&tensors(3));
+    with_model(&bytes, |model| {
+        let mut generator = SplitMix64::new(11);
+        for layer in model.layers() {
+            for which in BitNetMatrix::ALL {
+                let matrix = layer.matrix(which);
+                let input: Vec<i8> = (0..matrix.columns())
+                    .map(|_| (generator.next_u64() % 256) as u8 as i8)
+                    .collect();
+                let mut sums = vec![0; matrix.rows()];
+                ternary_sums(matrix, &input, &mut sums);
+                for (row, &sum) in sums.iter().enumerate() {
+                    let plain: i32 = (0..matrix.columns())
+                        .map(|column| {
+                            i32::from(matrix.weight(row, column).value()) * i32::from(input[column])
+                        })
+                        .sum();
+                    assert_eq!(sum, plain, "{which} row {row}");
+                }
+                let mut output = vec![0.0_f64; matrix.rows()];
+                apply_ternary(matrix, &input, 3.0, &mut vec![0; matrix.rows()], &mut output);
+                let factor = f64::from(matrix.scale().value()) / 3.0;
+                for (out, &sum) in output.iter().zip(&sums) {
+                    assert_eq!(*out, f64::from(sum) * factor);
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn normalisation_divides_by_the_root_mean_square_plus_epsilon() {
+    let mut output = [0.0_f64; 2];
+    rms_norm(&[3.0, 4.0], &[1.0, 2.0], 0.5, &mut output);
+    let reciprocal = 1.0 / 13.0_f64.sqrt();
+    assert_eq!(output, [reciprocal * 3.0, 2.0 * (reciprocal * 4.0)]);
+}
+
+#[test]
+fn the_squared_rectifier_drops_negative_gates() {
+    let mut gate = [-1.0_f64, 2.0, 0.0, 0.5];
+    relu_squared(&mut gate, &[5.0, 3.0, 7.0, -4.0]);
+    assert_eq!(gate, [0.0, 12.0, 0.0, -1.0]);
+}
+
+#[test]
+fn rotation_turns_each_pair_by_the_float_passs_angle() {
+    let mut vector = [1.0_f64, 0.0, 1.0, 0.0];
+    rotate(&mut vector, 4, 1, 10_000.0);
+    assert_eq!(vector[..2], [f64::from(1.0_f32.cos()), f64::from(1.0_f32.sin())]);
+    let mut unturned = [0.5_f64, -2.0];
+    rotate(&mut unturned, 2, 0, 500_000.0);
+    assert_eq!(unturned, [0.5, -2.0]);
+}
+
+#[test]
+fn the_softmax_is_shifted_by_its_greatest_entry() {
+    let mut entries = [1000.0_f64, 1000.0, 0.0];
+    softmax(&mut entries);
+    assert_eq!(entries, [0.5, 0.5, 0.0]);
+    let mut none: [f64; 0] = [];
+    softmax(&mut none);
+    assert_eq!(dot::<f64>(&[], &[]), 0.0);
+    // From the first term: in binary64 1e17 + 1 − 1e17 is 0 that way.
+    assert_eq!(dot(&[1e17_f64, 1.0, -1e17], &[1.0, 1.0, 1.0]), 0.0);
+}
+
+#[test]
+fn a_gain_or_an_embedding_that_is_not_finite_is_refused_where_it_stands() {
+    let infinity = 0x7f80_u16.to_le_bytes();
+    let not_a_number = 0x7fc0_u16.to_le_bytes();
+    let gain = norm_name(BitNetNorm::FeedForwardSub, 1);
+    for (name, entry, bytes) in [
+        (gain.clone(), 5, infinity),
+        (EMBEDDING.to_owned(), 8 * 3 + 2, not_a_number),
+        (FINAL_NORM.to_owned(), 7, infinity),
+    ] {
+        let mut written = tensors(4);
+        let tensor = written.iter_mut().find(|tensor| tensor.name == name).expect("written");
+        tensor.bytes[2 * entry..2 * entry + 2].copy_from_slice(&bytes);
+        match model_error(&written) {
+            BitNetTensorsError::NotFinite { name: found, row, column, .. } => {
+                assert_eq!(found, name);
+                let place = if name == EMBEDDING { (entry / 8, entry % 8) } else { (0, entry) };
+                assert_eq!((row, column), place);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

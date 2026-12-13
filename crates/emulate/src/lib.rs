@@ -18,6 +18,7 @@
 //! | module         | what it is for                                                        |
 //! |----------------|-----------------------------------------------------------------------|
 //! | [`agreement`]  | teacher forcing: how closely an integer model follows the float one   |
+//! | [`bitnet`]     | the forward pass of `BitNet` b1.58 in binary64 and binary32, with its specification |
 //! | [`evidence`]   | what a staged run showed of each component, and a policy made of it   |
 //! | [`model`]      | a Llama-style model: [`Shape`], [`TokenId`], [`Position`], weights in `f32` |
 //! | [`llama2c`]    | llama2.c's checkpoint and tokenizer files, and its way of tokenizing  |
@@ -63,6 +64,7 @@
 //! ```
 
 pub mod agreement;
+pub mod bitnet;
 mod error;
 pub mod evidence;
 pub mod float;
