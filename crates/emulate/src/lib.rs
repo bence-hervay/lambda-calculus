@@ -21,6 +21,7 @@
 //! | [`model`]      | a Llama-style model: [`Shape`], [`TokenId`], [`Position`], weights in `f32` |
 //! | [`llama2c`]    | llama2.c's checkpoint and tokenizer files, and its way of tokenizing  |
 //! | [`json`]       | a strict reader of JSON, for the files models are released with       |
+//! | [`safetensors`] | tensors by name from a safetensors file, as views of its bytes       |
 //! | [`float`]      | the forward pass in `f32`, one position at a time                     |
 //! | [`integer`]    | the model defined in integers: what the terms compute                 |
 //! | [`sampling`]   | choosing the next token, greedily or at a temperature                 |
@@ -65,6 +66,7 @@ pub mod integer;
 pub mod json;
 pub mod llama2c;
 pub mod model;
+pub mod safetensors;
 pub mod sampling;
 pub mod staged;
 #[cfg(test)]
