@@ -63,9 +63,13 @@ binary_matrix_multiply = _matrix_multiply_staged_with binary_add binary_multiply
 
 -- Integers add up in an accumulator (integer/accumulator): every row is
 -- compiled once, every vector prepared once for all the rows; a product of
--- matrices is the product with each column of b.
-integer_matrix_apply    = accumulator_rows
-integer_matrix_multiply = λa b. matrix_transpose (map (accumulator_rows a) (matrix_transpose b))
+-- matrices is the product with each column of b. A matrix of fewer than
+-- eight rows multiplies integers instead (accumulator_plain_rows): the
+-- vector it would prepare is read by too few rows to pay for itself.
+_matrix_few_rows = λm few many. (λf x. f (f (f (f (f (f (f (f x))))))))
+    (λnext rows. rows few (λrow rest. next rest)) (λrows. many) m
+integer_matrix_apply    = λm. _matrix_few_rows m (accumulator_plain_rows m) (accumulator_rows m)
+integer_matrix_multiply = λa b. matrix_transpose (map (integer_matrix_apply a) (matrix_transpose b))
 
 -- Fixed point, at the scale s: every entry is a dot product of integers,
 -- rounded once. The product with a vector keeps the multipliers of m, as

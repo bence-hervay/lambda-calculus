@@ -172,20 +172,25 @@ accumulator_prepare = λx. x _prepared_zero
 accumulator_add_prepared      = λp acc. p (λadd subtract more. add acc)
 accumulator_subtract_prepared = λp acc. p (λadd subtract more. subtract acc)
 
--- A prepared vector is a list fused with its activations: a cell
+-- The cells of a vector are a list fused with its activations: a cell
 -- λc. c add subtract more rest, so that a row reads an activation and moves
--- on in one step. It goes on with zeros for ever: a row longer than the
--- vector meets zeros.
+-- on in one step. They go on with zeros for ever: a row longer than the
+-- vector meets zeros. A prepared vector holds the cells, for the rows that
+-- add up prepared activations, and the vector as it is, for those that
+-- multiply integers; it is made once for all the rows of a matrix.
 _cell           = λa s e r c. c a s e r
 _field_add      = λa s e. a
 _field_subtract = λa s e. s
 _field_more     = λa s e. e
 _entry          = λx rest. (λp. _cell (p _field_add) (p _field_subtract) (p _field_more) rest) (accumulator_prepare x)
 _zeros          = fix (λz. _cell (λx. x) (λx. x) _unchanged z)
-_prepare_vector = fix (λself v. v _zeros (λx rest. _entry x (self rest)))
+_cells          = fix (λself v. v _zeros (λx rest. _entry x (self rest)))
+accumulator_prepared_vector = λv. (λcells k. k cells v) (_cells v)
 ";
 
-/// Rows: dense ones on the prepared vector, plain ones on the integers.
+/// Rows on a prepared vector: dense ones add its prepared activations,
+/// plain ones multiply its integers; and rows that are all plain, on the
+/// vector as it is.
 const ROWS: &str = "
 -- A dense row reads back its two accumulators.
 _finish     = λV P0 P1. P1 (accumulator_value P0) (λQ. integer_add (accumulator_value P0) (accumulator_value (_digit0 (_digit0 Q))))
@@ -193,7 +198,7 @@ _dense_row  = fix (λself row. row _finish (λw rest. _compile_weight w (self re
 
 -- A plain row multiplies and adds integers, as the product did before
 -- there were accumulators: with no more than one weight that is not zero,
--- there is nothing to add up, and preparing the vector would not pay.
+-- there is nothing to add up. A zero weight does not read its activation.
 _plain_end     = λv B. B
 _plain_zero    = λnext v B. v B (λx rest. next rest B)
 _plain_nonzero = λw next. (λM. λv B. v B (λx rest. next rest (integer_add (M x) B))) (integer_multiply w)
@@ -210,23 +215,22 @@ _walk1 = fix (λself row dense plain. row (plain _plain_end)
 _walk0 = fix (λself row dense plain. row (plain _plain_end)
     (λw rest. (λnonzero. w (self rest dense (λc. plain (_plain_zero c))) (λm. nonzero) (λm. nonzero))
       (_walk1 rest dense (λc. plain (_plain_nonzero w c)))))
-_compile_row = λrow. _walk0 row ((λcompiled cells v. compiled cells _positive_end _no_high) (_dense_row row))
-    (λcompiled cells v. compiled v integer_zero)
+-- A row compiled once, to run on a prepared vector: on its cells if it is
+-- dense, on its integers if it is plain.
+accumulator_row = λrow. _walk0 row
+    ((λcompiled p. p (λcells v. compiled cells _positive_end _no_high)) (_dense_row row))
+    (λcompiled p. p (λcells v. compiled v integer_zero))
 
--- A matrix of fewer than eight rows is all plain: the vector it would
--- prepare is read by too few rows to pay for itself.
-_rows8 = λm many few. many
-_rows7 = λm many few. m few (λrow rest. _rows8 rest many few)
-_rows6 = λm many few. m few (λrow rest. _rows7 rest many few)
-_rows5 = λm many few. m few (λrow rest. _rows6 rest many few)
-_rows4 = λm many few. m few (λrow rest. _rows5 rest many few)
-_rows3 = λm many few. m few (λrow rest. _rows4 rest many few)
-_rows2 = λm many few. m few (λrow rest. _rows3 rest many few)
-_rows1 = λm many few. m few (λrow rest. _rows2 rest many few)
-_rows0 = λm many few. m few (λrow rest. _rows1 rest many few)
-_compile_rows = λm. _rows0 m (map _compile_row m) (map (λrow. (λcompiled cells v. compiled v integer_zero) (_plain_row row)) m)
+-- The product: the rows, compiled once, mapped over one preparation of the
+-- vector.
+accumulator_rows = λm. (λrows v. (λp. map (λr. r p) rows) (accumulator_prepared_vector v)) (map accumulator_row m)
 
-accumulator_rows = λm. (λrows v. (λcells. map (λrow. row cells v) rows) (_prepare_vector v)) (_compile_rows m)
+-- Every row plain, on the vector as it is: for a matrix of a few rows, too
+-- few to pay for preparing the vector.
+accumulator_plain_vector = λv. v
+accumulator_plain_row = λrow. (λcompiled v. compiled v integer_zero) (_plain_row row)
+accumulator_plain_rows = λm. (λrows v. (λp. map (λr. r p) rows) (accumulator_plain_vector v))
+    (map accumulator_plain_row m)
 ";
 
 /// Products of two numbers that are computed, with one of them used many
@@ -243,6 +247,14 @@ _dot_step = λT rest v acc. v acc (λy vs. rest vs (T y acc))
 _dot_end  = λv acc. acc
 accumulator_dot = λu. (λD v. accumulator_value (D v _positive_end))
     (fold (λx rest. _dot_step (accumulator_multiplier x) rest) _dot_end u)
+
+-- The same as a product of a matrix with a vector, in its two pieces: the
+-- entries of the vector made multipliers once, and every row read by its
+-- digits on them.
+accumulator_multiplier_vector = fold (λx rest. _dot_step (accumulator_multiplier x) rest) _dot_end
+accumulator_multiplier_row = λrow D. accumulator_value (D row _positive_end)
+accumulator_multiplier_rows = λm. (λrows v. (λp. map (λr. r p) rows) (accumulator_multiplier_vector v))
+    (map accumulator_multiplier_row m)
 
 -- The quotient by 4^j, rounded down, and whether anything was dropped:
 -- accumulator_drop_digits j acc is pair ⌊acc / 4^j⌋ (acc mod 4^j ≠ 0) for
@@ -369,7 +381,7 @@ _table_nothing_one   = λk. k _table_nothing_two _table_nothing_two _table_nothi
 _table_nothing       = λk. k _table_nothing_one _table_nothing_one _table_nothing_one _table_nothing_one
 -- A cell of a tabled vector: λc. c table prepared rest.
 _table_zeros = fix (λz. λc. c _table_nothing _prepared_zero z)
-_table_cells = fix (λself v. v _table_zeros (λx rest. (λp. (λT R. λc. c T p R)
+accumulator_tabled_vector = fix (λself v. v _table_zeros (λx rest. (λp. (λT R. λc. c T p R)
       (x _table_nothing
          (λm. p (λa1 s1 E. E (λa2 s2 a3 s3 y. _table_of _stage a1 a2 a3)))
          (λm. p (λs1 a1 E. E (λs2 a2 s3 a3 y. _table_of _staged_negated a1 a2 a3))))
@@ -392,8 +404,9 @@ _table_weight = λw next. w (λV acc. V (λT p V2. next V2 acc))
     (λm. _table_digits m (λd0 d1 d2 d3. λV acc. V (λT p V2. next V2 (T d3 d2 d1 d0 _second acc)))
                          (λV acc. V (λT p V2. next V2 (_multiplier p w acc))))
 _table_row = fix (λself row. row (λV acc. acc) (λw rest. _table_weight w (self rest)))
-accumulator_tabled_rows = λm. (λrows v. (λcells. map (λrow. accumulator_value (row cells _positive_end)) rows)
-    (_table_cells v)) (map _table_row m)
+accumulator_tabled_row = λrow. (λcompiled cells. accumulator_value (compiled cells _positive_end)) (_table_row row)
+accumulator_tabled_rows = λm. (λrows v. (λp. map (λr. r p) rows) (accumulator_tabled_vector v))
+    (map accumulator_tabled_row m)
 ";
 
 /// The definitions of the accumulator group, as the text of a

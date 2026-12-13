@@ -176,6 +176,7 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
     let tabled_rows = accumulators.tabled_rows();
     let tabled_rows_once = tabled_rows.clone();
     let digit_rows = accumulators.digit_rows();
+    let multiplier_rows = accumulators.multiplier_rows();
     let digit_rows_kept = digit_rows.clone();
     let digit_rows_digits = digit_rows.clone();
     let dot = accumulators.dot();
@@ -412,6 +413,20 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             &[Pattern::Ones],
             1..=8,
             polynomial(1, 71_100, 118_400),
+        ),
+        // The same matrices by multipliers: nothing is compiled, and every
+        // weight is read by its digits against the multiples of its
+        // activation, which are made once for all the rows.
+        law(
+            "accumulator_multiplier_rows m v (64k rows of 4, twelve-bit weights)",
+            Workload::new(move |library, input| {
+                let (matrix, vector) = digit_rows_case(64 * input.size, 11);
+                let store = library.store_mut();
+                multiplier_rows.apply_to(matrix, store).apply_to(vector, store).term().term()
+            }),
+            &[Pattern::Ones],
+            1..=8,
+            polynomial(1, 66_500, 110_800),
         ),
         // The rows compiled once and applied to k vectors, as a session
         // keeps them: every vector builds its tables and adds its entries.

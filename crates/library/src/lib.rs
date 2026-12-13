@@ -136,7 +136,9 @@ pub use reference::{
 pub use typed::Force;
 pub use typed::Trie;
 pub use typed::number::Binary;
-pub use typed::{Accumulator, Prepared};
+pub use typed::{
+    Accumulator, DigitVector, MultiplierVector, Prepared, PreparedVector, TabledVector,
+};
 pub use typed::{BFloat16, Float, Float16, Float32, Float64, FloatFormat};
 pub use typed::{
     Bits, Boolean, Church, Comparison, Decimal, Digit, Fixed, Function, Function2, Function3, List,

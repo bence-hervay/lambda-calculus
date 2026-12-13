@@ -66,10 +66,8 @@
 //! four bits when the row is compiled; bits four to fifteen go into a
 //! second accumulator that counts sixteens, and a larger weight is read
 //! by its digits, as the multiplier reads a number. A row with at most one
-//! weight that is not zero,
-//! and every row of a matrix of fewer than eight rows, is multiplied and
-//! added as integers instead: there is nothing to add up, or too few rows
-//! read the vector to pay for preparing it. Each row is read back once.
+//! weight that is not zero is multiplied and added as integers instead:
+//! there is nothing to add up. Each row is read back once.
 //!
 //! [`tabled_rows`](Accumulators::tabled_rows) computes the same product for
 //! long columns: every activation keeps a table of its multiples by the
@@ -86,13 +84,56 @@
 //! each entry built when a row first asks for it. A weight is then at most
 //! two additions of entries, one into an accumulator of units and one into
 //! one of sixty-fours, found by three choices each; a weight of 2,081 or
-//! more is read by its digits instead. Which of the three suits a matrix,
-//! measured with the rows compiled once and the vector prepared once for
-//! all of them, on rows drawn and quantised as a released model's are:
+//! more is read by its digits instead.
+//!
+//! [`multiplier_rows`](Accumulators::multiplier_rows) computes it with
+//! nothing compiled: every activation is made a
+//! [multiplier](Accumulators::multiplier) once, and every weight is read by
+//! its digits against it, as `map (accumulator_dot v) m` does. It is the
+//! form for a matrix of computed numbers, each entry of which is used once,
+//! and the one that keeps least alive.
+//!
+//! [`plain_rows`](Accumulators::plain_rows) multiplies and adds integers in
+//! every row, on the vector as it is: for a matrix of a few rows, which
+//! read the vector too few times to pay for preparing it. The integers'
+//! product of the matrices (`integer_matrix_apply`) is it below eight rows
+//! and [`rows`](Accumulators::rows) from eight on.
+//!
+//! # Pieces
+//!
+//! Every form of the product comes in the same three pieces, named by its
+//! [`ProductForm`]: a preparation of the vector
+//! ([`prepared_vector`](Accumulators::prepared_vector),
+//! [`plain_vector`](Accumulators::plain_vector),
+//! [`tabled_vector`](Accumulators::tabled_vector),
+//! [`digit_vector`](Accumulators::digit_vector),
+//! [`multiplier_vector`](Accumulators::multiplier_vector)), a row on a
+//! prepared vector ([`row`](Accumulators::row) and the like), and the whole
+//! product, which is exactly the two composed: the rows, each compiled
+//! once, mapped over one preparation of the vector,
+//!
+//! ```text
+//! λm. (λrows v. (λp. map (λr. r p) rows) (prepare v)) (map row m)
+//! ```
+//!
+//! A run that reduces the preparation once and then every row on it, each
+//! a root of a session of the machine, reduces the term itself, and takes
+//! the beta-steps of the whole less those of its two maps and of applying
+//! each row: a test checks this on every form. A prepared vector has a type
+//! of its own in each form, so that the row of one form is not run on
+//! another's preparation; the plain form prepares nothing, and its rows run
+//! on the vector as it is.
+//!
+//! # Which form
+//!
+//! Which form suits a matrix, measured with the rows compiled once and the
+//! vector prepared once for all of them, on rows drawn and quantised as a
+//! released model's are:
 //!
 //! * weights of twelve bits: [`digit_rows`](Accumulators::digit_rows), from
 //!   a fifth cheaper than [`rows`](Accumulators::rows) at 192 rows to over
-//!   a third at tens of thousands;
+//!   a third at tens of thousands, and at 576 rows two fifths cheaper than
+//!   [`multiplier_rows`](Accumulators::multiplier_rows);
 //! * weights of nine bits, at a few hundred to a few thousand rows:
 //!   [`digit_rows`](Accumulators::digit_rows), an eighth to a sixth
 //!   cheaper, but [`rows`](Accumulators::rows) at 192 rows and below, where
@@ -100,14 +141,21 @@
 //! * weights of nine bits at tens of thousands of rows, as in a
 //!   classifier: [`tabled_rows`](Accumulators::tabled_rows), whose single
 //!   addition a weight then costs less than two;
-//! * fewer than eight rows, or memory that is short:
-//!   [`rows`](Accumulators::rows), which keeps no tables: at 576 rows the
-//!   tables of digits keep about three times the survivors of rows, the
-//!   tables of magnitudes eight times.
+//! * a matrix of computed numbers, as attention's keys and values are:
+//!   [`multiplier_rows`](Accumulators::multiplier_rows), since an entry used
+//!   once does not pay for compiling it;
+//! * memory that is short: [`rows`](Accumulators::rows), which keeps no
+//!   tables, or [`multiplier_rows`](Accumulators::multiplier_rows), which
+//!   keeps no compiled rows either: at 576 rows the tables of digits keep
+//!   about three times the survivors of rows, the tables of magnitudes
+//!   eight times, and the multipliers a seventh.
 //!
-//! Compiled again for every vector, the tables of digits gain less, about a
-//! sixth on twelve-bit weights at 576 rows, since reading the digits costs
-//! more than compiling a row.
+//! Compiled again for every vector, the tables of digits gain less, since
+//! reading the digits costs more than compiling a row: on twelve-bit
+//! weights at 576 rows, a sixth to a fifth less than
+//! [`rows`](Accumulators::rows) and a twentieth to a tenth less than
+//! [`multiplier_rows`](Accumulators::multiplier_rows), which compiles
+//! nothing, for activations of twelve to fourteen bits.
 //!
 //! # Products of computed numbers
 //!
@@ -122,7 +170,8 @@
 //! [`dot`](Accumulators::dot) makes every entry of its first vector a
 //! multiplier once, for every vector it is applied to; a zero of it adds
 //! nothing, and the entry it meets is not read. A matrix of computed
-//! numbers times a vector is `map (accumulator_dot v) m`: on the operands
+//! numbers times a vector is `map (accumulator_dot v) m`, which
+//! [`multiplier_rows`](Accumulators::multiplier_rows) is in its pieces: on the operands
 //! of stories260K's attention, drawn 64 wide, it costs about six sevenths
 //! of what [`rows`](Accumulators::rows) costs for the scores, whose rows it
 //! does not compile, and about two thirds for the weighted values, where a
@@ -164,6 +213,7 @@
 //!   not: work at every row for what few rows use.
 
 mod digits;
+mod form;
 mod generate;
 mod laws;
 #[cfg(test)]
@@ -172,6 +222,7 @@ mod tests;
 use lambda_reduce::Fuel;
 use lambda_term::{Index, TermId, TermStore};
 
+pub use self::form::ProductForm;
 pub use self::generate::definitions;
 use crate::components::{Checked, ComponentGroup, GroupSource, Listed, Naming, bind_definitions};
 use crate::cost::law::Law;
@@ -185,8 +236,8 @@ use crate::reference::{
 };
 use crate::typed::number::{Binary, Church};
 use crate::typed::{
-    Accumulator, Boolean, Function, Function2, Function3, List, Pair, Prepared, Signed, TermType,
-    Typed,
+    Accumulator, Boolean, DigitVector, Function, Function2, Function3, List, MultiplierVector,
+    Pair, Prepared, PreparedVector, Signed, TabledVector, TermType, Typed,
 };
 
 /// The accumulator's components: see the [module](self).
@@ -199,19 +250,40 @@ pub struct Accumulators {
     prepare: TermId,
     add_prepared: TermId,
     subtract_prepared: TermId,
+    prepared_vector: TermId,
     weight: TermId,
+    row: TermId,
     rows: TermId,
+    plain_vector: TermId,
+    plain_row: TermId,
+    plain_rows: TermId,
     multiplier: TermId,
     dot: TermId,
+    multiplier_vector: TermId,
+    multiplier_row: TermId,
+    multiplier_rows: TermId,
     drop_digits: TermId,
     top: TermId,
+    tabled_vector: TermId,
+    tabled_row: TermId,
     tabled_rows: TermId,
+    digit_vector: TermId,
+    digit_row: TermId,
     digit_rows: TermId,
 }
 
-/// The type of [`Accumulators::rows`]: a matrix of integers, then a
-/// vector, to the vector of their products.
+/// The type of [`Accumulators::rows`] and of every [form](ProductForm) of
+/// the product: a matrix of integers, then a vector, to the vector of their
+/// products.
 pub type Rows = Function2<List<List<Signed>>, List<Signed>, List<Signed>>;
+
+/// The type of the preparation of a vector for the rows of one
+/// [form](ProductForm) of the product, `V` its prepared vector.
+pub type Preparation<V> = Function<List<Signed>, V>;
+
+/// The type of a row of one [form](ProductForm) of the product: the row,
+/// then a vector prepared as `V`, to their dot product.
+pub type Row<V> = Function2<List<Signed>, V, Signed>;
 
 /// The type of [`Accumulators::top`]: a count of bits, then an
 /// accumulator, to its top bits, the count of the bits below them, and
@@ -221,12 +293,39 @@ pub type Top = Function2<Church, Accumulator, Pair<Binary, Pair<Binary, Boolean>
 /// The product of a matrix with a vector, row by row; a row longer than the
 /// vector meets zeros, and one shorter ignores the rest of the vector.
 fn product(matrix: &[Vec<Integer>], vector: &[Integer]) -> Vec<Integer> {
-    matrix.iter().map(|row| row.iter().zip(vector).map(|(w, x)| w * x).sum()).collect()
+    matrix.iter().map(|row| dot_product(row, vector)).collect()
+}
+
+/// The dot product of two vectors, as long as the shorter.
+fn dot_product(row: &[Integer], vector: &[Integer]) -> Integer {
+    row.iter().zip(vector).map(|(w, x)| w * x).sum()
+}
+
+/// The whole product of a form, `term`.
+fn whole(term: TermId) -> Specified<Rows> {
+    Specified::new(
+        Typed::assume(term),
+        binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
+    )
+}
+
+/// The preparation of a vector of a form, `term`: what it prepares is the
+/// vector, for the row of the same form.
+fn preparation<V: TermType<Value = Vec<Integer>>>(term: TermId) -> Specified<Preparation<V>> {
+    Specified::new(Typed::assume(term), unary(|vector: Vec<Integer>| vector))
+}
+
+/// The row of a form, `term`, on a vector prepared for it.
+fn row_on<V: TermType<Value = Vec<Integer>>>(term: TermId) -> Specified<Row<V>> {
+    Specified::new(
+        Typed::assume(term),
+        binary(|row: Vec<Integer>, vector: Vec<Integer>| dot_product(&row, &vector)),
+    )
 }
 
 impl Accumulators {
     /// The names of the components, in the order of their definitions.
-    pub const NAMES: [&'static str; 15] = [
+    pub const NAMES: [&'static str; 27] = [
         "accumulator_value",
         "accumulator_zero",
         "accumulator_add",
@@ -234,13 +333,25 @@ impl Accumulators {
         "accumulator_prepare",
         "accumulator_add_prepared",
         "accumulator_subtract_prepared",
+        "accumulator_prepared_vector",
         "accumulator_weight",
+        "accumulator_row",
         "accumulator_rows",
+        "accumulator_plain_vector",
+        "accumulator_plain_row",
+        "accumulator_plain_rows",
         "accumulator_multiplier",
         "accumulator_dot",
+        "accumulator_multiplier_vector",
+        "accumulator_multiplier_row",
+        "accumulator_multiplier_rows",
         "accumulator_drop_digits",
         "accumulator_top",
+        "accumulator_tabled_vector",
+        "accumulator_tabled_row",
         "accumulator_tabled_rows",
+        "accumulator_digit_vector",
+        "accumulator_digit_row",
         "accumulator_digit_rows",
     ];
 
@@ -311,15 +422,85 @@ impl Accumulators {
         )
     }
 
-    /// The product of a matrix with a vector: `accumulator_rows m` compiles
-    /// the rows of `m` once, and prepares every vector it is given once for
-    /// all of them. A row longer than the vector meets zeros.
+    /// A vector prepared for [`row`](Self::row): every activation
+    /// [prepared](Self::prepare), each field computed when a row first asks
+    /// for it, and the vector as it is, for the rows that multiply
+    /// integers.
+    #[must_use]
+    pub fn prepared_vector(&self) -> Specified<Preparation<PreparedVector>> {
+        preparation(self.prepared_vector)
+    }
+
+    /// A row on a [prepared vector](Self::prepared_vector): `accumulator_row
+    /// row`, kept, has compiled every weight once into the additions of the
+    /// multiples of its activation that its digits ask for. A row with at
+    /// most one weight that is not zero multiplies integers instead. A row
+    /// longer than the vector meets zeros.
+    #[must_use]
+    pub fn row(&self) -> Specified<Row<PreparedVector>> {
+        row_on(self.row)
+    }
+
+    /// The product of a matrix with a vector: [`row`](Self::row) mapped
+    /// over one [preparation](Self::prepared_vector) of the vector.
+    /// `accumulator_rows m`, kept, has compiled the rows of `m` once.
     #[must_use]
     pub fn rows(&self) -> Specified<Rows> {
-        Specified::new(
-            Typed::assume(self.rows),
-            binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
-        )
+        whole(self.rows)
+    }
+
+    /// The whole product of a form: [`rows`](Self::rows),
+    /// [`tabled_rows`](Self::tabled_rows), [`digit_rows`](Self::digit_rows)
+    /// [`multiplier_rows`](Self::multiplier_rows) or
+    /// [`plain_rows`](Self::plain_rows).
+    #[must_use]
+    pub fn product(&self, form: ProductForm) -> Specified<Rows> {
+        whole(match form {
+            ProductForm::Plain => self.plain_rows,
+            ProductForm::Rows => self.rows,
+            ProductForm::Tabled => self.tabled_rows,
+            ProductForm::Digits => self.digit_rows,
+            ProductForm::Multipliers => self.multiplier_rows,
+        })
+    }
+
+    /// The vector as it is, for [`plain_row`](Self::plain_row): nothing is
+    /// prepared.
+    #[must_use]
+    pub fn plain_vector(&self) -> Specified<Preparation<List<Signed>>> {
+        preparation(self.plain_vector)
+    }
+
+    /// A row that multiplies integers: `accumulator_plain_row row`, kept,
+    /// has made every weight that is not zero a multiplication of
+    /// integers; a zero weight does not read its activation.
+    #[must_use]
+    pub fn plain_row(&self) -> Specified<Row<List<Signed>>> {
+        row_on(self.plain_row)
+    }
+
+    /// The product of a matrix with a vector, as [`rows`](Self::rows)
+    /// computes it, for a matrix of a few rows: [`plain_row`](Self::plain_row)
+    /// mapped over the vector as it is, which too few rows read to pay
+    /// for preparing it.
+    #[must_use]
+    pub fn plain_rows(&self) -> Specified<Rows> {
+        whole(self.plain_rows)
+    }
+
+    /// A vector prepared for [`tabled_row`](Self::tabled_row): every
+    /// activation with a table of its multiples by the magnitudes below
+    /// 256, an entry built when a row first asks for it.
+    #[must_use]
+    pub fn tabled_vector(&self) -> Specified<Preparation<TabledVector>> {
+        preparation(self.tabled_vector)
+    }
+
+    /// A row on a [tabled vector](Self::tabled_vector): a weight below 256
+    /// is one addition of its entry.
+    #[must_use]
+    pub fn tabled_row(&self) -> Specified<Row<TabledVector>> {
+        row_on(self.tabled_row)
     }
 
     /// The product of a matrix with a vector, as [`rows`](Self::rows)
@@ -331,10 +512,23 @@ impl Accumulators {
     /// several times: thousands of rows, not tens.
     #[must_use]
     pub fn tabled_rows(&self) -> Specified<Rows> {
-        Specified::new(
-            Typed::assume(self.tabled_rows),
-            binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
-        )
+        whole(self.tabled_rows)
+    }
+
+    /// A vector prepared for [`digit_row`](Self::digit_row): every
+    /// activation with a table of its multiples by the magnitudes 0 to 32,
+    /// once for adding and once for subtracting, an entry built when a row
+    /// first asks for it.
+    #[must_use]
+    pub fn digit_vector(&self) -> Specified<Preparation<DigitVector>> {
+        preparation(self.digit_vector)
+    }
+
+    /// A row on a [digit vector](Self::digit_vector): a weight below 2,081
+    /// is at most two additions of entries.
+    #[must_use]
+    pub fn digit_row(&self) -> Specified<Row<DigitVector>> {
+        row_on(self.digit_row)
     }
 
     /// The product of a matrix with a vector, as [`rows`](Self::rows)
@@ -345,10 +539,7 @@ impl Accumulators {
     /// additions of entries. The tables are kept for the whole product.
     #[must_use]
     pub fn digit_rows(&self) -> Specified<Rows> {
-        Specified::new(
-            Typed::assume(self.digit_rows),
-            binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
-        )
+        whole(self.digit_rows)
     }
 
     /// `acc + x·y`, for two integers as they are: `accumulator_multiplier
@@ -372,10 +563,34 @@ impl Accumulators {
     pub fn dot(&self) -> Specified<Function2<List<Signed>, List<Signed>, Signed>> {
         Specified::new(
             Typed::assume(self.dot),
-            binary(|u: Vec<Integer>, v: Vec<Integer>| -> Integer {
-                u.iter().zip(&v).map(|(x, y)| x * y).sum()
-            }),
+            binary(|u: Vec<Integer>, v: Vec<Integer>| dot_product(&u, &v)),
         )
+    }
+
+    /// A vector prepared for [`multiplier_row`](Self::multiplier_row):
+    /// every activation made a [multiplier](Self::multiplier), as
+    /// [`dot`](Self::dot) makes its first vector.
+    #[must_use]
+    pub fn multiplier_vector(&self) -> Specified<Preparation<MultiplierVector>> {
+        preparation(self.multiplier_vector)
+    }
+
+    /// A row on a [multiplier vector](Self::multiplier_vector): every
+    /// weight read by its digits, as it is, and nothing compiled. A zero
+    /// activation does not read its weight.
+    #[must_use]
+    pub fn multiplier_row(&self) -> Specified<Row<MultiplierVector>> {
+        row_on(self.multiplier_row)
+    }
+
+    /// The product of a matrix with a vector, as [`rows`](Self::rows)
+    /// computes it, for a matrix of computed numbers, every entry of which
+    /// is used once: [`multiplier_row`](Self::multiplier_row) mapped over
+    /// one [preparation](Self::multiplier_vector) of the vector, which is
+    /// `map (accumulator_dot v) m` with the multipliers made once.
+    #[must_use]
+    pub fn multiplier_rows(&self) -> Specified<Rows> {
+        whole(self.multiplier_rows)
     }
 
     /// `pair ⌊acc / 4^j⌋ (acc mod 4^j ≠ 0)`, for a Church numeral `j`: the
@@ -446,6 +661,63 @@ impl Accumulators {
     }
 }
 
+/// Checks the pieces of a form of the product: the row on vectors
+/// prepared for it, and the preparation through the row, `λr v. row r
+/// (prepare v)` on every pair of samples. The two counts of evaluations
+/// come back in that order: the preparation's, then the row's.
+fn check_form<V: TermType<Value = Vec<Integer>>>(
+    preparation: Specified<Preparation<V>>,
+    row: Specified<Row<V>>,
+    library: &mut Library,
+    fuel: Fuel,
+    options: CheckOptions,
+) -> (Result<usize, Disagreement>, Result<usize, Disagreement>) {
+    let through = {
+        let store = library.store_mut();
+        let r = store.var(Index::new(1));
+        let v = store.var(Index::ZERO);
+        let prepared = store.app(preparation.term().term(), v);
+        let applied = store.app(row.term().term(), r);
+        let body = store.app(applied, prepared);
+        let inner = store.abs(body);
+        let term = store.abs(inner);
+        let composed: Specified<Function2<List<Signed>, List<Signed>, Signed>> = Specified::new(
+            Typed::assume(term),
+            binary(|row: Vec<Integer>, vector: Vec<Integer>| dot_product(&row, &vector)),
+        );
+        Checkable::check_with(&composed, library, fuel, options)
+    };
+    let supplied = move |library: &mut Library| -> Supply<(Specified<List<Signed>>, Specified<V>)> {
+        let store = library.store_mut();
+        let mut supplied = Vec::new();
+        for vector in sample_vectors() {
+            let prepared = preparation.apply_to(vector, store);
+            for row in sample_matrices().into_iter().flatten() {
+                supplied.push((Specified::value(row, store), prepared.clone()));
+            }
+        }
+        Ok(supplied)
+    };
+    let on_prepared = check_supplied(&row, supplied, library, fuel, options);
+    (through, on_prepared)
+}
+
+/// The vectors the rows of every form are checked on, prepared: none,
+/// shorter than most rows, and longer, with small, wide and negative
+/// entries.
+fn sample_vectors() -> Vec<Vec<Integer>> {
+    let vector = |entries: &[i64]| entries.iter().map(|&x| Integer::from(x)).collect::<Vec<_>>();
+    vec![
+        vector(&[]),
+        vector(&[3, -2, 0]),
+        vector(&[1, 0, -1, 5, -7, 2, 0, 9]),
+        vector(&[
+            1000, -70_000, 65_537, 2, -3, 0, 4, 5, -6, 7, 8, -9, 10, 11, 12, -13, 14, 15, 16, 17,
+            -18,
+        ]),
+    ]
+}
+
 /// The integers that prepared ones are made of in the checks: the samples,
 /// and some that are longer than an accumulator's samples.
 fn prepared_values() -> Vec<Integer> {
@@ -460,10 +732,10 @@ fn weight_values() -> Vec<Integer> {
         .into()
 }
 
-/// The matrices `accumulator_rows` is checked on: none, few rows (all
-/// plain), and many rows with rows of every kind: zero, one weight, small
-/// weights, weights of every level, negative ones, and a row that is longer
-/// than most vectors.
+/// The matrices the products are checked on: none, few rows, and many
+/// rows with rows of every kind: zero, one weight, small weights, weights
+/// of every level, negative ones, and a row that is longer than most
+/// vectors.
 fn sample_matrices() -> Vec<Vec<Vec<Integer>>> {
     let row = |weights: &[i64]| weights.iter().map(|&w| Integer::from(w)).collect::<Vec<_>>();
     let few = vec![row(&[1, -2, 0, 3]), row(&[0, 0, 7]), row(&[-300, 17, 0, 1, 2])];
@@ -527,13 +799,25 @@ impl ComponentGroup for Accumulators {
             prepare,
             add_prepared,
             subtract_prepared,
+            prepared_vector,
             weight,
+            row,
             rows,
+            plain_vector,
+            plain_row,
+            plain_rows,
             multiplier,
             dot,
+            multiplier_vector,
+            multiplier_row,
+            multiplier_rows,
             drop_digits,
             top,
+            tabled_vector,
+            tabled_row,
             tabled_rows,
+            digit_vector,
+            digit_row,
             digit_rows,
         ] = bind_definitions(library, &Self::definitions(), Self::NAMES)?;
         Ok(Self {
@@ -544,13 +828,25 @@ impl ComponentGroup for Accumulators {
             prepare,
             add_prepared,
             subtract_prepared,
+            prepared_vector,
             weight,
+            row,
             rows,
+            plain_vector,
+            plain_row,
+            plain_rows,
             multiplier,
             dot,
+            multiplier_vector,
+            multiplier_row,
+            multiplier_rows,
             drop_digits,
             top,
+            tabled_vector,
+            tabled_row,
             tabled_rows,
+            digit_vector,
+            digit_row,
             digit_rows,
         })
     }
@@ -558,6 +854,12 @@ impl ComponentGroup for Accumulators {
     fn listing(&self) -> Vec<Listed> {
         let listed =
             |name: &'static str, signature, term| Listed { name: name.into(), signature, term };
+        let [vector, row, rows] = [
+            Preparation::<PreparedVector>::signature(),
+            Row::<PreparedVector>::signature(),
+            Rows::signature(),
+        ];
+        let accumulate = <Function2<Prepared, Accumulator, Accumulator>>::signature();
         vec![
             listed(Self::NAMES[0], <Function<Accumulator, Signed>>::signature(), self.value),
             listed(Self::NAMES[1], Accumulator::signature(), self.zero),
@@ -572,49 +874,51 @@ impl ComponentGroup for Accumulators {
                 self.subtract,
             ),
             listed(Self::NAMES[4], <Function<Signed, Prepared>>::signature(), self.prepare),
+            listed(Self::NAMES[5], accumulate.clone(), self.add_prepared),
+            listed(Self::NAMES[6], accumulate, self.subtract_prepared),
+            listed(Self::NAMES[7], vector, self.prepared_vector),
             listed(
-                Self::NAMES[5],
-                <Function2<Prepared, Accumulator, Accumulator>>::signature(),
-                self.add_prepared,
-            ),
-            listed(
-                Self::NAMES[6],
-                <Function2<Prepared, Accumulator, Accumulator>>::signature(),
-                self.subtract_prepared,
-            ),
-            listed(
-                Self::NAMES[7],
+                Self::NAMES[8],
                 <Function3<Signed, Prepared, Accumulator, Accumulator>>::signature(),
                 self.weight,
             ),
-            listed(Self::NAMES[8], Rows::signature(), self.rows),
+            listed(Self::NAMES[9], row, self.row),
+            listed(Self::NAMES[10], rows.clone(), self.rows),
+            listed(Self::NAMES[11], Preparation::<List<Signed>>::signature(), self.plain_vector),
+            listed(Self::NAMES[12], Row::<List<Signed>>::signature(), self.plain_row),
+            listed(Self::NAMES[13], rows.clone(), self.plain_rows),
             listed(
-                Self::NAMES[9],
+                Self::NAMES[14],
                 <Function3<Signed, Signed, Accumulator, Accumulator>>::signature(),
                 self.multiplier,
             ),
             listed(
-                Self::NAMES[10],
+                Self::NAMES[15],
                 <Function2<List<Signed>, List<Signed>, Signed>>::signature(),
                 self.dot,
             ),
             listed(
-                Self::NAMES[11],
+                Self::NAMES[16],
+                Preparation::<MultiplierVector>::signature(),
+                self.multiplier_vector,
+            ),
+            listed(Self::NAMES[17], Row::<MultiplierVector>::signature(), self.multiplier_row),
+            listed(Self::NAMES[18], rows.clone(), self.multiplier_rows),
+            listed(
+                Self::NAMES[19],
                 <Function2<Church, Accumulator, Pair<Signed, Boolean>>>::signature(),
                 self.drop_digits,
             ),
-            listed(Self::NAMES[12], <Top>::signature(), self.top),
-            listed(Self::NAMES[13], <Rows>::signature(), self.tabled_rows),
-            listed(Self::NAMES[14], <Rows>::signature(), self.digit_rows),
+            listed(Self::NAMES[20], <Top>::signature(), self.top),
+            listed(Self::NAMES[21], Preparation::<TabledVector>::signature(), self.tabled_vector),
+            listed(Self::NAMES[22], Row::<TabledVector>::signature(), self.tabled_row),
+            listed(Self::NAMES[23], rows.clone(), self.tabled_rows),
+            listed(Self::NAMES[24], Preparation::<DigitVector>::signature(), self.digit_vector),
+            listed(Self::NAMES[25], Row::<DigitVector>::signature(), self.digit_row),
+            listed(Self::NAMES[26], rows, self.digit_rows),
         ]
     }
 
-    /// The operations on accumulators on the samples of their types; a
-    /// prepared integer through what it adds and takes away; the
-    /// operations on prepared integers and the compiled weights with
-    /// prepared integers and weights supplied; the rows on supplied
-    /// matrices of every kind; the multiplier and the dot product on the
-    /// samples of their types.
     fn check_with(
         &self,
         library: &mut Library,
@@ -664,24 +968,52 @@ impl ComponentGroup for Accumulators {
             }
             Ok(supplied)
         };
-        record(Self::NAMES[7], check_supplied(&self.weight(), weighed, library, fuel, options))?;
+        let (through, on_prepared) =
+            check_form(self.prepared_vector(), self.row(), library, fuel, options);
+        record(Self::NAMES[7], through)?;
+        record(Self::NAMES[8], check_supplied(&self.weight(), weighed, library, fuel, options))?;
+        record(Self::NAMES[9], on_prepared)?;
         let matrices = |library: &mut Library| -> Supply<(Specified<List<List<Signed>>>,)> {
             let store = library.store_mut();
             Ok(sample_matrices().into_iter().map(|m| (Specified::value(m, store),)).collect())
         };
-        record(Self::NAMES[8], check_supplied(&self.rows(), matrices, library, fuel, options))?;
-        record(Self::NAMES[9], Checkable::check_with(&self.multiplier(), library, fuel, options))?;
-        record(Self::NAMES[10], Checkable::check_with(&self.dot(), library, fuel, options))?;
-        record(
-            Self::NAMES[11],
-            Checkable::check_with(&self.drop_digits(), library, fuel, options),
-        )?;
-        record(Self::NAMES[12], Checkable::check_with(&self.top(), library, fuel, options))?;
+        record(Self::NAMES[10], check_supplied(&self.rows(), matrices, library, fuel, options))?;
+        let (through, on_prepared) =
+            check_form(self.plain_vector(), self.plain_row(), library, fuel, options);
+        record(Self::NAMES[11], through)?;
+        record(Self::NAMES[12], on_prepared)?;
         record(
             Self::NAMES[13],
+            check_supplied(&self.plain_rows(), matrices, library, fuel, options),
+        )?;
+        record(Self::NAMES[14], Checkable::check_with(&self.multiplier(), library, fuel, options))?;
+        record(Self::NAMES[15], Checkable::check_with(&self.dot(), library, fuel, options))?;
+        let (through, on_prepared) =
+            check_form(self.multiplier_vector(), self.multiplier_row(), library, fuel, options);
+        record(Self::NAMES[16], through)?;
+        record(Self::NAMES[17], on_prepared)?;
+        record(
+            Self::NAMES[18],
+            check_supplied(&self.multiplier_rows(), matrices, library, fuel, options),
+        )?;
+        record(
+            Self::NAMES[19],
+            Checkable::check_with(&self.drop_digits(), library, fuel, options),
+        )?;
+        record(Self::NAMES[20], Checkable::check_with(&self.top(), library, fuel, options))?;
+        let (through, on_prepared) =
+            check_form(self.tabled_vector(), self.tabled_row(), library, fuel, options);
+        record(Self::NAMES[21], through)?;
+        record(Self::NAMES[22], on_prepared)?;
+        record(
+            Self::NAMES[23],
             Checkable::check_with(&self.tabled_rows(), library, fuel, options),
         )?;
-        record(Self::NAMES[14], Checkable::check_with(&self.digit_rows(), library, fuel, options))?;
+        let (through, on_prepared) =
+            check_form(self.digit_vector(), self.digit_row(), library, fuel, options);
+        record(Self::NAMES[24], through)?;
+        record(Self::NAMES[25], on_prepared)?;
+        record(Self::NAMES[26], Checkable::check_with(&self.digit_rows(), library, fuel, options))?;
         Ok(checked)
     }
 

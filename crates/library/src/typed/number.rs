@@ -12,6 +12,7 @@
 //! | [`Fixed<S>`]    | [`Integer`] i, standing for i / 2ˢ      | the [`Signed`] integer i                   |
 //! | [`Accumulator`] | [`Integer`]                            | base-four digits, two's complement          |
 //! | [`Prepared`]    | [`Integer`]                            | functions that add it and take it away      |
+//! | [`PreparedVector`], [`TabledVector`], [`DigitVector`], [`MultiplierVector`] | `Vec<Integer>` | a vector made ready for the rows of one form of product |
 //! | [`Digit`]       | `u8` from 0 to 9                       | one of ten constructors, `λd0 … d9. di`     |
 //! | [`Decimal`]     | [`Natural`]                            | its digits, most significant first          |
 //!
@@ -116,6 +117,42 @@ pub struct Accumulator(());
 /// `accumulator_prepare` makes. The native value is the integer.
 pub struct Prepared(());
 
+/// A vector of integers prepared for [`accumulator_row`]: `λk. k cells v`,
+/// where the cells hold every activation, `λc. c add subtract more rest`,
+/// its [`Prepared`] fields side by side, and zeros for ever after the last,
+/// and `v` is the vector as it is, for the rows that multiply integers.
+///
+/// Each form of the product of a matrix with a vector has a preparation of
+/// its own and a row that runs on it, and the whole product is the rows
+/// mapped over one preparation: this type and the three beside it keep a
+/// row of one form from being run on another form's preparation. None has
+/// a canonical term or an encoding. The native value is the vector.
+///
+/// [`accumulator_row`]: crate::components::integer::accumulator::Accumulators::row
+pub struct PreparedVector(());
+
+/// A vector of integers prepared for [`accumulator_tabled_row`]: every
+/// activation with a table of its multiples by the magnitudes below 256.
+/// The native value is the vector.
+///
+/// [`accumulator_tabled_row`]: crate::components::integer::accumulator::Accumulators::tabled_row
+pub struct TabledVector(());
+
+/// A vector of integers prepared for [`accumulator_digit_row`]: every
+/// activation with a table of its multiples by the magnitudes 0 to 32,
+/// once for adding and once for subtracting. The native value is the
+/// vector.
+///
+/// [`accumulator_digit_row`]: crate::components::integer::accumulator::Accumulators::digit_row
+pub struct DigitVector(());
+
+/// A vector of integers prepared for [`accumulator_multiplier_row`]: every
+/// activation made a multiplier, which reads the weight it meets by its
+/// digits. The native value is the vector.
+///
+/// [`accumulator_multiplier_row`]: crate::components::integer::accumulator::Accumulators::multiplier_row
+pub struct MultiplierVector(());
+
 /// A number with `S` binary digits after the point: the [`Signed`]
 /// integer `i` stands for `i / 2ˢ`.
 ///
@@ -210,6 +247,38 @@ impl TermType for Prepared {
 
     fn signature() -> Signature {
         Signature::named("Prepared")
+    }
+}
+
+impl TermType for PreparedVector {
+    type Value = Vec<Integer>;
+
+    fn signature() -> Signature {
+        Signature::named("PreparedVector")
+    }
+}
+
+impl TermType for TabledVector {
+    type Value = Vec<Integer>;
+
+    fn signature() -> Signature {
+        Signature::named("TabledVector")
+    }
+}
+
+impl TermType for DigitVector {
+    type Value = Vec<Integer>;
+
+    fn signature() -> Signature {
+        Signature::named("DigitVector")
+    }
+}
+
+impl TermType for MultiplierVector {
+    type Value = Vec<Integer>;
+
+    fn signature() -> Signature {
+        Signature::named("MultiplierVector")
     }
 }
 

@@ -121,7 +121,7 @@ _digits_identity_two   = λc. c _digits_identity_three _digits_identity_three _d
 _digits_nothing = λp. (λT. λk. k T T) (λc. c _digits_identity_two _digits_identity_two _digits_identity_two p)
 -- A cell of a vector of tables: λc. c adding subtracting rest.
 _digits_zeros = _digits_nothing _prepared_zero (λA S. fix (λz. λc. c A S z))
-_digits_cells = fix (λself v. v _digits_zeros (λx rest. (λp. (λR. x (_digits_nothing p)
+accumulator_digit_vector = fix (λself v. v _digits_zeros (λx rest. (λp. (λR. x (_digits_nothing p)
       (λm. p (λa1 s1 E. E (λa2 s2 a3 s3 y. _digits_of _stage a1 a2 a3 p)))
       (λm. p (λs1 a1 E. E (λs2 a2 s3 a3 y. _digits_of _staged_negated a1 a2 a3 p)))
       (λA S. λc. c A S R)) (self rest)) (accumulator_prepare x)))
@@ -148,8 +148,9 @@ _digits_none  = λplus minus none. none
     text.push_str(
         "_digits_end = λV P0 P1. integer_add (accumulator_value P0) (accumulator_value (_digit0 (_digit0 (_digit0 P1))))
 _digits_row = fix (λself row. row _digits_end (λw rest. _digits_weight w (self rest)))
-accumulator_digit_rows = λm. (λrows v. (λcells. map (λrow. row cells _positive_end _positive_end) rows)
-    (_digits_cells v)) (map _digits_row m)
+accumulator_digit_row = λrow. (λcompiled cells. compiled cells _positive_end _positive_end) (_digits_row row)
+accumulator_digit_rows = λm. (λrows v. (λp. map (λr. r p) rows) (accumulator_digit_vector v))
+    (map accumulator_digit_row m)
 ",
     );
 }

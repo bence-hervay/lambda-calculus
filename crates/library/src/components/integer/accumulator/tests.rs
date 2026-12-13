@@ -8,6 +8,7 @@ use crate::catalogue::TermSize;
 use crate::encoding::Encoding;
 use crate::number::Natural;
 use crate::testing::{FUEL, agrees, assert_agrees};
+use lambda_reduce::{MachineOptions, ReadBackLimit, Session};
 
 /// `4ⁿ`, the first integer with `n + 1` digits.
 fn power_of_four(n: u64) -> Integer {
@@ -160,9 +161,9 @@ fn vector(columns: usize) -> impl Strategy<Value = Vec<Integer>> {
     )
 }
 
-/// Rows, a weight size and a vector, for every path a row can take: fewer
-/// than eight rows, eight and more, ternary weights, and weights past
-/// sixteen and sixty-five thousand.
+/// Rows, a weight size and a vector, for every path a row can take: one
+/// row and many, ternary weights, and weights past sixteen and sixty-five
+/// thousand.
 fn product_case() -> impl Strategy<Value = (Vec<Vec<Integer>>, Vec<Integer>)> {
     (
         prop::sample::select(vec![1_usize, 3, 7, 8, 9, 12]),
@@ -461,12 +462,14 @@ fn the_generated_text_is_as_large_as_it_was() {
 }
 
 /// How many definitions the generated text has, the internal ones included.
-const DEFINITIONS: usize = 201;
+const DEFINITIONS: usize = 200;
 /// How long the generated text is, in bytes.
-const TEXT_BYTES: usize = 64_962;
+const TEXT_BYTES: usize = 65_748;
 /// The size on the graph of every component, in the order of the listing.
-const GRAPH_NODES: [usize; 15] =
-    [105, 13, 354, 354, 569, 10, 9, 879, 3850, 691, 813, 153, 483, 1098, 2251];
+const GRAPH_NODES: [usize; 27] = [
+    105, 13, 354, 354, 569, 10, 9, 608, 879, 3198, 3765, 2, 600, 628, 691, 813, 721, 122, 840, 153,
+    483, 735, 383, 1103, 792, 1490, 2256,
+];
 
 #[test]
 fn an_accumulator_is_its_integer() {
@@ -476,3 +479,79 @@ fn an_accumulator_is_its_integer() {
         assert_eq!(Accumulator::decode(&store, term), Ok(value));
     }
 }
+
+/// What the product of a form costs reduced whole, and what its pieces
+/// cost in a session of the machine: the vector prepared as one root, and
+/// every row compiled as a root of its own, applied to it and normalised,
+/// one after the other. Each row's result is checked against the native
+/// dot product.
+fn whole_and_pieces(
+    library: &mut Library,
+    form: ProductForm,
+    matrix: &[Vec<Integer>],
+    vector: &[Integer],
+) -> (u64, u64) {
+    let [product, preparation, row] = [form.product(), form.preparation(), form.row()]
+        .map(|name| library.lookup(name).unwrap_or_else(|| panic!("{name} is defined")));
+    let store = library.store_mut();
+    let rows: Vec<TermId> = matrix
+        .iter()
+        .map(|row| Specified::<List<Signed>>::value(row.clone(), store).term().term())
+        .collect();
+    let m = Specified::<List<List<Signed>>>::value(matrix.to_vec(), store).term().term();
+    let v = Specified::<List<Signed>>::value(vector.to_vec(), store).term().term();
+    let applied = store.app(product, m);
+    let whole = store.app(applied, v);
+    let reduced =
+        lambda_reduce::normalize(store, whole, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED).unwrap();
+    assert!(reduced.finished().is_some(), "{form} finishes whole");
+    let mut session = Session::new(MachineOptions::DEFAULT);
+    let prepared = store.app(preparation, v);
+    let prepared = session.enter(store, prepared).unwrap();
+    let mut pieces = 0;
+    for (weights_term, weights) in rows.into_iter().zip(matrix) {
+        let compiled = store.app(row, weights_term);
+        let compiled = session.enter(store, compiled).unwrap();
+        let applied = session.apply(compiled, &[prepared]).unwrap();
+        let run = session.normalize(applied, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED).unwrap();
+        pieces += run.metrics.beta_steps;
+        let normal_form = session.read(applied, store).unwrap().expect("normalised");
+        let expected: Integer = weights.iter().zip(vector).map(|(w, x)| w * x).sum();
+        assert_eq!(Signed::decode(store, normal_form).unwrap(), expected, "{form}");
+    }
+    (reduced.metrics.beta_steps, pieces)
+}
+
+#[test]
+fn the_pieces_of_every_form_in_a_session_cost_what_the_whole_costs() {
+    // A matrix as a model's: twelve-bit weights, a third of them negative,
+    // and rows of a single weight, which multiply integers, with a vector
+    // of activations of ten bits and a zero. Whole, the product takes the
+    // steps of its pieces and those of the two maps over the rows and of
+    // applying each row to the prepared vector, the same in every form.
+    let matrix: Vec<Vec<Integer>> = (0..48_i64)
+        .map(|r| {
+            (0..6)
+                .map(|c| {
+                    let magnitude = (r * 6 + c) * 997 % 4096;
+                    let weight = if (r + c) % 3 == 0 { -magnitude } else { magnitude };
+                    Integer::from(if r % 16 == 5 && c > 0 { 0 } else { weight })
+                })
+                .collect()
+        })
+        .collect();
+    let vector: Vec<Integer> = [700, -1023, 5, 0, 300, -64].map(Integer::from).into();
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    for form in ProductForm::ALL {
+        for rows in [16, 48] {
+            let (whole, pieces) = whole_and_pieces(&mut library, form, &matrix[..rows], &vector);
+            assert_eq!(whole, pieces + GLUE_A_ROW * rows as u64 + GLUE, "{form} at {rows} rows");
+        }
+    }
+}
+
+/// The beta-steps of the two maps and the application of a row to the
+/// prepared vector, a row.
+const GLUE_A_ROW: u64 = 19;
+/// The beta-steps that bind the matrix and the vector, and end the maps.
+const GLUE: u64 = 15;
