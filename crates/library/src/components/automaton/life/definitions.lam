@@ -464,25 +464,26 @@ _life_dead_cells = (λs. s s) (λs e z o. z (s s))
 -- [dead, dead, dead, alive, itself]; the first answer left, or dead if none
 -- is, is the cell. A column becomes the function that drops its live cells'
 -- answers, and a cell is the three functions of its column and the columns
--- beside it applied to the answers. A row is walked with the functions of
--- the two columns before and the middle cell of the last; it starts one
--- column early, beside two dead ones, and the cell that this puts in front
--- is dropped. The board comes out lazily, row by row and cell by cell, and
--- each cell is decided outside its node, so that reading a node again does
--- not decide it again. The truth values are bound once a row (F and T):
--- written out where they are used they would be shorter here, but a term
--- that uses a definition of the library three times or more is linked with
--- it bound outside everything, which costs more.
-_life_small_row = λup middle down. (λF T.
-  (λread drop. (λs. s s) (λs a b m u mm d.
-      (λout. read (out (λl. l) (λe z o. e)) mm (λmc q. read m u (λuc p. read m d (λdc r.
-          (λc. out c (s s b c mc p q r)) (λl. drop uc (drop mc (drop dc l)))))))
-      (λc rest. (λanswer e z o. answer o z rest)
-          (a (b (c (λn c. c F (λn c. c F (λn c. c F (λn c. c T (λn c. c m T)))))))
-             F T)))
-    F (λl. l) F up middle down F (λl. l) (λl. l))
-  (λe x k. x e (k F) (k T))
-  (λb l. b (l l F) l)) (λa b. b) (λa b. a)
+-- beside it applied to the answers. A row is walked with the function of
+-- the column before and the cell that waits for the next column, as a
+-- function of the next column's function and the rest of the row; the walk
+-- starts one column early, beside a dead one, with a waiting cell that is
+-- no cell and gives the rest of the row. The board comes out lazily, row by
+-- row and cell by cell, and each cell is decided outside its node, so that
+-- reading a node again does not decide it again. True is bound once a row:
+-- written out where it is used it would be shorter here, but a term that
+-- uses a definition of the library three times or more is linked with it
+-- bound outside everything, which costs more.
+_life_small_row = λup middle down. (λT.
+  (λread drop. (λs. s s) (λs b u mm d p.
+      read (p (λl. l) (λe z o. e)) mm (λmc q. read mc u (λuc pp. read mc d (λdc r.
+          (λc. p c (s s c pp q r (λn rest. (λanswer e z o. answer o z rest)
+                (b (c (n (λn c. c (λa b. b) (λn c. c (λa b. b) (λn c. c (λa b. b) (λn c. c T (λn c. c mc T)))))))
+                  (λa b. b) T))))
+            (λl. drop uc (drop mc (drop dc l)))))))
+    (λl. l) up middle down (λa b. b))
+  (λe x k. x e (k (λa b. b)) (k T))
+  (λb l. b (l l (λa b. b)) l)) (λa b. a)
 
 life_step_small = λg. (λdead. (λs. s s) (λs up rows. rows (λn c. n) (λmiddle rest.
     (λh t n c. c h t) (_life_small_row up middle (rest dead (λd t. d))) (s s middle rest)))
