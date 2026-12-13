@@ -25,7 +25,10 @@
 //! reference, or [`Owned`] where the definition takes them over; a large
 //! input is passed by name, a [`Held`] constant ([`Constant`]) or a
 //! [`Kept`] list that a run adds to ([`Log`]), so that a journal refers to
-//! it without copying it.
+//! it without copying it. A constant whose term is not an encoding to read
+//! back, such as a table whose trie unfolds as lookups reach it, is built
+//! once under the limit its builder enforces and passed as a [`HeldTerm`]
+//! ([`Built`]).
 //!
 //! ```
 //! use lambda_library::evaluation::{
@@ -66,9 +69,9 @@ mod staged;
 #[cfg(test)]
 mod tests;
 
-pub use self::argument::{Argument, ArgumentVisitor, Arguments, Constant, Log, Owned};
+pub use self::argument::{Argument, ArgumentVisitor, Arguments, Built, Constant, Log, Owned};
 pub use self::component::{Component, ComponentIdentity, Output, Passed};
 pub use self::digest::{TermDigest, term_digest};
 pub use self::evaluator::{Evaluator, Native, native};
-pub use self::held::{Held, HeldName, Kept};
+pub use self::held::{Held, HeldName, HeldTerm, Kept};
 pub use self::staged::{Application, Descents, Observer, Policy, Stage, Staged, StagedError};

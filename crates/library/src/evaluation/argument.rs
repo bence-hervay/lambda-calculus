@@ -5,19 +5,21 @@ use std::marker::PhantomData;
 
 use lambda_term::{TermId, TermStore};
 
-use super::held::{Held, Kept};
+use super::held::{Held, HeldTerm, Kept};
 use crate::encoding::Encoding;
 use crate::encoding::list::write_list;
+use crate::typed::TermType;
 
-/// One argument of a component: its encoding as a term, and what its
-/// native definition receives for it. Every [`Encoding`] is an argument
-/// passed by reference; [`Owned`], [`Constant`] and [`Log`] pass it
-/// otherwise.
+/// One argument of a component: its term, and what its native definition
+/// receives for it. Every [`Encoding`] is an argument passed by reference;
+/// [`Owned`], [`Constant`] and [`Log`] pass it otherwise, and [`Built`]
+/// passes a constant whose term was built once and is not an encoding.
 pub trait Argument: 'static {
     /// What the native definition receives.
     type Passed<'a>;
 
-    /// The canonical term of the argument.
+    /// The term of the argument: its canonical term, or the term built
+    /// for it.
     fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId;
 
     /// Shows the argument to `visitor`.
@@ -35,6 +37,9 @@ pub trait ArgumentVisitor {
 
     /// A kept list, each entry of the encoding `M`, as long as it is now.
     fn kept<M: Encoding>(&mut self, kept: &Kept<M::Value>);
+
+    /// A constant held with the term of the type `T` built for it.
+    fn built<V, T: TermType>(&mut self, held: &HeldTerm<V, T>);
 }
 
 impl<M: Encoding> Argument for M {
@@ -95,6 +100,23 @@ impl<M: Encoding> Argument for Log<M> {
 
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
         visitor.kept::<M>(passed);
+    }
+}
+
+/// A large constant of the native type `V` whose term, of the type `T`, was
+/// built once and is passed as it is, never encoded again nor read back:
+/// a [`HeldTerm`].
+pub struct Built<V, T>(PhantomData<(V, T)>);
+
+impl<V: 'static, T: TermType + 'static> Argument for Built<V, T> {
+    type Passed<'a> = &'a HeldTerm<V, T>;
+
+    fn encode(passed: &Self::Passed<'_>, store: &mut TermStore) -> TermId {
+        passed.term(store).term()
+    }
+
+    fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
+        visitor.built::<V, T>(passed);
     }
 }
 

@@ -2,15 +2,15 @@ use lambda_reduce::Fuel;
 use lambda_term::{Index, TermStore};
 
 use super::{
-    Application, ArgumentVisitor, Arguments, Component, ComponentIdentity, Constant, Evaluator,
-    Held, HeldName, Kept, Native, Observer, Output, Passed, Stage, Staged, StagedError, TermDigest,
-    native, term_digest,
+    Application, ArgumentVisitor, Arguments, Built, Component, ComponentIdentity, Constant,
+    Evaluator, Held, HeldName, HeldTerm, Kept, Native, Observer, Output, Passed, Stage, Staged,
+    StagedError, TermDigest, native, term_digest,
 };
 use crate::StandardLibrary;
 use crate::components::model::llama::{Multiplier, RescaledRows, Rescaling, WeightMatrix};
 use crate::encoding::Encoding;
 use crate::number::{Integer, Natural};
-use crate::typed::{List, Signed};
+use crate::typed::{List, Signed, TermType};
 
 /// `integer_add x y`: `x + y`.
 struct Add;
@@ -237,6 +237,10 @@ impl ArgumentVisitor for Names {
     fn kept<M: Encoding>(&mut self, kept: &Kept<M::Value>) {
         self.0.push(format!("{} ({})", kept.name(), kept.len()));
     }
+
+    fn built<V, T: TermType>(&mut self, held: &HeldTerm<V, T>) {
+        self.0.push(format!("{} (built)", held.name()));
+    }
 }
 
 impl Observer for Journal {
@@ -290,6 +294,53 @@ fn a_journal_has_an_entry_an_application_inside_its_descents_with_its_inputs_by_
     }
     let (_, _, _, _, inputs) = journal.finished.last().expect("the product");
     assert_eq!(inputs, &["layer 0 query".to_owned(), "value".to_owned()]);
+}
+
+/// `integer_add c x`, the constant `c` passed as the term built for it.
+struct AddBuilt;
+
+impl Component for AddBuilt {
+    const NAME: &'static str = "integer_add";
+    type Arguments = (Built<Integer, Signed>, Signed);
+    type Result = Signed;
+
+    fn native<E: Evaluator>(_: &mut E, (c, x): Passed<'_, Self>) -> Result<Integer, E::Error> {
+        Ok(c.value() + x)
+    }
+}
+
+/// `value` held as `name`, its term built in `library`.
+fn built(library: &mut crate::Library, name: &str, value: i64) -> HeldTerm<Integer, Signed> {
+    let value = Integer::from(value);
+    let term = Signed::encode(&value, library.store_mut());
+    HeldTerm::new(Held::new(HeldName::new(name), value), term, library.store())
+}
+
+#[test]
+fn a_built_constant_is_passed_as_its_term_and_shown_by_its_name() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let offset = built(&mut library, "offset", -12);
+    let x = Integer::from(5);
+    assert_eq!(native::<AddBuilt>((&offset, &x)), Integer::from(-7));
+    let fuel = Fuel::steps(10_000);
+    let mut staged =
+        Staged::with_observer(&mut library, always(Stage::Compare), Journal::default(), fuel);
+    assert_eq!(staged.apply::<AddBuilt>((&offset, &x)), Ok(Integer::from(-7)));
+    let journal = staged.into_observer();
+    let (_, _, _, reduced, inputs) = &journal.finished[0];
+    assert!(reduced);
+    assert_eq!(inputs, &["offset (built)".to_owned(), "value".to_owned()]);
+}
+
+#[test]
+#[should_panic(expected = "the term of `offset` is in another store")]
+fn a_built_constant_from_another_store_is_refused() {
+    let mut other = StandardLibrary::new().library;
+    let offset = built(&mut other, "offset", 3);
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let x = Integer::from(5);
+    let mut staged = Staged::new(&mut library, always(Stage::Reduce), Fuel::steps(10_000));
+    let _ = staged.apply::<AddBuilt>((&offset, &x));
 }
 
 #[test]

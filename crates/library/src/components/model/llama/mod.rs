@@ -48,7 +48,8 @@
 //! operations and the rows they are made of. One more is not in the
 //! emulator's definition, which gates by `SiLU`: the gated unit of the
 //! squared rectifier, as `BitNet` has it. A token is drawn at random by
-//! the control family's sampler, not here.
+//! the control family's sampler, `sample_logits`, applied as the component
+//! [`Sample`](components::Sample).
 //!
 //! A runner that reduces one component application at a time applies
 //! each to the constants of its model once (the places, the fractions and

@@ -119,9 +119,9 @@ pub use cost::{CostError, Measurement};
 pub use encoding::{DecodeError, DecodeStep, Encoding, Found};
 pub use error::Error;
 pub use evaluation::{
-    Application, Argument, ArgumentVisitor, Arguments, Component, ComponentIdentity, Constant,
-    Descents, Evaluator, Held, HeldName, Kept, Log, Native, Observer, Output, Owned, Passed,
-    Policy, Stage, Staged, StagedError, TermDigest,
+    Application, Argument, ArgumentVisitor, Arguments, Built, Component, ComponentIdentity,
+    Constant, Descents, Evaluator, Held, HeldName, HeldTerm, Kept, Log, Native, Observer, Output,
+    Owned, Passed, Policy, Stage, Staged, StagedError, TermDigest,
 };
 pub use library::{
     DefineError, Definition, DefinitionFile, EvaluateError, Library, Linked, LoadError,

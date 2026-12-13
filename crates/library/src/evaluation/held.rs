@@ -1,7 +1,11 @@
-//! Large inputs passed by name: constants a run holds, and lists it keeps
-//! adding to.
+//! Large inputs passed by name: constants a run holds, with or without a
+//! term built for them, and lists it keeps adding to.
 
 use std::fmt;
+
+use lambda_term::{StoreId, TermStore};
+
+use crate::typed::{TermType, Typed};
 
 /// The name a run gives a large input, by which a journal refers to it
 /// instead of copying it: `layer 3 query`, `layer 0 group 1 keys`.
@@ -116,5 +120,59 @@ impl<T> Kept<T> {
     /// Drops every entry from the `length`th on.
     pub fn truncate(&mut self, length: usize) {
         self.entries.truncate(length);
+    }
+}
+
+/// A large constant whose term is built once, in one store, by a builder
+/// that enforces a limit of its own, and is never read back: a table whose
+/// trie unfolds a node at a time as a lookup reaches it, which is not a
+/// normal form to decode. It is held with its native value and its name,
+/// and the term is handed to every reduction as it is.
+#[derive(Clone, Debug)]
+pub struct HeldTerm<V, T: TermType> {
+    held: Held<V>,
+    term: Typed<T>,
+    store: StoreId,
+}
+
+impl<V, T: TermType> HeldTerm<V, T> {
+    /// `held`, whose term `term` was built in `store`.
+    #[must_use]
+    pub const fn new(held: Held<V>, term: Typed<T>, store: &TermStore) -> Self {
+        Self { held, term, store: store.identity() }
+    }
+
+    /// The value with its name.
+    #[must_use]
+    pub const fn held(&self) -> &Held<V> {
+        &self.held
+    }
+
+    /// The name.
+    #[must_use]
+    pub const fn name(&self) -> &HeldName {
+        self.held.name()
+    }
+
+    /// The value.
+    #[must_use]
+    pub const fn value(&self) -> &V {
+        self.held.value()
+    }
+
+    /// The term, in `store`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `store` is not the store the term was built in.
+    #[must_use]
+    pub fn term(&self, store: &TermStore) -> Typed<T> {
+        assert_eq!(
+            store.identity(),
+            self.store,
+            "the term of `{}` is in another store",
+            self.name()
+        );
+        self.term
     }
 }

@@ -6,16 +6,20 @@
 //!
 //! | level  | components |
 //! |--------|------------|
-//! | scalar | [`Shift`], [`MultiplyAdd`], [`Add`], [`Rescale`], [`Scale`], [`Reciprocal`], [`SquareRoot`], [`Power`], [`Turn`], [`GateUnit`], [`SquaredUnit`], [`Choose`] |
+//! | scalar | [`Shift`], [`MultiplyAdd`], [`Add`], [`Rescale`], [`Scale`], [`Reciprocal`], [`SquareRoot`], [`Power`], [`Turn`], [`GateUnit`], [`SquaredUnit`] |
 //! | row    | [`Dot`] (of [`MultiplyAdd`]), [`Mix`] (of [`MultiplyAdd`]) |
 //! | vector | [`Apply`], [`Normalise`], [`Rotate`], [`Attend`], [`Gated`], [`SquaredGated`], [`Residual`] |
+//! | token  | [`Choose`], [`Sample`] |
 //!
 //! [`ModelForward`](super::ModelForward) composes the vector components
-//! into a step.
+//! into a step, which ends in the logits of every token; the next token is
+//! the first greatest ([`Choose`]) or drawn at random by the control
+//! family's sampler ([`Sample`]), its table held with its term built once.
 
 mod attention;
 mod row;
 mod scalar;
+mod token;
 mod vector;
 
 pub use self::attention::Attend;
@@ -24,4 +28,5 @@ pub use self::scalar::{
     Add, Choose, GateUnit, MultiplyAdd, Power, Reciprocal, Rescale, Scale, Shift, SquareRoot,
     SquaredUnit, Turn,
 };
+pub use self::token::{HeldSamplingTable, Sample, SamplingTerm};
 pub use self::vector::{Apply, Gated, Normalise, Residual, Rotate, SquaredGated};
