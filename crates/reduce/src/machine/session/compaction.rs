@@ -82,6 +82,7 @@ impl Session {
             machine.control = Control::Halted(importer.import(old, term, &mut store));
         }
         machine.compiler.rebuild(&code, &store, machine.options.share_closed_subterms);
+        self.entering.forget();
         machine.code = code;
         machine.store = store.identity();
         machine.tracing.forget();

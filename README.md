@@ -59,6 +59,11 @@ compacts its store and its program to what its roots still reach, so that a
 long run that holds few roots stays within a bound; and its state, a run
 paused included, is one term in the shared form, the chain with each root
 bound to what it has become, which reduces to the normal forms of its roots.
+A term entered from another store costs what is new in it: the session
+remembers what it copied from each of the last few stores, and compiles a
+subterm once, so a row of weights spelled in an alphabet of values the
+session holds costs one new node a weight, whichever stores the rows and
+the values come from.
 
 ```console
 $ lambda reduce --engine stepper --trace '(λx. x x) ((λy. y) (λz. z))'

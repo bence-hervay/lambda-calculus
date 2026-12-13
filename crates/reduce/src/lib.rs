@@ -31,9 +31,10 @@ pub use error::Error;
 pub use fuel::Fuel;
 pub use machine::{
     BindingKind, Bindings, CollectionPolicy, CompactionMetrics, CompactionPolicy, Contractor,
-    DEFAULT_NODE_LIMIT, Machine, MachineError, MachineMetrics, MachineOptions, Normalizer,
-    ReadBackLimit, Reduct, RootId, Session, SessionError, SessionForm, SessionOptions, SessionSize,
-    SharedForm, TooManyNodes, normalize, normalize_with, shared_form_after, shared_form_after_with,
+    DEFAULT_NODE_LIMIT, EnteringMetrics, Machine, MachineError, MachineMetrics, MachineOptions,
+    Normalizer, ReadBackLimit, Reduct, RootId, Session, SessionError, SessionForm, SessionOptions,
+    SessionSize, SharedForm, TooManyNodes, normalize, normalize_with, shared_form_after,
+    shared_form_after_with,
 };
 pub use reduction::{BetaSteps, Outcome, Reducer, Reduction};
 pub use stepper::{Step, StepError, StepErrorKind, Stepper, StepperMetrics, Strategy};

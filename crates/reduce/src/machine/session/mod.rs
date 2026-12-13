@@ -3,6 +3,7 @@
 mod abandon;
 mod collecting;
 mod compaction;
+mod entering;
 mod form;
 mod options;
 
@@ -13,6 +14,8 @@ use lambda_term::{Depth, Importer, Index, TermId, TermStore};
 
 use self::collecting::Allocations;
 pub use self::compaction::CompactionMetrics;
+use self::entering::Entering;
+pub use self::entering::EnteringMetrics;
 pub use self::form::SessionForm;
 pub use self::options::{CompactionPolicy, SessionOptions};
 use super::capacity::Capacity;
@@ -221,7 +224,9 @@ pub struct Session {
     /// back.
     store: TermStore,
     /// Copies the terms entered into the session's store.
-    entering: Importer,
+    entering: Entering,
+    /// What entering terms has cost.
+    entering_metrics: EnteringMetrics,
     /// Copies normal forms out of it.
     reading: Importer,
     /// Runs the roots, which it holds as roots of its collections.
@@ -295,7 +300,8 @@ impl Session {
         let mut session = Self {
             identity: SessionIdentity::fresh(),
             store,
-            entering: Importer::new(),
+            entering: Entering::default(),
+            entering_metrics: EnteringMetrics::default(),
             reading: Importer::new(),
             machine,
             applications: Vec::new(),
@@ -349,6 +355,14 @@ impl Session {
         &self.compaction_metrics
     }
 
+    /// What entering terms into the session has cost: the subterms copied
+    /// into its store, the nodes that added, and the instructions that
+    /// compiling them added to its program.
+    #[must_use]
+    pub fn entering_metrics(&self) -> &EnteringMetrics {
+        &self.entering_metrics
+    }
+
     /// What all the session's runs have cost: the sum of what each call of
     /// [`normalize`](Self::normalize) and [`resume`](Self::resume)
     /// returned, and the largest of their peaks.
@@ -360,6 +374,14 @@ impl Session {
     /// Enters `term`, of `store`, as a new root: copies it into the
     /// session's store, unless it is there already, and compiles what of it
     /// the program does not hold yet. Nothing is run.
+    ///
+    /// The session remembers what it copied from each of the last few
+    /// stores it copied from, until it compacts, so a subterm of one of
+    /// them is copied once however many terms share it, and however the
+    /// terms of those stores take turns; a subterm compiled before, such
+    /// as a letter of an alphabet that rows of weights are spelled in, is
+    /// not compiled again. [`entering_metrics`](Self::entering_metrics)
+    /// counts both.
     ///
     /// # Errors
     ///
@@ -373,8 +395,17 @@ impl Session {
             return Err(SessionError::Open { free });
         }
         let nodes_before = self.store.len();
-        let copied = self.entering.import(store, term, &mut self.store);
+        let (copied, mut cost) = self.entering.import(store, term, &mut self.store);
+        // Counted even if compiling fails: the copy stays.
+        self.entering_metrics.add(cost);
+        let instructions_before = self.machine.code.len();
         let entry = self.compile(copied)?;
+        cost = EnteringMetrics {
+            terms: 1,
+            instructions_compiled: (self.machine.code.len() - instructions_before) as u64,
+            ..EnteringMetrics::default()
+        };
+        self.entering_metrics.add(cost);
         let state = match self.machine.code.instruction(entry) {
             // A closed abstraction is a value from the start.
             Instruction::ClosedAbstraction { body } => {

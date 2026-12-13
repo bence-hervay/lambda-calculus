@@ -113,8 +113,8 @@ pub use self::options::{CollectionPolicy, MachineOptions};
 pub use self::read_back_limit::ReadBackLimit;
 use self::reindex::Reindexer;
 pub use self::session::{
-    CompactionMetrics, CompactionPolicy, RootId, Session, SessionError, SessionForm,
-    SessionOptions, SessionSize,
+    CompactionMetrics, CompactionPolicy, EnteringMetrics, RootId, Session, SessionError,
+    SessionForm, SessionOptions, SessionSize,
 };
 use crate::error::Error;
 use crate::fuel::Fuel;
