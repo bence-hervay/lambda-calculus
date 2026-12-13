@@ -20,6 +20,7 @@
 //! | [`agreement`]  | teacher forcing: how closely an integer model follows the float one   |
 //! | [`model`]      | a Llama-style model: [`Shape`], [`TokenId`], [`Position`], weights in `f32` |
 //! | [`llama2c`]    | llama2.c's checkpoint and tokenizer files, and its way of tokenizing  |
+//! | [`huggingface`] | a Llama's `config.json`, weights and `tokenizer.json` from Hugging Face |
 //! | [`json`]       | a strict reader of JSON, for the files models are released with       |
 //! | [`safetensors`] | tensors by name from a safetensors file, as views of its bytes       |
 //! | [`float`]      | the forward pass in `f32`, one position at a time                     |
@@ -62,6 +63,7 @@
 pub mod agreement;
 mod error;
 pub mod float;
+pub mod huggingface;
 pub mod integer;
 pub mod json;
 pub mod llama2c;

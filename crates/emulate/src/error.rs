@@ -3,7 +3,11 @@
 use std::fmt;
 
 use crate::float::ForwardError;
+use crate::huggingface::tokenizer::TokenizerFileError;
+use crate::huggingface::{ConfigError, TensorsError};
 use crate::integer::IntegerError;
+use crate::json::JsonError;
+use crate::safetensors::SafetensorsError;
 use lambda_library::components::text::token::specification::DecodeError;
 
 use crate::llama2c::{CheckpointError, ConversionError, TokenizerError};
@@ -33,6 +37,16 @@ pub enum Error {
     LogitsFile(LogitsFileError),
     /// Two files of logits cannot be compared.
     DifferentVocabularies(DifferentVocabularies),
+    /// A JSON file is malformed.
+    Json(JsonError),
+    /// A safetensors file is malformed.
+    Safetensors(SafetensorsError),
+    /// A `config.json` is malformed or asks for what the reader does not do.
+    Config(ConfigError),
+    /// The tensors of a checkpoint do not make the model of its configuration.
+    Tensors(TensorsError),
+    /// A `tokenizer.json` is malformed or asks for what the reader does not do.
+    TokenizerFile(TokenizerFileError),
 }
 
 impl fmt::Display for Error {
@@ -47,6 +61,11 @@ impl fmt::Display for Error {
             Self::Staged(error) => error.fmt(formatter),
             Self::LogitsFile(error) => error.fmt(formatter),
             Self::DifferentVocabularies(error) => error.fmt(formatter),
+            Self::Json(error) => error.fmt(formatter),
+            Self::Safetensors(error) => error.fmt(formatter),
+            Self::Config(error) => error.fmt(formatter),
+            Self::Tensors(error) => error.fmt(formatter),
+            Self::TokenizerFile(error) => error.fmt(formatter),
         }
     }
 }
@@ -76,4 +95,9 @@ from_stage! {
     Staged(StagedError),
     LogitsFile(LogitsFileError),
     DifferentVocabularies(DifferentVocabularies),
+    Json(JsonError),
+    Safetensors(SafetensorsError),
+    Config(ConfigError),
+    Tensors(TensorsError),
+    TokenizerFile(TokenizerFileError),
 }
