@@ -1,6 +1,6 @@
 //! The values of the Llama group as terms: a row's multiplier, a matrix
-//! rescaled row by row, places to shift by, and the tables of powers and
-//! of the gate function.
+//! rescaled row by row, places to shift by, the bits after a point, and
+//! the tables of powers and of the gate function.
 
 use lambda_term::{TermId, TermStore};
 
@@ -26,6 +26,10 @@ pub struct RescaledRows(());
 /// [`Church`] numeral `c`, rounding, and `λleft right. left c` to shift
 /// left by it.
 pub struct PlacesNumeral(());
+
+/// A [`Fraction`], the bits after the point of a quantity: the [`Church`]
+/// numeral of its count.
+pub struct FractionNumeral(());
 
 /// A [`PowerTable`]: the [`List`] of its entries, [`Binary`] numerals.
 pub struct Powers(());
@@ -55,6 +59,14 @@ impl TermType for PlacesNumeral {
 
     fn signature() -> Signature {
         Signature::named("Places")
+    }
+}
+
+impl TermType for FractionNumeral {
+    type Value = Fraction;
+
+    fn signature() -> Signature {
+        Signature::named("Fraction")
     }
 }
 
@@ -150,6 +162,19 @@ impl Encoding for PlacesNumeral {
     }
 }
 
+impl Encoding for FractionNumeral {
+    fn encode(value: &Fraction, store: &mut TermStore) -> Typed<Self> {
+        Typed::assume(through::<Church>(&u64::from(value.0), store))
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<Fraction, DecodeError> {
+        let count = Church::decode(store, term).map_err(as_one::<Self>)?;
+        let width =
+            Found::Width { expected: 32, found: u64::from(u64::BITS - count.leading_zeros()) };
+        u32::try_from(count).map(Fraction).map_err(|_| wrong::<Self>(width, term))
+    }
+}
+
 impl Encoding for Powers {
     fn encode(value: &PowerTable, store: &mut TermStore) -> Typed<Self> {
         Typed::assume(through::<List<Binary>>(&value.entries().to_vec(), store))
@@ -194,6 +219,13 @@ impl Sampled for Rescaling {
 impl Sampled for PlacesNumeral {
     fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
         [0, 1, 3, -2].map(|places| Specified::value(Places(places), store)).into()
+    }
+}
+
+/// No bits after the point, a few, and as many as a reciprocal has.
+impl Sampled for FractionNumeral {
+    fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
+        [0, 1, 3, 10].map(|fraction| Specified::value(Fraction(fraction), store)).into()
     }
 }
 

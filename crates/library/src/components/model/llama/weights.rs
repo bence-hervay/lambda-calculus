@@ -8,6 +8,7 @@ use super::shape::Shape;
 use super::tables::{GateTable, PowerTable, RotaryTable};
 use super::widths::Widths;
 use crate::TokenId;
+use crate::evaluation::{Held, HeldName};
 use crate::number::{Integer, Natural};
 
 /// What a row's exact dot product is multiplied by and shifted right by,
@@ -89,6 +90,18 @@ impl WeightMatrix {
         &self,
     ) -> impl ExactSizeIterator<Item = (&[Integer], &Multiplier)> {
         self.rows.iter().map(Vec::as_slice).zip(&self.multipliers)
+    }
+
+    /// The rows, each a vector of its weights.
+    #[must_use]
+    pub fn row_vectors(&self) -> &[Vec<Integer>] {
+        &self.rows
+    }
+
+    /// The multipliers, one a row.
+    #[must_use]
+    pub fn multipliers(&self) -> &[Multiplier] {
+        &self.multipliers
     }
 }
 
@@ -276,13 +289,51 @@ pub struct ModelWeights {
     shape: Shape,
     widths: Widths,
     embedding: Vec<Vec<Integer>>,
-    layers: Vec<LayerWeights>,
-    classifier: WeightMatrix,
+    layers: Vec<HeldLayer>,
+    classifier: Held<WeightMatrix>,
     epsilon: Natural,
     rotary_base: f64,
-    powers: PowerTable,
-    gates: GateTable,
-    rotary: RotaryTable,
+    powers: Held<PowerTable>,
+    gates: Held<GateTable>,
+    rotary: Vec<Held<Vec<(Integer, Integer)>>>,
+}
+
+/// The matrices of one block, each [`Held`] under a name of its own,
+/// `layer 3 query`, so that a journal refers to it without copying it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct HeldLayer {
+    /// `width × width`: the queries of every head, one after another.
+    pub query: Held<WeightMatrix>,
+    /// `key_value_width × width`.
+    pub key: Held<WeightMatrix>,
+    /// `key_value_width × width`.
+    pub value: Held<WeightMatrix>,
+    /// `width × width`: what the heads receive back to the stream.
+    pub output: Held<WeightMatrix>,
+    /// `hidden × width`.
+    pub gate: Held<WeightMatrix>,
+    /// `hidden × width`.
+    pub up: Held<WeightMatrix>,
+    /// `width × hidden`.
+    pub down: Held<WeightMatrix>,
+}
+
+impl HeldLayer {
+    /// The matrices of block `layer`, each held under its name.
+    fn new(layer: usize, weights: LayerWeights) -> Self {
+        let held = |role: MatrixRole, matrix| {
+            Held::new(HeldName::new(format!("layer {layer} {role}")), matrix)
+        };
+        Self {
+            query: held(MatrixRole::Query, weights.query),
+            key: held(MatrixRole::Key, weights.key),
+            value: held(MatrixRole::Value, weights.value),
+            output: held(MatrixRole::Output, weights.output),
+            gate: held(MatrixRole::Gate, weights.gate),
+            up: held(MatrixRole::Up, weights.up),
+            down: held(MatrixRole::Down, weights.down),
+        }
+    }
 }
 
 impl ModelWeights {
@@ -342,17 +393,31 @@ impl ModelWeights {
             check(MatrixRole::Down, layer_index, &layer.down, (width, hidden))?;
         }
         check(MatrixRole::Classifier, None, &classifier, (vocabulary, width))?;
+        let table = RotaryTable::new(shape.context(), shape.pairs(), rotary_base, widths.rotary);
+        let rotary = (0..table.positions())
+            .map(|position| {
+                Held::new(
+                    HeldName::new(format!("rotary row {position}")),
+                    table.row(position).to_vec(),
+                )
+            })
+            .collect();
+        let powers = PowerTable::new(widths.exponent, widths.power);
         Ok(Self {
             shape,
             widths,
             embedding,
-            layers,
-            classifier,
+            layers: layers
+                .into_iter()
+                .enumerate()
+                .map(|(index, layer)| HeldLayer::new(index, layer))
+                .collect(),
+            classifier: Held::new(HeldName::new("classifier"), classifier),
             epsilon,
             rotary_base,
-            powers: PowerTable::new(widths.exponent, widths.power),
-            gates: GateTable::new(widths.gate),
-            rotary: RotaryTable::new(shape.context(), shape.pairs(), rotary_base, widths.rotary),
+            powers: Held::new(HeldName::new("powers"), powers),
+            gates: Held::new(HeldName::new("gates"), GateTable::new(widths.gate)),
+            rotary,
         })
     }
 
@@ -380,13 +445,13 @@ impl ModelWeights {
 
     /// The blocks.
     #[must_use]
-    pub fn layers(&self) -> &[LayerWeights] {
+    pub fn layers(&self) -> &[HeldLayer] {
         &self.layers
     }
 
     /// The classifier.
     #[must_use]
-    pub const fn classifier(&self) -> &WeightMatrix {
+    pub const fn classifier(&self) -> &Held<WeightMatrix> {
         &self.classifier
     }
 
@@ -404,20 +469,24 @@ impl ModelWeights {
 
     /// The powers of two below one.
     #[must_use]
-    pub const fn powers(&self) -> &PowerTable {
+    pub const fn powers(&self) -> &Held<PowerTable> {
         &self.powers
     }
 
     /// The gate function.
     #[must_use]
-    pub const fn gates(&self) -> &GateTable {
+    pub const fn gates(&self) -> &Held<GateTable> {
         &self.gates
     }
 
-    /// The cosines and sines of the rotary positions, a row a position of
-    /// the context.
+    /// The cosines and sines of the rotary angles at `position`, a pair a
+    /// pair of a head.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `position` is past the context.
     #[must_use]
-    pub const fn rotary(&self) -> &RotaryTable {
-        &self.rotary
+    pub fn rotary_row(&self, position: usize) -> &Held<Vec<(Integer, Integer)>> {
+        &self.rotary[position]
     }
 }

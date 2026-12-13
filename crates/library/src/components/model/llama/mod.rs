@@ -1,12 +1,16 @@
-//! A Llama-style model in integers, sized at run time: the definition of
-//! what the model's terms compute, natively.
+//! A Llama-style model in integers, sized at run time: its components as
+//! terms, each with the native definition of what it computes, and the
+//! step of the model composed of them.
 //!
 //! A model read from a file has sizes known only when it is read, so its
-//! [`Shape`] and its [`ModelWeights`] are values, not types, and every
-//! component of the model has a native counterpart in [`native`] that
-//! takes plain values and gives plain values, every quantity an exact
-//! [`Integer`]. [`ModelForward`] runs them one position at a time,
-//! keeping every position's keys and values.
+//! [`Shape`] and its [`ModelWeights`] are values, not types. Every
+//! component of the model is a [`Component`](crate::evaluation::Component)
+//! in [`components`]: a term of the library and a native definition
+//! written against an [`Evaluator`](crate::evaluation::Evaluator) of the
+//! components it is made of, every quantity an exact [`Integer`].
+//! [`ModelForward`] composes them into a step, one position at a time,
+//! keeping every position's keys and values, and runs each application
+//! natively or through any evaluator.
 //!
 //! Every quantity is an integer that stands for a real number at a
 //! [`Fraction`], and `⟦x⟧ₛ = round(x / 2^s)`, a half away from zero:
@@ -38,22 +42,24 @@
 //! # Terms
 //!
 //! The group [`Llama`] has every component as a term on [`List`]s of any
-//! length, each checked against its [`native`] definition: the rescaled
+//! length, each checked against its native definition: the rescaled
 //! product, the normalisation, the rotation, a head's attention, the
-//! gated unit, the residual sum and the choice of a token. One more is
-//! not in the emulator's definition, which gates by `SiLU`: the gated unit
-//! of the squared rectifier, as `BitNet` has it.
+//! gated unit, the residual sum and the choice of a token, and the scalar
+//! operations and the rows they are made of. One more is not in the
+//! emulator's definition, which gates by `SiLU`: the gated unit of the
+//! squared rectifier, as `BitNet` has it. A token is drawn at random by
+//! the control family's sampler, not here.
 //!
 //! A runner that reduces one component application at a time applies
 //! each to the constants of its model once (the places, the fractions and
 //! the tables of [`ModelWeights`], encoded by [`PlacesNumeral`],
-//! [`Powers`] and [`Gates`]) and then to the values of every position.
-//! The tables are lists, which each application makes into a trie as far
-//! as its lookups reach.
+//! [`FractionNumeral`], [`Powers`] and [`Gates`]) and then to the values
+//! of every position. The tables are lists, which each application makes
+//! into a trie as far as its lookups reach.
 
+pub mod components;
 mod forward;
 mod laws;
-pub mod native;
 mod shape;
 mod tables;
 #[cfg(test)]
@@ -62,20 +68,26 @@ mod types;
 mod weights;
 mod widths;
 
+use self::components::{
+    Apply, Attend as Attending, Choose, GateUnit, Gated, Mix, MultiplyAdd, Normalise, Power,
+    Reciprocal, Rescale, Residual, Rotate, Scale, Shift, SquaredGated, SquaredUnit, Turn,
+};
 use crate::components::Naming;
+use crate::evaluation::{Held, HeldName, Kept, native};
 use crate::library::Library;
 use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, curried, unary};
 use crate::reference::{Specified, Supply};
 use crate::typed::number::Binary;
-use crate::typed::{Church, Function, Function2, Function3, Function4, List, Pair, Signed, Token};
+use crate::typed::{Function, Function2, Function3, Function4, List, Pair, Signed, Token};
 
-pub use self::forward::{ForwardError, ModelForward};
+pub use self::forward::{ForwardError, HeadCache, ModelForward, StepError};
 pub use self::shape::{Shape, ShapeError, Size, Sizes};
 pub use self::tables::{GATE_LIMIT, GateTable, PowerTable, RotaryTable};
-pub use self::types::{Gates, PlacesNumeral, Powers, RescaledRows, Rescaling};
+pub use self::types::{FractionNumeral, Gates, PlacesNumeral, Powers, RescaledRows, Rescaling};
 pub use self::weights::{
-    LayerWeights, MatrixError, MatrixRole, ModelWeights, Multiplier, WeightMatrix, WeightsError,
+    HeldLayer, LayerWeights, MatrixError, MatrixRole, ModelWeights, Multiplier, WeightMatrix,
+    WeightsError,
 };
 pub use self::widths::{Fraction, Places, Widths};
 
@@ -87,7 +99,7 @@ pub type Attend = Function<
     Function<
         Powers,
         Function<
-            Church,
+            FractionNumeral,
             Function<
                 PlacesNumeral,
                 Function3<List<Signed>, List<List<Signed>>, List<List<Signed>>, List<Signed>>,
@@ -96,9 +108,20 @@ pub type Attend = Function<
     >,
 >;
 
+/// A value held under the name of what it stands for in a check.
+fn held<T>(value: T) -> Held<T> {
+    Held::new(HeldName::new("argument"), value)
+}
+
+/// Rows kept under the name of what they stand for in a check.
+fn kept<T>(entries: Vec<T>) -> Kept<T> {
+    Kept::with_entries(HeldName::new("argument"), entries)
+}
+
 crate::component_group! {
     /// The components of a Llama-style model in integers, on lists of any
-    /// length: each is its [`native`] definition as a term.
+    /// length: each is the term of a [component](components), checked
+    /// against its native definition.
     pub struct Llama {
         family: "model",
         group: "llama",
@@ -107,35 +130,91 @@ crate::component_group! {
         laws: laws::laws,
     }
 
+    /// `model_llama_shift x p`: `x` shifted by the places `p`, rounded.
+    shift = "model_llama_shift": Function2<Signed, PlacesNumeral, Signed>
+        => binary(|x: Integer, places: Places| native::<Shift>((&x, &places)));
+
+    /// `model_llama_multiply_add x y acc`: `acc + x · y`.
+    multiply_add = "model_llama_multiply_add": Function3<Signed, Signed, Signed, Signed>
+        => curried(|x: Integer, y: Integer, sum: Integer| native::<MultiplyAdd>((&x, &y, sum)));
+
     /// `model_llama_rescale z r`: `⟦z · m⟧_s` for the rescaling `r` of the
     /// multiplier `m` and the shift `s`.
     rescale = "model_llama_rescale": Function2<Signed, Rescaling, Signed>
-        => binary(|z: Integer, multiplier: Multiplier| native::rescale(&z, &multiplier));
+        => binary(|z: Integer, rescaling: Multiplier| native::<Rescale>((&z, &rescaling)));
+
+    /// `model_llama_scale c x p`: `c · x` shifted by the places `p`,
+    /// rounded.
+    scale = "model_llama_scale": Function3<Signed, Signed, PlacesNumeral, Signed>
+        => curried(|c: Integer, x: Integer, places: Places| native::<Scale>((&c, &x, &places)));
+
+    /// `model_llama_reciprocal f d`: `round(2^f / d)`, a half up; zero for
+    /// a divisor of zero.
+    reciprocal = "model_llama_reciprocal": Function2<FractionNumeral, Binary, Binary>
+        => binary(|fraction: Fraction, divisor: Natural| {
+            native::<Reciprocal>((&fraction, &divisor))
+        }),
+        checked with divisors;
+
+    /// `model_llama_power d powers greatest z`: the weight of the score `z`
+    /// below the greatest.
+    power = "model_llama_power": Function4<PlacesNumeral, Powers, Signed, Signed, Binary>
+        => curried(|places: Places, powers: PowerTable, greatest: Integer, z: Integer| {
+            native::<Power>((&places, &held(powers), &greatest, &z))
+        }),
+        checked with distances;
+
+    /// `model_llama_turn t angle a b`: the pair `(a, b)` turned by the
+    /// angle, at the fraction `t`.
+    turn = "model_llama_turn":
+        Function4<FractionNumeral, Pair<Signed, Signed>, Signed, Signed, Pair<Signed, Signed>>
+        => curried(|fraction: Fraction, angle: (Integer, Integer), a: Integer, b: Integer| {
+            native::<Turn>((&fraction, &angle, &a, &b))
+        });
+
+    /// `model_llama_gate_unit gates h g u`: the gate function of `g` times
+    /// `u`, shifted by `h`.
+    gate_unit = "model_llama_gate_unit": Function4<Gates, PlacesNumeral, Signed, Signed, Signed>
+        => curried(|gates: GateTable, places: Places, g: Integer, u: Integer| {
+            native::<GateUnit>((&held(gates), &places, &g, &u))
+        }),
+        checked with gate_entries;
+
+    /// `model_llama_squared_unit h g u`: `max(g, 0)² · u` shifted by `h`.
+    squared_unit = "model_llama_squared_unit": Function3<PlacesNumeral, Signed, Signed, Signed>
+        => curried(|places: Places, g: Integer, u: Integer| {
+            native::<SquaredUnit>((&places, &g, &u))
+        });
+
+    /// `model_llama_mix weights rows`: the rows added up by their weights.
+    mix = "model_llama_mix": Function2<List<Signed>, List<List<Signed>>, List<Signed>>
+        => binary(|weights: Vec<Integer>, rows: Vec<Vec<Integer>>| {
+            native::<Mix>((&weights, &kept(rows)))
+        }),
+        checked with mixtures;
 
     /// `model_llama_apply w x`: every row's exact dot product with `x`,
     /// rescaled by the row's multiplier.
     apply = "model_llama_apply": Function2<RescaledRows, List<Signed>, List<Signed>>
-        => binary(|matrix: WeightMatrix, x: Vec<Integer>| native::apply(&matrix, &x)),
+        => binary(|matrix: WeightMatrix, x: Vec<Integer>| native::<Apply>((&held(matrix), &x))),
         checked with matrices_and_vectors;
 
     /// `model_llama_normalise e n p x`: `x` normalised, with `e` added
     /// under the root, the reciprocal at the fraction `n`, and every entry
     /// shifted by `p`.
     normalise = "model_llama_normalise":
-        Function4<Binary, Church, PlacesNumeral, List<Signed>, List<Signed>>
-        => curried(|epsilon: Natural, fraction: u64, places: Places, x: Vec<Integer>| {
-            let fraction = Fraction(u32::try_from(fraction).ok()?);
-            Some(native::normalise(&x, &epsilon, fraction, places))
+        Function4<Binary, FractionNumeral, PlacesNumeral, List<Signed>, List<Signed>>
+        => curried(|epsilon: Natural, fraction: Fraction, places: Places, x: Vec<Integer>| {
+            native::<Normalise>((&epsilon, &fraction, &places, &x))
         }),
         checked with normalisations;
 
     /// `model_llama_rotate t row x`: every pair of every head of `x` turned
     /// by the angles of `row`, at the fraction `t`.
     rotate = "model_llama_rotate":
-        Function3<Church, List<Pair<Signed, Signed>>, List<Signed>, List<Signed>>
-        => curried(|fraction: u64, row: Vec<(Integer, Integer)>, x: Vec<Integer>| {
-            let fraction = Fraction(u32::try_from(fraction).ok()?);
-            Some(native::rotate(&x, &row, fraction))
+        Function3<FractionNumeral, List<Pair<Signed, Signed>>, List<Signed>, List<Signed>>
+        => curried(|fraction: Fraction, row: Vec<(Integer, Integer)>, x: Vec<Integer>| {
+            native::<Rotate>((&fraction, &held(row), &x))
         }),
         checked with rotations;
 
@@ -145,15 +224,13 @@ crate::component_group! {
         => curried(
             |exponent: Places,
              powers: PowerTable,
-             fraction: u64,
+             fraction: Fraction,
              attended: Places,
              query: Vec<Integer>,
              keys: Vec<Vec<Integer>>,
              values: Vec<Vec<Integer>>| {
-                let fraction = Fraction(u32::try_from(fraction).ok()?);
-                let keys: Vec<&[Integer]> = keys.iter().map(Vec::as_slice).collect();
-                let values: Vec<&[Integer]> = values.iter().map(Vec::as_slice).collect();
-                Some(native::attend(&query, &keys, &values, &powers, exponent, fraction, attended))
+                let (powers, keys, values) = (held(powers), kept(keys), kept(values));
+                native::<Attending>((&exponent, &powers, &fraction, &attended, &query, &keys, &values))
             },
         ),
         checked with attentions;
@@ -163,7 +240,7 @@ crate::component_group! {
     gated = "model_llama_gated":
         Function4<Gates, PlacesNumeral, List<Signed>, List<Signed>, List<Signed>>
         => curried(|gates: GateTable, places: Places, gate: Vec<Integer>, up: Vec<Integer>| {
-            native::gated(&gate, &up, &gates, places)
+            native::<Gated>((&held(gates), &places, &gate, &up))
         }),
         checked with gates_and_units;
 
@@ -172,19 +249,21 @@ crate::component_group! {
     squared_gated = "model_llama_squared_gated":
         Function3<PlacesNumeral, List<Signed>, List<Signed>, List<Signed>>
         => curried(|places: Places, gate: Vec<Integer>, up: Vec<Integer>| {
-            native::squared_gated(&gate, &up, places)
+            native::<SquaredGated>((&places, &gate, &up))
         }),
         checked with rectified_units;
 
     /// `model_llama_residual stream added`: the two added up, entry by
     /// entry.
     residual = "model_llama_residual": Function2<List<Signed>, List<Signed>, List<Signed>>
-        => binary(|stream: Vec<Integer>, added: Vec<Integer>| native::residual(&stream, &added)),
+        => binary(|stream: Vec<Integer>, added: Vec<Integer>| {
+            native::<Residual>((&stream, &added))
+        }),
         checked with streams;
 
     /// `model_llama_choose logits`: the token of the first greatest logit.
     choose = "model_llama_choose": Function<List<Signed>, Token>
-        => unary(|logits: Vec<Integer>| native::choose(&logits)),
+        => unary(|logits: Vec<Integer>| native::<Choose>((&logits,))),
         checked with logits;
 }
 
@@ -239,24 +318,25 @@ fn matrices_and_vectors(
 /// No ε and a little, reciprocals of several widths, and shifts both ways.
 fn normalisations(
     library: &mut Library,
-) -> Supply<(Specified<Binary>, Specified<Church>, Specified<PlacesNumeral>)> {
+) -> Supply<(Specified<Binary>, Specified<FractionNumeral>, Specified<PlacesNumeral>)> {
     let store = library.store_mut();
     Ok([(0, 10, 10), (11, 6, 2), (3, 4, -1)]
         .map(|(epsilon, fraction, places)| {
             (
                 Specified::value(Natural::from(epsilon), store),
-                Specified::value(fraction, store),
+                Specified::value(Fraction(fraction), store),
                 Specified::value(Places(places), store),
             )
         })
         .into())
 }
 
-/// Rows of one and of two angles, on one head and on two.
 /// The arguments of a rotation: the fraction, the row of angles and the
 /// vector.
-type Rotation = (Specified<Church>, Specified<List<Pair<Signed, Signed>>>, Specified<List<Signed>>);
+type Rotation =
+    (Specified<FractionNumeral>, Specified<List<Pair<Signed, Signed>>>, Specified<List<Signed>>);
 
+/// Rows of one and of two angles, on one head and on two.
 fn rotations(library: &mut Library) -> Supply<Rotation> {
     let angles = |pairs: &[(i64, i64)]| -> Vec<(Integer, Integer)> {
         pairs.iter().map(|&(c, s)| (Integer::from(c), Integer::from(s))).collect()
@@ -271,7 +351,7 @@ fn rotations(library: &mut Library) -> Supply<Rotation> {
         .into_iter()
         .map(|(fraction, row, x)| {
             (
-                Specified::value(fraction, store),
+                Specified::value(Fraction(fraction), store),
                 Specified::value(row, store),
                 Specified::value(x, store),
             )
@@ -284,7 +364,7 @@ fn rotations(library: &mut Library) -> Supply<Rotation> {
 type Attention = (
     Specified<PlacesNumeral>,
     Specified<Powers>,
-    Specified<Church>,
+    Specified<FractionNumeral>,
     Specified<PlacesNumeral>,
     Specified<List<Signed>>,
     Specified<List<List<Signed>>>,
@@ -319,7 +399,7 @@ fn attentions(library: &mut Library) -> Supply<Attention> {
             (
                 Specified::value(Places(exponent), store),
                 Specified::value(powers, store),
-                Specified::value(fraction, store),
+                Specified::value(Fraction(fraction), store),
                 Specified::value(Places(attended), store),
                 Specified::value(query, store),
                 Specified::value(keys, store),
@@ -394,3 +474,79 @@ fn rectified_units(library: &mut Library) -> Supply<Rectified> {
         })
         .into())
 }
+
+/// Divisors of zero, of one, odd and even, at fractions of none and of
+/// several bits, with halves that round up.
+fn divisors(library: &mut Library) -> Supply<(Specified<FractionNumeral>, Specified<Binary>)> {
+    let store = library.store_mut();
+    let cases = [(0, 0), (0, 1), (3, 2), (3, 3), (10, 7), (10, 1_000), (1, 5)];
+    Ok(cases
+        .map(|(fraction, divisor)| {
+            (
+                Specified::value(Fraction(fraction), store),
+                Specified::value(Natural::from(divisor), store),
+            )
+        })
+        .into())
+}
+
+/// The arguments of a power: the places, the table, the greatest score
+/// and a score.
+type Distance = (Specified<PlacesNumeral>, Specified<Powers>, Specified<Signed>, Specified<Signed>);
+
+/// Scores at the greatest, a little below it, and past the table, at
+/// places both ways.
+fn distances(library: &mut Library) -> Supply<Distance> {
+    let small = PowerTable::new(Fraction(1), Fraction(3));
+    let cases = [(0, 5, 5), (0, 5, 4), (1, 9, 2), (-1, 3, 1), (2, 40, -40)];
+    let store = library.store_mut();
+    Ok(cases
+        .map(|(places, greatest, score)| {
+            (
+                Specified::value(Places(places), store),
+                Specified::value(small.clone(), store),
+                Specified::value(Integer::from(greatest), store),
+                Specified::value(Integer::from(score), store),
+            )
+        })
+        .into())
+}
+
+/// The arguments of a gate's unit: the table, the places, a gate and an
+/// up projection.
+type GateEntry = (Specified<Gates>, Specified<PlacesNumeral>, Specified<Signed>, Specified<Signed>);
+
+/// Gates below the table, at its ends, inside it and above it.
+fn gate_entries(library: &mut Library) -> Supply<GateEntry> {
+    let cases = [(1, 1, -40, 3), (1, 1, -32, 7), (0, -2, -3, 11), (1, 0, 5, -2), (0, 1, 32, 6)];
+    let store = library.store_mut();
+    Ok(cases
+        .map(|(fraction, places, gate, up)| {
+            (
+                Specified::value(GateTable::new(Fraction(fraction)), store),
+                Specified::value(Places(places), store),
+                Specified::value(Integer::from(gate), store),
+                Specified::value(Integer::from(up), store),
+            )
+        })
+        .into())
+}
+
+/// No rows, one, and several with weights of both signs and of zero.
+fn mixtures(library: &mut Library) -> Supply<TwoVectorsAndRows> {
+    let rows =
+        |rows: &[&[i64]]| -> Vec<Vec<Integer>> { rows.iter().map(|row| integers(row)).collect() };
+    let cases = [
+        (integers(&[]), rows(&[])),
+        (integers(&[3]), rows(&[&[7, -9]])),
+        (integers(&[2, 0, -1]), rows(&[&[10, 0], &[-5, 3], &[100, 100]])),
+    ];
+    let store = library.store_mut();
+    Ok(cases
+        .into_iter()
+        .map(|(weights, rows)| (Specified::value(weights, store), Specified::value(rows, store)))
+        .collect())
+}
+
+/// Weights and the rows they weigh.
+type TwoVectorsAndRows = (Specified<List<Signed>>, Specified<List<List<Signed>>>);

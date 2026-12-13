@@ -177,12 +177,12 @@ pub use self::model::cache::{
 pub use self::model::generation::{ForwardPass, Generation, Generator};
 pub use self::model::layer::Layers;
 pub use self::model::llama::{
-    Attend, Gates, Llama, PlacesNumeral, Powers, RescaledRows, Rescaling,
+    Attend, FractionNumeral, Gates, Llama, PlacesNumeral, Powers, RescaledRows, Rescaling,
 };
 pub use self::model::llama::{
-    ForwardError, Fraction, GateTable, LayerWeights, MatrixError, MatrixRole, ModelForward,
-    ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape, ShapeError, Size, Sizes,
-    WeightMatrix, WeightsError, Widths,
+    ForwardError, Fraction, GateTable, HeadCache, HeldLayer, LayerWeights, MatrixError, MatrixRole,
+    ModelForward, ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape, ShapeError,
+    Size, Sizes, StepError, WeightMatrix, WeightsError, Widths,
 };
 pub use self::model::transformer::{
     Block, BlockWeights, FeedForward, FeedForwardWeights, SelectionRule, Transformer, Transformers,

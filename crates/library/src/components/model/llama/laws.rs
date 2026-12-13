@@ -7,7 +7,7 @@ use lambda_term::TermId;
 
 use super::Llama;
 use super::tables::{GateTable, PowerTable, RotaryTable};
-use super::types::{Gates, PlacesNumeral, Powers, RescaledRows};
+use super::types::{FractionNumeral, Gates, PlacesNumeral, Powers, RescaledRows};
 use super::weights::{Multiplier, WeightMatrix};
 use super::widths::{Fraction, Places, Widths};
 use crate::components::model::draws::Draws;
@@ -16,7 +16,7 @@ use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Natural;
 use crate::typed::number::Binary;
-use crate::typed::{Church, List, Pair, Signed};
+use crate::typed::{List, Pair, Signed};
 
 /// The patterns every law is measured on.
 const PATTERNS: [Pattern; 2] = [Pattern::Random(Seed(1)), Pattern::Random(Seed(2))];
@@ -70,7 +70,7 @@ fn head_in_context(library: &mut Library, input: Input) -> TermId {
     let arguments = [
         PlacesNumeral::encode(&widths.exponent_places(), store).term(),
         Powers::encode(&powers, store).term(),
-        Church::encode(&u64::from(widths.attention_reciprocal_fraction().0), store).term(),
+        FractionNumeral::encode(&widths.attention_reciprocal_fraction(), store).term(),
         PlacesNumeral::encode(&widths.attended_places(), store).term(),
         <List<Signed>>::encode(&query, store).term(),
         <List<List<Signed>>>::encode(&keys, store).term(),
@@ -88,7 +88,7 @@ fn normalisation(library: &mut Library, input: Input) -> TermId {
     let store = library.store_mut();
     let arguments = [
         Binary::encode(&Natural::zero(), store).term(),
-        Church::encode(&u64::from(widths.norm_reciprocal.0), store).term(),
+        FractionNumeral::encode(&widths.norm_reciprocal, store).term(),
         PlacesNumeral::encode(&widths.normalisation_places(), store).term(),
         <List<Signed>>::encode(&x, store).term(),
     ];
@@ -104,7 +104,7 @@ fn rotation(library: &mut Library, input: Input) -> TermId {
     let x = Draws::new(input.pattern, 2 * n, ACTIVATION_BITS).vector(2 * n);
     let store = library.store_mut();
     let arguments = [
-        Church::encode(&u64::from(rotary.0), store).term(),
+        FractionNumeral::encode(&rotary, store).term(),
         <List<Pair<Signed, Signed>>>::encode(&row, store).term(),
         <List<Signed>>::encode(&x, store).term(),
     ];
@@ -174,7 +174,7 @@ pub(super) fn laws(_llama: &Llama) -> Vec<Law> {
             32..=40,
             Shape::Bounded { degree: 1, leading: 2_500..=4_650 },
         ),
-        // 1 896n–2 434n, and 2 017n–2 578n unshared: the multiplier by the
+        // 1 955n–2 486n, and 2 104n–2 655n unshared: the multiplier by the
         // reciprocal adds once per one bit of it, which differs with n.
         growth(
             "model_llama_normalise 0 30 20 x (n entries of 12 bits)",
@@ -182,7 +182,7 @@ pub(super) fn laws(_llama: &Llama) -> Vec<Law> {
             32..=40,
             Shape::Bounded { degree: 1, leading: 1_400..=2_800 },
         ),
-        // 2 994n–3 138n, and 3 289n–3 441n unshared.
+        // 3 003n–3 146n, and 3 299n–3 449n unshared.
         growth(
             "model_llama_rotate 14 row x (n pairs, x of 8 bits)",
             rotation,

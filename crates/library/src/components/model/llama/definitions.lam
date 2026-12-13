@@ -1,65 +1,42 @@
--- The components of a Llama-style model in integers, each the native
--- definition in `native.rs` as a term, on lists of any length: the
--- emulator reduces them one application at a time on the values of a
--- model read from a file. ⟦x⟧ is x shifted right and rounded, a half
--- away from zero.
+-- The components of a Llama-style model in integers, on lists of any
+-- length, each the term of a component in `components/`, whose native
+-- definition says what it computes: the scalar operations first, then
+-- the rows, then the operations on whole vectors. ⟦x⟧_p is x shifted
+-- right by p places and rounded, a half away from zero.
 
 -- x shifted by places p: λleft right. right c shifts right by c,
 -- rounding; λleft right. left c shifts left by c.
-_model_llama_shift = λx p. p (integer_shift_left x) (integer_shift_right_rounded x)
+model_llama_shift = λx p. p (integer_shift_left x) (integer_shift_right_rounded x)
 
 -- The magnitude of an integer, a binary numeral.
 _model_llama_magnitude = λi. i binary_zero (λm. m) (λm. m)
 
--- round(2^f / d), a half up, as (2^f + ⌊d/2⌋) / d rounded down; zero for
--- a divisor of zero, as a quotient by zero is.
-_model_llama_reciprocal = λf d.
-  binary_quotient (binary_add (binary_shift_left binary_one f) (binary_halve d)) d
+-- acc + x · y: the step of a dot product.
+model_llama_multiply_add = λx y acc. integer_add acc (integer_multiply x y)
 
 -- ⟦z · m⟧_s for a rescaling λg. g m s, the multiplier read first.
 model_llama_rescale = λz r. r (λm s. integer_shift_right_rounded (integer_multiply (integer_from_natural m) z) s)
 
--- Every row's exact dot product with x, rescaled by the row's multiplier.
-model_llama_apply = λw x. w (λrows rescalings.
-  zip_with model_llama_rescale (integer_matrix_apply rows x) rescalings)
+-- ⟦c · x⟧_p. model_llama_scale c, kept, has made c a multiplier once.
+model_llama_scale = λc. (λtimes x p. model_llama_shift (times x) p) (integer_multiply c)
 
--- The normalisation: r = ⌊√(Σ x² + e)⌋, one reciprocal ι = round(2^n / r),
--- and every entry ⟦x · ι⟧ shifted by p, the multiplier by ι made once.
-model_llama_normalise = λe n p x.
-  (λscale. map (λi. _model_llama_shift (scale i) p) x)
-  (integer_multiply (integer_from_natural (_model_llama_reciprocal n
-    (binary_square_root (binary_add (binary_sum (map (λi.
-      (λm. binary_multiply m m) (_model_llama_magnitude i)) x)) e)))))
+-- round(2^f / d), a half up, as (2^f + ⌊d/2⌋) / d rounded down; zero for
+-- a divisor of zero, as a quotient by zero is.
+model_llama_reciprocal = λf d.
+  binary_quotient (binary_add (binary_shift_left binary_one f) (binary_halve d)) d
 
--- Every pair (a, b) of x turned by the next angle of the row, the row
--- begun again at every head: (⟦a c − b s⟧_t, ⟦a s + b c⟧_t).
-model_llama_rotate = λt row. fix (λself angles x.
-  angles (self row x) (λangle rest.
-    x nil (λa after. after nil (λb more. angle (λc s.
-      cons (integer_shift_right_rounded
-             (integer_subtract (integer_multiply c a) (integer_multiply s b)) t)
-        (cons (integer_shift_right_rounded
-                (integer_add (integer_multiply s a) (integer_multiply c b)) t)
-          (self rest more))))))) row
-
--- What a query head receives: exact scores against the keys; their
--- distances below the greatest, shifted by d, read in the table of
--- powers, zero past it; one reciprocal of the powers' sum at f; and every
--- entry of the values weighted by the powers, times the reciprocal,
--- shifted by o. The query and the powers are each made multipliers once,
--- for the dot products of the scores and of the weighted sums.
-model_llama_attend = λd powers f o query keys values.
-  (λtable scores. (λgreatest.
-    (λweights. (λscale.
-        map (λsum. _model_llama_shift (scale sum) o)
-          ((λdot. map dot (matrix_transpose values))
-            (accumulator_dot (map integer_from_natural weights))))
-      (integer_multiply (integer_from_natural (_model_llama_reciprocal f (binary_sum weights)))))
-    (map (λz. table (_model_llama_magnitude (_model_llama_shift (integer_subtract greatest z) d)))
-      scores))
-    (scores integer_zero (fold integer_maximum)))
+-- The weight of a score z below the greatest: its distance, shifted by d,
+-- read in the table of powers, zero past it. model_llama_power d powers,
+-- kept, has made the table a trie once.
+model_llama_power = λd powers. (λtable greatest z.
+    table (_model_llama_magnitude (model_llama_shift (integer_subtract greatest z) d)))
   (trie_from_list binary_zero powers)
-  (map (accumulator_dot query) keys)
+
+-- The pair (a, b) turned by the angle whose cosine and sine are c and s:
+-- (⟦a c − b s⟧_t, ⟦a s + b c⟧_t).
+model_llama_turn = λt angle a b. angle (λc s.
+  pair (integer_shift_right_rounded (integer_subtract (integer_multiply c a) (integer_multiply s b)) t)
+       (integer_shift_right_rounded (integer_add (integer_multiply s a) (integer_multiply c b)) t))
 
 -- The gate function by its table: zero below −limit, the gate itself at
 -- limit and above, and the entry at g + limit between.
@@ -70,16 +47,60 @@ _model_llama_gate = λgates. gates (λlimit entries.
     (integer_add g limit))
   (trie_from_list integer_zero entries))
 
--- The gated unit ⟦σ(g) · u⟧, shifted by h, entry by entry.
-model_llama_gated = λgates h gate up. (λsigma.
-    zip_with (λg u. _model_llama_shift (integer_multiply (sigma g) u) h) gate up)
+-- ⟦σ(g) · u⟧_h for the gate function σ of the table. model_llama_gate_unit
+-- gates h, kept, has made the table a trie once.
+model_llama_gate_unit = λgates h. (λsigma g u.
+    model_llama_shift (integer_multiply (sigma g) u) h)
   (_model_llama_gate gates)
 
--- The gated unit of the squared rectifier, as BitNet has it:
--- ⟦max(g, 0)² · u⟧ shifted by h.
-model_llama_squared_gated = λh gate up. zip_with (λg u.
-    (λr. _model_llama_shift (integer_multiply (integer_multiply r r) u) h) (integer_positive_part g))
-  gate up
+-- ⟦max(g, 0)² · u⟧_h, the gated unit of the squared rectifier, as BitNet
+-- has it.
+model_llama_squared_unit = λh g u.
+  (λr. model_llama_shift (integer_multiply (integer_multiply r r) u) h) (integer_positive_part g)
+
+-- The rows added up by their weights, exactly, entry by entry: the
+-- weights are made multipliers once, for the dot product of every column.
+model_llama_mix = λweights rows. map (accumulator_dot weights) (matrix_transpose rows)
+
+-- Every row's exact dot product with x, rescaled by the row's multiplier.
+model_llama_apply = λw x. w (λrows rescalings.
+  zip_with model_llama_rescale (integer_matrix_apply rows x) rescalings)
+
+-- The normalisation: r = ⌊√(Σ x² + e)⌋, the sum of the squares the dot
+-- product of x with itself; one reciprocal ι = round(2^n / r); and every
+-- entry ⟦ι · x⟧_p, the multiplier by ι made once.
+model_llama_normalise = λe n p x.
+  (λscale. map (λi. scale i p) x)
+  (model_llama_scale (integer_from_natural (model_llama_reciprocal n
+    (binary_square_root (binary_add (_model_llama_magnitude (accumulator_dot x x)) e)))))
+
+-- Every pair (a, b) of x turned by the next angle of the row, the row
+-- begun again at every head.
+model_llama_rotate = λt row. fix (λself angles x.
+  angles (self row x) (λangle rest.
+    x nil (λa after. after nil (λb more.
+      model_llama_turn t angle a b (λc d. cons c (cons d (self rest more)))))))
+  row
+
+-- The weights of scores: their powers below the greatest.
+_model_llama_weights = λd powers scores.
+  map (model_llama_power d powers (scores integer_zero (fold integer_maximum))) scores
+
+-- What a query head receives: exact scores against the keys; their
+-- weights; one reciprocal of the weights' sum at f; and the values mixed
+-- by the weights, every entry times the reciprocal, shifted by o. The
+-- query, the weights and the reciprocal are each made multipliers once.
+model_llama_attend = λd powers f o query keys values.
+  (λweights. (λscale.
+      map (λsum. scale sum o) (model_llama_mix (map integer_from_natural weights) values))
+    (model_llama_scale (integer_from_natural (model_llama_reciprocal f (binary_sum weights)))))
+  (_model_llama_weights d powers (map (accumulator_dot query) keys))
+
+-- The gated unit ⟦σ(g) · u⟧_h, entry by entry.
+model_llama_gated = λgates h. zip_with (model_llama_gate_unit gates h)
+
+-- The gated unit of the squared rectifier, entry by entry.
+model_llama_squared_gated = λh. zip_with (model_llama_squared_unit h)
 
 -- The stream with what a layer adds, exactly.
 model_llama_residual = zip_with integer_add

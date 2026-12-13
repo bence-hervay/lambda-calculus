@@ -1,11 +1,14 @@
-//! The model run forward natively, one position at a time, with a cache
-//! of keys and values.
+//! The model run forward one position at a time, with a cache of keys and
+//! values, as a straight line of component applications through an
+//! evaluator.
 
+use std::convert::Infallible;
 use std::fmt;
 
-use super::native::{apply, attend, gated, normalise, residual, rotate};
+use super::components::{Apply, Attend, Gated, Normalise, Residual, Rotate};
 use super::weights::ModelWeights;
 use crate::TokenId;
+use crate::evaluation::{Evaluator, HeldName, Kept, Native};
 use crate::number::Integer;
 
 /// Why a position could not be computed.
@@ -40,16 +43,58 @@ impl fmt::Display for ForwardError {
 
 impl std::error::Error for ForwardError {}
 
-/// The keys and the values of one block, a row a position.
-#[derive(Clone, Default)]
-struct Kept {
-    keys: Vec<Vec<Integer>>,
-    values: Vec<Vec<Integer>>,
+/// Why a step through an evaluator failed: the position could not be
+/// computed, or the evaluator failed.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum StepError<E> {
+    /// The position could not be computed.
+    Forward(ForwardError),
+    /// The evaluator failed on an application.
+    Evaluation(E),
 }
 
-/// A model run forward natively, one position after another, keeping the
-/// keys and the values of every position: the definition of what the
-/// model's terms compute, with every quantity an exact [`Integer`].
+impl<E: fmt::Display> fmt::Display for StepError<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Forward(error) => error.fmt(formatter),
+            Self::Evaluation(error) => write!(formatter, "the evaluator failed: {error}"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for StepError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Forward(error) => Some(error),
+            Self::Evaluation(error) => Some(error),
+        }
+    }
+}
+
+/// The keys and the values one key-value head of one block has kept, a
+/// row of the head's width a position, each [`Kept`] under its name
+/// (`layer 3 head 1 keys`), so that a journal refers to them without
+/// copying them.
+#[derive(Clone, PartialEq, Debug)]
+pub struct HeadCache {
+    /// The keys, turned by their positions' angles.
+    pub keys: Kept<Vec<Integer>>,
+    /// The values.
+    pub values: Kept<Vec<Integer>>,
+}
+
+impl HeadCache {
+    /// The empty cache of key-value head `head` of block `layer`.
+    fn new(layer: usize, head: usize) -> Self {
+        let named =
+            |what: &str| Kept::new(HeldName::new(format!("layer {layer} head {head} {what}")));
+        Self { keys: named("keys"), values: named("values") }
+    }
+}
+
+/// A model run forward one position after another, keeping the keys and
+/// the values of every position: the definition of what the model's
+/// terms compute, with every quantity an exact [`Integer`].
 ///
 /// At a position, for every block: the stream normalised; the query, the
 /// key and the value by their matrices; the query and the key turned by
@@ -59,9 +104,16 @@ struct Kept {
 /// unit of the gate and the up projection; the down projection added to
 /// the stream. After the blocks, the stream normalised once more and the
 /// classifier's score for every token.
+///
+/// Every one of those is an application of a [component](super::components)
+/// through an [`Evaluator`]: [`step`](Self::step) computes them natively,
+/// [`step_with`](Self::step_with) through the evaluator given, which may
+/// reduce any of them as a term instead. The weights and the tables are
+/// passed [held](crate::evaluation::Held) and the cache
+/// [kept](crate::evaluation::Kept), never copied.
 pub struct ModelForward<'weights> {
     weights: &'weights ModelWeights,
-    kept: Vec<Kept>,
+    cache: Vec<Vec<HeadCache>>,
     position: usize,
 }
 
@@ -69,7 +121,13 @@ impl<'weights> ModelForward<'weights> {
     /// A pass of `weights` at the first position.
     #[must_use]
     pub fn new(weights: &'weights ModelWeights) -> Self {
-        Self { weights, kept: vec![Kept::default(); weights.shape().layers()], position: 0 }
+        let shape = weights.shape();
+        let cache = (0..shape.layers())
+            .map(|layer| {
+                (0..shape.key_value_heads()).map(|head| HeadCache::new(layer, head)).collect()
+            })
+            .collect();
+        Self { weights, cache, position: 0 }
     }
 
     /// The position the next step computes: how many it has computed.
@@ -78,72 +136,151 @@ impl<'weights> ModelForward<'weights> {
         self.position
     }
 
+    /// What key-value head `head` of block `layer` has kept.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `layer` or `head` is past the model's.
+    #[must_use]
+    pub fn cache(&self, layer: usize, head: usize) -> &HeadCache {
+        &self.cache[layer][head]
+    }
+
     /// Forgets every position, to start a new sequence.
     pub fn reset(&mut self) {
-        self.kept.iter_mut().for_each(|kept| *kept = Kept::default());
+        self.truncate(0);
         self.position = 0;
     }
 
-    /// Computes the next position with `token` at it, and gives every
-    /// token's score for the position after.
+    /// Computes the next position with `token` at it natively, and gives
+    /// every token's score for the position after.
     ///
     /// # Errors
     ///
     /// Fails if `token` is past the vocabulary or the context is full, and
     /// changes nothing then.
     pub fn step(&mut self, token: TokenId) -> Result<Vec<Integer>, ForwardError> {
-        let weights = self.weights;
-        let shape = weights.shape();
-        let widths = weights.widths();
+        self.step_with(&mut Native, token).map_err(ForwardError::from)
+    }
+
+    /// Computes the next position with `token` at it through `evaluator`,
+    /// and gives every token's score for the position after.
+    ///
+    /// # Errors
+    ///
+    /// Fails if `token` is past the vocabulary or the context is full, or
+    /// if the evaluator fails, and changes nothing then.
+    pub fn step_with<E: Evaluator>(
+        &mut self,
+        evaluator: &mut E,
+        token: TokenId,
+    ) -> Result<Vec<Integer>, StepError<E::Error>> {
+        let shape = self.weights.shape();
         if token.index() >= shape.vocabulary() {
-            return Err(ForwardError::TokenOutOfRange { token, vocabulary: shape.vocabulary() });
+            let vocabulary = shape.vocabulary();
+            return Err(StepError::Forward(ForwardError::TokenOutOfRange { token, vocabulary }));
         }
         if self.position >= shape.context() {
-            return Err(ForwardError::ContextFull { context: shape.context() });
+            let context = shape.context();
+            return Err(StepError::Forward(ForwardError::ContextFull { context }));
         }
+        match self.compute(evaluator, token) {
+            Ok(logits) => {
+                self.position += 1;
+                Ok(logits)
+            }
+            Err(error) => {
+                self.truncate(self.position);
+                Err(StepError::Evaluation(error))
+            }
+        }
+    }
+
+    /// Drops what every head has kept from position `length` on.
+    fn truncate(&mut self, length: usize) {
+        for head in self.cache.iter_mut().flatten() {
+            head.keys.truncate(length);
+            head.values.truncate(length);
+        }
+    }
+
+    /// The step at the current position, keeping its keys and values.
+    fn compute<E: Evaluator>(
+        &mut self,
+        evaluator: &mut E,
+        token: TokenId,
+    ) -> Result<Vec<Integer>, E::Error> {
+        let weights = self.weights;
+        let (shape, widths) = (weights.shape(), weights.widths());
         let head_width = shape.head_width();
-        let angles = weights.rotary().row(self.position);
+        let angles = weights.rotary_row(self.position);
+        let (epsilon, rotary) = (weights.epsilon(), &widths.rotary);
+        let (normalisation, norm_reciprocal) =
+            (widths.normalisation_places(), widths.norm_reciprocal);
+        let (exponent, attended) = (widths.exponent_places(), widths.attended_places());
+        let attention_reciprocal = widths.attention_reciprocal_fraction();
+        let hidden_places = widths.hidden_places();
         let mut stream = weights.embedding(token).to_vec();
-        let normalisation = |stream: &[Integer]| {
-            let places = widths.normalisation_places();
-            normalise(stream, weights.epsilon(), widths.norm_reciprocal, places)
-        };
-        for (layer, kept) in weights.layers().iter().zip(&mut self.kept) {
-            let normalised = normalisation(&stream);
-            let query = rotate(&apply(&layer.query, &normalised), angles, widths.rotary);
-            kept.keys.push(rotate(&apply(&layer.key, &normalised), angles, widths.rotary));
-            kept.values.push(apply(&layer.value, &normalised));
-            let attended: Vec<Integer> = (0..shape.heads())
-                .flat_map(|head| {
-                    let query = &query[head * head_width..][..head_width];
-                    let offset = (head / shape.group()) * head_width;
-                    let keys = columns(&kept.keys, offset, head_width);
-                    let values = columns(&kept.values, offset, head_width);
-                    attend(
-                        query,
-                        &keys,
-                        &values,
-                        weights.powers(),
-                        widths.exponent_places(),
-                        widths.attention_reciprocal_fraction(),
-                        widths.attended_places(),
-                    )
-                })
-                .collect();
-            stream = residual(&stream, &apply(&layer.output, &attended));
-            let normalised = normalisation(&stream);
-            let gate = apply(&layer.gate, &normalised);
-            let up = apply(&layer.up, &normalised);
-            let hidden = gated(&gate, &up, weights.gates(), widths.hidden_places());
-            stream = residual(&stream, &apply(&layer.down, &hidden));
+        for (layer, cache) in weights.layers().iter().zip(&mut self.cache) {
+            let normalised = evaluator.apply::<Normalise>((
+                epsilon,
+                &norm_reciprocal,
+                &normalisation,
+                &stream,
+            ))?;
+            let query = evaluator.apply::<Apply>((&layer.query, &normalised))?;
+            let query = evaluator.apply::<Rotate>((rotary, angles, &query))?;
+            let key = evaluator.apply::<Apply>((&layer.key, &normalised))?;
+            let key = evaluator.apply::<Rotate>((rotary, angles, &key))?;
+            let value = evaluator.apply::<Apply>((&layer.value, &normalised))?;
+            for ((head, key), value) in cache
+                .iter_mut()
+                .zip(key.chunks_exact(head_width))
+                .zip(value.chunks_exact(head_width))
+            {
+                head.keys.push(key.to_vec());
+                head.values.push(value.to_vec());
+            }
+            let mut heads = Vec::with_capacity(shape.width());
+            for (index, query) in query.chunks_exact(head_width).enumerate() {
+                let head = &cache[index / shape.group()];
+                let received = evaluator.apply::<Attend>((
+                    &exponent,
+                    weights.powers(),
+                    &attention_reciprocal,
+                    &attended,
+                    &query.to_vec(),
+                    &head.keys,
+                    &head.values,
+                ))?;
+                heads.extend(received);
+            }
+            let output = evaluator.apply::<Apply>((&layer.output, &heads))?;
+            stream = evaluator.apply::<Residual>((&stream, &output))?;
+            let normalised = evaluator.apply::<Normalise>((
+                epsilon,
+                &norm_reciprocal,
+                &normalisation,
+                &stream,
+            ))?;
+            let gate = evaluator.apply::<Apply>((&layer.gate, &normalised))?;
+            let up = evaluator.apply::<Apply>((&layer.up, &normalised))?;
+            let hidden = evaluator.apply::<Gated>((weights.gates(), &hidden_places, &gate, &up))?;
+            let down = evaluator.apply::<Apply>((&layer.down, &hidden))?;
+            stream = evaluator.apply::<Residual>((&stream, &down))?;
         }
-        let normalised = normalisation(&stream);
-        self.position += 1;
-        Ok(apply(weights.classifier(), &normalised))
+        let normalised =
+            evaluator.apply::<Normalise>((epsilon, &norm_reciprocal, &normalisation, &stream))?;
+        evaluator.apply::<Apply>((weights.classifier(), &normalised))
     }
 }
 
-/// The entries `offset` to `offset + width` of every row of `rows`.
-fn columns(rows: &[Vec<Integer>], offset: usize, width: usize) -> Vec<&[Integer]> {
-    rows.iter().map(|row| &row[offset..][..width]).collect()
+/// A step that cannot fail but by its position.
+impl From<StepError<Infallible>> for ForwardError {
+    fn from(error: StepError<Infallible>) -> Self {
+        match error {
+            StepError::Forward(error) => error,
+            StepError::Evaluation(never) => match never {},
+        }
+    }
 }

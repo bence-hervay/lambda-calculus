@@ -1,20 +1,92 @@
-use super::native::{
-    apply, attend, choose, gated, normalise, reciprocal, rescale, residual, rotate, shift_rounded,
-    squared_gated,
+use super::components::{
+    Apply, Attend, Choose, Gated, Normalise, Reciprocal, Rescale, Residual, Rotate, Shift,
+    SquaredGated,
 };
 use super::{
-    ForwardError, Fraction, GateTable, LayerWeights, MatrixError, MatrixRole, ModelForward,
-    ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape, ShapeError, Size, Sizes,
-    WeightMatrix, WeightsError, Widths,
+    ForwardError, Fraction, GateTable, HeldLayer, LayerWeights, MatrixError, MatrixRole,
+    ModelForward, ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape, ShapeError,
+    Size, Sizes, StepError, WeightMatrix, WeightsError, Widths,
 };
 use crate::components::model::draws::Draws;
 use crate::cost::law::{Pattern, Seed};
 use crate::encoding::Encoding;
+use crate::evaluation::{
+    Application, Component, ComponentIdentity, Evaluator, Held, HeldName, Kept, Observer, Output,
+    Passed, Stage, Staged, StagedError, native,
+};
 use crate::library::Library;
 use crate::number::{Integer, Natural};
 use crate::reference::Specified;
 use crate::testing::FUEL;
 use crate::{StandardLibrary, TokenId};
+
+/// `value` held under a name of no meaning.
+fn held<T>(value: T) -> Held<T> {
+    Held::new(HeldName::new("test"), value)
+}
+
+/// `rows` kept under a name of no meaning.
+fn kept(rows: &[&[Integer]]) -> Kept<Vec<Integer>> {
+    Kept::with_entries(HeldName::new("test"), rows.iter().map(|row| row.to_vec()).collect())
+}
+
+fn shift_rounded(x: &Integer, places: Places) -> Integer {
+    native::<Shift>((x, &places))
+}
+
+fn rescale(x: &Integer, multiplier: &Multiplier) -> Integer {
+    native::<Rescale>((x, multiplier))
+}
+
+fn reciprocal(divisor: &Natural, fraction: Fraction) -> Natural {
+    native::<Reciprocal>((&fraction, divisor))
+}
+
+fn normalise(
+    stream: &[Integer],
+    epsilon: &Natural,
+    fraction: Fraction,
+    places: Places,
+) -> Vec<Integer> {
+    native::<Normalise>((epsilon, &fraction, &places, &stream.to_vec()))
+}
+
+fn rotate(vector: &[Integer], row: &[(Integer, Integer)], fraction: Fraction) -> Vec<Integer> {
+    native::<Rotate>((&fraction, &held(row.to_vec()), &vector.to_vec()))
+}
+
+fn apply(matrix: &WeightMatrix, x: &[Integer]) -> Vec<Integer> {
+    native::<Apply>((&held(matrix.clone()), &x.to_vec()))
+}
+
+fn gated(gate: &[Integer], up: &[Integer], gates: &GateTable, places: Places) -> Vec<Integer> {
+    native::<Gated>((&held(gates.clone()), &places, &gate.to_vec(), &up.to_vec()))
+}
+
+fn squared_gated(gate: &[Integer], up: &[Integer], places: Places) -> Vec<Integer> {
+    native::<SquaredGated>((&places, &gate.to_vec(), &up.to_vec()))
+}
+
+fn residual(stream: &[Integer], added: &[Integer]) -> Vec<Integer> {
+    native::<Residual>((&stream.to_vec(), &added.to_vec()))
+}
+
+fn choose(logits: &[Integer]) -> TokenId {
+    native::<Choose>((&logits.to_vec(),))
+}
+
+/// The matrices of a block, out of their holders.
+fn unheld(layer: &HeldLayer) -> LayerWeights {
+    LayerWeights {
+        query: layer.query.value().clone(),
+        key: layer.key.value().clone(),
+        value: layer.value.value().clone(),
+        output: layer.output.value().clone(),
+        gate: layer.gate.value().clone(),
+        up: layer.up.value().clone(),
+        down: layer.down.value().clone(),
+    }
+}
 
 fn integers(values: &[i64]) -> Vec<Integer> {
     values.iter().map(|&value| Integer::from(value)).collect()
@@ -39,7 +111,9 @@ fn attended(
     widths: &Widths,
 ) -> Vec<Integer> {
     let (exponent, attended) = (widths.exponent_places(), widths.attended_places());
-    attend(query, keys, values, powers, exponent, widths.attention_reciprocal_fraction(), attended)
+    let fraction = widths.attention_reciprocal_fraction();
+    let (powers, keys, values) = (held(powers.clone()), kept(keys), kept(values));
+    native::<Attend>((&exponent, &powers, &fraction, &attended, &query.to_vec(), &keys, &values))
 }
 
 const STORIES: Sizes = Sizes {
@@ -327,10 +401,10 @@ fn run(weights: &ModelWeights, tokens: &[u32]) -> Vec<Vec<Integer>> {
 fn weights_that_do_not_fit_the_shape_are_refused_with_the_matrix_named() {
     let shape = small(1);
     let fitting = model(shape, 1);
-    let layers = fitting.layers().to_vec();
+    let layers: Vec<LayerWeights> = fitting.layers().iter().map(unheld).collect();
     let embedding: Vec<Vec<Integer>> =
         (0..5).map(|token| fitting.embedding(TokenId::new(token)).to_vec()).collect();
-    let classifier = fitting.classifier().clone();
+    let classifier = fitting.classifier().value().clone();
     let make = |embedding: Vec<Vec<Integer>>, layers: Vec<LayerWeights>, classifier| {
         let epsilon = Natural::zero();
         ModelWeights::new(shape, Widths::DEFAULT, embedding, layers, classifier, epsilon, 10_000.0)
@@ -400,9 +474,9 @@ fn a_key_value_head_shared_by_a_group_is_a_copy_of_it_for_every_head() {
             .layers()
             .iter()
             .map(|layer| LayerWeights {
-                key: copies(&layer.key),
-                value: copies(&layer.value),
-                ..layer.clone()
+                key: copies(layer.key.value()),
+                value: copies(layer.value.value()),
+                ..unheld(layer)
             })
             .collect();
         let embedding =
@@ -412,7 +486,7 @@ fn a_key_value_head_shared_by_a_group_is_a_copy_of_it_for_every_head() {
             Widths::DEFAULT,
             embedding,
             layers,
-            shared.classifier().clone(),
+            shared.classifier().value().clone(),
             shared.epsilon().clone(),
             10_000.0,
         )
@@ -457,21 +531,21 @@ fn the_components_applied_one_at_a_time_compute_the_model() {
         let normalise = llama
             .normalise()
             .apply_to(weights.epsilon().clone(), store)
-            .apply_to(u64::from(widths.norm_reciprocal.0), store)
+            .apply_to(widths.norm_reciprocal, store)
             .apply_to(widths.normalisation_places(), store);
         let attend = llama
             .attend()
             .apply_to(widths.exponent_places(), store)
-            .apply_to(weights.powers().clone(), store)
-            .apply_to(u64::from(widths.attention_reciprocal_fraction().0), store)
+            .apply_to(weights.powers().value().clone(), store)
+            .apply_to(widths.attention_reciprocal_fraction(), store)
             .apply_to(widths.attended_places(), store);
         let rotate = llama
             .rotate()
-            .apply_to(u64::from(widths.rotary.0), store)
-            .apply_to(weights.rotary().row(position).to_vec(), store);
+            .apply_to(widths.rotary, store)
+            .apply_to(weights.rotary_row(position).value().clone(), store);
         let gated = llama
             .gated()
-            .apply_to(weights.gates().clone(), store)
+            .apply_to(weights.gates().value().clone(), store)
             .apply_to(widths.hidden_places(), store);
         let mut stream = weights.embedding(TokenId::new(token)).to_vec();
         let run = |library: &mut Library,
@@ -490,11 +564,11 @@ fn the_components_applied_one_at_a_time_compute_the_model() {
                     .apply_to(x.to_vec(), library.store_mut());
                 reduced(library, &applied)
             };
-            let query = product(&mut library, &layer.query, &normalised);
+            let query = product(&mut library, layer.query.value(), &normalised);
             let query = run(&mut library, &rotate, query);
-            let key = product(&mut library, &layer.key, &normalised);
+            let key = product(&mut library, layer.key.value(), &normalised);
             keys.push(run(&mut library, &rotate, key));
-            values.push(product(&mut library, &layer.value, &normalised));
+            values.push(product(&mut library, layer.value.value(), &normalised));
             let mut received = Vec::new();
             for head in 0..shape.heads() {
                 let offset = (head / shape.group()) * head_width;
@@ -508,7 +582,7 @@ fn the_components_applied_one_at_a_time_compute_the_model() {
                     .apply_to(part(values), store);
                 received.extend(reduced(&mut library, &applied));
             }
-            let added = product(&mut library, &layer.output, &received);
+            let added = product(&mut library, layer.output.value(), &received);
             let residual = |library: &mut Library, stream: Vec<Integer>, added: Vec<Integer>| {
                 let store = library.store_mut();
                 let applied = llama.residual().apply_to(stream, store).apply_to(added, store);
@@ -516,18 +590,18 @@ fn the_components_applied_one_at_a_time_compute_the_model() {
             };
             stream = residual(&mut library, stream, added);
             let normalised = run(&mut library, &normalise, stream.clone());
-            let gate = product(&mut library, &layer.gate, &normalised);
-            let up = product(&mut library, &layer.up, &normalised);
+            let gate = product(&mut library, layer.gate.value(), &normalised);
+            let up = product(&mut library, layer.up.value(), &normalised);
             let store = library.store_mut();
             let hidden = gated.apply_to(gate, store).apply_to(up, store);
             let hidden = reduced(&mut library, &hidden);
-            let added = product(&mut library, &layer.down, &hidden);
+            let added = product(&mut library, layer.down.value(), &hidden);
             stream = residual(&mut library, stream, added);
         }
         let normalised = run(&mut library, &normalise, stream);
         let store = library.store_mut();
-        let logits =
-            llama.apply().apply_to(weights.classifier().clone(), store).apply_to(normalised, store);
+        let classifier = weights.classifier().value().clone();
+        let logits = llama.apply().apply_to(classifier, store).apply_to(normalised, store);
         let logits = reduced(&mut library, &logits);
         assert_eq!(Ok(logits.clone()), forward.step(TokenId::new(token)), "position {position}");
         let choice = llama.choose().apply_to(logits.clone(), library.store_mut());
@@ -543,4 +617,198 @@ fn the_squared_rectifier_squares_what_is_above_zero_and_drops_the_rest() {
     assert_eq!(unit, [-45, 0, 0, 63].map(Integer::from));
     // 63 / 4 is 15.75, and -45 / 4 is -11.25.
     assert_eq!(squared_gated(&gate, &up, Places(2)), [-11, 0, 0, 16].map(Integer::from));
+}
+
+/// The components a step applies directly, then the rows they are made of;
+/// every other component of a step is a scalar operation.
+const VECTORS: [&str; 6] = [
+    "model_llama_apply",
+    "model_llama_normalise",
+    "model_llama_rotate",
+    "model_llama_attend",
+    "model_llama_gated",
+    "model_llama_residual",
+];
+const ROWS: [&str; 2] = ["accumulator_dot", "model_llama_mix"];
+const SCALARS: [&str; 9] = [
+    "model_llama_multiply_add",
+    "model_llama_rescale",
+    "model_llama_scale",
+    "model_llama_reciprocal",
+    "binary_square_root",
+    "model_llama_power",
+    "model_llama_turn",
+    "model_llama_gate_unit",
+    "integer_add",
+];
+
+/// The level of a component: vectors, rows, scalars.
+fn level(name: &str) -> usize {
+    if VECTORS.contains(&name) {
+        0
+    } else if ROWS.contains(&name) {
+        1
+    } else {
+        2
+    }
+}
+
+/// The components that were compared, and how many applications of each.
+#[derive(Default)]
+struct Compared(std::collections::BTreeMap<&'static str, usize>);
+
+impl Observer for Compared {
+    fn entered<C: Component>(&mut self, _: &Application, _: &Passed<'_, C>) {}
+
+    fn finished<C: Component>(&mut self, application: &Application, _: &Output<C>) {
+        if application.stage == Stage::Compare {
+            *self.0.entry(application.component.name).or_default() += 1;
+        }
+    }
+}
+
+#[test]
+fn at_every_level_a_step_agrees_with_the_terms_and_with_the_level_below() {
+    // Three positions of a drawn model with grouped heads: every vector
+    // component reduced and compared; then every one computed by its
+    // parts, each part reduced and compared; then the rows computed by
+    // theirs, every scalar operation reduced and compared. Each run gives
+    // the logits of the native step.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = model(small(1), 13);
+    let tokens = [4, 0, 2];
+    let expected = run(&weights, &tokens);
+    for compared in 0..3 {
+        let policy = move |component: &ComponentIdentity| {
+            if level(component.name) < compared { Stage::Descend } else { Stage::Compare }
+        };
+        let mut staged = Staged::with_observer(&mut library, policy, Compared::default(), FUEL);
+        let mut forward = ModelForward::new(&weights);
+        for (position, (&token, expected)) in tokens.iter().zip(&expected).enumerate() {
+            let logits = forward.step_with(&mut staged, TokenId::new(token));
+            assert_eq!(
+                logits.as_ref(),
+                Ok(expected),
+                "compared at {compared}, position {position}"
+            );
+        }
+        let names: Vec<&str> = staged.into_observer().0.into_keys().collect();
+        let mut level_names: Vec<&str> = match compared {
+            0 => VECTORS.to_vec(),
+            1 => [&ROWS[..], &SCALARS[..]].concat(),
+            _ => SCALARS.to_vec(),
+        };
+        if compared == 1 {
+            level_names.retain(|name| name != &"model_llama_multiply_add");
+        }
+        level_names.sort_unstable();
+        assert_eq!(names, level_names, "the components compared at {compared}");
+    }
+}
+
+/// `C` on `arguments` natively, reduced, and by its parts reduced, all
+/// three the same.
+fn agrees<'a, C: Component>(library: &mut Library, arguments: Passed<'a, C>) -> Output<C>
+where
+    Passed<'a, C>: Copy,
+    Output<C>: PartialEq + std::fmt::Debug,
+{
+    let expected = native::<C>(arguments);
+    let mut compared = Staged::new(library, |_: &ComponentIdentity| Stage::Compare, FUEL);
+    assert_eq!(compared.apply::<C>(arguments).as_ref(), Ok(&expected), "{} reduced", C::NAME);
+    let by_parts = |component: &ComponentIdentity| {
+        if component.name == C::NAME { Stage::Descend } else { Stage::Compare }
+    };
+    let mut descended = Staged::new(library, by_parts, FUEL);
+    assert_eq!(descended.apply::<C>(arguments).as_ref(), Ok(&expected), "{} by parts", C::NAME);
+    expected
+}
+
+/// `n` activations of twelve bits drawn from `seed`.
+fn activations(seed: u64, n: usize) -> Vec<Integer> {
+    Draws::new(Pattern::Random(Seed(seed)), n as u64, 12).vector(n as u64)
+}
+
+/// `count` rows of `width` activations drawn from `seed`.
+fn kept_rows(seed: u64, count: usize, width: usize) -> Kept<Vec<Integer>> {
+    let rows = (0..count).map(|row| activations(seed + row as u64, width)).collect();
+    Kept::with_entries(HeldName::new("rows"), rows)
+}
+
+#[test]
+fn at_the_sizes_of_stories260k_every_component_of_a_block_agrees_with_its_term_and_its_parts() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let shape = Shape::new(STORIES).expect("a shape");
+    let widths = Widths::DEFAULT;
+    let weights = (shape.width() * (shape.width() + 1)) as u64;
+    let mut draws = Draws::new(Pattern::Random(Seed(21)), weights, 4);
+    let query = held(drawn(&mut draws, shape.width(), shape.width()));
+    let stream = activations(22, shape.width());
+    let product = agrees::<Apply>(&mut library, (&query, &stream));
+    assert_eq!(product.len(), shape.width());
+    let (epsilon, fraction) = (Natural::from(10_u64), widths.norm_reciprocal);
+    let places = widths.normalisation_places();
+    agrees::<Normalise>(&mut library, (&epsilon, &fraction, &places, &stream));
+    let rotary = RotaryTable::new(shape.context(), shape.pairs(), 10_000.0, widths.rotary);
+    let row = held(rotary.row(5).to_vec());
+    agrees::<Rotate>(&mut library, (&widths.rotary, &row, &product));
+    let powers = held(PowerTable::new(widths.exponent, widths.power));
+    let (exponent, attended) = (widths.exponent_places(), widths.attended_places());
+    let reciprocal = widths.attention_reciprocal_fraction();
+    let head = activations(23, shape.head_width());
+    let (keys, values) =
+        (kept_rows(100, 16, shape.head_width()), kept_rows(200, 16, shape.head_width()));
+    let arguments = (&exponent, &powers, &reciprocal, &attended, &head, &keys, &values);
+    agrees::<Attend>(&mut library, arguments);
+    let gates = held(GateTable::new(widths.gate));
+    let (gate, up) = (activations(24, shape.hidden()), activations(25, shape.hidden()));
+    agrees::<Gated>(&mut library, (&gates, &widths.hidden_places(), &gate, &up));
+    agrees::<Residual>(&mut library, (&stream, &product));
+    let logits = activations(26, shape.vocabulary());
+    agrees::<Choose>(&mut library, (&logits,));
+}
+
+#[test]
+fn at_the_sizes_of_smollm2_a_head_and_its_normalisation_agree_with_their_terms_and_parts() {
+    // SmolLM2-135M: a width of 576, nine heads of 64.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let widths = Widths::DEFAULT;
+    let (width, head_width) = (576, 64);
+    let stream = activations(31, width);
+    let (epsilon, fraction) = (Natural::from(10_u64), widths.norm_reciprocal);
+    let places = widths.normalisation_places();
+    agrees::<Normalise>(&mut library, (&epsilon, &fraction, &places, &stream));
+    let rotary = RotaryTable::new(16, head_width / 2, 100_000.0, widths.rotary);
+    let row = held(rotary.row(15).to_vec());
+    agrees::<Rotate>(&mut library, (&widths.rotary, &row, &stream));
+    let powers = held(PowerTable::new(widths.exponent, widths.power));
+    let (exponent, attended) = (widths.exponent_places(), widths.attended_places());
+    let reciprocal = widths.attention_reciprocal_fraction();
+    let head = activations(32, head_width);
+    let (keys, values) = (kept_rows(300, 16, head_width), kept_rows(400, 16, head_width));
+    let arguments = (&exponent, &powers, &reciprocal, &attended, &head, &keys, &values);
+    agrees::<Attend>(&mut library, arguments);
+}
+
+#[test]
+fn a_step_whose_evaluator_fails_changes_nothing() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = model(small(1), 17);
+    let expected = run(&weights, &[3, 1]);
+    let mut forward = ModelForward::new(&weights);
+    assert_eq!(forward.step(TokenId::new(3)).as_ref(), Ok(&expected[0]));
+    // Attention is reduced on too little fuel, after the keys and values
+    // of the first block are kept.
+    let starved = |component: &ComponentIdentity| {
+        if component.name == "model_llama_attend" { Stage::Reduce } else { Stage::Native }
+    };
+    let mut staged = Staged::new(&mut library, starved, lambda_reduce::Fuel::steps(10));
+    let failed = forward.step_with(&mut staged, TokenId::new(1));
+    assert!(
+        matches!(&failed, Err(StepError::Evaluation(StagedError::Reduction { component, .. })) if component.name == "model_llama_attend"),
+        "{failed:?}"
+    );
+    assert_eq!(forward.position(), 1);
+    assert_eq!(forward.cache(0, 0).keys.len(), 1);
+    assert_eq!(forward.step(TokenId::new(1)).as_ref(), Ok(&expected[1]));
 }
