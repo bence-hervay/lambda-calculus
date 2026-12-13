@@ -57,7 +57,7 @@ fn main() -> ExitCode {
         }
         _ => Err(concat!(
             "usage: bitnet compare MODEL_DIRECTORY REFERENCE_DIRECTORY [--format binary64,binary32] [--threads N] [--threshold X] [--cases case-00,...] [--layers]\n",
-            "       bitnet classifier MODEL_DIRECTORY REFERENCE_DIRECTORY [--threads N] [--fractions 6,8,10,12,14] [--widths 8,10,12] [--cases case-00,...]"
+            "       bitnet classifier MODEL_DIRECTORY REFERENCE_DIRECTORY [--threads N] [--fractions 6,8,10,12,14] [--widths 8,10,12] [--row-widths 4,5,6,7,8,10,12] [--second 14|none] [--sizes] [--cases case-00,...]"
         )
         .to_owned()),
     };
