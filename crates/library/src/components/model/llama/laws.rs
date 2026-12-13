@@ -10,7 +10,7 @@ use super::tables::{GateTable, PowerTable, RotaryTable};
 use super::types::{FractionNumeral, Gates, PlacesNumeral, Powers, RescaledRows};
 use super::weights::{Multiplier, WeightMatrix};
 use super::widths::{Fraction, Places, Widths};
-use crate::components::model::draws::Draws;
+use crate::components::model::draws::{Draws, normalised, quantised};
 use crate::cost::law::{Growth, Input, Law, Pattern, Seed, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
@@ -47,6 +47,60 @@ fn square_product(library: &mut Library, input: Input) -> TermId {
         .collect();
     let matrix = WeightMatrix::new(rows, multipliers).expect("a matrix");
     let x = Draws::new(Pattern::Random(Seed(7)), n, ACTIVATION_BITS).vector(n);
+    let store = library.store_mut();
+    let arguments =
+        [RescaledRows::encode(&matrix, store).term(), <List<Signed>>::encode(&x, store).term()];
+    applied(library, "model_llama_apply", &arguments)
+}
+
+/// The bits of a weight quantised as a released model's are.
+const QUANTISED_BITS: u64 = 9;
+
+/// The seed of an input drawn on a [`Pattern::Random`].
+///
+/// # Panics
+///
+/// Panics if the pattern is not random: the laws on weights drawn as a
+/// model's are measured on random patterns only.
+fn seed(input: Input) -> Seed {
+    match input.pattern {
+        Pattern::Random(seed) => seed,
+        Pattern::Ones | Pattern::Power | Pattern::Alternating => {
+            panic!("weights drawn as a model's need a random pattern, not {}", input.pattern)
+        }
+    }
+}
+
+/// `integer_matrix_apply m x` for an `n × n` matrix quantised as
+/// stories260K's matrices are, at nine bits a row, and `x` as a
+/// normalisation leaves it, ten bits after the point.
+fn quantised_product(library: &mut Library, input: Input) -> TermId {
+    let n = input.size;
+    let Seed(seed) = self::seed(input);
+    let rows = quantised(Seed(seed), n, n, QUANTISED_BITS);
+    let x = normalised(Seed(seed + 1), n, 10);
+    let store = library.store_mut();
+    let arguments = [
+        <List<List<Signed>>>::encode(&rows, store).term(),
+        <List<Signed>>::encode(&x, store).term(),
+    ];
+    applied(library, "integer_matrix_apply", &arguments)
+}
+
+/// `model_llama_apply w x` for the matrix and the vector of
+/// [`quantised_product`], each row rescaled by a multiplier of sixteen
+/// bits and a shift of 28, as the emulation's are.
+fn quantised_rescaled_product(library: &mut Library, input: Input) -> TermId {
+    let n = input.size;
+    let Seed(seed) = self::seed(input);
+    let rows = quantised(Seed(seed), n, n, QUANTISED_BITS);
+    let multipliers = Draws::new(Pattern::Random(Seed(seed + 2)), n, 16)
+        .vector(n)
+        .into_iter()
+        .map(|factor| Multiplier { multiplier: factor.magnitude(), shift: 28 })
+        .collect();
+    let matrix = WeightMatrix::new(rows, multipliers).expect("a matrix");
+    let x = normalised(Seed(seed + 1), n, 10);
     let store = library.store_mut();
     let arguments =
         [RescaledRows::encode(&matrix, store).term(), <List<Signed>>::encode(&x, store).term()];
@@ -204,6 +258,29 @@ pub(super) fn laws(_llama: &Llama) -> Vec<Law> {
             rectified_unit,
             128..=136,
             Shape::Bounded { degree: 1, leading: 330..=655 },
+        ),
+        // The beta-steps a weight of a product on weights spread as
+        // stories260K's are, quantised at nine bits a row (mean magnitude
+        // 73; the shares of their magnitudes are with the draws): 244n²–266n²,
+        // and 253n²–277n² unshared. A larger matrix costs a little less a
+        // weight, its vector prepared once for more rows: 215 to 234 at the
+        // shapes of stories260K. Compiling the rows is about a quarter of
+        // it, which a second vector on the same rows does not pay again.
+        growth(
+            "integer_matrix_apply m x (n × n quantised as stories260K's at 9 bits a row, x at 10 \
+             places)",
+            quantised_product,
+            24..=28,
+            Shape::Bounded { degree: 2, leading: 185..=325 },
+        ),
+        // 303n²–335n², and 316n²–350n² unshared: the rescaling of a row
+        // adds its share, less among more columns.
+        growth(
+            "model_llama_apply w x (n × n quantised as stories260K's at 9 bits a row, \
+             multipliers of 16 bits, x at 10 places)",
+            quantised_rescaled_product,
+            24..=28,
+            Shape::Bounded { degree: 2, leading: 230..=415 },
         ),
     ]
 }

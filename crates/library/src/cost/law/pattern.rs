@@ -112,16 +112,17 @@ impl Input {
 
 /// `SplitMix64`: a small generator of good enough bits, which needs no crate
 /// and gives the same bits on every platform.
-struct SplitMix(u64);
+pub(crate) struct SplitMix(u64);
 
 impl SplitMix {
     /// A generator for the seed and the size: each size draws its own
     /// bits.
-    const fn new(seed: u64, size: u64) -> Self {
+    pub(crate) const fn new(seed: u64, size: u64) -> Self {
         Self(seed ^ size.wrapping_mul(0xD1B5_4A32_D192_ED03))
     }
 
-    const fn next(&mut self) -> u64 {
+    /// The next 64 bits.
+    pub(crate) const fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut mixed = self.0;
         mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);

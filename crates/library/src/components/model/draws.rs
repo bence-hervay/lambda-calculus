@@ -1,7 +1,7 @@
 //! Weights drawn for the laws: dense matrices whose cost grows smoothly
-//! with their bits.
+//! with their bits, and matrices quantised as a model's are.
 
-use crate::cost::law::Pattern;
+use crate::cost::law::{Pattern, Seed, SplitMix};
 use crate::number::{Integer, Natural};
 
 /// The most bits a drawn weight has.
@@ -76,6 +76,57 @@ impl Draws {
     pub(super) fn vector(&mut self, length: u64) -> Vec<Integer> {
         (0..length as usize).map(|column| self.weight(0, column)).collect()
     }
+}
+
+/// Numbers from the normal distribution of mean zero and deviation one,
+/// each the sum of twelve uniform ones less six, each of 53 bits from a
+/// `SplitMix64` generator started from the seed and the count asked for,
+/// so that the same seed and count give the same numbers on every
+/// platform.
+fn normal(seed: Seed, count: u64) -> impl Iterator<Item = f64> {
+    let mut generator = SplitMix::new(seed.0, count);
+    let mut uniform = move || (generator.next() >> 11) as f64 / (1_u64 << 53) as f64;
+    (0..count).map(move |_| (0..12).map(|_| uniform()).sum::<f64>() - 6.0)
+}
+
+/// A matrix of `rows × columns` weights quantised as a released model's
+/// are, row by row: each row drawn from the normal distribution and
+/// scaled so that its greatest magnitude is `2^(bits − 1) − 1`, each
+/// weight rounded to the nearest.
+///
+/// Fitted to stories260K's 259 328 weights, with the gains of the
+/// normalisations folded in and quantised at nine bits a row as the
+/// emulation's integer model does them: their mean magnitude is 73, and
+/// of their magnitudes 0.5 % are zero, 2.9 % from 1 to 3, 10.8 % from 4 to
+/// 15, 38.8 % from 16 to 63, 30.2 % from 64 to 127 and 16.7 % from 128 to
+/// 255. Rows drawn so at nine bits have a mean magnitude of 81 at 64
+/// columns and of 73 at 172, whose shares are 0.4 %, 2.6 %, 10.5 %,
+/// 37.9 %, 32.2 % and 16.4 %: a row's greatest magnitude is a little
+/// further out among more columns.
+///
+/// # Panics
+///
+/// Panics if `bits` is below two or above [`MAXIMUM_BITS`].
+pub(super) fn quantised(seed: Seed, rows: u64, columns: u64, bits: u64) -> Vec<Vec<Integer>> {
+    assert!((2..=MAXIMUM_BITS).contains(&bits), "a weight of {bits} bits");
+    let largest = ((1_u64 << (bits - 1)) - 1) as f64;
+    let drawn: Vec<f64> = normal(seed, rows * columns).collect();
+    drawn
+        .chunks_exact(columns as usize)
+        .map(|row| {
+            let top = row.iter().fold(0.0_f64, |top, x| top.max(x.abs()));
+            let scale = if top > 0.0 { largest / top } else { 0.0 };
+            row.iter().map(|x| Integer::from((x * scale).round() as i64)).collect()
+        })
+        .collect()
+}
+
+/// A vector of `length` activations as a normalisation leaves them: drawn
+/// from the normal distribution, in units of `2^-places`, each rounded to
+/// the nearest.
+pub(super) fn normalised(seed: Seed, length: u64, places: u32) -> Vec<Integer> {
+    let unit = f64::from(1_u32 << places);
+    normal(seed, length).map(|x| Integer::from((x * unit).round() as i64)).collect()
 }
 
 /// The rows of a matrix of `N` columns, as an array of `M`.

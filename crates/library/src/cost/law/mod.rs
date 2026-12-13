@@ -136,6 +136,7 @@ pub use self::failure::{LawFailure, LawFailureKind};
 pub use self::growth::{Growth, Series, Shape};
 pub use self::kind::{Law, LawKind};
 pub use self::listed::ListedLaw;
+pub(crate) use self::pattern::SplitMix;
 pub use self::pattern::{Input, Pattern, Seed};
 pub use self::polynomial::{MAXIMUM_DEGREE, Polynomial};
 pub use self::sharing::{Gap, SharingPair};
