@@ -81,6 +81,7 @@ $ lambda diagram 'λf x. f (f x)'
 | `corpus` | check an engine against terms with known normal forms |
 | `program` | the library's small imperative language, run natively and as one term |
 | `tokens` | a vocabulary as a term: encode and decode text |
+| `run` | a closed term applied to stdin as bytes, its normal form written out as bytes (the BLC convention) |
 
 Every command has `--help` with an example. Exit status: `0` done · `1` input
 refused · `2` bad command line · `3` stopped at a limit · `4` file error ·
@@ -166,6 +167,7 @@ frame stretched to fill the picture.*
 
 ```sh
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --tokens 2
+printf 'Once upon a time' | lambda run --file stories260K-program.blc   # the model, its tokenizer and its loop as one term
 cargo run --release -p lambda-emulate --example llama -- compare SmolLM2-135M reference/SmolLM2-135M
 cargo run --release -p lambda-emulate --example llama -- token SmolLM2-135M --configuration smollm2-135m --prompt 'Once upon a time' --generate 8 --young 524288
 cargo run --release -p lambda-emulate --example bitnet -- compare bitnet-b1.58-2B-4T reference/bitnet-b1.58-2B-4T-binary64
