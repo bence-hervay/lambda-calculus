@@ -31,11 +31,11 @@ use crate::widths::Configuration;
 
 /// What the sample of one component found.
 #[derive(Clone, Copy, Default)]
-struct Tally {
+pub struct Tally {
     /// Applications at the positions measured.
-    applications: u64,
+    pub applications: u64,
     /// Of them, reduced.
-    reduced: u64,
+    pub reduced: u64,
     /// Their beta-steps.
     beta_steps: f64,
     /// The sum of the squares of their beta-steps.
@@ -43,9 +43,20 @@ struct Tally {
 }
 
 impl Tally {
+    /// Counts an application, with its beta-steps if it was reduced.
+    pub fn add(&mut self, beta_steps: Option<u64>) {
+        self.applications += 1;
+        if let Some(beta) = beta_steps {
+            let beta = beta as f64;
+            self.reduced += 1;
+            self.beta_steps += beta;
+            self.squares += beta * beta;
+        }
+    }
+
     /// The estimated beta-steps of all its applications, and the
     /// variance of the estimate.
-    fn estimate(&self) -> (f64, f64) {
+    pub fn estimate(&self) -> (f64, f64) {
         if self.reduced == 0 {
             return (0.0, 0.0);
         }
@@ -75,13 +86,7 @@ impl Observer for Tallies<'_> {
             return;
         }
         let tally = self.by_name.entry(application.component.name).or_default();
-        tally.applications += 1;
-        if let Some(metrics) = application.reduction {
-            let beta = metrics.beta_steps as f64;
-            tally.reduced += 1;
-            tally.beta_steps += beta;
-            tally.squares += beta * beta;
-        }
+        tally.add(application.reduction.map(|metrics| metrics.beta_steps));
     }
 }
 

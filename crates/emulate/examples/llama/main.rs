@@ -46,6 +46,7 @@ use lambda_emulate::TokenId;
 use lambda_emulate::float::argmax;
 
 mod compare;
+mod forms;
 mod project;
 mod reading;
 mod widths;
@@ -107,13 +108,20 @@ fn main() -> ExitCode {
         [command, directory, options @ ..] if command == "project" => {
             project::project(directory, options)
         }
+        [command, directory, options @ ..] if command == "forms" => {
+            forms::forms(directory, options)
+        }
         _ => Err("generate DIRECTORY (--ids IDS | --case CASE) [--tokens N] [--pass PASS]\n\
                   compare DIRECTORY REFERENCE [--pass PASS,PASS]\n\
                   widths DIRECTORY [--prose FILE] [--reference REFERENCE] \
                   [--configurations wWaA,…] [--threads T] [--positions N]\n\
                   project DIRECTORY --prose FILE [--window W] [--configurations wWaA,…] \
                   [--positions N] [--measured M] [--rate R] [--vector-rate R] [--seed S] \
-                  [--parallel P]"
+                  [--parallel P]\n\
+                  forms DIRECTORY --prose FILE [--window W] [--configuration C] \
+                  [--lengths 1,64,256] [--capture P] [--layers L,…] [--forms digits,multipliers] \
+                  [--classifier-first N] [--classifier-sample N] [--rescale-sample N] \
+                  [--attention-rate R] [--vector-rate R] [--parallel P] [--seed S]"
             .to_owned()),
     };
     match result {

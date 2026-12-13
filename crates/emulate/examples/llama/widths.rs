@@ -216,7 +216,7 @@ const CONFIGURATIONS: &str = "wide,w16a16,w12a16,w10a16,w8a16,w6a16,w16a10,w16a8
 
 /// `work` on every job, on `threads` threads, the longest first: the
 /// results in the order of the jobs.
-fn in_parallel<J: Sync, R: Send>(
+pub fn in_parallel<J: Sync, R: Send>(
     jobs: &[J],
     length: impl Fn(&J) -> usize,
     threads: usize,
