@@ -88,6 +88,26 @@ use crate::reference::native::{binary, ternary};
 use crate::typed::number::{Binary, Signed};
 use crate::typed::{Function2, Function3, List, NativeFunction, Pair, Trie};
 
+/// The meaning of `sample_logits table logits state`, the table its
+/// length and its trie: the index drawn from `logits` and the state of the
+/// generator after.
+///
+/// # Errors
+///
+/// Fails where the trie's meaning does.
+pub(crate) fn drawn_by(
+    (length, trie): &(Natural, NativeFunction<Binary, Binary>),
+    logits: &[Integer],
+    state: Natural,
+) -> Result<(Natural, Natural), ReferenceOverflow> {
+    let weights = native::weights_of(logits, |distance| match distance < *length {
+        true => trie(distance),
+        false => Ok(Natural::zero()),
+    })?;
+    let drawn = draw_weighted(&weights, state);
+    Ok((drawn.index, drawn.state))
+}
+
 component_group! {
     /// Drawing an index by weights, and a token from logits by a table of
     /// weights.
@@ -116,14 +136,8 @@ component_group! {
     /// draws them. A logit at the length below the greatest, or farther,
     /// has no weight.
     logits = "sample_logits": Function3<Pair<Binary, Trie<Binary>>, List<Signed>, Binary, Pair<Binary, Binary>>
-        => ternary(|(length, trie): (Natural, NativeFunction<Binary, Binary>), logits: Vec<Integer>, state: Natural|
-            -> Result<(Natural, Natural), ReferenceOverflow> {
-            let weights = native::weights_of(&logits, |distance| match distance < length {
-                true => trie(distance),
-                false => Ok(Natural::zero()),
-            })?;
-            let drawn = draw_weighted(&weights, state);
-            Ok((drawn.index, drawn.state))
+        => ternary(|table: (Natural, NativeFunction<Binary, Binary>), logits: Vec<Integer>, state: Natural| {
+            drawn_by(&table, &logits, state)
         }),
         checked with checks::logits;
 }

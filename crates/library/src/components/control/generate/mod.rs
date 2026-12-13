@@ -27,27 +27,46 @@
 //! # A rolling window
 //!
 //! A model of `W` positions reads no more than `W` tokens. `generate_window
-//! force step choose empty count end (pair W K) prompt` feeds the prompt
-//! and then the tokens it chooses, as `generate_tokens` does, and when all
-//! `W` positions are taken it rolls: the state is cleared to `empty`, the
-//! last `K` tokens are fed again at positions 0 to `K − 1`, the earliest
-//! first, and the token goes on at position `K`. `K` is less than `W`, so
-//! that the token always has a place; with `K = 0` a roll begins afresh,
-//! and with `K = W − 1` every token after the first window rolls. The loop
-//! stops after `count` tokens, or before the first that is `end`, which,
-//! unlike `generate_tokens`, it leaves out: what it puts out is the
-//! continuation alone. The last token it puts out is never fed.
+//! force step choose count end (pair W K) prompt` feeds the prompt and then
+//! the tokens it chooses, as `generate_tokens` does, and when all `W`
+//! positions are taken it rolls: the last `K` tokens are fed again at
+//! positions 0 to `K − 1`, the earliest first, and the token goes on at
+//! position `K`. `K` is less than `W`, so that the token always has a
+//! place; with `K = 0` a roll begins afresh, and with `K = W − 1` every
+//! token after the first window rolls. The loop stops after `count`
+//! tokens, or before the first that is `end`, which, unlike
+//! `generate_tokens`, it leaves out: what it puts out is the continuation
+//! alone. The last token it puts out is never fed.
+//!
+//! The model's state in a window is its log: what its step added at every
+//! position since the window began, the earliest first, as a cache keeps
+//! the keys and the values of the positions it has read. A step takes the
+//! log and a token and gives `pair entry scores`, the entry of the token's
+//! position and the scores; the loop forces the entry, adds it at the end
+//! of the log, and empties the log when the window rolls. In a staged run
+//! the log is a [`Kept`] list, which a journal holds by its name and its
+//! length and to which every step adds one entry, so that the journal
+//! grows by what a step adds and never by the whole state.
+//!
+//! `generate_window_drawn force step draw seed count end size prompt` is
+//! the same loop with a generator: every token is drawn by `draw` from the
+//! scores and the generator's state, `seed` at first, which the draw gives
+//! back after it and the loop carries from round to round and across the
+//! rolls, so that a seed makes the same text however the loop is run.
+//! `generate_window` is the drawn loop whose draw is the choice and keeps
+//! the generator as it is.
 //!
 //! Its two pieces of bookkeeping are components of their own:
 //! [`generate_window_place`](Generations::window_place) says where a token
 //! goes and what a roll feeds again, and
 //! [`generate_window_next`](Generations::window_next) whether a chosen
-//! token is put out and how many are left. [`GenerateWindow`] is the loop
-//! in a staged run: its native definition applies the model's step and
-//! choice and the two pieces through the evaluator, so that a run that
-//! descends into it reduces every piece of the loop as its term while the
-//! step and the choice are computed natively, or reduced in turn. What a
-//! token and a roll cost the loop are laws of the group.
+//! token is put out and how many are left. [`GenerateWindow`] and
+//! [`GenerateWindowDrawn`] are the loops in a staged run: their native
+//! definitions apply the model's step and its choice or its draw and the
+//! two pieces through the evaluator, so that a run that descends into one
+//! reduces every piece of the loop as its term while the step and the
+//! choice are computed natively, or reduced in turn. What a token and a
+//! roll cost the loop are laws of the group.
 
 mod checks;
 mod component;
@@ -59,11 +78,15 @@ pub(super) mod tiny;
 mod window_tests;
 
 pub use self::component::{
-    Generate, GenerateWindow, Generation, HeldArgument, WindowNext, WindowPlace, WindowedGeneration,
+    Generate, GenerateWindow, GenerateWindowDrawn, Generation, HeldArgument, SampledGeneration,
+    WindowNext, WindowPlace, WindowedGeneration,
 };
+use std::rc::Rc;
+
 use crate::component_group;
 use crate::components::Naming;
 use crate::components::text::token::TokenId;
+use crate::evaluation::{HeldName, Kept};
 use crate::number::Natural;
 use crate::reference::ReferenceOverflow;
 use crate::reference::native::curried;
@@ -112,22 +135,28 @@ pub fn next(end: Option<TokenId>, count: &Natural, chosen: TokenId) -> Option<Na
 /// A model run by the windowed loop, part by part: natively or through an
 /// evaluator.
 trait WindowRun {
-    /// The model's state.
-    type State: Clone;
+    /// What a step adds to the model's log.
+    type Entry;
     /// The scores a step gives.
     type Scores;
     /// Why a part fails.
     type Error;
 
-    /// The state and the scores after `token` is fed to `state`.
+    /// The entry of `token` at the position after those `log` holds, and
+    /// the scores after it.
     fn step(
         &mut self,
-        state: &Self::State,
+        log: &Kept<Self::Entry>,
         token: TokenId,
-    ) -> Result<(Self::State, Self::Scores), Self::Error>;
+    ) -> Result<(Self::Entry, Self::Scores), Self::Error>;
 
-    /// The token chosen from `scores`.
-    fn choose(&mut self, scores: &Self::Scores) -> Result<TokenId, Self::Error>;
+    /// The token drawn from `scores` with `generator`, and the generator
+    /// after the draw.
+    fn draw(
+        &mut self,
+        scores: &Self::Scores,
+        generator: &Natural,
+    ) -> Result<(TokenId, Natural), Self::Error>;
 
     /// Where `token` goes in `window`.
     fn place(
@@ -150,43 +179,45 @@ trait WindowRun {
 }
 
 /// What a windowed loop is given beside its model.
-struct WindowRequest<'r, S> {
-    empty: &'r S,
+struct WindowRequest<'r> {
+    /// The name the model's log is kept under.
+    log: HeldName,
+    /// The generator's first state.
+    seed: &'r Natural,
     count: &'r Natural,
     end: Option<TokenId>,
     size: &'r (Natural, Natural),
     prompt: &'r [TokenId],
 }
 
-/// `token` fed to `state` at the next place of `window`, after a roll if
-/// the window is full: the state, the window and the scores after it.
+/// `token` fed at the next place of `window`, after a roll if the window
+/// is full, its entry added to `log`: the window and the scores after it.
 fn fed<R: WindowRun>(
     run: &mut R,
-    request: &WindowRequest<'_, R::State>,
-    state: R::State,
+    size: &(Natural, Natural),
+    log: &mut Kept<R::Entry>,
     window: &Window,
     token: TokenId,
-) -> Result<(R::State, Window, R::Scores), R::Error> {
-    let (roll, after) = run.place(request.size, window, token)?;
-    let ready = match roll {
-        None => state,
-        Some(again) => {
-            let mut ready = request.empty.clone();
-            for token in again {
-                ready = run.step(&ready, token)?.0;
-                run.finish_step();
-            }
-            ready
+) -> Result<(Window, R::Scores), R::Error> {
+    let (roll, after) = run.place(size, window, token)?;
+    if let Some(again) = roll {
+        log.truncate(0);
+        for token in again {
+            let (entry, _) = run.step(log, token)?;
+            log.push(entry);
+            run.finish_step();
         }
-    };
-    let (next, scores) = run.step(&ready, token)?;
-    Ok((next, after, scores))
+    }
+    let (entry, scores) = run.step(log, token)?;
+    log.push(entry);
+    Ok((after, scores))
 }
 
-/// The tokens the windowed loop puts out, as `generate_window` makes them.
+/// The tokens the windowed loop puts out, as `generate_window_drawn`
+/// makes them.
 fn windowed<R: WindowRun>(
     run: &mut R,
-    request: &WindowRequest<'_, R::State>,
+    request: &WindowRequest<'_>,
 ) -> Result<Vec<TokenId>, R::Error> {
     let Some((&last, earlier)) = request.prompt.split_last() else {
         return Ok(Vec::new());
@@ -195,15 +226,16 @@ fn windowed<R: WindowRun>(
         return Ok(Vec::new());
     }
     let mut window: Window = (request.size.0.clone(), Vec::new());
-    let mut state = request.empty.clone();
+    let mut log = Kept::new(request.log.clone());
     for &token in earlier {
-        (state, window, _) = fed(run, request, state, &window, token)?;
+        (window, _) = fed(run, request.size, &mut log, &window, token)?;
         run.finish_step();
     }
-    let (mut count, mut token, mut tokens) = (request.count.clone(), last, Vec::new());
+    let (mut count, mut generator) = (request.count.clone(), request.seed.clone());
+    let (mut token, mut tokens) = (last, Vec::new());
     loop {
-        let (next, after, scores) = fed(run, request, state, &window, token)?;
-        let chosen = run.choose(&scores)?;
+        let (after, scores) = fed(run, request.size, &mut log, &window, token)?;
+        let (chosen, drawn) = run.draw(&scores, &generator)?;
         let left = run.next(request.end, &count, chosen)?;
         run.finish_step();
         let Some(left) = left else { break };
@@ -211,32 +243,44 @@ fn windowed<R: WindowRun>(
         if left.is_zero() {
             break;
         }
-        (state, window, token, count) = (next, after, chosen, left);
+        (window, token, count, generator) = (after, chosen, left, drawn);
     }
     Ok(tokens)
 }
 
-/// A model of native functions, for the meaning of `generate_window`.
-struct NativeWindow<S: TermType, P: TermType> {
-    step: NativeFunction<S, Function<Token, Pair<S, P>>>,
-    choose: NativeFunction<P, Token>,
+/// The step of a model of entries `L` and scores `P` as a native
+/// function of the log and the token.
+type NativeStep<L, P> = NativeFunction<List<L>, Function<Token, Pair<L, P>>>;
+
+/// A draw from scores `P` as a native function of the scores and the
+/// generator.
+type NativeDraw<P> = NativeFunction<P, Function<Binary, Pair<Token, Binary>>>;
+
+/// A model of native functions, for the meanings of the windowed loops.
+struct NativeWindow<L: TermType, P: TermType> {
+    step: NativeStep<L, P>,
+    draw: NativeDraw<P>,
 }
 
-impl<S: TermType, P: TermType> WindowRun for NativeWindow<S, P> {
-    type State = S::Value;
+impl<L: TermType, P: TermType> WindowRun for NativeWindow<L, P> {
+    type Entry = L::Value;
     type Scores = P::Value;
     type Error = ReferenceOverflow;
 
     fn step(
         &mut self,
-        state: &S::Value,
+        log: &Kept<L::Value>,
         token: TokenId,
-    ) -> Result<(S::Value, P::Value), ReferenceOverflow> {
-        (self.step)(state.clone())?(token)
+    ) -> Result<(L::Value, P::Value), ReferenceOverflow> {
+        (self.step)(log.entries().to_vec())?(token)
     }
 
-    fn choose(&mut self, scores: &P::Value) -> Result<TokenId, ReferenceOverflow> {
-        (self.choose)(scores.clone())
+    fn draw(
+        &mut self,
+        scores: &P::Value,
+        generator: &Natural,
+    ) -> Result<(TokenId, Natural), ReferenceOverflow> {
+        (self.draw)(scores.clone())?(generator.clone())
     }
 
     fn place(
@@ -260,22 +304,46 @@ impl<S: TermType, P: TermType> WindowRun for NativeWindow<S, P> {
     fn finish_step(&mut self) {}
 }
 
-/// The meaning of `generate_window force step choose empty count end size
-/// prompt`: the loop with a rolling window, run natively.
+/// The meaning of `generate_window_drawn force step draw seed count end
+/// size prompt`: the loop with a rolling window and a generator, run
+/// natively.
 #[expect(clippy::too_many_arguments, reason = "the arguments of the term, in its order")]
 #[expect(clippy::needless_pass_by_value, reason = "a native meaning takes its values")]
-pub(crate) fn generated_window<S: TermType, P: TermType>(
+pub(crate) fn drawn_window<L: TermType, P: TermType>(
     (): (),
-    step: NativeFunction<S, Function<Token, Pair<S, P>>>,
-    choose: NativeFunction<P, Token>,
-    empty: S::Value,
+    step: NativeStep<L, P>,
+    draw: NativeDraw<P>,
+    seed: Natural,
     count: Natural,
     end: Option<TokenId>,
     size: (Natural, Natural),
     prompt: Vec<TokenId>,
 ) -> Result<Vec<TokenId>, ReferenceOverflow> {
-    let request = WindowRequest { empty: &empty, count: &count, end, size: &size, prompt: &prompt };
-    windowed(&mut NativeWindow::<S, P> { step, choose }, &request)
+    let log = HeldName::new("log");
+    let request =
+        WindowRequest { log, seed: &seed, count: &count, end, size: &size, prompt: &prompt };
+    windowed(&mut NativeWindow::<L, P> { step, draw }, &request)
+}
+
+/// The meaning of `generate_window force step choose count end size
+/// prompt`: the loop with a rolling window, every token chosen, run
+/// natively.
+pub(crate) fn generated_window<L: TermType, P: TermType>(
+    (): (),
+    step: NativeStep<L, P>,
+    choose: NativeFunction<P, Token>,
+    count: Natural,
+    end: Option<TokenId>,
+    size: (Natural, Natural),
+    prompt: Vec<TokenId>,
+) -> Result<Vec<TokenId>, ReferenceOverflow> {
+    let draw: NativeDraw<P> = Rc::new(move |scores| {
+        let chosen = choose(scores)?;
+        let kept: NativeFunction<Binary, Pair<Token, Binary>> =
+            Rc::new(move |generator| Ok((chosen, generator)));
+        Ok(kept)
+    });
+    drawn_window::<L, P>((), step, draw, Natural::zero(), count, end, size, prompt)
 }
 
 /// The meaning of `generate_tokens force step choose count end state
@@ -349,19 +417,33 @@ component_group! {
             next(end, &count, chosen)
         });
 
-    /// `generate_window force step choose empty count end size prompt`:
-    /// the tokens a model of states `S` and scores `P` generates after
-    /// `prompt` in a rolling window of `size`, `pair width keep`, from the
-    /// state `empty`: `count` of them, or fewer if the next would be `end`.
-    window<S = Binary, P = Binary> = "generate_window"
+    /// `generate_window_drawn force step draw seed count end size prompt`:
+    /// the tokens a model of log entries `L` and scores `P` generates after
+    /// `prompt` in a rolling window of `size`, `pair width keep`, its log
+    /// empty at first and after every roll, each token drawn by `draw` from
+    /// the scores and the generator, which begins at `seed` and goes on
+    /// across the rolls: `count` of them, or fewer if the next would be
+    /// `end`.
+    window_drawn<L = Binary, P = Binary> = "generate_window_drawn"
         : Function2<
-            Force<S>,
-            Function2<S, Token, Pair<S, P>>,
+            Force<L>,
+            Function2<List<L>, Token, Pair<L, P>>,
             Function<
-                Function<P, Token>,
-                Function5<S, Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, List<Token>>,
+                Function2<P, Binary, Pair<Token, Binary>>,
+                Function5<Binary, Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, List<Token>>,
             >,
         >
-        => curried(generated_window::<S, P>),
+        => curried(drawn_window::<L, P>),
+        checked with checks::draws;
+
+    /// `generate_window force step choose count end size prompt`: the
+    /// same with the token `choose` picks from the scores.
+    window<L = Binary, P = Binary> = "generate_window"
+        : Function2<
+            Force<L>,
+            Function2<List<L>, Token, Pair<L, P>>,
+            Function5<Function<P, Token>, Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, List<Token>>,
+        >
+        => curried(generated_window::<L, P>),
         checked with checks::windows;
 }

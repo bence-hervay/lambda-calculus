@@ -114,7 +114,8 @@ mod widths;
 
 use self::components::{
     Apply, Attend as Attending, Choose, Embed, GateUnit, Gated, Mix, MultiplyAdd, Normalise, Power,
-    Reciprocal, Rescale, Residual, Rotate, Scale, Shift, Slice, SquaredGated, SquaredUnit, Turn,
+    Reciprocal, Rescale, Residual, Rotate, SamplingTerm, Scale, Shift, Slice, SquaredGated,
+    SquaredUnit, Turn,
 };
 use crate::TokenId;
 use crate::components::Naming;
@@ -123,9 +124,9 @@ use crate::library::Library;
 use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{Specified, Supply};
+use crate::typed::Optional;
 use crate::typed::number::Binary;
 use crate::typed::{Church, Function, Function2, Function3, Function4, List, Pair, Signed, Token};
-use crate::typed::{Function5, Optional};
 use std::rc::Rc;
 
 pub use self::embedding::EmbeddingTable;
@@ -133,8 +134,8 @@ pub use self::forward::{ForwardError, HeadCache, ModelForward, StepError};
 pub use self::recompute::RecomputeCosts;
 pub use self::shape::{Shape, ShapeError, Size, Sizes};
 pub use self::step::{
-    HeadState, HeldModel, LlamaGeneration, LlamaModel, LlamaState, ProgramError, ProgramOptions,
-    StateValue, Step, empty_state, program,
+    EntryValue, HeadEntry, HeldModel, LlamaEntry, LlamaGeneration, LlamaModel, ProgramError,
+    ProgramOptions, Step, program,
 };
 pub use self::tables::{GATE_LIMIT, GateTable, PowerTable, RotaryTable};
 pub use self::types::{
@@ -335,36 +336,38 @@ crate::component_group! {
             native::<Embed>((&held(EmbeddingTable::new(&table)), &token))
         });
 
-    /// `model_llama_step model state token`: the state after `token` and
-    /// the scores of every token for the position after; see [`Step`].
+    /// `model_llama_step model log token`: what `token` adds to the log at
+    /// the position after those it holds, and the scores of every token
+    /// for the position after; see [`Step`].
     step = "model_llama_step":
-        Function3<LlamaModel, LlamaState, Token, Pair<LlamaState, List<Signed>>>
-        => ternary(|model: Rc<ModelWeights>, state: StateValue, token: TokenId| {
-            step::natively(&model, &state, token)
+        Function3<LlamaModel, List<LlamaEntry>, Token, Pair<LlamaEntry, List<Signed>>>
+        => ternary(|model: Rc<ModelWeights>, log: Vec<EntryValue>, token: TokenId| {
+            step::natively(&model, &log, token)
         }),
         checked with step::steps;
 
-    /// `model_llama_empty model`: the state before the first position.
-    empty = "model_llama_empty": Function<LlamaModel, LlamaState>
-        => unary(|model: Rc<ModelWeights>| empty_state(&model)),
-        checked with step::models;
-
-    /// `model_llama_generate model count end state token`: the model's
-    /// tokens from `state` and `token`, as `generate_tokens` makes them.
-    generate = "model_llama_generate":
-        Function5<LlamaModel, Binary, Optional<Token>, LlamaState, Token, List<Token>>
-        => curried(step::generated),
-        checked with step::generations;
-
-    /// `model_llama_window model empty count end size prompt`: the
-    /// model's tokens after `prompt` in a rolling window, as
-    /// `generate_window` makes them.
+    /// `model_llama_window model count end size prompt`: the model's
+    /// tokens after `prompt` in a rolling window, as `generate_window`
+    /// makes them.
     window = "model_llama_window": Function<
             LlamaModel,
-            Function5<LlamaState, Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, List<Token>>,
+            Function4<Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, List<Token>>,
         >
         => curried(step::windowed),
         checked with step::windows;
+
+    /// `model_llama_drawn model table seed count end size prompt`: the
+    /// same, every token drawn by `sample_logits table` with the
+    /// generator's state, `seed` at first, as `generate_window_drawn` draws
+    /// them.
+    drawn = "model_llama_drawn": Function3<
+            LlamaModel,
+            SamplingTerm,
+            Binary,
+            Function4<Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, List<Token>>,
+        >
+        => curried(step::drawn),
+        checked with step::draws;
 }
 
 /// `values` as integers.

@@ -1,24 +1,27 @@
-//! What the step, the empty state and the loops are checked on: small
-//! models with weights drawn from a seed.
+//! What the step and the loops are checked on: small models with weights
+//! drawn from a seed, and the sampler's table at a temperature that
+//! spreads the draws of their scores.
 
 use std::rc::Rc;
 
 use lambda_term::TermStore;
 
-use super::super::components::Choose;
+use super::super::components::{Choose, SamplingTerm};
 use super::super::{
     EmbeddingTable, LayerWeights, ModelWeights, Multiplier, Shape, Sizes, WeightMatrix, Widths,
 };
-use super::{LlamaModel, LlamaState, StateValue, empty_state, natively};
+use super::{EntryValue, LlamaEntry, LlamaModel, natively};
 use crate::TokenId;
+use crate::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use crate::components::model::draws::Draws;
+use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::cost::law::{Pattern, Seed};
 use crate::evaluation::native;
 use crate::library::Library;
 use crate::number::Natural;
 use crate::reference::{Specified, Supply};
 use crate::typed::number::Binary;
-use crate::typed::{Optional, Token};
+use crate::typed::{List, Optional, Token};
 
 /// One block of width two, one head, a vocabulary of twelve tokens, the
 /// largest a sample names, and a context of sixteen positions, more than
@@ -86,31 +89,26 @@ fn specified(weights: ModelWeights, store: &mut TermStore) -> Specified<LlamaMod
     Specified::new(term, Rc::new(weights))
 }
 
-/// The states of `weights` from the empty one on, after each of `tokens`.
-fn states(weights: &ModelWeights, tokens: &[u32]) -> Vec<StateValue> {
-    let mut states = vec![empty_state(weights)];
+/// The logs of `weights` from the empty one on, after each of `tokens`.
+fn logs(weights: &ModelWeights, tokens: &[u32]) -> Vec<Vec<EntryValue>> {
+    let mut logs = vec![Vec::new()];
     for &token in tokens {
-        let last = states.last().expect("the empty state");
-        let (next, _) = natively(weights, last, TokenId::new(token));
-        states.push(next);
+        let mut log: Vec<EntryValue> = logs.last().cloned().expect("the empty log");
+        let (entry, _) = natively(weights, &log, TokenId::new(token));
+        log.push(entry);
+        logs.push(log);
     }
-    states
+    logs
 }
 
-/// The token the model chooses after `state` and `token`.
-fn chosen(weights: &ModelWeights, state: &StateValue, token: u32) -> TokenId {
-    let (_, scores) = natively(weights, state, TokenId::new(token));
+/// The token the model chooses after `log` and `token`.
+fn chosen(weights: &ModelWeights, log: &[EntryValue], token: u32) -> TokenId {
+    let (_, scores) = natively(weights, log, TokenId::new(token));
     native::<Choose>((&scores,))
 }
 
-/// The two small models.
-pub(in super::super) fn models(library: &mut Library) -> Supply<(Specified<LlamaModel>,)> {
-    let store = library.store_mut();
-    Ok([SINGLE, GROUPED].map(|sizes| (specified(model(sizes, 7), store),)).into())
-}
-
 /// The arguments of `model_llama_step`.
-type Steps = (Specified<LlamaModel>, Specified<LlamaState>, Specified<Token>);
+type Steps = (Specified<LlamaModel>, Specified<List<LlamaEntry>>, Specified<Token>);
 
 /// Both models at the first three positions, with the first token, a
 /// middle one and the last.
@@ -119,43 +117,13 @@ pub(in super::super) fn steps(library: &mut Library) -> Supply<Steps> {
     let mut supply = Vec::new();
     for sizes in [SINGLE, GROUPED] {
         let weights = model(sizes, 7);
-        let states = states(&weights, &[3, 11]);
+        let logs = logs(&weights, &[3, 11]);
         let weights = specified(weights, store);
-        for state in states {
-            let state = Specified::value(state, store);
+        for log in logs {
+            let log = Specified::value(log, store);
             for token in [0, 5, 11] {
                 let token = Specified::value(TokenId::new(token), store);
-                supply.push((weights.clone(), state.clone(), token));
-            }
-        }
-    }
-    Ok(supply)
-}
-
-/// The arguments of `model_llama_generate` before its token.
-type Generations =
-    (Specified<LlamaModel>, Specified<Binary>, Specified<Optional<Token>>, Specified<LlamaState>);
-
-/// The grouped model from the first position and the second, no round and
-/// three, with no end and with the token it chooses first after the
-/// token 0, so that a sample of the token ends the loop at once.
-pub(in super::super) fn generations(library: &mut Library) -> Supply<Generations> {
-    let store = library.store_mut();
-    let weights = model(GROUPED, 7);
-    let states = states(&weights, &[5]);
-    let end = chosen(&weights, &states[0], 0);
-    let weights = specified(weights, store);
-    let mut supply = Vec::new();
-    for state in states {
-        let state = Specified::value(state, store);
-        for count in [0_u64, 3] {
-            for end in [None, Some(end)] {
-                supply.push((
-                    weights.clone(),
-                    Specified::value(Natural::from(count), store),
-                    Specified::value(end, store),
-                    state.clone(),
-                ));
+                supply.push((weights.clone(), log.clone(), token));
             }
         }
     }
@@ -163,27 +131,48 @@ pub(in super::super) fn generations(library: &mut Library) -> Supply<Generations
 }
 
 /// The arguments of `model_llama_window` before its size and its prompt.
-type Windows =
-    (Specified<LlamaModel>, Specified<LlamaState>, Specified<Binary>, Specified<Optional<Token>>);
+type Windows = (Specified<LlamaModel>, Specified<Binary>, Specified<Optional<Token>>);
 
-/// The single model from its empty state, two tokens and no end, and three
-/// that end at the token it chooses first after the token 0; every sample
-/// of a size and a prompt after them.
+/// The single model, two tokens and no end, and three that end at the
+/// token it chooses first after the token 0; every sample of a size and a
+/// prompt after them.
 pub(in super::super) fn windows(library: &mut Library) -> Supply<Windows> {
     let store = library.store_mut();
     let weights = model(SINGLE, 7);
-    let empty = empty_state(&weights);
-    let end = chosen(&weights, &empty, 0);
+    let end = chosen(&weights, &[], 0);
     let weights = specified(weights, store);
-    let empty = Specified::value(empty, store);
     Ok([(2_u64, None), (3, Some(end))]
         .map(|(count, end)| {
             (
                 weights.clone(),
-                empty.clone(),
                 Specified::value(Natural::from(count), store),
                 Specified::value(end, store),
             )
         })
         .into())
+}
+
+/// The temperature of the sampler's table in the checks and the tests: the
+/// small models' scores are close, and it spreads the draws among them.
+pub(super) const TEMPERATURE: f64 = 4.0;
+
+/// The sampler's table at [`TEMPERATURE`].
+pub(super) fn table() -> SamplingTable {
+    let options = TableOptions { temperature: TEMPERATURE, ..TableOptions::DEFAULT };
+    SamplingTable::exponential(options, LengthLimit::DEFAULT).expect("a table of the default size")
+}
+
+/// The arguments of `model_llama_drawn` before its end, its size and its
+/// prompt.
+type Drawn = (Specified<LlamaModel>, Specified<SamplingTerm>, Specified<Binary>, Specified<Binary>);
+
+/// The single model with the sampler's table, two tokens from one seed;
+/// every sample of an end, a size and a prompt after them.
+pub(in super::super) fn draws(library: &mut Library) -> Supply<Drawn> {
+    let store = library.store_mut();
+    let table = table().term(store, DEFAULT_NODE_LIMIT).expect("a table within the limit");
+    let weights = specified(model(SINGLE, 7), store);
+    let seed = Specified::value(Natural::from(2_026_u64), store);
+    let count = Specified::value(Natural::from(2_u64), store);
+    Ok(vec![(weights, table, seed, count)])
 }

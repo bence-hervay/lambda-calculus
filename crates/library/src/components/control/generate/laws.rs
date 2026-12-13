@@ -12,10 +12,13 @@
 //! back whole by the last law, which shows what the output itself keeps.
 //!
 //! The loop with a rolling window is held to two laws of beta-steps with
-//! the same model: `k` tokens in a window too wide to roll, what the loop
-//! costs a token; and a window of `k + 1` positions that keeps `k` tokens,
-//! filled by a prompt of `k + 2` tokens, so that one roll feeds `k` again,
-//! what a roll costs beside the steps it makes.
+//! a model as cheap, whose step logs its token and reads nothing of the
+//! log, so that adding to the log is never forced: `k` tokens in a window
+//! too wide to roll, what the loop costs a token; and a window of `k + 1`
+//! positions that keeps `k` tokens, filled by a prompt of `k + 2` tokens,
+//! so that one roll feeds `k` again, what a roll costs beside the steps it
+//! makes. A step that reads the log pays for its length, as the log is
+//! added to at its end.
 
 use lambda_reduce::MachineOptions;
 use lambda_term::TermId;
@@ -123,9 +126,13 @@ fn negations(
     library.store_mut().app_many(each, [generated, last, zero])
 }
 
-/// `generate_window` with the step that keeps its state, from the state
-/// zero, for `count` tokens or until 0 is chosen, in a window of `width`
-/// that keeps `keep`, after `prompt` tokens 0.
+/// The model of the window's laws, whose step reads nothing of the log:
+/// the entry and the scores are the token, which the choice takes.
+const LOGGING: [&str; 3] = ["force_nothing", "λlog token. pair token token", "λscores. scores"];
+
+/// `generate_window` with the step that logs its token, for `count`
+/// tokens or until 0 is chosen, in a window of `width` that keeps `keep`,
+/// after `prompt` tokens 0.
 fn window_run(
     library: &mut Library,
     window: TermId,
@@ -133,8 +140,7 @@ fn window_run(
     (width, keep): (u64, u64),
     prompt: u64,
 ) -> TermId {
-    let before = STILL.map(|source| parsed(library, source));
-    let empty = numeral(library, 0);
+    let before = LOGGING.map(|source| parsed(library, source));
     let count = numeral(library, count);
     let end = parsed(library, "none");
     let [width, keep] = [width, keep].map(|value| numeral(library, value));
@@ -142,7 +148,7 @@ fn window_run(
     let size = library.store_mut().app_many(pair, [width, keep]);
     let prompt = usize::try_from(prompt).expect("a prompt of a law is short");
     let prompt = List::<Token>::encode(&vec![TokenId::new(0); prompt], library.store_mut()).term();
-    let arguments = before.into_iter().chain([empty, count, end, size, prompt]);
+    let arguments = before.into_iter().chain([count, end, size, prompt]);
     library.store_mut().app_many(window, arguments)
 }
 
@@ -211,7 +217,7 @@ pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
         // generate_tokens does a token: it asks where the token goes as
         // well, and counts the room left down as it counts the tokens.
         linear(
-            "generate_window force_nothing (λs t. pair s t) (λp. p) 0 k none (pair 1000 0) [0]",
+            "generate_window force_nothing (λl t. pair t t) (λp. p) k none (pair 1000 0) [0]",
             Workload::new(move |library, input| {
                 window_run(library, window, input.size, (1_000, 0), 1)
             }),
@@ -224,7 +230,7 @@ pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
         // steps and a roll, a band from k = 16, where the setup no longer
         // shows.
         Growth {
-            name: "generate_window force_nothing (λs t. pair s t) (λp. p) 0 1 none \
+            name: "generate_window force_nothing (λl t. pair t t) (λp. p) 1 none \
                    (pair (k + 1) k) [0 × (k + 2)]"
                 .into(),
             workload: Workload::new(move |library, input| {

@@ -59,10 +59,16 @@
 //! `--window W,K` generates in a rolling window of `W` positions that
 //! keeps `K` tokens when it rolls, as `model_llama_window`, one
 //! application of the integer pass's whole loop: by default its window is
-//! reduced as terms and the model's step and choice are native. It stops
-//! after `--tokens` tokens or before `--end TOKEN`, the beginning token by
-//! default, or `none`. The tokens must be those of the native pass rolled
-//! the same way, and the run takes the steps it does.
+//! reduced as terms and the model's step and choice are native. With
+//! `--temperature T` and `--seed S` every token is drawn by the library's
+//! sampler instead, as `model_llama_drawn`, the generator carried across
+//! the rolls. It stops after `--tokens` tokens or before `--end TOKEN`,
+//! the beginning token by default, or `none`. The tokens must be those of
+//! the native pass rolled and drawn the same way, and the run takes the
+//! steps it does. The run keeps a journal, in which every step adds one
+//! entry of the model's log; `--journal check` rebuilds from it the last
+//! step and every application the run reduced, and reduces each alone to
+//! its recorded result.
 //! `--write-program FILE` writes, first, the model with the same options
 //! as a program in binary lambda calculus, as the characters `0` and `1`,
 //! that reads its prompt and writes its continuation as bytes:
@@ -74,6 +80,7 @@
 //! printf 'Once upon a time' | lambda run --file stories260K-program.blc
 //! ```
 
+use std::convert::Infallible;
 use std::io::Write;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -90,11 +97,11 @@ use lambda_emulate::run::{
     ComponentPolicy, IntegerChoice, Pass, RunOptions, RunTokenizer, Runner, hold_vocabulary,
 };
 use lambda_emulate::{Choice, Sampler, TokenId};
-use lambda_library::components::control::generate::GenerateWindow;
+use lambda_library::components::control::generate::{GenerateWindow, GenerateWindowDrawn};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
-use lambda_library::components::model::llama::components::Sample;
+use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
 use lambda_library::components::model::llama::{
-    LlamaGeneration, LlamaModel, ModelForward, ModelWeights, ProgramOptions, Step, empty_state,
+    HeldModel, LlamaGeneration, LlamaModel, ModelForward, ModelWeights, ProgramOptions, Step,
     program,
 };
 use lambda_library::components::text::token::HeldVocabulary;
@@ -105,11 +112,11 @@ use lambda_library::evaluation::{
 };
 use lambda_library::evaluation::{ComponentIdentity, HeldName, Policy, Stage};
 use lambda_library::number::Natural;
-use lambda_library::{Library, StandardLibrary};
+use lambda_library::{Integer, Library, StandardLibrary};
 use lambda_reduce::{Fuel, MachineOptions, Normalizer, ReadBackLimit};
 use lambda_syntax::blc;
-use lambda_term::NodeLimit;
 use lambda_term::option::named_option;
+use lambda_term::{NodeLimit, TermStore};
 
 /// The definition of the model a run computes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -127,10 +134,11 @@ named_option! {
     }
 }
 
-/// What a run in a window is, by default: its loop descended into, the
-/// window's bookkeeping reduced as terms, the step and the choice native.
-const WINDOW_POLICY: &str =
-    "native,model_llama_window=descend,generate_window_place=reduce,generate_window_next=reduce";
+/// What a run in a window is, by default: its loop, chosen or drawn,
+/// descended into, the window's bookkeeping reduced as terms, the step and
+/// the choice or the draw native.
+const WINDOW_POLICY: &str = "native,model_llama_window=descend,model_llama_drawn=descend,\
+                             generate_window_place=reduce,generate_window_next=reduce";
 
 /// What every product, the tokenizer and the choice are, by default.
 const POLICY: &str = "native,model_llama_apply=compare,float_matrix_apply=compare,\
@@ -343,10 +351,6 @@ fn run(request: &Request) -> Result<(), String> {
         DEFAULT_NODE_LIMIT,
     )
     .map_err(|error| error.to_string())?;
-    if let Some(window) = request.window {
-        let held = (vocabulary.as_ref(), &held_vocabulary);
-        return windowed(request, window, &integer, weights, held, &mut library);
-    }
     let drawn = request.temperature > 0.0;
     let table = if drawn {
         let options = TableOptions {
@@ -363,6 +367,10 @@ fn run(request: &Request) -> Result<(), String> {
     } else {
         None
     };
+    if let Some(window) = request.window {
+        let held = (vocabulary.as_ref(), &held_vocabulary);
+        return windowed(request, window, (&integer, weights, table.as_ref()), held, &mut library);
+    }
     let mut choice = match &table {
         Some(table) => IntegerChoice::Drawn { table, state: Natural::from(request.seed) },
         None => IntegerChoice::Greatest,
@@ -670,18 +678,23 @@ fn main() -> ExitCode {
     }
 }
 
-/// Counts the steps of a staged run.
-#[derive(Default)]
-struct Steps(u64);
+/// A staged run's journal, and how many steps it took.
+struct Journaled {
+    journal: Journal,
+    steps: u64,
+}
 
-impl Observer for Steps {
-    fn entered<C: Component>(&mut self, _: &Application, _: &Passed<'_, C>) {
+impl Observer for Journaled {
+    fn entered<C: Component>(&mut self, application: &Application, arguments: &Passed<'_, C>) {
         if C::NAME == Step::NAME {
-            self.0 += 1;
+            self.steps += 1;
         }
+        self.journal.entered::<C>(application, arguments);
     }
 
-    fn finished<C: Component>(&mut self, _: &Application, _: &Output<C>) {}
+    fn finished<C: Component>(&mut self, application: &Application, output: &Output<C>) {
+        self.journal.finished::<C>(application, output);
+    }
 }
 
 /// The native integer pass in a rolling window: the tokens it holds, and
@@ -716,12 +729,14 @@ impl NativeWindow<'_> {
 
 /// The tokens the native integer pass generates after `prompt` in a
 /// window of `width` positions that keeps `keep` tokens when it rolls,
-/// choosing the first greatest logit: the tokens, the rolls and the steps.
+/// choosing the first greatest logit, or drawing with `table` from the
+/// generator's state `seed` on: the tokens, the rolls and the steps.
 fn natively_windowed(
     integer: &IntegerModel,
     prompt: &[TokenId],
     (count, end): (usize, Option<TokenId>),
     (width, keep): (usize, usize),
+    (table, seed): (Option<&SamplingTable>, u64),
 ) -> Result<(Vec<TokenId>, usize, u64), String> {
     let forward = IntegerForward::new(integer);
     let mut window = NativeWindow { forward, fed: Vec::new(), width, keep, rolls: 0, steps: 0 };
@@ -729,12 +744,21 @@ fn natively_windowed(
     for &token in earlier {
         window.feed(token)?;
     }
-    let (mut token, mut tokens) = (last, Vec::new());
+    let (mut token, mut tokens, mut state) = (last, Vec::new(), Natural::from(seed));
     while tokens.len() < count {
         let logits = window.feed(token)?;
-        let first_greatest = (0..logits.len())
-            .fold(0, |best, index| if logits[index] > logits[best] { index } else { best });
-        let chosen = TokenId::new(u32::try_from(first_greatest).expect("a vocabulary within u32"));
+        let index = match table {
+            None => (0..logits.len())
+                .fold(0, |best, index| if logits[index] > logits[best] { index } else { best }),
+            Some(table) => {
+                let logits: Vec<Integer> =
+                    logits.iter().map(|&logit| Integer::from(logit)).collect();
+                let drawn = table.draw(&logits, state);
+                state = drawn.state;
+                usize::try_from(&drawn.index).map_err(|_| "a draw past the vocabulary")?
+            }
+        };
+        let chosen = TokenId::new(u32::try_from(index).expect("a vocabulary within u32"));
         if end == Some(chosen) {
             break;
         }
@@ -744,15 +768,16 @@ fn natively_windowed(
     Ok((tokens, window.rolls, window.steps))
 }
 
-/// Generates in a rolling window as `model_llama_window`, one application
-/// of the loop, checks the tokens against the native pass rolled the same
-/// way and the steps the run took against the steps it takes, and writes
-/// the model as a program first if the request asks.
+/// Generates in a rolling window as `model_llama_window`, or as
+/// `model_llama_drawn` with a sampling table, one application of the loop,
+/// checks the tokens against the native pass rolled the same way and the
+/// steps the run took against the steps it takes, states what the
+/// journal holds and checks it if the request asks, and writes the model
+/// as a program first if the request asks.
 fn windowed(
     request: &Request,
     (width, keep): (u64, u64),
-    integer: &IntegerModel,
-    weights: ModelWeights,
+    (integer, weights, table): (&IntegerModel, ModelWeights, Option<&HeldSamplingTable>),
     (vocabulary, held_vocabulary): (&Vocabulary, &HeldVocabulary),
     library: &mut Library,
 ) -> Result<(), String> {
@@ -763,6 +788,9 @@ fn windowed(
     let store = library.store_mut();
     let model = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), store);
     if let Some(path) = &request.write_program {
+        if table.is_some() {
+            return Err("a program chooses the first greatest score".to_owned());
+        }
         let options = ProgramOptions {
             count: request.tokens as u64,
             end: request.end,
@@ -795,18 +823,27 @@ fn windowed(
     let (count, end) = (request.tokens, request.end);
     let window = (sizes(width)?, sizes(keep)?);
     let started = Instant::now();
-    let (expected, rolls, steps) = natively_windowed(integer, &prompt, (count, end), window)?;
+    let drawing = (table.map(HeldSamplingTable::value), request.seed);
+    let (expected, rolls, steps) =
+        natively_windowed(integer, &prompt, (count, end), window, drawing)?;
     let native_seconds = started.elapsed().as_secs_f64();
-    let empty = empty_state(&weights);
     let (count, size) = (Natural::from(count as u64), (Natural::from(width), Natural::from(keep)));
-    let mut staged =
-        Staged::with_observer(library, request.policy.clone(), Steps::default(), Fuel::UNLIMITED);
+    let seed = Natural::from(request.seed);
+    let observer = Journaled { journal: Journal::new(blc::BitLimit::DEFAULT), steps: 0 };
+    let policy = request.policy.clone();
+    let mut staged = Staged::with_observer(&mut *library, policy, observer, Fuel::UNLIMITED);
     let started = Instant::now();
-    let tokens = staged
-        .apply::<GenerateWindow<LlamaGeneration>>((&model, &empty, &count, &end, &size, &prompt))
-        .map_err(|error| error.to_string())?;
+    let tokens = match table {
+        None => {
+            staged.apply::<GenerateWindow<LlamaGeneration>>((&model, &count, &end, &size, &prompt))
+        }
+        Some(table) => staged.apply::<GenerateWindowDrawn<LlamaGeneration>>((
+            &model, table, &seed, &count, &end, &size, &prompt,
+        )),
+    }
+    .map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
-    let staged_steps = staged.into_observer().0;
+    let Journaled { journal, steps: staged_steps } = staged.into_observer();
     let previous = prompt.last().copied();
     let decoded = decode_all(vocabulary, previous, &tokens).map_err(|error| error.to_string())?;
     println!("{}{}\n", request.prompt, String::from_utf8_lossy(&decoded));
@@ -824,5 +861,75 @@ fn windowed(
         return Err(format!("the run took {staged_steps} steps, the native pass {steps}"));
     }
     println!("The same tokens as the native pass, rolled the same way, in as many steps.");
+    let size = journal.size();
+    println!(
+        "The journal: {} entries, {} arguments, {} values in {} bytes, {} bytes a step.",
+        size.entries,
+        size.arguments,
+        size.values,
+        size.value_bits.div_ceil(8),
+        size.value_bits.div_ceil(8) / staged_steps.max(1)
+    );
+    if request.journal {
+        check_window_journal(journal, library, &model, table)?;
+    }
     std::io::stdout().flush().map_err(|error| error.to_string())
+}
+
+/// Rebuilds from the journal of a run in a window its last step, after
+/// the last roll, and every application the run reduced, reduces each
+/// alone and checks it reaches its recorded result.
+fn check_window_journal(
+    mut journal: Journal,
+    library: &Library,
+    model: &HeldModel,
+    table: Option<&HeldSamplingTable>,
+) -> Result<(), String> {
+    let mut held = HeldTable::new();
+    held.built(model, |weights: &Rc<ModelWeights>, store: &mut TermStore| {
+        Ok::<_, Infallible>(LlamaModel::term(weights, store).term())
+    });
+    if let Some(table) = table {
+        held.sampling(table, DEFAULT_NODE_LIMIT);
+    }
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    let is_step = |journal: &Journal, entry: EntryIndex| {
+        journal.component(journal.entry(entry).component).name == Step::NAME
+    };
+    let last = (0..journal.len())
+        .rev()
+        .map(EntryIndex::new)
+        .find(|&entry| is_step(&journal, entry))
+        .ok_or("the run took no step")?;
+    let started = Instant::now();
+    let checked = unpacker
+        .check(&mut journal, library, &held, last, Fuel::UNLIMITED)
+        .map_err(|error| format!("entry {}: {error}", last.index()))?;
+    let Checked::Agrees(cost) = checked else {
+        return Err("the last step ran out of unlimited fuel".to_owned());
+    };
+    println!(
+        "The last step, entry {}, rebuilt from the journal and reduced alone as its term, \
+         reaches its recorded result in {} beta-steps ({:.1} s).",
+        last.index(),
+        cost.beta_steps,
+        started.elapsed().as_secs_f64()
+    );
+    let (mut reduced, mut alone) = (0, 0_u64);
+    for index in 0..journal.len() {
+        let entry = EntryIndex::new(index);
+        if journal.entry(entry).cost_in_run.is_none() {
+            continue;
+        }
+        let checked = unpacker
+            .check(&mut journal, library, &held, entry, Fuel::UNLIMITED)
+            .map_err(|error| format!("entry {index}: {error}"))?;
+        let Checked::Agrees(cost) = checked else {
+            return Err(format!("entry {index} ran out of unlimited fuel"));
+        };
+        reduced += 1;
+        alone += cost.beta_steps;
+    }
+    println!("So do the {reduced} applications the run reduced, in {alone} beta-steps alone.");
+    Ok(())
 }

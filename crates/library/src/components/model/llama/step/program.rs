@@ -75,7 +75,7 @@ const PROGRAM: &str = "λmodel vocabulary count end size begin space input.
           (token_decode vocabulary (run nil)))
         (λfirst rest. token_decode vocabulary
           (run (token_encode vocabulary (cons space bytes))))))
-    (λtokens. model_llama_window model (model_llama_empty model) count end size
+    (λtokens. model_llama_window model count end size
       (cons begin tokens)))
   (blc_to_bytes input)";
 
@@ -85,7 +85,7 @@ const PROGRAM: &str = "λmodel vocabulary count end size begin space input.
 ///
 /// ```text
 /// λinput. blc_from_bytes (token_decode vocabulary
-///     (model_llama_window model (model_llama_empty model) count end (pair width keep)
+///     (model_llama_window model count end (pair width keep)
 ///         (cons begin (token_encode vocabulary (cons ' ' (blc_to_bytes input))))))
 /// ```
 ///

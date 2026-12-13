@@ -1,19 +1,24 @@
-//! A whole step of the model as one component, its state a value, and the
-//! model's loops; and the model made a program that reads its prompt and
-//! writes its continuation as bytes, in the convention of binary lambda
-//! calculus.
+//! A whole step of the model as one component, its cache a log of what
+//! every position added, and the model's loops in a rolling window; and
+//! the model made a program that reads its prompt and writes its
+//! continuation as bytes, in the convention of binary lambda calculus.
 //!
 //! [`ModelForward`](super::ModelForward) keeps its cache natively and
 //! applies the components of a position one by one. [`Step`] is the same
-//! position as a single component, `model_llama_step model state token`,
-//! whose term composes the components' terms and whose state is a term
-//! too: the position computed next and, for every block and every
-//! key-value head, the keys and the values kept. Its native definition
-//! applies the components through its evaluator on the state it is
-//! passed, so that a staged run can compute the step natively, reduce it
-//! as its term, or descend into it. With [`LlamaGeneration`] the model is
-//! one of the loops of [`generate`],
-//! and [`program`] makes the loop in a rolling window a closed term.
+//! position as a single component, `model_llama_step model log token`,
+//! whose term composes the components' terms and whose cache is a term
+//! too: the log of the positions before, an entry a position, the key
+//! and the value of every key-value head of every block, the earliest
+//! first. The step gives the entry of its own position and the scores, so
+//! that a loop adds one entry a step to the log, a [`Kept`] list, and a
+//! journal of a staged run holds what a step adds and never the whole
+//! cache. Its native definition applies the components through its
+//! evaluator on the log it is passed, so that a staged run can compute
+//! the step natively, reduce it as its term, or descend into it. With
+//! [`LlamaGeneration`] the model is a [`WindowedGeneration`] and a
+//! [`SampledGeneration`] of [`generate`], whose loops choose the first
+//! greatest score or draw from the scores with the library's sampler; and
+//! [`program`] makes the first a closed term.
 
 mod checks;
 mod program;
@@ -24,17 +29,20 @@ use std::rc::Rc;
 
 use lambda_term::{TermId, TermStore};
 
-use super::components::Slice;
-use super::components::{Append, Apply, Attend, Choose, Embed, Gated, Normalise, Residual, Rotate};
+use super::components::{
+    Append, Apply, Attend, Choose, Embed, Gated, Normalise, Residual, Rotate, Sample, SamplingTerm,
+    Slice,
+};
 use super::types::{EmbeddingRows, FractionNumeral, Gates, PlacesNumeral, Powers, RescaledRows};
 use super::weights::{HeldLayer, ModelWeights};
 use crate::TokenId;
-use crate::components::control::generate::{self, Generation, WindowedGeneration};
+use crate::components::control::generate::{self, SampledGeneration, WindowedGeneration};
+use crate::components::control::sample::{self, SamplingTable};
 use crate::encoding::Encoding;
 use crate::encoding::list::write_list_of_terms;
 use crate::encoding::scott::Constructors;
 use crate::evaluation::{
-    Built, Component, Evaluator, Held, HeldName, HeldTerm, Kept, Native, Passed, SharedValue,
+    Built, Component, Evaluator, Held, HeldName, HeldTerm, Kept, Log, Native, Passed, SharedValue,
     TermCell, native,
 };
 use crate::number::{Integer, Natural};
@@ -44,7 +52,7 @@ use crate::typed::{
     Church, Function, List, NativeFunction, Pair, Signature, Signed, TermType, Token, Typed,
 };
 
-pub(super) use self::checks::{generations, models, steps, windows};
+pub(super) use self::checks::{draws, steps, windows};
 pub use self::program::{ProgramError, ProgramOptions, program};
 
 /// The weights of a model as one term, a record of sixteen fields:
@@ -65,16 +73,16 @@ impl TermType for LlamaModel {
 /// The weights held under a name, with their term built once.
 pub type HeldModel = HeldTerm<Rc<ModelWeights>, LlamaModel>;
 
-/// What one key-value head of one block has kept: its keys, turned by
-/// their positions' angles, and its values, a row a position.
-pub type HeadState = Pair<List<List<Signed>>, List<List<Signed>>>;
+/// What a step adds at one key-value head of one block: the key, turned
+/// by its position's angles, and the value, rows of the head's width.
+pub type HeadEntry = Pair<List<Signed>, List<Signed>>;
 
-/// The state of a model between steps: the position computed next, and
-/// what every key-value head of every block has kept.
-pub type LlamaState = Pair<Binary, List<List<HeadState>>>;
+/// What a step adds to the model's log at its position: for every block,
+/// the key and the value of every key-value head.
+pub type LlamaEntry = List<List<HeadEntry>>;
 
-/// The value of a [`LlamaState`].
-pub type StateValue = <LlamaState as TermType>::Value;
+/// The value of a [`LlamaEntry`].
+pub type EntryValue = <LlamaEntry as TermType>::Value;
 
 /// The record of the weights: one constructor of sixteen fields.
 const MODEL: Constructors<'static> = Constructors::new(&[16]);
@@ -143,63 +151,58 @@ impl LlamaModel {
     }
 }
 
-/// The state of `weights` before the first position, as
-/// `model_llama_empty` makes it: nothing kept.
-#[must_use]
-pub fn empty_state(weights: &ModelWeights) -> StateValue {
-    let shape = weights.shape();
-    let heads = vec![(Vec::new(), Vec::new()); shape.key_value_heads()];
-    (Natural::zero(), vec![heads; shape.layers()])
-}
-
-/// `model_llama_step model state token`: the state after `token` at the
-/// state's position, and the scores of every token for the position
-/// after, as [`ModelForward::step`](super::ModelForward::step) computes
-/// them with the cache the state holds.
+/// `model_llama_step model log token`: the entry of `token` at the
+/// position after those `log` holds, the key and the value of every
+/// key-value head of every block, and the scores of every token for the
+/// position after, as [`ModelForward::step`](super::ModelForward::step)
+/// computes them with the cache the log holds.
 ///
 /// The native definition applies the components through its evaluator as
 /// [`ModelForward`](super::ModelForward) does, every list of keys and of
 /// values [`Kept`] under the name `ModelForward` gives it (`layer 3 head 1
-/// keys`). A list a window has rolled is cut back under that name, which a
-/// journal follows.
+/// keys`), made of the log's entries and the position's. After a window
+/// rolls, the lists begin again under those names, which a journal
+/// follows.
 ///
 /// # Panics
 ///
 /// The native definition panics if the position is past the context, whose
-/// angles the term holds and past which the term does not end, or if the
-/// state does not keep a list for every key-value head of every block.
+/// angles the term holds and past which the term does not end, or if an
+/// entry of the log lacks a key and a value for a key-value head of a
+/// block.
 pub struct Step;
 
 impl Component for Step {
     const NAME: &'static str = "model_llama_step";
-    type Arguments = (Built<Rc<ModelWeights>, LlamaModel>, LlamaState, Token);
-    type Result = Pair<LlamaState, List<Signed>>;
+    type Arguments = (Built<Rc<ModelWeights>, LlamaModel>, Log<LlamaEntry>, Token);
+    type Result = Pair<LlamaEntry, List<Signed>>;
 
     fn native<E: Evaluator>(
         evaluator: &mut E,
-        (model, state, token): Passed<'_, Self>,
-    ) -> Result<(StateValue, Vec<Integer>), E::Error> {
-        stepped(evaluator, model.value(), state, *token)
+        (model, log, token): Passed<'_, Self>,
+    ) -> Result<(EntryValue, Vec<Integer>), E::Error> {
+        stepped(evaluator, model.value(), log.entries(), *token)
     }
 }
 
-/// The step of `weights` from `state` with `token`, through `evaluator`.
+/// The step of `weights` after the positions of `log` with `token`,
+/// through `evaluator`.
 pub(super) fn stepped<E: Evaluator>(
     evaluator: &mut E,
     weights: &ModelWeights,
-    (position, caches): &StateValue,
+    log: &[EntryValue],
     token: TokenId,
-) -> Result<(StateValue, Vec<Integer>), E::Error> {
+) -> Result<(EntryValue, Vec<Integer>), E::Error> {
     let (shape, widths) = (weights.shape(), weights.widths());
     let context = shape.context();
-    let at = usize::try_from(position)
-        .ok()
-        .filter(|&at| at < context)
-        .unwrap_or_else(|| panic!("a position inside the context of {context}"));
+    let at = log.len();
+    assert!(at < context, "a position inside the context of {context}");
+    let (layers, key_value_heads) = (shape.layers(), shape.key_value_heads());
     assert!(
-        caches.len() == shape.layers()
-            && caches.iter().all(|heads| heads.len() == shape.key_value_heads()),
-        "a list of keys and of values for every key-value head of every block"
+        log.iter().all(|entry| {
+            entry.len() == layers && entry.iter().all(|heads| heads.len() == key_value_heads)
+        }),
+        "a key and a value for every key-value head of every block"
     );
     let head_width = shape.head_width();
     let angles = weights.rotary_row(at);
@@ -212,8 +215,8 @@ pub(super) fn stepped<E: Evaluator>(
     let mut stream = evaluator.apply::<Embed>((weights.embedding_table(), &token))?;
     let width = head_width as u64;
     let start = |head: usize| (head * head_width) as u64;
-    let mut kept_after = Vec::with_capacity(caches.len());
-    for (index, (layer, cache)) in weights.layers().iter().zip(caches).enumerate() {
+    let mut entry = Vec::with_capacity(layers);
+    for (index, layer) in weights.layers().iter().enumerate() {
         let normalised =
             evaluator.apply::<Normalise>((epsilon, &norm_reciprocal, &normalisation, &stream))?;
         let query = evaluator.apply::<Apply>((&layer.query, &normalised))?;
@@ -226,14 +229,20 @@ pub(super) fn stepped<E: Evaluator>(
         let key = SharedValue::new(&key, &key_cell);
         let value = SharedValue::new(&value, &value_cell);
         let query = SharedValue::new(&query, &query_cell);
-        let mut heads = Vec::with_capacity(cache.len());
-        for (head, (keys, values)) in cache.iter().enumerate() {
+        let mut heads = Vec::with_capacity(key_value_heads);
+        let mut added = Vec::with_capacity(key_value_heads);
+        for head in 0..key_value_heads {
             let named = |what: &str| HeldName::new(format!("layer {index} head {head} {what}"));
-            let mut keys = Kept::with_entries(named("keys"), keys.clone());
-            let mut values = Kept::with_entries(named("values"), values.clone());
-            keys.push(evaluator.apply::<Slice>((&start(head), &width, key))?);
-            values.push(evaluator.apply::<Slice>((&start(head), &width, value))?);
+            let keys = log.iter().map(|entry| entry[index][head].0.clone()).collect();
+            let values = log.iter().map(|entry| entry[index][head].1.clone()).collect();
+            let mut keys = Kept::with_entries(named("keys"), keys);
+            let mut values = Kept::with_entries(named("values"), values);
+            let head_key = evaluator.apply::<Slice>((&start(head), &width, key))?;
+            let head_value = evaluator.apply::<Slice>((&start(head), &width, value))?;
+            keys.push(head_key.clone());
+            values.push(head_value.clone());
             heads.push((keys, values));
+            added.push((head_key, head_value));
         }
         let mut received = Vec::with_capacity(shape.heads());
         for index in 0..shape.heads() {
@@ -264,96 +273,119 @@ pub(super) fn stepped<E: Evaluator>(
         let hidden = evaluator.apply::<Gated>((weights.gates(), &hidden_places, &gate, &up))?;
         let down = evaluator.apply::<Apply>((&layer.down, &hidden))?;
         stream = evaluator.apply::<Residual>((&stream, &down))?;
-        kept_after.push(
-            heads
-                .into_iter()
-                .map(|(keys, values)| (keys.entries().to_vec(), values.entries().to_vec()))
-                .collect(),
-        );
+        entry.push(added);
     }
     let normalised =
         evaluator.apply::<Normalise>((epsilon, &norm_reciprocal, &normalisation, &stream))?;
     let scores = evaluator.apply::<Apply>((weights.classifier(), &normalised))?;
-    Ok(((position.successor(), kept_after), scores))
+    Ok((entry, scores))
 }
 
-/// The model as the loops of
-/// [`generate`] run it: the weights
-/// held, the [`Step`], and the [`Choose`] of the first greatest score;
-/// `model_llama_generate` and `model_llama_window` are its loops.
+/// The model as the loops of [`generate`] in a rolling window run it: the
+/// weights held, the [`Step`], and the [`Choose`] of the first greatest
+/// score or the [`Sample`] of the library's sampler with its table held;
+/// `model_llama_window` and `model_llama_drawn` are its loops.
 pub struct LlamaGeneration;
 
-impl Generation for LlamaGeneration {
-    const NAME: &'static str = "model_llama_generate";
+impl WindowedGeneration for LlamaGeneration {
+    const WINDOWED: &'static str = "model_llama_window";
     type Constants = Built<Rc<ModelWeights>, LlamaModel>;
-    type State = LlamaState;
+    type Entry = LlamaEntry;
     type Scores = List<Signed>;
     type Step = Step;
     type Choice = Choose;
 }
 
-impl WindowedGeneration for LlamaGeneration {
-    const WINDOWED: &'static str = "model_llama_window";
+impl SampledGeneration for LlamaGeneration {
+    const DRAWN: &'static str = "model_llama_drawn";
+    type Table = Built<SamplingTable, SamplingTerm>;
+    type Draw = Sample;
 }
 
-/// The meaning of `model_llama_step model state token`: the step natively.
+/// The meaning of `model_llama_step model log token`: the step natively.
 pub(super) fn natively(
     weights: &ModelWeights,
-    state: &StateValue,
+    log: &[EntryValue],
     token: TokenId,
-) -> (StateValue, Vec<Integer>) {
-    match stepped(&mut Native, weights, state, token) {
+) -> (EntryValue, Vec<Integer>) {
+    match stepped(&mut Native, weights, log, token) {
         Ok(stepped) => stepped,
         Err(never) => match never {},
     }
 }
 
-/// The step of a model as a native function.
-type NativeStep = NativeFunction<LlamaState, Function<Token, Pair<LlamaState, List<Signed>>>>;
+/// The step of a model as a native function of the log and the token.
+type NativeStep = NativeFunction<List<LlamaEntry>, Function<Token, Pair<LlamaEntry, List<Signed>>>>;
 
-/// The choice of a model as a native function.
-type NativeChoice = NativeFunction<List<Signed>, Token>;
-
-/// The step and the choice of `weights` as native functions, for the
-/// meaning of the loops.
-fn native_model(weights: Rc<ModelWeights>) -> (NativeStep, NativeChoice) {
-    let step: NativeStep = Rc::new(move |state: StateValue| {
+/// The step of `weights` as a native function, for the meanings of the
+/// loops.
+fn native_step(weights: Rc<ModelWeights>) -> NativeStep {
+    Rc::new(move |log: Vec<EntryValue>| {
         let weights = Rc::clone(&weights);
-        let after: NativeFunction<Token, Pair<LlamaState, List<Signed>>> =
-            Rc::new(move |token: TokenId| Ok(natively(&weights, &state, token)));
+        let after: NativeFunction<Token, Pair<LlamaEntry, List<Signed>>> =
+            Rc::new(move |token: TokenId| Ok(natively(&weights, &log, token)));
         Ok(after)
-    });
-    let choose: NativeChoice = Rc::new(|scores: Vec<Integer>| Ok(native::<Choose>((&scores,))));
-    (step, choose)
+    })
 }
 
-/// The meaning of `model_llama_generate model count end state token`.
-pub(super) fn generated(
-    weights: Rc<ModelWeights>,
-    count: Natural,
-    end: Option<TokenId>,
-    state: StateValue,
-    token: TokenId,
-) -> Result<Vec<TokenId>, ReferenceOverflow> {
-    let (step, choose) = native_model(weights);
-    generate::generated::<LlamaState, List<Signed>>((), step, choose, count, end, state, token)
-}
-
-/// The meaning of `model_llama_window model empty count end size prompt`.
+/// The meaning of `model_llama_window model count end size prompt`.
 pub(super) fn windowed(
     weights: Rc<ModelWeights>,
-    empty: StateValue,
     count: Natural,
     end: Option<TokenId>,
     size: (Natural, Natural),
     prompt: Vec<TokenId>,
 ) -> Result<Vec<TokenId>, ReferenceOverflow> {
-    let (step, choose) = native_model(weights);
-    generate::generated_window::<LlamaState, List<Signed>>(
+    let choose: NativeFunction<List<Signed>, Token> =
+        Rc::new(|scores: Vec<Integer>| Ok(native::<Choose>((&scores,))));
+    let step = native_step(weights);
+    generate::generated_window::<LlamaEntry, List<Signed>>(
         (),
         step,
         choose,
-        empty,
+        count,
+        end,
+        size,
+        prompt,
+    )
+}
+
+/// The value of a [`SamplingTerm`]: its length and its trie.
+type SamplingValue = <SamplingTerm as TermType>::Value;
+
+/// The meaning of `model_llama_drawn model table seed count end size
+/// prompt`.
+///
+/// # Panics
+///
+/// Panics if a draw gives an index past the tokens, which a draw among
+/// the scores never does.
+pub(super) fn drawn(
+    weights: Rc<ModelWeights>,
+    table: SamplingValue,
+    seed: Natural,
+    count: Natural,
+    end: Option<TokenId>,
+    size: (Natural, Natural),
+    prompt: Vec<TokenId>,
+) -> Result<Vec<TokenId>, ReferenceOverflow> {
+    let draw: NativeFunction<List<Signed>, Function<Binary, Pair<Token, Binary>>> =
+        Rc::new(move |logits: Vec<Integer>| {
+            let table = table.clone();
+            let from: NativeFunction<Binary, Pair<Token, Binary>> =
+                Rc::new(move |generator: Natural| {
+                    let (index, after) = sample::drawn_by(&table, &logits, generator)?;
+                    let index = u32::try_from(&index).expect("a draw gives the index of a token");
+                    Ok((TokenId::new(index), after))
+                });
+            Ok(from)
+        });
+    let step = native_step(weights);
+    generate::drawn_window::<LlamaEntry, List<Signed>>(
+        (),
+        step,
+        draw,
+        seed,
         count,
         end,
         size,

@@ -15,8 +15,10 @@
 //! beside the rest of its state. [`generate`] has the loop of a language
 //! model, one term whose reduction is a whole run, and the component of a
 //! staged run that steps and chooses through its evaluator; and the same
-//! loop in a rolling window, which clears the model's state when its
-//! positions are taken and feeds its last tokens again.
+//! loop in a rolling window, which keeps the model's state as a log of
+//! what every position added, clears it when the positions are taken and
+//! feeds its last tokens again, and draws its tokens with a generator
+//! that goes on across the rolls if it is given one.
 //!
 //! The imperative language shows that the library is Turing-complete in
 //! the way a programmer would: any program of structured commands and

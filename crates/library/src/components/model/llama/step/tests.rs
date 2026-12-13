@@ -1,17 +1,19 @@
-//! The step against the forward pass, the loop in a staged run, and the
+//! The step against the forward pass, the loops in a staged run, a seed
+//! that draws the same tokens natively and as terms across rolls, and the
 //! model as a program against the loop run natively.
 
 use std::rc::Rc;
 
 use lambda_reduce::Fuel;
 
+use super::super::components::Sample;
 use super::super::{ModelForward, ModelWeights};
-use super::checks::{GROUPED, SINGLE, model};
+use super::checks::{GROUPED, SINGLE, model, table};
 use super::{
-    LlamaGeneration, LlamaModel, ProgramError, ProgramOptions, empty_state, natively, program,
-    windowed,
+    EntryValue, LlamaGeneration, LlamaModel, ProgramError, ProgramOptions, drawn, natively,
+    program, windowed,
 };
-use crate::components::control::generate::GenerateWindow;
+use crate::components::control::generate::{GenerateWindow, GenerateWindowDrawn};
 use crate::components::text::blc::BlcStream;
 use crate::components::text::token::{
     self, Entry, Rank, Shortcut, Start, Vocabulary, specification,
@@ -27,20 +29,22 @@ use crate::{StandardLibrary, TokenId};
 const FUEL: Fuel = Fuel::steps(4_000_000_000);
 
 #[test]
-fn the_native_step_is_the_forward_pass_with_its_cache_held_as_a_value() {
+fn the_native_step_is_the_forward_pass_with_its_cache_held_as_a_log() {
     let weights = model(GROUPED, 11);
     let mut forward = ModelForward::new(&weights);
-    let mut state = empty_state(&weights);
+    let mut log: Vec<EntryValue> = Vec::new();
     for token in [3, 7, 0, 11, 2] {
         let token = TokenId::new(token);
         let scores = forward.step(token).expect("a position inside the context");
-        let (next, stepped) = natively(&weights, &state, token);
+        let (entry, stepped) = natively(&weights, &log, token);
         assert_eq!(stepped, scores, "{token:?}");
-        state = next;
-        assert_eq!(state.0, Natural::from(forward.position() as u64));
-        for (layer, heads) in state.1.iter().enumerate() {
-            for (head, (keys, values)) in heads.iter().enumerate() {
+        log.push(entry);
+        assert_eq!(log.len(), forward.position());
+        for (layer, heads) in log[0].iter().enumerate() {
+            for head in 0..heads.len() {
                 let cache = forward.cache(layer, head);
+                let keys: Vec<_> = log.iter().map(|entry| entry[layer][head].0.clone()).collect();
+                let values: Vec<_> = log.iter().map(|entry| entry[layer][head].1.clone()).collect();
                 assert_eq!(keys.as_slice(), cache.keys.entries(), "{layer} {head}");
                 assert_eq!(values.as_slice(), cache.values.entries(), "{layer} {head}");
             }
@@ -52,8 +56,8 @@ fn the_native_step_is_the_forward_pass_with_its_cache_held_as_a_value() {
 #[should_panic(expected = "a position inside the context of 16")]
 fn a_step_past_the_context_is_refused() {
     let weights = model(SINGLE, 7);
-    let (_, caches) = empty_state(&weights);
-    let _ = natively(&weights, &(Natural::from(16_u64), caches), TokenId::new(0));
+    let (entry, _) = natively(&weights, &[], TokenId::new(0));
+    let _ = natively(&weights, &vec![entry; 16], TokenId::new(0));
 }
 
 #[test]
@@ -61,19 +65,11 @@ fn a_staged_loop_steps_natively_and_reduces_its_window_as_terms() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = Rc::new(model(SINGLE, 7));
     let held = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), library.store_mut());
-    let empty = empty_state(&weights);
     let (count, end) = (Natural::from(9_u64), None);
     let size = (Natural::from(4_u64), Natural::from(2_u64));
     let prompt: Vec<TokenId> = [1, 5, 9].map(TokenId::new).into();
-    let expected = windowed(
-        Rc::clone(&weights),
-        empty.clone(),
-        count.clone(),
-        end,
-        size.clone(),
-        prompt.clone(),
-    )
-    .expect("no overflow");
+    let expected = windowed(Rc::clone(&weights), count.clone(), end, size.clone(), prompt.clone())
+        .expect("no overflow");
     assert_eq!(expected.len(), 9);
     let stages = [
         (Stage::Descend, Stage::Native),
@@ -89,9 +85,67 @@ fn a_staged_loop_steps_natively_and_reduces_its_window_as_terms() {
         };
         let mut staged = Staged::new(&mut library, policy, FUEL);
         let tokens = staged
-            .apply::<GenerateWindow<LlamaGeneration>>((&held, &empty, &count, &end, &size, &prompt))
+            .apply::<GenerateWindow<LlamaGeneration>>((&held, &count, &end, &size, &prompt))
             .unwrap_or_else(|error| panic!("{whole:?} {step:?}: {error}"));
         assert_eq!(tokens, expected, "{whole:?} {step:?}");
+    }
+}
+
+#[test]
+fn a_seed_draws_the_same_tokens_natively_and_as_terms_across_rolls() {
+    // Three tokens of prompt and nine put out in four positions that keep
+    // two: the window rolls four times, and the generator goes on.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = Rc::new(model(SINGLE, 7));
+    let held = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), library.store_mut());
+    let sampling = table();
+    let specified = sampling.term(library.store_mut(), DEFAULT_NODE_LIMIT).expect("a table");
+    let meaning = specified.reference().expect("a table's meaning").clone();
+    let name = HeldName::new("sampling");
+    let held_table = Sample::hold(name, sampling, library.store_mut(), DEFAULT_NODE_LIMIT)
+        .expect("a table within the limit");
+    let (count, end) = (Natural::from(9_u64), None);
+    let size = (Natural::from(4_u64), Natural::from(2_u64));
+    let prompt: Vec<TokenId> = [1, 5, 9].map(TokenId::new).into();
+    let from = |seed: u64| {
+        let (count, size, prompt) = (count.clone(), size.clone(), prompt.clone());
+        drawn(Rc::clone(&weights), meaning.clone(), Natural::from(seed), count, end, size, prompt)
+            .expect("no overflow")
+    };
+    let expected = from(2_026);
+    assert_eq!(expected.len(), 9);
+    let chosen = windowed(Rc::clone(&weights), count.clone(), end, size.clone(), prompt.clone())
+        .expect("no overflow");
+    assert_ne!(expected, chosen, "the draws are spread");
+    assert_ne!(expected, from(7), "another seed draws other tokens");
+    let seed = Natural::from(2_026_u64);
+    let stages = [
+        (Stage::Native, Stage::Native, Stage::Native),
+        (Stage::Descend, Stage::Native, Stage::Compare),
+        (Stage::Descend, Stage::Compare, Stage::Native),
+        (Stage::Reduce, Stage::Native, Stage::Native),
+    ];
+    for (whole, step, draw) in stages {
+        let policy = move |component: &ComponentIdentity| match component.name {
+            "model_llama_drawn" => whole,
+            "model_llama_step" => step,
+            "sample_logits" => draw,
+            "generate_window_place" | "generate_window_next" => Stage::Reduce,
+            _ => Stage::Native,
+        };
+        let mut staged = Staged::new(&mut library, policy, FUEL);
+        let tokens = staged
+            .apply::<GenerateWindowDrawn<LlamaGeneration>>((
+                &held,
+                &held_table,
+                &seed,
+                &count,
+                &end,
+                &size,
+                &prompt,
+            ))
+            .unwrap_or_else(|error| panic!("{whole:?} {step:?} {draw:?}: {error}"));
+        assert_eq!(tokens, expected, "{whole:?} {step:?} {draw:?}");
     }
 }
 
@@ -131,8 +185,7 @@ fn generated_after(
     }
     let size = (Natural::from(options.width), Natural::from(options.keep));
     let count = Natural::from(options.count);
-    windowed(Rc::clone(weights), empty_state(weights), count, options.end, size, prompt)
-        .expect("no overflow")
+    windowed(Rc::clone(weights), count, options.end, size, prompt).expect("no overflow")
 }
 
 /// The bytes of those tokens, an empty input's without a leading space.

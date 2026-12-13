@@ -1,36 +1,45 @@
-//! The loop with a rolling window on a small made-up model, against a
+//! The loops with a rolling window on a small made-up model, against a
 //! plain specification, at the boundaries of the window: a window filled
 //! exactly, rolls that keep nothing and all but one token, a prompt longer
-//! than the window, and an end and a count that fall where the window is
-//! full. Every run is made at every stage, and descended into with its
-//! steps counted.
+//! than the window, an end and a count that fall where the window is
+//! full, and draws whose generator goes on across the rolls. Every run is
+//! made at every stage, and descended into with its steps counted.
 
 use std::collections::BTreeMap;
 
 use lambda_reduce::Fuel;
 
-use super::{GenerateWindow, Generation, WindowedGeneration, placed};
+use super::{GenerateWindow, GenerateWindowDrawn, SampledGeneration, WindowedGeneration, placed};
 use crate::components::text::token::TokenId;
 use crate::evaluation::{
-    Application, Component, ComponentIdentity, Constant, Evaluator, Held, HeldName, Observer,
+    Application, Component, ComponentIdentity, Constant, Evaluator, Held, HeldName, Log, Observer,
     Output, Passed, Stage, Staged,
 };
 use crate::number::Natural;
 use crate::typed::number::Binary;
-use crate::typed::{List, Pair, Token};
+use crate::typed::{Pair, Token};
 use crate::{Library, StandardLibrary};
 
 /// The multiplier and the modulus of the model's hash.
 const HASH: (u64, u64) = (3, 13);
 
-/// The step of the model: the window's tokens, the latest first, are its
-/// state and its cache; its scores are a hash of them that tells their
-/// order and their number, which the choice takes for the next token.
-const STEP: &str = "λc state token. c (λm q. (λnext. pair next (binary_remainder \
-                    (fold (λt acc. binary_add t (binary_multiply acc m)) (binary_length next) next) \
-                    q)) (cons token state))";
+/// What the draw adds to the generator every time, and its modulus.
+const DRAW: (u64, u64) = (5, 13);
 
-/// The hash of the tokens fed since the state was last cleared, the
+/// The step of the model: its log is the tokens fed since it was last
+/// emptied, the earliest first, and its scores are a hash of them and the
+/// token that tells their order and their number, which the choice takes
+/// for the next token.
+const STEP: &str = "λc log token. c (λm q. (λfed. pair token (binary_remainder \
+                    (fold_left (λacc t. binary_add t (binary_multiply acc m)) (binary_length fed) fed) \
+                    q)) (append log (cons token nil)))";
+
+/// The draw: the scores plus the generator, and the generator after, both
+/// modulo the table's modulus.
+const DRAWN: &str = "λc scores generator. c (λa q. pair (binary_remainder (binary_add scores \
+                     generator) q) (binary_remainder (binary_add generator a) q))";
+
+/// The hash of the tokens fed since the log was last emptied, the
 /// earliest first: the next token.
 fn hash(fed: &[TokenId]) -> TokenId {
     let (multiplier, modulus) = HASH;
@@ -46,16 +55,15 @@ struct Step;
 
 impl Component for Step {
     const NAME: &'static str = "window_step";
-    type Arguments = (Constant<Pair<Binary, Binary>>, List<Token>, Token);
-    type Result = Pair<List<Token>, Binary>;
+    type Arguments = (Constant<Pair<Binary, Binary>>, Log<Token>, Token);
+    type Result = Pair<Token, Binary>;
 
     fn native<E: Evaluator>(
         _: &mut E,
-        (_, state, token): Passed<'_, Self>,
-    ) -> Result<(Vec<TokenId>, Natural), E::Error> {
-        let next: Vec<TokenId> = std::iter::once(*token).chain(state.iter().copied()).collect();
-        let earliest_first: Vec<TokenId> = next.iter().rev().copied().collect();
-        Ok((next, Natural::from(u64::from(hash(&earliest_first).get()))))
+        (_, log, token): Passed<'_, Self>,
+    ) -> Result<(TokenId, Natural), E::Error> {
+        let fed: Vec<TokenId> = log.entries().iter().copied().chain([*token]).collect();
+        Ok((*token, Natural::from(u64::from(hash(&fed).get()))))
     }
 }
 
@@ -72,35 +80,59 @@ impl Component for Choice {
     }
 }
 
+/// The draw as a component.
+struct Draw;
+
+/// `value` as a `u64`, which every number of these runs is.
+fn small(value: &Natural) -> u64 {
+    u64::try_from(value).expect("a small number")
+}
+
+impl Component for Draw {
+    const NAME: &'static str = "window_draw";
+    type Arguments = (Constant<Pair<Binary, Binary>>, Binary, Binary);
+    type Result = Pair<Binary, Binary>;
+
+    fn native<E: Evaluator>(
+        _: &mut E,
+        (table, scores, generator): Passed<'_, Self>,
+    ) -> Result<(Natural, Natural), E::Error> {
+        let (step, modulus) = table.value();
+        let (step, modulus, generator) = (small(step), small(modulus), small(generator));
+        let drawn = (small(scores) + generator) % modulus;
+        Ok((Natural::from(drawn), Natural::from((generator + step) % modulus)))
+    }
+}
+
 /// The model.
 struct Model;
 
-impl Generation for Model {
-    const NAME: &'static str = "window_generate_tokens";
+impl WindowedGeneration for Model {
+    const WINDOWED: &'static str = "window_generate";
     type Constants = Constant<Pair<Binary, Binary>>;
-    type State = List<Token>;
+    type Entry = Token;
     type Scores = Binary;
     type Step = Step;
     type Choice = Choice;
 }
 
-impl WindowedGeneration for Model {
-    const WINDOWED: &'static str = "window_generate";
+impl SampledGeneration for Model {
+    const DRAWN: &'static str = "window_drawn";
+    type Table = Constant<Pair<Binary, Binary>>;
+    type Draw = Draw;
 }
 
-/// The standard library with the model's step, choice and loops.
+/// The standard library with the model's step, choice, draw and loops.
 fn library() -> Library {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     for (name, source) in [
         ("window_step", STEP),
         ("window_choose", "λscores. scores"),
+        ("window_draw", DRAWN),
+        ("window_generate", "λc. generate_window force_binary (window_step c) window_choose"),
         (
-            "window_generate_tokens",
-            "λc. generate_tokens (force_list force_binary) (window_step c) window_choose",
-        ),
-        (
-            "window_generate",
-            "λc. generate_window (force_list force_binary) (window_step c) window_choose",
+            "window_drawn",
+            "λc t. generate_window_drawn force_binary (window_step c) (window_draw t)",
         ),
     ] {
         library.define(name, source).expect("a new name");
@@ -142,8 +174,10 @@ fn run(prompt: &[u32], count: u64, end: Option<u32>, width: u64, keep: u64) -> R
 }
 
 /// The plain specification: the positions of the model, the tokens fed at
-/// them, and a roll whenever a token finds every position taken.
-fn specification(run: &Run) -> Specified {
+/// them, and a roll whenever a token finds every position taken; each
+/// token the scores, or with a seed drawn from them and a generator that
+/// begins at the seed and goes on across the rolls.
+fn specification(run: &Run, seed: Option<u64>) -> Specified {
     let width = usize::try_from(run.width).unwrap();
     let keep = usize::try_from(run.keep).unwrap();
     let mut fed: Vec<TokenId> = Vec::new();
@@ -158,6 +192,16 @@ fn specification(run: &Run) -> Specified {
         steps += 1;
         hash(&fed)
     };
+    let mut generator = seed.unwrap_or(0);
+    let mut pick = |scores: TokenId| {
+        if seed.is_none() {
+            return scores;
+        }
+        let (step, modulus) = DRAW;
+        let drawn = (u64::from(scores.get()) + generator) % modulus;
+        generator = (generator + step) % modulus;
+        TokenId::new(u32::try_from(drawn).expect("below the modulus"))
+    };
     let mut tokens = Vec::new();
     if let Some((&last, earlier)) = run.prompt.split_last() {
         if run.count > 0 {
@@ -166,7 +210,7 @@ fn specification(run: &Run) -> Specified {
             }
             let mut token = last;
             while (tokens.len() as u64) < run.count {
-                let chosen = feed(token);
+                let chosen = pick(feed(token));
                 if run.end == Some(chosen) {
                     break;
                 }
@@ -190,37 +234,93 @@ impl Observer for Counted {
     }
 }
 
-/// Makes `run` at every stage, the step, the choice and the bookkeeping
-/// compared where the loop is descended into, and checks the tokens are
-/// the specification's; then descends into it with every part computed
-/// natively and checks it took the specification's steps.
-fn check(run: &Run) -> Specified {
-    let expected = specification(run);
+/// What a loop is applied to: the run, the model's constants and the
+/// draw's, and a seed if the loop draws.
+struct Applied<'r> {
+    run: &'r Run,
+    hash: Held<(Natural, Natural)>,
+    table: Held<(Natural, Natural)>,
+    seed: Option<Natural>,
+    count: Natural,
+    size: (Natural, Natural),
+}
+
+impl<'r> Applied<'r> {
+    /// `run`, drawn from `seed` if there is one.
+    fn new(run: &'r Run, seed: Option<u64>) -> Self {
+        let pair = |(a, b): (u64, u64)| (Natural::from(a), Natural::from(b));
+        Self {
+            run,
+            hash: Held::new(HeldName::new("hash"), pair(HASH)),
+            table: Held::new(HeldName::new("draw"), pair(DRAW)),
+            seed: seed.map(Natural::from),
+            count: Natural::from(run.count),
+            size: pair((run.width, run.keep)),
+        }
+    }
+
+    /// The name of the loop.
+    fn name(&self) -> &'static str {
+        if self.seed.is_some() { Model::DRAWN } else { Model::WINDOWED }
+    }
+
+    /// The tokens the loop puts out through `evaluator`.
+    fn apply<E: Evaluator>(&self, evaluator: &mut E) -> Result<Vec<TokenId>, E::Error> {
+        let (end, prompt) = (&self.run.end, &self.run.prompt);
+        match &self.seed {
+            None => evaluator.apply::<GenerateWindow<Model>>((
+                &self.hash,
+                &self.count,
+                end,
+                &self.size,
+                prompt,
+            )),
+            Some(seed) => evaluator.apply::<GenerateWindowDrawn<Model>>((
+                &self.hash,
+                &self.table,
+                seed,
+                &self.count,
+                end,
+                &self.size,
+                prompt,
+            )),
+        }
+    }
+}
+
+/// Makes `run` at every stage, the step, the choice or the draw and the
+/// bookkeeping compared where the loop is descended into, and checks the
+/// tokens are the specification's; then descends into it with every part
+/// computed natively and checks it took the specification's steps.
+fn checked(run: &Run, seed: Option<u64>) -> Specified {
+    let expected = specification(run, seed);
     let mut library = library();
-    let hash = Held::new(HeldName::new("hash"), (Natural::from(HASH.0), Natural::from(HASH.1)));
-    let (count, size) =
-        (Natural::from(run.count), (Natural::from(run.width), Natural::from(run.keep)));
-    let empty: Vec<TokenId> = Vec::new();
-    let arguments = (&hash, &empty, &count, &run.end, &size, &run.prompt);
+    let applied = Applied::new(run, seed);
+    let name = applied.name();
     for stage in [Stage::Native, Stage::Reduce, Stage::Compare, Stage::Descend] {
         let policy = move |component: &ComponentIdentity| {
-            if component.name == Model::WINDOWED { stage } else { Stage::Compare }
+            if component.name == name { stage } else { Stage::Compare }
         };
         let mut staged = Staged::new(&mut library, policy, Fuel::DEFAULT);
-        let tokens = staged
-            .apply::<GenerateWindow<Model>>(arguments)
-            .unwrap_or_else(|error| panic!("{stage:?}, {run:?}: {error}"));
-        assert_eq!(tokens, expected.tokens, "{stage:?}: {run:?}");
+        let tokens = applied
+            .apply(&mut staged)
+            .unwrap_or_else(|error| panic!("{stage:?}, {run:?}, {seed:?}: {error}"));
+        assert_eq!(tokens, expected.tokens, "{stage:?}: {run:?}, {seed:?}");
     }
-    let policy = |component: &ComponentIdentity| {
-        if component.name == Model::WINDOWED { Stage::Descend } else { Stage::Native }
+    let policy = move |component: &ComponentIdentity| {
+        if component.name == name { Stage::Descend } else { Stage::Native }
     };
     let mut staged = Staged::with_observer(&mut library, policy, Counted::default(), Fuel::DEFAULT);
-    let tokens = staged.apply::<GenerateWindow<Model>>(arguments).expect("generated");
-    assert_eq!(tokens, expected.tokens, "{run:?}");
+    let tokens = applied.apply(&mut staged).expect("generated");
+    assert_eq!(tokens, expected.tokens, "{run:?}, {seed:?}");
     let counted = staged.into_observer().0;
     assert_eq!(counted.get("window_step").copied().unwrap_or(0), expected.steps, "{run:?}");
     expected
+}
+
+/// [`checked`] with the choice.
+fn check(run: &Run) -> Specified {
+    checked(run, None)
 }
 
 #[test]
@@ -272,7 +372,7 @@ fn an_end_where_the_window_is_full_stops_the_run_before_it_rolls() {
     let (width, keep) = (5, 2);
     let mut checked = 0;
     for prompt in [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12], [0, 3, 6]] {
-        let unended = specification(&run(&prompt, 6, None, width, keep));
+        let unended = specification(&run(&prompt, 6, None, width, keep), None);
         let boundary = unended.tokens[2];
         if unended.tokens[..2].contains(&boundary) {
             continue;
@@ -327,4 +427,25 @@ fn a_full_window_rolls_to_its_last_tokens_and_one_with_room_takes_the_token() {
         placed(&nothing, &full, token(9)),
         (Some(vec![]), (Natural::from(3_u64), vec![token(9)]))
     );
+}
+
+#[test]
+fn a_draw_carries_its_generator_across_the_rolls() {
+    // Two seeds and the choice on a run that rolls at nearly every token:
+    // the specification's generator goes on across the rolls, and every
+    // stage of the loop agrees with it.
+    let rolling = run(&[1, 2, 3], 9, None, 4, 2);
+    let chosen = check(&rolling);
+    let [first, second] = [4, 9].map(|seed| checked(&rolling, Some(seed)));
+    assert!(first.rolls >= 3, "{first:?}");
+    assert_ne!(first.tokens, chosen.tokens);
+    assert_ne!(first.tokens, second.tokens);
+    // A roll that keeps nothing, and an end that falls after one.
+    checked(&run(&[5, 6], 10, None, 3, 0), Some(2));
+    let unended = specification(&run(&[5, 6], 10, None, 3, 0), Some(2));
+    let late = unended.tokens[4];
+    if !unended.tokens[..4].contains(&late) {
+        let ended = checked(&run(&[5, 6], 10, Some(late.get()), 3, 0), Some(2));
+        assert_eq!(ended.tokens, unended.tokens[..4]);
+    }
 }
