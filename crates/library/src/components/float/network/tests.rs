@@ -109,7 +109,9 @@ mod bitnet {
         let largest = x.iter().fold(0.0_f32, |largest, &entry| {
             if largest.is_nan() || entry.is_nan() { f32::NAN } else { largest.max(entry.abs()) }
         });
-        let held = if largest.is_nan() { largest } else { largest.max(floor) };
+        // A NaN floor, which no model has, makes the scale the NaN, as the
+        // family's maximum does; the host's max would pass it over.
+        let held = if largest.is_nan() || floor.is_nan() { f32::NAN } else { largest.max(floor) };
         let scale = 127.0 / held;
         let integers = x.iter().map(|&entry| i64::from((entry * scale).round_ties_even() as i8));
         (scale, integers.collect())
