@@ -111,19 +111,35 @@ impl Pipeline {
     #[must_use]
     pub fn encode(&self, text: &str) -> Vec<TokenId> {
         let mut tokens = Vec::new();
-        for piece in self.special.split(text) {
-            match piece {
-                Piece::Special(token) => tokens.push(token),
-                Piece::Text(range) => {
-                    let between = &text[range];
-                    for part in split(&self.split, between) {
-                        let bytes = between[part].as_bytes();
-                        tokens.extend(specification::encode(&self.vocabulary, bytes));
-                    }
+        for segment in self.segments(text) {
+            match segment {
+                Segment::Special(token) => tokens.push(token),
+                Segment::Piece(bytes) => {
+                    tokens.extend(specification::encode(&self.vocabulary, bytes));
                 }
             }
         }
         tokens
+    }
+
+    /// What `text` is cut into before anything is encoded: its special
+    /// tokens, and the pieces of the text between them.
+    pub(super) fn segments<'t>(&self, text: &'t str) -> Vec<Segment<'t>> {
+        let mut segments = Vec::new();
+        for piece in self.special.split(text) {
+            match piece {
+                Piece::Special(token) => segments.push(Segment::Special(token)),
+                Piece::Text(range) => {
+                    let between = &text[range];
+                    let pieces = split(&self.split, between);
+                    segments.extend(pieces.into_iter().map(|part| {
+                        let bytes = &between.as_bytes()[part];
+                        Segment::Piece(bytes)
+                    }));
+                }
+            }
+        }
+        segments
     }
 
     /// The bytes of `tokens`, one token's after another's.
@@ -134,6 +150,16 @@ impl Pipeline {
     pub fn decode(&self, tokens: &[TokenId]) -> Result<Vec<u8>, DecodeError> {
         specification::decode(&self.vocabulary, tokens)
     }
+}
+
+/// A part of a text before it is encoded: a special token, or a piece of
+/// the text between them, which is encoded on its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Segment<'t> {
+    /// A special token, found in the text.
+    Special(TokenId),
+    /// The bytes of a piece.
+    Piece(&'t [u8]),
 }
 
 /// The rank of every token: the position of the first merge that makes

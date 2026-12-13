@@ -1,6 +1,7 @@
 //! Tests of vocabularies, ranks, merges lists, the specification and the
 //! terms.
 
+mod component;
 mod encoding;
 mod file;
 mod listed;

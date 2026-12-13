@@ -168,3 +168,76 @@ proptest! {
         }
     }
 }
+
+mod staged {
+    use lambda_reduce::Fuel;
+    use lambda_term::NodeLimit;
+
+    use super::{id, parts};
+    use crate::StandardLibrary;
+    use crate::components::text::pipeline::Pipeline;
+    use crate::components::text::token::TooManyNodes;
+    use crate::cost::DEFAULT_NODE_LIMIT;
+    use crate::evaluation::{ComponentIdentity, HeldName, Native, Stage, Staged};
+
+    /// Enough for every text here.
+    const FUEL: Fuel = Fuel::steps(5_000_000);
+
+    const TEXTS: [&str; 5] =
+        ["in the end<|end|>", "", " the 2025 thin<|e", "<|end|><|end|>", "it's  in\n the"];
+
+    #[test]
+    fn a_staged_run_encodes_and_decodes_as_the_pipeline_does() {
+        let pipeline = Pipeline::new(parts()).expect("a tokenizer");
+        for stage in [Stage::Compare, Stage::Reduce, Stage::Native, Stage::Descend] {
+            let StandardLibrary { mut library, .. } = StandardLibrary::new();
+            let name = HeldName::new("the vocabulary");
+            let held = pipeline.hold(name, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
+            let policy = move |_: &ComponentIdentity| stage;
+            let mut staged = Staged::new(&mut library, policy, FUEL);
+            for text in TEXTS {
+                let tokens = pipeline.encode(text);
+                let encoded = pipeline.encode_with(&mut staged, &held, text);
+                assert_eq!(encoded, Ok(tokens.clone()), "{text:?} by {stage:?}");
+                let decoded = pipeline.decode_with(&mut staged, &held, &tokens);
+                assert_eq!(decoded, Ok(text.as_bytes().to_vec()), "{text:?} by {stage:?}");
+            }
+            // A number that is no token decodes to nothing, as the term does.
+            let decoded = pipeline.decode_with(&mut staged, &held, &[id(105), id(9_999), id(110)]);
+            assert_eq!(decoded, Ok(b"in".to_vec()), "by {stage:?}");
+        }
+    }
+
+    #[test]
+    fn the_native_evaluator_encodes_as_the_pipeline_does() {
+        let pipeline = Pipeline::new(parts()).expect("a tokenizer");
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let name = HeldName::new("the vocabulary");
+        let held = pipeline.hold(name, library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
+        for text in TEXTS {
+            assert_eq!(pipeline.encode_with(&mut Native, &held, text), Ok(pipeline.encode(text)));
+        }
+    }
+
+    #[test]
+    fn a_vocabulary_over_its_limit_is_not_held() {
+        let pipeline = Pipeline::new(parts()).expect("a tokenizer");
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let nodes = pipeline.vocabulary().term_nodes();
+        let before = library.store().len();
+        let limit = NodeLimit::nodes(nodes as u64 - 1);
+        let refused = pipeline.hold(HeldName::new("too large"), library.store_mut(), limit);
+        assert_eq!(refused.err(), Some(TooManyNodes { nodes, limit }));
+        assert_eq!(library.store().len(), before);
+    }
+
+    #[test]
+    #[should_panic(expected = "the vocabulary held as `another` is not the pipeline's")]
+    fn a_vocabulary_held_for_another_pipeline_is_a_mistake() {
+        let pipeline = Pipeline::new(parts()).expect("a tokenizer");
+        let other = Pipeline::new(parts()).expect("a tokenizer");
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let held = other.hold(HeldName::new("another"), library.store_mut(), DEFAULT_NODE_LIMIT);
+        let _ = pipeline.encode_with(&mut Native, &held.unwrap(), "in");
+    }
+}

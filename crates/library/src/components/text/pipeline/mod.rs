@@ -30,9 +30,18 @@
 //! assert_eq!(pipeline.decode(&tokens)?, b"in the end<|end|>");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! In a staged run, [`Pipeline::encode_with`] finds the special tokens and
+//! the pieces natively and encodes every piece by an application of the
+//! component [`Encode`](super::token::Encode), with the vocabulary that
+//! [`Pipeline::hold`] builds once in the run's store; the run's policy
+//! says whether each is reduced as a term, computed natively, or both and
+//! compared. The split is not yet a term, so a pipeline is not yet a
+//! component of its own.
 
 mod error;
 mod parts;
+mod staged;
 #[cfg(test)]
 mod tests;
 

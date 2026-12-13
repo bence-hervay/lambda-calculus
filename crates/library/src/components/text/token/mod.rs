@@ -112,8 +112,18 @@
 //! assert_eq!(evaluated, Ok(vec![TokenId::new(99), TokenId::new(256)]));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! # In a staged run
+//!
+//! [`Encode`] and [`Decode`] are `token_encode` and `token_decode` as
+//! [components](crate::evaluation::Component), whose applications a staged
+//! run reduces, computes natively or compares, each as its policy says.
+//! The vocabulary is a large constant passed by name: [`hold`] builds its
+//! term once, in the store of the run, and every application is handed
+//! that term as it is.
 
 mod checks;
+mod component;
 mod entry;
 mod error;
 pub mod file;
@@ -128,6 +138,7 @@ mod term;
 mod tests;
 mod vocabulary;
 
+pub use self::component::{Decode, Encode, HeldVocabulary, hold};
 pub use self::entry::Entry;
 pub use self::error::VocabularyError;
 pub use self::identity::TokenId;
