@@ -28,9 +28,9 @@ pub fn description() -> String {
          as NAME=VALUE, so that its normal form is the end store: `lambda reduce` arrives \
          at it, and `lambda program run` reads it back.\n\n\
          The components of the library the program is built of are spliced in wherever it \
-         uses them. With --linked, a definition that occurs more than once is written once \
-         instead, bound by a lambda around the term, as `lambda library show --linked` \
-         does.",
+         uses them. With --linked, a definition is written once instead, bound by a lambda \
+         around the term wherever that makes the term shorter, as `lambda library show \
+         --linked` does.",
     )
 }
 
@@ -62,7 +62,7 @@ pub struct Arguments {
     )]
     pub assignment: Assignment,
 
-    /// Bind the definitions it uses by lambdas around it instead of splicing them in
+    /// Bind the definitions it uses by lambdas around it, where that is shorter
     #[arg(long, help_heading = "Program")]
     pub linked: bool,
 
@@ -101,7 +101,8 @@ fn write<N: Arithmetic>(
         compile_with(program.program(), &mut library, options).map(Typed::term)
     };
     let term = compiled.map_err(|error| ProgramError::Execute(ExecuteError::Load(error)))?;
-    let term = if arguments.linked { library.link(term).term } else { term };
+    let term =
+        if arguments.linked { library.link_with(term, notation.link_options()).term } else { term };
     let store = library.store();
     // A term over its limit is refused before the file is touched.
     notation.check(store, term)?;

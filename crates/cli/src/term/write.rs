@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 
 use clap::Args;
+use lambda_library::LinkOptions;
 use lambda_syntax::blc::{self, BitLimit, EncodingTooLong};
 use lambda_syntax::{LambdaSymbol, TextLength, TextLimit, TextTooLong, de_bruijn, named};
 use lambda_term::{TermId, TermStore};
@@ -126,6 +127,13 @@ impl Notation {
     #[must_use]
     pub const fn format(&self) -> TermFormat {
         self.format
+    }
+
+    /// How a term is linked to be written in this notation: by the measure
+    /// of its format.
+    #[must_use]
+    pub const fn link_options(&self) -> LinkOptions {
+        LinkOptions { measure: self.format.link_measure() }
     }
 
     /// Refuses a term whose text or encoding is longer than the limit,

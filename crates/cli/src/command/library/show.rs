@@ -16,9 +16,11 @@ pub fn description() -> String {
         "Write one component of the standard library as a term, in any format.\n\n\
          A component that uses others has their terms spliced in wherever it mentions \
          them: it is what its name stands for in named text with --library. With \
-         --linked, a definition that occurs more than once is written once instead, \
-         bound by a lambda around the term: (λd. term) definition. The linked term has \
-         the same normal form and is often much shorter.",
+         --linked, a definition is written once instead, bound by a lambda around the \
+         term, (λd. term) definition, wherever that makes the term shorter: in nodes when \
+         it is written as text, and in bits in binary lambda calculus, whose linked \
+         encoding is never longer than the spliced one. The linked term has the same \
+         normal form.",
     )
 }
 
@@ -32,7 +34,7 @@ pub struct Arguments {
     #[arg(value_name = "NAME")]
     pub name: String,
 
-    /// Bind the definitions it uses by lambdas around it instead of splicing them in
+    /// Bind the definitions it uses by lambdas around it, where that is shorter
     #[arg(long)]
     pub linked: bool,
 
@@ -52,7 +54,7 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
     let notation = arguments.output.notation(&FreeVariables::default())?;
     let (mut library, term) = component(&arguments.name)?;
     let term = match arguments.linked {
-        true => library.link(term).term,
+        true => library.link_with(term, notation.link_options()).term,
         false => term,
     };
     let store = library.store();

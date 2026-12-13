@@ -27,8 +27,8 @@ pub fn description() -> String {
          of their tokens; with --decode, token_decode applied to it and the tokens in a file, \
          and its normal form is the list of their bytes: `lambda reduce` arrives at it. The \
          components of the library are spliced in where the term uses them; with --linked, a \
-         definition that occurs more than once is written once instead, bound by a lambda \
-         around the term, as `lambda library show --linked` does.",
+         definition is written once instead, bound by a lambda around the term wherever \
+         that makes the term shorter, as `lambda library show --linked` does.",
     )
 }
 
@@ -50,7 +50,7 @@ pub struct Arguments {
     #[arg(long, value_name = "INPUT", help_heading = "Tokens")]
     pub decode: Option<PathBuf>,
 
-    /// Bind the definitions it uses by lambdas around it instead of splicing them in
+    /// Bind the definitions it uses by lambdas around it, where that is shorter
     #[arg(long, help_heading = "Tokens")]
     pub linked: bool,
 
@@ -86,7 +86,8 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
         (None, _) => terms.vocabulary().term(),
     };
     let library = terms.library_mut();
-    let term = if arguments.linked { library.link(term).term } else { term };
+    let term =
+        if arguments.linked { library.link_with(term, notation.link_options()).term } else { term };
     let store = library.store();
     // A term over its limit is refused before the file is touched.
     notation.check(store, term)?;

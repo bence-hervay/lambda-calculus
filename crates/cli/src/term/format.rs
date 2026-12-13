@@ -1,5 +1,6 @@
 //! The formats a term is read and written in.
 
+use lambda_library::LinkMeasure;
 use lambda_syntax::de_bruijn::IndexBase;
 use lambda_term::option::named_option;
 
@@ -70,6 +71,18 @@ impl TermFormat {
         }
     }
 
+    /// The measure in which a term linked to be written in this format is
+    /// made short: its nodes for text, and its bits for binary lambda
+    /// calculus, whose linked encoding is then never longer than the
+    /// spliced one.
+    #[must_use]
+    pub const fn link_measure(self) -> LinkMeasure {
+        match self.shape() {
+            Shape::Named | Shape::DeBruijn(_) => LinkMeasure::Nodes,
+            Shape::BitText | Shape::BitBytes => LinkMeasure::Bits,
+        }
+    }
+
     /// Whether the format writes a lambda symbol.
     #[must_use]
     pub const fn has_lambda(self) -> bool {
@@ -97,6 +110,17 @@ mod tests {
             })
             .collect();
         assert_eq!(bases, IndexBase::ALL);
+    }
+
+    #[test]
+    fn text_is_linked_by_nodes_and_binary_lambda_calculus_by_bits() {
+        for format in TermFormat::ALL {
+            let expected = match format.has_lambda() {
+                true => LinkMeasure::Nodes,
+                false => LinkMeasure::Bits,
+            };
+            assert_eq!(format.link_measure(), expected, "{format}");
+        }
     }
 
     #[test]

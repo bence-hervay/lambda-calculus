@@ -99,6 +99,33 @@ fn a_linked_component_binds_what_it_uses_once_and_means_the_same() {
     );
 }
 
+/// `lambda library show life_step_small` with `arguments`: a component in
+/// which linking by nodes binds definitions whose variables, deep inside
+/// the term, cost more bits than the copies they save.
+fn show_life_step(arguments: &[&str]) -> String {
+    let words: Vec<&str> = ["library", "show", "life_step_small"]
+        .into_iter()
+        .chain(arguments.iter().copied())
+        .collect();
+    output(&words)
+}
+
+#[test]
+fn linked_text_binds_the_definitions_that_save_nodes() {
+    let (spliced, linked) = (show_life_step(&[]), show_life_step(&["--linked"]));
+    assert!(linked.starts_with("(λa"), "the uses are bound around the term: {linked}");
+    assert!(linked.len() < spliced.len(), "{} against {}", linked.len(), spliced.len());
+}
+
+#[test]
+fn a_linked_encoding_binds_only_what_saves_bits() {
+    let spliced = show_life_step(&["--to", "blc"]);
+    assert_eq!(show_life_step(&["--linked", "--to", "blc"]), spliced, "no binding saves bits here");
+    // The same term linked by nodes, as text is, would be longer in bits.
+    let by_nodes = output(&["convert", "--to", "blc", show_life_step(&["--linked"]).trim_end()]);
+    assert!(by_nodes.len() > spliced.len(), "{} against {}", by_nodes.len(), spliced.len());
+}
+
 #[test]
 fn a_component_goes_to_a_file_within_the_limits() {
     let scratch = Scratch::new("library-show");
