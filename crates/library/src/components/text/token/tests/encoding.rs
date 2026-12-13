@@ -1,4 +1,4 @@
-//! Bytes and tokens as binary numerals.
+//! Bytes and tokens as binary numerals, and texts as lists of bytes.
 
 use lambda_term::{Index, TermStore};
 
@@ -6,7 +6,7 @@ use super::super::TokenId;
 use crate::encoding::{DecodeError, Encoding, Found};
 use crate::number::Natural;
 use crate::typed::number::Binary;
-use crate::typed::{Byte, TermType, Token};
+use crate::typed::{Byte, List, TermType, Text, Token};
 
 #[test]
 fn a_byte_and_a_token_are_the_numerals_of_their_values() {
@@ -61,5 +61,43 @@ fn a_term_that_is_no_numeral_is_no_byte_and_no_token() {
     assert_eq!(
         (token.expected, token.found),
         (Token::signature(), Found::Binders { expected: 3, found: 1 })
+    );
+}
+
+#[test]
+fn a_text_is_the_list_of_its_bytes() {
+    let mut store = TermStore::new();
+    for value in ["", "a", "it's", "é😀 中"] {
+        let text = Text::encode(&value.to_owned(), &mut store).term();
+        let bytes = List::<Byte>::encode(&value.as_bytes().to_vec(), &mut store).term();
+        assert_eq!(text, bytes);
+        assert_eq!(Text::decode(&store, text), Ok(value.to_owned()));
+    }
+}
+
+#[test]
+fn bytes_that_are_no_utf8_are_no_text() {
+    let mut store = TermStore::new();
+    // A character cut short at position 2, and a byte that starts nothing
+    // at position 1.
+    for (bytes, position) in [(&b"ab\xC3"[..], 2), (b"a\x80b", 1)] {
+        let list = List::<Byte>::encode(&bytes.to_vec(), &mut store).term();
+        let error = Text::decode(&store, list).unwrap_err();
+        assert_eq!(
+            (&error.expected, error.found),
+            (&Text::signature(), Found::NotUtf8 { position })
+        );
+        assert_eq!(error.term, list);
+        assert!(
+            error.to_string().contains(&format!("no UTF-8 from position {position} on")),
+            "{error}"
+        );
+    }
+    // A list of numerals one of which is no byte is no text either.
+    let wide = List::<Binary>::encode(&vec![Natural::from(256)], &mut store).term();
+    let error = Text::decode(&store, wide).unwrap_err();
+    assert_eq!(
+        (error.expected, error.found),
+        (Text::signature(), Found::Width { expected: 8, found: 9 })
     );
 }

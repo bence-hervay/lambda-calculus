@@ -1,9 +1,9 @@
-//! The markers of text: bytes, tokens, and the vocabularies that turn one
-//! into the other.
+//! The markers of text: bytes, texts, tokens, and the vocabularies that
+//! turn one into the other.
 
 use std::rc::Rc;
 
-use super::{Binary, Represented, Signature, TermType};
+use super::{Binary, List, Represented, Signature, TermType};
 use crate::components::text::token;
 use crate::number::Natural;
 
@@ -22,6 +22,10 @@ pub struct Token(());
 /// through the tokens it encodes and decodes. The native value is the
 /// [`Vocabulary`](token::Vocabulary), shared.
 pub struct Tokenizer(());
+
+/// A text: the list of its bytes, which are UTF-8. The native value is a
+/// `String`.
+pub struct Text(());
 
 impl TermType for Byte {
     type Value = u8;
@@ -47,6 +51,14 @@ impl TermType for Tokenizer {
     }
 }
 
+impl TermType for Text {
+    type Value = String;
+
+    fn signature() -> Signature {
+        Signature::named("Text")
+    }
+}
+
 /// A byte is the numeral of its value.
 impl Represented for Byte {
     type Representation = Binary;
@@ -62,5 +74,14 @@ impl Represented for Token {
 
     fn represent(value: token::TokenId) -> Natural {
         Natural::from(u64::from(value.get()))
+    }
+}
+
+/// A text is the list of its bytes.
+impl Represented for Text {
+    type Representation = List<Byte>;
+
+    fn represent(value: String) -> Vec<u8> {
+        value.into_bytes()
     }
 }

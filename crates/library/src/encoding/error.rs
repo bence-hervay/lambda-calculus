@@ -86,6 +86,11 @@ pub enum Found {
     /// A float whose fields break the rules of its format, or a format
     /// other than the one expected.
     Float(FloatDefect),
+    /// A list of bytes that is no UTF-8, and so no text.
+    NotUtf8 {
+        /// The position of the first byte that is no part of a character.
+        position: u64,
+    },
 }
 
 /// One step from a value to a value inside it.
@@ -183,6 +188,9 @@ impl fmt::Display for Found {
             Self::LeadingZeroDigit => formatter
                 .write_str("a number whose first digit is a zero before others (not canonical)"),
             Self::Float(defect) => write!(formatter, "{defect}, which the format does not allow"),
+            Self::NotUtf8 { position } => {
+                write!(formatter, "bytes that are no UTF-8 from position {position} on")
+            }
         }
     }
 }
