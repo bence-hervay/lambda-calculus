@@ -8,6 +8,7 @@ use lambda_term::{TermId, TermStore};
 
 use super::lifetime::Holding;
 use super::shared::{Keeping, TermCell};
+use super::stepped::Stepped;
 use crate::library::Library;
 
 /// How an argument reached the reduction of its application, which says
@@ -110,8 +111,9 @@ pub struct Entering<'a> {
     pub(crate) step: u64,
     /// Roots that only this application uses.
     pub(crate) transient: &'a mut Vec<RootId>,
-    /// Roots held until the end of the step.
-    pub(crate) stepped: &'a mut Vec<RootId>,
+    /// Roots held until the end of the step, or until the cell that
+    /// holds one is dropped.
+    pub(crate) stepped: &'a mut Stepped,
 }
 
 impl Entering<'_> {
@@ -161,16 +163,17 @@ impl Entering<'_> {
         let root = match keeping {
             Keeping::ForTheSession => {
                 let term = build(self.library.store_mut());
-                self.session.enter(self.library.store(), term)?
+                let root = self.session.enter(self.library.store(), term)?;
+                cell.hold_for_the_session(root);
+                root
             }
-            Keeping::ForTheStep(_) => {
+            Keeping::ForTheStep(step) => {
                 let term = build(self.scratch);
                 let root = self.session.enter(self.scratch, term)?;
-                self.stepped.push(root);
+                self.stepped.hold(cell, step, root);
                 root
             }
         };
-        cell.hold(keeping, root);
         Ok(Entered { root, passing: Passing::Root })
     }
 
@@ -199,18 +202,14 @@ impl Entering<'_> {
             .get(name)
             .unwrap_or_else(|| panic!("the root of `{name}` was entered before its arguments"));
         let root = self.session.apply(definition, &[value])?;
-        let keeping = match holding.applied {
+        match holding.applied {
             Holding::Application => {
                 self.transient.push(root);
                 return Ok(Entered { root, passing: Passing::Entered });
             }
-            Holding::Step => {
-                self.stepped.push(root);
-                Keeping::ForTheStep(self.step)
-            }
-            Holding::Session => Keeping::ForTheSession,
-        };
-        cell.hold(keeping, root);
+            Holding::Step => self.stepped.hold(cell, self.step, root),
+            Holding::Session => cell.hold_for_the_session(root),
+        }
         Ok(Entered { root, passing: Passing::Root })
     }
 }

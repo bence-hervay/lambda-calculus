@@ -15,6 +15,7 @@ use super::argument::Arguments;
 use super::component::{Component, ComponentIdentity, Output, Passed};
 use super::entering::{Entering, Passing, Passings};
 use super::evaluator::{Evaluator, native};
+use super::stepped::Stepped;
 use crate::encoding::{DecodeError, Encoding};
 use crate::library::{Library, NormalizeError, OutOfFuel};
 
@@ -213,8 +214,9 @@ pub struct Staged<'l, P, O = ()> {
     fuel: Fuel,
     session: Session,
     step: u64,
-    /// Roots held to the end of the step.
-    stepped: Vec<RootId>,
+    /// Roots held to the end of the step, or until the cell that holds
+    /// one is dropped.
+    stepped: Stepped,
     /// What is entered for one application or one step is built in it,
     /// and normal forms are read back into it; it is replaced once it holds
     /// more than `scratch_nodes`.
@@ -259,7 +261,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             fuel,
             session: Session::new(SessionOptions::DEFAULT),
             step: 0,
-            stepped: Vec::new(),
+            stepped: Stepped::default(),
             scratch: TermStore::new(),
             scratch_nodes: SCRATCH_NODES,
             components: HashMap::new(),
@@ -286,7 +288,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         let machine = MachineOptions::DEFAULT;
         self.session = Session::new(SessionOptions { machine, compaction });
         self.definitions.clear();
-        self.stepped.clear();
+        self.stepped = Stepped::default();
         self
     }
 
@@ -318,6 +320,13 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
     #[cfg(test)]
     pub(crate) fn roots_held_for_the_step(&self) -> usize {
         self.stepped.len()
+    }
+
+    /// Gives up the roots held to the end of the step whose cells were
+    /// dropped.
+    fn give_up_dropped(&mut self) {
+        let dropped = self.stepped.dropped();
+        self.release(dropped);
     }
 
     /// The term and the identity of `C`.
@@ -356,6 +365,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         arguments: &Passed<'_, C>,
     ) -> Result<(Output<C>, MachineMetrics, Passings), StagedError> {
         let component = known.identity;
+        self.give_up_dropped();
         let mut transient = Vec::new();
         let reduced = self.reduce_entered::<C>(known, arguments, &mut transient);
         let result = self.conclude::<C>(component, reduced, transient);
@@ -463,7 +473,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
     /// Lets go of every root held to the end of the step, and begins the
     /// next.
     fn finish(&mut self) {
-        let stepped = std::mem::take(&mut self.stepped);
+        let stepped = self.stepped.finish();
         self.release(stepped);
         self.step += 1;
     }

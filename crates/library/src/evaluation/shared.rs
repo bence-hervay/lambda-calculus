@@ -4,7 +4,7 @@
 use std::any::TypeId;
 use std::fmt;
 use std::ops::Deref;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lambda_reduce::{RootId, Session};
 
@@ -12,6 +12,7 @@ use super::lifetime::Holding;
 use lambda_term::{StoreId, TermId, TermStore};
 
 use super::held::HeldName;
+use super::stepped::Dropped;
 use crate::encoding::Encoding;
 
 /// The term of one value, built the first time an application needs it
@@ -24,25 +25,34 @@ use crate::encoding::Encoding;
 /// long as the session lives if it is a constant, a row or an entry, or
 /// until the end of the step otherwise.
 ///
+/// A root held until the end of the step is given up as soon as the
+/// cell is dropped, if that comes first: once a native definition has
+/// returned and dropped the cells it made, nothing can pass the value
+/// again, and what only its root kept alive, such as what a preparation
+/// made of it, can be reclaimed.
+///
 /// It remembers one term: the last one built, with the store and the
 /// encoding it was built for. Asked for that store and that encoding, it
 /// gives the term back; asked for another, it builds the term there and
 /// remembers that one instead. So a run that moves on to a new store, for
 /// every token of a long generation say, builds the term once in each,
 /// while two stores used alternately build it at every change from one to
-/// the other, as often as the value is passed. A clone remembers what the
-/// original did, which is right for the clone of a value that does not
-/// change.
+/// the other, as often as the value is passed. A clone remembers the term
+/// the original did, which is right for the clone of a value that does
+/// not change, and a root held for the session; a root held to the end of
+/// the step stays the original's, given up when the original is dropped.
 ///
 /// [`Held`]: super::Held
 #[derive(Default)]
 pub struct TermCell(Mutex<Remembered>);
 
-/// What a cell remembers: a term, a root, both or neither.
-#[derive(Clone, Copy, Default)]
+/// What a cell remembers: a term, a root, both or neither, and for a root
+/// held to the end of the step, where to put it when the cell is dropped.
+#[derive(Default)]
 struct Remembered {
     built: Option<BuiltTerm>,
     root: Option<HeldRoot>,
+    dropped: Option<Arc<Dropped>>,
 }
 
 /// How long a root is held.
@@ -74,7 +84,7 @@ impl TermCell {
     /// A cell with no term yet.
     #[must_use]
     pub const fn new() -> Self {
-        Self(Mutex::new(Remembered { built: None, root: None }))
+        Self(Mutex::new(Remembered { built: None, root: None, dropped: None }))
     }
 
     /// The term of `value` in the encoding `M`, in `store`: the one built
@@ -121,10 +131,20 @@ impl TermCell {
         (alive && session.owns(held.root)).then_some(held.root)
     }
 
-    /// Remembers `root`, held as `keeping` says, in place of any root
+    /// Remembers `root`, held for the session, in place of any root
     /// before.
-    pub(crate) fn hold(&self, keeping: Keeping, root: RootId) {
-        self.remembered().root = Some(HeldRoot { keeping, root });
+    pub(crate) fn hold_for_the_session(&self, root: RootId) {
+        let mut remembered = self.remembered();
+        remembered.root = Some(HeldRoot { keeping: Keeping::ForTheSession, root });
+        remembered.dropped = None;
+    }
+
+    /// Remembers `root`, made at step `step` and held to its end, in place
+    /// of any root before, to be put on `dropped` if the cell is dropped.
+    pub(crate) fn hold_for_the_step(&self, step: u64, root: RootId, dropped: &Arc<Dropped>) {
+        let mut remembered = self.remembered();
+        remembered.root = Some(HeldRoot { keeping: Keeping::ForTheStep(step), root });
+        remembered.dropped = Some(Arc::clone(dropped));
     }
 
     /// What the cell remembers. Nothing panics while holding it, so a
@@ -136,13 +156,28 @@ impl TermCell {
 
 impl Clone for TermCell {
     fn clone(&self) -> Self {
-        Self(Mutex::new(*self.remembered()))
+        let remembered = self.remembered();
+        let root = remembered.root.filter(|held| held.keeping == Keeping::ForTheSession);
+        Self(Mutex::new(Remembered { built: remembered.built, root, dropped: None }))
+    }
+}
+
+/// A root held to the end of the step is put on the queue of roots to
+/// give up.
+impl Drop for TermCell {
+    fn drop(&mut self) {
+        let remembered = self.0.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if let (Some(held), Some(dropped)) = (remembered.root, &remembered.dropped)
+            && matches!(held.keeping, Keeping::ForTheStep(_))
+        {
+            dropped.push(held.root);
+        }
     }
 }
 
 impl fmt::Debug for TermCell {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let remembered = *self.remembered();
+        let remembered = self.remembered();
         formatter
             .debug_struct("TermCell")
             .field("term", &remembered.built.map(|built| built.term))
