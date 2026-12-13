@@ -429,8 +429,11 @@ impl fmt::Debug for Machine {
 /// costs only the subterms no earlier term had. A term that shares a large
 /// constant with the terms before it, such as a vocabulary or a matrix of
 /// weights, starts at once, where a fresh machine compiles the constant
-/// whole before its first step. A term of another store replaces the
-/// program, as does one too large to fit beside it.
+/// whole before its first step. What the collector found out about the
+/// program's code holds on with it, so the first collection beside such a
+/// constant, which finds what the constant's code can start, is paid once
+/// for the program and not at every run. A term of another store replaces
+/// the program, as does one too large to fit beside it.
 ///
 /// A normalizer holds on to as much memory as the largest run it has made
 /// needed, and to the program of every term of the store it last ran in,

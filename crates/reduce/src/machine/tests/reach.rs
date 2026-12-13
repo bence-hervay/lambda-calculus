@@ -142,3 +142,88 @@ fn a_collection_costs_what_the_live_code_can_start_and_not_the_rows_of_the_matri
     assert!(small_found <= small_program as u64, "{small_found} of {small_program}");
     assert!(large_found <= large_program as u64, "{large_found} of {large_program}");
 }
+
+/// A trie of `2^depth` leaves, each node a closed function `λk. k left
+/// right`, and `leaf` the source of each leaf.
+fn trie(depth: u32, leaf: impl Fn(u32) -> String) -> String {
+    let mut nodes: Vec<String> = (0..1u32 << depth).map(leaf).collect();
+    while nodes.len() > 1 {
+        nodes = nodes.chunks(2).map(|pair| format!("(λk. k {} {})", pair[0], pair[1])).collect();
+    }
+    nodes.pop().expect("a trie has a root")
+}
+
+/// A table as a vocabulary writes it: its leaves are values, numerals,
+/// every other one the same shared computation, as a trie written by the
+/// library has the same one wherever it has no entry. Nothing starts it.
+fn table_of_values(depth: u32) -> String {
+    trie(
+        depth,
+        |leaf| {
+            if leaf % 2 == 1 { format!("({IDENTITY} {IDENTITY})") } else { church(leaf) }
+        },
+    )
+}
+
+/// A table whose every leaf is a shared computation of its own, `(λi. i)`
+/// applied to a numeral.
+fn table_of_computations(depth: u32) -> String {
+    trie(depth, |leaf| format!("({IDENTITY} {})", church(leaf)))
+}
+
+/// A loop that holds on to `table`, a trie of `2^depth` leaves, for the
+/// whole run, and reads its first leaf, a numeral, at every turn.
+fn loop_beside(table: &str, depth: u32) -> String {
+    let path = " (λl r. l)".repeat(depth as usize);
+    format!("(λt. {} (λx. t{path} (λa. a) x) q) {table}", church(100))
+}
+
+/// What the collections of a run of `source` looked at, how many there
+/// were, how many instructions had their reach found, and how many the
+/// program has, each collection checked against following the code.
+fn collections_of(source: &str) -> (u64, u64, u64, u64) {
+    let options =
+        MachineOptions { share_closed_subterms: true, collection: CollectionPolicy::STRESS };
+    let mut store = TermStore::new();
+    let term = parse(&mut store, source);
+    let machine = run_checked(&mut store, term, options, Fuel::UNLIMITED);
+    assert_eq!(machine.result(), Some(parse(&mut store, "q")));
+    (
+        machine.tracing.visited(),
+        machine.metrics.collections,
+        machine.tracing.reaches_found(),
+        machine.code.len() as u64,
+    )
+}
+
+#[test]
+fn a_collection_beside_a_table_of_values_costs_the_same_whatever_its_size() {
+    let (small_visits, small_collections, ..) =
+        collections_of(&loop_beside(&table_of_values(4), 4));
+    let (large_visits, large_collections, found, program) =
+        collections_of(&loop_beside(&table_of_values(10), 10));
+    assert!(small_collections > 100, "{small_collections} collections");
+    // A table of a thousand values costs a collection what one of sixteen
+    // does, but for the six more nodes on the way to a leaf: the reach of
+    // its code is found once, and holds one computation.
+    assert!(
+        large_visits * small_collections
+            <= (small_visits + 6 * small_collections) * large_collections,
+        "{large_visits} in {large_collections} beside the large table, {small_visits} in \
+         {small_collections} beside the small one"
+    );
+    assert!(found <= program, "{found} reaches found in a program of {program}");
+}
+
+#[test]
+fn a_collection_looks_at_every_computation_never_started_that_live_code_can_start() {
+    // A table of a thousand shared computations, none of them started, is
+    // looked at whole by every collection, to find the computations with a
+    // thunk beneath them, and there are none. What the collector does today,
+    // pinned so that the day it learns to skip them this fails and the
+    // bound is lowered. Tables written by the library hold values instead,
+    // and cost nothing (see above).
+    let (visits, collections, ..) = collections_of(&loop_beside(&table_of_computations(10), 10));
+    assert!(collections > 100, "{collections} collections");
+    assert!(visits > 1024 * collections, "{visits} in {collections}");
+}

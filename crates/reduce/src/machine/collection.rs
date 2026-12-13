@@ -12,6 +12,14 @@
 //! its code, not the code itself: a program that never changes is not
 //! followed again at every collection.
 //!
+//! Finding the reaches is paid once for a program, at the collections that
+//! first meet its code: for a large constant, such as a vocabulary held as
+//! a term, at the first collection, in proportion to the constant's code.
+//! A constant written as values reaches few shared computations, and costs
+//! the collections after it next to nothing. One written with many
+//! distinct closed applications that nothing starts costs every collection
+//! a look at each of them, to find those with a thunk beneath.
+//!
 //! A constant, a closed abstraction, holds on to nothing, and making its
 //! thunk again at its next mention costs no beta-step. It is kept only
 //! while something else keeps its thunk, or while the thunk carries a
@@ -253,6 +261,11 @@ impl<'machine> GlobalTracer<'machine> {
             );
         }
         self.tracing.visit();
+        // And each of its shared computations.
+        #[cfg(test)]
+        {
+            self.tracing.visited += self.tracing.reach.members(reach).len() as u64;
+        }
     }
 
     /// Follows the instruction at `code`, whose reach is too large to keep:
@@ -312,6 +325,7 @@ impl<'machine> GlobalTracer<'machine> {
             // shared computations.
             GlobalKind::ConstantReachingComputation => self.queue(self.code.global_body(global)),
             GlobalKind::SharedComputation => {
+                self.tracing.visit();
                 let Tracing { mentioned, epoch, pending, .. } = &mut *self.tracing;
                 keep_computation(
                     self.code,

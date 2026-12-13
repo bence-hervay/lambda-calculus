@@ -309,3 +309,31 @@ fn a_term_that_does_not_fit_beside_the_program_runs_as_a_fresh_machine_does() {
     machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap();
     assert_eq!((machine.result(), machine.metrics()), (fresh.result(), fresh.metrics()));
 }
+
+#[test]
+fn a_normalizer_finds_what_the_code_of_its_program_can_start_once_across_its_runs() {
+    let options =
+        MachineOptions { share_closed_subterms: true, collection: CollectionPolicy::STRESS };
+    let mut store = TermStore::new();
+    // A table that reaches a shared computation from every node, held by
+    // a loop, and a second loop beside the same table.
+    let table: String =
+        (0..64).map(|entry| format!("c {} ((λi. i) (λi. i)) (", church(entry))).collect::<String>();
+    let table = format!("(λc n. {table}n{})", ")".repeat(64));
+    let first = parse(&mut store, &format!("(λt. {} (λx. t (λa b. b) x) q) {table}", church(60)));
+    let second = parse(&mut store, &format!("(λt. {} (λx. t (λa b. b) x) p) {table}", church(80)));
+    let mut normalizer = Normalizer::new(options);
+    let mut found = |store: &mut TermStore, term| {
+        let reduction =
+            normalizer.normalize(store, term, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap();
+        assert!(reduction.metrics.collections > 10);
+        normalizer.machine.as_ref().expect("the machine is kept").tracing.reaches_found()
+    };
+    let once = found(&mut store, first);
+    assert!(once > 64, "{once} reaches found, fewer than the cells of the table");
+    // The same term again finds nothing; the second, only its own code.
+    assert_eq!(found(&mut store, first), once);
+    let with_second = found(&mut store, second);
+    assert!(with_second - once < 32, "{} more reaches found", with_second - once);
+    assert_eq!(found(&mut store, first), with_second);
+}
