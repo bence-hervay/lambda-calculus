@@ -1,13 +1,16 @@
 # Corpus
 
 Test data shared by the crates: terms together with what reducing them must
-lead to. The `lambda-corpus` crate embeds everything here and reads it; the
-reduction engines are tested against it in `crates/reduce/tests`.
+lead to, and the character classes tokenizers cut text by. The
+`lambda-corpus` crate embeds everything here and reads it; the reduction
+engines are tested against it in `crates/reduce/tests`.
 
 | directory                         | contents                                                     |
 |-----------------------------------|--------------------------------------------------------------|
 | `reductions/`                     | hand-written terms with their expected normal forms          |
 | `external/strong-reduction-tests` | 1,197 term / normal-form pairs from a third-party test suite |
+| `external/unicode-16.0.0`         | general categories and `White_Space` of the Unicode Character Database 16.0.0 |
+| `external/unicode-17.0.0`         | general categories of the Unicode Character Database 17.0.0  |
 
 ## Hand-written reductions
 
@@ -160,3 +163,13 @@ full, which takes the specification about half a minute.
 `README.md` there for its origin, licence and format. Its expectations are
 the suite's own. `lambda_corpus::external::strong_reduction_tests::cases()`
 streams the cases without decompressing the file as a whole.
+
+## Unicode
+
+`external/unicode-16.0.0` and `external/unicode-17.0.0` hold files of the
+Unicode Character Database, unchanged, with their licence. The `README.md`
+in each records where the files came from, their checksums, and which part
+of which tokenizer the version is for. `lambda_corpus::external::unicode`
+reads them; its tests check that every code point has exactly one general
+category in each version and that the files agree with Rust's own tables
+where those follow the same version.
