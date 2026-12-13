@@ -10,17 +10,25 @@
 //! state from the old every round; the tokens are walked by a strict loop
 //! as they come, so that what survives is what the loop keeps, and read
 //! back whole by the last law, which shows what the output itself keeps.
+//!
+//! The loop with a rolling window is held to two laws of beta-steps with
+//! the same model: `k` tokens in a window too wide to roll, what the loop
+//! costs a token; and a window of `k + 1` positions that keeps `k` tokens,
+//! filled by a prompt of `k + 2` tokens, so that one roll feeds `k` again,
+//! what a roll costs beside the steps it makes.
 
 use lambda_reduce::MachineOptions;
 use lambda_term::TermId;
 
 use super::Generations;
 use crate::components::control::memory::{COLLECTING, ROUNDS_PER_SIZE};
+use crate::components::text::token::TokenId;
 use crate::cost::law::{Growth, Pattern, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::number::Natural;
 use crate::typed::number::Binary;
+use crate::typed::{List, Token};
 
 /// A pattern whose bits do not matter: only the size does.
 const SIZE_ONLY: [Pattern; 1] = [Pattern::Ones];
@@ -115,9 +123,33 @@ fn negations(
     library.store_mut().app_many(each, [generated, last, zero])
 }
 
+/// `generate_window` with the step that keeps its state, from the state
+/// zero, for `count` tokens or until 0 is chosen, in a window of `width`
+/// that keeps `keep`, after `prompt` tokens 0.
+fn window_run(
+    library: &mut Library,
+    window: TermId,
+    count: u64,
+    (width, keep): (u64, u64),
+    prompt: u64,
+) -> TermId {
+    let before = STILL.map(|source| parsed(library, source));
+    let empty = numeral(library, 0);
+    let count = numeral(library, count);
+    let end = parsed(library, "none");
+    let [width, keep] = [width, keep].map(|value| numeral(library, value));
+    let pair = parsed(library, "pair");
+    let size = library.store_mut().app_many(pair, [width, keep]);
+    let prompt = usize::try_from(prompt).expect("a prompt of a law is short");
+    let prompt = List::<Token>::encode(&vec![TokenId::new(0); prompt], library.store_mut()).term();
+    let arguments = before.into_iter().chain([empty, count, end, size, prompt]);
+    library.store_mut().app_many(window, arguments)
+}
+
 /// The laws of the group.
 pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
     let tokens = generations.tokens::<Binary, Binary>().term().term();
+    let window = generations.window::<Binary, Binary>().term().term();
     vec![
         // About 46 beta-steps a token from 2 tokens on (50 without closed
         // sharing), a few of them the step's and the choice's, and more at
@@ -175,5 +207,34 @@ pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
             }),
             Shape::Bounded { degree: 1, leading: 188..=375 },
         ),
+        // In a window that never rolls, the loop costs about twice what
+        // generate_tokens does a token: it asks where the token goes as
+        // well, and counts the room left down as it counts the tokens.
+        linear(
+            "generate_window force_nothing (λs t. pair s t) (λp. p) 0 k none (pair 1000 0) [0]",
+            Workload::new(move |library, input| {
+                window_run(library, window, input.size, (1_000, 0), 1)
+            }),
+            77..=144,
+        ),
+        // A prompt of k + 2 tokens in k + 1 positions that keep k: every
+        // token but the last fed once, and the last after a roll that
+        // feeds k again, takes the last k from the window, turns them
+        // round and counts the room it leaves. Its slope is that of 2k
+        // steps and a roll, a band from k = 16, where the setup no longer
+        // shows.
+        Growth {
+            name: "generate_window force_nothing (λs t. pair s t) (λp. p) 0 1 none \
+                   (pair (k + 1) k) [0 × (k + 2)]"
+                .into(),
+            workload: Workload::new(move |library, input| {
+                window_run(library, window, 1, (input.size + 1, input.size), input.size + 2)
+            }),
+            patterns: SIZE_ONLY.to_vec(),
+            sizes: 16..=48,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Bounded { degree: 1, leading: 52..=103 },
+        },
     ]
 }

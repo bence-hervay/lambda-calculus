@@ -29,3 +29,62 @@ _generate_rounds = λforce step choose end. (λs. s s) (λs count state token.
 -- The tokens a model generates from `state` and `token`: `count` of them,
 -- or fewer if the last is `end`.
 generate_tokens = λforce step choose count end. _generate_rounds force step choose end count
+
+-- A loop with a rolling window: a model of `width` positions reads at
+-- most `width` tokens, and when they are taken, its state is cleared and
+-- the last `keep` tokens fed again at its first positions, after which
+-- the token goes on at the next; `keep` is less than `width`. The window
+-- is `pair room recent`: how many positions are free, and the tokens fed
+-- since the window began, the latest first.
+
+-- Where `token` goes in the window `place` of `size`, `pair width keep`:
+-- `pair roll after`, where `roll` is none if a position is free and
+-- otherwise some list of the tokens to feed again, the earliest first, to
+-- a cleared state before the token, and `after` is the window once the
+-- token is in.
+generate_window_place = λsize place token. size (λwidth keep. place (λroom recent.
+    binary_is_zero room
+        ((λkept. pair (some (reverse kept))
+            (pair (binary_predecessor (binary_subtract width keep)) (cons token kept)))
+            (take (binary_to_church keep) recent))
+        (pair none (pair (binary_predecessor room) (cons token recent)))))
+
+-- After `chosen` with `count` tokens still to put out: none if it is the
+-- end, which is not put out, and otherwise some count after it.
+generate_window_next = λend count chosen.
+    _generate_ends end chosen none (some (binary_predecessor count))
+
+-- The state after `tokens` are fed one by one from `state`.
+_generate_window_refeed = λforce step. (λs. s s) (λs state tokens.
+    tokens state (λtoken rest. force state (step state token (λnext scores. s s next rest))))
+
+-- `token` fed at the next place of the window, after the window has
+-- rolled if it is full: the state, the window and the scores after it,
+-- handed to `k`.
+_generate_window_feed = λforce step size empty state place token k.
+    generate_window_place size place token (λroll after.
+        (λready. force ready (step ready token (λnext scores. k next after scores)))
+        (roll state (_generate_window_refeed force step empty)))
+
+-- The rounds of the loop, from `count`, a state, a window and the token
+-- to feed.
+_generate_window_rounds = λforce step choose size empty end. (λs. s s)
+    (λs count state place token.
+        _generate_window_feed force step size empty state place token (λnext after scores.
+            (λchosen. generate_window_next end count chosen nil (λleft.
+                cons chosen (binary_is_zero left nil (s s left next after chosen))))
+            (choose scores)))
+
+-- Every token of the prompt fed but the last, from which the rounds go.
+_generate_window_prompt = λfeed rounds. (λs. s s) (λs state place tokens.
+    tokens nil (λtoken rest. rest (rounds state place token)
+        (λu v. feed state place token (λnext after scores. s s next after rest))))
+
+-- The tokens a model generates after `prompt` from the state `empty`, in
+-- a window of `size`, `pair width keep`: `count` of them, or fewer if the
+-- next would be `end`.
+generate_window = λforce step choose empty count end size prompt.
+    binary_is_zero count nil
+        (_generate_window_prompt (_generate_window_feed force step size empty)
+            (_generate_window_rounds force step choose size empty end count)
+            empty (size (λwidth keep. pair width nil)) prompt)

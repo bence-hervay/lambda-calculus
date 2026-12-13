@@ -14,7 +14,9 @@
 //! seeded generator of uniform numbers, whose steps a strict loop takes
 //! beside the rest of its state. [`generate`] has the loop of a language
 //! model, one term whose reduction is a whole run, and the component of a
-//! staged run that steps and chooses through its evaluator.
+//! staged run that steps and chooses through its evaluator; and the same
+//! loop in a rolling window, which clears the model's state when its
+//! positions are taken and feeds its last tokens again.
 //!
 //! The imperative language shows that the library is Turing-complete in
 //! the way a programmer would: any program of structured commands and

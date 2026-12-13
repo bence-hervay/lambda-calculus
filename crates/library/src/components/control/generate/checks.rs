@@ -4,6 +4,12 @@
 //! that forces nothing, for a few counts. The end, the state and the token
 //! are the samples of their types, so that some runs stop at their end and
 //! some go on to their count.
+//!
+//! `generate_window` is checked with the same models from two empty
+//! states, on the samples of the count, the end, the size and the prompt,
+//! among which some sizes keep more than their width; and
+//! `generate_window_place` on windows that are full and windows that are
+//! not, for sizes that keep none, some and more than they hold.
 
 use std::rc::Rc;
 
@@ -17,7 +23,7 @@ use crate::number::Natural;
 use crate::reference::native::unary;
 use crate::reference::{Specified, Supply};
 use crate::typed::number::Binary;
-use crate::typed::{Force, Function, Function2, NativeFunction, Pair, Token, Typed};
+use crate::typed::{Force, Function, Function2, List, NativeFunction, Pair, Token, Typed};
 
 /// A step on binary numerals whose scores are a binary numeral.
 type Step = Specified<Function2<Binary, Token, Pair<Binary, Binary>>>;
@@ -100,6 +106,57 @@ pub(super) fn runs(library: &mut Library) -> Supply<Run> {
         for count in COUNTS {
             let count = Specified::value(Natural::from(count), store);
             supply.push((force.clone(), step.clone(), choice.clone(), count));
+        }
+    }
+    Ok(supply)
+}
+
+/// A model under a force and a state to clear to: the arguments supplied
+/// to `generate_window` ahead of the sampled ones.
+type Windowed = (Specified<Force<Binary>>, Step, Choice, Specified<Binary>);
+
+/// Every model of [`runs`] from the empty states 0 and 3.
+pub(super) fn windows(library: &mut Library) -> Supply<Windowed> {
+    let forces = Forces::bind(library)?;
+    let [counting, repeating] = steps(library);
+    let choice = choice(library);
+    let models = [
+        (forces.binary(), counting.clone()),
+        (forces.nothing::<Binary>(), counting),
+        (forces.binary(), repeating),
+    ];
+    let store = library.store_mut();
+    let mut supply = Vec::new();
+    for (force, step) in models {
+        for empty in [0_u64, 3] {
+            let empty = Specified::value(Natural::from(empty), store);
+            supply.push((force.clone(), step.clone(), choice.clone(), empty));
+        }
+    }
+    Ok(supply)
+}
+
+/// A size, a window and a token for `generate_window_place`.
+type Place =
+    (Specified<Pair<Binary, Binary>>, Specified<Pair<Binary, List<Token>>>, Specified<Token>);
+
+/// Sizes that keep none, some, all but one and more than they hold, each
+/// with windows that have room and windows that are full.
+pub(super) fn places(library: &mut Library) -> Supply<Place> {
+    let token = TokenId::new;
+    let recent: Vec<TokenId> = [5, 4, 3, 2, 1].map(token).to_vec();
+    let store = library.store_mut();
+    let mut supply = Vec::new();
+    for (width, keep) in [(5_u64, 0_u64), (5, 2), (5, 4), (2, 3), (1, 0)] {
+        for room in [0_u64, 1, 3] {
+            let held = usize::try_from(width.saturating_sub(room)).unwrap_or(0);
+            let size = (Natural::from(width), Natural::from(keep));
+            let window = (Natural::from(room), recent.iter().take(held).copied().collect());
+            supply.push((
+                Specified::value(size, store),
+                Specified::value(window, store),
+                Specified::value(token(9), store),
+            ));
         }
     }
     Ok(supply)
