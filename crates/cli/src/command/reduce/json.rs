@@ -43,7 +43,7 @@ pub(super) fn reduce(
     let run = match every {
         Some(every) => {
             json.begin_object()?;
-            task.record(Value::Absent).write_members(&mut json)?;
+            task.record(&Value::Absent).write_members(&mut json)?;
             json.key("trace")?;
             json.begin_array()?;
             let mut trace = Trace {
@@ -65,7 +65,7 @@ pub(super) fn reduce(
     let written = fits(notation, loaded, &run, streams.error)?;
     if every.is_none() {
         json.begin_object()?;
-        task.record(Value::Absent).write_members(&mut json)?;
+        task.record(&Value::Absent).write_members(&mut json)?;
     }
     json.key("outcome")?;
     outcome(&run).write_json(&mut json)?;

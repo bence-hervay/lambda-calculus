@@ -93,12 +93,13 @@ pub fn without_peak_heap(report: &str) -> String {
 pub fn machine_lines(metrics: MachineMetrics) -> String {
     format!(
         "  beta steps         {}\n  instructions       {}\n  thunks created     {}\n  \
-         thunks forced      {}\n  collections        {}\n  peak survivors     {}\n  \
-         peak heap objects  …\n",
+         thunks forced      {}\n  read back steps    {}\n  collections        {}\n  \
+         peak survivors     {}\n  peak heap objects  …\n",
         metrics.beta_steps,
         metrics.instructions,
         metrics.thunks_created,
         metrics.thunks_forced,
+        metrics.read_back_steps,
         metrics.collections,
         metrics.peak_survivors,
     )

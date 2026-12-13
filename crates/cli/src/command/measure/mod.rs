@@ -11,7 +11,7 @@ mod sizes;
 use clap::Args;
 
 use crate::choice::choice;
-use crate::engine::Engine;
+use crate::engine::{Engine, ReadBackLimit, read_back_limit};
 use crate::error::Error;
 use crate::help::{with_default, wrap};
 use crate::limit::Limit;
@@ -99,6 +99,19 @@ pub struct Arguments {
     )]
     pub fuel: Option<Limit>,
 
+    /// With --reduce, the most steps the machine may take reading back.
+    #[arg(
+        long,
+        value_name = "STEPS",
+        requires = "reduce",
+        help = with_default(
+            "With --reduce, the most steps the machine may take reading back, or `unlimited`",
+            ReadBackLimit::DEFAULT.get()
+        ),
+        help_heading = "Reduction"
+    )]
+    pub read_back: Option<Limit>,
+
     /// Report as JSON
     #[arg(long, help_heading = "Output")]
     pub json: bool,
@@ -113,7 +126,10 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
     let loaded = arguments.input.load(streams.input)?;
     let sizes = sizes::measure(&loaded, arguments.style, arguments.text_limit);
     let reductions = match arguments.reduce {
-        true => reductions::measure(&loaded, arguments.fuel)?,
+        true => {
+            let read_back = arguments.read_back.map_or(ReadBackLimit::DEFAULT, read_back_limit);
+            reductions::measure(&loaded, arguments.fuel, read_back)?
+        }
         false => Vec::new(),
     };
     if arguments.json {

@@ -122,6 +122,7 @@ fn the_report_as_json_has_the_task_the_suites_the_total_and_the_cases() {
         r#"{
   "engine": "machine",
   "fuel": 1000000,
+  "read_back_limit": 50000000,
   "divergence_fuel": 500,
   "suites": [
     {

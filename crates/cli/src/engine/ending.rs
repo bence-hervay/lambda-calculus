@@ -4,16 +4,20 @@ use lambda_reduce::Outcome;
 
 /// How a run ended.
 ///
-/// The stepper and the machine end in one of the two ways `lambda-reduce`
-/// has an [`Outcome`] for. The specification, which is run within bounds
-/// here, has a third: the term can grow out of them. In every case the run
-/// has arrived at a term, and that term can be written.
+/// The stepper and the machine end in one of the ways `lambda-reduce` has
+/// an [`Outcome`] for, the machine also by running out of steps of reading
+/// back. The specification, which is run within bounds here, has one more:
+/// the term can grow out of them. In every case the run has arrived at a
+/// term, and that term can be written.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Ending {
     /// The engine has nothing left to do.
     Finished,
     /// The fuel was used up with work left.
     OutOfFuel,
+    /// The machine took every step of reading back it was allowed, with
+    /// work left.
+    OutOfReadBack,
     /// The specification stopped with work left: its next term is larger
     /// than the terms it is run on.
     Outgrown {
@@ -25,14 +29,15 @@ pub enum Ending {
 }
 
 impl Ending {
-    /// The stable, machine-readable name of the ending: `finished` and
-    /// `out-of-fuel`, the [names](Outcome::name) `lambda-reduce` gives
-    /// them, and `outgrown`.
+    /// The stable, machine-readable name of the ending: `finished`,
+    /// `out-of-fuel` and `out-of-read-back`, the [names](Outcome::name)
+    /// `lambda-reduce` gives them, and `outgrown`.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Finished => Outcome::<()>::FINISHED_NAME,
             Self::OutOfFuel => Outcome::<()>::OUT_OF_FUEL_NAME,
+            Self::OutOfReadBack => Outcome::<()>::OUT_OF_READ_BACK_NAME,
             Self::Outgrown { .. } => "outgrown",
         }
     }
@@ -42,7 +47,7 @@ impl Ending {
     #[must_use]
     pub fn reason(self) -> Option<String> {
         match self {
-            Self::Finished | Self::OutOfFuel => None,
+            Self::Finished | Self::OutOfFuel | Self::OutOfReadBack => None,
             Self::Outgrown { nodes, limit } => Some(format!(
                 "the next term has {nodes} nodes, and the specification is run on at most {limit}"
             )),
@@ -61,6 +66,11 @@ impl Ending {
                 "out of fuel after {beta_steps} beta-steps: the reduction is not finished, \
                  and {reached}; --fuel sets the limit"
             )),
+            Self::OutOfReadBack => Some(format!(
+                "out of read-back after {beta_steps} beta-steps: the machine has taken every \
+                 step of reading back it may take, the reduction is not finished, and \
+                 {reached}; --read-back sets the limit"
+            )),
             Self::Outgrown { nodes, limit } => Some(format!(
                 "the specification stopped after {beta_steps} beta-steps: the next term has \
                  {nodes} nodes, and it is run on at most {limit}; the reduction is not \
@@ -75,9 +85,7 @@ impl<Paused> From<Outcome<Paused>> for Ending {
         match outcome {
             Outcome::Finished(_) => Self::Finished,
             Outcome::OutOfFuel(_) => Self::OutOfFuel,
-            Outcome::OutOfReadBack(_) => {
-                unreachable!("the command line does not limit the machine's reading back")
-            }
+            Outcome::OutOfReadBack(_) => Self::OutOfReadBack,
         }
     }
 }
@@ -90,17 +98,20 @@ mod tests {
     fn every_ending_has_a_name_of_its_own() {
         assert_eq!(Ending::Finished.name(), "finished");
         assert_eq!(Ending::OutOfFuel.name(), "out-of-fuel");
+        assert_eq!(Ending::OutOfReadBack.name(), "out-of-read-back");
         assert_eq!(Ending::Outgrown { nodes: 2_500, limit: 2_000 }.name(), "outgrown");
         let mut store = lambda_term::TermStore::new();
         let term = store.var(lambda_term::Index::ZERO);
         assert_eq!(Ending::from(Outcome::<()>::Finished(term)), Ending::Finished);
         assert_eq!(Ending::from(Outcome::OutOfFuel(())), Ending::OutOfFuel);
+        assert_eq!(Ending::from(Outcome::OutOfReadBack(())), Ending::OutOfReadBack);
     }
 
     #[test]
     fn only_an_ending_that_has_a_bound_of_its_own_gives_a_reason() {
         assert_eq!(Ending::Finished.reason(), None);
         assert_eq!(Ending::OutOfFuel.reason(), None);
+        assert_eq!(Ending::OutOfReadBack.reason(), None);
         assert_eq!(
             Ending::Outgrown { nodes: 2_500, limit: 2_000 }.reason().unwrap(),
             "the next term has 2500 nodes, and the specification is run on at most 2000"
@@ -115,6 +126,12 @@ mod tests {
             Ending::OutOfFuel.note(7, reached).unwrap(),
             "out of fuel after 7 beta-steps: the reduction is not finished, and the term \
              written is the one it had reached; --fuel sets the limit"
+        );
+        assert_eq!(
+            Ending::OutOfReadBack.note(7, reached).unwrap(),
+            "out of read-back after 7 beta-steps: the machine has taken every step of reading \
+             back it may take, the reduction is not finished, and the term written is the one \
+             it had reached; --read-back sets the limit"
         );
         let outgrown = Ending::Outgrown { nodes: 2_500, limit: 2_000 };
         assert_eq!(

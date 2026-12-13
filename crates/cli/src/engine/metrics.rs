@@ -46,7 +46,7 @@ impl Metrics {
                 instructions,
                 thunks_created,
                 thunks_forced,
-                read_back_steps: _,
+                read_back_steps,
                 collections,
                 peak_survivors,
                 peak_heap_objects,
@@ -55,6 +55,7 @@ impl Metrics {
                 .with("instructions", Value::Count(instructions))
                 .with("thunks_created", Value::Count(thunks_created))
                 .with("thunks_forced", Value::Count(thunks_forced))
+                .with("read_back_steps", Value::Count(read_back_steps))
                 .with("collections", Value::Count(collections))
                 .with("peak_survivors", Value::size(peak_survivors))
                 .with("peak_heap_objects", Value::size(peak_heap_objects)),

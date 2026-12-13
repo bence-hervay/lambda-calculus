@@ -2,7 +2,8 @@
 //!
 //! `lambda-reduce` has three engines with three interfaces. This module
 //! gives the commands one: a [`Task`] names an engine by its [`Selection`]
-//! and a [`Fuel`], and [reducing](Task::reduce) with it returns a [`Run`];
+//! (for the machine, with a [`ReadBackLimit`]) and a [`Fuel`], and
+//! [reducing](Task::reduce) with it returns a [`Run`];
 //! a [`Watch`] is shown the term the reduction has reached every so many
 //! beta-steps, which is what traces and frames are made of. All calls into
 //! `lambda-reduce` are made here, so a change to its signatures is a
@@ -25,8 +26,8 @@ mod specification;
 mod stepper;
 
 use clap::Args;
-pub use lambda_reduce::Fuel;
 use lambda_reduce::Strategy;
+pub use lambda_reduce::{Fuel, ReadBackLimit};
 use lambda_term::option::named_option;
 use lambda_term::{TermId, TermStore};
 
@@ -35,7 +36,7 @@ pub use self::metrics::{Metrics, SpecificationMetrics};
 pub use self::observe::{Interval, Observation, Observer, Watch};
 use crate::choice::choice;
 use crate::error::Error;
-use crate::help::with_default_among;
+use crate::help::{with_default, with_default_among};
 use crate::limit::Limit;
 use crate::report::{Record, Value};
 
@@ -123,6 +124,10 @@ pub struct EngineArguments {
         value_parser = choice::<Strategy>(Strategy::NAMES)
     )]
     pub strategy: Option<Strategy>,
+
+    /// The most steps the machine may take reading its normal form back.
+    #[arg(long, value_name = "STEPS", help = read_back_help())]
+    pub read_back: Option<Limit>,
 }
 
 impl EngineArguments {
@@ -130,30 +135,50 @@ impl EngineArguments {
     ///
     /// # Errors
     ///
-    /// Fails if a strategy is given for an engine that has only one.
+    /// Fails if a strategy is given for an engine that has only one, or a
+    /// limit on reading back for an engine that does not read back.
     pub fn selection(&self) -> Result<Selection, Error> {
-        match (self.engine, self.strategy) {
-            (Engine::Machine, None) => Ok(Selection::Machine),
-            (Engine::Specification, None) => Ok(Selection::Specification),
-            (Engine::Stepper, strategy) => {
+        match (self.engine, self.strategy, self.read_back) {
+            (Engine::Machine, None, read_back) => {
+                Ok(Selection::Machine(read_back.map_or(ReadBackLimit::DEFAULT, read_back_limit)))
+            }
+            (Engine::Specification, None, None) => Ok(Selection::Specification),
+            (Engine::Stepper, strategy, None) => {
                 Ok(Selection::Stepper(strategy.unwrap_or(DEFAULT_STRATEGY)))
             }
-            (engine @ (Engine::Machine | Engine::Specification), Some(strategy)) => {
+            (engine @ (Engine::Machine | Engine::Specification), Some(strategy), _) => {
                 Err(Error::usage(format!(
                     "--strategy {strategy} is for the stepper, and the engine is the {engine}, \
                      which has one order of its own; add `--engine {}`",
                     Engine::Stepper
                 )))
             }
+            (engine @ (Engine::Stepper | Engine::Specification), _, Some(read_back)) => {
+                Err(Error::usage(format!(
+                    "--read-back {read_back} is for the machine, and the engine is the {engine}, \
+                     whose every step builds its term; add `--engine {}`",
+                    Engine::Machine
+                )))
+            }
         }
     }
+}
+
+/// The help of `--read-back`, with the default of `lambda-reduce`.
+#[must_use]
+pub fn read_back_help() -> String {
+    with_default(
+        "The most steps the machine may take reading its normal form back, or `unlimited`",
+        ReadBackLimit::DEFAULT.get(),
+    )
 }
 
 /// An engine with everything that decides how it reduces.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Selection {
-    /// The machine, with its default configuration.
-    Machine,
+    /// The machine, with its default configuration and this limit on
+    /// reading back.
+    Machine(ReadBackLimit),
     /// The stepper, following this strategy.
     Stepper(Strategy),
     /// The specification.
@@ -161,19 +186,21 @@ pub enum Selection {
 }
 
 impl Selection {
-    /// Every way to reduce a term there is: the machine, the stepper with
-    /// each strategy, and the specification.
+    /// Every way to reduce a term there is: the machine, reading back no
+    /// more than `read_back` steps, the stepper with each strategy, and the
+    /// specification.
     #[must_use]
-    pub fn all() -> Vec<Self> {
+    pub fn all(read_back: ReadBackLimit) -> Vec<Self> {
         let steppers = Strategy::ALL.into_iter().map(Self::Stepper);
-        [Self::Machine].into_iter().chain(steppers).chain([Self::Specification]).collect()
+        let machine = Self::Machine(read_back);
+        [machine].into_iter().chain(steppers).chain([Self::Specification]).collect()
     }
 
     /// The engine.
     #[must_use]
     pub const fn engine(self) -> Engine {
         match self {
-            Self::Machine => Engine::Machine,
+            Self::Machine(_) => Engine::Machine,
             Self::Stepper(_) => Engine::Stepper,
             Self::Specification => Engine::Specification,
         }
@@ -184,7 +211,16 @@ impl Selection {
     pub const fn strategy(self) -> Option<Strategy> {
         match self {
             Self::Stepper(strategy) => Some(strategy),
-            Self::Machine | Self::Specification => None,
+            Self::Machine(_) | Self::Specification => None,
+        }
+    }
+
+    /// The limit on reading back, if the engine is the machine.
+    #[must_use]
+    pub const fn read_back(self) -> Option<ReadBackLimit> {
+        match self {
+            Self::Machine(read_back) => Some(read_back),
+            Self::Stepper(_) | Self::Specification => None,
         }
     }
 
@@ -193,7 +229,7 @@ impl Selection {
     #[must_use]
     pub const fn reaches_normal_forms(self) -> bool {
         match self {
-            Self::Machine | Self::Specification => true,
+            Self::Machine(_) | Self::Specification => true,
             Self::Stepper(strategy) => strategy.reduces_everywhere(),
         }
     }
@@ -227,6 +263,12 @@ pub const fn fuel(limit: Limit) -> Fuel {
 #[must_use]
 pub const fn fuel_limit(fuel: Fuel) -> Limit {
     Limit::of(fuel.get())
+}
+
+/// The limit on reading back a limit of the command line stands for.
+#[must_use]
+pub const fn read_back_limit(limit: Limit) -> ReadBackLimit {
+    ReadBackLimit::steps(limit.get())
 }
 
 /// What a run arrived at and what it cost.
@@ -283,28 +325,31 @@ impl Task {
         watch: Option<Watch<'_>>,
     ) -> Result<Run, Error> {
         match self.selection {
-            Selection::Machine => machine::run(store, term, self.fuel, watch),
+            Selection::Machine(read_back) => machine::run(store, term, self.fuel, read_back, watch),
             Selection::Stepper(strategy) => stepper::run(store, term, strategy, self.fuel, watch),
             Selection::Specification => specification::run(store, term, self.fuel, watch),
         }
     }
 
-    /// The task as a report: the engine, its strategy if it has one, and
-    /// the fuel. Unlimited fuel is reported as `unlimited`, which is the
-    /// word text has for it and nothing at all in JSON.
+    /// The task as a report: the engine, its strategy if it has one, the
+    /// fuel, and the machine's limit on reading back. An unlimited limit is
+    /// reported as `unlimited`, which is the word text has for it and
+    /// nothing at all in JSON.
     #[must_use]
-    pub fn record(&self, unlimited: Value) -> Record {
+    pub fn record(&self, unlimited: &Value) -> Record {
+        let limit = |limit: Limit| match limit {
+            Limit::AtMost(steps) => Value::Count(steps),
+            Limit::Unlimited => unlimited.clone(),
+        };
         let mut record = Record::new().with("engine", Value::text(self.selection.engine().name()));
         if let Some(strategy) = self.selection.strategy() {
             record.push("strategy", Value::text(strategy.name()));
         }
-        record.with(
-            "fuel",
-            match fuel_limit(self.fuel) {
-                Limit::AtMost(steps) => Value::Count(steps),
-                Limit::Unlimited => unlimited,
-            },
-        )
+        record.push("fuel", limit(fuel_limit(self.fuel)));
+        if let Some(read_back) = self.selection.read_back() {
+            record.push("read_back_limit", limit(Limit::of(read_back.get())));
+        }
+        record
     }
 }
 

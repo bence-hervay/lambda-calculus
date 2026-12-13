@@ -94,11 +94,13 @@ fn the_costs_of_reducing_are_reported_for_every_engine() {
         "\
 reduction by the machine
   fuel               20
+  read back limit    50000000
   outcome            out-of-fuel
   beta steps         20
   instructions       43
   thunks created     1
   thunks forced      1
+  read back steps    0
   collections        0
   peak survivors     0
   peak heap objects  …
@@ -137,6 +139,20 @@ reduction by the specification
   beta steps  20
 "
     );
+}
+
+#[test]
+fn the_machine_measured_runs_out_of_read_back_where_it_is_told_to() {
+    let report =
+        output(&["measure", "--reduce", "--read-back", "1", "(λf x. f (f x)) (λf x. f (f x))"]);
+    let machine = report.split("\n\n").nth(1).unwrap();
+    assert!(machine.starts_with("reduction by the machine\n  fuel               1000000\n  read back limit    1\n  outcome            out-of-read-back\n"), "{machine}");
+    assert!(machine.contains("\n  read back steps    1\n"), "{machine}");
+    // The other engines do not read back and run as they would.
+    let stepper = report.split("\n\n").nth(2).unwrap();
+    assert!(stepper.contains("\n  outcome        finished\n"), "{stepper}");
+    let alone = usage_error(&["measure", "--read-back", "1", "λx. x"]);
+    assert!(alone.contains("--reduce"), "{alone}");
 }
 
 #[test]

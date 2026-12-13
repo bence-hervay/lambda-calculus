@@ -51,7 +51,7 @@ pub(super) fn reduce(
         }
     };
     if metrics {
-        let mut report = task.record(Value::text(Limit::UNLIMITED));
+        let mut report = task.record(&Value::text(Limit::UNLIMITED));
         report.push("outcome", outcome(&run));
         for (key, value) in run.metrics.record().fields() {
             report.push(key.clone(), value.clone());

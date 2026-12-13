@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use crate::engine::{Run, Selection, Task};
+use crate::engine::{ReadBackLimit, Run, Selection, Task};
 use crate::error::Error;
 use crate::limit::Limit;
 use crate::report::{JsonWriter, Record, Value};
@@ -30,15 +30,19 @@ enum Attempt {
 /// store, so that no run finds the terms of another already built.
 ///
 /// `fuel` is the fuel of every run, or `None` for the default of each
-/// engine.
+/// engine, and `read_back` the machine's limit on reading back.
 ///
 /// # Errors
 ///
 /// Fails if an engine cannot be started. An engine that refuses the term
 /// is part of the report.
-pub(super) fn measure(loaded: &Loaded, fuel: Option<Limit>) -> Result<Vec<Reduction>, Error> {
+pub(super) fn measure(
+    loaded: &Loaded,
+    fuel: Option<Limit>,
+    read_back: ReadBackLimit,
+) -> Result<Vec<Reduction>, Error> {
     let mut reductions = Vec::new();
-    for selection in Selection::all() {
+    for selection in Selection::all(read_back) {
         let task = Task::new(selection, fuel);
         let mut store = loaded.workspace.store.clone();
         let attempt = match task.reduce(&mut store, loaded.term, None) {
@@ -78,28 +82,31 @@ impl Attempt {
 
 impl Reduction {
     /// Writes the reduction as text: a blank line, a heading that names
-    /// the engine, and under it the fuel, the outcome and the metrics.
+    /// the engine, and under it the fuel, the machine's limit on reading
+    /// back, the outcome and the metrics.
     pub(super) fn write_text(&self, writer: &mut dyn Write) -> io::Result<()> {
         writeln!(writer, "\nreduction by the {}", self.task.selection)?;
         let mut facts = Record::new();
-        let task = self.task.record(Value::text(Limit::UNLIMITED));
-        let fuel = task.fields().iter().filter(|(key, _)| key == "fuel");
+        let task = self.task.record(&Value::text(Limit::UNLIMITED));
+        let limits =
+            task.fields().iter().filter(|(key, _)| key == "fuel" || key == "read_back_limit");
         for (key, value) in
-            fuel.chain(self.attempt.record().fields()).chain(self.attempt.metrics().fields())
+            limits.chain(self.attempt.record().fields()).chain(self.attempt.metrics().fields())
         {
             facts.push(key.clone(), value.clone());
         }
         facts.write_text(writer, "  ")
     }
 
-    /// Writes the reduction as a JSON object: the engine, its strategy
-    /// and fuel, the outcome, and the metrics as an object of their own.
+    /// Writes the reduction as a JSON object: the engine, its strategy,
+    /// fuel and limit on reading back, the outcome, and the metrics as an
+    /// object of their own.
     pub(super) fn write_json<Writer: Write>(
         &self,
         json: &mut JsonWriter<Writer>,
     ) -> io::Result<()> {
         json.begin_object()?;
-        self.task.record(Value::Absent).write_members(json)?;
+        self.task.record(&Value::Absent).write_members(json)?;
         self.attempt.record().write_members(json)?;
         json.key("metrics")?;
         self.attempt.metrics().write_json(json)?;

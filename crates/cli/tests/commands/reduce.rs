@@ -11,6 +11,25 @@ const TWO_TWO: &str = "(λf x. f (f x)) (λf x. f (f x))";
 const FOUR: &str = "λa b. a (a (a (a b)))\n";
 const OMEGA: &str = "(λx. x x) (λx. x x)";
 
+/// The start and the end of what a run of the machine that took every step
+/// of reading back it was allowed says on the error stream; between them
+/// is the number of beta-steps it took.
+const OUT_OF_READ_BACK: [&str; 2] = [
+    "note: out of read-back after ",
+    " beta-steps: the machine has taken every step of reading back it may take, the \
+     reduction is not finished, and the term written is the one it had reached; --read-back \
+     sets the limit\n",
+];
+
+/// The steps the machine takes reading back the normal form of `term`, as
+/// its metrics report them.
+fn read_back_steps(term: &str) -> u64 {
+    let run = lambda(&["reduce", "--metrics", term]);
+    assert_eq!(run.status, ExitStatus::Success, "{}", run.error);
+    let line = run.error.lines().find(|line| line.starts_with("read back steps")).unwrap();
+    line["read back steps".len()..].trim().parse().unwrap()
+}
+
 /// What a run that used up its fuel says on the error stream.
 fn out_of_fuel(beta_steps: u64) -> String {
     format!(
@@ -114,6 +133,43 @@ fn fuel_that_is_exactly_enough_succeeds_and_one_step_less_does_not() {
 }
 
 #[test]
+fn running_out_of_read_back_leaves_a_run_unfinished_on_the_term_it_reached() {
+    let needed = read_back_steps(TWO_TWO);
+    let enough = needed.to_string();
+    assert_eq!(output(&["reduce", "--read-back", &enough, TWO_TWO]), FOUR);
+    let short = (needed - 1).to_string();
+    let run = lambda(&["reduce", "--read-back", &short, TWO_TWO]);
+    assert_eq!(run.status, ExitStatus::Unfinished);
+    let [start, end] = OUT_OF_READ_BACK;
+    assert!(run.error.starts_with(start) && run.error.ends_with(end), "{}", run.error);
+    let beta_steps = &run.error[start.len()..run.error.len() - end.len()];
+    assert!(beta_steps.parse::<u64>().is_ok(), "{beta_steps}");
+    // Stopped earlier, the term written is one on the way to the normal form.
+    let early = lambda(&["reduce", "--read-back", "3", TWO_TWO]);
+    assert_eq!(early.status, ExitStatus::Unfinished);
+    assert_eq!(early.text(), "λa b. a (a ((λc. a (a c)) b))\n");
+    assert_eq!(early.error, format!("{start}4{end}"));
+    assert_eq!(output(&["reduce", early.text().trim_end()]), FOUR);
+    // Even a term with nothing to do is read back.
+    let none = lambda(&["reduce", "--read-back", "0", "λx. x"]);
+    assert_eq!((none.status, none.text()), (ExitStatus::Unfinished, "λa. a\n"));
+    assert_eq!(output(&["reduce", "--read-back", "unlimited", TWO_TWO]), FOUR);
+}
+
+#[test]
+fn a_limit_on_reading_back_without_the_machine_is_a_usage_error() {
+    assert_eq!(
+        usage_error(&["reduce", "-e", "stepper", "--read-back", "5", "λx. x"]),
+        "error: --read-back 5 is for the machine, and the engine is the stepper, whose every \
+         step builds its term; add `--engine machine`\n"
+    );
+    let specification = ["reduce", "-e", "specification", "--read-back", "5", "λx. x"];
+    assert!(usage_error(&specification).contains("the engine is the specification"));
+    let message = usage_error(&["reduce", "--read-back", "plenty", "λx. x"]);
+    assert!(message.contains("invalid value 'plenty' for '--read-back <STEPS>'"), "{message}");
+}
+
+#[test]
 fn fuel_is_a_whole_number_or_unlimited() {
     let message = usage_error(&["reduce", "--fuel", "plenty", "λx. x"]);
     assert!(message.contains("invalid value 'plenty' for '--fuel <STEPS>'"), "{message}");
@@ -196,11 +252,13 @@ fn the_metrics_go_to_standard_error_and_the_output_is_the_term_alone() {
         without_peak_heap(&metrics),
         "engine             machine\n\
          fuel               1000000\n\
+         read back limit    50000000\n\
          outcome            finished\n\
          beta steps         2\n\
          instructions       7\n\
          thunks created     1\n\
          thunks forced      1\n\
+         read back steps    4\n\
          collections        0\n\
          peak survivors     0\n\
          peak heap objects  …\n"
@@ -730,6 +788,24 @@ fn json_of_a_run_out_of_fuel_says_so_and_keeps_the_status() {
     ]);
     assert_eq!(unwritten.status, ExitStatus::Unfinished);
     assert!(unwritten.text().contains("\"term\": null,"), "{}", unwritten.text());
+}
+
+#[test]
+fn json_of_a_run_out_of_read_back_says_so_and_keeps_the_status() {
+    let run = lambda(&["reduce", "--json", "--read-back", "3", TWO_TWO]);
+    assert_eq!(run.status, ExitStatus::Unfinished);
+    assert!(run.error.starts_with(OUT_OF_READ_BACK[0]), "{}", run.error);
+    let document = run.text();
+    for member in [
+        "\n  \"engine\": \"machine\",\n  \"fuel\": 1000000,\n  \"read_back_limit\": 3,\n",
+        "\n  \"outcome\": \"out-of-read-back\",\n  \"term\": \"λa b. a (a ((λc. a (a c)) b))\",\n",
+        // A transition that takes more steps than are left is not taken.
+        "\n    \"read_back_steps\": 2,\n",
+    ] {
+        assert!(document.contains(member), "{member} in {document}");
+    }
+    let unlimited = output(&["reduce", "--json", "--read-back", "unlimited", TWO_TWO]);
+    assert!(unlimited.contains("\n  \"read_back_limit\": null,\n"), "{unlimited}");
 }
 
 #[test]

@@ -33,8 +33,9 @@ pub fn description() -> String {
          textbook definition, for small terms. Reduction need not end, so every run \
          has fuel, a number of beta-steps. A run that uses it up writes the term it \
          has reached, says so on standard error and exits with status 3; so does a run \
-         of the specification whose term grows larger than the specification is run \
-         on.\n\n\
+         of the machine that takes every step of reading its normal form back that \
+         --read-back allows, and a run of the specification whose term grows larger \
+         than the specification is run on.\n\n\
          With --trace every term on the way is written on a line of its own, after the \
          number of beta-steps that led to it. The stepper also says which redex it \
          contracts next; a redex that uses variables bound outside it is written as a \
@@ -164,9 +165,10 @@ fn fits(
     error: &mut dyn Write,
 ) -> Result<bool, Error> {
     match (notation.check(&loaded.workspace.store, run.term), run.ending) {
-        (Ok(()), Ending::Finished | Ending::OutOfFuel | Ending::Outgrown { .. }) => Ok(true),
+        (Ok(()), Ending::Finished | Ending::OutOfFuel | Ending::OutOfReadBack) => Ok(true),
+        (Ok(()), Ending::Outgrown { .. }) => Ok(true),
         (Err(problem), Ending::Finished) => Err(problem),
-        (Err(problem), Ending::OutOfFuel | Ending::Outgrown { .. }) => {
+        (Err(problem), Ending::OutOfFuel | Ending::OutOfReadBack | Ending::Outgrown { .. }) => {
             let note = format_args!("the term the reduction had reached is not written: {problem}");
             write_note(error, note);
             Ok(false)

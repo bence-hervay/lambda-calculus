@@ -11,6 +11,9 @@ fn parse(store: &mut TermStore, text: &str) -> TermId {
     named::parse(text, store).unwrap_or_else(|error| panic!("{}", error.render(text)))
 }
 
+/// The machine, with the default limit on reading back.
+const MACHINE: Selection = Selection::Machine(ReadBackLimit::DEFAULT);
+
 fn task(selection: Selection, steps: u64) -> Task {
     Task { selection, fuel: Fuel::steps(steps) }
 }
@@ -42,9 +45,9 @@ const OMEGA: &str = "(λx. x x) (λx. x x)";
 
 #[test]
 fn the_selections_are_the_machine_every_strategy_and_the_specification() {
-    let all = Selection::all();
+    let all = Selection::all(ReadBackLimit::DEFAULT);
     assert_eq!(all.len(), Strategy::ALL.len() + 2);
-    assert_eq!(all.first(), Some(&Selection::Machine));
+    assert_eq!(all.first(), Some(&MACHINE));
     assert_eq!(all.last(), Some(&Selection::Specification));
     let names: Vec<String> = all.iter().map(ToString::to_string).collect();
     assert_eq!(
@@ -60,14 +63,15 @@ fn the_selections_are_the_machine_every_strategy_and_the_specification() {
     );
     for selection in all {
         assert_eq!(selection.strategy().is_some(), selection.engine() == Engine::Stepper);
+        assert_eq!(selection.read_back().is_some(), selection.engine() == Engine::Machine);
         assert_eq!(selection.default_fuel(), selection.engine().default_fuel());
     }
 }
 
 #[test]
 fn a_strategy_is_refused_for_an_engine_that_has_one_order() {
-    let arguments = |engine, strategy| EngineArguments { engine, strategy };
-    assert_eq!(arguments(Engine::Machine, None).selection().unwrap(), Selection::Machine);
+    let arguments = |engine, strategy| EngineArguments { engine, strategy, read_back: None };
+    assert_eq!(arguments(Engine::Machine, None).selection().unwrap(), MACHINE);
     assert_eq!(
         arguments(Engine::Stepper, None).selection().unwrap(),
         Selection::Stepper(Strategy::NormalOrder)
@@ -90,40 +94,80 @@ fn a_strategy_is_refused_for_an_engine_that_has_one_order() {
 }
 
 #[test]
+fn a_limit_on_reading_back_is_for_the_machine_alone() {
+    let arguments = |engine, strategy, read_back| EngineArguments { engine, strategy, read_back };
+    let machine = arguments(Engine::Machine, None, Some(Limit::AtMost(9)));
+    assert_eq!(machine.selection().unwrap(), Selection::Machine(ReadBackLimit::steps(9)));
+    let unlimited = arguments(Engine::Machine, None, Some(Limit::Unlimited));
+    assert_eq!(unlimited.selection().unwrap(), Selection::Machine(ReadBackLimit::UNLIMITED));
+    for (engine, strategy) in [(Engine::Stepper, None), (Engine::Specification, None)] {
+        let error = arguments(engine, strategy, Some(Limit::AtMost(9))).selection().unwrap_err();
+        assert_eq!(error.status(), ExitStatus::Usage);
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "--read-back 9 is for the machine, and the engine is the {engine}, whose every \
+                 step builds its term; add `--engine machine`"
+            )
+        );
+    }
+    // A strategy given to an engine without one is told first.
+    let both =
+        arguments(Engine::Specification, Some(Strategy::NormalOrder), Some(Limit::AtMost(9)));
+    assert!(both.selection().unwrap_err().to_string().starts_with("--strategy normal-order"));
+    assert_eq!(read_back_limit(Limit::AtMost(9)), ReadBackLimit::steps(9));
+    assert_eq!(read_back_limit(Limit::Unlimited), ReadBackLimit::UNLIMITED);
+}
+
+#[test]
 fn fuel_and_limits_convert_both_ways() {
     assert_eq!(fuel(Limit::AtMost(7)), Fuel::steps(7));
     assert_eq!(fuel(Limit::Unlimited), Fuel::UNLIMITED);
     assert_eq!(fuel_limit(Fuel::steps(7)), Limit::AtMost(7));
     assert_eq!(fuel_limit(Fuel::UNLIMITED), Limit::Unlimited);
-    let machine = Task::new(Selection::Machine, None);
+    let machine = Task::new(MACHINE, None);
     assert_eq!(machine.fuel, Engine::Machine.default_fuel());
-    assert_eq!(Task::new(Selection::Machine, Some(Limit::AtMost(3))).fuel, Fuel::steps(3));
+    assert_eq!(Task::new(MACHINE, Some(Limit::AtMost(3))).fuel, Fuel::steps(3));
 }
 
 #[test]
-fn a_task_reports_its_engine_its_strategy_and_its_fuel() {
+fn a_task_reports_its_engine_its_strategy_its_fuel_and_its_limit_on_reading_back() {
     let stepper = task(Selection::Stepper(Strategy::CallByName), 9);
     assert_eq!(
-        stepper.record(Value::Absent).fields(),
+        stepper.record(&Value::Absent).fields(),
         [
             ("engine".to_owned(), Value::text("stepper")),
             ("strategy".to_owned(), Value::text("call-by-name")),
             ("fuel".to_owned(), Value::Count(9)),
         ]
     );
-    let machine = Task { selection: Selection::Machine, fuel: Fuel::UNLIMITED };
+    let machine = Task { selection: MACHINE, fuel: Fuel::UNLIMITED };
     assert_eq!(
-        machine.record(Value::text("unlimited")).fields(),
+        machine.record(&Value::text("unlimited")).fields(),
         [
             ("engine".to_owned(), Value::text("machine")),
             ("fuel".to_owned(), Value::text("unlimited")),
+            ("read_back_limit".to_owned(), Value::Count(ReadBackLimit::DEFAULT.get())),
+        ]
+    );
+    let unlimited = Selection::Machine(ReadBackLimit::UNLIMITED);
+    let machine = Task { selection: unlimited, fuel: Fuel::steps(9) };
+    assert_eq!(
+        machine.record(&Value::Absent).fields(),
+        [
+            ("engine".to_owned(), Value::text("machine")),
+            ("fuel".to_owned(), Value::Count(9)),
+            ("read_back_limit".to_owned(), Value::Absent),
         ]
     );
 }
 
 #[test]
 fn every_engine_that_normalises_arrives_at_the_normal_form() {
-    for selection in Selection::all().into_iter().filter(|engine| engine.reaches_normal_forms()) {
+    for selection in Selection::all(ReadBackLimit::DEFAULT)
+        .into_iter()
+        .filter(|engine| engine.reaches_normal_forms())
+    {
         let mut store = TermStore::new();
         let term = parse(&mut store, TWO_TWO);
         let expected = parse(&mut store, FOUR);
@@ -154,7 +198,7 @@ fn the_weak_strategies_stop_at_a_lambda() {
 
 #[test]
 fn every_engine_stops_when_the_fuel_is_used_up() {
-    for selection in Selection::all() {
+    for selection in Selection::all(ReadBackLimit::DEFAULT) {
         let mut store = TermStore::new();
         let term = parse(&mut store, OMEGA);
         let run = task(selection, 25).reduce(&mut store, term, None).unwrap();
@@ -167,7 +211,10 @@ fn every_engine_stops_when_the_fuel_is_used_up() {
 
 #[test]
 fn fuel_that_is_exactly_enough_finishes_and_one_step_less_does_not() {
-    for selection in Selection::all().into_iter().filter(|engine| engine.reaches_normal_forms()) {
+    for selection in Selection::all(ReadBackLimit::DEFAULT)
+        .into_iter()
+        .filter(|engine| engine.reaches_normal_forms())
+    {
         let mut store = TermStore::new();
         let term = parse(&mut store, TWO_TWO);
         let needed = task(selection, 1_000).reduce(&mut store, term, None).unwrap().metrics;
@@ -182,7 +229,7 @@ fn fuel_that_is_exactly_enough_finishes_and_one_step_less_does_not() {
 
 #[test]
 fn no_fuel_at_all_finishes_only_a_term_with_nothing_to_do() {
-    for selection in Selection::all() {
+    for selection in Selection::all(ReadBackLimit::DEFAULT) {
         let mut store = TermStore::new();
         let normal = parse(&mut store, "λx. x");
         let run = task(selection, 0).reduce(&mut store, normal, None).unwrap();
@@ -196,7 +243,10 @@ fn no_fuel_at_all_finishes_only_a_term_with_nothing_to_do() {
 
 #[test]
 fn a_watched_run_sees_the_start_every_interval_and_the_end() {
-    for selection in Selection::all().into_iter().filter(|engine| engine.reaches_normal_forms()) {
+    for selection in Selection::all(ReadBackLimit::DEFAULT)
+        .into_iter()
+        .filter(|engine| engine.reaches_normal_forms())
+    {
         let mut store = TermStore::new();
         let term = parse(&mut store, TWO_TWO);
         let unwatched = task(selection, 1_000).reduce(&mut store, term, None).unwrap();
@@ -222,11 +272,13 @@ fn a_watched_run_sees_the_start_every_interval_and_the_end() {
 
 #[test]
 fn every_term_a_watched_run_sees_reduces_to_the_same_normal_form() {
-    for selection in Selection::all().into_iter().filter(|engine| engine.reaches_normal_forms()) {
+    for selection in Selection::all(ReadBackLimit::DEFAULT)
+        .into_iter()
+        .filter(|engine| engine.reaches_normal_forms())
+    {
         let (mut store, run, seen) = watched(selection, TWO_TWO, 1_000, 1);
         for observation in seen {
-            let again =
-                task(Selection::Machine, 1_000).reduce(&mut store, observation.term, None).unwrap();
+            let again = task(MACHINE, 1_000).reduce(&mut store, observation.term, None).unwrap();
             assert_eq!(again.term, run.term, "{selection} after {}", observation.beta_steps);
         }
     }
@@ -245,7 +297,7 @@ fn only_the_stepper_at_every_step_knows_the_redex() {
 
     let (_, _, seen) = watched(stepper, "(λx. x) ((λy. y) (λz. z))", 100, 2);
     assert!(seen.iter().all(|observation| observation.redex.is_none()), "two steps, no one redex");
-    for selection in [Selection::Machine, Selection::Specification] {
+    for selection in [MACHINE, Selection::Specification] {
         let (_, _, seen) = watched(selection, TWO_TWO, 100, 1);
         assert!(seen.iter().all(|observation| observation.redex.is_none()), "{selection}");
     }
@@ -253,7 +305,7 @@ fn only_the_stepper_at_every_step_knows_the_redex() {
 
 #[test]
 fn a_watched_run_out_of_fuel_ends_on_the_term_it_reached() {
-    for selection in Selection::all() {
+    for selection in Selection::all(ReadBackLimit::DEFAULT) {
         let (_, run, seen) = watched(selection, OMEGA, 10, 4);
         assert_eq!(run.ending, Ending::OutOfFuel, "{selection}");
         assert_eq!(run.metrics.beta_steps(), 10, "{selection}");
@@ -264,7 +316,7 @@ fn a_watched_run_out_of_fuel_ends_on_the_term_it_reached() {
 
 #[test]
 fn an_observer_that_fails_ends_the_run_with_its_error() {
-    for selection in Selection::all() {
+    for selection in Selection::all(ReadBackLimit::DEFAULT) {
         let mut store = TermStore::new();
         let term = parse(&mut store, OMEGA);
         let mut looks = 0;
@@ -302,7 +354,7 @@ fn the_specification_refuses_a_term_that_is_too_large_for_it() {
         )
     );
     // The other engines take it.
-    let run = task(Selection::Machine, 10_000).reduce(&mut store, term, None).unwrap();
+    let run = task(MACHINE, 10_000).reduce(&mut store, term, None).unwrap();
     assert_eq!((run.ending, run.term), (Ending::Finished, identity));
 }
 
@@ -346,4 +398,29 @@ fn the_specification_takes_a_term_as_deep_as_its_limit_allows() {
     }
     let run = task(Selection::Specification, 10).reduce(&mut store, term, None).unwrap();
     assert_eq!((run.ending, run.term), (Ending::Finished, term));
+}
+
+#[test]
+fn the_machine_stops_where_reading_back_runs_out_watched_or_not() {
+    let mut store = TermStore::new();
+    let term = parse(&mut store, TWO_TWO);
+    let full = task(MACHINE, 1_000).reduce(&mut store, term, None).unwrap();
+    let Metrics::Machine(metrics) = full.metrics else { panic!("the machine's metrics") };
+    let needed = metrics.read_back_steps;
+    assert!(needed > 1, "{needed}");
+    for (read_back, ending) in [(needed, Ending::Finished), (needed - 1, Ending::OutOfReadBack)] {
+        let selection = Selection::Machine(ReadBackLimit::steps(read_back));
+        let run = task(selection, 1_000).reduce(&mut store, term, None).unwrap();
+        assert_eq!(run.ending, ending, "{read_back}");
+        // Watched a beta-step at a time, the limit is still that of the whole run.
+        let (_, watched, seen) = watched(selection, TWO_TWO, 1_000, 1);
+        assert_eq!(watched.ending, ending, "{read_back}");
+        assert_eq!(watched.metrics.beta_steps(), run.metrics.beta_steps());
+        assert!(seen.len() > 2);
+    }
+    // Stopped, the machine has reached a term on the way to the normal form.
+    let stopped = Selection::Machine(ReadBackLimit::steps(needed - 1));
+    let run = task(stopped, 1_000).reduce(&mut store, term, None).unwrap();
+    let rest = task(MACHINE, 1_000).reduce(&mut store, run.term, None).unwrap();
+    assert_eq!(rest.term, full.term);
 }

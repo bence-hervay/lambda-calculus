@@ -23,8 +23,9 @@ pub fn description() -> String {
     wrap(
         "Reduce the cases of suites with an engine and report which pass.\n\n\
          A case with a normal form passes if the engine arrives at exactly that term, \
-         fails if it arrives at another, and is unfinished if the fuel runs out first, \
-         which says nothing about the engine. A case that is said to have no normal \
+         fails if it arrives at another, and is unfinished if the fuel, or the steps \
+         the machine may take reading back, run out first, which says nothing about \
+         the engine. A case that is said to have no normal \
          form passes if the engine is still reducing when the divergence fuel runs \
          out, and fails if it finishes.\n\n\
          The report counts the cases of each suite by verdict and then lists the cases \
@@ -203,7 +204,7 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
     if arguments.json {
         let mut json = JsonWriter::new(&mut *streams.output);
         json.begin_object()?;
-        tasks.normal_form.record(Value::Absent).write_members(&mut json)?;
+        tasks.normal_form.record(&Value::Absent).write_members(&mut json)?;
         json.key("divergence_fuel")?;
         match arguments.divergence_fuel {
             Limit::AtMost(steps) => json.number(steps)?,
@@ -276,6 +277,10 @@ fn judge(case: &Case, tasks: &Tasks) -> Result<(Verdict, Option<u64>), Error> {
         (Expectation::NormalForm(_) | Expectation::Diverges, Ending::Outgrown { .. }) => {
             Verdict::Unfinished
         }
+        // Nor was a term whose normal form the machine stopped reading back.
+        (Expectation::NormalForm(_) | Expectation::Diverges, Ending::OutOfReadBack) => {
+            Verdict::Unfinished
+        }
     };
     Ok((verdict, Some(run.metrics.beta_steps())))
 }
@@ -285,7 +290,7 @@ mod tests {
     use lambda_corpus::text;
 
     use super::*;
-    use crate::engine::{Fuel, Selection, fuel};
+    use crate::engine::{Fuel, ReadBackLimit, Selection, fuel};
 
     fn tasks(selection: Selection) -> Tasks {
         Tasks {
@@ -309,7 +314,9 @@ mod tests {
 
     #[test]
     fn every_engine_gives_the_same_verdicts() {
-        for selection in Selection::all().into_iter().filter(|engine| engine.reaches_normal_forms())
+        for selection in Selection::all(ReadBackLimit::DEFAULT)
+            .into_iter()
+            .filter(|engine| engine.reaches_normal_forms())
         {
             assert_eq!(verdict(PASSES, selection), (Verdict::Passed, Some(1)), "{selection}");
             assert_eq!(verdict(WRONG, selection), (Verdict::Failed, Some(1)), "{selection}");
@@ -324,7 +331,23 @@ mod tests {
         let source = "case a long one\n\
                       term (λm n. n m) (λf x. f (f (f x))) (λf x. f (f (f (f (f x)))))\n\
                       normal λx. x\n";
-        assert_eq!(verdict(source, Selection::Machine).0, Verdict::Unfinished);
+        let machine = Selection::Machine(ReadBackLimit::DEFAULT);
+        assert_eq!(verdict(source, machine).0, Verdict::Unfinished);
+    }
+
+    #[test]
+    fn a_case_whose_normal_form_is_not_read_back_is_unfinished_whatever_was_expected() {
+        let stopped = Selection::Machine(ReadBackLimit::steps(1));
+        for expectation in ["normal λf x. f (f (f (f x)))", "diverges"] {
+            let source = format!(
+                "case two to the two\nterm (λf x. f (f x)) (λf x. f (f x))\n{expectation}\n"
+            );
+            assert_eq!(verdict(&source, stopped).0, Verdict::Unfinished, "{expectation}");
+            let machine = Selection::Machine(ReadBackLimit::DEFAULT);
+            let finished =
+                if expectation == "diverges" { Verdict::Failed } else { Verdict::Passed };
+            assert_eq!(verdict(&source, machine).0, finished, "{expectation}");
+        }
     }
 
     #[test]

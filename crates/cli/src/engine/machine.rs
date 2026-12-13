@@ -6,28 +6,32 @@ use lambda_term::{TermId, TermStore};
 use super::{Fuel, Metrics, Observation, Run, Watch, remaining_after, slice};
 use crate::error::Error;
 
-/// Runs the machine on `term`.
+/// Runs the machine on `term`, reading back no more than `read_back` steps.
 ///
 /// Unwatched, the machine runs through. Watched, it runs as many
 /// beta-steps as lie between two looks, is paused, and the term its state
 /// stands for is read out of it: the machine never holds a state that is
-/// not some term the original reduces to.
+/// not some term the original reduces to. The fuel and the limit on
+/// reading back are those of the whole run, however it is sliced.
 pub(super) fn run(
     store: &mut TermStore,
     term: TermId,
     fuel: Fuel,
+    read_back: ReadBackLimit,
     watch: Option<Watch<'_>>,
 ) -> Result<Run, Error> {
     let mut machine = Machine::new(store, term, MachineOptions::default())?;
     let Some(Watch { every, observer }) = watch else {
-        let outcome = machine.run(store, fuel, ReadBackLimit::UNLIMITED)?;
+        let outcome = machine.run(store, fuel, read_back)?;
         return finished(&mut machine, store, outcome);
     };
     observer.observe(store, &Observation { beta_steps: 0, term, redex: None })?;
     let mut remaining = fuel;
     loop {
         let before = machine.metrics().beta_steps;
-        let outcome = machine.run(store, slice(every, remaining), ReadBackLimit::UNLIMITED)?;
+        let read_back_before = machine.metrics().read_back_steps;
+        let read_back_left = read_back_after(read_back, read_back_before);
+        let outcome = machine.run(store, slice(every, remaining), read_back_left)?;
         let beta_steps = machine.metrics().beta_steps;
         remaining = remaining_after(remaining, beta_steps - before);
         let run = finished(&mut machine, store, outcome)?;
@@ -35,9 +39,21 @@ pub(super) fn run(
         if beta_steps > before {
             observer.observe(store, &Observation { beta_steps, term: run.term, redex: None })?;
         }
-        if outcome.is_finished() || remaining.get() == 0 {
+        // Only a slice that ran out of its fuel is followed by another.
+        let sliced = matches!(outcome, Outcome::OutOfFuel(()));
+        if !sliced || remaining.get() == 0 {
             return Ok(run);
         }
+    }
+}
+
+/// What is left of the limit `read_back` after `taken` steps of reading
+/// back. An unlimited limit stays unlimited.
+fn read_back_after(read_back: ReadBackLimit, taken: u64) -> ReadBackLimit {
+    if read_back == ReadBackLimit::UNLIMITED {
+        read_back
+    } else {
+        ReadBackLimit::steps(read_back.get().saturating_sub(taken))
     }
 }
 
@@ -46,8 +62,7 @@ pub(super) fn run(
 fn finished(machine: &mut Machine, store: &mut TermStore, outcome: Outcome) -> Result<Run, Error> {
     let term = match outcome {
         Outcome::Finished(result) => result,
-        Outcome::OutOfFuel(()) => machine.reduct(store)?.term,
-        Outcome::OutOfReadBack(()) => unreachable!("reading back is not limited"),
+        Outcome::OutOfFuel(()) | Outcome::OutOfReadBack(()) => machine.reduct(store)?.term,
     };
     Ok(Run { term, ending: outcome.into(), metrics: Metrics::Machine(*machine.metrics()) })
 }
