@@ -6,23 +6,28 @@ use std::fmt::Debug;
 
 use lambda_reduce::Fuel;
 
-use super::classifier::{Classifier, ClassifierError, ClassifyOptions, RowBound, ScoreBounds};
+use super::classifier::{
+    Classifier, ClassifierError, ClassifyOptions, FirstPassRows, RowBound, ScoreBounds,
+};
 use super::components::{
-    ACTIVATION_BITS, Classify, Embed, FeedForward, Linear, RotateHalves, TernaryApply,
+    ACTIVATION_BITS, ApplyFormed, Attention, Classify, Embed, FeedForward, Layer, Linear, Lookup,
+    RotateHalves, TernaryApply,
 };
 use super::{
-    BfloatRows, ClassifierWeights, Embedding, FeedForwardParts, FeedForwardWeights,
-    ScaledTernaryRows, ScoreBoundsTerm, SignedTrit, SignedTrits, TernaryMatrix, TernaryMatrixError,
-    TernaryRow, Trit,
+    BfloatRows, ClassifierWeights, Embedding, FeedForwardParts, FeedForwardWeights, FirstPassTerm,
+    ScaledTernaryRows, ScoreBoundsTerm, TernaryMatrix, TernaryMatrixError, TernaryRow, Trit,
 };
-use super::{bfloat, held, small_classifier, small_embedding, small_streams};
-use crate::ProductForm;
+use super::{
+    ModelWeights, Part, WeightsError, bfloat, held, small_cache, small_classifier, small_embedding,
+    small_layer, small_streams,
+};
 use crate::StandardLibrary;
 use crate::components::ComponentGroup;
+use crate::components::model::llama::{Shape, Sizes};
 use crate::encoding::{DecodeError, DecodeStep, Encoding, Found};
 use crate::evaluation::{
     Application, Component, ComponentIdentity, Evaluator, Held, HeldName, Lifetime, Observer,
-    Output, Passed, PreparedValue, Rows, SharedValue, Stage, Staged, TermCell, native,
+    Output, Passed, Rows, Stage, Staged, native,
 };
 use crate::library::Library;
 use crate::number::float::network;
@@ -30,6 +35,7 @@ use crate::number::{Floating, Integer};
 use crate::reference::Specified;
 use crate::testing::{FUEL, assert_agrees};
 use crate::typed::{List, Pair, Signed, TermType};
+use crate::{FormedMatrix, ProductForm, TaggedRows};
 
 type Double = Floating<53, 11>;
 type Single = Floating<24, 8>;
@@ -186,38 +192,56 @@ fn a_matrix_needs_a_row_and_rows_of_one_length() {
     assert_eq!((matrix.columns(), matrix.count(), *matrix.scale()), (2, 2, scale));
 }
 
-#[test]
-fn rows_and_matrices_go_through_their_terms_and_back() {
-    let StandardLibrary { mut library, .. } = StandardLibrary::new();
-    let store = library.store_mut();
-    let weights = row(&[1, -1, 0, 0, 1]);
-    let term = SignedTrits::encode(&weights, store).term();
-    assert_eq!(SignedTrits::decode(store, term), Ok(weights.clone()));
-    // A row is the list of the integers of its weights.
-    let integers: Vec<Integer> =
-        weights.values().into_iter().map(|w| Integer::from(i64::from(w))).collect();
-    assert_eq!(term, List::<Signed>::encode(&integers, store).term());
-    let matrix = TernaryMatrix::new(vec![weights, row(&[0, 0, 0, 0, -1])], Single::from_f32(0.75))
-        .expect("a matrix");
-    let term = ScaledTernaryRows::<24, 8>::encode(&matrix, store).term();
-    assert_eq!(ScaledTernaryRows::<24, 8>::decode(store, term), Ok(matrix));
+/// The rows of `matrix` as integers.
+fn integer_rows<const P: usize, const W: usize>(matrix: &TernaryMatrix<P, W>) -> Vec<Vec<Integer>> {
+    matrix
+        .rows()
+        .iter()
+        .map(|row| row.values().into_iter().map(|w| Integer::from(i64::from(w))).collect())
+        .collect()
 }
 
 #[test]
-fn a_weight_other_than_minus_one_zero_or_one_is_no_trit() {
+fn a_matrix_is_its_scale_and_its_rows_tagged_in_the_ternary_form() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let store = library.store_mut();
-    let two = Signed::encode(&Integer::from(2), store).term();
-    let integers = [1, 2, 0].map(Integer::from).to_vec();
-    let term = List::<Signed>::encode(&integers, store).term();
-    assert_eq!(
-        SignedTrits::decode(store, term),
-        Err(DecodeError::new(SignedTrit::signature(), Found::Body, two)
-            .within(DecodeStep::Element(1)))
+    let matrix = TernaryMatrix::new(
+        vec![row(&[1, -1, 0, 0, 1]), row(&[0, 0, 0, 0, -1])],
+        Single::from_f32(0.75),
+    )
+    .expect("a matrix");
+    let term = ScaledTernaryRows::<24, 8>::encode(&matrix, store).term();
+    assert_eq!(ScaledTernaryRows::<24, 8>::decode(store, term), Ok(matrix.clone()));
+    let formed =
+        FormedMatrix::new(ProductForm::Ternary, integer_rows(&matrix)).expect("ternary weights");
+    let expected = Pair::<crate::typed::Float<24, 8>, TaggedRows>::encode(
+        &(*matrix.scale(), formed.clone()),
+        store,
     );
-    // Not a list at all names the row.
-    let error = SignedTrits::decode(store, two).expect_err("an integer is no row");
-    assert_eq!((error.expected, error.path), (SignedTrits::signature(), Vec::new()));
+    assert_eq!(term, expected.term());
+    // A row is handed out made from its packed weights, in the form.
+    for (index, weights) in formed.rows().iter().enumerate() {
+        assert_eq!(matrix.row(index).as_ref(), weights);
+    }
+    assert_eq!(matrix.count(), 2);
+}
+
+#[test]
+fn a_matrix_term_in_another_form_is_no_ternary_matrix() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let store = library.store_mut();
+    let rows = vec![vec![Integer::from(1), Integer::from(0)], vec![Integer::from(-1); 2]];
+    let plain = FormedMatrix::new(ProductForm::Plain, rows).expect("small weights");
+    let term =
+        Pair::<crate::typed::Float<24, 8>, TaggedRows>::encode(&(Single::ONE, plain), store).term();
+    assert_eq!(
+        ScaledTernaryRows::<24, 8>::decode(store, term),
+        Err(DecodeError::new(ScaledTernaryRows::<24, 8>::signature(), Found::Body, term))
+    );
+    // Not a pair at all names the matrix.
+    let number = crate::typed::Float::<24, 8>::encode(&Single::ONE, store).term();
+    let error = ScaledTernaryRows::<24, 8>::decode(store, number).expect_err("a number");
+    assert_eq!((error.expected, error.path), (ScaledTernaryRows::<24, 8>::signature(), Vec::new()));
 }
 
 #[test]
@@ -225,9 +249,11 @@ fn a_matrix_term_without_rows_or_with_rows_of_two_lengths_is_no_matrix() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let store = library.store_mut();
     let scale = Single::ONE;
-    let empty =
-        Pair::<crate::typed::Float<24, 8>, List<SignedTrits>>::encode(&(scale, Vec::new()), store)
-            .term();
+    let tagged = |rows: Vec<Vec<Integer>>, store: &mut lambda_term::TermStore| {
+        let rows = FormedMatrix::new(ProductForm::Ternary, rows).expect("ternary weights");
+        Pair::<crate::typed::Float<24, 8>, TaggedRows>::encode(&(scale, rows), store).term()
+    };
+    let empty = tagged(Vec::new(), store);
     assert_eq!(
         ScaledTernaryRows::<24, 8>::decode(store, empty),
         Err(DecodeError::new(
@@ -236,9 +262,7 @@ fn a_matrix_term_without_rows_or_with_rows_of_two_lengths_is_no_matrix() {
             empty
         ))
     );
-    let rows = vec![row(&[1, 0, 1]), row(&[1])];
-    let ragged =
-        Pair::<crate::typed::Float<24, 8>, List<SignedTrits>>::encode(&(scale, rows), store).term();
+    let ragged = tagged(vec![vec![Integer::from(1); 3], vec![Integer::from(1)]], store);
     let error = ScaledTernaryRows::<24, 8>::decode(store, ragged).expect_err("rows of two lengths");
     assert_eq!(error.found, Found::Length { expected: 3, found: 1 });
 }
@@ -270,8 +294,9 @@ fn linear_by_hand<const P: usize, const W: usize>(
 ) -> Vec<Floating<P, W>> {
     let (scale, integers) = network::quantize::<P, W>(ACTIVATION_BITS, floor, x);
     let factor = *matrix.scale() / scale;
-    (0..matrix.count())
-        .map(|row| matrix.row(row))
+    matrix
+        .rows()
+        .iter()
         .map(|row| {
             let sum: Integer = row
                 .values()
@@ -302,9 +327,12 @@ fn a_linear_map_is_its_quantisation_its_integer_rows_and_their_scaling_back() {
     linear_maps_agree::<24, 8>(&mut library);
 }
 
-/// Three matrices applied to one quantised vector, as the query, the key
-/// and the value are, each through the staged evaluator by its parts.
-fn three_matrices_read_one_preparation<const P: usize, const W: usize>(library: &mut Library) {
+/// Three matrices held for each application, as a released model's are,
+/// applied to one quantised vector, as the query, the key and the value
+/// are, each through the staged evaluator by its rows; and the same
+/// matrices in the plain form of the integer product, whose sums the
+/// ternary form's must be.
+fn three_matrices_by_their_rows<const P: usize, const W: usize>(library: &mut Library) {
     let floor = numbers::<P, W>(&[1e-5])[0];
     let (query, x) = small_linear_map::<P, W>();
     let rows = |weights: &[[i8; 7]]| weights.iter().map(|weights| row(weights)).collect();
@@ -312,36 +340,39 @@ fn three_matrices_read_one_preparation<const P: usize, const W: usize>(library: 
         .expect("a matrix");
     let value = TernaryMatrix::new(rows(&[[-1, 0, 1, 0, -1, 0, 1]]), numbers::<P, W>(&[3.5])[0])
         .expect("a matrix");
-    // Held for each application, as a released model's matrices are.
     let key = Held::with_lifetime(HeldName::new("layer 0 key"), key, Lifetime::Application);
     let value = Held::with_lifetime(HeldName::new("layer 0 value"), value, Lifetime::Application);
     let (scale, integers) = network::quantize::<P, W>(ACTIVATION_BITS, floor, &x);
-    let cells = (TermCell::new(), TermCell::new());
-    let prepared = PreparedValue::new(SharedValue::new(&integers, &cells.0), &cells.1);
     let by_parts = |component: &ComponentIdentity| {
         if component.name == TernaryApply::<P, W>::NAME { Stage::Descend } else { Stage::Compare }
     };
     let mut staged = Staged::new(library, by_parts, STAGED_FUEL);
     for matrix in [&query, &key, &value] {
-        let expected = native::<TernaryApply<P, W>>((&(), matrix, &scale, prepared));
+        let expected = native::<TernaryApply<P, W>>((&(), matrix, &scale, &integers));
         assert_eq!(
-            staged.apply::<TernaryApply<P, W>>((&(), matrix, &scale, prepared)),
-            Ok(expected)
+            staged.apply::<TernaryApply<P, W>>((&(), matrix, &scale, &integers)),
+            Ok(expected.clone())
         );
+        let plain = FormedMatrix::new(ProductForm::Plain, integer_rows(matrix.value()))
+            .expect("small weights");
+        let factor = *matrix.value().scale() / scale;
+        let by_plain: Vec<Floating<P, W>> = plain
+            .product(&integers)
+            .iter()
+            .map(|sum| factor * Floating::from_integer(sum))
+            .collect();
+        assert_eq!(expected, by_plain);
     }
-    // The integers and their preparation, one root each for the step.
-    assert_eq!(staged.roots_held_for_the_step(), 2);
     // The query as the linear map gives it from the vector.
-    let mut staged = Staged::new(library, by_parts, STAGED_FUEL);
-    let expected = native::<TernaryApply<P, W>>((&(), &query, &scale, prepared));
+    let expected = native::<TernaryApply<P, W>>((&(), &query, &scale, &integers));
     assert_eq!(staged.apply::<Linear<P, W>>((&(), &floor, &query, &x)), Ok(expected));
 }
 
 #[test]
-fn the_query_the_key_and_the_value_read_one_prepared_vector() {
+fn the_query_the_key_and_the_value_are_their_rows_in_the_ternary_form() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
-    three_matrices_read_one_preparation::<53, 11>(&mut library);
-    three_matrices_read_one_preparation::<24, 8>(&mut library);
+    three_matrices_by_their_rows::<53, 11>(&mut library);
+    three_matrices_by_their_rows::<24, 8>(&mut library);
 }
 
 /// A feed-forward part eight wide with a hidden layer of twelve, its
@@ -384,8 +415,9 @@ fn feed_forward_by_hand<const P: usize, const W: usize>(
     let (scale, integers) = network::quantize::<P, W>(ACTIVATION_BITS, floor, &normalised);
     let apply = |matrix: &TernaryMatrix<P, W>| {
         let factor = *matrix.scale() / scale;
-        (0..matrix.count())
-            .map(|row| matrix.row(row))
+        matrix
+            .rows()
+            .iter()
             .map(|row| {
                 let sum: Integer = row
                     .values()
@@ -463,9 +495,54 @@ fn the_classifier_is_its_two_passes_whole_and_by_parts() {
         assert_eq!(usize::try_from(token).ok(), Some(expected));
     }
     for token in [0, 3, 4] {
-        let row = agrees::<Embed<11, 8>>(&mut library, (&(), &embedding, &token));
-        assert_eq!(row.len(), if token < 4 { 2 } else { 0 });
+        let row = agrees::<Lookup>(&mut library, (&embedding, &token));
+        let widened = agrees::<Embed<11, 8>>(&mut library, (&(), &row));
+        let expected: Vec<Floating<11, 8>> = match usize::try_from(token) {
+            Ok(token) if token < 4 => {
+                embedding.value().row(token).iter().map(|x| x.convert()).collect()
+            }
+            _ => Vec::new(),
+        };
+        assert_eq!(widened, expected);
     }
+}
+
+/// The classifier of a table of 40 tokens drawn from `seed`, its first
+/// pass in the lookup form and its rows and table held for each
+/// application, as a released model's are: by its parts, its product by
+/// its rows, every other part reduced and compared, the token the native
+/// two passes find.
+fn classify_by_rows<const P: usize, const W: usize>(library: &mut Library, seed: u64) {
+    let (embedding, stream) = drawn_classifier(seed, 40, 12);
+    let stream = numbers::<P, W>(&stream);
+    let classifier = Classifier::<P, W>::new(&embedding, ClassifyOptions::DEFAULT).unwrap();
+    let expected = classifier.classify(&embedding, &stream);
+    let ClassifierWeights { factor, first_pass, bounds, embedding } =
+        ClassifierWeights::<P, W>::new(
+            embedding,
+            ClassifyOptions::DEFAULT,
+            ProductForm::Lookup,
+            Lifetime::Application,
+        )
+        .unwrap();
+    let descended = [Classify::<P, W>::NAME, ApplyFormed::NAME];
+    let by_parts = |component: &ComponentIdentity| {
+        if descended.contains(&component.name) { Stage::Descend } else { Stage::Compare }
+    };
+    // The table is small enough to enter whole here, so the lookups are
+    // reduced and compared too.
+    let mut staged = Staged::with_observer(library, by_parts, Reduced::default(), STAGED_FUEL);
+    let token =
+        staged.apply::<Classify<P, W>>((&(), &factor, &first_pass, &bounds, &embedding, &stream));
+    assert_eq!(token.map(|token| usize::try_from(token).ok()), Ok(Some(expected.token)));
+    assert!(staged.into_observer().0 > 0, "the parts reduced");
+}
+
+#[test]
+fn the_classifier_held_a_row_at_a_time_finds_the_native_token_by_its_parts() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    classify_by_rows::<24, 8>(&mut library, 1);
+    classify_by_rows::<53, 11>(&mut library, 2);
 }
 
 /// Rows of `columns` drawn at scales from `2^−2` to `2^−7`, and a stream
@@ -566,4 +643,173 @@ fn a_form_that_holds_no_weight_of_the_width_is_refused() {
     let error = made(ProductForm::Lookup, 15).unwrap_err();
     assert_eq!(error, ClassifierError::Form { form: ProductForm::Lookup, weight_width: 15 });
     assert_eq!(error.to_string(), "the lookup form holds no weight of 15 bits");
+    // The rows themselves name the first weight the form does not hold.
+    let rows = Classifier::<24, 8>::new(&small_embedding(), with(2)).unwrap();
+    let error = FirstPassRows::new(ProductForm::Ternary, rows.rows()).unwrap_err();
+    assert_eq!((error.row, error.column, error.weight), (0, 0, Integer::from(2)));
+}
+
+#[test]
+fn the_first_pass_is_its_rows_tagged_in_their_form() {
+    let mut store = lambda_term::TermStore::new();
+    let first_pass = small_classifier::<24, 8>().first_pass.value().clone();
+    let term = FirstPassTerm::encode(&first_pass, &mut store).term();
+    assert_eq!(FirstPassTerm::decode(&store, term), Ok(first_pass.clone()));
+    let rows: Vec<Vec<Integer>> =
+        (0..first_pass.count()).map(|row| first_pass.row(row).integers()).collect();
+    let formed = FormedMatrix::new(first_pass.form(), rows).expect("weights of the form");
+    assert_eq!(term, TaggedRows::encode(&formed, &mut store).term());
+    // A weight past sixteen bits is no row of the first pass.
+    let wide = FormedMatrix::new(ProductForm::Plain, vec![vec![Integer::from(1 << 20)]]).unwrap();
+    let wide = TaggedRows::encode(&wide, &mut store).term();
+    assert_eq!(
+        FirstPassTerm::decode(&store, wide),
+        Err(DecodeError::new(FirstPassTerm::signature(), Found::Body, wide))
+    );
+}
+
+/// A small layer's attention part and the whole layer at the first
+/// position and the second, natively, reduced whole and by their parts:
+/// the same, and the layer its attention part then its feed-forward part.
+fn parts_of_a_small_layer<const P: usize, const W: usize>(library: &mut Library)
+where
+    Floating<P, W>: crate::number::FixedExponential,
+{
+    let x = numbers::<P, W>(&[0.25, -1.5, 3.0, 0.0]);
+    for position in 0..2 {
+        let (constants, layer, turns) = small_layer::<P, W>(position);
+        let [keys, values] = small_cache::<P, W>(position as usize);
+        let (constants, turns) = (held(constants), held(turns));
+        let attention = held(layer.attention.clone());
+        let (attended, newest) = agrees::<Attention<P, W>>(
+            library,
+            (&(), &constants, &attention, &turns, &keys, &values, &x),
+        );
+        assert_eq!((newest.0.len(), newest.1.len()), (1, 1), "a key and a value a key-value head");
+        let parts = held(layer.clone());
+        let whole =
+            agrees::<Layer<P, W>>(library, (&(), &constants, &parts, &turns, &keys, &values, &x));
+        let (epsilon, floor) = (&constants.value().epsilon, &constants.value().floor);
+        let feed_forward = held(layer.feed_forward);
+        let fed = native::<FeedForward<P, W>>((&(), epsilon, floor, &feed_forward, &attended));
+        assert_eq!(whole, (fed, newest));
+    }
+}
+
+#[test]
+fn the_attention_part_and_the_layer_are_their_terms_whole_and_by_parts() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    parts_of_a_small_layer::<24, 8>(&mut library);
+    parts_of_a_small_layer::<53, 11>(&mut library);
+}
+
+/// The sizes of a model of one [`small_layer`] and a context of two.
+const SMALL_SIZES: Sizes = Sizes {
+    width: 4,
+    hidden: 3,
+    layers: 1,
+    heads: 2,
+    key_value_heads: 1,
+    vocabulary: 3,
+    context: 2,
+};
+
+/// A model of one small layer, with an embedding of `vocabulary` rows,
+/// changed by `change` before it is made.
+fn small_model(
+    vocabulary: usize,
+    change: impl FnOnce(
+        &mut Vec<super::LayerWeights<24, 8>>,
+        &mut Vec<Single>,
+        &mut Vec<Vec<(Single, Single)>>,
+    ),
+) -> Result<ModelWeights<24, 8>, WeightsError> {
+    let (constants, layer, _) = small_layer::<24, 8>(0);
+    let mut layers = vec![layer];
+    let mut final_gains = numbers::<24, 8>(&[1.0, 0.5, -1.0, 2.0]);
+    let mut rotary = (0..2).map(|position| small_layer::<24, 8>(position).2).collect();
+    change(&mut layers, &mut final_gains, &mut rotary);
+    let rows = (0..vocabulary)
+        .map(|row| (0..4).map(move |column| bfloat((row * 4 + column) as f64 / 8.0)));
+    let embedding = Embedding::new(rows.map(Iterator::collect)).expect("rows of one length");
+    let classifier = ClassifierWeights::new(
+        embedding,
+        ClassifyOptions::DEFAULT,
+        ProductForm::Plain,
+        Lifetime::Session,
+    )
+    .expect("a classifier");
+    let shape = Shape::new(SMALL_SIZES).expect("a shape");
+    ModelWeights::new(
+        shape,
+        constants.epsilon,
+        constants.floor,
+        layers,
+        final_gains,
+        rotary,
+        classifier,
+    )
+}
+
+#[test]
+fn a_model_whose_weights_do_not_fit_its_shape_is_refused_where_they_do_not() {
+    let model = small_model(3, |_, _, _| {}).expect("weights of the shape");
+    assert_eq!(model.constants().group, 2);
+    assert_eq!(model.constants().head_scale, numbers::<24, 8>(&[2.0])[0].square_root());
+    let cases: [(WeightsError, Result<ModelWeights<24, 8>, WeightsError>); 6] = [
+        (
+            WeightsError::Layers { expected: 1, found: 0 },
+            small_model(3, |layers, _, _| layers.clear()),
+        ),
+        (
+            WeightsError::Positions { expected: 2, found: 1 },
+            small_model(3, |_, _, rotary| rotary.truncate(1)),
+        ),
+        (
+            WeightsError::Size {
+                place: None,
+                part: Part::FinalGains,
+                expected: (4, 1),
+                found: (3, 1),
+            },
+            small_model(3, |_, gains, _| gains.truncate(3)),
+        ),
+        (
+            WeightsError::Size { place: Some(0), part: Part::Key, expected: (2, 4), found: (4, 4) },
+            small_model(3, |layers, _, _| {
+                layers[0].attention.key = layers[0].attention.query.clone();
+            }),
+        ),
+        (
+            WeightsError::Size {
+                place: Some(1),
+                part: Part::Rotary,
+                expected: (1, 1),
+                found: (2, 1),
+            },
+            small_model(3, |_, _, rotary| {
+                let turn = rotary[1][0];
+                rotary[1].push(turn);
+            }),
+        ),
+        (
+            WeightsError::Size {
+                place: None,
+                part: Part::Embedding,
+                expected: (3, 4),
+                found: (2, 4),
+            },
+            small_model(2, |_, _, _| {}),
+        ),
+    ];
+    for (expected, found) in cases {
+        assert_eq!(found.as_ref().err(), Some(&expected));
+        assert!(!expected.to_string().is_empty());
+    }
+    let error =
+        WeightsError::Size { place: Some(0), part: Part::Key, expected: (2, 4), found: (4, 4) };
+    assert_eq!(
+        error.to_string(),
+        format!("{} 0 is 4 × 4 where the shape asks for 2 × 4", Part::Key)
+    );
 }

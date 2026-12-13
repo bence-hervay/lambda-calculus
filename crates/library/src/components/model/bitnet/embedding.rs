@@ -1,8 +1,10 @@
 //! The embedding of `BitNet`: a row of bfloat16 numbers a token, held
 //! natively at sixteen bits a number, which the classifier reads too.
 
+use std::borrow::Cow;
 use std::fmt;
 
+use crate::evaluation::Rows;
 use crate::number::Floating;
 
 /// bfloat16: a significand of eight bits and an exponent of eight.
@@ -10,7 +12,8 @@ pub type Bfloat16 = Floating<8, 8>;
 
 /// A table of [`Bfloat16`] numbers, a row a token, held as their bits: a
 /// table of a released model is never a term held whole, and a row
-/// becomes one only when it is read.
+/// becomes one only when it is read, handed out by a held table
+/// ([`Rows`]) as the token's row is looked up.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Embedding {
     rows: usize,
@@ -68,6 +71,19 @@ impl Embedding {
             .iter()
             .map(|&bits| Bfloat16::from_bits(u64::from(bits)).expect("sixteen bits a bfloat16"))
             .collect()
+    }
+}
+
+impl Rows for Embedding {
+    type Row = Vec<Bfloat16>;
+
+    fn count(&self) -> usize {
+        self.rows
+    }
+
+    /// Row `index`, made from its bits.
+    fn row(&self, index: usize) -> Cow<'_, Vec<Bfloat16>> {
+        Cow::Owned(Self::row(self, index))
     }
 }
 

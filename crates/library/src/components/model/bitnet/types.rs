@@ -1,53 +1,53 @@
-//! The values of the `BitNet` group as terms: a ternary weight, a row of
-//! them, a matrix with its scale, a vector of activations prepared for the
-//! rows of a ternary matrix, the weights of a part of a layer, the
-//! embedding, and the constants of the classifier's bound.
+//! The values of the `BitNet` group as terms: a ternary matrix with its
+//! scale, the weights of a part of a layer, the embedding, the rows of the
+//! classifier's first pass and the constants of its bound.
 
-use lambda_reduce::Fuel;
 use lambda_term::{TermId, TermStore};
 
-use super::classifier::{RowBound, ScoreBounds};
-use super::components::{TernaryRowProduct, ternary_sum};
+use super::classifier::{FirstPassRows, RowBound, ScoreBounds};
 use super::embedding::{Embedding, EmbeddingError};
 use super::matrix::{TernaryMatrix, TernaryMatrixError, TernaryRow, Trit};
-use super::weights::FeedForwardWeights;
+use super::weights::{AttentionWeights, FeedForwardWeights, LayerConstants, LayerWeights};
 use crate::encoding::list::write_list_of_terms;
 use crate::encoding::pair::CONSTRUCTORS as PAIR;
 use crate::encoding::scott::Constructors;
 use crate::encoding::{DecodeError, DecodeStep, Encoding, Found};
-use crate::evaluation::{Component, Held, HeldName};
-use crate::library::Library;
+use crate::evaluation::{Held, HeldName, Rows};
 use crate::number::{Integer, Natural};
-use crate::reference::native::binary;
-use crate::reference::{CheckOptions, Checkable, Disagreement, Specified};
 use crate::typed::{
-    Church, Float, Function2, List, Pair, Signature, SignatureArgument, Signed, TermType, Typed,
+    Church, Float, List, Pair, Signature, SignatureArgument, Signed, TermType, Typed,
 };
-
-/// A [`Trit`]: the [`Signed`] integer −1, 0 or 1.
-pub struct SignedTrit(());
-
-/// A [`TernaryRow`]: the [`List`] of its [`SignedTrit`]s, which is also the
-/// list of [`Signed`] integers of its weights.
-pub struct SignedTrits(());
+use crate::{FormTag, ProductForm, TaggedRows};
 
 /// A [`TernaryMatrix`]: the [`Pair`] of its scale, a [`Float`], and its
-/// rows, a [`List`] of [`SignedTrits`].
+/// rows as the integer product takes them, [`TaggedRows`] in the
+/// [ternary form](ProductForm::Ternary).
 pub struct ScaledTernaryRows<const P: usize, const W: usize>(());
 
 /// [`FeedForwardWeights`]: `λs. s gains gate up hidden_gains down`, the
 /// gains [`List`]s of [`Float`]s and the matrices [`ScaledTernaryRows`].
 pub struct FeedForwardParts<const P: usize, const W: usize>(());
 
-/// A vector of integers prepared once for every row of a ternary matrix
-/// that reads it: `model_bitnet_prepare_ternary` of the vector. Its term
-/// is made of functions and has no canonical form, so it is checked by
-/// what the rows read of it ([`Checkable`]).
-pub struct PreparedActivations(());
+/// [`AttentionWeights`]: `λs. s gains query key value sub_gains output`,
+/// the gains [`List`]s of [`Float`]s and the matrices
+/// [`ScaledTernaryRows`].
+pub struct AttentionParts<const P: usize, const W: usize>(());
+
+/// [`LayerWeights`]: `λs. s attention feed_forward`, the
+/// [`AttentionParts`] and the [`FeedForwardParts`].
+pub struct LayerParts<const P: usize, const W: usize>(());
+
+/// [`LayerConstants`]: `λs. s ε floor scale group`, three [`Float`]s and
+/// a [`Church`] numeral.
+pub struct LayerConstantsTerm<const P: usize, const W: usize>(());
 
 /// An [`Embedding`]: the [`List`] of its rows, each a [`List`] of
 /// bfloat16 [`Float`]s.
 pub struct BfloatRows(());
+
+/// [`FirstPassRows`]: [`TaggedRows`], the pair of the form's tag and the
+/// rows in the form's encoding.
+pub struct FirstPassTerm(());
 
 /// [`ScoreBounds`]: `pair (pair (pair half reach) (pair shift
 /// subnormals)) rows`, each row `pair shift magnitude`; the shifts
@@ -63,6 +63,14 @@ impl TermType for BfloatRows {
 
     fn signature() -> Signature {
         Signature::named("BfloatRows")
+    }
+}
+
+impl TermType for FirstPassTerm {
+    type Value = FirstPassRows;
+
+    fn signature() -> Signature {
+        Signature::named("FirstPassRows")
     }
 }
 
@@ -99,6 +107,26 @@ impl Encoding for BfloatRows {
             };
             DecodeError::new(Self::signature(), found, term)
         })
+    }
+}
+
+impl Encoding for FirstPassTerm {
+    /// The rows are written as [`TaggedRows`] writes a matrix, a row at a
+    /// time from the integers.
+    fn encode(value: &FirstPassRows, store: &mut TermStore) -> Typed<Self> {
+        let tag = FormTag::encode(&value.form(), store).term();
+        let rows: Vec<TermId> =
+            (0..value.count()).map(|row| value.row(row).encode(store).term()).collect();
+        let rows = write_list_of_terms(&rows, store);
+        Typed::assume(PAIR.construct(0, &[tag, rows], store))
+    }
+
+    /// A weight wider than sixteen bits is refused.
+    fn decode(store: &TermStore, term: TermId) -> Result<FirstPassRows, DecodeError> {
+        let matrix = TaggedRows::decode(store, term)
+            .map_err(|error| of_the_whole(error, Self::signature()))?;
+        FirstPassRows::from_integers(matrix.form(), matrix.rows())
+            .ok_or_else(|| DecodeError::new(Self::signature(), Found::Body, term))
     }
 }
 
@@ -139,22 +167,6 @@ impl Encoding for ScoreBoundsTerm {
     }
 }
 
-impl TermType for SignedTrit {
-    type Value = Trit;
-
-    fn signature() -> Signature {
-        Signature::named("SignedTrit")
-    }
-}
-
-impl TermType for SignedTrits {
-    type Value = TernaryRow;
-
-    fn signature() -> Signature {
-        Signature::named("SignedTrits")
-    }
-}
-
 impl<const P: usize, const W: usize> TermType for ScaledTernaryRows<P, W> {
     type Value = TernaryMatrix<P, W>;
 
@@ -163,6 +175,35 @@ impl<const P: usize, const W: usize> TermType for ScaledTernaryRows<P, W> {
             "ScaledTernaryRows",
             [SignatureArgument::Size(P as u64), SignatureArgument::Size(W as u64)],
         )
+    }
+}
+
+/// The signature of a type of the group in the format `P`, `W`.
+fn of_format<const P: usize, const W: usize>(name: &'static str) -> Signature {
+    Signature::data(name, [SignatureArgument::Size(P as u64), SignatureArgument::Size(W as u64)])
+}
+
+impl<const P: usize, const W: usize> TermType for AttentionParts<P, W> {
+    type Value = AttentionWeights<P, W>;
+
+    fn signature() -> Signature {
+        of_format::<P, W>("AttentionParts")
+    }
+}
+
+impl<const P: usize, const W: usize> TermType for LayerParts<P, W> {
+    type Value = LayerWeights<P, W>;
+
+    fn signature() -> Signature {
+        of_format::<P, W>("LayerParts")
+    }
+}
+
+impl<const P: usize, const W: usize> TermType for LayerConstantsTerm<P, W> {
+    type Value = LayerConstants<P, W>;
+
+    fn signature() -> Signature {
+        of_format::<P, W>("LayerConstants")
     }
 }
 
@@ -177,76 +218,41 @@ impl<const P: usize, const W: usize> TermType for FeedForwardParts<P, W> {
     }
 }
 
-impl TermType for PreparedActivations {
-    type Value = Vec<Integer>;
-
-    fn signature() -> Signature {
-        Signature::named("PreparedActivations")
-    }
-}
-
-impl Encoding for SignedTrit {
-    fn encode(value: &Trit, store: &mut TermStore) -> Typed<Self> {
-        Typed::assume(Signed::encode(&Integer::from(i64::from(value.value())), store).term())
-    }
-
-    fn decode(store: &TermStore, term: TermId) -> Result<Trit, DecodeError> {
-        let integer = Signed::decode(store, term)
-            .map_err(|error| DecodeError { expected: Self::signature(), ..error })?;
-        i64::try_from(&integer)
-            .ok()
-            .and_then(Trit::from_value)
-            .ok_or_else(|| DecodeError::new(Self::signature(), Found::Body, term))
-    }
-}
-
-impl Encoding for SignedTrits {
-    fn encode(value: &TernaryRow, store: &mut TermStore) -> Typed<Self> {
-        let [negative, zero, positive] =
-            Trit::ALL.map(|trit| SignedTrit::encode(&trit, store).term());
-        let trits: Vec<TermId> = value
-            .iter()
-            .map(|trit| match trit {
-                Trit::Negative => negative,
-                Trit::Zero => zero,
-                Trit::Positive => positive,
-            })
-            .collect();
-        Typed::assume(write_list_of_terms(&trits, store))
-    }
-
-    fn decode(store: &TermStore, term: TermId) -> Result<TernaryRow, DecodeError> {
-        let trits = List::<SignedTrit>::decode(store, term).map_err(|error| {
-            if error.path.is_empty() {
-                DecodeError { expected: Self::signature(), ..error }
-            } else {
-                error
-            }
-        })?;
-        Ok(trits.into_iter().collect())
-    }
-}
-
 impl<const P: usize, const W: usize> Encoding for ScaledTernaryRows<P, W> {
+    /// The rows are written as [`TaggedRows`] writes a matrix in the
+    /// ternary form, a row at a time from the packed weights.
     fn encode(value: &TernaryMatrix<P, W>, store: &mut TermStore) -> Typed<Self> {
-        use crate::evaluation::Rows;
         let scale = Float::<P, W>::encode(value.scale(), store).term();
-        let rows: Vec<TermId> = (0..value.count())
-            .map(|row| SignedTrits::encode(&value.row(row), store).term())
-            .collect();
+        let tag = FormTag::encode(&ProductForm::Ternary, store).term();
+        let rows: Vec<TermId> =
+            (0..value.count()).map(|row| value.row(row).encode(store).term()).collect();
         let rows = write_list_of_terms(&rows, store);
+        let rows = PAIR.construct(0, &[tag, rows], store);
         Typed::assume(PAIR.construct(0, &[scale, rows], store))
     }
 
+    /// Rows in a form other than the ternary one are refused, as their
+    /// term is another matrix's.
     fn decode(store: &TermStore, term: TermId) -> Result<TernaryMatrix<P, W>, DecodeError> {
-        let (scale, rows) =
-            Pair::<Float<P, W>, List<SignedTrits>>::decode(store, term).map_err(|error| {
-                if error.path.is_empty() {
-                    DecodeError { expected: Self::signature(), ..error }
-                } else {
-                    error
-                }
-            })?;
+        let (scale, matrix) = Pair::<Float<P, W>, TaggedRows>::decode(store, term)
+            .map_err(|error| of_the_whole(error, Self::signature()))?;
+        if matrix.form() != ProductForm::Ternary {
+            return Err(DecodeError::new(Self::signature(), Found::Body, term));
+        }
+        let rows = matrix
+            .rows()
+            .iter()
+            .map(|row| {
+                row.integers()
+                    .iter()
+                    .map(|weight| {
+                        i64::try_from(weight).ok().and_then(Trit::from_value).unwrap_or_else(|| {
+                            unreachable!("the ternary form holds weights of −1, 0 and 1")
+                        })
+                    })
+                    .collect::<TernaryRow>()
+            })
+            .collect();
         TernaryMatrix::new(rows, scale).map_err(|error| {
             let found = match error {
                 TernaryMatrixError::NoRows => Found::Length { expected: 1, found: 0 },
@@ -315,38 +321,107 @@ impl<const P: usize, const W: usize> Encoding for FeedForwardParts<P, W> {
     }
 }
 
-/// Looks at what the rows of a ternary matrix read of a prepared vector:
-/// the row with a single `1` at each position, which reads that
-/// activation, and the row of `−1` everywhere, which reads their negated
-/// sum, each through the group's row product.
-impl Checkable for PreparedActivations {
-    fn check_with(
-        specified: &Specified<Self>,
-        library: &mut Library,
-        fuel: Fuel,
-        options: CheckOptions,
-    ) -> Result<usize, Disagreement> {
-        let row = library
-            .typed::<Function2<Self, SignedTrits, Signed>>(TernaryRowProduct::NAME)
-            .expect("the group's row product is defined wherever its preparation is");
-        let row = Specified::new(
-            row,
-            binary(|activations: Vec<Integer>, row: TernaryRow| ternary_sum(&activations, &row)),
-        );
-        let length = specified.reference().map_or(0, Vec::len);
-        let unit = |position: usize| -> TernaryRow {
-            (0..length)
-                .map(|column| if column == position { Trit::Positive } else { Trit::Zero })
-                .collect()
+/// The one constructor of the parts of an attention part, of six fields.
+const ATTENTION: Constructors<'static> = Constructors::new(&[6]);
+
+/// The one constructor of the parts of a layer, of two fields.
+const LAYER: Constructors<'static> = Constructors::new(&[2]);
+
+/// The one constructor of a layer's constants, of four fields.
+const CONSTANTS: Constructors<'static> = Constructors::new(&[4]);
+
+/// The step into field `field` of the constructor `constructor`.
+fn field_step(constructor: &'static str, field: usize) -> DecodeStep {
+    DecodeStep::Field { constructor, position: u32::try_from(field).unwrap_or(u32::MAX) }
+}
+
+impl<const P: usize, const W: usize> Encoding for AttentionParts<P, W> {
+    fn encode(value: &AttentionWeights<P, W>, store: &mut TermStore) -> Typed<Self> {
+        let gains = |gains: &Held<Vec<_>>, store: &mut TermStore| {
+            List::<Float<P, W>>::encode(gains.value(), store).term()
         };
-        let mut rows: Vec<TernaryRow> = (0..length).map(unit).collect();
-        rows.push((0..length).map(|_| Trit::Negative).collect());
-        let mut evaluations = 0;
-        for weights in rows {
-            let store = library.store_mut();
-            let observed = row.apply(specified, store).apply_to(weights, store);
-            evaluations += Signed::check_with(&observed, library, fuel, options)?;
-        }
-        Ok(evaluations)
+        let matrix = |matrix: &Held<TernaryMatrix<P, W>>, store: &mut TermStore| {
+            ScaledTernaryRows::<P, W>::encode(matrix.value(), store).term()
+        };
+        let fields = [
+            gains(&value.gains, store),
+            matrix(&value.query, store),
+            matrix(&value.key, store),
+            matrix(&value.value, store),
+            gains(&value.sub_gains, store),
+            matrix(&value.output, store),
+        ];
+        Typed::assume(ATTENTION.construct(0, &fields, store))
+    }
+
+    /// The parts are held under the names of their roles, `query` and so
+    /// on, as a term does not name them.
+    fn decode(store: &TermStore, term: TermId) -> Result<AttentionWeights<P, W>, DecodeError> {
+        let mut fields = Vec::new();
+        ATTENTION
+            .inspect(store, term, &mut fields)
+            .map_err(|found| DecodeError::new(Self::signature(), found, term))?;
+        let gains = |field: usize| {
+            List::<Float<P, W>>::decode(store, fields[field])
+                .map_err(|error| error.within(field_step("attention part", field)))
+        };
+        let matrix = |field: usize| {
+            ScaledTernaryRows::<P, W>::decode(store, fields[field])
+                .map_err(|error| error.within(field_step("attention part", field)))
+        };
+        Ok(AttentionWeights {
+            gains: decoded("attention gains", gains(0)?),
+            query: decoded("query", matrix(1)?),
+            key: decoded("key", matrix(2)?),
+            value: decoded("value", matrix(3)?),
+            sub_gains: decoded("attention sub-gains", gains(4)?),
+            output: decoded("output", matrix(5)?),
+        })
+    }
+}
+
+impl<const P: usize, const W: usize> Encoding for LayerParts<P, W> {
+    fn encode(value: &LayerWeights<P, W>, store: &mut TermStore) -> Typed<Self> {
+        let attention = AttentionParts::<P, W>::encode(&value.attention, store).term();
+        let feed_forward = FeedForwardParts::<P, W>::encode(&value.feed_forward, store).term();
+        Typed::assume(LAYER.construct(0, &[attention, feed_forward], store))
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<LayerWeights<P, W>, DecodeError> {
+        let mut fields = Vec::new();
+        LAYER
+            .inspect(store, term, &mut fields)
+            .map_err(|found| DecodeError::new(Self::signature(), found, term))?;
+        let attention = AttentionParts::<P, W>::decode(store, fields[0])
+            .map_err(|error| error.within(field_step("layer", 0)))?;
+        let feed_forward = FeedForwardParts::<P, W>::decode(store, fields[1])
+            .map_err(|error| error.within(field_step("layer", 1)))?;
+        Ok(LayerWeights { attention, feed_forward })
+    }
+}
+
+impl<const P: usize, const W: usize> Encoding for LayerConstantsTerm<P, W> {
+    fn encode(value: &LayerConstants<P, W>, store: &mut TermStore) -> Typed<Self> {
+        let fields = [
+            Float::<P, W>::encode(&value.epsilon, store).term(),
+            Float::<P, W>::encode(&value.floor, store).term(),
+            Float::<P, W>::encode(&value.head_scale, store).term(),
+            Church::encode(&value.group, store).term(),
+        ];
+        Typed::assume(CONSTANTS.construct(0, &fields, store))
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<LayerConstants<P, W>, DecodeError> {
+        let mut fields = Vec::new();
+        CONSTANTS
+            .inspect(store, term, &mut fields)
+            .map_err(|found| DecodeError::new(Self::signature(), found, term))?;
+        let number = |field: usize| {
+            Float::<P, W>::decode(store, fields[field])
+                .map_err(|error| error.within(field_step("layer constants", field)))
+        };
+        let group = Church::decode(store, fields[3])
+            .map_err(|error| error.within(field_step("layer constants", 3)))?;
+        Ok(LayerConstants { epsilon: number(0)?, floor: number(1)?, head_scale: number(2)?, group })
     }
 }

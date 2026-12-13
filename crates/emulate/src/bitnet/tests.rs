@@ -685,3 +685,179 @@ macro_rules! parts_are_the_passs {
 
 parts_are_the_passs!(binary64_linear_maps_and_feed_forward_parts_are_the_passs, f64, 53, 11);
 parts_are_the_passs!(binary32_linear_maps_and_feed_forward_parts_are_the_passs, f32, 24, 8);
+
+/// The library's step on a made-up model, natively, against the pass in
+/// one format: at every position the final normalised stream to the bit,
+/// and the classifier's token the first greatest of the pass's scores.
+fn the_step_is_the_pass<F: LibraryNumber<Number = Floating<P, W>>, const P: usize, const W: usize>(
+    model: &BitNetModel<'_>,
+    ids: &[TokenId],
+) where
+    Floating<P, W>: lambda_library::number::FixedExponential,
+{
+    use lambda_library::components::model::bitnet::BitNetForward as Step;
+    let weights = library::model_weights::<F, P, W>(model, library::HoldOptions::DEFAULT)
+        .expect("the library takes the model");
+    let mut step = Step::new(&weights);
+    let mut pass = BitNetForward::<F>::new(model);
+    for &token in ids {
+        let mut last = Vec::new();
+        let scores = pass
+            .step_observed(token, |stage, stream| {
+                if stage == StreamStage::Final {
+                    last = stream.to_vec();
+                }
+            })
+            .expect("within the model")
+            .to_vec();
+        let stepped = step.step(token).expect("within the model");
+        let bits =
+            |numbers: &[Floating<P, W>]| numbers.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&stepped.stream), bits(&numbers(&last)));
+        let greatest = (0..scores.len())
+            .fold(0, |best, index| if scores[index] > scores[best] { index } else { best });
+        assert_eq!(stepped.token.index(), greatest);
+    }
+}
+
+#[test]
+fn the_librarys_step_is_the_pass_to_the_bit_in_either_format() {
+    for seed in 0..3 {
+        with_model(&file_of(&tensors(seed)), |model| {
+            for ids in [&[1, 4, 4, 9, 0, 7][..], &[3], &[2, 2, 2]] {
+                the_step_is_the_pass::<f64, 53, 11>(model, &tokens(ids));
+                the_step_is_the_pass::<f32, 24, 8>(model, &tokens(ids));
+            }
+        });
+    }
+}
+
+/// The library's step on a made-up model through the staged evaluator,
+/// every application reduced and compared but the products, the
+/// classifier and its first pass, which are descended into: what it
+/// computes natively, at the first position and those after.
+#[test]
+fn the_librarys_step_reduced_by_its_parts_is_its_native_step() {
+    use lambda_library::StandardLibrary;
+    use lambda_library::components::model::bitnet::BitNetForward as Step;
+    use lambda_library::evaluation::{ComponentIdentity, Stage, Staged};
+    use lambda_reduce::Fuel;
+
+    let descended =
+        ["model_bitnet_ternary_apply", "model_bitnet_classify", "integer_matrix_apply_formed"];
+    let policy = |component: &ComponentIdentity| {
+        if descended.contains(&component.name) { Stage::Descend } else { Stage::Compare }
+    };
+    with_model(&file_of(&tensors(5)), |model| {
+        let weights = library::model_weights::<f64, 53, 11>(model, library::HoldOptions::DEFAULT)
+            .expect("the library takes the model");
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let mut staged = Staged::new(&mut library, policy, Fuel::UNLIMITED);
+        let (mut native, mut reduced) = (Step::new(&weights), Step::new(&weights));
+        for token in tokens(&[1, 7]) {
+            let expected = native.step(token).expect("within the model");
+            assert_eq!(reduced.step_with(&mut staged, token), Ok(expected));
+        }
+    });
+}
+
+/// The library's step on a made-up model run in one session, every
+/// application reduced but the products and the classifier, which are
+/// descended into: the run written as its chain reduces on the plain
+/// machine to the run's results, and the stream the first layer leaves
+/// among them, with the key and the value it kept, is what the layer's
+/// whole term gives.
+#[test]
+fn the_steps_run_as_its_chain_reduces_to_what_the_layers_whole_term_gives() {
+    use lambda_library::StandardLibrary;
+    use lambda_library::components::model::bitnet::BitNetForward as Step;
+    use lambda_library::components::model::bitnet::components::{Embed, Layer, Lookup};
+    use lambda_library::encoding::Encoding;
+    use lambda_library::evaluation::{
+        ComponentIdentity, Evaluator, Held, HeldName, Stage, Staged, native,
+    };
+    use lambda_library::typed::{Float as Number, List};
+    use lambda_reduce::{
+        CompactionPolicy, Fuel, MachineOptions, Normalizer, ReadBackLimit, SessionOptions,
+    };
+    use lambda_syntax::blc::BitLimit;
+    use lambda_term::{NodeLimit, TermStore};
+
+    use crate::run::journal::{EntryIndex, Journal, Sources, Unpacker};
+
+    with_model(&file_of(&tensors(2)), |model| {
+        let weights = library::model_weights::<f32, 24, 8>(model, library::HoldOptions::DEFAULT)
+            .expect("the library takes the model");
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let policy = |component: &ComponentIdentity| match component.name {
+            "model_bitnet_ternary_apply"
+            | "model_bitnet_classify"
+            | "integer_matrix_apply_formed" => Stage::Descend,
+            _ => Stage::Reduce,
+        };
+        let session = SessionOptions {
+            machine: MachineOptions::DEFAULT,
+            compaction: CompactionPolicy::DEFAULT,
+        };
+        let journal = Journal::new(BitLimit::DEFAULT);
+        let mut staged = Staged::with_observer(&mut library, policy, journal, Fuel::UNLIMITED)
+            .in_session(session);
+        let mut step = Step::new(&weights);
+        let token = TokenId::new(4);
+        step.step_with(&mut staged, token).expect("a step");
+        let journal = staged.into_observer();
+        assert_eq!(journal.failure(), None);
+
+        let held = library::held_table(&weights);
+        let sources = Sources { journal: &journal, library: &library, held: &held };
+        let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+        let mut chain = unpacker.chain(sources, NodeLimit::UNLIMITED).expect("built");
+        let mut normalizer = Normalizer::new(MachineOptions::DEFAULT);
+        let reduction = normalizer
+            .normalize(&mut chain.store, chain.term, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED)
+            .expect("reduces");
+        let results = Unpacker::chain_result(&journal, &mut chain.store);
+        assert_eq!(reduction.outcome.finished(), Some(results));
+
+        // The first layer's stream: the second residual of the run, its
+        // feed-forward part's.
+        let residual = (0..journal.len())
+            .map(EntryIndex::new)
+            .filter(|&entry| {
+                let entry = journal.entry(entry);
+                entry.parent.is_none()
+                    && journal.component(entry.component).name == "float_vector_add"
+            })
+            .nth(1)
+            .expect("two residuals a layer");
+        assert!(chain.applications.contains(&residual), "the residual is bound in the chain");
+        let mut store = TermStore::new();
+        let value = journal.entry(residual).result.expect("a result");
+        let term = journal.value(value).term(&mut store);
+        let after = List::<Number<24, 8>>::decode(&store, term).expect("a stream");
+
+        let row = native::<Lookup>((&weights.classifier().embedding, &(token.index() as u64)));
+        let x = native::<Embed<24, 8>>((&(), &row));
+        let constants = Held::new(HeldName::new("constants"), *weights.constants());
+        let parts = Held::new(HeldName::new("layer 0"), weights.layers()[0].clone());
+        let empty = vec![Vec::new(); weights.shape().key_value_heads()];
+        let whole = |_: &ComponentIdentity| Stage::Compare;
+        let mut compared = Staged::new(&mut library, whole, Fuel::UNLIMITED);
+        let (stream, (keys, values)) = compared
+            .apply::<Layer<24, 8>>((
+                &(),
+                &constants,
+                &parts,
+                weights.rotary_row(0),
+                &empty,
+                &empty,
+                &x,
+            ))
+            .expect("the layer's term reduces to its native definition");
+        assert_eq!(stream, after);
+        for (head, (key, value)) in keys.iter().zip(&values).enumerate() {
+            let cache = step.cache(0, head);
+            assert_eq!((key, value), (&cache.keys.entries()[0], &cache.values.entries()[0]));
+        }
+    });
+}

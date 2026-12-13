@@ -8,22 +8,22 @@
 //!
 //! | level  | components |
 //! |--------|------------|
-//! | row    | [`TernaryRowProduct`] on a vector prepared by [`PrepareTernary`] |
-//! | vector | [`TernaryApply`] (of `Divide`, [`TernaryRowProduct`], `FromInteger`, `Multiply`), [`Linear`] (of `Quantize`, [`TernaryApply`]), [`RotateHalves`] (of `Turn`) |
+//! | row    | `integer_matrix_row_apply`, a row of a matrix held in a form |
+//! | vector | [`TernaryApply`] (of `integer_matrix_row_apply`, `Dequantize`), [`Linear`] (of `Quantize`, [`TernaryApply`]), [`RotateHalves`] (of `Turn`), [`Slice`], [`Append`] |
 //! | row    | [`Score`] (of `Widen`, `Dot`) |
-//! | vector | [`Embed`] (of `Widen`), [`ClassifierStream`] (of `Multiply`, `ToIntegerSaturated`), [`Widening`], [`Candidates`], [`Best`], [`ApplyFormed`] |
-//! | block  | [`FeedForward`] (of `Normalise`, `Quantize`, [`TernaryApply`], `SquaredGated`, [`Linear`], `Residual`) |
-//! | step   | [`Classify`] (of [`ClassifierStream`], [`ApplyFormed`], [`Widening`], [`Candidates`], [`Score`], [`Best`]) |
+//! | vector | [`Lookup`], [`Embed`] (of `Widen`), [`ClassifierStream`] (of `Multiply`, `ToIntegerSaturated`), [`Widening`], [`Candidates`], [`Best`], [`ApplyFormed`] |
+//! | block  | [`Attention`] (of `Normalise`, `Quantize`, [`TernaryApply`], [`RotateHalves`], [`Slice`], `Attend`, [`Append`], `Residual`), [`FeedForward`] (of `Normalise`, `Quantize`, [`TernaryApply`], `SquaredGated`, `Residual`) |
+//! | layer  | [`Layer`] (of the children of [`Attention`] and [`FeedForward`]) |
+//! | step   | [`Classify`] (of [`ClassifierStream`], [`ApplyFormed`], [`Widening`], [`Candidates`], [`Lookup`], [`Score`], [`Best`]) |
 //!
 //! [`RotateHalves`] is written for no model in particular, on the float
 //! family's operations alone, so that the day a second model turns its
 //! heads by halves it moves into that family, renamed, and nothing else.
 //!
-//! [`TernaryApply`] is written against the two pieces of a product of
-//! ternary rows, a [`Preparation`](crate::evaluation::Preparation) of the
-//! quantised vector and a row on the prepared vector, each row a term of
-//! its own only while it is applied. [`TernaryRowProduct`] is the plain
-//! product, which states what any faster one computes.
+//! [`TernaryApply`] is the integer family's product of a matrix held in a
+//! form, the [ternary form](crate::ProductForm::Ternary), with the sums
+//! scaled back: the quantised vector prepared once, and every row made
+//! from the packed weights and a term of its own only while it is applied.
 //!
 //! [`Classify`] is the classifier in two passes of the
 //! [`classifier`](super::classifier) module: its first pass is the
@@ -32,22 +32,27 @@
 //! what the bound's constants say, as integers and comparisons.
 
 mod apply;
+mod attention;
 mod classify;
 mod embed;
 mod feed_forward;
 mod first_pass;
+mod heads;
+mod layer;
 mod linear;
-mod product;
 mod rotate;
 mod second_pass;
 
 pub use self::apply::TernaryApply;
+pub(in crate::components::model::bitnet) use self::attention::attention_part;
+pub use self::attention::{Attention, HeadLists, PartResult, PartValue};
 pub use self::classify::{ApplyFormed, Classify};
-pub use self::embed::Embed;
+pub use self::embed::{Embed, Lookup};
 pub use self::feed_forward::FeedForward;
+pub(in crate::components::model::bitnet) use self::feed_forward::feed_forward_part;
 pub use self::first_pass::{Candidates, ClassifierStream, STREAM_BITS, Widening, stream_factor};
+pub use self::heads::{Append, Slice};
+pub use self::layer::Layer;
 pub use self::linear::{ACTIVATION_BITS, Linear};
-pub(in crate::components::model::bitnet) use self::product::ternary_sum;
-pub use self::product::{PrepareTernary, TernaryRowProduct};
 pub use self::rotate::RotateHalves;
 pub use self::second_pass::{Best, Score};

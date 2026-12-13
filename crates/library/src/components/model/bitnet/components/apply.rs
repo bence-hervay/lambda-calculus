@@ -1,31 +1,27 @@
 //! A ternary matrix applied to a vector already quantised: the rows'
 //! integer sums scaled back to numbers.
 
-use super::product::{PrepareTernary, TernaryRowProduct};
-use crate::components::float::components::{Divide, FromInteger, Multiply};
+use crate::components::data::matrix::apply_by_rows;
+use crate::components::float::components::Dequantize;
+use crate::components::integer::accumulator::ProductForm;
 use crate::components::model::bitnet::matrix::TernaryMatrix;
 use crate::components::model::bitnet::types::ScaledTernaryRows;
-use crate::evaluation::{Component, Constant, Evaluator, Passed, PreparedBy, Rows};
+use crate::evaluation::{Component, Constant, Evaluator, Passed};
 use crate::number::Floating;
-use crate::typed::{Float, FloatFormat, List};
+use crate::typed::{Float, FloatFormat, List, Signed};
 
-/// `model_bitnet_ternary_apply format m s p`: for the integers `v` that `p`
-/// prepares, quantised with the scale `s`: `c = σ / s` for the scale `σ`
-/// of `m`, a [`Divide`]; and for every row of `m`, its
-/// [`TernaryRowProduct`] with `v` made a number, a [`FromInteger`], times
-/// `c`, a [`Multiply`]. Every row is passed as the row of the held matrix,
-/// and the prepared integers serve every matrix applied to them in a step:
-/// the query, the key and the value read one quantised vector.
+/// `model_bitnet_ternary_apply format m s v`: the integers `v`, quantised
+/// with the scale `s`, multiplied by the rows of `m`, the integer product
+/// of a matrix held in the [ternary form](ProductForm::Ternary)
+/// ([`apply_by_rows`]: `v` prepared once, and every row made from the
+/// packed weights and passed as the row of the held matrix); and the sums
+/// scaled back by the scale of `m` over `s`, a [`Dequantize`].
 pub struct TernaryApply<const P: usize, const W: usize>;
 
 impl<const P: usize, const W: usize> Component for TernaryApply<P, W> {
     const NAME: &'static str = "model_bitnet_ternary_apply";
-    type Arguments = (
-        FloatFormat<P, W>,
-        Constant<ScaledTernaryRows<P, W>>,
-        Float<P, W>,
-        PreparedBy<PrepareTernary>,
-    );
+    type Arguments =
+        (FloatFormat<P, W>, Constant<ScaledTernaryRows<P, W>>, Float<P, W>, List<Signed>);
     type Result = List<Float<P, W>>;
 
     fn native<E: Evaluator>(
@@ -34,14 +30,7 @@ impl<const P: usize, const W: usize> Component for TernaryApply<P, W> {
     ) -> Result<Vec<Floating<P, W>>, E::Error> {
         let weights: &TernaryMatrix<P, W> = matrix.value();
         assert_eq!(integers.len(), weights.columns(), "an input as long as a row");
-        let factor = evaluator.apply::<Divide<P, W>>((&(), weights.scale(), scale))?;
-        (0..weights.count())
-            .map(|row| {
-                let row = matrix.row(row);
-                let sum = evaluator.apply::<TernaryRowProduct>((integers, row.shared()))?;
-                let sum = evaluator.apply::<FromInteger<P, W>>((&(), &sum))?;
-                evaluator.apply::<Multiply<P, W>>((&(), &sum, &factor))
-            })
-            .collect()
+        let sums = apply_by_rows(evaluator, matrix, ProductForm::Ternary, integers)?;
+        evaluator.apply::<Dequantize<P, W>>((&(), weights.scale(), scale, &sums))
     }
 }

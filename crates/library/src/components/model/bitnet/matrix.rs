@@ -1,12 +1,14 @@
 //! The ternary matrices of `BitNet`, held natively at two bits a weight:
 //! a matrix is never a term held whole, and a row becomes a term only
-//! when a product needs it.
+//! when a product needs it, in the [ternary form](ProductForm::Ternary)
+//! of the integer product.
 
 use std::borrow::Cow;
 use std::fmt;
 
+use crate::components::integer::accumulator::{ProductForm, WeightRow};
 use crate::evaluation::Rows;
-use crate::number::Floating;
+use crate::number::{Floating, Integer};
 
 /// A ternary weight.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -109,6 +111,16 @@ impl TernaryRow {
     pub fn values(&self) -> Vec<i8> {
         self.iter().map(Trit::value).collect()
     }
+
+    /// The row held for the [ternary form](ProductForm::Ternary) of the
+    /// integer product, as row `row` of a matrix.
+    #[must_use]
+    pub fn weight_row(&self, row: usize) -> WeightRow {
+        let integers: Vec<Integer> =
+            self.iter().map(|trit| Integer::from(i64::from(trit.value()))).collect();
+        WeightRow::new(ProductForm::Ternary, row, &integers)
+            .unwrap_or_else(|_| unreachable!("every trit is within the ternary form's maximum"))
+    }
 }
 
 impl FromIterator<Trit> for TernaryRow {
@@ -134,7 +146,11 @@ impl fmt::Debug for TernaryRow {
 }
 
 /// A ternary matrix and the scale its products are multiplied by, a
-/// number of the format `P`, `W`: a linear map of `BitNet`.
+/// number of the format `P`, `W`: a linear map of `BitNet`. A held matrix
+/// hands out its rows ([`Rows`]) in the [ternary form](ProductForm::Ternary)
+/// of the integer product, each made from the packed row when it is asked
+/// for, so that the matrix is held at two bits a weight and its product is
+/// the one product of a matrix held in a form.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TernaryMatrix<const P: usize, const W: usize> {
     columns: usize,
@@ -169,17 +185,24 @@ impl<const P: usize, const W: usize> TernaryMatrix<P, W> {
     pub const fn scale(&self) -> &Floating<P, W> {
         &self.scale
     }
+
+    /// The rows, packed.
+    #[must_use]
+    pub fn rows(&self) -> &[TernaryRow] {
+        &self.rows
+    }
 }
 
 impl<const P: usize, const W: usize> Rows for TernaryMatrix<P, W> {
-    type Row = TernaryRow;
+    type Row = WeightRow;
 
     fn count(&self) -> usize {
         self.rows.len()
     }
 
-    fn row(&self, index: usize) -> Cow<'_, TernaryRow> {
-        Cow::Borrowed(&self.rows[index])
+    /// Row `index` in the ternary form, made from its packed weights.
+    fn row(&self, index: usize) -> Cow<'_, WeightRow> {
+        Cow::Owned(self.rows[index].weight_row(index))
     }
 }
 

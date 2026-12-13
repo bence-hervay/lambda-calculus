@@ -1,7 +1,13 @@
 //! The first pass's weights: every row of the embedding as integers at a
-//! scale of its own.
+//! scale of its own, and those integers held in a form of the integer
+//! product.
+
+use std::borrow::Cow;
 
 use super::super::embedding::{Bfloat16, Embedding};
+use crate::evaluation::Rows;
+use crate::number::{Integer, Natural};
+use crate::{ProductForm, WeightRow, WeightTooWide};
 
 /// `2^exponent` in binary64, exactly, for an exponent of a normal number.
 pub(super) fn power_of_two(exponent: i32) -> f64 {
@@ -134,5 +140,82 @@ impl ScaledRows {
     #[must_use]
     pub const fn largest_magnitude(&self) -> u64 {
         self.largest_magnitude
+    }
+}
+
+/// The first pass's integers held in a [form](ProductForm) of the integer
+/// product: every row at sixteen bits, handed out a row at a time in the
+/// form ([`Rows`]), made when it is asked for, so that the product takes
+/// them as it takes any matrix held in a form and no more than a row of
+/// them is ever an integer of the library at once.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FirstPassRows {
+    form: ProductForm,
+    rows: Vec<Box<[i16]>>,
+}
+
+impl FirstPassRows {
+    /// The integers of `rows` held in `form`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with the first weight, in the order of the rows, that is
+    /// wider than the form's [maximum](ProductForm::maximum_weight).
+    pub fn new(form: ProductForm, rows: &ScaledRows) -> Result<Self, WeightTooWide> {
+        if let Some(maximum) = form.maximum_weight() {
+            for (row, scaled) in rows.rows().iter().enumerate() {
+                let wide = scaled.weights().iter().position(|weight| {
+                    let magnitude = Natural::from(u64::from(weight.unsigned_abs()));
+                    magnitude > maximum
+                });
+                if let Some(column) = wide {
+                    let weight = Integer::from(i64::from(scaled.weights()[column]));
+                    return Err(WeightTooWide { form, row, column, weight, maximum });
+                }
+            }
+        }
+        Ok(Self { form, rows: rows.rows().iter().map(|row| row.weights.clone()).collect() })
+    }
+
+    /// `rows`, held in `form` already, at sixteen bits; `None` if a weight
+    /// takes more.
+    pub(in crate::components::model::bitnet) fn from_integers(
+        form: ProductForm,
+        rows: &[WeightRow],
+    ) -> Option<Self> {
+        let rows = rows
+            .iter()
+            .map(|row| {
+                row.integers()
+                    .iter()
+                    .map(|weight| i64::try_from(weight).ok()?.try_into().ok())
+                    .collect()
+            })
+            .collect::<Option<_>>()?;
+        Some(Self { form, rows })
+    }
+
+    /// The form the rows are held for.
+    #[must_use]
+    pub const fn form(&self) -> ProductForm {
+        self.form
+    }
+}
+
+impl Rows for FirstPassRows {
+    type Row = WeightRow;
+
+    fn count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Row `index` in the form, made from its integers.
+    fn row(&self, index: usize) -> Cow<'_, WeightRow> {
+        let integers: Vec<Integer> =
+            self.rows[index].iter().map(|&weight| Integer::from(i64::from(weight))).collect();
+        Cow::Owned(
+            WeightRow::new(self.form, index, &integers)
+                .unwrap_or_else(|_| unreachable!("the weights were checked against the form")),
+        )
     }
 }

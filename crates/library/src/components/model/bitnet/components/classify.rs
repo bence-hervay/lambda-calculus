@@ -1,38 +1,40 @@
 //! The classifier in two passes, whole.
 
+use super::embed::Lookup;
 use super::first_pass::{Candidates, ClassifierStream, Widening};
 use super::second_pass::{Best, Score};
-use crate::FormedMatrix;
-use crate::components::data::matrix::TaggedRows;
-use crate::components::model::bitnet::types::{BfloatRows, ScoreBoundsTerm};
+use crate::components::data::matrix::apply_by_rows;
+use crate::components::model::bitnet::types::{BfloatRows, FirstPassTerm, ScoreBoundsTerm};
 use crate::evaluation::{Component, Constant, Evaluator, Passed};
 use crate::number::Integer;
 use crate::typed::{Church, Float, FloatFormat, List, Signed};
 
 /// `integer_matrix_apply_formed m v`: the integer family's product of a
-/// matrix held in a form with a vector, here as the first pass's scores.
+/// matrix held in a form with a vector, here of the first pass's rows
+/// ([`apply_by_rows`]: `v` prepared once by the form's preparation, and
+/// every row made from its integers and passed as the row of the held
+/// rows), the first pass's scores.
 pub struct ApplyFormed;
 
 impl Component for ApplyFormed {
     const NAME: &'static str = "integer_matrix_apply_formed";
-    type Arguments = (Constant<TaggedRows>, List<Signed>);
+    type Arguments = (Constant<FirstPassTerm>, List<Signed>);
     type Result = List<Signed>;
 
     fn native<E: Evaluator>(
-        _: &mut E,
+        evaluator: &mut E,
         (matrix, vector): Passed<'_, Self>,
     ) -> Result<Vec<Integer>, E::Error> {
-        let matrix: &FormedMatrix = matrix.value();
-        Ok(matrix.product(vector))
+        apply_by_rows(evaluator, matrix, matrix.value().form(), vector)
     }
 }
 
 /// `model_bitnet_classify format factor m bounds table x`: the best token
 /// of the final normalised stream `x`. The stream as integers, a
-/// [`ClassifierStream`]; their scores by the first pass's matrix `m`, an
+/// [`ClassifierStream`]; their scores by the first pass's rows `m`, an
 /// [`ApplyFormed`]; the [`Widening`] of the bound and the [`Candidates`]
-/// it leaves; each candidate's row of `table` scored in floating point, a
-/// [`Score`]; and the [`Best`] of them.
+/// it leaves; each candidate's row of `table`, its [`Lookup`], scored in
+/// floating point, a [`Score`]; and the [`Best`] of them.
 pub struct Classify<const P: usize, const W: usize>;
 
 impl<const P: usize, const W: usize> Component for Classify<P, W> {
@@ -40,7 +42,7 @@ impl<const P: usize, const W: usize> Component for Classify<P, W> {
     type Arguments = (
         FloatFormat<P, W>,
         Float<P, W>,
-        Constant<TaggedRows>,
+        Constant<FirstPassTerm>,
         Constant<ScoreBoundsTerm>,
         Constant<BfloatRows>,
         List<Float<P, W>>,
@@ -58,7 +60,7 @@ impl<const P: usize, const W: usize> Component for Classify<P, W> {
         let scores = candidates
             .iter()
             .map(|&token| {
-                let row = table.value().row(usize::try_from(token).expect("a token"));
+                let row = evaluator.apply::<Lookup>((table, &token))?;
                 evaluator.apply::<Score<P, W>>((&(), &row, stream))
             })
             .collect::<Result<Vec<_>, _>>()?;

@@ -4,9 +4,7 @@
 use super::apply::TernaryApply;
 use crate::components::float::components::Quantize;
 use crate::components::model::bitnet::types::ScaledTernaryRows;
-use crate::evaluation::{
-    Component, Constant, Evaluator, Passed, PreparedValue, SharedValue, TermCell,
-};
+use crate::evaluation::{Component, Constant, Evaluator, Passed};
 use crate::number::Floating;
 use crate::typed::{Float, FloatFormat, List};
 
@@ -16,7 +14,7 @@ pub const ACTIVATION_BITS: u64 = 8;
 /// `model_bitnet_linear format floor m x`: `x` quantised to integers of
 /// [`ACTIVATION_BITS`] with the floor `floor`, a [`Quantize`] that gives
 /// the scale and the integers, and `m` applied to them, a
-/// [`TernaryApply`], the integers prepared once for all its rows.
+/// [`TernaryApply`].
 pub struct Linear<const P: usize, const W: usize>;
 
 impl<const P: usize, const W: usize> Component for Linear<P, W> {
@@ -31,8 +29,6 @@ impl<const P: usize, const W: usize> Component for Linear<P, W> {
     ) -> Result<Vec<Floating<P, W>>, E::Error> {
         let (scale, integers) =
             evaluator.apply::<Quantize<P, W>>((&(), &ACTIVATION_BITS, floor, x))?;
-        let (value, prepared) = (TermCell::new(), TermCell::new());
-        let integers = PreparedValue::new(SharedValue::new(&integers, &value), &prepared);
-        evaluator.apply::<TernaryApply<P, W>>((&(), matrix, &scale, integers))
+        evaluator.apply::<TernaryApply<P, W>>((&(), matrix, &scale, &integers))
     }
 }

@@ -26,42 +26,26 @@ model_bitnet_rotate_halves = λformat.
     (length turns)))
   (float_add format) (float_subtract format) (float_multiply format)
 
--- model_bitnet_prepare_ternary v: every integer of v prepared by the
--- accumulator to be added and taken away, made when a row first reads it
--- and kept for every row after.
-model_bitnet_prepare_ternary = map accumulator_prepare
+-- model_bitnet_slice s c x: the c entries of x from the sth on, fewer if x
+-- ends sooner: the vector of one head.
+model_bitnet_slice = λs c x. take c (drop s x)
 
--- model_bitnet_ternary_row p row: Σ row_i · v_i for the vector v that p
--- prepares, over the positions both have. A weight is the integer −1, 0
--- or 1: 1 adds the prepared activation into the accumulator, −1 takes it
--- away, 0 passes it over; the accumulator is read back once at the end.
-model_bitnet_ternary_row = λprepared row.
-  accumulator_value
-    (fix (λself sum activations weights.
-        weights sum (λweight later.
-          activations sum (λactivation rest.
-            self (weight sum
-                    (λone. accumulator_add_prepared activation sum)
-                    (λone. accumulator_subtract_prepared activation sum))
-                 rest later)))
-      accumulator_zero prepared row)
-
--- model_bitnet_ternary_apply format m s p: for the integers v that p
--- prepares, quantised with the scale s: c = σ / s for the scale σ of m,
--- and every row's sum with v made a number and multiplied by c.
+-- model_bitnet_ternary_apply format m s v: the integers v, quantised with
+-- the scale s, multiplied by the rows of m, which are held in the ternary
+-- form of the integer product, and the sums scaled back by the scale of m
+-- over s.
 model_bitnet_ternary_apply = λformat.
-  (λdivide from multiply. λmatrix scale prepared.
+  (λdequantize. λmatrix scale integers.
     matrix (λweight_scale rows.
-      (λfactor. map (λrow. multiply (from (model_bitnet_ternary_row prepared row)) factor) rows)
-        (divide weight_scale scale)))
-  (float_divide format) (float_from_integer format) (float_multiply format)
+      dequantize weight_scale scale (integer_matrix_apply_formed rows integers)))
+  (float_dequantize format)
 
 -- model_bitnet_linear format floor m x: x quantised to integers of eight
 -- bits with the floor, which gives the scale and the integers, and m
--- applied to them, the integers prepared once for all its rows.
+-- applied to them.
 model_bitnet_linear = λformat.
   (λquantize apply. λfloor matrix x.
-    quantize floor x (λscale integers. apply matrix scale (model_bitnet_prepare_ternary integers)))
+    quantize floor x (λscale integers. apply matrix scale integers))
   (float_quantize format (church_double (church_double (church_double church_one))))
   (model_bitnet_ternary_apply format)
 
@@ -74,19 +58,74 @@ model_bitnet_feed_forward = λformat.
   (λnormalise quantize apply gated linear add. λepsilon floor parts x.
     parts (λgains gate up hidden_gains down.
       quantize floor (normalise epsilon gains x) (λscale integers.
-        (λprepared.
-            add x (linear floor down
-              (normalise epsilon hidden_gains (gated (apply gate scale prepared) (apply up scale prepared)))))
-          (model_bitnet_prepare_ternary integers))))
+        add x (linear floor down
+          (normalise epsilon hidden_gains
+            (gated (apply gate scale integers) (apply up scale integers)))))))
   (float_rms_norm format)
   (float_quantize format (church_double (church_double (church_double church_one))))
   (model_bitnet_ternary_apply format) (float_squared_gated_unit format) (model_bitnet_linear format)
   (float_vector_add format)
 
--- Row t of the embedding, every number widened from bfloat16 into the
--- format; the empty row past the end.
-model_bitnet_embed = λformat. (λwiden. λtable t. map widen (index table t nil (λrow. row)))
-  (float_widen bfloat16 format)
+-- The c slices of v, each w wide, from the first entry on: the vectors of
+-- c heads, a model_bitnet_slice each.
+_bitnet_heads = λw c v.
+  c (λnext s. cons (model_bitnet_slice s w v) (next (church_add s w))) (λs. nil) church_zero
+
+-- The vectors heads received, joined from the last back, so that every
+-- append walks one head.
+_bitnet_join = fix (λself hs. hs nil (λh rest. rest h (λfirst others. append h (self rest))))
+
+-- model_bitnet_float64_attention format constants parts turns keys values x:
+-- the attention part of a layer on the stream x, keys and values those of
+-- the positions before, a list a key-value head. x normalised and
+-- quantised once for the query, the key and the value; the query and the
+-- key turned; the key and the value cut into their heads and kept after
+-- the positions before; every head of the query attending to the keys and
+-- the values of its key-value head, group heads to one; what they receive
+-- joined, normalised, quantised and the output matrix applied; and the
+-- result added to x. Beside the stream, the key and the value of every
+-- key-value head. In binary32 and in binary64, by the head of each.
+_bitnet_attention_with = λhead format.
+  (λnormalise quantize apply rotate add. λconstants parts turns keys values x.
+    constants (λepsilon floor scale group. parts (λgains query key value sub_gains output.
+      (λwidth heads. quantize floor (normalise epsilon gains x) (λs integers.
+        (λnew_keys new_values.
+          (λall_keys all_values.
+            quantize floor
+              (normalise epsilon sub_gains
+                (_bitnet_join (zip_with (λq cache. cache (λks vs. head scale q ks vs))
+                  (_bitnet_heads width (church_multiply group heads)
+                    (rotate turns (apply query s integers)))
+                  (fold (λcache rest. group (cons cache) rest) nil
+                    (zip_with pair all_keys all_values)))))
+              (λs integers. pair (add x (apply output s integers)) (pair new_keys new_values)))
+          (zip_with (λks k. append ks (cons k nil)) keys new_keys)
+          (zip_with (λvs v. append vs (cons v nil)) values new_values))
+        (_bitnet_heads width heads (rotate turns (apply key s integers)))
+        (_bitnet_heads width heads (apply value s integers))))
+      (church_add (length turns) (length turns)) (length keys))))
+  (float_rms_norm format)
+  (float_quantize format (church_double (church_double (church_double church_one))))
+  (model_bitnet_ternary_apply format) (model_bitnet_rotate_halves format) (float_vector_add format)
+model_bitnet_float32_attention = _bitnet_attention_with float32_attention_head
+model_bitnet_float64_attention = _bitnet_attention_with float64_attention_head
+
+-- model_bitnet_float64_layer format constants parts turns keys values x: the
+-- attention part of a layer on x, and its feed-forward part on what that
+-- leaves; beside the stream, the key and the value of every key-value
+-- head. In binary32 and in binary64.
+_bitnet_layer_with = λattention feed_forward. λconstants parts turns keys values x.
+  constants (λepsilon floor scale group. parts (λattention_parts feed_forward_parts.
+    attention constants attention_parts turns keys values x (λstream newest.
+      pair (feed_forward epsilon floor feed_forward_parts stream) newest)))
+model_bitnet_float32_layer = λformat.
+  _bitnet_layer_with (model_bitnet_float32_attention format) (model_bitnet_feed_forward format)
+model_bitnet_float64_layer = λformat.
+  _bitnet_layer_with (model_bitnet_float64_attention format) (model_bitnet_feed_forward format)
+
+-- A token's row of the embedding, every number widened from bfloat16 into
+-- the format.
+model_bitnet_embed = λformat. (λwiden. map widen) (float_widen bfloat16 format)
 
 -- The classifier's first pass. The stream as integers: every entry times
 -- 2^q and rounded to the nearest, a tie to the even one, held to 62 bits.
@@ -151,7 +190,7 @@ model_bitnet_classify = λformat.
   (λstream score. λfactor matrix bounds table x.
     (λintegers.
       (λcandidates. model_bitnet_best candidates
-          (map (λt. score (index table t nil (λrow. row)) x) candidates))
+          (map (λt. score (model_llama_embed table t) x) candidates))
         (model_bitnet_candidates bounds (model_bitnet_widening bounds integers)
           (integer_matrix_apply_formed matrix integers)))
     (stream factor x))
