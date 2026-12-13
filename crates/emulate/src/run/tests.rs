@@ -49,13 +49,13 @@ fn a_run_steps_and_chooses_as_the_native_pass_and_tells_its_journal_and_ledger_a
             .parse()
             .expect("a policy");
     let mut runner =
-        Runner::new(&mut library, &weights, None, Choice::Greatest, policy, RunOptions::DEFAULT);
+        Runner::new(&mut library, ModelForward::new(&weights), None, policy, RunOptions::DEFAULT);
     let mut native = ModelForward::new(&weights);
     let mut token = TokenId::new(3);
     for _ in 0..3 {
         let logits = runner.step(token).expect("a step");
         assert_eq!(logits, native.step(token).expect("a step"));
-        let chosen = runner.choose(&logits).expect("chosen");
+        let chosen = runner.choose(&logits, &mut Choice::Greatest).expect("chosen");
         let greatest = logits
             .iter()
             .enumerate()
@@ -84,14 +84,8 @@ fn text_is_encoded_and_decoded_by_the_vocabulary_held_once() {
         hold_vocabulary(&mut library, name.clone(), Rc::clone(&vocabulary), NodeLimit::UNLIMITED)
             .expect("held");
     let policy = ComponentPolicy::new(Rule::Stage(Stage::Compare));
-    let mut runner = Runner::new(
-        &mut library,
-        &weights,
-        Some(held),
-        Choice::Greatest,
-        policy,
-        RunOptions::DEFAULT,
-    );
+    let forward = ModelForward::new(&weights);
+    let mut runner = Runner::new(&mut library, forward, Some(held), policy, RunOptions::DEFAULT);
     let text = b"abcab";
     let tokens = runner.encode(text).expect("encoded");
     assert_eq!(tokens, specification::encode(&vocabulary, text));
@@ -119,13 +113,57 @@ fn a_drawn_token_is_the_samplers_and_moves_its_state_on() {
     )
     .expect("held");
     let state = Natural::from(20_261_213_u64);
-    let choice = Choice::Drawn { table: held, state: state.clone() };
+    let mut choice = Choice::Drawn { table: held, state: state.clone() };
     let policy = ComponentPolicy::new(Rule::Stage(Stage::Compare));
-    let mut runner = Runner::new(&mut library, &weights, None, choice, policy, RunOptions::DEFAULT);
+    let forward = ModelForward::new(&weights);
+    let mut runner = Runner::new(&mut library, forward, None, policy, RunOptions::DEFAULT);
     let logits: Vec<Integer> = [0, 300, -50, 299].map(Integer::from).to_vec();
     let first = table.draw(&logits, state);
     let second = table.draw(&logits, first.state.clone());
-    let drawn = [runner.choose(&logits).expect("drawn"), runner.choose(&logits).expect("drawn")];
+    let drawn = [
+        runner.choose(&logits, &mut choice).expect("drawn"),
+        runner.choose(&logits, &mut choice).expect("drawn"),
+    ];
     let expected = [first.index, second.index].map(|index| usize::try_from(&index).expect("small"));
     assert_eq!(drawn.map(TokenId::index), expected);
+}
+
+#[test]
+fn a_float_run_is_journaled_and_every_application_unpacks_to_its_result() {
+    use crate::float::{FloatComponentForward, FloatForward, HeldFloatModel, Mathematics};
+    use crate::run::journal::{Checked, EntryIndex, HeldTable, Unpacker};
+    use lambda_reduce::{Fuel, MachineOptions};
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let model = crate::testing::random_model(5);
+    let held = HeldFloatModel::new(&model);
+    let policy: ComponentPolicy = "native,float_rotate=compare".parse().expect("a policy");
+    let forward = FloatComponentForward::new(&held);
+    let mut runner = Runner::new(&mut library, forward, None, policy, RunOptions::DEFAULT);
+    let mut pass = FloatForward::new_with(&model, Mathematics::Defined);
+    for token in [3, 1] {
+        let token = TokenId::new(token);
+        let expected: Vec<u32> =
+            pass.step(token).expect("a step").iter().map(|s| s.to_bits()).collect();
+        let scores = runner.step(token).expect("a step");
+        assert_eq!(scores.iter().map(|s| s.to_bits()).collect::<Vec<_>>(), expected);
+    }
+    let (mut journal, ledger) = runner.finish();
+    assert_eq!(ledger.get(&named("float_rotate")).map(|evidence| evidence.agreements), Some(8));
+    let table = HeldTable::float_llama(&held);
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    let tops: Vec<EntryIndex> = (0..journal.len())
+        .map(EntryIndex::new)
+        .filter(|&entry| journal.entry(entry).parent.is_none())
+        .collect();
+    // One application of each kind: a product, a normalisation, a
+    // rotation, a head, a residual sum and a gated unit.
+    let mut seen = std::collections::HashSet::new();
+    for entry in tops {
+        let name = journal.component(journal.entry(entry).component).name;
+        if seen.insert(name) {
+            let checked = unpacker.check(&mut journal, &library, &table, entry, Fuel::UNLIMITED);
+            assert!(matches!(checked, Ok(Checked::Agrees(_))), "{name}: {checked:?}");
+        }
+    }
+    assert_eq!(seen.len(), 6, "{seen:?}");
 }

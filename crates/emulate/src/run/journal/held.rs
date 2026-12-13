@@ -6,9 +6,11 @@ use std::fmt;
 
 use lambda_library::components::model::llama::{Gates, ModelWeights, Powers, RescaledRows};
 use lambda_library::evaluation::{Held, HeldName, HeldTerm, Rows};
-use lambda_library::typed::{List, Pair, Signed};
+use lambda_library::typed::{Float32, List, Pair, Signed};
 use lambda_library::{Encoding, TermType};
 use lambda_term::{TermId, TermStore};
+
+use crate::float::HeldFloatModel;
 
 /// Why the term of a held constant could not be built.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -140,6 +142,34 @@ impl<'a> HeldTable<'a> {
         }
         table.constant::<Powers>(weights.powers());
         table.constant::<Gates>(weights.gates());
+        table
+    }
+
+    /// The table of every constant a float model's pass on the library's
+    /// components holds.
+    #[must_use]
+    pub fn float_llama(held: &'a HeldFloatModel<'_>) -> Self {
+        let mut table = Self::new();
+        for layer in held.layers() {
+            table.constant::<List<Float32>>(&layer.attention_norm);
+            table.constant::<List<Float32>>(&layer.feed_forward_norm);
+            for matrix in [
+                &layer.query,
+                &layer.key,
+                &layer.value,
+                &layer.output,
+                &layer.gate,
+                &layer.up,
+                &layer.down,
+            ] {
+                table.constant_with_rows::<List<List<Float32>>, List<Float32>>(matrix);
+            }
+        }
+        table.constant::<List<Float32>>(held.final_norm());
+        table.constant_with_rows::<List<List<Float32>>, List<Float32>>(held.classifier());
+        for turns in held.turns() {
+            table.constant::<List<Pair<Float32, Float32>>>(turns);
+        }
         table
     }
 

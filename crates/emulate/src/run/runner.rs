@@ -1,14 +1,12 @@
-//! A run of the library's Llama: its steps, the choice of each next token
-//! and the text around them, every application staged by one policy and
-//! observed by the journal and the ledger.
+//! A run of a forward pass on the library: its steps, the choice of each
+//! next token and the text around them, every application staged by one
+//! policy and observed by the journal and the ledger.
 
 use std::fmt;
 use std::rc::Rc;
 
 use lambda_library::components::model::llama::components::{Choose, HeldSamplingTable, Sample};
-use lambda_library::components::model::llama::{
-    ForwardError, ModelForward, ModelWeights, StepError,
-};
+use lambda_library::components::model::llama::{ForwardError, ModelForward, StepError};
 use lambda_library::components::text::token::{
     Decode, Encode, HeldVocabulary, TooManyNodes, Vocabulary, hold,
 };
@@ -22,6 +20,7 @@ use lambda_term::NodeLimit;
 use super::Both;
 use super::journal::{Journal, RecordError};
 use crate::evidence::Ledger;
+use crate::float::FloatComponentForward;
 use crate::model::{Position, TokenId};
 
 /// Why a run stopped.
@@ -114,55 +113,118 @@ pub fn hold_vocabulary(
     hold(name, vocabulary, library.store_mut(), limit)
 }
 
-/// A run of `weights` on the library: one [`Staged`] evaluator for its
+/// A forward pass a run steps through its evaluator: the library's
+/// Llama on integers, or the float pass on the library's binary32
+/// components.
+pub trait Pass {
+    /// A token's score.
+    type Score;
+
+    /// The position the next step computes.
+    fn position(&self) -> usize;
+
+    /// Forgets every position, to start a new sequence.
+    fn reset(&mut self);
+
+    /// Computes the next position with `token` at it through `evaluator`,
+    /// and gives every token's score for the position after.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the token is past the vocabulary or the context is full,
+    /// and with the evaluator's error if an application fails.
+    fn step_with<E: Evaluator>(
+        &mut self,
+        evaluator: &mut E,
+        token: TokenId,
+    ) -> Result<Vec<Self::Score>, StepError<E::Error>>;
+}
+
+impl Pass for ModelForward<'_> {
+    type Score = Integer;
+
+    fn position(&self) -> usize {
+        ModelForward::position(self)
+    }
+
+    fn reset(&mut self) {
+        ModelForward::reset(self);
+    }
+
+    fn step_with<E: Evaluator>(
+        &mut self,
+        evaluator: &mut E,
+        token: TokenId,
+    ) -> Result<Vec<Integer>, StepError<E::Error>> {
+        ModelForward::step_with(self, evaluator, token)
+    }
+}
+
+impl Pass for FloatComponentForward<'_, '_> {
+    type Score = f32;
+
+    fn position(&self) -> usize {
+        FloatComponentForward::position(self)
+    }
+
+    fn reset(&mut self) {
+        FloatComponentForward::reset(self);
+    }
+
+    fn step_with<E: Evaluator>(
+        &mut self,
+        evaluator: &mut E,
+        token: TokenId,
+    ) -> Result<Vec<f32>, StepError<E::Error>> {
+        FloatComponentForward::step_with(self, evaluator, token)
+    }
+}
+
+/// A run of a [`Pass`] on the library: one [`Staged`] evaluator for its
 /// whole life, so that what its normalizer has compiled, the held
 /// matrices first, is compiled once; the journal and the ledger told of
 /// every application, each knowing the position it belongs to.
-pub struct Runner<'l, 'w, P> {
+pub struct Runner<'l, P, F> {
     staged: Staged<'l, P, Both<Journal, Ledger>>,
-    forward: ModelForward<'w>,
+    pass: F,
     vocabulary: Option<HeldVocabulary>,
-    choice: Choice,
     /// The first application that failed, for the ledger.
     failed: Option<StagedError>,
 }
 
-impl<P: Policy> fmt::Debug for Runner<'_, '_, P> {
+impl<P: Policy, F: Pass> fmt::Debug for Runner<'_, P, F> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Runner")
-            .field("position", &self.forward.position())
+            .field("position", &self.pass.position())
             .field("entries", &self.staged.observer().first.len())
             .finish_non_exhaustive()
     }
 }
 
-impl<'l, 'w, P: Policy> Runner<'l, 'w, P> {
-    /// A run of `weights` on `library` with `policy`, choosing tokens by
-    /// `choice` and encoding and decoding by `vocabulary` if there is one,
-    /// both held in `library`.
+impl<'l, P: Policy, F: Pass> Runner<'l, P, F> {
+    /// A run of `pass` on `library` with `policy`, encoding and decoding
+    /// by `vocabulary` if there is one, held in `library`.
     pub fn new(
         library: &'l mut Library,
-        weights: &'w ModelWeights,
+        pass: F,
         vocabulary: Option<HeldVocabulary>,
-        choice: Choice,
         policy: P,
         options: RunOptions,
     ) -> Self {
         let observers = Both { first: Journal::new(options.value_limit), second: Ledger::new() };
         Self {
             staged: Staged::with_observer(library, policy, observers, options.fuel),
-            forward: ModelForward::new(weights),
+            pass,
             vocabulary,
-            choice,
             failed: None,
         }
     }
 
     /// The position the next step computes.
     #[must_use]
-    pub const fn position(&self) -> usize {
-        self.forward.position()
+    pub fn position(&self) -> usize {
+        self.pass.position()
     }
 
     /// The journal so far.
@@ -184,46 +246,21 @@ impl<'l, 'w, P: Policy> Runner<'l, 'w, P> {
     ///
     /// Fails if the token is past the vocabulary or the context is full,
     /// if an application fails, or if the journal cannot record one.
-    pub fn step(&mut self, token: TokenId) -> Result<Vec<Integer>, RunError> {
+    pub fn step(&mut self, token: TokenId) -> Result<Vec<F::Score>, RunError> {
         let position =
-            Position(u32::try_from(self.forward.position()).expect("a context within a u32"));
+            Position(u32::try_from(self.pass.position()).expect("a context within a u32"));
         let observers = self.staged.observer();
         observers.first.set_position(position);
         observers.second.set_position(position);
-        let logits =
-            self.forward.step_with(&mut self.staged, token).map_err(|error| match error {
-                StepError::Forward(error) => RunError::Forward(error),
-                StepError::Evaluation(error) => {
-                    self.failed.get_or_insert_with(|| error.clone());
-                    RunError::Staged(error)
-                }
-            })?;
+        let logits = self.pass.step_with(&mut self.staged, token).map_err(|error| match error {
+            StepError::Forward(error) => RunError::Forward(error),
+            StepError::Evaluation(error) => {
+                self.failed.get_or_insert_with(|| error.clone());
+                RunError::Staged(error)
+            }
+        })?;
         self.journal_failure()?;
         Ok(logits)
-    }
-
-    /// The next token after `logits`, chosen as the run's [`Choice`] says.
-    ///
-    /// # Errors
-    ///
-    /// Fails if the application fails or cannot be recorded.
-    pub fn choose(&mut self, logits: &[Integer]) -> Result<TokenId, RunError> {
-        let logits = logits.to_vec();
-        let chosen = match &mut self.choice {
-            Choice::Greatest => self.staged.apply::<Choose>((&logits,)),
-            Choice::Drawn { table, state } => {
-                self.staged.apply::<Sample>((table, &logits, state)).map(|(index, next)| {
-                    *state = next;
-                    usize::try_from(&index)
-                        .ok()
-                        .and_then(TokenId::from_index)
-                        .expect("a drawn token is a token of the logits")
-                })
-            }
-        };
-        let chosen = self.note(chosen)?;
-        self.journal_failure()?;
-        Ok(chosen)
     }
 
     /// The tokens of `bytes`, by the run's vocabulary.
@@ -257,7 +294,7 @@ impl<'l, 'w, P: Policy> Runner<'l, 'w, P> {
     /// Forgets every position, to start a new sequence; the journal goes
     /// on.
     pub fn reset(&mut self) {
-        self.forward.reset();
+        self.pass.reset();
     }
 
     /// The journal and the ledger of the run, the ledger told of the
@@ -282,5 +319,35 @@ impl<'l, 'w, P: Policy> Runner<'l, 'w, P> {
     /// The journal's failure, if it has one.
     fn journal_failure(&self) -> Result<(), RunError> {
         self.journal().failure().map_or(Ok(()), |failure| Err(RunError::Journal(failure.clone())))
+    }
+}
+
+/// The choice of a token is a component on the integer scores alone: the
+/// library has none on binary32 scores yet, so a float run chooses
+/// natively.
+impl<P: Policy, F: Pass<Score = Integer>> Runner<'_, P, F> {
+    /// The next token after `logits`, chosen as `choice` says, a drawn
+    /// one moving its generator on.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the application fails or cannot be recorded.
+    pub fn choose(&mut self, logits: &[Integer], choice: &mut Choice) -> Result<TokenId, RunError> {
+        let logits = logits.to_vec();
+        let chosen = match choice {
+            Choice::Greatest => self.staged.apply::<Choose>((&logits,)),
+            Choice::Drawn { table, state } => {
+                self.staged.apply::<Sample>((table, &logits, state)).map(|(index, next)| {
+                    *state = next;
+                    usize::try_from(&index)
+                        .ok()
+                        .and_then(TokenId::from_index)
+                        .expect("a drawn token is a token of the logits")
+                })
+            }
+        };
+        let chosen = self.note(chosen)?;
+        self.journal_failure()?;
+        Ok(chosen)
     }
 }
