@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::float::ForwardError;
 use crate::huggingface::tokenizer::TokenizerFileError;
-use crate::huggingface::{ConfigError, TensorsError};
+use crate::huggingface::{ConfigError, TensorsError, TokenizerConversionError};
 use crate::integer::IntegerError;
 use crate::json::JsonError;
 use crate::safetensors::SafetensorsError;
@@ -47,6 +47,8 @@ pub enum Error {
     Tensors(TensorsError),
     /// A `tokenizer.json` is malformed or asks for what the reader does not do.
     TokenizerFile(TokenizerFileError),
+    /// A described tokenizer asks for what the library's tokenizer does not do.
+    TokenizerConversion(TokenizerConversionError),
 }
 
 impl fmt::Display for Error {
@@ -66,6 +68,7 @@ impl fmt::Display for Error {
             Self::Config(error) => error.fmt(formatter),
             Self::Tensors(error) => error.fmt(formatter),
             Self::TokenizerFile(error) => error.fmt(formatter),
+            Self::TokenizerConversion(error) => error.fmt(formatter),
         }
     }
 }
@@ -100,4 +103,5 @@ from_stage! {
     Config(ConfigError),
     Tensors(TensorsError),
     TokenizerFile(TokenizerFileError),
+    TokenizerConversion(TokenizerConversionError),
 }
