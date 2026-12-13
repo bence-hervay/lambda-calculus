@@ -114,6 +114,28 @@ float_squared_gated_unit = λformat. (λmultiply square. zip_with (λg u. multip
 -- is the NaN, which the maximum keeps.
 float_vector_largest_magnitude = fold_left (λg y. float_maximum g (float_absolute y)) float_zero
 
+-- The position of the greatest entry of v, counted from zero, as a binary
+-- numeral: the first of several equal ones, the two zeros being equal, and
+-- zero for no entries. The NaN is above every number, as it is to
+-- float_maximum: the first NaN, if there is one. An entry replaces the best
+-- so far if it is greater, or if it is the NaN and the best is not.
+float_vector_argmax = vector_argmax_with
+  (λbest x. _float_order best x true false false (float_is_nan best false true))
+
+-- float_sample_logits format f table logits state: a token drawn from the
+-- logits by the control family's sample_logits, every logit read first as
+-- an integer with f bits after the point, as the integer models make
+-- theirs: the nearest integer to x · 2^f, a tie to the even one, held to
+-- 64 bits (float_to_integer_saturated), so that the NaN is read as zero
+-- and an infinity as the end of its sign. A format and f applied once and
+-- kept have worked out the bounds and the scale once.
+float_sample_logits = λformat. (λscale saturated. λf.
+    (λexponent. λtable logits state.
+       sample_logits table (map (λx. saturated (scale x exponent)) logits) state)
+    (integer_from_natural (binary_from_church f)))
+  (float_scale_b format)
+  (float_to_integer_saturated format ((λd. d (d (d (d (d (d church_one)))))) church_double))
+
 -- float_quantize format b f v: v quantised to integers of b bits, as BitNet
 -- quantises the activations of a linear map. The scale is 2^(b−1) − 1, a
 -- number of the format, over the larger of the floor f and the largest

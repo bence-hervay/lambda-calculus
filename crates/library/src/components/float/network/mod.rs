@@ -5,7 +5,9 @@
 //! attention; and those `BitNet` b1.58's layer adds: the squared
 //! rectifier and its gated unit, the largest magnitude of a vector, the
 //! quantisation of a vector to integers of a stated width by it, and the
-//! dequantisation of the integer sums a product of ternary weights makes.
+//! dequantisation of the integer sums a product of ternary weights makes;
+//! and the choice of the next token from a model's logits, the first
+//! greatest.
 //!
 //! Each follows the order of operations of
 //! [`number::float::network`](crate::number::float::network), its
@@ -67,12 +69,14 @@ mod tests;
 
 use crate::component_group;
 use crate::components::Naming;
+use crate::components::control::sample::draw_weighted;
 use crate::number::float::network;
-use crate::number::{Floating, Integer};
+use crate::number::{Floating, Integer, Natural};
+use crate::reference::ReferenceOverflow;
 use crate::reference::native::{binary, curried, ternary, unary};
 use crate::typed::{
-    Church, Float, FloatFormat, Function, Function2, Function3, Function4, Matrix, Pair, Signed,
-    Vector,
+    Binary, Church, Float, FloatFormat, Function, Function2, Function3, Function4, Function5,
+    Matrix, NativeFunction, Pair, Signed, Trie, Vector,
 };
 
 /// Binary32.
@@ -213,6 +217,48 @@ component_group! {
     vector_largest_magnitude[P = 24, W = 8, N = 3] = "float_vector_largest_magnitude":
         Function<Vector<Float<P, W>, N>, Float<P, W>>
         => unary(|vector: [Floating<P, W>; N]| network::largest_magnitude(&vector));
+
+    /// The position of the greatest entry, counted from zero: the first of
+    /// several equal ones, and the first NaN if there is one; zero for no
+    /// entries. It needs no format.
+    vector_argmax[P = 24, W = 8, N = 3] = "float_vector_argmax":
+        Function<Vector<Float<P, W>, N>, Binary>
+        => unary(|vector: [Floating<P, W>; N]| Natural::from(network::argmax(&vector) as u64));
+
+    /// `float_sample_logits format f table logits state`: a token drawn from
+    /// the logits by `sample_logits`, every logit read as the nearest integer
+    /// with `f` bits after the point, held to 64 bits; and the state of the
+    /// generator after.
+    sample_logits[P = 24, W = 8, N = 3] = "float_sample_logits":
+        Function5<
+            FloatFormat<P, W>,
+            Church,
+            Pair<Binary, Trie<Binary>>,
+            Vector<Float<P, W>, N>,
+            Binary,
+            Pair<Binary, Binary>,
+        >
+        => curried(|(): (),
+                    fraction: u64,
+                    (length, trie): (Natural, NativeFunction<Binary, Binary>),
+                    logits: [Floating<P, W>; N],
+                    state: Natural|
+            -> Result<(Natural, Natural), ReferenceOverflow> {
+            // The weights as sample_logits gives them: a logit's distance
+            // below the greatest, looked up within the table's length.
+            let integers = network::fixed_logits(fraction, &logits);
+            let greatest = integers.iter().max().cloned().unwrap_or_else(Integer::zero);
+            let weights = integers
+                .iter()
+                .map(|integer| {
+                    let distance = Natural::try_from(&(&greatest - integer))
+                        .unwrap_or_else(|_| unreachable!("no logit is above the greatest"));
+                    if distance < length { trie(distance) } else { Ok(Natural::zero()) }
+                })
+                .collect::<Result<Vec<Natural>, ReferenceOverflow>>()?;
+            let drawn = draw_weighted(&weights, state);
+            Ok((drawn.index, drawn.state))
+        });
 
     /// `float_quantize format b f x`: the scale `s = (2^(b−1) − 1) /
     /// max(f, largest magnitude of x)` and every entry the nearest integer

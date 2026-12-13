@@ -31,7 +31,11 @@
 //!   `[x · x]` for `x` above zero, `+0` at and below it, and the NaN for
 //!   the NaN; and [`squared_gated_unit`]: `[sq(g_i) · u_i]`.
 //! * [`largest_magnitude`]: the fold from `+0` of `max(·, |x_j|)`, the NaN
-//!   if any entry is.
+//!   if any entry is; and [`argmax`]: the position of the first greatest
+//!   entry, the NaN above every number.
+//! * [`fixed_logits`]: logits as integers with `f` bits after the point,
+//!   the nearest integer to `[x · 2^f]` held to 64 bits, for the sampler
+//!   of the integer models.
 //! * [`quantize`] of `x` to integers of `b` bits with the floor `f`:
 //!   `s = [(2^(b−1) − 1) / max(f, largest_magnitude(x))]`, and every entry
 //!   the nearest integer to `[x_j · s]`, a tie to the even one, held to
@@ -202,6 +206,35 @@ pub fn largest_magnitude<const P: usize, const W: usize>(
     vector: &[Floating<P, W>],
 ) -> Floating<P, W> {
     vector.iter().fold(Floating::ZERO, |largest, x| largest.maximum(x.absolute()))
+}
+
+/// The position of the greatest entry, counted from zero: the first of
+/// several equal ones, the two zeros being equal, and the first NaN if
+/// there is one, the NaN being above every number as it is to
+/// [`Floating::maximum`]; zero for no entries.
+#[must_use]
+pub fn argmax<const P: usize, const W: usize>(vector: &[Floating<P, W>]) -> usize {
+    let mut best = 0;
+    for (position, &entry) in vector.iter().enumerate().skip(1) {
+        let current = vector[best];
+        let greater = entry.is_nan() || current.compare(entry) == Some(Ordering::Less);
+        if !current.is_nan() && greater {
+            best = position;
+        }
+    }
+    best
+}
+
+/// Logits read as integers with `fraction` bits after the point: the
+/// nearest integer to `x · 2^fraction`, a tie to the even one, held to 64
+/// bits, the NaN read as zero and an infinity as the end of its sign.
+#[must_use]
+pub fn fixed_logits<const P: usize, const W: usize>(
+    fraction: u64,
+    logits: &[Floating<P, W>],
+) -> Vec<Integer> {
+    let fraction = i64::try_from(fraction).unwrap_or(i64::MAX);
+    logits.iter().map(|logit| logit.scale_b(fraction).to_integer_saturated(64)).collect()
 }
 
 /// The largest integer of `width` bits of two's complement, `2^(width−1) −

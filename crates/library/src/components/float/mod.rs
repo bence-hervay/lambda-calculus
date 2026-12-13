@@ -6,13 +6,13 @@
 //! other formats, [`comparison`] comparisons and the smaller and the
 //! larger of two, [`linear`] dot products, in a loop's order and exactly
 //! rounded, and products of matrices with vectors, [`elementary`] the
-//! exponentials of binary32 and binary64, [`network`] the pieces of a Llama
-//! layer in the order of its float pass and those `BitNet` b1.58's adds,
-//! its quantisation and dequantisation among them. [`components`] makes
-//! these terms components of [`evaluation`](crate::evaluation), from a
-//! scalar operation through a row and a vector to a head of attention.
-//! Every name starts with `float` (`float_add`), but for the format
-//! `bfloat16`.
+//! exponentials of binary32 and binary64, [`network`] the pieces of a
+//! Llama layer in the order of its float pass and those `BitNet` b1.58's
+//! adds, its quantisation and dequantisation among them, and the choice
+//! of the next token. [`components`] makes these terms components of
+//! [`evaluation`](crate::evaluation), from a scalar operation through a
+//! row and a vector to a head of attention. Every name starts with
+//! `float` (`float_add`), but for the format `bfloat16`.
 //!
 //! # A float as a term
 //!

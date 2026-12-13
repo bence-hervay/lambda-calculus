@@ -147,6 +147,7 @@ pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
     let largest_magnitude = network.vector_largest_magnitude::<24, 8, 3>().term().term();
     let quantize = network.quantize::<24, 8, 3>().term().term();
     let dequantize = network.dequantize::<24, 8, 3>().term().term();
+    let argmax = network.vector_argmax::<24, 8, 3>().term().term();
     vec![
         law(
             "float_vector_add, two vectors of k entries in binary32",
@@ -258,6 +259,26 @@ pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
             290,
             520,
         ),
+        Growth {
+            sizes: 16..=48,
+            ..law(
+                // Positive logits of one binade, so that every comparison
+                // reads the significands: where the signs or the exponents
+                // differ, the significands are never compared.
+                "float_vector_argmax, k positive logits of binary32 of one binade",
+                Workload::new(move |library, input| {
+                    let store = library.store_mut();
+                    let logits: Vec<Single> = numbers(input, input.size)
+                        .into_iter()
+                        .map(|logit| one_binade(logit.absolute()))
+                        .collect();
+                    let entries = list(&logits, store);
+                    store.app(argmax, entries)
+                }),
+                310,
+                540,
+            )
+        },
         Growth {
             sizes: 16..=48,
             ..law(

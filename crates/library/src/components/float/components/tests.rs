@@ -10,7 +10,7 @@ use crate::evaluation::{
 };
 use crate::library::Library;
 use crate::number::float::{network, specification};
-use crate::number::{Floating, Integer};
+use crate::number::{Floating, Integer, Natural};
 
 type Single = Floating<24, 8>;
 type Double = Floating<53, 11>;
@@ -184,6 +184,36 @@ fn at_the_widths_of_bitnet_its_pieces_agree_with_their_terms_and_parts() {
     let numbers =
         agrees::<Dequantize<24, 8>>(&mut library, (&(), &weight_scale, &quantised.0, &sums));
     assert_eq!(numbers, network::dequantize(weight_scale, quantised.0, &sums));
+}
+
+#[test]
+fn the_choices_of_a_token_agree_with_their_terms() {
+    use crate::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
+    use crate::evaluation::HeldTerm;
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let mut logits = activations(130, 300);
+    logits[17] = Single::from_f32(9.5);
+    logits[211] = Single::from_f32(9.5);
+    let chosen = agrees::<Choose<24, 8>>(&mut library, (&logits,));
+    assert_eq!(chosen.index(), 17);
+    logits[250] = Single::NAN;
+    assert_eq!(agrees::<Choose<24, 8>>(&mut library, (&logits,)).index(), 250);
+    logits[250] = Single::from_f32(1.0);
+
+    let options = TableOptions { temperature: 0.7, ..TableOptions::DEFAULT };
+    let table = SamplingTable::exponential(options, LengthLimit::DEFAULT).expect("a short table");
+    let store = library.store_mut();
+    let term = table.term(store, lambda_term::NodeLimit::UNLIMITED).expect("no limit").term();
+    let held = HeldTerm::new(Held::new(HeldName::new("table"), table), term, store);
+    let mut state = Natural::from(42_u64);
+    for _ in 0..3 {
+        let (index, next) =
+            agrees::<Sample<24, 8>>(&mut library, (&(), &8, &held, &logits, &state));
+        let integers = network::fixed_logits(8, &logits);
+        let drawn = held.value().draw(&integers, state.clone());
+        assert_eq!((index, next.clone()), (drawn.index, drawn.state));
+        state = next;
+    }
 }
 
 #[test]

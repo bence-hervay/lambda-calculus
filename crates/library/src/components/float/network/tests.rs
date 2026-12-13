@@ -8,7 +8,7 @@ use crate::components::{ComponentGroup, FloatNetwork};
 use crate::library::Library;
 use crate::number::float::network;
 use crate::number::float::testing::{any_bits, hard, host32};
-use crate::number::{Floating, Integer};
+use crate::number::{Floating, Integer, Natural};
 use crate::reference::Specified;
 use crate::testing::{FUEL, agrees, assert_agrees};
 
@@ -430,6 +430,120 @@ fn the_rotary_table_starts_again_at_every_head_and_leaves_what_has_no_turn() {
         .apply_to([1.0, 2.0, 3.0].map(number), store);
     assert_eq!(applied.reference(), Ok(&[1.0, 2.0, 3.0].map(number)));
     assert_agrees(&mut library, &applied);
+}
+
+/// The host's choice, as `numpy.argmax` and `torch.argmax` make it: the
+/// first NaN if there is one, and otherwise the first greatest.
+fn host_argmax(logits: &[f32]) -> usize {
+    if let Some(position) = logits.iter().position(|logit| logit.is_nan()) {
+        return position;
+    }
+    (1..logits.len())
+        .fold(0, |best, position| if logits[position] > logits[best] { position } else { best })
+}
+
+/// The host's reading of logits with eight bits after the point: rounded
+/// to the nearest, a tie to the even, and cast as the host casts, which
+/// saturates and takes the NaN to zero.
+fn host_fixed(logits: &[f32]) -> Vec<Integer> {
+    logits.iter().map(|&logit| Integer::from((logit * 256.0).round_ties_even() as i64)).collect()
+}
+
+/// Checks the choice and the sampled choice on these logits against their
+/// references, and the references against the host.
+fn choices_agree(
+    library: &mut Library,
+    pieces: FloatNetwork,
+    logits: [Single; 6],
+    seed: u64,
+) -> Result<(), TestCaseError> {
+    use crate::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
+    let host = to_host(&logits);
+    let store = library.store_mut();
+    let argmax = pieces.vector_argmax::<24, 8, 6>().apply_to(logits, store);
+    prop_assert_eq!(argmax.reference(), Ok(&Natural::from(host_argmax(&host) as u64)));
+    agrees(library, &argmax)?;
+
+    let table = SamplingTable::exponential(TableOptions::DEFAULT, LengthLimit::DEFAULT).unwrap();
+    let integers = network::fixed_logits(8, &logits);
+    prop_assert_eq!(&integers, &host_fixed(&host));
+    let state = Natural::from(seed % 2_147_483_646 + 1);
+    let drawn = table.draw(&integers, state.clone());
+    let store = library.store_mut();
+    let term = table.term(store, lambda_term::NodeLimit::UNLIMITED).unwrap();
+    let format = Specified::value((), store);
+    let sample = pieces.sample_logits::<24, 8, 6>().apply(&format, store).apply_to(8, store);
+    let sample = sample.apply(&term, store).apply_to(logits, store).apply_to(state, store);
+    prop_assert_eq!(sample.reference(), Ok(&(drawn.index, drawn.state)));
+    agrees(library, &sample)
+}
+
+#[test]
+fn the_choices_agree_with_their_references_and_the_host() {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let pieces = components.float.network;
+    let library = RefCell::new(library);
+    let mut runner =
+        TestRunner::new(Config { failure_persistence: None, ..Config::with_cases(40) });
+    // Logits of few values, so that ties are common, and of every kind.
+    let logit = prop_oneof![
+        prop::sample::select(vec![-1.0_f32, 0.0, -0.0, 2.5, 2.5, 7.0]).prop_map(Floating::from_f32),
+        entries(),
+    ];
+    runner
+        .run(&(prop::array::uniform6(logit), any::<u64>()), |(logits, seed)| {
+            choices_agree(&mut library.borrow_mut(), pieces, logits, seed)
+        })
+        .unwrap_or_else(|failure| panic!("{failure}"));
+}
+
+#[test]
+fn the_choice_takes_the_first_greatest_and_the_first_nan() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let pieces = components.float.network;
+    let number = Single::from_f32;
+    let (nan, infinity) = (f32::NAN, f32::INFINITY);
+    let cases: [([f32; 6], u64); 7] = [
+        // Ties: the first.
+        ([1.0, 3.0, -2.0, 3.0, 0.5, 3.0], 1),
+        // The zeros are equal: the first of them.
+        ([-0.0, 0.0, -1.0, -0.0, -3.0, -0.0], 0),
+        // The NaN is above every number, even +∞: the first NaN.
+        ([1.0, infinity, nan, 5.0, nan, 2.0], 2),
+        ([nan, infinity, 3.0, nan, 1.0, 0.0], 0),
+        ([nan; 6], 0),
+        // Infinities and the largest numbers.
+        ([f32::MAX, -infinity, infinity, f32::MAX, infinity, 0.0], 2),
+        ([-infinity; 6], 0),
+    ];
+    for (logits, expected) in cases {
+        assert_eq!(host_argmax(&logits) as u64, expected);
+        choices_agree(&mut library, pieces, logits.map(number), expected).unwrap();
+    }
+    let store = library.store_mut();
+    let empty = pieces.vector_argmax::<24, 8, 0>().apply_to([], store);
+    assert_eq!(empty.reference(), Ok(&Natural::zero()));
+    assert_agrees(&mut library, &empty);
+}
+
+#[test]
+fn the_choice_agrees_with_its_reference_in_every_format() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let pieces = components.float.network;
+    fn choose<const P: usize, const W: usize>(library: &mut Library, pieces: FloatNetwork) {
+        let numbers = crate::number::float::testing::integral_boundaries::<P, W>();
+        for chunk in numbers.chunks_exact(4) {
+            let logits: [Floating<P, W>; 4] = chunk.try_into().expect("chunks of four");
+            for logits in [logits, [logits[3], logits[1], logits[2], logits[0]]] {
+                let store = library.store_mut();
+                let argmax = pieces.vector_argmax::<P, W, 4>().apply_to(logits, store);
+                assert_agrees(library, &argmax);
+            }
+        }
+    }
+    choose::<11, 5>(&mut library, pieces);
+    choose::<8, 8>(&mut library, pieces);
+    choose::<53, 11>(&mut library, pieces);
 }
 
 #[test]

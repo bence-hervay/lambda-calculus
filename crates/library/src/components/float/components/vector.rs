@@ -1,7 +1,7 @@
 //! The operations on whole vectors: the products of a matrix with a
 //! vector, the residual sum, the normalisation, the rotation, the softmax,
-//! the gated units, the largest magnitude, the quantisation and the
-//! dequantisation.
+//! the gated units, the largest magnitude, the quantisation, the
+//! dequantisation, and the choice of a token, the greatest or drawn.
 
 use std::cmp::Ordering;
 
@@ -10,10 +10,12 @@ use super::scalar::{
     Add, Divide, Exponential, FromInteger, Maximum, Multiply, Silu, SquareRoot, SquaredRectifier,
     Subtract, ToIntegerSaturated, Turn, named,
 };
-use crate::evaluation::{Component, Constant, Evaluator, Passed, SharedValue, TermCell};
+use crate::TokenId;
+use crate::components::control::sample::SamplingTable;
+use crate::evaluation::{Built, Component, Constant, Evaluator, Passed, SharedValue, TermCell};
 use crate::number::float::{network, specification};
 use crate::number::{FixedExponential, Floating, Integer, Natural};
-use crate::typed::{Church, Float, Float32, FloatFormat, List, Pair, Signed};
+use crate::typed::{Binary, Church, Float, Float32, FloatFormat, List, Pair, Signed, Token, Trie};
 
 /// Binary32.
 type Single = Floating<24, 8>;
@@ -265,6 +267,48 @@ impl<const P: usize, const W: usize> Component for LargestMagnitude<P, W> {
         x.iter().try_fold(Floating::ZERO, |largest, entry| {
             evaluator.apply::<Maximum<P, W>>((&largest, &entry.absolute()))
         })
+    }
+}
+
+/// `float_vector_argmax logits`: the token of the first greatest logit,
+/// the NaN above every number, so the first NaN if there is one; the
+/// token zero for no logits.
+pub struct Choose<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for Choose<P, W> {
+    const NAME: &'static str = "float_vector_argmax";
+    type Arguments = (List<Float<P, W>>,);
+    type Result = Token;
+
+    fn native<E: Evaluator>(_: &mut E, (logits,): Passed<'_, Self>) -> Result<TokenId, E::Error> {
+        Ok(TokenId::from_index(network::argmax(logits)).expect("a token's number within a u32"))
+    }
+}
+
+/// `float_sample_logits format f table logits state`: the token drawn from
+/// `logits`, each read as the nearest integer with `f` bits after the point,
+/// by the weights of `table`, and the state of the generator after, as
+/// [`SamplingTable::draw`] draws them: the integer models' sampled choice,
+/// its table passed as theirs is, built once.
+pub struct Sample<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for Sample<P, W> {
+    const NAME: &'static str = "float_sample_logits";
+    type Arguments = (
+        FloatFormat<P, W>,
+        Church,
+        Built<SamplingTable, Pair<Binary, Trie<Binary>>>,
+        List<Float<P, W>>,
+        Binary,
+    );
+    type Result = Pair<Binary, Binary>;
+
+    fn native<E: Evaluator>(
+        _: &mut E,
+        ((), fraction, table, logits, state): Passed<'_, Self>,
+    ) -> Result<(Natural, Natural), E::Error> {
+        let drawn = table.value().draw(&network::fixed_logits(*fraction, logits), state.clone());
+        Ok((drawn.index, drawn.state))
     }
 }
 
