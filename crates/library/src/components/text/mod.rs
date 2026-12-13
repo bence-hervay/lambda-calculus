@@ -7,7 +7,10 @@
 //!
 //! [`split`] cuts text into the pieces a released tokenizer encodes one by
 //! one: its special tokens, then pieces by the classes of characters.
+//! [`pipeline`] puts the two together as a released byte-level BPE
+//! tokenizer does, from text to tokens and back.
 
+pub mod pipeline;
 pub mod split;
 pub mod token;
 
