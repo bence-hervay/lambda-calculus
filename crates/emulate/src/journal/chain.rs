@@ -1,6 +1,13 @@
 //! The whole run as one term: its applications bound one after another,
 //! `(λv₀. (λv₁. … (λf. f v₀ v₁ …) eₙ₋₁ …) e₁) e₀`, each `eₖ` reading the
 //! results of the bindings before it through their variables.
+//!
+//! Reduced whole, the chain costs fewer beta-steps than its bindings
+//! reduced one at a time, as the run reduced them: on stories260K's integer
+//! pass about three for every four, as the machine shares between bindings
+//! work that each repeats when it is reduced alone. Its beta-time, what
+//! [`chain_at`](Unpacker::chain_at) counts, is the run's: the bindings'
+//! own costs, one after another.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry as Slot;
