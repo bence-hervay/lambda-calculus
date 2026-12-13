@@ -157,6 +157,11 @@ impl Natural {
         Self(self.0.sqrt())
     }
 
+    /// The bytes its digits take on the heap, a word for each.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.0.iter_u64_digits().len() * size_of::<u64>()
+    }
+
     /// The digits behind the number.
     pub(super) fn digits(&self) -> &BigUint {
         &self.0

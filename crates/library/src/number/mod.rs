@@ -38,6 +38,7 @@
 //! [`ReferenceOverflow`](crate::reference::ReferenceOverflow).
 
 mod bits;
+mod compact;
 mod divisibility;
 pub mod float;
 mod integer;
@@ -50,6 +51,7 @@ mod tests;
 
 use std::fmt;
 
+pub(crate) use self::compact::CompactIntegers;
 pub use self::float::exponential::FixedExponential;
 pub use self::float::{FloatDefect, FloatParts, Floating, RoundingDirection};
 pub use self::integer::Integer;

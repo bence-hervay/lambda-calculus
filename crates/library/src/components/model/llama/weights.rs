@@ -5,6 +5,7 @@ use std::fmt;
 
 use lambda_term::option::named_option;
 
+use super::embedding::EmbeddingTable;
 use super::shape::Shape;
 use super::tables::{GateTable, PowerTable, RotaryTable};
 use super::widths::Widths;
@@ -49,12 +50,33 @@ impl WeightMatrix {
     /// Fails if there is no row, a row is not as long as the first, or
     /// there is not one multiplier a row.
     pub fn new(rows: Vec<Vec<Integer>>, multipliers: Vec<Multiplier>) -> Result<Self, MatrixError> {
-        let fits = |maximum: Natural| rows.iter().flatten().all(|w| w.magnitude() <= maximum);
-        let form = [ProductForm::Lookup, ProductForm::LookupWide]
-            .into_iter()
-            .find(|form| form.maximum_weight().is_none_or(&fits))
-            .unwrap_or(ProductForm::Digits);
-        let matrix = FormedMatrix::new(form, rows)
+        let largest = rows.iter().flatten().map(Integer::magnitude).max().unwrap_or_default();
+        let matrix = FormedMatrix::new(suited(&largest), rows)
+            .unwrap_or_else(|_| unreachable!("the form holds every weight of the rows"));
+        Self::with_form(matrix, multipliers)
+    }
+
+    /// The matrix of `columns` weights a row of `weights`, given row after
+    /// row as machine integers, each row rescaled by its multiplier, held
+    /// in the form its weights suit as [`new`](Self::new) chooses it, with
+    /// no [`Integer`] made for a weight that fits thirty-two bits.
+    ///
+    /// # Errors
+    ///
+    /// Fails if there is no row, the weights do not make whole rows, or
+    /// there is not one multiplier a row.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `columns` is zero.
+    pub fn from_small<T: Copy + Into<i64>>(
+        columns: usize,
+        weights: &[T],
+        multipliers: Vec<Multiplier>,
+    ) -> Result<Self, MatrixError> {
+        let largest = weights.iter().map(|&weight| weight.into().unsigned_abs()).max();
+        let form = suited(&Natural::from(largest.unwrap_or(0)));
+        let matrix = FormedMatrix::from_small(form, columns, weights)
             .unwrap_or_else(|_| unreachable!("the form holds every weight of the rows"));
         Self::with_form(matrix, multipliers)
     }
@@ -140,6 +162,28 @@ impl WeightMatrix {
     pub fn multipliers(&self) -> &[Multiplier] {
         &self.multipliers
     }
+
+    /// The bytes its weights and multipliers take on the heap: about two
+    /// a weight where every weight fits sixteen bits, and a few words a
+    /// row.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        let multipliers = self.multipliers.capacity() * size_of::<Multiplier>();
+        let factors: usize = self.multipliers.iter().map(|m| m.multiplier.heap_bytes()).sum();
+        self.matrix.heap_bytes() + multipliers + factors
+    }
+}
+
+/// The form a matrix whose largest weight has the magnitude `largest` is
+/// held in: the [lookup](ProductForm::Lookup) form, the fastest at every
+/// size measured, if it holds that weight, the
+/// [wide lookup](ProductForm::LookupWide) form if that does, and the
+/// [digits](ProductForm::Digits) form otherwise.
+fn suited(largest: &Natural) -> ProductForm {
+    [ProductForm::Lookup, ProductForm::LookupWide]
+        .into_iter()
+        .find(|form| form.maximum_weight().is_none_or(|maximum| *largest <= maximum))
+        .unwrap_or(ProductForm::Digits)
 }
 
 /// A row of weights is passed alone, as the row of the held matrix.
@@ -338,7 +382,7 @@ fn check(
 pub struct ModelWeights {
     shape: Shape,
     widths: Widths,
-    embedding: Held<Vec<Vec<Integer>>>,
+    embedding: Held<EmbeddingTable>,
     layers: Vec<HeldLayer>,
     classifier: Held<WeightMatrix>,
     epsilon: Natural,
@@ -416,7 +460,7 @@ impl ModelWeights {
     pub fn new(
         shape: Shape,
         widths: Widths,
-        embedding: Vec<Vec<Integer>>,
+        embedding: EmbeddingTable,
         layers: Vec<LayerWeights>,
         classifier: WeightMatrix,
         epsilon: Natural,
@@ -431,9 +475,9 @@ impl ModelWeights {
         if embedding.len() != vocabulary {
             return Err(WeightsError::Tokens { rows: embedding.len(), vocabulary });
         }
-        if let Some((token, row)) = embedding.iter().enumerate().find(|(_, row)| row.len() != width)
-        {
-            return Err(WeightsError::EmbeddingRow { token, length: row.len(), width });
+        if let Some(token) = (0..vocabulary).find(|&token| embedding.row_length(token) != width) {
+            let length = embedding.row_length(token);
+            return Err(WeightsError::EmbeddingRow { token, length, width });
         }
         for (index, layer) in layers.iter().enumerate() {
             let layer_index = Some(index);
@@ -500,8 +544,8 @@ impl ModelWeights {
     ///
     /// Panics if `token` is past the vocabulary.
     #[must_use]
-    pub fn embedding(&self, token: TokenId) -> &[Integer] {
-        &self.embedding.value()[token.index()]
+    pub fn embedding(&self, token: TokenId) -> Vec<Integer> {
+        self.embedding.value().row(token.index())
     }
 
     /// Every token's row, held under its name: what a step looks a token
@@ -509,8 +553,49 @@ impl ModelWeights {
     /// matrices, so that a session does not keep the whole table for the
     /// one row a step reads.
     #[must_use]
-    pub const fn embedding_table(&self) -> &Held<Vec<Vec<Integer>>> {
+    pub const fn embedding_table(&self) -> &Held<EmbeddingTable> {
         &self.embedding
+    }
+
+    /// The bytes its weights and tables take on the heap: about two a
+    /// weight where every weight and entry of the embedding fits sixteen
+    /// bits, a few words a row, and the tables, which grow with the
+    /// widths and the context and not with the weights. The terms a run
+    /// builds of them are not counted.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        let integers = |values: &[Integer]| -> usize {
+            size_of_val(values) + values.iter().map(Integer::heap_bytes).sum::<usize>()
+        };
+        let matrix =
+            |held: &Held<WeightMatrix>| size_of::<WeightMatrix>() + held.value().heap_bytes();
+        let blocks: usize = self
+            .layers
+            .iter()
+            .map(|layer| {
+                let HeldLayer { query, key, value, output, gate, up, down } = layer;
+                [query, key, value, output, gate, up, down].into_iter().map(matrix).sum::<usize>()
+            })
+            .sum();
+        let powers = self.powers.value().entries();
+        let powers = size_of_val(powers) + powers.iter().map(Natural::heap_bytes).sum::<usize>();
+        let rotary: usize = self
+            .rotary
+            .iter()
+            .map(|row| {
+                let pairs = row.value();
+                let digits: usize =
+                    pairs.iter().map(|(c, s)| c.heap_bytes() + s.heap_bytes()).sum();
+                size_of::<Held<Vec<(Integer, Integer)>>>() + size_of_val(pairs.as_slice()) + digits
+            })
+            .sum();
+        self.embedding.value().heap_bytes()
+            + self.layers.capacity() * size_of::<HeldLayer>()
+            + blocks
+            + matrix(&self.classifier)
+            + powers
+            + integers(self.gates.value().entries())
+            + rotary
     }
 
     /// The blocks.

@@ -99,6 +99,7 @@
 //! head's attention grow in proportion to the positions it reads.
 
 pub mod components;
+mod embedding;
 mod forward;
 mod laws;
 pub mod recompute;
@@ -123,11 +124,14 @@ use crate::reference::{Specified, Supply};
 use crate::typed::number::Binary;
 use crate::typed::{Church, Function, Function2, Function3, Function4, List, Pair, Signed, Token};
 
+pub use self::embedding::EmbeddingTable;
 pub use self::forward::{ForwardError, HeadCache, ModelForward, StepError};
 pub use self::recompute::RecomputeCosts;
 pub use self::shape::{Shape, ShapeError, Size, Sizes};
 pub use self::tables::{GATE_LIMIT, GateTable, PowerTable, RotaryTable};
-pub use self::types::{FractionNumeral, Gates, PlacesNumeral, Powers, RescaledRows, Rescaling};
+pub use self::types::{
+    EmbeddingRows, FractionNumeral, Gates, PlacesNumeral, Powers, RescaledRows, Rescaling,
+};
 pub use self::weights::{
     HeldLayer, LayerWeights, MatrixError, MatrixRole, ModelWeights, Multiplier, WeightMatrix,
     WeightsError,
@@ -319,7 +323,9 @@ crate::component_group! {
     /// `model_llama_embed table t`: row `t` of the embedding, or the empty
     /// row past the end.
     embed = "model_llama_embed": Function2<List<List<Signed>>, Church, List<Signed>>
-        => binary(|table: Vec<Vec<Integer>>, token: u64| native::<Embed>((&held(table), &token)));
+        => binary(|table: Vec<Vec<Integer>>, token: u64| {
+            native::<Embed>((&held(EmbeddingTable::new(&table)), &token))
+        });
 }
 
 /// `values` as integers.

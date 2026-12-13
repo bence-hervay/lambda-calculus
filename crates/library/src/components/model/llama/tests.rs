@@ -5,9 +5,9 @@ use super::components::{
     Residual, Rotate, Sample, Shift, Slice, SquaredGated,
 };
 use super::{
-    ForwardError, Fraction, GateTable, HeldLayer, LayerWeights, MatrixError, MatrixRole,
-    ModelForward, ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape, ShapeError,
-    Size, Sizes, StepError, WeightMatrix, WeightsError, Widths,
+    EmbeddingTable, ForwardError, Fraction, GateTable, HeldLayer, LayerWeights, MatrixError,
+    MatrixRole, ModelForward, ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape,
+    ShapeError, Size, Sizes, StepError, WeightMatrix, WeightsError, Widths,
 };
 use crate::components::control::sample::{LengthLimit, SamplingTable, TableOptions, TableTooLarge};
 use crate::components::model::draws::Draws;
@@ -402,6 +402,7 @@ fn model(shape: Shape, seed: u64) -> ModelWeights {
     let classifier = drawn(&mut draws, shape.vocabulary(), shape.width());
     let mut embedding = Draws::new(Pattern::Random(Seed(seed + 1)), 100, 12);
     let embedding = embedding.matrix(shape.vocabulary() as u64, shape.width() as u64);
+    let embedding = EmbeddingTable::new(&embedding);
     let epsilon = Natural::from(10_u64);
     ModelWeights::new(shape, Widths::DEFAULT, embedding, layers, classifier, epsilon, 10_000.0)
         .expect("weights that fit")
@@ -418,10 +419,10 @@ fn weights_that_do_not_fit_the_shape_are_refused_with_the_matrix_named() {
     let fitting = model(shape, 1);
     let layers: Vec<LayerWeights> = fitting.layers().iter().map(unheld).collect();
     let embedding: Vec<Vec<Integer>> =
-        (0..5).map(|token| fitting.embedding(TokenId::new(token)).to_vec()).collect();
+        (0..5).map(|token| fitting.embedding(TokenId::new(token))).collect();
     let classifier = fitting.classifier().value().clone();
     let make = |embedding: Vec<Vec<Integer>>, layers: Vec<LayerWeights>, classifier| {
-        let epsilon = Natural::zero();
+        let (embedding, epsilon) = (EmbeddingTable::new(&embedding), Natural::zero());
         ModelWeights::new(shape, Widths::DEFAULT, embedding, layers, classifier, epsilon, 10_000.0)
     };
     let fewer = make(embedding.clone(), layers[..1].to_vec(), classifier.clone());
@@ -494,8 +495,9 @@ fn a_key_value_head_shared_by_a_group_is_a_copy_of_it_for_every_head() {
                 ..unheld(layer)
             })
             .collect();
-        let embedding =
-            (0..5).map(|token| shared.embedding(TokenId::new(token)).to_vec()).collect();
+        let embedding: Vec<Vec<Integer>> =
+            (0..5).map(|token| shared.embedding(TokenId::new(token))).collect();
+        let embedding = EmbeddingTable::new(&embedding);
         let apart = ModelWeights::new(
             small(2),
             Widths::DEFAULT,
@@ -562,7 +564,7 @@ fn the_components_applied_one_at_a_time_compute_the_model() {
             .gated()
             .apply_to(weights.gates().value().clone(), store)
             .apply_to(widths.hidden_places(), store);
-        let mut stream = weights.embedding(TokenId::new(token)).to_vec();
+        let mut stream = weights.embedding(TokenId::new(token));
         let run = |library: &mut Library,
                    function: &Specified<_>,
                    argument: Vec<Integer>|
@@ -1055,7 +1057,7 @@ fn a_slice_past_the_end_of_a_vector_is_shorter() {
 #[test]
 fn a_token_past_the_embedding_looks_up_the_empty_row() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
-    let table = held(vec![integers(&[1, 2]), integers(&[-3, 4])]);
+    let table = held(EmbeddingTable::new(&[integers(&[1, 2]), integers(&[-3, 4])]));
     assert_eq!(agrees::<Embed>(&mut library, (&table, &1)), integers(&[-3, 4]));
     assert_eq!(agrees::<Embed>(&mut library, (&table, &2)), integers(&[]));
 }
@@ -1082,7 +1084,7 @@ fn a_session_after_a_step_holds_no_more_for_a_larger_vocabulary() {
         let mut draws = Draws::new(Pattern::Random(Seed(29)), 1 << 15, 4);
         let blocks = (0..shape.layers()).map(|_| block(&mut draws, &shape)).collect();
         let classifier = drawn(&mut draws, vocabulary, shape.width());
-        let embedding = draws.matrix(vocabulary as u64, shape.width() as u64);
+        let embedding = EmbeddingTable::new(&draws.matrix(vocabulary as u64, shape.width() as u64));
         let epsilon = Natural::from(10_u64);
         let weights =
             ModelWeights::new(shape, Widths::DEFAULT, embedding, blocks, classifier, epsilon, 1e4)
@@ -1101,4 +1103,126 @@ fn a_session_after_a_step_holds_no_more_for_a_larger_vocabulary() {
     // The large vocabulary's table alone is more than eight thousand
     // entries.
     assert!(live[1] < live[0] + 2_000, "{live:?}");
+}
+
+/// Machine integers drawn evenly from `−bound` to `bound` by a xorshift
+/// generator.
+struct MachineDraws(u64);
+
+impl MachineDraws {
+    fn take(&mut self, count: usize, bound: u32) -> Vec<i32> {
+        let span = 2 * u64::from(bound) + 1;
+        (0..count)
+            .map(|_| {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                i32::try_from(self.0 % span).expect("within the span") - bound as i32
+            })
+            .collect()
+    }
+}
+
+/// A model of `sizes` read from machine integers, as a released model's
+/// file is: weights of fourteen bits and an embedding within sixteen. With
+/// it, the number of its weights and entries of the embedding, and of its
+/// rows.
+fn read_model(sizes: Sizes) -> (ModelWeights, usize, usize) {
+    let shape = Shape::new(sizes).expect("a shape");
+    let mut draws = MachineDraws(0x9e37_79b9_7f4a_7c15);
+    let (mut weights, mut rows) = (0, 0);
+    let mut matrix = |draws: &mut MachineDraws, height: usize, width: usize| {
+        (weights, rows) = (weights + height * width, rows + height);
+        let multipliers = vec![Multiplier { multiplier: Natural::from(181_u64), shift: 7 }; height];
+        WeightMatrix::from_small(width, &draws.take(height * width, 8191), multipliers)
+            .expect("a matrix")
+    };
+    let (width, hidden, key_value) = (shape.width(), shape.hidden(), shape.key_value_width());
+    let layers = (0..shape.layers())
+        .map(|_| LayerWeights {
+            query: matrix(&mut draws, width, width),
+            key: matrix(&mut draws, key_value, width),
+            value: matrix(&mut draws, key_value, width),
+            output: matrix(&mut draws, width, width),
+            gate: matrix(&mut draws, hidden, width),
+            up: matrix(&mut draws, hidden, width),
+            down: matrix(&mut draws, width, hidden),
+        })
+        .collect();
+    let classifier = matrix(&mut draws, shape.vocabulary(), width);
+    let entries = draws.take(shape.vocabulary() * width, 32_767);
+    let embedding = EmbeddingTable::from_small(width, &entries);
+    let epsilon = Natural::from(10_u64);
+    let model =
+        ModelWeights::new(shape, Widths::DEFAULT, embedding, layers, classifier, epsilon, 1e4)
+            .expect("weights that fit");
+    (model, weights + entries.len(), rows + shape.vocabulary())
+}
+
+#[test]
+fn a_model_keeps_two_bytes_a_weight_and_a_few_words_a_row() {
+    // Two models of one head width, so of the same tables, the second with
+    // thirty times the weights: what it keeps more is two bytes a weight
+    // and entry of the embedding, which all fit sixteen bits, and a few
+    // words a row, not an integer and its digits each.
+    let sizes = |width, hidden, layers, heads, vocabulary| Sizes {
+        width,
+        hidden,
+        layers,
+        heads,
+        key_value_heads: heads / 2,
+        vocabulary,
+        context: 4,
+    };
+    let (small, small_weights, small_rows) = read_model(sizes(64, 128, 1, 2, 64));
+    let (large, large_weights, large_rows) = read_model(sizes(256, 512, 2, 8, 512));
+    let (weights, rows) = (large_weights - small_weights, large_rows - small_rows);
+    assert!(weights > 30 * small_weights, "{weights} weights more");
+    let grown = large.heap_bytes() - small.heap_bytes();
+    assert!(grown >= 2 * weights, "{grown} bytes for {weights} weights");
+    assert!(grown <= 2 * weights + 96 * rows, "{grown} bytes for {weights} weights in {rows} rows");
+    // So the larger keeps at most two bytes a weight, 96 a row, and what
+    // the smaller keeps in all, the tables of both among it.
+    let bound = 2 * large_weights + 96 * large_rows + small.heap_bytes();
+    assert!(large.heap_bytes() <= bound, "{} bytes", large.heap_bytes());
+}
+
+#[test]
+fn matrices_and_embeddings_read_from_machine_integers_are_those_read_from_integers() {
+    // Rows of weights that fit sixteen bits, thirty-two and neither, in the
+    // form each suits: the lookup form, the wide one and digits.
+    let integers = |values: &[i64]| -> Vec<Vec<Integer>> {
+        values
+            .chunks(3)
+            .map(|row| row.iter().map(|&value| Integer::from(value)).collect())
+            .collect()
+    };
+    let one = |rows: usize| vec![Multiplier { multiplier: Natural::one(), shift: 0 }; rows];
+    for weights in [
+        vec![4095_i64, -7, 0, 1, 2, -4095],
+        vec![8191, -7, 0, 1, 262_143, -3],
+        vec![4095, -7, 0, 1, 40_000, -3, 5_000_000_000, 2, 9, -32_768, 32_767, 6],
+    ] {
+        let rows = weights.len() / 3;
+        let small = WeightMatrix::from_small(3, &weights, one(rows)).expect("a matrix");
+        let read = WeightMatrix::new(integers(&weights), one(rows)).expect("a matrix");
+        assert_eq!((small.form(), &small), (read.form(), &read));
+        let table = EmbeddingTable::from_small(3, &weights);
+        assert_eq!(table, EmbeddingTable::new(&integers(&weights)));
+        assert_eq!((0..rows).map(|row| table.row(row)).collect::<Vec<_>>(), integers(&weights));
+    }
+    // Two bytes a weight of sixteen bits, four of thirty-two, and an
+    // integer with its digits past that.
+    let weights = [4095_i64, -7, 0, 1, 40_000, -3, 5_000_000_000, 2, 9];
+    let matrix = WeightMatrix::from_small(3, &weights, one(3)).expect("a matrix");
+    let bytes: Vec<usize> = (0..3).map(|row| matrix.row(row).heap_bytes()).collect();
+    assert_eq!(bytes[..2], [6, 12]);
+    assert!(bytes[2] >= 3 * size_of::<Integer>() + 3 * size_of::<u64>(), "{bytes:?}");
+    // Weights that do not make whole rows, or rows without a multiplier
+    // each, are refused as from integers.
+    let ragged = WeightMatrix::from_small(3, &weights[..8], one(3));
+    assert_eq!(ragged, Err(MatrixError::Ragged { row: 2, length: 2, columns: 3 }));
+    let fewer = WeightMatrix::from_small(3, &weights, one(2));
+    assert_eq!(fewer, Err(MatrixError::Multipliers { rows: 3, multipliers: 2 }));
+    assert_eq!(WeightMatrix::from_small::<i64>(3, &[], one(0)), Err(MatrixError::NoRows));
 }

@@ -318,6 +318,34 @@ impl FormedMatrix {
         Ok(Self { form, rows })
     }
 
+    /// The rows of `columns` weights each of `weights`, given row after
+    /// row as machine integers, held in `form` with no [`Integer`] made
+    /// for a weight that fits thirty-two bits: what a model's matrices
+    /// are read into without taking several times their size on the way.
+    /// A last row shorter than `columns` is kept as it is.
+    ///
+    /// # Errors
+    ///
+    /// Fails with the first weight, in the order of the rows, that is
+    /// wider than the form's [maximum](ProductForm::maximum_weight).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `columns` is zero.
+    pub fn from_small<T: Copy + Into<i64>>(
+        form: ProductForm,
+        columns: usize,
+        weights: &[T],
+    ) -> Result<Self, WeightTooWide> {
+        assert!(columns > 0, "rows of at least one weight");
+        let rows = weights
+            .chunks(columns)
+            .enumerate()
+            .map(|(row, weights)| WeightRow::from_small(form, row, weights))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { form, rows })
+    }
+
     /// The form its rows are made for.
     #[must_use]
     pub const fn form(&self) -> ProductForm {
@@ -361,6 +389,14 @@ impl FormedMatrix {
     #[must_use]
     pub fn product(&self, vector: &[Integer]) -> Vec<Integer> {
         self.rows.iter().map(|row| row.dot(vector)).collect()
+    }
+
+    /// The bytes its rows take on the heap: about two a weight where every
+    /// weight fits sixteen bits, and a few words a row.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        let rows = self.rows.capacity() * size_of::<WeightRow>();
+        rows + self.rows.iter().map(WeightRow::heap_bytes).sum::<usize>()
     }
 }
 

@@ -188,6 +188,7 @@ pub use self::model::layer::Layers;
 pub use self::model::llama::{
     Attend, FractionNumeral, Gates, Llama, PlacesNumeral, Powers, RescaledRows, Rescaling,
 };
+pub use self::model::llama::{EmbeddingRows, EmbeddingTable};
 pub use self::model::llama::{
     ForwardError, Fraction, GateTable, HeadCache, HeldLayer, LayerWeights, MatrixError, MatrixRole,
     ModelForward, ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape, ShapeError,

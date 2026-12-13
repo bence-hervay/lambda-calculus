@@ -7,7 +7,7 @@ use lambda_term::TermStore;
 
 use super::form::{ProductForm, WeightTooWide};
 use crate::evaluation::Letters;
-use crate::number::Integer;
+use crate::number::{CompactIntegers, Integer};
 use crate::typed::{FormedRow, FormedWeight, Typed};
 
 /// A row of integer weights held for a [form](ProductForm) of the product:
@@ -20,15 +20,7 @@ use crate::typed::{FormedRow, FormedWeight, Typed};
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct WeightRow {
     form: ProductForm,
-    weights: Weights,
-}
-
-/// The weights of a row, in the narrowest type that holds them all.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-enum Weights {
-    Narrow(Box<[i16]>),
-    Wide(Box<[i32]>),
-    Integers(Box<[Integer]>),
+    weights: CompactIntegers,
 }
 
 impl WeightRow {
@@ -49,15 +41,33 @@ impl WeightRow {
             let weight = weights[column].clone();
             return Err(WeightTooWide { form, row, column, weight, maximum });
         }
-        let narrow: Option<Box<[i16]>> = weights.iter().map(small).collect();
-        let weights = match narrow {
-            Some(narrow) => Weights::Narrow(narrow),
-            None => match weights.iter().map(small).collect::<Option<Box<[i32]>>>() {
-                Some(wide) => Weights::Wide(wide),
-                None => Weights::Integers(weights.into()),
-            },
-        };
-        Ok(Self { form, weights })
+        Ok(Self { form, weights: CompactIntegers::new(weights) })
+    }
+
+    /// `weights`, given as machine integers, held for `form` as row `row`
+    /// of a matrix, with no [`Integer`] made for a weight that fits
+    /// thirty-two bits.
+    ///
+    /// # Errors
+    ///
+    /// Fails with the first weight that is wider than the form's
+    /// [maximum](ProductForm::maximum_weight).
+    pub(crate) fn from_small<T: Copy + Into<i64>>(
+        form: ProductForm,
+        row: usize,
+        weights: &[T],
+    ) -> Result<Self, WeightTooWide> {
+        if let Some(maximum) = form.maximum_weight() {
+            // A maximum past 64 bits holds every machine integer.
+            let limit = u64::try_from(&maximum).unwrap_or(u64::MAX);
+            if let Some(column) =
+                weights.iter().position(|&weight| weight.into().unsigned_abs() > limit)
+            {
+                let weight = Integer::from(weights[column].into());
+                return Err(WeightTooWide { form, row, column, weight, maximum });
+            }
+        }
+        Ok(Self { form, weights: CompactIntegers::from_small(weights) })
     }
 
     /// The form the row is held for.
@@ -69,11 +79,7 @@ impl WeightRow {
     /// The number of weights.
     #[must_use]
     pub fn len(&self) -> usize {
-        match &self.weights {
-            Weights::Narrow(weights) => weights.len(),
-            Weights::Wide(weights) => weights.len(),
-            Weights::Integers(weights) => weights.len(),
-        }
+        self.weights.len()
     }
 
     /// Whether the row has no weight.
@@ -85,15 +91,14 @@ impl WeightRow {
     /// The weights, as integers.
     #[must_use]
     pub fn integers(&self) -> Vec<Integer> {
-        match &self.weights {
-            Weights::Narrow(weights) => {
-                weights.iter().map(|&w| Integer::from(i64::from(w))).collect()
-            }
-            Weights::Wide(weights) => {
-                weights.iter().map(|&w| Integer::from(i64::from(w))).collect()
-            }
-            Weights::Integers(weights) => weights.to_vec(),
-        }
+        self.weights.integers()
+    }
+
+    /// The bytes its weights take on the heap: two a weight where every
+    /// one fits sixteen bits.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.weights.heap_bytes()
     }
 
     /// The dot product with `vector`, exactly: as long as the shorter of
@@ -101,13 +106,15 @@ impl WeightRow {
     #[must_use]
     pub fn dot(&self, vector: &[Integer]) -> Integer {
         match &self.weights {
-            Weights::Narrow(weights) => {
+            CompactIntegers::Narrow(weights) => {
                 weights.iter().zip(vector).map(|(&w, x)| Integer::from(i64::from(w)) * x).sum()
             }
-            Weights::Wide(weights) => {
+            CompactIntegers::Wide(weights) => {
                 weights.iter().zip(vector).map(|(&w, x)| Integer::from(i64::from(w)) * x).sum()
             }
-            Weights::Integers(weights) => weights.iter().zip(vector).map(|(w, x)| w * x).sum(),
+            CompactIntegers::Integers(weights) => {
+                weights.iter().zip(vector).map(|(w, x)| w * x).sum()
+            }
         }
     }
 
@@ -119,11 +126,11 @@ impl WeightRow {
     pub fn encode(&self, store: &mut TermStore) -> Typed<FormedRow> {
         let form = self.form;
         let encoded: Vec<Typed<FormedWeight>> = match &self.weights {
-            Weights::Narrow(weights) => {
+            CompactIntegers::Narrow(weights) => {
                 over_small(form, weights.iter().map(|&w| i32::from(w)), store)
             }
-            Weights::Wide(weights) => over_small(form, weights.iter().copied(), store),
-            Weights::Integers(weights) => {
+            CompactIntegers::Wide(weights) => over_small(form, weights.iter().copied(), store),
+            CompactIntegers::Integers(weights) => {
                 let mut written: HashMap<&Integer, Typed<FormedWeight>> = HashMap::new();
                 weights
                     .iter()
@@ -154,13 +161,13 @@ impl WeightRow {
             }))
         };
         let encoded: Vec<Typed<FormedWeight>> = match &self.weights {
-            Weights::Narrow(weights) => {
+            CompactIntegers::Narrow(weights) => {
                 weights.iter().map(|&w| letter(i64::from(w), store)).collect()
             }
-            Weights::Wide(weights) => {
+            CompactIntegers::Wide(weights) => {
                 weights.iter().map(|&w| letter(i64::from(w), store)).collect()
             }
-            Weights::Integers(_) => return self.encode(store),
+            CompactIntegers::Integers(_) => return self.encode(store),
         };
         form.row_of_weights(&encoded, store)
     }
@@ -171,11 +178,6 @@ impl WeightRow {
 fn form_kind(form: ProductForm) -> u64 {
     let position = ProductForm::ALL.iter().position(|&listed| listed == form);
     position.expect("every form is listed in ProductForm::ALL") as u64
-}
-
-/// `weight` in the type `T`, if it fits.
-fn small<T: TryFrom<i64>>(weight: &Integer) -> Option<T> {
-    i64::try_from(weight).ok().and_then(|weight| T::try_from(weight).ok())
 }
 
 /// The encodings of `weights` in `form`, each distinct weight written once.

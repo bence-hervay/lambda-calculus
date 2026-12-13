@@ -1,13 +1,15 @@
 //! The values of the Llama group as terms: a row's multiplier, a matrix
-//! rescaled row by row, places to shift by, the bits after a point, and
-//! the tables of powers and of the gate function.
+//! rescaled row by row, places to shift by, the bits after a point, the
+//! tables of powers and of the gate function, and the embedding.
 
 use lambda_term::{TermId, TermStore};
 
+use super::embedding::EmbeddingTable;
 use super::tables::{GateTable, PowerTable};
 use super::weights::{Multiplier, WeightMatrix};
 use super::widths::{Fraction, Places};
 use crate::TaggedRows;
+use crate::encoding::list::write_list_of_terms;
 use crate::encoding::scott::Constructors;
 use crate::encoding::{DecodeError, Encoding, Found};
 use crate::number::{Integer, Natural};
@@ -38,6 +40,11 @@ pub struct Powers(());
 /// A [`GateTable`]: the [`Pair`] of its limit, a [`Signed`] integer, and
 /// the [`List`] of its entries from the gate `−limit` up.
 pub struct Gates(());
+
+/// An [`EmbeddingTable`]: the [`List`] of its rows, each a [`List`] of
+/// [`Signed`] integers, the term and the type of a `List<List<Signed>>`
+/// of the same rows, built a row at a time.
+pub struct EmbeddingRows(());
 
 impl TermType for Rescaling {
     type Value = Multiplier;
@@ -87,6 +94,14 @@ impl TermType for Gates {
     }
 }
 
+impl TermType for EmbeddingRows {
+    type Value = EmbeddingTable;
+
+    fn signature() -> Signature {
+        <List<List<Signed>>>::signature()
+    }
+}
+
 /// The term of a value, and a value from a term, through another type's
 /// encoding.
 fn through<T: Encoding>(value: &T::Value, store: &mut TermStore) -> TermId {
@@ -130,6 +145,20 @@ impl Encoding for RescaledRows {
         let (count, rescalings) = (matrix.rows().len() as u64, multipliers.len() as u64);
         WeightMatrix::with_form(matrix, multipliers)
             .map_err(|_| wrong::<Self>(Found::Length { expected: count, found: rescalings }, term))
+    }
+}
+
+impl Encoding for EmbeddingRows {
+    fn encode(value: &EmbeddingTable, store: &mut TermStore) -> Typed<Self> {
+        let rows: Vec<TermId> = (0..value.len())
+            .map(|row| <List<Signed>>::encode(&value.row(row), store).term())
+            .collect();
+        Typed::assume(write_list_of_terms(&rows, store))
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<EmbeddingTable, DecodeError> {
+        let rows = <List<List<Signed>>>::decode(store, term).map_err(as_one::<Self>)?;
+        Ok(EmbeddingTable::new(&rows))
     }
 }
 

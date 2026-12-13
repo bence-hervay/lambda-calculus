@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::fmt;
 
 use lambda_library::components::model::llama::components::HeldSamplingTable;
-use lambda_library::components::model::llama::{Gates, ModelWeights, Powers, RescaledRows};
+use lambda_library::components::model::llama::{
+    EmbeddingRows, Gates, ModelWeights, Powers, RescaledRows,
+};
 use lambda_library::components::text::pipeline::{HeldPipeline, pipeline_term};
 use lambda_library::components::text::token::{HeldVocabulary, vocabulary_term};
 use lambda_library::evaluation::{Held, HeldName, HeldTerm, Rows};
@@ -164,7 +166,7 @@ impl<'a> HeldTable<'a> {
             }
         }
         table.constant_with_rows::<RescaledRows, TaggedRow>(weights.classifier());
-        table.constant_with_rows::<List<List<Signed>>, List<Signed>>(weights.embedding_table());
+        table.constant_with_rows::<EmbeddingRows, List<Signed>>(weights.embedding_table());
         for position in 0..weights.shape().context() {
             table.constant::<List<Pair<Signed, Signed>>>(weights.rotary_row(position));
         }

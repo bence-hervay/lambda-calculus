@@ -4,6 +4,7 @@
 use lambda_term::{NodeLimit, TermStore};
 
 use crate::components::control::sample::{SamplingTable, TableTooLarge};
+use crate::components::model::llama::types::EmbeddingRows;
 use crate::evaluation::{Built, Component, Constant, Evaluator, Held, HeldName, HeldTerm, Passed};
 use crate::number::{Integer, Natural};
 use crate::typed::number::Binary;
@@ -17,15 +18,16 @@ pub struct Embed;
 
 impl Component for Embed {
     const NAME: &'static str = "model_llama_embed";
-    type Arguments = (Constant<List<List<Signed>>>, Church);
+    type Arguments = (Constant<EmbeddingRows>, Church);
     type Result = List<Signed>;
 
     fn native<E: Evaluator>(
         _: &mut E,
         (table, token): Passed<'_, Self>,
     ) -> Result<Vec<Integer>, E::Error> {
-        let row = usize::try_from(*token).ok().and_then(|token| table.value().get(token));
-        Ok(row.cloned().unwrap_or_default())
+        let table = table.value();
+        let row = usize::try_from(*token).ok().filter(|&token| token < table.len());
+        Ok(row.map(|token| table.row(token)).unwrap_or_default())
     }
 }
 

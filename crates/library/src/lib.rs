@@ -102,6 +102,7 @@ pub use components::{
     CacheRule, Caches, Group, GroupWeights, KeyValueCache, KeyValues, QueryHead, QueryWeights,
 };
 pub use components::{ControlFamily, Forces, Loops};
+pub use components::{EmbeddingRows, EmbeddingTable};
 pub use components::{Escapes, Statements};
 pub use components::{
     FloatArithmetic, FloatComparisons, FloatConversions, FloatElementary, FloatFamily,

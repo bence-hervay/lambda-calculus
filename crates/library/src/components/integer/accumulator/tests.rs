@@ -728,6 +728,27 @@ fn making_a_row_in_a_library_without_its_form_s_row_panics() {
 }
 
 #[test]
+fn a_weight_too_wide_read_from_machine_integers_is_refused_as_from_integers() {
+    let weights = [4095_i32, -4095, 0, 0, -7, -4096];
+    let rows: Vec<Vec<Integer>> = weights
+        .chunks(3)
+        .map(|row| row.iter().map(|&weight| Integer::from(i64::from(weight))).collect())
+        .collect();
+    let small = FormedMatrix::from_small(ProductForm::Lookup, 3, &weights);
+    assert_eq!(small, FormedMatrix::new(ProductForm::Lookup, rows.clone()));
+    assert!(matches!(small, Err(WeightTooWide { row: 1, column: 2, .. })));
+    let wide = FormedMatrix::from_small(ProductForm::LookupWide, 3, &weights);
+    assert_eq!(wide, FormedMatrix::new(ProductForm::LookupWide, rows));
+    assert!(wide.is_ok());
+}
+
+#[test]
+#[should_panic(expected = "rows of at least one weight")]
+fn a_matrix_of_rows_of_no_weight_read_from_machine_integers_panics() {
+    let _ = FormedMatrix::from_small(ProductForm::Digits, 0, &[1_i32]);
+}
+
+#[test]
 fn a_weight_too_wide_for_the_lookup_form_is_told_where_it_is_and_what_the_form_holds() {
     let rows = vec![
         vec![Integer::from(4095), Integer::from(-4095)],

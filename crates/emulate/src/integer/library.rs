@@ -98,11 +98,7 @@ impl IntegerModel {
             context: sizes.context,
         })
         .map_err(LibraryError::Shape)?;
-        let embedding = self
-            .embedding
-            .chunks_exact(sizes.width)
-            .map(|row| row.iter().map(|&entry| Integer::from(entry)).collect())
-            .collect();
+        let embedding = llama::EmbeddingTable::from_small(sizes.width, &self.embedding);
         let layers = self
             .layers()
             .iter()

@@ -68,6 +68,11 @@ impl Integer {
     pub fn magnitude(&self) -> Natural {
         Natural::from_digits(self.0.magnitude().clone())
     }
+
+    /// The bytes its digits take on the heap, a word for each.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.0.magnitude().iter_u64_digits().len() * size_of::<u64>()
+    }
 }
 
 impl From<i64> for Integer {
