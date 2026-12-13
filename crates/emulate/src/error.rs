@@ -14,7 +14,7 @@ use crate::safetensors::SafetensorsError;
 use lambda_library::components::text::token::specification::DecodeError;
 
 use crate::llama2c::{CheckpointError, ConversionError, TokenizerError};
-use crate::staged::StagedError;
+use crate::run::RunError;
 use crate::validation::{DifferentVocabularies, LogitsFileError};
 
 /// The error of any stage: reading a file, decoding tokens, running a
@@ -34,8 +34,8 @@ pub enum Error {
     Forward(ForwardError),
     /// An integer forward pass cannot take a step.
     Integer(IntegerError),
-    /// A staged run stopped.
-    Staged(StagedError),
+    /// A run of the library's components stopped.
+    Run(RunError),
     /// A file of logits is malformed.
     LogitsFile(LogitsFileError),
     /// Two files of logits cannot be compared.
@@ -69,7 +69,7 @@ impl fmt::Display for Error {
             Self::Decode(error) => error.fmt(formatter),
             Self::Forward(error) => error.fmt(formatter),
             Self::Integer(error) => error.fmt(formatter),
-            Self::Staged(error) => error.fmt(formatter),
+            Self::Run(error) => error.fmt(formatter),
             Self::LogitsFile(error) => error.fmt(formatter),
             Self::DifferentVocabularies(error) => error.fmt(formatter),
             Self::Json(error) => error.fmt(formatter),
@@ -107,7 +107,7 @@ from_stage! {
     Decode(DecodeError),
     Forward(ForwardError),
     Integer(IntegerError),
-    Staged(StagedError),
+    Run(RunError),
     LogitsFile(LogitsFileError),
     DifferentVocabularies(DifferentVocabularies),
     Json(JsonError),

@@ -4,11 +4,8 @@
 use std::fmt;
 
 use super::mathematics::Mathematics;
-use super::operations::{gated, rms_norm, rotate, softmax};
-use super::steps::{FloatProduct, FloatSteps, NativeFloatSteps};
-use crate::journal::ModelPart;
-use crate::model::{FloatMatrix, FloatModel, Position, Tensor, TokenId};
-use crate::staged::Step;
+use super::operations::{dot, gated, rms_norm, rotate, softmax};
+use crate::model::{FloatMatrix, FloatModel, Position, TokenId};
 
 /// Why a position could not be computed.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -159,32 +156,14 @@ impl<'model> FloatForward<'model> {
     /// Fails, and changes nothing, if `token` is past the vocabulary or
     /// the context is full.
     pub fn step(&mut self, token: TokenId) -> Result<&[f32], ForwardError> {
-        self.step_with(token, &mut NativeFloatSteps)
-    }
-
-    /// [`step`](Self::step), with every product of a matrix and a vector
-    /// computed by `steps`, and every other step named to it by its kind:
-    /// the weights' products as [`Step::FloatWeightProduct`], a head's
-    /// keys times its query as [`Step::Scores`], and its values, column by
-    /// column, times its weights as [`Step::WeightedValues`].
-    ///
-    /// # Errors
-    ///
-    /// Fails, and changes nothing, if `token` is past the vocabulary or
-    /// the context is full, and where `steps` fails.
-    pub fn step_with<S: FloatSteps>(
-        &mut self,
-        token: TokenId,
-        steps: &mut S,
-    ) -> Result<&[f32], S::Error> {
         let (model, mathematics) = (self.model, self.mathematics);
         let shape = model.shape();
         if token.index() >= shape.vocabulary() {
             let vocabulary = shape.vocabulary();
-            return Err(ForwardError::TokenOutOfRange { token, vocabulary }.into());
+            return Err(ForwardError::TokenOutOfRange { token, vocabulary });
         }
         if self.position >= shape.context() {
-            return Err(ForwardError::ContextFull { context: shape.context() }.into());
+            return Err(ForwardError::ContextFull { context: shape.context() });
         }
         let position = self.position();
         let constants = model.constants();
@@ -207,28 +186,17 @@ impl<'model> FloatForward<'model> {
             logits,
             gathered,
         } = &mut self.scratch;
-        let count = |count: usize| count as u64;
-        let (width, hidden) = (shape.width(), shape.hidden());
-        steps.native(Step::Embedding, count(width), || {
-            stream.copy_from_slice(weights.embedding.row(token.index()));
-        });
+        stream.copy_from_slice(weights.embedding.row(token.index()));
         let layers = weights.layers.iter().zip(&mut self.keys).zip(&mut self.values);
-        for (number, ((layer, keys), values)) in layers.enumerate() {
-            let part = |tensor| ModelPart::layer(tensor, number);
-            steps.native(Step::Normalisation, count(4 * width + 4), || {
-                rms_norm(stream, &layer.attention_norm, constants.norm_epsilon, normalised);
-            });
-            apply(steps, &layer.query, part(Tensor::Query), normalised, query)?;
-            apply(steps, &layer.key, part(Tensor::Key), normalised, key)?;
-            apply(steps, &layer.value, part(Tensor::Value), normalised, value)?;
-            // A pair's angle (a power, a reciprocal, a product, a cosine
-            // and a sine), four products and two sums.
-            steps.native(Step::Rotation, count(11 * (width + key_value_width) / 2), || {
-                rotate(mathematics, query, head_width, position.0, constants.rotary_base);
-                rotate(mathematics, key, head_width, position.0, constants.rotary_base);
-                keys.extend_from_slice(key);
-                values.extend_from_slice(value);
-            });
+        for ((layer, keys), values) in layers {
+            rms_norm(stream, &layer.attention_norm, constants.norm_epsilon, normalised);
+            apply(&layer.query, normalised, query);
+            apply(&layer.key, normalised, key);
+            apply(&layer.value, normalised, value);
+            rotate(mathematics, query, head_width, position.0, constants.rotary_base);
+            rotate(mathematics, key, head_width, position.0, constants.rotary_base);
+            keys.extend_from_slice(key);
+            values.extend_from_slice(value);
             for (head, received) in attended.chunks_exact_mut(head_width).enumerate() {
                 let offset = (head / shape.group()) * head_width;
                 let own = &query[head * head_width..(head + 1) * head_width];
@@ -238,78 +206,53 @@ impl<'model> FloatForward<'model> {
                     gathered.extend_from_slice(&keys[start..start + head_width]);
                 }
                 scores.resize(positions, 0.0);
-                let product = FloatProduct {
-                    step: Step::Scores,
-                    part: None,
-                    rows: gathered,
-                    columns: head_width,
-                    input: own,
-                };
-                steps.product(product, scores)?;
-                // A quotient, a comparison, a difference, an exponential, a
-                // sum and a quotient a score.
-                steps.native(Step::Softmax, count(6 * positions), || {
-                    for score in scores.iter_mut() {
-                        *score /= scale;
-                    }
-                    softmax(mathematics, scores);
-                });
+                product(gathered, head_width, own, scores);
+                for score in scores.iter_mut() {
+                    *score /= scale;
+                }
+                softmax(mathematics, scores);
                 gathered.clear();
                 for column in offset..offset + head_width {
                     gathered.extend(
                         (0..positions).map(|earlier| values[earlier * key_value_width + column]),
                     );
                 }
-                let product = FloatProduct {
-                    step: Step::WeightedValues,
-                    part: None,
-                    rows: gathered,
-                    columns: positions,
-                    input: scores,
-                };
-                steps.product(product, received)?;
+                product(gathered, positions, scores, received);
             }
-            apply(steps, &layer.output, part(Tensor::Output), attended, added)?;
-            steps.native(Step::Residual, count(width), || add(stream, added));
-            steps.native(Step::Normalisation, count(4 * width + 4), || {
-                rms_norm(stream, &layer.feed_forward_norm, constants.norm_epsilon, normalised);
-            });
-            apply(steps, &layer.gate, part(Tensor::Gate), normalised, gate)?;
-            apply(steps, &layer.up, part(Tensor::Up), normalised, up)?;
-            // A negation, an exponential, a sum, a quotient and two
-            // products an entry.
-            steps.native(Step::GatedUnit, count(6 * hidden), || gated(mathematics, gate, up));
-            apply(steps, &layer.down, part(Tensor::Down), gate, added)?;
-            steps.native(Step::Residual, count(width), || add(stream, added));
+            apply(&layer.output, attended, added);
+            add(stream, added);
+            rms_norm(stream, &layer.feed_forward_norm, constants.norm_epsilon, normalised);
+            apply(&layer.gate, normalised, gate);
+            apply(&layer.up, normalised, up);
+            gated(mathematics, gate, up);
+            apply(&layer.down, gate, added);
+            add(stream, added);
         }
-        steps.native(Step::Normalisation, count(4 * width + 4), || {
-            rms_norm(stream, &weights.final_norm, constants.norm_epsilon, normalised);
-        });
-        apply(steps, model.classifier(), ModelPart::model(Tensor::Classifier), normalised, logits)?;
+        rms_norm(stream, &weights.final_norm, constants.norm_epsilon, normalised);
+        apply(model.classifier(), normalised, logits);
         self.position += 1;
         Ok(&self.scratch.logits)
     }
 }
 
-/// `matrix` times `input` into `output`, by `steps`, as a step of
-/// [`Step::FloatWeightProduct`].
-fn apply<S: FloatSteps>(
-    steps: &mut S,
-    matrix: &FloatMatrix,
-    part: ModelPart,
-    input: &[f32],
-    output: &mut [f32],
-) -> Result<(), S::Error> {
+/// `matrix` times `input` into `output`.
+fn apply(matrix: &FloatMatrix, input: &[f32], output: &mut [f32]) {
     assert_eq!(input.len(), matrix.columns(), "an input as long as a row");
     assert_eq!(output.len(), matrix.rows(), "an output as long as a column");
-    let product = FloatProduct {
-        step: Step::FloatWeightProduct,
-        part: Some(part),
-        rows: matrix.entries(),
-        columns: matrix.columns(),
-        input,
-    };
-    steps.product(product, output)
+    product(matrix.entries(), matrix.columns(), input, output);
+}
+
+/// The rows of `columns` entries in `rows`, each times `input`, into
+/// `output`: every entry a dot product summed from +0 in index order, a
+/// rounding after every multiplication and every addition.
+fn product(rows: &[f32], columns: usize, input: &[f32], output: &mut [f32]) {
+    if columns == 0 {
+        output.fill(0.0);
+        return;
+    }
+    for (entry, row) in output.iter_mut().zip(rows.chunks_exact(columns)) {
+        *entry = dot(row, input);
+    }
 }
 
 /// Adds `added` to the residual stream, entry by entry.

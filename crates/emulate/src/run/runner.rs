@@ -51,7 +51,7 @@ impl fmt::Display for RunError {
 impl std::error::Error for RunError {}
 
 /// How the next token is chosen.
-pub enum Choice {
+pub enum IntegerChoice {
     /// The token of the first greatest logit, by `model_llama_choose`.
     Greatest,
     /// A token drawn by `sample_logits` with a table of weights, its term
@@ -64,7 +64,7 @@ pub enum Choice {
     },
 }
 
-impl fmt::Debug for Choice {
+impl fmt::Debug for IntegerChoice {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Greatest => formatter.write_str("Greatest"),
@@ -187,7 +187,7 @@ impl Pass for FloatComponentForward<'_, '_> {
 pub struct Runner<'l, P, F> {
     staged: Staged<'l, P, Both<Journal, Ledger>>,
     pass: F,
-    vocabulary: Option<HeldVocabulary>,
+    vocabulary: Option<&'l HeldVocabulary>,
     /// The first application that failed, for the ledger.
     failed: Option<StagedError>,
 }
@@ -208,7 +208,7 @@ impl<'l, P: Policy, F: Pass> Runner<'l, P, F> {
     pub fn new(
         library: &'l mut Library,
         pass: F,
-        vocabulary: Option<HeldVocabulary>,
+        vocabulary: Option<&'l HeldVocabulary>,
         policy: P,
         options: RunOptions,
     ) -> Self {
@@ -270,7 +270,7 @@ impl<'l, P: Policy, F: Pass> Runner<'l, P, F> {
     /// Fails if the run holds no vocabulary, or the application fails or
     /// cannot be recorded.
     pub fn encode(&mut self, bytes: &[u8]) -> Result<Vec<TokenId>, RunError> {
-        let vocabulary = self.vocabulary.as_ref().ok_or(RunError::NoVocabulary)?;
+        let vocabulary = self.vocabulary.ok_or(RunError::NoVocabulary)?;
         let encoded = self.staged.apply::<Encode>((vocabulary, &bytes.to_vec()));
         let encoded = self.note(encoded)?;
         self.journal_failure()?;
@@ -284,7 +284,7 @@ impl<'l, P: Policy, F: Pass> Runner<'l, P, F> {
     /// Fails if the run holds no vocabulary, or the application fails or
     /// cannot be recorded.
     pub fn decode(&mut self, tokens: &[TokenId]) -> Result<Vec<u8>, RunError> {
-        let vocabulary = self.vocabulary.as_ref().ok_or(RunError::NoVocabulary)?;
+        let vocabulary = self.vocabulary.ok_or(RunError::NoVocabulary)?;
         let decoded = self.staged.apply::<Decode>((vocabulary, &tokens.to_vec()));
         let decoded = self.note(decoded)?;
         self.journal_failure()?;
@@ -332,11 +332,15 @@ impl<P: Policy, F: Pass<Score = Integer>> Runner<'_, P, F> {
     /// # Errors
     ///
     /// Fails if the application fails or cannot be recorded.
-    pub fn choose(&mut self, logits: &[Integer], choice: &mut Choice) -> Result<TokenId, RunError> {
+    pub fn choose(
+        &mut self,
+        logits: &[Integer],
+        choice: &mut IntegerChoice,
+    ) -> Result<TokenId, RunError> {
         let logits = logits.to_vec();
         let chosen = match choice {
-            Choice::Greatest => self.staged.apply::<Choose>((&logits,)),
-            Choice::Drawn { table, state } => {
+            IntegerChoice::Greatest => self.staged.apply::<Choose>((&logits,)),
+            IntegerChoice::Drawn { table, state } => {
                 self.staged.apply::<Sample>((table, &logits, state)).map(|(index, next)| {
                     *state = next;
                     usize::try_from(&index)

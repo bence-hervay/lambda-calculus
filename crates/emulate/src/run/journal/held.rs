@@ -4,11 +4,13 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use lambda_library::components::model::llama::components::HeldSamplingTable;
 use lambda_library::components::model::llama::{Gates, ModelWeights, Powers, RescaledRows};
+use lambda_library::components::text::token::{HeldVocabulary, vocabulary_term};
 use lambda_library::evaluation::{Held, HeldName, HeldTerm, Rows};
 use lambda_library::typed::{Float32, List, Pair, Signed};
 use lambda_library::{Encoding, TermType};
-use lambda_term::{TermId, TermStore};
+use lambda_term::{NodeLimit, TermId, TermStore};
 
 use crate::float::HeldFloatModel;
 
@@ -114,6 +116,22 @@ impl<'a> HeldTable<'a> {
             build(held.value(), store).map_err(|error| error.to_string())
         };
         self.builders.insert(held.name().clone(), Box::new(builder));
+    }
+
+    /// The tokenizer's vocabulary held as `held`, its term built within
+    /// `limit` nodes.
+    pub fn vocabulary(&mut self, held: &'a HeldVocabulary, limit: NodeLimit) {
+        self.built(held, move |vocabulary, store| {
+            vocabulary_term(vocabulary, store, limit).map(|term| term.term().term())
+        });
+    }
+
+    /// The sampler's table held as `held`, its term built within `limit`
+    /// nodes.
+    pub fn sampling(&mut self, held: &'a HeldSamplingTable, limit: NodeLimit) {
+        self.built(held, move |table, store| {
+            table.term(store, limit).map(|term| term.term().term())
+        });
     }
 
     /// Every constant of the library's Llama `weights`: its embedding, its

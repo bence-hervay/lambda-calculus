@@ -486,7 +486,7 @@ cargo run --release -p lambda-emulate --example integer_sweep -- stories260K.bin
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --tokens 2
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --pass float
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin \
-    --policy native --journal check --chain-limit 6000000 --term-at 1000000
+    --policy native --journal check --chain-limit 50000000 --term-at 1000000
 cargo run --release -p lambda-emulate --example huggingface -- inspect SmolLM2-135M --float
 cargo run --release -p lambda-emulate --example huggingface -- encode SmolLM2-135M "Once upon a time"
 cargo run --release -p lambda-emulate --example llama -- compare SmolLM2-135M reference/SmolLM2-135M
@@ -510,25 +510,29 @@ measured on, and the table of those measured, with the default a model
 not measured starts from, is in the documentation of `QuantiseOptions`;
 `project` runs a form as the library's
 Llama, reduces a sample of its applications as terms, and projects the
-beta-steps a token takes. The three before those run a definition staged:
-every step a
-component application, the prompt encoded and every token decoded by the
-library's tokenizer as terms, the products of matrices and vectors reduced
-as the library's integer or float terms and compared with the native pass
-(the float ones bit for bit), the integer pass's next token chosen by the
-library's sampler (`--temperature`, `--seed`) or its argmax as a term, the
-steps that have no term yet run natively, and a report of every kind of
-step at the end. The library's own
-transformers stage the same way, every step a term, to the tokens the
-whole term reduces to. Every run keeps a journal of its steps: which
-component was applied to which values and which rows of which weights,
-each value stored once and the weights only named, so that it grows with
-the number of steps and not with their terms. The third of them rebuilds
-every step from the journal and the model's files, those computed
-natively included, reduces it and checks it reaches the recorded result,
-then writes the whole run as one term, each step bound to the next,
-reduces it to the results of all its steps, and gives the run's term at
-a beta-step.
+beta-steps a token takes. The three before those run a model on the
+library's evaluator, through one `Runner` for the whole run: the
+integer definition as the library's Llama, or the float pass on the
+library's binary32 components, every operation on a vector a component
+application, the prompt encoded and every token decoded by the
+library's tokenizer, and the integer pass's next token chosen by the
+library's components (`--temperature`, `--seed`); each application is
+computed natively, reduced as its term, both and compared, or descended
+into, as a policy by component name says (`--policy`), every position's
+scores are checked against the plain native pass (the float ones bit for
+bit), and the ledger of every component is printed at the end. The
+library's own transformers stage the same way, to the tokens the whole
+term reduces to. The journal and the ledger observe the same run. The
+journal holds an entry an application, in order and under the one it
+was descended from: the component by its name and the digest of its
+term, and each argument as a value stored once, the result of an
+earlier entry, a constant held by name, or a kept list by its name and
+length, so that it grows with the number of applications and not with
+their terms. The third of them rebuilds every application from the
+journal and the model's files, those computed natively included, reduces
+it and checks it reaches the recorded result, then writes the whole run
+as one term, each application bound to the next, reduces it to the
+results of all of them, and gives the run's term at a beta-step.
 
 ## Benchmarks
 

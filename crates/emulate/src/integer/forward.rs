@@ -1,15 +1,14 @@
 //! The integer model run forward, one position at a time.
 
 use super::arithmetic::round_shift;
+use super::arithmetic::{reciprocal, square_root};
 use super::error::{IntegerError, Quantity};
 use super::magnitudes::Magnitudes;
 use super::matrix::IntegerMatrix;
 use super::model::IntegerModel;
-use super::steps::{NativeSteps, Product, Rows, Steps};
+use super::product::{Product, Rows};
 use super::tables::rotary_row;
-use crate::journal::ModelPart;
-use crate::model::{Position, Tensor, TokenId};
-use crate::staged::Step;
+use crate::model::{Position, TokenId};
 
 /// `x / 2^places` rounded as [`round_shift`] rounds, or `x · 2^−places`
 /// for a negative number of places.
@@ -130,31 +129,14 @@ impl<'model> IntegerForward<'model> {
     /// and changes nothing then; or if a quantity outgrows an `i64`, which
     /// leaves the pass to be [reset](Self::reset).
     pub fn step(&mut self, token: TokenId) -> Result<&[i64], IntegerError> {
-        self.step_with(token, &mut NativeSteps)
-    }
-
-    /// [`step`](Self::step) with every step computed by `steps`: the exact
-    /// products of matrices and vectors (the weights', the scores', the
-    /// values weighted by the powers) as [`Product`]s, and every other
-    /// step as a native one of its [`Step`].
-    ///
-    /// # Errors
-    ///
-    /// Fails as [`step`](Self::step) does, and wherever `steps` fails; a
-    /// failure of `steps` leaves the pass to be [reset](Self::reset).
-    pub fn step_with<S: Steps>(
-        &mut self,
-        token: TokenId,
-        steps: &mut S,
-    ) -> Result<&[i64], S::Error> {
         let model = self.model;
         let shape = model.shape();
         if token.index() >= shape.vocabulary() {
             let vocabulary = shape.vocabulary();
-            return Err(IntegerError::TokenOutOfRange { token, vocabulary }.into());
+            return Err(IntegerError::TokenOutOfRange { token, vocabulary });
         }
         if self.position >= shape.context() {
-            return Err(IntegerError::ContextFull { context: shape.context() }.into());
+            return Err(IntegerError::ContextFull { context: shape.context() });
         }
         let options = *model.options();
         let position = self.position();
@@ -163,12 +145,8 @@ impl<'model> IntegerForward<'model> {
         let rotary = rotary_row(position.0, head_width / 2, model.rotary_base, options.rotary);
         let magnitudes = &mut self.magnitudes;
         let scratch = &mut self.scratch;
-        let count = |count: usize| count as u64;
-        let (query_width, hidden) = (shape.heads() * head_width, shape.hidden());
-        steps.native(Step::Embedding, count(width), || {
-            scratch.stream.copy_from_slice(&model.embedding[token.index() * width..][..width]);
-            magnitudes.note_all(Quantity::Residual, &scratch.stream);
-        });
+        scratch.stream.copy_from_slice(&model.embedding[token.index() * width..][..width]);
+        magnitudes.note_all(Quantity::Residual, &scratch.stream);
         let positions = self.position + 1;
         let exponent_shift =
             i64::from(options.query.0 + options.key.0) - i64::from(options.exponent.0);
@@ -177,29 +155,23 @@ impl<'model> IntegerForward<'model> {
             - i64::from(options.attended.0);
         let hidden_shift = i64::from(options.gate.0 + options.up.0) - i64::from(options.hidden.0);
         let layers = model.layers.iter().zip(&mut self.keys).zip(&mut self.values);
-        for (number, ((layer, keys), values)) in layers.enumerate() {
-            let part = |tensor| ModelPart::layer(tensor, number);
-            normalise(steps, model, &scratch.stream, &mut scratch.normalised, magnitudes)?;
+        for ((layer, keys), values) in layers {
+            normalise(model, &scratch.stream, &mut scratch.normalised, magnitudes)?;
             let matrices = [
-                (&layer.query, Tensor::Query, &mut scratch.query, Quantity::Query),
-                (&layer.key, Tensor::Key, &mut scratch.key, Quantity::Key),
-                (&layer.value, Tensor::Value, &mut scratch.value, Quantity::Value),
+                (&layer.query, &mut scratch.query, Quantity::Query),
+                (&layer.key, &mut scratch.key, Quantity::Key),
+                (&layer.value, &mut scratch.value, Quantity::Value),
             ];
-            for (matrix, tensor, output, quantity) in matrices {
-                let input = &scratch.normalised;
-                apply(steps, matrix, part(tensor), input, &mut scratch.products, output, quantity)?;
+            for (matrix, output, quantity) in matrices {
+                apply(matrix, &scratch.normalised, &mut scratch.products, output, quantity)?;
             }
-            // Four multiplications, two sums and two shifts a pair.
-            steps.native(Step::Rotation, count(4 * (query_width + key_value_width)), || {
-                rotate(&mut scratch.query, head_width, &rotary, options.rotary.0, Quantity::Query)?;
-                rotate(&mut scratch.key, head_width, &rotary, options.rotary.0, Quantity::Key)?;
-                magnitudes.note_all(Quantity::Query, &scratch.query);
-                magnitudes.note_all(Quantity::Key, &scratch.key);
-                magnitudes.note_all(Quantity::Value, &scratch.value);
-                keys.extend_from_slice(&scratch.key);
-                values.extend_from_slice(&scratch.value);
-                Ok::<(), IntegerError>(())
-            })?;
+            rotate(&mut scratch.query, head_width, &rotary, options.rotary.0, Quantity::Query)?;
+            rotate(&mut scratch.key, head_width, &rotary, options.rotary.0, Quantity::Key)?;
+            magnitudes.note_all(Quantity::Query, &scratch.query);
+            magnitudes.note_all(Quantity::Key, &scratch.key);
+            magnitudes.note_all(Quantity::Value, &scratch.value);
+            keys.extend_from_slice(&scratch.key);
+            values.extend_from_slice(&scratch.value);
             for head in 0..shape.heads() {
                 let offset = (head / shape.group()) * head_width;
                 let query = &scratch.query[head * head_width..(head + 1) * head_width];
@@ -212,19 +184,20 @@ impl<'model> IntegerForward<'model> {
                     );
                 }
                 let scores = Product {
-                    step: Step::Scores,
                     rows: Rows::Activations(&scratch.gathered),
                     columns: head_width,
                     input: query,
                 };
-                steps.product(scores, &mut scratch.scores)?;
-                // The greatest score, then a difference, a shift, a lookup
-                // and a sum a score; then the sum's reciprocal.
-                let sum = steps.native(Step::Softmax, count(5 * positions), || {
-                    softmax(&scratch.scores, exponent_shift, model, &mut scratch.powers, magnitudes)
-                });
+                scores.native_into(&mut scratch.scores);
+                let sum = softmax(
+                    &scratch.scores,
+                    exponent_shift,
+                    model,
+                    &mut scratch.powers,
+                    magnitudes,
+                );
                 let bits = options.power.0 + options.attention_reciprocal_bits;
-                let reciprocal = to_i128(steps.reciprocal(sum, bits)?)?;
+                let reciprocal = to_i128(reciprocal(sum, bits))?;
                 // The values of the head turned on their side: a row an
                 // entry, a column a position.
                 scratch.gathered.clear();
@@ -235,120 +208,63 @@ impl<'model> IntegerForward<'model> {
                     );
                 }
                 let weighted = Product {
-                    step: Step::WeightedValues,
                     rows: Rows::Activations(&scratch.gathered),
                     columns: positions,
                     input: &scratch.powers,
                 };
-                steps.product(weighted, &mut scratch.products)?;
+                weighted.native_into(&mut scratch.products);
                 let received = &mut scratch.attended[head * head_width..(head + 1) * head_width];
-                steps.native(Step::Rescale, count(2 * head_width), || {
-                    for (slot, &accumulated) in received.iter_mut().zip(&scratch.products) {
-                        let attended = shift(accumulated * reciprocal, output_shift);
-                        *slot = stored(attended, Quantity::Attended)?;
-                    }
-                    Ok::<(), IntegerError>(())
-                })?;
+                for (slot, &accumulated) in received.iter_mut().zip(&scratch.products) {
+                    let attended = shift(accumulated * reciprocal, output_shift);
+                    *slot = stored(attended, Quantity::Attended)?;
+                }
             }
             magnitudes.note_all(Quantity::Attended, &scratch.attended);
-            let (output, attended) = (&layer.output, &scratch.attended);
+            let products = &mut scratch.products;
             apply(
-                steps,
-                output,
-                part(Tensor::Output),
-                attended,
-                &mut scratch.products,
+                &layer.output,
+                &scratch.attended,
+                products,
                 &mut scratch.added,
                 Quantity::Residual,
             )?;
-            steps.native(Step::Residual, count(width), || {
-                add(&mut scratch.stream, &scratch.added, magnitudes)
-            })?;
-            normalise(steps, model, &scratch.stream, &mut scratch.normalised, magnitudes)?;
+            add(&mut scratch.stream, &scratch.added, magnitudes)?;
+            normalise(model, &scratch.stream, &mut scratch.normalised, magnitudes)?;
             let normalised = &scratch.normalised;
-            apply(
-                steps,
-                &layer.gate,
-                part(Tensor::Gate),
-                normalised,
-                &mut scratch.products,
-                &mut scratch.gate,
-                Quantity::Gate,
-            )?;
-            apply(
-                steps,
-                &layer.up,
-                part(Tensor::Up),
-                normalised,
-                &mut scratch.products,
-                &mut scratch.up,
-                Quantity::Up,
-            )?;
-            // A lookup, a multiplication and a shift an entry.
-            steps.native(Step::GatedUnit, count(3 * hidden), || {
-                magnitudes.note_all(Quantity::Gate, &scratch.gate);
-                magnitudes.note_all(Quantity::Up, &scratch.up);
-                for (gate, &up) in scratch.gate.iter_mut().zip(&scratch.up) {
-                    let gated = i128::from(model.gates.get(*gate)) * i128::from(up);
-                    *gate = stored(shift(gated, hidden_shift), Quantity::Hidden)?;
-                }
-                magnitudes.note_all(Quantity::Hidden, &scratch.gate);
-                Ok::<(), IntegerError>(())
-            })?;
-            let (down, hidden) = (&layer.down, &scratch.gate);
-            apply(
-                steps,
-                down,
-                part(Tensor::Down),
-                hidden,
-                &mut scratch.products,
-                &mut scratch.added,
-                Quantity::Residual,
-            )?;
-            steps.native(Step::Residual, count(width), || {
-                add(&mut scratch.stream, &scratch.added, magnitudes)
-            })?;
+            apply(&layer.gate, normalised, products, &mut scratch.gate, Quantity::Gate)?;
+            apply(&layer.up, normalised, products, &mut scratch.up, Quantity::Up)?;
+            magnitudes.note_all(Quantity::Gate, &scratch.gate);
+            magnitudes.note_all(Quantity::Up, &scratch.up);
+            for (gate, &up) in scratch.gate.iter_mut().zip(&scratch.up) {
+                let gated = i128::from(model.gates.get(*gate)) * i128::from(up);
+                *gate = stored(shift(gated, hidden_shift), Quantity::Hidden)?;
+            }
+            magnitudes.note_all(Quantity::Hidden, &scratch.gate);
+            apply(&layer.down, &scratch.gate, products, &mut scratch.added, Quantity::Residual)?;
+            add(&mut scratch.stream, &scratch.added, magnitudes)?;
         }
-        normalise(steps, model, &scratch.stream, &mut scratch.normalised, magnitudes)?;
+        normalise(model, &scratch.stream, &mut scratch.normalised, magnitudes)?;
         let (classifier, normalised) = (&model.classifier, &scratch.normalised);
-        apply(
-            steps,
-            classifier,
-            ModelPart::model(Tensor::Classifier),
-            normalised,
-            &mut scratch.products,
-            &mut scratch.logits,
-            Quantity::Logit,
-        )?;
+        apply(classifier, normalised, &mut scratch.products, &mut scratch.logits, Quantity::Logit)?;
         magnitudes.note_all(Quantity::Logit, &scratch.logits);
         self.position += 1;
         Ok(&self.scratch.logits)
     }
 }
 
-/// `output = rescale(matrix · input)`: the exact product as a
-/// [`Product`] of [`Step::WeightProduct`], then every row's rescaling as a
-/// native [`Step::Rescale`].
-fn apply<S: Steps>(
-    steps: &mut S,
+/// `output = rescale(matrix · input)`: the exact product, then every
+/// row's rescaling.
+fn apply(
     matrix: &IntegerMatrix,
-    part: ModelPart,
     input: &[i64],
     products: &mut Vec<i128>,
     output: &mut [i64],
     quantity: Quantity,
-) -> Result<(), S::Error> {
-    let product = Product {
-        step: Step::WeightProduct,
-        rows: Rows::Weights { part, entries: matrix.weights() },
-        columns: matrix.columns(),
-        input,
-    };
-    steps.product(product, products)?;
-    // A multiplication and a shift a row.
-    let operations = 2 * matrix.rows() as u64;
-    steps.native(Step::Rescale, operations, || matrix.rescale(products, output, quantity))?;
-    Ok(())
+) -> Result<(), IntegerError> {
+    let product =
+        Product { rows: Rows::Weights(matrix.weights()), columns: matrix.columns(), input };
+    product.native_into(products);
+    matrix.rescale(products, output, quantity)
 }
 
 /// The powers of one head's scores and their sum: `d = ⟦max z − z⟧`,
@@ -375,8 +291,7 @@ fn softmax(
 }
 
 /// A reciprocal as the signed integer it multiplies. A reciprocal at
-/// `bits` is at most `2^bits` and always fits; one that a term computed
-/// wrongly may not, and is refused rather than wrapped.
+/// `bits` is at most `2^bits` and fits wherever `bits` is below 127.
 fn to_i128(value: u128) -> Result<i128, IntegerError> {
     i128::try_from(value).map_err(|_| IntegerError::TooLarge { quantity: Quantity::Root })
 }
@@ -392,38 +307,28 @@ fn add(stream: &mut [i64], added: &[i64], magnitudes: &mut Magnitudes) -> Result
 
 /// The root-mean-square normalisation: `r = ⌊√(Σ x² + ε)⌋`, one
 /// reciprocal `ι = round(2^N / r)`, and every entry
-/// `round(x · ι / 2^(N − normalised))`. The sum of squares and the scaling
-/// are steps of [`Step::Normalisation`], each two operations an entry; the
-/// root and the reciprocal are steps of their own.
-fn normalise<S: Steps>(
-    steps: &mut S,
+/// `round(x · ι / 2^(N − normalised))`.
+fn normalise(
     model: &IntegerModel,
     stream: &[i64],
     output: &mut [i64],
     magnitudes: &mut Magnitudes,
-) -> Result<(), S::Error> {
+) -> Result<(), IntegerError> {
     let options = model.options();
     let too_large = IntegerError::TooLarge { quantity: Quantity::Root };
-    let entries = 2 * stream.len() as u64;
-    let sum = steps.native(Step::Normalisation, entries + 1, || {
-        let mut sum = u128::try_from(model.epsilon).map_err(|_| too_large)?;
-        for &x in stream {
-            let square = u128::from(x.unsigned_abs()) * u128::from(x.unsigned_abs());
-            sum = sum.checked_add(square).ok_or(too_large)?;
-        }
-        Ok::<u128, IntegerError>(sum)
-    })?;
-    let root = steps.square_root(sum)?;
+    let mut sum = u128::try_from(model.epsilon).map_err(|_| too_large)?;
+    for &x in stream {
+        let square = u128::from(x.unsigned_abs()) * u128::from(x.unsigned_abs());
+        sum = sum.checked_add(square).ok_or(too_large)?;
+    }
+    let root = square_root(sum);
     magnitudes.note(Quantity::Root, i128::try_from(root).unwrap_or(i128::MAX));
-    let inverse = to_i128(steps.reciprocal(root, options.norm_reciprocal_bits)?)?;
+    let inverse = to_i128(reciprocal(root, options.norm_reciprocal_bits))?;
     let places = i64::from(options.norm_reciprocal_bits) - i64::from(options.normalised.0);
-    steps.native(Step::Normalisation, entries, || {
-        for (out, &x) in output.iter_mut().zip(stream) {
-            *out = stored(shift(i128::from(x) * inverse, places), Quantity::Normalised)?;
-        }
-        magnitudes.note_all(Quantity::Normalised, output);
-        Ok::<(), IntegerError>(())
-    })?;
+    for (out, &x) in output.iter_mut().zip(stream) {
+        *out = stored(shift(i128::from(x) * inverse, places), Quantity::Normalised)?;
+    }
+    magnitudes.note_all(Quantity::Normalised, output);
     Ok(())
 }
 

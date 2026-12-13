@@ -22,7 +22,7 @@ mod tests;
 use lambda_library::evaluation::{Application, Component, Observer, Output, Passed};
 
 pub use self::policy::{ComponentPolicy, Rule, UnknownPolicy, UnknownRule};
-pub use self::runner::{Choice, Pass, RunError, RunOptions, Runner, hold_vocabulary};
+pub use self::runner::{IntegerChoice, Pass, RunError, RunOptions, Runner, hold_vocabulary};
 
 /// Two observers of one run, each told of every application: the journal
 /// and the ledger, say.

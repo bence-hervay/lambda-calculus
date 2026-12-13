@@ -55,7 +55,7 @@ fn a_run_steps_and_chooses_as_the_native_pass_and_tells_its_journal_and_ledger_a
     for _ in 0..3 {
         let logits = runner.step(token).expect("a step");
         assert_eq!(logits, native.step(token).expect("a step"));
-        let chosen = runner.choose(&logits, &mut Choice::Greatest).expect("chosen");
+        let chosen = runner.choose(&logits, &mut IntegerChoice::Greatest).expect("chosen");
         let greatest = logits
             .iter()
             .enumerate()
@@ -85,7 +85,7 @@ fn text_is_encoded_and_decoded_by_the_vocabulary_held_once() {
             .expect("held");
     let policy = ComponentPolicy::new(Rule::Stage(Stage::Compare));
     let forward = ModelForward::new(&weights);
-    let mut runner = Runner::new(&mut library, forward, Some(held), policy, RunOptions::DEFAULT);
+    let mut runner = Runner::new(&mut library, forward, Some(&held), policy, RunOptions::DEFAULT);
     let text = b"abcab";
     let tokens = runner.encode(text).expect("encoded");
     assert_eq!(tokens, specification::encode(&vocabulary, text));
@@ -113,7 +113,7 @@ fn a_drawn_token_is_the_samplers_and_moves_its_state_on() {
     )
     .expect("held");
     let state = Natural::from(20_261_213_u64);
-    let mut choice = Choice::Drawn { table: held, state: state.clone() };
+    let mut choice = IntegerChoice::Drawn { table: held, state: state.clone() };
     let policy = ComponentPolicy::new(Rule::Stage(Stage::Compare));
     let forward = ModelForward::new(&weights);
     let mut runner = Runner::new(&mut library, forward, None, policy, RunOptions::DEFAULT);

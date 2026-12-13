@@ -4,6 +4,7 @@
 
 use lambda_library::Integer;
 
+use super::product::{Product, Rows};
 use super::*;
 use crate::model::{Classifier, FloatMatrix, FloatModel, TokenId};
 use crate::sampling::SplitMix64;
@@ -237,36 +238,26 @@ fn a_product_is_exact_whatever_its_sums_are_kept_in() {
         let value = generator.next_u64() >> (64 - bits);
         (value as i64) - (1_i64 << (bits - 1))
     };
-    let step = crate::staged::Step::WeightProduct;
     for (columns, weight_bits, input_bits) in
         [(7, 9, 12), (300, 16, 20), (1000, 31, 31), (64, 32, 32), (50, 32, 33), (40, 12, 60)]
     {
         let weights: Vec<i32> =
             (0..3 * columns).map(|_| i32::try_from(draw(weight_bits)).expect("32 bits")).collect();
         let input: Vec<i64> = (0..columns).map(|_| draw(input_bits)).collect();
-        let rows = Rows::Weights {
-            part: crate::journal::ModelPart::model(crate::model::Tensor::Classifier),
-            entries: &weights,
-        };
-        let product = Product { step, rows, columns, input: &input };
+        let product = Product { rows: Rows::Weights(&weights), columns, input: &input };
         assert_eq!(product.native(), defined_product(&product), "{columns} × {input_bits}");
     }
     // The extremes: every weight and every entry the least of 32 bits.
     let weights = vec![i32::MIN; 4 * 1024];
     let input = vec![i64::from(i32::MIN); 1024];
-    let rows = Rows::Weights {
-        part: crate::journal::ModelPart::model(crate::model::Tensor::Classifier),
-        entries: &weights,
-    };
-    let product = Product { step, rows, columns: 1024, input: &input };
+    let product = Product { rows: Rows::Weights(&weights), columns: 1024, input: &input };
     assert_eq!(product.native(), vec![1024 * (1_i128 << 62); 4]);
     // Activations, and an empty matrix.
     let activations: Vec<i64> = (0..60).map(|_| draw(50)).collect();
     let input: Vec<i64> = (0..20).map(|_| draw(40)).collect();
-    let product =
-        Product { step, rows: Rows::Activations(&activations), columns: 20, input: &input };
+    let product = Product { rows: Rows::Activations(&activations), columns: 20, input: &input };
     assert_eq!(product.native(), defined_product(&product));
-    let product = Product { step, rows: Rows::Activations(&[]), columns: 20, input: &input };
+    let product = Product { rows: Rows::Activations(&[]), columns: 20, input: &input };
     assert!(product.native().is_empty());
 }
 

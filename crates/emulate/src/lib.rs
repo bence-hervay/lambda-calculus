@@ -19,7 +19,7 @@
 //! |----------------|-----------------------------------------------------------------------|
 //! | [`agreement`]  | teacher forcing: how closely an integer model follows the float one   |
 //! | [`bitnet`]     | the forward pass of `BitNet` b1.58 in binary64 and binary32, with its specification |
-//! | [`evidence`]   | what a staged run showed of each component, and a policy made of it   |
+//! | [`evidence`]   | what a run showed of each component, and a policy made of it          |
 //! | [`model`]      | a Llama-style model: [`Shape`], [`TokenId`], [`Position`], weights in `f32` |
 //! | [`llama2c`]    | llama2.c's checkpoint and tokenizer files, and its way of tokenizing  |
 //! | [`huggingface`] | a Llama's `config.json`, weights and `tokenizer.json` from Hugging Face |
@@ -27,10 +27,8 @@
 //! | [`safetensors`] | tensors by name from a safetensors file, as views of its bytes       |
 //! | [`float`]      | the forward pass in `f32`, one position at a time                     |
 //! | [`integer`]    | the model defined in integers: what the terms compute                 |
-//! | [`journal`]    | the steps of a staged run, to rebuild and reduce any of them again    |
-//! | [`run`]        | the library's components applied by a policy, and the journal of the run |
+//! | [`run`]        | a pass as the library's components applied by a policy, journaled to rebuild and reduce any application again |
 //! | [`sampling`]   | choosing the next token, greedily or at a temperature                 |
-//! | [`staged`]     | a forward pass as component applications, reduced one at a time       |
 //! | [`validation`] | files of logits from a reference implementation, and comparing them   |
 //! | [`Error`]      | the union of the errors of all stages                                 |
 //!
@@ -71,14 +69,12 @@ pub mod evidence;
 pub mod float;
 pub mod huggingface;
 pub mod integer;
-pub mod journal;
 pub mod json;
 pub mod llama2c;
 pub mod model;
 pub mod run;
 pub mod safetensors;
 pub mod sampling;
-pub mod staged;
 #[cfg(test)]
 mod testing;
 pub mod validation;

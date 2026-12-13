@@ -90,8 +90,6 @@ mod double;
 mod forward;
 mod mathematics;
 pub mod operations;
-mod source;
-mod steps;
 #[cfg(test)]
 mod tests;
 
@@ -102,4 +100,3 @@ pub use self::double::{DoubleForward, Rounding};
 pub use self::forward::{FloatForward, ForwardError};
 pub use self::mathematics::Mathematics;
 pub use self::operations::{apply, argmax, dot, gated, rms_norm, rotary_angle, rotate, softmax};
-pub use self::steps::{FloatProduct, FloatSteps, NativeFloatSteps};
