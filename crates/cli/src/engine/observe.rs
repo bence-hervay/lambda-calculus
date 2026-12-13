@@ -127,7 +127,10 @@ pub trait Observer {
     /// Called with the term the reduction starts from, then with the term
     /// reached at every look its [`Schedule`] asks for, and at last with
     /// the term the reduction ends at, unless that was the term of the
-    /// call before.
+    /// call before. The terms are in `store`, which for a look at the
+    /// machine's [shared form](Form::SharedForm) between two slices is a
+    /// store of that look alone, dropped after the call: an observer that
+    /// keeps a term copies it out.
     ///
     /// # Errors
     ///

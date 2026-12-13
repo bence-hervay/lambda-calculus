@@ -12,8 +12,10 @@ use crate::error::Error;
 /// beta-steps as lie between two looks, is paused, and the term its state
 /// stands for is read out of it, in full or as its shared form: the
 /// machine never holds a state that is not some term the original reduces
-/// to. The fuel and the limit on reading back are those of the whole run,
-/// however it is sliced.
+/// to. A shared form looked at between two slices is written into a store
+/// of its own, dropped after the look, so that the run's store does not
+/// keep every look. The fuel and the limit on reading back are those of
+/// the whole run, however it is sliced.
 pub(super) fn run(
     store: &mut TermStore,
     term: TermId,
@@ -35,15 +37,30 @@ pub(super) fn run(
         let outcome = machine.run(store, looks.slice(before, remaining), read_back_left)?;
         let beta_steps = machine.metrics().beta_steps;
         remaining = remaining_after(remaining, beta_steps - before);
-        let run = finished(&mut machine, store, outcome, form)?;
         // Without a beta-step since the last look there is nothing new to see.
-        if beta_steps > before {
-            observer.observe(store, &Observation { beta_steps, term: run.term, redex: None })?;
-        }
+        let new = beta_steps > before;
         // Only a slice that ran out of its fuel is followed by another.
         let sliced = matches!(outcome, Outcome::OutOfFuel(()));
         if !sliced || remaining.get() == 0 {
+            let run = finished(&mut machine, store, outcome, form)?;
+            if new {
+                observer
+                    .observe(store, &Observation { beta_steps, term: run.term, redex: None })?;
+            }
             return Ok(run);
+        }
+        if new {
+            match form {
+                Form::Term => {
+                    let term = machine.reduct(store)?.term;
+                    observer.observe(store, &Observation { beta_steps, term, redex: None })?;
+                }
+                Form::SharedForm(limit) => {
+                    let mut look = TermStore::new();
+                    let term = machine.shared_form_into(store, &mut look, limit)?.term();
+                    observer.observe(&look, &Observation { beta_steps, term, redex: None })?;
+                }
+            }
         }
     }
 }

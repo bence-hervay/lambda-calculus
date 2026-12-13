@@ -426,45 +426,50 @@ fn the_machine_stops_where_reading_back_runs_out_watched_or_not() {
 }
 
 /// Runs the machine on `text`, looking every `every` beta-steps at its
-/// shared form built with at most `nodes` nodes.
+/// shared form built with at most `nodes` nodes. A look between two slices
+/// is written into a store dropped after it, so every look is copied into
+/// a store of its own, returned after the run's.
 fn watched_shared(
     text: &str,
     steps: u64,
     every: u64,
     nodes: NodeLimit,
-) -> (TermStore, Result<Run, Error>, Vec<Observation>) {
+) -> (TermStore, TermStore, Result<Run, Error>, Vec<Observation>) {
     let mut store = TermStore::new();
     let term = parse(&mut store, text);
+    let mut looks = TermStore::new();
     let mut seen = Vec::new();
-    let mut observer = |_: &TermStore, observation: &Observation| {
-        seen.push(*observation);
+    let mut observer = |looked: &TermStore, observation: &Observation| {
+        let term = looks.import(looked, observation.term);
+        let redex = observation.redex.map(|redex| looks.import(looked, redex));
+        seen.push(Observation { beta_steps: observation.beta_steps, term, redex });
         Ok(())
     };
     let every = Interval::new(every).unwrap();
     let schedule = Schedule::Every(every);
     let watch = Watch { schedule, form: Form::SharedForm(nodes), observer: &mut observer };
     let run = task(MACHINE, steps).reduce(&mut store, term, Some(watch));
-    (store, run, seen)
+    (store, looks, run, seen)
 }
 
 #[test]
 fn the_machine_watched_in_its_shared_form_is_seen_at_the_same_steps_and_ends_the_same() {
-    let (mut store, run, seen) = watched_shared(TWO_TWO, 1_000, 1, NodeLimit::UNLIMITED);
+    let (mut store, mut looks, run, seen) = watched_shared(TWO_TWO, 1_000, 1, NodeLimit::UNLIMITED);
     let run = run.unwrap();
     let (_, terms, looked) = watched(MACHINE, TWO_TWO, 1_000, 1);
     assert_eq!(run.ending, Ending::Finished);
     assert_eq!(run.metrics.beta_steps(), terms.metrics.beta_steps(), "the form costs no step");
     let counts = |seen: &[Observation]| seen.iter().map(|look| look.beta_steps).collect::<Vec<_>>();
     assert_eq!(counts(&seen), counts(&looked));
+    assert_eq!(run.term, parse(&mut store, FOUR));
     // The first look is the term itself and the last the normal form.
-    let four = parse(&mut store, FOUR);
-    assert_eq!(seen.first().map(|look| look.term), Some(parse(&mut store, TWO_TWO)));
+    let four = parse(&mut looks, FOUR);
+    assert_eq!(seen.first().map(|look| look.term), Some(parse(&mut looks, TWO_TWO)));
     assert_eq!(seen.last().map(|look| look.term), Some(four));
-    assert_eq!(run.term, four);
     // Every look is a term that reduces to the same normal form: the
     // shared form is faithful.
     for look in seen {
-        let again = task(MACHINE, 1_000).reduce(&mut store, look.term, None).unwrap();
+        let again = task(MACHINE, 1_000).reduce(&mut looks, look.term, None).unwrap();
         assert_eq!(again.term, four, "after {}", look.beta_steps);
     }
 }
@@ -504,7 +509,7 @@ fn a_shared_form_is_smaller_than_the_term_it_stands_for() {
 
 #[test]
 fn a_shared_form_over_its_limit_ends_the_run_with_the_machines_error() {
-    let (_, run, seen) = watched_shared(OMEGA, 10, 1, NodeLimit::nodes(0));
+    let (_, _, run, seen) = watched_shared(OMEGA, 10, 1, NodeLimit::nodes(0));
     let error = run.unwrap_err();
     assert_eq!(error.status(), ExitStatus::Refused, "{error}");
     assert!(error.to_string().contains("more than the limit of 0"), "{error}");
@@ -721,15 +726,10 @@ fn graph_nodes(store: &TermStore, term: TermId) -> usize {
 
 /// Watching a machine's shared form should cost the memory of one shared
 /// form, whatever the number of looks: a timelapse of a real model's
-/// pieces takes hundreds of them, each of up to millions of nodes. Today
-/// every shared form is written into the run's store, which only grows,
-/// so the store holds every look's form, as many as there are looks.
-///
-/// Passing it needs a way to write a machine's shared form into a store
-/// of its own, dropped after the look, as `Session::shared_form` does for
-/// a session: `lambda-reduce` has none for a `Machine`.
+/// pieces takes hundreds of them, each of up to millions of nodes. The
+/// run's store only grows, so each look's form is written into a store of
+/// its own, dropped after the look.
 #[test]
-#[ignore = "needs lambda-reduce to write a Machine's shared form into a store other than its own"]
 fn watching_the_shared_form_holds_one_look_in_the_store_not_every_look() {
     // Three to the fifth: forms that change at every step.
     let text = "(λf x. f (f (f (f (f x))))) (λf x. f (f (f x)))";

@@ -138,6 +138,10 @@ pub(crate) struct Sharing {
     /// copies, as its count finds them.
     copied: TermSet,
     pending: Vec<TermId>,
+    /// Copies the terms of the machine's store into the store a caller has
+    /// a [`shared_form_into`](Machine::shared_form_into) written into,
+    /// remembering them while that store is the same.
+    exporting: Importer,
 }
 
 impl Machine {
@@ -207,6 +211,59 @@ impl Machine {
         nodes
     }
 
+    /// The [`shared_form`](Self::shared_form) written into `into` rather
+    /// than into the machine's own store, which it leaves as it was: a
+    /// caller who looks at a run many times, as a timelapse does, drops or
+    /// reuses `into` after each look, and the machine's store does not keep
+    /// every look.
+    ///
+    /// The terms of the machine's store the form is made of are copied
+    /// into `into`; the machine remembers what it copied while `into` is
+    /// the same store, so a store reused from look to look is given each
+    /// of them once. It takes time, and nodes, in proportion to the state,
+    /// as the shared form does, and the copies besides.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MachineError::TooManyNodes`] if it may add more than
+    /// `limit` nodes to `into`, as
+    /// [`shared_form_into_nodes`](Self::shared_form_into_nodes) counts
+    /// them, and [`MachineError::TooManyBinders`] if it is more than 2^29
+    /// binders deep. Nothing is built then, and the machine is as it was
+    /// before the call.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `store` is not the store the machine was created from.
+    pub fn shared_form_into(
+        &mut self,
+        store: &TermStore,
+        into: &mut TermStore,
+        limit: NodeLimit,
+    ) -> Result<SharedForm, MachineError> {
+        let mut importer = std::mem::take(&mut self.sharing.exporting);
+        let form = self.exported_form(store, Top::Machine, into, &mut importer, limit);
+        self.sharing.exporting = importer;
+        form
+    }
+
+    /// The nodes that writing the [`shared_form_into`](Self::shared_form_into)
+    /// a store now adds to it at most: those it builds, and every distinct
+    /// subterm of the terms it copies from the machine's store, which a
+    /// store that holds some of them already does not add again.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MachineError::TooManyBinders`] if the term is more than
+    /// 2^29 binders deep.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `store` is not the store the machine was created from.
+    pub fn shared_form_into_nodes(&mut self, store: &TermStore) -> Result<u64, MachineError> {
+        self.exported_form_nodes(store, Top::Machine)
+    }
+
     /// The shared form of a session's state, whose term is the tuple of the
     /// session's `roots` with each root bound, written into `into`: the
     /// terms of the machine's store it is made of are copied with
@@ -219,13 +276,7 @@ impl Machine {
         importer: &mut Importer,
         limit: NodeLimit,
     ) -> Result<SharedForm, MachineError> {
-        self.assert_store(store);
-        let mark = self.heap.mark();
-        let mut sharing = std::mem::take(&mut self.sharing);
-        let form = self.decode_session(store, roots, into, importer, &mut sharing, limit, mark);
-        self.heap.release(mark);
-        self.sharing = sharing;
-        form
+        self.exported_form(store, Top::Session(roots), into, importer, limit)
     }
 
     /// The nodes the [`session_form`](Self::session_form) of `roots` adds
@@ -235,13 +286,42 @@ impl Machine {
         store: &TermStore,
         roots: &[ThunkId],
     ) -> Result<u64, MachineError> {
+        self.exported_form_nodes(store, Top::Session(roots))
+    }
+
+    /// The shared form of `top` written into `into`, the terms of the
+    /// machine's store it is made of copied with `importer`.
+    fn exported_form(
+        &mut self,
+        store: &TermStore,
+        top: Top<'_>,
+        into: &mut TermStore,
+        importer: &mut Importer,
+        limit: NodeLimit,
+    ) -> Result<SharedForm, MachineError> {
+        self.assert_store(store);
+        let mark = self.heap.mark();
+        let mut sharing = std::mem::take(&mut self.sharing);
+        let form = self.decode_exported(store, top, into, importer, &mut sharing, limit, mark);
+        self.heap.release(mark);
+        self.sharing = sharing;
+        form
+    }
+
+    /// The nodes the [`exported_form`](Self::exported_form) of `top` adds
+    /// to the store it is written into at most.
+    fn exported_form_nodes(
+        &mut self,
+        store: &TermStore,
+        top: Top<'_>,
+    ) -> Result<u64, MachineError> {
         self.assert_store(store);
         let mark = self.heap.mark();
         let mut sharing = std::mem::take(&mut self.sharing);
         let Sharing { analysis, layout, counted, copied, pending, .. } = &mut sharing;
         let mut count = CountCopies::new(store, copied, pending);
         let nodes = self
-            .count_shared(&mut count, (analysis, layout, counted), mark, Top::Session(roots))
+            .count_shared(&mut count, (analysis, layout, counted), mark, top)
             .map(|_| count.nodes);
         self.heap.release(mark);
         self.sharing = sharing;
@@ -286,20 +366,19 @@ impl Machine {
         Ok(self.finish_shared(analysis, layout, built, term, nodes, effort))
     }
 
-    #[expect(clippy::too_many_arguments, reason = "the stores, the roots and the tables")]
-    fn decode_session(
+    #[expect(clippy::too_many_arguments, reason = "the stores, the top and the tables")]
+    fn decode_exported(
         &mut self,
         store: &TermStore,
-        roots: &[ThunkId],
+        top: Top<'_>,
         into: &mut TermStore,
         importer: &mut Importer,
         sharing: &mut Sharing,
         limit: NodeLimit,
         mark: HeapMark,
     ) -> Result<SharedForm, MachineError> {
-        let Sharing { analysis, layout, counted, built, copied, pending } = sharing;
+        let Sharing { analysis, layout, counted, built, copied, pending, exporting: _ } = sharing;
         let mut count = CountCopies::new(store, copied, pending);
-        let top = Top::Session(roots);
         let effort = self.count_shared(&mut count, (analysis, layout, counted), mark, top)?;
         let nodes = count.nodes;
         if !limit.allows(nodes) {

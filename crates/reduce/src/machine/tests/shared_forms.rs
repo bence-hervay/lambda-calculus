@@ -246,3 +246,75 @@ fn a_shared_form_is_in_proportion_to_the_state_it_decodes() {
         }
     }
 }
+
+/// Written into a store of the caller's, the shared form is the one the
+/// machine writes into its own store, and the machine's store is left as
+/// it was: a timelapse that looks at every step and drops each look keeps
+/// no look in the run's store.
+#[test]
+fn a_shared_form_written_into_another_store_is_the_same_and_the_machines_store_does_not_grow() {
+    let source = format!("{} {}", church(5), church(3));
+    for options in machine_options() {
+        // Three machines run alike, a beta-step at a time: one written out
+        // into its own store at every step, one into other stores, and one
+        // never written out.
+        let mut own = TermStore::new();
+        let term = parse(&mut own, &source);
+        let (mut watched, mut bare) = (own.clone(), own.clone());
+        let mut reference = Machine::new(&own, term, options).unwrap();
+        let mut machine = Machine::new(&watched, term, options).unwrap();
+        let mut unwatched = Machine::new(&bare, term, options).unwrap();
+        let mut reused = TermStore::new();
+        let mut looks = 0;
+        loop {
+            let step = Fuel::steps(1);
+            let ran = reference.run(&mut own, step, ReadBackLimit::DEFAULT).unwrap();
+            machine.run(&mut watched, step, ReadBackLimit::DEFAULT).unwrap();
+            unwatched.run(&mut bare, step, ReadBackLimit::DEFAULT).unwrap();
+            if ran.is_finished() {
+                break;
+            }
+            let expected = reference.shared_form(&mut own, NodeLimit::UNLIMITED).unwrap();
+            let before = watched.len();
+            let mut look = TermStore::new();
+            let nodes = machine.shared_form_into_nodes(&watched).unwrap();
+            let form = machine.shared_form_into(&watched, &mut look, NodeLimit::UNLIMITED).unwrap();
+            assert_eq!(watched.len(), before);
+            assert_eq!(form.nodes(), nodes);
+            assert!(look.len() as u64 <= nodes, "{} nodes, {nodes} counted", look.len());
+            assert_eq!(own.import(&look, form.term()), expected.term());
+            assert_eq!(form.bindings(), expected.bindings());
+            let contracted = form.contract(&mut look, NodeLimit::UNLIMITED).unwrap();
+            let reduct = expected.contract(&mut own, NodeLimit::UNLIMITED).unwrap();
+            assert_eq!(own.import(&look, contracted), reduct);
+            // A store reused from look to look is given the same form.
+            let again =
+                machine.shared_form_into(&watched, &mut reused, NodeLimit::UNLIMITED).unwrap();
+            assert_eq!(own.import(&reused, again.term()), expected.term());
+            looks += 1;
+        }
+        assert!(looks > 50, "{looks} looks");
+        // The run wrote into its store what it writes unwatched, and nothing
+        // of the looks.
+        assert_eq!(watched.len(), bare.len(), "{options:?}");
+        assert!(own.len() > bare.len());
+    }
+}
+
+#[test]
+fn a_shared_form_too_large_for_another_store_builds_nothing_there() {
+    let mut store = TermStore::new();
+    let term = parse(&mut store, &format!("{} {}", church(3), church(3)));
+    let mut machine = Machine::new(&store, term, MachineOptions::DEFAULT).unwrap();
+    machine.run(&mut store, Fuel::steps(6), ReadBackLimit::DEFAULT).unwrap();
+    let nodes = machine.shared_form_into_nodes(&store).unwrap();
+    let mut into = TermStore::new();
+    let limit = NodeLimit::nodes(nodes - 1);
+    assert_eq!(
+        machine.shared_form_into(&store, &mut into, limit),
+        Err(MachineError::TooManyNodes(TooManyNodes { nodes, limit }))
+    );
+    assert_eq!(into.len(), 0);
+    let form = machine.shared_form_into(&store, &mut into, NodeLimit::nodes(nodes)).unwrap();
+    assert_eq!(form.nodes(), nodes);
+}
