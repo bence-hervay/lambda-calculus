@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Write};
 
-use super::super::{Entry, Vocabulary};
+use super::super::{Entry, Pairs, Vocabulary};
 
 /// Writes `vocabulary` onto `writer` as a vocabulary file, which
 /// [`read`](super::read) reads back as the same vocabulary.
@@ -11,7 +11,11 @@ use super::super::{Entry, Vocabulary};
 ///
 /// Fails only if the writer does.
 pub fn write(vocabulary: &Vocabulary, writer: &mut impl Write) -> fmt::Result {
-    writeln!(writer, "vocabulary {} {}", vocabulary.start(), vocabulary.shortcut())?;
+    write!(writer, "vocabulary {} {}", vocabulary.start(), vocabulary.shortcut())?;
+    match vocabulary.pairs_from() {
+        Pairs::Splits => writer.write_char('\n')?,
+        Pairs::Listed => writeln!(writer, " {}", Pairs::Listed)?,
+    }
     for (number, entry) in vocabulary.entries().iter().enumerate() {
         match entry {
             Entry::Special(bytes) => {
@@ -25,6 +29,15 @@ pub fn write(vocabulary: &Vocabulary, writer: &mut impl Write) -> fmt::Result {
             }
         }
         writer.write_char('\n')?;
+    }
+    if vocabulary.pairs_from() == Pairs::Listed {
+        // The texts the merges make have ranks that grow down the list,
+        // so the order of their ranks is the order of the list.
+        let mut merges: Vec<_> = vocabulary.pairs().collect();
+        merges.sort_by_key(|&(_, _, made)| vocabulary.rank(made));
+        for (left, right, _) in merges {
+            writeln!(writer, "merge {left} {right}")?;
+        }
     }
     Ok(())
 }

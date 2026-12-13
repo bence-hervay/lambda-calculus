@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use super::{Start, TokenId};
+use super::{Rank, Start, TokenId};
 
 /// Entries that do not make a [vocabulary](super::Vocabulary).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,6 +45,41 @@ pub enum VocabularyError {
         /// The least such byte.
         byte: u8,
     },
+    /// A merge of a [list](super::Vocabulary::with_merges) joins a token
+    /// that is no text, or that the vocabulary does not have.
+    MergeOfNoText {
+        /// The position of the merge in the list.
+        merge: usize,
+        /// The token.
+        token: TokenId,
+    },
+    /// The bytes of the two texts of a merge, one after the other, are no
+    /// text.
+    MergeMakesNoText {
+        /// The position of the merge in the list.
+        merge: usize,
+    },
+    /// Two merges make the same text, so that the text could not say which
+    /// of them comes first.
+    MadeTwice {
+        /// The position of the later merge in the list.
+        merge: usize,
+        /// The text both make.
+        token: TokenId,
+        /// The position of the earlier merge.
+        first: usize,
+    },
+    /// A merge makes a text whose rank is not after the rank of the text
+    /// the merge before it makes, so that the ranks would merge in another
+    /// order than the list.
+    MergeOutOfOrder {
+        /// The position of the merge in the list.
+        merge: usize,
+        /// The rank of the text it makes.
+        rank: Rank,
+        /// The rank of the text the merge before it makes.
+        previous: Rank,
+    },
 }
 
 impl fmt::Display for VocabularyError {
@@ -75,6 +110,20 @@ impl fmt::Display for VocabularyError {
                 "byte 0x{byte:02X} has no token to fall back to, which a vocabulary that starts as \
                  {} needs",
                 Start::Characters
+            ),
+            Self::MergeOfNoText { merge, token } => {
+                write!(formatter, "merge {merge} joins token {token}, which is no text")
+            }
+            Self::MergeMakesNoText { merge } => {
+                write!(formatter, "the texts of merge {merge}, one after the other, are no text")
+            }
+            Self::MadeTwice { merge, token, first } => {
+                write!(formatter, "merge {merge} makes token {token}, which merge {first} makes")
+            }
+            Self::MergeOutOfOrder { merge, rank, previous } => write!(
+                formatter,
+                "merge {merge} makes a text of rank {rank}, which is not after rank {previous} of \
+                 the merge before it"
             ),
         }
     }

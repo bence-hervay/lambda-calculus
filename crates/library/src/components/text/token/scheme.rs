@@ -1,4 +1,4 @@
-//! The two choices that set tokenizers apart around the merging.
+//! The choices that set tokenizers apart around the merging.
 
 use lambda_term::option::named_option;
 
@@ -38,5 +38,24 @@ named_option! {
     Shortcut: "shortcut" {
         Never => "never",
         WholePiece => "whole-piece",
+    }
+}
+
+/// Which two adjacent texts merge, and into what.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Pairs {
+    /// Any two texts whose bytes, one after the other, are a third text,
+    /// as llama2.c and tiktoken merge: the pairs are found by splitting
+    /// every text in two at every place.
+    Splits,
+    /// Only the pairs a list of merges names, as a Hugging Face BPE
+    /// merges: a text may be made by a split that is not listed.
+    Listed,
+}
+
+named_option! {
+    Pairs: "pairs" {
+        Splits => "splits",
+        Listed => "listed",
     }
 }

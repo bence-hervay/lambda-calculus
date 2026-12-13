@@ -6,7 +6,7 @@ use lambda_syntax::Span;
 use lambda_syntax::entries::{Fragment, entries};
 use lambda_term::option::UnknownName;
 
-use super::super::{Entry, Rank, Shortcut, Start, Vocabulary, VocabularyError};
+use super::super::{Entry, Pairs, Rank, Shortcut, Start, TokenId, Vocabulary, VocabularyError};
 use super::error::{Field, FileError, FileErrorKind};
 
 /// The vocabulary that `source`, the text of a vocabulary file, describes.
@@ -37,6 +37,8 @@ pub fn read(source: &str) -> Result<Vocabulary, FileError> {
     let mut header: Option<Header> = None;
     let mut tokens = Vec::new();
     let mut lines = Vec::new();
+    let mut merges = Vec::new();
+    let mut merge_lines = Vec::new();
     for entry in entries(source)? {
         let body = entry.body();
         if !body.is_empty() {
@@ -51,8 +53,29 @@ pub fn read(source: &str) -> Result<Vocabulary, FileError> {
                 }
                 let start = line.named::<Start>(Field::Start)?;
                 let shortcut = line.named::<Shortcut>(Field::Shortcut)?;
+                let pairs = match line.word() {
+                    None => Pairs::Splits,
+                    Some(word) => word.text.parse().map_err(|unknown| {
+                        FileError::new(FileErrorKind::UnknownName(unknown), word.span())
+                    })?,
+                };
                 let span = line.end()?;
-                header = Some(Header { start, shortcut, span });
+                header = Some(Header { start, shortcut, pairs, span });
+            }
+            "merge" => {
+                let Some(header) = &header else {
+                    return Err(FileError::new(FileErrorKind::MissingHeader, kind.span()));
+                };
+                if header.pairs != Pairs::Listed {
+                    return Err(FileError::new(FileErrorKind::MergeWithoutList, kind.span()));
+                }
+                let (left, _) = line.number(Field::Left)?;
+                let (right, _) = line.number(Field::Right)?;
+                let token = |number: u64| {
+                    TokenId::new(u32::try_from(number).expect("a number fits 32 bits"))
+                };
+                merges.push((token(left), token(right)));
+                merge_lines.push(line.end()?);
             }
             "special" | "byte" | "text" => {
                 if header.is_none() {
@@ -85,12 +108,17 @@ pub fn read(source: &str) -> Result<Vocabulary, FileError> {
     let Some(header) = header else {
         return Err(FileError::new(FileErrorKind::MissingHeader, Span::empty(end_of(source))));
     };
-    Vocabulary::new(tokens, header.start, header.shortcut).map_err(|error| {
-        let span = token_at_fault(&error)
-            .and_then(|index| lines.get(index))
-            .copied()
-            .unwrap_or(header.span);
-        FileError::new(FileErrorKind::Vocabulary(error), span)
+    let vocabulary = match header.pairs {
+        Pairs::Splits => Vocabulary::new(tokens, header.start, header.shortcut),
+        Pairs::Listed => Vocabulary::with_merges(tokens, header.start, header.shortcut, &merges),
+    };
+    vocabulary.map_err(|error| {
+        let span = match line_at_fault(&error) {
+            Some(Fault::Token(index)) => lines.get(index),
+            Some(Fault::Merge(index)) => merge_lines.get(index),
+            None => None,
+        };
+        FileError::new(FileErrorKind::Vocabulary(error), span.copied().unwrap_or(header.span))
     })
 }
 
@@ -98,6 +126,7 @@ pub fn read(source: &str) -> Result<Vocabulary, FileError> {
 struct Header {
     start: Start,
     shortcut: Shortcut,
+    pairs: Pairs,
     /// The line, without white space and a comment at its end.
     span: Span,
 }
@@ -233,13 +262,24 @@ fn end_of(source: &str) -> u32 {
     u32::try_from(source.len()).expect("the layout refuses a source of 4 GiB or more")
 }
 
-/// The position among the tokens of the token at fault, if the fault is
-/// one token's.
-fn token_at_fault(error: &VocabularyError) -> Option<usize> {
+/// The line a fault of the vocabulary is the fault of.
+enum Fault {
+    /// The line of the token at this position among the tokens.
+    Token(usize),
+    /// The line of the merge at this position among the merges.
+    Merge(usize),
+}
+
+/// The line at fault, if the fault is one token's or one merge's.
+fn line_at_fault(error: &VocabularyError) -> Option<Fault> {
     match *error {
         VocabularyError::EmptyText { token }
         | VocabularyError::RepeatedText { token, .. }
-        | VocabularyError::RepeatedByte { token, .. } => Some(token.index()),
+        | VocabularyError::RepeatedByte { token, .. } => Some(Fault::Token(token.index())),
+        VocabularyError::MergeOfNoText { merge, .. }
+        | VocabularyError::MergeMakesNoText { merge }
+        | VocabularyError::MadeTwice { merge, .. }
+        | VocabularyError::MergeOutOfOrder { merge, .. } => Some(Fault::Merge(merge)),
         VocabularyError::TooManyTokens { .. }
         | VocabularyError::MissingByte { .. }
         | VocabularyError::MissingFallback { .. } => None,

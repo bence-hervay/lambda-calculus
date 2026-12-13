@@ -32,6 +32,10 @@ pub enum Field {
     Byte,
     /// The bytes of a text or a special token, as a string.
     Bytes,
+    /// The left token of a merge.
+    Left,
+    /// The right token of a merge.
+    Right,
 }
 
 /// The ways a vocabulary file can be wrong.
@@ -82,9 +86,12 @@ pub enum FileErrorKind {
     UnknownEscape(char),
     /// `\x` not followed by two hexadecimal digits.
     NotAHexEscape,
-    /// The lines make no vocabulary. The span is the line of the token at
-    /// fault, or the `vocabulary` line when the fault is the vocabulary's
-    /// as a whole, such as a byte without a token.
+    /// A `merge` line in a vocabulary whose pairs are not
+    /// [listed](super::super::Pairs::Listed).
+    MergeWithoutList,
+    /// The lines make no vocabulary. The span is the line of the token or
+    /// the merge at fault, or the `vocabulary` line when the fault is the
+    /// vocabulary's as a whole, such as a byte without a token.
     Vocabulary(VocabularyError),
 }
 
@@ -119,6 +126,8 @@ impl fmt::Display for Field {
             Self::Rank => "the rank",
             Self::Byte => "the byte",
             Self::Bytes => "the bytes",
+            Self::Left => "the left token",
+            Self::Right => "the right token",
         })
     }
 }
@@ -136,7 +145,7 @@ impl fmt::Display for FileErrorKind {
             Self::UnknownName(unknown) => unknown.fmt(formatter),
             Self::UnknownKind(word) => write!(
                 formatter,
-                "unknown kind of line `{word}`: expected vocabulary, special, byte or text"
+                "unknown kind of line `{word}`: expected vocabulary, special, byte, text or merge"
             ),
             Self::MissingField(field) => write!(formatter, "the line ends before {field}"),
             Self::ExtraText => formatter.write_str("text after the last field of the line"),
@@ -165,6 +174,10 @@ impl fmt::Display for FileErrorKind {
                 "unknown escape `\\{character}`: expected \\\\, \\\", \\n, \\t, \\r or \\xHH"
             ),
             Self::NotAHexEscape => formatter.write_str("`\\x` takes two hexadecimal digits"),
+            Self::MergeWithoutList => formatter.write_str(
+                "a merge line in a vocabulary whose pairs are not listed: the header ends in \
+                 `listed` where a file lists its merges",
+            ),
             Self::Vocabulary(error) => error.fmt(formatter),
         }
     }

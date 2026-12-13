@@ -14,12 +14,15 @@
 //! text 259 12 " t"             -- a token, its rank, its bytes
 //! ```
 //!
-//! * The first entry is `vocabulary START SHORTCUT`, with a
-//!   [`Start`](super::Start) and a [`Shortcut`](super::Shortcut) by name.
+//! * The first entry is `vocabulary START SHORTCUT PAIRS`, with a
+//!   [`Start`](super::Start), a [`Shortcut`](super::Shortcut) and
+//!   [`Pairs`](super::Pairs) by name. `PAIRS` may be left out, and is then
+//!   `splits`.
 //! * Every other entry is a token, numbered in order from 0: `special
 //!   NUMBER STRING`, `byte NUMBER 0xHH` with two hexadecimal digits, or
-//!   `text NUMBER RANK STRING`. A number and a rank are decimal and fit 32
-//!   bits.
+//!   `text NUMBER RANK STRING`; or, where the pairs are `listed`, a merge,
+//!   `merge LEFT RIGHT` with the numbers of two tokens, the merges in the
+//!   order of the list. A number and a rank are decimal and fit 32 bits.
 //! * A string stands between double quotes and is the UTF-8 of its
 //!   characters, with the escapes `\\`, `\"`, `\n`, `\t`, `\r` and `\xHH`
 //!   for any byte. A `--` inside a string belongs to the string.

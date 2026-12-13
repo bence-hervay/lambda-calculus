@@ -6,7 +6,7 @@ use lambda_syntax::entries::EntriesErrorKind;
 
 use super::super::file::{self, Field, FileError, FileErrorKind};
 use super::super::specification;
-use super::super::{Entry, Rank, Shortcut, Start, TokenId, Vocabulary, VocabularyError};
+use super::super::{Entry, Pairs, Rank, Shortcut, Start, TokenId, Vocabulary, VocabularyError};
 use super::trainer::{PARAGRAPHS, train_on_bytes, train_on_characters};
 
 /// The header and a text for every byte, ranked by its value, numbered 0
@@ -191,7 +191,7 @@ fn a_line_that_ends_before_a_field_says_which() {
 fn text_after_the_last_field_is_refused() {
     after_bytes("text 256 0 \"ab\" \"cd\" -- two strings", FileErrorKind::ExtraText, "\"cd\"");
     after_bytes("vocabulary bytes never twice", FileErrorKind::RepeatedHeader, "vocabulary");
-    let source = "vocabulary bytes never twice\n";
+    let source = "vocabulary bytes never listed twice\n";
     assert_eq!(error(source), FileError::new(FileErrorKind::ExtraText, last(source, "twice")));
 }
 
@@ -301,4 +301,103 @@ fn an_error_is_rendered_with_its_place_and_its_line() {
         "{rendered}"
     );
     assert!(rendered.contains("text 300 0 \"ab\""), "{rendered}");
+}
+
+/// The bytes file with listed pairs, and "ab" and "abc" after the bytes.
+fn listed_file() -> String {
+    bytes_file().replace("vocabulary bytes never\n", "vocabulary bytes never listed\n")
+        + "text 256 0 \"ab\"\ntext 257 1 \"abc\"\n"
+}
+
+#[test]
+fn a_vocabulary_of_listed_pairs_is_written_with_its_merges_and_reads_back() {
+    let trained = train_on_bytes(PARAGRAPHS.as_bytes(), 400, Shortcut::Never);
+    let vocabulary = &trained.vocabulary;
+    let merges: Vec<(TokenId, TokenId)> = trained
+        .merges
+        .iter()
+        .map(|merge| {
+            (vocabulary.text(&merge.left).unwrap(), vocabulary.text(&merge.right).unwrap())
+        })
+        .collect();
+    let listed = Vocabulary::with_merges(
+        vocabulary.entries().to_vec(),
+        Start::Bytes,
+        Shortcut::Never,
+        &merges,
+    )
+    .unwrap();
+    let written = file::text(&listed);
+    assert!(written.starts_with("vocabulary bytes never listed\n"));
+    let merge_lines: Vec<String> =
+        written.lines().filter(|line| line.starts_with("merge ")).map(str::to_owned).collect();
+    let expected: Vec<String> =
+        merges.iter().map(|(left, right)| format!("merge {left} {right}")).collect();
+    assert_eq!(merge_lines, expected);
+    let read = file::read(&written).unwrap();
+    assert_eq!(read.pairs_from(), Pairs::Listed);
+    assert_eq!(read, listed);
+    // A file of splits says nothing of pairs, and reads back as splits.
+    assert!(file::text(vocabulary).starts_with("vocabulary bytes never\n"));
+}
+
+#[test]
+fn merges_are_read_in_order_and_need_listed_pairs() {
+    let source = listed_file() + "merge 97 98  -- a b\nmerge 256 99\n";
+    let vocabulary = file::read(&source).unwrap();
+    assert_eq!(vocabulary.pair_count(), 2);
+    assert_eq!(specification::encode(&vocabulary, b"abc"), [TokenId::new(257)]);
+    let splits = bytes_file() + "text 256 0 \"ab\"\n";
+    after_bytes_of(&splits, "merge 97 98", FileErrorKind::MergeWithoutList, "merge");
+    assert_eq!(
+        FileErrorKind::MergeWithoutList.to_string(),
+        "a merge line in a vocabulary whose pairs are not listed: the header ends in `listed` \
+         where a file lists its merges"
+    );
+    let source = "merge 97 98\nvocabulary bytes never listed\n";
+    assert_eq!(error(source), FileError::new(FileErrorKind::MissingHeader, last(source, "merge")));
+    let source = "vocabulary bytes never sometimes\n";
+    let refused = error(source);
+    assert_eq!(refused.span, last(source, "sometimes"));
+    assert_eq!(refused.kind.to_string(), "unknown pairs \"sometimes\": expected splits or listed");
+}
+
+/// The error of `source` with `line` after it, which `needle` in `line` is
+/// to be blamed for.
+fn after_bytes_of(source: &str, line: &str, kind: FileErrorKind, needle: &str) {
+    let source = source.to_owned() + line + "\n";
+    assert_eq!(error(&source), FileError::new(kind, last(&source, needle)), "{line}");
+}
+
+#[test]
+fn a_merge_line_takes_two_token_numbers() {
+    let missing = |field| FileErrorKind::MissingField(field);
+    for (line, field) in [("merge", Field::Left), ("merge 97 -- only one", Field::Right)] {
+        let source = listed_file() + line + "\n";
+        let end = listed_file().len() + line.split("--").next().unwrap().trim_end().len();
+        assert_eq!(
+            error(&source),
+            FileError::new(missing(field), Span::empty(end as u32)),
+            "{line}"
+        );
+    }
+    after_bytes_of(&listed_file(), "merge a 98", FileErrorKind::NotANumber(Field::Left), "a");
+    after_bytes_of(&listed_file(), "merge 97 b", FileErrorKind::NotANumber(Field::Right), "b");
+    after_bytes_of(&listed_file(), "merge 97 98 99", FileErrorKind::ExtraText, "99");
+    assert_eq!(Field::Left.to_string(), "the left token");
+    assert_eq!(Field::Right.to_string(), "the right token");
+}
+
+#[test]
+fn a_fault_of_a_merge_is_reported_at_the_line_of_the_merge() {
+    let source = listed_file() + "merge 97 98\nmerge 98 97  -- \"ba\" is no text\nmerge 256 99\n";
+    let fault = VocabularyError::MergeMakesNoText { merge: 1 };
+    assert_eq!(
+        error(&source),
+        FileError::new(FileErrorKind::Vocabulary(fault), last(&source, "merge 98 97"))
+    );
+    let source = listed_file() + "merge 97 98\nmerge 97 98\n";
+    let fault = VocabularyError::MadeTwice { merge: 1, token: TokenId::new(256), first: 0 };
+    let span = last(&source, "merge 97 98");
+    assert_eq!(error(&source), FileError::new(FileErrorKind::Vocabulary(fault), span));
 }

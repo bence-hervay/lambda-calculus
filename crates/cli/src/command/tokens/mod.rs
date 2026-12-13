@@ -43,16 +43,19 @@ pub fn description() -> String {
     wrap(
         "Encode bytes as the tokens of a vocabulary and decode tokens back to bytes, natively \
          and as lambda terms.\n\n\
-         A vocabulary is a file of the library's: a line `vocabulary START SHORTCUT`, and then \
-         a line for every token, numbered in order from 0, with `--` comments:\n\n\
+         A vocabulary is a file of the library's: a line `vocabulary START SHORTCUT PAIRS`, \
+         and then a line for every token, numbered in order from 0, with `--` comments:\n\n\
          \x20 vocabulary characters never   -- the start, and the shortcut\n\
          \x20 special 0 \"<unk>\"\n\
          \x20 byte 3 0x00                    -- a byte to fall back on\n\
          \x20 text 259 12 \" t\"               -- the number, the rank, the bytes\n\n\
+         PAIRS may be left out. Where it is `listed`, lines `merge LEFT RIGHT` name the pairs \
+         that merge, the first to merge first.\n\n\
          Encoding starts from the bytes, or from the characters with bytes to fall back on, and \
-         merges the adjacent pair whose text has the least rank until no pair is a token, as \
-         llama2.c and tiktoken do; the shortcut whole-piece takes a text that is a token at \
-         once. Decoding writes the bytes of every token.\n\n\
+         merges the adjacent pair whose text has the least rank until no pair merges: any two \
+         tokens whose bytes together are a token, as llama2.c and tiktoken merge, or only the \
+         listed pairs, as Hugging Face's BPE does. The shortcut whole-piece takes a text that \
+         is a token at once. Decoding writes the bytes of every token.\n\n\
          Natively, the library's specification encodes and decodes. As a term, the vocabulary \
          is made into a term of tries, the components token_encode and token_decode are \
          applied to it and to the input, and the machine reduces them to the list of tokens or \

@@ -33,9 +33,12 @@
 //!   concatenation has the lowest rank, after starting from bytes, and
 //!   takes a piece that is a token as it is: the shortcut.
 //! * A Hugging Face byte-level BPE lists the pairs that merge, in order,
-//!   rather than every pair whose concatenation is a text.
-//!   [`Vocabulary::check_merges`] tells whether such a list agrees with
-//!   the ranks.
+//!   rather than every pair whose concatenation is a text: `SmolLM2` has
+//!   `" "`, `"the"` and `" the"`, and lists no merge of the first two.
+//!   [`Vocabulary::with_merges`] makes a vocabulary whose pairs are the
+//!   list alone ([`Pairs::Listed`]), which merges as Hugging Face's BPE
+//!   does; [`Vocabulary::check_merges`] tells whether a list agrees with
+//!   the ranks of every split instead.
 //!
 //! What a tokenizer does around these steps is left to its caller:
 //! llama2.c puts a space before the text and the token that starts a
@@ -129,7 +132,7 @@ pub use self::error::VocabularyError;
 pub use self::identity::TokenId;
 pub use self::merges::{Merge, MergesError};
 pub use self::rank::{Rank, ScoreError};
-pub use self::scheme::{Shortcut, Start};
+pub use self::scheme::{Pairs, Shortcut, Start};
 pub use self::term::{TooManyNodes, vocabulary_term};
 pub use self::vocabulary::Vocabulary;
 
