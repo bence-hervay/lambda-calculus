@@ -708,6 +708,59 @@ fn at_every_level_a_step_agrees_with_the_terms_and_with_the_level_below() {
     }
 }
 
+/// A small shape whose three query heads read one cache, as `SmolLM2`'s do.
+fn three_heads_on_one_cache() -> Shape {
+    Shape::new(Sizes {
+        width: 6,
+        hidden: 8,
+        layers: 2,
+        heads: 3,
+        key_value_heads: 1,
+        vocabulary: 5,
+        context: 6,
+    })
+    .expect("a shape")
+}
+
+#[test]
+fn every_component_agrees_at_every_position_with_three_heads_reading_one_cache() {
+    // Five positions, every component compared at every level: the keys
+    // and the values a head reads at the second position and after are
+    // the ones the cache kept, read by the term, not only written.
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let shape = three_heads_on_one_cache();
+    let (layers, heads) = (shape.layers(), shape.heads());
+    let weights = model(shape, 17);
+    let tokens = [1, 4, 4, 0, 2];
+    let expected = run(&weights, &tokens);
+    for compared in 0..3 {
+        let policy = move |component: &ComponentIdentity| {
+            if level(component.name) < compared { Stage::Descend } else { Stage::Compare }
+        };
+        let mut staged = Staged::with_observer(&mut library, policy, Compared::default(), FUEL);
+        let mut forward = ModelForward::new(&weights);
+        for (position, (&token, expected)) in tokens.iter().zip(&expected).enumerate() {
+            let logits = forward.step_with(&mut staged, TokenId::new(token));
+            assert_eq!(
+                logits.as_ref(),
+                Ok(expected),
+                "compared at {compared}, position {position}"
+            );
+        }
+        let counts = staged.into_observer().0;
+        if compared == 0 {
+            let attended = counts.get("model_llama_attend").copied();
+            assert_eq!(
+                attended,
+                Some(layers * heads * tokens.len()),
+                "every head at every position"
+            );
+        } else {
+            assert!(counts.contains_key("model_llama_power"), "the scores' powers compared");
+        }
+    }
+}
+
 /// `C` on `arguments` natively, reduced, and by its parts reduced, all
 /// three the same.
 fn agrees<'a, C: Component>(library: &mut Library, arguments: Passed<'a, C>) -> Output<C>
