@@ -1,7 +1,7 @@
 //! Translating terms into instructions.
 
-use lambda_term::traversal::{FoldMemo, Folded, fold};
-use lambda_term::{StoreId, TermId, TermStore};
+use lambda_term::traversal::{Folded, tabulate};
+use lambda_term::{StoreId, TermId, TermStore, TermTable};
 
 use super::{Code, CodeId, GlobalId, Head, Instruction};
 use crate::machine::error::MachineError;
@@ -61,17 +61,19 @@ pub(crate) fn compile(
 /// compiled for an earlier term costs only its new subterms, and one that
 /// was compiled whole costs a look-up. A term of another store, or one that
 /// does not fit beside the program, replaces it, in the memory it took.
+///
+/// The table is a [`TermTable`], which finds a subterm without hashing it:
+/// entering a term of ten million nodes into a session, its copy
+/// included, takes about 30% less time than with a hash map, whose
+/// lookups and growth went to memory a node at a time.
 #[derive(Default)]
 pub(crate) struct Compiler {
-    compiled: FoldMemo<Compiled>,
+    compiled: TermTable<Compiled>,
     /// The store whose terms the program and the table hold, and whether
     /// closed applications are shared in them; `None` when they hold
     /// nothing that can be added to, before the first term and after a
     /// term that did not fit.
     program_of: Option<(StoreId, bool)>,
-    /// The subterms a term compiled beside a running program added to the
-    /// table, to be taken out again if it did not fit.
-    added: Vec<TermId>,
 }
 
 /// What compiling a term did to the program that was there.
@@ -106,15 +108,8 @@ impl Compiler {
     ) -> Result<(CodeId, Program), MachineError> {
         let program_of = (store.identity(), share_closed_subterms);
         if self.program_of == Some(program_of) {
-            let entry = compile_with(
-                code,
-                &mut self.compiled,
-                None,
-                store,
-                root,
-                share_closed_subterms,
-                limit,
-            );
+            let entry =
+                compile_with(code, &mut self.compiled, store, root, share_closed_subterms, limit);
             if let Ok(entry) = entry {
                 return Ok((entry, Program::Extended));
             }
@@ -123,15 +118,8 @@ impl Compiler {
         self.program_of = None;
         self.compiled.clear();
         code.clear();
-        let entry = compile_with(
-            code,
-            &mut self.compiled,
-            None,
-            store,
-            root,
-            share_closed_subterms,
-            limit,
-        )?;
+        let entry =
+            compile_with(code, &mut self.compiled, store, root, share_closed_subterms, limit)?;
         self.program_of = Some(program_of);
         Ok((entry, Program::Replaced))
     }
@@ -145,7 +133,8 @@ impl Compiler {
     ///
     /// Those of [`compile`], when the term does not fit beside the program
     /// within `limit`; the instructions it states are those the program
-    /// would have needed. Nothing has changed then.
+    /// would have needed. Nothing has changed then, at the cost of making
+    /// the table again from the program, a pass over it.
     ///
     /// # Panics
     ///
@@ -168,26 +157,14 @@ impl Compiler {
             }
         }
         let (instructions, globals) = (code.len(), code.global_count());
-        self.added.clear();
-        let added = Some(&mut self.added);
-        match compile_with(
-            code,
-            &mut self.compiled,
-            added,
-            store,
-            root,
-            share_closed_subterms,
-            limit,
-        ) {
+        match compile_with(code, &mut self.compiled, store, root, share_closed_subterms, limit) {
             Ok(entry) => {
                 self.program_of = Some(program_of);
                 Ok(entry)
             }
             Err(error) => {
                 code.truncate(instructions, globals);
-                for term in self.added.drain(..) {
-                    self.compiled.remove(&term);
-                }
+                self.compiled = table_of(code, store);
                 Err(error)
             }
         }
@@ -200,40 +177,8 @@ impl Compiler {
     /// Costs a pass over the program; the memory of the table before is
     /// given back.
     pub(crate) fn rebuild(&mut self, code: &Code, store: &TermStore, share_closed_subterms: bool) {
-        let mut constant_of = vec![None; code.len()];
-        for position in 0..code.global_count() {
-            let global = GlobalId::new(position);
-            if let Instruction::ClosedAbstraction { .. } =
-                code.instruction(code.global_body(global))
-            {
-                constant_of[code.global_body(global).position()] = Some(global);
-            }
-        }
-        let mut compiled = FoldMemo::default();
-        compiled.reserve(code.len());
-        for (position, &constant) in constant_of.iter().enumerate() {
-            let at = CodeId::new(position);
-            let global = match code.instruction(at) {
-                Instruction::Global(global) => Some(global),
-                Instruction::ClosedAbstraction { .. } => {
-                    debug_assert!(constant.is_some(), "a closed abstraction keeps its global");
-                    constant
-                }
-                Instruction::Variable(_)
-                | Instruction::Abstraction { .. }
-                | Instruction::Apply { .. }
-                | Instruction::ApplyVariable { .. }
-                | Instruction::ApplyGlobal { .. }
-                | Instruction::ApplyAbstraction { .. } => None,
-            };
-            // A shared computation has two instructions of one subterm, and
-            // the one through its global, which comes second, is what the
-            // subterm compiles to.
-            compiled.insert(code.source(at), Compiled { code: at, global });
-        }
-        self.compiled = compiled;
+        self.compiled = table_of(code, store);
         self.program_of = Some((store.identity(), share_closed_subterms));
-        self.added = Vec::new();
     }
 
     /// The number of subterms whose code the table holds.
@@ -243,22 +188,52 @@ impl Compiler {
     }
 }
 
+/// The table of what compiling each subterm of `code`, a program of terms
+/// of `store`, gives: what the compiler would hold had it compiled them.
+fn table_of(code: &Code, store: &TermStore) -> TermTable<Compiled> {
+    let mut constant_of = vec![None; code.len()];
+    for position in 0..code.global_count() {
+        let global = GlobalId::new(position);
+        if let Instruction::ClosedAbstraction { .. } = code.instruction(code.global_body(global)) {
+            constant_of[code.global_body(global).position()] = Some(global);
+        }
+    }
+    let mut compiled = TermTable::new();
+    compiled.attach(store);
+    for (position, &constant) in constant_of.iter().enumerate() {
+        let at = CodeId::new(position);
+        let global = match code.instruction(at) {
+            Instruction::Global(global) => Some(global),
+            Instruction::ClosedAbstraction { .. } => {
+                debug_assert!(constant.is_some(), "a closed abstraction keeps its global");
+                constant
+            }
+            Instruction::Variable(_)
+            | Instruction::Abstraction { .. }
+            | Instruction::Apply { .. }
+            | Instruction::ApplyVariable { .. }
+            | Instruction::ApplyGlobal { .. }
+            | Instruction::ApplyAbstraction { .. } => None,
+        };
+        // A shared computation has two instructions of one subterm, and
+        // the one through its global, which comes second, is what the
+        // subterm compiles to.
+        compiled.insert(code.source(at), Compiled { code: at, global });
+    }
+    compiled
+}
+
 /// [`Compiler::compile_into`], adding to `code` and to the table `memo` of
-/// what it holds, which describe one program with nothing missing, and
-/// noting in `added`, if given, each subterm added to the table.
+/// what it holds, which describe one program with nothing missing.
 fn compile_with(
     code: &mut Code,
-    memo: &mut FoldMemo<Compiled>,
-    mut added: Option<&mut Vec<TermId>>,
+    memo: &mut TermTable<Compiled>,
     store: &TermStore,
     root: TermId,
     share_closed_subterms: bool,
     limit: u32,
 ) -> Result<CodeId, MachineError> {
-    let entry = fold(store, root, memo, |term, folded| {
-        if let Some(added) = added.as_deref_mut() {
-            added.push(term);
-        }
+    let entry = tabulate(store, root, memo, |term, folded| {
         let shared_application =
             matches!(folded, Folded::App(..)) && share_closed_subterms && store.is_closed(term);
         let needed = if shared_application { 2 } else { 1 };
@@ -284,15 +259,28 @@ fn compile_with(
                     Instruction::Variable(index) => Head::variable(index),
                     _ => Head::code(function.code),
                 };
-                let instruction = match (argument.global, code.instruction(argument.code)) {
-                    (Some(global), _) => Instruction::ApplyGlobal { function, argument: global },
-                    (None, Instruction::Variable(index)) => {
-                        Instruction::ApplyVariable { function, argument: index }
-                    }
-                    (None, Instruction::Abstraction { body }) => {
-                        Instruction::ApplyAbstraction { function, body }
-                    }
-                    (None, _) => Instruction::Apply { function, argument: argument.code },
+                // An argument with a global is not looked at: it is often a
+                // subterm compiled long before, such as a letter of an
+                // alphabet a row of weights is spelled in, whose code is
+                // far from the code being written.
+                let instruction = match argument.global {
+                    Some(global) => Instruction::ApplyGlobal { function, argument: global },
+                    None => match code.instruction(argument.code) {
+                        Instruction::Variable(index) => {
+                            Instruction::ApplyVariable { function, argument: index }
+                        }
+                        Instruction::Abstraction { body } => {
+                            Instruction::ApplyAbstraction { function, body }
+                        }
+                        Instruction::ClosedAbstraction { .. }
+                        | Instruction::Global(_)
+                        | Instruction::Apply { .. }
+                        | Instruction::ApplyVariable { .. }
+                        | Instruction::ApplyGlobal { .. }
+                        | Instruction::ApplyAbstraction { .. } => {
+                            Instruction::Apply { function, argument: argument.code }
+                        }
+                    },
                 };
                 let application = code.emit(instruction, term);
                 if shared_application {
