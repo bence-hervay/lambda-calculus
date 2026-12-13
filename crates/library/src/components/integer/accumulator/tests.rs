@@ -618,13 +618,15 @@ fn a_held_matrix_is_its_form_s_preparation_and_its_rows_made_by_the_form() {
                 continue;
             };
             let held = matrix.term(&mut library).term();
-            for weights in matrix.rows() {
+            for row in matrix.rows() {
+                let weights = &row.integers();
                 let encoded = form.encode_row(weights, library.store_mut()).term();
                 let expected = match form.maximum_weight() {
                     None => <List<Signed>>::encode(weights, library.store_mut()).term(),
                     Some(_) => <LookupRow<3, 2>>::encode(weights, library.store_mut()).term(),
                 };
                 assert_eq!(encoded, expected, "{form}");
+                assert_eq!(row.encode(library.store_mut()).term(), encoded, "{form}");
                 assert_eq!(
                     form.decode_row(library.store(), encoded).as_ref(),
                     Ok(weights),
@@ -634,8 +636,8 @@ fn a_held_matrix_is_its_form_s_preparation_and_its_rows_made_by_the_form() {
             let made: Vec<TermId> = matrix
                 .rows()
                 .iter()
-                .map(|weights| {
-                    let weights = form.encode_row(weights, library.store_mut());
+                .map(|row| {
+                    let weights = form.encode_row(&row.integers(), library.store_mut());
                     form.make_row(weights, &mut library).term()
                 })
                 .collect();

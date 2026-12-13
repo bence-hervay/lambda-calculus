@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use lambda_reduce::{RootId, Session, SessionError};
 use lambda_term::{TermId, TermStore};
 
+use super::letters::Letters;
 use super::lifetime::Holding;
 use super::shared::{Keeping, TermCell};
 use super::stepped::Stepped;
@@ -114,6 +115,10 @@ pub struct Entering<'a> {
     /// Roots held until the end of the step, or until the cell that
     /// holds one is dropped.
     pub(crate) stepped: &'a mut Stepped,
+    /// The terms of small values the scratch store holds.
+    pub(crate) scratch_letters: &'a mut Letters,
+    /// The terms of small values the library's store holds.
+    pub(crate) library_letters: &'a mut Letters,
 }
 
 impl Entering<'_> {
@@ -123,7 +128,16 @@ impl Entering<'_> {
         &mut self,
         build: impl FnOnce(&mut TermStore) -> TermId,
     ) -> Result<Entered, SessionError> {
-        let term = build(self.scratch);
+        self.fresh_over(|store, _| build(store))
+    }
+
+    /// [`fresh`](Self::fresh), with `build` handed the terms of small
+    /// values the scratch store holds.
+    fn fresh_over(
+        &mut self,
+        build: impl FnOnce(&mut TermStore, &mut Letters) -> TermId,
+    ) -> Result<Entered, SessionError> {
+        let term = build(self.scratch, self.scratch_letters);
         let root = self.session.enter(self.scratch, term)?;
         self.transient.push(root);
         Ok(Entered { root, passing: Passing::Entered })
@@ -152,8 +166,19 @@ impl Entering<'_> {
         holding: Holding,
         build: impl FnOnce(&mut TermStore) -> TermId,
     ) -> Result<Entered, SessionError> {
+        self.held_over(cell, holding, |store, _| build(store))
+    }
+
+    /// [`held`](Self::held), with `build` handed the terms of small values
+    /// the store it builds in holds.
+    pub(crate) fn held_over(
+        &mut self,
+        cell: &TermCell,
+        holding: Holding,
+        build: impl FnOnce(&mut TermStore, &mut Letters) -> TermId,
+    ) -> Result<Entered, SessionError> {
         let keeping = match holding {
-            Holding::Application => return self.fresh(build),
+            Holding::Application => return self.fresh_over(build),
             Holding::Session => Keeping::ForTheSession,
             Holding::Step => Keeping::ForTheStep(self.step),
         };
@@ -162,13 +187,13 @@ impl Entering<'_> {
         }
         let root = match keeping {
             Keeping::ForTheSession => {
-                let term = build(self.library.store_mut());
+                let term = build(self.library.store_mut(), self.library_letters);
                 let root = self.session.enter(self.library.store(), term)?;
                 cell.hold_for_the_session(root);
                 root
             }
             Keeping::ForTheStep(step) => {
-                let term = build(self.scratch);
+                let term = build(self.scratch, self.scratch_letters);
                 let root = self.session.enter(self.scratch, term)?;
                 self.stepped.hold(cell, step, root);
                 root
@@ -191,12 +216,25 @@ impl Entering<'_> {
         holding: Applying,
         build: impl FnOnce(&mut TermStore) -> TermId,
     ) -> Result<Entered, SessionError> {
+        self.applied_over(name, cell, value, holding, |store, _| build(store))
+    }
+
+    /// [`applied`](Self::applied), with `build` handed the terms of small
+    /// values the store it builds in holds.
+    pub(crate) fn applied_over(
+        &mut self,
+        name: &'static str,
+        cell: &TermCell,
+        value: &TermCell,
+        holding: Applying,
+        build: impl FnOnce(&mut TermStore, &mut Letters) -> TermId,
+    ) -> Result<Entered, SessionError> {
         if holding.applied != Holding::Application
             && let Some(root) = cell.root(self.session, self.step)
         {
             return Ok(Entered { root, passing: Passing::Root });
         }
-        let value = self.held(value, holding.value, build)?.root;
+        let value = self.held_over(value, holding.value, build)?.root;
         let definition = *self
             .definitions
             .get(name)

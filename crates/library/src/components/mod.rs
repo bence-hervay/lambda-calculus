@@ -148,7 +148,7 @@ pub use self::control::{escape::Escapes, state::Statements};
 pub use self::data::DataFamily;
 pub use self::data::list::Lists;
 pub use self::data::matrix::Matrices;
-pub use self::data::matrix::{FormTag, TaggedRows};
+pub use self::data::matrix::{FormTag, TaggedRow, TaggedRows};
 pub use self::data::optional::Optionals;
 pub use self::data::pair::Pairs;
 pub use self::data::trie::Tries;
@@ -171,7 +171,9 @@ pub use self::group::{
     Checked, ComponentGroup, GroupSource, Listed, ListedGroup, Naming, bind_definitions, bind_named,
 };
 pub use self::integer::IntegerFamily;
-pub use self::integer::accumulator::{Accumulators, FormedMatrix, ProductForm, WeightTooWide};
+pub use self::integer::accumulator::{
+    Accumulators, FormedMatrix, ProductForm, WeightRow, WeightTooWide,
+};
 pub use self::integer::signed::SignedIntegers;
 pub use self::logic::LogicFamily;
 pub use self::logic::boolean::Booleans;

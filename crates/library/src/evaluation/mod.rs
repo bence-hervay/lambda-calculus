@@ -96,6 +96,7 @@ mod component;
 mod entering;
 mod evaluator;
 mod held;
+mod letters;
 mod lifetime;
 mod prepared;
 mod shared;
@@ -109,9 +110,11 @@ pub use self::argument::{
     Shared,
 };
 pub use self::component::{Component, ComponentIdentity, Output, Passed};
+pub(crate) use self::entering::Applying;
 pub use self::entering::{Entered, Entering, Passing, Passings};
 pub use self::evaluator::{Evaluator, Native, native};
 pub use self::held::{Held, HeldName, HeldRow, HeldTerm, Kept, Rows};
+pub(crate) use self::letters::Letters;
 pub use self::lifetime::Lifetime;
 pub use self::prepared::{AppliedValue, Preparation, PreparedValue};
 pub use self::shared::{Origin, SharedValue, TermCell};

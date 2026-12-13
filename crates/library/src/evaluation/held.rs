@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use lambda_term::{StoreId, TermId, TermStore};
 
 use super::lifetime::{Holding, Lifetime};
+use super::prepared::AppliedValue;
 use super::shared::{Origin, SharedValue, TermCell};
 use crate::encoding::Encoding;
 use crate::typed::{TermType, Typed};
@@ -51,7 +52,9 @@ pub struct Held<T> {
     value: T,
     lifetime: Lifetime,
     term: TermCell,
-    rows: OnceLock<Box<[TermCell]>>,
+    /// The cells of every row's term, and of the row with a definition
+    /// applied to it.
+    rows: OnceLock<Box<[[TermCell; 2]]>>,
 }
 
 impl<T> Held<T> {
@@ -122,10 +125,12 @@ impl<T: Rows> Held<T> {
     #[must_use]
     pub fn row(&self, row: usize) -> HeldRow<'_, T::Row> {
         let count = self.value.count();
-        let cells = self.rows.get_or_init(|| (0..count).map(|_| TermCell::new()).collect());
+        let cells = self.rows.get_or_init(|| (0..count).map(|_| Default::default()).collect());
+        let [cell, applied] = &cells[row];
         HeldRow {
             row: self.value.row(row),
-            cell: &cells[row],
+            cell,
+            applied,
             origin: Origin::Row { of: &self.name, row },
             holding: Holding::of(self.lifetime),
         }
@@ -138,6 +143,8 @@ impl<T: Rows> Held<T> {
 pub struct HeldRow<'a, R: Clone> {
     row: Cow<'a, R>,
     cell: &'a TermCell,
+    /// The cell of the row with a definition applied.
+    applied: &'a TermCell,
     origin: Origin<'a>,
     holding: Holding,
 }
@@ -148,6 +155,17 @@ impl<R: Clone> HeldRow<'_, R> {
     #[must_use]
     pub fn shared(&self) -> SharedValue<'_, R> {
         SharedValue::with_origin(&self.row, self.cell, self.origin, self.holding)
+    }
+
+    /// The row with `definition` applied to it, passed as an applied
+    /// value: made once, by the first application that needs it, and kept
+    /// as long as the row is, so that a row a definition makes, such as a
+    /// row of weights compiled for a product, is made once for the
+    /// session where the constant is held for it. A row has one cell for
+    /// what is applied to it: apply one definition to it.
+    #[must_use]
+    pub fn applied(&self, definition: &'static str) -> AppliedValue<'_, R> {
+        AppliedValue::new(definition, self.shared(), self.applied)
     }
 
     /// The row.

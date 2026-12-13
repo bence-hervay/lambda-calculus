@@ -107,8 +107,8 @@ pub use components::{
     FloatArithmetic, FloatComparisons, FloatConversions, FloatElementary, FloatFamily,
     FloatFormats, FloatLinear, FloatNetwork,
 };
-pub use components::{FormTag, TaggedRows};
-pub use components::{FormedMatrix, ProductForm, WeightTooWide};
+pub use components::{FormTag, TaggedRow, TaggedRows};
+pub use components::{FormedMatrix, ProductForm, WeightRow, WeightTooWide};
 pub use components::{
     ForwardError, Fraction, GateTable, HeadCache, HeldLayer, LayerWeights, MatrixError, MatrixRole,
     ModelForward, ModelWeights, Multiplier, Places, PowerTable, RotaryTable, Shape, ShapeError,

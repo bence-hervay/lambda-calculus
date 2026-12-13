@@ -258,12 +258,14 @@ mod laws;
 mod lookup;
 #[cfg(test)]
 mod tests;
+mod weights;
 
 use lambda_reduce::Fuel;
 use lambda_term::{Index, TermId, TermStore};
 
 pub use self::form::{FormedMatrix, ProductForm, WeightTooWide};
 pub use self::generate::definitions;
+pub use self::weights::WeightRow;
 use crate::components::{Checked, ComponentGroup, GroupSource, Listed, Naming, bind_definitions};
 use crate::cost::law::Law;
 use crate::encoding::accumulator::write_digits;

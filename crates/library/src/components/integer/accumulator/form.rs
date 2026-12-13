@@ -16,6 +16,8 @@ use crate::library::Library;
 use crate::number::{Integer, Natural};
 use crate::typed::{FormedRow, FormedRows, FormedWeight, List, LookupRow, MadeRow, Signed, Typed};
 
+use super::weights::WeightRow;
+
 /// A form of the product of a matrix with a vector. Each has the same three
 /// pieces: a preparation of the vector, a row that runs on a prepared
 /// vector, and the whole product, which is exactly the two composed,
@@ -235,7 +237,8 @@ impl ProductForm {
 
 /// A matrix of integer weights held in a [form](ProductForm) of the
 /// product: the form, chosen when the weights are encoded, and the rows of
-/// weights as they are. Its term, [`term`](Self::term), is the pair of the
+/// weights, each a [`WeightRow`] that keeps its weights in the narrowest of
+/// sixteen bits, thirty-two bits or integers that holds them. Its term, [`term`](Self::term), is the pair of the
 /// form's preparation and its rows, each in the form's encoding
 /// ([`ProductForm::encode_row`]) and made by the form's row
 /// ([`ProductForm::make_row`]); [`apply`](super::Accumulators::apply)
@@ -245,7 +248,7 @@ impl ProductForm {
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct FormedMatrix {
     form: ProductForm,
-    rows: Vec<Vec<Integer>>,
+    rows: Vec<WeightRow>,
 }
 
 impl FormedMatrix {
@@ -256,15 +259,11 @@ impl FormedMatrix {
     /// Fails with the first weight, in the order of the rows, that is
     /// wider than the form's [maximum](ProductForm::maximum_weight).
     pub fn new(form: ProductForm, rows: Vec<Vec<Integer>>) -> Result<Self, WeightTooWide> {
-        if let Some(maximum) = form.maximum_weight() {
-            for (row, weights) in rows.iter().enumerate() {
-                if let Some(column) = weights.iter().position(|weight| weight.magnitude() > maximum)
-                {
-                    let weight = weights[column].clone();
-                    return Err(WeightTooWide { form, row, column, weight, maximum });
-                }
-            }
-        }
+        let rows = rows
+            .iter()
+            .enumerate()
+            .map(|(row, weights)| WeightRow::new(form, row, weights))
+            .collect::<Result<_, _>>()?;
         Ok(Self { form, rows })
     }
 
@@ -276,7 +275,7 @@ impl FormedMatrix {
 
     /// The rows of weights, in order.
     #[must_use]
-    pub fn rows(&self) -> &[Vec<Integer>] {
+    pub fn rows(&self) -> &[WeightRow] {
         &self.rows
     }
 
@@ -299,10 +298,7 @@ impl FormedMatrix {
         let rows: Vec<TermId> = self
             .rows
             .iter()
-            .map(|weights| {
-                let weights = self.form.encode_row(weights, store);
-                made_row(row, weights, store).term()
-            })
+            .map(|weights| made_row(row, weights.encode(store), store).term())
             .collect();
         let rows = write_list_of_terms(&rows, store);
         Typed::assume(pair::CONSTRUCTORS.construct(0, &[preparation, rows], store))
@@ -313,18 +309,18 @@ impl FormedMatrix {
     /// shorter ignores the rest of the vector, as in every form.
     #[must_use]
     pub fn product(&self, vector: &[Integer]) -> Vec<Integer> {
-        super::product(&self.rows, vector)
+        self.rows.iter().map(|row| row.dot(vector)).collect()
     }
 }
 
 impl Rows for FormedMatrix {
-    type Row = Vec<Integer>;
+    type Row = WeightRow;
 
     fn count(&self) -> usize {
         self.rows.len()
     }
 
-    fn row(&self, index: usize) -> Cow<'_, Vec<Integer>> {
+    fn row(&self, index: usize) -> Cow<'_, WeightRow> {
         Cow::Borrowed(&self.rows[index])
     }
 }

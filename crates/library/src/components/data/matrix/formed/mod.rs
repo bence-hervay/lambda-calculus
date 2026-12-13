@@ -13,13 +13,24 @@
 //! [`accumulator_apply`](crate::Accumulators::apply) on the pair that a
 //! session holds ([`FormedRows`](crate::FormedRows)): the form's
 //! preparation and the rows made by the form's row.
+//!
+//! A row is data the same way, a [`TaggedRow`]: the pair of the form's tag
+//! and the row in the form's encoding. `integer_matrix_row_formed r` reads
+//! the tag and is the form's row applied to the row, the row made, which
+//! runs on a vector the form's preparation prepared, so that a native
+//! definition that passes a matrix a row at a time makes each row and
+//! prepares the vector once, whatever the form.
 
+mod apply;
+mod argument;
 mod encoding;
 mod product;
 #[cfg(test)]
 mod tests;
 
-pub use self::encoding::{FormTag, TaggedRows};
+pub use self::apply::{RowApply, apply_by_rows};
+pub use self::argument::AppliedRow;
+pub use self::encoding::{FormTag, FormedVector, TaggedRow, TaggedRows};
 pub(super) use self::product::definitions;
 #[cfg(doc)]
 use crate::{FormedMatrix, ProductForm};

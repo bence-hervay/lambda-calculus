@@ -119,11 +119,13 @@ mod laws;
 #[cfg(test)]
 mod tests;
 
-pub use self::formed::{FormTag, TaggedRows};
+pub use self::formed::{
+    AppliedRow, FormTag, FormedVector, RowApply, TaggedRow, TaggedRows, apply_by_rows,
+};
 use super::vector::{Operation, dot_operations, try_map};
 use crate::component_group;
 use crate::components::Naming;
-use crate::components::integer::accumulator::{FormedMatrix, ProductForm};
+use crate::components::integer::accumulator::{FormedMatrix, ProductForm, WeightRow};
 use crate::library::Library;
 use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, curried, ternary, unary};
@@ -131,7 +133,7 @@ use crate::reference::{IntoReference, ReferenceOverflow, Specified, Supply, proj
 use crate::typed::number::Binary;
 use crate::typed::{
     Church, Fixed, Function, Function2, Function3, Function5, List, Matrix, NativeFunction,
-    Optional, Signed, TermType, Vector,
+    Optional, Signed, TermType, Typed, Vector,
 };
 
 component_group! {
@@ -306,15 +308,26 @@ component_group! {
         Function2<TaggedRows, List<Signed>, List<Signed>>
         => binary(|matrix: FormedMatrix, vector: Vec<Integer>| matrix.product(&vector)),
         checked with formed_matrices_and_vectors;
+
+    /// A row held in a form as data made by its form's row, by the tag:
+    /// run on a vector prepared by the form's preparation, the row's dot
+    /// product with the vector.
+    integer_row_formed = "integer_matrix_row_formed": Function2<TaggedRow, FormedVector, Signed>
+        => binary(|row: WeightRow, vector: Vec<Integer>| row.dot(&vector)),
+        checked with formed_rows_and_vectors;
+
+    /// A function applied to an argument: a row made applied to a vector
+    /// prepared for it, by which a native definition passes a matrix a row
+    /// at a time.
+    integer_row_apply<A, B> = "integer_matrix_row_apply": Function2<Function<A, B>, A, B>
+        => binary(|function: NativeFunction<A, B>, argument: A::Value| function(argument));
 }
 
 /// Matrices in every form with vectors as long as their rows: no row, a
 /// single weight, rows of zeros and of one weight, rows of weights past
 /// sixteen bits in the forms that hold them, rows of the widest weights of
 /// the lookup form, and more rows than the plain form is chosen for.
-fn formed_matrices_and_vectors(
-    library: &mut Library,
-) -> Supply<(Specified<TaggedRows>, Specified<List<Signed>>)> {
+fn formed_cases() -> Vec<(FormedMatrix, Vec<Vec<Integer>>)> {
     let tall: Vec<Vec<i64>> =
         (0..9).map(|row| vec![row * 457 - 2_047, 0, 2_047 - row * 300]).collect();
     let tall: Vec<&[i64]> = tall.iter().map(Vec::as_slice).collect();
@@ -326,16 +339,49 @@ fn formed_matrices_and_vectors(
         (&[&[4_095, -4_095, 2_080], &[-4_064, 64, -2_081]], &[&[1_023, -1_024, 5]]),
         (&tall, &[&[13, -11, 1_023], &[-1_024, 0, 7]]),
     ];
-    let store = library.store_mut();
-    let mut supplied = Vec::new();
+    let mut formed = Vec::new();
     for form in ProductForm::ALL {
         for (rows, vectors) in cases {
             let rows = rows.iter().map(|row| integers(row)).collect();
             // A form holds weights up to its maximum only.
             let Ok(matrix) = FormedMatrix::new(form, rows) else { continue };
-            let matrix = Specified::value(matrix, store);
-            for vector in vectors {
-                supplied.push((matrix.clone(), Specified::value(integers(vector), store)));
+            formed.push((matrix, vectors.iter().map(|vector| integers(vector)).collect()));
+        }
+    }
+    formed
+}
+
+/// The matrices of [`formed_cases`], each with its vectors.
+fn formed_matrices_and_vectors(
+    library: &mut Library,
+) -> Supply<(Specified<TaggedRows>, Specified<List<Signed>>)> {
+    let store = library.store_mut();
+    let mut supplied = Vec::new();
+    for (matrix, vectors) in formed_cases() {
+        let matrix = Specified::value(matrix, store);
+        for vector in vectors {
+            supplied.push((matrix.clone(), Specified::value(vector, store)));
+        }
+    }
+    Ok(supplied)
+}
+
+/// The rows of the matrices of [`formed_cases`], each with the matrix's
+/// vectors prepared by the form's preparation.
+fn formed_rows_and_vectors(
+    library: &mut Library,
+) -> Supply<(Specified<TaggedRow>, Specified<FormedVector>)> {
+    let mut supplied = Vec::new();
+    for (matrix, vectors) in formed_cases() {
+        let form = matrix.form();
+        let preparation = library.lookup(form.preparation()).expect("every form is defined");
+        let store = library.store_mut();
+        for vector in vectors {
+            let encoded = <List<Signed> as crate::Encoding>::encode(&vector, store).term();
+            let prepared = Typed::assume(store.app(preparation, encoded));
+            let prepared = Specified::new(prepared, vector);
+            for row in matrix.rows() {
+                supplied.push((Specified::value(row.clone(), store), prepared.clone()));
             }
         }
     }

@@ -15,6 +15,7 @@ use super::argument::Arguments;
 use super::component::{Component, ComponentIdentity, Output, Passed};
 use super::entering::{Entering, Passing, Passings};
 use super::evaluator::{Evaluator, native};
+use super::letters::Letters;
 use super::stepped::Stepped;
 use crate::encoding::{DecodeError, Encoding};
 use crate::library::{Library, NormalizeError, OutOfFuel};
@@ -223,6 +224,11 @@ pub struct Staged<'l, P, O = ()> {
     scratch: TermStore,
     /// The most nodes the scratch store holds after an application.
     scratch_nodes: usize,
+    /// The terms of small values the scratch store holds, forgotten with
+    /// it.
+    scratch_letters: Letters,
+    /// The terms of small values the library's store holds.
+    library_letters: Letters,
     components: HashMap<&'static str, Known>,
     /// The root of every definition entered in the session, by name: the
     /// components', and those their arguments apply.
@@ -264,6 +270,8 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             stepped: Stepped::default(),
             scratch: TermStore::new(),
             scratch_nodes: SCRATCH_NODES,
+            scratch_letters: Letters::default(),
+            library_letters: Letters::default(),
             components: HashMap::new(),
             definitions: HashMap::new(),
             descents: Descents::NONE,
@@ -371,6 +379,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         let result = self.conclude::<C>(component, reduced, transient);
         if self.scratch.len() > self.scratch_nodes {
             self.scratch = TermStore::new();
+            self.scratch_letters = Letters::default();
         }
         result
     }
@@ -433,6 +442,8 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             step: self.step,
             transient,
             stepped: &mut self.stepped,
+            scratch_letters: &mut self.scratch_letters,
+            library_letters: &mut self.library_letters,
         };
         let entered = C::Arguments::enter(arguments, &mut entering).map_err(Ending::entering)?;
         let roots: Vec<RootId> = entered.iter().map(|entered| entered.root).collect();
