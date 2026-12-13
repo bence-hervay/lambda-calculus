@@ -1,5 +1,6 @@
 //! A vocabulary as a term: the tables that encoding and decoding read.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
@@ -38,9 +39,10 @@ impl std::error::Error for TooManyNodes {}
 impl Vocabulary {
     /// An upper bound on the nodes that [`vocabulary_term`] adds to a
     /// store: every node it asks the store for, counted on the vocabulary
-    /// without making any. The store holds each distinct node once, so the
-    /// term adds fewer: about half as many for a vocabulary of a hundred
-    /// thousand tokens, whose term repeats many of its nodes.
+    /// without making any. It asks once for each distinct tail of the
+    /// texts' bytes, as the store holds it, but for every node of its
+    /// tables, some of which the store holds once for several: the term of
+    /// `SmolLM2`'s vocabulary adds three nodes for every four counted.
     #[must_use]
     pub fn term_nodes(&self) -> usize {
         let mut count = Count(0);
@@ -100,13 +102,27 @@ impl<N: Nodes> DataBuilder<'_, N> {
         self.numeral(u64::from(token.get()))
     }
 
-    /// The list of `bytes`, `λn c. c head tail`.
-    fn bytes(&mut self, bytes: &[u8]) -> N::Node {
+    /// The list of `bytes`, `λn c. c head tail`, whose tails are taken from
+    /// `made` where an earlier list ends in the same bytes, and put there
+    /// where none did: so that each distinct tail is asked for once, and
+    /// counted once.
+    fn bytes<'b>(&mut self, bytes: &'b [u8], made: &mut HashMap<&'b [u8], N::Node>) -> N::Node {
         let mut list = self.nil;
-        for &byte in bytes.iter().rev() {
-            let head = self.numeral(u64::from(byte));
+        // A tail that is new makes every longer tail new.
+        let mut known = true;
+        for start in (0..bytes.len()).rev() {
+            let tail = &bytes[start..];
+            if known {
+                if let Some(&list_made) = made.get(tail) {
+                    list = list_made;
+                    continue;
+                }
+                known = false;
+            }
+            let head = self.numeral(u64::from(bytes[start]));
             let body = self.apply(self.variables[0], &[head, list]);
             list = self.lambdas(2, body);
+            made.insert(tail, list);
         }
         list
     }
@@ -172,8 +188,9 @@ fn build<N: Nodes>(vocabulary: &Vocabulary, nodes: &mut N) -> N::Node {
     let nothing_anywhere = builder.constant(none);
     // Texts.
     let mut texts = Vec::with_capacity(vocabulary.token_count());
+    let mut lists = HashMap::new();
     for (index, entry) in vocabulary.entries().iter().enumerate() {
-        texts.push((index as u64, builder.bytes(entry.bytes())));
+        texts.push((index as u64, builder.bytes(entry.bytes(), &mut lists)));
     }
     let nil = builder.nil;
     let empty_everywhere = builder.constant(nil);

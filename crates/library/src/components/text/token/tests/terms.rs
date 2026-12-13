@@ -39,7 +39,7 @@ fn the_count_of_nodes_bounds_the_nodes_the_term_adds() {
         vocabulary_term(&vocabulary, &mut store, NodeLimit::nodes(nodes)).unwrap();
         assert!(store.len() <= nodes, "{} nodes added, {nodes} counted", store.len());
         // Most of what the count counts is made once.
-        assert!(store.len() * 2 > nodes, "{} nodes added, {nodes} counted", store.len());
+        assert!(store.len() * 3 > nodes * 2, "{} nodes added, {nodes} counted", store.len());
         let before = store.len();
         vocabulary_term(&vocabulary, &mut store, NodeLimit::nodes(nodes)).unwrap();
         assert_eq!(store.len(), before, "a second term of the same vocabulary is the first");
