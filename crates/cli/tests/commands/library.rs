@@ -178,7 +178,8 @@ fn a_component_is_drawn_like_any_term() {
     assert!(scratch.read("pair.png").starts_with(b"\x89PNG\r\n\x1a\n"));
     assert_eq!(
         usage_error(&["library", "draw", "pair", "--scale", "4"]),
-        "error: --scale is not for the format blocks: it is for pbm, plain-pbm, bmp, png, svg\n"
+        "error: --scale is not for the format blocks: \
+         it is for pbm, plain-pbm, pgm, plain-pgm, bmp, png, svg\n"
     );
     assert!(
         refusal(&["library", "draw", "pair", "--pixel-limit", "5"])

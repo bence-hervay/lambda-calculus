@@ -137,12 +137,13 @@ fn the_two_efforts_of_png_compression_draw_the_same_picture() {
 fn an_option_the_format_cannot_use_is_a_usage_error() {
     assert_eq!(
         usage_error(&["diagram", "--scale", "2", TWO]),
-        "error: --scale is not for the format blocks: it is for pbm, plain-pbm, bmp, png, svg\n"
+        "error: --scale is not for the format blocks: \
+         it is for pbm, plain-pbm, pgm, plain-pgm, bmp, png, svg\n"
     );
     assert_eq!(
         usage_error(&["diagram", "--format", "ascii", "--polarity", "dark-on-light", TWO]),
         "error: --polarity is not for the format ascii: \
-         it is for pbm, plain-pbm, bmp, png, svg\n"
+         it is for pbm, plain-pbm, pgm, plain-pgm, bmp, png, svg\n"
     );
     assert_eq!(
         usage_error(&["diagram", "--format", "bmp", "--compression", "fast", TWO]),
@@ -156,7 +157,7 @@ fn a_limit_that_would_bound_nothing_is_a_usage_error() {
     assert_eq!(
         usage_error(&["diagram", "--format", "svg", "--pixel-limit", "1000000", TWO]),
         "error: --pixel-limit is not for the format svg: \
-         it is for pbm, plain-pbm, bmp, png, blocks, ascii\n"
+         it is for pbm, plain-pbm, pgm, plain-pgm, bmp, png, blocks, ascii\n"
     );
     // Every other picture is made of pixels, and its segments are never listed.
     for format in ["png", "plain-pbm", "blocks"] {
@@ -176,7 +177,12 @@ fn a_limit_that_would_bound_nothing_is_a_usage_error() {
 #[test]
 fn unknown_values_are_answered_with_those_there_are() {
     let cases = [
-        ("--format", "gif", "FORMAT", "pbm, plain-pbm, bmp, png, svg, blocks, ascii"),
+        (
+            "--format",
+            "gif",
+            "FORMAT",
+            "pbm, plain-pbm, pgm, plain-pgm, bmp, png, svg, blocks, ascii",
+        ),
         ("--style", "cubist", "STYLE", "standard, alternative"),
         ("--polarity", "sepia", "POLARITY", "light-on-dark, dark-on-light"),
         ("--compression", "none", "EFFORT", "fast, small"),

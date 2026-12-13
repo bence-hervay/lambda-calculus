@@ -148,7 +148,7 @@
 //! [named options](lambda_term::option): each has `ALL`, `NAMES`, `name()`,
 //! and prints and parses its names, with
 //! [`UnknownName`](lambda_term::option::UnknownName) for a name it does not
-//! have. So is [`RasterFormat`], the four picture formats that store
+//! have. So is [`RasterFormat`], the six picture formats that store
 //! pixels, which knows what each of them can hold.
 //!
 //! ```
@@ -157,11 +157,12 @@
 //! assert_eq!("alternative".parse(), Ok(Style::Alternative));
 //! assert_eq!(
 //!     PictureFormat::NAMES,
-//!     ["pbm", "plain-pbm", "bmp", "png", "svg", "blocks", "ascii"]
+//!     ["pbm", "plain-pbm", "pgm", "plain-pgm", "bmp", "png", "svg", "blocks", "ascii"]
 //! );
 //! assert_eq!(
 //!     "gif".parse::<PictureFormat>().unwrap_err().to_string(),
-//!     "unknown picture format \"gif\": expected pbm, plain-pbm, bmp, png, svg, blocks or ascii"
+//!     "unknown picture format \"gif\": \
+//!      expected pbm, plain-pbm, pgm, plain-pgm, bmp, png, svg, blocks or ascii"
 //! );
 //! ```
 //!

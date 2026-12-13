@@ -72,7 +72,8 @@ pub enum BitmapEncoding {
 
 impl BitmapEncoding {
     /// `format` with the defaults of its options, or `None` if a picture in
-    /// that format is not made from a bitmap, which is so for SVG alone.
+    /// that format is not made from a bitmap: SVG, made from the segments,
+    /// and the portable greymaps, made from a greymap.
     #[must_use]
     pub const fn of(format: PictureFormat) -> Option<Self> {
         let export = ExportOptions { polarity: Polarity::LightOnDark, scale: Scale::ONE };
@@ -83,7 +84,7 @@ impl BitmapEncoding {
             PictureFormat::Png => Some(Self::Png { export, compression: Compression::Small }),
             PictureFormat::Blocks => Some(Self::Blocks),
             PictureFormat::Ascii => Some(Self::Ascii),
-            PictureFormat::Svg => None,
+            PictureFormat::Svg | PictureFormat::Pgm | PictureFormat::PlainPgm => None,
         }
     }
 
@@ -205,10 +206,11 @@ mod tests {
     }
 
     #[test]
-    fn every_format_but_svg_is_an_encoding_with_the_defaults_of_its_options() {
+    fn every_format_made_from_a_bitmap_is_an_encoding_with_the_defaults_of_its_options() {
         for format in PictureFormat::ALL {
             let Some(encoding) = BitmapEncoding::of(format) else {
-                assert_eq!(format, PictureFormat::Svg);
+                let others = [PictureFormat::Svg, PictureFormat::Pgm, PictureFormat::PlainPgm];
+                assert!(others.contains(&format), "{format}");
                 continue;
             };
             assert_eq!(encoding.format(), format);

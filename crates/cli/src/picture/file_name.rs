@@ -6,7 +6,8 @@ use lambda_diagram::PictureFormat;
 
 /// The format a file with the name `path` is written in when nothing else
 /// says: the first of [`PictureFormat::ALL`] with the extension of the
-/// name, which for `.pbm` is the raw form and for `.txt` the blocks.
+/// name, which for `.pbm` and `.pgm` is the raw form and for `.txt` the
+/// blocks.
 #[must_use]
 pub fn format_of_path(path: &Path) -> Option<PictureFormat> {
     let extension = path.extension()?.to_str()?;
@@ -24,6 +25,7 @@ mod tests {
         assert_eq!(of("out/two.PNG"), Some(PictureFormat::Png));
         assert_eq!(of("two.bmp"), Some(PictureFormat::Bmp));
         assert_eq!(of("two.pbm"), Some(PictureFormat::Pbm), "the raw form");
+        assert_eq!(of("two.pgm"), Some(PictureFormat::Pgm), "the raw form");
         assert_eq!(of("two.svg"), Some(PictureFormat::Svg));
         assert_eq!(of("two.txt"), Some(PictureFormat::Blocks));
         assert_eq!(of("two.gif"), None);

@@ -15,8 +15,10 @@ use super::raster::RasterFormat;
 /// |-------------|---------------------------------------------------|--------------|
 /// | `pbm`       | a raw portable bitmap (`P4`)                      | a bitmap     |
 /// | `plain-pbm` | a plain portable bitmap (`P1`)                    | a bitmap     |
+/// | `pgm`       | a raw portable greymap (`P5`)                     | a greymap    |
+/// | `plain-pgm` | a plain portable greymap (`P2`)                   | a greymap    |
 /// | `bmp`       | a Windows bitmap, one bit per pixel               | a bitmap     |
-/// | `png`       | a PNG image, one bit per pixel                    | a bitmap     |
+/// | `png`       | a PNG image, one bit per pixel, or eight in a frame | a bitmap or a greymap |
 /// | `svg`       | scalable vector graphics, a line per segment      | the segments |
 /// | `blocks`    | Unicode half blocks, two pixel rows to a line     | a bitmap     |
 /// | `ascii`     | underscores and bars, as Tromp's program writes   | a bitmap     |
@@ -35,9 +37,14 @@ pub enum PictureFormat {
     Pbm,
     /// Plain portable bitmap (`P1`): the same picture as text.
     PlainPbm,
+    /// Raw portable greymap (`P5`): a line of text and a byte per pixel.
+    Pgm,
+    /// Plain portable greymap (`P2`): the same picture as text.
+    PlainPgm,
     /// Windows bitmap, one bit per pixel with a palette of two colours.
     Bmp,
-    /// PNG, greyscale with one bit per pixel.
+    /// PNG, greyscale with one bit per pixel, or eight for a picture drawn
+    /// into a frame.
     Png,
     /// Scalable vector graphics: one line for every segment of the diagram.
     Svg,
@@ -51,6 +58,8 @@ named_option! {
     PictureFormat: "picture format" {
         Pbm => "pbm",
         PlainPbm => "plain-pbm",
+        Pgm => "pgm",
+        PlainPgm => "plain-pgm",
         Bmp => "bmp",
         Png => "png",
         Svg => "svg",
@@ -67,6 +76,8 @@ impl PictureFormat {
         match self {
             Self::Pbm => Some(RasterFormat::Pbm),
             Self::PlainPbm => Some(RasterFormat::PlainPbm),
+            Self::Pgm => Some(RasterFormat::Pgm),
+            Self::PlainPgm => Some(RasterFormat::PlainPgm),
             Self::Bmp => Some(RasterFormat::Bmp),
             Self::Png => Some(RasterFormat::Png),
             Self::Svg | Self::Blocks | Self::Ascii => None,
@@ -74,12 +85,13 @@ impl PictureFormat {
     }
 
     /// The customary extension of a file in this format, without the dot.
-    /// The two portable bitmaps share `pbm` and the two forms made of
-    /// characters share `txt`.
+    /// The two portable bitmaps share `pbm`, the two portable greymaps
+    /// `pgm`, and the two forms made of characters share `txt`.
     #[must_use]
     pub const fn extension(self) -> &'static str {
         match self {
             Self::Pbm | Self::PlainPbm => "pbm",
+            Self::Pgm | Self::PlainPgm => "pgm",
             Self::Bmp => "bmp",
             Self::Png => "png",
             Self::Svg => "svg",
@@ -93,6 +105,8 @@ impl From<RasterFormat> for PictureFormat {
         match format {
             RasterFormat::Pbm => Self::Pbm,
             RasterFormat::PlainPbm => Self::PlainPbm,
+            RasterFormat::Pgm => Self::Pgm,
+            RasterFormat::PlainPgm => Self::PlainPgm,
             RasterFormat::Bmp => Self::Bmp,
             RasterFormat::Png => Self::Png,
         }
@@ -108,7 +122,7 @@ mod tests {
         assert_eq!(PictureFormat::ALL.map(PictureFormat::name), PictureFormat::NAMES);
         assert_eq!(
             PictureFormat::NAMES,
-            ["pbm", "plain-pbm", "bmp", "png", "svg", "blocks", "ascii"]
+            ["pbm", "plain-pbm", "pgm", "plain-pgm", "bmp", "png", "svg", "blocks", "ascii"]
         );
         for format in PictureFormat::ALL {
             assert_eq!(format.to_string(), format.name());
@@ -116,7 +130,8 @@ mod tests {
         }
         assert_eq!(
             "gif".parse::<PictureFormat>().unwrap_err().to_string(),
-            "unknown picture format \"gif\": expected pbm, plain-pbm, bmp, png, svg, blocks or ascii"
+            "unknown picture format \"gif\": expected pbm, plain-pbm, pgm, plain-pgm, bmp, png, svg, \
+             blocks or ascii"
         );
         // A name is exact: no other case, no extension, nothing around it.
         for near in ["PNG", ".png", " png", "png ", "", "plain_pbm"] {
@@ -141,7 +156,7 @@ mod tests {
     #[test]
     fn every_format_has_an_extension_of_letters() {
         let extensions = PictureFormat::ALL.map(PictureFormat::extension);
-        assert_eq!(extensions, ["pbm", "pbm", "bmp", "png", "svg", "txt", "txt"]);
+        assert_eq!(extensions, ["pbm", "pbm", "pgm", "pgm", "bmp", "png", "svg", "txt", "txt"]);
         for extension in extensions {
             assert!(extension.bytes().all(|byte| byte.is_ascii_lowercase()), "{extension}");
         }

@@ -5,8 +5,12 @@ use std::io::Write;
 
 use crate::bitmap::Bitmap;
 use crate::diagram::Segment;
-use crate::export::{BitmapEncoding, ExportError, ExportOptions, PictureFormat, svg};
+use crate::export::{
+    BitmapEncoding, ExportError, ExportOptions, GreymapEncoding, PictureFormat, svg,
+};
+use crate::frame::{Frame, Rounding};
 use crate::geometry::Dimensions;
+use crate::greymap::Greymap;
 use crate::layout::SegmentLimit;
 
 /// The picture of a term in one format: made, checked against every limit,
@@ -36,6 +40,16 @@ pub(super) enum Content {
     /// Segments on a canvas, written as SVG. A diagram of more than
     /// `limit` segments is not laid out to be shown here.
     Svg { canvas: Dimensions, segments: Vec<Segment>, export: ExportOptions, limit: SegmentLimit },
+    /// Greys, the format that writes them, and the frame they were drawn
+    /// into: a picture of at most `canvas` pixels, drawn into `frame` with
+    /// its greys rounded as `rounding` says.
+    Greymap {
+        greymap: Greymap,
+        encoding: GreymapEncoding,
+        canvas: Dimensions,
+        frame: Frame,
+        rounding: Rounding,
+    },
 }
 
 impl Picture {
@@ -54,31 +68,65 @@ impl Picture {
         Self { content: Content::Svg { canvas, segments, export, limit } }
     }
 
+    /// A picture made from `greymap`, drawn into `frame` for pictures of at
+    /// most `canvas` pixels, which `encoding` can hold.
+    pub(super) const fn of_greymap(
+        greymap: Greymap,
+        encoding: GreymapEncoding,
+        canvas: Dimensions,
+        frame: Frame,
+        rounding: Rounding,
+    ) -> Self {
+        Self { content: Content::Greymap { greymap, encoding, canvas, frame, rounding } }
+    }
+
     /// The format the picture is written in.
     #[must_use]
     pub const fn format(&self) -> PictureFormat {
         match &self.content {
             Content::Bitmap { encoding, .. } => encoding.format(),
             Content::Svg { .. } => PictureFormat::Svg,
+            Content::Greymap { encoding, .. } => encoding.format(),
         }
     }
 
     /// The size of the picture in pixels, before any enlargement: that of
-    /// its diagram, or of the canvas it was made as.
+    /// its diagram, of the canvas it was made as, or of its frame.
     #[must_use]
     pub const fn dimensions(&self) -> Dimensions {
         match &self.content {
             Content::Bitmap { bitmap, .. } => bitmap.dimensions(),
             Content::Svg { canvas, .. } => *canvas,
+            Content::Greymap { greymap, .. } => greymap.dimensions(),
         }
     }
 
-    /// The pixels of the picture, or `None` if it is made from segments.
+    /// The pixels of the picture, or `None` if it is made from segments or
+    /// greys.
     #[must_use]
     pub const fn bitmap(&self) -> Option<&Bitmap> {
         match &self.content {
             Content::Bitmap { bitmap, .. } => Some(bitmap),
-            Content::Svg { .. } => None,
+            Content::Svg { .. } | Content::Greymap { .. } => None,
+        }
+    }
+
+    /// The greys of the picture, or `None` if it is not drawn into a
+    /// frame.
+    #[must_use]
+    pub const fn greymap(&self) -> Option<&Greymap> {
+        match &self.content {
+            Content::Greymap { greymap, .. } => Some(greymap),
+            Content::Bitmap { .. } | Content::Svg { .. } => None,
+        }
+    }
+
+    /// The frame the picture is drawn into, or `None` if it is not.
+    #[must_use]
+    pub const fn frame(&self) -> Option<Frame> {
+        match &self.content {
+            Content::Greymap { frame, .. } => Some(*frame),
+            Content::Bitmap { .. } | Content::Svg { .. } => None,
         }
     }
 
@@ -86,7 +134,7 @@ impl Picture {
     #[must_use]
     pub fn segments(&self) -> Option<&[Segment]> {
         match &self.content {
-            Content::Bitmap { .. } => None,
+            Content::Bitmap { .. } | Content::Greymap { .. } => None,
             Content::Svg { segments, .. } => Some(segments),
         }
     }
@@ -105,6 +153,7 @@ impl Picture {
                 svg::write_segments(segments, *canvas, *export, writer)?;
                 Ok(())
             }
+            Content::Greymap { greymap, encoding, .. } => encoding.write(greymap, writer),
         }
     }
 }
@@ -124,6 +173,9 @@ impl fmt::Debug for Picture {
         match &self.content {
             Content::Bitmap { bitmap, .. } => debug.field("lit_pixels", &bitmap.lit_pixel_count()),
             Content::Svg { segments, .. } => debug.field("segments", &segments.len()),
+            Content::Greymap { greymap, .. } => {
+                debug.field("lit_pixels", &greymap.lit_pixel_count())
+            }
         };
         debug.finish()
     }

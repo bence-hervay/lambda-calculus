@@ -162,7 +162,7 @@ fn every_option_with_a_choice_lists_its_values() {
     }
     let diagram = output(&["diagram", "--help"]);
     for values in [
-        "[possible values: pbm, plain-pbm, bmp, png, svg, blocks, ascii]",
+        "[possible values: pbm, plain-pbm, pgm, plain-pgm, bmp, png, svg, blocks, ascii]",
         "[possible values: standard, alternative]",
         "[possible values: light-on-dark, dark-on-light]",
         "[possible values: fast, small]",

@@ -216,7 +216,10 @@ fn a_file_format_refuses_what_it_cannot_hold_before_writing() {
                 png::write_with(&bitmap, options, png::Compression::Fast, &mut file).unwrap_err()
             }
             RasterFormat::Bmp => bmp::write_with(&bitmap, options, &mut file).unwrap_err(),
-            RasterFormat::Pbm | RasterFormat::PlainPbm => unreachable!("not in the list"),
+            RasterFormat::Pbm
+            | RasterFormat::PlainPbm
+            | RasterFormat::Pgm
+            | RasterFormat::PlainPgm => unreachable!("not in the list"),
         };
         assert!(matches!(
             error,

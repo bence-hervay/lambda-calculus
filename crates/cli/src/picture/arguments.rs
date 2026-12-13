@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn an_option_is_taken_by_the_formats_that_have_a_use_for_it_and_refused_for_the_others() {
-        let coloured = ["pbm", "plain-pbm", "bmp", "png", "svg"];
+        let coloured = ["pbm", "plain-pbm", "pgm", "plain-pgm", "bmp", "png", "svg"];
         let scale = PictureArguments { scale: Scale::new(4), ..arguments() };
         assert_eq!(takers(&scale), coloured);
         let polarity = PictureArguments { polarity: Some(Polarity::DarkOnLight), ..arguments() };
@@ -267,7 +267,8 @@ mod tests {
         // also when it is the default or no limit at all.
         for limit in [Limit::AtMost(1000), Limit::of(PixelLimit::DEFAULT.get()), Limit::Unlimited] {
             let pixels = PictureArguments { pixel_limit: Some(limit), ..arguments() };
-            assert_eq!(takers(&pixels), ["pbm", "plain-pbm", "bmp", "png", "blocks", "ascii"]);
+            let bounded = ["pbm", "plain-pbm", "pgm", "plain-pgm", "bmp", "png", "blocks", "ascii"];
+            assert_eq!(takers(&pixels), bounded);
             let segments = PictureArguments { segment_limit: Some(limit), ..arguments() };
             assert_eq!(takers(&segments), ["svg"]);
         }
@@ -283,7 +284,8 @@ mod tests {
         let scale = PictureArguments { scale: Scale::new(4), ..arguments() };
         assert_eq!(
             message(scale, PictureFormat::Blocks),
-            "--scale is not for the format blocks: it is for pbm, plain-pbm, bmp, png, svg"
+            "--scale is not for the format blocks: \
+             it is for pbm, plain-pbm, pgm, plain-pgm, bmp, png, svg"
         );
         let compression = PictureArguments { compression: Some(Compression::Fast), ..arguments() };
         assert_eq!(
@@ -294,7 +296,7 @@ mod tests {
         assert_eq!(
             message(pixels, PictureFormat::Svg),
             "--pixel-limit is not for the format svg: \
-             it is for pbm, plain-pbm, bmp, png, blocks, ascii"
+             it is for pbm, plain-pbm, pgm, plain-pgm, bmp, png, blocks, ascii"
         );
         let segments = PictureArguments { segment_limit: Some(Limit::Unlimited), ..arguments() };
         assert_eq!(

@@ -17,7 +17,9 @@
 //!
 //! # A format chosen while the program runs
 //!
-//! [`PictureFormat`] names every format above. A [`BitmapEncoding`] is one
+//! [`PictureFormat`] names every format above. A [`GreymapEncoding`] is
+//! one of those that hold greys together with its options, and writes a
+//! greymap. A [`BitmapEncoding`] is one
 //! of those made from a bitmap together with its options, and writes a
 //! bitmap by calling the module of its format. The whole way from a term to
 //! a file in any format, SVG included, is [`render`](crate::render()).
@@ -50,6 +52,7 @@ mod encoding;
 mod error;
 mod format;
 mod grey_rows;
+mod greymap_encoding;
 mod options;
 pub mod pbm;
 pub mod pgm;
@@ -62,5 +65,6 @@ pub mod text;
 pub use self::encoding::BitmapEncoding;
 pub use self::error::ExportError;
 pub use self::format::{PictureFormat, RasterFormat, ScaledDimensions};
+pub use self::greymap_encoding::GreymapEncoding;
 pub use self::options::ExportOptions;
 pub use self::polarity::{Polarity, Shade};

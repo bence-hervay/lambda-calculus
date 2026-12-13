@@ -11,19 +11,24 @@ use crate::geometry::{Dimensions, Scale};
 ///
 /// The enum names the formats and knows what each of them
 /// [can hold](Self::check). Writing is done by the module of the format:
-/// [`pbm`](crate::export::pbm), [`bmp`](crate::export::bmp) or
-/// [`png`](crate::export::png). The raster formats are four of the
-/// [`PictureFormat`](super::PictureFormat)s, which is the enum to offer a
-/// user a choice from.
+/// [`pbm`](crate::export::pbm), [`pgm`](crate::export::pgm),
+/// [`bmp`](crate::export::bmp) or [`png`](crate::export::png). PBM and BMP
+/// hold a bitmap, PGM a greymap and PNG either. The raster formats are six
+/// of the [`PictureFormat`](super::PictureFormat)s, which is the enum to
+/// offer a user a choice from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum RasterFormat {
     /// Raw portable bitmap (`P4`): a line of text and the packed bits.
     Pbm,
     /// Plain portable bitmap (`P1`): the same picture as text.
     PlainPbm,
+    /// Raw portable greymap (`P5`): a line of text and a byte per pixel.
+    Pgm,
+    /// Plain portable greymap (`P2`): the same picture as text.
+    PlainPgm,
     /// Windows bitmap, one bit per pixel with a palette of two colours.
     Bmp,
-    /// PNG, greyscale with one bit per pixel.
+    /// PNG, greyscale with one bit or eight bits per pixel.
     Png,
 }
 
@@ -41,6 +46,8 @@ named_option! {
     RasterFormat: "raster format" {
         Pbm => "pbm",
         PlainPbm => "plain-pbm",
+        Pgm => "pgm",
+        PlainPgm => "plain-pgm",
         Bmp => "bmp",
         Png => "png",
     }
@@ -56,6 +63,7 @@ impl RasterFormat {
     /// | format             | holds                                               |
     /// |--------------------|-----------------------------------------------------|
     /// | `pbm`, `plain-pbm` | any picture, including one without pixels           |
+    /// | `pgm`, `plain-pgm` | any picture, including one without pixels           |
     /// | `bmp`              | 1 to 2³¹ − 1 pixels a side, in a file under 4 GiB   |
     /// | `png`              | 1 to 2³¹ − 1 pixels a side                          |
     ///
@@ -73,7 +81,7 @@ impl RasterFormat {
         let empty = Err(ExportError::EmptyImage { format: self, dimensions });
         let too_large = Err(ExportError::TooLargeForFormat { format: self, dimensions, scale });
         match self {
-            Self::Pbm | Self::PlainPbm => Ok(scaled),
+            Self::Pbm | Self::PlainPbm | Self::Pgm | Self::PlainPgm => Ok(scaled),
             Self::Png => {
                 if dimensions.is_empty() {
                     empty
@@ -101,7 +109,7 @@ impl RasterFormat {
     /// What the format can hold, for an error message.
     pub(in crate::export) const fn capacity(self) -> &'static str {
         match self {
-            Self::Pbm | Self::PlainPbm => "any number of pixels",
+            Self::Pbm | Self::PlainPbm | Self::Pgm | Self::PlainPgm => "any number of pixels",
             Self::Bmp => "at most 2147483647 pixels a side and 4294967295 bytes in all",
             Self::Png => "at most 2147483647 pixels a side",
         }
@@ -163,11 +171,11 @@ mod tests {
     #[test]
     fn the_formats_have_names() {
         assert_eq!(RasterFormat::ALL.map(RasterFormat::name), RasterFormat::NAMES);
-        assert_eq!(RasterFormat::NAMES, ["pbm", "plain-pbm", "bmp", "png"]);
+        assert_eq!(RasterFormat::NAMES, ["pbm", "plain-pbm", "pgm", "plain-pgm", "bmp", "png"]);
         assert_eq!("plain-pbm".parse(), Ok(RasterFormat::PlainPbm));
         assert_eq!(
             "jpeg".parse::<RasterFormat>().unwrap_err().to_string(),
-            "unknown raster format \"jpeg\": expected pbm, plain-pbm, bmp or png"
+            "unknown raster format \"jpeg\": expected pbm, plain-pbm, pgm, plain-pgm, bmp or png"
         );
     }
 
@@ -184,9 +192,11 @@ mod tests {
     }
 
     #[test]
-    fn a_portable_bitmap_holds_anything() {
+    fn a_portable_bitmap_or_greymap_holds_anything() {
         let everything = dimensions(u32::MAX, u32::MAX);
-        for format in [RasterFormat::Pbm, RasterFormat::PlainPbm] {
+        let portable =
+            [RasterFormat::Pbm, RasterFormat::PlainPbm, RasterFormat::Pgm, RasterFormat::PlainPgm];
+        for format in portable {
             assert!(format.check(everything, scale(u32::MAX)).is_ok());
             for empty in [dimensions(0, 0), dimensions(0, 7), dimensions(7, 0)] {
                 assert!(format.check(empty, scale(3)).is_ok());

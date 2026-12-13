@@ -12,9 +12,11 @@ use crate::bitmap::{Bitmap, BitmapError, PixelLimit};
 use crate::diagram::Style;
 use crate::export::png::Compression;
 use crate::export::{
-    BitmapEncoding, ExportError, ExportOptions, Polarity, RasterFormat, bmp, pbm, png, svg, text,
+    BitmapEncoding, ExportError, ExportOptions, Polarity, RasterFormat, bmp, pbm, pgm, png, svg,
+    text,
 };
-use crate::geometry::{Position, Scale};
+use crate::frame::{FrameError, FrameOptions, Framing, Rounding, frame_with};
+use crate::geometry::{Position, Scale, ScaleRatio};
 use crate::layout::{
     DrawOptions, LayoutError, LayoutMetrics, LayoutOptions, SegmentLimit, draw_with, layout_with,
 };
@@ -56,6 +58,15 @@ fn by_stages(store: &TermStore, term: TermId, style: Style, format: PictureForma
     match format {
         PictureFormat::Pbm => pbm::write_raw(&bitmap, &mut file).unwrap(),
         PictureFormat::PlainPbm => pbm::write_plain(&bitmap, &mut file).unwrap(),
+        PictureFormat::Pgm | PictureFormat::PlainPgm => {
+            let framing = Framing::Scaled(ScaleRatio::ONE);
+            let options = FrameOptions { style, ..FrameOptions::new(framing) };
+            let greymap = frame_with(store, term, options).unwrap();
+            match format {
+                PictureFormat::Pgm => pgm::write_raw(&greymap, &mut file).unwrap(),
+                _ => pgm::write_plain(&greymap, &mut file).unwrap(),
+            }
+        }
         PictureFormat::Bmp => bmp::write(&bitmap, &mut file).unwrap(),
         PictureFormat::Png => png::write(&bitmap, &mut file).unwrap(),
         PictureFormat::Blocks => text::write_blocks(&bitmap, &mut file).unwrap(),
@@ -72,7 +83,17 @@ fn by_stages(store: &TermStore, term: TermId, style: Style, format: PictureForma
 /// of `pixels` pixels.
 fn bitmap_renderings(pixels: u64) -> impl Iterator<Item = Rendering> {
     PictureFormat::ALL.into_iter().filter_map(move |format| {
-        Rendering::of(format).with_pixel_limit(PixelLimit::pixels(pixels))
+        let rendering = Rendering::of(format).with_pixel_limit(PixelLimit::pixels(pixels))?;
+        matches!(rendering, Rendering::Bitmap { .. }).then_some(rendering)
+    })
+}
+
+/// The renderings of every format that holds greys, drawn into a frame at
+/// the original size with a limit of `pixels` pixels.
+fn greymap_renderings(pixels: u64) -> impl Iterator<Item = Rendering> {
+    let framing = Framing::Scaled(ScaleRatio::ONE);
+    PictureFormat::ALL.into_iter().filter_map(move |format| {
+        Rendering::of(format).with_framing(framing)?.with_pixel_limit(PixelLimit::pixels(pixels))
     })
 }
 
@@ -155,9 +176,13 @@ fn a_picture_knows_its_format_its_size_and_what_it_is_made_from() {
         let picture = layouter.picture(&store, term, Rendering::of(format)).unwrap();
         assert_eq!(picture.format(), format);
         assert_eq!(picture.dimensions(), dimensions(3, 5), "{format}");
-        // Pixels or segments, never both.
-        assert_eq!(picture.bitmap().is_some(), format != PictureFormat::Svg, "{format}");
-        assert_eq!(picture.segments().is_some(), format == PictureFormat::Svg, "{format}");
+        // Pixels, greys or segments, never two of them.
+        let greys = matches!(format, PictureFormat::Pgm | PictureFormat::PlainPgm);
+        let segments = format == PictureFormat::Svg;
+        assert_eq!(picture.bitmap().is_some(), !greys && !segments, "{format}");
+        assert_eq!(picture.greymap().is_some(), greys, "{format}");
+        assert_eq!(picture.frame().is_some(), greys, "{format}");
+        assert_eq!(picture.segments().is_some(), segments, "{format}");
     }
     let png = layouter.picture(&store, term, Rendering::of(PictureFormat::Png)).unwrap();
     assert_eq!(png.bitmap(), Some(&layouter.draw(&store, term, PixelLimit::DEFAULT).unwrap()));
@@ -190,6 +215,39 @@ fn a_bitmap_of_exactly_the_pixel_limit_is_made_and_one_pixel_more_is_refused() {
         assert_eq!(
             error.to_string(),
             "a bitmap of 3 × 5 pixels, 15 in all, was asked for, more than the limit of 14"
+        );
+        assert!(file.is_empty(), "nothing is written for a picture that is refused");
+    }
+}
+
+#[test]
+fn a_frame_of_exactly_the_pixel_limit_is_made_and_one_pixel_more_is_refused() {
+    let mut store = TermStore::new();
+    let term = k(&mut store);
+    let mut layouter = Layouter::new(Style::Standard);
+    let renderings: Vec<Rendering> = greymap_renderings(15).collect();
+    assert_eq!(renderings.len(), 3, "pgm, plain-pgm and png");
+    for rendering in renderings {
+        let picture = layouter.picture(&store, term, rendering).unwrap();
+        assert_eq!(picture.dimensions().pixel_count(), 15);
+        // At the original size every grey is black or white, and the
+        // lit pixels are those of the bitmap.
+        let greymap = picture.greymap().unwrap();
+        let bitmap = layouter.draw(&store, term, PixelLimit::DEFAULT).unwrap();
+        assert_eq!(greymap.lit_pixel_count(), bitmap.lit_pixel_count());
+        assert!(greymap.as_bytes().iter().all(|&grey| grey == 0 || grey == 255));
+    }
+    for rendering in greymap_renderings(14) {
+        let mut file = Vec::new();
+        let error = layouter.render(&store, term, rendering, &mut file).unwrap_err();
+        assert!(
+            matches!(error, Error::Frame(FrameError::TooManyPixels { frame, limit })
+                if frame == dimensions(3, 5) && limit == PixelLimit::pixels(14)),
+            "{error}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "a frame of 3 × 5 pixels, 15 in all, was asked for, more than the limit of 14"
         );
         assert!(file.is_empty(), "nothing is written for a picture that is refused");
     }
@@ -302,10 +360,11 @@ fn a_canvas_is_blank_and_as_large_as_the_widest_and_the_highest_diagram() {
         let canvas = layouter.canvas(&store, [wide, high], Rendering::of(format)).unwrap();
         assert_eq!(canvas.format(), format);
         assert_eq!(canvas.dimensions(), dimensions(11, 13), "{format}");
-        match (canvas.bitmap(), canvas.segments()) {
-            (Some(bitmap), None) => assert_eq!(bitmap.lit_pixel_count(), 0),
-            (None, Some(segments)) => assert!(segments.is_empty()),
-            other => panic!("pixels or segments, not {other:?}"),
+        match (canvas.bitmap(), canvas.greymap(), canvas.segments()) {
+            (Some(bitmap), None, None) => assert_eq!(bitmap.lit_pixel_count(), 0),
+            (None, Some(greymap), None) => assert_eq!(greymap.lit_pixel_count(), 0),
+            (None, None, Some(segments)) => assert!(segments.is_empty()),
+            other => panic!("pixels, greys or segments, not {other:?}"),
         }
         // The order of the terms does not matter, nor does a term twice.
         let again = layouter.canvas(&store, [high, wide, high], Rendering::of(format)).unwrap();
@@ -366,6 +425,16 @@ fn a_canvas_of_exactly_the_pixel_limit_is_made_and_one_pixel_more_is_refused() {
         assert!(
             matches!(error, Error::Bitmap(BitmapError::TooManyPixels { dimensions: asked, limit })
                 if asked == dimensions(11, 13) && limit == PixelLimit::pixels(142)),
+            "{error}"
+        );
+    }
+    // A frame is the canvas at the original size, and so bounded alike.
+    for rendering in greymap_renderings(142) {
+        assert!(layouter.canvas(&store, [wide], rendering).is_ok());
+        let error = layouter.canvas(&store, [wide, high], rendering).unwrap_err();
+        assert!(
+            matches!(error, Error::Frame(FrameError::TooManyPixels { frame, .. })
+                if frame == dimensions(11, 13)),
             "{error}"
         );
     }
@@ -488,7 +557,7 @@ fn a_term_that_does_not_fit_the_picture_is_refused_and_the_picture_stays_as_it_w
         let before = picture.clone();
         let error = layouter.redraw(&store, larger, &mut picture).unwrap_err();
         match format {
-            PictureFormat::Svg => assert!(
+            PictureFormat::Svg | PictureFormat::Pgm | PictureFormat::PlainPgm => assert!(
                 matches!(error, Error::Export(ExportError::DoesNotFit { picture, canvas })
                     if picture == dimensions(3, 5) && canvas == dimensions(3, 3)),
                 "{error}"
@@ -546,4 +615,54 @@ fn segments_are_redrawn_within_the_limit_the_picture_was_made_with() {
         layouter.canvas(&store, [two_segments, three_segments], svg_within(3)).unwrap();
     layouter.redraw(&store, three_segments, &mut picture).unwrap();
     assert_eq!(picture.segments().map(<[_]>::len), Some(3));
+}
+
+// Pictures drawn into a frame.
+
+#[test]
+fn a_framed_canvas_draws_every_term_at_the_scale_of_the_largest() {
+    let mut store = TermStore::new();
+    let small = k(&mut store); // 3 × 5
+    let large = church_numeral(&mut store, 2); // 11 × 9
+    let mut layouter = Layouter::new(Style::Standard);
+    let framing = Framing::Fit(dimensions(22, 22));
+    let rendering = Rendering::of(PictureFormat::Png).with_framing(framing).unwrap();
+    let mut canvas = layouter.canvas(&store, [small, large], rendering).unwrap();
+    // The canvas is 11 × 9; twice that is the largest whole scale that fits.
+    let frame = canvas.frame().unwrap();
+    assert_eq!(canvas.dimensions(), dimensions(22, 22));
+    assert_eq!(frame.horizontal, ScaleRatio::new(2, 1).unwrap());
+    assert_eq!(
+        frame.origin,
+        Position::new(crate::geometry::Column::new(0), crate::geometry::Row::new(2))
+    );
+    for term in [small, large, small] {
+        layouter.redraw(&store, term, &mut canvas).unwrap();
+        let alone =
+            layouter.draw_frame(&store, term, frame, Rounding::Visible, PixelLimit::DEFAULT);
+        assert_eq!(canvas.greymap(), Some(&alone.unwrap()));
+    }
+    // Drawn alone, the small term would be fitted larger.
+    let alone = layouter.picture(&store, small, rendering).unwrap();
+    assert_eq!(alone.frame().unwrap().horizontal, ScaleRatio::new(4, 1).unwrap());
+    // What is written is an eight-bit PNG of the greys.
+    let mut file = Vec::new();
+    canvas.write(&mut file).unwrap();
+    let mut expected = Vec::new();
+    png::write_greymap(canvas.greymap().unwrap(), &mut expected).unwrap();
+    assert_eq!(file, expected);
+}
+
+#[test]
+fn a_framed_rendering_refuses_what_its_format_cannot_hold() {
+    let mut store = TermStore::new();
+    let term = k(&mut store);
+    let mut layouter = Layouter::new(Style::Standard);
+    let empty = Framing::Fit(dimensions(0, 10));
+    let png = Rendering::of(PictureFormat::Png).with_framing(empty).unwrap();
+    let error = layouter.picture(&store, term, png).unwrap_err();
+    assert!(matches!(error, Error::Export(ExportError::EmptyImage { .. })), "{error}");
+    let pgm = Rendering::of(PictureFormat::Pgm).with_framing(empty).unwrap();
+    let picture = layouter.picture(&store, term, pgm).unwrap();
+    assert_eq!(written(&picture), b"P5\n0 10\n255\n");
 }

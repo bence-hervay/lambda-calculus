@@ -10,6 +10,7 @@ use crate::bitmap::Bitmap;
 use crate::error::Error;
 use crate::export::ExportError;
 use crate::geometry::{Dimensions, Position};
+use crate::greymap::Greymap;
 use crate::layout::Layouter;
 
 /// From a term to a picture in a format chosen while the program runs; see
@@ -64,6 +65,13 @@ impl Layouter {
                 let canvas = diagram.dimensions();
                 Ok(Picture::of_segments(canvas, diagram.into_segments(), export, limit))
             }
+            Rendering::Greymap { encoding, framing, rounding, limit } => {
+                let canvas = self.dimensions(store, term)?;
+                let frame = framing.frame(canvas)?;
+                encoding.check(frame.dimensions)?;
+                let greymap = self.draw_frame(store, term, frame, rounding, limit)?;
+                Ok(Picture::of_greymap(greymap, encoding, canvas, frame, rounding))
+            }
         }
     }
 
@@ -77,14 +85,21 @@ impl Layouter {
     /// worker has not met before and nothing for the diagrams themselves.
     /// Without terms it has no pixels.
     ///
+    /// A rendering drawn into a frame applies its framing to the canvas,
+    /// once: every term is then drawn into the same frame at one scale, the
+    /// one at which the largest of them fits, with the top left corner of
+    /// its picture where that of the canvas falls. So the frames of a
+    /// reduction neither zoom nor jump; the price is that the largest
+    /// picture must be known before the first is drawn.
+    ///
     /// # Errors
     ///
     /// Fails, before building anything, if one of the diagrams is larger
-    /// than a picture can be, or if the canvas is larger than the format
-    /// can hold or, for a rendering made from a bitmap, than its limit
-    /// allows; and fails if there is no memory for the canvas. A rendering
-    /// made from the segments has no limit on the canvas: its limit is on
-    /// the diagram that is shown.
+    /// than a picture can be, or if the canvas or its frame is larger than
+    /// the format can hold or, for a rendering made from a bitmap or drawn
+    /// into a frame, than its limit allows; and fails if there is no memory
+    /// for the canvas. A rendering made from the segments has no limit on
+    /// the canvas: its limit is on the diagram that is shown.
     pub fn canvas(
         &mut self,
         store: &TermStore,
@@ -103,22 +118,30 @@ impl Layouter {
             Rendering::Svg { export, limit } => {
                 Ok(Picture::of_segments(canvas, Vec::new(), export, limit))
             }
+            Rendering::Greymap { encoding, framing, rounding, limit } => {
+                let frame = framing.frame(canvas)?;
+                encoding.check(frame.dimensions)?;
+                let greymap = Greymap::new(frame.dimensions, limit)?;
+                Ok(Picture::of_greymap(greymap, encoding, canvas, frame, rounding))
+            }
         }
     }
 
     /// Shows the diagram of `term` on `picture` in place of whatever it
-    /// showed: in its top left corner, on a blank background.
+    /// showed: in its top left corner, on a blank background. A picture
+    /// drawn into a frame shows it in the same frame, at the same scale.
     ///
     /// The picture keeps its size, its format and its memory, so drawing
     /// one frame after another on a [`canvas`](Self::canvas) allocates
-    /// nothing for a picture made from a bitmap.
+    /// nothing for a picture made from a bitmap or drawn into a frame.
     ///
     /// # Errors
     ///
     /// Fails, with the picture as it was, if the diagram is larger than a
-    /// picture can be or does not lie wholly inside `picture`, or, for a
-    /// picture made from the segments, if it has more segments than the
-    /// limit the picture was made with or than there is memory for.
+    /// picture can be or does not lie wholly inside the canvas of
+    /// `picture`, or, for a picture made from the segments, if it has more
+    /// segments than the limit the picture was made with or than there is
+    /// memory for.
     pub fn redraw(
         &mut self,
         store: &TermStore,
@@ -139,6 +162,13 @@ impl Layouter {
                 }
                 *segments = self.layout(store, term, *limit)?.into_segments();
                 Ok(())
+            }
+            Content::Greymap { greymap, canvas, frame, rounding, .. } => {
+                if !canvas.contains_picture(Position::ORIGIN, dimensions) {
+                    let refusal = ExportError::DoesNotFit { picture: dimensions, canvas: *canvas };
+                    return Err(refusal.into());
+                }
+                self.redraw_frame(store, term, *frame, *rounding, greymap)
             }
         }
     }

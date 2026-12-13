@@ -2,8 +2,9 @@
 
 use crate::bitmap::PixelLimit;
 use crate::export::png::Compression;
-use crate::export::{BitmapEncoding, ExportOptions, PictureFormat, Polarity};
-use crate::geometry::Scale;
+use crate::export::{BitmapEncoding, ExportOptions, GreymapEncoding, PictureFormat, Polarity};
+use crate::frame::{Framing, Rounding};
+use crate::geometry::{Scale, ScaleRatio};
 use crate::layout::SegmentLimit;
 
 /// How the picture of a term is made and written: a [`PictureFormat`]
@@ -12,8 +13,15 @@ use crate::layout::SegmentLimit;
 /// The formats differ in what they can be told. A portable bitmap has
 /// colours and a scale, PNG a compression besides, the forms made of
 /// characters neither; a picture made from a bitmap is bounded in pixels
-/// and one made from the segments in segments. A rendering holds what its
-/// format takes and nothing else, so nothing in it is ever ignored.
+/// and one made from the segments in segments. A picture drawn into a
+/// [frame](mod@crate::frame) has a framing and a rounding instead of a
+/// scale. A rendering holds what its format takes and nothing else, so
+/// nothing in it is ever ignored.
+///
+/// The portable greymaps are always drawn into a frame, at the original
+/// size unless a framing or a scale says otherwise, so that every pixel is
+/// 0 or 255. PNG is drawn as a bitmap until it is given a framing, and
+/// then as a greymap with eight bits a pixel.
 ///
 /// [`of`](Self::of) starts from the defaults of a format. The `with_…`
 /// methods replace one setting each, and answer `None` when the format has
@@ -50,6 +58,18 @@ pub enum Rendering {
         /// The largest diagram that is laid out.
         limit: SegmentLimit,
     },
+    /// The term is drawn into a frame, and the greymap is written in one
+    /// of the formats that hold greys.
+    Greymap {
+        /// The format and its options.
+        encoding: GreymapEncoding,
+        /// The frame and where the picture goes in it.
+        framing: Framing,
+        /// How an exact coverage becomes a grey.
+        rounding: Rounding,
+        /// The largest frame that is drawn.
+        limit: PixelLimit,
+    },
 }
 
 impl Rendering {
@@ -57,9 +77,15 @@ impl Rendering {
     /// its limit.
     #[must_use]
     pub const fn of(format: PictureFormat) -> Self {
-        match BitmapEncoding::of(format) {
-            Some(encoding) => Self::Bitmap { encoding, limit: PixelLimit::DEFAULT },
-            None => Self::Svg {
+        match (BitmapEncoding::of(format), GreymapEncoding::of(format)) {
+            (Some(encoding), _) => Self::Bitmap { encoding, limit: PixelLimit::DEFAULT },
+            (None, Some(encoding)) => Self::Greymap {
+                encoding,
+                framing: Framing::Scaled(ScaleRatio::ONE),
+                rounding: Rounding::Visible,
+                limit: PixelLimit::DEFAULT,
+            },
+            (None, None) => Self::Svg {
                 export: ExportOptions { polarity: Polarity::LightOnDark, scale: Scale::ONE },
                 limit: SegmentLimit::DEFAULT,
             },
@@ -72,6 +98,7 @@ impl Rendering {
         match self {
             Self::Bitmap { encoding, .. } => encoding.format(),
             Self::Svg { .. } => PictureFormat::Svg,
+            Self::Greymap { encoding, .. } => encoding.format(),
         }
     }
 
@@ -79,15 +106,70 @@ impl Rendering {
     /// `None` if the format has no colours.
     #[must_use]
     pub fn with_polarity(self, polarity: Polarity) -> Option<Self> {
-        self.with_export(|export| ExportOptions { polarity, ..export })
+        match self {
+            Self::Greymap { encoding, framing, rounding, limit } => Some(Self::Greymap {
+                encoding: encoding.with_polarity(polarity),
+                framing,
+                rounding,
+                limit,
+            }),
+            Self::Bitmap { .. } | Self::Svg { .. } => {
+                self.with_export(|export| ExportOptions { polarity, ..export })
+            }
+        }
     }
 
     /// The same rendering with the picture enlarged `scale` times, or
     /// `None` if the format cannot enlarge a picture. For SVG the scale is
-    /// the nominal size of the image.
+    /// the nominal size of the image; for a greymap it replaces the
+    /// framing with that whole scale.
     #[must_use]
     pub fn with_scale(self, scale: Scale) -> Option<Self> {
-        self.with_export(|export| ExportOptions { scale, ..export })
+        match self {
+            Self::Greymap { encoding, rounding, limit, .. } => Some(Self::Greymap {
+                encoding,
+                framing: Framing::Scaled(ScaleRatio::whole(scale)),
+                rounding,
+                limit,
+            }),
+            Self::Bitmap { .. } | Self::Svg { .. } => {
+                self.with_export(|export| ExportOptions { scale, ..export })
+            }
+        }
+    }
+
+    /// The same rendering drawn into the frame `framing` asks for, or
+    /// `None` if the format holds no greys. A PNG image becomes one with
+    /// eight bits a pixel, with the colours, compression and limit it had;
+    /// the scale it had, a framing of its own, is replaced.
+    #[must_use]
+    pub const fn with_framing(self, framing: Framing) -> Option<Self> {
+        match self {
+            Self::Greymap { encoding, rounding, limit, .. } => {
+                Some(Self::Greymap { encoding, framing, rounding, limit })
+            }
+            Self::Bitmap { encoding: BitmapEncoding::Png { export, compression }, limit } => {
+                Some(Self::Greymap {
+                    encoding: GreymapEncoding::Png { polarity: export.polarity, compression },
+                    framing,
+                    rounding: Rounding::Visible,
+                    limit,
+                })
+            }
+            Self::Bitmap { .. } | Self::Svg { .. } => None,
+        }
+    }
+
+    /// The same rendering with its greys rounded as `rounding` says, or
+    /// `None` if it is not drawn into a frame.
+    #[must_use]
+    pub const fn with_rounding(self, rounding: Rounding) -> Option<Self> {
+        match self {
+            Self::Greymap { encoding, framing, limit, .. } => {
+                Some(Self::Greymap { encoding, framing, rounding, limit })
+            }
+            Self::Bitmap { .. } | Self::Svg { .. } => None,
+        }
     }
 
     /// The same rendering compressed as `compression` says, or `None` if
@@ -99,16 +181,23 @@ impl Rendering {
                 let encoding = encoding.with_compression(compression)?;
                 Some(Self::Bitmap { encoding, limit })
             }
+            Self::Greymap { encoding, framing, rounding, limit } => {
+                let encoding = encoding.with_compression(compression)?;
+                Some(Self::Greymap { encoding, framing, rounding, limit })
+            }
             Self::Svg { .. } => None,
         }
     }
 
-    /// The same rendering with a bitmap of at most `limit` pixels, or
-    /// `None` if the picture is not made from a bitmap.
+    /// The same rendering with a bitmap or a frame of at most `limit`
+    /// pixels, or `None` if the picture is made from the segments.
     #[must_use]
     pub const fn with_pixel_limit(self, limit: PixelLimit) -> Option<Self> {
         match self {
             Self::Bitmap { encoding, .. } => Some(Self::Bitmap { encoding, limit }),
+            Self::Greymap { encoding, framing, rounding, .. } => {
+                Some(Self::Greymap { encoding, framing, rounding, limit })
+            }
             Self::Svg { .. } => None,
         }
     }
@@ -119,7 +208,7 @@ impl Rendering {
     pub const fn with_segment_limit(self, limit: SegmentLimit) -> Option<Self> {
         match self {
             Self::Svg { export, .. } => Some(Self::Svg { export, limit }),
-            Self::Bitmap { .. } => None,
+            Self::Bitmap { .. } | Self::Greymap { .. } => None,
         }
     }
 
@@ -132,6 +221,7 @@ impl Rendering {
                 Some(Self::Bitmap { encoding, limit })
             }
             Self::Svg { export, limit } => Some(Self::Svg { export: change(export), limit }),
+            Self::Greymap { .. } => None,
         }
     }
 }
@@ -172,6 +262,13 @@ mod tests {
                     assert_eq!(export, ExportOptions::default());
                     assert_eq!(limit, SegmentLimit::DEFAULT);
                 }
+                Rendering::Greymap { encoding, framing, rounding, limit } => {
+                    assert_eq!(Some(encoding), GreymapEncoding::of(format));
+                    assert!(matches!(format, PictureFormat::Pgm | PictureFormat::PlainPgm));
+                    assert_eq!(framing, Framing::Scaled(ScaleRatio::ONE));
+                    assert_eq!(rounding, Rounding::Visible);
+                    assert_eq!(limit, PixelLimit::DEFAULT);
+                }
             }
         }
     }
@@ -179,7 +276,7 @@ mod tests {
     #[test]
     fn each_setting_applies_to_the_formats_that_have_it_and_to_no_others() {
         let scale = Scale::new(4).unwrap();
-        let coloured = ["pbm", "plain-pbm", "bmp", "png", "svg"];
+        let coloured = ["pbm", "plain-pbm", "pgm", "plain-pgm", "bmp", "png", "svg"];
         assert_eq!(
             takers(|rendering| rendering.with_polarity(Polarity::DarkOnLight).is_some()),
             coloured
@@ -191,12 +288,53 @@ mod tests {
         );
         assert_eq!(
             takers(|rendering| rendering.with_pixel_limit(PixelLimit::UNLIMITED).is_some()),
-            ["pbm", "plain-pbm", "bmp", "png", "blocks", "ascii"]
+            ["pbm", "plain-pbm", "pgm", "plain-pgm", "bmp", "png", "blocks", "ascii"]
         );
         assert_eq!(
             takers(|rendering| rendering.with_segment_limit(SegmentLimit::UNLIMITED).is_some()),
             ["svg"]
         );
+        let framing = Framing::Fit(crate::testing::dimensions(1920, 1080));
+        assert_eq!(
+            takers(|rendering| rendering.with_framing(framing).is_some()),
+            ["pgm", "plain-pgm", "png"]
+        );
+        // PNG is a bitmap until it is framed.
+        assert_eq!(
+            takers(|rendering| rendering.with_rounding(Rounding::Nearest).is_some()),
+            ["pgm", "plain-pgm"]
+        );
+    }
+
+    #[test]
+    fn a_framed_png_is_a_greymap_with_what_it_was_told() {
+        let framing = Framing::Stretch(crate::testing::dimensions(640, 360));
+        let png = Rendering::of(PictureFormat::Png)
+            .with_polarity(Polarity::DarkOnLight)
+            .and_then(|rendering| rendering.with_scale(Scale::new(3).unwrap()))
+            .and_then(|rendering| rendering.with_compression(Compression::Fast))
+            .and_then(|rendering| rendering.with_pixel_limit(PixelLimit::pixels(500_000)))
+            .and_then(|rendering| rendering.with_framing(framing))
+            .and_then(|rendering| rendering.with_rounding(Rounding::Nearest))
+            .unwrap();
+        assert_eq!(
+            png,
+            Rendering::Greymap {
+                encoding: GreymapEncoding::Png {
+                    polarity: Polarity::DarkOnLight,
+                    compression: Compression::Fast
+                },
+                framing,
+                rounding: Rounding::Nearest,
+                limit: PixelLimit::pixels(500_000),
+            }
+        );
+        // A scale given afterwards replaces the framing, and the reverse.
+        let scaled = png.with_scale(Scale::new(2).unwrap()).unwrap();
+        let Rendering::Greymap { framing: replaced, .. } = scaled else { panic!("{scaled:?}") };
+        assert_eq!(replaced, Framing::Scaled(ScaleRatio::new(2, 1).unwrap()));
+        assert_eq!(scaled.with_framing(framing), Some(png));
+        assert_eq!(png.format(), PictureFormat::Png);
     }
 
     #[test]
@@ -229,7 +367,8 @@ mod tests {
 
     #[test]
     fn a_rendering_is_a_few_words() {
-        // It is passed by value on every call.
-        assert!(size_of::<Rendering>() <= 24, "{}", size_of::<Rendering>());
+        // It is passed by value on every call. The framing of a greymap
+        // holds a ratio of two 64-bit numbers.
+        assert!(size_of::<Rendering>() <= 48, "{}", size_of::<Rendering>());
     }
 }
