@@ -241,6 +241,10 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `accumulator_top 2k x (x of 2k bits)` | power(k) | 1 to 16 | 42k + 59 | 99k + 139 | 11k + 11 | 0 |
 | `accumulator_top 2k x (x of 2k bits)` | alternating(k) | 1 to 16 | 42k + 59 | 99k + 139 | 11k + 11 | 0 |
 | `accumulator_tabled_rows m v (64k rows of 4, 64 magnitudes a column)` | ones(k) | 1 to 8 | 54921k + 84233 | 119715k + 176819 | 6665k + 20853 | 0 |
+| `accumulator_digit_rows m v (64k rows of 4, twelve-bit weights)` | ones(k) | 1 to 8 | 94767k + 33858 | 204690k + 70996 | 13444k + 8397 | - |
+| `map (accumulator_digit_rows m) (k vectors, m of 64 rows of 4)` | ones(k) | 1 to 12 | 103002k + 25635 | 222747k + 52972 | 17046k + 4798 | - |
+| `accumulator_digit_rows m v (16 rows of 4, activations of 2k bits)` | ones(k) | 8 to 32 | 3544k + 23311 | 7574k + 49504 | 792k + 4006 | 0 |
+| `accumulator_digit_rows m v (16 rows of 4, activations of 2k bits)` | alternating(k) | 8 to 32 | 3594k + 22030 | 7674k + 46837 | 780k + 3855 | 0 |
 | `fixed_multiply_rounded 2k -x x (2k bits)` | ones(k) | 2 to 12 | 68k + 100 | 158k + 227 | 16k + 21 | 0 |
 | `fixed_multiply_rounded k -x x` | power(k) | 2 to 24 | 15k + 65 | 38k + 145 | 4k + 13 | 0 |
 | `fixed_multiply_floored 2k -x x (2k bits)` | ones(k) | 2 to 12 | 68k + 92 | 158k + 210 | 16k + 20 | 0 |

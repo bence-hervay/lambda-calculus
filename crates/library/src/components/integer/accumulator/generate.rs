@@ -414,6 +414,7 @@ pub fn definitions() -> String {
     weights(&mut text);
     text.push_str(ROWS);
     text.push_str(PRODUCTS);
+    super::digits::digit_rows(&mut text);
     text
 }
 

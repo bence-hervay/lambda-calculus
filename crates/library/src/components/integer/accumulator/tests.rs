@@ -194,6 +194,15 @@ proptest! {
     }
 
     #[test]
+    fn digit_rows_are_the_product_of_integers_on_every_path((m, v) in product_case()) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let rows = components.integer.accumulator.digit_rows();
+        let store = library.store_mut();
+        let applied = rows.apply_to(m, store).apply_to(v, store);
+        agrees(&mut library, &applied)?;
+    }
+
+    #[test]
     fn a_dot_product_is_the_sum_of_the_products_of_its_entries(
         u in prop::collection::vec(-70_000_i64..70_000, 0..6),
         v in prop::collection::vec(-70_000_i64..70_000, 0..6),
@@ -365,6 +374,30 @@ fn tabled_rows_share_entries_across_rows_for_every_magnitude_and_sign() {
 }
 
 #[test]
+fn digit_rows_read_every_magnitude_up_to_two_digits_and_past_them() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let rows = components.integer.accumulator.digit_rows();
+    // Every magnitude from 0 to 2,100 once, past 2,080, the largest of two
+    // digits, with both signs by turns, and every digit of either sign in
+    // the last column; against activations of both signs, zero and one.
+    let matrix: Vec<Vec<Integer>> = (0..701_i64)
+        .map(|row| {
+            let sign = if row % 2 == 0 { 1 } else { -1 };
+            vec![
+                Integer::from(sign * row),
+                Integer::from(-sign * (700 + row)),
+                Integer::from(if row % 4 < 2 { 1400 + row } else { -1400 - row }),
+                Integer::from(row % 65 - 32),
+            ]
+        })
+        .collect();
+    let vector: Vec<Integer> = [1_234_i64, -2_047, 0, 1].map(Integer::from).to_vec();
+    let store = library.store_mut();
+    let applied = rows.apply_to(matrix, store).apply_to(vector, store);
+    assert_agrees(&mut library, &applied);
+}
+
+#[test]
 fn a_dot_product_is_as_long_as_the_shorter_vector() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let dot = components.integer.accumulator.dot();
@@ -428,12 +461,12 @@ fn the_generated_text_is_as_large_as_it_was() {
 }
 
 /// How many definitions the generated text has, the internal ones included.
-const DEFINITIONS: usize = 181;
+const DEFINITIONS: usize = 201;
 /// How long the generated text is, in bytes.
-const TEXT_BYTES: usize = 49_945;
+const TEXT_BYTES: usize = 64_962;
 /// The size on the graph of every component, in the order of the listing.
-const GRAPH_NODES: [usize; 14] =
-    [105, 13, 354, 354, 569, 10, 9, 879, 3850, 691, 813, 153, 483, 1098];
+const GRAPH_NODES: [usize; 15] =
+    [105, 13, 354, 354, 569, 10, 9, 879, 3850, 691, 813, 153, 483, 1098, 2251];
 
 #[test]
 fn an_accumulator_is_its_integer() {

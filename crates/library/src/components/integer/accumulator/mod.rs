@@ -79,6 +79,36 @@
 //! entries a column uses, so it pays where a column holds each magnitude
 //! several times over; and the tables live as long as the product.
 //!
+//! [`digit_rows`](Accumulators::digit_rows) computes it for wide weights:
+//! a weight's magnitude is read as two signed digits of six bits, from −32
+//! to 32 each, and every activation keeps a table of its multiples by the
+//! magnitudes 0 to 32, once prepared for adding and once for subtracting,
+//! each entry built when a row first asks for it. A weight is then at most
+//! two additions of entries, one into an accumulator of units and one into
+//! one of sixty-fours, found by three choices each; a weight of 2,081 or
+//! more is read by its digits instead. Which of the three suits a matrix,
+//! measured with the rows compiled once and the vector prepared once for
+//! all of them, on rows drawn and quantised as a released model's are:
+//!
+//! * weights of twelve bits: [`digit_rows`](Accumulators::digit_rows), from
+//!   a fifth cheaper than [`rows`](Accumulators::rows) at 192 rows to over
+//!   a third at tens of thousands;
+//! * weights of nine bits, at a few hundred to a few thousand rows:
+//!   [`digit_rows`](Accumulators::digit_rows), an eighth to a sixth
+//!   cheaper, but [`rows`](Accumulators::rows) at 192 rows and below, where
+//!   a column's table is used too few times to pay for itself;
+//! * weights of nine bits at tens of thousands of rows, as in a
+//!   classifier: [`tabled_rows`](Accumulators::tabled_rows), whose single
+//!   addition a weight then costs less than two;
+//! * fewer than eight rows, or memory that is short:
+//!   [`rows`](Accumulators::rows), which keeps no tables: at 576 rows the
+//!   tables of digits keep about three times the survivors of rows, the
+//!   tables of magnitudes eight times.
+//!
+//! Compiled again for every vector, the tables of digits gain less, about a
+//! sixth on twelve-bit weights at 576 rows, since reading the digits costs
+//! more than compiling a row.
+//!
 //! # Products of computed numbers
 //!
 //! A product of two numbers that are both computed, as in attention, has
@@ -133,6 +163,7 @@
 //!   accumulator for sixteens in every row whether a weight needs it or
 //!   not: work at every row for what few rows use.
 
+mod digits;
 mod generate;
 mod laws;
 #[cfg(test)]
@@ -175,6 +206,7 @@ pub struct Accumulators {
     drop_digits: TermId,
     top: TermId,
     tabled_rows: TermId,
+    digit_rows: TermId,
 }
 
 /// The type of [`Accumulators::rows`]: a matrix of integers, then a
@@ -194,7 +226,7 @@ fn product(matrix: &[Vec<Integer>], vector: &[Integer]) -> Vec<Integer> {
 
 impl Accumulators {
     /// The names of the components, in the order of their definitions.
-    pub const NAMES: [&'static str; 14] = [
+    pub const NAMES: [&'static str; 15] = [
         "accumulator_value",
         "accumulator_zero",
         "accumulator_add",
@@ -209,6 +241,7 @@ impl Accumulators {
         "accumulator_drop_digits",
         "accumulator_top",
         "accumulator_tabled_rows",
+        "accumulator_digit_rows",
     ];
 
     /// Zero, as the end that stands for zeros.
@@ -300,6 +333,20 @@ impl Accumulators {
     pub fn tabled_rows(&self) -> Specified<Rows> {
         Specified::new(
             Typed::assume(self.tabled_rows),
+            binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
+        )
+    }
+
+    /// The product of a matrix with a vector, as [`rows`](Self::rows)
+    /// computes it, for wide weights: a weight's magnitude is two signed
+    /// digits of six bits, and every activation keeps a table of its
+    /// multiples by the magnitudes 0 to 32, each entry built when a row
+    /// first asks for it, so that a weight below 2,081 is at most two
+    /// additions of entries. The tables are kept for the whole product.
+    #[must_use]
+    pub fn digit_rows(&self) -> Specified<Rows> {
+        Specified::new(
+            Typed::assume(self.digit_rows),
             binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
         )
     }
@@ -487,6 +534,7 @@ impl ComponentGroup for Accumulators {
             drop_digits,
             top,
             tabled_rows,
+            digit_rows,
         ] = bind_definitions(library, &Self::definitions(), Self::NAMES)?;
         Ok(Self {
             zero,
@@ -503,6 +551,7 @@ impl ComponentGroup for Accumulators {
             drop_digits,
             top,
             tabled_rows,
+            digit_rows,
         })
     }
 
@@ -556,6 +605,7 @@ impl ComponentGroup for Accumulators {
             ),
             listed(Self::NAMES[12], <Top>::signature(), self.top),
             listed(Self::NAMES[13], <Rows>::signature(), self.tabled_rows),
+            listed(Self::NAMES[14], <Rows>::signature(), self.digit_rows),
         ]
     }
 
@@ -631,6 +681,7 @@ impl ComponentGroup for Accumulators {
             Self::NAMES[13],
             Checkable::check_with(&self.tabled_rows(), library, fuel, options),
         )?;
+        record(Self::NAMES[14], Checkable::check_with(&self.digit_rows(), library, fuel, options))?;
         Ok(checked)
     }
 

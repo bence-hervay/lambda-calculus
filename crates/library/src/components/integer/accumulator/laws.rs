@@ -175,6 +175,9 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
     let rows = accumulators.rows();
     let tabled_rows = accumulators.tabled_rows();
     let tabled_rows_once = tabled_rows.clone();
+    let digit_rows = accumulators.digit_rows();
+    let digit_rows_kept = digit_rows.clone();
+    let digit_rows_digits = digit_rows.clone();
     let dot = accumulators.dot();
     let dot_weighted = dot.clone();
     let value = accumulators.value();
@@ -396,6 +399,57 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             // 37 500 on the machine without it.
             Shape::Bounded { degree: 1, leading: 24_300..=40_500 },
         ),
+        // Rows by tables of digits whose columns repeat every 64 rows: the
+        // tables are built in the first block, and every further block costs
+        // what the first did past them, the compiling of its rows included.
+        law(
+            "accumulator_digit_rows m v (64k rows of 4, twelve-bit weights)",
+            Workload::new(move |library, input| {
+                let (matrix, vector) = digit_rows_case(64 * input.size, 11);
+                let store = library.store_mut();
+                digit_rows.apply_to(matrix, store).apply_to(vector, store).term().term()
+            }),
+            &[Pattern::Ones],
+            1..=8,
+            polynomial(1, 71_100, 118_400),
+        ),
+        // The rows compiled once and applied to k vectors, as a session
+        // keeps them: every vector builds its tables and adds its entries.
+        law(
+            "map (accumulator_digit_rows m) (k vectors, m of 64 rows of 4)",
+            Workload::new(move |library, input| {
+                let (matrix, vector) = digit_rows_case(64, 11);
+                let copies = usize::try_from(input.size).expect("a law's size fits a usize");
+                let map = library.lookup("map").expect("the standard library has map");
+                let store = library.store_mut();
+                let kept = digit_rows_kept.apply_to(matrix, store).term().term();
+                let vectors = Specified::<List<List<Signed>>>::value(vec![vector; copies], store)
+                    .term()
+                    .term();
+                let mapped = store.app(map, kept);
+                store.app(mapped, vectors)
+            }),
+            &[Pattern::Ones],
+            1..=12,
+            polynomial(1, 77_300, 128_700),
+        ),
+        // The digits of the activations: an entry is a multiple of its
+        // activation, and adding it walks its digits. From sixteen bits on,
+        // where every entry is longer than the digits of its multiple.
+        law(
+            "accumulator_digit_rows m v (16 rows of 4, activations of 2k bits)",
+            Workload::new(move |library, input| {
+                let (matrix, _) = digit_rows_case(16, 11);
+                let activation = in_pairs(input);
+                let vector =
+                    vec![activation.clone(), -activation.clone(), activation.clone(), -activation];
+                let store = library.store_mut();
+                digit_rows_digits.apply_to(matrix, store).apply_to(vector, store).term().term()
+            }),
+            &[Pattern::Ones, Pattern::Alternating],
+            8..=32,
+            polynomial(1, 2_660, 4_430),
+        ),
         // Attention's scores: k keys of 64 entries against a query, both
         // drawn as stories260K's are. Every key is a dot product with the
         // query, prepared once, which the band absorbs at the small sizes.
@@ -515,6 +569,28 @@ fn tabled(rows: u64, distinct: u64) -> (Vec<Vec<Integer>>, Vec<Integer>) {
                 .map(|column| {
                     let value = i64::try_from(magnitude((index + column * 5) % distinct))
                         .expect("a magnitude below 256");
+                    Integer::from(if (index + column) % 3 == 0 { -value } else { value })
+                })
+                .collect()
+        })
+        .collect();
+    let vector = [1_234_i64, -2_047, 777, -1_500].map(Integer::from).to_vec();
+    (matrix, vector)
+}
+
+/// A matrix of `rows` rows of four columns, whose columns repeat every 64
+/// rows, of magnitudes up to `bits` bits spread over all of them, a third
+/// negative, so that their digits take every sign and the largest and
+/// smallest values; and four activations of eleven bits, two negative.
+fn digit_rows_case(rows: u64, bits: u32) -> (Vec<Vec<Integer>>, Vec<Integer>) {
+    let largest = (1_u64 << bits) - 1;
+    let matrix = (0..rows)
+        .map(|row| {
+            let index = row % 64;
+            (0..4_u64)
+                .map(|column| {
+                    let magnitude = (index * 64 + column * 517) * 997 % (largest + 1);
+                    let value = i64::try_from(magnitude).expect("a magnitude of a few bits");
                     Integer::from(if (index + column) % 3 == 0 { -value } else { value })
                 })
                 .collect()
