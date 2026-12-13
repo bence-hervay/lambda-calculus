@@ -117,6 +117,14 @@ with `1` on the lines and `0` on the background. The size of a diagram is
 worked out on the stored graph before anything is drawn (`--extent`), and
 checked against `--pixel-limit`, or `--segment-limit` for SVG.
 
+A diagram too large to look at is drawn reduced: `--frame 1920x1080` fits it
+into a frame of that size, in greys, as a PNG or a PGM file (`pgm`, raw, and
+`plain-pgm`). A pixel of the frame is as light as the share of it that lines
+cover, worked out exactly from the segments, never by sampling. `--stretch`
+gives up the proportions to fill the frame, `--ratio 1/8` states the scale
+instead of the frame, and `--rounding` says how a share becomes one of 256
+greys: `visible`, the default, never lets a line vanish, and `nearest` rounds.
+
 `frames` draws a reduction, one picture per step, numbered, optionally all on
 one canvas so that they line up as an animation. It uses the stepper in normal
 order unless told otherwise, so two frames in a row differ by one redex:
@@ -130,6 +138,28 @@ beta steps  6
 outcome     finished
 width       35
 height      21
+```
+
+A long run is not drawn step by step. `--frames K` draws K frames spread
+evenly over the run, the first and the last among them (the run is made twice,
+once to count its beta-steps, unless `--total` states them), `--at 10,20,500`
+draws the frames after the beta-steps listed, and `--every N` one after every
+N beta-steps. With the machine, `--shared-form` draws the state with its
+sharing, a term that reduces to the term the state stands for and can be far
+smaller, built under `--node-limit`. With `--frame` and `--same-size` one scale
+holds for the whole run, so the frames neither zoom nor jump:
+
+```console
+$ lambda frames --directory frames --frame 640x360 --same-size --frames 5 \
+    --engine machine --shared-form --fuel unlimited '(λt. t t t t) (λf x. f (f x))'
+directory   frames
+format      png
+frames      5
+beta steps  65576
+outcome     finished
+width       640
+height      360
+scale       640/262147
 ```
 
 ### Measure
