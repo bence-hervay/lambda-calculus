@@ -5,9 +5,11 @@
 //! cargo run --release -p lambda-diagram --example throughput -- layout drawing
 //! ```
 //!
-//! The report has three sections, `layout`, `drawing` and `files`; naming
-//! some of them on the command line prints only those. The last takes a
-//! few minutes, most of them spent compressing.
+//! The report has four sections, `layout`, `drawing`, `files` and
+//! `frames`; naming some of them on the command line prints only those.
+//! `files` takes a few minutes, most of them spent compressing. `frames`
+//! draws every term into a frame of 1920 × 1080 at a reduced scale, among
+//! them the shared form of a long reduction, a term of a million nodes.
 //!
 //! Every time is taken on one core and reported twice: the best of
 //! [`RUNS`] runs, which is what the code can do, and the median, which
@@ -24,7 +26,9 @@
 //! * a doubled term is a complete binary tree stored as a chain of shared
 //!   nodes: the smallest graph for the largest diagram;
 //! * a scrambled term has no sharing to speak of and no regular shape, so
-//!   every node is a separate entry in the table of what was measured.
+//!   every node is a separate entry in the table of what was measured;
+//! * the shared form of a reduction paused while the machine reads back a
+//!   large normal form is what a frame of a timelapse is drawn from.
 //!
 //! All of them live in one store of several million nodes, so the small
 //! ones also show what a small term costs on top of a large store.
@@ -36,12 +40,14 @@ use std::time::{Duration, Instant};
 
 use lambda_diagram::export::{bmp, pbm, png};
 use lambda_diagram::{
-    Bitmap, DrawOptions, ExportOptions, LayoutOptions, Layouter, PixelLimit, Scale, Segment,
-    SegmentLimit, Style, draw_with, layout_with,
+    Bitmap, Dimensions, DrawOptions, ExportOptions, Framing, Greymap, Height, LayoutOptions,
+    Layouter, PixelLimit, Rounding, Scale, Segment, SegmentLimit, Style, Width, draw_with,
+    layout_with,
 };
+use lambda_reduce::{Fuel, Machine, MachineOptions, Outcome, ReadBackLimit};
 use lambda_term::analysis::measure;
 use lambda_term::testing::{church_numeral, doubled, tower};
-use lambda_term::{Index, TermId, TermStore};
+use lambda_term::{Index, NodeLimit, TermId, TermStore};
 
 /// How often each measurement is repeated.
 const RUNS: usize = 7;
@@ -85,6 +91,30 @@ fn scrambled(store: &mut TermStore, nodes: u32) -> TermId {
     let head = terms.next().expect("at least one node");
     let joined = store.app_many(head, terms);
     store.abs_many(store.free_depth(joined).get(), joined)
+}
+
+/// The size of the frames of the `frames` section: a screen.
+const FRAME: Dimensions = Dimensions::new(Width::new(1920), Height::new(1080));
+
+/// The shared form of `20 2`, Church twenty applied to Church two, paused
+/// at the first multiple of 2^14 beta-steps at which it has at least
+/// `nodes` nodes as a tree: the machine is then reading back the normal
+/// form, `2^20`, and the term is a numeral half built around thunks.
+fn shared_form_of_a_long_reduction(store: &mut TermStore, nodes: u64) -> (TermId, u64) {
+    let two = church_numeral(store, 2);
+    let twenty = church_numeral(store, 20);
+    let power = store.app(twenty, two);
+    let mut machine = Machine::new(store, power, MachineOptions::default()).expect("a machine");
+    loop {
+        let outcome = machine
+            .run(store, Fuel::steps(1 << 14), ReadBackLimit::UNLIMITED)
+            .expect("the machine runs");
+        assert!(matches!(outcome, Outcome::OutOfFuel(())), "finished before {nodes} nodes");
+        let form = machine.shared_form(store, NodeLimit::UNLIMITED).expect("a shared form");
+        if measure(store, form.term()).tree_nodes >= nodes {
+            return (form.term(), machine.metrics().beta_steps);
+        }
+    }
 }
 
 /// How long something took: the best and the median of [`RUNS`] runs.
@@ -347,6 +377,66 @@ fn export_section(bitmaps: &[(&str, Bitmap)]) {
     }
 }
 
+fn frames_section(store: &TermStore, workloads: &[(&str, TermId)]) {
+    println!(
+        "\nframes of {FRAME} (standard style, fitted): milliseconds best / median of {RUNS}, \
+         segments and pixels of the frame per second at best\n"
+    );
+    println!(
+        "{:34} {:>9} {:>9} {:>20} {:>9} {:>17} {:>9} {:>9} {:>17} {:>9} {:>9}",
+        "term",
+        "tree",
+        "segments",
+        "picture",
+        "steps",
+        "one shot",
+        "seg/s",
+        "px/s",
+        "redraw",
+        "seg/s",
+        "px/s",
+    );
+    let pixels = FRAME.pixel_count();
+    for &(name, term) in workloads {
+        let tree_nodes = measure(store, term).tree_nodes;
+        let mut layouter = Layouter::new(Style::Standard);
+        let extent = layouter.extent(store, term);
+        let Ok(frame) = layouter.frame_for(store, term, Framing::Fit(FRAME)) else {
+            println!("{name:34} {tree_nodes:>9} {:>9} (no picture)", extent.segments);
+            continue;
+        };
+        // From the term, with nothing known about it.
+        let (one_shot, _) = timed(|| {
+            let mut fresh = Layouter::new(Style::Standard);
+            let frame = fresh.frame_for(store, term, Framing::Fit(FRAME)).expect("a picture");
+            fresh.draw_frame(store, term, frame, Rounding::Visible, PIXELS).expect("a frame")
+        });
+        // A worker that knows the term, into a greymap that exists: what a
+        // frame of an animation costs.
+        let mut greymap = Greymap::new(FRAME, PIXELS).expect("a frame");
+        let before = layouter.metrics().frame_steps;
+        layouter.redraw_frame(store, term, frame, Rounding::Visible, &mut greymap).expect("drawn");
+        let steps = layouter.metrics().frame_steps - before;
+        let (redraw, ()) = timed(|| {
+            layouter
+                .redraw_frame(store, term, frame, Rounding::Visible, &mut greymap)
+                .expect("drawn");
+        });
+        println!(
+            "{name:34} {tree_nodes:>9} {:>9} {:>20} {steps:>9} {:>17} {:>9} {:>9} {:>17} {:>9} \
+             {:>9}",
+            extent.segments,
+            format!("{} × {}", extent.width, extent.height),
+            one_shot.milliseconds(),
+            millions(one_shot.per_second(extent.segments)),
+            millions(one_shot.per_second(pixels)),
+            redraw.milliseconds(),
+            millions(redraw.per_second(extent.segments)),
+            millions(redraw.per_second(pixels)),
+        );
+    }
+}
+
 fn main() {
     println!("load at the start: {}\n", load());
     let mut store = TermStore::new();
@@ -358,16 +448,17 @@ fn main() {
         ("scrambled, about 2 000 000 nodes", scrambled(&mut store, 2_000_000)),
         ("scrambled, about 20 000 nodes", scrambled(&mut store, 20_000)),
     ];
-    println!("the store holds {} nodes\n", store.len());
-
     let sections: Vec<String> = std::env::args().skip(1).collect();
     for section in &sections {
         assert!(
-            ["layout", "drawing", "files"].contains(&section.as_str()),
-            "there is no section called {section:?}: the sections are layout, drawing and files"
+            ["layout", "drawing", "files", "frames"].contains(&section.as_str()),
+            "there is no section called {section:?}: the sections are layout, drawing, files \
+             and frames"
         );
     }
     let wanted = |section: &str| sections.is_empty() || sections.iter().any(|name| name == section);
+    let shared = wanted("frames").then(|| shared_form_of_a_long_reduction(&mut store, 1_000_000));
+    println!("the store holds {} nodes\n", store.len());
     if wanted("layout") {
         layout_section(&store, &workloads);
     }
@@ -376,6 +467,12 @@ fn main() {
         if wanted("files") {
             export_section(&bitmaps);
         }
+    }
+    if let Some((term, beta_steps)) = shared {
+        let name = format!("20 2 shared after {beta_steps}");
+        let mut framed: Vec<(&str, TermId)> = workloads.to_vec();
+        framed.insert(0, (&name, term));
+        frames_section(&store, &framed);
     }
     println!("load at the end: {}", load());
 }

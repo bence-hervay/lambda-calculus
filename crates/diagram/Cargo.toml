@@ -12,6 +12,7 @@ lambda-term.workspace = true
 
 [dev-dependencies]
 lambda-corpus.workspace = true
+lambda-reduce.workspace = true
 lambda-syntax.workspace = true
 lambda-term = { workspace = true, features = ["testing"] }
 png.workspace = true
