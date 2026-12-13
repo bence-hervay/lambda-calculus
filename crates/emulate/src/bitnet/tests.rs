@@ -586,3 +586,102 @@ fn binary32_softmax_and_attention_are_the_float_familys() {
     let reference = network::attention_head(scale.number(), &numbers(&query), &keys, &values);
     assert_eq!(numbers(&received), reference);
 }
+
+/// The library's linear map and feed-forward part, natively, against the
+/// pass's operations on a made-up model, in one format: every matrix of a
+/// layer applied to one stream, and the feed-forward part added to it,
+/// equal to the bit.
+macro_rules! parts_are_the_passs {
+    ($name:ident, $F:ty, $P:literal, $W:literal) => {
+        #[test]
+        fn $name() {
+            use lambda_library::components::model::bitnet::components::{FeedForward, Linear};
+            use lambda_library::evaluation::native;
+            use lambda_library::{Held, HeldName, Lifetime};
+
+            let bytes = file_of(&tensors(17));
+            with_model(&bytes, |model| {
+                let shape = model.shape();
+                let (width, hidden) = (shape.width(), shape.hidden());
+                let epsilon = <$F>::from_decimal(model.constants().norm_epsilon);
+                let floor = <$F>::from_decimal(QUANTISATION_FLOOR);
+                let stream: Vec<$F> = drawn(23, width, -2.0, 2.0);
+                let mut sums = vec![0; width.max(hidden)];
+                for (number, layer) in model.layers().iter().enumerate() {
+                    // Every matrix of the layer on the stream, quantised once.
+                    let mut quantised = vec![0; width];
+                    let scale = quantise(&stream, &mut quantised);
+                    for which in BitNetMatrix::ALL {
+                        let matrix = layer.matrix(which);
+                        if matrix.columns() != width {
+                            continue;
+                        }
+                        let mut applied = vec![<$F>::ZERO; matrix.rows()];
+                        apply_ternary(
+                            matrix,
+                            &quantised,
+                            scale,
+                            &mut sums[..matrix.rows()],
+                            &mut applied,
+                        );
+                        let held = Held::new(
+                            HeldName::new(format!("layer {number} {which:?}")),
+                            library::ternary_matrix::<$P, $W>(matrix),
+                        );
+                        let library = native::<Linear<$P, $W>>((
+                            &(),
+                            &numbers(&[floor])[0],
+                            &held,
+                            &numbers(&stream),
+                        ));
+                        assert_eq!(library, numbers(&applied), "layer {number} {which:?}");
+                    }
+                    // The feed-forward part, in the pass's order.
+                    let mut normalised = vec![<$F>::ZERO; width];
+                    rms_norm(
+                        &stream,
+                        layer.gains(BitNetNorm::PostAttention),
+                        epsilon,
+                        &mut normalised,
+                    );
+                    let scale = quantise(&normalised, &mut quantised);
+                    let (mut gate, mut up) = (vec![<$F>::ZERO; hidden], vec![<$F>::ZERO; hidden]);
+                    let gate_matrix = layer.matrix(BitNetMatrix::Gate);
+                    apply_ternary(gate_matrix, &quantised, scale, &mut sums[..hidden], &mut gate);
+                    let up_matrix = layer.matrix(BitNetMatrix::Up);
+                    apply_ternary(up_matrix, &quantised, scale, &mut sums[..hidden], &mut up);
+                    relu_squared(&mut gate, &up);
+                    let mut hidden_normalised = vec![<$F>::ZERO; hidden];
+                    let gains = layer.gains(BitNetNorm::FeedForwardSub);
+                    rms_norm(&gate, gains, epsilon, &mut hidden_normalised);
+                    let mut hidden_quantised = vec![0; hidden];
+                    let scale = quantise(&hidden_normalised, &mut hidden_quantised);
+                    let mut added = vec![<$F>::ZERO; width];
+                    let down = layer.matrix(BitNetMatrix::Down);
+                    apply_ternary(down, &hidden_quantised, scale, &mut sums[..width], &mut added);
+                    let mut expected = stream.clone();
+                    add(&mut expected, &added);
+                    let parts = Held::new(
+                        HeldName::new(format!("layer {number} feed-forward part")),
+                        library::feed_forward_weights::<$P, $W>(
+                            layer,
+                            number,
+                            Lifetime::Application,
+                        ),
+                    );
+                    let library = native::<FeedForward<$P, $W>>((
+                        &(),
+                        &numbers(&[epsilon])[0],
+                        &numbers(&[floor])[0],
+                        &parts,
+                        &numbers(&stream),
+                    ));
+                    assert_eq!(library, numbers(&expected), "layer {number}");
+                }
+            });
+        }
+    };
+}
+
+parts_are_the_passs!(binary64_linear_maps_and_feed_forward_parts_are_the_passs, f64, 53, 11);
+parts_are_the_passs!(binary32_linear_maps_and_feed_forward_parts_are_the_passs, f32, 24, 8);

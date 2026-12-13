@@ -107,6 +107,7 @@
 
 mod float;
 mod forward;
+pub mod library;
 mod model;
 pub mod operations;
 mod specification;
