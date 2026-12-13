@@ -70,6 +70,28 @@ fn widened_chain(multiply: TermId) -> Workload {
     })
 }
 
+/// `k` numbers between 1/2 and 2 over one more, in binary32, in a list:
+/// `float_divide_by format y` applied once, by a binding, and given every
+/// dividend.
+fn kept_divisor(divide_by: TermId) -> Workload {
+    Workload::new(move |library, input| {
+        let cons = library.lookup("cons").expect("the standard library has lists");
+        let store = library.store_mut();
+        let over = store.var(Index::ZERO);
+        let numbers = near_one::<24, 8>(Input { size: input.size + 1, ..input });
+        let mut list = CONSTRUCTORS.construct(EMPTY, &[], store);
+        for number in &numbers[1..] {
+            let number = Float::<24, 8>::encode(number, store).term();
+            let element = store.app(over, number);
+            list = store.app_many(cons, [element, list]);
+        }
+        let format = format(24, 8, store);
+        let divisor = Float::<24, 8>::encode(&numbers[0], store).term();
+        let by = store.app(divide_by, format);
+        bound(store, by, divisor, list)
+    })
+}
+
 /// The roots of `k` numbers between 1/2 and 2 in binary32, in a list.
 fn roots(square_root: TermId) -> Workload {
     Workload::new(move |library, input| {
@@ -109,6 +131,7 @@ pub(super) fn laws(arithmetic: &FloatArithmetic) -> Vec<Growth> {
     let multiply_widened = arithmetic.multiply_widened::<8, 24, 8>().term().term();
     let add_product = arithmetic.add_product::<24, 8>().term().term();
     let divide = arithmetic.divide::<24, 8>().term().term();
+    let divide_by = arithmetic.divide_by::<24, 8>().term().term();
     let square_root = arithmetic.square_root::<24, 8>().term().term();
     vec![
         law("float_add, a sum of k numbers in binary32", chain(add), 560, 940),
@@ -120,6 +143,12 @@ pub(super) fn laws(arithmetic: &FloatArithmetic) -> Vec<Growth> {
             2_900,
         ),
         law("float_divide, a quotient of k numbers in binary32", chain(divide), 4_100, 6_900),
+        law(
+            "float_divide_by, k numbers over one kept divisor in binary32",
+            kept_divisor(divide_by),
+            4_300,
+            7_700,
+        ),
         law(
             "float_square_root, the roots of k numbers in binary32",
             roots(square_root),

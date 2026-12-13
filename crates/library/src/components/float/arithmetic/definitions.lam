@@ -281,43 +281,47 @@ _float_divisor = fix (λself n.
 -- Any one bit in a numeral whose top bits may be zeros.
 _float_any_one = fix (λself r. r false (λs. self s) (λs. true))
 
--- m / n for significands m and n of p bits: the first trial says whether
--- m ≥ n; then q gets p more bits, or p + 1 if m < n, so that it has p + 1
--- bits: the p of the result and the round bit, with whatever remains as
--- the sticky bit. The result's exponent is e − f + lead, less one if
--- m < n; at zero or below, 2q and the sticky bit go to the general
--- rounding, with the exponent two less for the two bits below.
-_float_divide_normal = λround kept p lead s e m f n.
-  (λtrial.
-    (λstep finish.
-      trial m (λd. p step (finish binary_zero) binary_one (λe z o. z d))
-              (step (p step (finish binary_one)) binary_zero (λe z o. z m)))
-    (λk q r. trial r (λd. k (λe z o. o q) (λe z o. z d)) (k (λe z o. z q) (λe z o. z r)))
-    (λc q r. (λsticky.
-        integer_difference (binary_add e lead) (binary_add f c)
-          (round s (sticky (binary_double_plus_one q) (λe z o. z q))
-                 (integer_difference (binary_add e lead) (binary_add f (binary_successor (binary_successor c)))))
-          (λE. kept s (binary_halve q) E (binary_is_odd q) sticky)
-          (λE. round s (sticky (binary_double_plus_one q) (λe z o. z q))
-                     (integer_difference (binary_add e lead) (binary_add f (binary_successor (binary_successor c))))))
-      (_float_any_one r)))
-  (first (_float_divisor n))
+-- m / n for significands m and n of p bits, n compiled by _float_divisor
+-- into trial: the first trial says whether m ≥ n; then q gets p more
+-- bits, or p + 1 if m < n, so that it has p + 1 bits: the p of the result
+-- and the round bit, with whatever remains as the sticky bit. The
+-- result's exponent is e − f + lead, less one if m < n; at zero or below,
+-- 2q and the sticky bit go to the general rounding, with the exponent two
+-- less for the two bits below.
+_float_divide_normal = λround kept p lead s e m f trial.
+  (λstep finish.
+    trial m (λd. p step (finish binary_zero) binary_one (λe z o. z d))
+            (step (p step (finish binary_one)) binary_zero (λe z o. z m)))
+  (λk q r. trial r (λd. k (λe z o. o q) (λe z o. z d)) (k (λe z o. z q) (λe z o. z r)))
+  (λc q r. (λsticky.
+      integer_difference (binary_add e lead) (binary_add f c)
+        (round s (sticky (binary_double_plus_one q) (λe z o. z q))
+               (integer_difference (binary_add e lead) (binary_add f (binary_successor (binary_successor c)))))
+        (λE. kept s (binary_halve q) E (binary_is_odd q) sticky)
+        (λE. round s (sticky (binary_double_plus_one q) (λe z o. z q))
+                   (integer_difference (binary_add e lead) (binary_add f (binary_successor (binary_successor c))))))
+    (_float_any_one r))
 
-float_divide = λformat. _float_constants format
-  (λbp emax emax1 offset lead top half walker dropper bounded.
-    (λround x y.
-      x (λs. y (λt. float_nan) (λt f n. _float_zero (xor s t)) (λt. _float_zero (xor s t)) float_nan)
-        (λs e m. y (λt. _float_infinite (xor s t))
-                   (λt f n. (λslow. binary_is_zero e slow (binary_is_zero f slow
-                                      (format (λp w. _float_divide_normal round
-                                         (_float_kept top half (λsign e q. binary_less emax e (_float_infinite sign) (_float_finite sign e q)))
-                                         p lead (xor s t) e m f n))))
-                            (_float_divide_finite round bp offset s e m t f n))
-                   (λt. _float_zero (xor s t))
-                   float_nan)
-        (λs. y (λt. _float_infinite (xor s t)) (λt f n. _float_infinite (xor s t)) (λt. float_nan) float_nan)
-        float_nan)
-    (_float_round bp emax top half))
+-- x / y with the divisor first: float_divide_by format y, applied once and
+-- kept, has compiled the significand of y for every dividend it is given.
+float_divide_by = λformat. _float_constants format
+  (λbp emax emax1 offset lead top half walker dropper bounded. format (λp w.
+    (λround kept y.
+      y (λt x. x (λs. float_nan) (λs e m. _float_infinite (xor s t)) (λs. _float_infinite (xor s t)) float_nan)
+        (λt f n. (λtrial x.
+            x (λs. _float_zero (xor s t))
+              (λs e m. (λslow. binary_is_zero e slow (binary_is_zero f slow
+                                 (_float_divide_normal round kept p lead (xor s t) e m f trial)))
+                       (_float_divide_finite round bp offset s e m t f n))
+              (λs. _float_infinite (xor s t))
+              float_nan)
+          (first (_float_divisor n)))
+        (λt x. x (λs. _float_zero (xor s t)) (λs e m. _float_zero (xor s t)) (λs. float_nan) float_nan)
+        (λx. float_nan))
+    (_float_round bp emax top half)
+    (_float_kept top half (λsign e q. binary_less emax e (_float_infinite sign) (_float_finite sign e q)))))
+
+float_divide = λformat. (λby x y. by y x) (float_divide_by format)
 
 -- The square root, digit by digit from the top, two bits of the radicand
 -- for each bit of the root: with r the remainder and s the root so far,

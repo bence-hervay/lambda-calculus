@@ -19,8 +19,11 @@
 //! numbers, so a descent, the term and the native definition agree to the
 //! bit. Where a term prepares an operand once for many products (the
 //! vector of a matrix product, the cosine and sine of a turn for every
-//! head), the products are the same, being commutative. The format comes
-//! first, as in the terms: a component of a format takes `&()` for it.
+//! head), the products are the same, being commutative; where it compiles
+//! one divisor for many quotients (the sum of a softmax, the scale of a
+//! head), each quotient is the [`Divide`] the native definition applies.
+//! The format comes first, as in the terms: a component of a format takes
+//! `&()` for it.
 //! The matrices, the gains and the rotary table are [`Constant`]s, held by
 //! name; the keys and values of a head are [`Log`]s, kept lists that a run
 //! adds to.

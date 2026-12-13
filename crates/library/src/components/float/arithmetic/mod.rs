@@ -27,7 +27,10 @@
 //! quotient of normal numbers costs a little under two products: one trial
 //! subtraction for each bit of the quotient, against the divisor compiled
 //! once into a chain of closures that knows its bits, so that a trial reads
-//! only the remainder. A square root costs between two and three products.
+//! only the remainder. `float_divide_by format y` takes the divisor first
+//! and, kept, compiles it once for every dividend; the chain is cheap to
+//! build beside the trials, so this saves about a twentieth of a quotient.
+//! A square root costs between two and three products.
 
 mod laws;
 #[cfg(test)]
@@ -75,6 +78,14 @@ component_group! {
         => curried(|(): (), (): (), left: Floating<P, W>, right: Floating<Q, W>| {
             left * specification::convert::<Q, W, P, W>(right)
         });
+
+    /// `x / y` with the divisor first: `float_divide_by format y x`.
+    /// Applied to `y` once and kept, it has compiled the significand of
+    /// `y` for every dividend it is given, as a softmax divides every
+    /// entry by one sum.
+    divide_by[P = 24, W = 8] = "float_divide_by":
+        Function3<FloatFormat<P, W>, Float<P, W>, Float<P, W>, Float<P, W>>
+        => ternary(|(): (), divisor: Floating<P, W>, dividend: Floating<P, W>| dividend / divisor);
 
     /// `x / y`, rounded to the nearest, a tie to the even significand: an
     /// infinity of the two signs for a number other than zero over zero,

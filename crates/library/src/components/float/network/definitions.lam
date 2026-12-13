@@ -54,14 +54,15 @@ float_rotate = λformat.
   (float_add format) (float_subtract format) (float_multiply format)
 
 -- The softmax: M the first greatest entry, every entry less M through the
--- exponential, their sum from +0, and every exponential over the sum.
-float32_softmax = (λadd subtract divide exp z.
+-- exponential, their sum from +0, and every exponential over the sum, the
+-- sum compiled once as the divisor of all of them.
+float32_softmax = (λadd subtract by exp z.
     z nil (λfirst rest.
-      (λgreatest. (λexponentials. (λsum. map (λe. divide e sum) exponentials)
+      (λgreatest. (λexponentials. (λsum. map (by sum) exponentials)
                                   (fold_left add float_zero exponentials))
                   (map (λy. exp (subtract y greatest)) z))
       (fold_left (λg y. float_less g y y g) first rest)))
-  (float_add float32) (float_subtract float32) (float_divide float32) float32_exp
+  (float_add float32) (float_subtract float32) (float_divide_by float32) float32_exp
 
 -- g · (1 / (1 + e^−g)): the sigmoid-weighted linear unit.
 float32_silu = (λadd multiply divide one exp g.
@@ -76,10 +77,13 @@ float32_gated_unit = (λmultiply silu. zip_with (λg u. multiply (silu g) u))
 -- the dot product of its key with the query, the query prepared once,
 -- over scale; the weights are the softmax of the scores; and the result
 -- is the sum from +0, position by position, of the weight times the
--- position's value, the weight prepared once for every entry.
-float32_attention_head = (λadd multiply divide softmax scale q keys values.
+-- position's value, the weight prepared once for every entry. The scale
+-- is compiled once as the divisor of every score: a head applied to it
+-- and kept divides by it for every step.
+float32_attention_head = (λadd multiply by softmax scale. (λover q keys values.
     (λweights. fold_left (λsums wv. wv (λw v. zip_with add sums (map (multiply w) v)))
                          (map (λy. float_zero) q)
                          (zip_with pair weights values))
-    (softmax (map (λz. divide z scale) (_float_matrix_apply add multiply keys q))))
-  (float_add float32) (float_multiply float32) (float_divide float32) float32_softmax
+    (softmax (map over (_float_matrix_apply add multiply keys q))))
+    (by scale))
+  (float_add float32) (float_multiply float32) (float_divide_by float32) float32_softmax

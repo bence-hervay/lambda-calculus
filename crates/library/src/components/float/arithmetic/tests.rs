@@ -19,14 +19,15 @@ use crate::typed::{Float, Function2};
 /// The host's operation on two binary32 numbers.
 type HostOperation = fn(f32, f32) -> f32;
 
-/// The three operations with the host's.
-fn operations(standard: &StandardLibrary) -> [(&'static str, Operation, HostOperation); 4] {
+/// The operations on two numbers, with the host's.
+fn operations(standard: &StandardLibrary) -> [(&'static str, Operation, HostOperation); 5] {
     let arithmetic = standard.components.float.arithmetic;
     [
         ("+", arithmetic.add::<24, 8>(), |left, right| left + right),
         ("-", arithmetic.subtract::<24, 8>(), |left, right| left - right),
         ("×", arithmetic.multiply::<24, 8>(), |left, right| left * right),
         ("/", arithmetic.divide::<24, 8>(), |left, right| left / right),
+        ("\\", arithmetic.divide_by::<24, 8>(), |left, right| right / left),
     ]
 }
 
@@ -337,6 +338,7 @@ fn agrees_in_format<const P: usize, const W: usize>(
         arithmetic.subtract::<P, W>(),
         arithmetic.multiply::<P, W>(),
         arithmetic.divide::<P, W>(),
+        arithmetic.divide_by::<P, W>(),
     ];
     for operation in operations {
         let store = library.store_mut();
