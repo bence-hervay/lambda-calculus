@@ -9,8 +9,9 @@ use super::shape::Shape;
 use super::tables::{GateTable, PowerTable, RotaryTable};
 use super::widths::Widths;
 use crate::TokenId;
-use crate::evaluation::{Held, HeldName, Rows};
+use crate::evaluation::{Held, HeldName, Lifetime, Rows};
 use crate::number::{Integer, Natural};
+use crate::{FormedMatrix, ProductForm, WeightRow};
 
 /// What a row's exact dot product is multiplied by and shifted right by,
 /// rounded a half away from zero, to be an output at its fraction:
@@ -24,22 +25,49 @@ pub struct Multiplier {
 }
 
 /// A matrix of integers with a [`Multiplier`] for every row: output `i` is
-/// `⟦(Σⱼ wᵢⱼ xⱼ) · mᵢ⟧_(sᵢ)`, one exact dot product and one rescaling.
+/// `⟦(Σⱼ wᵢⱼ xⱼ) · mᵢ⟧_(sᵢ)`, one exact dot product and one rescaling. The
+/// weights are held in a [form](ProductForm) of the product, as a
+/// [`FormedMatrix`], so that its product runs in that form whatever applies
+/// it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct WeightMatrix {
     columns: usize,
-    rows: Vec<Vec<Integer>>,
+    matrix: FormedMatrix,
     multipliers: Vec<Multiplier>,
 }
 
 impl WeightMatrix {
-    /// The matrix of `rows`, each rescaled by its multiplier.
+    /// The matrix of `rows`, each rescaled by its multiplier, held in the
+    /// form its weights suit: the [lookup](ProductForm::Lookup) form, the
+    /// fastest at every size measured, where every weight is within its
+    /// maximum, and the [digits](ProductForm::Digits) form otherwise.
     ///
     /// # Errors
     ///
     /// Fails if there is no row, a row is not as long as the first, or
     /// there is not one multiplier a row.
     pub fn new(rows: Vec<Vec<Integer>>, multipliers: Vec<Multiplier>) -> Result<Self, MatrixError> {
+        let fits = |maximum: Natural| rows.iter().flatten().all(|w| w.magnitude() <= maximum);
+        let form = match ProductForm::Lookup.maximum_weight() {
+            Some(maximum) if !fits(maximum.clone()) => ProductForm::Digits,
+            _ => ProductForm::Lookup,
+        };
+        let matrix = FormedMatrix::new(form, rows)
+            .unwrap_or_else(|_| unreachable!("the form holds every weight of the rows"));
+        Self::with_form(matrix, multipliers)
+    }
+
+    /// `matrix`, held in its form, each row rescaled by its multiplier.
+    ///
+    /// # Errors
+    ///
+    /// Fails if there is no row, a row is not as long as the first, or
+    /// there is not one multiplier a row.
+    pub fn with_form(
+        matrix: FormedMatrix,
+        multipliers: Vec<Multiplier>,
+    ) -> Result<Self, MatrixError> {
+        let rows = matrix.rows();
         let Some(first) = rows.first() else { return Err(MatrixError::NoRows) };
         let columns = first.len();
         if let Some((row, ragged)) = rows.iter().enumerate().find(|(_, row)| row.len() != columns) {
@@ -51,13 +79,13 @@ impl WeightMatrix {
                 multipliers: multipliers.len(),
             });
         }
-        Ok(Self { columns, rows, multipliers })
+        Ok(Self { columns, matrix, multipliers })
     }
 
     /// The number of rows: the length of an output.
     #[must_use]
     pub fn rows(&self) -> usize {
-        self.rows.len()
+        self.matrix.rows().len()
     }
 
     /// The number of columns: the length of an input.
@@ -66,14 +94,26 @@ impl WeightMatrix {
         self.columns
     }
 
+    /// The form the weights are held in.
+    #[must_use]
+    pub const fn form(&self) -> ProductForm {
+        self.matrix.form()
+    }
+
+    /// The weights, held in their form.
+    #[must_use]
+    pub const fn formed(&self) -> &FormedMatrix {
+        &self.matrix
+    }
+
     /// Row `row`'s weights.
     ///
     /// # Panics
     ///
     /// Panics if `row` is past the last row.
     #[must_use]
-    pub fn row(&self, row: usize) -> &[Integer] {
-        &self.rows[row]
+    pub fn row(&self, row: usize) -> &WeightRow {
+        &self.matrix.rows()[row]
     }
 
     /// Row `row`'s multiplier.
@@ -89,14 +129,8 @@ impl WeightMatrix {
     /// Every row with its multiplier.
     pub fn rows_with_multipliers(
         &self,
-    ) -> impl ExactSizeIterator<Item = (&[Integer], &Multiplier)> {
-        self.rows.iter().map(Vec::as_slice).zip(&self.multipliers)
-    }
-
-    /// The rows, each a vector of its weights.
-    #[must_use]
-    pub fn row_vectors(&self) -> &[Vec<Integer>] {
-        &self.rows
+    ) -> impl ExactSizeIterator<Item = (&WeightRow, &Multiplier)> {
+        self.matrix.rows().iter().zip(&self.multipliers)
     }
 
     /// The multipliers, one a row.
@@ -108,14 +142,14 @@ impl WeightMatrix {
 
 /// A row of weights is passed alone, as the row of the held matrix.
 impl Rows for WeightMatrix {
-    type Row = Vec<Integer>;
+    type Row = WeightRow;
 
     fn count(&self) -> usize {
-        self.rows.len()
+        self.matrix.rows().len()
     }
 
-    fn row(&self, index: usize) -> Cow<'_, Vec<Integer>> {
-        Cow::Borrowed(&self.rows[index])
+    fn row(&self, index: usize) -> Cow<'_, WeightRow> {
+        Cow::Borrowed(&self.matrix.rows()[index])
     }
 }
 
@@ -313,7 +347,9 @@ pub struct ModelWeights {
 }
 
 /// The matrices of one block, each [`Held`] under a name of its own,
-/// `layer 3 query`, so that a journal refers to it without copying it.
+/// `layer 3 query`, so that a journal refers to it without copying it, and
+/// [for one application](Lifetime::Application): a product enters every
+/// row it is passed and lets it go.
 #[derive(Clone, PartialEq, Debug)]
 pub struct HeldLayer {
     /// `width × width`: the queries of every head, one after another.
@@ -336,7 +372,8 @@ impl HeldLayer {
     /// The matrices of block `layer`, each held under its name.
     fn new(layer: usize, weights: LayerWeights) -> Self {
         let held = |role: MatrixRole, matrix| {
-            Held::new(HeldName::new(format!("layer {layer} {role}")), matrix)
+            let name = HeldName::new(format!("layer {layer} {role}"));
+            Held::with_lifetime(name, matrix, Lifetime::Application)
         };
         Self {
             query: held(MatrixRole::Query, weights.query),
@@ -426,7 +463,11 @@ impl ModelWeights {
                 .enumerate()
                 .map(|(index, layer)| HeldLayer::new(index, layer))
                 .collect(),
-            classifier: Held::new(HeldName::new("classifier"), classifier),
+            classifier: Held::with_lifetime(
+                HeldName::new("classifier"),
+                classifier,
+                Lifetime::Application,
+            ),
             epsilon,
             rotary_base,
             powers: Held::new(HeldName::new("powers"), powers),

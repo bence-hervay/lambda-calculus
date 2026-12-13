@@ -470,7 +470,7 @@ fn a_key_value_head_shared_by_a_group_is_a_copy_of_it_for_every_head() {
         let copies = |matrix: &WeightMatrix| {
             let (rows, multipliers): (Vec<_>, Vec<_>) = matrix
                 .rows_with_multipliers()
-                .map(|(row, multiplier)| (row.to_vec(), multiplier.clone()))
+                .map(|(row, multiplier)| (row.integers(), multiplier.clone()))
                 .unzip();
             WeightMatrix::new(twice(rows), twice(multipliers)).expect("a matrix")
         };
@@ -636,7 +636,9 @@ const VECTORS: [&str; 9] = [
     "model_llama_gated",
     "model_llama_residual",
 ];
-const ROWS: [&str; 2] = ["accumulator_dot", "model_llama_mix"];
+/// A row of a product in its form has no parts: descended into, it is
+/// computed natively.
+const ROWS: [&str; 3] = ["accumulator_dot", "model_llama_mix", "integer_matrix_row_apply"];
 const SCALARS: [&str; 9] = [
     "model_llama_multiply_add",
     "model_llama_rescale",

@@ -62,9 +62,10 @@ model_llama_squared_unit = λh g u.
 -- weights are made multipliers once, for the dot product of every column.
 model_llama_mix = λweights rows. map (accumulator_dot weights) (matrix_transpose rows)
 
--- Every row's exact dot product with x, rescaled by the row's multiplier.
-model_llama_apply = λw x. w (λrows rescalings.
-  zip_with model_llama_rescale (integer_matrix_apply rows x) rescalings)
+-- Every row's exact dot product with x, in the form the matrix is held
+-- in, rescaled by the row's multiplier.
+model_llama_apply = λw x. w (λm rescalings.
+  zip_with model_llama_rescale (integer_matrix_apply_formed m x) rescalings)
 
 -- The normalisation: r = ⌊√(Σ x² + e)⌋, the sum of the squares the dot
 -- product of x with itself; one reciprocal ι = round(2^n / r); and every

@@ -12,6 +12,7 @@ use super::{
     Evaluator, Held, HeldName, HeldTerm, Kept, Log, Native, Observer, Origin, Output, Passed,
     Shared, SharedValue, Stage, Staged, StagedError, TermCell, native,
 };
+use crate::components::data::matrix::{RowApply, apply_by_rows};
 use crate::components::model::llama::{Multiplier, RescaledRows, Rescaling, WeightMatrix};
 use crate::encoding::{DecodeError, Encoding};
 use crate::number::{Integer, Natural};
@@ -93,7 +94,7 @@ impl Component for Apply {
             .value()
             .rows_with_multipliers()
             .map(|(row, multiplier)| {
-                let sum = evaluator.apply::<Dot>((&row.to_vec(), x))?;
+                let sum = evaluator.apply::<Dot>((&row.integers(), x))?;
                 evaluator.apply::<Rescale>((&sum, multiplier))
             })
             .collect()
@@ -231,6 +232,15 @@ struct Journal {
 #[derive(Default)]
 struct Names(Vec<String>);
 
+/// What a journal names a shared value by.
+fn origin<V>(shared: &SharedValue<'_, V>) -> String {
+    match shared.origin() {
+        Origin::Value => "shared value".to_owned(),
+        Origin::Row { of, row } => format!("{of} row {row}"),
+        Origin::Entry { of, entry } => format!("{of} entry {entry}"),
+    }
+}
+
 impl ArgumentVisitor for Names {
     fn value<M: Encoding>(&mut self, _: &M::Value) {
         self.0.push("value".to_owned());
@@ -249,15 +259,15 @@ impl ArgumentVisitor for Names {
     }
 
     fn shared<M: Encoding>(&mut self, shared: &SharedValue<'_, M::Value>) {
-        self.0.push(match shared.origin() {
-            Origin::Value => "shared value".to_owned(),
-            Origin::Row { of, row } => format!("{of} row {row}"),
-            Origin::Entry { of, entry } => format!("{of} entry {entry}"),
-        });
+        self.0.push(origin(shared));
     }
 
-    fn applied<M: Encoding>(&mut self, definition: &'static str, _: &SharedValue<'_, M::Value>) {
-        self.0.push(format!("shared value prepared by {definition}"));
+    fn applied<M: Encoding>(
+        &mut self,
+        definition: &'static str,
+        shared: &SharedValue<'_, M::Value>,
+    ) {
+        self.0.push(format!("{} prepared by {definition}", origin(shared)));
     }
 }
 
@@ -532,8 +542,8 @@ fn a_row_of_a_held_matrix_and_an_entry_kept_are_subterms_of_the_whole() {
     assert_eq!(library.store().len(), size);
 }
 
-/// `model_llama_apply m x` whose native passes every row of `m` and `x`
-/// shared to a counted dot product.
+/// `model_llama_apply m x` whose native passes every row of `m`, made by
+/// its form's row, and `x`, prepared once, to a row's product.
 struct SharedApply;
 
 impl Component for SharedApply {
@@ -545,17 +555,10 @@ impl Component for SharedApply {
         evaluator: &mut E,
         (matrix, x): Passed<'_, Self>,
     ) -> Result<Vec<Integer>, E::Error> {
-        let cell = TermCell::new();
-        let x = SharedValue::new(x, &cell);
-        matrix
-            .value()
-            .multipliers()
-            .iter()
-            .enumerate()
-            .map(|(row, multiplier)| {
-                let sum = evaluator.apply::<SharedDot>((matrix.row(row).shared(), x))?;
-                evaluator.apply::<Rescale>((&sum, multiplier))
-            })
+        let sums = apply_by_rows(evaluator, matrix, matrix.value().form(), x)?;
+        sums.iter()
+            .zip(matrix.value().multipliers())
+            .map(|(sum, multiplier)| evaluator.apply::<Rescale>((sum, multiplier)))
             .collect()
     }
 }
@@ -580,9 +583,15 @@ fn a_journal_names_a_row_of_a_held_matrix_by_the_matrix_and_the_row() {
     let dots: Vec<&Vec<String>> = journal
         .entered
         .iter()
-        .filter(|(name, _, _)| *name == "accumulator_dot")
+        .filter(|(name, _, _)| *name == RowApply::NAME)
         .map(|(_, _, names)| names)
         .collect();
-    let named = |row: usize| vec![format!("layer 0 query row {row}"), "shared value".to_owned()];
+    let prepared = format!("shared value prepared by {}", matrix.value().form().preparation());
+    let named = |row: usize| {
+        vec![
+            format!("layer 0 query row {row} prepared by integer_matrix_row_formed"),
+            prepared.clone(),
+        ]
+    };
     assert_eq!(dots, [&named(0), &named(1)]);
 }

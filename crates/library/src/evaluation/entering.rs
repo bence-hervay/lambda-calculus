@@ -22,8 +22,15 @@ pub enum Passing {
     /// As a root held from before, or made now to be held: a constant, a
     /// row or an entry, a value passed to many applications, or the root
     /// that produced it. Every application it is passed to shares one
-    /// binding, and what its runs forced.
+    /// binding, and what its runs forced. A value with a definition
+    /// applied to it is passed so only once it is held: found again, the
+    /// binding of the application that made it.
     Root,
+    /// A value with a definition applied to it, made by this application
+    /// and held from here on: a binding of its own, the definition's
+    /// applied to the value's, which later applications pass as a
+    /// [`Root`](Self::Root).
+    Made,
 }
 
 /// How each argument of an application reached its reduction, in order.
@@ -31,6 +38,7 @@ pub enum Passing {
 pub struct Passings {
     count: u8,
     roots: u8,
+    made: u8,
 }
 
 impl Passings {
@@ -45,12 +53,14 @@ impl Passings {
     #[must_use]
     pub fn new(passings: &[Passing]) -> Self {
         assert!(passings.len() <= Self::MAXIMUM, "at most eight arguments");
-        let roots = passings
-            .iter()
-            .enumerate()
-            .filter(|(_, passing)| **passing == Passing::Root)
-            .fold(0_u8, |roots, (index, _)| roots | (1 << index));
-        Self { count: passings.len() as u8, roots }
+        let mask = |kind: Passing| {
+            passings
+                .iter()
+                .enumerate()
+                .filter(|(_, passing)| **passing == kind)
+                .fold(0_u8, |mask, (index, _)| mask | (1 << index))
+        };
+        Self { count: passings.len() as u8, roots: mask(Passing::Root), made: mask(Passing::Made) }
     }
 
     /// How many arguments there are.
@@ -70,10 +80,12 @@ impl Passings {
     pub const fn get(self, index: usize) -> Option<Passing> {
         if index >= self.count as usize {
             None
-        } else if self.roots & (1 << index) == 0 {
-            Some(Passing::Entered)
-        } else {
+        } else if self.roots & (1 << index) != 0 {
             Some(Passing::Root)
+        } else if self.made & (1 << index) != 0 {
+            Some(Passing::Made)
+        } else {
+            Some(Passing::Entered)
         }
     }
 }
@@ -248,6 +260,6 @@ impl Entering<'_> {
             Holding::Step => self.stepped.hold(cell, self.step, root),
             Holding::Session => cell.hold_for_the_session(root),
         }
-        Ok(Entered { root, passing: Passing::Root })
+        Ok(Entered { root, passing: Passing::Made })
     }
 }

@@ -91,11 +91,13 @@ fn a_definition_named_at_run_time_is_applied_once_and_forced_once() {
     staged.finish_step();
     assert_eq!(staged.roots_held_for_the_step(), 0);
     let applications = staged.into_observer().0;
-    assert!(
-        applications[1..].iter().all(|done| {
-            done.passings.and_then(|passings| passings.get(0)) == Some(Passing::Root)
-        })
-    );
+    // The first of each makes the application, the second finds it.
+    let passings: Vec<Option<Passing>> = applications[1..]
+        .iter()
+        .map(|done| done.passings.and_then(|passings| passings.get(0)))
+        .collect();
+    let (made, root) = (Some(Passing::Made), Some(Passing::Root));
+    assert_eq!(passings, [made, root, made, root]);
     // The second of each finds the application forced: fewer beta-steps
     // by what applying the definition takes, its own two or three and the
     // one that binds the value.
@@ -150,7 +152,9 @@ fn a_row_with_a_definition_applied_is_kept_for_the_session_or_made_for_each_appl
     let (held, _) = rows_over_steps(Lifetime::Session);
     let (entered, growth) = rows_over_steps(Lifetime::Application);
     assert_eq!(growth, 0);
-    assert!(held.iter().all(|&(_, passing)| passing == Passing::Root));
+    // Made at the first step, two rows, and found at the later ones.
+    assert!(held[..2].iter().all(|&(_, passing)| passing == Passing::Made));
+    assert!(held[2..].iter().all(|&(_, passing)| passing == Passing::Root));
     assert!(entered.iter().all(|&(_, passing)| passing == Passing::Entered));
     for row in 0..2 {
         let made = |steps: &[(u64, Passing)], step: usize| steps[2 * step + row].0;

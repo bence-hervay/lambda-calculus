@@ -10,7 +10,7 @@ use lambda_library::components::text::pipeline::{HeldPipeline, pipeline_term};
 use lambda_library::components::text::token::{HeldVocabulary, vocabulary_term};
 use lambda_library::evaluation::{Held, HeldName, HeldTerm, Rows};
 use lambda_library::typed::{Float32, List, Pair, Signed};
-use lambda_library::{Encoding, TermType};
+use lambda_library::{Encoding, TaggedRow, TermType};
 use lambda_term::{NodeLimit, TermId, TermStore};
 
 use crate::float::HeldFloatModel;
@@ -160,10 +160,10 @@ impl<'a> HeldTable<'a> {
                 &layer.up,
                 &layer.down,
             ] {
-                table.constant_with_rows::<RescaledRows, List<Signed>>(matrix);
+                table.constant_with_rows::<RescaledRows, TaggedRow>(matrix);
             }
         }
-        table.constant_with_rows::<RescaledRows, List<Signed>>(weights.classifier());
+        table.constant_with_rows::<RescaledRows, TaggedRow>(weights.classifier());
         table.constant_with_rows::<List<List<Signed>>, List<Signed>>(weights.embedding_table());
         for position in 0..weights.shape().context() {
             table.constant::<List<Pair<Signed, Signed>>>(weights.rotary_row(position));

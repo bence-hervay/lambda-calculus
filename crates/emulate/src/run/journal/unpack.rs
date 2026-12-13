@@ -74,6 +74,15 @@ pub enum UnpackError {
         /// The entry.
         entry: EntryIndex,
     },
+    /// An argument of an entry the run reduced is passed as a value
+    /// prepared by a definition and held, which no earlier application
+    /// made, or as made by the entry, though no definition prepares it.
+    NotMade {
+        /// The entry.
+        entry: EntryIndex,
+        /// The argument, counted from zero.
+        argument: usize,
+    },
 }
 
 impl fmt::Display for UnpackError {
@@ -109,6 +118,12 @@ impl fmt::Display for UnpackError {
             Self::NoPassings { entry } => write!(
                 formatter,
                 "entry {} does not say how its arguments reached its reduction",
+                entry.index()
+            ),
+            Self::NotMade { entry, argument } => write!(
+                formatter,
+                "argument {argument} of entry {} is passed as a prepared value no application \
+                 made, or as made though nothing prepares it",
                 entry.index()
             ),
         }

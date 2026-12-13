@@ -18,7 +18,11 @@
 //! - A matrix: every row quantised by a step of its own, with its own
 //!   [`Multiplier`]; `yᵢ = ⟦(Σⱼ qᵢⱼ xⱼ) · mᵢ⟧_(sᵢ)`, one exact dot product
 //!   and one rescaling an output. The gains of a normalisation and `√D`
-//!   are folded into the columns of the matrix that follows it.
+//!   are folded into the columns of the matrix that follows it. A matrix
+//!   is held in the [lookup form](crate::ProductForm::Lookup) of the
+//!   product, or in [digits](crate::ProductForm::Digits) if a weight is
+//!   wider, and is passed to a product a row at a time
+//!   ([`apply_by_rows`](crate::components::data::matrix::apply_by_rows)).
 //! - Normalisation: `S = Σ xⱼ²`; `r = ⌊√(S + ε)⌋`; `ι = round(2^N / r)`;
 //!   `nⱼ = ⟦xⱼ · ι⟧_(N − A)`.
 //! - Rotary positions: a [table](RotaryTable) `c, s = round(2^T cos,
@@ -77,8 +81,9 @@
 //!
 //! A figure marked ≈ adds up positions between those measured, each
 //! estimated in proportion to its distance from them; a product at the
-//! size of `SmolLM2`-135M is reduced on its first rows and its work scaled
-//! by its rows, and its memory is then a lower bound.
+//! size of `SmolLM2`-135M is reduced on its first rows and on half as
+//! many, its work taken on in a straight line through the two to all its
+//! rows, and its memory is then a lower bound.
 //!
 //! Recomputing costs nearly as many steps with the cache as there are
 //! positions, at both sizes: the products, most of a step, are paid again
@@ -231,7 +236,7 @@ crate::component_group! {
         checked with mixtures;
 
     /// `model_llama_apply w x`: every row's exact dot product with `x`,
-    /// rescaled by the row's multiplier.
+    /// in the form the matrix is held in, rescaled by the row's multiplier.
     apply = "model_llama_apply": Function2<RescaledRows, List<Signed>, List<Signed>>
         => binary(|matrix: WeightMatrix, x: Vec<Integer>| native::<Apply>((&held(matrix), &x))),
         checked with matrices_and_vectors;

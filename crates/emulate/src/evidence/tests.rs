@@ -23,7 +23,7 @@ fn weights() -> ModelWeights {
 fn rows_compared(component: &ComponentIdentity) -> Stage {
     match component.name {
         "model_llama_apply" => Stage::Descend,
-        "accumulator_dot" | "model_llama_rescale" => Stage::Compare,
+        "integer_matrix_row_apply" | "model_llama_rescale" => Stage::Compare,
         _ => Stage::Native,
     }
 }
@@ -67,7 +67,7 @@ fn a_ledger_counts_every_comparison_and_its_position() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = weights();
     let (ledger, _) = run(&mut library, &weights, rows_compared, &[3, 1, 4]);
-    let dot = ledger.get(&identity(&library, "accumulator_dot")).expect("applied");
+    let dot = ledger.get(&identity(&library, "integer_matrix_row_apply")).expect("applied");
     let rows = rows_a_step(&weights);
     assert_eq!((dot.agreements, dot.later_agreements), (3 * rows, 2 * rows));
     assert_eq!(dot.positions.iter().map(|p| p.0).collect::<Vec<_>>(), [0, 1, 2]);
@@ -80,14 +80,14 @@ fn a_ledger_counts_every_comparison_and_its_position() {
     // A product descended into is neither compared nor native.
     let apply = ledger.get(&identity(&library, "model_llama_apply")).expect("applied");
     assert_eq!((apply.applications, apply.agreements, apply.native), (3 * 15, 0, 0));
-    assert!(ledger.to_string().contains("| accumulator_dot |"));
+    assert!(ledger.to_string().contains("| integer_matrix_row_apply |"));
 }
 
 #[test]
 fn the_first_position_is_no_evidence_for_the_cache() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = weights();
-    let dot = identity(&library, "accumulator_dot");
+    let dot = identity(&library, "integer_matrix_row_apply");
     let (first, _) = run(&mut library, &weights, rows_compared, &[3]);
     assert!(first.get(&dot).expect("applied").agreements > 0);
     assert!(!Requirement::DEFAULT.met_by(first.get(&dot).expect("applied")));
@@ -169,7 +169,7 @@ fn a_policy_from_a_ledger_computes_natively_only_what_has_evidence() {
     let tokens = [3, 1, 4];
     let (evidence, _) = run(&mut library, &weights, rows_compared, &tokens);
     let (dot, rescale) =
-        (identity(&library, "accumulator_dot"), identity(&library, "model_llama_rescale"));
+        (identity(&library, "integer_matrix_row_apply"), identity(&library, "model_llama_rescale"));
     // Without evidence everything else would be native: it is compared.
     let otherwise = |component: &ComponentIdentity| match component.name {
         "model_llama_apply" => Stage::Descend,
@@ -200,7 +200,7 @@ fn a_disagreement_takes_the_evidence_away() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = weights();
     let (mut ledger, _) = run(&mut library, &weights, rows_compared, &[3, 1]);
-    let dot = identity(&library, "accumulator_dot");
+    let dot = identity(&library, "integer_matrix_row_apply");
     assert!(Requirement::DEFAULT.met_by(ledger.get(&dot).expect("applied")));
     ledger.set_position(Position(2));
     ledger.record_error(&StagedError::Disagreement {
@@ -222,7 +222,7 @@ fn evidence_belongs_to_the_term_and_ledgers_add_up() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = weights();
     let (mut first, _) = run(&mut library, &weights, rows_compared, &[3, 1]);
-    let dot = identity(&library, "accumulator_dot");
+    let dot = identity(&library, "integer_matrix_row_apply");
     let other = identity(&library, "model_llama_rescale").digest;
     let changed = ComponentIdentity { name: dot.name, digest: other };
     assert!(first.get(&changed).is_none());
@@ -242,7 +242,7 @@ fn a_ledger_written_and_read_back_is_the_same_and_its_evidence_counts_again() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = weights();
     let (mut ledger, _) = run(&mut library, &weights, rows_compared, &[3, 1]);
-    let dot = identity(&library, "accumulator_dot");
+    let dot = identity(&library, "integer_matrix_row_apply");
     let rescale = identity(&library, "model_llama_rescale");
     ledger.set_position(Position(4));
     ledger.record_error(&StagedError::Disagreement {

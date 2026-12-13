@@ -27,7 +27,7 @@ pub(crate) fn weights() -> ModelWeights {
 pub(crate) fn rows_compared(component: &ComponentIdentity) -> Stage {
     match component.name {
         "model_llama_apply" => Stage::Descend,
-        "accumulator_dot" | "model_llama_rescale" => Stage::Compare,
+        "integer_matrix_row_apply" | "model_llama_rescale" => Stage::Compare,
         _ => Stage::Native,
     }
 }
@@ -115,7 +115,8 @@ fn every_application_is_an_entry_under_the_one_it_was_descended_from() {
     // Everything else was computed natively, its children unseen.
     for entry in journal.entries() {
         let name = journal.component(entry.component).name;
-        if !matches!(name, "model_llama_apply" | "accumulator_dot" | "model_llama_rescale") {
+        if !matches!(name, "model_llama_apply" | "integer_matrix_row_apply" | "model_llama_rescale")
+        {
             assert_eq!(
                 (entry.stage, entry.descents, entry.cost_in_run),
                 (Stage::Native, Descents::NONE, None)
@@ -155,7 +156,7 @@ fn a_value_passed_many_times_is_kept_once_and_comes_from_the_entry_that_made_it(
 fn heads_and_rows_compared(component: &ComponentIdentity) -> Stage {
     match component.name {
         "model_llama_apply" | "model_llama_attend" => Stage::Descend,
-        "accumulator_dot" => Stage::Compare,
+        "accumulator_dot" | "integer_matrix_row_apply" => Stage::Compare,
         "model_llama_residual" => Stage::Reduce,
         _ => Stage::Native,
     }
@@ -188,20 +189,27 @@ fn how_each_argument_reached_its_reduction_is_recorded() {
         }
     }
     let passed = |entry: &Entry, index: usize| entry.passings.and_then(|p| p.get(index));
-    // A row of a product reads its row and the vector the product was
-    // given as roots held from before.
     let parent = |entry: &Entry| entry.parent.map(|parent| journal.entry(parent).component);
-    let dots = entries_of(&journal, "accumulator_dot");
+    let rows = entries_of(&journal, "integer_matrix_row_apply");
     let product = |entry: &Entry| {
         parent(entry).is_some_and(|c| journal.component(c).name == "model_llama_apply")
     };
-    let (_, row) = *dots.iter().find(|(_, entry)| product(entry)).expect("a row");
-    assert!(matches!(journal.arguments(row)[0], Argument::Row { .. }));
-    assert_eq!((passed(row, 0), passed(row, 1)), (root, root));
+    let in_product: Vec<&Entry> =
+        rows.iter().map(|(_, entry)| *entry).filter(|entry| product(entry)).collect();
+    let (row, next) = (in_product[0], in_product[1]);
+    let Argument::Prepared { from, .. } = journal.arguments(row)[0] else {
+        panic!("{:?}", journal.arguments(row))
+    };
+    assert!(matches!(from, Source::Row { .. }), "{from:?}");
+    // A row of a product is made of its row for its application alone;
+    // the vector its product prepared is made by its first row and found
+    // held by the rest.
+    assert_eq!((passed(row, 0), passed(row, 1)), (entered, Some(Passing::Made)));
+    assert_eq!((passed(next, 0), passed(next, 1)), (entered, root));
     // A head's score reads its query as a root of the step and its key
     // as an entry of the cache, held since the key was made.
-    let scores: Vec<&Entry> =
-        dots.iter().map(|(_, entry)| *entry).filter(|entry| !product(entry)).collect();
+    let dots = entries_of(&journal, "accumulator_dot");
+    let scores: Vec<&Entry> = dots.iter().map(|(_, entry)| *entry).collect();
     assert!(!scores.is_empty());
     for score in &scores {
         let Argument::Entry { list, entry } = journal.arguments(score)[1] else {
@@ -288,7 +296,7 @@ fn an_application_left_unfinished_has_no_result() {
     // it, as a run gives them.
     let weights = weights();
     let run = journal_of(&mut library, &weights, rows_compared, &[0]);
-    let (_, dot) = entries_of(&run, "accumulator_dot")[0];
+    let (_, dot) = entries_of(&run, "integer_matrix_row_apply")[0];
     let (_, residual) = entries_of(&run, "model_llama_residual")[0];
     let outer = Application {
         component: run.component(residual.component),
@@ -392,11 +400,10 @@ fn an_application_computed_natively_and_one_descended_into_unpack_to_the_same_re
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = weights();
     let mut native_run = journal_of(&mut library, &weights, native, &[3]);
-    // The products descended into their rows, the rows into their scalar
-    // operations, those reduced.
+    // The products descended into their rows, those reduced.
     let descend = |component: &ComponentIdentity| match component.name {
-        "model_llama_apply" | "accumulator_dot" => Stage::Descend,
-        "model_llama_rescale" | "model_llama_multiply_add" => Stage::Reduce,
+        "model_llama_apply" => Stage::Descend,
+        "integer_matrix_row_apply" | "model_llama_rescale" => Stage::Reduce,
         _ => Stage::Native,
     };
     let mut descended_run = journal_of(&mut library, &weights, descend, &[3]);
@@ -414,40 +421,36 @@ fn an_application_computed_natively_and_one_descended_into_unpack_to_the_same_re
         journal.value(journal.entry(entry).result.expect("finished")).digest()
     };
     assert_eq!(result(&native_run, computed), result(&descended_run, descended));
-    // Every row and every scalar operation below it, reduced in the run,
-    // reduces alone to what the run recorded, at the cost the run paid.
-    let rows: Vec<EntryIndex> = descended_run.children(descended).collect();
-    // A row reads its row of the matrix by name and number, and the
-    // vector as the result of the normalisation that made it.
+    // Every row and every rescaling, reduced in the run, reduces alone to
+    // what the run recorded, at the cost the run paid.
+    let children: Vec<EntryIndex> = descended_run.children(descended).collect();
+    // A row reads its row of the matrix by name and number, made by its
+    // form's row, and the vector as the result of the normalisation that
+    // made it, prepared by the form's preparation.
     let normalised = nth_entry(&descended_run, "model_llama_normalise", 0);
-    let is_dot = |entry: &EntryIndex| {
-        descended_run.component(descended_run.entry(*entry).component).name == "accumulator_dot"
+    let is_row = |entry: &EntryIndex| {
+        descended_run.component(descended_run.entry(*entry).component).name
+            == "integer_matrix_row_apply"
     };
-    let dots: Vec<EntryIndex> = rows.iter().copied().filter(is_dot).collect();
-    assert_eq!(dots.len(), weights.shape().width());
-    for (number, &row) in dots.iter().enumerate() {
+    let rows: Vec<EntryIndex> = children.iter().copied().filter(is_row).collect();
+    assert_eq!(rows.len(), weights.shape().width());
+    for (number, &row) in rows.iter().enumerate() {
         let arguments = descended_run.arguments(descended_run.entry(row));
-        let Argument::Row { matrix, row } = arguments[0] else { panic!("{arguments:?}") };
+        let Argument::Prepared { from: Source::Row { matrix, row }, .. } = arguments[0] else {
+            panic!("{arguments:?}")
+        };
         assert_eq!((descended_run.name(matrix).as_str(), row as usize), ("layer 0 query", number));
-        assert_eq!(arguments[1], Argument::Result(normalised));
+        let Argument::Prepared { from, .. } = arguments[1] else { panic!("{arguments:?}") };
+        assert_eq!(from, Source::Result(normalised));
     }
-    let mut scalars = 0;
-    for row in rows {
-        let below: Vec<EntryIndex> = descended_run.children(row).collect();
-        scalars += below.len();
-        for entry in below.into_iter().chain([row]) {
-            let checked =
-                unpacker.check(&mut descended_run, &library, &held, entry, Fuel::UNLIMITED);
-            let Ok(Checked::Agrees(cost)) = checked else { panic!("{checked:?}") };
-            let recorded = descended_run.entry(entry);
-            if let Some(in_run) = recorded.cost_in_run {
-                assert!(cost.beta_steps >= in_run.beta_steps, "{cost:?}, {in_run:?}");
-            }
+    for entry in children {
+        assert_eq!(descended_run.children(entry).count(), 0);
+        let checked = unpacker.check(&mut descended_run, &library, &held, entry, Fuel::UNLIMITED);
+        let Ok(Checked::Agrees(cost)) = checked else { panic!("{checked:?}") };
+        if let Some(in_run) = descended_run.entry(entry).cost_in_run {
+            assert!(cost.beta_steps >= in_run.beta_steps, "{cost:?}, {in_run:?}");
         }
     }
-    let shape = weights.shape();
-    // A multiplication and addition an entry of every row of the query.
-    assert_eq!(scalars, shape.width() * shape.width());
 }
 
 #[test]
@@ -456,7 +459,7 @@ fn a_reduction_paused_at_a_beta_step_goes_on_where_it_stopped() {
     let weights = weights();
     let journal = journal_of(&mut library, &weights, rows_compared, &[3]);
     let held = HeldTable::llama(&weights);
-    let dot = nth_entry(&journal, "accumulator_dot", 0);
+    let dot = nth_entry(&journal, "integer_matrix_row_apply", 0);
     let total = journal.entry(dot).cost_in_run.expect("reduced").beta_steps;
     let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
     let mut store = TermStore::new();
@@ -631,8 +634,15 @@ fn a_prepared_value_is_journaled_by_its_definition_and_bound_once_a_step() {
             panic!("{:?}", journal.arguments(entry))
         };
         assert_eq!(journal.definition(by), "test_prepare");
-        assert_eq!(entry.passings.and_then(|passings| passings.get(0)), Some(Passing::Root));
     }
+    // The first sum of a step makes the preparation, the second finds it.
+    let passings: Vec<Option<Passing>> = journal
+        .entries()
+        .iter()
+        .map(|entry| entry.passings.and_then(|passings| passings.get(0)))
+        .collect();
+    let (made, root) = (Some(Passing::Made), Some(Passing::Root));
+    assert_eq!(passings, [made, root, made]);
     // The second sum of the step found the preparation forced, which the
     // next step makes again (the first also forced the sum's own term):
     // by the preparation's three beta-steps.

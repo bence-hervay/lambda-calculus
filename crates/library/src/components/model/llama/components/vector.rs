@@ -3,16 +3,17 @@
 
 use super::row::Dot;
 use super::scalar::{Add, GateUnit, Reciprocal, Rescale, Scale, SquareRoot, SquaredUnit, Turn};
+use crate::components::data::matrix::apply_by_rows;
 use crate::components::model::llama::types::{FractionNumeral, Gates, PlacesNumeral, RescaledRows};
 use crate::evaluation::{Component, Constant, Evaluator, Passed, SharedValue, TermCell};
 use crate::number::Integer;
 use crate::typed::number::Binary;
 use crate::typed::{List, Pair, Signed};
 
-/// `model_llama_apply w x`: every row's [`Dot`] product with `x`,
-/// [`Rescale`]d by the row's multiplier. Every row is passed as the row of
-/// the held matrix, and `x` with one cell for all of them, so that no term
-/// is built twice in a store.
+/// `model_llama_apply w x`: every row's product with `x` in the form the
+/// matrix is held in ([`apply_by_rows`]: `x` prepared once, every row made
+/// by its form's row and passed as the row of the held matrix), each
+/// [`Rescale`]d by the row's multiplier.
 pub struct Apply;
 
 impl Component for Apply {
@@ -25,17 +26,10 @@ impl Component for Apply {
         (matrix, x): Passed<'_, Self>,
     ) -> Result<Vec<Integer>, E::Error> {
         assert_eq!(x.len(), matrix.value().columns(), "an input as long as a row");
-        let cell = TermCell::new();
-        let x = SharedValue::new(x, &cell);
-        matrix
-            .value()
-            .multipliers()
-            .iter()
-            .enumerate()
-            .map(|(row, multiplier)| {
-                let sum = evaluator.apply::<Dot>((matrix.row(row).shared(), x))?;
-                evaluator.apply::<Rescale>((&sum, multiplier))
-            })
+        let sums = apply_by_rows(evaluator, matrix, matrix.value().form(), x)?;
+        sums.iter()
+            .zip(matrix.value().multipliers())
+            .map(|(sum, multiplier)| evaluator.apply::<Rescale>((sum, multiplier)))
             .collect()
     }
 }

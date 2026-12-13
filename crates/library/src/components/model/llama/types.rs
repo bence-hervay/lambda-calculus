@@ -7,6 +7,7 @@ use lambda_term::{TermId, TermStore};
 use super::tables::{GateTable, PowerTable};
 use super::weights::{Multiplier, WeightMatrix};
 use super::widths::{Fraction, Places};
+use crate::TaggedRows;
 use crate::encoding::scott::Constructors;
 use crate::encoding::{DecodeError, Encoding, Found};
 use crate::number::{Integer, Natural};
@@ -116,21 +117,18 @@ impl Encoding for Rescaling {
 }
 
 /// The rows and the rescalings of a matrix.
-type Parts = Pair<List<List<Signed>>, List<Rescaling>>;
+type Parts = Pair<TaggedRows, List<Rescaling>>;
 
 impl Encoding for RescaledRows {
     fn encode(value: &WeightMatrix, store: &mut TermStore) -> Typed<Self> {
-        let (rows, multipliers): (Vec<Vec<Integer>>, Vec<Multiplier>) = value
-            .rows_with_multipliers()
-            .map(|(row, multiplier)| (row.to_vec(), multiplier.clone()))
-            .unzip();
-        Typed::assume(through::<Parts>(&(rows, multipliers), store))
+        let parts = (value.formed().clone(), value.multipliers().to_vec());
+        Typed::assume(through::<Parts>(&parts, store))
     }
 
     fn decode(store: &TermStore, term: TermId) -> Result<WeightMatrix, DecodeError> {
-        let (rows, multipliers) = Parts::decode(store, term).map_err(as_one::<Self>)?;
-        let (count, rescalings) = (rows.len() as u64, multipliers.len() as u64);
-        WeightMatrix::new(rows, multipliers)
+        let (matrix, multipliers) = Parts::decode(store, term).map_err(as_one::<Self>)?;
+        let (count, rescalings) = (matrix.rows().len() as u64, multipliers.len() as u64);
+        WeightMatrix::with_form(matrix, multipliers)
             .map_err(|_| wrong::<Self>(Found::Length { expected: count, found: rescalings }, term))
     }
 }

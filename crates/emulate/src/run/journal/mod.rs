@@ -27,7 +27,8 @@
 //!
 //! An entry the run reduced says, too, how each argument reached the
 //! reduction ([`Passings`](lambda_library::evaluation::Passings)): entered
-//! for it alone, or a root of the run's session held from before.
+//! for it alone, a root of the run's session held from before, or a value
+//! with a definition applied to it that the application made, to be held.
 //!
 //! Its result is a value too, and the costs of its reduction: what it
 //! cost the run, if the run reduced it, and what it costs alone, once it

@@ -18,13 +18,13 @@
 //! passed entered, so each of its rows is bound at each application.
 //!
 //! A value prepared by a definition of the library is bound as the session
-//! made it: the definition's term once, as a component's is, and at the
-//! first application of a step that takes the value, the value and the
-//! definition applied to it, read by the rest of the step. The journal does
-//! not say how long the value's own root was held, so a prepared row of a
-//! constant entered for each application is bound once for the run in the
-//! term, where the session enters it again each step: the beta-steps are
-//! the same, since a row is a normal form.
+//! made it: the definition's term once, as a component's is, and the
+//! definition's binding applied to the value's, at the application the
+//! journal says made it ([`Passing::Made`]), read by every later one that
+//! passes it as a root held from before; or, for a value entered for its
+//! application alone, at that application, with the value bound for it
+//! alone. Never a closed term, so the machine reduces it at every binding,
+//! as the session did.
 //!
 //! Only the applications the run reduced are bound: one computed natively
 //! or descended into made no root, and its result reaches the
@@ -82,8 +82,9 @@ enum Held {
     /// A component's term, or a definition's: the session holds both by
     /// name.
     Definition(&'static str),
-    /// A value prepared by a definition, to the end of the step.
-    Prepared(DefinitionId, Source, Position),
+    /// A value prepared by a definition: the binding of the application
+    /// that made it last.
+    Prepared(DefinitionId, Source),
     Constant(NameId),
     Row(NameId, u32),
     Entry(KeptId, u32),
@@ -107,7 +108,7 @@ fn held(journal: &Journal, argument: Argument, position: Position) -> Result<Hel
         Argument::Row { matrix, row } => Held::Row(matrix, row),
         Argument::Entry { list, entry } => Held::Entry(list, entry),
         Argument::Kept { list, length } => Held::Kept(list, length),
-        Argument::Prepared { by, from } => Held::Prepared(by, from, position),
+        Argument::Prepared { by, from } => Held::Prepared(by, from),
         Argument::Value(value) => Held::Shared(value, position),
         Argument::Result(earlier) => {
             let result = journal.entry(earlier).result;
@@ -129,6 +130,13 @@ impl Planner {
     fn push(&mut self, definition: Definition) -> usize {
         self.definitions.push(definition);
         self.definitions.len() - 1
+    }
+
+    /// A new binding of the definition `by`, bound before, applied to the
+    /// binding at `value`.
+    fn apply(&mut self, journal: &Journal, by: DefinitionId, value: usize) -> usize {
+        let function = self.found[&Held::Definition(journal.definition(by))];
+        self.push(Definition::Apply { function, arguments: vec![value] })
     }
 
     /// The binding held as `key`, made of `definition` the first time.
@@ -169,21 +177,28 @@ fn plan(journal: &Journal) -> Result<Plan, UnpackError> {
         }
         let mut places = Vec::with_capacity(arguments.len());
         for (index, &argument) in arguments.iter().enumerate() {
+            let not_made = UnpackError::NotMade { entry: place, argument: index };
             let place = match (passings.get(index), argument) {
-                // A prepared value made this step, or made now of its
-                // definition's root and its value's.
+                // A prepared value made by an earlier application.
                 (Some(Passing::Root), Argument::Prepared { by, from }) => {
-                    let key = Held::Prepared(by, from, entry.position);
-                    if let Some(&place) = planner.found.get(&key) {
-                        place
-                    } else {
-                        let value = held(journal, from.into(), entry.position)?;
-                        let value = planner.root(value, Definition::Argument(from.into()));
-                        let definition = planner.found[&Held::Definition(journal.definition(by))];
-                        let arguments = vec![value];
-                        planner.root(key, Definition::Apply { function: definition, arguments })
-                    }
+                    *planner.found.get(&Held::Prepared(by, from)).ok_or(not_made)?
                 }
+                // Made now of its definition's binding and its value's,
+                // and found by the applications after it.
+                (Some(Passing::Made), Argument::Prepared { by, from }) => {
+                    let value = held(journal, from.into(), entry.position)?;
+                    let value = planner.root(value, Definition::Argument(from.into()));
+                    let made = planner.apply(journal, by, value);
+                    planner.found.insert(Held::Prepared(by, from), made);
+                    made
+                }
+                // Made for this application alone, of its value entered
+                // for it alone.
+                (Some(Passing::Entered) | None, Argument::Prepared { by, from }) => {
+                    let value = planner.push(Definition::Argument(from.into()));
+                    planner.apply(journal, by, value)
+                }
+                (Some(Passing::Made), _) => return Err(not_made),
                 (Some(Passing::Root), _) => {
                     let key = held(journal, argument, entry.position)?;
                     planner.root(key, Definition::Argument(argument))

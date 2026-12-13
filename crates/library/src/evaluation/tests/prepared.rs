@@ -94,8 +94,10 @@ fn a_prepared_value_is_one_root_whose_preparation_the_first_application_forces()
     staged.finish_step();
     assert_eq!(staged.roots_held_for_the_step(), 0);
     let applications = staged.into_observer().0;
-    let passings = Passings::new(&[Passing::Root, Passing::Entered]);
-    assert!(applications[1..].iter().all(|done| done.passings == Some(passings)));
+    // The first makes the preparation, the second finds it.
+    let passings = |passing| Some(Passings::new(&[passing, Passing::Entered]));
+    assert_eq!(applications[1].passings, passings(Passing::Made));
+    assert_eq!(applications[2].passings, passings(Passing::Root));
     let (first, second) =
         (applications[1].reduction.expect("reduced"), applications[2].reduction.expect("reduced"));
     // The second, the same application again, finds the preparation

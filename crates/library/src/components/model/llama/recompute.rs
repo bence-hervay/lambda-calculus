@@ -30,7 +30,7 @@ use crate::cost::law::{Pattern, Seed};
 use crate::encoding::Encoding;
 use crate::encoding::list::{CELL, CONSTRUCTORS, EMPTY};
 use crate::evaluation::{
-    Arguments, Component, Held, HeldName, Kept, Passed, SharedValue, TermCell,
+    Arguments, Component, Held, HeldName, Kept, Lifetime, Passed, SharedValue, TermCell,
 };
 use crate::library::{Library, NormalizeError};
 use crate::number::{Integer, Natural};
@@ -52,8 +52,9 @@ pub const COLLECTING: MachineOptions = MachineOptions {
 };
 
 /// The most weights of a product reduced whole. A larger product is
-/// reduced on as many of its first rows as hold this many weights, and its
-/// work scaled by its rows.
+/// reduced on as many of its first rows as hold this many weights and on
+/// half as many, and its work taken on in a straight line through the two
+/// to all its rows.
 const MEASURED_WEIGHTS: usize = 1 << 15;
 
 /// The bits of a weight and of a row's multiplier, as the emulation
@@ -178,7 +179,8 @@ pub struct PartCost {
     /// When.
     pub when: When,
     /// One application. If only some of its rows were reduced, its work
-    /// is theirs scaled by its rows, and its memory theirs.
+    /// is taken on in a straight line from them and half as many to all
+    /// its rows, and its memory is theirs.
     pub cost: Cost,
     /// The rows reduced, if not all.
     pub scaled: Option<Scaled>,
@@ -522,8 +524,8 @@ fn measure(library: &mut Library, released: &Released) -> Result<ModelCosts, Cos
 }
 
 /// One application of the part that receives `input` at `position`, on
-/// inputs drawn from `seed`: what it cost, scaled by its rows if only some
-/// were reduced.
+/// inputs drawn from `seed`: what it cost, taken on to all its rows if only
+/// some were reduced.
 fn reduce_part(
     library: &mut Library,
     constants: &Constants,
@@ -537,28 +539,45 @@ fn reduce_part(
     };
     let cost = match input {
         Input::Product { rows, columns, places } => {
+            let x = vector(2, columns, places);
+            let mut measure = |reduced: usize| {
+                let weights = quantised(Seed(seed), reduced as u64, columns as u64, WEIGHT_BITS);
+                let mut multipliers =
+                    Draws::new(Pattern::Random(Seed(seed + 1)), reduced as u64, MULTIPLIER_BITS);
+                let multipliers = multipliers
+                    .vector(reduced as u64)
+                    .into_iter()
+                    .map(|factor| Multiplier { multiplier: factor.magnitude(), shift: SHIFT })
+                    .collect();
+                let matrix = WeightMatrix::new(weights, multipliers).expect("a matrix");
+                let matrix =
+                    Held::with_lifetime(HeldName::new("matrix"), matrix, Lifetime::Application);
+                reduce::<Apply>(library, (&matrix, &x))
+            };
             let reduced = rows.min((MEASURED_WEIGHTS / columns).max(1));
-            let weights = quantised(Seed(seed), reduced as u64, columns as u64, WEIGHT_BITS);
-            let mut multipliers =
-                Draws::new(Pattern::Random(Seed(seed + 1)), reduced as u64, MULTIPLIER_BITS);
-            let multipliers = multipliers
-                .vector(reduced as u64)
-                .into_iter()
-                .map(|factor| Multiplier { multiplier: factor.magnitude(), shift: SHIFT })
-                .collect();
-            let matrix = WeightMatrix::new(weights, multipliers).expect("a matrix");
-            let matrix = Held::new(HeldName::new("matrix"), matrix);
-            let measured = reduce::<Apply>(library, (&matrix, &vector(2, columns, places)))?;
+            let measured = measure(reduced)?;
             if reduced == rows {
                 return Ok((measured, None));
             }
-            let scale = |count: u64| {
-                let scaled = u128::from(count) * rows as u128 / reduced as u128;
+            // What the vector's preparation costs is paid once, whatever
+            // the rows: the work goes on in a straight line through the
+            // first rows and half as many.
+            let half = reduced / 2;
+            let fewer = if half == 0 { None } else { Some(measure(half)?) };
+            let scale = |count: u64, fewer: Option<u64>| {
+                let (count, rows, reduced) = (u128::from(count), rows as u128, reduced as u128);
+                let scaled = match fewer {
+                    Some(fewer) => {
+                        let row = count.saturating_sub(u128::from(fewer));
+                        count + row * (rows - reduced) / (reduced - half as u128)
+                    }
+                    None => count * rows / reduced,
+                };
                 u64::try_from(scaled).unwrap_or(u64::MAX)
             };
             let cost = Cost {
-                beta_steps: scale(measured.beta_steps),
-                instructions: scale(measured.instructions),
+                beta_steps: scale(measured.beta_steps, fewer.map(|cost| cost.beta_steps)),
+                instructions: scale(measured.instructions, fewer.map(|cost| cost.instructions)),
                 peak_survivors: measured.peak_survivors,
             };
             return Ok((cost, Some(Scaled { rows: reduced, of: rows, measured })));

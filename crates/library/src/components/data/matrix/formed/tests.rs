@@ -293,7 +293,10 @@ fn a_held_matrix_in_every_form_applied_a_row_at_a_time_is_its_product() {
             vec![matrix.product(&integers(&[3, -4, 1_000])), later.clone(), later.clone(), later];
         assert_eq!((&held, &entered), (&expected, &expected), "{form}");
         let rows = weights.len();
-        assert!(held_steps.iter().all(|&(_, passing)| passing == Passing::Root), "{form}");
+        // Made at the first step and found at the later ones.
+        let (first, later) = held_steps.split_at(rows);
+        assert!(first.iter().all(|&(_, passing)| passing == Passing::Made), "{form}");
+        assert!(later.iter().all(|&(_, passing)| passing == Passing::Root), "{form}");
         assert!(entered_steps.iter().all(|&(_, passing)| passing == Passing::Entered), "{form}");
         for row in 0..rows {
             let step = |steps: &[(u64, Passing)], step: usize| steps[step * rows + row].0;

@@ -405,7 +405,7 @@ fn matrix(
         name: held.name().as_str().to_owned(),
         role,
         layer,
-        rows: chosen.iter().map(|&row| whole.row(row).to_vec()).collect(),
+        rows: chosen.iter().map(|&row| whole.row(row).integers()).collect(),
         multipliers: chosen.iter().map(|&row| whole.multiplier(row).clone()).collect(),
         total_rows,
         columns: whole.columns(),

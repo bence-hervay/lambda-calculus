@@ -225,8 +225,8 @@ pub(super) fn laws(_llama: &Llama) -> Vec<Law> {
         })
     };
     vec![
-        // 157n²–165n², and 165n²–174n² unshared; the lower terms still
-        // count a little at 24.
+        // 161n²–175n², and 174n²–189n² unshared, on rows in the lookup
+        // form; the lower terms still count a little at 24.
         growth(
             "model_llama_apply w x (n × n of 4 bits, multipliers of 4 bits, x of 8)",
             square_product,
@@ -285,14 +285,16 @@ pub(super) fn laws(_llama: &Llama) -> Vec<Law> {
             24..=28,
             Shape::Bounded { degree: 2, leading: 185..=325 },
         ),
-        // 303n²–335n², and 316n²–350n² unshared: the rescaling of a row
-        // adds its share, less among more columns.
+        // 356n²–404n², and 382n²–433n² unshared: on so few rows the lookup
+        // form's tables of multiples of the vector cost more than the
+        // rows they serve, and the rescaling of a row adds its share, less
+        // among more columns.
         growth(
             "model_llama_apply w x (n × n quantised as stories260K's at 9 bits a row, \
              multipliers of 16 bits, x at 10 places)",
             quantised_rescaled_product,
             24..=28,
-            Shape::Bounded { degree: 2, leading: 230..=415 },
+            Shape::Bounded { degree: 2, leading: 280..=520 },
         ),
         // What a head holds while it reads the keys and the values of n
         // positions, collecting whenever the heap has doubled from 64

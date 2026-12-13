@@ -222,7 +222,9 @@ fn a_run_made_again_from_its_inputs_with_another_policy_is_the_same_run() {
     // Made again with every product descended into and its rows
     // compared, it is the same run, journaled finer.
     let policy: ComponentPolicy =
-        "native,model_llama_apply=descend,accumulator_dot=compare".parse().expect("a policy");
+        "native,model_llama_apply=descend,integer_matrix_row_apply=compare"
+            .parse()
+            .expect("a policy");
     let forward = ModelForward::new(&weights);
     let mut again = Runner::new(
         &mut library,
@@ -234,7 +236,7 @@ fn a_run_made_again_from_its_inputs_with_another_policy_is_the_same_run() {
     again.replay(&inputs, &[&table]).expect("the same run");
     let (second, ledger) = again.finish();
     assert_eq!(second.inputs(), inputs.as_slice());
-    assert!(ledger.get(&named("accumulator_dot")).expect("descended into").agreements > 0);
+    assert!(ledger.get(&named("integer_matrix_row_apply")).expect("descended into").agreements > 0);
     let top = |journal: &Journal| -> Vec<_> {
         let top = journal.entries().iter().filter(|entry| entry.parent.is_none());
         top.map(|entry| {

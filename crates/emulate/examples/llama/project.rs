@@ -92,7 +92,7 @@ impl Observer for Tallies<'_> {
 
 /// The groups the table reports, by the components in them.
 const GROUPS: [(&str, &[&str]); 6] = [
-    ("rows of products", &["accumulator_dot", "model_llama_rescale"]),
+    ("rows of products", &["integer_matrix_row_apply", "model_llama_rescale"]),
     ("attention", &["model_llama_attend"]),
     ("normalisations", &["model_llama_normalise"]),
     ("rotations", &["model_llama_rotate"]),
@@ -135,7 +135,7 @@ fn project_one(
         }
         let share = match identity.name {
             "model_llama_apply" => return Stage::Descend,
-            "accumulator_dot" | "model_llama_rescale" => rate,
+            "integer_matrix_row_apply" | "model_llama_rescale" => rate,
             _ => vector_rate,
         };
         if generator.next_unit() < share { Stage::Compare } else { Stage::Native }

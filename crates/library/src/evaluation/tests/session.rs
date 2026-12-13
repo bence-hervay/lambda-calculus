@@ -11,6 +11,7 @@ use super::super::{
 };
 use super::{Apply, Dot, SharedApply, SharedDot, always, integers};
 use crate::StandardLibrary;
+use crate::components::data::matrix::RowApply;
 use crate::components::model::llama::{Multiplier, WeightMatrix};
 use crate::library::NormalizeError;
 use crate::number::{Integer, Natural};
@@ -104,7 +105,7 @@ fn a_native_application_records_no_passings() {
 }
 
 #[test]
-fn a_value_passed_to_many_applications_is_one_root_until_the_step_is_finished() {
+fn a_value_passed_to_many_applications_is_one_root_until_the_cell_that_holds_it_is_dropped() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let matrix = held_matrix();
     let x = integers(&[5, -6, 7]);
@@ -116,20 +117,26 @@ fn a_value_passed_to_many_applications_is_one_root_until_the_step_is_finished() 
         Staged::with_observer(&mut library, policy, Applications::default(), Fuel::steps(100_000));
     let product = staged.apply::<SharedApply>((&matrix, &x)).expect("a product");
     assert_eq!(product, native::<Apply>((&matrix, &x)));
-    // The rows are held for the session; the vector, to the end of the step.
-    assert_eq!(staged.roots_held_for_the_step(), 1);
-    staged.finish_step();
+    // The rows are held for the session; the vector and its preparation,
+    // passed to every row as one root, are given up once the product that
+    // holds their cell is done, before the step is.
     assert_eq!(staged.roots_held_for_the_step(), 0);
     let again = staged.apply::<SharedApply>((&matrix, &x)).expect("a product");
-    assert_eq!((again, staged.roots_held_for_the_step()), (product, 1));
+    assert_eq!((again, staged.roots_held_for_the_step()), (product, 0));
     let dots: Vec<Passings> = staged
         .into_observer()
         .0
         .iter()
-        .filter(|done| done.component.name == SharedDot::NAME)
+        .filter(|done| done.component.name == RowApply::NAME)
         .map(|done| done.passings.expect("reduced"))
         .collect();
-    assert_eq!(dots, [Passings::new(&[Passing::Root, Passing::Root]); 6]);
+    // Every row is made with its definition at the first product and
+    // found at the second; each product's first row makes the vector's
+    // preparation, the rest find it.
+    let (made, root) = (Passing::Made, Passing::Root);
+    let passings =
+        [[made, made], [made, root], [made, root], [root, made], [root, root], [root, root]];
+    assert_eq!(dots, passings.map(|passing| Passings::new(&passing)));
 }
 
 #[test]
