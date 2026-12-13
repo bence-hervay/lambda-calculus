@@ -19,6 +19,7 @@ recoverable as an actual term.
 | ✅ | **Library** | binary, integer, fixed-point and IEEE float arithmetic; lists, matrices, tries; loops and a small imperative language; tokenizers; transformers; Game of Life |
 | ✅ | **stories260K** | every component of a real model's forward pass reduced as a term, every step recoverable |
 | ✅ | **SmolLM2-135M** | writes English as terms: *Once upon a time* → *, there was a little girl named Lily*, every application reduced and checked; about 1.7·10¹⁰ beta-steps and 10–14 minutes a token on one core |
+| ✅ | **SmolLM2-360M** | a whole token as terms, every application but the embedding reduced and checked; 3.9·10¹⁰ beta-steps, 21 minutes and 7.2 GB on one core |
 | ⏸️ | **BitNet b1.58 2B** | float pass and tokenizer match the reference; first components built; resumes after SmolLM2 |
 
 ## How it fits together
@@ -160,6 +161,7 @@ frame stretched to fill the picture.*
 |---|---|---|---|
 | stories260K (llama2.c) | bit for bit with the reference C | ✅ | every application, with journal and replay |
 | SmolLM2-135M | matches the reference's scores | ✅ as a term | eight tokens of English, every application checked |
+| SmolLM2-360M | float and integer passes choose the same tokens | shared with 135M | a whole token, the embedding native on recorded evidence |
 | BitNet b1.58 2B | binary64 within 2·10⁻¹³ of the reference | ✅ as a term | rotation, ternary linear map, feed-forward, classifier |
 
 ```sh
