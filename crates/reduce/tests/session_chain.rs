@@ -74,14 +74,12 @@ fn chain_term(store: &mut TermStore, chain: &[Definition], order: &[usize]) -> T
     term
 }
 
-/// The normal forms of the roots of `order`, normalised by a session in
-/// that order, the beta-steps each took, and the session's metrics.
-fn by_session(
+/// A session holding the roots of `chain`, none normalised.
+fn build(
     store: &mut TermStore,
     chain: &[Definition],
-    order: &[usize],
     options: MachineOptions,
-) -> (Vec<TermId>, Vec<u64>, MachineMetrics) {
+) -> (Session, Vec<RootId>) {
     let mut session = Session::new(options);
     let mut roots: Vec<RootId> = Vec::new();
     for definition in chain {
@@ -97,6 +95,18 @@ fn by_session(
         };
         roots.push(root);
     }
+    (session, roots)
+}
+
+/// The normal forms of the roots of `order`, normalised by a session in
+/// that order, the beta-steps each took, and the session's metrics.
+fn by_session(
+    store: &mut TermStore,
+    chain: &[Definition],
+    order: &[usize],
+    options: MachineOptions,
+) -> (Vec<TermId>, Vec<u64>, MachineMetrics) {
+    let (mut session, roots) = build(store, chain, options);
     let mut normal_forms = Vec::new();
     let mut beta_steps = Vec::new();
     for &position in order {
@@ -396,5 +406,96 @@ fn releasing_what_a_step_made_keeps_what_the_constants_prepared() {
             assert!(costs.iter().all(|cost| cost.collections > 0));
             assert_eq!(costs[2].peak_survivors, costs[3].peak_survivors, "{options:?} {costs:?}");
         }
+    }
+}
+
+/// Normalises `root` to the end, and returns the beta-steps it took.
+fn finish(session: &mut Session, root: RootId) -> u64 {
+    let reduction = session.normalize(root, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap();
+    assert!(reduction.is_finished());
+    reduction.metrics.beta_steps
+}
+
+#[test]
+fn a_run_abandoned_in_evaluation_and_taken_up_again_takes_the_beta_steps_of_the_chain() {
+    // A definition prepared with a constant and applied to two vectors:
+    // every beta-step is evaluation's, since a numeral reads back in none.
+    let chain = vec![
+        enter(church(6)),
+        enter(PREPARING),
+        Definition::Apply(1, vec![0]),
+        enter(church(1)),
+        Definition::Apply(2, vec![3]),
+        enter(church(2)),
+        Definition::Apply(2, vec![5]),
+    ];
+    let steps = check(&chain, &[4, 6]);
+    let total: u64 = steps.iter().sum();
+    for options in every_option() {
+        for stop in 1..steps[0] {
+            let mut store = TermStore::new();
+            let (mut session, roots) = build(&mut store, &chain, options);
+            let (first, second) = (roots[4], roots[6]);
+            let paused =
+                session.normalize(first, Fuel::steps(stop), ReadBackLimit::DEFAULT).unwrap();
+            assert!(!paused.is_finished());
+            assert_eq!(session.abandon(), Ok(first));
+            // The other application, after the abandonment, finishes the
+            // preparation the first had started; the first is then
+            // normalised again from where it was left.
+            let taken = paused.metrics.beta_steps
+                + finish(&mut session, second)
+                + finish(&mut session, first);
+            assert_eq!(taken, total, "{options:?}, stopped at {stop}");
+            let [one, two] = [1, 2].map(|number| parse(&mut store, &church(number)));
+            assert_eq!(session.read(first, &mut store).unwrap(), Some(one));
+            assert_eq!(session.read(second, &mut store).unwrap(), Some(two));
+        }
+    }
+}
+
+#[test]
+fn a_run_abandoned_in_reading_back_reads_back_again() {
+    let addition = "(λm n f x. m f (n f x))";
+    let chain = vec![
+        enter(church(3)),
+        enter(church(4)),
+        enter(addition),
+        Definition::Apply(2, vec![0, 1]),
+        Definition::Apply(2, vec![3, 3]),
+    ];
+    let steps = check(&chain, &[3, 4]);
+    let total: u64 = steps.iter().sum();
+    for options in every_option() {
+        let mut more = 0;
+        for stop in 1..steps[0] {
+            let mut store = TermStore::new();
+            let (mut session, roots) = build(&mut store, &chain, options);
+            let (sum, double) = (roots[3], roots[4]);
+            let paused = session.normalize(sum, Fuel::steps(stop), ReadBackLimit::DEFAULT).unwrap();
+            assert_eq!(session.abandon(), Ok(sum));
+            let taken = paused.metrics.beta_steps
+                + finish(&mut session, sum)
+                + finish(&mut session, double);
+            let [seven, fourteen] = [7, 14].map(|number| parse(&mut store, &church(number)));
+            assert_eq!(session.read(sum, &mut store).unwrap(), Some(seven));
+            assert_eq!(session.read(double, &mut store).unwrap(), Some(fourteen));
+            // The sum's beta-steps are taken under the binders of its
+            // normal form, on thunks made there: those taken before the
+            // run was abandoned are taken again.
+            assert!(taken >= total, "{options:?}, stopped at {stop}");
+            more = more.max(taken - total);
+        }
+        assert!(more > 0, "{options:?}");
+        // Stopped by its limit on reading back, the same.
+        let mut store = TermStore::new();
+        let (mut session, roots) = build(&mut store, &chain, options);
+        let paused = session.normalize(roots[3], Fuel::UNLIMITED, ReadBackLimit::steps(3)).unwrap();
+        assert!(!paused.is_finished());
+        assert_eq!(session.abandon(), Ok(roots[3]));
+        finish(&mut session, roots[4]);
+        finish(&mut session, roots[3]);
+        let seven = parse(&mut store, &church(7));
+        assert_eq!(session.read(roots[3], &mut store).unwrap(), Some(seven));
     }
 }

@@ -50,7 +50,8 @@ reduct once exactly those are contracted. A `Normalizer` keeps one machine
 and the program of every term of a store from run to run; a `Session` keeps
 terms too, its roots, entered or applied to each other and normalised one at
 a time, each run sharing what the runs before it forced, at the beta-steps of
-the chain of bindings it stands for, less one a binding.
+the chain of bindings it stands for, less one a binding; a run stopped at a
+limit is resumed, or abandoned with what its evaluation found kept.
 
 ```console
 $ lambda reduce --engine stepper --trace '(λx. x x) ((λy. y) (λz. z))'

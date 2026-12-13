@@ -1,5 +1,7 @@
 //! A machine that holds terms between its runs: the [`Session`].
 
+mod abandon;
+
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -52,8 +54,9 @@ impl fmt::Display for RootId {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SessionError {
     /// The machine reached one of its limits: when a term was entered or
-    /// applied, the program is as it was; in a run, the session normalises
-    /// nothing more and gives the same error for every later run.
+    /// applied, the program is as it was; in a run, the session gives the
+    /// same error for every later run until the run is
+    /// [abandoned](Session::abandon).
     Machine(MachineError),
     /// The term entered has free variables, `free` binders' worth: a root
     /// is a closed term.
@@ -62,12 +65,13 @@ pub enum SessionError {
         free: Depth,
     },
     /// A root is being normalised and has not finished: only
-    /// [`resume`](Session::resume) goes on with it.
+    /// [`resume`](Session::resume) goes on with it, and only
+    /// [`abandon`](Session::abandon) drops it.
     Busy {
         /// The root being normalised.
         running: RootId,
     },
-    /// Nothing is being normalised, so nothing can be resumed.
+    /// Nothing is being normalised, so nothing can be resumed or abandoned.
     Idle,
     /// The root was released.
     Released {
@@ -168,8 +172,8 @@ impl From<MachineError> for SessionError {
 /// being normalised: roots can still be entered, applied and released, and
 /// [`resume`](Self::resume) goes on where it stopped, so that a run stopped
 /// and resumed ends with the normal form and the costs of one that was not.
-/// Another root is normalised only once it has finished; a run cannot be
-/// abandoned.
+/// Another root is normalised only once it has finished, or once the run
+/// has been [abandoned](Self::abandon).
 pub struct Session {
     identity: SessionIdentity,
     /// The terms entered, the code's sources and the normal forms read
@@ -211,7 +215,7 @@ impl Session {
     pub(crate) fn with_capacity(options: MachineOptions, capacity: Capacity) -> Self {
         let store = TermStore::new();
         let machine = Machine::blank(&store, options, capacity);
-        Self {
+        let mut session = Self {
             identity: SessionIdentity::fresh(),
             store,
             entering: Importer::new(),
@@ -221,7 +225,17 @@ impl Session {
             running: None,
             failed: None,
             metrics: MachineMetrics::default(),
-        }
+        };
+        // Compiled first, so that dropping a run can always use it.
+        session.application(1).expect("a program has room for an application");
+        session
+    }
+
+    /// Whether `root` is of this session, released or not: the roots of
+    /// another session make the other methods panic.
+    #[must_use]
+    pub fn owns(&self, root: RootId) -> bool {
+        root.session == self.identity
     }
 
     /// The session's store: the terms entered, and the normal forms of the
@@ -333,7 +347,7 @@ impl Session {
     /// [`SessionError::Released`] if the root was released, and
     /// [`MachineError::TooManyBinders`] if reading back would go under more
     /// binders than the machine numbers, after which every run gives that
-    /// error again.
+    /// error again until the run is [abandoned](Self::abandon).
     ///
     /// # Panics
     ///

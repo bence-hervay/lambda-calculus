@@ -25,6 +25,7 @@ mod thunk;
 use lambda_term::{Depth, Index, TermId};
 
 use super::chunked::ChunkedTable;
+use super::code::CodeId;
 
 pub(crate) use self::collect::Collection;
 use self::collect::CopiedCell;
@@ -172,6 +173,12 @@ impl Heap {
     /// Records the value a delayed thunk evaluated to.
     pub(crate) fn update(&mut self, thunk: ThunkId, value: Value) {
         self.thunks[thunk.position()].set_state(ThunkState::Evaluated(value));
+    }
+
+    /// Makes `thunk` a delayed computation again: of `code` in
+    /// `environment`, which stands for what it was being evaluated to.
+    pub(crate) fn suspend(&mut self, thunk: ThunkId, code: CodeId, environment: Environment) {
+        self.thunks[thunk.position()].set_state(ThunkState::Delayed { code, environment });
     }
 
     /// The full normal form of a resolved thunk and the depth it was read

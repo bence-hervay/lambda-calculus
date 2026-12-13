@@ -255,6 +255,13 @@ fn a_run_past_the_binders_the_machine_numbers_fails_every_run_after_it() {
     // What was found before is still there.
     let four = parse(&mut store, &church(4));
     assert_eq!(session.read(shallow, &mut store).unwrap(), Some(four));
+    // Abandoned, the failed run lets the session run again.
+    assert_eq!(session.abandon(), Ok(deep));
+    let again = parse(&mut store, &format!("{} {}", church(2), church(3)));
+    let again = session.enter(&store, again).unwrap();
+    finish(&mut session, again);
+    assert_eq!(session.read(again, &mut store).unwrap(), Some(parse(&mut store, &church(9))));
+    session.release(deep).unwrap();
 }
 
 #[test]
@@ -279,4 +286,61 @@ fn every_session_error_says_what_was_refused() {
         messages[4],
         MachineError::ProgramTooLarge { instructions: 13, limit: 12 }.to_string()
     );
+}
+
+#[test]
+fn a_session_says_which_roots_are_its_own_without_panicking() {
+    let mut store = TermStore::new();
+    let term = parse(&mut store, &church(2));
+    let mut first = Session::default();
+    let mut second = Session::default();
+    let mine = first.enter(&store, term).unwrap();
+    let theirs = second.enter(&store, term).unwrap();
+    assert!(first.owns(mine) && !first.owns(theirs));
+    assert!(second.owns(theirs) && !second.owns(mine));
+    first.release(mine).unwrap();
+    assert!(first.owns(mine), "a root released is still of its session");
+}
+
+#[test]
+fn nothing_to_abandon_is_refused() {
+    let mut store = TermStore::new();
+    let term = parse(&mut store, &church(2));
+    let mut session = Session::default();
+    assert_eq!(session.abandon(), Err(SessionError::Idle));
+    let root = session.enter(&store, term).unwrap();
+    finish(&mut session, root);
+    assert_eq!(session.abandon(), Err(SessionError::Idle));
+}
+
+#[test]
+fn a_run_abandoned_anywhere_leaves_its_root_to_be_normalised_again() {
+    for options in machine_options() {
+        let mut store = TermStore::new();
+        // Evaluation shares a thunk between the two uses of `n`, and
+        // reading back takes beta-steps under binders.
+        let term = format!("(λn f x. n f (n f x)) ({} {})", church(2), church(2));
+        let term = parse(&mut store, &term);
+        let (normal_form, by_itself) = alone(&mut store, term, options);
+        let mut steps = 0;
+        loop {
+            steps += 1;
+            let mut session = Session::new(options);
+            let root = session.enter(&store, term).unwrap();
+            let first =
+                session.normalize(root, Fuel::steps(steps), ReadBackLimit::DEFAULT).unwrap();
+            if first.is_finished() {
+                break;
+            }
+            assert_eq!(session.abandon(), Ok(root));
+            let (found, second) = finish(&mut session, root);
+            assert_eq!(session.read(root, &mut store).unwrap(), Some(normal_form), "{options:?}");
+            assert_eq!(session.normal_form(root).unwrap(), Some(found));
+            // Nothing evaluation did is done twice; reading back starts
+            // again.
+            let total = first.metrics.beta_steps + second.beta_steps;
+            assert!(total >= by_itself.beta_steps, "{options:?} at {steps}: {total}");
+        }
+        assert!(steps > 3, "{options:?}: {steps}");
+    }
 }
