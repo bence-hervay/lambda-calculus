@@ -4,8 +4,8 @@
 //! gives the commands one: a [`Task`] names an engine by its [`Selection`]
 //! (for the machine, with a [`ReadBackLimit`]) and a [`Fuel`], and
 //! [reducing](Task::reduce) with it returns a [`Run`];
-//! a [`Watch`] is shown the term the reduction has reached every so many
-//! beta-steps, which is what traces and frames are made of. All calls into
+//! a [`Watch`] is shown the term the reduction has reached at the looks
+//! its [`Schedule`] asks for, which is what traces and frames are made of. All calls into
 //! `lambda-reduce` are made here, so a change to its signatures is a
 //! change to this module alone.
 //!
@@ -13,6 +13,7 @@
 //! |--------------------|-------------------------------------------------------|
 //! | `ending.rs`        | how a run ended, whichever engine ran it              |
 //! | `observe.rs`       | looking at a reduction while it runs                  |
+//! | `schedule.rs`      | when a reduction is looked at                         |
 //! | `metrics.rs`       | what a run cost, whichever engine ran it              |
 //! | `machine.rs`       | the machine, run in slices and decoded in between     |
 //! | `stepper.rs`       | the stepper, one strategy at a time                   |
@@ -22,6 +23,7 @@ mod ending;
 mod machine;
 mod metrics;
 mod observe;
+mod schedule;
 mod specification;
 mod stepper;
 
@@ -34,6 +36,8 @@ use lambda_term::{TermId, TermStore};
 pub use self::ending::Ending;
 pub use self::metrics::{Metrics, SpecificationMetrics};
 pub use self::observe::{Form, Interval, Observation, Observer, Watch};
+pub use self::schedule::{LookCount, Schedule, Steps};
+use self::schedule::{Looks, Plan, check_total};
 use crate::choice::choice;
 use crate::error::Error;
 use crate::help::{with_default, with_default_among};
@@ -318,11 +322,16 @@ impl Task {
     /// reached, which reduces to the term the others would end on: the
     /// whole term is never read back.
     ///
+    /// Looks [spread evenly](Schedule::Evenly) over a run whose length is
+    /// not stated cost a run of its own, unwatched but for its end, to
+    /// count its beta-steps.
+    ///
     /// # Errors
     ///
     /// Fails if the observer does, if the term is outside what the
     /// specification is run on, if a shared form is asked of an engine
-    /// other than the machine or takes more nodes than its limit. A term
+    /// other than the machine or takes more nodes than its limit, and if
+    /// the run takes another number of beta-steps than was stated. A term
     /// that grows out of what the specification is run on is no error but
     /// an [ending](Ending::Outgrown).
     pub fn reduce(
@@ -331,13 +340,44 @@ impl Task {
         term: TermId,
         watch: Option<Watch<'_>>,
     ) -> Result<Run, Error> {
-        if let Some(watch) = &watch {
-            watch.form.check(self.selection)?;
+        let Some(Watch { schedule, form, observer }) = watch else {
+            return self.run(store, term, None);
+        };
+        form.check(self.selection)?;
+        let (looks, stated) = match schedule {
+            Schedule::Every(every) => (Looks::Every(every), None),
+            Schedule::At(steps) => (Looks::At(steps), None),
+            Schedule::Evenly { looks, total: Some(total) } => {
+                (Looks::Spread { looks, total }, Some(total))
+            }
+            Schedule::Evenly { looks, total: None } => {
+                // Seen in the form asked for, the end of the count costs
+                // what the end of the run will.
+                let mut ignore = |_: &TermStore, _: &Observation| Ok(());
+                let count =
+                    Plan { looks: Looks::At(Steps::default()), form, observer: &mut ignore };
+                let total = self.run(store, term, Some(count))?.metrics.beta_steps();
+                (Looks::Spread { looks, total }, None)
+            }
+        };
+        let run = self.run(store, term, Some(Plan { looks, form, observer }))?;
+        if let Some(stated) = stated {
+            check_total(stated, &run)?;
         }
+        Ok(run)
+    }
+
+    /// Runs the engine, looking at the run as `plan` says.
+    fn run(
+        &self,
+        store: &mut TermStore,
+        term: TermId,
+        plan: Option<Plan<'_>>,
+    ) -> Result<Run, Error> {
         match self.selection {
-            Selection::Machine(read_back) => machine::run(store, term, self.fuel, read_back, watch),
-            Selection::Stepper(strategy) => stepper::run(store, term, strategy, self.fuel, watch),
-            Selection::Specification => specification::run(store, term, self.fuel, watch),
+            Selection::Machine(read_back) => machine::run(store, term, self.fuel, read_back, plan),
+            Selection::Stepper(strategy) => stepper::run(store, term, strategy, self.fuel, plan),
+            Selection::Specification => specification::run(store, term, self.fuel, plan),
         }
     }
 
@@ -361,12 +401,6 @@ impl Task {
         }
         record
     }
-}
-
-/// The beta-steps a slice of a watched run may take: up to the next look,
-/// and no more than are left.
-fn slice(every: Interval, remaining: Fuel) -> Fuel {
-    Fuel::steps(every.get().min(remaining.get()))
 }
 
 /// The fuel that is left after `taken` beta-steps. Unlimited fuel stays

@@ -441,7 +441,8 @@ fn watched_shared(
         Ok(())
     };
     let every = Interval::new(every).unwrap();
-    let watch = Watch { every, form: Form::SharedForm(nodes), observer: &mut observer };
+    let schedule = Schedule::Every(every);
+    let watch = Watch { schedule, form: Form::SharedForm(nodes), observer: &mut observer };
     let run = task(MACHINE, steps).reduce(&mut store, term, Some(watch));
     (store, run, seen)
 }
@@ -480,7 +481,8 @@ fn a_shared_form_is_smaller_than_the_term_it_stands_for() {
             seen.push(observation.term);
             Ok(())
         };
-        let watch = Watch { every: Interval::EVERY_STEP, form, observer: &mut observer };
+        let schedule = Schedule::Every(Interval::EVERY_STEP);
+        let watch = Watch { schedule, form, observer: &mut observer };
         let run = task(MACHINE, 1).reduce(&mut store, term, Some(watch)).unwrap();
         assert_eq!(run.ending, Ending::OutOfFuel);
         assert_eq!(seen.last(), Some(&run.term));
@@ -529,7 +531,8 @@ fn only_the_machine_has_a_shared_form() {
             looks += 1;
             Ok(())
         };
-        let watch = Watch { every: Interval::EVERY_STEP, form, observer: &mut observer };
+        let schedule = Schedule::Every(Interval::EVERY_STEP);
+        let watch = Watch { schedule, form, observer: &mut observer };
         let error = task(selection, 10).reduce(&mut store, term, Some(watch)).unwrap_err();
         assert_eq!(error.status(), ExitStatus::Usage);
         assert_eq!(
@@ -542,4 +545,160 @@ fn only_the_machine_has_a_shared_form() {
         );
         assert_eq!(looks, 0, "{selection}: refused before anything is shown");
     }
+}
+
+/// Runs `selection` on `text` with `fuel`, looking as `schedule` says, and
+/// returns the run, or why it failed, and the beta-step counts seen.
+fn scheduled(
+    selection: Selection,
+    text: &str,
+    fuel: u64,
+    schedule: Schedule,
+) -> (Result<Run, Error>, Vec<u64>) {
+    let mut store = TermStore::new();
+    let term = parse(&mut store, text);
+    let mut seen = Vec::new();
+    let mut observer = |_: &TermStore, observation: &Observation| {
+        seen.push(observation.beta_steps);
+        Ok(())
+    };
+    let watch = Watch { schedule, form: Form::Term, observer: &mut observer };
+    let run = task(selection, fuel).reduce(&mut store, term, Some(watch));
+    (run, seen)
+}
+
+fn evenly(looks: u64, total: Option<u64>) -> Schedule {
+    Schedule::Evenly { looks: LookCount::new(looks).unwrap(), total }
+}
+
+/// A term that takes many beta-steps on every engine: Church three
+/// applied to two, then to the identity, then to itself.
+const LONG: &str = "(λf x. f (f (f x))) (λf x. f (f x)) (λy. y) (λz. z)";
+
+#[test]
+fn a_list_of_steps_is_seen_where_the_run_reaches_them() {
+    for selection in Selection::all(ReadBackLimit::DEFAULT)
+        .into_iter()
+        .filter(|engine| engine.reaches_normal_forms())
+    {
+        let (run, _) = scheduled(selection, TWO_TWO, 1_000, Schedule::At(Steps::default()));
+        let total = run.unwrap().metrics.beta_steps();
+        assert!(total > 3, "{selection}: {total}");
+        let steps = Steps::new([3, 1, 3, total + 50]);
+        let (run, seen) = scheduled(selection, TWO_TWO, 1_000, Schedule::At(steps));
+        assert_eq!(run.unwrap().ending, Ending::Finished);
+        assert_eq!(seen, [0, 1, 3, total], "{selection}: the start, the steps and the end");
+    }
+}
+
+#[test]
+fn looks_spread_evenly_are_counted_or_stated_and_are_the_same_either_way() {
+    for selection in Selection::all(ReadBackLimit::DEFAULT)
+        .into_iter()
+        .filter(|engine| engine.reaches_normal_forms())
+    {
+        let (run, every) =
+            scheduled(selection, LONG, 10_000, Schedule::Every(Interval::EVERY_STEP));
+        let total = run.unwrap().metrics.beta_steps();
+        assert!(total >= 8, "{selection}: {total}");
+        let (run, counted) = scheduled(selection, LONG, 10_000, evenly(5, None));
+        assert_eq!(run.unwrap().metrics.beta_steps(), total, "{selection}: one run is reported");
+        let expected: Vec<u64> = (0..5).map(|look| look * total / 4).collect();
+        assert_eq!(counted, expected, "{selection}");
+        assert!(counted.iter().all(|step| every.contains(step)));
+        let (run, stated) = scheduled(selection, LONG, 10_000, evenly(5, Some(total)));
+        assert_eq!(run.unwrap().ending, Ending::Finished);
+        assert_eq!(stated, counted, "{selection}");
+        // More looks than terms: each term once.
+        let (_, dense) = scheduled(selection, LONG, 10_000, evenly(10 * total, None));
+        assert_eq!(dense, every, "{selection}");
+    }
+}
+
+#[test]
+fn a_wrong_total_is_an_error_that_names_the_real_one() {
+    for selection in Selection::all(ReadBackLimit::DEFAULT)
+        .into_iter()
+        .filter(|engine| engine.reaches_normal_forms())
+    {
+        let (run, _) = scheduled(selection, TWO_TWO, 1_000, Schedule::At(Steps::default()));
+        let total = run.unwrap().metrics.beta_steps();
+        for stated in [total - 1, total + 1, 0, 1_000_000] {
+            let (run, _) = scheduled(selection, TWO_TWO, 1_000, evenly(3, Some(stated)));
+            let error = run.unwrap_err();
+            assert_eq!(error.status(), ExitStatus::Usage);
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "the reduction finished after {total} beta-steps, and {stated} were stated, \
+                     over which the looks were spaced; state {total}, or nothing to have them \
+                     counted"
+                ),
+                "{selection}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_run_that_stops_short_of_the_total_is_no_error_and_one_that_passes_it_is() {
+    for selection in Selection::all(ReadBackLimit::DEFAULT) {
+        // Omega never ends: the fuel stops it.
+        let (run, seen) = scheduled(selection, OMEGA, 10, evenly(3, Some(100)));
+        let run = run.unwrap();
+        assert_eq!((run.ending, run.metrics.beta_steps()), (Ending::OutOfFuel, 10));
+        assert_eq!(seen, [0, 10], "{selection}: the look at 50 is never reached");
+        let (run, _) = scheduled(selection, OMEGA, 10, evenly(3, Some(4)));
+        assert_eq!(
+            run.unwrap_err().to_string(),
+            "the reduction had taken 10 beta-steps, and 4 were stated, over which the looks \
+             were spaced; state 10, or nothing to have them counted",
+            "{selection}"
+        );
+        // Counted, the looks are spread over what the fuel allows.
+        let (_, seen) = scheduled(selection, OMEGA, 10, evenly(3, None));
+        assert_eq!(seen, [0, 5, 10], "{selection}");
+    }
+}
+
+#[test]
+fn the_redex_is_known_wherever_two_looks_are_one_step_apart() {
+    let stepper = Selection::Stepper(Strategy::NormalOrder);
+    let mut store = TermStore::new();
+    let term = parse(&mut store, LONG);
+    let mut seen = Vec::new();
+    let mut observer = |_: &TermStore, observation: &Observation| {
+        seen.push((observation.beta_steps, observation.redex.is_some()));
+        Ok(())
+    };
+    let schedule = Schedule::At(Steps::new([1, 2, 4, 5]));
+    let watch = Watch { schedule, form: Form::Term, observer: &mut observer };
+    task(stepper, 5).reduce(&mut store, term, Some(watch)).unwrap();
+    assert_eq!(seen, [(0, false), (1, true), (2, true), (4, false), (5, true)]);
+}
+
+#[test]
+fn looks_spread_over_the_shared_form_are_counted_in_that_form() {
+    let mut store = TermStore::new();
+    let term = parse(&mut store, LONG);
+    let mut seen = Vec::new();
+    let mut observer = |_: &TermStore, observation: &Observation| {
+        seen.push(observation.term);
+        Ok(())
+    };
+    let form = Form::SharedForm(NodeLimit::UNLIMITED);
+    let watch = Watch { schedule: evenly(3, None), form, observer: &mut observer };
+    let run = task(MACHINE, 10_000).reduce(&mut store, term, Some(watch)).unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen.last(), Some(&run.term));
+    // A shared form over its limit fails in the count, before any look.
+    let mut looks = 0;
+    let mut observer = |_: &TermStore, _: &Observation| {
+        looks += 1;
+        Ok(())
+    };
+    let form = Form::SharedForm(NodeLimit::nodes(0));
+    let watch = Watch { schedule: evenly(3, None), form, observer: &mut observer };
+    assert!(task(MACHINE, 3).reduce(&mut store, term, Some(watch)).is_err());
+    assert_eq!(looks, 0);
 }

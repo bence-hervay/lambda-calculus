@@ -4,24 +4,24 @@ use lambda_reduce::stepper::Step;
 use lambda_reduce::{Reducer, Stepper, StepperMetrics, Strategy};
 use lambda_term::{TermId, TermStore};
 
-use super::{Fuel, Interval, Metrics, Observation, Run, Watch, remaining_after, slice};
+use super::{Fuel, Metrics, Observation, Plan, Run, remaining_after};
 use crate::error::Error;
 
 /// Runs the stepper on `term` in the order of `strategy`.
 ///
-/// Watched, the run is made of slices as long as the interval between two
-/// looks, and the costs of the slices add up to the cost of the run. With
-/// a look after every step, each look also says which redex was
+/// Watched, the run is made of slices, each up to the next look, and the
+/// costs of the slices add up to the cost of the run. A look its schedule
+/// puts one step after the look before also says which redex was
 /// contracted.
 pub(super) fn run(
     store: &mut TermStore,
     term: TermId,
     strategy: Strategy,
     fuel: Fuel,
-    watch: Option<Watch<'_>>,
+    plan: Option<Plan<'_>>,
 ) -> Result<Run, Error> {
     let mut stepper = Stepper::new(strategy);
-    let Some(Watch { every, observer, .. }) = watch else {
+    let Some(Plan { looks, observer, .. }) = plan else {
         let reduction = stepper.reduce(store, term, fuel)?;
         return Ok(Run {
             term: reduction.term(),
@@ -35,8 +35,9 @@ pub(super) fn run(
     let mut remaining = fuel;
     loop {
         let mut last: Option<Step> = None;
+        let done = metrics.beta_steps;
         let reduction =
-            stepper.reduce_observed(store, current, slice(every, remaining), |_, step| {
+            stepper.reduce_observed(store, current, looks.slice(done, remaining), |_, step| {
                 last = Some(*step);
             })?;
         let taken = reduction.metrics.beta_steps;
@@ -48,7 +49,10 @@ pub(super) fn run(
         current = reduction.term();
         // Without a beta-step since the last look there is nothing new to see.
         if taken > 0 {
-            let redex = last.filter(|_| every == Interval::EVERY_STEP).map(|step| step.redex);
+            // A look the schedule puts one step after the one before, and not
+            // one the end of the run brought forward, names its redex.
+            let adjacent = looks.next_after(done) == Some(done + 1);
+            let redex = last.filter(|_| adjacent).map(|step| step.redex);
             let observation = Observation { beta_steps: metrics.beta_steps, term: current, redex };
             observer.observe(store, &observation)?;
         }

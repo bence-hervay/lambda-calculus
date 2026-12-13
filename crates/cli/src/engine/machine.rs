@@ -3,7 +3,7 @@
 use lambda_reduce::{Machine, MachineOptions, Outcome, ReadBackLimit};
 use lambda_term::{TermId, TermStore};
 
-use super::{Form, Fuel, Metrics, Observation, Run, Watch, remaining_after, slice};
+use super::{Form, Fuel, Metrics, Observation, Plan, Run, remaining_after};
 use crate::error::Error;
 
 /// Runs the machine on `term`, reading back no more than `read_back` steps.
@@ -19,10 +19,10 @@ pub(super) fn run(
     term: TermId,
     fuel: Fuel,
     read_back: ReadBackLimit,
-    watch: Option<Watch<'_>>,
+    plan: Option<Plan<'_>>,
 ) -> Result<Run, Error> {
     let mut machine = Machine::new(store, term, MachineOptions::default())?;
-    let Some(Watch { every, form, observer }) = watch else {
+    let Some(Plan { looks, form, observer }) = plan else {
         let outcome = machine.run(store, fuel, read_back)?;
         return finished(&mut machine, store, outcome, Form::Term);
     };
@@ -32,7 +32,7 @@ pub(super) fn run(
         let before = machine.metrics().beta_steps;
         let read_back_before = machine.metrics().read_back_steps;
         let read_back_left = read_back_after(read_back, read_back_before);
-        let outcome = machine.run(store, slice(every, remaining), read_back_left)?;
+        let outcome = machine.run(store, looks.slice(before, remaining), read_back_left)?;
         let beta_steps = machine.metrics().beta_steps;
         remaining = remaining_after(remaining, beta_steps - before);
         let run = finished(&mut machine, store, outcome, form)?;

@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use lambda_term::{NodeLimit, TermId, TermStore};
 
-use super::Selection;
+use super::{Schedule, Selection};
 use crate::error::Error;
 
 /// How many beta-steps lie between two looks at a reduction.
@@ -121,8 +121,9 @@ pub struct Observation {
 /// term, or a list of frames to draw.
 pub trait Observer {
     /// Called with the term the reduction starts from, then with the term
-    /// reached after every [`Interval`], and at last with the term the
-    /// reduction ends at, unless that was the term of the call before.
+    /// reached at every look its [`Schedule`] asks for, and at last with
+    /// the term the reduction ends at, unless that was the term of the
+    /// call before.
     ///
     /// # Errors
     ///
@@ -139,10 +140,10 @@ where
     }
 }
 
-/// An observer, how often it looks and what it is shown.
+/// An observer, when it looks and what it is shown.
 pub struct Watch<'observer> {
-    /// The beta-steps between two looks.
-    pub every: Interval,
+    /// When the observer looks, besides the start and the end.
+    pub schedule: Schedule,
     /// What a look is shown of the state the reduction has reached.
     pub form: Form,
     /// Who looks.
@@ -152,7 +153,7 @@ pub struct Watch<'observer> {
 impl<'observer> Watch<'observer> {
     /// `observer`, shown the term after every `every` beta-steps.
     pub fn every(every: Interval, observer: &'observer mut dyn Observer) -> Self {
-        Self { every, form: Form::Term, observer }
+        Self { schedule: Schedule::Every(every), form: Form::Term, observer }
     }
 }
 

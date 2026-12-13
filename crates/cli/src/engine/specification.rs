@@ -25,7 +25,7 @@ use lambda_reduce::specification;
 use lambda_term::analysis::measure;
 use lambda_term::{TermId, TermStore, TermTree};
 
-use super::{Ending, Fuel, Interval, Metrics, Observation, Run, SpecificationMetrics, Watch};
+use super::{Ending, Fuel, Looks, Metrics, Observation, Plan, Run, SpecificationMetrics};
 use crate::error::Error;
 
 /// The largest tree, in nodes, the specification is run on.
@@ -69,7 +69,7 @@ pub(super) fn run(
     store: &mut TermStore,
     term: TermId,
     fuel: Fuel,
-    mut watch: Option<Watch<'_>>,
+    mut plan: Option<Plan<'_>>,
 ) -> Result<Run, Error> {
     let nodes = measure(store, term).tree_nodes;
     if nodes > NODE_LIMIT {
@@ -88,10 +88,10 @@ pub(super) fn run(
         });
     }
     let tree = store.extract_tree(term);
-    if let Some(Watch { observer, .. }) = &mut watch {
+    if let Some(Plan { observer, .. }) = &mut plan {
         observer.observe(store, &Observation { beta_steps: 0, term, redex: None })?;
     }
-    let every = watch.as_ref().map(|watch| watch.every);
+    let looks = plan.as_ref().map(|plan| plan.looks.clone());
 
     thread::scope(|scope| {
         // One message in flight: the worker does not run ahead of whoever
@@ -100,13 +100,13 @@ pub(super) fn run(
         let worker = thread::Builder::new()
             .name("specification".to_owned())
             .stack_size(STACK_BYTES)
-            .spawn_scoped(scope, move || work(tree, fuel, every, &sender))
+            .spawn_scoped(scope, move || work(tree, fuel, looks.as_ref(), &sender))
             .map_err(Error::SpecificationUnavailable)?;
         let mut shown = 0;
         for message in &receiver {
             match message {
                 Message::Reached { beta_steps, tree } => {
-                    if let Some(Watch { observer, .. }) = &mut watch {
+                    if let Some(Plan { observer, .. }) = &mut plan {
                         let term = store.insert_tree(&tree);
                         observer.observe(store, &Observation { beta_steps, term, redex: None })?;
                         shown = beta_steps;
@@ -114,7 +114,7 @@ pub(super) fn run(
                 }
                 Message::Ended { beta_steps, tree, stop } => {
                     let term = store.insert_tree(&tree);
-                    if let Some(Watch { observer, .. }) = &mut watch {
+                    if let Some(Plan { observer, .. }) = &mut plan {
                         if beta_steps > shown {
                             let observation = Observation { beta_steps, term, redex: None };
                             observer.observe(store, &observation)?;
@@ -141,9 +141,10 @@ pub(super) fn run(
 
 /// Reduces `tree` step by step and reports through `sender`. Returns early
 /// if nobody listens any more.
-fn work(tree: TermTree, fuel: Fuel, every: Option<Interval>, sender: &SyncSender<Message>) {
+fn work(tree: TermTree, fuel: Fuel, looks: Option<&Looks>, sender: &SyncSender<Message>) {
     let mut current = tree;
     let mut beta_steps: u64 = 0;
+    let mut look = looks.and_then(|looks| looks.next_after(beta_steps));
     let stop = loop {
         if beta_steps == fuel.get() {
             break if specification::is_normal(&current) {
@@ -161,7 +162,8 @@ fn work(tree: TermTree, fuel: Fuel, every: Option<Interval>, sender: &SyncSender
         }
         current = next;
         beta_steps += 1;
-        if every.is_some_and(|every| beta_steps % every.get() == 0) {
+        if look == Some(beta_steps) {
+            look = looks.and_then(|looks| looks.next_after(beta_steps));
             let reached = Message::Reached { beta_steps, tree: current.clone() };
             if sender.send(reached).is_err() {
                 return;
