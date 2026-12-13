@@ -44,7 +44,7 @@ mod entry;
 mod held;
 mod record;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod unpack;
 mod value;
 
@@ -188,12 +188,6 @@ impl Journal {
     #[must_use]
     pub fn position(&self) -> Position {
         self.position.get()
-    }
-
-    /// Forgets the histories of the kept lists: their next entries start
-    /// new ones. For a run that starts its cache again.
-    pub fn forget_kept(&mut self) {
-        self.current_kept.clear();
     }
 
     /// The first application the journal could not record, if any: the
