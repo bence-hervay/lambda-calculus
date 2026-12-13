@@ -1,0 +1,80 @@
+-- The pieces of a Llama layer in floating point, each in the order of
+-- operations of number::float::network, which is that of lambda-emulate's
+-- float pass: every operation one of the format, rounded once, and every
+-- sum a left fold from +0 in order. The pieces with an exponential are of
+-- binary32, whose exponential float32_exp is. Every operation a piece uses
+-- is bound once, outside the numbers it is given, so that a piece applied
+-- to its constants and kept has worked out its formats once.
+
+-- One in the format: the significand 2^(p−1) at the exponent of the bias.
+_float_one = λformat. _float_constants format
+  (λbp emax emax1 offset lead top half walker dropper bounded. _float_finite false lead half)
+
+-- The binary numeral n as a number of the format, rounded past p bits:
+-- n at the exponent of the unit 1, which is offset.
+_float_from_natural = λformat n. _float_constants format
+  (λbp emax emax1 offset lead top half walker dropper bounded.
+    binary_is_zero n float_zero (_float_round bp emax top half false n (integer_from_natural offset)))
+
+-- x_j + a_j, entry by entry: a residual sum.
+float_vector_add = λformat. zip_with (float_add format)
+
+-- The root-mean-square normalisation of x with the gains g and epsilon:
+-- the sum of the squares from +0, over the length, plus epsilon; one over
+-- its root, r, prepared once for every entry; and g_j · (r · x_j).
+float_rms_norm = λformat.
+  (λadd multiply divide root one epsilon gains x.
+    (λmean. (λscale. zip_with multiply gains (map scale x))
+            (multiply (divide one (root mean))))
+    (add (divide (fold_left (λs y. add s (multiply y y)) float_zero x)
+                 (_float_from_natural format (binary_from_church (length x))))
+         epsilon))
+  (float_add format) (float_multiply format) (float_divide format) (float_square_root format)
+  (_float_one format)
+
+-- Every pair (a, b) of v turned by its turn (c, s) of the table, taken in
+-- order and from the start again when it runs out: (a·c − b·s, a·s + b·c).
+-- The cosine and the sine of every turn are prepared once for every head.
+-- A last entry of no pair, and a vector turned by an empty table, stay.
+float_rotate = λformat.
+  (λadd subtract multiply turns.
+    (λtable. table (λv. v)
+      (λfirst others. fix (λself t v.
+          v nil (λa rest. rest (cons a nil) (λb more.
+            t (self table v)
+              (λturn later. turn (λc s.
+                cons (subtract (c a) (s b)) (cons (add (s a) (c b)) (self later more)))))))
+        table))
+    (map (λturn. turn (λc s. pair (multiply c) (multiply s))) turns))
+  (float_add format) (float_subtract format) (float_multiply format)
+
+-- The softmax: M the first greatest entry, every entry less M through the
+-- exponential, their sum from +0, and every exponential over the sum.
+float32_softmax = (λadd subtract divide exp z.
+    z nil (λfirst rest.
+      (λgreatest. (λexponentials. (λsum. map (λe. divide e sum) exponentials)
+                                  (fold_left add float_zero exponentials))
+                  (map (λy. exp (subtract y greatest)) z))
+      (fold_left (λg y. float_less g y y g) first rest)))
+  (float_add float32) (float_subtract float32) (float_divide float32) float32_exp
+
+-- g · (1 / (1 + e^−g)): the sigmoid-weighted linear unit.
+float32_silu = (λadd multiply divide one exp g.
+    multiply g (divide one (add one (exp (float_negate g)))))
+  (float_add float32) (float_multiply float32) (float_divide float32) (_float_one float32) float32_exp
+
+-- silu(g_i) · u_i, entry by entry: the gated unit of a feed-forward layer.
+float32_gated_unit = (λmultiply silu. zip_with (λg u. multiply (silu g) u))
+  (float_multiply float32) float32_silu
+
+-- What one head of attention receives: the score of every position u is
+-- the dot product of its key with the query, the query prepared once,
+-- over scale; the weights are the softmax of the scores; and the result
+-- is the sum from +0, position by position, of the weight times the
+-- position's value, the weight prepared once for every entry.
+float32_attention_head = (λadd multiply divide softmax scale q keys values.
+    (λweights. fold_left (λsums wv. wv (λw v. zip_with add sums (map (multiply w) v)))
+                         (map (λy. float_zero) q)
+                         (zip_with pair weights values))
+    (softmax (map (λz. divide z scale) (_float_matrix_apply add multiply keys q))))
+  (float_add float32) (float_multiply float32) (float_divide float32) float32_softmax

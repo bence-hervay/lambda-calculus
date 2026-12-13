@@ -1,0 +1,161 @@
+//! What the pieces of a layer cost, per entry, in binary32: each law's
+//! input is `k` entries (or positions of a head eight wide), between 1/2
+//! and 2 of either sign, as activations are.
+
+use lambda_reduce::MachineOptions;
+use lambda_term::{TermId, TermStore};
+
+use super::FloatNetwork;
+use crate::components::float::operands::{RANDOM, near_one};
+use crate::cost::law::{Growth, Input, Shape, Unit, Workload};
+use crate::encoding::Encoding;
+use crate::encoding::float::format;
+use crate::number::Floating;
+use crate::typed::{Float, List, Pair};
+
+/// Binary32.
+type Single = Floating<24, 8>;
+
+/// The term of a list of numbers of binary32.
+fn list(numbers: &[Single], store: &mut TermStore) -> TermId {
+    List::<Float<24, 8>>::encode(&numbers.to_vec(), store).term()
+}
+
+/// `count` numbers between 1/2 and 2 from the input.
+fn numbers(input: Input, count: u64) -> Vec<Single> {
+    near_one::<24, 8>(Input { size: count, ..input })
+}
+
+/// `piece arguments… x`, where `x` is `k` numbers and `arguments` what
+/// `before` makes of the input and the store.
+fn on_entries(
+    piece: TermId,
+    before: impl Fn(Input, &mut TermStore) -> Vec<TermId> + 'static,
+) -> Workload {
+    Workload::new(move |library, input| {
+        let store = library.store_mut();
+        let mut arguments = before(input, store);
+        let entries = numbers(input, input.size);
+        arguments.push(list(&entries, store));
+        store.app_many(piece, arguments)
+    })
+}
+
+/// A law of the beta-steps per entry on the default machine.
+fn law(name: &'static str, workload: Workload, low: u64, high: u64) -> Growth {
+    Growth {
+        name: name.into(),
+        workload,
+        patterns: RANDOM.to_vec(),
+        sizes: 4..=16,
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
+        shape: Shape::Bounded { degree: 1, leading: low..=high },
+    }
+}
+
+/// The turns of a table of `count` pairs: the cosine and sine of angles
+/// spread over a turn and more, as a rotary table's are.
+fn turns(count: u64, store: &mut TermStore) -> TermId {
+    let turns: Vec<(Single, Single)> = (0..count)
+        .map(|pair| {
+            let angle = 0.7 * f64::from(u32::try_from(pair).expect("a short table"));
+            (Floating::from_f32(angle.cos() as f32), Floating::from_f32(angle.sin() as f32))
+        })
+        .collect();
+    List::<Pair<Float<24, 8>, Float<24, 8>>>::encode(&turns, store).term()
+}
+
+/// The laws of the group.
+pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
+    let vector_add = network.vector_add::<24, 8, 3>().term().term();
+    let rms_norm = network.rms_norm::<24, 8, 3>().term().term();
+    let rotate = network.rotate::<24, 8, 2, 4>().term().term();
+    let softmax = network.softmax::<3>().term().term();
+    let silu = network.silu().term().term();
+    let gated_unit = network.gated_unit::<3>().term().term();
+    let attention_head = network.attention_head::<2, 3>().term().term();
+    vec![
+        law(
+            "float_vector_add, two vectors of k entries in binary32",
+            on_entries(vector_add, |input, store| {
+                let other = numbers(Input { size: input.size + 1, ..input }, input.size + 1);
+                vec![format(24, 8, store), list(&other[1..], store)]
+            }),
+            600,
+            1_040,
+        ),
+        Growth {
+            sizes: 8..=24,
+            ..law(
+                "float_rms_norm, a vector of k entries in binary32",
+                on_entries(rms_norm, |input, store| {
+                    let gains = numbers(Input { size: input.size + 1, ..input }, input.size + 1);
+                    let epsilon = Float::<24, 8>::encode(&Floating::from_f32(1.0e-5), store).term();
+                    vec![format(24, 8, store), epsilon, list(&gains[1..], store)]
+                }),
+                8_000,
+                13_500,
+            )
+        },
+        law(
+            "float_rotate, a vector of k pairs by a table of four in binary32",
+            Workload::new(move |library, input| {
+                let store = library.store_mut();
+                let format = format(24, 8, store);
+                let table = turns(4, store);
+                let vector = list(&numbers(input, 2 * input.size), store);
+                store.app_many(rotate, [format, table, vector])
+            }),
+            6_500,
+            11_100,
+        ),
+        law("float32_softmax, k entries", on_entries(softmax, |_, _| Vec::new()), 15_600, 27_200),
+        law(
+            "float32_silu, of k numbers in a list",
+            Workload::new(move |library, input| {
+                let map = library.lookup("map").expect("the standard library has lists");
+                let store = library.store_mut();
+                let entries = list(&numbers(input, input.size), store);
+                store.app_many(map, [silu, entries])
+            }),
+            18_900,
+            32_900,
+        ),
+        law(
+            "float32_gated_unit, two vectors of k entries",
+            on_entries(gated_unit, |input, store| {
+                let gate = numbers(Input { size: input.size + 1, ..input }, input.size + 1);
+                vec![list(&gate[1..], store)]
+            }),
+            21_600,
+            37_600,
+        ),
+        Growth {
+            sizes: 2..=10,
+            ..law(
+                "float32_attention_head, k positions of a head eight wide",
+                Workload::new(move |library, input| {
+                    let cons = library.lookup("cons").expect("the standard library has lists");
+                    let nil = library.lookup("nil").expect("the standard library has lists");
+                    let store = library.store_mut();
+                    let drawn = numbers(input, 16 * input.size + 8);
+                    let (query, rows) = drawn.split_at(8);
+                    let (keys, values) = rows.split_at(rows.len() / 2);
+                    let mut matrices = [nil, nil];
+                    for (matrix, entries) in matrices.iter_mut().zip([keys, values]) {
+                        for row in entries.chunks(8).rev() {
+                            let row = list(row, store);
+                            *matrix = store.app_many(cons, [row, *matrix]);
+                        }
+                    }
+                    let scale = Float::<24, 8>::encode(&Floating::from_f32(8.0_f32.sqrt()), store);
+                    let query = list(query, store);
+                    store.app_many(attention_head, [scale.term(), query, matrices[0], matrices[1]])
+                }),
+                54_600,
+                95_000,
+            )
+        },
+    ]
+}

@@ -5,8 +5,9 @@
 //! scalings by powers of two, [`conversions`] bit patterns, [`comparison`]
 //! comparisons and the smaller and the larger of two, [`linear`] dot
 //! products and products of matrices with vectors, [`elementary`] the
-//! exponential. Every name starts with `float` (`float_add`), but for the
-//! format `bfloat16`.
+//! exponential, [`network`] the pieces of a Llama layer in the order of
+//! its float pass. Every name starts with `float` (`float_add`), but for
+//! the format `bfloat16`.
 //!
 //! # A float as a term
 //!
@@ -99,6 +100,7 @@ pub mod conversions;
 pub mod elementary;
 pub mod formats;
 pub mod linear;
+pub mod network;
 mod operands;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -118,5 +120,7 @@ crate::component_family! {
         linear: linear::FloatLinear,
         /// Elementary functions.
         elementary: elementary::FloatElementary,
+        /// The pieces of a Llama layer.
+        network: network::FloatNetwork,
     }
 }

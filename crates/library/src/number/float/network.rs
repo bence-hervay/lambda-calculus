@@ -1,0 +1,130 @@
+//! The pieces of a Llama layer in floating point, each in a fixed order of
+//! operations: the order of the float pass of `lambda-emulate`, so that the
+//! two agree to the bit.
+//!
+//! Every operation rounds once to the nearest, ties to even, and is written
+//! `[·]` below. Every sum is a left fold from `+0` in increasing index
+//! order. Integers become numbers of the format exactly, below `2^P`.
+//!
+//! * [`vector_add`]: `[x_j + a_j]`, entry by entry: a residual sum.
+//! * [`rms_norm`] of `x` of length `n` with gains `g`: `S` the fold of
+//!   `[x_j · x_j]`; `m = [[S / n] + ε]`; `r = [1 / [√m]]`;
+//!   `y_j = [g_j · [r · x_j]]`.
+//! * [`rotate`]: the pair `(a, b)` at pair index `j` turned by the cosine
+//!   and sine `(c, s)` of entry `j mod T` of a table of `T`:
+//!   `([[a · c] − [b · s]], [[a · s] + [b · c]])`. With `T` half the width
+//!   of a head, the table starts again at every head; a last entry of no
+//!   pair, and a vector turned by an empty table, stay as they are.
+//! * [`silu`]: `[g · [1 / [1 + exp(−g)]]]`, and [`gated_unit`]:
+//!   `[silu(g_i) · u_i]`.
+//! * [`softmax`]: `M` the first greatest `z_u`; `e_u = exp([z_u − M])`;
+//!   `Σ` the fold of the `e_u`; `p_u = [e_u / Σ]`.
+//! * [`attention_head`]: `z_u = [dot(k_u, q) / scale]` for every position
+//!   `u`, each `dot` the fold of `[k_(u,i) · q_i]`; `p` the softmax of `z`;
+//!   and entry `i` of the result the fold over `u` of `[v_(u,i) · p_u]`.
+//!
+//! The exponential is [`Floating::exp`], binary32's, so the pieces that
+//! take it are of binary32.
+
+use super::{Floating, specification};
+use crate::number::Natural;
+
+/// Binary32.
+type Single = Floating<24, 8>;
+
+/// `[x_j + a_j]` for every `j`, as far as the shorter of the two goes.
+#[must_use]
+pub fn vector_add<const P: usize, const W: usize>(
+    left: &[Floating<P, W>],
+    right: &[Floating<P, W>],
+) -> Vec<Floating<P, W>> {
+    left.iter().zip(right).map(|(&x, &a)| x + a).collect()
+}
+
+/// The count `n` as a number of the format, rounded if it has more than
+/// `P` bits.
+fn count<const P: usize, const W: usize>(n: usize) -> Floating<P, W> {
+    specification::round(false, &Natural::from(u64::try_from(n).unwrap_or(u64::MAX)), 0)
+}
+
+/// Root-mean-square normalisation of `input` with `gains` and `epsilon`,
+/// as the module says, as far as the shorter of `input` and `gains` goes.
+#[must_use]
+pub fn rms_norm<const P: usize, const W: usize>(
+    epsilon: Floating<P, W>,
+    gains: &[Floating<P, W>],
+    input: &[Floating<P, W>],
+) -> Vec<Floating<P, W>> {
+    let squares = input.iter().fold(Floating::ZERO, |sum, &x| sum + x * x);
+    let mean = squares / count(input.len()) + epsilon;
+    let reciprocal = Floating::ONE / mean.square_root();
+    gains.iter().zip(input).map(|(&gain, &x)| gain * (reciprocal * x)).collect()
+}
+
+/// Every pair of `vector` turned by its entry of `turns`, cosine and sine,
+/// as the module says.
+#[must_use]
+pub fn rotate<const P: usize, const W: usize>(
+    turns: &[(Floating<P, W>, Floating<P, W>)],
+    vector: &[Floating<P, W>],
+) -> Vec<Floating<P, W>> {
+    if turns.is_empty() {
+        return vector.to_vec();
+    }
+    let mut turned = Vec::with_capacity(vector.len());
+    let pairs = vector.chunks_exact(2);
+    let rest = pairs.remainder();
+    for (&(cosine, sine), pair) in turns.iter().cycle().zip(pairs) {
+        let (a, b) = (pair[0], pair[1]);
+        turned.push(a * cosine - b * sine);
+        turned.push(a * sine + b * cosine);
+    }
+    turned.extend_from_slice(rest);
+    turned
+}
+
+/// `[g · [1 / [1 + exp(−g)]]]`: the sigmoid-weighted linear unit.
+#[must_use]
+pub fn silu(gate: Single) -> Single {
+    gate * (Single::ONE / (Single::ONE + (-gate).exp()))
+}
+
+/// `[silu(g_i) · u_i]` for every `i`, as far as the shorter goes.
+#[must_use]
+pub fn gated_unit(gate: &[Single], up: &[Single]) -> Vec<Single> {
+    gate.iter().zip(up).map(|(&g, &u)| silu(g) * u).collect()
+}
+
+/// The softmax, as the module says; nothing for nothing.
+#[must_use]
+pub fn softmax(entries: &[Single]) -> Vec<Single> {
+    let Some(&first) = entries.first() else { return Vec::new() };
+    let greatest = entries.iter().fold(first, |greatest, &x| {
+        if x.compare(greatest) == Some(std::cmp::Ordering::Greater) { x } else { greatest }
+    });
+    let exponentials: Vec<Single> = entries.iter().map(|&z| (z - greatest).exp()).collect();
+    let sum = exponentials.iter().fold(Single::ZERO, |sum, &e| sum + e);
+    exponentials.iter().map(|&e| e / sum).collect()
+}
+
+/// What one head of attention receives, as the module says: `query` and
+/// every key and value of the positions so far, in order. Every key and
+/// value is as long as `query`; past the shorter, nothing is added.
+#[must_use]
+pub fn attention_head<K: AsRef<[Single]>>(
+    scale: Single,
+    query: &[Single],
+    keys: &[K],
+    values: &[K],
+) -> Vec<Single> {
+    let scores: Vec<Single> =
+        keys.iter().map(|key| Floating::dot(key.as_ref(), query) / scale).collect();
+    let weights = softmax(&scores);
+    let mut received = vec![Single::ZERO; query.len()];
+    for (&weight, value) in weights.iter().zip(values) {
+        for (sum, &entry) in received.iter_mut().zip(value.as_ref()) {
+            *sum = *sum + entry * weight;
+        }
+    }
+    received
+}

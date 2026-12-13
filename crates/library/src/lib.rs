@@ -104,7 +104,7 @@ pub use components::{ControlFamily, Forces, Loops};
 pub use components::{Escapes, Statements};
 pub use components::{
     FloatArithmetic, FloatComparisons, FloatConversions, FloatElementary, FloatFamily,
-    FloatFormats, FloatLinear,
+    FloatFormats, FloatLinear, FloatNetwork,
 };
 pub use components::{
     ForwardError, Fraction, GateTable, HeadCache, HeldLayer, LayerWeights, MatrixError, MatrixRole,

@@ -50,6 +50,7 @@
 //! the reference for the formats the host lacks.
 
 pub mod exponential;
+pub mod network;
 pub mod specification;
 #[cfg(test)]
 pub(crate) mod testing;
