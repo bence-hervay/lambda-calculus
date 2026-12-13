@@ -13,6 +13,7 @@ use crate::number::float::{network, specification};
 use crate::number::{Floating, Integer};
 
 type Single = Floating<24, 8>;
+type Double = Floating<53, 11>;
 type Narrow = Floating<8, 8>;
 
 /// Enough for the largest application here, a matrix of 64 rows of 64.
@@ -81,6 +82,21 @@ fn kept(seed: u64, count: usize, width: usize) -> Kept<Vec<Single>> {
     Kept::with_entries(HeldName::new("cache"), rows)
 }
 
+/// `count` numbers of binary64 between −2 and 2 from `seed`, with every
+/// bit of their significands random.
+fn doubles(seed: u64, count: usize) -> Vec<Double> {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    (0..count)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let unit = (state >> 11) as f64 / (1_u64 << 53) as f64;
+            Floating::from_f64(4.0 * unit - 2.0)
+        })
+        .collect()
+}
+
 /// The rotary table of `pairs` pairs at `position` for the base `theta`:
 /// the cosine and sine of every pair's angle, as the host computes them.
 fn rotary(pairs: usize, position: u32, theta: f64) -> Held<Vec<(Single, Single)>> {
@@ -125,7 +141,7 @@ fn every_scalar_agrees_with_its_term_on_every_kind_of_number() {
         agrees::<MultiplyWidened<8, 24, 8>>(&mut library, (&(), &(), &x, &w));
         agrees::<Divide<24, 8>>(&mut library, (&(), &x, &y));
         agrees::<SquareRoot<24, 8>>(&mut library, (&(), &x));
-        agrees::<Exponential>(&mut library, (&x,));
+        agrees::<Exponential<24, 8>>(&mut library, (&x,));
         agrees::<Silu>(&mut library, (&x,));
         let turn = (y, specification::convert::<8, 8, 24, 8>(w));
         let cell = TermCell::new();
@@ -211,7 +227,7 @@ fn at_the_sizes_of_stories260k_every_component_agrees_with_its_term_and_its_part
     let turned = agrees::<Rotate<24, 8>>(&mut library, (&(), &table, &product));
     assert_eq!(turned, network::rotate(table.value(), &product));
     let scores = activations(40, 16);
-    let weights = agrees::<Softmax>(&mut library, (&scores,));
+    let weights = agrees::<Softmax<24, 8>>(&mut library, (&scores,));
     assert_eq!(weights, network::softmax(&scores));
     let (gate, up) = (activations(50, hidden), activations(51, hidden));
     let gated = agrees::<Gated>(&mut library, (&gate, &up));
@@ -220,7 +236,7 @@ fn at_the_sizes_of_stories260k_every_component_agrees_with_its_term_and_its_part
     let head = activations(60, head_width);
     let (keys, values) = (kept(100, 16, head_width), kept(200, 16, head_width));
     let scale = Single::from_f32(8.0_f32.sqrt());
-    let received = agrees::<Attend>(&mut library, (&scale, &head, &keys, &values));
+    let received = agrees::<Attend<24, 8>>(&mut library, (&scale, &head, &keys, &values));
     assert_eq!(received, network::attention_head(scale, &head, keys.entries(), values.entries()));
 }
 
@@ -245,6 +261,38 @@ fn at_the_sizes_of_smollm2_its_pieces_agree_with_their_terms_and_parts() {
     let head = activations(100, head_width);
     let (keys, values) = (kept(300, 16, head_width), kept(400, 16, head_width));
     let scale = Single::from_f32(8.0);
-    let received = agrees::<Attend>(&mut library, (&scale, &head, &keys, &values));
+    let received = agrees::<Attend<24, 8>>(&mut library, (&scale, &head, &keys, &values));
+    assert_eq!(received, network::attention_head(scale, &head, keys.entries(), values.entries()));
+}
+
+#[test]
+fn in_binary64_the_exponential_softmax_and_head_agree_with_their_terms_and_parts() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let number = Double::from_f64;
+    let numbers = [
+        number(1.5),
+        number(-0.0),
+        number(5.0e-324),
+        number(f64::MAX),
+        number(f64::NEG_INFINITY),
+        number(f64::NAN),
+        number(-7.25),
+        number(-745.0),
+        number(709.7),
+    ];
+    for x in numbers {
+        assert_eq!(agrees::<Exponential<53, 11>>(&mut library, (&x,)), x.exp());
+    }
+    // Scores spread as attention's are, a few far below the greatest.
+    let scores: Vec<Double> = doubles(40, 16).into_iter().map(|x| x * number(12.0)).collect();
+    let weights = agrees::<Softmax<53, 11>>(&mut library, (&scores,));
+    assert_eq!(weights, network::softmax(&scores));
+    let width = 8;
+    let head = doubles(60, width);
+    let rows = |seed: u64| (0..16).map(|row| doubles(seed + row, width)).collect();
+    let keys = Kept::with_entries(HeldName::new("keys"), rows(100));
+    let values = Kept::with_entries(HeldName::new("values"), rows(200));
+    let scale = number(8.0_f64.sqrt());
+    let received = agrees::<Attend<53, 11>>(&mut library, (&scale, &head, &keys, &values));
     assert_eq!(received, network::attention_head(scale, &head, keys.entries(), values.entries()));
 }

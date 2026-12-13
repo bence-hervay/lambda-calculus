@@ -29,3 +29,39 @@ float32_exp = (λadd multiply scale.
   (_float32_exp_table multiply)
   (multiply _float32_inverse) (multiply _float32_high) (multiply _float32_low))
   (float_add float32) (float_multiply float32) (float_scale_b float32)
+
+-- The exponential of binary64, by the algorithm of
+-- number::float::exponential::binary64 and with its constants:
+--
+--   z = INVERSE · x,  t = z + SHIFT,  k = t − SHIFT,
+--   r = (x − HIGH · k) − LOW · k,
+--   a = HALF + r · SIXTH,  a = r · a,  p = r + r · a,
+--   e^x = (T + T · p) · 2^⌊k/2048⌋,  T = TABLE[k mod 2048]
+--
+-- t's significand is 3 · 2^51 + k: its lowest eleven bits are k mod 2048,
+-- and the rest, less 3 · 2^40, is ⌊k/2048⌋. The multiplication by r is
+-- prepared once for its two products, and every entry of the table comes
+-- with the multiplication by it, prepared the first time it is used.
+float64_exp = (λadd multiply scale.
+  (λsubtract table inverse high low sixth.
+    λx. x (λs. _float64_one)
+          (λs e m. binary_less _float64_large e
+                     (s float_zero float_infinity)
+                     ((λt. (λk. (λr. (λtimes. (λp. t (λs. float_nan)
+                                                   (λs f n. table n (λentry rest.
+                                                      entry (λv by. scale (add v (by p))
+                                                         (integer_difference rest _float64_bias))))
+                                                   (λs. float_nan)
+                                                   float_nan)
+                                             (add r (times (times (add _float64_half (sixth r))))))
+                                     (multiply r))
+                                 (subtract (subtract x (high k)) (low k)))
+                           (subtract t _float64_shift))
+                      (add (inverse x) _float64_shift)))
+          (λs. s float_zero float_infinity)
+          float_nan)
+  (λa b. add a (float_negate b))
+  (_float64_exp_table (λv. (λby k. k v by) (multiply v)))
+  (multiply _float64_inverse) (multiply _float64_high) (multiply _float64_low)
+  (multiply _float64_sixth))
+  (float_add float64) (float_multiply float64) (float_scale_b float64)

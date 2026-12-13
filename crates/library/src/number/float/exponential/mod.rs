@@ -1,5 +1,8 @@
 //! The exponential in binary32, as a fixed sequence of binary32
-//! operations, each rounded to the nearest, ties to even.
+//! operations, each rounded to the nearest, ties to even; and, in
+//! [`binary64`], the exponential of binary64 by the same algorithm with a
+//! longer polynomial. [`FixedExponential`] is either, for code written
+//! once for both formats.
 //!
 //! The algorithm is the usual one with a table (as in P. T. P. Tang,
 //! "Table-driven implementation of the exponential function in IEEE
@@ -36,10 +39,34 @@
 //! an ignored one counts how often they differ, about two arguments in
 //! five by a unit and one in fifty by more.
 
+pub mod binary64;
+#[cfg(test)]
+pub(crate) mod correct;
 mod table;
 
 pub(crate) use self::table::TABLE;
 use super::{FloatParts, Floating};
+
+/// A format whose exponential is a fixed sequence of its own operations,
+/// the same on every machine and in its term: binary32 and binary64.
+pub trait FixedExponential: Copy {
+    /// `eˣ` by the format's algorithm: [`exp`] for binary32,
+    /// [`binary64::exp`] for binary64.
+    #[must_use]
+    fn exponential(self) -> Self;
+}
+
+impl FixedExponential for Floating<24, 8> {
+    fn exponential(self) -> Self {
+        exp(self)
+    }
+}
+
+impl FixedExponential for Floating<53, 11> {
+    fn exponential(self) -> Self {
+        binary64::exp(self)
+    }
+}
 
 /// A binary32 number.
 type Single = Floating<24, 8>;

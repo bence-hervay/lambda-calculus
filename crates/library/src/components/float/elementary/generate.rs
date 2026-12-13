@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use crate::number::float::exponential::{HIGH, INVERSE, LOW, SHIFT, TABLE};
+use crate::number::float::exponential::{HIGH, INVERSE, LOW, SHIFT, TABLE, binary64};
 
 /// The text of the group: helpers to write numerals, the constants, the
 /// table, and then the definitions of `definitions.lam`.
@@ -56,10 +56,51 @@ pub(super) fn definitions() -> String {
          _float32_exp_table = λf.\n  ",
     );
     let indices: Vec<usize> = (0..TABLE.len()).collect();
-    tree(&indices, &mut text);
+    let leaf = |index: usize| {
+        let significand = u64::from(TABLE[index] & 0x7F_FFFF | 0x80_0000);
+        format!("(_float_leaf (f (_float32_unit {})))", numeral(significand))
+    };
+    tree(&indices, &leaf, &mut text);
     text.push_str("\n\n");
+    binary64_constants(&mut text);
     text.push_str(include_str!("definitions.lam"));
     text
+}
+
+/// The constants and the table of the binary64 exponential.
+fn binary64_constants(text: &mut String) {
+    let constants = [
+        ("_float64_one", 0x3FF0_0000_0000_0000),
+        ("_float64_inverse", binary64::INVERSE),
+        ("_float64_shift", binary64::SHIFT),
+        ("_float64_high", binary64::HIGH),
+        ("_float64_low", binary64::LOW),
+        ("_float64_half", binary64::HALF),
+        ("_float64_sixth", binary64::SIXTH),
+    ];
+    text.push_str("-- The constants of the binary64 exponential.\n");
+    for (name, bits) in constants {
+        writeln!(text, "{name} = {}  -- {bits:#018x}", double(bits)).expect("writing to a string");
+    }
+    writeln!(text, "_float64_large = {}  -- 1031: |x| ≥ 1024 above it", numeral(1031))
+        .expect("writing to a string");
+    writeln!(text, "_float64_bias = {}  -- 3 · 2^40", numeral(3 << 40))
+        .expect("writing to a string");
+    writeln!(text, "_float64_unit = λm. _float_finite false {} m", numeral(1022))
+        .expect("writing to a string");
+    text.push_str(
+        "\n-- 2^(j/2048) for j from 0 to 2047, by the lowest eleven bits of j,\n\
+         -- each entry handed to f once: _float64_exp_table f m k is\n\
+         -- k (f entry) rest.\n\
+         _float64_exp_table = λf.\n  ",
+    );
+    let indices: Vec<usize> = (0..binary64::TABLE.len()).collect();
+    let leaf = |index: usize| {
+        let significand = binary64::TABLE[index] & ((1 << 52) - 1) | 1 << 52;
+        format!("(_float_leaf (f (_float64_unit {})))", numeral(significand))
+    };
+    tree(&indices, &leaf, text);
+    text.push_str("\n\n");
 }
 
 /// The numeral of `value`, as hexadecimal digits pushed below zero.
@@ -86,20 +127,27 @@ fn single(bits: u32) -> String {
     format!("(_float_finite false {} {})", numeral(exponent), numeral(significand))
 }
 
+/// The term of a normal binary64 number.
+fn double(bits: u64) -> String {
+    let negative = if bits >> 63 == 1 { "true" } else { "false" };
+    let exponent = (bits >> 52 & 0x7FF) - 1;
+    let significand = bits & ((1 << 52) - 1) | 1 << 52;
+    format!("(_float_finite {negative} {} {})", numeral(exponent), numeral(significand))
+}
+
 /// The table of the entries at `indices`, which all agree in the bits
-/// below the one this level reads, split by that bit. The depth is ten.
-fn tree(indices: &[usize], text: &mut String) {
+/// below the one this level reads, split by that bit, each entry's text
+/// written by `leaf`. The depth is the base-two logarithm of the length.
+fn tree(indices: &[usize], leaf: &impl Fn(usize) -> String, text: &mut String) {
     if let [index] = indices {
-        let significand = u64::from(TABLE[*index] & 0x7F_FFFF | 0x80_0000);
-        write!(text, "(_float_leaf (f (_float32_unit {})))", numeral(significand))
-            .expect("writing to a string");
+        text.push_str(&leaf(*index));
         return;
     }
     let even: Vec<usize> = indices.iter().copied().step_by(2).collect();
     let odd: Vec<usize> = indices.iter().copied().skip(1).step_by(2).collect();
     text.push_str("(_float_node ");
-    tree(&even, text);
+    tree(&even, leaf, text);
     text.push(' ');
-    tree(&odd, text);
+    tree(&odd, leaf, text);
     text.push(')');
 }

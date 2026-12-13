@@ -11,10 +11,11 @@
 //! [`number::float::network`](crate::number::float::network), its
 //! reference, which is that of the float pass of `lambda-emulate`: every
 //! operation rounds once, and every sum is a left fold from `+0` in index
-//! order, so that the term and the pass agree to the bit. The pieces with
-//! an exponential are of binary32, whose exponential
-//! [`float32_exp`](super::elementary) is; the others take the format
-//! first.
+//! order, so that the term and the pass agree to the bit. The softmax and
+//! the head of attention are of binary32 and of binary64, each by its
+//! fixed [exponential](super::elementary), `float32_exp` or
+//! `float64_exp`; the unit and the gated unit are of binary32; the others
+//! take the format first.
 //!
 //! The constants of a layer come first, so that a piece applied to them
 //! and kept has done what depends on them once: `float_rms_norm format ε
@@ -79,6 +80,12 @@ type Single = Floating<24, 8>;
 
 /// Binary32 as a type of terms.
 type Float32 = Float<24, 8>;
+
+/// Binary64.
+type Double = Floating<53, 11>;
+
+/// Binary64 as a type of terms.
+type Float64 = Float<53, 11>;
 
 /// The entries of a vector of `N`, from a reference that gives as many.
 fn entries<T, const N: usize>(entries: Vec<T>) -> [T; N] {
@@ -155,6 +162,11 @@ component_group! {
     softmax[N = 3] = "float32_softmax": Function<Vector<Float32, N>, Vector<Float32, N>>
         => unary(|scores: [Single; N]| entries::<_, N>(network::softmax(&scores)));
 
+    /// The softmax of binary64, by its exponential `float64_exp`: of one
+    /// entry here, so that the group checks within the library's fuel.
+    softmax_binary64[N = 1] = "float64_softmax": Function<Vector<Float64, N>, Vector<Float64, N>>
+        => unary(|scores: [Double; N]| entries::<_, N>(network::softmax(&scores)));
+
     /// `g · (1 / (1 + e^−g))` in binary32: the sigmoid-weighted linear unit.
     silu = "float32_silu": Function<Float32, Float32> => unary(network::silu);
 
@@ -170,6 +182,15 @@ component_group! {
     attention_head[S = 2, H = 3] = "float32_attention_head":
         Function4<Float32, Vector<Float32, H>, Matrix<Float32, S, H>, Matrix<Float32, S, H>, Vector<Float32, H>>
         => curried(|scale: Single, query: [Single; H], keys: [[Single; H]; S], values: [[Single; H]; S]| {
+            entries::<_, H>(network::attention_head(scale, &query, &keys, &values))
+        });
+
+    /// `float64_attention_head scale q keys values`: the same in binary64,
+    /// over one position here, so that the group checks within the
+    /// library's fuel.
+    attention_head_binary64[S = 1, H = 2] = "float64_attention_head":
+        Function4<Float64, Vector<Float64, H>, Matrix<Float64, S, H>, Matrix<Float64, S, H>, Vector<Float64, H>>
+        => curried(|scale: Double, query: [Double; H], keys: [[Double; H]; S], values: [[Double; H]; S]| {
             entries::<_, H>(network::attention_head(scale, &query, &keys, &values))
         });
 

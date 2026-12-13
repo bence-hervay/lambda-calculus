@@ -1,4 +1,5 @@
-//! What the pieces of a layer cost, per entry, in binary32: each law's
+//! What the pieces of a layer cost, per entry, in binary32 and, for the
+//! softmax and the head, in binary64 too: each law's
 //! input is `k` entries (or positions of a head eight wide), between 1/2
 //! and 2 of either sign, as activations are. A quantisation's scale is
 //! worked out once for its vector, and counts against the band of a short
@@ -22,6 +23,33 @@ type Single = Floating<24, 8>;
 /// The term of a list of numbers of binary32.
 fn list(numbers: &[Single], store: &mut TermStore) -> TermId {
     List::<Float<24, 8>>::encode(&numbers.to_vec(), store).term()
+}
+
+/// `head scale query keys values` for a head eight wide of the format
+/// and `k` positions, the scale `√8`.
+fn positions<const P: usize, const W: usize>(head: TermId) -> Workload {
+    Workload::new(move |library, input| {
+        let cons = library.lookup("cons").expect("the standard library has lists");
+        let nil = library.lookup("nil").expect("the standard library has lists");
+        let store = library.store_mut();
+        let drawn = near_one::<P, W>(Input { size: 16 * input.size + 8, ..input });
+        let (query, rows) = drawn.split_at(8);
+        let (keys, values) = rows.split_at(rows.len() / 2);
+        let list = |numbers: &[Floating<P, W>], store: &mut TermStore| {
+            List::<Float<P, W>>::encode(&numbers.to_vec(), store).term()
+        };
+        let mut matrices = [nil, nil];
+        for (matrix, entries) in matrices.iter_mut().zip([keys, values]) {
+            for row in entries.chunks(8).rev() {
+                let row = list(row, store);
+                *matrix = store.app_many(cons, [row, *matrix]);
+            }
+        }
+        let scale = Floating::<P, W>::from_integer(&Integer::from(8)).square_root();
+        let scale = Float::<P, W>::encode(&scale, store);
+        let query = list(query, store);
+        store.app_many(head, [scale.term(), query, matrices[0], matrices[1]])
+    })
 }
 
 /// `count` numbers between 1/2 and 2 from the input.
@@ -113,6 +141,8 @@ pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
     let silu = network.silu().term().term();
     let gated_unit = network.gated_unit::<3>().term().term();
     let attention_head = network.attention_head::<2, 3>().term().term();
+    let softmax_binary64 = network.softmax_binary64::<3>().term().term();
+    let attention_head_binary64 = network.attention_head_binary64::<2, 3>().term().term();
     let squared_gated_unit = network.squared_gated_unit::<24, 8, 3>().term().term();
     let largest_magnitude = network.vector_largest_magnitude::<24, 8, 3>().term().term();
     let quantize = network.quantize::<24, 8, 3>().term().term();
@@ -155,6 +185,17 @@ pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
         ),
         law("float32_softmax, k entries", on_entries(softmax, |_, _| Vec::new()), 15_600, 27_200),
         law(
+            "float64_softmax, k entries",
+            Workload::new(move |library, input| {
+                let store = library.store_mut();
+                let entries = near_one::<53, 11>(input);
+                let entries = List::<Float<53, 11>>::encode(&entries, store).term();
+                store.app(softmax_binary64, entries)
+            }),
+            57_400,
+            100_500,
+        ),
+        law(
             "float32_silu, of k numbers in a list",
             Workload::new(move |library, input| {
                 let map = library.lookup("map").expect("the standard library has lists");
@@ -178,26 +219,18 @@ pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
             sizes: 2..=10,
             ..law(
                 "float32_attention_head, k positions of a head eight wide",
-                Workload::new(move |library, input| {
-                    let cons = library.lookup("cons").expect("the standard library has lists");
-                    let nil = library.lookup("nil").expect("the standard library has lists");
-                    let store = library.store_mut();
-                    let drawn = numbers(input, 16 * input.size + 8);
-                    let (query, rows) = drawn.split_at(8);
-                    let (keys, values) = rows.split_at(rows.len() / 2);
-                    let mut matrices = [nil, nil];
-                    for (matrix, entries) in matrices.iter_mut().zip([keys, values]) {
-                        for row in entries.chunks(8).rev() {
-                            let row = list(row, store);
-                            *matrix = store.app_many(cons, [row, *matrix]);
-                        }
-                    }
-                    let scale = Float::<24, 8>::encode(&Floating::from_f32(8.0_f32.sqrt()), store);
-                    let query = list(query, store);
-                    store.app_many(attention_head, [scale.term(), query, matrices[0], matrices[1]])
-                }),
+                positions::<24, 8>(attention_head),
                 54_600,
                 95_000,
+            )
+        },
+        Growth {
+            sizes: 2..=6,
+            ..law(
+                "float64_attention_head, k positions of a head eight wide",
+                positions::<53, 11>(attention_head_binary64),
+                162_400,
+                284_300,
             )
         },
         law(

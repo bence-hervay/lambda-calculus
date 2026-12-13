@@ -5,7 +5,7 @@
 
 use crate::evaluation::{Component, Evaluator, Passed, Shared};
 use crate::number::float::specification;
-use crate::number::{FloatParts, Floating, Integer};
+use crate::number::{FixedExponential, FloatParts, Floating, Integer};
 use crate::typed::{Church, Float, Float32, FloatFormat, Pair, Signed};
 
 /// Binary32.
@@ -114,18 +114,35 @@ impl<const P: usize, const W: usize> Component for SquareRoot<P, W> {
     }
 }
 
-/// `float32_exp x`: `eˣ` in binary32, by the fixed algorithm of
-/// [`exponential`](crate::number::float::exponential).
-pub struct Exponential;
+/// The name of a term of binary32 or of binary64, the formats with a
+/// [`FixedExponential`]: the bound on a component keeps out every other.
+pub(super) const fn named<const P: usize, const W: usize>(
+    binary32: &'static str,
+    binary64: &'static str,
+) -> &'static str {
+    match (P, W) {
+        (24, 8) => binary32,
+        (53, 11) => binary64,
+        _ => panic!("only binary32 and binary64 have a fixed exponential"),
+    }
+}
 
-impl Component for Exponential {
-    const NAME: &'static str = "float32_exp";
-    type Arguments = (Float32,);
-    type Result = Float32;
+/// `float32_exp x` or `float64_exp x`: `eˣ` by the fixed algorithm of
+/// the format, [`exponential`](crate::number::float::exponential) or
+/// [`binary64`](crate::number::float::exponential::binary64).
+pub struct Exponential<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for Exponential<P, W>
+where
+    Floating<P, W>: FixedExponential,
+{
+    const NAME: &'static str = named::<P, W>("float32_exp", "float64_exp");
+    type Arguments = (Float<P, W>,);
+    type Result = Float<P, W>;
 
     #[inline]
-    fn native<E: Evaluator>(_: &mut E, (x,): Passed<'_, Self>) -> Result<Single, E::Error> {
-        Ok(x.exp())
+    fn native<E: Evaluator>(_: &mut E, (x,): Passed<'_, Self>) -> Result<Floating<P, W>, E::Error> {
+        Ok(x.exponential())
     }
 }
 
@@ -167,7 +184,7 @@ impl Component for Silu {
     type Result = Float32;
 
     fn native<E: Evaluator>(evaluator: &mut E, (g,): Passed<'_, Self>) -> Result<Single, E::Error> {
-        let exponential = evaluator.apply::<Exponential>((&-*g,))?;
+        let exponential = evaluator.apply::<Exponential<24, 8>>((&-*g,))?;
         let one = Single::ONE;
         let denominator = evaluator.apply::<Add<24, 8>>((&(), &one, &exponential))?;
         let sigmoid = evaluator.apply::<Divide<24, 8>>((&(), &one, &denominator))?;

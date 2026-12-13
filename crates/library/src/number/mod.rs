@@ -50,6 +50,7 @@ mod tests;
 
 use std::fmt;
 
+pub use self::float::exponential::FixedExponential;
 pub use self::float::{FloatDefect, FloatParts, Floating, RoundingDirection};
 pub use self::integer::Integer;
 pub use self::natural::Natural;

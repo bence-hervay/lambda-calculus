@@ -1,8 +1,10 @@
 -- The pieces of a Llama layer in floating point, each in the order of
 -- operations of number::float::network, which is that of lambda-emulate's
 -- float pass: every operation one of the format, rounded once, and every
--- sum a left fold from +0 in order. The pieces with an exponential are of
--- binary32, whose exponential float32_exp is. Every operation a piece uses
+-- sum a left fold from +0 in order. The softmax and the head of attention
+-- are of binary32 and of binary64, each by its fixed exponential
+-- (float32_exp, float64_exp), and the unit and the gated unit of binary32.
+-- Every operation a piece uses
 -- is bound once, outside the numbers it is given, so that a piece applied
 -- to its constants and kept has worked out its formats once.
 
@@ -55,14 +57,18 @@ float_rotate = λformat.
 
 -- The softmax: M the first greatest entry, every entry less M through the
 -- exponential, their sum from +0, and every exponential over the sum, the
--- sum compiled once as the divisor of all of them.
-float32_softmax = (λadd subtract by exp z.
+-- sum compiled once as the divisor of all of them; in binary32 and in
+-- binary64, each by its fixed exponential.
+_float_softmax_with = λadd subtract by exp z.
     z nil (λfirst rest.
       (λgreatest. (λexponentials. (λsum. map (by sum) exponentials)
                                   (fold_left add float_zero exponentials))
                   (map (λy. exp (subtract y greatest)) z))
-      (fold_left (λg y. float_less g y y g) first rest)))
+      (fold_left (λg y. float_less g y y g) first rest))
+float32_softmax = _float_softmax_with
   (float_add float32) (float_subtract float32) (float_divide_by float32) float32_exp
+float64_softmax = _float_softmax_with
+  (float_add float64) (float_subtract float64) (float_divide_by float64) float64_exp
 
 -- g · (1 / (1 + e^−g)): the sigmoid-weighted linear unit.
 float32_silu = (λadd multiply divide one exp g.
@@ -79,14 +85,17 @@ float32_gated_unit = (λmultiply silu. zip_with (λg u. multiply (silu g) u))
 -- is the sum from +0, position by position, of the weight times the
 -- position's value, the weight prepared once for every entry. The scale
 -- is compiled once as the divisor of every score: a head applied to it
--- and kept divides by it for every step.
-float32_attention_head = (λadd multiply by softmax scale. (λover q keys values.
+-- and kept divides by it for every step. In binary32 and in binary64.
+_float_attention_head_with = λadd multiply by softmax scale. (λover q keys values.
     (λweights. fold_left (λsums wv. wv (λw v. zip_with add sums (map (multiply w) v)))
                          (map (λy. float_zero) q)
                          (zip_with pair weights values))
     (softmax (map over (_float_matrix_apply add multiply keys q))))
-    (by scale))
+    (by scale)
+float32_attention_head = _float_attention_head_with
   (float_add float32) (float_multiply float32) (float_divide_by float32) float32_softmax
+float64_attention_head = _float_attention_head_with
+  (float_add float64) (float_multiply float64) (float_divide_by float64) float64_softmax
 
 -- The pieces of BitNet b1.58's layer that a Llama's has not, of any
 -- format.

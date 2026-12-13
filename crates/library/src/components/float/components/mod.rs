@@ -23,7 +23,10 @@
 //! one divisor for many quotients (the sum of a softmax, the scale of a
 //! head), each quotient is the [`Divide`] the native definition applies.
 //! The format comes first, as in the terms: a component of a format takes
-//! `&()` for it.
+//! `&()` for it. The [`Exponential`], the [`Softmax`] and the [`Attend`]
+//! are of the formats with a [`FixedExponential`], binary32 and binary64,
+//! and are named for the format (`float32_exp`, `float64_exp`); the
+//! [`Silu`] and the [`Gated`] are of binary32.
 //! The matrices, the gains and the rotary table are [`Constant`]s, held by
 //! name; the keys and values of a head are [`Log`]s, kept lists that a run
 //! adds to. A dot product takes both its vectors [`Shared`]: a matrix
@@ -34,6 +37,7 @@
 //! a store.
 //!
 //! [`Constant`]: crate::evaluation::Constant
+//! [`FixedExponential`]: crate::number::FixedExponential
 //! [`Log`]: crate::evaluation::Log
 //! [`Shared`]: crate::evaluation::Shared
 

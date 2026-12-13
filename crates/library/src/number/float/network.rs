@@ -43,9 +43,14 @@
 //!   `c = [w / s]` once, and `y_j = [c · S_j]`, `S_j` first the nearest
 //!   number of the format ([`Floating::from_integer`]).
 //!
-//! The exponential is [`Floating::exp`], binary32's, so the pieces that
-//! take it are of binary32.
+//! The exponential is the format's [fixed exponential](FixedExponential),
+//! the same sequence of operations on every machine: the softmax and the
+//! head are of binary32 and of binary64, and the unit and the gated unit
+//! of binary32.
 
+use std::cmp::Ordering;
+
+use super::exponential::FixedExponential;
 use super::{Floating, specification};
 use crate::number::{FloatParts, Integer, Natural};
 
@@ -125,15 +130,20 @@ pub fn gated_unit(gate: &[Single], up: &[Single]) -> Vec<Single> {
     gate.iter().zip(up).map(|(&g, &u)| silu(g) * u).collect()
 }
 
-/// The softmax, as the module says; nothing for nothing.
+/// The softmax, as the module says, by the format's fixed exponential;
+/// nothing for nothing.
 #[must_use]
-pub fn softmax(entries: &[Single]) -> Vec<Single> {
+pub fn softmax<const P: usize, const W: usize>(entries: &[Floating<P, W>]) -> Vec<Floating<P, W>>
+where
+    Floating<P, W>: FixedExponential,
+{
     let Some(&first) = entries.first() else { return Vec::new() };
     let greatest = entries.iter().fold(first, |greatest, &x| {
-        if x.compare(greatest) == Some(std::cmp::Ordering::Greater) { x } else { greatest }
+        if x.compare(greatest) == Some(Ordering::Greater) { x } else { greatest }
     });
-    let exponentials: Vec<Single> = entries.iter().map(|&z| (z - greatest).exp()).collect();
-    let sum = exponentials.iter().fold(Single::ZERO, |sum, &e| sum + e);
+    let exponentials: Vec<Floating<P, W>> =
+        entries.iter().map(|&z| (z - greatest).exponential()).collect();
+    let sum = exponentials.iter().fold(Floating::ZERO, |sum, &e| sum + e);
     exponentials.iter().map(|&e| e / sum).collect()
 }
 
@@ -141,16 +151,19 @@ pub fn softmax(entries: &[Single]) -> Vec<Single> {
 /// every key and value of the positions so far, in order. Every key and
 /// value is as long as `query`; past the shorter, nothing is added.
 #[must_use]
-pub fn attention_head<K: AsRef<[Single]>>(
-    scale: Single,
-    query: &[Single],
+pub fn attention_head<const P: usize, const W: usize, K: AsRef<[Floating<P, W>]>>(
+    scale: Floating<P, W>,
+    query: &[Floating<P, W>],
     keys: &[K],
     values: &[K],
-) -> Vec<Single> {
-    let scores: Vec<Single> =
+) -> Vec<Floating<P, W>>
+where
+    Floating<P, W>: FixedExponential,
+{
+    let scores: Vec<Floating<P, W>> =
         keys.iter().map(|key| Floating::dot(key.as_ref(), query) / scale).collect();
     let weights = softmax(&scores);
-    let mut received = vec![Single::ZERO; query.len()];
+    let mut received = vec![Floating::ZERO; query.len()];
     for (&weight, value) in weights.iter().zip(values) {
         for (sum, &entry) in received.iter_mut().zip(value.as_ref()) {
             *sum = *sum + entry * weight;

@@ -7,6 +7,12 @@
 //! multiplications, five additions, a table of 1024 entries and a scaling
 //! by a power of two. It is not correctly rounded, and differs from the
 //! host's `expf` by up to three units in the last place on some inputs.
+//!
+//! `float64_exp` is the exponential of binary64 by the algorithm of
+//! [`exponential::binary64`](crate::number::float::exponential::binary64):
+//! seven multiplications, seven additions, a table of 2048 entries and a
+//! scaling. It is at most a unit from the correctly rounded value, and
+//! is the exponential of the binary64 softmax and attention head.
 
 mod generate;
 mod laws;
@@ -37,4 +43,8 @@ component_group! {
     /// `eˣ` in binary32, by the fixed algorithm of the module.
     exp = "float32_exp": Function<Float<24, 8>, Float<24, 8>>
         => unary(|x: Floating<24, 8>| x.exp());
+
+    /// `eˣ` in binary64, by the fixed algorithm of the module.
+    exp_binary64 = "float64_exp": Function<Float<53, 11>, Float<53, 11>>
+        => unary(|x: Floating<53, 11>| x.exp());
 }

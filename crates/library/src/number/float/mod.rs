@@ -627,6 +627,15 @@ impl Floating<24, 8> {
 }
 
 impl Floating<53, 11> {
+    /// `eˣ` by the fixed sequence of binary64 operations of
+    /// [`exponential::binary64`]: at most a unit in the last place from
+    /// the correctly rounded value, and exactly what the term
+    /// `float64_exp` computes.
+    #[must_use]
+    pub fn exp(self) -> Self {
+        exponential::binary64::exp(self)
+    }
+
     /// The number of a host `f64`, whatever NaN it is.
     #[must_use]
     pub const fn from_f64(value: f64) -> Self {

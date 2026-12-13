@@ -8,11 +8,11 @@ use std::cmp::Ordering;
 use super::row::{Dot, DotWidened};
 use super::scalar::{
     Add, Divide, Exponential, FromInteger, Maximum, Multiply, Silu, SquareRoot, SquaredRectifier,
-    Subtract, ToIntegerSaturated, Turn,
+    Subtract, ToIntegerSaturated, Turn, named,
 };
 use crate::evaluation::{Component, Constant, Evaluator, Passed, SharedValue, TermCell};
 use crate::number::float::{network, specification};
-use crate::number::{Floating, Integer, Natural};
+use crate::number::{FixedExponential, Floating, Integer, Natural};
 use crate::typed::{Church, Float, Float32, FloatFormat, List, Pair, Signed};
 
 /// Binary32.
@@ -163,20 +163,24 @@ impl<const P: usize, const W: usize> Component for Rotate<P, W> {
     }
 }
 
-/// `float32_softmax z`: `M` the first greatest entry; every entry less `M`,
-/// a [`Subtract`], through the [`Exponential`]; their sum from `+0`, an
-/// [`Add`] each; and every exponential over the sum, a [`Divide`].
-pub struct Softmax;
+/// `float32_softmax z` or `float64_softmax z`: `M` the first greatest
+/// entry; every entry less `M`, a [`Subtract`], through the
+/// [`Exponential`]; their sum from `+0`, an [`Add`] each; and every
+/// exponential over the sum, a [`Divide`].
+pub struct Softmax<const P: usize, const W: usize>;
 
-impl Component for Softmax {
-    const NAME: &'static str = "float32_softmax";
-    type Arguments = (List<Float32>,);
-    type Result = List<Float32>;
+impl<const P: usize, const W: usize> Component for Softmax<P, W>
+where
+    Floating<P, W>: FixedExponential,
+{
+    const NAME: &'static str = named::<P, W>("float32_softmax", "float64_softmax");
+    type Arguments = (List<Float<P, W>>,);
+    type Result = List<Float<P, W>>;
 
     fn native<E: Evaluator>(
         evaluator: &mut E,
         (scores,): Passed<'_, Self>,
-    ) -> Result<Vec<Single>, E::Error> {
+    ) -> Result<Vec<Floating<P, W>>, E::Error> {
         let Some(&first) = scores.first() else { return Ok(Vec::new()) };
         let greatest = scores.iter().fold(first, |greatest, &z| {
             if z.compare(greatest) == Some(Ordering::Greater) { z } else { greatest }
@@ -184,16 +188,16 @@ impl Component for Softmax {
         let exponentials = scores
             .iter()
             .map(|z| {
-                let below = evaluator.apply::<Subtract<24, 8>>((&(), z, &greatest))?;
-                evaluator.apply::<Exponential>((&below,))
+                let below = evaluator.apply::<Subtract<P, W>>((&(), z, &greatest))?;
+                evaluator.apply::<Exponential<P, W>>((&below,))
             })
-            .collect::<Result<Vec<Single>, E::Error>>()?;
-        let sum = exponentials.iter().try_fold(Single::ZERO, |sum, exponential| {
-            evaluator.apply::<Add<24, 8>>((&(), &sum, exponential))
+            .collect::<Result<Vec<Floating<P, W>>, E::Error>>()?;
+        let sum = exponentials.iter().try_fold(Floating::ZERO, |sum, exponential| {
+            evaluator.apply::<Add<P, W>>((&(), &sum, exponential))
         })?;
         exponentials
             .iter()
-            .map(|exponential| evaluator.apply::<Divide<24, 8>>((&(), exponential, &sum)))
+            .map(|exponential| evaluator.apply::<Divide<P, W>>((&(), exponential, &sum)))
             .collect()
     }
 }

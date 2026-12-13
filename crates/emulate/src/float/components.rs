@@ -305,7 +305,7 @@ impl<'h, 'm> FloatComponentForward<'h, 'm> {
             let mut heads = Vec::with_capacity(shape.width());
             for (index, query) in query.chunks_exact(head_width).enumerate() {
                 let head = &cache[index / shape.group()];
-                let received = evaluator.apply::<Attend>((
+                let received = evaluator.apply::<Attend<24, 8>>((
                     &held.scale,
                     &query.to_vec(),
                     &head.keys,
