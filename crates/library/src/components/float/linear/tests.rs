@@ -124,6 +124,63 @@ fn the_other_formats_agree_with_the_specification() {
     assert_agrees(&mut library, &product);
 }
 
+/// A bfloat16 number as binary32: its bits are binary32's top sixteen.
+fn widened(number: Floating<8, 8>) -> Binary32 {
+    Floating::from_bits(number.to_bits() << 16).expect("sixteen bits more fit")
+}
+
+/// Checks the product of a matrix of bfloat16 with a vector of binary32
+/// against its reference, and the reference against the host's loop on
+/// the matrix widened.
+fn widened_product_agrees(
+    library: &mut Library,
+    linear: FloatLinear,
+    matrix: [[Floating<8, 8>; 5]; 3],
+    vector: [Binary32; 5],
+) -> Result<(), TestCaseError> {
+    let store = library.store_mut();
+    let (narrow, format) = (Specified::value((), store), Specified::value((), store));
+    let product = linear.matrix_apply_widened::<8, 24, 8, 3, 5>().apply(&narrow, store);
+    let product = product.apply(&format, store).apply_to(matrix, store).apply_to(vector, store);
+    let expected = matrix.map(|row| host_dot(&row.map(widened), &vector));
+    prop_assert_eq!(product.reference(), Ok(&expected));
+    agrees(library, &product)?;
+    Ok(())
+}
+
+#[test]
+fn a_bfloat16_matrix_times_a_binary32_vector_agrees_with_a_loop_on_the_host() {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let linear = components.float.linear;
+    let library = RefCell::new(library);
+    let mut runner =
+        TestRunner::new(Config { failure_persistence: None, ..Config::with_cases(40) });
+    let weights = prop_oneof![
+        any_bits::<8, 8>(),
+        hard::<8, 8>(),
+        (-0.25_f32..0.25).prop_map(|value| {
+            Floating::from_bits(u64::from(value.to_bits() >> 16)).expect("sixteen bits fit")
+        }),
+    ];
+    let strategy =
+        (prop::array::uniform3(prop::array::uniform5(weights)), prop::array::uniform5(entries()));
+    runner
+        .run(&strategy, |(matrix, vector)| {
+            widened_product_agrees(&mut library.borrow_mut(), linear, matrix, vector)
+        })
+        .unwrap_or_else(|failure| panic!("{failure}"));
+    // Subnormal weights, the largest, an infinity and a zero of each sign.
+    let narrow = |bits: u64| Floating::<8, 8>::from_bits(bits).expect("sixteen bits fit");
+    let matrix = [
+        [narrow(0x0001), narrow(0x007F), narrow(0x8040), narrow(0x0080), narrow(0x7F7F)],
+        [narrow(0x7F80), narrow(0x0000), narrow(0x8000), narrow(0x3F80), narrow(0xFF80)],
+        [narrow(0x0001), narrow(0x0001), narrow(0x0001), narrow(0x0001), narrow(0x0001)],
+    ];
+    let number = Floating::<24, 8>::from_f32;
+    let vector = [number(0.75), number(-3.0e-30), number(1.0e38), number(2.0), number(-1.5)];
+    widened_product_agrees(&mut library.borrow_mut(), linear, matrix, vector).unwrap();
+}
+
 #[test]
 fn the_group_checks() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
@@ -190,10 +247,20 @@ fn costs_with_bfloat16_weights() {
     let m16 = List::<List<Float<8, 8>>>::encode(&narrow, store).term();
     let v16 = List::<Float<8, 8>>::encode(&vector16, store).term();
     let term16 = store.app_many(apply16, [m16, v16]);
+    // bfloat16 weights read in their own bits, binary32 activations.
+    let (narrow_format, wide_format) = (Specified::value((), store), Specified::value((), store));
+    let apply_widened =
+        linear.matrix_apply_widened::<8, 24, 8, 1, 1>().apply(&narrow_format, store);
+    let apply_widened = apply_widened.apply(&wide_format, store).term().term();
+    let term_widened = store.app_many(apply_widened, [m16, v32]);
     println!("binary32, weights of 24 bits: {:.0} a product", per_product(&mut library, term_full));
     println!(
         "binary32, weights of bfloat16 values: {:.0} a product",
         per_product(&mut library, term_cast)
+    );
+    println!(
+        "binary32, weights of bfloat16 read as such: {:.0} a product",
+        per_product(&mut library, term_widened)
     );
     println!("bfloat16 throughout: {:.0} a product", per_product(&mut library, term16));
 }

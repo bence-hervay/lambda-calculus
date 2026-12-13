@@ -9,7 +9,7 @@ use lambda_term::{Index, TermId};
 
 use super::FloatArithmetic;
 use crate::components::float::operands::{RANDOM, bound, dot_steps, near_one};
-use crate::cost::law::{Growth, Shape, Unit, Workload};
+use crate::cost::law::{Growth, Input, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::encoding::float::format;
 use crate::encoding::list::{CONSTRUCTORS, EMPTY};
@@ -45,6 +45,26 @@ fn chain(operation: TermId) -> Workload {
             let number = Float::<24, 8>::encode(number, store).term();
             result = store.app_many(step, [result, number]);
         }
+        let format = format(24, 8, store);
+        bound(store, operation, format, result)
+    })
+}
+
+/// `x₀ · w₁ · … · w_k` from the left, a number of binary32 between 1/2 and
+/// 2 times `k` numbers of bfloat16 between 1/2 and 2, by `multiply`, the
+/// widened product applied to bfloat16 and then to binary32 once.
+fn widened_chain(multiply: TermId) -> Workload {
+    Workload::new(move |library, input| {
+        let store = library.store_mut();
+        let step = store.var(Index::ZERO);
+        let start = near_one::<24, 8>(Input { size: 1, ..input })[0];
+        let mut result = Float::<24, 8>::encode(&start, store).term();
+        for number in near_one::<8, 8>(input) {
+            let number = Float::<8, 8>::encode(&number, store).term();
+            result = store.app_many(step, [result, number]);
+        }
+        let narrow = format(8, 8, store);
+        let operation = store.app(multiply, narrow);
         let format = format(24, 8, store);
         bound(store, operation, format, result)
     })
@@ -86,12 +106,19 @@ fn law(name: &'static str, workload: Workload, low: u64, high: u64) -> Growth {
 pub(super) fn laws(arithmetic: &FloatArithmetic) -> Vec<Growth> {
     let add = arithmetic.add::<24, 8>().term().term();
     let multiply = arithmetic.multiply::<24, 8>().term().term();
+    let multiply_widened = arithmetic.multiply_widened::<8, 24, 8>().term().term();
     let add_product = arithmetic.add_product::<24, 8>().term().term();
     let divide = arithmetic.divide::<24, 8>().term().term();
     let square_root = arithmetic.square_root::<24, 8>().term().term();
     vec![
         law("float_add, a sum of k numbers in binary32", chain(add), 560, 940),
         law("float_multiply, a product of k numbers in binary32", chain(multiply), 2110, 3940),
+        law(
+            "float_multiply_widened, a binary32 number times k numbers of bfloat16",
+            widened_chain(multiply_widened),
+            1_690,
+            2_900,
+        ),
         law("float_divide, a quotient of k numbers in binary32", chain(divide), 4_100, 6_900),
         law(
             "float_square_root, the roots of k numbers in binary32",

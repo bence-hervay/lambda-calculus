@@ -392,6 +392,83 @@ fn binary64_agrees_with_the_specification() {
     format_agrees::<53, 11>(400);
 }
 
+/// Checks `x · w` for `x` of the format of `P` bits and `w` of the narrower
+/// one of `Q` against its reference, and the reference against
+/// `float_multiply` on `w` widened: the same product of the same numbers.
+fn widened_agrees<const Q: usize, const P: usize, const W: usize>(
+    library: &mut Library,
+    arithmetic: FloatArithmetic,
+    left: Floating<P, W>,
+    right: Floating<Q, W>,
+) -> Result<(), TestCaseError> {
+    let widened: Floating<P, W> = crate::number::float::specification::convert(right);
+    let store = library.store_mut();
+    let (narrow, format) = (Specified::value((), store), Specified::value((), store));
+    let multiply = arithmetic.multiply_widened::<Q, P, W>().apply(&narrow, store);
+    let applied = multiply.apply(&format, store).apply_to(left, store).apply_to(right, store);
+    prop_assert_eq!(applied.reference(), Ok(&(left * widened)), "{:?} · {:?}", left, right);
+    term_agrees(library, &applied)?;
+    Ok(())
+}
+
+/// Checks the widened product on every pair of special values and on
+/// random and hard pairs.
+fn widened_format_agrees<const Q: usize, const P: usize, const W: usize>(cases: u32) {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let arithmetic = components.float.arithmetic;
+    let library = RefCell::new(library);
+    for left in special_values::<P, W>() {
+        for right in special_values::<Q, W>() {
+            widened_agrees(&mut library.borrow_mut(), arithmetic, left, right).unwrap();
+        }
+    }
+    let mut runner =
+        TestRunner::new(Config { failure_persistence: None, ..Config::with_cases(cases) });
+    let pairs = prop_oneof![
+        (any_bits::<P, W>(), any_bits::<Q, W>()),
+        (hard::<P, W>(), hard::<Q, W>()),
+        (hard::<P, W>(), any_bits::<Q, W>()),
+    ];
+    runner
+        .run(&pairs, |(left, right)| {
+            widened_agrees(&mut library.borrow_mut(), arithmetic, left, right)
+        })
+        .unwrap_or_else(|failure| panic!("{failure}"));
+}
+
+#[test]
+fn a_binary32_number_times_a_bfloat16_agrees_with_the_host() {
+    widened_format_agrees::<8, 24, 8>(600);
+    // The reference is the host's product of the binary32 number with the
+    // bfloat16 number's bits shifted up, which is its value in binary32.
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let library = RefCell::new(library);
+    let mut runner =
+        TestRunner::new(Config { failure_persistence: None, ..Config::with_cases(200) });
+    let pairs = (any_bits::<24, 8>(), any_bits::<8, 8>());
+    runner
+        .run(&pairs, |(left, right)| {
+            let widened = f32::from_bits(u32::try_from(right.to_bits() << 16).unwrap());
+            let expected = host32(left.to_f32() * widened);
+            let multiply = components.float.arithmetic.multiply_widened::<8, 24, 8>();
+            let mut library = library.borrow_mut();
+            let store = library.store_mut();
+            let (narrow, format) = (Specified::value((), store), Specified::value((), store));
+            let applied = multiply.apply(&narrow, store).apply(&format, store);
+            let applied = applied.apply_to(left, store).apply_to(right, store);
+            prop_assert_eq!(applied.reference(), Ok(&expected));
+            Ok(())
+        })
+        .unwrap_or_else(|failure| panic!("{failure}"));
+}
+
+#[test]
+fn narrower_formats_down_to_two_bits_and_the_same_format_agree() {
+    widened_format_agrees::<4, 11, 5>(200);
+    widened_format_agrees::<2, 11, 5>(200);
+    widened_format_agrees::<11, 11, 5>(200);
+}
+
 #[test]
 fn scaling_by_a_power_of_two_rounds_once_as_the_host_does() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();

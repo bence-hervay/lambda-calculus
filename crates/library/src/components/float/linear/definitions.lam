@@ -17,6 +17,15 @@ float_vector_dot = λformat. (λadd multiply w.
 
 -- A matrix, as a list of rows, times a vector: every entry of the vector
 -- is made into its multiplication once, for every row.
-float_matrix_apply = λformat. (λadd multiply m v.
-    (λxs. map (λrow. _float_dot add float_zero row xs) m) (map multiply v))
-  (float_add format) (float_multiply format)
+_float_matrix_apply = λadd multiply m v.
+  (λxs. map (λrow. _float_dot add float_zero row xs) m) (map multiply v)
+float_matrix_apply = λformat. _float_matrix_apply (float_add format) (float_multiply format)
+
+-- A matrix of the format narrow times a vector of format, of as many bits
+-- of exponent and at least as many of significand: every entry of the
+-- matrix is widened to format, which is exact, and the product is that of
+-- float_matrix_apply format. The entries of the matrix are read as they
+-- are, by float_multiply_widened, a weight of bfloat16 in eight bits where
+-- binary32 would have twenty-four.
+float_matrix_apply_widened = λnarrow format.
+  _float_matrix_apply (float_add format) (float_multiply_widened narrow format)

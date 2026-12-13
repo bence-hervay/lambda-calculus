@@ -13,9 +13,13 @@
 //! once in the accumulator (`accumulator_multiplier`) and works out its
 //! exponent less the bias once: kept, as an entry of a vector is for every
 //! row of a matrix, it multiplies every further number by reading that
-//! number's significand two bits at a time. In binary32 the product of the significands and
-//! reading it back are then about three quarters of a product, and the
-//! exponent and the walk that rounds are the rest. Used once, preparing
+//! number's significand two bits at a time. In binary32 the product of the
+//! significands and reading it back are then about three quarters of a
+//! product, and the exponent and the walk that rounds are the rest. A
+//! number of a narrower format of the same exponents, a weight of bfloat16
+//! times an activation of binary32, is read in its own bits by
+//! `float_multiply_widened`: a third of the digits to read, and a product
+//! a third shorter to read back and to round. Used once, preparing
 //! costs about what it saves, and more than that in the formats of 16 bits
 //! and fewer. A sum costs about two and a half times the addition of its
 //! significands: the rest is the difference of the exponents, the shift
@@ -31,6 +35,7 @@ mod tests;
 
 use crate::component_group;
 use crate::components::Naming;
+use crate::number::float::specification;
 use crate::number::{Floating, Integer};
 use crate::reference::native::{binary, curried, ternary};
 use crate::typed::{Float, FloatFormat, Function2, Function3, Function4, Signed};
@@ -59,6 +64,17 @@ component_group! {
     multiply[P = 24, W = 8] = "float_multiply":
         Function3<FloatFormat<P, W>, Float<P, W>, Float<P, W>, Float<P, W>>
         => ternary(|(): (), left: Floating<P, W>, right: Floating<P, W>| left * right);
+
+    /// `x · w` for `x` of a format and `w` of a narrower one of as many
+    /// bits of exponent, as bfloat16 is to binary32, rounded to the
+    /// nearest in `x`'s format: the product of `x` with `w` widened, which
+    /// is exact, but `w`'s significand read in its own bits. The narrow
+    /// format comes first: `float_multiply_widened bfloat16 float32 x w`.
+    multiply_widened[Q = 8, P = 24, W = 8] = "float_multiply_widened":
+        Function4<FloatFormat<Q, W>, FloatFormat<P, W>, Float<P, W>, Float<Q, W>, Float<P, W>>
+        => curried(|(): (), (): (), left: Floating<P, W>, right: Floating<Q, W>| {
+            left * specification::convert::<Q, W, P, W>(right)
+        });
 
     /// `x / y`, rounded to the nearest, a tie to the even significand: an
     /// infinity of the two signs for a number other than zero over zero,
