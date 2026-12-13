@@ -59,8 +59,7 @@ pub fn pipeline(file: &TokenizerFile) -> Result<Pipeline, TokenizerConversionErr
 /// or sets `single_word`, `lstrip`, `rstrip` or `normalized`, repeats
 /// another's number or text, or leaves a number without a token; if a token
 /// that is no added token has a character outside the byte-level alphabet;
-/// or if a merge involves an added token, makes a token another merge makes
-/// too, or comes before the merge that makes one of its parts.
+/// or if a merge involves an added token.
 pub fn tokenizer_parts(file: &TokenizerFile) -> Result<PipelineParts, TokenizerConversionError> {
     if let Some(normalizer) = file.normalizers.first() {
         return Err(TokenizerConversionError::Normalizer(normalizer.clone()));
@@ -210,32 +209,15 @@ fn alphabet_bytes(index: usize, token: &str) -> Result<Vec<u8>, TokenizerConvers
         .collect()
 }
 
-/// Checks that no merge involves an added token, that no two merges make
-/// one token, and that every merge comes after the merges that make its
-/// parts.
+/// Checks that no merge involves an added token. A token may be made by
+/// several merges and a merge may come before the merge that makes one of
+/// its parts: the library ranks a listed pair by its place, as Hugging
+/// Face's BPE does.
 fn check_merges(file: &TokenizerFile, added: &[bool]) -> Result<(), TokenizerConversionError> {
-    let merges = &file.model.merges;
-    let mut made_by: Vec<Option<usize>> = vec![None; added.len()];
-    for (index, merge) in merges.iter().enumerate() {
+    for (index, merge) in file.model.merges.iter().enumerate() {
         for id in [merge.left, merge.right, merge.merged] {
             if added[id.index()] {
                 return Err(TokenizerConversionError::MergeOfAddedToken { index, id });
-            }
-        }
-        if let Some(first) = made_by[merge.merged.index()] {
-            let token = merge.merged;
-            return Err(TokenizerConversionError::MergedTwice { token, first, second: index });
-        }
-        made_by[merge.merged.index()] = Some(index);
-    }
-    for (index, merge) in merges.iter().enumerate() {
-        for part in [merge.left, merge.right] {
-            if let Some(made) = made_by[part.index()]
-                && made > index
-            {
-                let error =
-                    TokenizerConversionError::MergeBeforeItsPart { index, part, made_by: made };
-                return Err(error);
             }
         }
     }
@@ -520,18 +502,14 @@ mod tests {
     }
 
     #[test]
-    fn merges_must_make_each_token_once_from_parts_already_made() {
+    fn merges_may_make_a_token_twice_or_wait_for_a_part_but_not_join_an_added_token() {
         let vocabulary = ["<|endoftext|>", "a", "b", "c", "ab", "bc", "abc"];
         let twice = [(1, 2, 4), (2, 3, 5), (4, 3, 6), (1, 5, 6)];
-        assert_eq!(
-            refused(&file(&vocabulary, &twice)),
-            TokenizerConversionError::MergedTwice { token: token(6), first: 2, second: 3 }
-        );
+        let parts = tokenizer_parts(&file(&vocabulary, &twice)).expect("converts");
+        assert_eq!(parts.merges.len(), 4);
         let early = [(4, 3, 6), (1, 2, 4)];
-        assert_eq!(
-            refused(&file(&vocabulary, &early)),
-            TokenizerConversionError::MergeBeforeItsPart { index: 0, part: token(4), made_by: 1 }
-        );
+        let built = pipeline(&file(&vocabulary, &early)).expect("converts and builds");
+        assert_eq!(built.encode("abc"), [token(6)]);
         let mut added_part = file(&vocabulary, &[(1, 2, 4)]);
         added_part.added_tokens.push(special(4, "ab"));
         assert_eq!(
@@ -542,11 +520,11 @@ mod tests {
 
     #[test]
     fn a_conversion_error_says_what_in_words() {
-        let early =
-            file(&["<|endoftext|>", "a", "b", "c", "ab", "bc", "abc"], &[(4, 3, 6), (1, 2, 4)]);
+        let mut added_part = file(&VOCABULARY, &MERGES);
+        added_part.added_tokens.push(special(4, "ab"));
         assert_eq!(
-            refused(&early).to_string(),
-            "merge 0 comes before merge 1, which makes its part 4"
+            refused(&added_part).to_string(),
+            "merge 0 has the added token 4, whose text is raw, not in the alphabet"
         );
         let mut changed = file(&VOCABULARY, &MERGES);
         changed.added_tokens[0].strip_left = true;

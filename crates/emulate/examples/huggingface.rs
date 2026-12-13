@@ -210,7 +210,7 @@ fn inspect(directory: &str, float: bool) -> Result<(), String> {
     println!("converted for the library, the byte-level alphabet undone");
     println!("  tokens             {}", parts.tokens.len());
     println!(
-        "  merges             {}, each token made by one merge after its parts",
+        "  merges             {}, each pair ranked by its place in the list",
         parts.merges.len()
     );
     println!("  splits             {:?}", parts.split);

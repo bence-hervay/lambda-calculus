@@ -11,11 +11,13 @@ use super::{Entry, Pairs, Rank, Shortcut, Start, TokenId, VocabularyError};
 /// Its tokens are numbered by their places in the list of [entries](Entry)
 /// it is made from. It keeps the tables that encoding reads: the token of
 /// every text, the token every byte falls back to, and every *pair*, two
-/// texts that merge into a third, with that third. Where the pairs come
-/// from is [`Pairs`]: either they are found once, when the vocabulary is
-/// made, by splitting every text in two at every place, which gives the
-/// merges a tokenizer that looks up the concatenation of two tokens can
-/// make; or they are a list of merges, as a Hugging Face BPE has.
+/// texts that merge into a third, with that third and the rank by which
+/// the pair merges before others. Where the pairs come from is [`Pairs`]:
+/// either they are found once, when the vocabulary is made, by splitting
+/// every text in two at every place, which gives the merges a tokenizer
+/// that looks up the concatenation of two tokens can make, each ranked by
+/// the text it makes; or they are a list of merges, as a Hugging Face BPE
+/// has, each ranked by its place in the list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Vocabulary {
     entries: Vec<Entry>,
@@ -24,7 +26,7 @@ pub struct Vocabulary {
     pairs_from: Pairs,
     texts: HashMap<Vec<u8>, TokenId>,
     fallbacks: [Option<TokenId>; 256],
-    pairs: BTreeMap<(TokenId, TokenId), TokenId>,
+    pairs: BTreeMap<(TokenId, TokenId), (Rank, TokenId)>,
 }
 
 impl Vocabulary {
@@ -93,13 +95,13 @@ impl Vocabulary {
         }
         let mut pairs = BTreeMap::new();
         for (index, entry) in entries.iter().enumerate() {
-            if let Entry::Text { bytes, .. } = entry {
+            if let Entry::Text { bytes, rank } = entry {
                 let made = TokenId::from_index(index).expect("the count was checked");
                 for split in 1..bytes.len() {
                     let left = texts.get(&bytes[..split]);
                     let right = texts.get(&bytes[split..]);
                     if let (Some(&left), Some(&right)) = (left, right) {
-                        pairs.insert((left, right), made);
+                        pairs.insert((left, right), (*rank, made));
                     }
                 }
             }
@@ -112,18 +114,20 @@ impl Vocabulary {
     /// of a Hugging Face BPE, each a left and a right text that merge into
     /// the text of both, before every merge later in the list.
     ///
-    /// A pair merges before another if the text it makes has a lesser
-    /// rank, so the texts the merges make must have ranks that grow down
-    /// the list, and no text may be made by two merges. Then merging by
-    /// the ranks is merging the listed pair that comes first, the leftmost
-    /// where one pair stands twice, which is what Hugging Face's BPE does.
+    /// A pair's rank is its place in the list, whatever the ranks of the
+    /// texts: merging the pair of least rank is merging the listed pair
+    /// that comes first, the leftmost where one pair stands twice, which is
+    /// what Hugging Face's BPE does. A text may be made by several merges,
+    /// and a merge may come before the merge that makes one of its parts,
+    /// as in a list converted from tiktoken's ranks, which names every
+    /// split of every text: such a merge waits until its parts are there.
     ///
     /// # Errors
     ///
-    /// Fails as [`new`](Self::new) does, and then with the first merge
-    /// that joins a token that is no text, whose texts together are no
-    /// text, that makes a text an earlier merge makes, or whose text's
-    /// rank is not after the rank of the text of the merge before it.
+    /// Fails as [`new`](Self::new) does, if there are more merges than
+    /// ranks, and then with the first merge that joins a token that is no
+    /// text, whose texts together are no text, or that names the pair of
+    /// an earlier merge again.
     pub fn with_merges(
         entries: Vec<Entry>,
         start: Start,
@@ -131,9 +135,9 @@ impl Vocabulary {
         merges: &[(TokenId, TokenId)],
     ) -> Result<Self, VocabularyError> {
         let mut vocabulary = Self::new(entries, start, shortcut)?;
+        check_merge_count(merges.len())?;
         let mut pairs = BTreeMap::new();
-        let mut makers: HashMap<TokenId, usize> = HashMap::with_capacity(merges.len());
-        let mut previous: Option<Rank> = None;
+        let mut places: HashMap<(TokenId, TokenId), usize> = HashMap::with_capacity(merges.len());
         for (position, &(left, right)) in merges.iter().enumerate() {
             let text = |token: TokenId| match vocabulary.entry(token) {
                 Some(Entry::Text { bytes, .. }) => Ok(bytes.as_slice()),
@@ -145,22 +149,12 @@ impl Vocabulary {
             let made = vocabulary
                 .text(&both)
                 .ok_or(VocabularyError::MergeMakesNoText { merge: position })?;
-            if let Some(&first) = makers.get(&made) {
-                return Err(VocabularyError::MadeTwice { merge: position, token: made, first });
+            if let Some(&first) = places.get(&(left, right)) {
+                return Err(VocabularyError::RepeatedMerge { merge: position, first });
             }
-            makers.insert(made, position);
-            let rank = vocabulary.rank(made).expect("a pair makes a text");
-            if let Some(previous) = previous {
-                if rank <= previous {
-                    return Err(VocabularyError::MergeOutOfOrder {
-                        merge: position,
-                        rank,
-                        previous,
-                    });
-                }
-            }
-            previous = Some(rank);
-            pairs.insert((left, right), made);
+            places.insert((left, right), position);
+            let rank = Rank::new(u32::try_from(position).expect("the count of merges was checked"));
+            pairs.insert((left, right), (rank, made));
         }
         vocabulary.pairs = pairs;
         vocabulary.pairs_from = Pairs::Listed;
@@ -228,7 +222,7 @@ impl Vocabulary {
     /// are theirs one after the other, if both are texts and it is one.
     #[must_use]
     pub fn pair(&self, left: TokenId, right: TokenId) -> Option<TokenId> {
-        self.pairs.get(&(left, right)).copied()
+        self.pairs.get(&(left, right)).map(|&(_, made)| made)
     }
 
     /// How many pairs of texts merge into a third.
@@ -240,14 +234,23 @@ impl Vocabulary {
     /// Every pair, as the left text, the right text and the text they
     /// merge into, in the order of the left text and then the right.
     pub fn pairs(&self) -> impl Iterator<Item = (TokenId, TokenId, TokenId)> + '_ {
-        self.pairs.iter().map(|(&(left, right), &made)| (left, right, made))
+        self.pairs.iter().map(|(&(left, right), &(_, made))| (left, right, made))
     }
 
-    /// The rank of the text that `left` and `right` merge into, and that
-    /// text.
+    /// The rank of the pair of `left` and `right`, by which it merges
+    /// before pairs of greater rank, and the text it merges into: the
+    /// text's rank for [split](Pairs::Splits) pairs, the pair's place in
+    /// the list for [listed](Pairs::Listed) ones.
     pub(super) fn ranked_pair(&self, left: TokenId, right: TokenId) -> Option<(Rank, TokenId)> {
-        let made = self.pair(left, right)?;
-        Some((self.rank(made).expect("a pair makes a text"), made))
+        self.pairs.get(&(left, right)).copied()
+    }
+}
+
+/// Fails unless `count` merges can each have a rank, their place.
+pub(super) fn check_merge_count(count: usize) -> Result<(), VocabularyError> {
+    match count.checked_sub(1) {
+        Some(last) if u32::try_from(last).is_err() => Err(VocabularyError::TooManyMerges { count }),
+        _ => Ok(()),
     }
 }
 

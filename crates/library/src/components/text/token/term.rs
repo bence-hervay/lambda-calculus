@@ -212,7 +212,7 @@ pub(in crate::components::text) fn build<N: Nodes>(
             }
             current = Some(left);
         }
-        let rank = vocabulary.rank(made).expect("a pair makes a text");
+        let (rank, _) = vocabulary.ranked_pair(left, right).expect("a pair the vocabulary has");
         let rank = builder.numeral(u64::from(rank.get()));
         let made = builder.token(made);
         let value = builder.pair(rank, made);

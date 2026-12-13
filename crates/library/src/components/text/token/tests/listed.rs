@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use super::super::specification::{self, merged};
+use super::super::vocabulary::check_merge_count;
 use super::super::{Entry, Pairs, Rank, Shortcut, Start, TokenId, Vocabulary, VocabularyError};
 use super::trainer::{PARAGRAPHS, train_on_bytes};
 use super::{bytes_and, samples};
@@ -106,28 +107,63 @@ fn a_merge_must_join_texts_into_a_text() {
 }
 
 #[test]
-fn no_text_is_made_twice_and_the_texts_ranks_follow_the_list() {
-    let entries = bytes_and(&[b"ab", b"abc", b"bc"]);
+fn a_listed_pair_is_ranked_by_its_place_and_not_by_the_text_it_makes() {
+    // "bab" is made by two merges, at places 0 and 2, with "ba" between:
+    // ranked by its text, "ba" and "b" would merge before "b" and "a" a
+    // second time; ranked by its place, the pair waits behind them.
+    let entries = bytes_and(&[b"ba", b"bab", b"ab"]);
+    let merges = [(byte(b'b'), text(2)), (byte(b'b'), byte(b'a')), (text(0), byte(b'b'))];
+    let listed = Vocabulary::with_merges(entries, Start::Bytes, Shortcut::Never, &merges)
+        .expect("a text may be made by two merges");
+    assert_eq!(listed.ranked_pair(text(0), byte(b'b')), Some((Rank::new(2), text(1))));
+    assert_eq!(listed.ranked_pair(byte(b'b'), text(2)), Some((Rank::new(0), text(1))));
+    assert_eq!(specification::encode(&listed, b"baba"), [text(0), text(0)]);
+    let by_text = merged(specification::start(&listed, b"baba"), |left, right| {
+        let made = listed.pair(left, right)?;
+        let first = merges.iter().position(|&merge| listed.pair(merge.0, merge.1) == Some(made));
+        Some((first.expect("a listed text"), made))
+    });
+    assert_eq!(by_text, [text(1), byte(b'a')], "the rule of tiktoken would differ");
+    assert_eq!(specification::encode(&listed, b"bab"), [text(1)]);
+}
+
+#[test]
+fn a_listed_merge_may_come_before_the_merge_that_makes_its_part() {
+    // "a" and "bc" make "abc" at place 0, before "bc" is made at place 1:
+    // the pair waits for its part, and then merges before "c" and "d".
+    let entries = bytes_and(&[b"abc", b"bc", b"cd"]);
     let new = |merges: &[(TokenId, TokenId)]| {
         Vocabulary::with_merges(entries.clone(), Start::Bytes, Shortcut::Never, merges)
+            .expect("a merge may come before its part")
     };
-    let twice =
-        new(&[(byte(b'a'), byte(b'b')), (text(0), byte(b'c')), (byte(b'a'), text(2))]).unwrap_err();
-    assert_eq!(twice, VocabularyError::MadeTwice { merge: 2, token: text(1), first: 1 });
-    assert_eq!(twice.to_string(), "merge 2 makes token 257, which merge 1 makes");
-    let repeated = new(&[(byte(b'a'), byte(b'b')), (byte(b'a'), byte(b'b'))]).unwrap_err();
-    assert_eq!(repeated, VocabularyError::MadeTwice { merge: 1, token: text(0), first: 0 });
-    // "bc" has rank 258, after "abc"'s 257.
-    let backwards = new(&[(byte(b'b'), byte(b'c')), (byte(b'a'), text(2))]).unwrap_err();
-    let expected = VocabularyError::MergeOutOfOrder {
-        merge: 1,
-        rank: Rank::new(257),
-        previous: Rank::new(258),
-    };
-    assert_eq!(backwards, expected);
+    let early = new(&[(byte(b'a'), text(1)), (byte(b'b'), byte(b'c')), (byte(b'c'), byte(b'd'))]);
+    assert_eq!(specification::encode(&early, b"abcd"), [text(0), byte(b'd')]);
+    // With "c" and "d" before "b" and "c", the part is never made.
+    let late = new(&[(byte(b'a'), text(1)), (byte(b'c'), byte(b'd')), (byte(b'b'), byte(b'c'))]);
+    assert_eq!(specification::encode(&late, b"abcd"), [byte(b'a'), byte(b'b'), text(2)]);
+    assert_eq!(specification::encode(&late, b"abc"), [text(0)]);
+}
+
+#[test]
+fn a_pair_is_listed_once_and_the_merges_fit_the_ranks() {
+    let entries = bytes_and(&[b"ab"]);
+    let repeated = Vocabulary::with_merges(
+        entries,
+        Start::Bytes,
+        Shortcut::Never,
+        &[(byte(b'a'), byte(b'b')), (byte(b'a'), byte(b'b'))],
+    )
+    .unwrap_err();
+    assert_eq!(repeated, VocabularyError::RepeatedMerge { merge: 1, first: 0 });
+    assert_eq!(repeated.to_string(), "merge 1 names the two tokens of merge 0 again");
+    let ranks = usize::try_from(u64::from(u32::MAX) + 1).expect("a 64-bit target");
+    assert_eq!(check_merge_count(ranks), Ok(()));
+    assert_eq!(check_merge_count(0), Ok(()));
+    let error = check_merge_count(ranks + 1).unwrap_err();
+    assert_eq!(error, VocabularyError::TooManyMerges { count: ranks + 1 });
     assert_eq!(
-        backwards.to_string(),
-        "merge 1 makes a text of rank 257, which is not after rank 258 of the merge before it"
+        error.to_string(),
+        format!("{} merges are more than there are ranks, {ranks}", ranks + 1)
     );
 }
 

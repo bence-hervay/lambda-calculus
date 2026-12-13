@@ -118,9 +118,9 @@ fn tokens_and_merges_that_make_no_vocabulary_are_refused() {
     let mut twice = parts();
     twice.merges.push((id(u32::from(b'i')), id(u32::from(b'n'))));
     let error = Pipeline::new(twice).unwrap_err();
-    let expected = VocabularyError::MadeTwice { merge: 4, token: id(259), first: 2 };
+    let expected = VocabularyError::RepeatedMerge { merge: 4, first: 2 };
     assert_eq!(error, PipelineError::Vocabulary(expected));
-    assert_eq!(error.to_string(), "merge 4 makes token 259, which merge 2 makes");
+    assert_eq!(error.to_string(), "merge 4 names the two tokens of merge 2 again");
 
     let mut special_merged = parts();
     special_merged.merges.push((id(260), id(u32::from(b'x'))));
@@ -372,6 +372,94 @@ mod term {
             let tokens = pipeline.encode(text);
             assert_eq!(tokens.first(), Some(&TokenId::new(261)), "{text:?}");
             assert_eq!(staged.apply::<Encode>((&held, &text.to_owned())), Ok(tokens), "{text:?}");
+        }
+    }
+
+    /// A tokenizer whose listed merges make one text twice and come before
+    /// the merges of their parts, taking the shortcut if `shortcut` says
+    /// so: the 256 bytes, then "ba" (256), "bab", "ab", "abc", "bc", "cd",
+    /// "aa", "aaa", "aba", "cab" and "dc" (266), cut by Llama 3's pattern.
+    fn listed_twice(shortcut: Shortcut) -> Rc<Pipeline> {
+        let texts: [&[u8]; 11] =
+            [b"ba", b"bab", b"ab", b"abc", b"bc", b"cd", b"aa", b"aaa", b"aba", b"cab", b"dc"];
+        let mut tokens: Vec<Vec<u8>> = (0..=u8::MAX).map(|byte| vec![byte]).collect();
+        tokens.extend(texts.iter().map(|text| text.to_vec()));
+        let token = |text: &[u8]| {
+            let index = tokens.iter().position(|bytes| bytes == text).expect("a token");
+            TokenId::from_index(index).expect("a small vocabulary")
+        };
+        let merges: [(&[u8], &[u8]); 12] = [
+            (b"b", b"ab"),
+            (b"b", b"a"),
+            (b"ba", b"b"),
+            (b"a", b"bc"),
+            (b"c", b"d"),
+            (b"b", b"c"),
+            (b"a", b"a"),
+            (b"aa", b"a"),
+            (b"a", b"aa"),
+            (b"a", b"b"),
+            (b"ab", b"a"),
+            (b"a", b"ba"),
+        ];
+        let merges = merges.iter().map(|&(left, right)| (token(left), token(right))).collect();
+        let parts = PipelineParts {
+            tokens,
+            merges,
+            split: vec![SplitStep::Llama3],
+            special: Vec::new(),
+            shortcut,
+            begin: None,
+        };
+        Rc::new(Pipeline::new(parts).expect("a text may be made twice"))
+    }
+
+    #[test]
+    fn listed_pairs_merge_by_their_places_as_the_reference_does() {
+        // The ids Hugging Face's tokenizers (0.23.3) gave for the same
+        // tokenizer. "bab" is made at places 0 and 2, so in "baba" and
+        // "ababa" its second pair waits behind "b" and "a" (place 1), where
+        // ranking by the text made would merge it first; "a" and "bc"
+        // (place 3) wait for "bc" (place 5), and in "abcd" never get it,
+        // as "c" and "d" (place 4) come first. With the shortcut, "cab"
+        // and "dc" are tokens whole, which no merge makes.
+        let merged: [(&str, &[u32]); 14] = [
+            ("baba", &[256, 256]),
+            ("bab", &[257]),
+            ("abab", &[97, 257]),
+            ("ababa", &[264, 256]),
+            ("abcd", &[258, 261]),
+            ("abc", &[259]),
+            ("bcd", &[98, 261]),
+            ("aaaa", &[262, 262]),
+            ("aaa", &[263]),
+            ("aaaaa", &[262, 263]),
+            ("cab", &[99, 258]),
+            ("dc", &[100, 99]),
+            ("dcab", &[100, 99, 258]),
+            (
+                "baba abcd aaaa cab dc",
+                &[256, 256, 32, 258, 261, 32, 262, 262, 32, 99, 258, 32, 100, 99],
+            ),
+        ];
+        let whole: [(&str, &[u32]); 2] = [("cab", &[265]), ("dc", &[266])];
+        for (shortcut, changed) in [(Shortcut::Never, &[][..]), (Shortcut::WholePiece, &whole)] {
+            let pipeline = listed_twice(shortcut);
+            let StandardLibrary { mut library, .. } = StandardLibrary::new();
+            let name = HeldName::new("listed twice");
+            let held =
+                hold(name, Rc::clone(&pipeline), library.store_mut(), DEFAULT_NODE_LIMIT).unwrap();
+            let mut staged = Staged::new(&mut library, |_: &ComponentIdentity| Stage::Reduce, FUEL);
+            for &(text, expected) in &merged {
+                let expected = changed
+                    .iter()
+                    .find(|(changed_text, _)| *changed_text == text)
+                    .map_or(expected, |(_, ids)| *ids);
+                let expected: Vec<TokenId> = expected.iter().map(|&id| TokenId::new(id)).collect();
+                assert_eq!(pipeline.encode(text), expected, "{text:?} by {shortcut:?}");
+                let reduced = staged.apply::<Encode>((&held, &text.to_owned()));
+                assert_eq!(reduced, Ok(expected), "{text:?} as a term by {shortcut:?}");
+            }
         }
     }
 

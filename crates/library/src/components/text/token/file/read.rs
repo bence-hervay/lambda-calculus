@@ -278,9 +278,9 @@ fn line_at_fault(error: &VocabularyError) -> Option<Fault> {
         | VocabularyError::RepeatedByte { token, .. } => Some(Fault::Token(token.index())),
         VocabularyError::MergeOfNoText { merge, .. }
         | VocabularyError::MergeMakesNoText { merge }
-        | VocabularyError::MadeTwice { merge, .. }
-        | VocabularyError::MergeOutOfOrder { merge, .. } => Some(Fault::Merge(merge)),
+        | VocabularyError::RepeatedMerge { merge, .. } => Some(Fault::Merge(merge)),
         VocabularyError::TooManyTokens { .. }
+        | VocabularyError::TooManyMerges { .. }
         | VocabularyError::MissingByte { .. }
         | VocabularyError::MissingFallback { .. } => None,
     }

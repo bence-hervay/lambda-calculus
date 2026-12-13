@@ -413,7 +413,7 @@ fn a_fault_of_a_merge_is_reported_at_the_line_of_the_merge() {
         FileError::new(FileErrorKind::Vocabulary(fault), last(&source, "merge 98 97"))
     );
     let source = listed_file() + "merge 97 98\nmerge 97 98\n";
-    let fault = VocabularyError::MadeTwice { merge: 1, token: TokenId::new(256), first: 0 };
+    let fault = VocabularyError::RepeatedMerge { merge: 1, first: 0 };
     let span = last(&source, "merge 97 98");
     assert_eq!(error(&source), FileError::new(FileErrorKind::Vocabulary(fault), span));
 }

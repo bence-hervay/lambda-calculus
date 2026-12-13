@@ -36,8 +36,10 @@
 //!   rather than every pair whose concatenation is a text: `SmolLM2` has
 //!   `" "`, `"the"` and `" the"`, and lists no merge of the first two.
 //!   [`Vocabulary::with_merges`] makes a vocabulary whose pairs are the
-//!   list alone ([`Pairs::Listed`]), which merges as Hugging Face's BPE
-//!   does; [`Vocabulary::check_merges`] tells whether a list agrees with
+//!   list alone ([`Pairs::Listed`]), each ranked by its place, which
+//!   merges as Hugging Face's BPE does, also where several merges make one
+//!   text, as in the list of `BitNet`, converted from tiktoken's ranks;
+//!   [`Vocabulary::check_merges`] tells whether a list agrees with
 //!   the ranks of every split instead. Such a BPE leaves out a byte that
 //!   is no token, which [`Start::KnownBytes`] does too.
 //!

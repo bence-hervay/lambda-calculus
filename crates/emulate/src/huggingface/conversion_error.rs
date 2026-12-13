@@ -114,26 +114,6 @@ pub enum TokenizerConversionError {
         /// The added token.
         id: TokenId,
     },
-    /// Two merges make one token: the library's exactness rests on each
-    /// token being made by one merge.
-    MergedTwice {
-        /// The token.
-        token: TokenId,
-        /// The position of the first merge that makes it.
-        first: usize,
-        /// The position of the second.
-        second: usize,
-    },
-    /// A merge comes before the merge that makes one of its parts: the
-    /// library's exactness rests on every part existing before it merges.
-    MergeBeforeItsPart {
-        /// The merge's position in the list.
-        index: usize,
-        /// The part.
-        part: TokenId,
-        /// The position of the merge that makes the part.
-        made_by: usize,
-    },
     /// The library's tokenizer refuses the parts.
     Pipeline(PipelineError),
 }
@@ -194,14 +174,6 @@ impl fmt::Display for TokenizerConversionError {
                 "merge {index} has the added token {}, whose text is raw, not in the alphabet",
                 id.get()
             ),
-            Self::MergedTwice { token, first, second } => {
-                write!(formatter, "merges {first} and {second} both make token {}", token.get())
-            }
-            Self::MergeBeforeItsPart { index, part, made_by } => write!(
-                formatter,
-                "merge {index} comes before merge {made_by}, which makes its part {}",
-                part.get()
-            ),
             Self::Pipeline(error) => {
                 write!(formatter, "the library's tokenizer refuses it: {error}")
             }
@@ -223,9 +195,7 @@ impl std::error::Error for TokenizerConversionError {
             | Self::AddedTokenTwice { .. }
             | Self::AddedTokenGap { .. }
             | Self::OutsideAlphabet { .. }
-            | Self::MergeOfAddedToken { .. }
-            | Self::MergedTwice { .. }
-            | Self::MergeBeforeItsPart { .. } => None,
+            | Self::MergeOfAddedToken { .. } => None,
         }
     }
 }

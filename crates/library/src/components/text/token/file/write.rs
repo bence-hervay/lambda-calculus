@@ -31,10 +31,9 @@ pub fn write(vocabulary: &Vocabulary, writer: &mut impl Write) -> fmt::Result {
         writer.write_char('\n')?;
     }
     if vocabulary.pairs_from() == Pairs::Listed {
-        // The texts the merges make have ranks that grow down the list,
-        // so the order of their ranks is the order of the list.
+        // A listed pair's rank is its place in the list.
         let mut merges: Vec<_> = vocabulary.pairs().collect();
-        merges.sort_by_key(|&(_, _, made)| vocabulary.rank(made));
+        merges.sort_by_key(|&(left, right, _)| vocabulary.ranked_pair(left, right));
         for (left, right, _) in merges {
             writeln!(writer, "merge {left} {right}")?;
         }

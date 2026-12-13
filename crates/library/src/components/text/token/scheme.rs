@@ -61,7 +61,8 @@ pub enum Pairs {
     /// every text in two at every place.
     Splits,
     /// Only the pairs a list of merges names, as a Hugging Face BPE
-    /// merges: a text may be made by a split that is not listed.
+    /// merges, each ranked by its place in the list: a text may be made
+    /// by a split that is not listed, or by several that are.
     Listed,
 }
 

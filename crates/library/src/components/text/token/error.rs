@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use super::{Rank, Start, TokenId};
+use super::{Start, TokenId};
 
 /// Entries that do not make a [vocabulary](super::Vocabulary).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,26 +59,19 @@ pub enum VocabularyError {
         /// The position of the merge in the list.
         merge: usize,
     },
-    /// Two merges make the same text, so that the text could not say which
-    /// of them comes first.
-    MadeTwice {
+    /// A merge names the same two tokens as an earlier one, so that the
+    /// pair would have two places in the list.
+    RepeatedMerge {
         /// The position of the later merge in the list.
         merge: usize,
-        /// The text both make.
-        token: TokenId,
         /// The position of the earlier merge.
         first: usize,
     },
-    /// A merge makes a text whose rank is not after the rank of the text
-    /// the merge before it makes, so that the ranks would merge in another
-    /// order than the list.
-    MergeOutOfOrder {
-        /// The position of the merge in the list.
-        merge: usize,
-        /// The rank of the text it makes.
-        rank: Rank,
-        /// The rank of the text the merge before it makes.
-        previous: Rank,
+    /// There are more merges than ranks, which a merge takes from its
+    /// place in the list.
+    TooManyMerges {
+        /// How many merges there are.
+        count: usize,
     },
 }
 
@@ -117,13 +110,13 @@ impl fmt::Display for VocabularyError {
             Self::MergeMakesNoText { merge } => {
                 write!(formatter, "the texts of merge {merge}, one after the other, are no text")
             }
-            Self::MadeTwice { merge, token, first } => {
-                write!(formatter, "merge {merge} makes token {token}, which merge {first} makes")
+            Self::RepeatedMerge { merge, first } => {
+                write!(formatter, "merge {merge} names the two tokens of merge {first} again")
             }
-            Self::MergeOutOfOrder { merge, rank, previous } => write!(
+            Self::TooManyMerges { count } => write!(
                 formatter,
-                "merge {merge} makes a text of rank {rank}, which is not after rank {previous} of \
-                 the merge before it"
+                "{count} merges are more than there are ranks, {}",
+                u64::from(u32::MAX) + 1
             ),
         }
     }
