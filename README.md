@@ -426,13 +426,16 @@ cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512
     --policy native --journal check --chain-limit 6000000 --term-at 1000000
 cargo run --release -p lambda-emulate --example huggingface -- inspect SmolLM2-135M --float
 cargo run --release -p lambda-emulate --example huggingface -- encode SmolLM2-135M "Once upon a time"
+cargo run --release -p lambda-emulate --example llama -- compare SmolLM2-135M reference/SmolLM2-135M
 ```
 
 The second measures how closely the integer definition follows the float
 model, width by width. The sixth prints what a model's directory holds (its
 shape, every tensor, the parameter count) and reads it into the float
-model, and the last builds the model's tokenizer into the library's
-pipeline and prints the ids of a text. The three before those run a
+model, the seventh builds the model's tokenizer into the library's
+pipeline and prints the ids of a text, and the last runs the float pass
+on the model, beside a binary64 control in the same order, and holds both
+against a reference's scores at every step. The three before those run a
 definition staged: every step a
 component application, the prompt encoded and every token decoded by the
 library's tokenizer as terms, the products of matrices and vectors reduced

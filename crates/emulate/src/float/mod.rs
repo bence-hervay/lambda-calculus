@@ -75,7 +75,12 @@
 //! this definition as written. A model's weights are finite, so no NaN
 //! arises unless a computation overflows; a comparison of runs should
 //! treat every NaN as one value.
+//!
+//! [`DoubleForward`] takes the same steps in binary64: not a definition
+//! but a control, which says how much of a difference from a reference
+//! is the rounding of binary32 in this order.
 
+mod double;
 mod forward;
 mod mathematics;
 pub mod operations;
@@ -84,6 +89,7 @@ mod steps;
 #[cfg(test)]
 mod tests;
 
+pub use self::double::{DoubleForward, Rounding};
 pub use self::forward::{FloatForward, ForwardError};
 pub use self::mathematics::Mathematics;
 pub use self::operations::{apply, argmax, dot, gated, rms_norm, rotary_angle, rotate, softmax};

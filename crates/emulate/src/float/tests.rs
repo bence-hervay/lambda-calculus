@@ -174,3 +174,57 @@ fn the_defined_exponential_is_the_terms_and_near_the_correctly_rounded_one() {
         assert_eq!(reduced.to_f32().to_bits(), defined.exp(x).to_bits(), "exp {x}");
     }
 }
+
+/// The largest difference between `wide` and `narrow`, entry by entry.
+fn largest_gap(wide: &[f64], narrow: &[f32]) -> f64 {
+    wide.iter().zip(narrow).map(|(w, &n)| (w - f64::from(n)).abs()).fold(0.0, f64::max)
+}
+
+#[test]
+fn the_double_pass_is_the_float_pass_but_for_its_rounding() {
+    let model = crate::testing::random_model(5);
+    let mut narrow = FloatForward::new_with(&model, Mathematics::Double);
+    let mut wide = DoubleForward::new(&model, Rounding::Double);
+    let mut single_norms = DoubleForward::new(&model, Rounding::SingleNorms);
+    let mut results_only = DoubleForward::new(&model, Rounding::SingleResults);
+    for token in [3, 11, 7, 3, 19].map(TokenId::new) {
+        let narrow = narrow.step(token).expect("a step").to_vec();
+        let wide = wide.step(token).expect("a step").to_vec();
+        let single = single_norms.step(token).expect("a step").to_vec();
+        // The rounding of binary32 moves the scores, a little.
+        let gap = largest_gap(&wide, &narrow);
+        assert!(0.0 < gap && gap < 1e-4, "{gap}");
+        // Normalising in binary32 moves them by about as much.
+        let norms = wide.iter().zip(&single).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        assert!(0.0 < norms && norms < 1e-4, "{norms}");
+        // Rounding every result to binary32 but no partial sum is neither
+        // width, and as close to the float pass.
+        let results = results_only.step(token).expect("a step").to_vec();
+        let rounded = largest_gap(&results, &narrow);
+        let from_wide = results.iter().zip(&wide).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        assert!(0.0 < rounded && rounded < 1e-4 && 0.0 < from_wide, "{rounded} {from_wide}");
+        let best = |scores: &[f64]| {
+            let narrowed: Vec<f32> = scores.iter().map(|&x| x as f32).collect();
+            argmax(&narrowed)
+        };
+        assert_eq!(best(&wide), argmax(&narrow));
+    }
+}
+
+#[test]
+fn the_double_pass_refuses_what_the_float_pass_refuses() {
+    let model = crate::testing::random_model(5);
+    let mut wide = DoubleForward::new(&model, Rounding::Double);
+    let token = TokenId::new(20);
+    assert_eq!(
+        wide.step(token).map(|_| ()),
+        Err(ForwardError::TokenOutOfRange { token, vocabulary: 20 })
+    );
+    for _ in 0..12 {
+        wide.step(TokenId::new(1)).expect("within the context");
+    }
+    assert_eq!(
+        wide.step(TokenId::new(1)).map(|_| ()),
+        Err(ForwardError::ContextFull { context: 12 })
+    );
+}
