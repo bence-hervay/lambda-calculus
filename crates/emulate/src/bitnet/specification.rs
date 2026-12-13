@@ -83,7 +83,7 @@ pub fn specification<F: Float>(
                 .iter()
                 .zip(&up)
                 .map(|(&g, &u)| {
-                    let rectified = if g > F::ZERO { g } else { F::ZERO };
+                    let rectified = if g > F::ZERO || g.is_nan() { g } else { F::ZERO };
                     rectified * rectified * u
                 })
                 .collect();
@@ -126,10 +126,10 @@ fn normalise<F: Float>(x: &[F], gains: &[f32], epsilon: F) -> Vec<F> {
 /// `x` as integers of the scale `s = 127 / max(largest |x_i|, 10⁻⁵)`, and
 /// `s`.
 fn quantise<F: Float>(x: &[F]) -> (Vec<i32>, F) {
-    let largest =
-        x.iter().fold(F::ZERO, |largest, &x| if x.abs() > largest { x.abs() } else { largest });
+    let larger = |a: F, b: F| if a.is_nan() || b < a { a } else { b };
+    let largest = x.iter().fold(F::ZERO, |largest, &x| larger(largest, x.abs()));
     let floor = F::from_decimal(QUANTISATION_FLOOR);
-    let scale = F::from_integer(QUANTISED_LARGEST) / if largest > floor { largest } else { floor };
+    let scale = F::from_integer(QUANTISED_LARGEST) / larger(floor, largest);
     let integers = x
         .iter()
         .map(|&x| {

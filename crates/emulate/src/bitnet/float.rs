@@ -3,13 +3,16 @@
 use std::fmt;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
+use lambda_library::Floating;
+
 /// A binary floating-point format of IEEE 754, every operation rounded
 /// once to nearest, ties to even: binary64 ([`f64`]), the target, or
 /// binary32 ([`f32`]), for comparison.
 ///
 /// Addition, subtraction, multiplication, division and the square root
 /// are correctly rounded in both, so two implementations of one order of
-/// operations agree on them to the bit; the exponential is the host's.
+/// operations agree on them to the bit; the exponential is the library's
+/// in binary32 and the host's in binary64.
 pub trait Float:
     Copy
     + PartialOrd
@@ -54,7 +57,10 @@ pub trait Float:
     #[must_use]
     fn sqrt(self) -> Self;
 
-    /// `eˣ`, the host's.
+    /// `eˣ`: in binary32 the library's
+    /// [`Floating::exp`](lambda_library::Floating::exp), which its term
+    /// computes bit for bit; in binary64 the host's, until the library
+    /// defines one.
     #[must_use]
     fn exp(self) -> Self;
 
@@ -69,6 +75,9 @@ pub trait Float:
     /// The sine of `self` radians, the host's.
     #[must_use]
     fn sin(self) -> Self;
+
+    /// Whether this is the NaN.
+    fn is_nan(self) -> bool;
 
     /// `|x|`.
     #[must_use]
@@ -119,6 +128,10 @@ impl Float for f64 {
         self.sin()
     }
 
+    fn is_nan(self) -> bool {
+        self.is_nan()
+    }
+
     fn abs(self) -> Self {
         self.abs()
     }
@@ -154,7 +167,7 @@ impl Float for f32 {
     }
 
     fn exp(self) -> Self {
-        self.exp()
+        Floating::<24, 8>::from_f32(self).exp().to_f32()
     }
 
     fn power(self, exponent: Self) -> Self {
@@ -167,6 +180,10 @@ impl Float for f32 {
 
     fn sin(self) -> Self {
         self.sin()
+    }
+
+    fn is_nan(self) -> bool {
+        self.is_nan()
     }
 
     fn abs(self) -> Self {

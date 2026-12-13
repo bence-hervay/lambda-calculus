@@ -2,6 +2,12 @@
 //! hand, on small models whose files are built here, the malformed ones
 //! included.
 
+use std::fmt;
+
+use lambda_library::number::float::network;
+use lambda_library::{Floating, Integer};
+
+use super::operations::QUANTISATION_FLOOR;
 use super::*;
 use crate::float::{ForwardError, Mathematics, rotary_angle};
 use crate::huggingface::Checkpoint;
@@ -416,4 +422,167 @@ fn a_gain_or_an_embedding_that_is_not_finite_is_refused_where_it_stands() {
             other => panic!("{other:?}"),
         }
     }
+}
+
+/// The library's number of a value of the pass in binary64 or binary32.
+trait LibraryNumber: Float {
+    type Number: Copy + PartialEq + fmt::Debug;
+
+    fn number(self) -> Self::Number;
+}
+
+impl LibraryNumber for f64 {
+    type Number = Floating<53, 11>;
+
+    fn number(self) -> Self::Number {
+        Floating::from_f64(self)
+    }
+}
+
+impl LibraryNumber for f32 {
+    type Number = Floating<24, 8>;
+
+    fn number(self) -> Self::Number {
+        Floating::from_f32(self)
+    }
+}
+
+/// The library's numbers of `values`.
+fn numbers<F: LibraryNumber>(values: &[F]) -> Vec<F::Number> {
+    values.iter().map(|&x| x.number()).collect()
+}
+
+/// `count` values from `low` to `high`, drawn from `seed`, in `F`.
+fn drawn<F: Float>(seed: u64, count: usize, low: f32, high: f32) -> Vec<F> {
+    let mut generator = SplitMix64::new(seed);
+    (0..count).map(|_| F::from_f32(draw(&mut generator, low, high))).collect()
+}
+
+/// The pass's operations and the float family's references, in one
+/// format, on the same numbers: the native definitions of the library's
+/// components follow those references, so these say that the pass and
+/// the components agree to the bit wherever they meet.
+macro_rules! operations_are_the_float_familys {
+    ($name:ident, $format:ty, $precision:literal, $exponent:literal) => {
+        #[test]
+        fn $name() {
+            type Number = Floating<$precision, $exponent>;
+            let epsilon = <$format>::from_decimal(QUANTISATION_FLOOR);
+            for (seed, length) in [(1_u64, 8_usize), (2, 37), (3, 64)] {
+                let input: Vec<$format> = drawn(seed, length, -3.0, 3.0);
+                let gains: Vec<f32> = drawn::<f32>(seed + 10, length, 0.5, 1.5);
+                let mut normalised = vec![0.0; length];
+                rms_norm(&input, &gains, epsilon, &mut normalised);
+                let wide_gains: Vec<$format> =
+                    gains.iter().map(|&g| <$format>::from_f32(g)).collect();
+                let reference = network::rms_norm::<$precision, $exponent>(
+                    epsilon.number(),
+                    &numbers(&wide_gains),
+                    &numbers(&input),
+                );
+                assert_eq!(numbers(&normalised), reference, "normalisation of {length}");
+
+                let mut quantised = vec![0_i8; length];
+                let scale = quantise(&input, &mut quantised);
+                let (reference_scale, integers) = network::quantize::<$precision, $exponent>(
+                    8,
+                    <$format>::from_decimal(QUANTISATION_FLOOR).number(),
+                    &numbers(&input),
+                );
+                assert_eq!(scale.number(), reference_scale, "the scale of {length}");
+                let quantised: Vec<Integer> =
+                    quantised.iter().map(|&k| Integer::from(i64::from(k))).collect();
+                assert_eq!(quantised, integers, "the integers of {length}");
+
+                let up: Vec<$format> = drawn(seed + 20, length, -2.0, 2.0);
+                let mut gate = input.clone();
+                relu_squared(&mut gate, &up);
+                let reference = network::squared_gated_unit(&numbers(&input), &numbers(&up));
+                assert_eq!(numbers(&gate), reference, "squared gated unit of {length}");
+
+                let head_width = 8;
+                let whole = length - length % head_width;
+                let mut turned = input[..whole].to_vec();
+                rotate(&mut turned, head_width, 5, 500_000.0);
+                let half = head_width / 2;
+                for (head, original) in input[..whole].chunks_exact(head_width).enumerate() {
+                    for pair in 0..half {
+                        let (cosine, sine) = rotary_turn::<$format>(5, pair, head_width, 500_000.0);
+                        let (a, b) = network::turn(
+                            (cosine.number(), sine.number()),
+                            original[pair].number(),
+                            original[pair + half].number(),
+                        );
+                        let start = head * head_width;
+                        assert_eq!(turned[start + pair].number(), a, "turned pair {pair}");
+                        assert_eq!(turned[start + pair + half].number(), b, "turned pair {pair}");
+                    }
+                }
+            }
+            // The edges: zeros, infinities and the NaN, through the gated
+            // unit and the quantisation.
+            let edges: [$format; 6] = [0.0, -0.0, 2.5, -2.5, <$format>::INFINITY, <$format>::NAN];
+            for &g in &edges {
+                for &u in &edges {
+                    let mut gate = [g];
+                    relu_squared(&mut gate, &[u]);
+                    let reference: Number =
+                        network::squared_gated_unit(&[g.number()], &[u.number()])[0];
+                    assert!(
+                        gate[0].number() == reference || (gate[0].is_nan() && reference.is_nan()),
+                        "the squared gated unit of {g} and {u}"
+                    );
+                }
+            }
+            for edge in [[1.0, <$format>::NAN], [<$format>::INFINITY, 1.0], [0.0, -0.0]] {
+                let mut quantised = [0_i8; 2];
+                let scale = quantise(&edge, &mut quantised);
+                let (reference, integers) = network::quantize::<$precision, $exponent>(
+                    8,
+                    <$format>::from_decimal(QUANTISATION_FLOOR).number(),
+                    &numbers(&edge),
+                );
+                assert!(
+                    scale.number() == reference || (scale.is_nan() && reference.is_nan()),
+                    "the scale of {edge:?}"
+                );
+                let quantised: Vec<Integer> =
+                    quantised.iter().map(|&k| Integer::from(i64::from(k))).collect();
+                assert_eq!(quantised, integers, "the integers of {edge:?}");
+            }
+        }
+    };
+}
+
+operations_are_the_float_familys!(binary64_operations_are_the_float_familys, f64, 53, 11);
+operations_are_the_float_familys!(binary32_operations_are_the_float_familys, f32, 24, 8);
+
+#[test]
+fn binary32_softmax_and_attention_are_the_float_familys() {
+    let scores: Vec<f32> = drawn(7, 23, -9.0, 9.0);
+    let mut weights = scores.clone();
+    softmax(&mut weights);
+    assert_eq!(numbers(&weights), network::softmax(&numbers(&scores)));
+    // A head reading five positions as the pass does: the scores over the
+    // root of the width, their softmax, and the values added up position
+    // by position.
+    let width = 4;
+    let query: Vec<f32> = drawn(8, width, -2.0, 2.0);
+    let keys: Vec<Vec<f32>> = (0..5).map(|seed| drawn(20 + seed, width, -2.0, 2.0)).collect();
+    let values: Vec<Vec<f32>> = (0..5).map(|seed| drawn(40 + seed, width, -2.0, 2.0)).collect();
+    let scale = f32::from_integer(4).sqrt();
+    let mut weights: Vec<f32> = keys.iter().map(|key| dot(&query, key) / scale).collect();
+    softmax(&mut weights);
+    let received: Vec<f32> = (0..width)
+        .map(|column| {
+            weights
+                .iter()
+                .zip(&values)
+                .fold(0.0, |sum, (&weight, value)| sum + weight * value[column])
+        })
+        .collect();
+    let keys: Vec<Vec<_>> = keys.iter().map(|key| numbers(key)).collect();
+    let values: Vec<Vec<_>> = values.iter().map(|value| numbers(value)).collect();
+    let reference = network::attention_head(scale.number(), &numbers(&query), &keys, &values);
+    assert_eq!(numbers(&received), reference);
 }

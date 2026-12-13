@@ -46,26 +46,27 @@ pub fn rms_norm<F: Float>(input: &[F], gains: &[f32], epsilon: F, output: &mut [
     }
 }
 
+/// The larger of two magnitudes, the NaN if either is: the library's
+/// `float_maximum` on numbers that are not `−0`.
+pub fn larger<F: Float>(a: F, b: F) -> F {
+    if a.is_nan() || b < a { a } else { b }
+}
+
 /// Quantises `input` to integers in `output` and gives the scale `s` it
 /// multiplied by: `a` the fold of `max(a, |x_i|)` from +0, `s = 127 /
-/// max(a, 10⁻⁵)`, and `output_i` the integer nearest `x_i · s`, ties to
-/// even, clamped to −128..127. The clamp never acts on finite input, as
-/// `|x_i| · s ≤ 127`; a NaN entry becomes 0.
+/// max(10⁻⁵, a)`, the maxima [`larger`], and `output_i` the integer
+/// nearest `x_i · s`, ties to even, clamped to −128..127. The clamp never
+/// acts on finite input, as `|x_i| · s ≤ 127`. A NaN entry makes `s` the
+/// NaN and every integer 0, as the library's `float_quantize` does.
 ///
 /// # Panics
 ///
 /// Panics unless both slices have one length.
 pub fn quantise<F: Float>(input: &[F], output: &mut [i8]) -> F {
     assert_eq!(input.len(), output.len(), "an integer an entry");
-    let mut largest = F::ZERO;
-    for &x in input {
-        let magnitude = x.abs();
-        if magnitude > largest {
-            largest = magnitude;
-        }
-    }
+    let largest = input.iter().fold(F::ZERO, |largest, &x| larger(largest, x.abs()));
     let floor = F::from_decimal(QUANTISATION_FLOOR);
-    let scale = F::from_integer(QUANTISED_LARGEST) / if largest > floor { largest } else { floor };
+    let scale = F::from_integer(QUANTISED_LARGEST) / larger(floor, largest);
     for (out, &x) in output.iter_mut().zip(input) {
         let rounded = (x * scale).round_ties_even().to_f64();
         // In range after the clamp, so the conversion is exact; a NaN
@@ -189,8 +190,14 @@ pub fn softmax<F: Float>(entries: &mut [F]) {
     }
 }
 
+/// `max(x, 0)`: `x` above zero and for the NaN, `+0` otherwise, so that
+/// `r · r` is the library's `float_squared_rectifier`.
+pub fn rectify<F: Float>(x: F) -> F {
+    if x > F::ZERO || x.is_nan() { x } else { F::ZERO }
+}
+
 /// The squared rectifier times the up projection, in place:
-/// `gate_i = (r · r) · up_i` for `r = max(gate_i, 0)`.
+/// `gate_i = (r · r) · up_i` for `r` the [`rectify`]d `gate_i`.
 ///
 /// # Panics
 ///
@@ -198,7 +205,7 @@ pub fn softmax<F: Float>(entries: &mut [F]) {
 pub fn relu_squared<F: Float>(gate: &mut [F], up: &[F]) {
     assert_eq!(gate.len(), up.len(), "a gate an entry");
     for (g, &u) in gate.iter_mut().zip(up) {
-        let rectified = if *g > F::ZERO { *g } else { F::ZERO };
+        let rectified = rectify(*g);
         *g = rectified * rectified * u;
     }
 }
