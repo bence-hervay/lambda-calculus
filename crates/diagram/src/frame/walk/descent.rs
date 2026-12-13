@@ -9,7 +9,9 @@
 //! links and stems, which cost a few steps each however long they are,
 //! and hands its parts on. A subterm that reaches over two columns, even
 //! by part of a pixel of the picture at a scale that is not whole, is
-//! never drawn whole; a variable then draws its own stem.
+//! never drawn whole; a variable then draws its own stem. In a picture cut
+//! into bands a column is one of a band, and a subterm that reaches over
+//! the edge of a band is never drawn whole either.
 
 use lambda_term::{Node, TermId, TermStore};
 
@@ -28,6 +30,13 @@ pub(super) struct Pending {
     /// The binders around it, the invisible ones of the free variables of
     /// the whole term included: its band.
     depth: u64,
+}
+
+/// A column of output pixels in one band of the picture.
+#[derive(Clone, Copy, Debug)]
+struct Cell {
+    band: u64,
+    column: u64,
 }
 
 /// Everything the walk reads, and what it writes to.
@@ -49,47 +58,62 @@ impl Walk<'_, '_> {
     pub(super) fn run(&mut self, root: TermId, pending: &mut Vec<Pending>) {
         let style = self.summaries.style();
         let across = self.accumulator.across();
+        let bands = self.accumulator.bands();
         pending.clear();
         pending.push(Pending { term: root, left: 0, depth: self.free_depth });
         while let Some(part) = pending.pop() {
             self.steps += 1;
             let summary = self.summaries.get(part.term);
-            let (start, end) = across.span(part.left, part.left + summary.width() - 1);
-            let first = across.output_at(start);
-            if first >= across.pixels() {
-                // Right of the frame, with everything that leaves it.
+            let band = bands.of(part.left);
+            if !bands.contains(band) {
+                // Right of the last band, with everything that leaves it.
                 continue;
             }
-            if first == across.output_at(end - 1) && self.drawn_whole(part, summary, first, style) {
-                continue;
+            let right = part.left + summary.width() - 1;
+            if bands.of(right) == band {
+                let first_column = bands.first_column(band);
+                let (start, end) = across.span(part.left - first_column, right - first_column);
+                let first = across.output_at(start);
+                if first >= across.pixels() {
+                    // Right of the frame, with everything that leaves it.
+                    continue;
+                }
+                let cell = Cell { band, column: first };
+                if first == across.output_at(end - 1)
+                    && self.drawn_whole(part, summary, cell, style)
+                {
+                    continue;
+                }
             }
             self.draw_own(part, summary, style, pending);
         }
     }
 
-    /// Draws `part`, which lies in output column `column`, whole if that
-    /// is cheap, and says whether it did.
-    fn drawn_whole(&mut self, part: Pending, summary: Summary, column: u64, style: Style) -> bool {
-        let down = self.accumulator.down();
+    /// Draws `part`, which lies in one column of output pixels, whole if
+    /// that is cheap, and says whether it did.
+    fn drawn_whole(&mut self, part: Pending, summary: Summary, cell: Cell, style: Style) -> bool {
+        let down = self.accumulator.down(cell.band);
         let rows = summary.rows(style);
         // A term at depth 0 is closed, and its first row, which would be
         // above the picture, is empty.
         let (top, skipped) = if part.depth == 0 { (0, 1) } else { (2 * part.depth - 1, 0) };
         if rows <= skipped {
-            self.stems_above(part, summary, column);
+            self.stems_above(part, summary, cell);
             return true;
         }
         let bottom = top + rows - skipped - 1;
         let (start, end) = down.span(top, bottom);
         let (first, last) = (down.output_at(start), down.output_at(end - 1));
         if first >= down.pixels() {
-            // Below the frame: only stems that leave it can be seen.
-            self.stems_above(part, summary, column);
+            // Below the frame or the band: only stems that leave it can be
+            // seen.
+            self.stems_above(part, summary, cell);
             return true;
         }
         let across = self.accumulator.across();
+        let column = cell.column;
         if first == last {
-            self.stems_above(part, summary, column);
+            self.stems_above(part, summary, cell);
             let cells = across.numerator().wrapping_mul(down.numerator());
             self.accumulator.pixel(first, column, summary.lit.wrapping_mul(cells));
             return true;
@@ -98,7 +122,7 @@ impl Walk<'_, '_> {
             return false;
         }
         self.profiles.ensure(self.store, self.summaries, self.sharing, part.term, &mut self.steps);
-        self.stems_above(part, summary, column);
+        self.stems_above(part, summary, cell);
         let row_of = |pixel: u64| pixel - top + skipped;
         let last = last.min(down.pixels() - 1);
         for output in first..=last {
@@ -122,14 +146,16 @@ impl Walk<'_, '_> {
         true
     }
 
-    /// Draws the stems that leave `part`, which lies in output column
-    /// `column`, at the top: up the odd rows of the bands between it and
-    /// each binder, where the lines of the binders in between own the even
-    /// ones, and up both rows where those binders are invisible.
-    fn stems_above(&mut self, part: Pending, summary: Summary, column: u64) {
+    /// Draws the stems that leave `part`, which lies in the column of
+    /// output pixels `cell`, at the top: up the odd rows of the bands of
+    /// the picture between it and each binder, where the lines of the
+    /// binders in between own the even ones, and up both rows where those
+    /// binders are invisible.
+    fn stems_above(&mut self, part: Pending, summary: Summary, cell: Cell) {
         let across_cells = self.accumulator.across().numerator();
         let lines_from = 2 * self.free_depth;
         let lists = self.summaries.lists();
+        let Cell { band, column } = cell;
         for (index, count) in lists.iter(summary.free_list) {
             let index = u64::from(index.get());
             if index == 0 {
@@ -142,10 +168,10 @@ impl Walk<'_, '_> {
             let width = count.wrapping_mul(across_cells);
             let first_line = (top + 1).max(lines_from);
             if first_line > bottom {
-                self.accumulator.column_block(column, (top, bottom), width);
+                self.accumulator.column_block(band, column, (top, bottom), width);
             } else {
-                self.accumulator.column_block(column, (top, first_line - 1), width);
-                self.accumulator.column_odd_rows(column, (first_line, bottom), width);
+                self.accumulator.column_block(band, column, (top, first_line - 1), width);
+                self.accumulator.column_odd_rows(band, column, (first_line, bottom), width);
             }
         }
     }

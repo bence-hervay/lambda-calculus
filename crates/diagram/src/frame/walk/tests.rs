@@ -1,6 +1,8 @@
 //! The walk against the renderer from segments, the summaries against the
 //! pictures they summarise, and what the walk costs.
 
+use std::num::NonZeroU32;
+
 use lambda_corpus::{Expectation, SUITES, Suite};
 use lambda_term::analysis::measure;
 use lambda_term::testing::{church_numeral, doubled_term, tower, trees};
@@ -12,7 +14,7 @@ use crate::bitmap::PixelLimit;
 use crate::diagram::Style;
 use crate::frame::tests::{framings, free_frames, style_of};
 use crate::frame::{Coverages, Frame, Framing, specification};
-use crate::geometry::{PictureSize, ScaleRatio};
+use crate::geometry::{Height, PictureSize, ScaleRatio};
 use crate::layout::Layouter;
 use crate::testing::dimensions;
 
@@ -195,6 +197,12 @@ fn every_term_of_the_corpus_is_walked_as_its_segments_are_placed() {
         Framing::Stretch(dimensions(3, 40)),
         Framing::Scaled(ratio(2, 7)),
         Framing::Scaled(ratio(3, 1)),
+        Framing::Bands { frame: dimensions(64, 48), count: None, gap: Height::new(1) },
+        Framing::Bands {
+            frame: dimensions(30, 30),
+            count: NonZeroU32::new(7),
+            gap: Height::new(0),
+        },
     ];
     let mut drawn = 0;
     for case in SUITES.iter().flat_map(Suite::cases) {
@@ -241,32 +249,44 @@ fn frame_steps(store: &TermStore, term: TermId, framing: Framing) -> (u64, u64) 
 /// A term whose tree doubles while its graph grows by one node costs a
 /// few steps more for every column of the frame, whether it is flat and
 /// lies in a row or two of the frame, or tall, stretched over all of them,
-/// so that its shared parts are drawn from their profiles.
+/// so that its shared parts are drawn from their profiles, or cut into
+/// bands, where a column is one of a band.
 #[test]
 fn a_tree_that_doubles_on_one_more_node_costs_a_few_steps_more_a_column() {
     let size = dimensions(64, 48);
     let columns = u64::from(size.width.get()) + 1;
-    for (name, floors, framing) in
-        [("flat", 1, Framing::Fit(size)), ("tall", 300, Framing::Stretch(size))]
-    {
+    let bands = Framing::Bands { frame: size, count: None, gap: Height::new(1) };
+    for (name, floors, framing) in [
+        ("flat", 1, Framing::Fit(size)),
+        ("tall", 300, Framing::Stretch(size)),
+        ("bands", 1, bands),
+    ] {
         let mut store = TermStore::new();
         // x, or a tower whose innermost variable is bound outside it.
         let x = store.var(Index::new(floors - 1));
         let base = store.abs_many(floors - 1, x);
+        let mut most_bands = 1;
         let (costs, profiles): (Vec<u64>, Vec<u64>) = (8..=24)
             .map(|doublings| {
                 let doubled = doubled_term(&mut store, base, doublings);
                 let term = store.abs(doubled);
+                let frame =
+                    Layouter::new(Style::Standard).frame_for(&store, term, framing).unwrap();
+                most_bands = most_bands.max(u64::from(frame.bands.count.get()));
                 frame_steps(&store, term, framing)
             })
             .unzip();
-        assert_eq!(profiles.iter().all(|&rows| rows > 0), name == "tall", "{name}: {profiles:?}");
+        if name != "bands" {
+            let drawn_from_profiles = profiles.iter().all(|&rows| rows > 0);
+            assert_eq!(drawn_from_profiles, name == "tall", "{name}: {profiles:?}");
+        }
         let more: Vec<u64> = costs.windows(2).map(|pair| pair[1].saturating_sub(pair[0])).collect();
         // Once a column holds a whole copy of the base, a doubling adds
         // about the same few steps for every column.
         for &added in &more[6..] {
             let bound = match name {
                 "flat" => 16 * columns,
+                "bands" => 16 * columns * most_bands,
                 // Each new boundary between columns meets a part drawn
                 // from its profile, one step a row it reaches.
                 _ => 16 * columns + 2 * columns * u64::from(size.height.get()),

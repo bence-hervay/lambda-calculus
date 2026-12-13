@@ -19,12 +19,17 @@
 //! cells at the end. A segment costs a few steps however long it is, and
 //! no step is taken for a pixel of the picture or of the frame but in the
 //! pass at the end.
+//!
+//! A picture cut into [`Bands`] is the same on each band: the columns of a
+//! band are counted from its first, its rows from its top, and what a
+//! segment covers of several bands is added band by band.
 
 use std::convert::Infallible;
 use std::ops::ControlFlow;
 
 use lambda_term::Depth;
 
+use super::bands::Bands;
 use super::framing::Frame;
 use crate::diagram::{Segment, SegmentConsumer, Style};
 use crate::geometry::ScaleRatio;
@@ -60,7 +65,8 @@ pub(super) struct Axis {
     denominator: u64,
     /// Where the picture starts, in cells from the edge of the frame.
     offset: u64,
-    /// The output pixels across the frame on this axis.
+    /// The output pixels before the edge at which the picture is cut on
+    /// this axis: that of the frame, or the top of the next band.
     pixels: u64,
 }
 
@@ -87,7 +93,25 @@ impl Axis {
         self.denominator
     }
 
-    /// The output pixels across the frame on this axis.
+    /// The vertical axis of band `band` of `frame`: its picture starts at
+    /// the top of the band and is cut at the top of the next, or at the
+    /// bottom of the frame. The caller has checked that its positions fit
+    /// 64 bits.
+    pub(super) const fn of_band(frame: Frame, band: u64) -> Self {
+        let bands = frame.bands;
+        let top = bands.top(frame.origin.row.get(), band);
+        let end = top + bands.pitch.get() as u64;
+        let height = frame.dimensions.height.get() as u64;
+        Self {
+            numerator: frame.vertical.numerator(),
+            denominator: frame.vertical.denominator(),
+            offset: top * frame.vertical.denominator(),
+            pixels: if end < height { end } else { height },
+        }
+    }
+
+    /// The output pixels before the edge at which the picture is cut on
+    /// this axis.
     pub(super) const fn pixels(self) -> u64 {
         self.pixels
     }
@@ -218,8 +242,10 @@ pub(crate) struct Accumulator<'sums> {
     stride: usize,
     /// Where the second table starts.
     odd_rows: usize,
+    frame: Frame,
+    /// The horizontal axis of every band, its columns counted from its
+    /// first.
     across: Axis,
-    down: Axis,
     style: Style,
     free_depth: Depth,
     /// The rectangles added so far.
@@ -245,8 +271,8 @@ impl<'sums> Accumulator<'sums> {
             sums,
             stride,
             odd_rows: table,
+            frame,
             across: Axis::new(frame.horizontal, frame.origin.column.get(), size.width.get()),
-            down: Axis::new(frame.vertical, frame.origin.row.get(), size.height.get()),
             style,
             free_depth,
             steps: 0,
@@ -258,14 +284,20 @@ impl<'sums> Accumulator<'sums> {
         self.steps
     }
 
-    /// The horizontal axis of the frame.
+    /// How the picture is cut into bands.
+    pub(super) const fn bands(&self) -> Bands {
+        self.frame.bands
+    }
+
+    /// The horizontal axis of the frame, for the columns of a band counted
+    /// from its first.
     pub(super) const fn across(&self) -> Axis {
         self.across
     }
 
-    /// The vertical axis of the frame.
-    pub(super) const fn down(&self) -> Axis {
-        self.down
+    /// The vertical axis of band `band`.
+    pub(super) const fn down(&self, band: u64) -> Axis {
+        Axis::of_band(self.frame, band)
     }
 
     /// Adds `value` cells to the output pixel in row `row` and column
@@ -303,25 +335,41 @@ impl<'sums> Accumulator<'sums> {
     }
 
     /// Adds every pixel of the picture from row `top` to row `bottom` and
-    /// from column `left` to column `right`.
+    /// from column `left` to column `right`, in every band they reach.
     pub(super) fn block(&mut self, (top, bottom): (u64, u64), (left, right): (u64, u64)) {
-        let (start, end) = self.across.span(left, right);
-        let Some(columns) = Groups::of(self.across, start, end) else { return };
-        self.rows_of(top, bottom, columns);
+        let bands = self.frame.bands;
+        let last = bands.of(right).min(u64::from(bands.count.get()) - 1);
+        for band in bands.of(left)..=last {
+            let first = bands.first_column(band);
+            let local = left.max(first) - first;
+            let local_right = right.min(first.saturating_add(bands.width.get() - 1)) - first;
+            let (start, end) = self.across.span(local, local_right);
+            if let Some(columns) = Groups::of(self.across, start, end) {
+                self.rows_of(band, top, bottom, columns);
+            }
+        }
     }
 
-    /// Adds `width` cells across in output column `column`, which is
-    /// inside the frame, for every pixel of the picture from row `top` to
-    /// row `bottom`: the pixels of `width / numerator` stems in that column.
-    pub(super) fn column_block(&mut self, column: u64, (top, bottom): (u64, u64), width: u64) {
-        self.rows_of(top, bottom, Groups::single(column, width));
+    /// Adds `width` cells across in output column `column` of band `band`,
+    /// which is inside the frame, for every pixel of the picture from row
+    /// `top` to row `bottom`: the pixels of `width / numerator` stems in
+    /// that column.
+    pub(super) fn column_block(
+        &mut self,
+        band: u64,
+        column: u64,
+        (top, bottom): (u64, u64),
+        width: u64,
+    ) {
+        self.rows_of(band, top, bottom, Groups::single(column, width));
     }
 
     /// Adds the pixels of the picture from row `top` to row `bottom` in the
-    /// output columns `columns`.
-    fn rows_of(&mut self, top: u64, bottom: u64, columns: Groups) {
-        let (start, end) = self.down.span(top, bottom);
-        let Some(rows) = Groups::of(self.down, start, end) else { return };
+    /// output columns `columns` of band `band`.
+    fn rows_of(&mut self, band: u64, top: u64, bottom: u64, columns: Groups) {
+        let down = self.down(band);
+        let (start, end) = down.span(top, bottom);
+        let Some(rows) = Groups::of(down, start, end) else { return };
         for (first_row, last_row, height) in rows.each() {
             for (first, last, width) in columns.each() {
                 let value = height.wrapping_mul(width);
@@ -333,24 +381,36 @@ impl<'sums> Accumulator<'sums> {
     /// Adds the odd pixels of picture column `column` from row `top` to
     /// row `bottom`, both even.
     pub(super) fn odd_rows(&mut self, column: u64, top: u64, bottom: u64) {
-        let (left, right) = self.across.span(column, column);
+        let bands = self.frame.bands;
+        let band = bands.of(column);
+        if !bands.contains(band) {
+            return;
+        }
+        let local = column - bands.first_column(band);
+        let (left, right) = self.across.span(local, local);
         let Some(columns) = Groups::of(self.across, left, right) else { return };
-        self.odd_rows_of(top, bottom, columns);
+        self.odd_rows_of(band, top, bottom, columns);
     }
 
-    /// Adds `width` cells across in output column `column`, inside the
-    /// frame, for every odd pixel of the picture from row `top` to row
-    /// `bottom`, both even.
-    pub(super) fn column_odd_rows(&mut self, column: u64, (top, bottom): (u64, u64), width: u64) {
-        self.odd_rows_of(top, bottom, Groups::single(column, width));
+    /// Adds `width` cells across in output column `column` of band `band`,
+    /// inside the frame, for every odd pixel of the picture from row `top`
+    /// to row `bottom`, both even.
+    pub(super) fn column_odd_rows(
+        &mut self,
+        band: u64,
+        column: u64,
+        (top, bottom): (u64, u64),
+        width: u64,
+    ) {
+        self.odd_rows_of(band, top, bottom, Groups::single(column, width));
     }
 
     /// Adds the odd pixels of the picture from row `top` to row `bottom`,
-    /// both even, in the output columns `columns`.
-    fn odd_rows_of(&mut self, top: u64, bottom: u64, columns: Groups) {
-        let (start, end) = self.down.span(top, bottom);
-        let Some(rows) = Groups::of(self.down, start, end) else { return };
-        let down = self.down;
+    /// both even, in the output columns `columns` of band `band`.
+    fn odd_rows_of(&mut self, band: u64, top: u64, bottom: u64, columns: Groups) {
+        let down = self.down(band);
+        let (start, end) = down.span(top, bottom);
+        let Some(rows) = Groups::of(down, start, end) else { return };
         let odd = |first_row: u64| {
             let box_start = first_row * down.denominator;
             let low = start.max(box_start);
@@ -421,12 +481,14 @@ pub(crate) fn add_up(sums: &mut [u64], frame: Frame, mut row: impl FnMut(&[u64])
     }
     let stride = width + 1;
     let table = stride * (height + 1);
-    let down = Axis::new(frame.vertical, frame.origin.row.get(), size.height.get());
     let (tables, counts) = sums.split_at_mut(2 * table);
     let (cells, odd_rows) = tables.split_at_mut(table);
     let counts = &mut counts[..width];
     for output_row in 0..height {
-        let odd_cells = down.odd_cells_of(output_row as u64);
+        // A row in no band's rows has nothing in the second table.
+        let band = frame.bands.owning(frame.origin.row.get(), output_row as u64);
+        let odd_cells =
+            band.map_or(0, |band| Axis::of_band(frame, band).odd_cells_of(output_row as u64));
         let above = output_row * stride;
         // A sum in two dimensions: along the row, then the row above.
         let (mut along_cells, mut along_odd) = (0_u64, 0_u64);

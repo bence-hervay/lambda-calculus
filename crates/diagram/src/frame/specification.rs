@@ -13,6 +13,11 @@ use crate::geometry::{Column, Row, ScaleRatio};
 
 /// The exact coverage of every pixel of `frame` showing `bitmap`.
 ///
+/// An output pixel in the rows of band `k` stands for a box of the columns
+/// of that band, from `k · width` up to `(k + 1) · width`, measured from
+/// the left edge of the picture and from the top of the band; a pixel in
+/// no band's rows stands for nothing.
+///
 /// # Panics
 ///
 /// Panics if the frame splits pixels more finely than 64-bit counts
@@ -21,20 +26,28 @@ use crate::geometry::{Column, Row, ScaleRatio};
 pub fn coverages(bitmap: &Bitmap, frame: Frame) -> Coverages {
     let size = frame.dimensions;
     let picture = bitmap.dimensions();
+    let bands = frame.bands;
     let area = frame.horizontal.denominator() * frame.vertical.denominator();
     let mut lit = Vec::with_capacity(size.pixel_count() as usize);
-    let columns: Vec<_> = (0..size.width.get())
-        .map(|output| {
-            meeting(output, frame.origin.column.get(), frame.horizontal, picture.width.get())
-        })
-        .collect();
     for output_row in 0..size.height.get() {
-        let rows =
-            meeting(output_row, frame.origin.row.get(), frame.vertical, picture.height.get());
-        for columns in &columns {
+        let origin = frame.origin.row.get();
+        let Some(band) = bands.owning(origin, u64::from(output_row)) else {
+            lit.extend((0..size.width.get()).map(|_| 0));
+            continue;
+        };
+        let top = bands.top(origin, band);
+        let rows = meeting(output_row, top, frame.vertical, u64::from(picture.height.get()));
+        // The columns of the band, from its first.
+        let first = bands.first_column(band);
+        let columns = u64::from(picture.width.get()).saturating_sub(first).min(bands.width.get());
+        for output in 0..size.width.get() {
+            let origin = u64::from(frame.origin.column.get());
+            let columns = meeting(output, origin, frame.horizontal, columns);
             let mut cells = 0_u128;
             for &(row, height) in &rows {
-                for &(column, width) in columns {
+                for &(column, width) in &columns {
+                    let column = u32::try_from(first + column).expect("a column of the bitmap");
+                    let row = u32::try_from(row).expect("a row of the bitmap");
                     let pixel = bitmap.get(Column::new(column), Row::new(row));
                     if pixel.is_some_and(Pixel::is_lit) {
                         cells += u128::from(width) * u128::from(height);
@@ -51,7 +64,7 @@ pub fn coverages(bitmap: &Bitmap, frame: Frame) -> Coverages {
 /// `output`, each with the number of its cells inside the box of that
 /// output pixel: the picture starts at output pixel `origin`, is `pixels`
 /// long, and is drawn at `scale`.
-fn meeting(output: u32, origin: u32, scale: ScaleRatio, pixels: u32) -> Vec<(u32, u64)> {
+fn meeting(output: u32, origin: u64, scale: ScaleRatio, pixels: u64) -> Vec<(u64, u64)> {
     let (numerator, denominator) = (i128::from(scale.numerator()), i128::from(scale.denominator()));
     // The box, in cells from where the picture starts.
     let box_start = (i128::from(output) - i128::from(origin)) * denominator;

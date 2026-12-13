@@ -1,10 +1,11 @@
 //! The ways a frame can be impossible to draw.
 
 use std::fmt;
+use std::num::NonZeroU32;
 
 use super::framing::Frame;
 use crate::bitmap::PixelLimit;
-use crate::geometry::{Dimensions, PictureSize, ScaleRatio};
+use crate::geometry::{Dimensions, Height, PictureSize, ScaleRatio};
 
 /// A frame that was refused, and what was asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,6 +25,18 @@ pub enum FrameError {
         /// The scale it was to be drawn at.
         scale: ScaleRatio,
     },
+    /// More bands were asked for than the frame has rows for, one for each
+    /// band and the gaps between them.
+    TooManyBands {
+        /// The bands that were asked for.
+        count: NonZeroU32,
+        /// The size of the frame.
+        frame: Dimensions,
+        /// The empty rows between two bands.
+        gap: Height,
+        /// The most bands the frame holds.
+        most: u32,
+    },
     /// The frame splits pixels more finely than 64-bit counts can follow.
     /// Positions are counted in parts of a pixel: `numerator` of them to a
     /// pixel of the picture and `denominator` to an output pixel, so on
@@ -31,8 +44,9 @@ pub enum FrameError {
     /// and the side of the picture times the numerator plus the origin
     /// times the denominator, must each be at most `u64::MAX`, and so must
     /// the product of the two denominators, which is the area of an output
-    /// pixel. Only scales of huge numerators and denominators reach this,
-    /// and pictures of a saturated width.
+    /// pixel. A picture cut into bands counts the width of a band, and the
+    /// origin of the last band. Only scales of huge numerators and
+    /// denominators reach this, and pictures of a saturated width.
     TooFine {
         /// The size of the picture.
         picture: PictureSize,
@@ -66,6 +80,12 @@ impl fmt::Display for FrameError {
                 scale.scaled_length(picture.height),
                 u32::MAX
             ),
+            Self::TooManyBands { count, frame, gap, most } => write!(
+                formatter,
+                "{count} bands were asked for in a frame of {frame} pixels, \
+                 and it holds at most {most}: one row each and {} between two",
+                gap.get()
+            ),
             Self::TooFine { picture, frame } => write!(
                 formatter,
                 "a picture of {picture} pixels at scale {} across and {} down \
@@ -85,27 +105,29 @@ impl std::error::Error for FrameError {}
 /// Whether positions in `frame` of a picture of `picture` pixels can be
 /// counted in 64 bits; see [`FrameError::TooFine`].
 pub(super) fn is_countable(picture: PictureSize, frame: Frame) -> bool {
-    let axis = |frame_side: u32, picture_side: u64, origin: u32, scale: ScaleRatio| {
+    let axis = |frame_side: u32, picture_side: u64, origin: u64, scale: ScaleRatio| {
         let frame_span = (u64::from(frame_side) + 1).checked_mul(scale.denominator());
         let picture_span = picture_side
             .checked_mul(scale.numerator())
-            .zip(u64::from(origin).checked_mul(scale.denominator()))
+            .zip(origin.checked_mul(scale.denominator()))
             .and_then(|(picture, origin)| picture.checked_add(origin));
         frame_span.is_some() && picture_span.is_some()
     };
     let area = frame.horizontal.denominator().checked_mul(frame.vertical.denominator());
+    let bands = frame.bands;
+    let last_band = u64::from(bands.count.get() - 1) * u64::from(bands.pitch.get());
     // A saturated width is a lower bound, not a position.
     picture.width < u64::MAX
         && axis(
             frame.dimensions.width.get(),
-            picture.width,
-            frame.origin.column.get(),
+            picture.width.min(bands.width.get()),
+            u64::from(frame.origin.column.get()),
             frame.horizontal,
         )
         && axis(
             frame.dimensions.height.get(),
             picture.height,
-            frame.origin.row.get(),
+            u64::from(frame.origin.row.get()) + last_band,
             frame.vertical,
         )
         && area.is_some()
@@ -113,7 +135,10 @@ pub(super) fn is_countable(picture: PictureSize, frame: Frame) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU64;
+
     use super::*;
+    use crate::frame::Bands;
     use crate::geometry::{Column, Position, Row};
     use crate::testing::dimensions;
 
@@ -146,12 +171,24 @@ mod tests {
             horizontal: ratio(1, u64::MAX),
             vertical: ScaleRatio::ONE,
             origin: Position::new(Column::new(1), Row::new(0)),
+            bands: Bands::ONE,
         };
         let error = FrameError::TooFine { picture: size(11, 3), frame };
         assert_eq!(
             error.to_string(),
             "a picture of 11 × 3 pixels at scale 1/18446744073709551615 across and 1 down \
              in a frame of 7 × 3 pixels splits pixels more finely than 64-bit counts follow"
+        );
+        let error = FrameError::TooManyBands {
+            count: NonZeroU32::new(400).unwrap(),
+            frame: dimensions(1920, 1080),
+            gap: Height::new(2),
+            most: 360,
+        };
+        assert_eq!(
+            error.to_string(),
+            "400 bands were asked for in a frame of 1920 × 1080 pixels, \
+             and it holds at most 360: one row each and 2 between two"
         );
         let error = FrameError::OutOfMemory { frame: dimensions(4, 4), bytes: 160 };
         assert_eq!(
@@ -167,6 +204,7 @@ mod tests {
             horizontal,
             vertical,
             origin: Position::ORIGIN,
+            bands: Bands::ONE,
         };
         let picture = size(u64::from(u32::MAX), u64::from(u32::MAX));
         let whole = frame(ScaleRatio::ONE, ScaleRatio::ONE, u32::MAX, u32::MAX);
@@ -188,5 +226,38 @@ mod tests {
         let one = frame(ScaleRatio::ONE, ScaleRatio::ONE, 3, 3);
         assert!(is_countable(size(u64::MAX - 1, 3), one));
         assert!(!is_countable(size(u64::MAX, 3), one));
+    }
+
+    #[test]
+    fn a_picture_in_bands_counts_the_width_of_a_band_and_the_origin_of_the_last() {
+        let bands = |count: u32, width: u64, pitch: u32| Bands {
+            count: NonZeroU32::new(count).unwrap(),
+            width: NonZeroU64::new(width).unwrap(),
+            pitch: NonZeroU32::new(pitch).unwrap(),
+        };
+        // 2⁶² cells to a pixel: four pixels of a band reach 2⁶⁴.
+        let scale = ratio(1 << 62, 1);
+        let frame = |bands| Frame {
+            dimensions: dimensions(3, 3),
+            horizontal: scale,
+            vertical: ScaleRatio::ONE,
+            origin: Position::ORIGIN,
+            bands,
+        };
+        assert!(!is_countable(size(4, 1), frame(Bands::ONE)));
+        assert!(is_countable(size(4, 1), frame(bands(2, 2, 1))));
+        assert!(!is_countable(size(4, 1), frame(bands(1, 4, 1))));
+        // The last band starts (2³² − 2) · 2³¹ = 2⁶³ − 2³² rows down: with
+        // a picture of 2⁶³ + 2³³ rows, past 2⁶⁴ − 1; at half the pitch, not.
+        let down = |pitch| Frame {
+            dimensions: dimensions(1, 1),
+            horizontal: ScaleRatio::ONE,
+            vertical: ScaleRatio::ONE,
+            origin: Position::ORIGIN,
+            bands: bands(u32::MAX - 1, 1, pitch),
+        };
+        let tall = size(1, (1 << 63) + (1 << 33));
+        assert!(is_countable(tall, down(1 << 30)));
+        assert!(!is_countable(tall, down(1 << 31)));
     }
 }

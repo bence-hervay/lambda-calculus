@@ -29,9 +29,12 @@
 //! # Which frame
 //!
 //! A [`Framing`] says what is wanted: the picture fitted into a frame of a
-//! given size with its proportions kept, stretched to fill it, or drawn at
-//! a given [`ScaleRatio`](crate::ScaleRatio). A picture smaller than its
-//! frame is enlarged by a whole factor and centred. To show the frames of
+//! given size with its proportions kept, stretched to fill it, drawn at
+//! a given [`ScaleRatio`](crate::ScaleRatio), or cut into [`Bands`] that
+//! are stacked like the lines of a text and fill the frame with the
+//! proportions kept, which suits the diagrams of large computations: they
+//! are far wider than high. A picture smaller than its frame is enlarged
+//! by a whole factor and centred. To show the frames of
 //! a reduction at one scale, the framing is applied once to the size that
 //! encloses every picture, and each term is drawn into the same frame.
 //!
@@ -72,6 +75,7 @@
 //! [`FrameError`].
 
 mod accumulate;
+mod bands;
 mod coverage;
 mod error;
 mod framing;
@@ -86,6 +90,7 @@ mod worker;
 use lambda_term::{TermId, TermStore};
 
 pub(crate) use self::accumulate::Sums;
+pub use self::bands::Bands;
 pub use self::coverage::{Coverage, Coverages};
 pub use self::error::FrameError;
 pub use self::framing::{Frame, Framing};
