@@ -1,6 +1,7 @@
 //! A described tokenizer converted into the parts the library's tokenizer
 //! is made of, the tokens' bytes, the merges, the splits, the special
-//! tokens and the shortcut, and built into that tokenizer.
+//! tokens, the shortcut and the token of the beginning, and built into
+//! that tokenizer.
 
 use lambda_library::components::text::pipeline::{Pipeline, PipelineParts};
 use lambda_library::components::text::split::SplitStep;
@@ -8,8 +9,18 @@ use lambda_library::components::text::token::Shortcut;
 
 use super::byte_level::{byte_level_byte, byte_level_character};
 use super::conversion_error::{AddedTokenSetting, ModelSetting, TokenizerConversionError};
-use super::tokenizer::{Decoder, PreTokenizer, TokenizerFile};
+use super::tokenizer::{
+    Decoder, Pattern, PostProcessor, PreTokenizer, SplitBehavior, TokenizerFile,
+};
 use crate::model::TokenId;
+
+/// The pattern of Llama 3's split, which [`SplitStep::Llama3`] cuts by,
+/// as a `tokenizer.json` writes it: a split by any other pattern is
+/// refused, however close.
+const LLAMA3_PATTERN: &str = concat!(
+    r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}",
+    r"| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+",
+);
 
 /// The library's tokenizer for the tokenizer `file` describes: the
 /// [parts](tokenizer_parts) of `file`, built.
@@ -32,14 +43,18 @@ pub fn pipeline(file: &TokenizerFile) -> Result<Pipeline, TokenizerConversionErr
 /// The parts of the tokenizer `file` describes, as the library's tokenizer
 /// is made of them: every token's bytes, by number, with the byte-level
 /// alphabet undone and an added token's text as its UTF-8; the merges in
-/// order; the splits; the added tokens, all special; and whether a piece
-/// that is a token is taken whole (`ignore_merges`).
+/// order; the splits; the added tokens, all special; whether a piece that
+/// is a token is taken whole (`ignore_merges`); and the token a template
+/// puts before the tokens of a text, if one does.
 ///
 /// # Errors
 ///
-/// Fails if the tokenizer normalizes or post-processes; if its decoders
-/// are not byte-level decoding alone; if its pre-tokenizers are not splits
-/// the library makes ending in byte-level splitting; if its model has an
+/// Fails if the tokenizer normalizes; if it post-processes other than by
+/// trimming offsets and by one template that puts a special token first;
+/// if its decoders are not byte-level decoding alone; if its pre-tokenizers
+/// are not splits the library makes ending in a byte-level step, which
+/// splits by GPT-2's pattern or, after a split by Llama 3's, not at all;
+/// if its model has an
 /// unknown token or falls back to bytes; if an added token is not special
 /// or sets `single_word`, `lstrip`, `rstrip` or `normalized`, repeats
 /// another's number or text, or leaves a number without a token; if a token
@@ -50,9 +65,7 @@ pub fn tokenizer_parts(file: &TokenizerFile) -> Result<PipelineParts, TokenizerC
     if let Some(normalizer) = file.normalizers.first() {
         return Err(TokenizerConversionError::Normalizer(normalizer.clone()));
     }
-    if let Some(&processor) = file.post_processors.first() {
-        return Err(TokenizerConversionError::PostProcessor(processor));
-    }
+    let begin = begin_token(&file.post_processors)?;
     if file.decoders != [Decoder::ByteLevel] {
         return Err(TokenizerConversionError::Decoders(file.decoders.clone()));
     }
@@ -121,22 +134,52 @@ pub fn tokenizer_parts(file: &TokenizerFile) -> Result<PipelineParts, TokenizerC
         split,
         special,
         shortcut: if model.ignore_merges { Shortcut::WholePiece } else { Shortcut::Never },
-        begin: None,
+        begin,
     })
 }
 
-/// The splits the pre-tokenizers make: digits if asked for, then GPT-2's
-/// byte-level splitting, which must come last.
+/// The token the post-processors put before the tokens of a text, if any:
+/// a byte-level step trims offsets and changes no token, and one template
+/// may put a special token first. A second template is refused.
+fn begin_token(processors: &[PostProcessor]) -> Result<Option<TokenId>, TokenizerConversionError> {
+    let mut begin = None;
+    for processor in processors {
+        match processor {
+            PostProcessor::ByteLevel { .. } => {}
+            PostProcessor::Template { id, .. } if begin.is_none() => begin = Some(*id),
+            PostProcessor::Template { .. } => {
+                return Err(TokenizerConversionError::PostProcessor(processor.clone()));
+            }
+        }
+    }
+    Ok(begin)
+}
+
+/// The splits the pre-tokenizers make: digits if asked for, and Llama 3's
+/// pattern if split by, then a byte-level step, which must come last and
+/// splits by GPT-2's pattern, or not at all after Llama 3's.
 fn split_steps(steps: &[PreTokenizer]) -> Result<Vec<SplitStep>, TokenizerConversionError> {
     let mut split = Vec::with_capacity(steps.len());
+    let mut byte_level = false;
     for (index, step) in steps.iter().enumerate() {
         let last = index + 1 == steps.len();
         match step {
             PreTokenizer::Digits { individual_digits: true } if !last => {
                 split.push(SplitStep::Digits);
             }
+            PreTokenizer::Split {
+                pattern: Pattern::Regex(pattern),
+                behavior: SplitBehavior::Isolated,
+                invert: false,
+            } if !last && pattern == LLAMA3_PATTERN => split.push(SplitStep::Llama3),
             PreTokenizer::ByteLevel { add_prefix_space: false, use_regex: true, .. } if last => {
                 split.push(SplitStep::Gpt2);
+                byte_level = true;
+            }
+            PreTokenizer::ByteLevel { add_prefix_space: false, use_regex: false, .. }
+                if last && split.last() == Some(&SplitStep::Llama3) =>
+            {
+                byte_level = true;
             }
             PreTokenizer::Digits { .. }
             | PreTokenizer::ByteLevel { .. }
@@ -146,7 +189,7 @@ fn split_steps(steps: &[PreTokenizer]) -> Result<Vec<SplitStep>, TokenizerConver
             }
         }
     }
-    if split.last() != Some(&SplitStep::Gpt2) {
+    if !byte_level {
         return Err(TokenizerConversionError::NoByteLevel);
     }
     Ok(split)
@@ -209,9 +252,7 @@ pub fn byte_level_string(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::huggingface::tokenizer::{
-        AddedToken, Bpe, Merge, Normalizer, PostProcessor, PrependScheme,
-    };
+    use crate::huggingface::tokenizer::{AddedToken, Bpe, Merge, Normalizer, PrependScheme};
 
     fn token(number: u32) -> TokenId {
         TokenId::new(number)
@@ -330,9 +371,10 @@ mod tests {
         let mut normalized = file(&VOCABULARY, &MERGES);
         normalized.normalizers.push(Normalizer::Nfc);
         assert_eq!(refused(&normalized), TokenizerConversionError::Normalizer(Normalizer::Nfc));
-        let mut processed = file(&VOCABULARY, &MERGES);
-        processed.post_processors.push(PostProcessor::ByteLevel { trim_offsets: true });
-        assert!(matches!(refused(&processed), TokenizerConversionError::PostProcessor(_)));
+        let mut processed = bitnet_like();
+        let again = PostProcessor::Template { name: "<|endoftext|>".into(), id: token(0) };
+        processed.post_processors.push(again.clone());
+        assert_eq!(refused(&processed), TokenizerConversionError::PostProcessor(again));
         let mut decoded = file(&VOCABULARY, &MERGES);
         decoded.decoders.push(Decoder::Fuse);
         assert!(matches!(refused(&decoded), TokenizerConversionError::Decoders(_)));
@@ -381,6 +423,88 @@ mod tests {
 
     const VOCABULARY_BYTE_LEVEL: PreTokenizer =
         PreTokenizer::ByteLevel { add_prefix_space: false, trim_offsets: true, use_regex: true };
+
+    /// The byte-level step after Llama 3's split, which does not split.
+    const UNSPLIT_BYTE_LEVEL: PreTokenizer =
+        PreTokenizer::ByteLevel { add_prefix_space: false, trim_offsets: true, use_regex: false };
+
+    fn split_by(pattern: &str, behavior: SplitBehavior, invert: bool) -> PreTokenizer {
+        PreTokenizer::Split { pattern: Pattern::Regex(pattern.to_owned()), behavior, invert }
+    }
+
+    /// The tokenizer of [`file`] with `BitNet`'s steps: Llama 3's split
+    /// and a byte-level step that does not split, and after encoding a
+    /// byte-level step and a template that puts the added token first.
+    fn bitnet_like() -> TokenizerFile {
+        let mut changed = file(&VOCABULARY, &MERGES);
+        changed.pre_tokenizers =
+            vec![split_by(LLAMA3_PATTERN, SplitBehavior::Isolated, false), UNSPLIT_BYTE_LEVEL];
+        changed.post_processors = vec![
+            PostProcessor::ByteLevel { trim_offsets: false },
+            PostProcessor::Template { name: "<|endoftext|>".into(), id: token(0) },
+        ];
+        changed
+    }
+
+    #[test]
+    fn llama_3s_split_and_a_template_that_puts_a_token_first_convert() {
+        let parts = tokenizer_parts(&bitnet_like()).expect("converts");
+        assert_eq!(parts.split, [SplitStep::Llama3]);
+        assert_eq!(parts.begin, Some(token(0)));
+        let built = pipeline(&bitnet_like()).expect("builds");
+        assert_eq!(built.encode("ab ab"), [token(0), token(4), token(5)]);
+        let mut digits_first = bitnet_like();
+        digits_first.pre_tokenizers.insert(0, PreTokenizer::Digits { individual_digits: true });
+        let parts = tokenizer_parts(&digits_first).expect("converts");
+        assert_eq!(parts.split, [SplitStep::Digits, SplitStep::Llama3]);
+        let mut then_gpt2 = bitnet_like();
+        then_gpt2.pre_tokenizers[1] = VOCABULARY_BYTE_LEVEL;
+        let parts = tokenizer_parts(&then_gpt2).expect("converts");
+        assert_eq!(parts.split, [SplitStep::Llama3, SplitStep::Gpt2]);
+        // A byte-level step after encoding changes no token.
+        let mut trimmed = file(&VOCABULARY, &MERGES);
+        trimmed.post_processors.push(PostProcessor::ByteLevel { trim_offsets: true });
+        assert_eq!(tokenizer_parts(&trimmed).expect("converts").begin, None);
+    }
+
+    #[test]
+    fn a_split_by_another_pattern_or_another_behavior_is_refused_with_its_place() {
+        let llama3 = |behavior, invert| split_by(LLAMA3_PATTERN, behavior, invert);
+        let four_digits = LLAMA3_PATTERN.replace(r"\p{N}{1,3}", r"\p{N}{1,4}");
+        let as_text = PreTokenizer::Split {
+            pattern: Pattern::String(LLAMA3_PATTERN.to_owned()),
+            behavior: SplitBehavior::Isolated,
+            invert: false,
+        };
+        for (steps, index) in [
+            (vec![split_by(&four_digits, SplitBehavior::Isolated, false), UNSPLIT_BYTE_LEVEL], 0),
+            (vec![llama3(SplitBehavior::Removed, false), UNSPLIT_BYTE_LEVEL], 0),
+            (vec![llama3(SplitBehavior::Isolated, true), UNSPLIT_BYTE_LEVEL], 0),
+            (vec![as_text, UNSPLIT_BYTE_LEVEL], 0),
+            (vec![llama3(SplitBehavior::Isolated, false)], 0),
+            (vec![UNSPLIT_BYTE_LEVEL], 0),
+            (vec![PreTokenizer::Digits { individual_digits: true }, UNSPLIT_BYTE_LEVEL], 1),
+            (
+                vec![
+                    llama3(SplitBehavior::Isolated, false),
+                    PreTokenizer::ByteLevel {
+                        add_prefix_space: true,
+                        trim_offsets: true,
+                        use_regex: false,
+                    },
+                ],
+                1,
+            ),
+        ] {
+            let mut changed = bitnet_like();
+            changed.pre_tokenizers = steps.clone();
+            assert_eq!(
+                refused(&changed),
+                TokenizerConversionError::PreTokenizer { index, step: steps[index].clone() },
+                "{steps:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_token_outside_the_alphabet_that_is_no_added_token_is_refused() {

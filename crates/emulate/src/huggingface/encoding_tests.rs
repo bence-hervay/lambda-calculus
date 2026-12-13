@@ -96,6 +96,38 @@ fn small_tokenizer(form: MergeForm) -> String {
     )
 }
 
+/// The made-up tokenizer of [`small_tokenizer`] with `BitNet`'s steps:
+/// Llama 3's split before a byte-level step that does not split, and after
+/// encoding a byte-level step and a template that puts `<|start|>` first.
+fn small_bitnet_like() -> String {
+    let replace = |text: String, from: &str, to: &str| {
+        assert!(text.contains(from), "{from:?} in the text");
+        text.replacen(from, to, 1)
+    };
+    let text = small_tokenizer(MergeForm::Spaced);
+    let text = replace(
+        text,
+        r#"{"type": "Digits", "individual_digits": true}"#,
+        r#"{"type": "Split", "pattern": {"Regex": "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"}, "behavior": "Isolated", "invert": false}"#,
+    );
+    let text = replace(
+        text,
+        r#""add_prefix_space": false, "trim_offsets": true, "use_regex": true}"#,
+        r#""add_prefix_space": false, "trim_offsets": true, "use_regex": false}"#,
+    );
+    replace(
+        text,
+        r#""post_processor": null"#,
+        r#""post_processor": {"type": "Sequence", "processors": [
+    {"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": false, "use_regex": true},
+    {"type": "TemplateProcessing",
+     "single": [{"SpecialToken": {"id": "<|start|>", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}],
+     "pair": [{"SpecialToken": {"id": "<|start|>", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}, {"SpecialToken": {"id": "<|start|>", "type_id": 1}}, {"Sequence": {"id": "B", "type_id": 1}}],
+     "special_tokens": {"<|start|>": {"id": "<|start|>", "ids": [1], "tokens": ["<|start|>"]}}}
+  ]}"#,
+    )
+}
+
 fn small_pipeline(form: MergeForm) -> (TokenizerFile, Pipeline) {
     let file = read_tokenizer_file(small_tokenizer(form).as_bytes()).expect("the reader takes it");
     let built = pipeline(&file).expect("it converts and builds");
@@ -134,6 +166,39 @@ fn a_made_up_tokenizer_encodes_as_the_reference_does() {
             let decoded = built.decode(&tokens).expect("every token decodes");
             assert_eq!(decoded, text.replace('\u{4}', "").as_bytes(), "{text:?}");
         }
+    }
+}
+
+#[test]
+fn a_made_up_tokenizer_with_bitnets_steps_encodes_as_the_reference_does() {
+    // The ids the reference implementation (Hugging Face's tokenizers,
+    // 0.23.3) gave for the same file: `<|start|>` first, and the pieces
+    // of Llama 3's pattern, which keeps numbers in threes, takes
+    // contractions in either case, the long s as an s, and puts the
+    // character before a word with it.
+    let reference: [(&str, &[u32]); 11] = [
+        ("", &[1]),
+        ("the end<|end|> the", &[1, 117, 258, 33, 264, 0, 259]),
+        (
+            "<|start|>it's 2025:  the end<|end|>",
+            &[1, 1, 106, 117, 265, 33, 262, 51, 54, 59, 33, 259, 33, 264, 0],
+        ),
+        ("IT'S the 'S end", &[1, 74, 85, 40, 84, 259, 33, 40, 84, 33, 264]),
+        ("it'\u{17f} the", &[1, 106, 117, 40, 198, 192, 259]),
+        ("the\n\n 20 then", &[1, 117, 258, 11, 11, 33, 262, 259, 111]),
+        (" 2024 12345", &[1, 33, 262, 51, 53, 33, 50, 51, 52, 53, 54]),
+        ("a\u{4}b", &[1, 98, 99]),
+        ("x\r\n  the  \tend", &[1, 121, 14, 11, 33, 259, 33, 33, 10, 264]),
+        ("the's'd 'll.", &[1, 117, 258, 265, 40, 101, 33, 40, 109, 109, 47]),
+        ("(the)end", &[1, 41, 117, 258, 42, 264]),
+    ];
+    let file = read_tokenizer_file(small_bitnet_like().as_bytes()).expect("the reader takes it");
+    let built = pipeline(&file).expect("it converts and builds");
+    for (text, expected) in reference {
+        let tokens = built.encode(text);
+        assert_eq!(tokens, ids(expected), "{text:?}");
+        let decoded = built.decode(&tokens[1..]).expect("every token decodes");
+        assert_eq!(decoded, text.replace('\u{4}', "").as_bytes(), "{text:?}");
     }
 }
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::huggingface::{FieldError, FieldErrorKind};
+use crate::json::Kind;
 use crate::model::TokenId;
 
 /// A tokenizer file laid out as `SmolLM2`'s is, with `vocabulary` and
@@ -217,7 +218,7 @@ fn what_the_description_does_not_hold_is_refused_by_field() {
         ),
         (
             r#""post_processor": null"#,
-            r#""post_processor": {"type": "TemplateProcessing"}"#,
+            r#""post_processor": {"type": "RobertaProcessing"}"#,
             "post_processor.type",
         ),
         (
@@ -347,4 +348,117 @@ fn a_split_behavior_and_a_prepend_scheme_have_names_that_read_back() {
     for scheme in PrependScheme::ALL {
         assert_eq!(scheme.name().parse::<PrependScheme>(), Ok(scheme));
     }
+}
+
+/// `BitNet`'s steps after encoding, the added token of [`file_text`] put
+/// first: a byte-level step and a template.
+const TEMPLATE: &str = r#""post_processor": {"type": "Sequence", "processors": [
+    {"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": false, "use_regex": true},
+    {"type": "TemplateProcessing",
+     "single": [{"SpecialToken": {"id": "<|endoftext|>", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}],
+     "pair": [{"SpecialToken": {"id": "<|endoftext|>", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}, {"SpecialToken": {"id": "<|endoftext|>", "type_id": 1}}, {"Sequence": {"id": "B", "type_id": 1}}],
+     "special_tokens": {"<|endoftext|>": {"id": "<|endoftext|>", "ids": [0], "tokens": ["<|endoftext|>"]}}}
+  ]}"#;
+
+/// The single template of [`TEMPLATE`].
+const SINGLE: &str = r#""single": [{"SpecialToken": {"id": "<|endoftext|>", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}]"#;
+
+/// [`file_text`] with the steps after encoding of [`TEMPLATE`].
+fn templated() -> String {
+    with(&file_text(VOCABULARY, MERGES), r#""post_processor": null"#, TEMPLATE)
+}
+
+#[test]
+fn a_template_that_puts_one_special_token_first_is_read_and_its_pair_passed_over() {
+    let file = read(&templated());
+    assert_eq!(
+        file.post_processors,
+        [
+            PostProcessor::ByteLevel { trim_offsets: false },
+            PostProcessor::Template { name: "<|endoftext|>".into(), id: token(0) },
+        ]
+    );
+    // The type ids mark segments, and a pair is never encoded here.
+    let marked = with(
+        &templated(),
+        r#""type_id": 1}}, {"Sequence": {"id": "B""#,
+        r#""type_id": 7}}, {"Sequence": {"id": "B""#,
+    );
+    assert_eq!(read(&marked).post_processors, file.post_processors);
+}
+
+#[test]
+fn a_template_of_another_shape_is_refused_with_its_place() {
+    let template = "post_processor.processors[1]";
+    let special = |id: &str| format!(r#"{{"SpecialToken": {{"id": "{id}", "type_id": 0}}}}"#);
+    let sequence = |id: &str| format!(r#"{{"Sequence": {{"id": "{id}", "type_id": 0}}}}"#);
+    let single = |pieces: &[String]| format!(r#""single": [{}]"#, pieces.join(", "));
+    let filed = r#"{"id": "<|endoftext|>", "ids": [0], "tokens": ["<|endoftext|>"]}"#;
+    let end = || special("<|endoftext|>");
+    let cases: [(&str, String, String, FieldErrorKind); 14] = [
+        (SINGLE, single(&[sequence("A"), end()]), "single".into(), unsupported()),
+        (SINGLE, single(&[end(), sequence("A"), end()]), "single".into(), unsupported()),
+        (SINGLE, single(&[end(), sequence("B")]), "single".into(), unsupported()),
+        (SINGLE, single(&[sequence("A")]), "single".into(), unsupported()),
+        (SINGLE, single(&[end(), sequence("C")]), "single[1].Sequence.id".into(), unsupported()),
+        (
+            SINGLE,
+            single(&[special("<|other|>"), sequence("A")]),
+            "single[0].SpecialToken.id".into(),
+            unsupported(),
+        ),
+        (
+            r#"{"SpecialToken": {"id": "<|endoftext|>", "type_id": 1}}"#,
+            special("<|other|>"),
+            "pair[2].SpecialToken.id".into(),
+            unsupported(),
+        ),
+        (SINGLE, single(&[end(), r#"{"Text": "A"}"#.into()]), "single[1]".into(), unsupported()),
+        (
+            SINGLE,
+            single(&[r#"{"SpecialToken": {"id": "<|endoftext|>", "type_id": "0"}}"#.into()]),
+            "single[0].SpecialToken.type_id".into(),
+            FieldErrorKind::WrongKind { expected: Kind::Number, found: Kind::String },
+        ),
+        (
+            filed,
+            r#"{"id": "<|endoftext|>", "ids": [0, 1], "tokens": ["<|endoftext|>", "a"]}"#.into(),
+            "special_tokens.<|endoftext|>.ids".into(),
+            unsupported(),
+        ),
+        (
+            filed,
+            r#"{"id": "<|end|>", "ids": [0], "tokens": ["<|endoftext|>"]}"#.into(),
+            "special_tokens.<|endoftext|>.id".into(),
+            unsupported(),
+        ),
+        (
+            filed,
+            r#"{"id": "<|endoftext|>", "ids": [0], "tokens": []}"#.into(),
+            "special_tokens.<|endoftext|>.tokens".into(),
+            unsupported(),
+        ),
+        (
+            r#""pair": ["#,
+            r#""extra": 1, "pair": ["#.into(),
+            "extra".into(),
+            FieldErrorKind::Unknown,
+        ),
+        (r#""pair": ["#, r#""couple": ["#.into(), "pair".into(), FieldErrorKind::Missing),
+    ];
+    for (from, to, field, kind) in cases {
+        let error = field_error(&with(&templated(), from, &to));
+        let kind = match (error.kind.clone(), kind) {
+            (FieldErrorKind::Unsupported { .. }, FieldErrorKind::Unsupported { .. }) => true,
+            (found, expected) => found == expected,
+        };
+        assert_eq!(error.field, format!("{template}.{field}"), "{to}: {error}");
+        assert!(kind, "{to}: {error}");
+    }
+}
+
+/// A value refused as unsupported: the test compares only the kind of
+/// the error, not what was found and what is supported.
+fn unsupported() -> FieldErrorKind {
+    FieldErrorKind::Unsupported { found: String::new(), supported: "" }
 }

@@ -29,7 +29,8 @@ pub fn read_tokenizer_file(text: &[u8]) -> Result<TokenizerFile, TokenizerFileEr
 /// Fails if the text is not JSON within `options`; if a field is missing,
 /// unknown or of the wrong kind, or asks for what the description does not
 /// hold (truncation, padding, dropout, a subword prefix or suffix, a model
-/// other than BPE, a step of a type it does not know); if the numbers of
+/// other than BPE, a step of a type it does not know, a template of another
+/// shape than one special token and then the text); if the numbers of
 /// the vocabulary do not run from zero without a gap or repeat; if a merge
 /// is not two tokens whose strings together are a token; if an added token
 /// has the number of another string of the vocabulary; or if the unknown
@@ -294,8 +295,150 @@ fn post_processor(
             passed_over_booleans(fields, &["add_prefix_space", "use_regex"])?;
             Ok(PostProcessor::ByteLevel { trim_offsets: fields.boolean("trim_offsets")? })
         }
-        _ => Err(fields::unsupported(path, kind, "ByteLevel or Sequence")),
+        "TemplateProcessing" => template(fields),
+        _ => Err(fields::unsupported(path, kind, "ByteLevel, TemplateProcessing or Sequence")),
     }
+}
+
+/// A piece of a template: a special token, by the name it is filed under
+/// in `special_tokens`, or the tokens of the first text (`A`) or of the
+/// second (`B`).
+enum TemplatePiece<'a> {
+    Special {
+        name: &'a str,
+        /// The name's path and value, for an error.
+        path: String,
+        value: &'a Value,
+    },
+    First,
+    Second,
+}
+
+/// A special token of a template, filed under `name` as `{"id": name,
+/// "ids": [numbers], "tokens": [strings]}`, a string for every number.
+struct TemplateSpecial<'a> {
+    name: &'a str,
+    ids: Vec<TokenId>,
+    /// The path and value of `ids`, for an error.
+    ids_path: String,
+    ids_value: &'a Value,
+}
+
+/// A `TemplateProcessing` whose template of a single text is one special
+/// token and then the text, the only shape the description holds. The
+/// template of a pair is read and checked, and passed over; every special
+/// token either names must be filed in `special_tokens`.
+fn template(fields: &mut Fields<'_>) -> Result<PostProcessor, FieldError> {
+    let special_value = fields.required("special_tokens")?;
+    let special = template_specials(&fields.path("special_tokens"), special_value)?;
+    let single_value = fields.required("single")?;
+    let single_path = fields.path("single");
+    let single = template_pieces(&single_path, single_value)?;
+    let pair_value = fields.required("pair")?;
+    let pair = template_pieces(&fields.path("pair"), pair_value)?;
+    for piece in single.iter().chain(&pair) {
+        if let TemplatePiece::Special { name, path, value } = piece
+            && !special.iter().any(|filed| filed.name == *name)
+        {
+            return Err(fields::unsupported(path, value, "a name filed in `special_tokens`"));
+        }
+    }
+    let [TemplatePiece::Special { name, .. }, TemplatePiece::First] = single.as_slice() else {
+        return Err(fields::unsupported(
+            &single_path,
+            single_value,
+            "one special token, then the sequence A",
+        ));
+    };
+    let filed = special.iter().find(|filed| filed.name == *name);
+    let filed = filed.expect("every special token of a template is filed, as checked above");
+    match filed.ids.as_slice() {
+        &[id] => Ok(PostProcessor::Template { name: (*name).to_owned(), id }),
+        _ => Err(fields::unsupported(&filed.ids_path, filed.ids_value, "one token's number")),
+    }
+}
+
+/// The pieces of the template `value` at `path`, an array of
+/// `{"SpecialToken": {"id": name, "type_id": count}}` and `{"Sequence":
+/// {"id": "A" or "B", "type_id": count}}`. The type ids mark the tokens of
+/// each text for the model's segments, which no model here has, and are
+/// passed over.
+fn template_pieces<'a>(path: &str, value: &'a Value) -> Result<Vec<TemplatePiece<'a>>, FieldError> {
+    let mut pieces = Vec::new();
+    for (index, value) in array(path, value)?.iter().enumerate() {
+        let path = format!("{path}[{index}]");
+        let mut piece = Fields::new(&path, value)?;
+        let read = match (piece.optional("SpecialToken"), piece.optional("Sequence")) {
+            (Some(token), None) => {
+                let mut token = Fields::new(&piece.path("SpecialToken"), token)?;
+                let value = token.required("id")?;
+                let path = token.path("id");
+                let name = fields::string(&path, value)?;
+                token.count("type_id")?;
+                token.finish()?;
+                TemplatePiece::Special { name, path, value }
+            }
+            (None, Some(sequence)) => {
+                let mut sequence = Fields::new(&piece.path("Sequence"), sequence)?;
+                let value = sequence.required("id")?;
+                let path = sequence.path("id");
+                let read = match fields::string(&path, value)? {
+                    "A" => TemplatePiece::First,
+                    "B" => TemplatePiece::Second,
+                    _ => return Err(fields::unsupported(&path, value, "A or B")),
+                };
+                sequence.count("type_id")?;
+                sequence.finish()?;
+                read
+            }
+            _ => {
+                return Err(fields::unsupported(
+                    &path,
+                    value,
+                    "{\"SpecialToken\": …} or {\"Sequence\": …}",
+                ));
+            }
+        };
+        piece.finish()?;
+        pieces.push(read);
+    }
+    Ok(pieces)
+}
+
+/// The special tokens of a template, the object `value` at `path`.
+fn template_specials<'a>(
+    path: &str,
+    value: &'a Value,
+) -> Result<Vec<TemplateSpecial<'a>>, FieldError> {
+    let object = value.as_object().ok_or_else(|| fields::wrong_kind(path, value, Kind::Object))?;
+    let mut specials = Vec::with_capacity(object.len());
+    for member in object.members() {
+        let mut filed = Fields::new(&fields::join(path, &member.key), &member.value)?;
+        let name = filed.required("id")?;
+        let name_path = filed.path("id");
+        if fields::string(&name_path, name)? != member.key {
+            return Err(fields::unsupported(&name_path, name, "the name it is filed under"));
+        }
+        let ids_value = filed.required("ids")?;
+        let ids_path = filed.path("ids");
+        let ids = array(&ids_path, ids_value)?
+            .iter()
+            .enumerate()
+            .map(|(index, id)| token_id(&format!("{ids_path}[{index}]"), id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let tokens_value = filed.required("tokens")?;
+        let tokens_path = filed.path("tokens");
+        let tokens = array(&tokens_path, tokens_value)?;
+        for (index, token) in tokens.iter().enumerate() {
+            fields::string(&format!("{tokens_path}[{index}]"), token)?;
+        }
+        if tokens.len() != ids.len() {
+            return Err(fields::unsupported(&tokens_path, tokens_value, "a string for every id"));
+        }
+        filed.finish()?;
+        specials.push(TemplateSpecial { name: &member.key, ids, ids_path, ids_value });
+    }
+    Ok(specials)
 }
 
 fn decoder(path: &str, kind: &Value, fields: &mut Fields<'_>) -> Result<Decoder, FieldError> {

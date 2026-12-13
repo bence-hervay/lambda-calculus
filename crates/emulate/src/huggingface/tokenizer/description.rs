@@ -204,12 +204,22 @@ lambda_term::option::named_option! {
 }
 
 /// A step after encoding.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum PostProcessor {
     /// Offsets trimmed of white space (offsets only).
     ByteLevel {
         /// Whether offsets leave out white space.
         trim_offsets: bool,
+    },
+    /// A `TemplateProcessing` of the one shape the reader takes: the
+    /// template of a single text is one special token and then the text's
+    /// tokens. The template of a pair of texts is checked and passed over,
+    /// as nothing here encodes pairs.
+    Template {
+        /// The special token's name, as the template writes it.
+        name: String,
+        /// Its number, from the template's `special_tokens`.
+        id: TokenId,
     },
 }
 
