@@ -10,15 +10,25 @@
 //! With `--float`, the weights are also read into a `FloatModel`, every
 //! one converted to `f32`, which takes four bytes a parameter.
 //!
+//! `encode` builds the library's tokenizer from the directory's
+//! `tokenizer.json` alone and writes the tokens of a text on one line:
+//!
+//! ```sh
+//! cargo run --release -p lambda-emulate --example huggingface -- encode SmolLM2-135M 'The capital of France is'
+//! ```
+//!
 //! The files are read by this crate's own readers; nothing in the
 //! directory is executed.
 
 use std::process::ExitCode;
 use std::time::Instant;
 
-use lambda_emulate::huggingface::tokenizer::read_tokenizer_file;
-use lambda_emulate::huggingface::{LlamaConfig, LlamaTensors, read_config, tokenizer_parts};
+use lambda_emulate::huggingface::tokenizer::{TokenizerFile, read_tokenizer_file};
+use lambda_emulate::huggingface::{
+    LlamaConfig, LlamaTensors, pipeline, read_config, tokenizer_parts,
+};
 use lambda_emulate::safetensors::{self, Safetensors};
+use lambda_library::components::text::pipeline::Pipeline;
 
 /// Reads the file `name` of `directory`.
 fn read_file(directory: &str, name: &str) -> Result<Vec<u8>, String> {
@@ -114,8 +124,7 @@ fn inspect(directory: &str, float: bool) -> Result<(), String> {
         let entries = weights.embedding.entries().len() + layer_entries + weights.final_norm.len();
         println!("read into a FloatModel: {entries} weights of f32 in {:.2?}", started.elapsed());
     }
-    let tokenizer = read_tokenizer_file(&read_file(directory, "tokenizer.json")?)
-        .map_err(|error| error.to_string())?;
+    let tokenizer = read_tokenizer(directory)?;
     println!("tokenizer");
     println!("  vocabulary         {} tokens", tokenizer.model.vocabulary.len());
     println!("  merges             {}", tokenizer.model.merges.len());
@@ -134,6 +143,40 @@ fn inspect(directory: &str, float: bool) -> Result<(), String> {
     println!("  splits             {:?}", parts.split);
     println!("  special tokens     {}", parts.special.len());
     println!("  shortcut           {}", parts.shortcut);
+    let built = build(&tokenizer)?;
+    let vocabulary = built.vocabulary();
+    let agree = tokenizer
+        .model
+        .merges
+        .iter()
+        .all(|merge| vocabulary.pair(merge.left, merge.right) == Some(merge.merged));
+    println!(
+        "built into the library's tokenizer: {} pairs, {}",
+        vocabulary.pair_count(),
+        if agree && vocabulary.pair_count() == tokenizer.model.merges.len() {
+            "each making the token the file names"
+        } else {
+            "NOT the tokens the file names"
+        }
+    );
+    Ok(())
+}
+
+fn read_tokenizer(directory: &str) -> Result<TokenizerFile, String> {
+    read_tokenizer_file(&read_file(directory, "tokenizer.json")?)
+        .map_err(|error| format!("tokenizer.json: {error}"))
+}
+
+fn build(tokenizer: &TokenizerFile) -> Result<Pipeline, String> {
+    pipeline(tokenizer).map_err(|error| format!("tokenizer.json: {error}"))
+}
+
+/// Writes the tokens of `text`, by the tokenizer of `directory`, on one
+/// line.
+fn encode(directory: &str, text: &str) -> Result<(), String> {
+    let tokens = build(&read_tokenizer(directory)?)?.encode(text);
+    let numbers: Vec<String> = tokens.iter().map(|token| token.get().to_string()).collect();
+    println!("{}", numbers.join(" "));
     Ok(())
 }
 
@@ -144,7 +187,8 @@ fn main() -> ExitCode {
         [command, directory, flag] if command == "inspect" && flag == "--float" => {
             inspect(directory, true)
         }
-        _ => Err("inspect DIRECTORY [--float]".to_owned()),
+        [command, directory, text] if command == "encode" => encode(directory, text),
+        _ => Err("inspect DIRECTORY [--float] | encode DIRECTORY TEXT".to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
