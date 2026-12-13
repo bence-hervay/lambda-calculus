@@ -269,3 +269,34 @@ fn a_product_is_exact_whatever_its_sums_are_kept_in() {
     let product = Product { step, rows: Rows::Activations(&[]), columns: 20, input: &input };
     assert!(product.native().is_empty());
 }
+
+#[test]
+fn the_librarys_llama_computes_what_the_integer_pass_computes() {
+    use lambda_library::components::model::llama::ModelForward;
+    let model = random_model(5);
+    let narrow = QuantiseOptions {
+        weight_bits: 4,
+        classifier_bits: 5,
+        residual: Fraction(6),
+        normalised: Fraction(7),
+        norm_reciprocal_bits: 40,
+        query: Fraction(5),
+        exponent: Fraction(6),
+        power: Fraction(14),
+        gate: Fraction(5),
+        ..QuantiseOptions::DEFAULT
+    };
+    for options in [QuantiseOptions::DEFAULT, narrow] {
+        let integer = IntegerModel::quantise(&model, options).expect("fits");
+        let weights = integer.model_weights().expect("the library takes the model");
+        let mut ours = IntegerForward::new(&integer);
+        let mut theirs = ModelForward::new(&weights);
+        // As many tokens as the context holds.
+        for token in [3, 0, 19, 7, 7, 12, 1, 5, 9, 2, 18, 4] {
+            let token = TokenId::new(token);
+            let expected: Vec<Integer> =
+                ours.step(token).expect("fits").iter().map(|&x| Integer::from(x)).collect();
+            assert_eq!(theirs.step(token).expect("fits"), expected, "{options:?} at {token}");
+        }
+    }
+}

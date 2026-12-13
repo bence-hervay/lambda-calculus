@@ -2,7 +2,8 @@
 //!
 //! A float model is made into integers once ([`IntegerModel::quantise`]),
 //! and [`IntegerForward`] runs it one position at a time with a cache of
-//! keys and values. Every quantity is an integer that stands for a real
+//! keys and values. [`IntegerModel::model_weights`] gives the same
+//! integers as the library's Llama, whose components are terms. Every quantity is an integer that stands for a real
 //! number times a power of two (its [`Fraction`]); there are no bounds,
 //! so nothing saturates or wraps, and every rounding is one of the
 //! functions of [`arithmetic`], the same everywhere.
@@ -74,6 +75,7 @@
 pub mod arithmetic;
 mod error;
 mod forward;
+mod library;
 mod magnitudes;
 mod matrix;
 mod model;
@@ -87,6 +89,7 @@ mod tests;
 pub use self::arithmetic::{Multiplier, reciprocal, rescale, round_shift, square_root};
 pub use self::error::{IntegerError, Quantity};
 pub use self::forward::IntegerForward;
+pub use self::library::LibraryError;
 pub use self::magnitudes::Magnitudes;
 pub use self::matrix::IntegerMatrix;
 pub use self::model::{IntegerLayer, IntegerModel};
