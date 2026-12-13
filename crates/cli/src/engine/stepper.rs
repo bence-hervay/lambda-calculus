@@ -21,7 +21,7 @@ pub(super) fn run(
     watch: Option<Watch<'_>>,
 ) -> Result<Run, Error> {
     let mut stepper = Stepper::new(strategy);
-    let Some(Watch { every, observer }) = watch else {
+    let Some(Watch { every, observer, .. }) = watch else {
         let reduction = stepper.reduce(store, term, fuel)?;
         return Ok(Run {
             term: reduction.term(),

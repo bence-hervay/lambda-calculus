@@ -32,7 +32,7 @@ pub(super) fn reduce(
             let mut destination = Destination::open(path, streams.output)?;
             let mut trace =
                 Trace { notation, redex: notation.without_names(), writer: &mut destination };
-            let watch = Watch { every, observer: &mut trace };
+            let watch = Watch::every(every, &mut trace);
             let run = task.reduce(&mut loaded.workspace.store, loaded.term, Some(watch))?;
             destination.finish()?;
             run

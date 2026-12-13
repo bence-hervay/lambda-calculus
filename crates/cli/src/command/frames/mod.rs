@@ -128,7 +128,7 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
         frames.push(observation.term);
         Ok(())
     };
-    let watch = Watch { every: arguments.every, observer: &mut collect };
+    let watch = Watch::every(arguments.every, &mut collect);
     let run = task.reduce(store, loaded.term, Some(watch))?;
 
     // A canvas that is refused is refused before anything is created.

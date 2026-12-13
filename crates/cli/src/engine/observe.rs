@@ -4,8 +4,9 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::str::FromStr;
 
-use lambda_term::{TermId, TermStore};
+use lambda_term::{NodeLimit, TermId, TermStore};
 
+use super::Selection;
 use crate::error::Error;
 
 /// How many beta-steps lie between two looks at a reduction.
@@ -65,13 +66,50 @@ impl FromStr for Interval {
     }
 }
 
+/// What a look at a reduction is shown of the state it has reached.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Form {
+    /// The term the state stands for, read back in full: the one form
+    /// there is for the stepper and the specification, whose states are
+    /// terms.
+    Term,
+    /// The machine's shared form, built with at most this many nodes: the
+    /// state as a term that writes every thunk once, bound to a variable,
+    /// so that it beta-reduces to the term the state stands for and can be
+    /// exponentially smaller than it.
+    SharedForm(NodeLimit),
+}
+
+impl Form {
+    /// Checks that the engine of `selection` has this form.
+    ///
+    /// # Errors
+    ///
+    /// Fails, as a mistake of usage, for the shared form of an engine that
+    /// is not the machine.
+    pub fn check(self, selection: Selection) -> Result<(), Error> {
+        match (self, selection) {
+            (Self::Term, _) | (Self::SharedForm(_), Selection::Machine(_)) => Ok(()),
+            (Self::SharedForm(_), Selection::Stepper(_) | Selection::Specification) => {
+                Err(Error::usage(format!(
+                    "the shared form is a form of the machine's state, and the engine is the \
+                     {}, whose states are terms; add `--engine machine`",
+                    selection.engine()
+                )))
+            }
+        }
+    }
+}
+
 /// One look at a reduction: the term it has reached.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Observation {
     /// The beta-steps performed so far.
     pub beta_steps: u64,
     /// The term the reduction has reached: a real term in the store, which
-    /// can be printed, measured and drawn like any other.
+    /// can be printed, measured and drawn like any other. A look at the
+    /// machine's [shared form](Form::SharedForm) is shown a term that
+    /// beta-reduces to it.
     pub term: TermId,
     /// The redex whose contraction led here, a subterm of the term of the
     /// look before: known when the engine contracts one redex of the term
@@ -101,12 +139,21 @@ where
     }
 }
 
-/// An observer and how often it looks.
+/// An observer, how often it looks and what it is shown.
 pub struct Watch<'observer> {
     /// The beta-steps between two looks.
     pub every: Interval,
+    /// What a look is shown of the state the reduction has reached.
+    pub form: Form,
     /// Who looks.
     pub observer: &'observer mut dyn Observer,
+}
+
+impl<'observer> Watch<'observer> {
+    /// `observer`, shown the term after every `every` beta-steps.
+    pub fn every(every: Interval, observer: &'observer mut dyn Observer) -> Self {
+        Self { every, form: Form::Term, observer }
+    }
 }
 
 #[cfg(test)]

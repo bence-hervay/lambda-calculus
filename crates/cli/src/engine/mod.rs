@@ -33,7 +33,7 @@ use lambda_term::{TermId, TermStore};
 
 pub use self::ending::Ending;
 pub use self::metrics::{Metrics, SpecificationMetrics};
-pub use self::observe::{Interval, Observation, Observer, Watch};
+pub use self::observe::{Form, Interval, Observation, Observer, Watch};
 use crate::choice::choice;
 use crate::error::Error;
 use crate::help::{with_default, with_default_among};
@@ -313,17 +313,27 @@ impl Task {
     /// Reduces `term` until the engine has nothing left to do or the fuel
     /// is used up, showing `watch` the terms on the way.
     ///
+    /// A run watched in the machine's [shared form](Form::SharedForm)
+    /// that does not finish ends on the shared form of the state it
+    /// reached, which reduces to the term the others would end on: the
+    /// whole term is never read back.
+    ///
     /// # Errors
     ///
-    /// Fails if the observer does, and if the term is outside what the
-    /// specification is run on. A term that grows out of it is no error
-    /// but an [ending](Ending::Outgrown).
+    /// Fails if the observer does, if the term is outside what the
+    /// specification is run on, if a shared form is asked of an engine
+    /// other than the machine or takes more nodes than its limit. A term
+    /// that grows out of what the specification is run on is no error but
+    /// an [ending](Ending::Outgrown).
     pub fn reduce(
         &self,
         store: &mut TermStore,
         term: TermId,
         watch: Option<Watch<'_>>,
     ) -> Result<Run, Error> {
+        if let Some(watch) = &watch {
+            watch.form.check(self.selection)?;
+        }
         match self.selection {
             Selection::Machine(read_back) => machine::run(store, term, self.fuel, read_back, watch),
             Selection::Stepper(strategy) => stepper::run(store, term, strategy, self.fuel, watch),

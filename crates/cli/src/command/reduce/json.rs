@@ -52,7 +52,7 @@ pub(super) fn reduce(
                 json: &mut json,
                 entry_is_open: false,
             };
-            let watch = Watch { every, observer: &mut trace };
+            let watch = Watch::every(every, &mut trace);
             let run = task.reduce(&mut loaded.workspace.store, loaded.term, Some(watch))?;
             trace.close_entry()?;
             json.end_array()?;

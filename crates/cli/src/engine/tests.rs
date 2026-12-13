@@ -2,7 +2,7 @@
 //! same terms and must tell the same story.
 
 use lambda_syntax::named;
-use lambda_term::{TermId, TermStore};
+use lambda_term::{NodeLimit, TermId, TermStore};
 
 use super::*;
 use crate::status::ExitStatus;
@@ -33,7 +33,7 @@ fn watched(
         seen.push(*observation);
         Ok(())
     };
-    let watch = Watch { every: Interval::new(every).unwrap(), observer: &mut observer };
+    let watch = Watch::every(Interval::new(every).unwrap(), &mut observer);
     let run = task(selection, steps).reduce(&mut store, term, Some(watch)).unwrap();
     (store, run, seen)
 }
@@ -324,7 +324,7 @@ fn an_observer_that_fails_ends_the_run_with_its_error() {
             looks += 1;
             if looks == 3 { Err(Error::usage("enough")) } else { Ok(()) }
         };
-        let watch = Watch { every: Interval::EVERY_STEP, observer: &mut observer };
+        let watch = Watch::every(Interval::EVERY_STEP, &mut observer);
         let error = task(selection, 1_000).reduce(&mut store, term, Some(watch)).unwrap_err();
         assert_eq!(error.to_string(), "enough", "{selection}");
         assert_eq!(looks, 3, "{selection}: nothing is shown after the failure");
@@ -423,4 +423,123 @@ fn the_machine_stops_where_reading_back_runs_out_watched_or_not() {
     let run = task(stopped, 1_000).reduce(&mut store, term, None).unwrap();
     let rest = task(MACHINE, 1_000).reduce(&mut store, run.term, None).unwrap();
     assert_eq!(rest.term, full.term);
+}
+
+/// Runs the machine on `text`, looking every `every` beta-steps at its
+/// shared form built with at most `nodes` nodes.
+fn watched_shared(
+    text: &str,
+    steps: u64,
+    every: u64,
+    nodes: NodeLimit,
+) -> (TermStore, Result<Run, Error>, Vec<Observation>) {
+    let mut store = TermStore::new();
+    let term = parse(&mut store, text);
+    let mut seen = Vec::new();
+    let mut observer = |_: &TermStore, observation: &Observation| {
+        seen.push(*observation);
+        Ok(())
+    };
+    let every = Interval::new(every).unwrap();
+    let watch = Watch { every, form: Form::SharedForm(nodes), observer: &mut observer };
+    let run = task(MACHINE, steps).reduce(&mut store, term, Some(watch));
+    (store, run, seen)
+}
+
+#[test]
+fn the_machine_watched_in_its_shared_form_is_seen_at_the_same_steps_and_ends_the_same() {
+    let (mut store, run, seen) = watched_shared(TWO_TWO, 1_000, 1, NodeLimit::UNLIMITED);
+    let run = run.unwrap();
+    let (_, terms, looked) = watched(MACHINE, TWO_TWO, 1_000, 1);
+    assert_eq!(run.ending, Ending::Finished);
+    assert_eq!(run.metrics.beta_steps(), terms.metrics.beta_steps(), "the form costs no step");
+    let counts = |seen: &[Observation]| seen.iter().map(|look| look.beta_steps).collect::<Vec<_>>();
+    assert_eq!(counts(&seen), counts(&looked));
+    // The first look is the term itself and the last the normal form.
+    let four = parse(&mut store, FOUR);
+    assert_eq!(seen.first().map(|look| look.term), Some(parse(&mut store, TWO_TWO)));
+    assert_eq!(seen.last().map(|look| look.term), Some(four));
+    assert_eq!(run.term, four);
+    // Every look is a term that reduces to the same normal form: the
+    // shared form is faithful.
+    for look in seen {
+        let again = task(MACHINE, 1_000).reduce(&mut store, look.term, None).unwrap();
+        assert_eq!(again.term, four, "after {}", look.beta_steps);
+    }
+}
+
+#[test]
+fn a_shared_form_is_smaller_than_the_term_it_stands_for() {
+    // After one step the argument is shared by four occurrences: read
+    // back, it is copied four times.
+    let mut store = TermStore::new();
+    let term = parse(&mut store, "(λx. x x x x) (λa b. b (λc. c a))");
+    let mut last = |form| {
+        let mut seen = Vec::new();
+        let mut observer = |_: &TermStore, observation: &Observation| {
+            seen.push(observation.term);
+            Ok(())
+        };
+        let watch = Watch { every: Interval::EVERY_STEP, form, observer: &mut observer };
+        let run = task(MACHINE, 1).reduce(&mut store, term, Some(watch)).unwrap();
+        assert_eq!(run.ending, Ending::OutOfFuel);
+        assert_eq!(seen.last(), Some(&run.term));
+        run.term
+    };
+    let shared = last(Form::SharedForm(NodeLimit::UNLIMITED));
+    let read_back = last(Form::Term);
+    let tree = |term| lambda_term::analysis::measure(&store, term).tree_nodes;
+    assert_eq!(tree(read_back), 35, "four copies of eight nodes, applied");
+    assert!(tree(shared) < tree(read_back), "{}", tree(shared));
+    // Both stand for the same term.
+    let normal = |store: &mut TermStore, term| {
+        let run = task(MACHINE, 1_000).reduce(store, term, None).unwrap();
+        assert_eq!(run.ending, Ending::Finished);
+        run.term
+    };
+    assert_eq!(normal(&mut store, shared), normal(&mut store, read_back));
+}
+
+#[test]
+fn a_shared_form_over_its_limit_ends_the_run_with_the_machines_error() {
+    let (_, run, seen) = watched_shared(OMEGA, 10, 1, NodeLimit::nodes(0));
+    let error = run.unwrap_err();
+    assert_eq!(error.status(), ExitStatus::Refused, "{error}");
+    assert!(error.to_string().contains("more than the limit of 0"), "{error}");
+    assert_eq!(seen.len(), 1, "the start is shown, and no look after it");
+}
+
+#[test]
+fn only_the_machine_has_a_shared_form() {
+    for selection in Selection::all(ReadBackLimit::DEFAULT) {
+        let form = Form::SharedForm(NodeLimit::UNLIMITED);
+        assert_eq!(
+            form.check(selection).is_ok(),
+            selection.engine() == Engine::Machine,
+            "{selection}"
+        );
+        assert!(Form::Term.check(selection).is_ok());
+        if selection.engine() == Engine::Machine {
+            continue;
+        }
+        let mut store = TermStore::new();
+        let term = parse(&mut store, OMEGA);
+        let mut looks = 0;
+        let mut observer = |_: &TermStore, _: &Observation| {
+            looks += 1;
+            Ok(())
+        };
+        let watch = Watch { every: Interval::EVERY_STEP, form, observer: &mut observer };
+        let error = task(selection, 10).reduce(&mut store, term, Some(watch)).unwrap_err();
+        assert_eq!(error.status(), ExitStatus::Usage);
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "the shared form is a form of the machine's state, and the engine is the {}, \
+                 whose states are terms; add `--engine machine`",
+                selection.engine()
+            )
+        );
+        assert_eq!(looks, 0, "{selection}: refused before anything is shown");
+    }
 }
