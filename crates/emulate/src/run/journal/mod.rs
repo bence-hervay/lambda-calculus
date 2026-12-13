@@ -31,11 +31,15 @@
 //! [`HeldTable`]), whatever stage the run computed it at, and reduces it:
 //! to its normal form, checked against the recorded result, or to any
 //! beta-step, where the machine's shared form is read off within a limit
-//! on nodes.
+//! on nodes. It also writes the whole run as one term, the
+//! [chain](Unpacker::chain) of the applications the run made bound one
+//! after another, and that term [at any beta-step](Unpacker::chain_at) of
+//! the run's own strategy.
 //! A journal grows with the number of applications and the values they
 //! pass, never with the size of the terms: weights are named, and a
 //! component's term is never copied in.
 
+mod chain;
 mod entry;
 mod held;
 mod record;
@@ -55,6 +59,7 @@ use lambda_library::evaluation::{
 use lambda_syntax::blc::{BitLimit, EncodingTooLong};
 use lambda_term::{Digester, TermStore};
 
+pub use self::chain::Chain;
 pub use self::entry::{Argument, Arguments, ComponentId, Cost, Entry, EntryIndex, KeptId, NameId};
 pub use self::held::{HeldError, HeldTable};
 use self::record::Recorder;

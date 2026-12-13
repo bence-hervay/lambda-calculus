@@ -15,6 +15,7 @@ use lambda_term::{Importer, NodeLimit, StoreId, TermDigest, TermId, TermStore, t
 use super::Journal;
 use super::entry::{Argument, Cost, EntryIndex};
 use super::held::{HeldError, HeldTable};
+use super::value::ValueId;
 
 /// The constructors of the library's lists, the empty list and a cell:
 /// what a kept list is rebuilt with from the terms of its entries.
@@ -58,6 +59,19 @@ pub enum UnpackError {
         /// The entry.
         entry: EntryIndex,
     },
+    /// The term of the whole run takes more nodes than the limit.
+    ChainTooLarge {
+        /// At least how many nodes it takes.
+        nodes: u64,
+        /// The limit.
+        limit: NodeLimit,
+    },
+    /// What reducing a binding before the beta-step asked for costs alone
+    /// is not known: it has not been reduced alone, by the run or since.
+    CostUnknown {
+        /// The entry.
+        entry: EntryIndex,
+    },
 }
 
 impl fmt::Display for UnpackError {
@@ -83,6 +97,16 @@ impl fmt::Display for UnpackError {
             Self::Differs { entry } => write!(
                 formatter,
                 "entry {} reduces to something other than its recorded result",
+                entry.index()
+            ),
+            Self::ChainTooLarge { nodes, limit } => write!(
+                formatter,
+                "the term of the run takes at least {nodes} nodes, more than the {} allowed",
+                limit.get()
+            ),
+            Self::CostUnknown { entry } => write!(
+                formatter,
+                "what entry {} costs alone is not known: check it first",
                 entry.index()
             ),
         }
@@ -151,7 +175,7 @@ struct Paused {
 /// pauses of the entry last asked for at a beta-step, so that asking for
 /// later and later beta-steps of it goes on where it stopped.
 pub struct Unpacker {
-    normalizer: Normalizer,
+    pub(super) normalizer: Normalizer,
     importer: Importer,
     paused: Option<Paused>,
 }
@@ -188,6 +212,19 @@ impl Unpacker {
         entry: EntryIndex,
         store: &mut TermStore,
     ) -> Result<TermId, UnpackError> {
+        self.build(sources, entry, store, &mut |_, _| None)
+    }
+
+    /// [`unpack`](Self::unpack), a value that `substitute` gives a term for
+    /// written as that term: the variable of the binding that made it, in
+    /// the term of a whole run.
+    pub(super) fn build(
+        &mut self,
+        sources: Sources<'_, '_>,
+        entry: EntryIndex,
+        store: &mut TermStore,
+        substitute: &mut dyn FnMut(ValueId, &mut TermStore) -> Option<TermId>,
+    ) -> Result<TermId, UnpackError> {
         let Sources { journal, library, held } = sources;
         let recorded = journal.entry(entry);
         let identity = journal.component(recorded.component);
@@ -201,13 +238,15 @@ impl Unpacker {
         let mut arguments = Vec::with_capacity(recorded.arguments.count as usize);
         for argument in journal.arguments(recorded) {
             let term = match *argument {
-                Argument::Value(value) => journal.value(value).term(store),
+                Argument::Value(value) => {
+                    substitute(value, store).unwrap_or_else(|| journal.value(value).term(store))
+                }
                 Argument::Result(earlier) => {
                     let value = journal
                         .entry(earlier)
                         .result
                         .ok_or(UnpackError::NoResult { entry: earlier })?;
-                    journal.value(value).term(store)
+                    substitute(value, store).unwrap_or_else(|| journal.value(value).term(store))
                 }
                 Argument::Constant(name) | Argument::Built(name) => {
                     held.term(journal.name(name), store)?

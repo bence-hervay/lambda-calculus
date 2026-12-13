@@ -461,3 +461,73 @@ fn an_entry_that_cannot_be_rebuilt_says_why() {
     let error = HeldError::Unknown { name: nothing.clone() };
     assert_eq!(held.row_term(&nothing, 0, &mut store), Err(error));
 }
+
+#[test]
+fn the_run_as_one_term_reduces_to_the_results_of_all_its_applications() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let mut journal = journal_of(&mut library, &weights, native, &[3, 1]);
+    let held = HeldTable::llama(&weights);
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    // The costs alone of the applications the run computed natively.
+    let mut total = 0;
+    for index in 0..journal.len() {
+        let entry = EntryIndex::new(index);
+        if journal.entry(entry).parent.is_none() {
+            let checked = unpacker.check(&mut journal, &library, &held, entry, Fuel::UNLIMITED);
+            let Ok(Checked::Agrees(cost)) = checked else { panic!("{checked:?}") };
+            total += cost.beta_steps;
+        }
+    }
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let mut chain = unpacker.chain(sources, NodeLimit::UNLIMITED).expect("built");
+    assert_eq!(chain.finished, 0);
+    assert_eq!(
+        chain.bindings.len(),
+        journal.entries().iter().filter(|e| e.parent.is_none()).count()
+    );
+    let mut normalizer = lambda_reduce::Normalizer::new(lambda_reduce::MachineOptions::DEFAULT);
+    let mut reduce = |chain: &mut Chain| {
+        let reduction = normalizer
+            .normalize(
+                &mut chain.store,
+                chain.term,
+                Fuel::UNLIMITED,
+                lambda_reduce::ReadBackLimit::UNLIMITED,
+            )
+            .expect("reduces");
+        let lambda_reduce::Outcome::Finished(normal) = reduction.outcome else {
+            panic!("finished")
+        };
+        assert_eq!(normal, Unpacker::chain_result(&journal, &mut chain.store));
+        reduction.metrics.beta_steps
+    };
+    // Whole, it shares work between bindings, and costs no more.
+    assert!(reduce(&mut chain) <= total);
+    // Part of the way, the bindings before are results, and the rest
+    // still reduces to them.
+    let mut middle = unpacker.chain_at(sources, NodeLimit::UNLIMITED, total / 2).expect("built");
+    assert!(0 < middle.finished && middle.finished < middle.bindings.len());
+    reduce(&mut middle);
+    let mut end = unpacker.chain_at(sources, NodeLimit::UNLIMITED, total).expect("built");
+    assert_eq!(end.finished, end.bindings.len());
+    assert_eq!(end.term, Unpacker::chain_result(&journal, &mut end.store));
+    // Too few nodes for it: refused before anything is built.
+    let refused = unpacker.chain(sources, NodeLimit::nodes(10));
+    assert!(matches!(refused, Err(UnpackError::ChainTooLarge { .. })), "{refused:?}");
+}
+
+#[test]
+fn the_run_at_a_beta_step_needs_the_costs_of_the_bindings_before_it() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let journal = journal_of(&mut library, &weights, native, &[3]);
+    let held = HeldTable::llama(&weights);
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let unknown = unpacker.chain_at(sources, NodeLimit::UNLIMITED, 1);
+    assert_eq!(
+        unknown.map(|chain| chain.finished),
+        Err(UnpackError::CostUnknown { entry: EntryIndex::new(0) })
+    );
+}
