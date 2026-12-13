@@ -15,6 +15,7 @@
 
 use lambda_term::{Node, TermId, TermStore};
 
+use super::free::FreeLists;
 use super::profile::Profiles;
 use super::sharing::Sharing;
 use super::summary::{Summaries, Summary, VARIABLE_STEM};
@@ -43,6 +44,8 @@ struct Cell {
 pub(super) struct Walk<'walk, 'sums> {
     pub(super) store: &'walk TermStore,
     pub(super) summaries: &'walk Summaries,
+    /// The free lists of the subterms drawn whole.
+    pub(super) lists: &'walk mut FreeLists,
     pub(super) sharing: &'walk Sharing,
     pub(super) profiles: &'walk mut Profiles,
     pub(super) accumulator: &'walk mut Accumulator<'sums>,
@@ -99,7 +102,7 @@ impl Walk<'_, '_> {
         // above the picture, is empty.
         let (top, skipped) = if part.depth == 0 { (0, 1) } else { (2 * part.depth - 1, 0) };
         if rows <= skipped {
-            self.stems_above(part, summary, cell);
+            self.stems_above(part, cell);
             return true;
         }
         let bottom = top + rows - skipped - 1;
@@ -108,13 +111,13 @@ impl Walk<'_, '_> {
         if first >= down.pixels() {
             // Below the frame or the band: only stems that leave it can be
             // seen.
-            self.stems_above(part, summary, cell);
+            self.stems_above(part, cell);
             return true;
         }
         let across = self.accumulator.across();
         let column = cell.column;
         if first == last {
-            self.stems_above(part, summary, cell);
+            self.stems_above(part, cell);
             let cells = across.numerator().wrapping_mul(down.numerator());
             self.accumulator.pixel(first, column, summary.lit.wrapping_mul(cells));
             return true;
@@ -122,8 +125,14 @@ impl Walk<'_, '_> {
         if !self.sharing.is_shared(part.term) && !self.profiles.contains(part.term) {
             return false;
         }
-        self.profiles.ensure(self.store, self.summaries, self.sharing, part.term, &mut self.steps);
-        self.stems_above(part, summary, cell);
+        self.profiles.ensure(
+            self.store,
+            (self.summaries, &mut *self.lists),
+            self.sharing,
+            part.term,
+            &mut self.steps,
+        );
+        self.stems_above(part, cell);
         let row_of = |pixel: u64| pixel - top + skipped;
         let last = last.min(down.pixels() - 1);
         for output in first..=last {
@@ -152,12 +161,12 @@ impl Walk<'_, '_> {
     /// the picture between it and each binder, where the lines of the
     /// binders in between own the even ones, and up both rows where those
     /// binders are invisible.
-    fn stems_above(&mut self, part: Pending, summary: Summary, cell: Cell) {
+    fn stems_above(&mut self, part: Pending, cell: Cell) {
         let across_cells = self.accumulator.across().numerator();
         let lines_from = 2 * self.free_depth;
-        let lists = self.summaries.lists();
+        let list = self.lists.list(self.store, part.term);
         let Cell { band, column } = cell;
-        for (index, count) in lists.iter(summary.free_list) {
+        for (index, count) in list.iter() {
             let index = u64::from(index.get());
             if index == 0 {
                 // Bound just above the part: the stem starts in its box.

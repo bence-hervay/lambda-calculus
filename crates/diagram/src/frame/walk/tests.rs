@@ -9,6 +9,7 @@ use lambda_term::testing::{church_numeral, doubled_term, tower, trees};
 use lambda_term::{Index, TermId, TermStore, TermTree};
 use proptest::prelude::*;
 
+use super::free::FreeLists;
 use super::summary::Summaries;
 use crate::bitmap::PixelLimit;
 use crate::diagram::Style;
@@ -133,7 +134,8 @@ proptest! {
         let mut free = free_occurrences(&tree);
         free.sort_unstable();
         let mut listed = Vec::new();
-        for (index, count) in summaries.lists().iter(summary.free_list) {
+        let mut lists = FreeLists::new();
+        for (index, count) in lists.list(&store, term).iter() {
             listed.extend(std::iter::repeat_n(index.get(), usize::try_from(count).unwrap()));
         }
         prop_assert_eq!(summary.free, free.len() as u64);

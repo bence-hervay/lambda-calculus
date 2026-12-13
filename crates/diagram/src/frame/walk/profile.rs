@@ -28,6 +28,7 @@
 
 use lambda_term::{Node, StoreId, TermId, TermStore, TermTable};
 
+use super::free::FreeLists;
 use super::sharing::Sharing;
 use super::summary::Summaries;
 use crate::diagram::Style;
@@ -132,7 +133,7 @@ impl Profiles {
     pub(super) fn ensure(
         &mut self,
         store: &TermStore,
-        summaries: &Summaries,
+        (summaries, lists): (&Summaries, &mut FreeLists),
         sharing: &Sharing,
         term: TermId,
         steps: &mut u64,
@@ -150,9 +151,9 @@ impl Profiles {
                 continue;
             }
             let before = self.wanted.len();
-            self.pass(store, summaries, sharing, subterm, Pass::Scan, steps);
+            self.pass(store, (summaries, &mut *lists), sharing, subterm, Pass::Scan, steps);
             if self.wanted.len() == before {
-                self.pass(store, summaries, sharing, subterm, Pass::Draw, steps);
+                self.pass(store, (summaries, &mut *lists), sharing, subterm, Pass::Draw, steps);
                 self.wanted.pop();
             }
         }
@@ -163,7 +164,7 @@ impl Profiles {
     fn pass(
         &mut self,
         store: &TermStore,
-        summaries: &Summaries,
+        (summaries, lists): (&Summaries, &mut FreeLists),
         sharing: &Sharing,
         subterm: TermId,
         pass: Pass,
@@ -192,7 +193,7 @@ impl Profiles {
             if term != subterm {
                 if self.starts.contains(term) {
                     if pass == Pass::Draw {
-                        self.add_profile(summaries, term, band, style, steps);
+                        self.add_profile(store, (summaries, &mut *lists), term, band, steps);
                     }
                     continue;
                 }
@@ -294,14 +295,13 @@ impl Profiles {
     /// their binders or the top of the subterm.
     fn add_profile(
         &mut self,
-        summaries: &Summaries,
+        store: &TermStore,
+        (summaries, lists): (&Summaries, &mut FreeLists),
         term: TermId,
         band: u64,
-        style: Style,
         steps: &mut u64,
     ) {
-        let summary = summaries.get(term);
-        let rows = summary.rows(style);
+        let rows = summaries.get(term).rows(summaries.style());
         let start = self.starts[term];
         let top = usize_of(2 * band);
         for row in 0..usize_of(rows) {
@@ -313,7 +313,7 @@ impl Profiles {
         if band == 0 {
             return;
         }
-        for (index, count) in summaries.lists().iter(summary.free_list) {
+        for (index, count) in lists.list(store, term).iter() {
             let index = u64::from(index.get());
             if index == 0 {
                 // Bound just above the part: its stems start in the part.

@@ -49,6 +49,7 @@ mod tests;
 use lambda_term::{TermId, TermStore};
 
 use self::descent::{Pending, Walk};
+use self::free::FreeLists;
 use self::profile::Profiles;
 use self::sharing::Sharing;
 use self::summary::Summaries;
@@ -60,6 +61,8 @@ use crate::geometry::PictureSize;
 #[derive(Clone, Debug)]
 pub(crate) struct Walker {
     summaries: Summaries,
+    /// The free lists of the subterms drawn whole, for one frame.
+    lists: FreeLists,
     sharing: Sharing,
     profiles: Profiles,
     pending: Vec<Pending>,
@@ -72,7 +75,11 @@ pub(crate) struct Walker {
 pub struct FrameMemory {
     /// The distinct subterms summarised.
     pub subterms: u64,
-    /// The entries of their lists of free occurrences, over all of them.
+    /// The most entries of lists of free occurrences held at once: those
+    /// of the subterms drawn whole in a frame, and those a measure worked
+    /// out and had not dropped yet. Neither is kept for long, since kept
+    /// they would take the square of the binders in a term with many
+    /// bindings.
     pub free_entries: u64,
     /// The rows of all profiles, eight bytes each.
     pub profile_rows: u64,
@@ -86,6 +93,7 @@ impl Walker {
     pub(crate) const fn new(style: Style) -> Self {
         Self {
             summaries: Summaries::new(style),
+            lists: FreeLists::new(),
             sharing: Sharing::new(),
             profiles: Profiles::new(),
             pending: Vec::new(),
@@ -95,6 +103,7 @@ impl Walker {
     /// Forgets everything and keeps the memory.
     pub(crate) fn clear(&mut self) {
         self.summaries.clear();
+        self.lists.clear();
         self.sharing.clear();
         self.profiles.clear();
     }
@@ -102,12 +111,13 @@ impl Walker {
     /// What the walker keeps.
     pub(crate) fn memory(&self) -> FrameMemory {
         let bytes = self.summaries.bytes()
+            + self.lists.bytes()
             + self.sharing.bytes()
             + self.profiles.bytes()
             + self.pending.capacity() * size_of::<Pending>();
         FrameMemory {
             subterms: self.summaries.len() as u64,
-            free_entries: self.summaries.lists().entries() as u64,
+            free_entries: self.summaries.lists().peak().max(self.lists.peak()),
             profile_rows: self.profiles.rows() as u64,
             bytes: bytes as u64,
         }
@@ -146,6 +156,7 @@ impl Walker {
         let mut walk = Walk {
             store,
             summaries: &self.summaries,
+            lists: &mut self.lists,
             sharing: &self.sharing,
             profiles: &mut self.profiles,
             accumulator,
@@ -153,6 +164,9 @@ impl Walker {
             steps: 0,
         };
         walk.run(term, &mut self.pending);
-        walk.steps
+        let steps = walk.steps;
+        // Nor are they the next frame's: they go, and only the memory stays.
+        self.lists.clear();
+        steps
     }
 }

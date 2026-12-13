@@ -3,9 +3,10 @@
 //!
 //! A subterm's picture is the same wherever the subterm is drawn, except
 //! for the stems of its free variables above it, so its width, how far
-//! down it reaches, how many of its pixels are lit and which free
-//! variables leave it at the top are worked out once per distinct
-//! subterm, bottom-up: one step for every node of the term as a graph.
+//! down it reaches, how many of its pixels are lit and how many stems
+//! leave it at the top are worked out once per distinct subterm,
+//! bottom-up: one step for every node of the term as a graph. Which
+//! binders those stems go to is not kept: see [`free`](super::free).
 //!
 //! The *box* of a subterm at depth `d` whose picture reaches `h` bands
 //! below its own is the rows from `2d − 1`, the upper row of its band, to
@@ -30,7 +31,7 @@
 use lambda_term::traversal::{Folded, tabulate};
 use lambda_term::{Node, StoreId, TermId, TermStore, TermTable};
 
-use super::free::{FreeList, FreeLists};
+use super::free::FreeLists;
 use crate::diagram::Style;
 
 /// The pixels from the left edge of a variable to the left edge of the next.
@@ -51,8 +52,6 @@ pub(super) struct Summary {
     pub(super) free: u64,
     /// How many bands below its own the picture reaches. Saturating.
     pub(super) height: u32,
-    /// The free occurrences by index.
-    pub(super) free_list: FreeList,
 }
 
 impl Summary {
@@ -106,7 +105,10 @@ pub(super) struct Summaries {
     summaries: TermTable<Summary>,
     /// The stems of every subterm, in the alternative style only.
     stems: TermTable<Stems>,
+    /// What finds the occurrences each new abstraction binds.
     lists: FreeLists,
+    /// Those occurrences, for the abstractions of the measure under way.
+    binds: TermTable<u64>,
     /// The store the summaries are about.
     store: Option<StoreId>,
 }
@@ -119,6 +121,7 @@ impl Summaries {
             summaries: TermTable::new(),
             stems: TermTable::new(),
             lists: FreeLists::new(),
+            binds: TermTable::new(),
             store: None,
         }
     }
@@ -134,15 +137,18 @@ impl Summaries {
     }
 
     /// The bytes the summaries take: the records, the indices that find
-    /// them and the free lists.
+    /// them, and the scratch space of the free lists.
     pub(super) fn bytes(&self) -> usize {
-        let records =
-            self.summaries.len() * size_of::<Summary>() + self.stems.len() * size_of::<Stems>();
-        let indices = (self.summaries.index_cells() + self.stems.index_cells()) * 4;
+        let records = self.summaries.len() * size_of::<Summary>()
+            + self.stems.len() * size_of::<Stems>()
+            + self.binds.len() * size_of::<u64>();
+        let indices =
+            (self.summaries.index_cells() + self.stems.index_cells() + self.binds.index_cells())
+                * 4;
         records + indices + self.lists.bytes()
     }
 
-    /// The free lists of the summaries.
+    /// The free lists worked out to measure.
     pub(super) const fn lists(&self) -> &FreeLists {
         &self.lists
     }
@@ -152,6 +158,7 @@ impl Summaries {
         self.summaries.clear();
         self.stems.clear();
         self.lists.clear();
+        self.binds.clear();
     }
 
     /// Summarises `term` and every subterm of it not summarised yet,
@@ -166,13 +173,23 @@ impl Summaries {
             self.clear();
             self.store = Some(store.identity());
         }
-        let Self { style, summaries, stems, lists, .. } = self;
+        let Self { style, summaries, stems, lists, binds, .. } = self;
         let style = *style;
         stems.attach(store);
+        // What each new abstraction binds, from free lists that are not
+        // kept.
+        binds.attach(store);
+        binds.clear();
+        let new = |term: TermId| !summaries.contains(term);
+        lists.bound(store, term, new, |abstraction, count| {
+            if !summaries.contains(abstraction) {
+                binds.insert(abstraction, count);
+            }
+        });
         tabulate(store, term, summaries, |term, folded| {
             *measured += 1;
             match folded {
-                Folded::Var(index) => {
+                Folded::Var(_) => {
                     if style == Style::Alternative {
                         stems.insert(term, Stems::VARIABLE);
                     }
@@ -186,7 +203,6 @@ impl Summaries {
                         },
                         free: 1,
                         height: 0,
-                        free_list: lists.variable(index),
                     }
                 }
                 Folded::Abs(body) => {
@@ -194,7 +210,7 @@ impl Summaries {
                         let Node::Abs(inner) = store.node(term) else { unreachable!() };
                         stems.insert(term, stems_of(stems, inner));
                     }
-                    let (free_list, bound) = lists.abstraction(body.free_list);
+                    let bound = *binds.get(term).expect("every new abstraction is counted");
                     let free = body.free.wrapping_sub(bound);
                     // The upper row of its band holds the stems of its free
                     // variables, the lower one its line.
@@ -204,7 +220,6 @@ impl Summaries {
                         lit: body.lit.wrapping_add(free).wrapping_add(line),
                         free,
                         height: body.height.saturating_add(1),
-                        free_list,
                     }
                 }
                 Folded::App(function, argument) => {
@@ -250,7 +265,6 @@ impl Summaries {
                             .wrapping_add(link),
                         free: function.free.wrapping_add(argument.free),
                         height: link_band.saturating_add(1),
-                        free_list: lists.application(function.free_list, argument.free_list),
                     }
                 }
             }
