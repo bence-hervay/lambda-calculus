@@ -8,8 +8,9 @@ use lambda_term::TermId;
 
 use super::entering::{Entered, Entering};
 use super::held::{Held, HeldTerm, Kept};
+use super::lifetime::Holding;
 use super::prepared::{Preparation, PreparedValue};
-use super::shared::{Origin, SharedValue};
+use super::shared::SharedValue;
 use crate::encoding::Encoding;
 use crate::encoding::list::write_list_of_terms;
 use crate::library::Library;
@@ -98,8 +99,7 @@ impl<M: Encoding> Argument for M {
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
-        let term = M::encode(passed, entering.store()).term();
-        entering.transient(term)
+        entering.fresh(|store| M::encode(passed, store).term())
     }
 
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
@@ -122,8 +122,7 @@ impl<M: Encoding> Argument for Owned<M> {
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
-        let term = M::encode(passed, entering.store()).term();
-        entering.transient(term)
+        entering.fresh(|store| M::encode(passed, store).term())
     }
 
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
@@ -147,7 +146,13 @@ impl<M: Encoding> Argument for Constant<M> {
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
-        entering.held(passed.cell(), true, |store| passed.term::<M>(store))
+        let holding = Holding::of(passed.lifetime());
+        match holding {
+            Holding::Application => entering.fresh(|store| M::encode(passed.value(), store).term()),
+            Holding::Session | Holding::Step => {
+                entering.held(passed.cell(), holding, |store| passed.term::<M>(store))
+            }
+        }
     }
 
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
@@ -173,8 +178,10 @@ impl<M: Encoding> Argument for Log<M> {
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
-        let term = Self::encode(passed, entering.library);
-        entering.transient(term)
+        entering.fresh_in_library(|store| {
+            let entries = passed.entry_terms::<M>(store);
+            write_list_of_terms(&entries, store)
+        })
     }
 
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
@@ -208,8 +215,10 @@ impl<M: Encoding> Argument for Shared<M> {
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
-        let for_the_session = held_for_the_session(passed.origin());
-        entering.held(passed.cell(), for_the_session, |store| passed.term::<M>(store))
+        match passed.holding() {
+            Holding::Application => entering.fresh(|store| M::encode(passed.value(), store).term()),
+            holding => entering.held(passed.cell(), holding, |store| passed.term::<M>(store)),
+        }
     }
 
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
@@ -233,7 +242,7 @@ impl<V: 'static, T: TermType + 'static> Argument for Built<V, T> {
         passed: &Self::Passed<'_>,
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
-        entering.held(passed.held().cell(), true, |store| passed.term(store).term())
+        entering.held(passed.held().cell(), Holding::Session, |store| passed.term(store).term())
     }
 
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
@@ -268,8 +277,7 @@ impl<P: Preparation> Argument for PreparedBy<P> {
         entering: &mut Entering<'_>,
     ) -> Result<Entered, SessionError> {
         let value = passed.shared();
-        let for_the_session = held_for_the_session(value.origin());
-        entering.prepared(P::NAME, passed.cell(), value.cell(), for_the_session, |store| {
+        entering.prepared(P::NAME, passed.cell(), value.cell(), value.holding(), |store| {
             value.term::<P::Input>(store)
         })
     }
@@ -309,16 +317,6 @@ pub trait Arguments: 'static {
 
     /// Shows every argument to `visitor`, in order.
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor);
-}
-
-/// Whether a shared value from `origin` is held for the session: a row of
-/// a held constant or an entry of a kept list is; a value a native
-/// definition passes is held to the end of the step.
-const fn held_for_the_session(origin: Origin<'_>) -> bool {
-    match origin {
-        Origin::Row { .. } | Origin::Entry { .. } => true,
-        Origin::Value => false,
-    }
 }
 
 /// [`Arguments`] for a tuple of the given argument types and fields.

@@ -9,7 +9,7 @@ use lambda_reduce::{
     RootId, Session, SessionError, SessionOptions, SessionSize,
 };
 use lambda_term::option::named_option;
-use lambda_term::{TermId, term_digest};
+use lambda_term::{TermId, TermStore, term_digest};
 
 use super::argument::Arguments;
 use super::component::{Component, ComponentIdentity, Output, Passed};
@@ -190,9 +190,14 @@ impl std::error::Error for StagedError {}
 /// and the program are made again from what is live by a compaction, when
 /// a run starts, by [`CompactionPolicy::DEFAULT`] unless
 /// [`compacting`](Self::compacting) chose another; so a long run holds a
-/// session bounded by what one step reaches. The library's store, which
-/// values are encoded in and normal forms read back into, is not
-/// compacted.
+/// session bounded by what one step reaches. What is entered for one
+/// application or one step alone (values, a row of a constant held for
+/// each application, a whole such constant) is built in a scratch store,
+/// and normal forms are read back into it, which the evaluator drops after
+/// every application; so the library's store, which nothing compacts,
+/// grows only with what is held for the session: the constants of
+/// [`Lifetime::Session`](super::Lifetime::Session), their rows and the
+/// entries of kept lists.
 ///
 /// A run that stops at its fuel or at a limit of the machine is
 /// abandoned: the session goes on with every root it holds, and a
@@ -207,6 +212,10 @@ pub struct Staged<'l, P, O = ()> {
     step: u64,
     /// Roots held to the end of the step.
     stepped: Vec<RootId>,
+    /// What is entered for one application or one step is built in it,
+    /// and normal forms are read back into it; it is replaced after every
+    /// application.
+    scratch: TermStore,
     components: HashMap<&'static str, Known>,
     /// The root of every definition entered in the session, by name: the
     /// components', and those their arguments apply.
@@ -240,6 +249,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             session: Session::new(SessionOptions::DEFAULT),
             step: 0,
             stepped: Vec::new(),
+            scratch: TermStore::new(),
             components: HashMap::new(),
             definitions: HashMap::new(),
             descents: Descents::NONE,
@@ -322,6 +332,19 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         let component = known.identity;
         let mut transient = Vec::new();
         let reduced = self.reduce_entered::<C>(known, arguments, &mut transient);
+        let result = self.conclude::<C>(component, reduced, transient);
+        self.scratch = TermStore::new();
+        result
+    }
+
+    /// The output of an application whose reduction in the session ended
+    /// as `reduced`, after letting go of the roots it made, `transient`.
+    fn conclude<C: Component>(
+        &mut self,
+        component: ComponentIdentity,
+        reduced: Result<(TermId, MachineMetrics, Passings), Ending>,
+        transient: Vec<RootId>,
+    ) -> Result<(Output<C>, MachineMetrics, Passings), StagedError> {
         match reduced {
             Err(Ending::Stopped(error)) => {
                 // The run is dropped and its root, still a root, released
@@ -343,7 +366,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             }
             Ok((normal, metrics, passings)) => {
                 self.release(transient);
-                let output = C::Result::decode(self.library.store(), normal)
+                let output = C::Result::decode(&self.scratch, normal)
                     .map_err(|error| StagedError::Decode { component, error: Box::new(error) })?;
                 Ok((output, metrics, passings))
             }
@@ -366,6 +389,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         }
         let mut entering = Entering {
             library: &mut *self.library,
+            scratch: &mut self.scratch,
             session: &mut self.session,
             definitions: &self.definitions,
             step: self.step,
@@ -395,7 +419,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         }
         let normal = self
             .session
-            .read(applied, self.library.store_mut())
+            .read(applied, &mut self.scratch)
             .unwrap_or_else(|error| broken(&error))
             .unwrap_or_else(|| unreachable!("a root normalised has its normal form"));
         Ok((normal, reduction.metrics, Passings::new(&passings)))

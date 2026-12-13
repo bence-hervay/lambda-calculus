@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 
 use lambda_term::{StoreId, TermId, TermStore};
 
+use super::lifetime::{Holding, Lifetime};
 use super::shared::{Origin, SharedValue, TermCell};
 use crate::encoding::Encoding;
 use crate::typed::{TermType, Typed};
@@ -40,26 +41,41 @@ impl fmt::Display for HeldName {
 /// its term is built once: the first time an application needs it, in the
 /// store of that application, and found again by every later one there.
 /// If its value is made of [`Rows`], each row is passed with a term of its
-/// own ([`row`](Self::row)), the subterm of the constant's term.
+/// own ([`row`](Self::row)), the subterm of the constant's term. Its
+/// [`Lifetime`] says how long a staged evaluator keeps it entered: for
+/// the session, unless it was made for each application alone.
 #[derive(Clone)]
 pub struct Held<T> {
     name: HeldName,
     value: T,
+    lifetime: Lifetime,
     term: TermCell,
     rows: OnceLock<Box<[TermCell]>>,
 }
 
 impl<T> Held<T> {
-    /// `value`, held under `name`.
+    /// `value`, held under `name` for a staged evaluator's session.
     #[must_use]
     pub const fn new(name: HeldName, value: T) -> Self {
-        Self { name, value, term: TermCell::new(), rows: OnceLock::new() }
+        Self::with_lifetime(name, value, Lifetime::Session)
+    }
+
+    /// `value`, held under `name` for `lifetime`.
+    #[must_use]
+    pub const fn with_lifetime(name: HeldName, value: T, lifetime: Lifetime) -> Self {
+        Self { name, value, lifetime, term: TermCell::new(), rows: OnceLock::new() }
     }
 
     /// The name.
     #[must_use]
     pub const fn name(&self) -> &HeldName {
         &self.name
+    }
+
+    /// How long a staged evaluator keeps it entered.
+    #[must_use]
+    pub const fn lifetime(&self) -> Lifetime {
+        self.lifetime
     }
 
     /// The value.
@@ -92,7 +108,8 @@ impl<T: Rows> Held<T> {
     /// encoding, as a list of rows does, the very subterm of the
     /// constant's term, so that a reduction given the row shares it with
     /// one given the whole. A journal names it by the constant's name and
-    /// the row.
+    /// the row. It is kept entered as long as the constant's
+    /// [`lifetime`](Self::lifetime) says.
     ///
     /// # Panics
     ///
@@ -101,12 +118,13 @@ impl<T: Rows> Held<T> {
     pub fn row(&self, row: usize) -> SharedValue<'_, T::Row> {
         let rows = self.value.rows();
         let cells = self.rows.get_or_init(|| rows.iter().map(|_| TermCell::new()).collect());
-        SharedValue::with_origin(&rows[row], &cells[row], Origin::Row { of: &self.name, row })
+        let origin = Origin::Row { of: &self.name, row };
+        SharedValue::with_origin(&rows[row], &cells[row], origin, Holding::of(self.lifetime))
     }
 }
 
 /// Two constants are equal if their names and values are: what is built of
-/// them is not part of them.
+/// them, and how long it is kept, is not part of them.
 impl<T: PartialEq> PartialEq for Held<T> {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name && self.value == other.value
@@ -119,6 +137,7 @@ impl<T: fmt::Debug> fmt::Debug for Held<T> {
             .debug_struct("Held")
             .field("name", &self.name)
             .field("value", &self.value)
+            .field("lifetime", &self.lifetime)
             .finish_non_exhaustive()
     }
 }
@@ -201,7 +220,7 @@ impl<T> Kept<T> {
     #[must_use]
     pub fn entry(&self, entry: usize) -> SharedValue<'_, T> {
         let origin = Origin::Entry { of: &self.name, entry };
-        SharedValue::with_origin(&self.entries[entry], &self.cells[entry], origin)
+        SharedValue::with_origin(&self.entries[entry], &self.cells[entry], origin, Holding::Session)
     }
 
     /// Adds `entry` at the end.

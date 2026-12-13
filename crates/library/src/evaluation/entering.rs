@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use lambda_reduce::{RootId, Session, SessionError};
 use lambda_term::{TermId, TermStore};
 
+use super::lifetime::Holding;
 use super::shared::{Keeping, TermCell};
 use crate::library::Library;
 
@@ -84,12 +85,15 @@ pub struct Entered {
     pub passing: Passing,
 }
 
-/// What entering the arguments of one application needs: the library
-/// whose store their terms are built in, the session, the roots of the
-/// definitions they apply, and the roots to release after the application
-/// and at the end of the step.
+/// What entering the arguments of one application needs: the library,
+/// in whose store what is held for the session is built; a scratch store,
+/// in which what is entered for this application or for this step alone
+/// is built and which is dropped after the application; the session; the
+/// roots of the definitions the arguments apply; and the roots to release
+/// after the application and at the end of the step.
 pub struct Entering<'a> {
     pub(crate) library: &'a mut Library,
+    pub(crate) scratch: &'a mut TermStore,
     pub(crate) session: &'a mut Session,
     /// The root of every definition entered, by name.
     pub(crate) definitions: &'a HashMap<&'static str, RootId>,
@@ -101,71 +105,89 @@ pub struct Entering<'a> {
 }
 
 impl Entering<'_> {
-    /// The store terms are built in.
-    pub(crate) fn store(&mut self) -> &mut TermStore {
-        self.library.store_mut()
+    /// The term `build` builds in the scratch store, entered as a root that
+    /// only this application uses.
+    pub(crate) fn fresh(
+        &mut self,
+        build: impl FnOnce(&mut TermStore) -> TermId,
+    ) -> Result<Entered, SessionError> {
+        let term = build(self.scratch);
+        let root = self.session.enter(self.scratch, term)?;
+        self.transient.push(root);
+        Ok(Entered { root, passing: Passing::Entered })
     }
 
-    /// `term` entered as a root that only this application uses.
-    pub(crate) fn transient(&mut self, term: TermId) -> Result<Entered, SessionError> {
+    /// The term `build` builds in the library's store, entered as a root
+    /// that only this application uses: a list of terms held there.
+    pub(crate) fn fresh_in_library(
+        &mut self,
+        build: impl FnOnce(&mut TermStore) -> TermId,
+    ) -> Result<Entered, SessionError> {
+        let term = build(self.library.store_mut());
         let root = self.session.enter(self.library.store(), term)?;
         self.transient.push(root);
         Ok(Entered { root, passing: Passing::Entered })
     }
 
     /// The root `cell` holds in this session, or the term `build` gives
-    /// entered and held in it, for the session's life if `for_the_session`
-    /// and to the end of the step otherwise.
+    /// entered as `holding` says: held in `cell` for the session's life,
+    /// built in the library's store; held in it to the end of the step,
+    /// built in the scratch store; or entered for this application alone,
+    /// built in the scratch store and not held.
     pub(crate) fn held(
         &mut self,
         cell: &TermCell,
-        for_the_session: bool,
+        holding: Holding,
         build: impl FnOnce(&mut TermStore) -> TermId,
     ) -> Result<Entered, SessionError> {
+        let keeping = match holding {
+            Holding::Application => return self.fresh(build),
+            Holding::Session => Keeping::ForTheSession,
+            Holding::Step => Keeping::ForTheStep(self.step),
+        };
         if let Some(root) = cell.root(self.session, self.step) {
             return Ok(Entered { root, passing: Passing::Root });
         }
-        let term = build(self.library.store_mut());
-        let root = self.session.enter(self.library.store(), term)?;
-        self.keep(cell, for_the_session, root);
+        let root = match keeping {
+            Keeping::ForTheSession => {
+                let term = build(self.library.store_mut());
+                self.session.enter(self.library.store(), term)?
+            }
+            Keeping::ForTheStep(_) => {
+                let term = build(self.scratch);
+                let root = self.session.enter(self.scratch, term)?;
+                self.stepped.push(root);
+                root
+            }
+        };
+        cell.hold(keeping, root);
         Ok(Entered { root, passing: Passing::Root })
     }
 
     /// The root `cell` holds in this session, or the definition `name`
     /// applied to the root of a value, which [`held`](Self::held) gives
-    /// with the value's cell, `for_the_session` and `build`, held to the
-    /// end of the step: a cell a native definition makes for one step does
-    /// not keep a root alive past it.
+    /// with the value's cell, `holding` and `build`, held to the end of the
+    /// step: a cell a native definition makes for one step does not keep a
+    /// root alive past it.
     pub(crate) fn prepared(
         &mut self,
         name: &'static str,
         cell: &TermCell,
         value: &TermCell,
-        for_the_session: bool,
+        holding: Holding,
         build: impl FnOnce(&mut TermStore) -> TermId,
     ) -> Result<Entered, SessionError> {
         if let Some(root) = cell.root(self.session, self.step) {
             return Ok(Entered { root, passing: Passing::Root });
         }
-        let value = self.held(value, for_the_session, build)?.root;
+        let value = self.held(value, holding, build)?.root;
         let definition = *self
             .definitions
             .get(name)
             .unwrap_or_else(|| panic!("the root of `{name}` was entered before its arguments"));
         let root = self.session.apply(definition, &[value])?;
-        self.keep(cell, false, root);
+        self.stepped.push(root);
+        cell.hold(Keeping::ForTheStep(self.step), root);
         Ok(Entered { root, passing: Passing::Root })
-    }
-
-    /// Holds `root` in `cell`, for the session's life if `for_the_session`
-    /// and to the end of the step otherwise.
-    fn keep(&mut self, cell: &TermCell, for_the_session: bool, root: RootId) {
-        let keeping = if for_the_session {
-            Keeping::ForTheSession
-        } else {
-            self.stepped.push(root);
-            Keeping::ForTheStep(self.step)
-        };
-        cell.hold(keeping, root);
     }
 }

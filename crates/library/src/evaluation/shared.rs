@@ -7,6 +7,8 @@ use std::ops::Deref;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lambda_reduce::{RootId, Session};
+
+use super::lifetime::Holding;
 use lambda_term::{StoreId, TermId, TermStore};
 
 use super::held::HeldName;
@@ -179,6 +181,7 @@ pub struct SharedValue<'a, V> {
     value: &'a V,
     cell: &'a TermCell,
     origin: Origin<'a>,
+    holding: Holding,
 }
 
 impl<'a, V> SharedValue<'a, V> {
@@ -186,12 +189,18 @@ impl<'a, V> SharedValue<'a, V> {
     /// passes to many applications.
     #[must_use]
     pub const fn new(value: &'a V, cell: &'a TermCell) -> Self {
-        Self { value, cell, origin: Origin::Value }
+        Self { value, cell, origin: Origin::Value, holding: Holding::Step }
     }
 
-    /// `value`, whose term `cell` keeps, from `origin`.
-    pub(crate) const fn with_origin(value: &'a V, cell: &'a TermCell, origin: Origin<'a>) -> Self {
-        Self { value, cell, origin }
+    /// `value`, whose term `cell` keeps, from `origin`, kept entered as
+    /// `holding` says.
+    pub(crate) const fn with_origin(
+        value: &'a V,
+        cell: &'a TermCell,
+        origin: Origin<'a>,
+        holding: Holding,
+    ) -> Self {
+        Self { value, cell, origin, holding }
     }
 
     /// The value.
@@ -214,6 +223,11 @@ impl<'a, V> SharedValue<'a, V> {
     /// The cell of its term.
     pub(crate) const fn cell(&self) -> &'a TermCell {
         self.cell
+    }
+
+    /// How long it is kept entered.
+    pub(crate) const fn holding(&self) -> Holding {
+        self.holding
     }
 }
 

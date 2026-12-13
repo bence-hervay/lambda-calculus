@@ -43,10 +43,13 @@
 //! of the machine, so that its reductions together stand for one chain of
 //! bindings rather than for terms reduced apart. A held constant, a row of
 //! one and an entry of a kept list are entered once and held as roots for
-//! the session's life, with whatever their reductions forced; a shared
+//! the session's life, with whatever their reductions forced, unless the
+//! constant was made with [`Lifetime::Application`], when it and each of
+//! its rows are encoded and entered for every application alone; a shared
 //! value is entered once and held to the end of the step
 //! ([`Evaluator::finish_step`]); any other value is entered for its
-//! application alone. A value many applications read prepared, such as a
+//! application alone. What is entered for an application or a step alone
+//! is built in a scratch store the evaluator drops, never in the library's. A value many applications read prepared, such as a
 //! vector made into what every row of a matrix reads of it, is passed
 //! [`PreparedBy`] a [`Preparation`]: the definition applied to the value's
 //! root, one root a step, which the first application to need it forces
@@ -89,6 +92,7 @@ mod component;
 mod entering;
 mod evaluator;
 mod held;
+mod lifetime;
 mod prepared;
 mod shared;
 mod staged;
@@ -102,6 +106,7 @@ pub use self::component::{Component, ComponentIdentity, Output, Passed};
 pub use self::entering::{Entered, Entering, Passing, Passings};
 pub use self::evaluator::{Evaluator, Native, native};
 pub use self::held::{Held, HeldName, HeldTerm, Kept, Rows};
+pub use self::lifetime::Lifetime;
 pub use self::prepared::{Preparation, PreparedValue};
 pub use self::shared::{Origin, SharedValue, TermCell};
 pub use self::staged::{Application, Descents, Observer, Policy, Stage, Staged, StagedError};

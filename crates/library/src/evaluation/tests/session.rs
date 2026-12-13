@@ -4,14 +4,14 @@
 use lambda_reduce::{CompactionPolicy, Fuel, SessionSize};
 
 use super::super::{
-    Application, Arguments, Component, Evaluator, Held, HeldName, Kept, Observer, Output, Passed,
-    Passing, Passings, SharedValue, Stage, Staged, StagedError, TermCell, native,
+    Application, Arguments, Component, Evaluator, Held, HeldName, Kept, Lifetime, Observer, Output,
+    Passed, Passing, Passings, SharedValue, Stage, Staged, StagedError, TermCell, native,
 };
 use super::{Apply, Dot, SharedApply, SharedDot, always, integers};
 use crate::StandardLibrary;
 use crate::components::model::llama::{Multiplier, WeightMatrix};
 use crate::library::NormalizeError;
-use crate::number::Natural;
+use crate::number::{Integer, Natural};
 
 /// Every application finished, in order.
 #[derive(Default)]
@@ -228,4 +228,103 @@ fn a_long_staged_run_holds_a_session_bounded_by_what_a_step_reaches() {
     let never = CompactionPolicy::NEVER;
     let (short, long) = (largest_session(40, never), largest_session(400, never));
     assert!(long.nodes > 4 * short.nodes, "{long:?} against {short:?}");
+}
+
+/// What a run held and cost: `steps` steps, each of which passes a vector
+/// of its own to a dot product with every one of `rows` rows of a matrix
+/// held for `lifetime`, compacting at every doubling.
+struct OverRows {
+    /// The most the session held after any step.
+    largest: SessionSize,
+    /// The nodes the library's store gained over the run.
+    library_growth: usize,
+    /// The beta-steps of every application, in order.
+    beta_steps: Vec<u64>,
+    /// How each application's row was passed.
+    rows_passed: Vec<Passing>,
+}
+
+fn run_over_rows(rows: i64, steps: i64, lifetime: Lifetime) -> OverRows {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let values: Vec<Vec<Integer>> =
+        (0..rows).map(|row| integers(&[1_000 + row, -2_000 - row, 3_000 + row])).collect();
+    let matrix = Held::with_lifetime(HeldName::new("m"), values, lifetime);
+    let before = library.store().len();
+    let doubling = CompactionPolicy { minimum_nodes: 0, growth_factor: 2 };
+    let mut staged = Staged::with_observer(
+        &mut library,
+        always(Stage::Reduce),
+        Applications::default(),
+        Fuel::steps(100_000),
+    )
+    .compacting(doubling);
+    let mut largest = SessionSize { nodes: 0, instructions: 0, root_entries: 0, heap_objects: 0 };
+    for step in 0..steps {
+        let x = integers(&[7 + step, -5 - step, 3 + step]);
+        let cell = TermCell::new();
+        for row in 0..rows as usize {
+            let _ = staged
+                .apply::<SharedDot>((matrix.row(row), SharedValue::new(&x, &cell)))
+                .expect("a dot product");
+        }
+        staged.finish_step();
+        let size = staged.session_size();
+        largest.nodes = largest.nodes.max(size.nodes);
+        largest.instructions = largest.instructions.max(size.instructions);
+        largest.root_entries = largest.root_entries.max(size.root_entries);
+    }
+    let applications = staged.into_observer().0;
+    OverRows {
+        largest,
+        library_growth: library.store().len() - before,
+        beta_steps: applications
+            .iter()
+            .map(|done| done.reduction.expect("reduced").beta_steps)
+            .collect(),
+        rows_passed: applications
+            .iter()
+            .map(|done| done.passings.and_then(|passings| passings.get(0)).expect("reduced"))
+            .collect(),
+    }
+}
+
+#[test]
+fn a_matrix_entered_for_each_application_holds_stores_that_do_not_grow_with_its_rows() {
+    // Entered for each application, ten times the rows leave the library's
+    // store as it was and the session at most a quarter larger, where held
+    // for the session they grow both with the rows; the beta-steps are the
+    // held form's exactly, and each row is passed entered, not as a root.
+    let (few, many) =
+        (run_over_rows(8, 3, Lifetime::Application), run_over_rows(80, 3, Lifetime::Application));
+    assert_eq!((few.library_growth, many.library_growth), (0, 0));
+    let bounded = |many: usize, few: usize| 4 * many <= 5 * few;
+    assert!(
+        bounded(many.largest.nodes, few.largest.nodes),
+        "{:?} against {:?}",
+        many.largest,
+        few.largest
+    );
+    assert!(bounded(many.largest.instructions, few.largest.instructions));
+    assert!(many.rows_passed.iter().all(|&passing| passing == Passing::Entered));
+    let (held_few, held) =
+        (run_over_rows(8, 3, Lifetime::Session), run_over_rows(80, 3, Lifetime::Session));
+    assert!(
+        held.largest.nodes > 2 * held_few.largest.nodes && held.largest.root_entries > 80,
+        "{:?} against {:?}",
+        held.largest,
+        held_few.largest
+    );
+    assert!(held.library_growth > 4 * held_few.library_growth);
+    assert_eq!(many.beta_steps, held.beta_steps);
+    assert!(held.rows_passed.iter().all(|&passing| passing == Passing::Root));
+}
+
+#[test]
+fn every_lifetime_is_known_by_its_name() {
+    for lifetime in Lifetime::ALL {
+        assert_eq!(lifetime.name().parse::<Lifetime>(), Ok(lifetime));
+        assert_eq!(lifetime.to_string(), lifetime.name());
+    }
+    assert!("forever".parse::<Lifetime>().is_err());
+    assert_eq!(Lifetime::default(), Lifetime::Session);
 }
