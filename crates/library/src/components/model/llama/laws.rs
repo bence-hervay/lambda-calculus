@@ -1,6 +1,6 @@
 //! How the cost of the Llama components grows: the rescaled product in
-//! the width, a head's attention in the positions kept, and the
-//! normalisation, the rotation and the gated unit in the entries.
+//! the width, a head's attention in the positions kept, the
+//! normalisation, the rotation and the gated units in the entries.
 
 use lambda_reduce::MachineOptions;
 use lambda_term::TermId;
@@ -130,6 +130,21 @@ fn gated_unit(library: &mut Library, input: Input) -> TermId {
     applied(library, "model_llama_gated", &arguments)
 }
 
+/// `model_llama_squared_gated 2 g u` for `n` gates of seven bits, of
+/// both signs, and up projections of eight.
+fn rectified_unit(library: &mut Library, input: Input) -> TermId {
+    let n = input.size;
+    let gate = Draws::new(input.pattern, n, 7).vector(n);
+    let up = Draws::new(Pattern::Random(Seed(5)), n, ACTIVATION_BITS).vector(n);
+    let store = library.store_mut();
+    let arguments = [
+        PlacesNumeral::encode(&Places(2), store).term(),
+        <List<Signed>>::encode(&gate, store).term(),
+        <List<Signed>>::encode(&up, store).term(),
+    ];
+    applied(library, "model_llama_squared_gated", &arguments)
+}
+
 /// The laws of the group.
 pub(super) fn laws(_llama: &Llama) -> Vec<Law> {
     let growth = |name: &'static str, build: fn(&mut Library, Input) -> TermId, sizes, shape| {
@@ -181,6 +196,14 @@ pub(super) fn laws(_llama: &Llama) -> Vec<Law> {
             gated_unit,
             128..=136,
             Shape::Bounded { degree: 1, leading: 245..=480 },
+        ),
+        // 438n–528n, and 486n–586n unshared: a gate below zero multiplies
+        // nothing.
+        growth(
+            "model_llama_squared_gated 2 g u (n entries, g of 7 bits, u of 8)",
+            rectified_unit,
+            128..=136,
+            Shape::Bounded { degree: 1, leading: 330..=655 },
         ),
     ]
 }

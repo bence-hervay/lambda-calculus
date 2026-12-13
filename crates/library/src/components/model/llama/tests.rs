@@ -1,5 +1,6 @@
 use super::native::{
     apply, attend, choose, gated, normalise, reciprocal, rescale, residual, rotate, shift_rounded,
+    squared_gated,
 };
 use super::{
     ForwardError, Fraction, GateTable, LayerWeights, MatrixError, MatrixRole, ModelForward,
@@ -532,4 +533,14 @@ fn the_components_applied_one_at_a_time_compute_the_model() {
         let choice = llama.choose().apply_to(logits.clone(), library.store_mut());
         assert_eq!(reduced(&mut library, &choice), choose(&logits));
     }
+}
+
+#[test]
+fn the_squared_rectifier_squares_what_is_above_zero_and_drops_the_rest() {
+    let gate = [3, -1, 0, 3].map(Integer::from);
+    let up = [-5, 7, 9, 7].map(Integer::from);
+    let unit = squared_gated(&gate, &up, Places(0));
+    assert_eq!(unit, [-45, 0, 0, 63].map(Integer::from));
+    // 63 / 4 is 15.75, and -45 / 4 is -11.25.
+    assert_eq!(squared_gated(&gate, &up, Places(2)), [-11, 0, 0, 16].map(Integer::from));
 }

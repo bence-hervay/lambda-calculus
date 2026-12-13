@@ -75,6 +75,12 @@ model_llama_gated = λgates h gate up. (λsigma.
     zip_with (λg u. _model_llama_shift (integer_multiply (sigma g) u) h) gate up)
   (_model_llama_gate gates)
 
+-- The gated unit of the squared rectifier, as BitNet has it:
+-- ⟦max(g, 0)² · u⟧ shifted by h.
+model_llama_squared_gated = λh gate up. zip_with (λg u.
+    (λr. _model_llama_shift (integer_multiply (integer_multiply r r) u) h) (integer_positive_part g))
+  gate up
+
 -- The stream with what a layer adds, exactly.
 model_llama_residual = zip_with integer_add
 

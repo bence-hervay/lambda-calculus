@@ -40,13 +40,16 @@
 //! The group [`Llama`] has every component as a term on [`List`]s of any
 //! length, each checked against its [`native`] definition: the rescaled
 //! product, the normalisation, the rotation, a head's attention, the
-//! gated unit, the residual sum and the choice of a token. A runner that
-//! reduces one component application at a time applies each to the
-//! constants of its model once (the places, the fractions and the tables
-//! of [`ModelWeights`], encoded by [`PlacesNumeral`], [`Powers`] and
-//! [`Gates`]) and then to the values of every position. The tables are
-//! lists, which each application makes into a trie as far as its lookups
-//! reach.
+//! gated unit, the residual sum and the choice of a token. One more is
+//! not in the emulator's definition, which gates by `SiLU`: the gated unit
+//! of the squared rectifier, as `BitNet` has it.
+//!
+//! A runner that reduces one component application at a time applies
+//! each to the constants of its model once (the places, the fractions and
+//! the tables of [`ModelWeights`], encoded by [`PlacesNumeral`],
+//! [`Powers`] and [`Gates`]) and then to the values of every position.
+//! The tables are lists, which each application makes into a trie as far
+//! as its lookups reach.
 
 mod forward;
 mod laws;
@@ -163,6 +166,15 @@ crate::component_group! {
             native::gated(&gate, &up, &gates, places)
         }),
         checked with gates_and_units;
+
+    /// `model_llama_squared_gated h gate up`: the gated unit of the
+    /// squared rectifier, as `BitNet` has it, shifted by `h`.
+    squared_gated = "model_llama_squared_gated":
+        Function3<PlacesNumeral, List<Signed>, List<Signed>, List<Signed>>
+        => curried(|places: Places, gate: Vec<Integer>, up: Vec<Integer>| {
+            native::squared_gated(&gate, &up, places)
+        }),
+        checked with rectified_units;
 
     /// `model_llama_residual stream added`: the two added up, entry by
     /// entry.
@@ -362,4 +374,23 @@ fn logits(library: &mut Library) -> Supply<(Specified<List<Signed>>,)> {
     let store = library.store_mut();
     let cases: [&[i64]; 4] = [&[4], &[1, 5, 5, 2], &[-3, -1, -2], &[0, 7, -7, 7]];
     Ok(cases.map(|logits| (Specified::value(integers(logits), store),)).into())
+}
+
+/// The places and the two vectors of a squared rectifier's unit.
+type Rectified = (Specified<PlacesNumeral>, Specified<List<Signed>>, Specified<List<Signed>>);
+
+/// Gates of both signs and of none, with shifts both ways.
+fn rectified_units(library: &mut Library) -> Supply<Rectified> {
+    let gate = integers(&[-40, -1, 0, 1, 3, 17, 255]);
+    let up = integers(&[3, -3, 7, 11, -5, 2, -1]);
+    let store = library.store_mut();
+    Ok([3, 0, -2]
+        .map(|places| {
+            (
+                Specified::value(Places(places), store),
+                Specified::value(gate.clone(), store),
+                Specified::value(up.clone(), store),
+            )
+        })
+        .into())
 }

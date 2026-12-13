@@ -161,6 +161,25 @@ pub fn gated(gate: &[Integer], up: &[Integer], gates: &GateTable, places: Places
     gate.iter().zip(up).map(|(g, u)| shift_rounded(&(gates.get(g) * u), places)).collect()
 }
 
+/// The gated unit of the squared rectifier, as `BitNet` has it:
+/// `⟦max(g, 0)² · u⟧` shifted by `places`, `2G + U − H` for the
+/// fractions of the gate, the up projection and the unit, entry by entry.
+///
+/// # Panics
+///
+/// Panics if `gate` and `up` are not as long as each other.
+#[must_use]
+pub fn squared_gated(gate: &[Integer], up: &[Integer], places: Places) -> Vec<Integer> {
+    assert_eq!(gate.len(), up.len(), "a gate for every entry of the up projection");
+    gate.iter()
+        .zip(up)
+        .map(|(g, u)| {
+            let rectified = g.clone().max(Integer::zero());
+            shift_rounded(&(&rectified * &rectified * u), places)
+        })
+        .collect()
+}
+
 /// `stream + added`, entry by entry, exactly.
 ///
 /// # Panics
