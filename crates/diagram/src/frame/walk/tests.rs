@@ -159,7 +159,7 @@ proptest! {
         let mut store = TermStore::new();
         let part = graph(&mut store, &recipe, 120);
         let term = doubled_term(&mut store, part, doublings);
-        let framing = Framing::Stretch(dimensions(width, height));
+        let framing = Framing::stretch(dimensions(width, height));
         let frame = Layouter::new(style).frame_for(&store, term, framing).unwrap();
         let (walked, placed) = walked_and_placed(&store, term, style, frame);
         prop_assert_eq!(walked, placed);
@@ -191,18 +191,14 @@ fn free_occurrences(tree: &TermTree) -> Vec<u32> {
 fn every_term_of_the_corpus_is_walked_as_its_segments_are_placed() {
     let ratio = |numerator, denominator| ScaleRatio::new(numerator, denominator).unwrap();
     let framings = [
-        Framing::Fit(dimensions(64, 48)),
-        Framing::Fit(dimensions(7, 5)),
-        Framing::Stretch(dimensions(50, 30)),
-        Framing::Stretch(dimensions(3, 40)),
+        Framing::fit(dimensions(64, 48)),
+        Framing::fit(dimensions(7, 5)),
+        Framing::stretch(dimensions(50, 30)),
+        Framing::stretch(dimensions(3, 40)),
         Framing::Scaled(ratio(2, 7)),
         Framing::Scaled(ratio(3, 1)),
-        Framing::Bands { frame: dimensions(64, 48), count: None, gap: Height::new(1) },
-        Framing::Bands {
-            frame: dimensions(30, 30),
-            count: NonZeroU32::new(7),
-            gap: Height::new(0),
-        },
+        Framing::bands(dimensions(64, 48), None, Height::new(1)),
+        Framing::bands(dimensions(30, 30), NonZeroU32::new(7), Height::new(0)),
     ];
     let mut drawn = 0;
     for case in SUITES.iter().flat_map(Suite::cases) {
@@ -255,10 +251,10 @@ fn frame_steps(store: &TermStore, term: TermId, framing: Framing) -> (u64, u64) 
 fn a_tree_that_doubles_on_one_more_node_costs_a_few_steps_more_a_column() {
     let size = dimensions(64, 48);
     let columns = u64::from(size.width.get()) + 1;
-    let bands = Framing::Bands { frame: size, count: None, gap: Height::new(1) };
+    let bands = Framing::bands(size, None, Height::new(1));
     for (name, floors, framing) in [
-        ("flat", 1, Framing::Fit(size)),
-        ("tall", 300, Framing::Stretch(size)),
+        ("flat", 1, Framing::fit(size)),
+        ("tall", 300, Framing::stretch(size)),
         ("bands", 1, bands),
     ] {
         let mut store = TermStore::new();
@@ -308,7 +304,7 @@ fn a_tower_drawn_from_its_profile_costs_its_height_once() {
     let pair = store.app(high, high);
     let term = doubled_term(&mut store, pair, 12);
     let mut layouter = Layouter::new(Style::Standard);
-    let frame = layouter.frame_for(&store, term, Framing::Stretch(dimensions(40, 30))).unwrap();
+    let frame = layouter.frame_for(&store, term, Framing::stretch(dimensions(40, 30))).unwrap();
     layouter.frame_coverage(&store, term, frame, PixelLimit::DEFAULT).unwrap();
     let rows = layouter.frame_memory().profile_rows;
     let tower_rows = 2 * u64::from(floors) + 2;
@@ -325,7 +321,7 @@ fn a_frame_of_a_term_that_shares_nothing_costs_its_graph_not_its_pixels() {
     let term = church_numeral(&mut store, count);
     let nodes = measure(&store, term).tree_nodes;
     for size in [dimensions(64, 48), dimensions(1920, 1080)] {
-        let (steps, _) = frame_steps(&store, term, Framing::Fit(size));
+        let (steps, _) = frame_steps(&store, term, Framing::fit(size));
         assert!(steps <= 40 * nodes + size.pixel_count(), "{steps} steps, {nodes} nodes");
     }
 }
@@ -350,7 +346,7 @@ fn a_picture_wider_than_coordinates_reach_is_drawn_into_a_frame() {
     let walked = layouter.frame_coverage(&store, wide, corner, PixelLimit::DEFAULT).unwrap();
     let bitmap = layouter.draw(&store, narrow, PixelLimit::DEFAULT).unwrap();
     assert_eq!(walked, specification::coverages(&bitmap, corner));
-    let frame = layouter.frame_for(&store, wide, Framing::Fit(dimensions(1920, 1080))).unwrap();
+    let frame = layouter.frame_for(&store, wide, Framing::fit(dimensions(1920, 1080))).unwrap();
     // The exact ratio would split an output pixel into 2⁷⁰ cells: each
     // stands for a whole number of pixels of the picture instead.
     let whole = ((1_u64 << 35) - 1).div_ceil(1920);
@@ -369,7 +365,7 @@ fn a_picture_wider_than_coordinates_reach_is_drawn_into_a_frame() {
     let saturated = doubled(&mut store, 62);
     let size = layouter.picture_size(&store, saturated);
     assert_eq!(size.width, u64::MAX);
-    let frame = layouter.frame_for(&store, saturated, Framing::Fit(dimensions(19, 10))).unwrap();
+    let frame = layouter.frame_for(&store, saturated, Framing::fit(dimensions(19, 10))).unwrap();
     let error = layouter.frame_coverage(&store, saturated, frame, PixelLimit::DEFAULT).unwrap_err();
     assert!(
         error.to_string().starts_with("a picture of at least 18446744073709551615 × 127 pixels"),

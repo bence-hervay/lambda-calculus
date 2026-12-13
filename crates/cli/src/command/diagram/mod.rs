@@ -92,6 +92,7 @@ pub struct Arguments {
 /// Fails if the term cannot be read, if its diagram is larger than a
 /// limit or a file format allows, or if the picture cannot be written.
 pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
+    arguments.frame.check_anchor(None)?;
     let mut layouter = Layouter::new(arguments.picture.style);
     if arguments.extent {
         let loaded = arguments.input.load(streams.input)?;

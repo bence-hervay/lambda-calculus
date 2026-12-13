@@ -15,8 +15,10 @@ use crate::export::{
     BitmapEncoding, ExportError, ExportOptions, Polarity, RasterFormat, bmp, pbm, pgm, png, svg,
     text,
 };
-use crate::frame::{FrameError, FrameOptions, Framing, Rounding, frame_with};
-use crate::geometry::{Position, Scale, ScaleRatio};
+use crate::frame::{
+    Anchor, FrameError, FrameOptions, Framing, Rounding, frame_with, specification,
+};
+use crate::geometry::{Column, Height, PictureSize, Position, Row, Scale, ScaleRatio};
 use crate::layout::{
     DrawOptions, LayoutError, LayoutMetrics, LayoutOptions, SegmentLimit, draw_with, layout_with,
 };
@@ -308,7 +310,7 @@ fn a_picture_drawn_into_a_frame_may_be_wider_than_a_built_one() {
     let wide = doubled(&mut store, 33);
     let mut layouter = Layouter::new(Style::Standard);
     assert!(layouter.dimensions(&store, wide).is_err());
-    let fit = Framing::Fit(dimensions(64, 36));
+    let fit = Framing::fit(dimensions(64, 36));
     let framed = Rendering::of(PictureFormat::Png).with_framing(fit).unwrap();
     let picture = layouter.picture(&store, wide, framed).unwrap();
     assert_eq!(picture.dimensions(), dimensions(64, 36));
@@ -678,7 +680,7 @@ fn a_framed_canvas_draws_every_term_at_the_scale_of_the_largest() {
     let small = k(&mut store); // 3 × 5
     let large = church_numeral(&mut store, 2); // 11 × 9
     let mut layouter = Layouter::new(Style::Standard);
-    let framing = Framing::Fit(dimensions(22, 22));
+    let framing = Framing::fit(dimensions(22, 22));
     let rendering = Rendering::of(PictureFormat::Png).with_framing(framing).unwrap();
     let mut canvas = layouter.canvas(&store, [small, large], rendering).unwrap();
     // The canvas is 11 × 9; twice that is the largest whole scale that fits.
@@ -711,11 +713,71 @@ fn a_framed_rendering_refuses_what_its_format_cannot_hold() {
     let mut store = TermStore::new();
     let term = k(&mut store);
     let mut layouter = Layouter::new(Style::Standard);
-    let empty = Framing::Fit(dimensions(0, 10));
+    let empty = Framing::fit(dimensions(0, 10));
     let png = Rendering::of(PictureFormat::Png).with_framing(empty).unwrap();
     let error = layouter.picture(&store, term, png).unwrap_err();
     assert!(matches!(error, Error::Export(ExportError::EmptyImage { .. })), "{error}");
     let pgm = Rendering::of(PictureFormat::Pgm).with_framing(empty).unwrap();
     let picture = layouter.picture(&store, term, pgm).unwrap();
     assert_eq!(written(&picture), b"P5\n0 10\n255\n");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 60, ..ProptestConfig::default() })]
+
+    /// On a canvas made with an anchor, every term is drawn with that
+    /// corner where the canvas has it: as a bitmap, at the corner of the
+    /// canvas; in a frame, exactly as the definition draws its bitmap into
+    /// the frame of the largest, aligned.
+    #[test]
+    fn a_canvas_holds_the_corner_of_every_term_its_anchor_names(
+        first in trees(40, 2),
+        second in trees(40, 2),
+        anchor in proptest::sample::select(Anchor::ALL.to_vec()),
+        banded in any::<bool>(),
+    ) {
+        let mut store = TermStore::new();
+        let terms = [store.insert_tree(&first), store.insert_tree(&second)];
+        let mut layouter = Layouter::new(Style::Standard);
+        let plain = Rendering::of(PictureFormat::PlainPbm);
+        let mut canvas = layouter.canvas_with(&store, terms, plain, anchor).unwrap();
+        let size = canvas.dimensions();
+        for term in terms {
+            layouter.redraw(&store, term, &mut canvas).unwrap();
+            let own = layouter.draw(&store, term, PixelLimit::DEFAULT).unwrap();
+            let spare = |edge: crate::frame::Edge, canvas: u32, own: u32| {
+                u32::try_from(edge.before(u64::from(canvas - own))).unwrap()
+            };
+            let (column, row) = (
+                spare(anchor.across(), size.width.get(), own.dimensions().width.get()),
+                spare(anchor.down(), size.height.get(), own.dimensions().height.get()),
+            );
+            let bitmap = canvas.bitmap().unwrap();
+            prop_assert_eq!(bitmap.lit_pixel_count(), own.lit_pixel_count());
+            for y in 0..own.dimensions().height.get() {
+                for x in 0..own.dimensions().width.get() {
+                    let at = |bitmap: &Bitmap, x, y| bitmap.get(Column::new(x), Row::new(y));
+                    prop_assert_eq!(at(bitmap, x + column, y + row), at(&own, x, y));
+                }
+            }
+        }
+        let framing = match banded {
+            true => Framing::bands(dimensions(40, 30), None, Height::new(1)),
+            false => Framing::fit(dimensions(40, 30)),
+        };
+        let framing = framing.with_anchor(anchor).unwrap();
+        let framed = Rendering::of(PictureFormat::PlainPgm).with_framing(framing).unwrap();
+        let mut canvas = layouter.canvas_with(&store, terms, framed, anchor).unwrap();
+        let largest = terms.iter().fold(PictureSize::default(), |largest, &term| {
+            largest.enclosing(layouter.picture_size(&store, term))
+        });
+        let frame = canvas.frame().unwrap();
+        for term in terms {
+            layouter.redraw(&store, term, &mut canvas).unwrap();
+            let own = layouter.draw(&store, term, PixelLimit::DEFAULT).unwrap();
+            let aligned = frame.aligned(largest, own.dimensions().into(), anchor);
+            let expected = specification::coverages(&own, aligned).greymap(Rounding::Visible);
+            prop_assert_eq!(canvas.greymap().unwrap(), &expected.unwrap());
+        }
+    }
 }

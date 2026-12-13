@@ -7,9 +7,11 @@ use lambda_term::{TermId, TermStore};
 use super::picture::{Content, Picture};
 use super::rendering::Rendering;
 use crate::bitmap::Bitmap;
+use crate::diagram::Segment;
 use crate::error::Error;
 use crate::export::ExportError;
-use crate::geometry::{Dimensions, PictureSize, Position};
+use crate::frame::Anchor;
+use crate::geometry::{Column, Dimensions, PictureSize, Position, Row};
 use crate::greymap::Greymap;
 use crate::layout::Layouter;
 
@@ -90,7 +92,8 @@ impl Layouter {
     /// once: every term is then drawn into the same frame at one scale, the
     /// one at which the largest of them fits, cut into the same bands if
     /// the framing cuts the picture, with the top left corner of its
-    /// picture where that of the canvas falls. Such a canvas is only
+    /// picture where that of the canvas falls;
+    /// [`canvas_with`](Self::canvas_with) holds another corner. Such a canvas is only
     /// measured, and may be wider than a picture that is built can be. So the frames of a
     /// reduction neither zoom nor jump; the price is that the largest
     /// picture must be known before the first is drawn.
@@ -104,6 +107,39 @@ impl Layouter {
     /// for the canvas. A rendering made from the segments has no limit on
     /// the canvas: its limit is on the diagram that is shown.
     pub fn canvas(
+        &mut self,
+        store: &TermStore,
+        terms: impl IntoIterator<Item = TermId>,
+        rendering: Rendering,
+    ) -> Result<Picture, Error> {
+        self.canvas_with(store, terms, rendering, Anchor::TopLeft)
+    }
+
+    /// [`canvas`](Self::canvas), on which [`redraw`](Self::redraw) shows
+    /// the corner of every term that `anchor` names at that corner of the
+    /// canvas, or its centre at the centre; drawn into a frame, where that
+    /// corner of the picture of the largest falls. Cut into bands, a
+    /// picture held at the right is cut from the right, and its bands are
+    /// the first, the last or the middle ones of the frame as the anchor
+    /// names the top, the bottom or the centre: see [`Frame::aligned`](crate::Frame::aligned).
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`canvas`](Self::canvas) does.
+    pub fn canvas_with(
+        &mut self,
+        store: &TermStore,
+        terms: impl IntoIterator<Item = TermId>,
+        rendering: Rendering,
+        anchor: Anchor,
+    ) -> Result<Picture, Error> {
+        let mut canvas = self.blank_canvas(store, terms, rendering)?;
+        canvas.anchor = anchor;
+        Ok(canvas)
+    }
+
+    /// The blank canvas of [`canvas`](Self::canvas).
+    fn blank_canvas(
         &mut self,
         store: &TermStore,
         terms: impl IntoIterator<Item = TermId>,
@@ -146,7 +182,8 @@ impl Layouter {
     }
 
     /// Shows the diagram of `term` on `picture` in place of whatever it
-    /// showed: in its top left corner, on a blank background. A picture
+    /// showed: in its top left corner, or at the corner the canvas was
+    /// [made with](Self::canvas_with), on a blank background. A picture
     /// drawn into a frame shows it in the same frame, at the same scale.
     ///
     /// The picture keeps its size, its format and its memory, so drawing
@@ -166,23 +203,34 @@ impl Layouter {
         term: TermId,
         picture: &mut Picture,
     ) -> Result<(), Error> {
+        let anchor = picture.anchor;
         match &mut picture.content {
             Content::Bitmap { bitmap, .. } => {
                 let dimensions = self.dimensions(store, term)?;
-                bitmap.check_fits(dimensions, Position::ORIGIN)?;
+                let at = anchored(bitmap.dimensions(), dimensions, anchor);
+                bitmap.check_fits(dimensions, at)?;
                 bitmap.clear();
-                self.draw_onto(store, term, bitmap, Position::ORIGIN)
+                self.draw_onto(store, term, bitmap, at)
             }
             Content::Svg { canvas, segments, limit, .. } => {
                 let dimensions = self.dimensions(store, term)?;
-                if !canvas.contains_picture(Position::ORIGIN, dimensions) {
+                let at = anchored(*canvas, dimensions, anchor);
+                if !canvas.contains_picture(at, dimensions) {
                     let refusal = ExportError::DoesNotFit {
                         picture: dimensions.into(),
                         canvas: (*canvas).into(),
                     };
                     return Err(refusal.into());
                 }
-                *segments = self.layout(store, term, *limit)?.into_segments();
+                let laid_out = self.layout(store, term, *limit)?.into_segments();
+                *segments = laid_out
+                    .into_iter()
+                    .map(|segment| {
+                        let line = segment.line().translated(at);
+                        Segment::new(line, segment.role(), segment.node())
+                            .expect("a segment moved inside the canvas is one")
+                    })
+                    .collect();
                 Ok(())
             }
             Content::Greymap { greymap, canvas, frame, rounding, .. } => {
@@ -190,7 +238,8 @@ impl Layouter {
                 if !canvas.holds(size) {
                     return Err(ExportError::DoesNotFit { picture: size, canvas: *canvas }.into());
                 }
-                self.redraw_frame(store, term, *frame, *rounding, greymap)
+                let frame = frame.aligned(*canvas, size, anchor);
+                self.redraw_frame(store, term, frame, *rounding, greymap)
             }
         }
     }
@@ -212,4 +261,18 @@ impl Layouter {
         self.picture(store, term, rendering)?.write(writer)?;
         Ok(())
     }
+}
+
+/// Where a picture of `picture` pixels goes on a canvas of `canvas` that
+/// holds it, for the corner `anchor` names to lie at that of the canvas;
+/// a picture too large for the canvas goes to its corner.
+fn anchored(canvas: Dimensions, picture: Dimensions, anchor: Anchor) -> Position {
+    let before = |edge: crate::frame::Edge, canvas: u32, picture: u32| {
+        let spare = u64::from(canvas.saturating_sub(picture));
+        u32::try_from(edge.before(spare)).expect("at most the spare pixels")
+    };
+    Position::new(
+        Column::new(before(anchor.across(), canvas.width.get(), picture.width.get())),
+        Row::new(before(anchor.down(), canvas.height.get(), picture.height.get())),
+    )
 }

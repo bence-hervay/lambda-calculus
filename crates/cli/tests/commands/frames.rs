@@ -177,13 +177,18 @@ fn frames_of_the_same_size_share_a_canvas_as_large_as_the_largest() {
              \"height\": {highest}\n}}\n"
         )
     );
-    // On the shared canvas a frame is its own picture in the top left corner.
+    // On the shared canvas a frame is its own picture in the bottom left
+    // corner, where the root of its term is.
     let own_last = String::from_utf8(scratch.read("own/frame-000006.pbm")).unwrap();
     let shared_last = String::from_utf8(scratch.read("shared/frame-000006.pbm")).unwrap();
-    let (own_width, _) = sizes[6];
-    for (own_row, shared_row) in own_last.lines().skip(2).zip(shared_last.lines().skip(2)) {
+    let (own_width, own_height) = sizes[6];
+    assert!(own_height < highest, "the last frame is lower than the canvas");
+    let above = (highest - own_height) as usize;
+    let shared_rows: Vec<&str> = shared_last.lines().skip(2).collect();
+    // In a PBM file a one is black: the background of the default polarity.
+    assert!(shared_rows[..above].iter().all(|row| row.bytes().all(|pixel| pixel == b'1')));
+    for (own_row, shared_row) in own_last.lines().skip(2).zip(&shared_rows[above..]) {
         assert_eq!(&shared_row[..own_width as usize], own_row);
-        // In a PBM file a one is black: the background of the default polarity.
         assert!(shared_row[own_width as usize..].bytes().all(|pixel| pixel == b'1'));
     }
 }
@@ -359,11 +364,31 @@ fn frames_of_the_same_size_share_a_canvas_in_svg_too() {
         assert_eq!(svg_attribute(&shared, "viewBox"), format!("0 0 {width} {height}"), "{file}");
         assert_eq!(svg_attribute(&shared, "width"), (3 * width).to_string(), "{file}");
         assert_eq!(svg_attribute(&shared, "height"), (3 * height).to_string(), "{file}");
-        // And on it the lines of its own diagram, where they were.
+        // And on it the lines of its own diagram, moved down to the bottom
+        // of the canvas.
         let lines = |file: &str| -> Vec<String> {
             file.lines().filter(|line| line.starts_with("<line ")).map(str::to_owned).collect()
         };
-        assert_eq!(lines(&shared), lines(&own), "{file}");
+        let own_height: u32 = svg_attribute(&own, "viewBox")
+            .split(' ')
+            .nth(3)
+            .expect("four numbers")
+            .parse()
+            .expect("a number");
+        let below = f64::from(height - own_height);
+        let moved: Vec<String> = lines(&own)
+            .iter()
+            .map(|line| {
+                let mut line = line.clone();
+                for name in ["y1", "y2"] {
+                    let value: f64 = svg_attribute(&line, name).parse().expect("a number");
+                    let old = format!(" {name}=\"{value}\"");
+                    line = line.replace(&old, &format!(" {name}=\"{}\"", value + below));
+                }
+                line
+            })
+            .collect();
+        assert_eq!(lines(&shared), moved, "{file}");
         assert!(!lines(&shared).is_empty());
     }
 }
@@ -643,4 +668,79 @@ fn the_options_of_a_frame_are_refused_where_they_mean_nothing() {
     assert!(with(&["--frame", "0x8", TWO_TWO]).contains("is not the size of a frame"));
     assert!(with(&["--frames", "1", TWO_TWO]).contains("is not a number of frames"));
     assert!(!std::path::Path::new(&directory).exists());
+}
+
+#[test]
+fn frames_on_one_canvas_hold_the_corner_their_anchor_names() {
+    let scratch = Scratch::new("frames-anchor");
+    let (own, held) = (scratch.path("own"), scratch.path("held"));
+    let arguments = ["frames", "-e", "stepper", "--format", "plain-pbm", TWO_TWO];
+    let run = |more: &[&str]| {
+        let arguments: Vec<&str> = arguments.iter().copied().chain(more.iter().copied()).collect();
+        lambda(&arguments).succeeded();
+    };
+    run(&["-d", &own]);
+    run(&["-d", &held, "--same-size", "--anchor", "bottom-right"]);
+    let rows = |file: &str| -> Vec<String> {
+        let text = String::from_utf8(scratch.read(file)).unwrap();
+        text.lines().skip(2).map(str::to_owned).collect()
+    };
+    for file in scratch.files("own") {
+        let (own_rows, held_rows) = (rows(&format!("own/{file}")), rows(&format!("held/{file}")));
+        let (width, height) = (own_rows[0].len(), own_rows.len());
+        let (canvas_width, canvas_height) = (held_rows[0].len(), held_rows.len());
+        // The picture in the bottom right corner, the rest background.
+        for (y, row) in held_rows.iter().enumerate() {
+            for (x, pixel) in row.bytes().enumerate() {
+                let (left, top) = (canvas_width - width, canvas_height - height);
+                let expected = match x >= left && y >= top {
+                    true => own_rows[y - top].as_bytes()[x - left],
+                    false => b'1',
+                };
+                assert_eq!(pixel, expected, "{file} at {x}, {y}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_anchor_is_refused_where_it_holds_nothing_in_a_run() {
+    let scratch = Scratch::new("frames-anchor-refused");
+    let directory = scratch.path("frames");
+    let arguments = ["frames", "-d", &directory, "--anchor", "centre", TWO_TWO];
+    assert_eq!(
+        usage_error(&arguments),
+        "error: --anchor places the picture in a frame, or every picture of a run on one \
+         canvas: add --frame or --same-size\n"
+    );
+    assert!(!std::path::Path::new(&directory).exists());
+}
+
+#[test]
+fn every_frame_of_a_run_is_held_at_its_bottom_left_unless_told_otherwise() {
+    // The root of a term is at the bottom left of its diagram.
+    let scratch = Scratch::new("frames-bottom-left");
+    let run = |name: &str, more: &[&str]| -> Vec<Vec<u8>> {
+        let directory = scratch.path(name);
+        let arguments: Vec<&str> = ["frames", "-e", "stepper", "-d", &directory]
+            .iter()
+            .copied()
+            .chain(more.iter().copied())
+            .chain([TWO_TWO])
+            .collect();
+        lambda(&arguments).succeeded();
+        scratch.files(name).iter().map(|file| scratch.read(&format!("{name}/{file}"))).collect()
+    };
+    for (name, options) in [
+        ("canvas", &["--format", "plain-pbm", "--same-size"][..]),
+        ("framed", &["--format", "plain-pgm", "--frame", "40x30"][..]),
+        ("fixed", &["--format", "plain-pgm", "--frame", "40x30", "--same-size"][..]),
+        ("bands", &["--format", "plain-pgm", "--frame", "40x30", "--bands=2", "--same-size"][..]),
+    ] {
+        let default = run(name, options);
+        let held = run(&format!("{name}-held"), &[options, &["--anchor", "bottom-left"]].concat());
+        let top = run(&format!("{name}-top"), &[options, &["--anchor", "top-left"]].concat());
+        assert_eq!(default, held, "{name}");
+        assert_ne!(default, top, "{name}");
+    }
 }

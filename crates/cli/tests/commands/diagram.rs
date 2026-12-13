@@ -440,3 +440,53 @@ fn the_options_of_bands_are_refused_where_they_mean_nothing() {
          one row each and 2 between two\n"
     );
 }
+
+/// The greys of a plain greymap, row by row.
+fn plain_pgm_rows(file: &str) -> Vec<Vec<u32>> {
+    let mut words = file.split_whitespace().skip(1);
+    let width: usize = words.next().unwrap().parse().unwrap();
+    let greys: Vec<u32> = words.skip(2).map(|grey| grey.parse().unwrap()).collect();
+    greys.chunks(width).map(<[u32]>::to_vec).collect()
+}
+
+#[test]
+fn an_anchor_holds_its_corner_of_the_picture_at_that_corner_of_the_frame() {
+    // Two is 11 × 9: at its own size in a frame of 22 × 12, which leaves
+    // 11 columns and 3 rows.
+    let framed = |anchor: &str| {
+        let arguments =
+            ["diagram", "--format", "plain-pgm", "--frame", "22x12", "--anchor", anchor, TWO];
+        plain_pgm_rows(&output(&arguments))
+    };
+    let top_left = framed("top-left");
+    let picture: Vec<Vec<u32>> = top_left[..9].iter().map(|row| row[..11].to_vec()).collect();
+    assert!(picture.iter().flatten().any(|&grey| grey > 0));
+    for (anchor, (column, row)) in [
+        ("top-right", (11, 0)),
+        ("bottom-left", (0, 3)),
+        ("bottom-right", (11, 3)),
+        ("centre", (5, 1)),
+    ] {
+        let rows = framed(anchor);
+        for (y, line) in rows.iter().enumerate() {
+            for (x, &grey) in line.iter().enumerate() {
+                let inside = (row..row + 9).contains(&y) && (column..column + 11).contains(&x);
+                let expected = if inside { picture[y - row][x - column] } else { 0 };
+                assert_eq!(grey, expected, "{anchor} at {x}, {y}");
+            }
+        }
+    }
+    // Without an anchor, centred.
+    let plain = ["diagram", "--format", "plain-pgm", "--frame", "22x12", TWO];
+    assert_eq!(plain_pgm_rows(&output(&plain)), framed("centre"));
+}
+
+#[test]
+fn an_anchor_is_refused_where_it_holds_nothing() {
+    assert_eq!(
+        usage_error(&["diagram", "--format", "pgm", "--anchor", "top-left", TWO]),
+        "error: --anchor places the picture in what it leaves of a frame: add --frame\n"
+    );
+    let message = usage_error(&["diagram", "--frame", "8x8", "--anchor", "center", TWO]);
+    assert!(message.contains("[possible values: top-left, top-right"), "{message}");
+}

@@ -53,21 +53,27 @@ pub(super) fn framings() -> impl Strategy<Value = Framing> {
         |(frame, gap, count)| {
             let most = (frame.height.get() + gap) / (1 + gap);
             let count = count.map(|count| NonZeroU32::new(count.min(most)).expect("a band"));
-            Framing::Bands { frame, count, gap: Height::new(gap) }
+            Framing::bands(frame, count, Height::new(gap))
         },
     );
-    prop_oneof![
-        size.clone().prop_map(Framing::Fit),
-        size.prop_map(Framing::Stretch),
-        extreme.clone().prop_map(Framing::Fit),
-        extreme.prop_map(Framing::Stretch),
-        scale.prop_map(Framing::Scaled),
+    let sized = prop_oneof![
+        size.clone().prop_map(Framing::fit),
+        size.prop_map(Framing::stretch),
+        extreme.clone().prop_map(Framing::fit),
+        extreme.prop_map(Framing::stretch),
         bands,
-    ]
+    ];
+    // Every framing of a given size at every anchor.
+    let anchored =
+        (sized, proptest::sample::select(Anchor::ALL.to_vec())).prop_map(|(framing, anchor)| {
+            framing.with_anchor(anchor).expect("a framing of a given size")
+        });
+    prop_oneof![anchored, scale.prop_map(Framing::Scaled)]
 }
 
-/// Frames of no framing: any scales on the two axes, any origin, so that
-/// the picture may stick out of the frame on the right or at the bottom,
+/// Frames of no framing: any scales on the two axes, any origin and any
+/// lead, so that the picture may stick out of the frame on the right or at
+/// the bottom,
 /// cut into bands half of the time, which may be narrower or wider than
 /// the frame, more or fewer than the picture needs, and lower than the
 /// picture, so that it is cut at the top of the next band.
@@ -82,13 +88,20 @@ pub(super) fn free_frames() -> impl Strategy<Value = Frame> {
             pitch: NonZeroU32::new(pitch).expect("a row"),
         }),
     ];
-    (1_u32..=40, 1_u32..=40, scale.clone(), scale, 0_u32..12, 0_u32..12, bands).prop_map(
-        |(width, height, horizontal, vertical, column, row, bands)| Frame {
+    let origin = (0_u32..12, 0_u32..12)
+        .prop_map(|(column, row)| Position::new(Column::new(column), Row::new(row)));
+    let lead = prop_oneof![
+        Just(Lead::NONE),
+        (0_u64..12, 0_u64..12).prop_map(|(columns, rows)| Lead { columns, rows }),
+    ];
+    (1_u32..=40, 1_u32..=40, scale.clone(), scale, origin, bands, lead).prop_map(
+        |(width, height, horizontal, vertical, origin, bands, lead)| Frame {
             dimensions: dimensions(width, height),
             horizontal,
             vertical,
-            origin: Position::new(Column::new(column), Row::new(row)),
+            origin,
             bands,
+            lead,
         },
     )
 }
@@ -160,7 +173,7 @@ proptest! {
         stretch in any::<bool>(),
     ) {
         let (picture, size) = (dimensions(picture.0, picture.1), dimensions(frame.0, frame.1));
-        let framing = if stretch { Framing::Stretch(size) } else { Framing::Fit(size) };
+        let framing = if stretch { Framing::stretch(size) } else { Framing::fit(size) };
         let frame = framing.frame(picture).unwrap();
         prop_assert_eq!(frame.dimensions, size);
         if !stretch {
@@ -207,7 +220,7 @@ proptest! {
         let size = dimensions(frame.0, frame.1);
         let most = (frame.1 + gap) / (1 + gap);
         let count = count.map(|count| NonZeroU32::new(count.min(most)).expect("a band"));
-        let framing = Framing::Bands { frame: size, count, gap: Height::new(gap) };
+        let framing = Framing::bands(size, count, Height::new(gap));
         let frame = framing.frame(picture).unwrap();
         let bands = frame.bands;
         prop_assert_eq!(frame.dimensions, size);
@@ -259,11 +272,8 @@ proptest! {
 #[test]
 fn more_bands_than_the_frame_has_rows_for_are_refused() {
     let picture = dimensions(1000, 10);
-    let bands = |count, gap| Framing::Bands {
-        frame: dimensions(64, 10),
-        count: NonZeroU32::new(count),
-        gap: Height::new(gap),
-    };
+    let bands =
+        |count, gap| Framing::bands(dimensions(64, 10), NonZeroU32::new(count), Height::new(gap));
     // Ten rows: ten bands of one row, or four with two rows between them.
     assert_eq!(bands(10, 0).frame(picture).unwrap().bands.count.get(), 10);
     assert_eq!(bands(4, 2).frame(picture).unwrap().bands.pitch.get(), 3);
@@ -281,7 +291,7 @@ fn more_bands_than_the_frame_has_rows_for_are_refused() {
     assert_eq!((narrow.bands.count.get(), narrow.bands.width.get()), (3, 1));
     // Bands of a picture without pixels, or in a frame without any, are
     // the picture at its size.
-    let empty = Framing::Bands { frame: dimensions(0, 5), count: None, gap: Height::new(1) };
+    let empty = Framing::bands(dimensions(0, 5), None, Height::new(1));
     assert_eq!(empty.frame(picture).unwrap(), Frame::actual(dimensions(0, 5)));
     assert_eq!(bands(4, 2).frame(dimensions(0, 0)).unwrap(), Frame::actual(dimensions(64, 10)));
 }
@@ -294,7 +304,7 @@ fn bands_too_fine_to_count_fall_back_to_whole_pixels_of_the_picture() {
     let width = (1_u64 << 35) + 1;
     let picture = PictureSize { width: 9 * width, height: 1 };
     let count = NonZeroU32::new(9);
-    let framing = Framing::Bands { frame: dimensions(1920, 9), count, gap: Height::new(0) };
+    let framing = Framing::bands(dimensions(1920, 9), count, Height::new(0));
     let frame = framing.frame(picture).unwrap();
     assert_eq!(frame.bands.width.get(), width);
     assert_eq!(frame.horizontal, ratio(1, width.div_ceil(1920)));
@@ -308,14 +318,14 @@ fn bands_too_fine_to_count_fall_back_to_whole_pixels_of_the_picture() {
 #[test]
 fn the_frames_of_the_corpus_are_the_box_filter_of_its_bitmaps() {
     let framings = [
-        Framing::Fit(dimensions(1, 1)),
-        Framing::Fit(dimensions(7, 5)),
-        Framing::Fit(dimensions(64, 36)),
-        Framing::Stretch(dimensions(50, 3)),
-        Framing::Fit(dimensions(300, 300)),
+        Framing::fit(dimensions(1, 1)),
+        Framing::fit(dimensions(7, 5)),
+        Framing::fit(dimensions(64, 36)),
+        Framing::stretch(dimensions(50, 3)),
+        Framing::fit(dimensions(300, 300)),
         Framing::Scaled(ratio(2, 3)),
-        Framing::Bands { frame: dimensions(64, 36), count: None, gap: Height::new(1) },
-        Framing::Bands { frame: dimensions(9, 40), count: NonZeroU32::new(5), gap: Height::new(2) },
+        Framing::bands(dimensions(64, 36), None, Height::new(1)),
+        Framing::bands(dimensions(9, 40), NonZeroU32::new(5), Height::new(2)),
     ];
     let mut checked = 0;
     for case in SUITES.iter().flat_map(Suite::cases) {
@@ -380,7 +390,7 @@ fn a_small_picture_is_enlarged_by_a_whole_factor_and_centred() {
     let mut store = TermStore::new();
     let x = store.var(Index::ZERO);
     let identity = store.abs(x);
-    let framing = Framing::Fit(dimensions(8, 7));
+    let framing = Framing::fit(dimensions(8, 7));
     let greymap = frame(&store, identity, framing).unwrap();
     // `###`, `.#.`, `.#.` twice as large, one column in from the left; of
     // the one spare row, none goes above, rounded down, and one below.
@@ -423,7 +433,7 @@ fn a_frame_over_the_pixel_limit_is_refused_before_anything_is_drawn() {
     let mut store = TermStore::new();
     let term = church_numeral(&mut store, 3);
     let mut layouter = Layouter::new(Style::Standard);
-    let frame = layouter.frame_for(&store, term, Framing::Fit(dimensions(40, 30))).unwrap();
+    let frame = layouter.frame_for(&store, term, Framing::fit(dimensions(40, 30))).unwrap();
     let limit = PixelLimit::pixels(1199);
     let placed = layouter.metrics().nodes_placed;
     let refusal = FrameError::TooManyPixels { frame: dimensions(40, 30), limit };
@@ -462,6 +472,7 @@ fn a_frame_too_fine_to_count_is_refused_before_anything_is_drawn() {
         vertical: ScaleRatio::ONE,
         origin: Position::ORIGIN,
         bands: Bands::ONE,
+        lead: Lead::NONE,
     };
     let error = layouter
         .draw_frame(&store, term, frame, Rounding::Visible, PixelLimit::UNLIMITED)
@@ -480,7 +491,7 @@ fn a_picture_with_nothing_lit_leaves_its_frame_background() {
     let x = store.var(Index::ZERO);
     let mut layouter = Layouter::new(Style::Alternative);
     assert_eq!(layouter.dimensions(&store, x).unwrap(), dimensions(3, 1));
-    let frame = layouter.frame_for(&store, x, Framing::Fit(dimensions(4, 3))).unwrap();
+    let frame = layouter.frame_for(&store, x, Framing::fit(dimensions(4, 3))).unwrap();
     let greymap =
         layouter.draw_frame(&store, x, frame, Rounding::Visible, PixelLimit::DEFAULT).unwrap();
     assert_eq!(greymap.as_bytes(), [0; 12]);
@@ -491,7 +502,7 @@ fn a_picture_or_a_frame_without_pixels_is_all_background_at_the_original_size() 
     for (picture, frame) in
         [(dimensions(0, 5), dimensions(4, 3)), (dimensions(7, 5), dimensions(4, 0))]
     {
-        for framing in [Framing::Fit(frame), Framing::Stretch(frame)] {
+        for framing in [Framing::fit(frame), Framing::stretch(frame)] {
             assert_eq!(
                 framing.frame(picture),
                 Ok(Frame { dimensions: frame, ..Frame::actual(frame) })
@@ -508,7 +519,7 @@ fn a_greymap_redrawn_keeps_its_memory_and_shows_only_the_new_term() {
     let first = church_numeral(&mut store, 6);
     let second = church_numeral(&mut store, 1);
     let mut layouter = Layouter::new(Style::Standard);
-    let frame = layouter.frame_for(&store, first, Framing::Fit(dimensions(30, 20))).unwrap();
+    let frame = layouter.frame_for(&store, first, Framing::fit(dimensions(30, 20))).unwrap();
     let mut greymap =
         layouter.draw_frame(&store, first, frame, Rounding::Visible, PixelLimit::DEFAULT).unwrap();
     let bytes = greymap.as_bytes().as_ptr();
@@ -525,7 +536,103 @@ fn redrawing_onto_a_greymap_of_another_size_is_a_broken_contract() {
     let mut store = TermStore::new();
     let term = church_numeral(&mut store, 1);
     let mut layouter = Layouter::new(Style::Standard);
-    let frame = layouter.frame_for(&store, term, Framing::Fit(dimensions(30, 20))).unwrap();
+    let frame = layouter.frame_for(&store, term, Framing::fit(dimensions(30, 20))).unwrap();
     let mut greymap = crate::Greymap::new(dimensions(3, 2), PixelLimit::DEFAULT).unwrap();
     let _ = layouter.redraw_frame(&store, term, frame, Rounding::Visible, &mut greymap);
+}
+
+#[test]
+fn an_anchor_puts_a_fitted_picture_at_its_corner_of_the_frame() {
+    // Four by four at twice its size leaves 12 columns and 2 rows of a
+    // frame of 20 by 10.
+    let origin = |anchor: Anchor| {
+        let framing = Framing::fit(dimensions(20, 10)).with_anchor(anchor).unwrap();
+        let frame = framing.frame(dimensions(4, 4)).unwrap();
+        assert_eq!((frame.horizontal, frame.lead), (ratio(2, 1), Lead::NONE));
+        (frame.origin.column.get(), frame.origin.row.get())
+    };
+    assert_eq!(origin(Anchor::TopLeft), (0, 0));
+    assert_eq!(origin(Anchor::TopRight), (12, 0));
+    assert_eq!(origin(Anchor::BottomLeft), (0, 2));
+    assert_eq!(origin(Anchor::BottomRight), (12, 2));
+    assert_eq!(origin(Anchor::Centre), (6, 1));
+    // The default is the centre, and a framing that fills its frame has
+    // no anchor.
+    assert_eq!(
+        Framing::fit(dimensions(20, 10)),
+        Framing::Fit { frame: dimensions(20, 10), anchor: Anchor::Centre }
+    );
+    assert_eq!(Framing::Scaled(ScaleRatio::ONE).with_anchor(Anchor::TopLeft), None);
+}
+
+#[test]
+fn bands_held_at_the_right_are_cut_from_the_right_and_stacked_from_the_anchored_edge() {
+    // 25 columns in bands of 9: 3 bands, 2 spare columns.
+    let frame = |anchor: Anchor| {
+        let framing = Framing::bands(dimensions(9, 20), NonZeroU32::new(3), Height::new(1));
+        framing.with_anchor(anchor).unwrap().frame(dimensions(25, 2)).unwrap()
+    };
+    for anchor in Anchor::ALL {
+        let frame = frame(anchor);
+        assert_eq!((frame.bands.count.get(), frame.bands.width.get()), (3, 9), "{anchor}");
+        let block = 3 * frame.bands.pitch.get() - 1;
+        let row = frame.origin.row.get();
+        match anchor.across() {
+            // The first band is two short, and the last ends the picture.
+            Edge::End => assert_eq!(frame.lead, Lead { columns: 2, rows: 0 }, "{anchor}"),
+            Edge::Start | Edge::Middle => assert_eq!(frame.lead, Lead::NONE, "{anchor}"),
+        }
+        match anchor.down() {
+            Edge::Start => assert_eq!(row, 0, "{anchor}"),
+            Edge::Middle => assert_eq!(row, (20 - block) / 2, "{anchor}"),
+            Edge::End => assert_eq!(row + block, 20, "{anchor}"),
+        }
+    }
+}
+
+proptest! {
+    /// A smaller picture in the frame of a larger one keeps the corner the
+    /// anchor names where the larger has it: unbanded, its edges at those
+    /// edges; banded and held at the right, its last band full, and its
+    /// bands the first, the middle or the last of the frame's.
+    #[test]
+    fn an_aligned_frame_keeps_the_anchored_corner_of_a_smaller_picture(
+        canvas in (1_u64..200, 1_u64..50),
+        share in (0_u64..=100, 0_u64..=100),
+        anchor in proptest::sample::select(Anchor::ALL.to_vec()),
+        banded in any::<bool>(),
+    ) {
+        let canvas = PictureSize { width: canvas.0, height: canvas.1 };
+        let picture = PictureSize {
+            width: (canvas.width * share.0 / 100).max(1),
+            height: (canvas.height * share.1 / 100).max(1),
+        };
+        let framing = match banded {
+            true => Framing::bands(dimensions(48, 48), None, Height::new(1)),
+            false => Framing::fit(dimensions(48, 48)),
+        };
+        let frame = framing.with_anchor(anchor).unwrap().frame(canvas).unwrap();
+        let aligned = frame.aligned(canvas, picture, anchor);
+        prop_assert_eq!((aligned.origin, aligned.bands), (frame.origin, frame.bands));
+        // Aligned to itself, a picture keeps its own frame.
+        prop_assert_eq!(frame.aligned(canvas, canvas, anchor), frame);
+        let Lead { columns, rows } = aligned.lead;
+        let spare_rows = canvas.height - picture.height;
+        prop_assert_eq!(rows, anchor.down().before(spare_rows));
+        let end = columns + picture.width;
+        if frame.bands == Bands::ONE {
+            prop_assert_eq!(columns, anchor.across().before(canvas.width - picture.width));
+        } else {
+            let (count, width) = (u64::from(frame.bands.count.get()), frame.bands.width.get());
+            let own = picture.width.div_ceil(width);
+            let first = columns / width;
+            prop_assert_eq!(first, anchor.down().before(count - own));
+            prop_assert_eq!(end.div_ceil(width), first + own);
+            if anchor.across() == Edge::End {
+                prop_assert_eq!(end % width, 0);
+            } else {
+                prop_assert_eq!(columns % width, 0);
+            }
+        }
+    }
 }

@@ -27,7 +27,7 @@ use crate::greymap::Greymap;
 /// let x = store.var(Index::ZERO);
 /// let identity = store.abs(x);
 /// let one = Dimensions::new(Width::new(1), Height::new(1));
-/// let greymap = frame(&store, identity, Framing::Fit(one))?;
+/// let greymap = frame(&store, identity, Framing::fit(one))?;
 ///
 /// let encoding = GreymapEncoding::of(PictureFormat::PlainPgm).expect("holds greys");
 /// let mut file = Vec::new();

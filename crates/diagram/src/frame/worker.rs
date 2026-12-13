@@ -80,7 +80,7 @@ impl Layouter {
     /// // `###`, `.#.`, `.#.` in a frame of two by two pixels.
     /// let mut layouter = Layouter::new(Style::Standard);
     /// let size = Dimensions::new(Width::new(2), Height::new(2));
-    /// let frame = layouter.frame_for(&store, identity, Framing::Fit(size))?;
+    /// let frame = layouter.frame_for(&store, identity, Framing::fit(size))?;
     /// let greymap = layouter.draw_frame(&store, identity, frame, Rounding::Nearest, PixelLimit::DEFAULT)?;
     /// // An output pixel is a box of one and a half pixels a side: the two
     /// // upper boxes are seven ninths lit, the lower ones three ninths.

@@ -110,9 +110,9 @@ fn main() {
         "measured in {:.1} s: the picture is {picture} pixels",
         started.elapsed().as_secs_f64()
     );
-    let bands = Framing::Bands { frame: size, count: None, gap: Height::new(2) };
+    let bands = Framing::bands(size, None, Height::new(2));
     for (name, framing) in
-        [("stretched", Framing::Stretch(size)), ("in bands", bands), ("fitted", Framing::Fit(size))]
+        [("stretched", Framing::stretch(size)), ("in bands", bands), ("fitted", Framing::fit(size))]
     {
         let frame = layouter.frame_for(&store, matrix, framing).expect("a frame");
         let cut = match frame.bands == Bands::ONE {

@@ -94,9 +94,9 @@ impl Axis {
     }
 
     /// The vertical axis of band `band` of `frame`: its picture starts at
-    /// the top of the band and is cut at the top of the next, or at the
-    /// bottom of the frame. The caller has checked that its positions fit
-    /// 64 bits.
+    /// the top of the band, after the rows of the lead, and is cut at the
+    /// top of the next band, or at the bottom of the frame. The caller has
+    /// checked that its positions fit 64 bits.
     pub(super) const fn of_band(frame: Frame, band: u64) -> Self {
         let bands = frame.bands;
         let top = bands.top(frame.origin.row.get(), band);
@@ -105,7 +105,8 @@ impl Axis {
         Self {
             numerator: frame.vertical.numerator(),
             denominator: frame.vertical.denominator(),
-            offset: top * frame.vertical.denominator(),
+            offset: top * frame.vertical.denominator()
+                + frame.lead.rows * frame.vertical.numerator(),
             pixels: if end < height { end } else { height },
         }
     }
@@ -289,6 +290,12 @@ impl<'sums> Accumulator<'sums> {
         self.frame.bands
     }
 
+    /// The empty columns before the picture: its left edge is the column
+    /// they make, in the columns the bands are cut from.
+    pub(super) const fn lead_columns(&self) -> u64 {
+        self.frame.lead.columns
+    }
+
     /// The horizontal axis of the frame, for the columns of a band counted
     /// from its first.
     pub(super) const fn across(&self) -> Axis {
@@ -444,18 +451,21 @@ impl SegmentConsumer for Accumulator<'_> {
     #[inline]
     fn consume(&mut self, segment: Segment) -> ControlFlow<Infallible> {
         let wide = |value: u32| u64::from(value);
+        // The rows of the lead are in the vertical axes, its columns not.
+        let lead = self.frame.lead.columns;
+        let across = |value: u32| u64::from(value) + lead;
         match exclusive(segment, self.style, self.free_depth) {
             Exclusive::Run { row, left, right } => {
                 let row = wide(row.get());
-                self.block((row, row), (wide(left.get()), wide(right.get())));
+                self.block((row, row), (across(left.get()), across(right.get())));
             }
             Exclusive::Column { column, top, bottom, crossed: None } => {
-                let column = wide(column.get());
+                let column = across(column.get());
                 self.block((wide(top.get()), wide(bottom.get())), (column, column));
             }
             Exclusive::Column { column, top, bottom, crossed: Some((first, last)) } => {
                 let (column, top, bottom) =
-                    (wide(column.get()), wide(top.get()), wide(bottom.get()));
+                    (across(column.get()), wide(top.get()), wide(bottom.get()));
                 let (first, last) = (wide(first.get()), wide(last.get()));
                 if top < first {
                     self.block((top, first - 1), (column, column));

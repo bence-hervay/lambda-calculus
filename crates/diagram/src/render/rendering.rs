@@ -294,7 +294,7 @@ mod tests {
             takers(|rendering| rendering.with_segment_limit(SegmentLimit::UNLIMITED).is_some()),
             ["svg"]
         );
-        let framing = Framing::Fit(crate::testing::dimensions(1920, 1080));
+        let framing = Framing::fit(crate::testing::dimensions(1920, 1080));
         assert_eq!(
             takers(|rendering| rendering.with_framing(framing).is_some()),
             ["pgm", "plain-pgm", "png"]
@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn a_framed_png_is_a_greymap_with_what_it_was_told() {
-        let framing = Framing::Stretch(crate::testing::dimensions(640, 360));
+        let framing = Framing::stretch(crate::testing::dimensions(640, 360));
         let png = Rendering::of(PictureFormat::Png)
             .with_polarity(Polarity::DarkOnLight)
             .and_then(|rendering| rendering.with_scale(Scale::new(3).unwrap()))

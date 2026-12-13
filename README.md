@@ -100,7 +100,8 @@ Pictures are measured on the graph before anything is drawn, so a term far
 too large to write out as a tree (billions of pixels wide) still draws into
 a 1920 × 1080 frame in seconds. `--bands` wraps a wide picture, `--shared-form`
 shows the machine's state with its sharing, and `--same-size` keeps one scale
-for the whole run.
+for the whole run, every picture held at its bottom left corner, where the
+root is.
 
 ## The component library
 

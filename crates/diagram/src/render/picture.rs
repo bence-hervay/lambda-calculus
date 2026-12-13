@@ -8,7 +8,7 @@ use crate::diagram::Segment;
 use crate::export::{
     BitmapEncoding, ExportError, ExportOptions, GreymapEncoding, PictureFormat, svg,
 };
-use crate::frame::{Frame, Rounding};
+use crate::frame::{Anchor, Frame, Rounding};
 use crate::geometry::{Dimensions, PictureSize};
 use crate::greymap::Greymap;
 use crate::layout::SegmentLimit;
@@ -25,11 +25,15 @@ use crate::layout::SegmentLimit;
 /// happened by the time there is one: writing it fails only if the writer
 /// does.
 ///
-/// A picture holds the pixels or the segments it is made from, and how
-/// they are to be written.
+/// A picture holds the pixels or the segments it is made from, how they
+/// are to be written, and, for a canvas, the corner at which a term drawn
+/// on it is shown.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Picture {
     pub(super) content: Content,
+    /// The corner of the canvas, or of the picture in its frame, at which
+    /// [`redraw`](crate::Layouter::redraw) puts the same corner of a term.
+    pub(super) anchor: Anchor,
 }
 
 /// What a picture is made from.
@@ -55,7 +59,7 @@ pub(super) enum Content {
 impl Picture {
     /// A picture made from `bitmap`, which `encoding` can hold.
     pub(super) const fn of_bitmap(bitmap: Bitmap, encoding: BitmapEncoding) -> Self {
-        Self { content: Content::Bitmap { bitmap, encoding } }
+        Self { content: Content::Bitmap { bitmap, encoding }, anchor: Anchor::TopLeft }
     }
 
     /// A picture made from `segments`, all of which lie inside `canvas`.
@@ -65,7 +69,7 @@ impl Picture {
         export: ExportOptions,
         limit: SegmentLimit,
     ) -> Self {
-        Self { content: Content::Svg { canvas, segments, export, limit } }
+        Self { content: Content::Svg { canvas, segments, export, limit }, anchor: Anchor::TopLeft }
     }
 
     /// A picture made from `greymap`, drawn into `frame` for pictures of at
@@ -77,7 +81,10 @@ impl Picture {
         frame: Frame,
         rounding: Rounding,
     ) -> Self {
-        Self { content: Content::Greymap { greymap, encoding, canvas, frame, rounding } }
+        Self {
+            content: Content::Greymap { greymap, encoding, canvas, frame, rounding },
+            anchor: Anchor::TopLeft,
+        }
     }
 
     /// The format the picture is written in.

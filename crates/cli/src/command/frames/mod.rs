@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use clap::Args;
+use lambda_diagram::Anchor;
 use lambda_term::{NodeLimit, TermId, TermStore};
 
 use crate::engine::{
@@ -34,6 +35,10 @@ const DEFAULT_ENGINE: Engine = Engine::Stepper;
 /// run writes without being told to write more.
 const DEFAULT_FUEL: u64 = 1_000;
 
+/// Where every picture of a run is held unless `--anchor` says otherwise:
+/// at the bottom left, where the root of its term is.
+const DEFAULT_ANCHOR: Anchor = Anchor::BottomLeft;
+
 /// What `lambda frames --help` says the command is for.
 #[must_use]
 pub fn description() -> String {
@@ -51,9 +56,12 @@ pub fn description() -> String {
          and shares work, and one of its beta-steps can contract several copies of a \
          redex at once. With --shared-form a frame shows the machine's state with its \
          sharing, a term that reduces to the term it stands for and can be far smaller.\n\n\
-         A frame is as large as its diagram. --same-size draws every frame in the top \
-         left corner of a canvas large enough for the largest, which is what a program \
-         that joins the frames into an animation expects.\n\n\
+         A frame is as large as its diagram. --same-size draws every frame on a canvas \
+         large enough for the largest, which is what a program that joins the frames \
+         into an animation expects, in its bottom left corner: the root of a term is at \
+         the bottom left of its diagram, so that the part of the term nearest the root \
+         keeps its place from frame to frame. --anchor holds another corner, or the \
+         centre.\n\n\
          --frame draws each picture into a frame of a chosen size, in greys; --bands cuts \
          it into bands stacked like lines of text, which suits the pictures of a long run: \
          they are far wider than high. With --same-size the scale is that of the largest \
@@ -203,10 +211,14 @@ impl Arguments {
 pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatus, Error> {
     // What is wrong with the options is said before anything is read.
     let task = Task::new(arguments.engine.selection()?, Some(arguments.fuel));
+    arguments.frame.check_anchor(Some(arguments.same_size))?;
+    // The root of a term is at the bottom left of its diagram: held there,
+    // what changes near the root stays put from one frame to the next.
+    let held = arguments.frame.anchored_by_default(DEFAULT_ANCHOR);
     let form = arguments.form();
     form.check(task.selection)?;
     let format = arguments.picture.format.unwrap_or(DEFAULT_FORMAT);
-    let rendering = arguments.frame.apply(arguments.picture.rendering(format)?)?;
+    let rendering = held.apply(arguments.picture.rendering(format)?)?;
     let mut layouter = Layouter::new(arguments.picture.style);
     let mut loaded = arguments.input.load(streams.input)?;
     let store = &mut loaded.workspace.store;
@@ -222,7 +234,10 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
 
     // A canvas that is refused is refused before anything is created.
     let mut canvas = match arguments.same_size {
-        true => Some(layouter.canvas(store, frames.iter().copied(), rendering)?),
+        true => {
+            let anchor = held.anchor.unwrap_or(DEFAULT_ANCHOR);
+            Some(layouter.canvas_with(store, frames.iter().copied(), rendering, anchor)?)
+        }
         false => None,
     };
     let directory = arguments.directory.as_path();

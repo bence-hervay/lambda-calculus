@@ -4,8 +4,8 @@ use std::num::NonZeroU32;
 
 use clap::Args;
 use lambda_diagram::{
-    Bands, Dimensions, Frame, Framing, Height, PictureFormat, Rendering, Rounding, ScaleRatio,
-    Width,
+    Anchor, Bands, Dimensions, Frame, Framing, Height, PictureFormat, Rendering, Rounding,
+    ScaleRatio, Width,
 };
 
 use super::arguments::given;
@@ -56,6 +56,20 @@ pub struct FrameArguments {
     /// Draw the picture in greys at this scale, such as 1/8, into a frame just large enough
     #[arg(long, value_name = "RATIO", value_parser = parse_ratio, conflicts_with = "scale")]
     pub ratio: Option<ScaleRatio>,
+
+    /// Which corner of each picture to hold at the same corner of its frame.
+    #[arg(
+        long,
+        value_name = "ANCHOR",
+        help = with_default_among(
+            "Hold this corner of each picture at that corner of its frame, or of a run's canvas",
+            "centre for diagram; bottom-left for frames, where a diagram has its root",
+            Anchor::NAMES
+        ),
+        hide_possible_values = true,
+        value_parser = choice::<Anchor>(Anchor::NAMES)
+    )]
+    pub anchor: Option<Anchor>,
 
     /// How the share of a pixel that lines cover becomes a grey.
     #[arg(
@@ -137,14 +151,53 @@ impl FrameArguments {
             Some(rows) => rows,
             None => DEFAULT_BAND_GAP,
         };
-        match (self.frame, self.stretch, self.bands, self.ratio) {
-            (Some(frame), _, Some(count), _) => {
-                Some(Framing::Bands { frame, count, gap: Height::new(gap) })
-            }
-            (Some(frame), false, None, _) => Some(Framing::Fit(frame)),
-            (Some(frame), true, None, _) => Some(Framing::Stretch(frame)),
-            (None, _, _, Some(ratio)) => Some(Framing::Scaled(ratio)),
-            (None, _, _, None) => None,
+        let framing = match (self.frame, self.stretch, self.bands, self.ratio) {
+            (Some(frame), _, Some(count), _) => Framing::bands(frame, count, Height::new(gap)),
+            (Some(frame), false, None, _) => Framing::fit(frame),
+            (Some(frame), true, None, _) => Framing::stretch(frame),
+            (None, _, _, Some(ratio)) => Framing::Scaled(ratio),
+            (None, _, _, None) => return None,
+        };
+        // A framing that leaves nothing of its frame empty has no anchor.
+        match self.anchor {
+            Some(anchor) => match framing.with_anchor(anchor) {
+                Some(anchored) => Some(anchored),
+                None => Some(framing),
+            },
+            None => Some(framing),
+        }
+    }
+
+    /// These options with the picture held at `anchor` unless `--anchor`
+    /// says otherwise.
+    #[must_use]
+    pub const fn anchored_by_default(self, anchor: Anchor) -> Self {
+        match self.anchor {
+            Some(_) => self,
+            None => Self { anchor: Some(anchor), ..self },
+        }
+    }
+
+    /// Refuses `--anchor` where it holds nothing: without a frame of a
+    /// given size, and, for a run, without one canvas for every picture,
+    /// `same_size` if the command has that option.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the anchor was given and holds nothing.
+    pub fn check_anchor(&self, same_size: Option<bool>) -> Result<(), Error> {
+        if self.anchor.is_none() || self.frame.is_some() {
+            return Ok(());
+        }
+        match same_size {
+            None => Err(Error::usage(
+                "--anchor places the picture in what it leaves of a frame: add --frame",
+            )),
+            Some(true) => Ok(()),
+            Some(false) => Err(Error::usage(
+                "--anchor places the picture in a frame, or every picture of a run on one canvas: \
+                 add --frame or --same-size",
+            )),
         }
     }
 
@@ -246,8 +299,8 @@ mod tests {
             FrameArguments { frame, stretch, ratio, ..FrameArguments::default() }.framing()
         };
         assert_eq!(framing(None, false, None), None);
-        assert_eq!(framing(Some(frame), false, None), Some(Framing::Fit(frame)));
-        assert_eq!(framing(Some(frame), true, None), Some(Framing::Stretch(frame)));
+        assert_eq!(framing(Some(frame), false, None), Some(Framing::fit(frame)));
+        assert_eq!(framing(Some(frame), true, None), Some(Framing::stretch(frame)));
         assert_eq!(framing(None, false, Some(half)), Some(Framing::Scaled(half)));
         let bands = |count, band_gap| {
             let frame = Some(frame);
@@ -255,12 +308,9 @@ mod tests {
                 .framing()
         };
         let gap = |rows| Height::new(rows);
-        assert_eq!(
-            bands(None, None),
-            Some(Framing::Bands { frame, count: None, gap: gap(DEFAULT_BAND_GAP) })
-        );
+        assert_eq!(bands(None, None), Some(Framing::bands(frame, None, gap(DEFAULT_BAND_GAP))));
         let four = NonZeroU32::new(4);
-        assert_eq!(bands(four, Some(0)), Some(Framing::Bands { frame, count: four, gap: gap(0) }));
+        assert_eq!(bands(four, Some(0)), Some(Framing::bands(frame, four, gap(0))));
     }
 
     #[test]
@@ -269,7 +319,7 @@ mod tests {
         let png = arguments.apply(Rendering::of(PictureFormat::Png)).unwrap();
         assert_eq!(
             png,
-            Rendering::of(PictureFormat::Png).with_framing(Framing::Fit(size(64, 48))).unwrap()
+            Rendering::of(PictureFormat::Png).with_framing(Framing::fit(size(64, 48))).unwrap()
         );
         let error = arguments.apply(Rendering::of(PictureFormat::Svg)).unwrap_err();
         assert_eq!(error.status(), ExitStatus::Usage);

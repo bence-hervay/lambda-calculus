@@ -75,6 +75,7 @@
 //! [`FrameError`].
 
 mod accumulate;
+mod anchor;
 mod bands;
 mod coverage;
 mod error;
@@ -90,10 +91,12 @@ mod worker;
 use lambda_term::{TermId, TermStore};
 
 pub(crate) use self::accumulate::Sums;
+pub use self::anchor::Anchor;
+pub(crate) use self::anchor::Edge;
 pub use self::bands::Bands;
 pub use self::coverage::{Coverage, Coverages};
 pub use self::error::FrameError;
-pub use self::framing::{Frame, Framing};
+pub use self::framing::{Frame, Framing, Lead};
 pub use self::options::FrameOptions;
 pub use self::rounding::Rounding;
 pub use self::walk::FrameMemory;
@@ -113,7 +116,7 @@ use crate::layout::Layouter;
 /// let mut store = TermStore::new();
 /// let x = store.var(Index::ZERO);
 /// let identity = store.abs(x);
-/// let small = frame(&store, identity, Framing::Fit(Dimensions::new(Width::new(1), Height::new(1))))?;
+/// let small = frame(&store, identity, Framing::fit(Dimensions::new(Width::new(1), Height::new(1))))?;
 /// // Five of the nine pixels are lit.
 /// assert_eq!(small.as_bytes(), [142]);
 /// # Ok::<(), lambda_diagram::Error>(())

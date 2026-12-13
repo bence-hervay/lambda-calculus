@@ -217,8 +217,8 @@ pub use export::{
     BitmapEncoding, ExportError, ExportOptions, PictureFormat, Polarity, RasterFormat,
 };
 pub use frame::{
-    Bands, Coverage, Coverages, Frame, FrameError, FrameMemory, FrameOptions, Framing, Rounding,
-    frame, frame_with,
+    Anchor, Bands, Coverage, Coverages, Frame, FrameError, FrameMemory, FrameOptions, Framing,
+    Lead, Rounding, frame, frame_with,
 };
 pub use geometry::{
     Column, Dimensions, Height, InvalidScaleRatio, Line, Orientation, PictureSize, Position, Row,

@@ -401,14 +401,14 @@ fn frames_section(store: &TermStore, workloads: &[(&str, TermId)]) {
         let tree_nodes = measure(store, term).tree_nodes;
         let mut layouter = Layouter::new(Style::Standard);
         let extent = layouter.extent(store, term);
-        let Ok(frame) = layouter.frame_for(store, term, Framing::Fit(FRAME)) else {
+        let Ok(frame) = layouter.frame_for(store, term, Framing::fit(FRAME)) else {
             println!("{name:34} {tree_nodes:>9} {:>9} (no picture)", extent.segments);
             continue;
         };
         // From the term, with nothing known about it.
         let (one_shot, _) = timed(|| {
             let mut fresh = Layouter::new(Style::Standard);
-            let frame = fresh.frame_for(store, term, Framing::Fit(FRAME)).expect("a picture");
+            let frame = fresh.frame_for(store, term, Framing::fit(FRAME)).expect("a picture");
             fresh.draw_frame(store, term, frame, Rounding::Visible, PIXELS).expect("a frame")
         });
         // A worker that knows the term, into a greymap that exists: what a

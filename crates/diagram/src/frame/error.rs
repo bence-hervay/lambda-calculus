@@ -116,17 +116,25 @@ pub(super) fn is_countable(picture: PictureSize, frame: Frame) -> bool {
     let area = frame.horizontal.denominator().checked_mul(frame.vertical.denominator());
     let bands = frame.bands;
     let last_band = u64::from(bands.count.get() - 1) * u64::from(bands.pitch.get());
+    // The picture with its lead, as its positions are counted.
+    let (Some(width), Some(height)) = (
+        picture.width.checked_add(frame.lead.columns),
+        picture.height.checked_add(frame.lead.rows),
+    ) else {
+        return false;
+    };
     // A saturated width is a lower bound, not a position.
     picture.width < u64::MAX
+        && width < u64::MAX
         && axis(
             frame.dimensions.width.get(),
-            picture.width.min(bands.width.get()),
+            width.min(bands.width.get()),
             u64::from(frame.origin.column.get()),
             frame.horizontal,
         )
         && axis(
             frame.dimensions.height.get(),
-            picture.height,
+            height,
             u64::from(frame.origin.row.get()) + last_band,
             frame.vertical,
         )
@@ -138,7 +146,7 @@ mod tests {
     use std::num::NonZeroU64;
 
     use super::*;
-    use crate::frame::Bands;
+    use crate::frame::{Bands, Lead};
     use crate::geometry::{Column, Position, Row};
     use crate::testing::dimensions;
 
@@ -148,6 +156,16 @@ mod tests {
 
     fn size(width: u64, height: u64) -> PictureSize {
         PictureSize { width, height }
+    }
+
+    #[test]
+    fn a_lead_counts_with_the_picture_and_one_past_64_bits_is_refused() {
+        let one = Frame { lead: Lead::NONE, ..Frame::actual(dimensions(3, 3)) };
+        let led = |columns, rows| Frame { lead: Lead { columns, rows }, ..one };
+        assert!(is_countable(size(10, 3), led(u64::MAX - 11, 0)));
+        assert!(!is_countable(size(10, 3), led(u64::MAX - 10, 0)));
+        assert!(is_countable(size(10, 3), led(0, u64::MAX - 3)));
+        assert!(!is_countable(size(10, 3), led(0, u64::MAX - 2)));
     }
 
     #[test]
@@ -172,6 +190,7 @@ mod tests {
             vertical: ScaleRatio::ONE,
             origin: Position::new(Column::new(1), Row::new(0)),
             bands: Bands::ONE,
+            lead: Lead::NONE,
         };
         let error = FrameError::TooFine { picture: size(11, 3), frame };
         assert_eq!(
@@ -205,6 +224,7 @@ mod tests {
             vertical,
             origin: Position::ORIGIN,
             bands: Bands::ONE,
+            lead: Lead::NONE,
         };
         let picture = size(u64::from(u32::MAX), u64::from(u32::MAX));
         let whole = frame(ScaleRatio::ONE, ScaleRatio::ONE, u32::MAX, u32::MAX);
@@ -243,6 +263,7 @@ mod tests {
             vertical: ScaleRatio::ONE,
             origin: Position::ORIGIN,
             bands,
+            lead: Lead::NONE,
         };
         assert!(!is_countable(size(4, 1), frame(Bands::ONE)));
         assert!(is_countable(size(4, 1), frame(bands(2, 2, 1))));
@@ -255,6 +276,7 @@ mod tests {
             vertical: ScaleRatio::ONE,
             origin: Position::ORIGIN,
             bands: bands(u32::MAX - 1, 1, pitch),
+            lead: Lead::NONE,
         };
         let tall = size(1, (1 << 63) + (1 << 33));
         assert!(is_countable(tall, down(1 << 30)));

@@ -60,7 +60,8 @@ impl Walk<'_, '_> {
         let across = self.accumulator.across();
         let bands = self.accumulator.bands();
         pending.clear();
-        pending.push(Pending { term: root, left: 0, depth: self.free_depth });
+        let left = self.accumulator.lead_columns();
+        pending.push(Pending { term: root, left, depth: self.free_depth });
         while let Some(part) = pending.pop() {
             self.steps += 1;
             let summary = self.summaries.get(part.term);

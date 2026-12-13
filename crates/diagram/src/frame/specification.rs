@@ -16,7 +16,8 @@ use crate::geometry::{Column, Row, ScaleRatio};
 /// An output pixel in the rows of band `k` stands for a box of the columns
 /// of that band, from `k · width` up to `(k + 1) · width`, measured from
 /// the left edge of the picture and from the top of the band; a pixel in
-/// no band's rows stands for nothing.
+/// no band's rows stands for nothing. Both are measured as if the picture
+/// had the empty columns and rows of the frame's lead before it.
 ///
 /// # Panics
 ///
@@ -26,6 +27,12 @@ use crate::geometry::{Column, Row, ScaleRatio};
 pub fn coverages(bitmap: &Bitmap, frame: Frame) -> Coverages {
     let size = frame.dimensions;
     let picture = bitmap.dimensions();
+    let lead = frame.lead;
+    // The picture with its lead.
+    let (width, height) = (
+        u64::from(picture.width.get()) + lead.columns,
+        u64::from(picture.height.get()) + lead.rows,
+    );
     let bands = frame.bands;
     let area = frame.horizontal.denominator() * frame.vertical.denominator();
     let mut lit = Vec::with_capacity(size.pixel_count() as usize);
@@ -36,17 +43,23 @@ pub fn coverages(bitmap: &Bitmap, frame: Frame) -> Coverages {
             continue;
         };
         let top = bands.top(origin, band);
-        let rows = meeting(output_row, top, frame.vertical, u64::from(picture.height.get()));
+        let rows = meeting(output_row, top, frame.vertical, height);
         // The columns of the band, from its first.
         let first = bands.first_column(band);
-        let columns = u64::from(picture.width.get()).saturating_sub(first).min(bands.width.get());
+        let columns = width.saturating_sub(first).min(bands.width.get());
         for output in 0..size.width.get() {
             let origin = u64::from(frame.origin.column.get());
             let columns = meeting(output, origin, frame.horizontal, columns);
             let mut cells = 0_u128;
             for &(row, height) in &rows {
                 for &(column, width) in &columns {
-                    let column = u32::try_from(first + column).expect("a column of the bitmap");
+                    // The lead is empty.
+                    let (Some(column), Some(row)) =
+                        ((first + column).checked_sub(lead.columns), row.checked_sub(lead.rows))
+                    else {
+                        continue;
+                    };
+                    let column = u32::try_from(column).expect("a column of the bitmap");
                     let row = u32::try_from(row).expect("a row of the bitmap");
                     let pixel = bitmap.get(Column::new(column), Row::new(row));
                     if pixel.is_some_and(Pixel::is_lit) {

@@ -2,6 +2,7 @@
 
 use std::num::{NonZeroU32, NonZeroU64};
 
+use super::anchor::{Anchor, Edge};
 use super::bands::Bands;
 use super::error::{FrameError, is_countable};
 use crate::geometry::{Column, Dimensions, Height, PictureSize, Position, Row, ScaleRatio, Width};
@@ -13,10 +14,10 @@ use crate::geometry::{Column, Dimensions, Height, PictureSize, Position, Row, Sc
 ///
 /// | framing   | the frame is        | the scale                                  | the picture |
 /// |-----------|---------------------|--------------------------------------------|-------------|
-/// | `Fit`     | the size given      | one for both axes, the largest that fits   | centred     |
-/// | `Stretch` | the size given      | one for each axis, the largest that fits   | centred     |
+/// | `Fit`     | the size given      | one for both axes, the largest that fits   | at its anchor |
+/// | `Stretch` | the size given      | one for each axis, the largest that fits   | at its anchor |
 /// | `Scaled`  | the picture, scaled | the ratio given                            | at the corner |
-/// | `Bands`   | the size given      | one for both axes, the largest at which the bands fit | centred |
+/// | `Bands`   | the size given      | one for both axes, the largest at which the bands fit | at its anchor |
 ///
 /// For `Fit` and `Stretch` the largest scale that fits is the exact ratio
 /// of the sides when the picture is larger than the frame, and **the
@@ -26,19 +27,32 @@ use crate::geometry::{Column, Dimensions, Height, PictureSize, Position, Row, Sc
 /// one sharp line; at a fraction above one, lines would come out one or
 /// two pixels wide, with grey edges.
 ///
-/// What the scaled picture leaves of the frame is background. Centring
-/// rounds down: an odd number of spare pixels leaves one more on the right
-/// or at the bottom.
+/// What the scaled picture leaves of the frame is background, and the
+/// [`Anchor`] says where: the named corner of the picture lies at that
+/// corner of the frame, or its centre at the centre, which is the default
+/// of [`fit`](Self::fit), [`stretch`](Self::stretch) and
+/// [`bands`](Self::bands). Centring rounds down: an odd number of spare
+/// pixels leaves one more on the right or at the bottom.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Framing {
     /// A frame of the given size, the picture fitted inside it with its
     /// proportions kept.
-    Fit(Dimensions),
+    Fit {
+        /// The size of the frame.
+        frame: Dimensions,
+        /// Where the picture lies in what it leaves of the frame.
+        anchor: Anchor,
+    },
     /// A frame of the given size, the picture stretched to fill as much of
     /// it as each axis allows on its own. A diagram of a large computation
     /// is far wider than high, and kept in proportion it would be a thin
     /// line across the frame.
-    Stretch(Dimensions),
+    Stretch {
+        /// The size of the frame.
+        frame: Dimensions,
+        /// Where the picture lies in what it leaves of the frame.
+        anchor: Anchor,
+    },
     /// The picture at the given scale on both axes, in a frame just large
     /// enough for it.
     Scaled(ScaleRatio),
@@ -61,6 +75,10 @@ pub enum Framing {
         count: Option<NonZeroU32>,
         /// The empty output rows between one band and the next.
         gap: Height,
+        /// From which end the picture is cut, from which edge the bands
+        /// are stacked, and where they lie in what they leave of the
+        /// frame.
+        anchor: Anchor,
     },
 }
 
@@ -70,9 +88,10 @@ pub enum Framing {
 /// The output pixel in column `X` and row `Y` stands for the box of the
 /// picture from `(X − origin.column) / horizontal` to
 /// `(X − origin.column + 1) / horizontal` across and likewise down, in
-/// pixels of the picture, which need not be whole. A frame may cut the
-/// picture off: what falls outside it is not drawn. A picture cut into
-/// [`Bands`] is drawn so band by band, each with the origin of its own.
+/// pixels of the picture, which need not be whole, less the
+/// [`Lead`]. A frame may cut the picture off: what falls outside it is
+/// not drawn. A picture cut into [`Bands`] is drawn so band by band, each
+/// with the origin of its own, its columns counted after the lead.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Frame {
     /// The size of the frame in output pixels.
@@ -87,9 +106,70 @@ pub struct Frame {
     /// How the picture is cut into bands: [`Bands::ONE`] for a picture
     /// that is not.
     pub bands: Bands,
+    /// The empty pixels of the picture before it: [`Lead::NONE`] unless
+    /// the picture is drawn where a larger one would be, at its right or
+    /// its bottom, or is cut into bands from the right.
+    pub lead: Lead,
+}
+
+/// Pixels of the picture left empty before it, across and down: the
+/// picture is drawn as the lower right part of one larger by as much, in
+/// the frame of that one.
+///
+/// So the pictures of a run drawn into the frame of the largest keep a
+/// corner where its corner is, whatever their sizes, and a picture cut
+/// into bands from the right has a first band that is short by the lead
+/// and a last band that is full.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Lead {
+    /// The empty columns before the left edge of the picture.
+    pub columns: u64,
+    /// The empty rows above its top edge.
+    pub rows: u64,
+}
+
+impl Lead {
+    /// No empty pixels: the picture is where the frame puts it.
+    pub const NONE: Self = Self { columns: 0, rows: 0 };
 }
 
 impl Framing {
+    /// A frame of the size `frame`, the picture fitted inside it with its
+    /// proportions kept, and centred.
+    #[must_use]
+    pub const fn fit(frame: Dimensions) -> Self {
+        Self::Fit { frame, anchor: Anchor::Centre }
+    }
+
+    /// A frame of the size `frame`, the picture stretched to fill as much
+    /// of it as each axis allows on its own, and centred.
+    #[must_use]
+    pub const fn stretch(frame: Dimensions) -> Self {
+        Self::Stretch { frame, anchor: Anchor::Centre }
+    }
+
+    /// A frame of the size `frame`, the picture cut into `count` bands, or
+    /// as many as make them largest, `gap` rows apart, cut from the left
+    /// and centred.
+    #[must_use]
+    pub const fn bands(frame: Dimensions, count: Option<NonZeroU32>, gap: Height) -> Self {
+        Self::Bands { frame, count, gap, anchor: Anchor::Centre }
+    }
+
+    /// The same framing with the picture held at `anchor`, or `None` for a
+    /// framing that leaves nothing of the frame empty.
+    #[must_use]
+    pub const fn with_anchor(self, anchor: Anchor) -> Option<Self> {
+        match self {
+            Self::Fit { frame, .. } => Some(Self::Fit { frame, anchor }),
+            Self::Stretch { frame, .. } => Some(Self::Stretch { frame, anchor }),
+            Self::Bands { frame, count, gap, .. } => {
+                Some(Self::Bands { frame, count, gap, anchor })
+            }
+            Self::Scaled(_) => None,
+        }
+    }
+
     /// The frame for a picture of `picture` pixels: [`Dimensions`], or a
     /// [`PictureSize`] for a picture too large to be built.
     ///
@@ -100,14 +180,14 @@ impl Framing {
     /// use lambda_diagram::{Column, Dimensions, Framing, Height, Position, Row, ScaleRatio, Width};
     ///
     /// let size = |width, height| Dimensions::new(Width::new(width), Height::new(height));
-    /// let frame = Framing::Fit(size(1920, 1080)).frame(size(4_000_000, 30_000))?;
+    /// let frame = Framing::fit(size(1920, 1080)).frame(size(4_000_000, 30_000))?;
     /// assert_eq!(frame.horizontal, ScaleRatio::new(1920, 4_000_000).unwrap());
     /// assert_eq!(frame.vertical, frame.horizontal);
     /// // 15 rows high, in the middle.
     /// assert_eq!(frame.origin, Position::new(Column::new(0), Row::new(532)));
     ///
     /// // A small picture is enlarged by a whole factor.
-    /// let frame = Framing::Fit(size(100, 100)).frame(size(11, 9))?;
+    /// let frame = Framing::fit(size(100, 100)).frame(size(11, 9))?;
     /// assert_eq!(frame.horizontal, ScaleRatio::new(9, 1).unwrap());
     /// assert_eq!(frame.origin, Position::new(Column::new(0), Row::new(9)));
     /// # Ok::<(), lambda_diagram::FrameError>(())
@@ -119,7 +199,7 @@ impl Framing {
     /// ```
     /// # use lambda_diagram::{Column, Dimensions, Framing, Height, Position, Row, ScaleRatio, Width};
     /// # let size = |width, height| Dimensions::new(Width::new(width), Height::new(height));
-    /// let bands = Framing::Bands { frame: size(1920, 1080), count: None, gap: Height::new(4) };
+    /// let bands = Framing::bands(size(1920, 1080), None, Height::new(4));
     /// let frame = bands.frame(size(384_000, 2_000))?;
     /// assert_eq!(frame.bands.count.get(), 10);
     /// assert_eq!(frame.bands.width.get(), 38_400);
@@ -128,6 +208,24 @@ impl Framing {
     /// // 100 rows a band and four between two, centred.
     /// assert_eq!(frame.bands.pitch.get(), 104);
     /// assert_eq!(frame.origin, Position::new(Column::new(0), Row::new(22)));
+    /// # Ok::<(), lambda_diagram::FrameError>(())
+    /// ```
+    ///
+    /// Held at its bottom right corner and cut from the right, the same
+    /// picture ends in the corner of the frame, and its first band is the
+    /// short one:
+    ///
+    /// ```
+    /// # use lambda_diagram::{Anchor, Dimensions, Framing, Height, Lead, Width};
+    /// # let size = |width, height| Dimensions::new(Width::new(width), Height::new(height));
+    /// let bands = Framing::bands(size(1920, 1080), None, Height::new(4))
+    ///     .with_anchor(Anchor::BottomRight)
+    ///     .expect("a framing of a given size");
+    /// let frame = bands.frame(size(383_995, 2_000))?;
+    /// assert_eq!(frame.bands.width.get(), 38_400);
+    /// assert_eq!(frame.lead, Lead { columns: 5, rows: 0 });
+    /// // The last band ends on the last row of the frame.
+    /// assert_eq!(frame.origin.row.get() + 10 * 104 - 4, 1080);
     /// # Ok::<(), lambda_diagram::FrameError>(())
     /// ```
     ///
@@ -140,11 +238,13 @@ impl Framing {
     pub fn frame(self, picture: impl Into<PictureSize>) -> Result<Frame, FrameError> {
         let picture = picture.into();
         match self {
-            Self::Fit(frame) => Ok(fitted(frame, picture, |across, down| {
+            Self::Fit { frame, anchor } => Ok(fitted(frame, picture, anchor, |across, down| {
                 let both = across.min(down);
                 (both, both)
             })),
-            Self::Stretch(frame) => Ok(fitted(frame, picture, |across, down| (across, down))),
+            Self::Stretch { frame, anchor } => {
+                Ok(fitted(frame, picture, anchor, |across, down| (across, down)))
+            }
             Self::Scaled(scale) => {
                 let width = u32::try_from(scale.scaled_length(picture.width));
                 let height = u32::try_from(scale.scaled_length(picture.height));
@@ -155,16 +255,17 @@ impl Framing {
                         vertical: scale,
                         origin: Position::ORIGIN,
                         bands: Bands::ONE,
+                        lead: Lead::NONE,
                     }),
                     _ => Err(FrameError::TooLarge { picture, scale }),
                 }
             }
-            Self::Bands { frame, count, gap } => banded(frame, picture, count, gap),
+            Self::Bands { frame, count, gap, anchor } => banded(frame, picture, count, gap, anchor),
         }
     }
 }
 
-/// The frame of the given size with the picture centred in it, at the
+/// The frame of the given size with the picture at `anchor` in it, at the
 /// scales `choose` makes of the largest that fit each axis.
 ///
 /// Below one, the largest scale that fits is the exact ratio of the sides,
@@ -177,6 +278,7 @@ impl Framing {
 fn fitted(
     frame: Dimensions,
     picture: PictureSize,
+    anchor: Anchor,
     choose: impl Fn(ScaleRatio, ScaleRatio) -> (ScaleRatio, ScaleRatio),
 ) -> Frame {
     if picture.is_empty() || frame.is_empty() {
@@ -186,20 +288,22 @@ fn fitted(
         let across = largest(frame.width.get(), picture.width);
         let down = largest(frame.height.get(), picture.height);
         let (horizontal, vertical) = choose(across, down);
-        let spare = |frame: u32, picture: u64, scale: ScaleRatio| {
+        let before = |edge: Edge, frame: u32, picture: u64, scale: ScaleRatio| {
             let scaled = scale.scaled_length(picture);
             // Each scale is at most the ratio of the sides on its axis.
             let scaled = u32::try_from(scaled).expect("the scaled picture fits the frame");
-            (frame - scaled) / 2
+            let before = edge.before(u64::from(frame - scaled));
+            u32::try_from(before).expect("at most the spare pixels")
         };
-        let column = spare(frame.width.get(), picture.width, horizontal);
-        let row = spare(frame.height.get(), picture.height, vertical);
+        let column = before(anchor.across(), frame.width.get(), picture.width, horizontal);
+        let row = before(anchor.down(), frame.height.get(), picture.height, vertical);
         Frame {
             dimensions: frame,
             horizontal,
             vertical,
             origin: Position::new(Column::new(column), Row::new(row)),
             bands: Bands::ONE,
+            lead: Lead::NONE,
         }
     };
     let exact = centred(largest_fitting);
@@ -208,13 +312,15 @@ fn fitted(
 
 /// The frame of the given size with the picture cut into `count` bands, or
 /// into the number that makes them largest, `gap` rows apart, at the
-/// largest scale at which they fit, and centred. As for [`fitted`], the
-/// scale is exact unless 64 bits cannot count the cells it makes.
+/// largest scale at which they fit, cut and placed as `anchor` says. As
+/// for [`fitted`], the scale is exact unless 64 bits cannot count the
+/// cells it makes.
 fn banded(
     frame: Dimensions,
     picture: PictureSize,
     count: Option<NonZeroU32>,
     gap: Height,
+    anchor: Anchor,
 ) -> Result<Frame, FrameError> {
     if picture.is_empty() || frame.is_empty() {
         return Ok(Frame { dimensions: frame, ..Frame::actual(frame) });
@@ -228,11 +334,11 @@ fn banded(
         let most = u32::try_from(most).expect("at most the rows of the frame");
         return Err(FrameError::TooManyBands { count, frame, gap, most });
     }
-    let exact = cut(frame, picture, count, gap, largest_fitting);
+    let exact = cut(frame, picture, count, gap, anchor, largest_fitting);
     Ok(if is_countable(picture, exact) {
         exact
     } else {
-        cut(frame, picture, count, gap, largest_fitting_whole)
+        cut(frame, picture, count, gap, anchor, largest_fitting_whole)
     })
 }
 
@@ -244,6 +350,7 @@ fn cut(
     picture: PictureSize,
     count: Option<NonZeroU32>,
     gap: Height,
+    anchor: Anchor,
     largest: fn(u32, u64) -> ScaleRatio,
 ) -> Frame {
     let (width, height, gap) =
@@ -294,8 +401,14 @@ fn cut(
     let pitch = rows + gap;
     let across_band = scale.scaled_length(width_of_band);
     let across_band = u32::try_from(across_band).expect("a band fits the width of the frame");
-    let column = (width - across_band) / 2;
-    let row = (height - (count * pitch - gap)) / 2;
+    let column = anchor.across().before(u64::from(width - across_band));
+    let column = u32::try_from(column).expect("inside the frame");
+    let row = anchor.down().before(height - (count * pitch - gap));
+    // Cut from the right, the first band is the short one.
+    let lead = match anchor.across() {
+        Edge::End => count * width_of_band - picture.width,
+        Edge::Start | Edge::Middle => 0,
+    };
     Frame {
         dimensions: frame,
         horizontal: scale,
@@ -312,6 +425,7 @@ fn cut(
             pitch: NonZeroU32::new(u32::try_from(pitch).unwrap_or(u32::MAX))
                 .expect("a band has a row"),
         },
+        lead: Lead { columns: lead, rows: 0 },
     }
 }
 
@@ -346,6 +460,34 @@ impl Frame {
             vertical: ScaleRatio::ONE,
             origin: Position::ORIGIN,
             bands: Bands::ONE,
+            lead: Lead::NONE,
         }
+    }
+
+    /// This frame, made for a picture of `canvas` pixels, for a picture of
+    /// `picture` pixels that is no larger on either axis, with the corner
+    /// `anchor` names where that of the larger picture is: the frame of a
+    /// run drawn at one size, for one of its pictures.
+    ///
+    /// The scale, the origin and the bands are kept. Cut into bands, the
+    /// smaller picture is cut from the right when `anchor` names the
+    /// right, so that its last band is full, and its bands take the first
+    /// of the larger picture's, the last, or those in the middle, as the
+    /// anchor names the top, the bottom or the centre.
+    #[must_use]
+    pub fn aligned(self, canvas: PictureSize, picture: PictureSize, anchor: Anchor) -> Self {
+        let rows = anchor.down().before(canvas.height.saturating_sub(picture.height));
+        let columns = if self.bands == Bands::ONE {
+            anchor.across().before(canvas.width.saturating_sub(picture.width))
+        } else {
+            let (count, width) = (u64::from(self.bands.count.get()), self.bands.width.get());
+            let own = picture.width.div_ceil(width).clamp(1, count);
+            let short = match anchor.across() {
+                Edge::End => own.saturating_mul(width).saturating_sub(picture.width),
+                Edge::Start | Edge::Middle => 0,
+            };
+            anchor.down().before(count - own).saturating_mul(width).saturating_add(short)
+        };
+        Self { lead: Lead { columns, rows }, ..self }
     }
 }
