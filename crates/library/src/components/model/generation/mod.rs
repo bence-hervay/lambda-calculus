@@ -68,26 +68,28 @@
 //!
 //! # Sharing
 //!
-//! The cache of keys and values is the sharing this leaves for later.
+//! The cache of keys and values is the sharing this leaves to the [cache
+//! group](crate::components::model::cache).
 //! While the window grows, a step computes again the keys and the values
 //! of every position the step before computed: under the causal mask they
 //! depend only on the tokens up to them, which have not changed. A cache
 //! would keep them, and a step would cost the new position's projections,
 //! scores and feed-forward layer, of degree two in the width rather than
-//! three. The term computes them again because every step builds its
+//! three, and the cache group's generation does that. The term computes them again because every step builds its
 //! window as a new list, and the machine shares closed subterms, never two
 //! values computed at different times. Once the window is full it shifts,
 //! every token moves to a position with another positional row, and
 //! nothing computed before still holds: with absolute positions and a
 //! sliding window there is nothing to cache, and a step costs what the
-//! law says. The other item is the weights. The forward pass is applied
+//! law says. The cache group's generation stops at the last position
+//! instead. The other item is the weights. The forward pass is applied
 //! to them once for the whole generation, and keeps what grows with the
 //! vocabulary and not with the other weights, the trie of the embedding;
-//! a pair of the group's laws states what making it at every step would
-//! cost. Every pass makes the multipliers of its matrices again, on
-//! purpose: kept, they would hold more than ten objects of the heap a
-//! weight, several times what the weights take in the term, which a model
-//! of many weights cannot afford.
+//! a test checks that this saves work that grows with the steps. Every
+//! pass compiles the rows of its matrices again, on purpose: kept, they
+//! would hold close to thirty objects of the heap a weight, many times
+//! what the weights take in the term, which a model of many weights cannot
+//! afford.
 //!
 //! What lost: the lazy [`loop_repeat`](crate::Loops::loop_repeat), which
 //! costs about a hundredth less work but evaluates no window until the

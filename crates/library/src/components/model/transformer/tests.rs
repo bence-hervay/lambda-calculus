@@ -614,10 +614,10 @@ fn a_weight_is_the_first_operand_of_its_products_and_made_a_multiplier_once() {
             beta_steps(&library, weight_first.term().term()),
             beta_steps(&library, entry_first.term().term()),
         );
-        // On powers of two the staged form costs 85 hundredths of the form
-        // with the weights first, and the form with the entries first 131
-        // hundredths of it; on random weights of four bits 87 and 107
-        // hundredths, as the entries of the sequence have few more bits
+        // On powers of two the accumulator's form costs 70 hundredths of
+        // the form with the weights first, and the form with the entries
+        // first 131 hundredths of it; on random weights of four bits 62 and
+        // 107 hundredths, as the entries of the sequence have few more bits
         // than the weights.
         assert!(100 * staged <= 92 * weight_first, "{pattern}: {staged} and {weight_first}");
         assert!(weight_first < entry_first, "{pattern}: {weight_first} and {entry_first}");
@@ -630,7 +630,7 @@ fn a_weight_is_the_first_operand_of_its_products_and_made_a_multiplier_once() {
 #[test]
 fn weights_with_one_one_bit_cost_seven_tenths_of_dense_random_ones() {
     // Powers of two cost 71 hundredths of random weights of the same four
-    // bits (430 420 against 608 640 beta-steps): a power of two is one
+    // bits, on the pass whose parts parts.md gives: a power of two is one
     // digit of base four to add where a random weight has one or two, and
     // the products, added up in accumulators, are less of the pass than
     // they were as products of integers.

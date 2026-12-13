@@ -44,24 +44,27 @@
 //! [vectors](super::vector), and the `church_`, `binary_` and `integer_`
 //! forms apply them to the operations of a number system.
 //!
-//! The binary and integer forms compile every row of the left matrix into
-//! its dot product, a function of the vector that holds the
-//! multiplication by every entry of the row. Their multiplications read
-//! the first number before they ask for the second, so
-//! `integer_matrix_apply m`, kept and applied to many vectors, as a layer
-//! of a model applies its weights to every position, reads every entry of
-//! `m` once and not once a vector: a layer of eight positions of width
-//! eight with entries of four or seven bits takes about an eighth fewer
-//! steps for it. Applied to a single vector it costs about three steps an
-//! entry more than the plain form, so the product is best kept. The
-//! `_with` forms and the Church ones do not compile their rows, since a
-//! multiplication that does nothing until it has both numbers would gain
+//! The integer form is the [accumulator](crate::components::integer::accumulator)'s
+//! product: `integer_matrix_apply m` compiles every row of `m` once, each
+//! entry into the function of its digits in base four, and prepares every
+//! vector once for all the rows, which add it up in two's complement; a
+//! matrix of fewer than eight rows multiplies integers instead. Kept and
+//! applied to many vectors, as a layer of a model applies its weights to
+//! every position, a layer of eight positions of width eight with entries
+//! of four or seven bits takes about half the steps of the plain form, and
+//! applied to a single vector about two thirds of them. The binary form
+//! compiles every row of the left matrix into its dot product, a function
+//! of the vector that holds the multiplication by every entry of the row,
+//! whose multiplications read the first number before they ask for the
+//! second, so that kept it reads every entry once and not once a vector.
+//! The `_with` forms and the Church ones do not compile their rows, since
+//! a multiplication that does nothing until it has both numbers would gain
 //! nothing for those steps.
 //!
-//! What a compiled row costs in memory decides against it for a large
-//! matrix: kept, the multipliers hold more than ten objects of the heap an
-//! entry, several times what the entry takes in the term, and a matrix of
-//! many millions of entries cannot keep them. `integer_matrix_apply_plain`
+//! What a compiled row costs in memory decides against keeping it for a
+//! large matrix: kept for a second vector, the compiled rows hold close to
+//! thirty objects of the heap an entry, many times what the entry takes in
+//! the term, and a matrix of many millions of entries cannot keep them. `integer_matrix_apply_plain`
 //! is the plain form of the integers: it reads every row again for every
 //! vector, uses it and lets it go, so that what is alive at once grows
 //! with the rows and the columns and not with the entries. The laws state
@@ -70,10 +73,10 @@
 //!
 //! What lost: turning the entries into a matrix of multipliers and taking
 //! the dot product of a row of them with the vector costs about twelve
-//! steps an entry more than the plain form when applied once. A pass of
-//! the reversing demonstration took 34 492 beta-steps with it and takes
-//! 26 224 with compiled rows, and one of the dense model of width eight
-//! 878 628 and 853 122.
+//! steps an entry more than the plain form when applied once. Before the
+//! accumulator, a pass of the reversing demonstration took 34 492
+//! beta-steps with it and 26 224 with compiled rows, and one of the dense
+//! model of width eight 878 628 and 853 122.
 //!
 //! The `fixed_` forms take the scale `s` first and are the integer forms
 //! with every entry rescaled once, by a map over the result: each entry is

@@ -110,27 +110,29 @@
 //! sizes: the count per `b²` falls by about a seventh from 14 bits to 20.
 //! The demonstrations with their block stacked `k` times cost exactly a
 //! polynomial of degree 1 in `k` from `k = 2`, pinned among the closed
-//! forms; a block of the indirection costs from 92 to 95 hundredths of
+//! forms; a block of the indirection costs from 94 to 95 hundredths of
 //! one of the reversal, depending on how many value rows the tokens
 //! select.
 //!
 //! # The cheap wins
 //!
-//! A product reads its first operand into signed digits and adds the
-//! second once for every digit that is not zero, and does nothing more
-//! when the first is zero; `integer_matrix_apply m`, kept, has compiled
-//! every row of `m` into a function that holds a multiplier for each of
-//! its weights. Hence a weight is the first operand of every product it is
-//! in, every matrix of weights is made into multipliers once for all the
-//! positions, and weights with few digits make a model cheaper. On
-//! weights that are powers of two, a dense model of width 8 costs about
-//! three fifths of what it costs on random weights of the same 4 bits, and
-//! two fifths at 8 bits. With its weights made into multipliers afresh for
-//! every position, the model costs about a sixth more on powers of two and
-//! a seventh more on random weights; with the entries first as well,
-//! another three tenths on powers of two but only seven hundredths on
-//! random weights, as the entries of that sequence have few more bits than
-//! the weights. Tests pin these.
+//! A product of integers reads its first operand into signed digits and
+//! adds the second once for every digit that is not zero, and does
+//! nothing more when the first is zero. `integer_matrix_apply m` is the
+//! [accumulator](crate::components::integer::accumulator)'s product: kept,
+//! it has compiled every row of `m` once, each weight into the function of
+//! its digits in base four, and it prepares every position once for all
+//! the rows, which add it up in two's complement. Hence every matrix of
+//! weights is compiled once for all the positions, and weights with few
+//! digits make a model cheaper. On weights that are powers of two, a
+//! dense model of width 8 costs about seven tenths of what it costs on
+//! random weights of the same 4 bits, and about half at 8 bits. Written
+//! out with a product of integers for every weight and entry, the weight
+//! first, the model costs about two fifths more on powers of two and three
+//! fifths more on random weights; with the entries first as well, another
+//! three tenths on powers of two but only seven hundredths on random
+//! weights, as the entries of that sequence have few more bits than the
+//! weights. Tests pin these.
 //!
 //! What lost: composing the blocks when the term is built. It saves the
 //! fold over the list of blocks at most 10 beta-steps a block, and taking

@@ -91,8 +91,9 @@ pub(super) fn laws(generation: &Generation) -> Vec<Law> {
         )),
         // The strict loop evaluates every window before the next step reads
         // it, so a step leaves the window behind and nothing else: what is
-        // alive at once does not grow with the steps: from 1 816 to 2 019
-        // objects.
+        // alive at once does not grow with the steps: from 1 669 to 1 911
+        // objects, and from 1 679 to 1 803 on the machine that shares no
+        // closed subterm.
         Law::Growth(Growth {
             unit: Unit::PeakSurvivors,
             machine: MachineOptions {

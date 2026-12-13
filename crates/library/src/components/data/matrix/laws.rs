@@ -110,10 +110,10 @@ pub(super) fn kept_for_two(product: &'static str) -> Workload {
 
 /// The rule a product of many entries is written by: its compiled rows,
 /// kept for a second vector, hold several times what reading the rows
-/// again for every vector holds at once: at `n = 16`, 597 hundredths of it
-/// (642 on the machine that shares no closed subterm), and the gap grows
-/// with `n`, as the one holds about twenty objects an entry and the other
-/// some fifty a row.
+/// again for every vector holds at once: at `n = 16`, 940 hundredths of it
+/// (1 053 on the machine that shares no closed subterm), and the gap grows
+/// with `n`, as the one holds close to thirty objects an entry and the
+/// other some fifty a row.
 fn read_again() -> SharingPair {
     SharingPair {
         rule: "a matrix of many entries is read again for every vector: \
