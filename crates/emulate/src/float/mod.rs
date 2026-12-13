@@ -76,10 +76,16 @@
 //! arises unless a computation overflows; a comparison of runs should
 //! treat every NaN as one value.
 //!
+//! [`FloatComponentForward`] is the same pass through an evaluator of the
+//! library's binary32 components, the model's constants held once
+//! ([`HeldFloatModel`]): every operation on a vector an application, which
+//! a policy may compute natively, reduce as its term, or both and compare.
+//!
 //! [`DoubleForward`] takes the same steps in binary64: not a definition
 //! but a control, which says how much of a difference from a reference
 //! is the rounding of binary32 in this order.
 
+mod components;
 mod double;
 mod forward;
 mod mathematics;
@@ -89,6 +95,9 @@ mod steps;
 #[cfg(test)]
 mod tests;
 
+pub use self::components::{
+    FloatComponentForward, HeldFloatLayer, HeldFloatModel, HeldGains, HeldMatrix, HeldTurns, Single,
+};
 pub use self::double::{DoubleForward, Rounding};
 pub use self::forward::{FloatForward, ForwardError};
 pub use self::mathematics::Mathematics;

@@ -228,3 +228,66 @@ fn the_double_pass_refuses_what_the_float_pass_refuses() {
         Err(ForwardError::ContextFull { context: 12 })
     );
 }
+
+/// The bits of every score.
+fn score_bits(scores: &[f32]) -> Vec<u32> {
+    scores.iter().map(|score| score.to_bits()).collect()
+}
+
+#[test]
+fn the_pass_as_the_librarys_components_agrees_with_the_defined_pass_to_the_bit() {
+    use lambda_library::evaluation::Native;
+    let model = crate::testing::random_model(5);
+    let held = HeldFloatModel::new(&model);
+    let mut components = FloatComponentForward::new(&held);
+    let mut pass = FloatForward::new_with(&model, Mathematics::Defined);
+    for token in [3, 1, 4, 1, 5, 9] {
+        let token = TokenId::new(token);
+        let expected = score_bits(pass.step(token).expect("a step"));
+        let scores = components.step_with(&mut Native, token).expect("a step");
+        assert_eq!(score_bits(&scores), expected);
+    }
+    components.reset();
+    assert_eq!(components.position(), 0);
+    let mut again = FloatForward::new_with(&model, Mathematics::Defined);
+    let expected = score_bits(again.step(TokenId::new(7)).expect("a step"));
+    assert_eq!(
+        score_bits(&components.step_with(&mut Native, TokenId::new(7)).expect("a step")),
+        expected
+    );
+    let past = TokenId::new(20);
+    assert!(matches!(
+        components.step_with(&mut Native, past),
+        Err(lambda_library::components::model::llama::StepError::Forward(_))
+    ));
+}
+
+#[test]
+fn every_vector_operation_of_the_pass_reduced_as_its_term_agrees_with_it() {
+    use lambda_library::evaluation::{Stage, Staged};
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let model = crate::testing::random_model(5);
+    let held = HeldFloatModel::new(&model);
+    let mut components = FloatComponentForward::new(&held);
+    let mut pass = FloatForward::new_with(&model, Mathematics::Defined);
+    let policy: crate::run::ComponentPolicy =
+        "native,float_rms_norm=compare,float_rotate=compare,float32_attention_head=compare,float_vector_add=compare,float32_gated_unit=compare"
+            .parse()
+            .expect("a policy");
+    let journal = crate::run::journal::Journal::new(lambda_syntax::blc::BitLimit::DEFAULT);
+    let mut staged = Staged::with_observer(&mut library, policy, journal, Fuel::UNLIMITED);
+    for token in [3, 1] {
+        let token = TokenId::new(token);
+        let expected = score_bits(pass.step(token).expect("a step"));
+        let scores = components.step_with(&mut staged, token).expect("agrees");
+        assert_eq!(score_bits(&scores), expected);
+    }
+    let journal = staged.into_observer();
+    let compared = journal.entries().iter().filter(|entry| entry.stage == Stage::Compare);
+    let reduced: Vec<u64> =
+        compared.map(|entry| entry.cost_in_run.expect("reduced").beta_steps).collect();
+    // Two normalisations, two rotations, four heads, two residual sums
+    // and a gated unit a block, and the final normalisation.
+    assert_eq!(reduced.len(), 2 * (2 * (2 + 2 + 4 + 2 + 1) + 1));
+    assert!(reduced.iter().all(|&beta_steps| beta_steps > 0));
+}
