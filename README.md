@@ -79,6 +79,10 @@ $ lambda reduce --fuel 50 '(λx. x x) (λx. x x)'
 note: out of fuel after 50 beta-steps: the reduction is not finished, and the term written is the one it had reached; --fuel sets the limit
 ```
 
+The machine has a second limit, `--read-back`: the steps it may take reading
+its normal form back as a term, counted apart from the beta-steps. A run that
+uses it up also writes the term it had reached and exits with status 3.
+
 `--library` lets a term use the names of the component library, `--metrics`
 reports what the run cost on standard error (standard output stays exactly
 the term, so it can be piped on), and `--json` writes one document with both:
@@ -255,6 +259,7 @@ run as a term
   instructions       5109
   thunks created     612
   thunks forced      317
+  read back steps    92
   collections        0
   peak survivors     0
   peak heap objects  3621
@@ -463,7 +468,12 @@ that evidence in the reader's documentation, and runs that model forward
 in binary64 or binary32, each ternary product one exact integer sum: in
 binary64 its scores meet those of the reference library run in binary64
 throughout to the last bits at every position compared, and its binary32
-is held against its binary64. Its `f32` pass of a Llama
+is held against its binary64. That model's tokenizer converts as a Llama's
+does: its way of cutting text is Llama 3's pattern, a token of the beginning
+goes before every text, and its merges, which make one text in several ways,
+are ranked by their places in the list, as the reference library ranks them;
+natively and as one term it gives the reference's ids for the prompts
+compared. Its `f32` pass of a Llama
 gives the scores of the reference C program bit for bit when that is built
 without reordering or fused multiply-adds, and its tokenizer, which is the
 library's, gives the reference's ids. The model files are not part of this
