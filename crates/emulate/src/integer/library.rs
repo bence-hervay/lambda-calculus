@@ -5,10 +5,10 @@
 
 use std::fmt;
 
+use lambda_library::Natural;
 use lambda_library::components::model::llama::{
     self, LayerWeights, ModelWeights, ShapeError, WeightMatrix, WeightsError, Widths,
 };
-use lambda_library::{Integer, Natural};
 
 use super::matrix::IntegerMatrix;
 use super::model::IntegerModel;
@@ -34,11 +34,9 @@ impl fmt::Display for LibraryError {
 impl std::error::Error for LibraryError {}
 
 /// `matrix` as the library's: its rows of integers, each rescaled by its
-/// multiplier.
+/// multiplier, read from the weights as they are, with no integer made a
+/// weight on the way.
 fn weight_matrix(matrix: &IntegerMatrix) -> WeightMatrix {
-    let rows = (0..matrix.rows())
-        .map(|row| matrix.row(row).iter().map(|&weight| Integer::from(i64::from(weight))).collect())
-        .collect();
     let multipliers = (0..matrix.rows())
         .map(|row| {
             let multiplier = matrix.multiplier(row);
@@ -48,7 +46,7 @@ fn weight_matrix(matrix: &IntegerMatrix) -> WeightMatrix {
             }
         })
         .collect();
-    WeightMatrix::new(rows, multipliers)
+    WeightMatrix::from_small(matrix.columns(), matrix.weights(), multipliers)
         .unwrap_or_else(|_| unreachable!("a matrix has rows of one length and a multiplier each"))
 }
 
@@ -80,8 +78,9 @@ impl IntegerModel {
     /// The model as the library's weights: what
     /// [`ModelForward`](llama::ModelForward) runs, natively or as terms,
     /// and computes exactly what [`IntegerForward`](super::IntegerForward)
-    /// computes. Every weight becomes an [`Integer`] of its own, so the
-    /// copy takes several times the memory of the model.
+    /// computes. Every weight and entry of the embedding is kept at the
+    /// width it fits, two bytes where it fits sixteen bits, and read so
+    /// without an [`Integer`](lambda_library::Integer) made for it.
     ///
     /// # Errors
     ///
