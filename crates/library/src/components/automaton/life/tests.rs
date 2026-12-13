@@ -8,7 +8,7 @@ use crate::library::{EvaluateError, Library};
 use crate::reference::Specified;
 use crate::testing::{FUEL, agrees, assert_agrees};
 use crate::typed::{Bits, Church, Function, Function2, List};
-use crate::{DecodeError, DecodeStep, Found, StandardLibrary};
+use crate::{DecodeStep, Found, StandardLibrary};
 
 /// The type of `life_step`.
 type Step = Specified<Function<Grid, Grid>>;
@@ -264,18 +264,20 @@ fn skipping_by_the_period_gives_the_board_of_every_generation() {
 }
 
 #[test]
-fn a_term_that_is_no_board_is_an_error_of_shape() {
+fn a_ragged_board_given_anyway_ends_in_an_error() {
+    // A ragged board is outside the type, and a term given one may make a
+    // board that does not decode, or walk off the end of a row and never
+    // stop: either way the evaluation fails, and never with a board.
     let mut standard = StandardLibrary::new();
-    let step = standard.components.automaton.life.step();
     let store = standard.library.store_mut();
     let ragged = <List<Bits>>::encode(&vec![vec![true, true], vec![true]], store);
     let ragged: crate::typed::Typed<Grid> = crate::typed::Typed::assume(ragged.term());
-    let applied = step.term().apply(ragged, store);
-    match standard.library.evaluate(applied, FUEL) {
-        Err(EvaluateError::WrongShape { error: DecodeError { found, .. }, .. }) => {
-            assert!(matches!(found, Found::Length { .. }), "{found:?}");
+    for (name, step) in steps(&standard) {
+        let applied = step.term().apply(ragged, standard.library.store_mut());
+        match standard.library.evaluate(applied, FUEL) {
+            Err(EvaluateError::WrongShape { .. } | EvaluateError::Normalize(_)) => {}
+            other => panic!("{name}: {other:?}"),
         }
-        other => panic!("{other:?}"),
     }
 }
 

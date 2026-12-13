@@ -43,20 +43,22 @@
 //! collection, size in bits of binary lambda calculus; the laws of the
 //! group state the first two, and `lambda library list` reports the third.
 //!
-//! The fastest, `life_step` and `life_run`, does no arithmetic. A row of the
-//! next generation is made by walking the three rows above, at and below it
-//! together, and every cell is read by applying its node to three
-//! handlers, which is reading it and choosing on it at once. The sums of
-//! the columns are which branch the code is in: four column functions, one
-//! for each vertical sum of the column before, read two columns a round
-//! with the column between in the code, and hand each other on as
-//! arguments, so that going round costs no fixed point. The cell that
-//! waits for the next column comes as four candidates, the row so far with
-//! that cell in front for each sum the next column can have, so that
-//! deciding it costs nothing either. A generation costs the same on every
-//! board of a size, dense or sparse. Its rows come out in reverse, each
-//! finished before the next is begun, and the board half a turn round,
-//! which two generations undo; `life_step` turns its one generation back.
+//! The fastest, `life_step` and `life_run`, does no arithmetic. It makes
+//! the board into rows of dominoes, two cells a node, for as long as the
+//! generations run. A row of the next generation is made by walking the
+//! three rows above, at and below it together, a domino of each a round,
+//! and every domino is read by applying its node to five handlers, which is
+//! reading two cells and choosing on them at once. The sums of the columns
+//! are which branch the code is in: four column functions, one for each
+//! vertical sum of the column before, hand each other on as arguments, so
+//! that going round costs no fixed point. The domino that waits for the
+//! next column comes as four candidates, the row so far with that domino in
+//! front for each sum the next column can have, so that deciding it costs
+//! nothing either. A generation costs the same on every board of a size,
+//! dense or sparse. Its rows come out in reverse, each finished before the
+//! next is begun, and the board half a turn round, which two generations
+//! undo; after an odd number of them the board is turned back as it is
+//! made into rows of bits again.
 //! The column functions are written by a program ([`generate`]).
 //!
 //! The smallest, `life_step_small` and `life_run_small`, counts a block by
@@ -67,10 +69,13 @@
 //! # Memory
 //!
 //! A generation of either term is evaluated in full before the next one
-//! starts, so that a long run keeps one board and the one being made, and
-//! nothing of the generations before. The laws of the group state it in
-//! the generations, at a side, and in the side, at a number of
-//! generations.
+//! starts, so that a long run keeps about one board, and nothing of the
+//! generations before. What a closure keeps of its environment is every
+//! binding up to the deepest one it uses, so the fastest term makes each
+//! domino where the row it is put in front of is among the innermost
+//! bindings: its candidates are passed last and bound after the three
+//! dominoes are read. The laws of the group state the memory in the
+//! generations, at a side, and in the side, at a number of generations.
 //!
 //! # The torus
 //!

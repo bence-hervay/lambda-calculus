@@ -372,14 +372,15 @@ Every step costs the same, and the objects alive stay bounded however many
 steps it runs; the laws of the generation group state both.
 
 The automaton family runs Conway's Game of Life on a board that is a list of
-rows of bits. Its fastest term does no arithmetic: the sum of a column of
-three cells is which of four functions is running, each reads two columns a
-round, and the cell that waits for the next column is passed on as the four
-rows it could start, so a generation costs the same on every board of a side
-and grows with its cells. Its smallest term lets every live cell of a block
-drop one answer from a short list. Both evaluate each generation before the
-next, so that a long run keeps one board; the laws of the life group state
-time and memory, and `lambda library list` the sizes.
+rows of bits. Its fastest term does no arithmetic: it makes the rows into
+dominoes, two cells a node, the sum of a column of three cells is which of
+four functions is running, each reads a domino of each of three rows a
+round, and the domino that waits for the next column is passed on as the
+four rows it could start, so a generation costs the same on every board of
+a side and grows with its cells. Its smallest term lets every live cell of
+a block drop one answer from a short list. Both evaluate each generation
+before the next, so that a long run keeps about one board; the laws of the
+life group state time and memory, and `lambda library list` the sizes.
 
 ```sh
 printf '.O...\n..O..\nOOO..\n.....\n.....\n' > glider.txt

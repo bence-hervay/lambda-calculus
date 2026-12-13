@@ -1,19 +1,34 @@
-//! The four column functions of `life_step`, written by a program: the
-//! region of `definitions.lam` between its markers is this module's
-//! [`columns`], which a test of the group holds it to.
+//! The four column functions and the row function of the fastest terms,
+//! written by a program: the region of `definitions.lam` between its
+//! markers is this module's [`columns`], which a test of the group holds it
+//! to.
 //!
-//! A column function reads two columns a round. The vertical sum of the
-//! column before the round (zero to three) is which of the four functions
-//! runs; the output cell that waits for the first column of the round comes
-//! as four candidates, the row written so far with that cell in front for
-//! each sum the first column can have. Everything else is in the code: each
-//! cell of a column is read by applying its node to three handlers, so
-//! that reading it and choosing on it is one application, and the eight
-//! ways the three cells of a column can be make eight branches. After two
-//! columns the round calls the function of the second column's sum with
-//! the rows that are left, the four candidates of the second column's cell
-//! and the four functions, which go round as arguments instead of through
-//! a fixed point.
+//! Inside the fastest terms a row is a chain of dominoes, two cells a node
+//! (see `definitions.lam`), and a column function reads one domino of each
+//! of the three rows a round: two columns. The vertical sum of the column
+//! before the round (zero to three) is which of the four functions runs;
+//! the domino that waits for the first column of the round comes as four
+//! candidates, the row written so far with that domino in front for each
+//! sum the column can have. Each domino is read by applying it to five
+//! handlers, so that reading two cells and choosing on them is one
+//! application, and the sixty-four ways the six cells can be make
+//! sixty-four branches. A branch picks the candidate of the round's first
+//! column, decides the round's first cell, and calls the function of the
+//! second column's sum with the rows that are left, the four functions,
+//! which go round as arguments instead of through a fixed point, and the
+//! four candidates of the domino it has begun.
+//!
+//! The candidates come last and are bound last, after the three dominoes
+//! have been read: they wait on the stack while the handlers run. A domino
+//! is made where they are bound, so that the candidate it holds is among
+//! the four innermost bindings, the sum zero's first. The machine keeps of
+//! an environment the bindings up to the deepest one that a closure uses,
+//! and a domino made after the reads keeps one to four of them instead of
+//! eleven to fourteen.
+//!
+//! A row of odd length ends in a single cell, which the end of the chain
+//! holds; the branch that meets the end reads it from all three rows and
+//! finishes the row with the cell it decides in front, in the row's header.
 
 use std::fmt::Write;
 
@@ -24,102 +39,148 @@ pub(super) const BEGIN: &str =
 /// The marker after them.
 pub(super) const END: &str = "-- END generated";
 
+/// The binders of the candidates, the sum zero's innermost.
+const CANDIDATES: &str = "λc3 c2 c1 c0. ";
+
 /// The cell after a generation from the sum of its block of three by three
 /// and whether it is alive: three, or four with itself among them.
 const fn rule(sum: usize, alive: bool) -> bool {
     sum == 3 || (sum == 4 && alive)
 }
 
-/// The node of a cell in front of the row `rest`.
-fn cell(alive: bool, rest: &str) -> String {
-    format!("(λe z o. {} {rest})", if alive { "o" } else { "z" })
+/// The two cells of a domino in reading order, as its handler's name.
+const DOMINOES: [(usize, usize); 4] = [(0, 0), (0, 1), (1, 0), (1, 1)];
+
+/// The domino of the cells `first` and `second`, in reading order, in front
+/// of `rest`.
+fn domino(first: bool, second: bool, rest: &str) -> String {
+    format!("(λe d00 d01 d10 d11. d{}{} {rest})", u8::from(first), u8::from(second))
 }
 
-/// The three rows a column is read from, as variables.
-struct Rows {
-    up: String,
-    middle: String,
-    down: String,
+/// The header of a row whose first cell is `alive`, in front of `chain`.
+fn header(alive: bool, chain: &str) -> String {
+    format!("(λn d a. {} {chain})", if alive { "a" } else { "d" })
 }
 
-impl Rows {
-    /// The rows called `u`, `m` and `d` with `suffix` after each.
-    fn named(suffix: &str) -> Self {
-        Self { up: format!("u{suffix}"), middle: format!("m{suffix}"), down: format!("d{suffix}") }
+/// The end of a chain that holds `payload`, the single cell last.
+fn end_of_chain(payload: &str) -> String {
+    format!("(λe d00 d01 d10 d11. e {payload})")
+}
+
+/// A call of the column function `function` on the rows `rows`, with the
+/// four functions and the candidates for the sums zero to three.
+fn call(function: &str, rows: &str, candidates: &[String]) -> String {
+    let reversed: Vec<&str> = candidates.iter().rev().map(String::as_str).collect();
+    format!("{function} {rows} s0 s1 s2 s3 {}", reversed.join(" "))
+}
+
+/// Writes a line break and the indentation of `depth`.
+fn indent(text: &mut String, depth: usize) {
+    text.push('\n');
+    text.extend(std::iter::repeat_n("  ", depth));
+}
+
+/// The end of a row that the function of `before` meets: the payload of the
+/// end of the upper row (or of the middle row if the upper one is the dead
+/// row, which has no end, and `upper_dead` says so) tells whether a single
+/// cell is left. If it is, the single cells of the other rows are read, the
+/// candidate of their sum is the row, and the cell they decide goes in front
+/// of it as the header. The candidates are bound first.
+fn ending(before: usize, upper_dead: bool) -> String {
+    // The single cell of the lower row: the payload of its end, or a dead
+    // cell of the dead row.
+    let lower = |upper: usize, middle: usize| {
+        let finish = |lower: usize| {
+            let sum = upper + middle + lower;
+            header(rule(before + sum, middle == 1), &format!("c{sum}"))
+        };
+        format!("d (λp. p c0 {} {}) (λr. {}) c0 c0 c0", finish(0), finish(1), finish(0))
+    };
+    let plain = "(λn d a. n c0)";
+    if upper_dead {
+        format!("(λq. {CANDIDATES}q {plain} ({}) ({}))", lower(0, 0), lower(0, 1))
+    } else {
+        let middle = |upper: usize| {
+            format!("m (λq. q c0 ({}) ({})) c0 c0 c0 c0", lower(upper, 0), lower(upper, 1))
+        };
+        format!("(λp. {CANDIDATES}p {plain} ({}) ({}))", middle(0), middle(1))
     }
 }
 
-/// Reads a cell of each of `rows`, top to bottom, into the rows named with
-/// `rest`, and writes `body(sum, middle)` for each outcome: the vertical sum
-/// of the three cells and whether the middle one is alive. `end` is the
-/// value of the round if the rows have ended.
-fn read_column(
-    text: &mut String,
-    depth: usize,
-    rows: &Rows,
-    rest: &str,
-    end: &str,
-    body: &mut dyn FnMut(&mut String, usize, usize, bool),
-) {
-    let indent = |text: &mut String, depth: usize| {
-        text.push('\n');
-        text.extend(std::iter::repeat_n("  ", depth));
-    };
-    write!(text, "{} {end}", rows.up).expect("writing to a string");
-    for up in [0, 1] {
-        indent(text, depth);
-        write!(text, "(λu{rest}. {} {end}", rows.middle).expect("writing to a string");
-        for middle in [false, true] {
-            indent(text, depth + 1);
-            write!(text, "(λm{rest}. {} {end}", rows.down).expect("writing to a string");
-            for down in [0, 1] {
-                indent(text, depth + 2);
-                write!(text, "(λd{rest}. ").expect("writing to a string");
-                body(text, depth + 3, up + usize::from(middle) + down, middle);
-                text.push(')');
+/// The column function for the vertical sum `before` of the column before
+/// the round. A handler of a case that cannot happen is `s0`.
+fn column(before: usize) -> String {
+    let mut text =
+        format!("_life_column{before} = λu m d s0 s1 s2 s3.\n  u {}", ending(before, false));
+    for (up_first, up_second) in DOMINOES {
+        indent(&mut text, 1);
+        write!(text, "(λu1. m {}", ending(before, true)).expect("writing to a string");
+        for (middle_first, middle_second) in DOMINOES {
+            indent(&mut text, 2);
+            text.push_str("(λm1. d s0");
+            for (down_first, down_second) in DOMINOES {
+                let first = up_first + middle_first + down_first;
+                let second = up_second + middle_second + down_second;
+                let written = format!("c{first}");
+                let cell = rule(before + first + second, middle_first == 1);
+                let candidates: Vec<String> = (0..4)
+                    .map(|after| {
+                        let next = rule(first + second + after, middle_second == 1);
+                        domino(next, cell, &written)
+                    })
+                    .collect();
+                indent(&mut text, 3);
+                let next = call(&format!("s{second}"), "u1 m1 d1", &candidates);
+                write!(text, "(λd1. {CANDIDATES}{next})").expect("writing to a string");
             }
             text.push(')');
         }
         text.push(')');
     }
-}
-
-/// The column function for the vertical sum `before` of the column before
-/// the round.
-fn column(before: usize) -> String {
-    let mut text = format!("_life_column{before} = λu m d c0 c1 c2 c3 s0 s1 s2 s3.\n  ");
-    read_column(
-        &mut text,
-        1,
-        &Rows::named(""),
-        "1",
-        "c0",
-        &mut |text, depth, first, first_alive| {
-            // The cell before the round, now that the first column is known.
-            let written = format!("c{first}");
-            let end = cell(rule(before + first, first_alive), &written);
-            read_column(
-                text,
-                depth,
-                &Rows::named("1"),
-                "2",
-                &end,
-                &mut |text, _, second, alive| {
-                    let written = cell(rule(before + first + second, first_alive), &written);
-                    let candidates: Vec<String> = (0..4)
-                        .map(|after| cell(rule(first + second + after, alive), &written))
-                        .collect();
-                    write!(text, "s{second} u2 m2 d2 {} s0 s1 s2 s3", candidates.join(" "))
-                        .expect("writing to a string");
-                },
-            );
-        },
-    );
     text
 }
 
-/// The text of the four column functions, between the markers, as it
-/// stands in `definitions.lam`.
+/// The function of a row: it reads the headers of the three rows and starts
+/// the walk with the function of the sum zero, or, if the rows begin with a
+/// single cell, with the function of the single cells' sum and the four
+/// candidates of the first cell, which goes in the end of the row it makes.
+/// The header of the dead row says no single cell; where the middle row has
+/// one, the dead row's is read as a dead cell. The four column functions
+/// are bound once, so that the term holds one copy of each; `s0` stands in
+/// for the handlers that are never applied.
+fn row() -> String {
+    let plain = end_of_chain("(λn d a. n)");
+    let start = call("s0", "u1 m1 d1", &[plain.clone(), plain.clone(), plain.clone(), plain]);
+    let mut text = format!(
+        "_life_row = (λs0 s1 s2 s3. λu m d. m\n  (λm1. u (λu1. d (λd1. {start}) s0 s0) s0 s0)"
+    );
+    for middle in [0, 1] {
+        indent(&mut text, 1);
+        text.push_str("(λm1. u");
+        for upper in [0, 0, 1] {
+            text.push_str(" (λu1. d");
+            for lower in [0, 0, 1] {
+                let sum = upper + middle + lower;
+                let candidates: Vec<String> = (0..4)
+                    .map(|after| {
+                        let alive = rule(sum + after, middle == 1);
+                        end_of_chain(if alive { "(λn d a. a)" } else { "(λn d a. d)" })
+                    })
+                    .collect();
+                indent(&mut text, 2);
+                let next = call(&format!("s{sum}"), "u1 m1 d1", &candidates);
+                write!(text, "(λd1. {next})").expect("writing to a string");
+            }
+            text.push(')');
+        }
+        text.push(')');
+    }
+    text.push_str(")\n  _life_column0 _life_column1 _life_column2 _life_column3");
+    text
+}
+
+/// The text of the four column functions and of the function of a row,
+/// between the markers, as it stands in `definitions.lam`.
 #[must_use]
 pub fn columns() -> String {
     let mut text = format!("{BEGIN}\n");
@@ -127,6 +188,8 @@ pub fn columns() -> String {
         text.push_str(&column(before));
         text.push('\n');
     }
+    text.push_str(&row());
+    text.push('\n');
     text.push_str(END);
     text.push('\n');
     text

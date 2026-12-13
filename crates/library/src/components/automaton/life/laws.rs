@@ -119,24 +119,11 @@ pub(super) fn laws(life: &Life) -> Vec<Growth> {
             1..=8,
             Shape::Polynomial { degree: 2, leading: 80..=120 },
         ),
-        // Two generations on the loop, which turn the board back: the cost
-        // of a generation in a long run, which does not turn every board
-        // back.
-        Growth {
-            name: "life_run 2 x (side 2k)".into(),
-            workload: Workload::new({
-                let run = run.clone();
-                move |library, input| {
-                    let board = grid(library, input.pattern, even_side(input));
-                    run_term(library, &run, 2, board)
-                }
-            }),
-            patterns: EVERY_DENSITY.to_vec(),
-            sizes: 1..=8,
-            unit: Unit::BetaSteps,
-            machine: MachineOptions::DEFAULT,
-            shape: Shape::Polynomial { degree: 2, leading: 112..=170 },
-        },
+        // Two and four generations on the loop, which turn the board back:
+        // the difference is the cost of two generations in a long run,
+        // which does not convert the board in and out every time.
+        loop_of("life_run 2 x (side 2k)", run.clone(), 2, 130..=200),
+        loop_of("life_run 4 x (side 2k)", run.clone(), 4, 230..=340),
         // A live cell costs more than a dead one: the board of one live
         // cell costs least and the full board most. A board of one cell
         // has no neighbours and is left out of the polynomials.
@@ -164,16 +151,38 @@ pub(super) fn laws(life: &Life) -> Vec<Growth> {
             1..=8,
             Shape::Between { lowest: Pattern::Power, highest: Pattern::Ones },
         ),
-        // A run keeps one board and the one being made: nothing grows with
-        // the generations …
-        memory_in_generations("life_run (4k) x (side 12)", run.clone(), 950..=1590),
+        // A run keeps about one board, the one being made and what is left
+        // of the one before it: nothing grows with the generations …
+        memory_in_generations("life_run (4k) x (side 12)", run.clone(), 340..=590),
         memory_in_generations("life_run_small (4k) x (side 12)", life.run_small(), 600..=940),
         // … and what it keeps grows with the cells of the board. What it
         // keeps whatever the board is counts against the band on small
         // boards, so the laws start where the cells dominate.
-        memory_in_side("life_run 4 x (side k)", run, 6..=16, 7..=11),
+        memory_in_side("life_run 4 x (side k)", run, 12..=24, 2..=3),
         memory_in_side("life_run_small 4 x (side k)", life.run_small(), 8..=16, 4..=7),
     ]
+}
+
+/// A law in beta-steps of `generations` generations by `run` on boards of
+/// the side `2k`, every board alike.
+fn loop_of(
+    name: &'static str,
+    run: Specified<Function2<Church, Grid, Grid>>,
+    generations: u64,
+    leading: RangeInclusive<u64>,
+) -> Growth {
+    Growth {
+        name: name.into(),
+        workload: Workload::new(move |library, input| {
+            let board = grid(library, input.pattern, even_side(input));
+            run_term(library, &run, generations, board)
+        }),
+        patterns: EVERY_DENSITY.to_vec(),
+        sizes: 1..=8,
+        unit: Unit::BetaSteps,
+        machine: MachineOptions::DEFAULT,
+        shape: Shape::Polynomial { degree: 2, leading },
+    }
 }
 
 /// A law in peak survivors of a run of `4k` generations on a board of side
