@@ -171,8 +171,10 @@ total         68      68       0           0
 beta-steps, and `library laws` lists the laws those costs are held to by the
 tests (`binary_add x x (2k bits)`: a polynomial of degree 1 in the pairs of
 bits, with a leading coefficient of 17 to 27). `library show --linked` writes
-a component with each definition it uses bound once by a λ instead of copied
-in: `binary_add` is 1,324 bytes that way and 9,222 copied in. `corpus run` checks an
+a component with the definitions it uses bound once by a λ instead of copied
+in, wherever that is smaller (the library counts the bits of the binary
+encoding exactly on the graph, so a linked term is never longer than the
+copied one): `binary_add` is 1,324 bytes that way and 9,222 copied in. `corpus run` checks an
 engine against terms with known normal forms (289 written for this repository
 and 1,197 taken from elsewhere; see [corpus/README.md](corpus/README.md)).
 
@@ -294,7 +296,7 @@ The component library holds closed lambda terms with types, in families:
 | `logic`     | booleans and three-way comparisons                                         |
 | `recursion` | fixed points                                                               |
 | `natural`   | Church numerals; unary numerals as data; binary numerals with add, subtract, multiply, divide, power, gcd, square root, shifts and bitwise operations, written and read as decimal digits |
-| `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts; an accumulator in base four, two's complement, for sums of products: vectors prepared once, weights compiled by their value, and two computed numbers multiplied with one of them prepared once and the other read by its digits |
+| `integer`   | signed integers in sign and magnitude, with both divisions and rounding shifts; an accumulator in base four, two's complement, for sums of products: vectors prepared once, weights compiled by their value or, where the columns are long, added from a table of each entry's multiples; the top bits of a sum with the count and the sticky bit below them; and two computed numbers multiplied with one of them prepared once and the other read by its digits |
 | `data`      | pairs, optionals, lists, tuples; vectors and matrices whose shapes are in their types, with dot product, argmax, transpose and matrix product over naturals, integers and fixed point; tries, tables keyed by binary numerals |
 | `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
 | `float`     | IEEE 754 binary floating point, bit for bit, in binary16, bfloat16, binary32 and binary64 from one definition: sums, differences, products, quotients, square roots and scalings by powers of two rounded to the nearest; comparisons, the total order, minimum and maximum; dot products and matrix-vector products in the order of a plain loop, the vector prepared once for every row, and with a matrix of bfloat16 read in its own bits; the exponential of binary32 by a stated table-driven algorithm; the pieces of a Llama layer (residual sum, RMS normalisation, rotary turn, softmax, SiLU and gated unit, a head of attention) in the order of the float pass, each also a component of the evaluator; bit patterns; one NaN |
@@ -410,7 +412,11 @@ it in integers, and reduces it as terms one component application at a
 time, comparing each with the native pass. Today it reads llama2.c's checkpoints and tokenizers, and a Llama
 released on Hugging Face (`config.json`, `model.safetensors` or the files
 its index names, `tokenizer.json`) through strict JSON and safetensors
-readers of its own that refuse whatever they do not know. Its `f32` pass
+readers of its own that refuse whatever they do not know; it also reads
+the configuration and the checkpoint of BitNet b1.58, whose weights are
+−1, 0 and 1 packed four to a byte with one scale a matrix, in a layout
+established against the model's published master weights and stated with
+that evidence in the reader's documentation. Its `f32` pass
 gives the scores of the reference C program bit for bit when that is built
 without reordering or fused multiply-adds, and its tokenizer, which is the
 library's, gives the reference's ids. The model files are not part of this
