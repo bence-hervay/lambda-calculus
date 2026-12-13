@@ -190,7 +190,12 @@ cargo fmt --all
 
 * Commit small, coherent steps and push them regularly.
 * A commit message says what changed and why, in the imperative.
-* Keep this file and the README in step with the code.
+* Keep this file and the README in step with the code. The README stays
+  short and visual: where the project stands, a line a command, a row a
+  family or a model, and pictures the project drew itself (in
+  `docs/images`, small). Options, counts and explanations belong in
+  `--help`, the crates' documentation and the cost tables, which the
+  README links to rather than repeats.
 * When several people or agents work at once, each has a working copy and
   a branch of its own (`git worktree`), stays inside the directories it was
   given, and commits there in small green steps; whoever coordinates checks
