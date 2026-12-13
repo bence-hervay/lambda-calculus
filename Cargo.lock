@@ -289,6 +289,7 @@ dependencies = [
 name = "lambda-library"
 version = "0.1.0"
 dependencies = [
+ "lambda-corpus",
  "lambda-reduce",
  "lambda-syntax",
  "lambda-term",

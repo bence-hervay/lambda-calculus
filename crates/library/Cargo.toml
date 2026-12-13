@@ -13,6 +13,7 @@ lambda-term.workspace = true
 num-bigint.workspace = true
 
 [dev-dependencies]
+lambda-corpus.workspace = true
 lambda-term = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 

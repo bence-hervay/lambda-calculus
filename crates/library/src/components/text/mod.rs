@@ -4,7 +4,11 @@
 //! it stands for, and the encoding of a byte string into tokens and back.
 //! The native vocabulary and the specification of both directions are
 //! what the terms are checked against.
+//!
+//! [`split`] cuts text into the pieces a released tokenizer encodes one by
+//! one: its special tokens, then pieces by the classes of characters.
 
+pub mod split;
 pub mod token;
 
 crate::component_family! {
