@@ -28,7 +28,7 @@ use lambda_syntax::named;
 use lambda_term::{TermId, TermStore};
 
 use super::{
-    CollectionPolicy, Machine, MachineMetrics, MachineOptions, Normalizer, ReadBackLimit, Snapshot,
+    CollectionPolicy, Machine, MachineMetrics, MachineOptions, Normalizer, ReadBackLimit, Reduct,
     normalize,
 };
 use crate::fuel::Fuel;
@@ -86,11 +86,9 @@ fn reduced(
     let reduction = Normalizer::new(options).reduce(store, term, fuel).unwrap();
     let outcome = match reduction.outcome {
         Outcome::Finished(term) => Outcome::Finished(term),
-        Outcome::OutOfFuel(mut machine) => {
-            Outcome::OutOfFuel(machine.snapshot(store).unwrap().term)
-        }
+        Outcome::OutOfFuel(mut machine) => Outcome::OutOfFuel(machine.reduct(store).unwrap().term),
         Outcome::OutOfReadBack(mut machine) => {
-            Outcome::OutOfReadBack(machine.snapshot(store).unwrap().term)
+            Outcome::OutOfReadBack(machine.reduct(store).unwrap().term)
         }
     };
     Reduction { outcome, metrics: reduction.metrics }
@@ -106,11 +104,9 @@ fn normalized(
     let reduction = normalize(store, term, fuel, ReadBackLimit::DEFAULT).unwrap();
     let outcome = match reduction.outcome {
         Outcome::Finished(term) => Outcome::Finished(term),
-        Outcome::OutOfFuel(mut machine) => {
-            Outcome::OutOfFuel(machine.snapshot(store).unwrap().term)
-        }
+        Outcome::OutOfFuel(mut machine) => Outcome::OutOfFuel(machine.reduct(store).unwrap().term),
         Outcome::OutOfReadBack(mut machine) => {
-            Outcome::OutOfReadBack(machine.snapshot(store).unwrap().term)
+            Outcome::OutOfReadBack(machine.reduct(store).unwrap().term)
         }
     };
     Reduction { outcome, metrics: reduction.metrics }

@@ -28,7 +28,7 @@ impl Machine {
     /// taken.
     ///
     /// After [`Outcome::OutOfFuel`] or [`Outcome::OutOfReadBack`] the
-    /// machine is paused, not broken: [`snapshot`](Self::snapshot) shows
+    /// machine is paused, not broken: [`reduct`](Self::reduct) shows
     /// the term it has reached, and calling `run` again continues where it
     /// stopped, so that a run stopped and continued ends with the term and
     /// the metrics of one that was not. The normal form is built in
@@ -41,7 +41,7 @@ impl Machine {
     /// back would take the machine under more than 2^29 binders, those its
     /// free variables refer to included. The machine is then in the state
     /// before the transition that needed the level: its metrics count what
-    /// was done, a snapshot shows the term reached, and running again
+    /// was done, its reduct is the term reached, and running again
     /// returns the same error.
     ///
     /// # Panics

@@ -278,8 +278,8 @@ impl Unpacker {
         match reduction.outcome {
             Outcome::Finished(normal_form) => Ok(Reached::Finished { normal_form, cost }),
             Outcome::OutOfFuel(mut machine) | Outcome::OutOfReadBack(mut machine) => {
-                let snapshot = machine.snapshot(store)?;
-                Ok(Reached::Paused { term: snapshot.term, cost })
+                let reduct = machine.reduct(store)?;
+                Ok(Reached::Paused { term: reduct.term, cost })
             }
         }
     }

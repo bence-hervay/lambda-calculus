@@ -31,7 +31,7 @@ pub use error::Error;
 pub use fuel::Fuel;
 pub use machine::{
     CollectionPolicy, Machine, MachineError, MachineMetrics, MachineOptions, Normalizer,
-    ReadBackLimit, Snapshot, normalize, normalize_with,
+    ReadBackLimit, Reduct, normalize, normalize_with,
 };
 pub use reduction::{BetaSteps, Outcome, Reducer, Reduction};
 pub use stepper::{Step, StepError, StepErrorKind, Stepper, StepperMetrics, Strategy};

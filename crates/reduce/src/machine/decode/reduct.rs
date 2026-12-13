@@ -1,21 +1,21 @@
-//! Decoding a machine state into the term it stands for.
+//! The reduct: the machine's state decoded by substitution.
 //!
 //! The decoding undoes the machine's bookkeeping: code in an environment
 //! becomes the code's term with the environment substituted in, a thunk
 //! becomes the term of whatever it currently holds, and each stack frame puts
 //! back the piece of context it stands for. What comes out is an ordinary
-//! term, beta-equal to the term the machine started from and reflecting all
-//! the work done so far.
+//! term that the term the machine started from reduces to, and that reduces
+//! to the normal form.
 
 use lambda_term::operations::ScratchMap;
 use lambda_term::{Depth, Index, TermId, TermStore};
 
-use super::code::{CodeId, GlobalId, Head, HeadKind, Instruction};
-use super::error::MachineError;
-use super::frame::Frame;
-use super::heap::{Binding, Environment, Spine, ThunkId, ThunkState, Value};
-use super::reindex::{OutOfSteps, Reindexer};
-use super::{Control, Machine};
+use crate::machine::code::{CodeId, GlobalId, Head, HeadKind, Instruction};
+use crate::machine::error::MachineError;
+use crate::machine::frame::Frame;
+use crate::machine::heap::{Binding, Environment, Spine, ThunkId, ThunkState, Value};
+use crate::machine::reindex::{OutOfSteps, Reindexer};
+use crate::machine::{Control, Machine};
 
 /// One piece of pending decoding work.
 enum Task {
@@ -49,10 +49,12 @@ struct Decoded {
     depth: Depth,
 }
 
-/// The term a machine has reached, and what it cost to take.
+/// The term a machine has reached, a reduct of the term it started from,
+/// and what it cost to decode.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Snapshot {
-    /// The term the machine has reached.
+pub struct Reduct {
+    /// The term the machine has reached: the term it started from reduces
+    /// to it.
     pub term: TermId,
     /// The number of decoding tasks performed: about one for every piece
     /// of the machine's state that the term is made of, each decoded once
@@ -62,11 +64,11 @@ pub struct Snapshot {
     pub effort: u64,
 }
 
-/// The state of one decoding pass. A machine keeps it from one snapshot to
+/// The state of one decoding pass. A machine keeps it from one decoding to
 /// the next, so that a run watched at every pause does not build five
 /// tables each time.
 #[derive(Default)]
-pub(super) struct Decoder {
+pub(crate) struct Decoder {
     tasks: Vec<Task>,
     terms: Vec<TermId>,
     decoded_code: ScratchMap<CodeKey, Decoded>,
@@ -100,7 +102,7 @@ impl Decoder {
 }
 
 impl Machine {
-    /// The term the machine has reached.
+    /// The term the machine has reached: its [`Reduct`].
     ///
     /// Before the first step this is the term the machine was loaded with;
     /// after it has finished, the normal form; in between, a term that the
@@ -119,7 +121,7 @@ impl Machine {
     /// # Panics
     ///
     /// Panics if `store` is not the store the machine was created from.
-    pub fn snapshot(&mut self, store: &mut TermStore) -> Result<Snapshot, MachineError> {
+    pub fn reduct(&mut self, store: &mut TermStore) -> Result<Reduct, MachineError> {
         self.assert_store(store);
         let mark = self.heap.mark();
         let mut decoder = std::mem::take(&mut self.decoder);
@@ -130,7 +132,7 @@ impl Machine {
         self.heap.release(mark);
         let effort = decoder.effort;
         self.decoder = decoder;
-        Ok(Snapshot { term: term?, effort })
+        Ok(Reduct { term: term?, effort })
     }
 
     /// Decodes the control and then the stack around it.
@@ -378,11 +380,11 @@ impl Machine {
         depth: Depth,
     ) -> TermId {
         let depths = (decoded.depth.get(), depth.get());
-        // A snapshot has no limit on its effort.
+        // A reduct has no limit on its effort.
         let limit = u64::MAX;
         match decoder.reindexer.reindex(store, decoded.term, depths, &mut decoder.effort, limit) {
             Ok(moved) => moved,
-            Err(OutOfSteps) => unreachable!("no snapshot takes u64::MAX tasks"),
+            Err(OutOfSteps) => unreachable!("no decoding takes u64::MAX tasks"),
         }
     }
 

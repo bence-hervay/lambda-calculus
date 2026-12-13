@@ -61,7 +61,7 @@
 //!   something that is not needed.
 //! * No beta-step is ever performed twice on a shared argument.
 //! * At any moment the machine's state decodes to the term it has reached
-//!   ([`Machine::snapshot`]), so a run can be paused, inspected and resumed.
+//!   ([`Machine::reduct`]), so a run can be paused, inspected and resumed.
 //! * A run stopped by its fuel or by its limit on reading back, and resumed,
 //!   ends with the term and the metrics of a run that was not stopped.
 //! * A run adds no more nodes to the store than it counts steps of reading
@@ -71,6 +71,7 @@ mod capacity;
 mod chunked;
 mod code;
 mod collection;
+mod decode;
 mod error;
 mod frame;
 mod heap;
@@ -79,7 +80,6 @@ mod options;
 mod read_back_limit;
 mod reindex;
 mod run;
-mod snapshot;
 #[cfg(test)]
 mod tests;
 
@@ -90,6 +90,8 @@ use lambda_term::{Depth, Index, StoreId, TermId, TermStore};
 use self::capacity::Capacity;
 use self::code::{Code, CodeId, Compiler, FreeVariableTable, GlobalId};
 use self::collection::Tracing;
+use self::decode::Decoder;
+pub use self::decode::Reduct;
 pub use self::error::MachineError;
 use self::frame::Frame;
 use self::heap::{Environment, Heap, Spine, ThunkId, Value};
@@ -97,8 +99,6 @@ pub use self::metrics::MachineMetrics;
 pub use self::options::{CollectionPolicy, MachineOptions};
 pub use self::read_back_limit::ReadBackLimit;
 use self::reindex::Reindexer;
-use self::snapshot::Decoder;
-pub use self::snapshot::Snapshot;
 use crate::error::Error;
 use crate::fuel::Fuel;
 use crate::reduction::{Outcome, Reducer, Reduction};
@@ -148,7 +148,7 @@ pub struct Machine {
     free_variables: FreeVariableTable,
     /// What reusing normal forms at other depths has moved so far.
     reindexer: Reindexer,
-    /// What decoding a snapshot keeps between snapshots.
+    /// What decoding the machine's state keeps from one decoding to the next.
     decoder: Decoder,
     options: MachineOptions,
     capacity: Capacity,
@@ -266,7 +266,7 @@ impl Machine {
             tracing,
             free_variables,
             reindexer,
-            // Starts over at every snapshot.
+            // Starts over at every decoding.
             decoder: _,
             // Fixed when the machine was made.
             options: _,
@@ -397,7 +397,7 @@ impl fmt::Debug for Machine {
 /// needed, until it is dropped.
 ///
 /// A run that stops at a limit, of fuel or of reading back, hands back the
-/// machine, paused: its [`snapshot`](Machine::snapshot) is the term it
+/// machine, paused: its [`reduct`](Machine::reduct) is the term it
 /// reached, and [`run`](Machine::run) goes on from there. Nothing is spent
 /// on either unless the caller asks. The machine takes its memory with it,
 /// and the normalizer's next run starts in new memory.

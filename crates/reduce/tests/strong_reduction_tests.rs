@@ -261,7 +261,7 @@ fn a_paused_machine_holds_a_term_that_normalises_to_the_same_form() {
                 MACHINE_FUEL,
                 |store, machine| {
                     pauses += 1;
-                    let reached = machine.snapshot(store).unwrap().term;
+                    let reached = machine.reduct(store).unwrap().term;
                     if !store.is_closed(reached) {
                         failures.push(format!("{}: a pause shows an open term", case.name));
                     }

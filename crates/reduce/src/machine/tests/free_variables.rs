@@ -141,7 +141,7 @@ fn free_variables_are_read_back_under_the_binders_of_the_normal_form() {
                 .unwrap()
                 .is_finished()
             {
-                let snapshot = machine.snapshot(&mut store).unwrap().term;
+                let snapshot = machine.reduct(&mut store).unwrap().term;
                 let resumed = Stepper::new(Strategy::NormalOrder)
                     .reduce(&mut store, snapshot, Fuel::steps(100))
                     .unwrap()

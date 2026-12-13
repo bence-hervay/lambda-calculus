@@ -307,7 +307,7 @@ proptest! {
             prop_assert_eq!(sliced.metrics().beta_steps, whole.metrics.beta_steps);
             prop_assert_eq!(sliced.metrics().instructions, whole.metrics.instructions);
             prop_assert_eq!(sliced.result(), whole.finished());
-            prop_assert_eq!(sliced.snapshot(&mut store).unwrap().term, whole.term());
+            prop_assert_eq!(sliced.reduct(&mut store).unwrap().term, whole.term());
         }
 
         for strategy in Strategy::ALL {
@@ -355,14 +355,14 @@ proptest! {
                 FUEL,
                 |store, machine| {
                     pauses += 1;
-                    let reached = machine.snapshot(store).unwrap().term;
+                    let reached = machine.reduct(store).unwrap().term;
                     if store.free_depth(reached) > free {
                         failure = Some("a pause shows a term with more free variables");
                     }
                     if !store.has_redex(reached) {
                         failure = Some("a pause shows a normal form, yet the machine goes on");
                     }
-                    if machine.snapshot(store).unwrap().term != reached {
+                    if machine.reduct(store).unwrap().term != reached {
                         failure = Some("two snapshots of one state differ");
                     }
                     // Wherever the term is known to lead, the pause leads too.
@@ -380,7 +380,7 @@ proptest! {
             // Looking did not disturb the run.
             prop_assert_eq!(machine.result(), whole.finished());
             prop_assert_eq!(machine.metrics().beta_steps, whole.metrics.beta_steps);
-            prop_assert_eq!(machine.snapshot(&mut store).unwrap().term, whole.term());
+            prop_assert_eq!(machine.reduct(&mut store).unwrap().term, whole.term());
         }
     }
 
@@ -390,12 +390,12 @@ proptest! {
         let term = store.insert_tree(&tree);
         for options in MACHINE_OPTIONS {
             let mut machine = Machine::new(&store, term, options).unwrap();
-            prop_assert_eq!(machine.snapshot(&mut store).unwrap().term, term);
+            prop_assert_eq!(machine.reduct(&mut store).unwrap().term, term);
             prop_assert_eq!(machine.result(), None);
             if machine.run(&mut store, Fuel::steps(FUEL), ReadBackLimit::DEFAULT).unwrap().is_finished() {
                 let result = machine.result();
                 prop_assert!(result.is_some());
-                prop_assert_eq!(Some(machine.snapshot(&mut store).unwrap().term), result);
+                prop_assert_eq!(Some(machine.reduct(&mut store).unwrap().term), result);
                 // A finished machine stays finished.
                 let again = machine.run(&mut store, Fuel::steps(FUEL), ReadBackLimit::DEFAULT).unwrap();
                 prop_assert_eq!(again.finished(), result);
@@ -468,7 +468,7 @@ proptest! {
             let reached = match outcome {
                 Outcome::Finished(result) => result,
                 Outcome::OutOfReadBack(_) => unreachable!("nothing here reads back past the default limit"),
-                Outcome::OutOfFuel(()) => by_hand.snapshot(&mut store).unwrap().term,
+                Outcome::OutOfFuel(()) => by_hand.reduct(&mut store).unwrap().term,
             };
 
             let mut reducer = Normalizer::new(options);
@@ -480,7 +480,7 @@ proptest! {
                 Outcome::OutOfFuel(mut paused) => {
                     // What it hands back is the machine where the run left it.
                     prop_assert_eq!(paused.metrics(), by_hand.metrics());
-                    paused.snapshot(&mut store).unwrap().term
+                    paused.reduct(&mut store).unwrap().term
                 }
             };
             prop_assert_eq!(reduced_to, reached, "{:?}", options);

@@ -328,7 +328,7 @@ fn check_pauses(
                     ));
                 }
                 let before = store.len();
-                let snapshot = paused.snapshot(store).map_err(|error| {
+                let snapshot = paused.reduct(store).map_err(|error| {
                     format!("{name} paused after {point} beta-steps cannot be shown: {error}")
                 })?;
                 effort.decoding += snapshot.effort;

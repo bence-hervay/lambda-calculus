@@ -224,7 +224,7 @@ fn a_limit_of_no_steps_stops_a_run_before_it_reads_anything_back() {
     assert_eq!(outcome, Outcome::OutOfReadBack(()));
     // The beta-step is taken: evaluation is not reading back.
     assert_eq!((machine.metrics().beta_steps, machine.metrics().read_back_steps), (1, 0));
-    let snapshot = machine.snapshot(&mut store).unwrap();
+    let snapshot = machine.reduct(&mut store).unwrap();
     assert_eq!(snapshot.term, parse(&mut store, "λa. a"));
 }
 

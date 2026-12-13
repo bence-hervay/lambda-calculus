@@ -46,7 +46,7 @@ pub(super) fn run(
 fn finished(machine: &mut Machine, store: &mut TermStore, outcome: Outcome) -> Result<Run, Error> {
     let term = match outcome {
         Outcome::Finished(result) => result,
-        Outcome::OutOfFuel(()) => machine.snapshot(store)?.term,
+        Outcome::OutOfFuel(()) => machine.reduct(store)?.term,
         Outcome::OutOfReadBack(()) => unreachable!("reading back is not limited"),
     };
     Ok(Run { term, ending: outcome.into(), metrics: Metrics::Machine(*machine.metrics()) })

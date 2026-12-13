@@ -48,7 +48,7 @@ pub fn normalize(
         Outcome::Finished(term) => Outcome::Finished(term),
         Outcome::OutOfReadBack(_) => unreachable!("nothing here reads back past the default limit"),
         Outcome::OutOfFuel(mut machine) => {
-            let snapshot = machine.snapshot(store).unwrap_or_else(|error| panic!("{error}"));
+            let snapshot = machine.reduct(store).unwrap_or_else(|error| panic!("{error}"));
             Outcome::OutOfFuel(snapshot.term)
         }
     };

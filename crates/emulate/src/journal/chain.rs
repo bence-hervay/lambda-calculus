@@ -200,7 +200,7 @@ impl Unpacker {
             *first = match reduction.outcome {
                 Outcome::Finished(normal_form) => normal_form,
                 Outcome::OutOfFuel(mut machine) | Outcome::OutOfReadBack(mut machine) => {
-                    machine.snapshot(&mut store)?.term
+                    machine.reduct(&mut store)?.term
                 }
             };
         }

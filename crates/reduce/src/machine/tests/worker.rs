@@ -52,7 +52,7 @@ fn run(normalizer: &mut Normalizer, store: &mut TermStore, term: TermId, fuel: F
     let (finished, term) = match reduction.outcome {
         Outcome::Finished(term) => (true, term),
         Outcome::OutOfFuel(mut paused) | Outcome::OutOfReadBack(mut paused) => {
-            (false, paused.snapshot(store).unwrap().term)
+            (false, paused.reduct(store).unwrap().term)
         }
     };
     Run { finished, term, metrics: reduction.metrics, nodes: store.len() }

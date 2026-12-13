@@ -89,7 +89,7 @@ fn a_snapshot_adds_to_the_store_in_proportion_to_the_state_it_decodes() {
             .expect("the run stays in range");
         assert!(!outcome.is_finished(), "the term has no normal form within the fuel");
         let before = store.len();
-        let snapshot = machine.snapshot(&mut store).expect("the snapshot is in range");
+        let snapshot = machine.reduct(&mut store).expect("the snapshot is in range");
         let added = (store.len() - before) as u64;
         let state = machine.metrics().peak_heap_objects.max(16) as u64;
         assert!(
@@ -117,7 +117,7 @@ fn resuming_from_a_snapshot_costs_about_what_the_run_to_it_cost() {
         .expect("the run stays in range");
     assert!(!outcome.is_finished(), "the term has no normal form within the fuel");
     let before = machine.metrics().instructions;
-    let snapshot = machine.snapshot(&mut store).expect("the snapshot is in range");
+    let snapshot = machine.reduct(&mut store).expect("the snapshot is in range");
     let distinct = lambda_term::analysis::measure(&store, snapshot.term).distinct_nodes as u64;
     let mut resumed =
         Machine::new(&store, snapshot.term, options).expect("the snapshot fits the machine");
