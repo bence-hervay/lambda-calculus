@@ -130,6 +130,14 @@ cover, worked out exactly from the segments, never by sampling. `--stretch`
 gives up the proportions to fill the frame, `--ratio 1/8` states the scale
 instead of the frame, and `--rounding` says how a share becomes one of 256
 greys: `visible`, the default, never lets a line vanish, and `nearest` rounds.
+A diagram is far wider than it is tall, so `--bands` cuts it into bands
+stacked like lines of text, as many as fill the frame at the largest scale
+(`--bands=8` states the count, `--band-gap` the rows between them). The frame
+is drawn by walking the term as a graph: a subterm that falls inside one pixel
+column of the frame is summed up once however often it occurs, so the cost
+follows the graph and the frame, not the tree, and the picture may be wider
+than 2^32 pixels. `--extent` with a frame prints the frame, the scale and the
+bands without drawing.
 
 `frames` draws a reduction, one picture per step, numbered, optionally all on
 one canvas so that they line up as an animation. It uses the stepper in normal

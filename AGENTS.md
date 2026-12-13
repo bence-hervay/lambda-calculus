@@ -157,6 +157,20 @@ and is read through `lambda-corpus`. Data taken from elsewhere sits under
   as a term and reduced on its own, to any beta-step, and the term of the
   whole run at that moment reconstructed. A journal grows with the number
   of applications, never with the size of the terms.
+* **A run is one session, and its term is the program that session ran.**
+  A staged run reduces every application in one session of the machine, so
+  what one application forced (a definition compiled, a vector prepared, a
+  table held) is found forced by the next. The run's term is the chain of
+  bindings the session stands for, and it takes the run's beta-steps and
+  one more a binding; so the journal records, for every argument, whether
+  it was entered as a value or passed as a root already bound: the two are
+  different chains with the same normal forms and different costs. A value
+  held across applications says for how long: the session, the step, or one
+  application. What is too large to hold as a term (a model's matrices) is
+  kept natively and made a term a row at a time, for the application that
+  uses it. A value is data and an encoding; a definition is code, named and
+  linked. A matrix carries the form of product it is written for as a tag,
+  and one product serves every form, so a model's definition names none.
 * **Costs are returned values.** "Metrics" means what a run cost
   (`StepperMetrics`, `MachineMetrics`); they are returned, not kept in
   statics or test-only hooks.
