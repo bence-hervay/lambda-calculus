@@ -1,6 +1,8 @@
 //! How the cost of a draw grows with the number of logits: those past the
 //! table's reach, which are most of a large vocabulary, those within it,
-//! and weights that are zero. Every workload starts from the state
+//! and weights that are zero. The first law and the last together bound a
+//! draw in the two numbers that decide it, of all the logits and of those
+//! within reach. Every workload starts from the state
 //! [`START`], the 10 000th from seed 1, which has as many bits as most
 //! states have.
 
@@ -18,7 +20,7 @@ use crate::typed::List;
 use crate::typed::number::{Binary, Signed};
 
 /// The state every workload starts from.
-const START: u64 = 399_268_537;
+pub(super) const START: u64 = 399_268_537;
 
 /// The logits of a size: this many blocks of them.
 const BLOCK: u64 = 128;
@@ -34,12 +36,33 @@ const FAR: i64 = GREATEST - 7_680;
 /// A pattern whose bits do not matter: only the size does.
 const SIZE_ONLY: [Pattern; 1] = [Pattern::Ones];
 
+/// The table at the temperature 1.
+pub(super) fn table_at_one() -> SamplingTable {
+    SamplingTable::exponential(TableOptions::DEFAULT, LengthLimit::DEFAULT)
+        .expect("the table at the temperature 1 is short")
+}
+
 /// The table at the temperature 1, as a term.
 fn table(library: &mut Library) -> TermId {
-    let table = SamplingTable::exponential(TableOptions::DEFAULT, LengthLimit::DEFAULT)
-        .expect("the table at the temperature 1 is short");
+    let table = table_at_one();
     table.term(library.store_mut(), DEFAULT_NODE_LIMIT).expect("its term is small").term().term()
 }
+
+/// `count` logits all within the table's reach, the first drawn: the
+/// greatest first, and the others at the table's last distance, whose
+/// weight is the least the table has. The greatest weighs so much more
+/// than all the others together that the draw from [`START`] picks it at
+/// every size of its law, so that the search stops at once.
+pub(super) fn within_reach(count: usize) -> Vec<Integer> {
+    let last = table_at_one().entries().len() - 1;
+    let edge = GREATEST - i64::try_from(last).expect("a short table");
+    let mut row = vec![Integer::from(GREATEST)];
+    row.resize(count, Integer::from(edge));
+    row
+}
+
+/// The sizes of the laws: `BLOCK × k` logits.
+pub(super) const SIZES: std::ops::RangeInclusive<u64> = 2..=8;
 
 /// The list of `logits`.
 fn logits(library: &mut Library, logits: Vec<Integer>) -> TermId {
@@ -119,6 +142,28 @@ pub(super) fn laws(samples: &Samples) -> Vec<Growth> {
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 1, leading: 4_200..=8_300 },
+        },
+        // Logits all within the table's reach, the first drawn: each is
+        // compared, its weight looked up and added to the total, and the
+        // search stops at the first. 61 000 to 65 000 beta-steps for 128
+        // logits (65 600 to 69 400 without closed sharing), falling with
+        // the size. With the first law, whose search passes every logit,
+        // this bounds a draw from n logits of which m are within reach:
+        // it costs no more than the first law's cost of n and this law's
+        // of m together.
+        Growth {
+            name: "sample_logits (table at 1) (2560, (128k − 1) × at the edge) 399268537".into(),
+            workload: Workload::new(move |library, input: Input| {
+                let count = (BLOCK * input.size) as usize;
+                let (table, row, start) =
+                    (table(library), logits(library, within_reach(count)), binary(library, START));
+                library.store_mut().app_many(by_logits, [table, row, start])
+            }),
+            patterns: SIZE_ONLY.to_vec(),
+            sizes: SIZES,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: Shape::Bounded { degree: 1, leading: 46_000..=77_000 },
         },
     ]
 }

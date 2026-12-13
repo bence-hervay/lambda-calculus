@@ -216,3 +216,16 @@ fn a_specified_table_reads_as_its_entries() {
         assert_eq!(library.evaluate(read.term(), FUEL), Ok(Natural::from(expected)));
     }
 }
+
+#[test]
+fn the_law_of_logits_within_reach_draws_the_first_at_every_size() {
+    let table = laws::table_at_one();
+    for size in laws::SIZES {
+        let row = laws::within_reach(usize::try_from(128 * size).unwrap());
+        let greatest = row[0].clone();
+        let weighed = |logit: &Integer| table.get(&(greatest.clone() - logit.clone()).magnitude());
+        assert!(row.iter().all(|logit| weighed(logit) > 0), "at the size {size}");
+        let drawn = table.draw(&row, Natural::from(laws::START));
+        assert_eq!(drawn.index, 0, "at the size {size}");
+    }
+}

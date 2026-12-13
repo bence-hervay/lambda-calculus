@@ -65,7 +65,10 @@
 //! one within it costs about three times as much, as its weight is looked
 //! up, added to the total and passed by the search. A draw costs what the
 //! generator's draws of the total's width cost, twice at worst on average,
-//! whatever the number of logits.
+//! whatever the number of logits. The law of logits past the reach, whose
+//! search passes every one, and the law of logits all within it, whose
+//! search stops at the first, together bound a draw in the two numbers
+//! that decide it: of all the logits, and of those within reach.
 
 mod checks;
 mod laws;
