@@ -424,7 +424,11 @@ readers of its own that refuse whatever they do not know; it also reads
 the configuration and the checkpoint of BitNet b1.58, whose weights are
 −1, 0 and 1 packed four to a byte with one scale a matrix, in a layout
 established against the model's published master weights and stated with
-that evidence in the reader's documentation. Its `f32` pass
+that evidence in the reader's documentation, and runs that model forward
+in binary64 or binary32, each ternary product one exact integer sum: in
+binary64 its scores meet those of the reference library run in binary64
+throughout to the last bits at every position compared, and its binary32
+is held against its binary64. Its `f32` pass of a Llama
 gives the scores of the reference C program bit for bit when that is built
 without reordering or fused multiply-adds, and its tokenizer, which is the
 library's, gives the reference's ids. The model files are not part of this
@@ -443,6 +447,8 @@ cargo run --release -p lambda-emulate --example huggingface -- encode SmolLM2-13
 cargo run --release -p lambda-emulate --example llama -- compare SmolLM2-135M reference/SmolLM2-135M
 cargo run --release -p lambda-emulate --example llama -- widths SmolLM2-135M --prose prose.tsv
 cargo run --release -p lambda-emulate --example llama -- project SmolLM2-135M --prose prose.tsv
+cargo run --release -p lambda-emulate --example bitnet -- compare bitnet-b1.58-2B-4T \
+    reference/bitnet-b1.58-2B-4T-binary64
 ```
 
 The second measures how closely the integer definition follows the float
