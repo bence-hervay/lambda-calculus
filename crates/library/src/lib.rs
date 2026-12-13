@@ -86,6 +86,7 @@ pub use components::{
     Attend, FractionNumeral, Gates, Llama, PlacesNumeral, Powers, RescaledRows, Rescaling,
 };
 pub use components::{Attention, Head, HeadWeights, Layers, ModelFamily, Selection};
+pub use components::{AutomatonFamily, Life};
 pub use components::{BinaryArithmetic, BinaryBits, BinaryText, UnaryNumerals};
 pub use components::{
     BinaryNumerals, Booleans, Checked, ChurchNumerals, Comparisons, ComponentFamily,

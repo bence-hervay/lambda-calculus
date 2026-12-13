@@ -52,6 +52,7 @@
 //! |               | [`cache`](model::cache)           | [`Caches`]         | keys and values kept, grouped heads, generation reading every token once |
 //! |               | [`llama`](model::llama)           | [`Llama`]          | a Llama-style model in integers, sized at run time, a component at a time |
 //! | [`text`]      | [`token`](text::token)            | [`Tokens`]         | byte strings encoded into tokens and decoded |
+//! | [`automaton`] | [`life`](automaton::life)         | [`Life`]           | Conway's Game of Life on a square board, one generation and many |
 //!
 //! [`Components::load`] loads every group but the generated one into a
 //! library, each after the groups whose definitions it mentions, and
@@ -114,6 +115,7 @@
 //! another crate declares groups and families of its own the same way and
 //! loads them with [`ComponentFamily::load`].
 
+pub mod automaton;
 pub mod composite;
 pub mod control;
 pub mod data;
@@ -131,6 +133,8 @@ mod standard;
 mod tests;
 pub mod text;
 
+pub use self::automaton::AutomatonFamily;
+pub use self::automaton::life::Life;
 pub use self::composite::CompositeFamily;
 pub use self::composite::numeric::Composites;
 pub use self::control::ControlFamily;

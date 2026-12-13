@@ -134,6 +134,9 @@ standard_families! {
     model: super::model::ModelFamily,
     /// Tokens, and the bytes they stand for.
     text: super::text::TextFamily,
+    /// Automata, which make the next state of every cell from its
+    /// neighbours: the Game of Life.
+    automaton: super::automaton::AutomatonFamily,
 }
 
 impl Components {
