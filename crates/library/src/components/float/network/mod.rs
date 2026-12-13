@@ -3,8 +3,9 @@
 //! vector, the softmax, the
 //! sigmoid-weighted linear unit and the gated unit, and one head of
 //! attention; and those `BitNet` b1.58's layer adds: the squared
-//! rectifier and its gated unit, the largest magnitude of a vector, and
-//! the quantisation of a vector to integers of a stated width by it.
+//! rectifier and its gated unit, the largest magnitude of a vector, the
+//! quantisation of a vector to integers of a stated width by it, and the
+//! dequantisation of the integer sums a product of ternary weights makes.
 //!
 //! Each follows the order of operations of
 //! [`number::float::network`](crate::number::float::network), its
@@ -36,7 +37,9 @@
 //! one. The squared gated unit is two products an entry; the largest
 //! magnitude a comparison an entry; and a quantisation that comparison, a
 //! product by the scale, prepared once for the vector, and a conversion
-//! to an integer an entry, the product most of it.
+//! to an integer an entry, the product most of it; a dequantisation a
+//! conversion from an integer and a product an entry, the product most of
+//! it, and one quotient a vector.
 //!
 //! # Quantisation
 //!
@@ -49,6 +52,13 @@
 //! `float_from_integer` brings back. A NaN among the entries makes the
 //! scale the NaN and every integer zero, and an infinity makes the scale
 //! zero.
+//!
+//! `float_dequantize format w s S` brings the integer sums `S_j` of the
+//! ternary product back: `y_j = S_j · (w / s)`, with `w` the weights'
+//! scale and `s` the activations', their quotient rounded once a vector
+//! and every sum first the nearest number of the format. A sum is exact
+//! in the format as long as it is below `2^p`: for activations of eight
+//! bits, a row of up to `2^(p−7)` weights.
 
 mod laws;
 #[cfg(test)]
@@ -56,8 +66,8 @@ mod tests;
 
 use crate::component_group;
 use crate::components::Naming;
-use crate::number::Floating;
 use crate::number::float::network;
+use crate::number::{Floating, Integer};
 use crate::reference::native::{binary, curried, ternary, unary};
 use crate::typed::{
     Church, Float, FloatFormat, Function, Function2, Function3, Function4, Matrix, Pair, Signed,
@@ -198,5 +208,20 @@ component_group! {
         => curried(|(): (), width: u64, floor: Floating<P, W>, vector: [Floating<P, W>; N]| {
             let (scale, integers) = network::quantize(width, floor, &vector);
             (scale, entries::<_, N>(integers))
+        });
+
+    /// `float_dequantize format w s S`: every integer sum `S_j` of a ternary
+    /// product as the nearest number of the format, times `w / s`, the
+    /// weights' scale over the activations', rounded once for the vector.
+    dequantize[P = 24, W = 8, N = 3] = "float_dequantize":
+        Function4<
+            FloatFormat<P, W>,
+            Float<P, W>,
+            Float<P, W>,
+            Vector<Signed, N>,
+            Vector<Float<P, W>, N>,
+        >
+        => curried(|(): (), weight: Floating<P, W>, scale: Floating<P, W>, sums: [Integer; N]| {
+            entries::<_, N>(network::dequantize(weight, scale, &sums))
         });
 }

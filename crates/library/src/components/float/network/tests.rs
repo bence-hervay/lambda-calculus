@@ -116,6 +116,14 @@ mod bitnet {
         let integers = x.iter().map(|&entry| i64::from((entry * scale).round_ties_even() as i8));
         (scale, integers.collect())
     }
+
+    /// The sums brought back: `weight / scale` once, and every sum cast as
+    /// the host casts an integer, to the nearest, a tie to the even, times
+    /// it.
+    pub(super) fn dequantize(weight: f32, scale: f32, sums: &[i64]) -> Vec<f32> {
+        let factor = weight / scale;
+        sums.iter().map(|&sum| factor * sum as f32).collect()
+    }
 }
 
 /// Checks the pieces of `BitNet` b1.58 on these numbers against their
@@ -123,9 +131,9 @@ mod bitnet {
 fn bitnet_pieces_agree(
     library: &mut Library,
     pieces: FloatNetwork,
-    x: [Single; 4],
-    y: [Single; 4],
+    (x, y): ([Single; 4], [Single; 4]),
     floor: Single,
+    sums: [i64; 4],
 ) -> Result<(), TestCaseError> {
     let store = library.store_mut();
     let format = Specified::value((), store);
@@ -150,7 +158,29 @@ fn bitnet_pieces_agree(
         Ok((host32(scale), integers))
     );
     agrees(library, &quantize)?;
+
+    // The sums of a row brought back by a weight scale and the scale of
+    // the activations.
+    let store = library.store_mut();
+    let format = Specified::value((), store);
+    let dequantize = pieces.dequantize::<24, 8, 4>().apply(&format, store).apply_to(y[0], store);
+    let dequantize =
+        dequantize.apply_to(host32(scale), store).apply_to(sums.map(Integer::from), store);
+    let host = bitnet::dequantize(y[0].to_f32(), scale, &sums);
+    prop_assert_eq!(dequantize.reference().map(|found| found.to_vec()), Ok(from_host(&host)));
+    agrees(library, &dequantize)?;
     Ok(())
+}
+
+/// Sums of a ternary product: zero, small, as large as a row of `BitNet`'s
+/// makes them, and beyond `2^24`, where they round.
+fn sums() -> impl Strategy<Value = i64> {
+    prop_oneof![
+        Just(0),
+        -128_i64..128,
+        -877_824_i64..877_824,
+        any::<i64>().prop_map(|sum| sum >> 20),
+    ]
 }
 
 fn to_host(numbers: &[Single]) -> Vec<f32> {
@@ -263,8 +293,8 @@ fn the_pieces_of_bitnet_agree_with_their_references_and_the_host() {
     let vector = || prop::array::uniform4(entries());
     let floor = prop_oneof![Just(Single::from_f32(1.0e-5)), entries()];
     runner
-        .run(&(vector(), vector(), floor), |(x, y, floor)| {
-            bitnet_pieces_agree(&mut library.borrow_mut(), pieces, x, y, floor)
+        .run(&(vector(), vector(), floor, prop::array::uniform4(sums())), |(x, y, floor, sums)| {
+            bitnet_pieces_agree(&mut library.borrow_mut(), pieces, (x, y), floor, sums)
         })
         .unwrap_or_else(|failure| panic!("{failure}"));
 }
@@ -288,9 +318,15 @@ fn the_edges_of_bitnet_s_pieces_follow_the_host() {
         [1.0e-7, -1.0e-6, 1.0e-45, -1.0e-45],
         [3.0e38, -3.0e38, 1.0, -1.0],
     ];
-    for x in cases {
+    // The largest sums a row of 6,912 weights makes, ties to the even at
+    // 2^24 + 1 and 2^24 + 3, and the most an i64 holds.
+    let sums = [0, 877_824, -(1 << 24) - 1, (1 << 24) + 3];
+    let more = [-877_824, i64::MAX, i64::MIN, 1];
+    for (case, x) in cases.into_iter().enumerate() {
         let y = [0.5, -2.0, 1.0e-3, 7.0].map(number);
-        bitnet_pieces_agree(&mut library, pieces, x.map(number), y, number(1.0e-5)).unwrap();
+        let sums = if case % 2 == 0 { sums } else { more };
+        bitnet_pieces_agree(&mut library, pieces, (x.map(number), y), number(1.0e-5), sums)
+            .unwrap();
     }
 }
 
@@ -316,6 +352,16 @@ fn bitnet_pieces_agree_in<const P: usize, const W: usize>(
         let quantize = pieces.quantize::<P, W, 4>().apply(&format, store).apply_to(width, store);
         let quantize = quantize.apply_to(floor, store).apply_to(x, store);
         assert_agrees(library, &quantize);
+    }
+    let integers = crate::number::float::testing::integer_boundaries::<P, W>();
+    for (chunk, scales) in integers.chunks_exact(4).zip(numbers.chunks_exact(2).cycle()) {
+        let sums: [Integer; 4] = chunk.to_vec().try_into().expect("chunks of four");
+        let store = library.store_mut();
+        let format = Specified::value((), store);
+        let dequantize = pieces.dequantize::<P, W, 4>().apply(&format, store);
+        let dequantize = dequantize.apply_to(scales[0], store).apply_to(scales[1], store);
+        let dequantize = dequantize.apply_to(sums, store);
+        assert_agrees(library, &dequantize);
     }
 }
 

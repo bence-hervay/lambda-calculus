@@ -1,13 +1,14 @@
 //! The operations on whole vectors: the products of a matrix with a
 //! vector, the residual sum, the normalisation, the rotation, the softmax,
-//! the gated units, the largest magnitude and the quantisation.
+//! the gated units, the largest magnitude, the quantisation and the
+//! dequantisation.
 
 use std::cmp::Ordering;
 
 use super::row::{Dot, DotWidened};
 use super::scalar::{
-    Add, Divide, Exponential, Maximum, Multiply, Silu, SquareRoot, SquaredRectifier, Subtract,
-    ToIntegerSaturated, Turn,
+    Add, Divide, Exponential, FromInteger, Maximum, Multiply, Silu, SquareRoot, SquaredRectifier,
+    Subtract, ToIntegerSaturated, Turn,
 };
 use crate::evaluation::{Component, Constant, Evaluator, Passed, SharedValue, TermCell};
 use crate::number::float::{network, specification};
@@ -291,5 +292,29 @@ impl<const P: usize, const W: usize> Component for Quantize<P, W> {
             })
             .collect::<Result<Vec<Integer>, E::Error>>()?;
         Ok((scale, integers))
+    }
+}
+
+/// `float_dequantize format w s S`: the weights' scale `w` over the
+/// activations' scale `s`, a [`Divide`], once; and every sum, a
+/// [`FromInteger`], times that quotient, a [`Multiply`].
+pub struct Dequantize<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for Dequantize<P, W> {
+    const NAME: &'static str = "float_dequantize";
+    type Arguments = (FloatFormat<P, W>, Float<P, W>, Float<P, W>, List<Signed>);
+    type Result = List<Float<P, W>>;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        ((), weight, scale, sums): Passed<'_, Self>,
+    ) -> Result<Vec<Floating<P, W>>, E::Error> {
+        let factor = evaluator.apply::<Divide<P, W>>((&(), weight, scale))?;
+        sums.iter()
+            .map(|sum| {
+                let number = evaluator.apply::<FromInteger<P, W>>((&(), sum))?;
+                evaluator.apply::<Multiply<P, W>>((&(), &factor, &number))
+            })
+            .collect()
     }
 }

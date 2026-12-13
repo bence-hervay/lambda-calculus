@@ -2,7 +2,8 @@
 //! input is `k` entries (or positions of a head eight wide), between 1/2
 //! and 2 of either sign, as activations are. A quantisation's scale is
 //! worked out once for its vector, and counts against the band of a short
-//! one.
+//! one; so does a dequantisation's quotient, whose input is `k` integer
+//! sums.
 
 use lambda_reduce::MachineOptions;
 use lambda_term::{Index, TermId, TermStore};
@@ -12,8 +13,8 @@ use crate::components::float::operands::{RANDOM, bound, near_one};
 use crate::cost::law::{Growth, Input, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::encoding::float::format;
-use crate::number::{FloatParts, Floating};
-use crate::typed::{Church, Float, List, Pair};
+use crate::number::{FloatParts, Floating, Integer};
+use crate::typed::{Church, Float, List, Pair, Signed};
 
 /// Binary32.
 type Single = Floating<24, 8>;
@@ -115,6 +116,7 @@ pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
     let squared_gated_unit = network.squared_gated_unit::<24, 8, 3>().term().term();
     let largest_magnitude = network.vector_largest_magnitude::<24, 8, 3>().term().term();
     let quantize = network.quantize::<24, 8, 3>().term().term();
+    let dequantize = network.dequantize::<24, 8, 3>().term().term();
     vec![
         law(
             "float_vector_add, two vectors of k entries in binary32",
@@ -235,5 +237,35 @@ pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
                 4_500,
             )
         },
+        Growth {
+            sizes: 16..=48,
+            ..law(
+                "float_dequantize, k sums of up to twenty bits to binary32",
+                Workload::new(move |library, input| {
+                    let store = library.store_mut();
+                    let sums = sums(input);
+                    let format = format(24, 8, store);
+                    let weight = Float::<24, 8>::encode(&Floating::from_f32(0.0213), store).term();
+                    let scale = Float::<24, 8>::encode(&Floating::from_f32(42.7), store).term();
+                    let sums = List::<Signed>::encode(&sums, store).term();
+                    store.app_many(dequantize, [format, weight, scale, sums])
+                }),
+                1_680,
+                2_940,
+            )
+        },
     ]
+}
+
+/// `k` integers from the input, each of either sign and below `2^20`, as
+/// the sums of a row of ternary weights times activations of eight bits
+/// are.
+fn sums(input: Input) -> Vec<Integer> {
+    let bits = input.pattern.bits(21 * input.size);
+    bits.chunks(21)
+        .map(|chunk| {
+            let magnitude = chunk[1..].iter().rev().fold(0_i64, |n, &bit| n << 1 | i64::from(bit));
+            Integer::from(if chunk[0] { -magnitude } else { magnitude })
+        })
+        .collect()
 }

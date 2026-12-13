@@ -38,6 +38,10 @@
 //!   `−2^(b−1)` and `2^(b−1) − 1` ([`Floating::to_integer_saturated`]): an
 //!   activation quantised to eight bits by its largest magnitude, which
 //!   the floor keeps from zero.
+//! * [`dequantize`] of the integer sums `S_j` of a product of ternary
+//!   weights, by the weights' scale `w` and the activations' scale `s`:
+//!   `c = [w / s]` once, and `y_j = [c · S_j]`, `S_j` first the nearest
+//!   number of the format ([`Floating::from_integer`]).
 //!
 //! The exponential is [`Floating::exp`], binary32's, so the pieces that
 //! take it are of binary32.
@@ -207,4 +211,18 @@ pub fn quantize<const P: usize, const W: usize>(
     let scale = largest_of_width::<P, W>(width) / largest;
     let integers = vector.iter().map(|&x| (x * scale).to_integer_saturated(width)).collect();
     (scale, integers)
+}
+
+/// The integer sums of a product of ternary weights with quantised
+/// activations brought back to the format: every sum the nearest number,
+/// times the weights' scale over the activations' scale, that quotient
+/// rounded once for the vector.
+#[must_use]
+pub fn dequantize<const P: usize, const W: usize>(
+    weight_scale: Floating<P, W>,
+    scale: Floating<P, W>,
+    sums: &[Integer],
+) -> Vec<Floating<P, W>> {
+    let factor = weight_scale / scale;
+    sums.iter().map(|sum| factor * Floating::from_integer(sum)).collect()
 }

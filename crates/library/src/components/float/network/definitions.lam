@@ -120,3 +120,12 @@ float_quantize = λformat. (λmultiply divide saturated. λwidth.
     (float_from_integer format
        (integer_from_natural (binary_predecessor (binary_shift_left binary_one (church_predecessor width))))))
   (float_multiply format) (float_divide format) (float_to_integer_saturated format)
+
+-- float_dequantize format w s S: the integer sums S of a product of ternary
+-- weights with quantised activations brought back to the format, as BitNet
+-- does after a linear map: every sum the nearest number of the format,
+-- times w / s, the weights' scale over the activations' scale, divided
+-- once for the vector and prepared once for all its entries.
+float_dequantize = λformat. (λfrom multiply divide. λweight scale sums.
+    (λtimes. map (λsum. times (from sum)) sums) (multiply (divide weight scale)))
+  (float_from_integer format) (float_multiply format) (float_divide format)

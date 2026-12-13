@@ -161,6 +161,13 @@ fn at_the_widths_of_bitnet_its_pieces_agree_with_their_terms_and_parts() {
     let (gate, up) = (activations(120, 64), activations(121, 64));
     let gated = agrees::<SquaredGated<24, 8>>(&mut library, (&(), &gate, &up));
     assert_eq!(gated, network::squared_gated_unit(&gate, &up));
+    // Sums of a row of ternary weights times activations of eight bits.
+    let sums: Vec<Integer> =
+        quantised.1.windows(5).map(|five| five.iter().cloned().sum()).collect();
+    let weight_scale = Single::from_f32(0.0213);
+    let numbers =
+        agrees::<Dequantize<24, 8>>(&mut library, (&(), &weight_scale, &quantised.0, &sums));
+    assert_eq!(numbers, network::dequantize(weight_scale, quantised.0, &sums));
 }
 
 #[test]

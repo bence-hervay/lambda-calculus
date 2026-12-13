@@ -9,7 +9,7 @@
 //! |--------|------------|
 //! | scalar | [`Add`], [`Subtract`], [`Multiply`], [`MultiplyWidened`], [`Divide`], [`SquareRoot`], [`Exponential`], [`Maximum`], [`FromInteger`], [`ToIntegerSaturated`], [`Widen`], [`Convert`], [`Turn`] (of [`Multiply`], [`Subtract`], [`Add`]), [`Silu`] (of [`Exponential`], [`Add`], [`Divide`], [`Multiply`]), [`SquaredRectifier`] (of [`Multiply`]) |
 //! | row    | [`Dot`] (of [`Multiply`], [`Add`]), [`DotWidened`] (of [`MultiplyWidened`], [`Add`]) |
-//! | vector | [`Apply`], [`ApplyWidened`], [`Residual`], [`Normalise`], [`Rotate`], [`Softmax`], [`Gated`], [`SquaredGated`], [`LargestMagnitude`] (of [`Maximum`]), [`Quantize`] (of [`LargestMagnitude`], [`Maximum`], [`Divide`], [`Multiply`], [`ToIntegerSaturated`]) |
+//! | vector | [`Apply`], [`ApplyWidened`], [`Residual`], [`Normalise`], [`Rotate`], [`Softmax`], [`Gated`], [`SquaredGated`], [`LargestMagnitude`] (of [`Maximum`]), [`Quantize`] (of [`LargestMagnitude`], [`Maximum`], [`Divide`], [`Multiply`], [`ToIntegerSaturated`]), [`Dequantize`] (of [`Divide`], [`FromInteger`], [`Multiply`]) |
 //! | head   | [`Attend`] (of [`Dot`], [`Divide`], [`Softmax`], [`Multiply`], [`Add`]) |
 //!
 //! A native definition is the order of operations of
@@ -51,6 +51,6 @@ pub use self::scalar::{
     SquareRoot, SquaredRectifier, Subtract, ToIntegerSaturated, Turn, Widen,
 };
 pub use self::vector::{
-    Apply, ApplyWidened, Gated, LargestMagnitude, Normalise, Quantize, Residual, Rotate, Softmax,
-    SquaredGated,
+    Apply, ApplyWidened, Dequantize, Gated, LargestMagnitude, Normalise, Quantize, Residual,
+    Rotate, Softmax, SquaredGated,
 };
