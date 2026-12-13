@@ -51,6 +51,17 @@ struct Scratch {
 /// of keys and values: what [`FloatForward`](crate::FloatForward) is for
 /// the float model, in the integer definition the
 /// [module](super) states.
+///
+/// It is the native pass for sweeps: a checked stand-in for the library's
+/// native step ([`ModelForward`] on [`IntegerModel::model_weights`]),
+/// with a test that pins their agreement at every position of a context,
+/// and the fact that they agreed on every position of every
+/// configuration of SmolLM2-135M that was run through both. The reason
+/// is cost: at 135M's size the library's step, on integers of any size,
+/// took about five and a half seconds a position, some forty times as
+/// long as this pass on machine integers, measured side by side.
+///
+/// [`ModelForward`]: lambda_library::components::model::llama::ModelForward
 pub struct IntegerForward<'model> {
     model: &'model IntegerModel,
     keys: Vec<Vec<i64>>,
