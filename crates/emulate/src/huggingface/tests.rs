@@ -5,7 +5,7 @@ use crate::safetensors::{Dtype, TensorToWrite, read as read_safetensors, write_s
 
 /// The configuration of a model of `sizes`, its other fields those of the
 /// file of `SmolLM2-135M`, with `extra` members added at the end.
-fn config_text(sizes: Sizes, tied: bool, extra: &str) -> String {
+pub(super) fn config_text(sizes: Sizes, tied: bool, extra: &str) -> String {
     format!(
         r#"{{
   "architectures": ["LlamaForCausalLM"],
@@ -44,7 +44,7 @@ fn config_text(sizes: Sizes, tied: bool, extra: &str) -> String {
     )
 }
 
-const SIZES: Sizes = Sizes {
+pub(super) const SIZES: Sizes = Sizes {
     width: 8,
     hidden: 12,
     layers: 2,
@@ -54,7 +54,7 @@ const SIZES: Sizes = Sizes {
     context: 16,
 };
 
-fn config(text: &str) -> LlamaConfig {
+pub(super) fn config(text: &str) -> LlamaConfig {
     read_config(text.as_bytes()).expect("a config the reader takes")
 }
 
@@ -299,17 +299,17 @@ fn encode(values: &[f32], dtype: Dtype) -> Vec<u8> {
 }
 
 /// A tensor of the checkpoint: its name, shape and values.
-struct Written {
-    name: String,
+pub(super) struct Written {
+    pub(super) name: String,
     shape: Vec<usize>,
-    values: Vec<f32>,
+    pub(super) values: Vec<f32>,
     dtype: Dtype,
 }
 
 /// The tensors of a checkpoint of a model of `sizes`, every element
 /// distinct by [`element`], in the file's order: sorted by name, as the
 /// files on Hugging Face are.
-fn tensors(sizes: Sizes, tied: bool, dtype: Dtype) -> Vec<Written> {
+pub(super) fn tensors(sizes: Sizes, tied: bool, dtype: Dtype) -> Vec<Written> {
     let shape = crate::Shape::new(sizes).expect("a shape");
     let mut list: Vec<(String, Vec<usize>)> =
         vec![("model.embed_tokens.weight".into(), vec![sizes.vocabulary, sizes.width])];
@@ -340,7 +340,7 @@ fn tensors(sizes: Sizes, tied: bool, dtype: Dtype) -> Vec<Written> {
         .collect()
 }
 
-fn file_of(written: &[Written]) -> Vec<u8> {
+pub(super) fn file_of(written: &[Written]) -> Vec<u8> {
     let bytes: Vec<Vec<u8>> =
         written.iter().map(|tensor| encode(&tensor.values, tensor.dtype)).collect();
     let to_write: Vec<TensorToWrite<'_>> = written
@@ -368,7 +368,8 @@ fn a_checkpoint_reads_into_a_float_model_with_query_and_key_rows_reordered() {
         let written = tensors(SIZES, tied, dtype);
         let bytes = file_of(&written);
         let file = read_safetensors(&bytes).expect("well formed");
-        let tensors = LlamaTensors::new(&config, &file).expect("every tensor accounted for");
+        let tensors = LlamaTensors::new(&config, &Checkpoint::single(&file))
+            .expect("every tensor accounted for");
         let model = tensors.float_model(&config).expect("finite");
         assert_eq!(model.constants(), config.constants);
         let weights = model.weights();
@@ -417,7 +418,7 @@ fn each_row_of_the_model_is_traced_to_its_row_in_the_file() {
     let written = tensors(SIZES, true, Dtype::BF16);
     let bytes = file_of(&written);
     let file = read_safetensors(&bytes).expect("well formed");
-    let tensors = LlamaTensors::new(&config, &file).expect("accounted for");
+    let tensors = LlamaTensors::new(&config, &Checkpoint::single(&file)).expect("accounted for");
     let origin = |tensor, layer, row| tensors.origin(tensor, layer, row);
     let query = "model.layers.1.self_attn.q_proj.weight";
     assert_eq!(origin(Tensor::Query, Some(1), 1), Some(RowOrigin { tensor: query, row: 2 }));
@@ -455,7 +456,7 @@ fn every_tensor_of_the_file_must_be_read_and_every_weight_found() {
     let bytes = file_of(&tensors(SIZES, false, Dtype::BF16));
     let file = read_safetensors(&bytes).expect("well formed");
     assert_eq!(
-        LlamaTensors::new(&config_tied, &file).expect_err("unread"),
+        LlamaTensors::new(&config_tied, &Checkpoint::single(&file)).expect_err("unread"),
         TensorsError::Unread { name: "lm_head.weight".into() }
     );
     // An untied model's file without one.
@@ -463,7 +464,7 @@ fn every_tensor_of_the_file_must_be_read_and_every_weight_found() {
     let bytes = file_of(&tensors(SIZES, true, Dtype::BF16));
     let file = read_safetensors(&bytes).expect("well formed");
     assert_eq!(
-        LlamaTensors::new(&config_untied, &file).expect_err("missing"),
+        LlamaTensors::new(&config_untied, &Checkpoint::single(&file)).expect_err("missing"),
         TensorsError::Missing { name: "lm_head.weight".into() }
     );
     // A tensor the model has no use for.
@@ -477,7 +478,7 @@ fn every_tensor_of_the_file_must_be_read_and_every_weight_found() {
     let bytes = file_of(&written);
     let file = read_safetensors(&bytes).expect("well formed");
     assert_eq!(
-        LlamaTensors::new(&config_tied, &file).expect_err("unread"),
+        LlamaTensors::new(&config_tied, &Checkpoint::single(&file)).expect_err("unread"),
         TensorsError::Unread { name: "model.layers.0.self_attn.rotary_emb.inv_freq".into() }
     );
     // A layer too few.
@@ -486,7 +487,7 @@ fn every_tensor_of_the_file_must_be_read_and_every_weight_found() {
     let bytes = file_of(&written);
     let file = read_safetensors(&bytes).expect("well formed");
     assert_eq!(
-        LlamaTensors::new(&config_tied, &file).expect_err("missing"),
+        LlamaTensors::new(&config_tied, &Checkpoint::single(&file)).expect_err("missing"),
         TensorsError::Missing { name: "model.layers.1.mlp.up_proj.weight".into() }
     );
 }
@@ -503,7 +504,7 @@ fn a_tensor_of_the_wrong_shape_or_type_is_refused() {
     let bytes = file_of(&written);
     let file = read_safetensors(&bytes).expect("well formed");
     assert_eq!(
-        LlamaTensors::new(&config, &file).expect_err("wrong shape"),
+        LlamaTensors::new(&config, &Checkpoint::single(&file)).expect_err("wrong shape"),
         TensorsError::WrongShape {
             name: "model.layers.0.self_attn.k_proj.weight".into(),
             expected: vec![4, 8],
@@ -531,7 +532,7 @@ fn a_tensor_of_the_wrong_shape_or_type_is_refused() {
     let bytes = write_safetensors(&[], &to_write);
     let file = read_safetensors(&bytes).expect("well formed");
     assert_eq!(
-        LlamaTensors::new(&config, &file).expect_err("not a float"),
+        LlamaTensors::new(&config, &Checkpoint::single(&file)).expect_err("not a float"),
         TensorsError::NotFloat { name: "model.norm.weight".into(), dtype: Dtype::I8 }
     );
 }
@@ -549,7 +550,7 @@ fn an_element_that_is_not_finite_is_refused_where_it_stands() {
     let file = read_safetensors(&bytes).expect("well formed");
     let offset =
         file.get("model.layers.1.mlp.gate_proj.weight").expect("gate").offset() + (2 * 8 + 3) * 2;
-    let tensors = LlamaTensors::new(&config, &file).expect("accounted for");
+    let tensors = LlamaTensors::new(&config, &Checkpoint::single(&file)).expect("accounted for");
     let error = tensors.float_model(&config).expect_err("not finite");
     assert_eq!(
         error,
@@ -557,13 +558,15 @@ fn an_element_that_is_not_finite_is_refused_where_it_stands() {
             name: "model.layers.1.mlp.gate_proj.weight".into(),
             row: 2,
             column: 3,
+            file: "model.safetensors".into(),
             offset
         }
     );
     assert_eq!(
         error.to_string(),
         format!(
-            "at byte {offset}, the element of row 2 and column 3 of the tensor \"model.layers.1.mlp.gate_proj.weight\" is not finite"
+            "at byte {offset} of model.safetensors, the element of row 2 and column 3 of the \
+             tensor \"model.layers.1.mlp.gate_proj.weight\" is not finite"
         )
     );
 }
@@ -700,7 +703,7 @@ fn the_float_pass_on_the_model_read_gives_the_logits_of_the_checkpoint_run_as_tr
     }
     let bytes = file_of(&written);
     let file = read_safetensors(&bytes).expect("well formed");
-    let model = LlamaTensors::new(&config, &file)
+    let model = LlamaTensors::new(&config, &Checkpoint::single(&file))
         .expect("accounted for")
         .float_model(&config)
         .expect("finite");

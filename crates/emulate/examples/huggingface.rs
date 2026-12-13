@@ -1,7 +1,11 @@
 //! Inspects a model released on Hugging Face from its directory: the
 //! shape and constants its `config.json` gives, the table of the tensors
-//! of its `model.safetensors` with their types and sizes, the number of
+//! of its checkpoint with their types and sizes, the number of
 //! parameters, and what its `tokenizer.json` holds and converts to.
+//!
+//! The checkpoint is `model.safetensors` if the directory has it, and
+//! otherwise the files `model.safetensors.index.json` names, checked
+//! against the index.
 //!
 //! ```sh
 //! cargo run --release -p lambda-emulate --example huggingface -- inspect SmolLM2-135M
@@ -25,7 +29,8 @@ use std::time::Instant;
 
 use lambda_emulate::huggingface::tokenizer::{TokenizerFile, read_tokenizer_file};
 use lambda_emulate::huggingface::{
-    LlamaConfig, LlamaTensors, pipeline, read_config, tokenizer_parts,
+    Checkpoint, INDEX_FILE, LlamaConfig, LlamaTensors, SINGLE_FILE, ShardIndex, pipeline,
+    read_config, read_index, tokenizer_parts,
 };
 use lambda_emulate::safetensors::{self, Safetensors};
 use lambda_library::components::text::pipeline::Pipeline;
@@ -58,31 +63,85 @@ fn print_config(config: &LlamaConfig) {
     println!("  end tokens         [{}]", ends.join(", "));
 }
 
-fn print_tensors(file: &Safetensors<'_>) {
-    println!("tensors ({}, in the order of their bytes)", file.tensors().len());
-    let width = file.tensors().iter().map(|tensor| tensor.name().len()).max().unwrap_or(0);
+/// The bytes of a checkpoint's files: `model.safetensors` alone, or the
+/// index and the files it names, in its order.
+struct CheckpointBytes {
+    index: Option<ShardIndex>,
+    files: Vec<Vec<u8>>,
+}
+
+/// Reads the checkpoint's files from `directory`: `model.safetensors` if
+/// it is there, and otherwise the index and every file it names.
+fn read_checkpoint_bytes(directory: &str) -> Result<CheckpointBytes, String> {
+    if std::path::Path::new(&format!("{directory}/{SINGLE_FILE}")).exists() {
+        return Ok(CheckpointBytes {
+            index: None,
+            files: vec![read_file(directory, SINGLE_FILE)?],
+        });
+    }
+    let index = read_index(&read_file(directory, INDEX_FILE)?)
+        .map_err(|error| format!("{INDEX_FILE}: {error}"))?;
+    let files =
+        index.files().iter().map(|name| read_file(directory, name)).collect::<Result<_, _>>()?;
+    Ok(CheckpointBytes { index: Some(index), files })
+}
+
+/// The safetensors files of `bytes`, and the checkpoint they make.
+fn read_checkpoint(
+    bytes: &CheckpointBytes,
+) -> Result<(Vec<Safetensors<'_>>, Checkpoint<'_>), String> {
+    let names: Vec<&str> = match &bytes.index {
+        Some(index) => index.files().iter().map(String::as_str).collect(),
+        None => vec![SINGLE_FILE],
+    };
+    let files = bytes
+        .files
+        .iter()
+        .zip(&names)
+        .map(|(file, name)| safetensors::read(file).map_err(|error| format!("{name}: {error}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let checkpoint = match &bytes.index {
+        Some(index) => Checkpoint::sharded(index, &files).map_err(|error| error.to_string())?,
+        None => Checkpoint::single(&files[0]),
+    };
+    Ok((files, checkpoint))
+}
+
+fn print_tensors(files: &[Safetensors<'_>], checkpoint: &Checkpoint<'_>) {
+    let count = checkpoint.tensors().count();
+    println!("tensors ({count}, in the order of their files and their bytes)");
+    let width = checkpoint.tensors().map(|(_, tensor)| tensor.name().len()).max().unwrap_or(0);
+    let sharded = checkpoint.files().len() > 1;
     println!(
-        "  {:<width$}  {:<5}  {:<14}  {:>12}  {:>12}",
-        "name", "type", "shape", "elements", "bytes"
+        "  {:<width$}  {:<5}  {:<14}  {:>12}  {:>12}{}",
+        "name",
+        "type",
+        "shape",
+        "elements",
+        "bytes",
+        if sharded { "  file" } else { "" }
     );
     let mut parameters = 0_usize;
     let mut bytes = 0_usize;
-    for tensor in file.tensors() {
+    for (file, tensor) in checkpoint.tensors() {
         let shape: Vec<String> = tensor.shape().iter().map(usize::to_string).collect();
         println!(
-            "  {:<width$}  {:<5}  {:<14}  {:>12}  {:>12}",
+            "  {:<width$}  {:<5}  {:<14}  {:>12}  {:>12}{}",
             tensor.name(),
             tensor.dtype().name(),
             shape.join(" × "),
             tensor.elements(),
-            tensor.bytes().len()
+            tensor.bytes().len(),
+            if sharded { format!("  {file}") } else { String::new() }
         );
         parameters += tensor.elements();
         bytes += tensor.bytes().len();
     }
     println!("parameters {parameters} in {bytes} bytes of tensors");
-    for (key, value) in file.metadata() {
-        println!("metadata {key} = {value}");
+    for (file, name) in files.iter().zip(checkpoint.files()) {
+        for (key, value) in file.metadata() {
+            println!("metadata of {name}: {key} = {value}");
+        }
     }
 }
 
@@ -90,16 +149,17 @@ fn inspect(directory: &str, float: bool) -> Result<(), String> {
     let config =
         read_config(&read_file(directory, "config.json")?).map_err(|error| error.to_string())?;
     print_config(&config);
-    let bytes = read_file(directory, "model.safetensors")?;
-    let file = safetensors::read(&bytes).map_err(|error| format!("model.safetensors: {error}"))?;
-    print_tensors(&file);
-    let tensors =
-        LlamaTensors::new(&config, &file).map_err(|error| format!("model.safetensors: {error}"))?;
-    println!("every tensor is a weight of the model, and every weight a tensor of the file");
+    let bytes = read_checkpoint_bytes(directory)?;
+    let (files, checkpoint) = read_checkpoint(&bytes)?;
+    if checkpoint.files().len() > 1 {
+        println!("checkpoint of {} files, each holding what the index says", files.len());
+    }
+    print_tensors(&files, &checkpoint);
+    let tensors = LlamaTensors::new(&config, &checkpoint).map_err(|error| error.to_string())?;
+    println!("every tensor is a weight of the model, and every weight a tensor of the checkpoint");
     if float {
         let started = Instant::now();
-        let model =
-            tensors.float_model(&config).map_err(|error| format!("model.safetensors: {error}"))?;
+        let model = tensors.float_model(&config).map_err(|error| error.to_string())?;
         let weights = model.weights();
         let layer_entries: usize = weights
             .layers

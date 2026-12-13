@@ -10,13 +10,13 @@ use crate::safetensors::Dtype;
 /// describes.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TensorsError {
-    /// A tensor the model needs is not in the file.
+    /// A tensor the model needs is not in the checkpoint.
     Missing {
         /// Its name.
         name: String,
     },
-    /// A tensor of the file is no part of the model: every tensor must be
-    /// read.
+    /// A tensor of the checkpoint is no part of the model: every tensor
+    /// must be read.
     Unread {
         /// Its name.
         name: String,
@@ -45,7 +45,9 @@ pub enum TensorsError {
         row: usize,
         /// Its column.
         column: usize,
-        /// Where its bytes begin in the file.
+        /// The file of the checkpoint it is in.
+        file: String,
+        /// Where its bytes begin in that file.
         offset: u64,
     },
     /// The weights do not fit the shape: a contract of the reader broken.
@@ -55,10 +57,11 @@ pub enum TensorsError {
 impl fmt::Display for TensorsError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Missing { name } => write!(formatter, "the file has no tensor {name:?}"),
+            Self::Missing { name } => write!(formatter, "the checkpoint has no tensor {name:?}"),
             Self::Unread { name } => write!(
                 formatter,
-                "the file's tensor {name:?} is no part of the model, and every tensor must be read"
+                "the checkpoint's tensor {name:?} is no part of the model, and every tensor must \
+                 be read"
             ),
             Self::WrongShape { name, expected, found } => write!(
                 formatter,
@@ -70,10 +73,10 @@ impl fmt::Display for TensorsError {
                 "the tensor {name:?} has elements of type {dtype}, which are not floats an f32 \
                  holds exactly"
             ),
-            Self::NotFinite { name, row, column, offset } => write!(
+            Self::NotFinite { name, row, column, file, offset } => write!(
                 formatter,
-                "at byte {offset}, the element of row {row} and column {column} of the tensor \
-                 {name:?} is not finite"
+                "at byte {offset} of {file}, the element of row {row} and column {column} of the \
+                 tensor {name:?} is not finite"
             ),
             Self::Weights(error) => error.fmt(formatter),
         }

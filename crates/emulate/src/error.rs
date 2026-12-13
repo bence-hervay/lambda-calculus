@@ -4,7 +4,9 @@ use std::fmt;
 
 use crate::float::ForwardError;
 use crate::huggingface::tokenizer::TokenizerFileError;
-use crate::huggingface::{ConfigError, TensorsError, TokenizerConversionError};
+use crate::huggingface::{
+    ConfigError, IndexError, ShardError, TensorsError, TokenizerConversionError,
+};
 use crate::integer::IntegerError;
 use crate::json::JsonError;
 use crate::safetensors::SafetensorsError;
@@ -43,6 +45,10 @@ pub enum Error {
     Safetensors(SafetensorsError),
     /// A `config.json` is malformed or asks for what the reader does not do.
     Config(ConfigError),
+    /// A `model.safetensors.index.json` is malformed.
+    Index(IndexError),
+    /// The files of a sharded checkpoint do not hold what its index says.
+    Shards(ShardError),
     /// The tensors of a checkpoint do not make the model of its configuration.
     Tensors(TensorsError),
     /// A `tokenizer.json` is malformed or asks for what the reader does not do.
@@ -66,6 +72,8 @@ impl fmt::Display for Error {
             Self::Json(error) => error.fmt(formatter),
             Self::Safetensors(error) => error.fmt(formatter),
             Self::Config(error) => error.fmt(formatter),
+            Self::Index(error) => error.fmt(formatter),
+            Self::Shards(error) => error.fmt(formatter),
             Self::Tensors(error) => error.fmt(formatter),
             Self::TokenizerFile(error) => error.fmt(formatter),
             Self::TokenizerConversion(error) => error.fmt(formatter),
@@ -101,6 +109,8 @@ from_stage! {
     Json(JsonError),
     Safetensors(SafetensorsError),
     Config(ConfigError),
+    Index(IndexError),
+    Shards(ShardError),
     Tensors(TensorsError),
     TokenizerFile(TokenizerFileError),
     TokenizerConversion(TokenizerConversionError),

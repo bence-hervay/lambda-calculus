@@ -3,13 +3,14 @@
 //! converted on demand, and each row of the model traced back to its row
 //! in the file.
 
+use super::checkpoint::Checkpoint;
 use super::config::LlamaConfig;
 use super::pairing;
 use super::tensors_error::TensorsError;
 use crate::model::{
     Classifier, FloatMatrix, FloatModel, FloatWeights, LayerWeights, Shape, Tensor,
 };
-use crate::safetensors::{FloatFormat, Safetensors, TensorView};
+use crate::safetensors::{FloatFormat, TensorView};
 
 /// The weights of the model in the order this reader takes them: the
 /// embedding, each layer's nine, the final norm, and the classifier if it
@@ -67,40 +68,45 @@ struct Entry<'a> {
     layer: Option<usize>,
     view: TensorView<'a>,
     format: FloatFormat,
+    /// The file it is in, among the checkpoint's.
+    file: usize,
 }
 
 /// The tensors of a checkpoint, matched to the model of a configuration.
 ///
-/// Every tensor of the file is a weight of the model and every weight is a
-/// tensor of the file, of the shape the configuration asks for and of a
-/// floating-point type an `f32` holds exactly. The tensors stay views of
-/// the file in their own type; a row is converted when it is asked for, so
-/// that a model need not exist a second time in `f32` to be read.
+/// Every tensor of the checkpoint is a weight of the model and every weight
+/// is a tensor of the checkpoint, in whichever of its files, of the shape
+/// the configuration asks for and of a floating-point type an `f32` holds
+/// exactly. The tensors stay views of their files in their own type; a row
+/// is converted when it is asked for, so that a model need not exist a
+/// second time in `f32` to be read.
 ///
 /// The rows of the query and key weights are reordered within each head
 /// ([`pairing`](super::pairing)), so that the forward pass of this crate,
 /// which turns adjacent pairs, turns the pairs the checkpoint was trained
 /// to turn. [`origin`](Self::origin) traces each row of the model back to
-/// the file.
+/// its tensor, and [`Checkpoint::file_of`] the tensor to its file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LlamaTensors<'a> {
     shape: Shape,
     tied: bool,
+    /// The checkpoint's files.
+    files: Vec<String>,
     /// In the order of [`LAYER_TENSORS`] within each layer, the embedding
     /// first and the final norm and classifier last.
     entries: Vec<Entry<'a>>,
 }
 
 impl<'a> LlamaTensors<'a> {
-    /// Matches the tensors of `file` to the weights of the model `config`
-    /// describes.
+    /// Matches the tensors of `checkpoint` to the weights of the model
+    /// `config` describes.
     ///
     /// # Errors
     ///
     /// Fails if a weight has no tensor (the first in the order above), if
-    /// a tensor is no weight (the first in the file), or if a tensor's
-    /// shape or type is not the one the weight needs.
-    pub fn new(config: &LlamaConfig, file: &Safetensors<'a>) -> Result<Self, TensorsError> {
+    /// a tensor is no weight (the first in the checkpoint's order), or if a
+    /// tensor's shape or type is not the one the weight needs.
+    pub fn new(config: &LlamaConfig, checkpoint: &Checkpoint<'a>) -> Result<Self, TensorsError> {
         let shape = config.shape;
         let mut weights = vec![(Tensor::Embedding, None)];
         for layer in 0..shape.layers() {
@@ -114,8 +120,9 @@ impl<'a> LlamaTensors<'a> {
         let mut entries = Vec::with_capacity(weights.len());
         for (tensor, layer) in weights {
             let name = file_name(tensor, layer).expect("every weight read has a name");
-            let view =
-                file.get(&name).ok_or_else(|| TensorsError::Missing { name: name.clone() })?;
+            let (file, view) = checkpoint
+                .located(&name)
+                .ok_or_else(|| TensorsError::Missing { name: name.clone() })?;
             let format = view.dtype().float_format().ok_or_else(|| TensorsError::NotFloat {
                 name: name.clone(),
                 dtype: view.dtype(),
@@ -128,18 +135,17 @@ impl<'a> LlamaTensors<'a> {
                     found: view.shape().to_vec(),
                 });
             }
-            entries.push(Entry { tensor, layer, view: view.clone(), format });
+            entries.push(Entry { tensor, layer, view: view.clone(), format, file });
             names.push(name);
         }
         names.sort_unstable();
-        if let Some(unread) = file
-            .tensors()
-            .iter()
-            .find(|view| names.binary_search_by(|name| name.as_str().cmp(view.name())).is_err())
-        {
+        if let Some((_, unread)) = checkpoint.tensors().find(|(_, view)| {
+            names.binary_search_by(|name| name.as_str().cmp(view.name())).is_err()
+        }) {
             return Err(TensorsError::Unread { name: unread.name().to_owned() });
         }
-        Ok(Self { shape, tied: config.tied_embeddings, entries })
+        let files = checkpoint.files().to_vec();
+        Ok(Self { shape, tied: config.tied_embeddings, files, entries })
     }
 
     /// The shape of the model.
@@ -234,6 +240,7 @@ impl<'a> LlamaTensors<'a> {
                     name: origin.tensor.to_owned(),
                     row: origin.row,
                     column,
+                    file: self.files[entry.file].clone(),
                     offset: entry.view.offset() + (element * size) as u64,
                 })
             }
