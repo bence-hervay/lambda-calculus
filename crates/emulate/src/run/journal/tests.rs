@@ -2,10 +2,11 @@
 
 use lambda_library::components::model::llama::{ModelForward, ModelWeights};
 use lambda_library::evaluation::{
-    Application, Component, ComponentIdentity, Descents, Evaluator, Observer, Passed, Passing,
-    Policy, Preparation, PreparedBy, PreparedValue, SharedValue, Stage, Staged, TermCell,
+    Application, Component, ComponentIdentity, Descents, Evaluator, Held, HeldName, Lifetime,
+    Observer, Passed, Passing, Policy, Preparation, PreparedBy, PreparedValue, Shared, SharedValue,
+    Stage, Staged, TermCell,
 };
-use lambda_library::typed::Signed;
+use lambda_library::typed::{List, Signed};
 use lambda_library::{Integer, Library, StandardLibrary};
 use lambda_reduce::{Fuel, ReadBackLimit};
 use lambda_syntax::blc::BitLimit;
@@ -659,4 +660,83 @@ fn a_prepared_value_is_journaled_by_its_definition_and_bound_once_a_step() {
     assert_eq!(chain.bindings, 2 + 2 * 2 + 3 * 2);
     let in_run: u64 = costs.iter().sum();
     assert_eq!(reduce_chain(&journal, &mut chain), chain.bindings as u64 + in_run);
+}
+
+/// `accumulator_dot u v`, a row of a held matrix and a vector shared by
+/// the step.
+struct RowDot;
+
+impl Component for RowDot {
+    const NAME: &'static str = "accumulator_dot";
+    type Arguments = (Shared<List<Signed>>, Shared<List<Signed>>);
+    type Result = Signed;
+
+    fn native<E: Evaluator>(_: &mut E, (u, v): Passed<'_, Self>) -> Result<Integer, E::Error> {
+        Ok(u.value().iter().zip(v.value()).map(|(x, y)| x * y).sum())
+    }
+}
+
+/// A matrix of three rows held for `lifetime`.
+fn three_rows(lifetime: Lifetime) -> Held<Vec<Vec<Integer>>> {
+    let rows = (0..3)
+        .map(|row: i64| [10 + row, -20, 30 - row].into_iter().map(Integer::from).collect())
+        .collect();
+    Held::with_lifetime(HeldName::new("m"), rows, lifetime)
+}
+
+/// A journal of two steps, each of which passes a vector of its own to a
+/// dot product with every row of `matrix`, every product reduced.
+fn over_rows(matrix: &Held<Vec<Vec<Integer>>>) -> (Library, Journal) {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let compare = |_: &ComponentIdentity| Stage::Compare;
+    let journal = Journal::new(BitLimit::DEFAULT);
+    let mut staged = Staged::with_observer(&mut library, compare, journal, Fuel::UNLIMITED);
+    for position in 0..2 {
+        staged.observer().set_position(Position(position));
+        let vector: Vec<Integer> =
+            [7 + i64::from(position), -5, 3].into_iter().map(Integer::from).collect();
+        let cell = TermCell::new();
+        for row in 0..3 {
+            let shared = SharedValue::new(&vector, &cell);
+            assert!(staged.apply::<RowDot>((matrix.row(row), shared)).is_ok());
+        }
+        staged.finish_step();
+    }
+    let journal = staged.into_observer();
+    (library, journal)
+}
+
+#[test]
+fn a_row_entered_for_each_application_is_bound_for_each_in_the_runs_term() {
+    let mut bindings = Vec::new();
+    for lifetime in [Lifetime::Session, Lifetime::Application] {
+        let matrix = three_rows(lifetime);
+        let (library, mut journal) = over_rows(&matrix);
+        let mut held = HeldTable::new();
+        held.constant_with_rows::<List<List<Signed>>, List<Signed>>(&matrix);
+        // The row is named the same way either way; only how it was
+        // passed differs.
+        let passed = if lifetime == Lifetime::Session { Passing::Root } else { Passing::Entered };
+        for entry in journal.entries() {
+            assert!(matches!(journal.arguments(entry)[0], Argument::Row { .. }));
+            let passings = entry.passings.expect("reduced");
+            assert_eq!((passings.get(0), passings.get(1)), (Some(passed), Some(Passing::Root)));
+        }
+        let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+        for index in 0..journal.len() {
+            let entry = EntryIndex::new(index);
+            let checked = unpacker.check(&mut journal, &library, &held, entry, Fuel::UNLIMITED);
+            assert!(matches!(checked, Ok(Checked::Agrees(_))), "{checked:?}");
+        }
+        let in_run: u64 =
+            journal.entries().iter().map(|entry| entry.cost_in_run.expect("run").beta_steps).sum();
+        let sources = Sources { journal: &journal, library: &library, held: &held };
+        let mut chain = unpacker.chain(sources, NodeLimit::UNLIMITED).expect("built");
+        assert_eq!(reduce_chain(&journal, &mut chain), chain.bindings as u64 + in_run);
+        bindings.push(chain.bindings);
+    }
+    // The component once, the vector once a step and each application;
+    // the three rows once for the run held for the session, and once an
+    // application entered for each.
+    assert_eq!(bindings, [1 + 2 + 6 + 3, 1 + 2 + 6 + 6]);
 }
