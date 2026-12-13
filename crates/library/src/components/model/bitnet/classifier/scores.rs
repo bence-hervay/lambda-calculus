@@ -6,6 +6,7 @@ use std::fmt;
 
 use super::bounds::{RowBound, ScoreBounds};
 use super::rows::{ScaledRow, ScaledRows};
+use crate::ProductForm;
 use crate::components::model::bitnet::embedding::Embedding;
 use crate::number::{Floating, Integer, Natural, RoundingDirection};
 
@@ -34,7 +35,8 @@ impl Default for ClassifyOptions {
     }
 }
 
-/// A classifier the bound does not hold for.
+/// A classifier that cannot be made: one the bound does not hold for, or
+/// one whose first pass a form cannot hold.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ClassifierError {
     /// A weight of no bits, or of more than the most.
@@ -63,6 +65,14 @@ pub enum ClassifierError {
         /// The longest for the format.
         maximum: u64,
     },
+    /// A form of the integer product that holds no weight as wide as the
+    /// width asks for.
+    Form {
+        /// The form asked for.
+        form: ProductForm,
+        /// The width asked for.
+        weight_width: u32,
+    },
 }
 
 impl fmt::Display for ClassifierError {
@@ -87,6 +97,9 @@ impl fmt::Display for ClassifierError {
                 formatter,
                 "rows of {columns} numbers; the format's rounding is bounded for at most {maximum}"
             ),
+            Self::Form { form, weight_width } => {
+                write!(formatter, "the {form} form holds no weight of {weight_width} bits")
+            }
         }
     }
 }

@@ -82,3 +82,77 @@ model_bitnet_feed_forward = λformat.
   (float_quantize format (church_double (church_double (church_double church_one))))
   (model_bitnet_ternary_apply format) (float_squared_gated_unit format) (model_bitnet_linear format)
   (float_vector_add format)
+
+-- Row t of the embedding, every number widened from bfloat16 into the
+-- format; the empty row past the end.
+model_bitnet_embed = λformat. (λwiden. λtable t. map widen (index table t nil (λrow. row)))
+  (float_widen bfloat16 format)
+
+-- The classifier's first pass. The stream as integers: every entry times
+-- 2^q and rounded to the nearest, a tie to the even one, held to 62 bits.
+model_bitnet_classifier_stream = λformat.
+  (λmultiply round. λfactor x. (λscale. map (λe. round (scale e)) x) (multiply factor))
+  (float_multiply format)
+  (float_to_integer_saturated format
+    (church_double (church_successor (church_double (church_successor (church_double
+      (church_successor (church_double (church_successor (church_double church_one))))))))))
+
+-- Δ = ‖X‖₁ + ⌈n/2⌉ + ⌈(‖X‖∞ + 1)(R + ⌈n/2⌉) / 2^shift⌉ + U, the ceiling
+-- as the negation of the floor of the negation.
+model_bitnet_widening = λbounds integers.
+  bounds (λconstants rows. constants (λsizes rounding. sizes (λhalf reach.
+    rounding (λshift subnormals.
+      (λmagnitudes.
+        integer_add
+          (integer_add (fold integer_add half magnitudes)
+            (integer_negate (integer_shift_right_floored
+              (integer_negate
+                (integer_multiply (integer_successor (fold integer_maximum integer_zero magnitudes))
+                  reach))
+              shift)))
+          subnormals)
+      (map integer_absolute integers)))))
+
+-- The positions, from t on, of the ends whose upper end reaches floor.
+_bitnet_reaching = fix (λself floor t ends.
+  ends nil (λend rest. end (λlower upper.
+    integer_less_or_equal floor upper
+      (cons t (self floor (church_successor t) rest))
+      (self floor (church_successor t) rest))))
+
+-- The tokens whose upper end (2 S_t + B_t) · 2^shift reaches the greatest
+-- lower end (2 S_u − B_u) · 2^shift of all, B_t = R_t + Δ.
+model_bitnet_candidates = λbounds widening scores.
+  bounds (λconstants rows.
+    (λends. ends nil (λfirst rest.
+        _bitnet_reaching
+          (fold_left (λlowest end. end (λlower upper. integer_maximum lowest lower))
+            (first (λlower upper. lower)) rest)
+          church_zero ends))
+    (zip_with (λrow score. row (λshift magnitude.
+        (λdoubled bound.
+          pair (integer_shift_left (integer_subtract doubled bound) shift)
+            (integer_shift_left (integer_add doubled bound) shift))
+        (integer_add score score) (integer_add magnitude widening)))
+      rows scores))
+
+-- The classifier's second pass: a bfloat16 row's score, and the first
+-- token with the greatest score.
+model_bitnet_score = λformat. (λwiden dot. λrow x. dot (map widen row) x)
+  (float_widen bfloat16 format) (float_vector_dot format)
+model_bitnet_best = λtokens scores.
+  zip_with pair tokens scores church_zero (λfirst rest.
+    fold_left (λbest next. best (λt s. next (λu r. float_less s r next best))) first rest
+      (λt s. t))
+
+-- Both passes: the candidates of the integer scores, each scored in
+-- floating point, and the first best of them.
+model_bitnet_classify = λformat.
+  (λstream score. λfactor matrix bounds table x.
+    (λintegers.
+      (λcandidates. model_bitnet_best candidates
+          (map (λt. score (index table t nil (λrow. row)) x) candidates))
+        (model_bitnet_candidates bounds (model_bitnet_widening bounds integers)
+          (integer_matrix_apply_formed matrix integers)))
+    (stream factor x))
+  (model_bitnet_classifier_stream format) (model_bitnet_score format)

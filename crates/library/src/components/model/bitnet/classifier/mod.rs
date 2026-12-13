@@ -49,4 +49,5 @@ mod tests;
 
 pub use self::bounds::{RowBound, ScoreBounds};
 pub use self::rows::{ScaledRow, ScaledRows};
+pub(in crate::components::model::bitnet) use self::scores::best;
 pub use self::scores::{Classification, Classifier, ClassifierError, ClassifyOptions};

@@ -1,0 +1,50 @@
+//! The classifier's second pass: a candidate's score in floating point,
+//! and the first best of them.
+
+use crate::components::float::components::{Dot, Widen};
+use crate::components::model::bitnet::classifier::best;
+use crate::evaluation::{Component, Evaluator, Passed};
+use crate::number::Floating;
+use crate::typed::{Church, Float, FloatFormat, List};
+
+/// `model_bitnet_score format row x`: the dot product of the bfloat16
+/// `row`, every number a [`Widen`], with `x`, a [`Dot`].
+pub struct Score<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for Score<P, W> {
+    const NAME: &'static str = "model_bitnet_score";
+    type Arguments = (FloatFormat<P, W>, List<Float<8, 8>>, List<Float<P, W>>);
+    type Result = Float<P, W>;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        ((), row, stream): Passed<'_, Self>,
+    ) -> Result<Floating<P, W>, E::Error> {
+        let row = row
+            .iter()
+            .map(|x| evaluator.apply::<Widen<8, 8, P, W>>((&(), &(), x)))
+            .collect::<Result<Vec<_>, _>>()?;
+        evaluator.apply::<Dot<P, W>>((&(), &row, stream))
+    }
+}
+
+/// `model_bitnet_best tokens scores`: the first token with the greatest
+/// score, the two zeros equal; zero if there are none.
+pub struct Best<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for Best<P, W> {
+    const NAME: &'static str = "model_bitnet_best";
+    type Arguments = (List<Church>, List<Float<P, W>>);
+    type Result = Church;
+
+    fn native<E: Evaluator>(
+        _: &mut E,
+        (tokens, scores): Passed<'_, Self>,
+    ) -> Result<u64, E::Error> {
+        let length = tokens.len().min(scores.len());
+        if length == 0 {
+            return Ok(0);
+        }
+        Ok(tokens[best(&scores[..length])])
+    }
+}

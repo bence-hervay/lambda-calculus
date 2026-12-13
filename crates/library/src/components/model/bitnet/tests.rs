@@ -6,12 +6,17 @@ use std::fmt::Debug;
 
 use lambda_reduce::Fuel;
 
-use super::components::{ACTIVATION_BITS, FeedForward, Linear, RotateHalves, TernaryApply};
-use super::held;
-use super::{
-    FeedForwardParts, FeedForwardWeights, ScaledTernaryRows, SignedTrit, SignedTrits,
-    TernaryMatrix, TernaryMatrixError, TernaryRow, Trit,
+use super::classifier::{Classifier, ClassifierError, ClassifyOptions, RowBound, ScoreBounds};
+use super::components::{
+    ACTIVATION_BITS, Classify, Embed, FeedForward, Linear, RotateHalves, TernaryApply,
 };
+use super::{
+    BfloatRows, ClassifierWeights, Embedding, FeedForwardParts, FeedForwardWeights,
+    ScaledTernaryRows, ScoreBoundsTerm, SignedTrit, SignedTrits, TernaryMatrix, TernaryMatrixError,
+    TernaryRow, Trit,
+};
+use super::{bfloat, held, small_classifier, small_embedding, small_streams};
+use crate::ProductForm;
 use crate::StandardLibrary;
 use crate::components::ComponentGroup;
 use crate::encoding::{DecodeError, DecodeStep, Encoding, Found};
@@ -441,4 +446,124 @@ fn the_parts_of_a_feed_forward_part_go_through_their_term_and_back_under_the_nam
     let wrong = crate::encoding::scott::Constructors::new(&[5]).construct(0, &[gains; 5], store);
     let error = FeedForwardParts::<24, 8>::decode(store, wrong).expect_err("gains are no matrix");
     assert_eq!(error.path[0], DecodeStep::Field { constructor: "feed-forward part", position: 1 });
+}
+
+#[test]
+fn the_classifier_is_its_two_passes_whole_and_by_parts() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let ClassifierWeights { factor, first_pass, bounds, embedding } = small_classifier::<11, 8>();
+    let classifier = Classifier::<11, 8>::new(embedding.value(), ClassifyOptions::DEFAULT)
+        .expect("a classifier");
+    for stream in small_streams::<11, 8>() {
+        let token = agrees::<Classify<11, 8>>(
+            &mut library,
+            (&(), &factor, &first_pass, &bounds, &embedding, &stream),
+        );
+        let expected = classifier.classify(embedding.value(), &stream).token;
+        assert_eq!(usize::try_from(token).ok(), Some(expected));
+    }
+    for token in [0, 3, 4] {
+        let row = agrees::<Embed<11, 8>>(&mut library, (&(), &embedding, &token));
+        assert_eq!(row.len(), if token < 4 { 2 } else { 0 });
+    }
+}
+
+/// Rows of `columns` drawn at scales from `2^−2` to `2^−7`, and a stream
+/// from −4 to 4.
+fn drawn_classifier(seed: u64, tokens: usize, columns: usize) -> (Embedding, Vec<f64>) {
+    let mut state = seed;
+    let mut draw = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        #[allow(clippy::cast_precision_loss)]
+        let unit = (state >> 11) as f64 / (1_u64 << 53) as f64;
+        2.0 * unit - 1.0
+    };
+    let rows: Vec<Vec<_>> = (0..tokens)
+        .map(|token| {
+            let scale = f64::from(1 << (2 + token % 6)).recip();
+            (0..columns).map(|_| bfloat(draw() * scale)).collect()
+        })
+        .collect();
+    let stream = (0..columns).map(|_| 4.0 * draw()).collect();
+    (Embedding::new(rows).expect("rows of one length"), stream)
+}
+
+fn classify_is_the_classifier<const P: usize, const W: usize>(seed: u64) {
+    let (embedding, stream) = drawn_classifier(seed, 300, 64);
+    let stream = numbers::<P, W>(&stream);
+    let classifier = Classifier::<P, W>::new(&embedding, ClassifyOptions::DEFAULT).unwrap();
+    let expected = classifier.classify(&embedding, &stream);
+    for form in [ProductForm::Plain, ProductForm::Tabled, ProductForm::Lookup] {
+        let ClassifierWeights { factor, first_pass, bounds, embedding } =
+            ClassifierWeights::<P, W>::new(
+                embedding.clone(),
+                ClassifyOptions::DEFAULT,
+                form,
+                Lifetime::Application,
+            )
+            .unwrap();
+        let token =
+            native::<Classify<P, W>>((&(), &factor, &first_pass, &bounds, &embedding, &stream));
+        assert_eq!(usize::try_from(token).ok(), Some(expected.token), "{form:?}");
+    }
+}
+
+#[test]
+fn the_classify_component_finds_what_the_classifier_finds_in_either_format() {
+    for seed in 1..=4 {
+        classify_is_the_classifier::<53, 11>(seed);
+        classify_is_the_classifier::<24, 8>(seed);
+    }
+}
+
+#[test]
+fn an_embedding_and_the_bounds_go_through_their_terms_and_back() {
+    let mut store = lambda_term::TermStore::new();
+    let table = small_embedding();
+    let term = BfloatRows::encode(&table, &mut store).term();
+    assert_eq!(BfloatRows::decode(&store, term), Ok(table));
+    let bounds = small_classifier::<24, 8>().bounds.value().clone();
+    let term = ScoreBoundsTerm::encode(&bounds, &mut store).term();
+    assert_eq!(ScoreBoundsTerm::decode(&store, term), Ok(bounds));
+    // A table without rows, and one of two lengths, is no embedding.
+    let empty = List::<List<crate::typed::Float<8, 8>>>::encode(&Vec::new(), &mut store).term();
+    let error = BfloatRows::decode(&store, empty).unwrap_err();
+    assert_eq!(error.found, Found::Length { expected: 1, found: 0 });
+    let ragged = vec![vec![bfloat(1.0)], vec![bfloat(1.0), bfloat(2.0)]];
+    let ragged = List::<List<crate::typed::Float<8, 8>>>::encode(&ragged, &mut store).term();
+    let error = BfloatRows::decode(&store, ragged).unwrap_err();
+    assert_eq!(error.found, Found::Length { expected: 1, found: 2 });
+    // A magnitude below zero is no bound.
+    let negative = ScoreBounds {
+        rows: vec![RowBound { shift: 0, magnitude: 1 }],
+        ..small_classifier::<24, 8>().bounds.value().clone()
+    };
+    let mut term = ScoreBoundsTerm::encode(&negative, &mut store).term();
+    let shape = <Pair<
+        Pair<Pair<Signed, Signed>, Pair<crate::typed::Church, Signed>>,
+        List<Pair<crate::typed::Church, Signed>>,
+    >>::decode(&store, term)
+    .unwrap();
+    let wrong = (shape.0, vec![(0, Integer::from(-1))]);
+    term = <Pair<
+        Pair<Pair<Signed, Signed>, Pair<crate::typed::Church, Signed>>,
+        List<Pair<crate::typed::Church, Signed>>,
+    >>::encode(&wrong, &mut store)
+    .term();
+    assert_eq!(ScoreBoundsTerm::decode(&store, term).unwrap_err().found, Found::Body);
+}
+
+#[test]
+fn a_form_that_holds_no_weight_of_the_width_is_refused() {
+    let with = |weight_width| ClassifyOptions { weight_width, ..ClassifyOptions::DEFAULT };
+    let made = |form, width| {
+        ClassifierWeights::<24, 8>::new(small_embedding(), with(width), form, Lifetime::Session)
+    };
+    assert!(made(ProductForm::Lookup, 8).is_ok());
+    assert!(made(ProductForm::Tabled, 15).is_ok());
+    let error = made(ProductForm::Lookup, 15).unwrap_err();
+    assert_eq!(error, ClassifierError::Form { form: ProductForm::Lookup, weight_width: 15 });
+    assert_eq!(error.to_string(), "the lookup form holds no weight of 15 bits");
 }

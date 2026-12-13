@@ -1,11 +1,14 @@
 //! The values of the `BitNet` group as terms: a ternary weight, a row of
 //! them, a matrix with its scale, a vector of activations prepared for the
-//! rows of a ternary matrix, and the weights of a part of a layer.
+//! rows of a ternary matrix, the weights of a part of a layer, the
+//! embedding, and the constants of the classifier's bound.
 
 use lambda_reduce::Fuel;
 use lambda_term::{TermId, TermStore};
 
+use super::classifier::{RowBound, ScoreBounds};
 use super::components::{TernaryRowProduct, ternary_sum};
+use super::embedding::{Embedding, EmbeddingError};
 use super::matrix::{TernaryMatrix, TernaryMatrixError, TernaryRow, Trit};
 use super::weights::FeedForwardWeights;
 use crate::encoding::list::write_list_of_terms;
@@ -14,11 +17,11 @@ use crate::encoding::scott::Constructors;
 use crate::encoding::{DecodeError, DecodeStep, Encoding, Found};
 use crate::evaluation::{Component, Held, HeldName};
 use crate::library::Library;
-use crate::number::Integer;
+use crate::number::{Integer, Natural};
 use crate::reference::native::binary;
 use crate::reference::{CheckOptions, Checkable, Disagreement, Specified};
 use crate::typed::{
-    Float, Function2, List, Pair, Signature, SignatureArgument, Signed, TermType, Typed,
+    Church, Float, Function2, List, Pair, Signature, SignatureArgument, Signed, TermType, Typed,
 };
 
 /// A [`Trit`]: the [`Signed`] integer −1, 0 or 1.
@@ -41,6 +44,100 @@ pub struct FeedForwardParts<const P: usize, const W: usize>(());
 /// is made of functions and has no canonical form, so it is checked by
 /// what the rows read of it ([`Checkable`]).
 pub struct PreparedActivations(());
+
+/// An [`Embedding`]: the [`List`] of its rows, each a [`List`] of
+/// bfloat16 [`Float`]s.
+pub struct BfloatRows(());
+
+/// [`ScoreBounds`]: `pair (pair (pair half reach) (pair shift
+/// subnormals)) rows`, each row `pair shift magnitude`; the shifts
+/// [`Church`] numerals and the rest [`Signed`] integers.
+pub struct ScoreBoundsTerm(());
+
+/// The term the constants of [`ScoreBounds`] are read from.
+type BoundsShape =
+    Pair<Pair<Pair<Signed, Signed>, Pair<Church, Signed>>, List<Pair<Church, Signed>>>;
+
+impl TermType for BfloatRows {
+    type Value = Embedding;
+
+    fn signature() -> Signature {
+        Signature::named("BfloatRows")
+    }
+}
+
+impl TermType for ScoreBoundsTerm {
+    type Value = ScoreBounds;
+
+    fn signature() -> Signature {
+        Signature::named("ScoreBounds")
+    }
+}
+
+/// `error`, said of `expected` where it is about the whole term.
+fn of_the_whole(error: DecodeError, expected: Signature) -> DecodeError {
+    if error.path.is_empty() { DecodeError { expected, ..error } } else { error }
+}
+
+impl Encoding for BfloatRows {
+    fn encode(value: &Embedding, store: &mut TermStore) -> Typed<Self> {
+        let rows: Vec<TermId> = (0..value.rows())
+            .map(|token| List::<Float<8, 8>>::encode(&value.row(token), store).term())
+            .collect();
+        Typed::assume(write_list_of_terms(&rows, store))
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<Embedding, DecodeError> {
+        let rows = List::<List<Float<8, 8>>>::decode(store, term)
+            .map_err(|error| of_the_whole(error, Self::signature()))?;
+        Embedding::new(rows).map_err(|error| {
+            let found = match error {
+                EmbeddingError::NoRows => Found::Length { expected: 1, found: 0 },
+                EmbeddingError::Ragged { length, columns, .. } => {
+                    Found::Length { expected: columns as u64, found: length as u64 }
+                }
+            };
+            DecodeError::new(Self::signature(), found, term)
+        })
+    }
+}
+
+impl Encoding for ScoreBoundsTerm {
+    fn encode(value: &ScoreBounds, store: &mut TermStore) -> Typed<Self> {
+        let signed = |number: u64| Integer::from(Natural::from(number));
+        let rows: Vec<(u64, Integer)> =
+            value.rows.iter().map(|row| (row.shift, signed(row.magnitude))).collect();
+        let shape = (
+            (
+                (signed(value.half), signed(value.reach)),
+                (value.rounding_shift, value.subnormals.clone()),
+            ),
+            rows,
+        );
+        Typed::assume(BoundsShape::encode(&shape, store).term())
+    }
+
+    fn decode(store: &TermStore, term: TermId) -> Result<ScoreBounds, DecodeError> {
+        let (((half, reach), (rounding_shift, subnormals)), rows) =
+            BoundsShape::decode(store, term)
+                .map_err(|error| of_the_whole(error, Self::signature()))?;
+        let natural = |number: &Integer| {
+            i64::try_from(number).ok().and_then(|number| u64::try_from(number).ok())
+        };
+        let rows: Option<Vec<RowBound>> = rows
+            .iter()
+            .map(|(shift, magnitude)| {
+                Some(RowBound { shift: *shift, magnitude: natural(magnitude)? })
+            })
+            .collect();
+        match (natural(&half), natural(&reach), rows) {
+            (Some(half), Some(reach), Some(rows)) => {
+                Ok(ScoreBounds { half, reach, rounding_shift, subnormals, rows })
+            }
+            _ => Err(DecodeError::new(Self::signature(), Found::Body, term)),
+        }
+    }
+}
 
 impl TermType for SignedTrit {
     type Value = Trit;
