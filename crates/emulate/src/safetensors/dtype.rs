@@ -134,14 +134,34 @@ impl FloatFormat {
     /// element an entry: infinities and NaNs as they are, NaN payloads kept
     /// where `f32` has room for them.
     ///
+    /// The format is looked at once, and each has a loop of its own over
+    /// elements of a fixed size, which the compiler can turn into wide
+    /// instructions; asking for the format at every element, as
+    /// [`decode_one`](Self::decode_one) does, keeps it from that.
+    ///
     /// # Panics
     ///
     /// Panics unless `bytes` holds exactly `output.len()` elements.
     pub fn decode(self, bytes: &[u8], output: &mut [f32]) {
         let size = self.dtype().size();
         assert_eq!(bytes.len(), output.len() * size, "one element an entry");
-        for (out, element) in output.iter_mut().zip(bytes.chunks_exact(size)) {
-            *out = self.decode_one(element);
+        match self {
+            Self::F32 => {
+                for (out, element) in output.iter_mut().zip(bytes.chunks_exact(4)) {
+                    *out = f32::from_le_bytes(element.try_into().expect("four bytes"));
+                }
+            }
+            Self::F16 => {
+                for (out, element) in output.iter_mut().zip(bytes.chunks_exact(2)) {
+                    *out = f16_to_f32(u16::from_le_bytes(element.try_into().expect("two bytes")));
+                }
+            }
+            Self::BF16 => {
+                for (out, element) in output.iter_mut().zip(bytes.chunks_exact(2)) {
+                    let bits = u16::from_le_bytes(element.try_into().expect("two bytes"));
+                    *out = f32::from_bits(u32::from(bits) << 16);
+                }
+            }
         }
     }
 }
@@ -246,6 +266,26 @@ mod tests {
         assert_eq!(output, [1.0, -2.0]);
         FloatFormat::BF16.decode(&[0x80, 0x3f, 0x49, 0x40], &mut output);
         assert_eq!(output, [1.0, 3.140_625]);
+    }
+
+    #[test]
+    fn decoding_a_row_is_decoding_every_element_alone_bit_for_bit() {
+        // Every half and every bfloat16, NaNs and their payloads included.
+        let bytes: Vec<u8> = (0..=u16::MAX).flat_map(u16::to_le_bytes).collect();
+        let mut output = vec![0.0_f32; 1 << 16];
+        for format in [FloatFormat::F16, FloatFormat::BF16] {
+            format.decode(&bytes, &mut output);
+            for (element, value) in bytes.chunks_exact(2).zip(&output) {
+                assert_eq!(value.to_bits(), format.decode_one(element).to_bits(), "{format:?}");
+            }
+        }
+        // Singles that cover every exponent and both signs.
+        let singles: Vec<u32> = (0..=u16::MAX).map(|high| u32::from(high) << 16 | 0x5a5a).collect();
+        let bytes: Vec<u8> = singles.iter().flat_map(|bits| bits.to_le_bytes()).collect();
+        FloatFormat::F32.decode(&bytes, &mut output);
+        for (&bits, value) in singles.iter().zip(&output) {
+            assert_eq!(value.to_bits(), bits);
+        }
     }
 
     #[test]
