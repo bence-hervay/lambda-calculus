@@ -10,7 +10,7 @@
 //!   the limit that format takes, and nothing it would ignore;
 //! * [`render()`] and [`render_with`] write the picture of a term to a
 //!   writer;
-//! * a [`Layouter`](crate::Layouter) does the same for many terms of one
+//! * a [`Layouter`] does the same for many terms of one
 //!   store with [`Layouter::render`](crate::Layouter::render), or in two
 //!   steps: [`Layouter::picture`](crate::Layouter::picture) makes a
 //!   [`Picture`], which is everything that can be refused, and

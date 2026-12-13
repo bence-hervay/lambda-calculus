@@ -77,12 +77,41 @@ impl Axis {
         }
     }
 
+    /// Cells to a pixel of the picture.
+    pub(super) const fn numerator(self) -> u64 {
+        self.numerator
+    }
+
+    /// Cells to an output pixel.
+    pub(super) const fn denominator(self) -> u64 {
+        self.denominator
+    }
+
+    /// The output pixels across the frame on this axis.
+    pub(super) const fn pixels(self) -> u64 {
+        self.pixels
+    }
+
     /// The cells of the pixels of the picture from `first` to `last`.
-    const fn span(self, first: u32, last: u32) -> (u64, u64) {
-        (
-            self.offset + first as u64 * self.numerator,
-            self.offset + (last as u64 + 1) * self.numerator,
-        )
+    pub(super) const fn span(self, first: u64, last: u64) -> (u64, u64) {
+        (self.offset + first * self.numerator, self.offset + (last + 1) * self.numerator)
+    }
+
+    /// The first cell of pixel `pixel` of the picture.
+    pub(super) const fn start_of(self, pixel: u64) -> u64 {
+        self.offset + pixel * self.numerator
+    }
+
+    /// The pixel of the picture that cell `cell`, which is not before the
+    /// picture, belongs to.
+    pub(super) const fn pixel_at(self, cell: u64) -> u64 {
+        (cell - self.offset) / self.numerator
+    }
+
+    /// The output pixel that cell `cell` lies in, which may be past the
+    /// frame.
+    pub(super) const fn output_at(self, cell: u64) -> u64 {
+        cell / self.denominator
     }
 
     /// The first and the last output pixel inside the frame that the
@@ -98,7 +127,7 @@ impl Axis {
 
     /// The cells from `start` up to `end` that lie in output pixel
     /// `output`.
-    const fn overlap(self, start: u64, end: u64, output: u64) -> u64 {
+    pub(super) const fn overlap(self, start: u64, end: u64, output: u64) -> u64 {
         let box_start = output * self.denominator;
         let box_end = box_start + self.denominator;
         let low = if start > box_start { start } else { box_start };
@@ -150,6 +179,17 @@ impl Groups {
             last_cells: axis.overlap(start, end, last),
             whole_cells: axis.denominator,
         })
+    }
+
+    /// The one output pixel `output`, of which `cells` are covered.
+    const fn single(output: u64, cells: u64) -> Self {
+        Self {
+            first: output,
+            last: output,
+            first_cells: cells,
+            last_cells: cells,
+            whole_cells: cells,
+        }
     }
 
     /// Every group: its first and last output pixel and its cells in each.
@@ -218,6 +258,22 @@ impl<'sums> Accumulator<'sums> {
         self.steps
     }
 
+    /// The horizontal axis of the frame.
+    pub(super) const fn across(&self) -> Axis {
+        self.across
+    }
+
+    /// The vertical axis of the frame.
+    pub(super) const fn down(&self) -> Axis {
+        self.down
+    }
+
+    /// Adds `value` cells to the output pixel in row `row` and column
+    /// `column`, which is inside the frame.
+    pub(super) fn pixel(&mut self, row: u64, column: u64, value: u64) {
+        self.rectangle(Table::Cells, (row, row), (column, column), value);
+    }
+
     /// Adds `value` to every output pixel from row `top` to row `bottom`
     /// and from column `left` to column `right` of `table`.
     fn rectangle(
@@ -248,25 +304,52 @@ impl<'sums> Accumulator<'sums> {
 
     /// Adds every pixel of the picture from row `top` to row `bottom` and
     /// from column `left` to column `right`.
-    fn block(&mut self, (top, bottom): (u32, u32), (left, right): (u32, u32)) {
-        let (start, end) = self.down.span(top, bottom);
-        let Some(rows) = Groups::of(self.down, start, end) else { return };
+    pub(super) fn block(&mut self, (top, bottom): (u64, u64), (left, right): (u64, u64)) {
         let (start, end) = self.across.span(left, right);
         let Some(columns) = Groups::of(self.across, start, end) else { return };
+        self.rows_of(top, bottom, columns);
+    }
+
+    /// Adds `width` cells across in output column `column`, which is
+    /// inside the frame, for every pixel of the picture from row `top` to
+    /// row `bottom`: the pixels of `width / numerator` stems in that column.
+    pub(super) fn column_block(&mut self, column: u64, (top, bottom): (u64, u64), width: u64) {
+        self.rows_of(top, bottom, Groups::single(column, width));
+    }
+
+    /// Adds the pixels of the picture from row `top` to row `bottom` in the
+    /// output columns `columns`.
+    fn rows_of(&mut self, top: u64, bottom: u64, columns: Groups) {
+        let (start, end) = self.down.span(top, bottom);
+        let Some(rows) = Groups::of(self.down, start, end) else { return };
         for (first_row, last_row, height) in rows.each() {
             for (first, last, width) in columns.each() {
-                self.rectangle(Table::Cells, (first_row, last_row), (first, last), height * width);
+                let value = height.wrapping_mul(width);
+                self.rectangle(Table::Cells, (first_row, last_row), (first, last), value);
             }
         }
     }
 
     /// Adds the odd pixels of picture column `column` from row `top` to
     /// row `bottom`, both even.
-    fn odd_rows(&mut self, column: u32, top: u32, bottom: u32) {
-        let (start, end) = self.down.span(top, bottom);
-        let Some(rows) = Groups::of(self.down, start, end) else { return };
+    pub(super) fn odd_rows(&mut self, column: u64, top: u64, bottom: u64) {
         let (left, right) = self.across.span(column, column);
         let Some(columns) = Groups::of(self.across, left, right) else { return };
+        self.odd_rows_of(top, bottom, columns);
+    }
+
+    /// Adds `width` cells across in output column `column`, inside the
+    /// frame, for every odd pixel of the picture from row `top` to row
+    /// `bottom`, both even.
+    pub(super) fn column_odd_rows(&mut self, column: u64, (top, bottom): (u64, u64), width: u64) {
+        self.odd_rows_of(top, bottom, Groups::single(column, width));
+    }
+
+    /// Adds the odd pixels of the picture from row `top` to row `bottom`,
+    /// both even, in the output columns `columns`.
+    fn odd_rows_of(&mut self, top: u64, bottom: u64, columns: Groups) {
+        let (start, end) = self.down.span(top, bottom);
+        let Some(rows) = Groups::of(self.down, start, end) else { return };
         let down = self.down;
         let odd = |first_row: u64| {
             let box_start = first_row * down.denominator;
@@ -287,7 +370,7 @@ impl<'sums> Accumulator<'sums> {
                         Table::Cells,
                         (first_row, last_row),
                         (first, last),
-                        cells * width,
+                        cells.wrapping_mul(width),
                     );
                 }
             }
@@ -300,21 +383,26 @@ impl SegmentConsumer for Accumulator<'_> {
 
     #[inline]
     fn consume(&mut self, segment: Segment) -> ControlFlow<Infallible> {
+        let wide = |value: u32| u64::from(value);
         match exclusive(segment, self.style, self.free_depth) {
             Exclusive::Run { row, left, right } => {
-                self.block((row.get(), row.get()), (left.get(), right.get()));
+                let row = wide(row.get());
+                self.block((row, row), (wide(left.get()), wide(right.get())));
             }
             Exclusive::Column { column, top, bottom, crossed: None } => {
-                self.block((top.get(), bottom.get()), (column.get(), column.get()));
+                let column = wide(column.get());
+                self.block((wide(top.get()), wide(bottom.get())), (column, column));
             }
             Exclusive::Column { column, top, bottom, crossed: Some((first, last)) } => {
-                let (column, first, last) = (column.get(), first.get(), last.get());
-                if top.get() < first {
-                    self.block((top.get(), first - 1), (column, column));
+                let (column, top, bottom) =
+                    (wide(column.get()), wide(top.get()), wide(bottom.get()));
+                let (first, last) = (wide(first.get()), wide(last.get()));
+                if top < first {
+                    self.block((top, first - 1), (column, column));
                 }
                 self.odd_rows(column, first, last);
-                if last < bottom.get() {
-                    self.block((last + 1, bottom.get()), (column, column));
+                if last < bottom {
+                    self.block((last + 1, bottom), (column, column));
                 }
             }
         }

@@ -16,11 +16,13 @@
 mod coordinate;
 mod dimensions;
 mod line;
+mod picture_size;
 mod ratio;
 mod scale;
 
 pub use self::coordinate::{Column, Position, Row};
 pub use self::dimensions::{Dimensions, Height, Width};
 pub use self::line::{Line, Orientation};
+pub use self::picture_size::PictureSize;
 pub use self::ratio::{InvalidScaleRatio, ScaleRatio};
 pub use self::scale::Scale;

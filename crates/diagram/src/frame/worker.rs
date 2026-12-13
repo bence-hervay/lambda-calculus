@@ -1,7 +1,5 @@
 //! Frames of many terms: what a layouter adds to draw at a reduced scale.
 
-use std::ops::ControlFlow;
-
 use lambda_term::{TermId, TermStore};
 
 use super::accumulate::{Accumulator, Sums, add_up};
@@ -11,6 +9,7 @@ use super::framing::{Frame, Framing};
 use super::rounding::Rounding;
 use crate::bitmap::PixelLimit;
 use crate::error::Error;
+use crate::geometry::PictureSize;
 use crate::greymap::Greymap;
 use crate::layout::Layouter;
 
@@ -33,8 +32,36 @@ impl Layouter {
         term: TermId,
         framing: Framing,
     ) -> Result<Frame, Error> {
-        let picture = self.dimensions(store, term)?;
+        let picture = self.picture_size(store, term);
         Ok(framing.frame(picture)?)
+    }
+
+    /// The size of the picture of `term` in 64 bits, measured on the term
+    /// as a graph: what a frame is made for. Unlike
+    /// [`dimensions`](Self::dimensions) it is never refused for being more
+    /// than `u32::MAX` pixels across; a picture whose width saturates is
+    /// refused when it is drawn.
+    ///
+    /// ```
+    /// use lambda_diagram::{Layouter, PictureSize, Style};
+    /// use lambda_term::{Index, TermStore};
+    ///
+    /// // x x, doubled 40 times: 2⁴⁰ variables, 4 · 2⁴⁰ − 1 pixels across.
+    /// let mut store = TermStore::new();
+    /// let mut term = store.var(Index::ZERO);
+    /// for _ in 0..40 {
+    ///     term = store.app(term, term);
+    /// }
+    /// let mut layouter = Layouter::new(Style::Standard);
+    /// let size = layouter.picture_size(&store, term);
+    /// assert_eq!(size, PictureSize { width: (1 << 42) - 1, height: 83 });
+    /// assert!(layouter.dimensions(&store, term).is_err());
+    /// ```
+    pub fn picture_size(&mut self, store: &TermStore, term: TermId) -> PictureSize {
+        let mut measured = 0;
+        let size = self.walker.picture_size(store, term, &mut measured);
+        self.count_subterms_measured(measured);
+        size
     }
 
     /// Draws the diagram of `term` into `frame`: every pixel the grey of
@@ -144,9 +171,24 @@ impl Layouter {
     }
 
     /// Counts the lit cells of every output pixel into the worker's sums,
-    /// and returns the cells of one output pixel.
+    /// by the walk over the graph, and returns the cells of one output
+    /// pixel.
     fn accumulate(&mut self, store: &TermStore, term: TermId, frame: Frame) -> Result<u64, Error> {
-        let picture = self.dimensions(store, term)?;
+        let picture = self.picture_size(store, term);
+        let mut sums = self.prepared_sums(picture, frame)?;
+        let free_depth = store.free_depth(term);
+        let mut accumulator = Accumulator::new(&mut sums.values, frame, self.style(), free_depth);
+        let mut visited = 0;
+        let walked = self.walker.draw(store, term, &mut accumulator, &mut visited);
+        let rectangles = accumulator.steps();
+        self.sums = sums;
+        self.count_frame_steps(walked + visited + rectangles + frame.dimensions.pixel_count());
+        Ok(frame.horizontal.denominator() * frame.vertical.denominator())
+    }
+
+    /// The worker's sums, taken out of it and zeroed for `frame`, once the
+    /// positions of `picture` in it are known to be countable.
+    fn prepared_sums(&mut self, picture: PictureSize, frame: Frame) -> Result<Sums, Error> {
         if !is_countable(picture, frame) {
             return Err(FrameError::TooFine { picture, frame }.into());
         }
@@ -163,13 +205,28 @@ impl Layouter {
             return Err(out_of_memory.into());
         }
         sums.values.resize(numbers, 0);
+        Ok(sums)
+    }
+
+    /// The exact coverage of every pixel of `term` drawn into `frame` by
+    /// the renderer from segments, which the walk is checked against.
+    #[cfg(test)]
+    pub(crate) fn frame_coverage_from_segments(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        frame: Frame,
+    ) -> Result<Coverages, Error> {
+        let picture = crate::geometry::PictureSize::from(self.dimensions(store, term)?);
+        let mut sums = self.prepared_sums(picture, frame)?;
         let free_depth = store.free_depth(term);
         let mut accumulator = Accumulator::new(&mut sums.values, frame, self.style(), free_depth);
         let placed = self.place(store, term, &mut accumulator);
-        let steps = accumulator.steps();
+        let std::ops::ControlFlow::Continue(()) = placed?;
+        let mut lit = Vec::new();
+        add_up(&mut sums.values, frame, |counts| lit.extend_from_slice(counts));
         self.sums = sums;
-        let ControlFlow::Continue(()) = placed?;
-        self.count_frame_steps(steps + size.pixel_count());
-        Ok(frame.horizontal.denominator() * frame.vertical.denominator())
+        let area = frame.horizontal.denominator() * frame.vertical.denominator();
+        Ok(Coverages::from_parts(frame.dimensions, area, lit))
     }
 }

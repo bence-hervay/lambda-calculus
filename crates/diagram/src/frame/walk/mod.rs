@@ -1,0 +1,158 @@
+//! Drawing into a frame by walking the term as a graph.
+//!
+//! The renderer from segments takes every segment of the picture, so its
+//! time is the size of the term as a tree. A frame has only so many
+//! pixels, though, and most of a large picture is subterms each of which
+//! falls in one output pixel, or one column of them: such a subterm adds
+//! its lit pixels, which can be counted on the graph, and needs no
+//! drawing. The walk goes down from the root only as far as that, and so
+//! costs the graph and the frame, not the tree.
+//!
+//! # What is known before the walk
+//!
+//! For every distinct subterm, once, bottom-up ([`summary`]): its width
+//! and height in 64 bits, the lit pixels of its box, and its free
+//! occurrences by de Bruijn index ([`free`]). For the term being drawn,
+//! once: which subterms are referred to more than once in its graph
+//! ([`sharing`]).
+//!
+//! # The walk
+//!
+//! See [`descent`]. A subterm in one output pixel costs a step and
+//! one step for each index of its free variables. A shared subterm in one
+//! column but over several rows costs a step a row it reaches, once it has
+//! a [profile]; a subterm referred to once is drawn part by part
+//! instead, which costs no more than its parent did, since the walk meets
+//! it as often. Every other subterm costs a few steps for its own lines,
+//! links and stems, whatever their lengths.
+//!
+//! # Cost
+//!
+//! The subterms the walk visits are those that reach over a boundary
+//! between two output columns, those referred to once that reach over a
+//! boundary between two output rows, and the parts of those: at most the
+//! nesting depth for every boundary between columns, and the subterms of
+//! the graph referred to once. The summaries are one step for every node
+//! of the graph that is new; the profiles one for every row and part
+//! drawn of the subterms that need them. The tree never enters into it: a
+//! term whose tree doubles while its graph grows by one node costs a few
+//! steps more for each boundary between columns.
+
+mod descent;
+mod free;
+mod profile;
+mod sharing;
+mod summary;
+#[cfg(test)]
+mod tests;
+
+use lambda_term::{TermId, TermStore};
+
+use self::descent::{Pending, Walk};
+use self::profile::Profiles;
+use self::sharing::Sharing;
+use self::summary::Summaries;
+use super::accumulate::Accumulator;
+use crate::diagram::Style;
+use crate::geometry::PictureSize;
+
+/// What the walk keeps from one frame to the next, and its scratch space.
+#[derive(Clone, Debug)]
+pub(crate) struct Walker {
+    summaries: Summaries,
+    sharing: Sharing,
+    profiles: Profiles,
+    pending: Vec<Pending>,
+}
+
+/// How much a [`Layouter`](crate::Layouter) keeps to draw into frames: the
+/// summaries of the subterms it has met and the profiles of those that
+/// needed one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct FrameMemory {
+    /// The distinct subterms summarised.
+    pub subterms: u64,
+    /// The entries of their lists of free occurrences, over all of them.
+    pub free_entries: u64,
+    /// The rows of all profiles, eight bytes each.
+    pub profile_rows: u64,
+    /// The bytes all of it takes: summaries, free lists, profiles, the
+    /// count of references in the last term drawn, and scratch space.
+    pub bytes: u64,
+}
+
+impl Walker {
+    /// Nothing known yet, for pictures in `style`.
+    pub(crate) const fn new(style: Style) -> Self {
+        Self {
+            summaries: Summaries::new(style),
+            sharing: Sharing::new(),
+            profiles: Profiles::new(),
+            pending: Vec::new(),
+        }
+    }
+
+    /// Forgets everything and keeps the memory.
+    pub(crate) fn clear(&mut self) {
+        self.summaries.clear();
+        self.sharing.clear();
+        self.profiles.clear();
+    }
+
+    /// What the walker keeps.
+    pub(crate) fn memory(&self) -> FrameMemory {
+        let bytes = self.summaries.bytes()
+            + self.sharing.bytes()
+            + self.profiles.bytes()
+            + self.pending.capacity() * size_of::<Pending>();
+        FrameMemory {
+            subterms: self.summaries.len() as u64,
+            free_entries: self.summaries.lists().entries() as u64,
+            profile_rows: self.profiles.rows() as u64,
+            bytes: bytes as u64,
+        }
+    }
+
+    /// The size of the picture of `term`, measured on its graph: its
+    /// subterms not summarised yet are, and counted in `measured`.
+    pub(crate) fn picture_size(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        measured: &mut u64,
+    ) -> PictureSize {
+        let summary = self.summaries.measure(store, term, measured);
+        let bands = u64::from(store.free_depth(term).get()) + u64::from(summary.height);
+        // Every term has a variable and every variable a binder, drawn or
+        // not: there is a band, and the alternative height is positive.
+        let height = match self.summaries.style() {
+            Style::Standard => 2 * bands + 1,
+            Style::Alternative => 2 * bands - 1,
+        };
+        PictureSize { width: summary.width(), height }
+    }
+
+    /// Adds the lit cells of every output pixel of the picture of `term`,
+    /// which has been measured, to `accumulator`; returns the steps taken
+    /// and adds the subterms looked at for references to `visited`.
+    pub(crate) fn draw(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        accumulator: &mut Accumulator<'_>,
+        visited: &mut u64,
+    ) -> u64 {
+        self.sharing.count(store, term, visited);
+        let mut walk = Walk {
+            store,
+            summaries: &self.summaries,
+            sharing: &self.sharing,
+            profiles: &mut self.profiles,
+            accumulator,
+            free_depth: u64::from(store.free_depth(term).get()),
+            steps: 0,
+        };
+        walk.run(term, &mut self.pending);
+        walk.steps
+    }
+}

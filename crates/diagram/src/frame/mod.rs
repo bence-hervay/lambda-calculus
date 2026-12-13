@@ -21,8 +21,10 @@
 //! says; by default a box with anything lit in it is never background.
 //!
 //! [`specification::coverages`] computes this from the full bitmap, for
-//! small terms. The renderer computes the same from the segments, and the
-//! tests hold the two equal pixel for pixel.
+//! small terms. The renderer computes the same by walking the term as a
+//! graph, and the tests hold the two equal pixel for pixel, and the walk
+//! equal to a renderer that takes every segment, on terms with sharing
+//! too large for a bitmap.
 //!
 //! # Which frame
 //!
@@ -35,29 +37,36 @@
 //!
 //! # Cost
 //!
-//! The renderer is a [`SegmentConsumer`](crate::SegmentConsumer): it takes
-//! the segments as the layout produces them and keeps none. Each segment
-//! adds the pixels it alone accounts for (where a stem crosses a line, the
-//! pixel is the line's) to the output pixels they fall in. Those pixels
-//! cover a rectangle of output pixels, and the cells they add to each are
-//! a height times a width that differ only in the first and the last row
-//! and column: at most nine rectangles of one value, each four changes to
-//! a table of differences in two dimensions that is added up once at the
-//! end. A stem owns only the odd rows between the lines it crosses, whose
-//! cells in an output row are the same for every stem, so that stretch
-//! goes into a second table that is multiplied by them at the end. A line
-//! a thousand output pixels long, or a stem a million rows high, costs
-//! the same few steps as a short one. So the time is a few steps a
-//! segment plus one pass over the frame, and the memory is the frame
-//! (two tables of eight bytes a pixel, kept by the [`Layouter`] from one
-//! frame to the next, and one byte a pixel for the greys) and what the
-//! layout keeps. The full bitmap is never built.
+//! The renderer walks the term from the root down, as a graph, only as
+//! far as the frame needs: a subterm that lies in one column of output
+//! pixels adds its lit pixels, counted once per distinct subterm, all at
+//! once if it lies in one output pixel and row by row from a profile if
+//! it is shared and reaches over several. Every other subterm adds its
+//! own lines, links and stems, each of which covers a rectangle of output
+//! pixels and adds to it at most nine rectangles of one value in a table
+//! of differences, which a pass at the end adds up; a stem that crosses
+//! lines owns only the odd rows between them, whose cells in an output
+//! row are the same for every stem, and that stretch goes into a second
+//! table that is multiplied by them at the end. A line a thousand output
+//! pixels long or a stem a million rows high costs a few steps.
+//!
+//! So the time is a few steps for every subterm the walk visits, which
+//! are those that reach over a boundary between two output columns and
+//! the parts of the graph referred to once, plus a step for every
+//! distinct subterm the worker has not met before and one pass over the
+//! frame; a term whose tree doubles while its graph grows by one node
+//! costs a few steps more for each column of the frame. The memory is the
+//! frame (two tables of eight bytes a pixel, kept by the [`Layouter`] from
+//! one frame to the next, and one byte a pixel for the greys) and what the
+//! worker keeps of the subterms it has met
+//! ([`Layouter::frame_memory`]). Neither the full bitmap nor the segments
+//! are ever built.
 //!
 //! # Limits
 //!
-//! The size of the picture is worked out on the term as a graph before
-//! anything is drawn, and a picture larger than a picture can be is
-//! refused with its size. The frame is checked against a
+//! The size of the picture is worked out on the term as a graph, in 64
+//! bits, before anything is drawn: a picture need not be one that could be
+//! built, and may be billions of pixels across. The frame is checked against a
 //! [`PixelLimit`](crate::PixelLimit), and a scale whose numbers are so
 //! large that positions do not fit 64 bits is refused too; see
 //! [`FrameError`].
@@ -71,6 +80,7 @@ mod rounding;
 pub mod specification;
 #[cfg(test)]
 mod tests;
+mod walk;
 mod worker;
 
 use lambda_term::{TermId, TermStore};
@@ -81,6 +91,8 @@ pub use self::error::FrameError;
 pub use self::framing::{Frame, Framing};
 pub use self::options::FrameOptions;
 pub use self::rounding::Rounding;
+pub use self::walk::FrameMemory;
+pub(crate) use self::walk::Walker;
 use crate::error::Error;
 use crate::greymap::Greymap;
 use crate::layout::Layouter;

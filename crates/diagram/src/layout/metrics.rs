@@ -19,13 +19,15 @@
 /// * [`bitmap_bytes_written`](Self::bitmap_bytes_written) grows by at most
 ///   two for every segment drawn plus nine for every eight pixels lit.
 /// * [`frame_steps`](Self::frame_steps) grows, for a term drawn into a
-///   frame, by at most 27 for every segment, however long, plus one for
-///   every pixel of the frame: never by anything that depends on the
-///   pixels of the full picture.
+///   frame, by a few for every subterm the walk over the graph visits,
+///   plus one for every distinct subterm whose references it counts and
+///   one for every pixel of the frame: never by anything that depends on
+///   the pixels of the full picture, or on the term as a tree.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct LayoutMetrics {
     /// The number of subterms whose position-independent facts were worked
-    /// out: one for every distinct node that was new to the worker.
+    /// out: one for every distinct node that was new to the worker, once
+    /// for laying out and once for drawing into frames.
     pub subterms_measured: u64,
     /// The number of nodes visited while placing segments, counting a
     /// shared node once for every place it occurs in the tree.
@@ -38,10 +40,13 @@ pub struct LayoutMetrics {
     /// horizontal line every byte it has pixels in, for a vertical line one
     /// byte for each of its pixels.
     pub bitmap_bytes_written: u64,
-    /// The steps of drawing into frames: one for every rectangle of
-    /// output pixels a segment adds to, at most nine for a segment and
-    /// three times that for a stem that crosses lines, and one for every
-    /// pixel of every frame drawn.
+    /// The steps of drawing into frames: one for every subterm visited,
+    /// for every row of a profile worked out or read and for every stem
+    /// drawn up from a subterm drawn whole; one for every rectangle of
+    /// output pixels added to, at most nine for a line and three times
+    /// that for a stem that crosses lines; one for every distinct subterm
+    /// whose references are counted; and one for every pixel of every frame
+    /// drawn.
     pub frame_steps: u64,
 }
 

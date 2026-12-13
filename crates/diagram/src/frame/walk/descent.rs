@@ -1,0 +1,228 @@
+//! The descent: from the root down, as far as the frame needs it to go.
+//!
+//! A subterm that lies in one column of output pixels is drawn whole: its
+//! lit pixels go to the output pixels of that column, all at once if its
+//! box lies in one output pixel, row by row from its
+//! [profile](super::profile) if it reaches over several and is shared,
+//! and the stems that leave it at the top go up its column to their
+//! binders, so many for each index. Any other subterm draws its own lines,
+//! links and stems, which cost a few steps each however long they are,
+//! and hands its parts on. A subterm that reaches over two columns, even
+//! by part of a pixel of the picture at a scale that is not whole, is
+//! never drawn whole; a variable then draws its own stem.
+
+use lambda_term::{Node, TermId, TermStore};
+
+use super::profile::Profiles;
+use super::sharing::Sharing;
+use super::summary::{Summaries, Summary, VARIABLE_STEM};
+use crate::diagram::Style;
+use crate::frame::accumulate::Accumulator;
+
+/// A subterm waiting to be drawn, and where.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pending {
+    term: TermId,
+    /// The column of the left edge of its picture.
+    left: u64,
+    /// The binders around it, the invisible ones of the free variables of
+    /// the whole term included: its band.
+    depth: u64,
+}
+
+/// Everything the walk reads, and what it writes to.
+pub(super) struct Walk<'walk, 'sums> {
+    pub(super) store: &'walk TermStore,
+    pub(super) summaries: &'walk Summaries,
+    pub(super) sharing: &'walk Sharing,
+    pub(super) profiles: &'walk mut Profiles,
+    pub(super) accumulator: &'walk mut Accumulator<'sums>,
+    /// The invisible binders of the free variables of the whole term.
+    pub(super) free_depth: u64,
+    /// The steps taken: subterms visited, profile rows worked out and
+    /// read, and stems drawn up from subterms drawn whole.
+    pub(super) steps: u64,
+}
+
+impl Walk<'_, '_> {
+    /// Draws `root` and everything in it, with `pending` as the stack.
+    pub(super) fn run(&mut self, root: TermId, pending: &mut Vec<Pending>) {
+        let style = self.summaries.style();
+        let across = self.accumulator.across();
+        pending.clear();
+        pending.push(Pending { term: root, left: 0, depth: self.free_depth });
+        while let Some(part) = pending.pop() {
+            self.steps += 1;
+            let summary = self.summaries.get(part.term);
+            let (start, end) = across.span(part.left, part.left + summary.width() - 1);
+            let first = across.output_at(start);
+            if first >= across.pixels() {
+                // Right of the frame, with everything that leaves it.
+                continue;
+            }
+            if first == across.output_at(end - 1) && self.drawn_whole(part, summary, first, style) {
+                continue;
+            }
+            self.draw_own(part, summary, style, pending);
+        }
+    }
+
+    /// Draws `part`, which lies in output column `column`, whole if that
+    /// is cheap, and says whether it did.
+    fn drawn_whole(&mut self, part: Pending, summary: Summary, column: u64, style: Style) -> bool {
+        let down = self.accumulator.down();
+        let rows = summary.rows(style);
+        // A term at depth 0 is closed, and its first row, which would be
+        // above the picture, is empty.
+        let (top, skipped) = if part.depth == 0 { (0, 1) } else { (2 * part.depth - 1, 0) };
+        if rows <= skipped {
+            self.stems_above(part, summary, column);
+            return true;
+        }
+        let bottom = top + rows - skipped - 1;
+        let (start, end) = down.span(top, bottom);
+        let (first, last) = (down.output_at(start), down.output_at(end - 1));
+        if first >= down.pixels() {
+            // Below the frame: only stems that leave it can be seen.
+            self.stems_above(part, summary, column);
+            return true;
+        }
+        let across = self.accumulator.across();
+        if first == last {
+            self.stems_above(part, summary, column);
+            let cells = across.numerator().wrapping_mul(down.numerator());
+            self.accumulator.pixel(first, column, summary.lit.wrapping_mul(cells));
+            return true;
+        }
+        if !self.sharing.is_shared(part.term) && !self.profiles.contains(part.term) {
+            return false;
+        }
+        self.profiles.ensure(self.store, self.summaries, self.sharing, part.term, &mut self.steps);
+        self.stems_above(part, summary, column);
+        let row_of = |pixel: u64| pixel - top + skipped;
+        let last = last.min(down.pixels() - 1);
+        for output in first..=last {
+            self.steps += 1;
+            let low = start.max(output * down.denominator());
+            let high = end.min((output + 1) * down.denominator());
+            let (upper, lower) = (down.pixel_at(low), down.pixel_at(high - 1));
+            let lit = |from: u64, to: u64| self.profiles.lit(part.term, row_of(from), row_of(to));
+            let cells = if upper == lower {
+                lit(upper, upper + 1).wrapping_mul(high - low)
+            } else {
+                let upper_cells = down.start_of(upper + 1) - low;
+                let lower_cells = high - down.start_of(lower);
+                lit(upper, upper + 1)
+                    .wrapping_mul(upper_cells)
+                    .wrapping_add(lit(upper + 1, lower).wrapping_mul(down.numerator()))
+                    .wrapping_add(lit(lower, lower + 1).wrapping_mul(lower_cells))
+            };
+            self.accumulator.pixel(output, column, cells.wrapping_mul(across.numerator()));
+        }
+        true
+    }
+
+    /// Draws the stems that leave `part`, which lies in output column
+    /// `column`, at the top: up the odd rows of the bands between it and
+    /// each binder, where the lines of the binders in between own the even
+    /// ones, and up both rows where those binders are invisible.
+    fn stems_above(&mut self, part: Pending, summary: Summary, column: u64) {
+        let across_cells = self.accumulator.across().numerator();
+        let lines_from = 2 * self.free_depth;
+        let lists = self.summaries.lists();
+        for (index, count) in lists.iter(summary.free_list) {
+            let index = u64::from(index.get());
+            if index == 0 {
+                // Bound just above the part: the stem starts in its box.
+                continue;
+            }
+            self.steps += 1;
+            let binder = part.depth - 1 - index;
+            let (top, bottom) = (2 * binder + 1, 2 * part.depth - 2);
+            let width = count.wrapping_mul(across_cells);
+            let first_line = (top + 1).max(lines_from);
+            if first_line > bottom {
+                self.accumulator.column_block(column, (top, bottom), width);
+            } else {
+                self.accumulator.column_block(column, (top, first_line - 1), width);
+                self.accumulator.column_odd_rows(column, (first_line, bottom), width);
+            }
+        }
+    }
+
+    /// Draws the lines, links and stems of `part` itself, and hands its
+    /// parts on.
+    fn draw_own(
+        &mut self,
+        part: Pending,
+        summary: Summary,
+        style: Style,
+        pending: &mut Vec<Pending>,
+    ) {
+        let Pending { term, left, depth } = part;
+        match self.store.node(term) {
+            Node::Var(index) => {
+                let binder = depth - 1 - u64::from(index.get());
+                let top = 2 * binder + 1;
+                let bottom = match style {
+                    // Through both rows of its own band.
+                    Style::Standard => 2 * depth,
+                    // To the line of the innermost binder.
+                    Style::Alternative => 2 * depth - 2,
+                };
+                if top <= bottom {
+                    self.stem(left + VARIABLE_STEM, top, 2 * depth - 2, bottom);
+                }
+            }
+            Node::Abs(body) => {
+                let row = 2 * depth;
+                self.accumulator.block((row, row), (left, left + summary.width() - 1));
+                pending.push(Pending { term: body, left, depth: depth + 1 });
+            }
+            Node::App(function, argument) => {
+                let (left_part, right_part) =
+                    (self.summaries.get(function), self.summaries.get(argument));
+                let argument_left = left + left_part.pitch();
+                let (function_stem, argument_stem) = {
+                    let (left_stems, right_stems) =
+                        (self.summaries.stems(function), self.summaries.stems(argument));
+                    (left + left_stems.function, argument_left + right_stems.argument)
+                };
+                let function_end = depth + u64::from(left_part.height);
+                let argument_end = depth + u64::from(right_part.height);
+                let link = function_end.max(argument_end);
+                let (function_bands, argument_bands) = match style {
+                    Style::Standard => ((function_end + 1, link + 1), (argument_end + 1, link)),
+                    Style::Alternative => ((function_end, link), (argument_end, link)),
+                };
+                for (column, (first, last)) in
+                    [(function_stem, function_bands), (argument_stem, argument_bands)]
+                {
+                    if first <= last {
+                        self.accumulator.block((2 * first - 1, 2 * last), (column, column));
+                    }
+                }
+                let row = 2 * link;
+                self.accumulator.block((row, row), (function_stem + 1, argument_stem - 1));
+                pending.push(Pending { term: argument, left: argument_left, depth });
+                pending.push(Pending { term: function, left, depth });
+            }
+        }
+    }
+
+    /// Draws a variable's stem in `column` from row `top` to row `bottom`,
+    /// less the even rows up to `last_line` on which visible binders draw
+    /// their lines.
+    fn stem(&mut self, column: u64, top: u64, last_line: u64, bottom: u64) {
+        let first_line = (top + 1).max(2 * self.free_depth);
+        if first_line > last_line || last_line < top {
+            self.accumulator.block((top, bottom), (column, column));
+            return;
+        }
+        self.accumulator.block((top, first_line - 1), (column, column));
+        self.accumulator.odd_rows(column, first_line, last_line);
+        if last_line < bottom {
+            self.accumulator.block((last_line + 1, bottom), (column, column));
+        }
+    }
+}

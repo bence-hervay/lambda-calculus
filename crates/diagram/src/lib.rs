@@ -189,7 +189,7 @@
 //! | placing its segments | one step per node of the tree; at most one more than there are segments |
 //! | drawing them         | at most two byte writes per segment and nine per eight lit pixels |
 //! | a new bitmap         | one byte cleared per eight pixels                           |
-//! | a frame              | at most 27 steps per segment, however long, and a pass over the frame |
+//! | a frame              | a walk over the graph as far as the frame needs, a few steps per subterm visited, and a pass over the frame |
 //! | a raster file        | every byte of the bitmap read once, every byte of the file written once |
 //!
 //! The counts are [`LayoutMetrics`], which every [`Layouter`] keeps, and
@@ -217,11 +217,12 @@ pub use export::{
     BitmapEncoding, ExportError, ExportOptions, PictureFormat, Polarity, RasterFormat,
 };
 pub use frame::{
-    Coverage, Coverages, Frame, FrameError, FrameOptions, Framing, Rounding, frame, frame_with,
+    Coverage, Coverages, Frame, FrameError, FrameMemory, FrameOptions, Framing, Rounding, frame,
+    frame_with,
 };
 pub use geometry::{
-    Column, Dimensions, Height, InvalidScaleRatio, Line, Orientation, Position, Row, Scale,
-    ScaleRatio, Width,
+    Column, Dimensions, Height, InvalidScaleRatio, Line, Orientation, PictureSize, Position, Row,
+    Scale, ScaleRatio, Width,
 };
 pub use greymap::{Grey, Greymap};
 pub use layout::{

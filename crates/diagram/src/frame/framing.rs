@@ -1,7 +1,7 @@
 //! Where a picture goes in a frame, and at what scale.
 
-use super::error::FrameError;
-use crate::geometry::{Column, Dimensions, Height, Position, Row, ScaleRatio, Width};
+use super::error::{FrameError, is_countable};
+use crate::geometry::{Column, Dimensions, Height, PictureSize, Position, Row, ScaleRatio, Width};
 
 /// What frame a picture is drawn into, as a caller asks for it.
 ///
@@ -61,7 +61,8 @@ pub struct Frame {
 }
 
 impl Framing {
-    /// The frame for a picture of `picture` pixels.
+    /// The frame for a picture of `picture` pixels: [`Dimensions`], or a
+    /// [`PictureSize`] for a picture too large to be built.
     ///
     /// A picture without pixels in a frame of a given size leaves it all
     /// background, at the scale of one.
@@ -87,7 +88,8 @@ impl Framing {
     ///
     /// Fails if the framing is `Scaled` and the scaled picture would be
     /// wider or higher than `u32::MAX` pixels.
-    pub fn frame(self, picture: Dimensions) -> Result<Frame, FrameError> {
+    pub fn frame(self, picture: impl Into<PictureSize>) -> Result<Frame, FrameError> {
+        let picture = picture.into();
         match self {
             Self::Fit(frame) => Ok(fitted(frame, picture, |across, down| {
                 let both = across.min(down);
@@ -95,8 +97,8 @@ impl Framing {
             })),
             Self::Stretch(frame) => Ok(fitted(frame, picture, |across, down| (across, down))),
             Self::Scaled(scale) => {
-                let width = u32::try_from(scale.scaled_length(u64::from(picture.width.get())));
-                let height = u32::try_from(scale.scaled_length(u64::from(picture.height.get())));
+                let width = u32::try_from(scale.scaled_length(picture.width));
+                let height = u32::try_from(scale.scaled_length(picture.height));
                 match (width, height) {
                     (Ok(width), Ok(height)) => Ok(Frame {
                         dimensions: Dimensions::new(Width::new(width), Height::new(height)),
@@ -113,10 +115,18 @@ impl Framing {
 
 /// The frame of the given size with the picture centred in it, at the
 /// scales `choose` makes of the largest that fit each axis.
+///
+/// Below one, the largest scale that fits is the exact ratio of the sides,
+/// unless the cells it splits an output pixel into are more than 64 bits
+/// count, as for a picture of billions of pixels on both axes: then an
+/// output pixel stands for a whole number of pixels of the picture, the
+/// fewest that fit, which leaves at most one output pixel of the frame
+/// more empty than the exact ratio would when the picture is more than
+/// the square of the frame across.
 fn fitted(
     frame: Dimensions,
-    picture: Dimensions,
-    choose: impl FnOnce(ScaleRatio, ScaleRatio) -> (ScaleRatio, ScaleRatio),
+    picture: PictureSize,
+    choose: impl Fn(ScaleRatio, ScaleRatio) -> (ScaleRatio, ScaleRatio),
 ) -> Frame {
     if picture.is_empty() || frame.is_empty() {
         return Frame {
@@ -126,32 +136,47 @@ fn fitted(
             origin: Position::ORIGIN,
         };
     }
-    let across = largest_fitting(frame.width.get(), picture.width.get());
-    let down = largest_fitting(frame.height.get(), picture.height.get());
-    let (horizontal, vertical) = choose(across, down);
-    let spare = |frame: u32, picture: u32, scale: ScaleRatio| {
-        let scaled = scale.scaled_length(u64::from(picture));
-        // Each scale is at most the ratio of the sides on its axis.
-        let scaled = u32::try_from(scaled).expect("the scaled picture fits the frame");
-        (frame - scaled) / 2
+    let centred = |largest: fn(u32, u64) -> ScaleRatio| {
+        let across = largest(frame.width.get(), picture.width);
+        let down = largest(frame.height.get(), picture.height);
+        let (horizontal, vertical) = choose(across, down);
+        let spare = |frame: u32, picture: u64, scale: ScaleRatio| {
+            let scaled = scale.scaled_length(picture);
+            // Each scale is at most the ratio of the sides on its axis.
+            let scaled = u32::try_from(scaled).expect("the scaled picture fits the frame");
+            (frame - scaled) / 2
+        };
+        let column = spare(frame.width.get(), picture.width, horizontal);
+        let row = spare(frame.height.get(), picture.height, vertical);
+        Frame {
+            dimensions: frame,
+            horizontal,
+            vertical,
+            origin: Position::new(Column::new(column), Row::new(row)),
+        }
     };
-    let column = spare(frame.width.get(), picture.width.get(), horizontal);
-    let row = spare(frame.height.get(), picture.height.get(), vertical);
-    Frame {
-        dimensions: frame,
-        horizontal,
-        vertical,
-        origin: Position::new(Column::new(column), Row::new(row)),
-    }
+    let exact = centred(largest_fitting);
+    if is_countable(picture, exact) { exact } else { centred(largest_fitting_whole) }
 }
 
 /// The largest scale at which `picture` pixels fit into `frame`: the
 /// exact ratio below one, the largest whole factor from one on. Neither is
 /// zero.
-fn largest_fitting(frame: u32, picture: u32) -> ScaleRatio {
+fn largest_fitting(frame: u32, picture: u64) -> ScaleRatio {
+    let frame = u64::from(frame);
     let (numerator, denominator) =
         if frame >= picture { (frame / picture, 1) } else { (frame, picture) };
-    ScaleRatio::new(u64::from(numerator), u64::from(denominator)).expect("both sides have pixels")
+    ScaleRatio::new(numerator, denominator).expect("both sides have pixels")
+}
+
+/// The largest scale at which `picture` pixels fit into `frame` and every
+/// output pixel stands for a whole number of them, or every pixel of the
+/// picture for a whole number of output pixels.
+fn largest_fitting_whole(frame: u32, picture: u64) -> ScaleRatio {
+    let frame = u64::from(frame);
+    let (numerator, denominator) =
+        if frame >= picture { (frame / picture, 1) } else { (1, picture.div_ceil(frame)) };
+    ScaleRatio::new(numerator, denominator).expect("both sides have pixels")
 }
 
 impl Frame {

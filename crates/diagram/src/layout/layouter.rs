@@ -13,7 +13,7 @@ use super::placement::{Pending, Placed, place};
 use crate::bitmap::{Bitmap, Painter, PixelLimit};
 use crate::diagram::{Diagram, Segment, SegmentConsumer, Style};
 use crate::error::Error;
-use crate::frame::Sums;
+use crate::frame::{FrameMemory, Sums, Walker};
 use crate::geometry::{Dimensions, Position};
 
 /// Lays out diagrams in one [`Style`], remembering what it has learnt about
@@ -67,6 +67,8 @@ pub struct Layouter {
     pending: Vec<Pending>,
     /// The counts of the last frame drawn, kept for their capacity.
     pub(crate) sums: Sums,
+    /// What drawing into frames knows of the subterms met.
+    pub(crate) walker: Walker,
     metrics: LayoutMetrics,
 }
 
@@ -88,6 +90,7 @@ impl Layouter {
             footprints: Footprints::new(),
             pending: Vec::new(),
             sums: Sums::new(),
+            walker: Walker::new(style),
             metrics: LayoutMetrics {
                 subterms_measured: 0,
                 nodes_placed: 0,
@@ -113,6 +116,20 @@ impl Layouter {
     /// Adds `steps` of drawing into frames to the metrics.
     pub(crate) const fn count_frame_steps(&mut self, steps: u64) {
         self.metrics.frame_steps += steps;
+    }
+
+    /// Adds `subterms` measured for drawing into frames to the metrics.
+    pub(crate) const fn count_subterms_measured(&mut self, subterms: u64) {
+        self.metrics.subterms_measured += subterms;
+    }
+
+    /// What the worker keeps to draw into frames, besides the record of
+    /// [`remembered_subterms`](Self::remembered_subterms): a summary of
+    /// every distinct subterm drawn into a frame, and the profiles of the
+    /// subterms that needed one. See [`frame`](mod@crate::frame).
+    #[must_use]
+    pub fn frame_memory(&self) -> FrameMemory {
+        self.walker.memory()
     }
 
     /// The number of subterms the worker remembers. Its memory is 24 bytes
@@ -156,9 +173,13 @@ impl Layouter {
     ///   be held.
     ///
     /// A worker that has drawn into a [frame](mod@crate::frame) also keeps
-    /// the counts of the largest frame it has drawn, eight bytes for every
-    /// pixel and for every row, for the frames to come; clearing keeps them
-    /// too.
+    /// a summary of every distinct subterm it has drawn there, 40 bytes and
+    /// a cell of an index of its own, with its free variables by index; the
+    /// profiles of the subterms that needed one, eight bytes a row; and the
+    /// counts of the largest frame it has drawn, sixteen bytes for every
+    /// pixel, for the frames to come. [`frame_memory`](Self::frame_memory)
+    /// says how much. Clearing forgets the summaries and profiles and keeps
+    /// the memory of all three.
     ///
     /// ```
     /// use lambda_diagram::{Layouter, Style};
@@ -180,6 +201,7 @@ impl Layouter {
     /// ```
     pub fn clear(&mut self) {
         self.footprints.clear();
+        self.walker.clear();
     }
 
     /// How large the diagram of `term` is, without laying it out.

@@ -1,7 +1,7 @@
 //! The renderer against the definition, the frames, and the limits.
 
 use lambda_corpus::{Expectation, SUITES, Suite};
-use lambda_term::testing::{church_numeral, doubled, trees};
+use lambda_term::testing::{church_numeral, trees};
 use lambda_term::{Index, TermId, TermStore};
 use proptest::prelude::*;
 
@@ -9,14 +9,14 @@ use super::*;
 use crate::bitmap::PixelLimit;
 use crate::diagram::Style;
 use crate::geometry::{Column, Position, Row, ScaleRatio};
-use crate::layout::{LayoutError, Layouter};
+use crate::layout::Layouter;
 use crate::testing::dimensions;
 
 fn ratio(numerator: u64, denominator: u64) -> ScaleRatio {
     ScaleRatio::new(numerator, denominator).expect("neither is zero")
 }
 
-fn style_of(alternative: bool) -> Style {
+pub(super) fn style_of(alternative: bool) -> Style {
     if alternative { Style::Alternative } else { Style::Standard }
 }
 
@@ -36,7 +36,7 @@ fn framed(store: &TermStore, term: TermId, style: Style, framing: Framing) -> Fr
 
 /// Framings of every kind, frames of one pixel and of extreme proportions,
 /// and frames larger than any picture here.
-fn framings() -> impl Strategy<Value = Framing> {
+pub(super) fn framings() -> impl Strategy<Value = Framing> {
     let size = (1_u32..=48, 1_u32..=48).prop_map(|(width, height)| dimensions(width, height));
     let extreme = prop_oneof![
         Just(dimensions(1, 1)),
@@ -57,7 +57,7 @@ fn framings() -> impl Strategy<Value = Framing> {
 
 /// Frames of no framing: any scales on the two axes, any origin, so that
 /// the picture may stick out of the frame on the right or at the bottom.
-fn free_frames() -> impl Strategy<Value = Frame> {
+pub(super) fn free_frames() -> impl Strategy<Value = Frame> {
     let scale =
         (1_u64..=7, 1_u64..=7).prop_map(|(numerator, denominator)| ratio(numerator, denominator));
     (1_u32..=40, 1_u32..=40, scale.clone(), scale, 0_u32..12, 0_u32..12).prop_map(
@@ -308,7 +308,10 @@ fn a_frame_over_the_pixel_limit_is_refused_before_anything_is_drawn() {
 fn a_scaled_frame_beyond_the_coordinates_is_refused_with_its_size() {
     let picture = dimensions(3_000_000, 7);
     let scale = ratio(2000, 1);
-    assert_eq!(Framing::Scaled(scale).frame(picture), Err(FrameError::TooLarge { picture, scale }));
+    assert_eq!(
+        Framing::Scaled(scale).frame(picture),
+        Err(FrameError::TooLarge { picture: picture.into(), scale })
+    );
     assert!(Framing::Scaled(ratio(1, 2000)).frame(picture).is_ok());
 }
 
@@ -329,30 +332,8 @@ fn a_frame_too_fine_to_count_is_refused_before_anything_is_drawn() {
         .unwrap_err();
     assert!(
         matches!(error, crate::Error::Frame(FrameError::TooFine { picture: seen, frame: asked })
-        if seen == picture && asked == frame)
+        if seen == picture.into() && asked == frame)
     );
-}
-
-#[test]
-fn a_picture_wider_than_coordinates_reach_is_refused_with_its_size() {
-    // A tree of 2³³ variables: far wider than columns reach, a graph of a
-    // few dozen nodes.
-    let mut store = TermStore::new();
-    let term = doubled(&mut store, 33);
-    let mut layouter = Layouter::new(Style::Standard);
-    let error = layouter.frame_for(&store, term, Framing::Fit(dimensions(1920, 1080))).unwrap_err();
-    let crate::Error::Layout(LayoutError::TooLarge { extent, .. }) = error else {
-        panic!("refused for its size: {error:?}");
-    };
-    assert!(extent.width > u64::from(u32::MAX));
-    let error = layouter.draw_frame(
-        &store,
-        term,
-        Frame::actual(dimensions(9, 9)),
-        Rounding::Visible,
-        PixelLimit::DEFAULT,
-    );
-    assert!(matches!(error, Err(crate::Error::Layout(LayoutError::TooLarge { .. }))));
 }
 
 #[test]
@@ -411,41 +392,4 @@ fn redrawing_onto_a_greymap_of_another_size_is_a_broken_contract() {
     let frame = layouter.frame_for(&store, term, Framing::Fit(dimensions(30, 20))).unwrap();
     let mut greymap = crate::Greymap::new(dimensions(3, 2), PixelLimit::DEFAULT).unwrap();
     let _ = layouter.redraw_frame(&store, term, frame, Rounding::Visible, &mut greymap);
-}
-
-/// A segment costs a few steps however long it is, and a frame its
-/// pixels once: a picture of billions of lit pixels into a small frame
-/// costs its segments, not its pixels.
-#[test]
-fn a_frame_of_a_large_picture_costs_its_segments_not_its_pixels() {
-    let mut store = TermStore::new();
-    let term = church_numeral(&mut store, 100_000);
-    let mut layouter = Layouter::new(Style::Standard);
-    let lit = |layouter: &mut Layouter| {
-        let mut lit = 0_u64;
-        let mut count = |segment| {
-            let free_depth = store.free_depth(term);
-            lit += crate::layout::exclusive::exclusive(segment, Style::Standard, free_depth)
-                .pixel_count();
-            std::ops::ControlFlow::<()>::Continue(())
-        };
-        let _ = layouter.place(&store, term, &mut count).unwrap();
-        lit
-    };
-    let lit = lit(&mut layouter);
-    for size in [dimensions(64, 48), dimensions(1920, 1080)] {
-        let frame = layouter.frame_for(&store, term, Framing::Fit(size)).unwrap();
-        let before = layouter.metrics();
-        let greymap = layouter
-            .draw_frame(&store, term, frame, Rounding::Visible, PixelLimit::DEFAULT)
-            .unwrap();
-        let after = layouter.metrics();
-        assert!(greymap.lit_pixel_count() > 0);
-        let segments = after.segments_emitted - before.segments_emitted;
-        let steps = after.frame_steps - before.frame_steps;
-        // At most nine rectangles a segment, three stretches of a stem
-        // that crosses lines, and one step a pixel of the frame to add up.
-        assert!(steps <= 27 * segments + size.pixel_count(), "{steps} steps, {segments} segments");
-        assert!(lit > 100 * steps, "{lit} lit pixels, {steps} steps");
-    }
 }
