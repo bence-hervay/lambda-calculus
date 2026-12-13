@@ -134,6 +134,9 @@ What everything costs is pinned in tables the tests regenerate:
 ![A small transformer that reverses its input, as one closed lambda term](docs/images/reversal-model.png)
 <sub>A transformer that reverses its input, weights and all, as one closed lambda term.</sub>
 
+![A λ written into a display of 12 × 12 pixels, as one lambda term](docs/images/display-lambda.png)
+<sub>A λ written into a display of 12 × 12 pixels a pixel at a time: the display is one term, drawn by `lambda diagram --bands=12`, a row a band.</sub>
+
 ## Real models as reduction
 
 `lambda-emulate` reads a released model's own files, runs it natively, and
