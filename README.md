@@ -401,7 +401,11 @@ four rows it could start, so a generation costs the same on every board of
 a side and grows with its cells. Its smallest term lets every live cell of
 a block drop one answer from a short list. Both evaluate each generation
 before the next, so that a long run keeps about one board; the laws of the
-life group state time and memory, and `lambda library list` the sizes.
+life group state time and memory, and `lambda library list` the sizes. On
+2026-12-13 the `life` example ran the fastest term on a random board of side
+1024 for 100 generations, in 1,536,806,794 beta-steps, and the smallest on
+one of side 512 for 64 generations, in 1,600,207,310; both boards came out
+as the plain simulator's.
 
 ```sh
 printf '.O...\n..O..\nOOO..\n.....\n.....\n' > glider.txt

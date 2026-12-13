@@ -470,20 +470,17 @@ _life_dead_cells = (λs. s s) (λs e z o. z (s s))
 -- starts one column early, beside a dead one, with a waiting cell that is
 -- no cell and gives the rest of the row. The board comes out lazily, row by
 -- row and cell by cell, and each cell is decided outside its node, so that
--- reading a node again does not decide it again. True is bound once a row:
--- written out where it is used it would be shorter here, but a term that
--- uses a definition of the library three times or more is linked with it
--- bound outside everything, which costs more.
-_life_small_row = λup middle down. (λT.
+-- reading a node again does not decide it again.
+_life_small_row = λup middle down.
   (λread drop. (λs. s s) (λs b u mm d p.
       read (p (λl. l) (λe z o. e)) mm (λmc q. read mc u (λuc pp. read mc d (λdc r.
           (λc. p c (s s c pp q r (λn rest. (λanswer e z o. answer o z rest)
-                (b (c (n (λn c. c (λa b. b) (λn c. c (λa b. b) (λn c. c (λa b. b) (λn c. c T (λn c. c mc T)))))))
-                  (λa b. b) T))))
+                (b (c (n (λn c. c (λa b. b) (λn c. c (λa b. b) (λn c. c (λa b. b) (λn c. c (λa b. a) (λn c. c mc (λa b. a))))))))
+                  (λa b. b) (λa b. a)))))
             (λl. drop uc (drop mc (drop dc l)))))))
     (λl. l) up middle down (λa b. b))
-  (λe x k. x e (k (λa b. b)) (k T))
-  (λb l. b (l l (λa b. b)) l)) (λa b. a)
+  (λe x k. x e (k (λa b. b)) (k (λa b. a)))
+  (λb l. b (l l (λa b. b)) l)
 
 life_step_small = λg. (λdead. (λs. s s) (λs up rows. rows (λn c. n) (λmiddle rest.
     (λh t n c. c h t) (_life_small_row up middle (rest dead (λd t. d))) (s s middle rest)))
