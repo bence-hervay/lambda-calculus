@@ -55,6 +55,24 @@
 //!     stories260K.bin tok512.bin --prompt "" --tokens 1 \
 //!     --policy reduce,model_llama_apply=descend,token_decode=native --write-chain chain.blc
 //! ```
+//!
+//! `--window W,K` generates in a rolling window of `W` positions that
+//! keeps `K` tokens when it rolls, as `model_llama_window`, one
+//! application of the integer pass's whole loop: by default its window is
+//! reduced as terms and the model's step and choice are native. It stops
+//! after `--tokens` tokens or before `--end TOKEN`, the beginning token by
+//! default, or `none`. The tokens must be those of the native pass rolled
+//! the same way, and the run takes the steps it does.
+//! `--write-program FILE` writes, first, the model with the same options
+//! as a program in binary lambda calculus, as the characters `0` and `1`,
+//! that reads its prompt and writes its continuation as bytes:
+//!
+//! ```sh
+//! cargo run --release -p lambda-emulate --example staged -- \
+//!     stories260K.bin tok512.bin --window 64,32 --tokens 256 \
+//!     --write-program stories260K-program.blc
+//! printf 'Once upon a time' | lambda run --file stories260K-program.blc
+//! ```
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -65,18 +83,26 @@ use lambda_emulate::evidence::{EvidencePolicy, Ledger, Requirement};
 use lambda_emulate::float::{FloatComponentForward, FloatForward, HeldFloatModel, Mathematics};
 use lambda_emulate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
 use lambda_emulate::llama2c::{
-    BEGINNING, EncodeOptions, encode, read_checkpoint, read_tokenizer, vocabulary,
+    BEGINNING, EncodeOptions, decode_all, encode, read_checkpoint, read_tokenizer, vocabulary,
 };
 use lambda_emulate::run::journal::{Checked, EntryIndex, HeldTable, Journal, Sources, Unpacker};
 use lambda_emulate::run::{
     ComponentPolicy, IntegerChoice, Pass, RunOptions, RunTokenizer, Runner, hold_vocabulary,
 };
 use lambda_emulate::{Choice, Sampler, TokenId};
+use lambda_library::components::control::generate::GenerateWindow;
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
-use lambda_library::components::model::llama::ModelForward;
 use lambda_library::components::model::llama::components::Sample;
+use lambda_library::components::model::llama::{
+    LlamaGeneration, LlamaModel, ModelForward, ModelWeights, ProgramOptions, Step, empty_state,
+    program,
+};
+use lambda_library::components::text::token::HeldVocabulary;
 use lambda_library::components::text::token::{Entry, Vocabulary};
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
+use lambda_library::evaluation::{
+    Application, Component, Evaluator, Observer, Output, Passed, Staged,
+};
 use lambda_library::evaluation::{ComponentIdentity, HeldName, Policy, Stage};
 use lambda_library::number::Natural;
 use lambda_library::{Library, StandardLibrary};
@@ -101,6 +127,11 @@ named_option! {
     }
 }
 
+/// What a run in a window is, by default: its loop descended into, the
+/// window's bookkeeping reduced as terms, the step and the choice native.
+const WINDOW_POLICY: &str =
+    "native,model_llama_window=descend,generate_window_place=reduce,generate_window_next=reduce";
+
 /// What every product, the tokenizer and the choice are, by default.
 const POLICY: &str = "native,model_llama_apply=compare,float_matrix_apply=compare,\
                       token_encode=compare,token_decode=compare,model_llama_choose=compare,\
@@ -123,6 +154,9 @@ struct Request {
     term_at: Option<u64>,
     write_term: Option<String>,
     write_chain: Option<String>,
+    window: Option<(u64, u64)>,
+    end: Option<TokenId>,
+    write_program: Option<String>,
 }
 
 fn request(arguments: &[String]) -> Result<Request, String> {
@@ -130,7 +164,8 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         return Err("CHECKPOINT TOKENIZER [--prompt TEXT] [--tokens N] [--pass PASS] \
                     [--policy POLICY] [--temperature T] [--seed S] [--power P] \
                     [--ledger FILE] [--journal check] [--chain-limit NODES] \
-                    [--term-at BETA-STEPS] [--write-term FILE] [--write-chain FILE]"
+                    [--term-at BETA-STEPS] [--write-term FILE] [--write-chain FILE] \
+                    [--window W,K] [--end TOKEN|none] [--write-program FILE]"
             .to_owned());
     };
     let mut request = Request {
@@ -149,7 +184,11 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         term_at: None,
         write_term: None,
         write_chain: None,
+        window: None,
+        end: Some(BEGINNING),
+        write_program: None,
     };
+    let mut policy_given = false;
     fn count<T: std::str::FromStr>(value: &str) -> Result<T, String> {
         value.parse().map_err(|_| format!("`{value}` is no count"))
     }
@@ -161,7 +200,10 @@ fn request(arguments: &[String]) -> Result<Request, String> {
             "--prompt" => request.prompt.clone_from(value),
             "--tokens" => request.tokens = count(value)?,
             "--pass" => request.definition = value.parse().map_err(|error| format!("{error}"))?,
-            "--policy" => request.policy = value.parse().map_err(|error| format!("{error}"))?,
+            "--policy" => {
+                request.policy = value.parse().map_err(|error| format!("{error}"))?;
+                policy_given = true;
+            }
             "--temperature" => {
                 request.temperature =
                     value.parse().map_err(|_| format!("`{value}` is no temperature"))?;
@@ -174,8 +216,20 @@ fn request(arguments: &[String]) -> Result<Request, String> {
             "--term-at" => request.term_at = Some(count(value)?),
             "--write-term" => request.write_term = Some(value.clone()),
             "--write-chain" => request.write_chain = Some(value.clone()),
+            "--window" => {
+                let Some((width, keep)) = value.split_once(',') else {
+                    return Err(format!("`{value}` is no window: W,K"));
+                };
+                request.window = Some((count(width)?, count(keep)?));
+            }
+            "--end" if value == "none" => request.end = None,
+            "--end" => request.end = Some(TokenId::new(count(value)?)),
+            "--write-program" => request.write_program = Some(value.clone()),
             _ => return Err(format!("`{option}` is not an option")),
         }
+    }
+    if request.window.is_some() && !policy_given {
+        request.policy = WINDOW_POLICY.parse().map_err(|error| format!("{error}"))?;
     }
     Ok(request)
 }
@@ -289,6 +343,10 @@ fn run(request: &Request) -> Result<(), String> {
         DEFAULT_NODE_LIMIT,
     )
     .map_err(|error| error.to_string())?;
+    if let Some(window) = request.window {
+        let held = (vocabulary.as_ref(), &held_vocabulary);
+        return windowed(request, window, &integer, weights, held, &mut library);
+    }
     let drawn = request.temperature > 0.0;
     let table = if drawn {
         let options = TableOptions {
@@ -610,4 +668,161 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Counts the steps of a staged run.
+#[derive(Default)]
+struct Steps(u64);
+
+impl Observer for Steps {
+    fn entered<C: Component>(&mut self, _: &Application, _: &Passed<'_, C>) {
+        if C::NAME == Step::NAME {
+            self.0 += 1;
+        }
+    }
+
+    fn finished<C: Component>(&mut self, _: &Application, _: &Output<C>) {}
+}
+
+/// The native integer pass in a rolling window: the tokens it holds, and
+/// the rolls and the steps it has taken.
+struct NativeWindow<'m> {
+    forward: IntegerForward<'m>,
+    fed: Vec<TokenId>,
+    width: usize,
+    keep: usize,
+    rolls: usize,
+    steps: u64,
+}
+
+impl NativeWindow<'_> {
+    /// The logits after `token`, fed after the last `keep` tokens again if
+    /// every position is taken.
+    fn feed(&mut self, token: TokenId) -> Result<Vec<i64>, String> {
+        if self.fed.len() == self.width {
+            self.fed.drain(..self.width - self.keep);
+            self.forward.reset();
+            for &again in &self.fed {
+                self.forward.step(again).map_err(|error| error.to_string())?;
+                self.steps += 1;
+            }
+            self.rolls += 1;
+        }
+        self.fed.push(token);
+        self.steps += 1;
+        Ok(self.forward.step(token).map_err(|error| error.to_string())?.to_vec())
+    }
+}
+
+/// The tokens the native integer pass generates after `prompt` in a
+/// window of `width` positions that keeps `keep` tokens when it rolls,
+/// choosing the first greatest logit: the tokens, the rolls and the steps.
+fn natively_windowed(
+    integer: &IntegerModel,
+    prompt: &[TokenId],
+    (count, end): (usize, Option<TokenId>),
+    (width, keep): (usize, usize),
+) -> Result<(Vec<TokenId>, usize, u64), String> {
+    let forward = IntegerForward::new(integer);
+    let mut window = NativeWindow { forward, fed: Vec::new(), width, keep, rolls: 0, steps: 0 };
+    let Some((&last, earlier)) = prompt.split_last() else { return Ok((Vec::new(), 0, 0)) };
+    for &token in earlier {
+        window.feed(token)?;
+    }
+    let (mut token, mut tokens) = (last, Vec::new());
+    while tokens.len() < count {
+        let logits = window.feed(token)?;
+        let first_greatest = (0..logits.len())
+            .fold(0, |best, index| if logits[index] > logits[best] { index } else { best });
+        let chosen = TokenId::new(u32::try_from(first_greatest).expect("a vocabulary within u32"));
+        if end == Some(chosen) {
+            break;
+        }
+        tokens.push(chosen);
+        token = chosen;
+    }
+    Ok((tokens, window.rolls, window.steps))
+}
+
+/// Generates in a rolling window as `model_llama_window`, one application
+/// of the loop, checks the tokens against the native pass rolled the same
+/// way and the steps the run took against the steps it takes, and writes
+/// the model as a program first if the request asks.
+fn windowed(
+    request: &Request,
+    (width, keep): (u64, u64),
+    integer: &IntegerModel,
+    weights: ModelWeights,
+    (vocabulary, held_vocabulary): (&Vocabulary, &HeldVocabulary),
+    library: &mut Library,
+) -> Result<(), String> {
+    if request.definition != Definition::Integer {
+        return Err("a window runs the integer pass alone".to_owned());
+    }
+    let weights = Rc::new(weights);
+    let store = library.store_mut();
+    let model = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), store);
+    if let Some(path) = &request.write_program {
+        let options = ProgramOptions {
+            count: request.tokens as u64,
+            end: request.end,
+            width,
+            keep,
+            begin: BEGINNING,
+        };
+        let made = program(library, &model, held_vocabulary, options)
+            .map_err(|error| error.to_string())?;
+        let linked = library.link(made.term());
+        let bits = blc::encoded_length(library.store(), linked.term);
+        let allowed = blc::BitLimit::DEFAULT.get() << 4;
+        if bits > allowed {
+            return Err(format!("the program takes {bits} bits, more than the {allowed} allowed"));
+        }
+        let file = std::fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
+        let mut writer = std::io::BufWriter::new(file);
+        blc::write_text(library.store(), linked.term, &mut writer)
+            .map_err(|error| format!("{path}: {error}"))?;
+        writer.flush().map_err(|error| format!("{path}: {error}"))?;
+        println!(
+            "The program, {} definitions bound once each, takes {bits} bits; written to {path} \
+             as {bits} characters.",
+            linked.bindings
+        );
+    }
+    let text = request.prompt.as_bytes();
+    let prompt = encode(vocabulary, text, EncodeOptions::PROMPT);
+    let sizes = |value: u64| usize::try_from(value).map_err(|_| format!("{value} is too many"));
+    let (count, end) = (request.tokens, request.end);
+    let window = (sizes(width)?, sizes(keep)?);
+    let started = Instant::now();
+    let (expected, rolls, steps) = natively_windowed(integer, &prompt, (count, end), window)?;
+    let native_seconds = started.elapsed().as_secs_f64();
+    let empty = empty_state(&weights);
+    let (count, size) = (Natural::from(count as u64), (Natural::from(width), Natural::from(keep)));
+    let mut staged =
+        Staged::with_observer(library, request.policy.clone(), Steps::default(), Fuel::UNLIMITED);
+    let started = Instant::now();
+    let tokens = staged
+        .apply::<GenerateWindow<LlamaGeneration>>((&model, &empty, &count, &end, &size, &prompt))
+        .map_err(|error| error.to_string())?;
+    let seconds = started.elapsed().as_secs_f64();
+    let staged_steps = staged.into_observer().0;
+    let previous = prompt.last().copied();
+    let decoded = decode_all(vocabulary, previous, &tokens).map_err(|error| error.to_string())?;
+    println!("{}{}\n", request.prompt, String::from_utf8_lossy(&decoded));
+    let rolled = if rolls == 1 { "1 roll".to_owned() } else { format!("{rolls} rolls") };
+    println!(
+        "{} tokens in a window of {width} keeping {keep}, {rolled} and {staged_steps} steps, \
+         in {seconds:.1} s: {:.1} tokens a second; the native pass took {native_seconds:.1} s.",
+        tokens.len(),
+        tokens.len() as f64 / seconds
+    );
+    if tokens != expected {
+        return Err("the staged tokens are not the native pass's".to_owned());
+    }
+    if staged_steps != steps {
+        return Err(format!("the run took {staged_steps} steps, the native pass {steps}"));
+    }
+    println!("The same tokens as the native pass, rolled the same way, in as many steps.");
+    std::io::stdout().flush().map_err(|error| error.to_string())
 }

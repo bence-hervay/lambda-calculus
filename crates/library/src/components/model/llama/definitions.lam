@@ -116,3 +116,86 @@ model_llama_slice = λs c x. take c (drop s x)
 -- Row t of the embedding, t a Church numeral, or the empty row past the
 -- end: the stream a step begins with.
 model_llama_embed = λtable t. index table t nil (λrow. row)
+
+-- A whole step of the model, from its weights as one term, a state and a
+-- token: the state after it and the scores of every token for the next.
+-- The weights are `λk. k embedding layers classifier e n p t angles d
+-- powers f o gates h heads width`: the embedding; the blocks, each
+-- `λk. k query key value output gate up down`; the classifier; the
+-- epsilon, fraction and places of the normalisation; the fraction of the
+-- rotation and its angles, a row a position; the places of the distances,
+-- the table of powers, the fraction of the reciprocal and the places of
+-- what a head receives; the table of the gate and the places of the
+-- hidden units; and the heads, a list of `pair start queries` a key-value
+-- head, its start and the starts of the query heads that read it, Church
+-- numerals, and their width. The state is `pair position caches`: the
+-- position computed next, and for every block a list of `pair keys
+-- values` a key-value head, a row a position, the first first.
+
+-- One block at the angles `row` of its position: the stream normalised;
+-- the query, the key and the value; every key-value head's key and value
+-- kept at the end of its lists, and every query head of its group
+-- attending to them; what the heads receive joined, put through the
+-- output and added to the stream; then the gated unit, its down
+-- projection added. The block's cache and the stream are handed to `k`.
+_model_llama_block = λe n p t row d powers f o gates h heads width layer cache x k.
+  layer (λwq wk wv wo wg wu wd. (λnormalised.
+    (λquery key value. (λheld. (λstream. (λnormalised.
+          k (map (λu. u (λkept received. kept)) held)
+            (model_llama_residual stream (model_llama_apply wd
+              (model_llama_gated gates h (model_llama_apply wg normalised)
+                (model_llama_apply wu normalised)))))
+        (model_llama_normalise e n p stream))
+        (model_llama_residual x (model_llama_apply wo
+          (fold append nil (fold append nil (map (λu. u (λkept received. received)) held))))))
+      (zip_with (λhead kv. head (λstart queries. kv (λkeys values.
+          (λkeys values. pair (pair keys values)
+              (map (λs. model_llama_attend d powers f o (model_llama_slice s width query) keys values)
+                queries))
+            (append keys (cons (model_llama_slice start width key) nil))
+            (append values (cons (model_llama_slice start width value) nil)))))
+        heads cache))
+    (model_llama_rotate t row (model_llama_apply wq normalised))
+    (model_llama_rotate t row (model_llama_apply wk normalised))
+    (model_llama_apply wv normalised))
+  (model_llama_normalise e n p x))
+
+-- The blocks one after another on the stream x, each with its cache: the
+-- caches after them and the stream they leave, handed to `k`.
+_model_llama_blocks = λblock. fix (λself layers caches x k.
+  layers (k nil x) (λlayer rest. caches (k nil x) (λcache others.
+    block layer cache x (λkept y. self rest others y (λcaches z. k (cons kept caches) z)))))
+
+-- The step: the token's row of the embedding through the blocks at the
+-- state's position, the next position and the caches kept, and the
+-- classifier's scores of the stream normalised once more.
+model_llama_step = λmodel state token.
+  model (λembedding layers classifier e n p t angles d powers f o gates h heads width.
+    state (λposition caches.
+      _model_llama_blocks
+        (_model_llama_block e n p t (index angles (binary_to_church position) nil (λrow. row))
+          d powers f o gates h heads width)
+        layers caches (model_llama_embed embedding (binary_to_church token))
+        (λcaches x. pair (pair (binary_successor position) caches)
+          (model_llama_apply classifier (model_llama_normalise e n p x)))))
+
+-- The state of the model forced: its position, and the spine of every
+-- list of keys and values, which a step appends to. The entries are not
+-- forced: the step that kept them has read them all.
+_model_llama_force = force_pair force_binary (force_list (force_list
+  (force_pair (force_list force_nothing) (force_list force_nothing))))
+
+-- The state before the first position: no keys and no values in any head
+-- of any block.
+model_llama_empty = λmodel.
+  model (λembedding layers classifier e n p t angles d powers f o gates h heads width.
+    pair binary_zero (map (λlayer. map (λhead. pair nil nil) heads) layers))
+
+-- The model's loop, `generate_tokens` with its force, its step and the
+-- choice of the first greatest score.
+model_llama_generate = λmodel.
+  generate_tokens _model_llama_force (model_llama_step model) model_llama_choose
+
+-- The model's loop in a rolling window, `generate_window` with the same.
+model_llama_window = λmodel.
+  generate_window _model_llama_force (model_llama_step model) model_llama_choose

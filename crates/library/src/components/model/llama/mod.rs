@@ -104,6 +104,7 @@ mod forward;
 mod laws;
 pub mod recompute;
 mod shape;
+pub mod step;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -115,6 +116,7 @@ use self::components::{
     Apply, Attend as Attending, Choose, Embed, GateUnit, Gated, Mix, MultiplyAdd, Normalise, Power,
     Reciprocal, Rescale, Residual, Rotate, Scale, Shift, Slice, SquaredGated, SquaredUnit, Turn,
 };
+use crate::TokenId;
 use crate::components::Naming;
 use crate::evaluation::{Held, HeldName, Kept, SharedValue, TermCell, native};
 use crate::library::Library;
@@ -123,11 +125,17 @@ use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{Specified, Supply};
 use crate::typed::number::Binary;
 use crate::typed::{Church, Function, Function2, Function3, Function4, List, Pair, Signed, Token};
+use crate::typed::{Function5, Optional};
+use std::rc::Rc;
 
 pub use self::embedding::EmbeddingTable;
 pub use self::forward::{ForwardError, HeadCache, ModelForward, StepError};
 pub use self::recompute::RecomputeCosts;
 pub use self::shape::{Shape, ShapeError, Size, Sizes};
+pub use self::step::{
+    HeadState, HeldModel, LlamaGeneration, LlamaModel, LlamaState, ProgramError, ProgramOptions,
+    StateValue, Step, empty_state, program,
+};
 pub use self::tables::{GATE_LIMIT, GateTable, PowerTable, RotaryTable};
 pub use self::types::{
     EmbeddingRows, FractionNumeral, Gates, PlacesNumeral, Powers, RescaledRows, Rescaling,
@@ -326,6 +334,37 @@ crate::component_group! {
         => binary(|table: Vec<Vec<Integer>>, token: u64| {
             native::<Embed>((&held(EmbeddingTable::new(&table)), &token))
         });
+
+    /// `model_llama_step model state token`: the state after `token` and
+    /// the scores of every token for the position after; see [`Step`].
+    step = "model_llama_step":
+        Function3<LlamaModel, LlamaState, Token, Pair<LlamaState, List<Signed>>>
+        => ternary(|model: Rc<ModelWeights>, state: StateValue, token: TokenId| {
+            step::natively(&model, &state, token)
+        }),
+        checked with step::steps;
+
+    /// `model_llama_empty model`: the state before the first position.
+    empty = "model_llama_empty": Function<LlamaModel, LlamaState>
+        => unary(|model: Rc<ModelWeights>| empty_state(&model)),
+        checked with step::models;
+
+    /// `model_llama_generate model count end state token`: the model's
+    /// tokens from `state` and `token`, as `generate_tokens` makes them.
+    generate = "model_llama_generate":
+        Function5<LlamaModel, Binary, Optional<Token>, LlamaState, Token, List<Token>>
+        => curried(step::generated),
+        checked with step::generations;
+
+    /// `model_llama_window model empty count end size prompt`: the
+    /// model's tokens after `prompt` in a rolling window, as
+    /// `generate_window` makes them.
+    window = "model_llama_window": Function<
+            LlamaModel,
+            Function5<LlamaState, Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, List<Token>>,
+        >
+        => curried(step::windowed),
+        checked with step::windows;
 }
 
 /// `values` as integers.

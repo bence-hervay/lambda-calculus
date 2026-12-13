@@ -264,7 +264,7 @@ impl<S: TermType, P: TermType> WindowRun for NativeWindow<S, P> {
 /// prompt`: the loop with a rolling window, run natively.
 #[expect(clippy::too_many_arguments, reason = "the arguments of the term, in its order")]
 #[expect(clippy::needless_pass_by_value, reason = "a native meaning takes its values")]
-fn generated_window<S: TermType, P: TermType>(
+pub(crate) fn generated_window<S: TermType, P: TermType>(
     (): (),
     step: NativeFunction<S, Function<Token, Pair<S, P>>>,
     choose: NativeFunction<P, Token>,
@@ -280,7 +280,7 @@ fn generated_window<S: TermType, P: TermType>(
 
 /// The meaning of `generate_tokens force step choose count end state
 /// token`: the loop, run natively.
-fn generated<S: TermType, P: TermType>(
+pub(crate) fn generated<S: TermType, P: TermType>(
     (): (),
     step: NativeFunction<S, Function<Token, Pair<S, P>>>,
     choose: NativeFunction<P, Token>,

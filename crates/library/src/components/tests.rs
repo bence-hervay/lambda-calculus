@@ -261,7 +261,7 @@ fn loading_the_components_adds_all_of_them_or_none() {
     let mut library = Library::new();
     library.define("unrelated", "λx. x").unwrap();
     let components = Components::load(&mut library).unwrap();
-    assert!(components.check(&mut library, Fuel::steps(100_000)).is_ok());
+    assert!(components.check(&mut library, FUEL).is_ok());
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn a_standard_library_is_copied_together_with_its_handles() {
         copy.components.natural.binary.add().term(),
         original.components.natural.binary.add().term()
     );
-    assert!(copy.components.check(&mut copy.library, Fuel::steps(100_000)).is_ok());
+    assert!(copy.components.check(&mut copy.library, FUEL).is_ok());
     assert_eq!(copy.components.listing(), original.components.listing());
 }
 
