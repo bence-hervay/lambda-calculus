@@ -109,7 +109,7 @@ struct Projection {
 /// every other application there.
 fn project_one(
     model: &FloatModel,
-    configuration: Configuration,
+    configuration: &Configuration,
     ids: &[TokenId],
     measured: usize,
     rate: f64,
@@ -219,7 +219,7 @@ pub fn project(directory: &str, options: &[String]) -> Result<(), String> {
         for chunk in configurations.chunks(parallel.max(1)) {
             let handles: Vec<_> = chunk
                 .iter()
-                .map(|&configuration| {
+                .map(|configuration| {
                     let (model, ids) = (&model, &ids);
                     scope.spawn(move || {
                         project_one(model, configuration, ids, measured, rate, vector_rate, seed)
