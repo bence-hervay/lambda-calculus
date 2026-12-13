@@ -101,6 +101,29 @@ impl TermStore {
         }
     }
 
+    /// Makes room for `additional` more distinct nodes: building that many
+    /// more reallocates neither the arena nor the table that finds a node
+    /// by its contents, and rehashes nothing. A caller that knows how many
+    /// nodes it is about to add, as an import does, saves the copies and
+    /// rehashes that growing step by step would cost.
+    ///
+    /// Running out of memory, here as anywhere in the store, panics like
+    /// any failed allocation.
+    pub fn reserve(&mut self, additional: usize) {
+        let Self { nodes, metadata, interned, identity: _ } = self;
+        nodes.reserve(additional);
+        metadata.reserve(additional);
+        interned.reserve(additional, |&existing| hash_of(nodes[existing.position()]));
+    }
+
+    /// How many distinct nodes the store holds before it has to grow:
+    /// building nodes up to this number reallocates nothing and rehashes
+    /// nothing.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.nodes.capacity().min(self.metadata.capacity()).min(self.interned.capacity())
+    }
+
     /// What tells this store apart from every other, including its clones.
     #[must_use]
     pub const fn identity(&self) -> StoreId {
@@ -410,6 +433,56 @@ mod tests {
         store.var(Index::ZERO);
         assert!(!store.is_empty());
         assert_eq!(store.len(), 1);
+    }
+
+    /// Builds `count` distinct nodes, the variables from `first` on, and
+    /// returns how often the table that finds nodes grew on the way: once
+    /// for every rehash of all its entries.
+    fn rehashes_building(store: &mut TermStore, first: u32, count: u32) -> usize {
+        let mut capacity = store.interned.capacity();
+        let mut grown = 0;
+        for index in first..first + count {
+            store.var(Index::new(index));
+            if store.interned.capacity() != capacity {
+                capacity = store.interned.capacity();
+                grown += 1;
+            }
+        }
+        grown
+    }
+
+    #[test]
+    fn a_reserved_store_does_not_rehash_within_its_reservation() {
+        for count in [1, 7, 8, 100, 1_000, 100_000] {
+            let mut store = TermStore::new();
+            store.reserve(count as usize);
+            let capacity = store.capacity();
+            assert!(capacity >= count as usize, "room for {count}");
+            assert_eq!(rehashes_building(&mut store, 0, count), 0, "{count} nodes");
+            assert_eq!(store.capacity(), capacity, "and nothing reallocated");
+        }
+        // A store that holds nodes already reserves for the new ones, and
+        // nodes it has already cost nothing of the reservation.
+        let mut store = TermStore::new();
+        assert!(rehashes_building(&mut store, 0, 1_000) > 0, "growing step by step rehashes");
+        store.reserve(5_000);
+        assert_eq!(rehashes_building(&mut store, 0, 1_000), 0, "nodes it has are not new");
+        assert_eq!(rehashes_building(&mut store, 1_000, 5_000), 0, "five thousand new ones");
+        assert_eq!(store.len(), 6_000);
+        // Past the reservation, it grows again.
+        let capacity = store.capacity();
+        let beyond = u32::try_from(capacity).expect("a small store") + 1;
+        assert!(rehashes_building(&mut store, 6_000, beyond) > 0);
+    }
+
+    #[test]
+    fn reserving_nothing_or_less_than_there_is_room_for_changes_nothing() {
+        let mut store = TermStore::with_capacity(100);
+        let capacity = store.capacity();
+        store.reserve(0);
+        store.reserve(10);
+        assert_eq!(store.capacity(), capacity);
+        assert_eq!(rehashes_building(&mut store, 0, 100), 0);
     }
 
     /// Every node of `store`, in handle order.
