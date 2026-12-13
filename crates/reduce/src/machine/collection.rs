@@ -95,6 +95,13 @@ impl Tracing {
         self.pending.clear();
     }
 
+    /// Prepares for the run of another term of the same program, which may
+    /// have grown: what was found about its code still holds, and the marks
+    /// of the last run's collections are out of date already.
+    pub(super) fn keep(&mut self) {
+        self.pending.clear();
+    }
+
     /// Starts a collection of a machine that runs `code`.
     fn begin(&mut self, code: &Code) {
         if self.epoch == Epoch::NEVER || self.epoch.0 == u32::MAX {
@@ -104,9 +111,10 @@ impl Tracing {
             self.applied.clear();
             self.followed.clear();
             self.mentioned.clear();
-            self.mentioned.resize(code.global_count(), Epoch::NEVER);
             self.epoch = Epoch::NEVER;
         }
+        // The program may have grown since its first collection.
+        self.mentioned.resize(code.global_count(), Epoch::NEVER);
         self.epoch = Epoch(self.epoch.0 + 1);
         self.pending.clear();
         #[cfg(test)]

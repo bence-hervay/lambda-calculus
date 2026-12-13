@@ -215,3 +215,97 @@ fn a_normalizer_runs_a_term_again_in_the_memory_it_already_has() {
     // a run of the same term allocates nothing.
     assert_eq!(memory[1], memory[2]);
 }
+
+/// The distinct subterms of `term`, and how many of them are closed
+/// applications, which a machine that shares closed subterms compiles to
+/// two instructions.
+fn subterms(store: &TermStore, term: TermId) -> std::collections::HashSet<TermId> {
+    let mut seen = std::collections::HashSet::new();
+    let mut pending = vec![term];
+    while let Some(term) = pending.pop() {
+        if seen.insert(term) {
+            match store.node(term) {
+                lambda_term::Node::Var(_) => {}
+                lambda_term::Node::Abs(body) => pending.push(body),
+                lambda_term::Node::App(function, argument) => {
+                    pending.extend([function, argument]);
+                }
+            }
+        }
+    }
+    seen
+}
+
+/// The instructions compiling the subterms `new` takes.
+fn instructions_of(store: &TermStore, new: &[TermId], options: MachineOptions) -> usize {
+    let closed_applications = new
+        .iter()
+        .filter(|&&term| {
+            matches!(store.node(term), lambda_term::Node::App(..)) && store.is_closed(term)
+        })
+        .count();
+    new.len() + if options.share_closed_subterms { closed_applications } else { 0 }
+}
+
+#[test]
+fn a_normalizer_compiles_only_what_no_earlier_term_of_the_store_had() {
+    for options in machine_options() {
+        let mut store = TermStore::new();
+        // A large constant, and two terms that apply it.
+        let constant = church(300);
+        let first = parse(&mut store, &format!("{constant} (λy. y) p"));
+        let second = parse(&mut store, &format!("{constant} (λy z. z y) p q"));
+        let fresh = |store: &mut TermStore, term| {
+            let mut machine = Machine::new(store, term, options).unwrap();
+            machine.run(store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap();
+            (machine.result(), *machine.metrics(), machine.code.len())
+        };
+        let mut normalizer = Normalizer::new(options);
+        let mut run = |store: &mut TermStore, term| {
+            let reduction =
+                normalizer.normalize(store, term, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap();
+            let length = normalizer.machine.as_ref().expect("the machine is kept").code.len();
+            (reduction.finished(), reduction.metrics, length)
+        };
+        let (result, metrics, alone) = fresh(&mut store, first);
+        assert_eq!(run(&mut store, first), (result, metrics, alone));
+        // The second term costs the subterms the first did not have.
+        let had = subterms(&store, first);
+        let mut new: Vec<TermId> =
+            subterms(&store, second).into_iter().filter(|term| !had.contains(term)).collect();
+        new.sort();
+        let added = instructions_of(&store, &new, options);
+        assert!(added < 20, "{added} instructions for the second term");
+        let (result, metrics, _) = fresh(&mut store, second);
+        assert_eq!(run(&mut store, second), (result, metrics, alone + added), "{options:?}");
+        // And the first again, nothing.
+        let (result, metrics, _) = fresh(&mut store, first);
+        assert_eq!(run(&mut store, first), (result, metrics, alone + added), "{options:?}");
+        // A term of another store replaces the program.
+        let mut other = TermStore::new();
+        let third = parse(&mut other, &format!("{constant} (λy. y) p"));
+        assert_eq!(run(&mut other, third), fresh(&mut other, third));
+    }
+}
+
+#[test]
+fn a_term_that_does_not_fit_beside_the_program_runs_as_a_fresh_machine_does() {
+    let options = MachineOptions::DEFAULT;
+    let mut store = TermStore::new();
+    let first = parse(&mut store, &format!("{} (λy. y) p", church(30)));
+    let second = parse(&mut store, "(λa b c d e. e d c b a) p p p p (λv w x y z. q)");
+    let length = |store: &TermStore, term| Machine::new(store, term, options).unwrap().code.len();
+    let (first_length, second_length) = (length(&store, first), length(&store, second));
+    let capacity = Capacity {
+        levels: Capacity::REPRESENTABLE.levels,
+        instructions: u32::try_from(first_length.max(second_length)).unwrap(),
+    };
+    let mut fresh = Machine::with_capacity(&store, second, options, capacity).unwrap();
+    fresh.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap();
+    let mut machine = Machine::with_capacity(&store, first, options, capacity).unwrap();
+    machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap();
+    machine.load(&store, second).unwrap();
+    assert_eq!(machine.code.len(), second_length, "the program was replaced");
+    machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap();
+    assert_eq!((machine.result(), machine.metrics()), (fresh.result(), fresh.metrics()));
+}

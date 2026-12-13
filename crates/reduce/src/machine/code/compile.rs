@@ -1,7 +1,7 @@
 //! Translating terms into instructions.
 
 use lambda_term::traversal::{FoldMemo, Folded, fold};
-use lambda_term::{TermId, TermStore};
+use lambda_term::{StoreId, TermId, TermStore};
 
 use super::{Code, CodeId, GlobalId, Head, Instruction};
 use crate::machine::error::MachineError;
@@ -49,26 +49,50 @@ pub(crate) fn compile(
     limit: u32,
 ) -> Result<(Code, CodeId), MachineError> {
     let mut code = Code::default();
-    let entry =
+    let (entry, _) =
         Compiler::default().compile_into(&mut code, store, root, share_closed_subterms, limit)?;
     Ok((code, entry))
 }
 
-/// Compiles one program after another, keeping the memory of its table of
-/// the subterms compiled so far, which is emptied before every program.
+/// Compiles one term after another into one program, with its table of the
+/// subterms compiled so far.
+///
+/// The terms of one store share the program: a term whose subterms were
+/// compiled for an earlier term costs only its new subterms, and one that
+/// was compiled whole costs a look-up. A term of another store, or one that
+/// does not fit beside the program, replaces it, in the memory it took.
 #[derive(Default)]
 pub(crate) struct Compiler {
     compiled: FoldMemo<Compiled>,
+    /// The store whose terms the program and the table hold, and whether
+    /// closed applications are shared in them; `None` when they hold
+    /// nothing that can be added to, before the first term and after a
+    /// term that did not fit.
+    program_of: Option<(StoreId, bool)>,
+}
+
+/// What compiling a term did to the program that was there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Program {
+    /// It is still there, with the new term's code added: every code and
+    /// global it had means what it meant.
+    Extended,
+    /// It was replaced by the new term's.
+    Replaced,
 }
 
 impl Compiler {
-    /// [`compile`], into `code`: whatever program it held is replaced, and
-    /// the memory it took is used for the new one. Returns the entry point.
+    /// [`compile`], into `code`: added to the program it holds if that
+    /// program is of earlier terms of `store`, compiled with the same
+    /// choice of sharing, and the term fits beside it within `limit`;
+    /// otherwise in place of it, in the memory it took. Returns the entry
+    /// point and what became of the program.
     ///
     /// # Errors
     ///
-    /// Those of [`compile`]. `code` is then left holding part of a
-    /// program, which must not be run.
+    /// Those of [`compile`], when the term does not fit in a program of its
+    /// own. `code` is then left holding part of a program, which must not
+    /// be run, and the next term replaces it.
     pub(crate) fn compile_into(
         &mut self,
         code: &mut Code,
@@ -76,13 +100,34 @@ impl Compiler {
         root: TermId,
         share_closed_subterms: bool,
         limit: u32,
-    ) -> Result<CodeId, MachineError> {
+    ) -> Result<(CodeId, Program), MachineError> {
+        let program_of = (store.identity(), share_closed_subterms);
+        if self.program_of == Some(program_of) {
+            let added =
+                compile_with(code, &mut self.compiled, store, root, share_closed_subterms, limit);
+            if let Ok(entry) = added {
+                return Ok((entry, Program::Extended));
+            }
+        }
+        // Nothing to add to, or the term did not fit beside what was there.
+        self.program_of = None;
         self.compiled.clear();
-        compile_with(code, &mut self.compiled, store, root, share_closed_subterms, limit)
+        code.clear();
+        let entry =
+            compile_with(code, &mut self.compiled, store, root, share_closed_subterms, limit)?;
+        self.program_of = Some(program_of);
+        Ok((entry, Program::Replaced))
+    }
+
+    /// The number of subterms whose code the table holds.
+    #[cfg(test)]
+    pub(crate) fn remembered(&self) -> usize {
+        self.compiled.len()
     }
 }
 
-/// [`Compiler::compile_into`], with the table `memo`, which is empty.
+/// [`Compiler::compile_into`], adding to `code` and to the table `memo` of
+/// what it holds, which describe one program with nothing missing.
 fn compile_with(
     code: &mut Code,
     memo: &mut FoldMemo<Compiled>,
@@ -91,7 +136,6 @@ fn compile_with(
     share_closed_subterms: bool,
     limit: u32,
 ) -> Result<CodeId, MachineError> {
-    code.clear();
     let entry = fold(store, root, memo, |term, folded| {
         let shared_application =
             matches!(folded, Folded::App(..)) && share_closed_subterms && store.is_closed(term);
@@ -274,5 +318,111 @@ mod tests {
         let identity = TermTree::abs(TermTree::var(0));
         let (code, entry, _) = compile_tree(&TermTree::app(identity.clone(), identity), true);
         assert!(matches!(code.instruction(entry), Instruction::Global(_)));
+    }
+
+    /// The instructions of `code` from `start` on, with their sources.
+    fn emitted(code: &Code, start: usize) -> Vec<(Instruction, TermId)> {
+        (start..code.len())
+            .map(|position| (code.instructions[position], code.sources[position]))
+            .collect()
+    }
+
+    #[test]
+    fn a_term_of_the_same_store_adds_only_its_new_subterms() {
+        for share in [true, false] {
+            let mut store = TermStore::new();
+            // λ. 0 0, then λ. (λ. 0 0) 0, which holds it.
+            let self_application = store
+                .insert_tree(&TermTree::abs(TermTree::app(TermTree::var(0), TermTree::var(0))));
+            let x = store.var(Index::ZERO);
+            let applied = store.app(self_application, x);
+            let holding = store.abs(applied);
+            let (mut code, mut compiler) = (Code::default(), Compiler::default());
+            let compile = |code: &mut Code, compiler: &mut Compiler, term| {
+                compiler.compile_into(code, &store, term, share, CodeId::LIMIT).unwrap()
+            };
+            let (first, program) = compile(&mut code, &mut compiler, self_application);
+            assert_eq!(program, Program::Replaced);
+            let before = code.len();
+            let (entry, program) = compile(&mut code, &mut compiler, holding);
+            assert_eq!(program, Program::Extended);
+            // The application and the abstraction around it; the variable
+            // and the self-application are there already.
+            let added = emitted(&code, before);
+            assert_eq!(
+                added.iter().map(|&(_, source)| source).collect::<Vec<_>>(),
+                [applied, holding]
+            );
+            assert_eq!(code.source(entry), holding);
+            // A term compiled already costs a look-up and adds nothing.
+            let after = code.len();
+            assert_eq!(
+                compile(&mut code, &mut compiler, self_application),
+                (first, Program::Extended)
+            );
+            assert_eq!(code.len(), after);
+            // One instruction for each distinct subterm: none is a closed
+            // application.
+            assert_eq!(compiler.remembered(), code.len());
+            // The program is the one compiling the holding term alone gives,
+            // but for the order of its instructions.
+            let (alone, _) = super::compile(&store, holding, share, CodeId::LIMIT).unwrap();
+            assert_eq!(alone.len(), code.len());
+            assert_eq!(alone.global_count(), code.global_count());
+        }
+    }
+
+    #[test]
+    fn a_term_of_another_store_or_sharing_replaces_the_program() {
+        let tree = TermTree::abs(TermTree::app(TermTree::var(0), TermTree::var(0)));
+        let mut store = TermStore::new();
+        let term = store.insert_tree(&tree);
+        let other = store.clone();
+        let (mut code, mut compiler) = (Code::default(), Compiler::default());
+        let mut compile = |store: &TermStore, share| {
+            compiler.compile_into(&mut code, store, term, share, CodeId::LIMIT).unwrap().1
+        };
+        assert_eq!(compile(&store, true), Program::Replaced);
+        assert_eq!(compile(&store, true), Program::Extended);
+        assert_eq!(compile(&other, true), Program::Replaced, "a clone is another store");
+        assert_eq!(compile(&other, false), Program::Replaced);
+        assert_eq!(compile(&other, false), Program::Extended);
+    }
+
+    #[test]
+    fn a_term_that_does_not_fit_beside_the_program_replaces_it() {
+        let mut store = TermStore::new();
+        // Two terms with no subterm in common: λ. 0 and λ λ. 1.
+        let first = store.insert_tree(&TermTree::abs(TermTree::var(0)));
+        let second = store.insert_tree(&TermTree::abs(TermTree::abs(TermTree::var(1))));
+        let (mut code, mut compiler) = (Code::default(), Compiler::default());
+        let limit = 3;
+        let (_, program) = compiler.compile_into(&mut code, &store, first, true, limit).unwrap();
+        assert_eq!((program, code.len()), (Program::Replaced, 2));
+        let (entry, program) =
+            compiler.compile_into(&mut code, &store, second, true, limit).unwrap();
+        assert_eq!((program, code.len()), (Program::Replaced, 3));
+        assert_eq!(code.source(entry), second);
+        // What did not fit is not remembered: the first term is compiled
+        // again, and replaces the second.
+        let (_, program) = compiler.compile_into(&mut code, &store, first, true, limit).unwrap();
+        assert_eq!((program, code.len()), (Program::Replaced, 2));
+    }
+
+    #[test]
+    fn after_a_term_too_large_for_a_program_of_its_own_the_next_starts_afresh() {
+        let mut store = TermStore::new();
+        let small = store.insert_tree(&TermTree::abs(TermTree::var(0)));
+        let large =
+            store.insert_tree(&TermTree::abs(TermTree::abs(TermTree::abs(TermTree::var(2)))));
+        let (mut code, mut compiler) = (Code::default(), Compiler::default());
+        compiler.compile_into(&mut code, &store, small, true, 3).unwrap();
+        assert_eq!(
+            compiler.compile_into(&mut code, &store, large, true, 3),
+            Err(MachineError::ProgramTooLarge { instructions: 4, limit: 3 })
+        );
+        let (entry, program) = compiler.compile_into(&mut code, &store, small, true, 3).unwrap();
+        assert_eq!((program, code.len()), (Program::Replaced, 2));
+        assert_eq!(code.source(entry), small);
     }
 }

@@ -7,9 +7,9 @@ pub(crate) mod reach;
 
 use lambda_term::TermId;
 
-pub(crate) use self::compile::Compiler;
 #[cfg(test)]
 pub(crate) use self::compile::compile;
+pub(crate) use self::compile::{Compiler, Program};
 pub(crate) use self::free_variables::{FreeVariableTable, FreeVariables};
 pub(crate) use self::instruction::{CodeId, GlobalId, Head, HeadKind, Instruction};
 pub(crate) use self::reach::{Reach, ReachTable};

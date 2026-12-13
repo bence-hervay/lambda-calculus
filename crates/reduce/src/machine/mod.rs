@@ -97,7 +97,7 @@ use std::fmt;
 use lambda_term::{Depth, Index, StoreId, TermId, TermStore};
 
 use self::capacity::Capacity;
-use self::code::{Code, CodeId, Compiler, FreeVariableTable, GlobalId};
+use self::code::{Code, CodeId, Compiler, FreeVariableTable, GlobalId, Program};
 use self::collection::Tracing;
 pub use self::decode::{BindingKind, Bindings, Contractor, Reduct, SharedForm};
 use self::decode::{Decoder, Sharing};
@@ -236,10 +236,16 @@ impl Machine {
 
     /// Loads `term`, of `store`, in place of what the machine held, and
     /// prepares to normalise it as [`new`](Self::new) does, with the same
-    /// options and capacity. Nothing about the last term or the last run is
-    /// kept, only the memory they took: the arenas of the heap and the
-    /// stack, the arrays of the program, and the tables of the globals, of
-    /// the collector's marks and of free variables.
+    /// options and capacity. The run is the one a new machine makes.
+    ///
+    /// Nothing about the last run is kept, only the memory it took: the
+    /// arenas of the heap and the stack, and the tables of the globals and
+    /// of the collector's marks. The program is kept when the term is of
+    /// the same store as the terms before it: the term is compiled into it,
+    /// which costs only the subterms not compiled before, and what was
+    /// found out about the program's code, its free variables and what it
+    /// can start, holds on. A term of another store, or one too large to
+    /// fit beside the program, replaces the program, in the memory it took.
     ///
     /// # Errors
     ///
@@ -255,7 +261,7 @@ impl Machine {
                 limit: Depth::new(self.capacity.levels),
             });
         }
-        let entry = self.compiler.compile_into(
+        let (entry, program) = self.compiler.compile_into(
             &mut self.code,
             store,
             term,
@@ -294,11 +300,22 @@ impl Machine {
         *control = Control::Evaluate { code: entry, environment: Environment::EMPTY };
         *free_depth = outside;
         *depth = outside;
-        globals.clear();
+        match program {
+            Program::Extended => {
+                // Only the globals on the list have a thunk.
+                for global in created_globals.iter() {
+                    globals[global.position()] = None;
+                }
+                tracing.keep();
+            }
+            Program::Replaced => {
+                globals.clear();
+                tracing.forget();
+                free_variables.forget();
+            }
+        }
         globals.resize(code.global_count(), None);
         created_globals.clear();
-        tracing.forget();
-        free_variables.forget();
         reindexer.forget();
         *collection_threshold = self.options.collection.next_threshold(0);
         *metrics = MachineMetrics::default();
@@ -399,22 +416,31 @@ impl fmt::Debug for Machine {
 ///
 /// A normalizer is made once with its options and loads every term into
 /// the same [`Machine`]. Before each run it forgets all that the last one
-/// left: the program, the contents of the heap and of the stack, the thunks
-/// of the shared closed subterms, the collector's marks, the free variables
-/// it found, the metrics and the size at which it collects next. It keeps
-/// the memory they took. So a run gives the normal form, and the metrics, a
-/// fresh machine would give, whatever ran before it and in whatever store,
-/// and it allocates in memory the process has already been given instead
-/// of having every page of its heap made afresh by the system.
+/// left: the contents of the heap and of the stack, the thunks of the
+/// shared closed subterms, the collector's marks, the metrics and the size
+/// at which it collects next. It keeps the memory they took. So a run gives
+/// the normal form, and the metrics, a fresh machine would give, whatever
+/// ran before it and in whatever store, and it allocates in memory the
+/// process has already been given instead of having every page of its heap
+/// made afresh by the system.
+///
+/// It keeps the program too, for the terms of one store: a term is
+/// compiled into the program of the terms before it, so that compiling
+/// costs only the subterms no earlier term had. A term that shares a large
+/// constant with the terms before it, such as a vocabulary or a matrix of
+/// weights, starts at once, where a fresh machine compiles the constant
+/// whole before its first step. A term of another store replaces the
+/// program, as does one too large to fit beside it.
 ///
 /// A normalizer holds on to as much memory as the largest run it has made
-/// needed, until it is dropped.
+/// needed, and to the program of every term of the store it last ran in,
+/// at most two instructions a node of the store, until it is dropped.
 ///
 /// A run that stops at a limit, of fuel or of reading back, hands back the
 /// machine, paused: its [`reduct`](Machine::reduct) is the term it
 /// reached, and [`run`](Machine::run) goes on from there. Nothing is spent
-/// on either unless the caller asks. The machine takes its memory with it,
-/// and the normalizer's next run starts in new memory.
+/// on either unless the caller asks. The machine takes its memory, and its
+/// program, with it, and the normalizer's next run starts in new memory.
 #[derive(Debug, Default)]
 pub struct Normalizer {
     options: MachineOptions,
