@@ -283,3 +283,86 @@ fn an_open_term_is_drawn_with_its_free_variables() {
     assert_eq!(output(&["diagram", "--free", "x", "x"]), " ▄\n ▀\n");
     assert_eq!(refusal(&["diagram", "x"]), "error: <argument>:1:1: unbound variable `x`\nx\n^\n");
 }
+
+// A picture in greys, at the original size or in a frame.
+
+#[test]
+fn a_portable_greymap_at_the_original_size_is_the_bitmap_in_greys() {
+    let pgm = output(&["diagram", "--format", "plain-pgm", TWO]);
+    let pbm = output(&["diagram", "--format", "plain-pbm", TWO]);
+    let greys: Vec<&str> = pgm.split_whitespace().skip(4).collect();
+    let bits: Vec<char> = pbm.lines().skip(2).flat_map(str::chars).collect();
+    assert!(pgm.starts_with("P2\n11 9\n255\n"), "{pgm}");
+    assert_eq!(greys.len(), bits.len());
+    // With light lines a lit pixel is white, which a PBM file writes as 0.
+    for (grey, bit) in greys.iter().zip(&bits) {
+        assert_eq!(*grey, if *bit == '0' { "255" } else { "0" });
+    }
+    let scratch = Scratch::new("diagram-pgm");
+    let path = scratch.path("two.pgm");
+    lambda(&["diagram", "--output", &path, TWO]).succeeded();
+    assert!(scratch.read("two.pgm").starts_with(b"P5\n11 9\n255\n"));
+}
+
+#[test]
+fn a_frame_fits_a_diagram_far_larger_than_itself() {
+    let framed = output(&["diagram", "--format", "plain-pgm", "--frame", "4x3", TWO]);
+    assert!(framed.starts_with("P2\n4 3\n255\n"), "{framed}");
+    // Church two thousand is thousands of pixels wide.
+    let thousands = format!("λf x. {}x{}", "f (".repeat(2_000), ")".repeat(2_000));
+    let scratch = Scratch::new("diagram-frame");
+    let path = scratch.path("large.png");
+    lambda(&["diagram", "--output", &path, "--frame", "64x48", &thousands]).succeeded();
+    let file = scratch.read("large.png");
+    // A greyscale PNG, 64 pixels wide, eight bits a pixel; fitted, the
+    // picture is as wide as the frame and less high.
+    assert_eq!(&file[16..20], [0, 0, 0, 64]);
+    assert_eq!((file[24], file[25]), (8, 0));
+    let stretched = output(&[
+        "diagram",
+        "--format",
+        "plain-pgm",
+        "--frame",
+        "4x3",
+        "--stretch",
+        "--rounding",
+        "nearest",
+        TWO,
+    ]);
+    assert!(stretched.starts_with("P2\n4 3\n255\n"), "{stretched}");
+    let reduced = output(&["diagram", "--format", "plain-pgm", "--ratio", "1/3", TWO]);
+    assert!(reduced.starts_with("P2\n4 3\n255\n"), "{reduced}");
+}
+
+#[test]
+fn the_options_of_a_frame_are_refused_where_they_mean_nothing() {
+    assert_eq!(
+        usage_error(&["diagram", "--frame", "8x8", TWO]),
+        "error: --frame is not for the format blocks: it is for pgm, plain-pgm, png\n"
+    );
+    assert_eq!(
+        usage_error(&["diagram", "--format", "png", "--rounding", "nearest", TWO]),
+        "error: --rounding is for a picture drawn into a frame, and the format png is not: \
+         add --frame or --ratio, with a format of pgm, plain-pgm, png\n"
+    );
+    for options in [["--frame", "8x8"], ["--ratio", "1/2"], ["--rounding", "nearest"]] {
+        let arguments: Vec<&str> =
+            ["diagram", "--extent"].into_iter().chain(options).chain([TWO]).collect();
+        assert!(usage_error(&arguments).contains("cannot be used with"), "{options:?}");
+    }
+    let refused = refusal(&[
+        "diagram",
+        "--format",
+        "pgm",
+        "--frame",
+        "100x100",
+        "--pixel-limit",
+        "9999",
+        TWO,
+    ]);
+    assert_eq!(
+        refused,
+        "error: a frame of 100 × 100 pixels, 10000 in all, was asked for, more than the limit \
+         of 9999; --pixel-limit sets the limit\n"
+    );
+}

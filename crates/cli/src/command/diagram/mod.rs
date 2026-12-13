@@ -7,7 +7,7 @@ use lambda_term::{TermId, TermStore};
 
 use crate::error::Error;
 use crate::help::wrap;
-use crate::picture::{Extent, Layouter, PictureArguments, Rendering};
+use crate::picture::{Extent, FrameArguments, Layouter, PictureArguments, Rendering};
 use crate::report::{JsonWriter, Record, Value};
 use crate::status::ExitStatus;
 use crate::stream::{Destination, Streams};
@@ -21,10 +21,13 @@ pub fn description() -> String {
          An abstraction is a horizontal line, a variable a vertical line that hangs \
          from the line of its binder, and an application a link between two variables. \
          The picture goes to standard output as half blocks, which a terminal shows, or \
-         to a file (--output) in the format its name ends with: .png, .bmp, .pbm, .svg \
-         or .txt. --format names any format for either. An option that the format has \
-         no use for is refused: a scale for a picture made of characters, a limit on \
+         to a file (--output) in the format its name ends with: .png, .bmp, .pbm, .pgm, \
+         .svg or .txt. --format names any format for either. An option that the format \
+         has no use for is refused: a scale for a picture made of characters, a limit on \
          pixels for a picture made of lines.\n\n\
+         --frame fits the picture into a frame of a chosen size, in greys, as PNG or PGM: \
+         every pixel is as light as the share of it that lines cover, so a diagram far \
+         larger than a screen is seen whole.\n\n\
          A term is stored as a graph, and its diagram can be far larger than the term \
          that was typed. --extent says how large it is without drawing it, at a cost \
          that does not depend on the answer.",
@@ -49,6 +52,10 @@ pub struct Arguments {
     #[command(flatten)]
     pub picture: PictureArguments,
 
+    /// The frame the picture is drawn into, if any.
+    #[command(flatten)]
+    pub frame: FrameArguments,
+
     /// Write the picture to this file instead of standard output
     #[arg(short, long, value_name = "PATH", help_heading = "Output")]
     pub output: Option<PathBuf>,
@@ -64,6 +71,10 @@ pub struct Arguments {
             "compression",
             "pixel_limit",
             "segment_limit",
+            "frame",
+            "stretch",
+            "ratio",
+            "rounding",
         ],
         help_heading = "Output"
     )]
@@ -94,7 +105,7 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
     }
     let output = arguments.output.as_deref();
     // What is wrong with the options is said before anything is read.
-    let rendering = arguments.picture.rendering_for(output)?;
+    let rendering = arguments.frame.apply(arguments.picture.rendering_for(output)?)?;
     let loaded = arguments.input.load(streams.input)?;
     draw(&mut layouter, &loaded.workspace.store, loaded.term, rendering, output, streams)?;
     Ok(ExitStatus::Success)
