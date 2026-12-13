@@ -1,7 +1,7 @@
 //! Inspects a model released on Hugging Face from its directory: the
 //! shape and constants its `config.json` gives, the table of the tensors
 //! of its `model.safetensors` with their types and sizes, the number of
-//! parameters, and what its `tokenizer.json` holds.
+//! parameters, and what its `tokenizer.json` holds and converts to.
 //!
 //! ```sh
 //! cargo run --release -p lambda-emulate --example huggingface -- inspect SmolLM2-135M
@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use lambda_emulate::huggingface::tokenizer::read_tokenizer_file;
-use lambda_emulate::huggingface::{LlamaConfig, LlamaTensors, read_config};
+use lambda_emulate::huggingface::{LlamaConfig, LlamaTensors, read_config, tokenizer_parts};
 use lambda_emulate::safetensors::{self, Safetensors};
 
 /// Reads the file `name` of `directory`.
@@ -124,6 +124,16 @@ fn inspect(directory: &str, float: bool) -> Result<(), String> {
     println!("  pre-tokenizers     {:?}", tokenizer.pre_tokenizers);
     println!("  post-processors    {:?}", tokenizer.post_processors);
     println!("  decoders           {:?}", tokenizer.decoders);
+    let parts = tokenizer_parts(&tokenizer).map_err(|error| format!("tokenizer.json: {error}"))?;
+    println!("converted for the library, the byte-level alphabet undone");
+    println!("  tokens             {}", parts.tokens.len());
+    println!(
+        "  merges             {}, each token made by one merge after its parts",
+        parts.merges.len()
+    );
+    println!("  splits             {:?}", parts.split);
+    println!("  special tokens     {}", parts.special.len());
+    println!("  shortcut           {}", parts.shortcut);
     Ok(())
 }
 
