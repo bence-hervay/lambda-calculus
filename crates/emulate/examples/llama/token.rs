@@ -25,6 +25,16 @@
 //! `--float` steps the float pass beside the run and says whether it
 //! chooses the same tokens.
 //!
+//! `--window W,K` generates `--generate N` tokens after the prompt in a
+//! rolling window of `W` positions that keeps `K` tokens when it rolls, as
+//! one application of the library's loop: by default the loop's
+//! bookkeeping, the choice and, with `--temperature T` and `--seed S`, the
+//! draw reduced as terms, and the model's step native. It stops before
+//! `--end ID` (by default `none`). The tokens and the steps must be those
+//! of the plain integer pass rolled and drawn the same way; the run's
+//! journal gains an entry a step, and `--check-last` rebuilds the last
+//! step from it and reduces it alone as its term.
+//!
 //! `--young OBJECTS` collects the young objects of the session's heap
 //! alone in a window of that many between collections of the whole heap.
 //!
@@ -48,11 +58,19 @@ use lambda_emulate::integer::{IntegerForward, IntegerModel};
 use lambda_emulate::run::journal::{
     Argument, Entry, EntryIndex, HeldTable, Journal, Sources, Unpacker,
 };
+use lambda_emulate::run::window::{self, Drawing, WindowOptions};
 use lambda_emulate::run::{ComponentPolicy, IntegerChoice, RunOptions, Runner};
 use lambda_emulate::{FloatForward, TokenId};
+use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::model::llama::ModelForward;
+use lambda_library::components::model::llama::ModelWeights;
+use lambda_library::components::model::llama::components::Sample;
+use lambda_library::components::text::pipeline::Pipeline;
+use lambda_library::cost::DEFAULT_NODE_LIMIT;
+use lambda_library::evaluation::HeldName;
 use lambda_library::evaluation::{ComponentIdentity, Policy, Stage};
 use lambda_library::{Integer, Library, StandardLibrary};
+use lambda_reduce::Fuel;
 use lambda_reduce::{CollectionPolicy, MachineOptions};
 use lambda_syntax::blc;
 use lambda_term::{TermDigest, TermStore, term_digest};
@@ -63,7 +81,7 @@ use crate::widths::Configuration;
 pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let mut ids = Vec::new();
     let mut configuration: Configuration = "smollm2-135m".parse()?;
-    let mut rules = "compare,model_llama_apply=descend".to_owned();
+    let mut rules = None;
     let mut list = None;
     let mut prompt = None;
     let mut generate = 0;
@@ -73,6 +91,11 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let mut natives = vec!["model_llama_embed".to_owned()];
     let mut ledger_path = None;
     let mut float = false;
+    let mut window = None;
+    let mut end = None;
+    let mut temperature = 0.0;
+    let mut seed = 0;
+    let mut check_last = false;
     let mut options = options.iter();
     while let Some(option) = options.next() {
         match option.as_str() {
@@ -82,6 +105,10 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
             }
             "--float" => {
                 float = true;
+                continue;
+            }
+            "--check-last" => {
+                check_last = true;
                 continue;
             }
             _ => {}
@@ -94,12 +121,30 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
                 generate = value.parse().map_err(|_| format!("`{value}` is no count"))?;
             }
             "--configuration" => configuration = value.parse()?,
-            "--policy" => rules.clone_from(value),
+            "--policy" => rules = Some(value.clone()),
             "--native" => {
                 natives =
                     value.split(',').filter(|name| !name.is_empty()).map(str::to_owned).collect();
             }
             "--ledger" => ledger_path = Some(value.clone()),
+            "--window" => {
+                let (width, keep) =
+                    value.split_once(',').ok_or_else(|| format!("`{value}` is no window: W,K"))?;
+                let count = |text: &str| text.parse().map_err(|_| format!("`{text}` is no count"));
+                window = Some((count(width)?, count(keep)?));
+            }
+            "--end" => {
+                end = match value.as_str() {
+                    "none" => None,
+                    id => {
+                        Some(TokenId::new(id.parse().map_err(|_| format!("`{id}` is no token"))?))
+                    }
+                };
+            }
+            "--temperature" => {
+                temperature = value.parse().map_err(|_| format!("`{value}` is no temperature"))?;
+            }
+            "--seed" => seed = value.parse().map_err(|_| format!("`{value}` is no seed"))?,
             "--list" => list = Some(value.clone()),
             "--young" => young = Some(value.parse().map_err(|_| format!("`{value}` is no count"))?),
             "--write-suggested" => suggested = Some(value.clone()),
@@ -112,7 +157,10 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
             _ => return Err(format!("`{option}` is not an option")),
         }
     }
-    let mut rules: ComponentPolicy = rules.parse().map_err(|error| format!("{error}"))?;
+    let default =
+        if window.is_some() { WINDOW_POLICY } else { "compare,model_llama_apply=descend" };
+    let mut rules: ComponentPolicy =
+        rules.as_deref().unwrap_or(default).parse().map_err(|error| format!("{error}"))?;
     memory("at the start");
     let (model, _) = read_model(directory)?;
     memory("the float model read");
@@ -142,6 +190,11 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     };
     let mut float_forward = float_model.as_ref().map(FloatForward::new);
     let weights = integer.model_weights().map_err(|error| format!("{name}: {error}"))?;
+    if let Some((width, keep)) = window {
+        let options = WindowOptions { count: generate as u64, end, width, keep };
+        let settings = WindowSettings { options, temperature, seed, rules, check_last };
+        return windowed(&integer, weights, &ids, pipeline.as_ref(), settings);
+    }
     memory("the float model let go, the library's weights made");
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let stored = match &ledger_path {
@@ -363,6 +416,129 @@ fn native_on_evidence(
         }
     }
     Ok(native)
+}
+
+/// What a run in a window asks besides the model and the prompt.
+struct WindowSettings {
+    options: WindowOptions,
+    temperature: f64,
+    seed: u64,
+    rules: ComponentPolicy,
+    check_last: bool,
+}
+
+/// The policy of a run in a window unless `--policy` says otherwise: the
+/// loop descended into, its bookkeeping, the choice and the draw reduced
+/// as terms, the model's step native.
+const WINDOW_POLICY: &str = "native,model_llama_window=descend,model_llama_drawn=descend,\
+                             generate_window_place=reduce,generate_window_next=reduce,\
+                             model_llama_choose=reduce,sample_logits=reduce";
+
+/// Generates after `prompt` in a rolling window as one application of the
+/// library's loop, checks the tokens and the steps against the plain
+/// integer pass rolled and drawn the same way, and says what the run and
+/// its journal took; with `check_last`, rebuilds the last step from the
+/// journal and reduces it alone.
+fn windowed(
+    integer: &IntegerModel,
+    weights: ModelWeights,
+    prompt: &[TokenId],
+    pipeline: Option<&Pipeline>,
+    settings: WindowSettings,
+) -> Result<(), String> {
+    let WindowSettings { options, temperature, seed, rules, check_last } = settings;
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let started = Instant::now();
+    let model = window::hold_model(&mut library, Rc::new(weights));
+    println!(
+        "the model held as a term in {:.1} s, the store {} nodes",
+        started.elapsed().as_secs_f64(),
+        library.store().len()
+    );
+    memory("the model held");
+    let table = if temperature > 0.0 {
+        let table_options =
+            TableOptions { temperature, logits: integer.options().logits.0, power: 15 };
+        let table = SamplingTable::exponential(table_options, LengthLimit::DEFAULT)
+            .map_err(|error| error.to_string())?;
+        let name = HeldName::new("sampling");
+        Some(
+            Sample::hold(name, table, library.store_mut(), DEFAULT_NODE_LIMIT)
+                .map_err(|error| error.to_string())?,
+        )
+    } else {
+        None
+    };
+    let drawing = match &table {
+        None => Drawing::Greatest,
+        Some(table) => Drawing::Drawn { table, seed },
+    };
+    let started = Instant::now();
+    let native =
+        window::natively(integer, prompt, options, drawing).map_err(|error| error.to_string())?;
+    let native_seconds = started.elapsed().as_secs_f64();
+    memory("the native pass rolled");
+    let started = Instant::now();
+    let mut run = window::staged(&mut library, &model, prompt, options, drawing, rules)
+        .map_err(|error| error.to_string())?;
+    let seconds = started.elapsed().as_secs_f64();
+    memory("the run in the window");
+    if let Some(pipeline) = pipeline {
+        let text = |tokens: &[TokenId]| {
+            pipeline.decode(tokens).map_or_else(
+                |error| format!("({error:?})"),
+                |bytes| String::from_utf8_lossy(&bytes).into_owned(),
+            )
+        };
+        println!("the text: {:?} + {:?}", text(prompt), text(&run.tokens));
+    }
+    println!(
+        "{} tokens in a window of {} keeping {}, {} rolls and {} steps, in {seconds:.1} s: {:.3} \
+         tokens a second; the native pass took {native_seconds:.1} s",
+        run.tokens.len(),
+        options.width,
+        options.keep,
+        native.rolls,
+        run.steps,
+        run.tokens.len() as f64 / seconds
+    );
+    if run.tokens != native.tokens {
+        return Err("the tokens are not the native pass's".to_owned());
+    }
+    if run.steps != native.steps {
+        return Err(format!("the run took {} steps, the native pass {}", run.steps, native.steps));
+    }
+    println!("the same tokens as the native pass, rolled the same way, in as many steps");
+    let size = run.journal.size();
+    let in_memory = size.entries * std::mem::size_of::<Entry>()
+        + size.arguments * std::mem::size_of::<Argument>()
+        + usize::try_from(size.value_bits.div_ceil(8)).unwrap_or(usize::MAX);
+    println!(
+        "journal: {} entries, {} arguments, {} values in {} bytes, {} bytes a step; about {} bytes \
+         a step in memory",
+        size.entries,
+        size.arguments,
+        size.values,
+        size.value_bits.div_ceil(8),
+        size.value_bits.div_ceil(8) / run.steps.max(1),
+        in_memory as u64 / run.steps.max(1)
+    );
+    if check_last {
+        let held = window::held_table(&model, drawing);
+        let started = Instant::now();
+        let (last, cost) =
+            window::check_last_step(&mut run.journal, &library, &held, Fuel::UNLIMITED)
+                .map_err(|error| error.to_string())?;
+        println!(
+            "the last step, entry {}, rebuilt from the journal and reduced alone as its term, \
+             reaches its recorded result in {} beta-steps ({:.1} s)",
+            last.index(),
+            cost.beta_steps,
+            started.elapsed().as_secs_f64()
+        );
+        memory("the last step checked");
+    }
+    Ok(())
 }
 
 /// A line of `/proc/self/status`, in kilobytes.

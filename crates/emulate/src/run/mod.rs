@@ -24,6 +24,7 @@ mod policy;
 mod runner;
 #[cfg(test)]
 mod tests;
+pub mod window;
 
 use lambda_library::evaluation::{Application, Component, Observer, Output, Passed};
 

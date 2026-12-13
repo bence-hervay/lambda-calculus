@@ -80,7 +80,6 @@
 //! printf 'Once upon a time' | lambda run --file stories260K-program.blc
 //! ```
 
-use std::convert::Infallible;
 use std::io::Write;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -93,30 +92,26 @@ use lambda_emulate::llama2c::{
     BEGINNING, EncodeOptions, decode_all, encode, read_checkpoint, read_tokenizer, vocabulary,
 };
 use lambda_emulate::run::journal::{Checked, EntryIndex, HeldTable, Journal, Sources, Unpacker};
+use lambda_emulate::run::window::{self, Drawing, WindowOptions};
 use lambda_emulate::run::{
     ComponentPolicy, IntegerChoice, Pass, RunOptions, RunTokenizer, Runner, hold_vocabulary,
 };
 use lambda_emulate::{Choice, Sampler, TokenId};
-use lambda_library::components::control::generate::{GenerateWindow, GenerateWindowDrawn};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
 use lambda_library::components::model::llama::{
-    HeldModel, LlamaGeneration, LlamaModel, ModelForward, ModelWeights, ProgramOptions, Step,
-    program,
+    LlamaModel, ModelForward, ModelWeights, ProgramOptions, program,
 };
 use lambda_library::components::text::token::HeldVocabulary;
 use lambda_library::components::text::token::{Entry, Vocabulary};
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
-use lambda_library::evaluation::{
-    Application, Component, Evaluator, Observer, Output, Passed, Staged,
-};
 use lambda_library::evaluation::{ComponentIdentity, HeldName, Policy, Stage};
 use lambda_library::number::Natural;
-use lambda_library::{Integer, Library, StandardLibrary};
+use lambda_library::{Library, StandardLibrary};
 use lambda_reduce::{Fuel, MachineOptions, Normalizer, ReadBackLimit};
 use lambda_syntax::blc;
+use lambda_term::NodeLimit;
 use lambda_term::option::named_option;
-use lambda_term::{NodeLimit, TermStore};
 
 /// The definition of the model a run computes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -678,96 +673,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// A staged run's journal, and how many steps it took.
-struct Journaled {
-    journal: Journal,
-    steps: u64,
-}
-
-impl Observer for Journaled {
-    fn entered<C: Component>(&mut self, application: &Application, arguments: &Passed<'_, C>) {
-        if C::NAME == Step::NAME {
-            self.steps += 1;
-        }
-        self.journal.entered::<C>(application, arguments);
-    }
-
-    fn finished<C: Component>(&mut self, application: &Application, output: &Output<C>) {
-        self.journal.finished::<C>(application, output);
-    }
-}
-
-/// The native integer pass in a rolling window: the tokens it holds, and
-/// the rolls and the steps it has taken.
-struct NativeWindow<'m> {
-    forward: IntegerForward<'m>,
-    fed: Vec<TokenId>,
-    width: usize,
-    keep: usize,
-    rolls: usize,
-    steps: u64,
-}
-
-impl NativeWindow<'_> {
-    /// The logits after `token`, fed after the last `keep` tokens again if
-    /// every position is taken.
-    fn feed(&mut self, token: TokenId) -> Result<Vec<i64>, String> {
-        if self.fed.len() == self.width {
-            self.fed.drain(..self.width - self.keep);
-            self.forward.reset();
-            for &again in &self.fed {
-                self.forward.step(again).map_err(|error| error.to_string())?;
-                self.steps += 1;
-            }
-            self.rolls += 1;
-        }
-        self.fed.push(token);
-        self.steps += 1;
-        Ok(self.forward.step(token).map_err(|error| error.to_string())?.to_vec())
-    }
-}
-
-/// The tokens the native integer pass generates after `prompt` in a
-/// window of `width` positions that keeps `keep` tokens when it rolls,
-/// choosing the first greatest logit, or drawing with `table` from the
-/// generator's state `seed` on: the tokens, the rolls and the steps.
-fn natively_windowed(
-    integer: &IntegerModel,
-    prompt: &[TokenId],
-    (count, end): (usize, Option<TokenId>),
-    (width, keep): (usize, usize),
-    (table, seed): (Option<&SamplingTable>, u64),
-) -> Result<(Vec<TokenId>, usize, u64), String> {
-    let forward = IntegerForward::new(integer);
-    let mut window = NativeWindow { forward, fed: Vec::new(), width, keep, rolls: 0, steps: 0 };
-    let Some((&last, earlier)) = prompt.split_last() else { return Ok((Vec::new(), 0, 0)) };
-    for &token in earlier {
-        window.feed(token)?;
-    }
-    let (mut token, mut tokens, mut state) = (last, Vec::new(), Natural::from(seed));
-    while tokens.len() < count {
-        let logits = window.feed(token)?;
-        let index = match table {
-            None => (0..logits.len())
-                .fold(0, |best, index| if logits[index] > logits[best] { index } else { best }),
-            Some(table) => {
-                let logits: Vec<Integer> =
-                    logits.iter().map(|&logit| Integer::from(logit)).collect();
-                let drawn = table.draw(&logits, state);
-                state = drawn.state;
-                usize::try_from(&drawn.index).map_err(|_| "a draw past the vocabulary")?
-            }
-        };
-        let chosen = TokenId::new(u32::try_from(index).expect("a vocabulary within u32"));
-        if end == Some(chosen) {
-            break;
-        }
-        tokens.push(chosen);
-        token = chosen;
-    }
-    Ok((tokens, window.rolls, window.steps))
-}
-
 /// Generates in a rolling window as `model_llama_window`, or as
 /// `model_llama_drawn` with a sampling table, one application of the loop,
 /// checks the tokens against the native pass rolled the same way and the
@@ -819,117 +724,66 @@ fn windowed(
     }
     let text = request.prompt.as_bytes();
     let prompt = encode(vocabulary, text, EncodeOptions::PROMPT);
-    let sizes = |value: u64| usize::try_from(value).map_err(|_| format!("{value} is too many"));
-    let (count, end) = (request.tokens, request.end);
-    let window = (sizes(width)?, sizes(keep)?);
+    let options = WindowOptions { count: request.tokens as u64, end: request.end, width, keep };
+    let drawing = match table {
+        None => Drawing::Greatest,
+        Some(table) => Drawing::Drawn { table, seed: request.seed },
+    };
     let started = Instant::now();
-    let drawing = (table.map(HeldSamplingTable::value), request.seed);
-    let (expected, rolls, steps) =
-        natively_windowed(integer, &prompt, (count, end), window, drawing)?;
+    let native =
+        window::natively(integer, &prompt, options, drawing).map_err(|error| error.to_string())?;
     let native_seconds = started.elapsed().as_secs_f64();
-    let (count, size) = (Natural::from(count as u64), (Natural::from(width), Natural::from(keep)));
-    let seed = Natural::from(request.seed);
-    let observer = Journaled { journal: Journal::new(blc::BitLimit::DEFAULT), steps: 0 };
-    let policy = request.policy.clone();
-    let mut staged = Staged::with_observer(&mut *library, policy, observer, Fuel::UNLIMITED);
     let started = Instant::now();
-    let tokens = match table {
-        None => {
-            staged.apply::<GenerateWindow<LlamaGeneration>>((&model, &count, &end, &size, &prompt))
-        }
-        Some(table) => staged.apply::<GenerateWindowDrawn<LlamaGeneration>>((
-            &model, table, &seed, &count, &end, &size, &prompt,
-        )),
-    }
-    .map_err(|error| error.to_string())?;
+    let policy = request.policy.clone();
+    let mut run = window::staged(library, &model, &prompt, options, drawing, policy)
+        .map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
-    let Journaled { journal, steps: staged_steps } = staged.into_observer();
     let previous = prompt.last().copied();
-    let decoded = decode_all(vocabulary, previous, &tokens).map_err(|error| error.to_string())?;
+    let decoded =
+        decode_all(vocabulary, previous, &run.tokens).map_err(|error| error.to_string())?;
     println!("{}{}\n", request.prompt, String::from_utf8_lossy(&decoded));
+    let rolls = native.rolls;
     let rolled = if rolls == 1 { "1 roll".to_owned() } else { format!("{rolls} rolls") };
     println!(
-        "{} tokens in a window of {width} keeping {keep}, {rolled} and {staged_steps} steps, \
+        "{} tokens in a window of {width} keeping {keep}, {rolled} and {} steps, \
          in {seconds:.1} s: {:.1} tokens a second; the native pass took {native_seconds:.1} s.",
-        tokens.len(),
-        tokens.len() as f64 / seconds
+        run.tokens.len(),
+        run.steps,
+        run.tokens.len() as f64 / seconds
     );
-    if tokens != expected {
+    if run.tokens != native.tokens {
         return Err("the staged tokens are not the native pass's".to_owned());
     }
-    if staged_steps != steps {
-        return Err(format!("the run took {staged_steps} steps, the native pass {steps}"));
+    if run.steps != native.steps {
+        return Err(format!("the run took {} steps, the native pass {}", run.steps, native.steps));
     }
     println!("The same tokens as the native pass, rolled the same way, in as many steps.");
-    let size = journal.size();
+    let size = run.journal.size();
     println!(
         "The journal: {} entries, {} arguments, {} values in {} bytes, {} bytes a step.",
         size.entries,
         size.arguments,
         size.values,
         size.value_bits.div_ceil(8),
-        size.value_bits.div_ceil(8) / staged_steps.max(1)
+        size.value_bits.div_ceil(8) / run.steps.max(1)
     );
     if request.journal {
-        check_window_journal(journal, library, &model, table)?;
+        let held = window::held_table(&model, drawing);
+        let started = Instant::now();
+        let (last, cost) =
+            window::check_last_step(&mut run.journal, library, &held, Fuel::UNLIMITED)
+                .map_err(|error| error.to_string())?;
+        println!(
+            "The last step, entry {}, rebuilt from the journal and reduced alone as its term, \
+             reaches its recorded result in {} beta-steps ({:.1} s).",
+            last.index(),
+            cost.beta_steps,
+            started.elapsed().as_secs_f64()
+        );
+        let (reduced, alone) =
+            window::check_reduced(&mut run.journal, library, &held, Fuel::UNLIMITED)
+                .map_err(|error| error.to_string())?;
+        println!("So do the {reduced} applications the run reduced, in {alone} beta-steps alone.");
     }
     std::io::stdout().flush().map_err(|error| error.to_string())
-}
-
-/// Rebuilds from the journal of a run in a window its last step, after
-/// the last roll, and every application the run reduced, reduces each
-/// alone and checks it reaches its recorded result.
-fn check_window_journal(
-    mut journal: Journal,
-    library: &Library,
-    model: &HeldModel,
-    table: Option<&HeldSamplingTable>,
-) -> Result<(), String> {
-    let mut held = HeldTable::new();
-    held.built(model, |weights: &Rc<ModelWeights>, store: &mut TermStore| {
-        Ok::<_, Infallible>(LlamaModel::term(weights, store).term())
-    });
-    if let Some(table) = table {
-        held.sampling(table, DEFAULT_NODE_LIMIT);
-    }
-    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
-    let is_step = |journal: &Journal, entry: EntryIndex| {
-        journal.component(journal.entry(entry).component).name == Step::NAME
-    };
-    let last = (0..journal.len())
-        .rev()
-        .map(EntryIndex::new)
-        .find(|&entry| is_step(&journal, entry))
-        .ok_or("the run took no step")?;
-    let started = Instant::now();
-    let checked = unpacker
-        .check(&mut journal, library, &held, last, Fuel::UNLIMITED)
-        .map_err(|error| format!("entry {}: {error}", last.index()))?;
-    let Checked::Agrees(cost) = checked else {
-        return Err("the last step ran out of unlimited fuel".to_owned());
-    };
-    println!(
-        "The last step, entry {}, rebuilt from the journal and reduced alone as its term, \
-         reaches its recorded result in {} beta-steps ({:.1} s).",
-        last.index(),
-        cost.beta_steps,
-        started.elapsed().as_secs_f64()
-    );
-    let (mut reduced, mut alone) = (0, 0_u64);
-    for index in 0..journal.len() {
-        let entry = EntryIndex::new(index);
-        if journal.entry(entry).cost_in_run.is_none() {
-            continue;
-        }
-        let checked = unpacker
-            .check(&mut journal, library, &held, entry, Fuel::UNLIMITED)
-            .map_err(|error| format!("entry {index}: {error}"))?;
-        let Checked::Agrees(cost) = checked else {
-            return Err(format!("entry {index} ran out of unlimited fuel"));
-        };
-        reduced += 1;
-        alone += cost.beta_steps;
-    }
-    println!("So do the {reduced} applications the run reduced, in {alone} beta-steps alone.");
-    Ok(())
 }
