@@ -26,10 +26,16 @@
 //! `&()` for it.
 //! The matrices, the gains and the rotary table are [`Constant`]s, held by
 //! name; the keys and values of a head are [`Log`]s, kept lists that a run
-//! adds to.
+//! adds to. A dot product takes both its vectors [`Shared`]: a matrix
+//! product passes every row as the row of its matrix and the vector with
+//! one cell for all the rows, and a head every key as the entry of its
+//! list and the query with one cell; a turn is shared too, by the pairs
+//! of every head a rotation turns with it. So no term is built twice in
+//! a store.
 //!
 //! [`Constant`]: crate::evaluation::Constant
 //! [`Log`]: crate::evaluation::Log
+//! [`Shared`]: crate::evaluation::Shared
 
 mod head;
 mod row;

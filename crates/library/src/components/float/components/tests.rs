@@ -5,8 +5,8 @@ use lambda_reduce::Fuel;
 use super::*;
 use crate::StandardLibrary;
 use crate::evaluation::{
-    Component, ComponentIdentity, Evaluator, Held, HeldName, Kept, Output, Passed, Stage, Staged,
-    native,
+    Component, ComponentIdentity, Evaluator, Held, HeldName, Kept, Output, Passed, SharedValue,
+    Stage, Staged, TermCell, native,
 };
 use crate::library::Library;
 use crate::number::float::{network, specification};
@@ -128,7 +128,9 @@ fn every_scalar_agrees_with_its_term_on_every_kind_of_number() {
         agrees::<Exponential>(&mut library, (&x,));
         agrees::<Silu>(&mut library, (&x,));
         let turn = (y, specification::convert::<8, 8, 24, 8>(w));
-        let turned = agrees::<Turn<24, 8>>(&mut library, (&(), &turn, &x, &y));
+        let cell = TermCell::new();
+        let shared = SharedValue::new(&turn, &cell);
+        let turned = agrees::<Turn<24, 8>>(&mut library, (&(), shared, &x, &y));
         assert_eq!(turned, network::turn(turn, x, y));
         agrees::<Maximum<24, 8>>(&mut library, (&x, &y));
         agrees::<SquaredRectifier<24, 8>>(&mut library, (&(), &x));
@@ -168,11 +170,16 @@ fn at_the_sizes_of_stories260k_every_component_agrees_with_its_term_and_its_part
     let (width, head_width, hidden) = (64, 8, 172);
     let stream = activations(1, width);
     let row = activations(2, width);
-    let dot = agrees::<Dot<24, 8>>(&mut library, (&(), &row, &stream));
+    let cells = [TermCell::new(), TermCell::new(), TermCell::new()];
+    let (shared_row, shared_stream) =
+        (SharedValue::new(&row, &cells[0]), SharedValue::new(&stream, &cells[1]));
+    let dot = agrees::<Dot<24, 8>>(&mut library, (&(), shared_row, shared_stream));
     assert_eq!(dot, Floating::dot(&row, &stream));
     let narrow_row = narrow_weights(3, width);
     let widened_row = widened(std::slice::from_ref(&narrow_row)).remove(0);
-    let dot = agrees::<DotWidened<8, 24, 8>>(&mut library, (&(), &(), &narrow_row, &stream));
+    let shared_narrow = SharedValue::new(&narrow_row, &cells[2]);
+    let dot =
+        agrees::<DotWidened<8, 24, 8>>(&mut library, (&(), &(), shared_narrow, shared_stream));
     assert_eq!(dot, Floating::dot(&widened_row, &stream));
 
     let query = matrix(10, width, width);

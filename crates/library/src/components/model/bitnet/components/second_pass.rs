@@ -3,7 +3,7 @@
 
 use crate::components::float::components::{Dot, Widen};
 use crate::components::model::bitnet::classifier::best;
-use crate::evaluation::{Component, Evaluator, Passed};
+use crate::evaluation::{Component, Evaluator, Passed, SharedValue, TermCell};
 use crate::number::Floating;
 use crate::typed::{Church, Float, FloatFormat, List};
 
@@ -24,7 +24,10 @@ impl<const P: usize, const W: usize> Component for Score<P, W> {
             .iter()
             .map(|x| evaluator.apply::<Widen<8, 8, P, W>>((&(), &(), x)))
             .collect::<Result<Vec<_>, _>>()?;
-        evaluator.apply::<Dot<P, W>>((&(), &row, stream))
+        let cells = [TermCell::new(), TermCell::new()];
+        let row = SharedValue::new(&row, &cells[0]);
+        let stream = SharedValue::new(stream, &cells[1]);
+        evaluator.apply::<Dot<P, W>>((&(), row, stream))
     }
 }
 

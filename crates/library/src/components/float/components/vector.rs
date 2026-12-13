@@ -9,7 +9,7 @@ use super::scalar::{
     Add, Divide, Exponential, Maximum, Multiply, Silu, SquareRoot, SquaredRectifier, Subtract,
     ToIntegerSaturated, Turn,
 };
-use crate::evaluation::{Component, Constant, Evaluator, Passed};
+use crate::evaluation::{Component, Constant, Evaluator, Passed, SharedValue, TermCell};
 use crate::number::float::{network, specification};
 use crate::number::{Floating, Integer, Natural};
 use crate::typed::{Church, Float, Float32, FloatFormat, List, Pair, Signed};
@@ -18,6 +18,8 @@ use crate::typed::{Church, Float, Float32, FloatFormat, List, Pair, Signed};
 type Single = Floating<24, 8>;
 
 /// `float_matrix_apply format m x`: every row's [`Dot`] product with `x`.
+/// Every row is passed as the row of the held matrix, and `x` with one
+/// cell for all of them, so that no term is built twice in a store.
 pub struct Apply<const P: usize, const W: usize>;
 
 impl<const P: usize, const W: usize> Component for Apply<P, W> {
@@ -29,13 +31,21 @@ impl<const P: usize, const W: usize> Component for Apply<P, W> {
         evaluator: &mut E,
         ((), matrix, x): Passed<'_, Self>,
     ) -> Result<Vec<Floating<P, W>>, E::Error> {
-        matrix.value().iter().map(|row| evaluator.apply::<Dot<P, W>>((&(), row, x))).collect()
+        let cell = TermCell::new();
+        let x = SharedValue::new(x, &cell);
+        (0..matrix.value().len())
+            .map(|row| {
+                let row = matrix.row(row);
+                evaluator.apply::<Dot<P, W>>((&(), row.shared(), x))
+            })
+            .collect()
     }
 }
 
 /// `float_matrix_apply_widened narrow format m x`: every row's
 /// [`DotWidened`] product with `x`, the rows of the narrower format of `Q`
-/// bits.
+/// bits, each passed as the row of the held matrix and `x` with one cell
+/// for all of them.
 pub struct ApplyWidened<const Q: usize, const P: usize, const W: usize>;
 
 impl<const Q: usize, const P: usize, const W: usize> Component for ApplyWidened<Q, P, W> {
@@ -52,10 +62,13 @@ impl<const Q: usize, const P: usize, const W: usize> Component for ApplyWidened<
         evaluator: &mut E,
         ((), (), matrix, x): Passed<'_, Self>,
     ) -> Result<Vec<Floating<P, W>>, E::Error> {
-        matrix
-            .value()
-            .iter()
-            .map(|row| evaluator.apply::<DotWidened<Q, P, W>>((&(), &(), row, x)))
+        let cell = TermCell::new();
+        let x = SharedValue::new(x, &cell);
+        (0..matrix.value().len())
+            .map(|row| {
+                let row = matrix.row(row);
+                evaluator.apply::<DotWidened<Q, P, W>>((&(), &(), row.shared(), x))
+            })
             .collect()
     }
 }
@@ -93,7 +106,9 @@ impl<const P: usize, const W: usize> Component for Normalise<P, W> {
         evaluator: &mut E,
         ((), epsilon, gains, x): Passed<'_, Self>,
     ) -> Result<Vec<Floating<P, W>>, E::Error> {
-        let squares = evaluator.apply::<Dot<P, W>>((&(), x, x))?;
+        let cell = TermCell::new();
+        let shared = SharedValue::new(x, &cell);
+        let squares = evaluator.apply::<Dot<P, W>>((&(), shared, shared))?;
         let length = u64::try_from(x.len()).unwrap_or(u64::MAX);
         let count: Floating<P, W> = specification::round(false, &Natural::from(length), 0);
         let mean = evaluator.apply::<Divide<P, W>>((&(), &squares, &count))?;
@@ -114,7 +129,8 @@ impl<const P: usize, const W: usize> Component for Normalise<P, W> {
 
 /// `float_rotate format turns x`: every pair of `x` given a [`Turn`] by the
 /// next turn of the table, the table begun again when it runs out; a last
-/// entry of no pair, and a vector turned by an empty table, stay.
+/// entry of no pair, and a vector turned by an empty table, stay. Every
+/// turn is passed with one cell for the pairs of all the heads it turns.
 pub struct Rotate<const P: usize, const W: usize>;
 
 impl<const P: usize, const W: usize> Component for Rotate<P, W> {
@@ -131,10 +147,13 @@ impl<const P: usize, const W: usize> Component for Rotate<P, W> {
         if turns.is_empty() {
             return Ok(x.clone());
         }
+        let cells: Vec<TermCell> = turns.iter().map(|_| TermCell::new()).collect();
+        let shared: Vec<SharedValue<'_, _>> =
+            turns.iter().zip(&cells).map(|(turn, cell)| SharedValue::new(turn, cell)).collect();
         let mut turned = Vec::with_capacity(x.len());
         let pairs = x.chunks_exact(2);
         let rest = pairs.remainder();
-        for (turn, pair) in turns.iter().cycle().zip(pairs) {
+        for (&turn, pair) in shared.iter().cycle().zip(pairs) {
             let (a, b) = evaluator.apply::<Turn<P, W>>((&(), turn, &pair[0], &pair[1]))?;
             turned.extend([a, b]);
         }

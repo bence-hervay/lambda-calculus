@@ -3,7 +3,7 @@
 //! few of them, the rotary pair, the sigmoid-weighted linear unit and the
 //! squared rectifier.
 
-use crate::evaluation::{Component, Evaluator, Passed};
+use crate::evaluation::{Component, Evaluator, Passed, Shared};
 use crate::number::float::specification;
 use crate::number::{FloatParts, Floating, Integer};
 use crate::typed::{Church, Float, Float32, FloatFormat, Pair, Signed};
@@ -131,18 +131,21 @@ impl Component for Exponential {
 
 /// `float_turn format (c, s) a b`: the pair `(a, b)` turned,
 /// `(a·c − b·s, a·s + b·c)`, a [`Multiply`] each product, a [`Subtract`]
-/// and an [`Add`].
+/// and an [`Add`]. The turn is [`Shared`]: a rotation gives one turn to the
+/// pair of every head at its place.
 pub struct Turn<const P: usize, const W: usize>;
 
 impl<const P: usize, const W: usize> Component for Turn<P, W> {
     const NAME: &'static str = "float_turn";
-    type Arguments = (FloatFormat<P, W>, Pair<Float<P, W>, Float<P, W>>, Float<P, W>, Float<P, W>);
+    type Arguments =
+        (FloatFormat<P, W>, Shared<Pair<Float<P, W>, Float<P, W>>>, Float<P, W>, Float<P, W>);
     type Result = Pair<Float<P, W>, Float<P, W>>;
 
     fn native<E: Evaluator>(
         evaluator: &mut E,
-        ((), (cosine, sine), a, b): Passed<'_, Self>,
+        ((), turn, a, b): Passed<'_, Self>,
     ) -> Result<(Floating<P, W>, Floating<P, W>), E::Error> {
+        let (cosine, sine) = turn.value();
         let multiply = |evaluator: &mut E, x: &Floating<P, W>, y: &Floating<P, W>| {
             evaluator.apply::<Multiply<P, W>>((&(), x, y))
         };

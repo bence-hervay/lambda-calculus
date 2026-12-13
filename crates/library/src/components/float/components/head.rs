@@ -3,7 +3,7 @@
 use super::row::Dot;
 use super::scalar::{Add, Divide, Multiply};
 use super::vector::Softmax;
-use crate::evaluation::{Component, Evaluator, Log, Passed};
+use crate::evaluation::{Component, Evaluator, Log, Passed, SharedValue, TermCell};
 use crate::number::Floating;
 use crate::typed::{Float32, List};
 
@@ -15,7 +15,9 @@ type Single = Floating<24, 8>;
 /// [`Softmax`] of these scores; and the sum from `+0`, position by
 /// position, of every weight times the position's value, a [`Multiply`]
 /// and an [`Add`] an entry. Every entry is the dot product of its column
-/// of the values with the weights, in the order of a plain loop.
+/// of the values with the weights, in the order of a plain loop. Every
+/// key is passed as the entry of its kept list, and the query with one
+/// cell for all of them.
 pub struct Attend;
 
 impl Component for Attend {
@@ -27,11 +29,11 @@ impl Component for Attend {
         evaluator: &mut E,
         (scale, query, keys, values): Passed<'_, Self>,
     ) -> Result<Vec<Single>, E::Error> {
-        let scores = keys
-            .entries()
-            .iter()
+        let cell = TermCell::new();
+        let query = SharedValue::new(query, &cell);
+        let scores = (0..keys.len())
             .map(|key| {
-                let dot = evaluator.apply::<Dot<24, 8>>((&(), key, query))?;
+                let dot = evaluator.apply::<Dot<24, 8>>((&(), keys.entry(key), query))?;
                 evaluator.apply::<Divide<24, 8>>((&(), &dot, scale))
             })
             .collect::<Result<Vec<Single>, E::Error>>()?;
