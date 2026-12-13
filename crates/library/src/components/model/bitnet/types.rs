@@ -134,8 +134,9 @@ impl<const P: usize, const W: usize> Encoding for ScaledTernaryRows<P, W> {
     fn encode(value: &TernaryMatrix<P, W>, store: &mut TermStore) -> Typed<Self> {
         use crate::evaluation::Rows;
         let scale = Float::<P, W>::encode(value.scale(), store).term();
-        let rows: Vec<TermId> =
-            value.rows().iter().map(|row| SignedTrits::encode(row, store).term()).collect();
+        let rows: Vec<TermId> = (0..value.count())
+            .map(|row| SignedTrits::encode(&value.row(row), store).term())
+            .collect();
         let rows = write_list_of_terms(&rows, store);
         Typed::assume(PAIR.construct(0, &[scale, rows], store))
     }

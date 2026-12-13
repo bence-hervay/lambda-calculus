@@ -35,9 +35,10 @@ impl<const P: usize, const W: usize> Component for TernaryApply<P, W> {
         let weights: &TernaryMatrix<P, W> = matrix.value();
         assert_eq!(integers.len(), weights.columns(), "an input as long as a row");
         let factor = evaluator.apply::<Divide<P, W>>((&(), weights.scale(), scale))?;
-        (0..weights.rows().len())
+        (0..weights.count())
             .map(|row| {
-                let sum = evaluator.apply::<TernaryRowProduct>((integers, matrix.row(row)))?;
+                let row = matrix.row(row);
+                let sum = evaluator.apply::<TernaryRowProduct>((integers, row.shared()))?;
                 let sum = evaluator.apply::<FromInteger<P, W>>((&(), &sum))?;
                 evaluator.apply::<Multiply<P, W>>((&(), &sum, &factor))
             })

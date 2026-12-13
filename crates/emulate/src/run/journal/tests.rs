@@ -698,7 +698,7 @@ fn over_rows(matrix: &Held<Vec<Vec<Integer>>>) -> (Library, Journal) {
         let cell = TermCell::new();
         for row in 0..3 {
             let shared = SharedValue::new(&vector, &cell);
-            assert!(staged.apply::<RowDot>((matrix.row(row), shared)).is_ok());
+            assert!(staged.apply::<RowDot>((matrix.row(row).shared(), shared)).is_ok());
         }
         staged.finish_step();
     }

@@ -101,7 +101,8 @@ impl<'a> HeldTable<'a> {
     {
         self.constant::<M>(held);
         let rows = move |row: usize, store: &mut TermStore| {
-            held.value().rows().get(row).map(|row| R::encode(row, store).term())
+            let value = held.value();
+            (row < value.count()).then(|| R::encode(&value.row(row), store).term())
         };
         self.rows.insert(held.name().clone(), Box::new(rows));
     }

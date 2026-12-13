@@ -507,8 +507,8 @@ fn a_vector_passed_to_every_row_and_every_row_are_encoded_once_however_often_app
     let mut staged = Staged::new(&mut library, always(Stage::Compare), Fuel::steps(100_000));
     for _ in 0..2 {
         for (index, row) in rows.iter().enumerate() {
-            let product =
-                staged.apply::<SharedDot>((matrix.row(index), SharedValue::new(&x, &cell)));
+            let product = staged
+                .apply::<SharedDot>((matrix.row(index).shared(), SharedValue::new(&x, &cell)));
             assert_eq!(product, Ok(native::<Dot>((row, &x))));
         }
     }
@@ -523,7 +523,7 @@ fn a_row_of_a_held_matrix_and_an_entry_kept_are_subterms_of_the_whole() {
     let whole = encoded::<Constant<List<List<Signed>>>>(&&matrix, &mut library);
     let size = library.store().len();
     for row in 0..rows.len() {
-        let _ = encoded::<Shared<List<Signed>>>(&matrix.row(row), &mut library);
+        let _ = encoded::<Shared<List<Signed>>>(&matrix.row(row).shared(), &mut library);
     }
     assert_eq!(library.store().len(), size, "the rows were in the matrix's term");
     let kept = Kept::with_entries(HeldName::new("k"), rows);
@@ -553,7 +553,7 @@ impl Component for SharedApply {
             .iter()
             .enumerate()
             .map(|(row, multiplier)| {
-                let sum = evaluator.apply::<SharedDot>((matrix.row(row), x))?;
+                let sum = evaluator.apply::<SharedDot>((matrix.row(row).shared(), x))?;
                 evaluator.apply::<Rescale>((&sum, multiplier))
             })
             .collect()

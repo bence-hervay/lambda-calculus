@@ -1,5 +1,6 @@
 //! The weights of a model in integers, sized at run time.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use lambda_term::option::named_option;
@@ -109,8 +110,12 @@ impl WeightMatrix {
 impl Rows for WeightMatrix {
     type Row = Vec<Integer>;
 
-    fn rows(&self) -> &[Vec<Integer>] {
-        &self.rows
+    fn count(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn row(&self, index: usize) -> Cow<'_, Vec<Integer>> {
+        Cow::Borrowed(&self.rows[index])
     }
 }
 

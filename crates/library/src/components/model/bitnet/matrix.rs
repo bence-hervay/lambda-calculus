@@ -2,6 +2,7 @@
 //! a matrix is never a term held whole, and a row becomes a term only
 //! when a product needs it.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use crate::evaluation::Rows;
@@ -173,8 +174,12 @@ impl<const P: usize, const W: usize> TernaryMatrix<P, W> {
 impl<const P: usize, const W: usize> Rows for TernaryMatrix<P, W> {
     type Row = TernaryRow;
 
-    fn rows(&self) -> &[TernaryRow] {
-        &self.rows
+    fn count(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn row(&self, index: usize) -> Cow<'_, TernaryRow> {
+        Cow::Borrowed(&self.rows[index])
     }
 }
 

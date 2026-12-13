@@ -109,7 +109,7 @@ pub use self::argument::{
 pub use self::component::{Component, ComponentIdentity, Output, Passed};
 pub use self::entering::{Entered, Entering, Passing, Passings};
 pub use self::evaluator::{Evaluator, Native, native};
-pub use self::held::{Held, HeldName, HeldTerm, Kept, Rows};
+pub use self::held::{Held, HeldName, HeldRow, HeldTerm, Kept, Rows};
 pub use self::lifetime::Lifetime;
 pub use self::prepared::{AppliedValue, Preparation, PreparedValue};
 pub use self::shared::{Origin, SharedValue, TermCell};

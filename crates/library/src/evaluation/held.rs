@@ -1,6 +1,7 @@
 //! Large inputs passed by name: constants a run holds, with or without a
 //! term built for them, and lists it keeps adding to.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::OnceLock;
 
@@ -111,15 +112,58 @@ impl<T: Rows> Held<T> {
     /// the row. It is kept entered as long as the constant's
     /// [`lifetime`](Self::lifetime) says.
     ///
+    /// The row is borrowed from the value where it keeps it as a row, and
+    /// made for the occasion where it keeps its rows otherwise
+    /// ([`Rows::row`]); [`HeldRow::shared`] passes it.
+    ///
     /// # Panics
     ///
     /// Panics if the value has no row `row`.
     #[must_use]
-    pub fn row(&self, row: usize) -> SharedValue<'_, T::Row> {
-        let rows = self.value.rows();
-        let cells = self.rows.get_or_init(|| rows.iter().map(|_| TermCell::new()).collect());
-        let origin = Origin::Row { of: &self.name, row };
-        SharedValue::with_origin(&rows[row], &cells[row], origin, Holding::of(self.lifetime))
+    pub fn row(&self, row: usize) -> HeldRow<'_, T::Row> {
+        let count = self.value.count();
+        let cells = self.rows.get_or_init(|| (0..count).map(|_| TermCell::new()).collect());
+        HeldRow {
+            row: self.value.row(row),
+            cell: &cells[row],
+            origin: Origin::Row { of: &self.name, row },
+            holding: Holding::of(self.lifetime),
+        }
+    }
+}
+
+/// A row of a held constant, as [`Held::row`] hands it out: the row,
+/// borrowed from the constant or made for the occasion, with the cell of
+/// its term.
+pub struct HeldRow<'a, R: Clone> {
+    row: Cow<'a, R>,
+    cell: &'a TermCell,
+    origin: Origin<'a>,
+    holding: Holding,
+}
+
+impl<R: Clone> HeldRow<'_, R> {
+    /// The row, passed as a shared value named by the constant and the
+    /// row.
+    #[must_use]
+    pub fn shared(&self) -> SharedValue<'_, R> {
+        SharedValue::with_origin(&self.row, self.cell, self.origin, self.holding)
+    }
+
+    /// The row.
+    #[must_use]
+    pub fn value(&self) -> &R {
+        &self.row
+    }
+}
+
+impl<R: Clone + fmt::Debug> fmt::Debug for HeldRow<'_, R> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HeldRow")
+            .field("row", &self.row)
+            .field("origin", &self.origin)
+            .finish_non_exhaustive()
     }
 }
 
@@ -143,20 +187,34 @@ impl<T: fmt::Debug> fmt::Debug for Held<T> {
 }
 
 /// A value made of rows, each of which a component may be given alone: a
-/// matrix of weights, an embedding.
+/// matrix of weights, an embedding. A row is handed out on demand,
+/// borrowed where the value keeps it as a row and made where the value
+/// keeps its rows otherwise, compactly, so that no value need hold every
+/// row in its native type at once.
 pub trait Rows {
-    /// A row.
-    type Row;
+    /// A row, as a native definition reads it.
+    type Row: Clone;
 
-    /// The rows, in order.
-    fn rows(&self) -> &[Self::Row];
+    /// The number of rows.
+    fn count(&self) -> usize;
+
+    /// Row `index`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no row `index`.
+    fn row(&self, index: usize) -> Cow<'_, Self::Row>;
 }
 
-impl<T> Rows for Vec<Vec<T>> {
+impl<T: Clone> Rows for Vec<Vec<T>> {
     type Row = Vec<T>;
 
-    fn rows(&self) -> &[Vec<T>] {
-        self
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn row(&self, index: usize) -> Cow<'_, Vec<T>> {
+        Cow::Borrowed(&self[index])
     }
 }
 

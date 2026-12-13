@@ -122,10 +122,10 @@ pub use encoding::{DecodeError, DecodeStep, Encoding, Found};
 pub use error::Error;
 pub use evaluation::{
     Application, AppliedBy, AppliedValue, Argument, ArgumentVisitor, Arguments, Built, Component,
-    ComponentIdentity, Constant, Descents, Entered, Entering, Evaluator, Held, HeldName, HeldTerm,
-    Kept, Lifetime, Log, Native, Observer, Output, Owned, Passed, Passing, Passings, Policy,
-    Preparation, PreparedBy, PreparedValue, Shared, SharedValue, Stage, Staged, StagedError,
-    TermCell,
+    ComponentIdentity, Constant, Descents, Entered, Entering, Evaluator, Held, HeldName, HeldRow,
+    HeldTerm, Kept, Lifetime, Log, Native, Observer, Output, Owned, Passed, Passing, Passings,
+    Policy, Preparation, PreparedBy, PreparedValue, Shared, SharedValue, Stage, Staged,
+    StagedError, TermCell,
 };
 pub use library::{
     DefineError, Definition, DefinitionFile, EvaluateError, Library, LinkMeasure, LinkOptions,

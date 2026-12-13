@@ -178,7 +178,7 @@ fn a_matrix_needs_a_row_and_rows_of_one_length() {
     );
     assert_eq!(TernaryMatrixError::NoRows.to_string(), "a ternary matrix has no rows");
     let matrix = TernaryMatrix::new(vec![row(&[1, 0]), row(&[-1, 1])], scale).expect("a matrix");
-    assert_eq!((matrix.columns(), matrix.rows().len(), *matrix.scale()), (2, 2, scale));
+    assert_eq!((matrix.columns(), matrix.count(), *matrix.scale()), (2, 2, scale));
 }
 
 #[test]
@@ -265,9 +265,8 @@ fn linear_by_hand<const P: usize, const W: usize>(
 ) -> Vec<Floating<P, W>> {
     let (scale, integers) = network::quantize::<P, W>(ACTIVATION_BITS, floor, x);
     let factor = *matrix.scale() / scale;
-    matrix
-        .rows()
-        .iter()
+    (0..matrix.count())
+        .map(|row| matrix.row(row))
         .map(|row| {
             let sum: Integer = row
                 .values()
@@ -380,9 +379,8 @@ fn feed_forward_by_hand<const P: usize, const W: usize>(
     let (scale, integers) = network::quantize::<P, W>(ACTIVATION_BITS, floor, &normalised);
     let apply = |matrix: &TernaryMatrix<P, W>| {
         let factor = *matrix.scale() / scale;
-        matrix
-            .rows()
-            .iter()
+        (0..matrix.count())
+            .map(|row| matrix.row(row))
             .map(|row| {
                 let sum: Integer = row
                     .values()

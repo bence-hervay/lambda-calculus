@@ -1,6 +1,7 @@
 //! The forms of the product of a matrix with a vector, the names of their
 //! pieces, and a matrix held in a form.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -319,8 +320,12 @@ impl FormedMatrix {
 impl Rows for FormedMatrix {
     type Row = Vec<Integer>;
 
-    fn rows(&self) -> &[Vec<Integer>] {
-        &self.rows
+    fn count(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn row(&self, index: usize) -> Cow<'_, Vec<Integer>> {
+        Cow::Borrowed(&self.rows[index])
     }
 }
 

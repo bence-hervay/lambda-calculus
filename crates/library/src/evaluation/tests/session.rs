@@ -1,11 +1,13 @@
 //! A staged evaluator reducing in one session: what it enters, what it
 //! holds and for how long, and what each application records of it.
 
+use std::borrow::Cow;
+
 use lambda_reduce::{CompactionPolicy, Fuel, SessionSize};
 
 use super::super::{
     Application, Arguments, Component, Evaluator, Held, HeldName, Kept, Lifetime, Observer, Output,
-    Passed, Passing, Passings, SharedValue, Stage, Staged, StagedError, TermCell, native,
+    Passed, Passing, Passings, Rows, SharedValue, Stage, Staged, StagedError, TermCell, native,
 };
 use super::{Apply, Dot, SharedApply, SharedDot, always, integers};
 use crate::StandardLibrary;
@@ -141,7 +143,8 @@ fn a_row_of_a_held_matrix_and_an_entry_kept_are_held_for_the_session() {
         Applications::default(),
         Fuel::steps(100_000),
     );
-    let product = staged.apply::<SharedDot>((matrix.row(1), kept.entry(0))).expect("a product");
+    let product =
+        staged.apply::<SharedDot>((matrix.row(1).shared(), kept.entry(0))).expect("a product");
     assert_eq!(product, integers(&[39])[0]);
     assert_eq!(staged.roots_held_for_the_step(), 0);
     let applications = staged.into_observer().0;
@@ -202,7 +205,8 @@ fn largest_session(steps: i64, compaction: CompactionPolicy) -> SessionSize {
         let x = integers(&[1_024 + step, -1_024 - 2 * step, 2_048 - step]);
         let cell = TermCell::new();
         for row in 0..3 {
-            let _ = staged.apply::<SharedDot>((matrix.row(row), SharedValue::new(&x, &cell)));
+            let _ =
+                staged.apply::<SharedDot>((matrix.row(row).shared(), SharedValue::new(&x, &cell)));
         }
         staged.finish_step();
         let size = staged.session_size();
@@ -264,7 +268,7 @@ fn run_over_rows(rows: i64, steps: i64, lifetime: Lifetime) -> OverRows {
         let cell = TermCell::new();
         for row in 0..rows as usize {
             let _ = staged
-                .apply::<SharedDot>((matrix.row(row), SharedValue::new(&x, &cell)))
+                .apply::<SharedDot>((matrix.row(row).shared(), SharedValue::new(&x, &cell)))
                 .expect("a dot product");
         }
         staged.finish_step();
@@ -317,6 +321,80 @@ fn a_matrix_entered_for_each_application_holds_stores_that_do_not_grow_with_its_
     assert!(held.library_growth > 4 * held_few.library_growth);
     assert_eq!(many.beta_steps, held.beta_steps);
     assert!(held.rows_passed.iter().all(|&passing| passing == Passing::Root));
+}
+
+/// A matrix that keeps its weights in sixteen bits and makes a row of
+/// integers only when one is asked for.
+#[derive(PartialEq, Debug)]
+struct Compact(Vec<Vec<i16>>);
+
+impl Rows for Compact {
+    type Row = Vec<Integer>;
+
+    fn count(&self) -> usize {
+        self.0.len()
+    }
+
+    fn row(&self, index: usize) -> Cow<'_, Vec<Integer>> {
+        Cow::Owned(self.0[index].iter().map(|&weight| Integer::from(i64::from(weight))).collect())
+    }
+}
+
+/// The sums of two steps of dot products with every row of `matrix`, and
+/// the beta-steps and the row's passing of every application.
+fn sums_over_rows<T: Rows<Row = Vec<Integer>>>(
+    matrix: &Held<T>,
+) -> (Vec<Integer>, Vec<(u64, Passing)>) {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let x = integers(&[2, 7, -1]);
+    let mut staged = Staged::with_observer(
+        &mut library,
+        always(Stage::Reduce),
+        Applications::default(),
+        Fuel::steps(1_000_000),
+    );
+    let mut sums = Vec::new();
+    for _ in 0..2 {
+        let cell = TermCell::new();
+        for row in 0..matrix.value().count() {
+            let row = matrix.row(row);
+            sums.push(
+                staged
+                    .apply::<SharedDot>((row.shared(), SharedValue::new(&x, &cell)))
+                    .expect("a dot product"),
+            );
+        }
+        staged.finish_step();
+    }
+    let applications = staged.into_observer().0;
+    let passed = applications
+        .iter()
+        .map(|done| {
+            let passing = done.passings.and_then(|passings| passings.get(0)).expect("reduced");
+            (done.reduction.expect("reduced").beta_steps, passing)
+        })
+        .collect();
+    (sums, passed)
+}
+
+#[test]
+fn a_row_made_on_demand_is_passed_as_one_kept_as_a_row() {
+    // A row the matrix makes when asked for is the row of integers a
+    // matrix that keeps it would lend, and is entered and held as that
+    // one is, the same beta-steps and the same passings.
+    let weights = vec![vec![3, -4, 5], vec![-32_768, 0, 32_767]];
+    let lent: Vec<Vec<Integer>> = weights
+        .iter()
+        .map(|row| row.iter().map(|&weight| Integer::from(i64::from(weight))).collect())
+        .collect();
+    let compact = Held::new(HeldName::new("m"), Compact(weights));
+    let lent = Held::new(HeldName::new("m"), lent);
+    assert_eq!(compact.row(1).value(), lent.row(1).value());
+    assert_eq!(format!("{:?}", compact.row(0).value()), "[3, -4, 5]");
+    let made = sums_over_rows(&compact);
+    assert_eq!(made, sums_over_rows(&lent));
+    assert_eq!(made.0, integers(&[-27, -98_303, -27, -98_303]));
+    assert!(made.1.iter().all(|&(_, passing)| passing == Passing::Root));
 }
 
 #[test]

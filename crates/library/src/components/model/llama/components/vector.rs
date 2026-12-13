@@ -33,7 +33,7 @@ impl Component for Apply {
             .iter()
             .enumerate()
             .map(|(row, multiplier)| {
-                let sum = evaluator.apply::<Dot>((matrix.row(row), x))?;
+                let sum = evaluator.apply::<Dot>((matrix.row(row).shared(), x))?;
                 evaluator.apply::<Rescale>((&sum, multiplier))
             })
             .collect()

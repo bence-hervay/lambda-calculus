@@ -123,7 +123,8 @@ fn rows_over_steps(lifetime: Lifetime) -> (Vec<(u64, Passing)>, usize) {
     assert_eq!(staged.apply::<Add>((&y, &y)), Ok(Integer::from(4)));
     for _ in 0..3 {
         for (row, made) in made.iter().enumerate() {
-            let first = AppliedValue::new("test_first", matrix.row(row), made);
+            let held_row = matrix.row(row);
+            let first = AppliedValue::new("test_first", held_row.shared(), made);
             let expected = &matrix.value()[row][0] + &y;
             assert_eq!(staged.apply::<AddFirst>((first, &y)), Ok(expected));
         }
