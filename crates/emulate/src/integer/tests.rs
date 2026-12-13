@@ -5,7 +5,7 @@
 use lambda_library::Integer;
 
 use super::*;
-use crate::model::{FloatMatrix, TokenId};
+use crate::model::{Classifier, FloatMatrix, FloatModel, TokenId};
 use crate::sampling::SplitMix64;
 use crate::testing::random_model;
 
@@ -299,4 +299,75 @@ fn the_librarys_llama_computes_what_the_integer_pass_computes() {
             assert_eq!(theirs.step(token).expect("fits"), expected, "{options:?} at {token}");
         }
     }
+}
+
+/// The largest distance between the float pass's scores and the integer
+/// pass's, read at `fraction`, over a few tokens.
+fn largest_score_gap(model: &FloatModel, options: QuantiseOptions) -> (f64, u32) {
+    let integer = IntegerModel::quantise(model, options).expect("fits");
+    let mut float_forward = crate::FloatForward::new(model);
+    let mut integer_forward = IntegerForward::new(&integer);
+    let unit = 2_f64.powi(options.logits.0 as i32);
+    let mut largest = 0.0_f64;
+    for token in [1, 5, 19, 0, 7, 3].map(TokenId::new) {
+        let expected = float_forward.step(token).expect("in range").to_vec();
+        let found = integer_forward.step(token).expect("in range");
+        for (e, &f) in expected.iter().zip(found) {
+            largest = largest.max((f64::from(*e) - f as f64 / unit).abs());
+        }
+    }
+    (largest, integer_forward.magnitudes().bits(Quantity::Root))
+}
+
+#[test]
+fn a_stream_near_two_to_the_fifteen_needs_a_reciprocal_more_than_twenty_bits_finer() {
+    // As in SmolLM2, one dimension of the stream far larger than the rest:
+    // every token starts with 30,000 there, near 2^15, and its own
+    // classifier.
+    let small = random_model(7);
+    let mut weights = small.weights().clone();
+    weights.classifier = Classifier::Separate(weights.embedding.clone());
+    let width = small.shape().width();
+    let entries: Vec<f32> = weights
+        .embedding
+        .entries()
+        .iter()
+        .enumerate()
+        .map(|(index, &entry)| if index % width == 0 { 30_000.0 } else { entry })
+        .collect();
+    weights.embedding = FloatMatrix::new(small.shape().vocabulary(), width, entries).expect("fits");
+    let model = FloatModel::new(*small.shape(), small.constants(), weights).expect("fits");
+    let widths = |reciprocal_past_residual: u32| QuantiseOptions {
+        weight_bits: 16,
+        classifier_bits: 16,
+        residual: Fraction(18),
+        normalised: Fraction(18),
+        norm_reciprocal_bits: 18 + reciprocal_past_residual,
+        query: Fraction(16),
+        key: Fraction(16),
+        value: Fraction(16),
+        exponent: Fraction(8),
+        power: Fraction(20),
+        attended: Fraction(16),
+        gate: Fraction(16),
+        up: Fraction(16),
+        hidden: Fraction(16),
+        logits: Fraction(16),
+        ..QuantiseOptions::DEFAULT
+    };
+    // The root reaches the residual's fraction and fifteen bits more, so a
+    // reciprocal twenty bits finer than the residual keeps five bits of
+    // it, and thirty-two keep seventeen.
+    let (coarse, root) = largest_score_gap(&model, widths(20));
+    let (fine, _) = largest_score_gap(&model, widths(32));
+    assert_eq!(root, 18 + 15);
+    assert!(coarse > 20.0 * fine, "{coarse} against {fine}");
+    // Without the one large dimension the twelve bits more change nothing.
+    let (small_coarse, small_root) = largest_score_gap(&small, widths(20));
+    let (small_fine, _) = largest_score_gap(&small, widths(32));
+    assert!(small_root <= 18 + 4);
+    assert!(
+        (small_coarse - small_fine).abs() < 0.1 * small_fine,
+        "{small_coarse} against {small_fine}"
+    );
 }
