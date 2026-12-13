@@ -454,16 +454,29 @@ impl Machine {
     #[inline]
     pub(super) fn collect_if_due(&mut self, next: CodeId, environment: &mut Environment) {
         if self.heap.objects() >= self.collection_threshold {
-            self.collect(next, environment);
+            self.collect(Some((next, environment)));
         }
     }
 
+    /// Collects garbage while nothing runs: what the machine keeps is what
+    /// a session holds and the program-wide thunks that the code of that
+    /// can start.
+    pub(super) fn collect_between_runs(&mut self) {
+        debug_assert!(self.stack.is_empty(), "nothing runs between runs");
+        self.collect(None);
+    }
+
+    /// Collects garbage. `registers`, if there are any, are the code the
+    /// caller is about to run and the environment it will run in.
     #[cold]
     #[inline(never)]
-    fn collect(&mut self, next: CodeId, environment: &mut Environment) {
+    fn collect(&mut self, registers: Option<(CodeId, &mut Environment)>) {
         self.metrics.peak_heap_objects = self.metrics.peak_heap_objects.max(self.heap.objects());
         let mut collection = self.heap.collect(&self.code, &mut self.free_variables);
-        collection.environment(environment, next);
+        let next = registers.map(|(next, environment)| {
+            collection.environment(environment, next);
+            next
+        });
         // A thunk whose update is on the stack is being evaluated, and still
         // holds the code and environment it was delayed with. The
         // collection is told so here, as the stack is passed before anything
@@ -489,7 +502,9 @@ impl Machine {
             &mut self.created_globals,
             &mut self.tracing,
         );
-        tracer.follow(next, &mut collection);
+        if let Some(next) = next {
+            tracer.follow(next, &mut collection);
+        }
         collection.trace(|code, collection| tracer.follow(code, collection));
         tracer.keep_constants(&mut collection);
         let live = collection.finish(|code, collection| tracer.follow(code, collection)).objects;

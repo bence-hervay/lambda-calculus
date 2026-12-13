@@ -1,10 +1,11 @@
 //! A session against the chain of bindings it stands for, reduced as one
 //! term: the same normal forms, and the same beta-steps but the one each
-//! binding takes, whatever order the roots are normalised in.
+//! binding takes, whatever order the roots are normalised in, and whether
+//! the session compacts never or at every run.
 
 use lambda_reduce::{
-    CollectionPolicy, Fuel, MachineMetrics, MachineOptions, ReadBackLimit, RootId, Session,
-    SessionError, normalize_with,
+    CollectionPolicy, CompactionPolicy, Fuel, MachineMetrics, MachineOptions, ReadBackLimit,
+    RootId, Session, SessionError, SessionOptions, normalize_with,
 };
 use lambda_syntax::named;
 use lambda_term::{Index, Node, TermId, TermStore};
@@ -24,15 +25,18 @@ fn church(number: u32) -> String {
     format!("(λf x. {}x{})", "f (".repeat(number as usize), ")".repeat(number as usize))
 }
 
-/// Every combination of sharing and collecting.
-fn every_option() -> [MachineOptions; 4] {
-    let (relaxed, stress) = (CollectionPolicy::DEFAULT, CollectionPolicy::STRESS);
-    [
-        MachineOptions { share_closed_subterms: true, collection: relaxed },
-        MachineOptions { share_closed_subterms: false, collection: relaxed },
-        MachineOptions { share_closed_subterms: true, collection: stress },
-        MachineOptions { share_closed_subterms: false, collection: stress },
-    ]
+/// Every combination of sharing, collecting and compacting.
+fn every_option() -> Vec<SessionOptions> {
+    let mut options = Vec::new();
+    for compaction in [CompactionPolicy::NEVER, CompactionPolicy::STRESS] {
+        for collection in [CollectionPolicy::DEFAULT, CollectionPolicy::STRESS] {
+            for share_closed_subterms in [true, false] {
+                let machine = MachineOptions { share_closed_subterms, collection };
+                options.push(SessionOptions { machine, compaction });
+            }
+        }
+    }
+    options
 }
 
 fn parse(store: &mut TermStore, source: &str) -> TermId {
@@ -78,7 +82,7 @@ fn chain_term(store: &mut TermStore, chain: &[Definition], order: &[usize]) -> T
 fn build(
     store: &mut TermStore,
     chain: &[Definition],
-    options: MachineOptions,
+    options: SessionOptions,
 ) -> (Session, Vec<RootId>) {
     let mut session = Session::new(options);
     let mut roots: Vec<RootId> = Vec::new();
@@ -104,7 +108,7 @@ fn by_session(
     store: &mut TermStore,
     chain: &[Definition],
     order: &[usize],
-    options: MachineOptions,
+    options: SessionOptions,
 ) -> (Vec<TermId>, Vec<u64>, MachineMetrics) {
     let (mut session, roots) = build(store, chain, options);
     let mut normal_forms = Vec::new();
@@ -115,6 +119,9 @@ fn by_session(
         assert!(reduction.is_finished());
         beta_steps.push(reduction.metrics.beta_steps);
         normal_forms.push(session.read(roots[position], store).unwrap().expect("normalised"));
+    }
+    if options.compaction == CompactionPolicy::STRESS {
+        assert_eq!(session.compaction_metrics().compactions, order.len() as u64);
     }
     (normal_forms, beta_steps, *session.metrics())
 }
@@ -150,7 +157,7 @@ fn check(chain: &[Definition], order: &[usize]) -> Vec<u64> {
     for options in every_option() {
         let mut store = TermStore::new();
         let (normal_forms, beta_steps, metrics) = by_session(&mut store, chain, order, options);
-        let (expected, chain_steps) = as_one_term(&mut store, chain, order, options);
+        let (expected, chain_steps) = as_one_term(&mut store, chain, order, options.machine);
         assert_eq!(normal_forms, expected, "{options:?}");
         assert_eq!(metrics.beta_steps, beta_steps.iter().sum::<u64>());
         // The chain takes one beta-step more a binding.
@@ -291,8 +298,14 @@ fn permutations(items: &[usize]) -> Vec<Vec<usize>> {
 
 #[test]
 fn a_list_grown_a_root_at_a_time_keeps_its_older_roots_when_the_newer_are_released() {
-    let options =
-        MachineOptions { share_closed_subterms: true, collection: CollectionPolicy::STRESS };
+    for compaction in [CompactionPolicy::NEVER, CompactionPolicy::STRESS] {
+        let machine =
+            MachineOptions { share_closed_subterms: true, collection: CollectionPolicy::STRESS };
+        grow_and_truncate_a_list(SessionOptions { machine, compaction });
+    }
+}
+
+fn grow_and_truncate_a_list(options: SessionOptions) {
     let mut store = TermStore::new();
     let mut session = Session::new(options);
     let enter = |session: &mut Session, store: &mut TermStore, source: &str| {
@@ -402,7 +415,7 @@ fn releasing_what_a_step_made_keeps_what_the_constants_prepared() {
         // between the steps; what each step made does not.
         assert!(costs[0].beta_steps > 100 + costs[1].beta_steps, "{costs:?}");
         assert!(costs[1..].iter().all(|cost| cost.beta_steps == costs[1].beta_steps));
-        if options.collection == CollectionPolicy::STRESS {
+        if options.machine.collection == CollectionPolicy::STRESS {
             assert!(costs.iter().all(|cost| cost.collections > 0));
             assert_eq!(costs[2].peak_survivors, costs[3].peak_survivors, "{options:?} {costs:?}");
         }

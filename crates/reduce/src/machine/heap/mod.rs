@@ -31,7 +31,7 @@ pub(crate) use self::collect::Collection;
 use self::collect::CopiedCell;
 use self::list::{Cell, ListId};
 pub(crate) use self::list::{Environment, Spine};
-use self::thunk::{Contents, NormalForm, Thunk};
+use self::thunk::{Contents, NormalForm, Thunk, Walked};
 pub(crate) use self::thunk::{TAG_BITS, ThunkId, ThunkState, Value};
 
 /// The heap of a machine.
@@ -256,6 +256,67 @@ impl Heap {
         self.cells.truncate(mark.cells);
         // A later thunk at the same position must not inherit a normal form.
         self.normal_forms.truncate(mark.thunks);
+    }
+
+    /// The number of thunk positions, the two that every heap has
+    /// included: a bound on every thunk's position.
+    pub(crate) fn thunk_positions(&self) -> usize {
+        self.thunks.len()
+    }
+
+    /// Walks from `thunk` one step: calls `visit` with every thunk it
+    /// refers to, through its environment, its spine or as an indirection,
+    /// and returns its code, if it has some. A list cell is passed once in
+    /// a walk: `cells_seen` marks the cells passed, and a list is followed
+    /// only up to the first cell passed before, whose tail has been
+    /// visited already.
+    pub(crate) fn walk(
+        &self,
+        thunk: ThunkId,
+        cells_seen: &mut Vec<bool>,
+        mut visit: impl FnMut(ThunkId),
+    ) -> Option<CodeId> {
+        if cells_seen.len() < self.cells.len() {
+            cells_seen.resize(self.cells.len(), false);
+        }
+        let (code, list) = match self.thunks[thunk.position()].walked() {
+            Walked::Code { code, list } => (Some(code), list),
+            Walked::List(list) => (None, list),
+            Walked::Thunk(target) => {
+                visit(target);
+                return None;
+            }
+            Walked::Nothing => return None,
+        };
+        let mut position = list.position();
+        loop {
+            let cell = self.cells[position];
+            let Some(bound) = ThunkId::from_raw(cell.thunk) else { break };
+            if std::mem::replace(&mut cells_seen[position], true) {
+                break;
+            }
+            visit(bound);
+            position = cell.next as usize;
+        }
+        code
+    }
+
+    /// Renumbers the code of every thunk and the normal forms beside them,
+    /// for a program and a store that have been compacted: every thunk
+    /// must refer to code that `code` renumbers.
+    pub(crate) fn renumber(
+        &mut self,
+        mut code: impl FnMut(CodeId) -> CodeId,
+        mut term: impl FnMut(TermId) -> TermId,
+    ) {
+        for thunk in &mut self.thunks {
+            thunk.renumber_code(&mut code);
+        }
+        for position in 1..self.thunks.len() {
+            if let Some((depth, normal_form)) = self.normal_forms.get(position).get() {
+                self.normal_forms.set(position, NormalForm::new(depth, term(normal_form)));
+            }
+        }
     }
 
     fn prepend(&mut self, list: ListId, thunk: ThunkId) -> ListId {

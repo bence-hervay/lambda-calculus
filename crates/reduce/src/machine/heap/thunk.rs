@@ -20,7 +20,7 @@ impl ThunkId {
         Self(raw.expect("heap holds between 1 and 2^32 - 1 thunks"))
     }
 
-    pub(super) const fn position(self) -> usize {
+    pub(crate) const fn position(self) -> usize {
         self.0.get() as usize
     }
 
@@ -62,6 +62,19 @@ pub(super) enum Contents {
     State(ThunkState),
     /// Whatever the other thunk holds.
     Indirection(ThunkId),
+}
+
+/// What a walk over the heap follows from a thunk.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Walked {
+    /// Code, and the environment it runs in or would have run in.
+    Code { code: CodeId, list: ListId },
+    /// The list of a neutral value's arguments.
+    List(ListId),
+    /// The thunk an indirection defers to.
+    Thunk(ThunkId),
+    /// Nothing: the thunk is being evaluated, is the hole or fills a slot.
+    Nothing,
 }
 
 /// What a collection follows from a thunk it has copied.
@@ -239,6 +252,32 @@ impl Thunk {
     /// Points the thunk's list reference at the list's new place.
     pub(super) fn set_list(&mut self, list: ListId) {
         self.link = list.to_raw();
+    }
+
+    /// What a walk over the heap follows from this thunk, whatever it is.
+    pub(super) fn walked(self) -> Walked {
+        let tag = self.tagged & TAG_MASK;
+        let list = ListId::from_raw(self.link);
+        if tag == TAG_DELAYED || tag == TAG_CLOSURE {
+            Walked::Code { code: CodeId::from_raw(self.tagged >> TAG_BITS), list }
+        } else if tag == TAG_NEUTRAL {
+            Walked::List(list)
+        } else if let Some(target) = self.indirection() {
+            Walked::Thunk(target)
+        } else {
+            Walked::Nothing
+        }
+    }
+
+    /// Points a delayed thunk or a closure at code that stands where its
+    /// code stood, in a program that has been compacted; any other thunk
+    /// refers to no code and is left as it is.
+    pub(super) fn renumber_code(&mut self, renumber: impl FnOnce(CodeId) -> CodeId) {
+        let tag = self.tagged & TAG_MASK;
+        if tag == TAG_DELAYED || tag == TAG_CLOSURE {
+            let code = renumber(CodeId::from_raw(self.tagged >> TAG_BITS));
+            self.tagged = (code.to_raw() << TAG_BITS) | tag;
+        }
     }
 
     /// Where the collector moved this thunk, if it already has.

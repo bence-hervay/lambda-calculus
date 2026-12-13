@@ -1,5 +1,6 @@
 //! Programs: terms translated into the machine's instructions.
 
+mod compact;
 mod compile;
 mod free_variables;
 mod instruction;
@@ -7,6 +8,7 @@ pub(crate) mod reach;
 
 use lambda_term::TermId;
 
+pub(crate) use self::compact::Liveness;
 #[cfg(test)]
 pub(crate) use self::compile::compile;
 pub(crate) use self::compile::{Compiler, Program};

@@ -193,6 +193,49 @@ impl Compiler {
         }
     }
 
+    /// Takes `code` as the program, compacted from the one the compiler
+    /// held into `store`: the table is made again from its instructions,
+    /// with what compiling each subterm would give.
+    ///
+    /// Costs a pass over the program; the memory of the table before is
+    /// given back.
+    pub(crate) fn rebuild(&mut self, code: &Code, store: &TermStore, share_closed_subterms: bool) {
+        let mut constant_of = vec![None; code.len()];
+        for position in 0..code.global_count() {
+            let global = GlobalId::new(position);
+            if let Instruction::ClosedAbstraction { .. } =
+                code.instruction(code.global_body(global))
+            {
+                constant_of[code.global_body(global).position()] = Some(global);
+            }
+        }
+        let mut compiled = FoldMemo::default();
+        compiled.reserve(code.len());
+        for (position, &constant) in constant_of.iter().enumerate() {
+            let at = CodeId::new(position);
+            let global = match code.instruction(at) {
+                Instruction::Global(global) => Some(global),
+                Instruction::ClosedAbstraction { .. } => {
+                    debug_assert!(constant.is_some(), "a closed abstraction keeps its global");
+                    constant
+                }
+                Instruction::Variable(_)
+                | Instruction::Abstraction { .. }
+                | Instruction::Apply { .. }
+                | Instruction::ApplyVariable { .. }
+                | Instruction::ApplyGlobal { .. }
+                | Instruction::ApplyAbstraction { .. } => None,
+            };
+            // A shared computation has two instructions of one subterm, and
+            // the one through its global, which comes second, is what the
+            // subterm compiles to.
+            compiled.insert(code.source(at), Compiled { code: at, global });
+        }
+        self.compiled = compiled;
+        self.program_of = Some((store.identity(), share_closed_subterms));
+        self.added = Vec::new();
+    }
+
     /// The number of subterms whose code the table holds.
     #[cfg(test)]
     pub(crate) fn remembered(&self) -> usize {

@@ -110,7 +110,9 @@ pub use self::node_limit::{DEFAULT_NODE_LIMIT, TooManyNodes};
 pub use self::options::{CollectionPolicy, MachineOptions};
 pub use self::read_back_limit::ReadBackLimit;
 use self::reindex::Reindexer;
-pub use self::session::{RootId, Session, SessionError};
+pub use self::session::{
+    CompactionMetrics, CompactionPolicy, RootId, Session, SessionError, SessionOptions, SessionSize,
+};
 use crate::error::Error;
 use crate::fuel::Fuel;
 use crate::reduction::{Outcome, Reducer, Reduction};

@@ -4,7 +4,7 @@
 use super::*;
 use crate::machine::MachineError;
 use crate::machine::capacity::Capacity;
-use crate::machine::session::{RootId, Session, SessionError};
+use crate::machine::session::{CompactionPolicy, RootId, Session, SessionError, SessionOptions};
 
 /// Normalises `root` to the end, and returns its normal form and the
 /// call's metrics.
@@ -153,7 +153,7 @@ fn a_term_too_large_for_the_program_changes_nothing() {
     let large = parse(&mut store, &church(30));
     let capacity = Capacity { levels: Capacity::REPRESENTABLE.levels, instructions: 12 };
     let options = MachineOptions::DEFAULT;
-    let mut session = Session::with_capacity(options, capacity);
+    let mut session = Session::with_capacity(options.into(), capacity);
     let root = session.enter(&store, small).unwrap();
     let length = session.machine.code.len();
     assert!(matches!(
@@ -235,7 +235,7 @@ fn a_run_past_the_binders_the_machine_numbers_fails_every_run_after_it() {
     let shallow = parse(&mut store, &format!("{} {}", church(2), church(2)));
     let deep = parse(&mut store, "(λa. a) (λa b c d e. a)");
     let capacity = Capacity { levels: 3, instructions: Capacity::REPRESENTABLE.instructions };
-    let mut session = Session::with_capacity(MachineOptions::DEFAULT, capacity);
+    let mut session = Session::with_capacity(MachineOptions::DEFAULT.into(), capacity);
     let shallow = session.enter(&store, shallow).unwrap();
     let deep = session.enter(&store, deep).unwrap();
     finish(&mut session, shallow);
@@ -343,4 +343,141 @@ fn a_run_abandoned_anywhere_leaves_its_root_to_be_normalised_again() {
         }
         assert!(steps > 3, "{options:?}: {steps}");
     }
+}
+
+/// A session that compacts at every run, or never.
+fn compacting(compaction: CompactionPolicy) -> Session {
+    let machine =
+        MachineOptions { share_closed_subterms: true, collection: CollectionPolicy::STRESS };
+    Session::new(SessionOptions { machine, compaction })
+}
+
+#[test]
+fn a_compaction_gives_back_what_no_root_reaches() {
+    let mut store = TermStore::new();
+    let large = parse(&mut store, &format!("{} (λx. x)", church(300)));
+    let small = parse(&mut store, &format!("{} {}", church(2), church(2)));
+    for (policy, given_back) in [(CompactionPolicy::NEVER, false), (CompactionPolicy::STRESS, true)]
+    {
+        let mut session = compacting(policy);
+        let large = session.enter(&store, large).unwrap();
+        finish(&mut session, large);
+        let held = session.size();
+        assert!(held.nodes > 300 && held.instructions > 300, "{held:?}");
+        session.release(large).unwrap();
+        let small = session.enter(&store, small).unwrap();
+        finish(&mut session, small);
+        let size = session.size();
+        assert_eq!(size.nodes < 30 && size.instructions < 30, given_back, "{policy:?}: {size:?}");
+        assert_eq!(session.read(small, &mut store).unwrap(), Some(parse(&mut store, &church(4))));
+        let metrics = session.compaction_metrics();
+        assert_eq!(metrics.compactions, if given_back { 2 } else { 0 });
+        if given_back {
+            assert!(
+                metrics.nodes_dropped > 300 && metrics.instructions_dropped > 300,
+                "{metrics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_root_made_before_a_compaction_means_the_same_after_it() {
+    let mut store = TermStore::new();
+    let sum = parse(&mut store, "(λm n f x. m f (n f x))");
+    let [three, four] = [3, 4].map(|number| parse(&mut store, &church(number)));
+    let mut results = Vec::new();
+    for policy in [CompactionPolicy::NEVER, CompactionPolicy::STRESS] {
+        let mut session = compacting(policy);
+        let [sum, three, four] =
+            [sum, three, four].map(|term| session.enter(&store, term).unwrap());
+        let seven = session.apply(sum, &[three, four]).unwrap();
+        let fourteen = session.apply(sum, &[seven, seven]).unwrap();
+        let (_, first) = finish(&mut session, seven);
+        // Applied after the compaction that the run of `seven` started
+        // with, and normalised after another.
+        let eleven = session.apply(sum, &[seven, four]).unwrap();
+        let (_, second) = finish(&mut session, fourteen);
+        let (_, third) = finish(&mut session, eleven);
+        let read = [seven, fourteen, eleven].map(|root| session.read(root, &mut store).unwrap());
+        assert_eq!(read, [7, 14, 11].map(|number| Some(parse(&mut store, &church(number)))));
+        results.push([first.beta_steps, second.beta_steps, third.beta_steps]);
+    }
+    assert_eq!(results[0], results[1]);
+}
+
+#[test]
+fn a_released_entry_is_taken_by_the_next_root_and_the_old_handle_stays_released() {
+    let mut store = TermStore::new();
+    let [two, three] = [2, 3].map(|number| parse(&mut store, &church(number)));
+    let mut session = compacting(CompactionPolicy::STRESS);
+    let first = session.enter(&store, two).unwrap();
+    session.release(first).unwrap();
+    let second = session.enter(&store, three).unwrap();
+    assert_eq!(session.size().root_entries, 1);
+    assert_eq!((first.number(), second.number()), (0, 1));
+    assert_eq!(
+        session.normalize(first, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).map(|_| ()),
+        Err(SessionError::Released { root: first })
+    );
+    assert_eq!(session.release(first), Err(SessionError::Released { root: first }));
+    finish(&mut session, second);
+    assert_eq!(session.read(second, &mut store).unwrap(), Some(three));
+}
+
+#[test]
+fn a_term_entered_after_a_compaction_takes_the_code_live_roots_have() {
+    let mut store = TermStore::new();
+    let large = parse(&mut store, &format!("(λy. y) {}", church(200)));
+    let around = parse(&mut store, &format!("(λz. z) ((λy. y) {})", church(200)));
+    let mut session = compacting(CompactionPolicy::STRESS);
+    let large = session.enter(&store, large).unwrap();
+    let one = parse(&mut store, &church(1));
+    let other = session.enter(&store, one).unwrap();
+    finish(&mut session, other);
+    assert_eq!(session.compaction_metrics().compactions, 1);
+    let before = session.size().instructions;
+    let around = session.enter(&store, around).unwrap();
+    // The code of `large`, which a root still holds, is not compiled again.
+    assert!(session.size().instructions <= before + 4, "{before} then {:?}", session.size());
+    finish(&mut session, around);
+    finish(&mut session, large);
+    let numeral = parse(&mut store, &church(200));
+    assert_eq!(session.read(around, &mut store).unwrap(), Some(numeral));
+    assert_eq!(session.read(large, &mut store).unwrap(), Some(numeral));
+}
+
+#[test]
+fn a_constant_keeps_its_normal_form_through_a_compaction_while_a_root_reaches_it() {
+    let mut store = TermStore::new();
+    // A constant whose normal form takes a beta-step to find, held by the
+    // first root and read back again by the second.
+    let constant = "(λx. (λy. y) x)";
+    let holder = parse(&mut store, &format!("(λk z. z k) {constant}"));
+    let reader = parse(&mut store, &format!("(λw. w {constant})"));
+    let between = parse(&mut store, &church(1));
+    let mut steps = Vec::new();
+    for release in [false, true] {
+        for policy in [CompactionPolicy::NEVER, CompactionPolicy::STRESS] {
+            let mut session = compacting(policy);
+            let holder = session.enter(&store, holder).unwrap();
+            finish(&mut session, holder);
+            if release {
+                session.release(holder).unwrap();
+            }
+            // A run between, which starts with a compaction under the
+            // second policy.
+            let between = session.enter(&store, between).unwrap();
+            finish(&mut session, between);
+            let reader = session.enter(&store, reader).unwrap();
+            let (_, call) = finish(&mut session, reader);
+            steps.push(call.beta_steps);
+        }
+    }
+    // Held, the constant keeps the normal form found for it, compacted or
+    // not; released, a compaction before anything live mentions it again
+    // gives it up with the root that held it, and reading it back takes
+    // its beta-step again. Without compaction, a constant keeps its normal
+    // form for as long as the session lives.
+    assert_eq!(steps, [0, 0, 0, 1]);
 }

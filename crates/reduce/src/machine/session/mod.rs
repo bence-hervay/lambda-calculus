@@ -1,16 +1,20 @@
 //! A machine that holds terms between its runs: the [`Session`].
 
 mod abandon;
+mod compaction;
+mod options;
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lambda_term::{Depth, Importer, Index, TermId, TermStore};
 
+pub use self::compaction::CompactionMetrics;
+pub use self::options::{CompactionPolicy, SessionOptions};
 use super::capacity::Capacity;
 use super::code::{CodeId, Instruction};
 use super::heap::{Environment, ThunkId, ThunkState, Value};
-use super::{Machine, MachineError, MachineMetrics, MachineOptions, ReadBackLimit};
+use super::{Machine, MachineError, MachineMetrics, ReadBackLimit};
 use crate::fuel::Fuel;
 use crate::reduction::{Outcome, Reduction};
 
@@ -28,11 +32,16 @@ impl SessionIdentity {
 
 /// A term a [`Session`] holds: one entered, or an application of others.
 ///
-/// A root knows its session, which is the only one that takes it.
+/// A root knows its session, which is the only one that takes it, and
+/// keeps its meaning while the session compacts.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct RootId {
     session: SessionIdentity,
+    /// The root's position in the chain.
     number: u32,
+    /// Its entry in the table of roots, which a root made after it was
+    /// released may take.
+    entry: u32,
 }
 
 impl RootId {
@@ -156,15 +165,31 @@ impl From<MachineError> for SessionError {
 /// own. A journal whose chain is to be the run's program records which of
 /// the two each binding was.
 ///
-/// # What grows
+/// # Memory
 ///
-/// What grows for as long as the session lives, since nothing compacts it
-/// yet: its store, by every term entered and every normal form read back;
-/// its program, by the code of every distinct subterm entered; and its
-/// table of roots, by one entry a root, released or not, which every
-/// collection looks at. The heap does not grow with released roots: what
-/// only they held is reclaimed by the next collection, which costs nothing
-/// for what it does not keep.
+/// The heap holds what the roots not released reach, and the collector
+/// reclaims the rest during a run as it does for a machine of one term.
+/// The store grows by every term entered and every normal form read back,
+/// and the program by the code of every distinct subterm entered; a
+/// [compaction](CompactionPolicy), when a run starts, makes both again from
+/// what the roots still reach and gives back the rest. The table of roots
+/// has an entry for each root not released, and a root made later takes
+/// the entry of one released. So a long run of entering, applying,
+/// normalising and releasing that holds a bounded set of roots keeps the
+/// store, the program and the table within a bound, which the session's
+/// tests pin; a root keeps its [`RootId`] through every compaction, but a
+/// handle into the session's [store](Self::store) holds only until the
+/// next run starts.
+///
+/// A compaction keeps what a root reaches and every global that the code
+/// it keeps mentions. The normal form of a closed abstraction that only a
+/// released root held is given up, where a session that does not compact
+/// keeps it for as long as it lives, and a term entered later that
+/// mentions the abstraction finds it again, at the beta-steps that takes:
+/// so after a release a compaction can change the beta-steps of a term
+/// entered later, never its normal form. With no root released, the
+/// session's tests find the beta-steps of the chain with a compaction at
+/// every run.
 ///
 /// # Pausing
 ///
@@ -195,26 +220,52 @@ pub struct Session {
     failed: Option<MachineError>,
     /// What all the session's runs have cost.
     metrics: MachineMetrics,
+    /// How the session runs and when it compacts.
+    options: SessionOptions,
+    /// The size of the store that starts the next compaction.
+    compaction_threshold: usize,
+    /// What the compactions have cost.
+    compaction_metrics: CompactionMetrics,
+    /// The number of the root that each entry of the table of roots holds,
+    /// or held last; the thunks are the machine's.
+    numbers: Vec<u32>,
+    /// The entries of the table of roots that hold no root.
+    free_entries: Vec<u32>,
+    /// The number of the next root.
+    next_number: u32,
 }
 
 impl Default for Session {
     fn default() -> Self {
-        Self::new(MachineOptions::DEFAULT)
+        Self::new(SessionOptions::DEFAULT)
     }
 }
 
+/// How much a [`Session`] holds, in the units its memory grows by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SessionSize {
+    /// The nodes of the session's store.
+    pub nodes: usize,
+    /// The instructions of its program.
+    pub instructions: usize,
+    /// The entries of its table of roots.
+    pub root_entries: usize,
+    /// The objects on its machine's heap, garbage included.
+    pub heap_objects: usize,
+}
+
 impl Session {
-    /// A session with nothing in it, whose machine shares closed subterms
-    /// and collects garbage as `options` say, for every run.
+    /// A session with nothing in it, which runs and compacts as `options`
+    /// say: a machine's options alone compact by the default policy.
     #[must_use]
-    pub fn new(options: MachineOptions) -> Self {
-        Self::with_capacity(options, Capacity::REPRESENTABLE)
+    pub fn new(options: impl Into<SessionOptions>) -> Self {
+        Self::with_capacity(options.into(), Capacity::REPRESENTABLE)
     }
 
     /// [`new`](Self::new), for a machine that has room for `capacity` only.
-    pub(crate) fn with_capacity(options: MachineOptions, capacity: Capacity) -> Self {
+    pub(crate) fn with_capacity(options: SessionOptions, capacity: Capacity) -> Self {
         let store = TermStore::new();
-        let machine = Machine::blank(&store, options, capacity);
+        let machine = Machine::blank(&store, options.machine, capacity);
         let mut session = Self {
             identity: SessionIdentity::fresh(),
             store,
@@ -225,6 +276,12 @@ impl Session {
             running: None,
             failed: None,
             metrics: MachineMetrics::default(),
+            options,
+            compaction_threshold: options.compaction.next_threshold(0),
+            compaction_metrics: CompactionMetrics::default(),
+            numbers: Vec::new(),
+            free_entries: Vec::new(),
+            next_number: 0,
         };
         // Compiled first, so that dropping a run can always use it.
         session.application(1).expect("a program has room for an application");
@@ -239,10 +296,28 @@ impl Session {
     }
 
     /// The session's store: the terms entered, and the normal forms of the
-    /// roots normalised.
+    /// roots normalised. A compaction, when a run starts, puts another store
+    /// in its place, of another [identity](TermStore::identity).
     #[must_use]
     pub fn store(&self) -> &TermStore {
         &self.store
+    }
+
+    /// How much the session holds now.
+    #[must_use]
+    pub fn size(&self) -> SessionSize {
+        SessionSize {
+            nodes: self.store.len(),
+            instructions: self.machine.code.len(),
+            root_entries: self.machine.roots.len(),
+            heap_objects: self.machine.heap.objects(),
+        }
+    }
+
+    /// What the session's compactions have cost.
+    #[must_use]
+    pub fn compaction_metrics(&self) -> &CompactionMetrics {
+        &self.compaction_metrics
     }
 
     /// What all the session's runs have cost: the sum of what each call of
@@ -328,13 +403,15 @@ impl Session {
     /// Panics if `root` is of another session.
     pub fn release(&mut self, root: RootId) -> Result<(), SessionError> {
         self.thunk(root)?;
-        self.machine.roots[root.number as usize] = None;
+        self.machine.roots[root.entry as usize] = None;
+        self.free_entries.push(root.entry);
         Ok(())
     }
 
     /// Normalises `root` until it is normal, `fuel` more beta-steps have
     /// been taken or `read_back` more steps of reading back. A root
-    /// normalised before is finished at once, with no beta-step.
+    /// normalised before is finished at once, with no beta-step. The
+    /// session first compacts, if its [policy](CompactionPolicy) says so.
     ///
     /// Returns how the run ended and what this call cost: its counts, the
     /// most heap objects it held, and the most that survived one of its
@@ -358,7 +435,7 @@ impl Session {
         fuel: Fuel,
         read_back: ReadBackLimit,
     ) -> Result<Reduction<MachineMetrics, ()>, SessionError> {
-        let thunk = self.thunk(root)?;
+        self.thunk(root)?;
         if let Some(error) = self.failed {
             return Err(SessionError::Machine(error));
         }
@@ -366,6 +443,9 @@ impl Session {
             return Err(SessionError::Busy { running });
         }
         self.begin_call();
+        self.compact_if_due();
+        // Taken only now: a compaction collects, which moves thunks.
+        let thunk = self.thunk(root)?;
         let machine = &mut self.machine;
         machine.stack.clear();
         machine.depth = Depth::ZERO;
@@ -443,15 +523,31 @@ impl Session {
     /// The thunk of `root`.
     fn thunk(&self, root: RootId) -> Result<ThunkId, SessionError> {
         assert_eq!(root.session, self.identity, "{root} is of another session");
-        self.machine.roots[root.number as usize].ok_or(SessionError::Released { root })
+        let entry = root.entry as usize;
+        self.machine.roots[entry]
+            .filter(|_| self.numbers[entry] == root.number)
+            .ok_or(SessionError::Released { root })
     }
 
-    /// Makes `thunk` a new root.
+    /// Makes `thunk` a new root, in an entry of the table of roots that a
+    /// root released has left, if there is one.
     fn hold(&mut self, thunk: ThunkId) -> RootId {
+        let number = self.next_number;
+        self.next_number = number.checked_add(1).expect("fewer roots than 2^32");
         let roots = &mut self.machine.roots;
-        let number = u32::try_from(roots.len()).expect("fewer roots than 2^32");
-        roots.push(Some(thunk));
-        RootId { session: self.identity, number }
+        let entry = match self.free_entries.pop() {
+            Some(entry) => {
+                roots[entry as usize] = Some(thunk);
+                self.numbers[entry as usize] = number;
+                entry
+            }
+            None => {
+                roots.push(Some(thunk));
+                self.numbers.push(number);
+                u32::try_from(roots.len() - 1).expect("fewer roots than 2^32")
+            }
+        };
+        RootId { session: self.identity, number, entry }
     }
 
     /// Compiles `term`, of the session's store, into the program.
