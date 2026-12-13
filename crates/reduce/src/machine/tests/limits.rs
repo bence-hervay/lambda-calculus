@@ -103,11 +103,7 @@ fn a_normal_form_deeper_than_the_machine_numbers_is_an_error_at_the_binder_it_ca
             assert_eq!(store.len(), nodes, "{options:?}");
         }
         // The term it stands for needs the fourth binder as well.
-        assert_eq!(
-            machine.reduct(&mut store).map(|snapshot| snapshot.term),
-            Err(error),
-            "{options:?}"
-        );
+        assert_eq!(machine.reduct(&mut store).map(|reduct| reduct.term), Err(error), "{options:?}");
         assert_eq!(*machine.metrics(), metrics, "{options:?}");
     }
 }
@@ -148,7 +144,7 @@ fn the_binders_outside_the_term_count_towards_the_capacity() {
 }
 
 #[test]
-fn a_snapshot_that_does_not_fit_leaves_the_run_as_it_was() {
+fn a_reduct_that_does_not_fit_leaves_the_run_as_it_was() {
     for options in machine_options() {
         let mut store = TermStore::new();
         // The second argument is never used, so the run never reads it
@@ -168,27 +164,19 @@ fn a_snapshot_that_does_not_fit_leaves_the_run_as_it_was() {
             limit: Depth::new(free.get() + 2),
         };
         let objects = machine.heap.objects();
-        assert_eq!(
-            machine.reduct(&mut store).map(|snapshot| snapshot.term),
-            Err(error),
-            "{options:?}"
-        );
+        assert_eq!(machine.reduct(&mut store).map(|reduct| reduct.term), Err(error), "{options:?}");
         assert_eq!(machine.heap.objects(), objects, "what decoding allocated is released");
         assert!(
             !machine.run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap().is_finished()
         );
-        assert_eq!(
-            machine.reduct(&mut store).map(|snapshot| snapshot.term),
-            Err(error),
-            "{options:?}"
-        );
+        assert_eq!(machine.reduct(&mut store).map(|reduct| reduct.term), Err(error), "{options:?}");
         assert!(
             machine.run(&mut store, Fuel::steps(10), ReadBackLimit::DEFAULT).unwrap().is_finished()
         );
         assert_eq!(machine.result(), Some(expected), "{options:?}");
         assert_eq!(machine.metrics().beta_steps, whole.metrics.beta_steps, "{options:?}");
-        // With the argument gone the state fits, and so does its snapshot.
-        assert_eq!(machine.reduct(&mut store).map(|snapshot| snapshot.term), Ok(expected));
+        // With the argument gone the state fits, and so does its reduct.
+        assert_eq!(machine.reduct(&mut store).map(|reduct| reduct.term), Ok(expected));
     }
 }
 
@@ -227,7 +215,7 @@ fn running_in_another_store_is_a_mistake_of_the_caller() {
 
 #[test]
 #[should_panic(expected = "a machine works in the store that its term came from")]
-fn a_snapshot_in_another_store_is_a_mistake_of_the_caller() {
+fn a_reduct_in_another_store_is_a_mistake_of_the_caller() {
     let mut store = TermStore::new();
     let term = parse(&mut store, "(λx. x) p");
     let mut machine = Machine::new(&store, term, MachineOptions::DEFAULT).unwrap();

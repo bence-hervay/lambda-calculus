@@ -108,9 +108,12 @@ impl Machine {
     /// after it has finished, the normal form; in between, a term that the
     /// original reduces to and that reduces to the normal form.
     ///
-    /// Written out as a tree the term can be much larger than the machine's
-    /// state, because the state shares what the tree repeats; in the store it
-    /// stays shared.
+    /// The term can be far larger than the machine's state, because the
+    /// state shares what the term repeats: as a tree, and in the store too,
+    /// where a piece repeated under different numbers of binders is a
+    /// different term under each. Its size is that of the contraction of
+    /// the [shared form](Self::shared_form), which
+    /// [`Contractor::nodes`](crate::Contractor::nodes) counts first.
     ///
     /// # Errors
     ///

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn before_the_first_step_the_snapshot_is_the_term_itself() {
+fn before_the_first_step_the_reduct_is_the_term_itself() {
     let sources = [
         "λx. x".to_owned(),
         format!("(λx. x x) ({IDENTITY} {IDENTITY})"),
@@ -24,7 +24,7 @@ fn before_the_first_step_the_snapshot_is_the_term_itself() {
 }
 
 #[test]
-fn after_the_last_step_the_snapshot_is_the_normal_form() {
+fn after_the_last_step_the_reduct_is_the_normal_form() {
     let mut store = TermStore::new();
     let term = parse(&mut store, &format!("{} {}", church(3), church(2)));
     let mut machine = Machine::new(&store, term, MachineOptions::default()).unwrap();
@@ -36,7 +36,7 @@ fn after_the_last_step_the_snapshot_is_the_normal_form() {
 }
 
 #[test]
-fn every_intermediate_snapshot_is_a_term_with_the_same_normal_form() {
+fn every_intermediate_reduct_is_a_term_with_the_same_normal_form() {
     let add = "(λm n f x. m f (n f x))";
     let multiply = "(λm n f. m (n f))";
     let source = format!("λz. {add} ({multiply} {} {}) {} z", church(3), church(2), church(1));
@@ -46,12 +46,12 @@ fn every_intermediate_snapshot_is_a_term_with_the_same_normal_form() {
         let expected = normalized(&mut store, term, Fuel::UNLIMITED).term();
 
         let mut machine = Machine::new(&store, term, options).unwrap();
-        let mut snapshots = 0;
+        let mut reducts = 0;
         loop {
-            let snapshot = machine.reduct(&mut store).unwrap().term;
-            let from_snapshot = normalized(&mut store, snapshot, Fuel::UNLIMITED);
-            assert_eq!(from_snapshot.term(), expected, "snapshot {snapshots} under {options:?}");
-            snapshots += 1;
+            let reduct = machine.reduct(&mut store).unwrap().term;
+            let from_reduct = normalized(&mut store, reduct, Fuel::UNLIMITED);
+            assert_eq!(from_reduct.term(), expected, "reduct {reducts} under {options:?}");
+            reducts += 1;
             if machine
                 .run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT)
                 .unwrap()
@@ -60,7 +60,7 @@ fn every_intermediate_snapshot_is_a_term_with_the_same_normal_form() {
                 break;
             }
         }
-        assert!(snapshots > 10);
+        assert!(reducts > 10);
         assert_eq!(machine.result(), Some(expected));
     }
 }
@@ -82,10 +82,10 @@ fn a_thunk_being_evaluated_is_shown_as_its_work_in_progress_wherever_it_is_used(
         let term = parse(&mut store, source);
         let mut machine = Machine::new(&store, term, options).unwrap();
         for (step, &expected) in expected.iter().enumerate() {
-            let snapshot = machine.reduct(&mut store).unwrap().term;
+            let reduct = machine.reduct(&mut store).unwrap().term;
             let expected = parse(&mut store, expected);
             assert_eq!(
-                named::print(&store, snapshot),
+                named::print(&store, reduct),
                 named::print(&store, expected),
                 "after {step} beta-steps under {options:?}"
             );
@@ -96,7 +96,7 @@ fn a_thunk_being_evaluated_is_shown_as_its_work_in_progress_wherever_it_is_used(
 }
 
 #[test]
-fn taking_a_snapshot_does_not_disturb_the_run() {
+fn taking_a_reduct_does_not_disturb_the_run() {
     let source = format!("{} {}", church(5), church(2));
     let mut store = TermStore::new();
     let term = parse(&mut store, &source);
@@ -147,8 +147,8 @@ fn a_closure_used_at_many_depths_is_decoded_once() {
         assert!(
             !machine.run(&mut store, Fuel::steps(2), ReadBackLimit::DEFAULT).unwrap().is_finished()
         );
-        let Reduct { term: snapshot, effort } = machine.reduct(&mut store).unwrap();
-        assert_eq!(snapshot, expected, "{options:?}");
+        let Reduct { term: reduct, effort } = machine.reduct(&mut store).unwrap();
+        assert_eq!(reduct, expected, "{options:?}");
         // Decoding the closure anew for each of its hundred uses would
         // cost a hundred times the size of the term.
         assert!(
@@ -159,7 +159,7 @@ fn a_closure_used_at_many_depths_is_decoded_once() {
 }
 
 #[test]
-fn the_cost_of_a_snapshot_does_not_grow_with_the_depth_of_the_uses() {
+fn the_cost_of_a_reduct_does_not_grow_with_the_depth_of_the_uses() {
     let effort = |uses: usize| {
         let mut store = TermStore::new();
         let term = parse(&mut store, &closure_used_at_many_depths(uses, 300));
@@ -176,7 +176,7 @@ fn the_cost_of_a_snapshot_does_not_grow_with_the_depth_of_the_uses() {
 }
 
 #[test]
-fn a_snapshot_of_a_diverging_term_is_still_a_term() {
+fn a_reduct_of_a_diverging_term_is_still_a_term() {
     let mut store = TermStore::new();
     // Grows forever: (λx. x x p) (λx. x x p).
     let term = parse(&mut store, "(λx. x x p) (λx. x x p)");
@@ -184,13 +184,13 @@ fn a_snapshot_of_a_diverging_term_is_still_a_term() {
     assert!(
         !machine.run(&mut store, Fuel::steps(3), ReadBackLimit::DEFAULT).unwrap().is_finished()
     );
-    let snapshot = machine.reduct(&mut store).unwrap().term;
+    let reduct = machine.reduct(&mut store).unwrap().term;
     let expected = parse(&mut store, "(λx. x x p) (λx. x x p) p p p");
-    assert_eq!(snapshot, expected);
+    assert_eq!(reduct, expected);
 }
 
 #[test]
-fn a_machine_keeps_its_decoding_tables_and_every_snapshot_starts_from_empty_ones() {
+fn a_machine_keeps_its_decoding_tables_and_every_reduct_starts_from_empty_ones() {
     let mut store = TermStore::new();
     let term = parse(&mut store, &closure_used_at_many_depths(50, 50));
     for options in machine_options() {

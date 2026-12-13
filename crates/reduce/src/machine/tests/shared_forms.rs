@@ -1,0 +1,246 @@
+use super::*;
+use crate::machine::capacity::Capacity;
+use crate::machine::error::MachineError;
+use crate::machine::{BindingKind, Contractor, NodeLimit, TooManyNodes};
+
+/// A capacity of `levels` binders, with room for any program.
+const fn levels(levels: u32) -> Capacity {
+    Capacity { levels, instructions: Capacity::REPRESENTABLE.instructions }
+}
+
+/// The shared form of the machine's state, printed, with the kinds of its
+/// bindings.
+fn shown(machine: &mut Machine, store: &mut TermStore) -> (String, Vec<BindingKind>) {
+    let form = machine.shared_form(store, NodeLimit::UNLIMITED).unwrap();
+    (named::print(store, form.term()), form.bindings().kinds().to_vec())
+}
+
+/// Before the first step the shared form is the term itself, but for the
+/// closed subterms it uses more than once, which the machine keeps once
+/// and the form binds: abstractions always, and applications if the
+/// machine shares them. At the end it is the normal form.
+#[test]
+fn before_the_first_step_the_shared_form_is_the_term_itself_and_at_the_end_the_normal_form() {
+    let sources = [
+        "λx. x".to_owned(),
+        format!("(λx. x x) ({IDENTITY} {IDENTITY})"),
+        format!("λz. z ({IDENTITY} z) (λw. {IDENTITY} {IDENTITY} w)"),
+        "p (λx. q x) ((λy. y) q)".to_owned(),
+        format!("{} {}", church(3), church(2)),
+    ];
+    for options in machine_options() {
+        for source in &sources {
+            let mut store = TermStore::new();
+            let term = parse(&mut store, source);
+            let mut machine = Machine::new(&store, term, options).unwrap();
+            let start = machine.shared_form(&mut store, NodeLimit::UNLIMITED).unwrap();
+            let bindings = start.bindings();
+            let applications = bindings.count(BindingKind::Computation);
+            let abstractions = bindings.count(BindingKind::Value);
+            assert_eq!(bindings.len(), applications + abstractions, "{source}");
+            if !options.share_closed_subterms {
+                assert_eq!(applications, 0, "{source}");
+            }
+            if !source.contains("(λx. x)") {
+                assert_eq!((start.term(), bindings.len()), (term, 0), "{source}");
+            }
+            assert_eq!(start.contract(&mut store, NodeLimit::UNLIMITED), Ok(term), "{source}");
+            let ran = machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap();
+            let end = machine.shared_form(&mut store, NodeLimit::UNLIMITED).unwrap();
+            assert_eq!((Some(end.term()), end.bindings().len()), (ran.finished(), 0), "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_thunk_used_twice_is_bound_once_and_its_work_in_progress_is_its_definition() {
+    // The argument is used twice. Its first use evaluates it while the
+    // second waits below on the stack: one binding stands for both, and is
+    // the work done so far.
+    let source = "(λx. x x) ((λa. a) ((λb. b) (λy. y)))";
+    let expected = [
+        ("(λa. a a) ((λa. a) ((λa. a) (λa. a)))", vec![]),
+        ("(λa. a a) ((λa. a) ((λa. a) (λa. a)))", vec![BindingKind::InProgress]),
+        ("(λa. a a) ((λa. a) (λa. a))", vec![BindingKind::InProgress]),
+        ("(λa. a) (λa. a)", vec![]),
+        ("λa. a", vec![]),
+    ];
+    for options in machine_options() {
+        let mut store = TermStore::new();
+        let term = parse(&mut store, source);
+        let mut machine = Machine::new(&store, term, options).unwrap();
+        let mut shown_forms = vec![shown(&mut machine, &mut store)];
+        while !machine
+            .run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT)
+            .unwrap()
+            .is_finished()
+        {
+            shown_forms.push(shown(&mut machine, &mut store));
+        }
+        shown_forms.push(shown(&mut machine, &mut store));
+        let expected: Vec<_> =
+            expected.iter().map(|(term, kinds)| ((*term).to_owned(), kinds.clone())).collect();
+        assert_eq!(shown_forms, expected, "{options:?}");
+    }
+}
+
+#[test]
+fn a_binding_between_binders_can_take_the_form_past_the_binders_the_machine_numbers() {
+    // Under the binders of `a` and `b`, the argument `a b` is used twice
+    // inside the binder of `c`: its binding goes between `b` and `c`, one
+    // binder deeper than the machine ever is.
+    let source = "λa b. (λx. λc. x (x c)) (a b)";
+    for options in machine_options() {
+        let mut store = TermStore::new();
+        let term = parse(&mut store, source);
+        let mut roomy = Machine::with_capacity(&store, term, options, levels(4)).unwrap();
+        let mut tight = Machine::with_capacity(&store, term, options, levels(3)).unwrap();
+        let mut refused = 0;
+        loop {
+            let read_back = ReadBackLimit::steps(roomy.metrics().read_back_steps + 2);
+            let fits = roomy.run(&mut store, Fuel::steps(1), read_back).unwrap();
+            let read_back = ReadBackLimit::steps(tight.metrics().read_back_steps + 2);
+            assert_eq!(tight.run(&mut store, Fuel::steps(1), read_back).unwrap(), fits);
+            if fits.is_finished() {
+                break;
+            }
+            let form = roomy.shared_form(&mut store, NodeLimit::UNLIMITED).unwrap();
+            let nodes = store.len();
+            match tight.shared_form(&mut store, NodeLimit::UNLIMITED) {
+                Ok(other) => assert_eq!(other, form, "{options:?}"),
+                Err(error) => {
+                    assert!(
+                        matches!(error, MachineError::TooManyBinders { limit, .. } if limit.get() == 3),
+                        "{error:?}"
+                    );
+                    assert_eq!(store.len(), nodes, "nothing is built");
+                    assert!(!form.bindings().is_empty());
+                    refused += 1;
+                }
+            }
+        }
+        assert!(refused > 0, "{options:?}");
+        assert_eq!(roomy.result(), tight.result());
+    }
+}
+
+/// A program of the campaign's library family that never ends, and whose
+/// state grows with every loop it makes.
+const LOOP: &str = "(λa b c. (λd e. (λf. f f) (λf g h. d h (g h (λi j. f f j (e i h))))) a c b) \
+                    ((λa b c. b c (λd. a d c)) (λa. a)) (λa. a) (λa. a) (λa. a)";
+
+#[test]
+fn a_shared_form_takes_exactly_the_nodes_it_counts_and_refuses_one_fewer() {
+    for options in machine_options() {
+        let mut store = TermStore::new();
+        let term = parse(&mut store, LOOP);
+        let mut machine = Machine::new(&store, term, options).unwrap();
+        for _ in 0..40 {
+            let ran = machine.run(&mut store, Fuel::steps(3), ReadBackLimit::DEFAULT).unwrap();
+            assert!(!ran.is_finished());
+            let metrics = *machine.metrics();
+            let nodes = machine.shared_form_nodes(&store).unwrap();
+            let before = store.len();
+            let limit = NodeLimit::nodes(nodes - 1);
+            assert_eq!(
+                machine.shared_form(&mut store, limit),
+                Err(MachineError::TooManyNodes(TooManyNodes { nodes, limit })),
+                "{options:?}"
+            );
+            assert_eq!(store.len(), before, "a refused form builds nothing");
+            let form = machine.shared_form(&mut store, NodeLimit::nodes(nodes)).unwrap();
+            assert_eq!(form.nodes(), nodes);
+            assert!((store.len() - before) as u64 <= nodes);
+            // Taking it again builds nothing, and the machine is as it was.
+            let again = store.len();
+            assert_eq!(machine.shared_form(&mut store, NodeLimit::nodes(nodes)).unwrap(), form);
+            assert_eq!(store.len(), again);
+            assert_eq!(*machine.metrics(), metrics);
+        }
+    }
+}
+
+/// The count of a contraction stops one node past its limit, since the
+/// reduct it counts can be far larger than the form, and a contraction
+/// refused builds nothing.
+#[test]
+fn a_contraction_counts_up_to_one_past_its_limit_and_refuses_beyond_it() {
+    let mut store = TermStore::new();
+    let term = parse(&mut store, LOOP);
+    let mut machine = Machine::new(&store, term, MachineOptions::DEFAULT).unwrap();
+    let mut contractor = Contractor::new();
+    let mut counted = 0;
+    for _ in 0..20 {
+        machine.run(&mut store, Fuel::steps(3), ReadBackLimit::DEFAULT).unwrap();
+        let form = machine.shared_form(&mut store, NodeLimit::UNLIMITED).unwrap();
+        let nodes = contractor.nodes(&store, &form, NodeLimit::UNLIMITED).unwrap();
+        if nodes == 0 {
+            continue;
+        }
+        counted += 1;
+        assert_eq!(contractor.nodes(&store, &form, NodeLimit::nodes(nodes)), Ok(nodes));
+        for limit in [nodes - 1, nodes / 2, 0].map(NodeLimit::nodes) {
+            let refused = TooManyNodes { nodes: limit.get() + 1, limit };
+            assert_eq!(contractor.nodes(&store, &form, limit), Err(refused));
+            let before = store.len();
+            assert_eq!(contractor.contract(&mut store, &form, limit), Err(refused));
+            assert_eq!(store.len(), before);
+        }
+        let before = store.len();
+        contractor.contract(&mut store, &form, NodeLimit::nodes(nodes)).unwrap();
+        assert!((store.len() - before) as u64 <= nodes);
+    }
+    assert!(counted > 15, "{counted}");
+}
+
+/// A term of the campaign's deep family: in its normal form, whose tree
+/// has some 10¹³ nodes, the machine shares nearly everything.
+const DEEP: &str = "(λa. a (a a)) (λa b. (λc. c (c c)) ((λc. (λd. d (d a)) ((λd. d (d b)) a)) \
+                    (λc. (λd. d (d a)) ((λd. d (d c)) a ((λd e f g h i j k l m n o p q r s t u v \
+                    w x y z a1 b1 c1 d1 e1 f1 g1 h1 i1 j1 k1 l1 m1 n1 o1 p1 q1 r1 s1 t1 u1 v1 w1 \
+                    x1 y1 z1 a2 b2 c2 d2 e2 f2 g2 h2 i2 j2 k2 l2 m2. h1) c b c b a b a c a a a b b \
+                    a b a a b b b a a a b a a a a b a a a a b c a c a c c a a a b a a b c c c c c c \
+                    c c c c c c c c c)) c)))";
+
+/// The size of the machine's state: its heap, its stack and its program.
+fn state(machine: &Machine) -> u64 {
+    (machine.heap.objects() + machine.stack.len() + machine.code.len()) as u64
+}
+
+/// What a shared form builds, and the work it takes, are in proportion to
+/// the state it decodes, its heap, stack and program, at every pause of a
+/// run whose state grows with every loop and of one whose normal form is a
+/// tree of some 10¹³ nodes. The constants are those of these programs:
+/// the program counts once, but an abstraction is written once for every
+/// closure of it the state holds, at the size of its code.
+#[test]
+fn a_shared_form_is_in_proportion_to_the_state_it_decodes() {
+    for (source, nodes_per_object, effort_per_object) in [(LOOP, 2, 16), (DEEP, 8, 64)] {
+        for options in machine_options() {
+            let mut store = TermStore::new();
+            let term = parse(&mut store, source);
+            let mut machine = Machine::new(&store, term, options).unwrap();
+            let mut pauses = 0;
+            while pauses < 200
+                && !machine
+                    .run(&mut store, Fuel::steps(2), ReadBackLimit::DEFAULT)
+                    .unwrap()
+                    .is_finished()
+            {
+                pauses += 1;
+                let form = machine.shared_form(&mut store, NodeLimit::UNLIMITED).unwrap();
+                let state = state(&machine);
+                assert!(
+                    form.nodes() <= nodes_per_object * state
+                        && form.effort() <= effort_per_object * state,
+                    "after {} steps under {options:?}, a state of {state} objects decodes to \
+                     {} nodes with an effort of {}",
+                    machine.metrics().beta_steps,
+                    form.nodes(),
+                    form.effort()
+                );
+            }
+            assert!(pauses > 50, "{pauses}");
+        }
+    }
+}

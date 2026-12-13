@@ -4,12 +4,15 @@ use std::fmt;
 
 use lambda_term::Depth;
 
+use super::node_limit::TooManyNodes;
+
 /// A limit of the machine that a term reached.
 ///
-/// Both limits come from the 29 bits in which the machine keeps a binder's
-/// number or an instruction's position beside a tag. They are limits that
-/// valid input can reach, so they are reported, not panicked over: the first
-/// by a single variable with a large enough index.
+/// The first two limits come from the 29 bits in which the machine keeps a
+/// binder's number or an instruction's position beside a tag; the third is
+/// the caller's, on what writing the state out may build. They are limits
+/// that valid input can reach, so they are reported, not panicked over: the
+/// first by a single variable with a large enough index.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MachineError {
     /// The term stands under more binders than the machine numbers, or
@@ -35,6 +38,9 @@ pub enum MachineError {
         /// The number of instructions a program may have.
         limit: u32,
     },
+    /// Writing the state out as a term would build more nodes than the
+    /// caller allowed.
+    TooManyNodes(TooManyNodes),
 }
 
 impl fmt::Display for MachineError {
@@ -63,6 +69,7 @@ impl fmt::Display for MachineError {
                 "the term compiles to {instructions} instructions, more than the {limit} a \
                  program of the machine may have"
             ),
+            Self::TooManyNodes(error) => error.fmt(formatter),
         }
     }
 }

@@ -62,6 +62,14 @@
 //! * No beta-step is ever performed twice on a shared argument.
 //! * At any moment the machine's state decodes to the term it has reached
 //!   ([`Machine::reduct`]), so a run can be paused, inspected and resumed.
+//! * At any moment it also decodes to a term in proportion to the state,
+//!   with the sharing kept as redexes ([`Machine::shared_form`]): the
+//!   reduct once exactly those redexes are contracted. Without shared
+//!   closed subterms, a machine resumed from it takes the beta-steps that
+//!   were left and one for each of those redexes, unless it holds an
+//!   abstraction as what was read back of it
+//!   ([`SharedForm::abstractions_read_back`]). Taking either form changes
+//!   nothing the machine counts.
 //! * A run stopped by its fuel or by its limit on reading back, and resumed,
 //!   ends with the term and the metrics of a run that was not stopped.
 //! * A run adds no more nodes to the store than it counts steps of reading
@@ -76,6 +84,7 @@ mod error;
 mod frame;
 mod heap;
 mod metrics;
+mod node_limit;
 mod options;
 mod read_back_limit;
 mod reindex;
@@ -90,12 +99,13 @@ use lambda_term::{Depth, Index, StoreId, TermId, TermStore};
 use self::capacity::Capacity;
 use self::code::{Code, CodeId, Compiler, FreeVariableTable, GlobalId};
 use self::collection::Tracing;
-use self::decode::Decoder;
-pub use self::decode::Reduct;
+pub use self::decode::{BindingKind, Bindings, Contractor, Reduct, SharedForm};
+use self::decode::{Decoder, Sharing};
 pub use self::error::MachineError;
 use self::frame::Frame;
 use self::heap::{Environment, Heap, Spine, ThunkId, Value};
 pub use self::metrics::MachineMetrics;
+pub use self::node_limit::{NodeLimit, TooManyNodes};
 pub use self::options::{CollectionPolicy, MachineOptions};
 pub use self::read_back_limit::ReadBackLimit;
 use self::reindex::Reindexer;
@@ -150,6 +160,8 @@ pub struct Machine {
     reindexer: Reindexer,
     /// What decoding the machine's state keeps from one decoding to the next.
     decoder: Decoder,
+    /// What decoding the shared form keeps from one decoding to the next.
+    sharing: Sharing,
     options: MachineOptions,
     capacity: Capacity,
     /// The heap size at which the next collection happens.
@@ -212,6 +224,7 @@ impl Machine {
             free_variables: FreeVariableTable::default(),
             reindexer: Reindexer::default(),
             decoder: Decoder::default(),
+            sharing: Sharing::default(),
             options,
             capacity,
             collection_threshold: 0,
@@ -266,8 +279,9 @@ impl Machine {
             tracing,
             free_variables,
             reindexer,
-            // Starts over at every decoding.
+            // Start over at every decoding.
             decoder: _,
+            sharing: _,
             // Fixed when the machine was made.
             options: _,
             capacity: _,
@@ -514,4 +528,47 @@ pub fn normalize_with(
     options: MachineOptions,
 ) -> Result<Reduction<MachineMetrics, Machine>, MachineError> {
     Normalizer::new(options).normalize(store, term, fuel, read_back)
+}
+
+/// The term the machine with the [default options](MachineOptions::DEFAULT)
+/// has reached on `term` after `fuel` beta-steps, as its [`SharedForm`].
+///
+/// # Errors
+///
+/// Returns a [`MachineError`] where [`Machine::new`], [`Machine::run`] and
+/// [`Machine::shared_form`] do.
+pub fn shared_form_after(
+    store: &mut TermStore,
+    term: TermId,
+    fuel: Fuel,
+    read_back: ReadBackLimit,
+    nodes: NodeLimit,
+) -> Result<Outcome<SharedForm>, MachineError> {
+    shared_form_after_with(store, term, fuel, read_back, nodes, MachineOptions::DEFAULT)
+}
+
+/// The term a machine made with `options` has reached on `term` after
+/// `fuel` beta-steps: the normal form if it finished, and otherwise the
+/// [`SharedForm`] of the state it paused in. A machine used once; to take
+/// the shared forms of many pauses of one run, run a [`Machine`] and ask it
+/// at each, which costs the forms and no run again.
+///
+/// # Errors
+///
+/// Returns a [`MachineError`] where [`Machine::new`], [`Machine::run`] and
+/// [`Machine::shared_form`] do.
+pub fn shared_form_after_with(
+    store: &mut TermStore,
+    term: TermId,
+    fuel: Fuel,
+    read_back: ReadBackLimit,
+    nodes: NodeLimit,
+    options: MachineOptions,
+) -> Result<Outcome<SharedForm>, MachineError> {
+    let mut machine = Machine::new(store, term, options)?;
+    Ok(match machine.run(store, fuel, read_back)? {
+        Outcome::Finished(term) => Outcome::Finished(term),
+        Outcome::OutOfFuel(()) => Outcome::OutOfFuel(machine.shared_form(store, nodes)?),
+        Outcome::OutOfReadBack(()) => Outcome::OutOfReadBack(machine.shared_form(store, nodes)?),
+    })
 }

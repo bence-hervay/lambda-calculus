@@ -6,9 +6,9 @@
 //! machine in slices of random small fuel, under each of the machine's ten
 //! options: closed subterms shared and not, with collections from as often
 //! as possible to never. At every pause the machine is asked for a
-//! [`snapshot`](lambda_reduce::Machine::snapshot), and
+//! [`reduct`](lambda_reduce::Machine::reduct), and
 //!
-//! * the snapshot decodes, to a closed term that still has a redex;
+//! * the reduct decodes, to a closed term that still has a redex;
 //! * normal order reduces the term shown at the first and at the last
 //!   pause of a run to no normal form but the one normal order reaches
 //!   from the start, wherever it reaches one within ten times the family's
@@ -26,10 +26,11 @@
 //!
 //! A run pauses at most 24 times, within its first 64 beta-steps, after
 //! slices of one to six beta-steps stretched by a stride of one, two or
-//! four, and then runs on to the end. A snapshot is faithful but not
-//! frugal (`snapshot_growth.rs`): what it builds, and the time it takes,
-//! are not bounded by the machine's state or by the effort it counts, and
-//! grow fast with the beta-steps behind the pause. So the pauses are the
+//! four, and then runs on to the end. A reduct is faithful but not
+//! frugal (`decoding_growth.rs`; the shared form is, and `shared_form.rs`
+//! runs the families on it): what it builds, and the time it takes, are
+//! not bounded by the machine's state or by the effort it counts, and grow
+//! fast with the beta-steps behind the pause. So the pauses are the
 //! early ones of a run, and a run that shows a term of more than 50,000
 //! new nodes pauses no more. Nor is the term shown cheap to run: it has
 //! lost the machine's sharing, and the machine resumed from it can need
@@ -54,7 +55,7 @@
 //! added to the store and decoding tasks, and fails beyond a budget that
 //! follows from its family's fuel ([`budget`]): a round of so many cases
 //! has a size known in advance in all that the machine counts. What a
-//! snapshot does beyond its effort is not counted, and the horizon is what
+//! reduct does beyond its effort is not counted, and the horizon is what
 //! keeps it small.
 //!
 //! # The campaign
@@ -135,7 +136,7 @@ const FOUND: [(Family, &str, &[u64], &str); 5] = [
          i2 j2 k2 l2 m2. h1) c b c b a b a c a a a b b a b a a b b b a a a b a a a a b a a a a b \
          c a c a c c a a a b a a b c c c c c c c c c c c c c c c)) c)))",
         &[4, 6, 2, 4],
-        "the term a snapshot shows has lost the machine's sharing, and the machine resumed from \
+        "the term a reduct shows has lost the machine's sharing, and the machine resumed from \
          it after 74 beta-steps exhausted memory: it is resumed only from a term small as a tree",
     ),
     (
@@ -143,7 +144,7 @@ const FOUND: [(Family, &str, &[u64], &str); 5] = [
         "λa. (λb. b b) (λb c. b b ((λd e. d) (λd e f. c) (λd. (λe f. d) ((λe f g. c ((λh i j. j j) \
          ((λh. h) (λh. h) c g) g)) d d)) c)) a a a",
         &[12, 8, 16, 8, 4],
-        "a snapshot takes time far beyond the decoding it counts, and more with every step \
+        "a reduct takes time far beyond the decoding it counts, and more with every step \
          behind it: a run pauses only early",
     ),
     (
@@ -167,16 +168,16 @@ const PAUSES: usize = 24;
 /// it by its tree, which can be astronomical where the graph is small.
 const RESUMABLE_TREE_NODES: u64 = 1 << 16;
 
-/// The last beta-step after which a run may pause. A snapshot takes time,
+/// The last beta-step after which a run may pause. A reduct takes time,
 /// and builds terms, that grow fast with the steps behind it, beyond what
 /// its effort counts and what the machine's state would suggest.
 const HORIZON: u64 = 64;
 
-/// The most nodes one snapshot may add to the store before a run stops
-/// pausing. What a snapshot builds is not bounded by the machine's state,
+/// The most nodes one reduct may add to the store before a run stops
+/// pausing. What a reduct builds is not bounded by the machine's state,
 /// and on some programs grows exponentially with the beta-steps behind the
 /// pause, so the pauses that are shown are the early ones.
-const SNAPSHOT_NODES: u64 = 50_000;
+const REDUCT_NODES: u64 = 50_000;
 
 /// The slices of fuel a run is cut into: small, because most terms of the
 /// uniform family take only a few steps, and stretched by a stride of one,
@@ -223,7 +224,7 @@ struct Findings {
     /// The collections of the machine sharing closed subterms and
     /// collecting as often as possible.
     collections: u64,
-    /// Whether a snapshot outgrew [`SNAPSHOT_NODES`], and the run stopped
+    /// Whether a reduct outgrew [`REDUCT_NODES`], and the run stopped
     /// pausing there.
     cut_short: bool,
     /// Whether normal or applicative order outgrew the store's limit at a
@@ -238,7 +239,7 @@ struct Findings {
 /// and from each distinct pause, and the plainest machine from each pause,
 /// at ten times the family's fuel; each of the ten options runs twice,
 /// whole and paused, on no more. The nodes are a stepper's growth per run
-/// of normal order and the snapshots' budget with room for the last to
+/// of normal order and the reducts' budget with room for the last to
 /// overshoot it.
 const fn budget(family: Family) -> Effort {
     let fuel = 10 * family.fuel();
@@ -251,8 +252,8 @@ const fn budget(family: Family) -> Effort {
     Effort {
         beta_steps: (1 + 2 * 10 + judged) * fuel + family.eager_fuel(),
         instructions: machine_runs * (100 * fuel + 16 * RESUMABLE_TREE_NODES),
-        nodes: (2 + judged) * judge::GROWTH as u64 + pauses * 4 * SNAPSHOT_NODES,
-        decoding: 10 * PAUSES as u64 * 4 * SNAPSHOT_NODES,
+        nodes: (2 + judged) * judge::GROWTH as u64 + pauses * 4 * REDUCT_NODES,
+        decoding: 10 * PAUSES as u64 * 4 * REDUCT_NODES,
     }
 }
 
@@ -328,12 +329,12 @@ fn check_pauses(
                     ));
                 }
                 let before = store.len();
-                let snapshot = paused.reduct(store).map_err(|error| {
+                let reduct = paused.reduct(store).map_err(|error| {
                     format!("{name} paused after {point} beta-steps cannot be shown: {error}")
                 })?;
-                effort.decoding += snapshot.effort;
-                pauses.push(Pause { beta_steps: point, term: snapshot.term });
-                if first.is_none() && (store.len() - before) as u64 > SNAPSHOT_NODES {
+                effort.decoding += reduct.effort;
+                pauses.push(Pause { beta_steps: point, term: reduct.term });
+                if first.is_none() && (store.len() - before) as u64 > REDUCT_NODES {
                     findings.cut_short = true;
                     break;
                 }
@@ -563,7 +564,7 @@ fn every_family_gives_runs_worth_pausing() {
         });
         println!(
             "{family:?}: of {} terms {paused} pause, {confirmed} have a pause confirmed by normal \
-             order, {collected} are collected, {cut_short} stop pausing at a large snapshot, \
+             order, {collected} are collected, {cut_short} stop pausing at a large reduct, \
              {explosive} outgrow the store, {outrun} outrun the machine's count; at most {most:?} against a budget of {:?}, in {:.1?}",
             findings.len(),
             budget(family),

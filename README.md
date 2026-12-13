@@ -43,7 +43,10 @@ Three engines, each checked against the one before: the `specification` is the
 textbook definition, the `stepper` contracts one redex at a time in the order
 of a strategy and shows every intermediate term, and the `machine` is the fast
 one, a call-by-need machine that shares the work on every argument and reads
-its state back as a term.
+its state back as a term, in two forms: the reduct, the state written out by
+substitution, a term the start reduces to; and the shared form, in proportion
+to the state, which keeps the machine's sharing as redexes and gives the
+reduct once exactly those are contracted.
 
 ```console
 $ lambda reduce --engine stepper --trace '(λx. x x) ((λy. y) (λz. z))'

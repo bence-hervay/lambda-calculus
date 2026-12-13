@@ -180,6 +180,15 @@ impl Heap {
         self.normal_forms.get(thunk.position()).get()
     }
 
+    /// The thunks that have a normal form, each with the depth it was read
+    /// back at and the normal form.
+    pub(crate) fn normal_forms(&self) -> impl Iterator<Item = (ThunkId, Depth, TermId)> + '_ {
+        (1..self.thunks.len()).filter_map(|position| {
+            let thunk = ThunkId::new(position);
+            self.normal_form(thunk).map(|(depth, term)| (thunk, depth, term))
+        })
+    }
+
     /// Caches the full normal form of a resolved thunk.
     pub(crate) fn record_normal_form(&mut self, thunk: ThunkId, depth: Depth, term: TermId) {
         self.normal_forms.set(thunk.position(), NormalForm::new(depth, term));
@@ -226,6 +235,11 @@ impl Heap {
     /// Remembers the current size of the heap.
     pub(crate) fn mark(&self) -> HeapMark {
         HeapMark { thunks: self.thunks.len(), cells: self.cells.len() }
+    }
+
+    /// Whether `thunk` was allocated after `mark` was taken.
+    pub(crate) fn allocated_since(&self, mark: HeapMark, thunk: ThunkId) -> bool {
+        thunk.position() >= mark.thunks
     }
 
     /// Discards everything allocated since `mark`. The caller guarantees that

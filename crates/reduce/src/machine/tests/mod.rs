@@ -10,7 +10,8 @@
 //! | [`read_back`]      | the steps of reading back, and their limit              |
 //! | [`memory`]         | collection, and what the peak figures mean              |
 //! | [`reach`]          | which shared computations a collection keeps, and cost  |
-//! | [`snapshots`]      | the term a paused machine stands for, and its cost      |
+//! | [`reducts`]        | the term a paused machine stands for, and its cost      |
+//! | [`shared_forms`]   | the same term with the machine's sharing kept           |
 //! | [`worker`]         | that a normalizer's runs do not depend on those before  |
 
 mod cost;
@@ -20,8 +21,9 @@ mod memory;
 mod pauses;
 mod reach;
 mod read_back;
+mod reducts;
 mod results;
-mod snapshots;
+mod shared_forms;
 mod worker;
 
 use lambda_syntax::named;
@@ -75,7 +77,7 @@ fn assert_normalizes(source: &str, expected: &str) {
 }
 
 /// A run of a fresh machine with `options` that ends at the term it
-/// reached: the normal form, or the snapshot where the fuel ran out.
+/// reached: the normal form, or the reduct where the fuel ran out.
 #[track_caller]
 fn reduced(
     options: MachineOptions,
