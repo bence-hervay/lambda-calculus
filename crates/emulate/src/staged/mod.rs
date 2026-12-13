@@ -46,8 +46,9 @@
 //!   bit.
 //!
 //! Around either of the last two, the prompt is encoded and every token
-//! decoded by the library's tokenizer as terms ([`TokenSteps`]). The
-//! other steps of the passes have no term yet.
+//! decoded by the library's tokenizer as terms ([`TokenSteps`]), and the
+//! integer pass's next token is chosen by the library's sampler
+//! ([`SampleSteps`]). The other steps of the passes have no term yet.
 //!
 //! Every step writes an entry into the runner's [journal](crate::journal):
 //! a step states its application as a [`Recipe`], the library's
@@ -63,6 +64,7 @@ mod policy;
 mod recipe;
 mod report;
 mod runner;
+mod sample;
 mod step;
 #[cfg(test)]
 mod tests;
@@ -75,5 +77,6 @@ pub use self::policy::{Policies, Policy, UnknownPolicy};
 pub use self::recipe::{Part, Recipe};
 pub use self::report::{ProductShape, Report, ShapeCost, StepReport, Work};
 pub use self::runner::{RunOptions, Runner, StepStore};
+pub use self::sample::{SampleSteps, Sampling};
 pub use self::step::Step;
 pub use self::text::TokenSteps;

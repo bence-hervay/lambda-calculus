@@ -15,10 +15,16 @@
 //! its exponential from `--mathematics`, by default `defined`, the
 //! library's, which has a term. `--reduce` names the
 //! kinds of step that follow `--policy` (by default the products of the
-//! weights, and the tokenizer's two kinds, under `compare`); every other
+//! weights, the tokenizer's two kinds and the choice of the integer
+//! pass's next token, under `compare`); every other
 //! kind runs natively. A policy is `compare`, `lambda`, `native` or
 //! `sample:N`. Every position's scores are also computed by the plain
-//! native pass and must be the same, bit for bit.
+//! native pass and must be the same, bit for bit. The integer pass
+//! chooses the next token as a step with a term (`sample`): the first
+//! greatest logit, or with `--temperature T` and `--seed S` a token drawn
+//! by the library's sampler, its table of weights made with
+//! `--power P` bits (15 by default). The float pass chooses natively
+//! (`float-sample`).
 //!
 //! `--journal check` then unpacks every step of the run's journal, the
 //! natively computed ones included, reduces it on its own and checks it
@@ -41,9 +47,11 @@ use lambda_emulate::llama2c::{
     BEGINNING, EncodeOptions, encode, read_checkpoint, read_tokenizer, vocabulary,
 };
 use lambda_emulate::staged::{
-    FloatTermSteps, IntegerTermSteps, Policies, Policy, RunOptions, Runner, Step, TokenSteps,
+    FloatTermSteps, IntegerTermSteps, Policies, Policy, RunOptions, Runner, SampleSteps, Sampling,
+    Step, TokenSteps,
 };
 use lambda_emulate::{Choice, Sampler};
+use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::cost::NodeLimit;
 use lambda_library::{Library, StandardLibrary};
 use lambda_reduce::{Fuel, ReadBackLimit};
@@ -77,6 +85,9 @@ struct Request {
     policy: Policy,
     pass: Pass,
     mathematics: Mathematics,
+    temperature: f64,
+    seed: u64,
+    power: u32,
     journal: bool,
     chain_limit: Option<usize>,
     term_at: Option<u64>,
@@ -87,8 +98,8 @@ fn request(arguments: &[String]) -> Result<Request, String> {
     let [checkpoint, tokenizer, options @ ..] = arguments else {
         return Err("CHECKPOINT TOKENIZER [--prompt TEXT] [--tokens N] [--pass PASS] \
                     [--mathematics M] [--reduce STEP,STEP] [--policy POLICY] \
-                    [--journal check] [--chain-limit NODES] [--term-at BETA-STEPS] \
-                    [--write-term FILE]"
+                    [--temperature T] [--seed S] [--power P] [--journal check] \
+                    [--chain-limit NODES] [--term-at BETA-STEPS] [--write-term FILE]"
             .to_owned());
     };
     let mut request = Request {
@@ -100,11 +111,15 @@ fn request(arguments: &[String]) -> Result<Request, String> {
             Step::TokenEncode,
             Step::WeightProduct,
             Step::FloatWeightProduct,
+            Step::Sample,
             Step::TokenDecode,
         ],
         policy: Policy::Compare,
         pass: Pass::Integer,
         mathematics: Mathematics::Defined,
+        temperature: 0.0,
+        seed: 1,
+        power: TableOptions::DEFAULT.power,
         journal: false,
         chain_limit: None,
         term_at: None,
@@ -129,6 +144,16 @@ fn request(arguments: &[String]) -> Result<Request, String> {
                 request.mathematics = value.parse().map_err(|error| format!("{error}"))?;
             }
             "--policy" => request.policy = value.parse().map_err(|error| format!("{error}"))?,
+            "--temperature" => {
+                request.temperature =
+                    value.parse().map_err(|_| format!("`{value}` is no temperature"))?;
+            }
+            "--seed" => {
+                request.seed = value.parse().map_err(|_| format!("`{value}` is no seed"))?;
+            }
+            "--power" => {
+                request.power = value.parse().map_err(|_| format!("`{value}` is no power"))?;
+            }
             "--journal" if value == "check" => request.journal = true,
             "--chain-limit" => {
                 request.chain_limit =
@@ -180,7 +205,28 @@ fn run(request: &Request) -> Result<(), String> {
             native: Box::new(FloatForward::new_with(&model, request.mathematics)),
         },
     };
-    let mut sampler = Sampler::new(Choice::Greedy, 0);
+    let sampling = if request.temperature > 0.0 {
+        let options = TableOptions {
+            temperature: request.temperature,
+            logits: integer.options().logits.0,
+            power: request.power,
+        };
+        Sampling::Drawn(
+            SamplingTable::exponential(options, LengthLimit::DEFAULT)
+                .map_err(|error| error.to_string())?,
+        )
+    } else {
+        Sampling::Greatest
+    };
+    let mut integer_sampler =
+        SampleSteps::new(sampling, request.seed, &components, NodeLimit::DEFAULT)
+            .map_err(|error| error.to_string())?;
+    let choice = if request.temperature > 0.0 {
+        Choice::Temperature(request.temperature)
+    } else {
+        Choice::Greedy
+    };
+    let mut float_sampler = Sampler::new(choice, request.seed);
     let bytes = request.prompt.as_bytes();
     let prompt = tokenizer
         .encode(&mut runner, &library, bytes, EncodeOptions::PROMPT)
@@ -194,7 +240,8 @@ fn run(request: &Request) -> Result<(), String> {
     let started = Instant::now();
     for position in 0..positions {
         let step_started = Instant::now();
-        let scores: Vec<f32> = match &mut passes {
+        let forced = prompt.get(position + 1).copied();
+        let next = match &mut passes {
             Passes::Integer { staged, native } => {
                 let mut steps = IntegerTermSteps::new(&mut runner, &library, &components);
                 let logits =
@@ -202,7 +249,12 @@ fn run(request: &Request) -> Result<(), String> {
                 if logits != native.step(token).map_err(|error| error.to_string())? {
                     return Err(format!("position {position}: the staged logits differ"));
                 }
-                logits.iter().map(|&logit| logit as f32).collect()
+                match forced {
+                    Some(forced) => forced,
+                    None => integer_sampler
+                        .choose(&mut runner, &library, logits)
+                        .map_err(|error| error.to_string())?,
+                }
             }
             Passes::Float { staged, native } => {
                 let mut steps = FloatTermSteps::new(&mut runner, &library, &components);
@@ -216,12 +268,12 @@ fn run(request: &Request) -> Result<(), String> {
                 {
                     return Err(format!("position {position}: the staged logits differ"));
                 }
-                logits.to_vec()
+                // A comparison a token, and the draw.
+                let operations = logits.len() as u64 + 1;
+                forced.unwrap_or_else(|| {
+                    runner.native(Step::FloatSample, operations, || float_sampler.choose(logits))
+                })
             }
-        };
-        let next = match prompt.get(position + 1) {
-            Some(&forced) => forced,
-            None => sampler.choose(&scores),
         };
         if next == BEGINNING {
             break;
@@ -246,9 +298,9 @@ fn run(request: &Request) -> Result<(), String> {
     print!("{}", runner.report());
     if request.journal {
         let mut journal = runner.take_journal();
-        let sources: [&dyn WeightSource; 2] = match request.pass {
-            Pass::Integer => [&integer, &tokenizer],
-            Pass::Float => [&model, &tokenizer],
+        let sources: [&dyn WeightSource; 3] = match request.pass {
+            Pass::Integer => [&integer, &tokenizer, &integer_sampler],
+            Pass::Float => [&model, &tokenizer, &integer_sampler],
         };
         check_journal(request, &mut journal, &library, &sources)?;
     }

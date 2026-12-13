@@ -384,8 +384,10 @@ model. The three before it run a definition staged: every step a
 component application, the prompt encoded and every token decoded by the
 library's tokenizer as terms, the products of matrices and vectors reduced
 as the library's integer or float terms and compared with the native pass
-(the float ones bit for bit), the steps that have no term yet run natively,
-and a report of every kind of step at the end. The library's own
+(the float ones bit for bit), the integer pass's next token chosen by the
+library's sampler (`--temperature`, `--seed`) or its argmax as a term, the
+steps that have no term yet run natively, and a report of every kind of
+step at the end. The library's own
 transformers stage the same way, every step a term, to the tokens the
 whole term reduces to. Every run keeps a journal of its steps: which
 component was applied to which values and which rows of which weights,

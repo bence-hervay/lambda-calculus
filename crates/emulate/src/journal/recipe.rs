@@ -48,6 +48,9 @@ pub enum ModelPart {
     },
     /// The tokenizer's vocabulary.
     Vocabulary,
+    /// The table of weights the next token is drawn by, made for the
+    /// run's temperature: a row a distance below the greatest logit.
+    SamplingTable,
 }
 
 impl ModelPart {
@@ -76,6 +79,7 @@ impl fmt::Display for ModelPart {
             }
             Self::Matrix { tensor, layer: None } => write!(formatter, "{tensor}"),
             Self::Vocabulary => formatter.write_str("vocabulary"),
+            Self::SamplingTable => formatter.write_str("sampling table"),
         }
     }
 }

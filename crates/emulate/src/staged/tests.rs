@@ -1,10 +1,12 @@
 //! Staged runs against the whole term and the native passes: the library's
 //! transformers under every policy, a disagreement stopping a run, the
-//! integer and the float pass with their products reduced, and llama2.c's
-//! text through the library's tokenizer as terms.
+//! integer and the float pass with their products reduced, llama2.c's
+//! text through the library's tokenizer as terms, and the next token
+//! chosen by the library's sampler.
 
 use std::rc::Rc;
 
+use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::model::transformer::{
     DEMONSTRATION_SCALE, DENSE_BITS, dense_tokens, dense_weights, indirection, period, reversal,
 };
@@ -352,4 +354,106 @@ fn a_policy_reads_back_what_it_writes() {
     for wrong in ["", "Compare", "sample:", "sample:0", "sample:-1", "sample:x"] {
         assert_eq!(wrong.parse::<Policy>(), Err(UnknownPolicy { given: wrong.to_owned() }));
     }
+}
+
+/// A small table: weights of 8 bits, logits at a sixteenth, temperature
+/// one, so that its term is small.
+fn small_table() -> SamplingTable {
+    let options = TableOptions { temperature: 1.0, logits: 4, power: 8 };
+    SamplingTable::exponential(options, LengthLimit::DEFAULT).expect("a short table")
+}
+
+/// Logits at a sixteenth, a few within the table's reach of the greatest.
+const LOGITS: [i64; 12] = [3, 40, 41, -200, 41, 0, 35, 12, -7, 38, 41, 20];
+
+#[test]
+fn the_greatest_logit_is_chosen_by_the_librarys_argmax() {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let mut sampler =
+        SampleSteps::new(Sampling::Greatest, 1, &components, NodeLimit::DEFAULT).expect("no table");
+    let mut runner = runner(Policy::Compare);
+    // The first of three greatest.
+    assert_eq!(sampler.choose(&mut runner, &library, &LOGITS), Ok(TokenId::new(2)));
+    assert_eq!(sampler.choose(&mut runner, &library, &[-5]), Ok(TokenId::new(0)));
+    let kind = *runner.report().get(Step::Sample);
+    assert_eq!((kind.steps, kind.reduced, kind.compared), (2, 2, 2));
+    assert!(kind.beta_steps > 0);
+    // Choosing the greatest draws nothing.
+    let start =
+        lambda_library::components::control::random::MinimalStandard::seeded(&Natural::from(1_u64));
+    assert_eq!(sampler.state(), &start.state);
+}
+
+#[test]
+fn a_token_drawn_by_the_librarys_sampler_is_the_native_draw() {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let table = small_table();
+    let seed = 5;
+    let mut native =
+        lambda_library::components::control::random::MinimalStandard::seeded(&Natural::from(seed))
+            .state;
+    let logits: Vec<lambda_library::Integer> =
+        LOGITS.iter().map(|&logit| lambda_library::Integer::from(logit)).collect();
+    let mut sampler =
+        SampleSteps::new(Sampling::Drawn(table.clone()), seed, &components, NodeLimit::DEFAULT)
+            .expect("a small table");
+    let mut runner = runner(Policy::Compare);
+    let mut drawn = Vec::new();
+    for _ in 0..6 {
+        let expected = table.draw(&logits, native);
+        native = expected.state;
+        let token = sampler.choose(&mut runner, &library, &LOGITS).expect("agreeing draws");
+        assert_eq!(Natural::from(u64::from(token.get())), expected.index);
+        assert_eq!(sampler.state(), &native);
+        drawn.push(token.get());
+    }
+    // Only tokens within the table's reach of the greatest are drawn, and
+    // not always the same one.
+    let reach = table.entries().len() as i64;
+    assert!(drawn.iter().all(|&token| 41 - LOGITS[token as usize] < reach), "{drawn:?}");
+    assert!(drawn.windows(2).any(|pair| pair[0] != pair[1]), "{drawn:?}");
+    let kind = *runner.report().get(Step::Sample);
+    assert_eq!((kind.steps, kind.reduced, kind.compared), (6, 6, 6));
+}
+
+#[test]
+fn a_native_draw_unpacks_to_the_token_and_the_state_it_recorded() {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let mut sampler =
+        SampleSteps::new(Sampling::Drawn(small_table()), 9, &components, NodeLimit::DEFAULT)
+            .expect("a small table");
+    let mut runner = runner(Policy::Native);
+    for _ in 0..3 {
+        sampler.choose(&mut runner, &library, &LOGITS).expect("a draw");
+    }
+    let journal = runner.take_journal();
+    assert_eq!(journal.len(), 3);
+    let mut unpacker = crate::journal::Unpacker::new(journal.machine());
+    for index in 0..3 {
+        let entry = crate::journal::EntryIndex::new(index);
+        let application = journal.entry(entry).application.expect("a term");
+        let mut unpacked = unpacker.unpack(&journal, entry, &library, &sampler).expect("unpacked");
+        let reached = unpacker.reduce(&mut unpacked, Fuel::UNLIMITED).expect("a reduction");
+        let crate::journal::Reached::Finished { normal_form, .. } = reached else {
+            panic!("a normal form")
+        };
+        assert_eq!(normal_form, journal.value(application.result).term(&mut unpacked.store));
+    }
+    // A choice of the greatest reads no table.
+    let greatest =
+        SampleSteps::new(Sampling::Greatest, 9, &components, NodeLimit::DEFAULT).expect("no table");
+    let entry = crate::journal::EntryIndex::new(0);
+    let error = unpacker.unpack(&journal, entry, &library, &greatest).map(|_| ()).unwrap_err();
+    assert!(matches!(error, crate::journal::UnpackError::NoWeights { .. }), "{error}");
+}
+
+#[test]
+fn a_table_too_large_for_its_limit_makes_no_sampler() {
+    let StandardLibrary { components, .. } = StandardLibrary::new();
+    let table = small_table();
+    let nodes = table.term_nodes();
+    let made =
+        SampleSteps::new(Sampling::Drawn(table), 1, &components, NodeLimit::nodes(nodes - 1));
+    let error = made.map(|_| ()).unwrap_err();
+    assert_eq!((error.nodes, error.limit.get()), (nodes, nodes - 1));
 }

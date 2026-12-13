@@ -47,6 +47,12 @@ pub enum Step {
     Residual,
     /// The gate function, times the up projection.
     GatedUnit,
+    /// The next token chosen from integer logits, by the library's
+    /// `sample_logits` at a temperature or `integer_vector_argmax`
+    /// without one.
+    Sample,
+    /// The next token chosen from float scores, natively.
+    FloatSample,
     /// A token to its bytes, by the library's tokenizer.
     TokenDecode,
 }
@@ -70,6 +76,8 @@ named_option! {
         WeightedValues => "weighted-values",
         Residual => "residual",
         GatedUnit => "gated-unit",
+        Sample => "sample",
+        FloatSample => "float-sample",
         TokenDecode => "token-decode",
     }
 }
@@ -90,6 +98,7 @@ impl Step {
             | Self::FloatWeightProduct
             | Self::Scores
             | Self::WeightedValues
+            | Self::Sample
             | Self::TokenDecode => true,
             Self::Embedding
             | Self::Normalisation
@@ -97,7 +106,8 @@ impl Step {
             | Self::Rotation
             | Self::Softmax
             | Self::Residual
-            | Self::GatedUnit => false,
+            | Self::GatedUnit
+            | Self::FloatSample => false,
         }
     }
 
