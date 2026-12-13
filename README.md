@@ -427,6 +427,8 @@ cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512
 cargo run --release -p lambda-emulate --example huggingface -- inspect SmolLM2-135M --float
 cargo run --release -p lambda-emulate --example huggingface -- encode SmolLM2-135M "Once upon a time"
 cargo run --release -p lambda-emulate --example llama -- compare SmolLM2-135M reference/SmolLM2-135M
+cargo run --release -p lambda-emulate --example llama -- widths SmolLM2-135M --prose prose.tsv
+cargo run --release -p lambda-emulate --example llama -- project SmolLM2-135M --prose prose.tsv
 ```
 
 The second measures how closely the integer definition follows the float
@@ -435,8 +437,13 @@ shape, every tensor, the parameter count) and reads it into the float
 model, the seventh builds the model's tokenizer into the library's
 pipeline and prints the ids of a text, and the last runs the float pass
 on the model, beside a binary64 control in the same order, and holds both
-against a reference's scores at every step. The three before those run a
-definition staged: every step a
+against a reference's scores at every step. Its `widths` mode feeds prose
+to integer forms of the model at several widths of weights and
+activations, and says how often each chooses the float pass's token, or
+has it among its first five; `project` runs a form as the library's
+Llama, reduces a sample of its applications as terms, and projects the
+beta-steps a token takes. The three before those run a definition staged:
+every step a
 component application, the prompt encoded and every token decoded by the
 library's tokenizer as terms, the products of matrices and vectors reduced
 as the library's integer or float terms and compared with the native pass

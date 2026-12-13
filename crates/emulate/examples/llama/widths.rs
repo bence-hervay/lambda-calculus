@@ -1,0 +1,436 @@
+//! `widths`: the integer pass at several widths against the float pass,
+//! on prose fed as given text and on a reference's cases.
+//!
+//! The float pass is run once over every text and its scores kept; then
+//! each configuration is quantised and fed the same texts, and every
+//! position compared: whether the two choose the same token, whether the
+//! float pass's choice is among the integer pass's first five, how far
+//! apart the distributions are and what each loses on the text. From
+//! each case's prompt the integer pass also writes sixteen tokens of its
+//! own, greedily, and the table says how many of them are the
+//! reference's before the first that is not.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+use lambda_emulate::agreement::{Agreement, Comparer, TOP};
+use lambda_emulate::integer::{Fraction, IntegerForward, IntegerModel, QuantiseOptions, Quantity};
+use lambda_emulate::{FloatForward, FloatModel, TokenId};
+
+use crate::reading::{case_directories, read_ids, read_model, read_prose};
+
+/// The category of the positions of a case from its last prompt token on.
+const STEPS: &str = "reference steps";
+
+/// The category of the positions of a case before.
+const PROMPTS: &str = "reference prompts";
+
+/// A text both passes are fed, every position under a category.
+struct Text {
+    ids: Vec<TokenId>,
+    /// The category of the positions before `first_step`.
+    category: usize,
+    /// Where a case's steps start; the length for prose.
+    first_step: usize,
+    /// The category from `first_step` on.
+    step_category: usize,
+}
+
+impl Text {
+    fn category(&self, position: usize) -> usize {
+        if position < self.first_step { self.category } else { self.step_category }
+    }
+}
+
+/// A case the integer pass continues greedily.
+struct Case {
+    prompt: Vec<TokenId>,
+    generated: Vec<TokenId>,
+}
+
+/// The widths of one row of the table.
+#[derive(Clone, Copy)]
+pub enum Configuration {
+    /// [`QuantiseOptions::DEFAULT`].
+    Default,
+    /// Every width wide, the softmax's and the rotation's too: how near
+    /// the integer definition comes at all.
+    Wide,
+    /// Weights and activations of chosen widths, every other width the
+    /// default's.
+    Widths {
+        /// The bits of a weight, sign included.
+        weights: u32,
+        /// The fraction of the activations.
+        activations: u32,
+    },
+}
+
+impl Configuration {
+    pub fn name(self) -> String {
+        match self {
+            Self::Default => "default".to_owned(),
+            Self::Wide => "wide".to_owned(),
+            Self::Widths { weights, activations } => format!("w{weights}a{activations}"),
+        }
+    }
+
+    /// For [`Widths`](Self::Widths): weights of `weights` bits in the
+    /// blocks and the classifier; queries, keys, values, what a head
+    /// receives, the gate, the up projection and the gated unit at the
+    /// fraction `activations`; the residual stream and a normalised vector
+    /// two bits finer; the reciprocal of a normalisation's root 32 bits
+    /// beyond the residual's fraction, which keeps 16 bits of it where
+    /// the stream's root reaches 2^16; every other width the default's.
+    pub fn options(self) -> QuantiseOptions {
+        let (weights, activations) = match self {
+            Self::Default => return QuantiseOptions::DEFAULT,
+            Self::Wide => {
+                return QuantiseOptions {
+                    multiplier_bits: 24,
+                    rotary: Fraction(20),
+                    exponent: Fraction(8),
+                    power: Fraction(20),
+                    attention_reciprocal_bits: 24,
+                    logits: Fraction(12),
+                    ..Self::Widths { weights: 16, activations: 16 }.options()
+                };
+            }
+            Self::Widths { weights, activations } => (weights, activations),
+        };
+        let activation = Fraction(activations);
+        let finer = Fraction(activations + 2);
+        QuantiseOptions {
+            weight_bits: weights,
+            classifier_bits: weights,
+            residual: finer,
+            normalised: finer,
+            norm_reciprocal_bits: finer.0 + 32,
+            query: activation,
+            key: activation,
+            value: activation,
+            attended: activation,
+            gate: activation,
+            up: activation,
+            hidden: activation,
+            ..QuantiseOptions::DEFAULT
+        }
+    }
+}
+
+impl std::str::FromStr for Configuration {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text {
+            "default" => return Ok(Self::Default),
+            "wide" => return Ok(Self::Wide),
+            _ => {}
+        }
+        let invalid = || format!("`{text}` is not `default`, `wide` or `wWaA`, such as `w8a6`");
+        let rest = text.strip_prefix('w').ok_or_else(invalid)?;
+        let (weights, activations) = rest.split_once('a').ok_or_else(invalid)?;
+        let weights: u32 = weights.parse().map_err(|_| invalid())?;
+        let activations: u32 = activations.parse().map_err(|_| invalid())?;
+        if !(2..=24).contains(&weights) || !(2..=16).contains(&activations) {
+            return Err(format!("`{text}`: weights of 2 to 24 bits, activations of 2 to 16"));
+        }
+        Ok(Self::Widths { weights, activations })
+    }
+}
+
+/// Everything wide, the weights and activations wide, then the weights
+/// narrowed alone, the activations alone, and the default with the
+/// normalisation's reciprocal widened and not.
+const CONFIGURATIONS: &str =
+    "wide,w16a16,w12a16,w10a16,w8a16,w6a16,w16a10,w16a8,w16a6,w16a4,w9a8,default";
+
+/// `work` on every job, on `threads` threads, the longest first: the
+/// results in the order of the jobs.
+fn in_parallel<J: Sync, R: Send>(
+    jobs: &[J],
+    length: impl Fn(&J) -> usize,
+    threads: usize,
+    work: impl Fn(&J) -> R + Sync,
+) -> Vec<R> {
+    let mut order: Vec<usize> = (0..jobs.len()).collect();
+    order.sort_by_key(|&job| std::cmp::Reverse(length(&jobs[job])));
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<R>>> = Mutex::new((0..jobs.len()).map(|_| None).collect());
+    std::thread::scope(|scope| {
+        for _ in 0..threads.clamp(1, jobs.len().max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let taken = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&job) = order.get(taken) else { break };
+                    let result = work(&jobs[job]);
+                    results.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[job] =
+                        Some(result);
+                }
+            });
+        }
+    });
+    results
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .into_iter()
+        .map(|result| result.unwrap_or_else(|| unreachable!("every job ran")))
+        .collect()
+}
+
+/// The float pass's scores at every position of `text`.
+fn float_scores(model: &FloatModel, text: &Text) -> Result<Vec<Vec<f32>>, String> {
+    let mut forward = FloatForward::new(model);
+    text.ids
+        .iter()
+        .map(|&token| forward.step(token).map(<[f32]>::to_vec).map_err(|error| error.to_string()))
+        .collect()
+}
+
+/// The integer pass against the float pass's scores on `text`, a measure
+/// a category.
+fn integer_agreement(
+    integer: &IntegerModel,
+    text: &Text,
+    float: &[Vec<f32>],
+    categories: usize,
+) -> Result<Vec<Agreement>, String> {
+    let mut agreements = vec![Agreement::default(); categories];
+    let mut forward = IntegerForward::new(integer);
+    let mut comparer = Comparer::new();
+    let logits = integer.options().logits;
+    for (position, &token) in text.ids.iter().enumerate() {
+        let scores = forward.step(token).map_err(|error| error.to_string())?;
+        let next = text.ids.get(position + 1).copied();
+        let agreement = &mut agreements[text.category(position)];
+        comparer.compare(agreement, &float[position], scores, logits, next);
+    }
+    for agreement in &mut agreements {
+        agreement.magnitudes = *forward.magnitudes();
+    }
+    Ok(agreements)
+}
+
+/// The first greatest of `scores`.
+fn first_greatest(scores: &[i64]) -> usize {
+    let mut best = 0;
+    for (token, &score) in scores.iter().enumerate() {
+        if score > scores[best] {
+            best = token;
+        }
+    }
+    best
+}
+
+/// How many tokens the integer pass writes from `case`'s prompt, greedily,
+/// as the reference's before the first that is not.
+fn greedy_prefix(integer: &IntegerModel, case: &Case) -> Result<usize, String> {
+    let mut forward = IntegerForward::new(integer);
+    let fail = |error: lambda_emulate::integer::IntegerError| error.to_string();
+    let (last, before) = case.prompt.split_last().ok_or("a case without a prompt")?;
+    for &token in before {
+        forward.step(token).map_err(fail)?;
+    }
+    let mut token = *last;
+    for (written, &expected) in case.generated.iter().enumerate() {
+        let best = first_greatest(forward.step(token).map_err(fail)?);
+        if best != expected.index() {
+            return Ok(written);
+        }
+        token = expected;
+    }
+    Ok(case.generated.len())
+}
+
+/// A percentage.
+fn percent(part: f64) -> String {
+    format!("{:.2}", 100.0 * part)
+}
+
+pub fn widths(directory: &str, options: &[String]) -> Result<(), String> {
+    let mut prose_path = None;
+    let mut reference = None;
+    let mut configurations = CONFIGURATIONS.to_owned();
+    let mut threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut positions = usize::MAX;
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        let value = options.next().ok_or_else(|| format!("`{option}` needs a value"))?;
+        let count = || value.parse::<usize>().map_err(|_| format!("`{value}` is no count"));
+        match option.as_str() {
+            "--prose" => prose_path = Some(value.clone()),
+            "--reference" => reference = Some(value.clone()),
+            "--configurations" => configurations.clone_from(value),
+            "--threads" => threads = count()?,
+            "--positions" => positions = count()?,
+            _ => return Err(format!("`{option}` is not an option")),
+        }
+    }
+    let configurations: Vec<Configuration> =
+        configurations.split(',').map(str::parse).collect::<Result<_, _>>()?;
+    let mut categories: Vec<String> = Vec::new();
+    let mut category = |name: &str| {
+        categories.iter().position(|known| known == name).unwrap_or_else(|| {
+            categories.push(name.to_owned());
+            categories.len() - 1
+        })
+    };
+    let mut texts = Vec::new();
+    let mut prose_categories = Vec::new();
+    if let Some(path) = &prose_path {
+        for window in read_prose(path)? {
+            let index = category(&window.category);
+            if !prose_categories.contains(&index) {
+                prose_categories.push(index);
+            }
+            let mut ids = window.ids;
+            ids.truncate(positions);
+            let first_step = ids.len();
+            texts.push(Text { ids, category: index, first_step, step_category: index });
+        }
+    }
+    let mut cases = Vec::new();
+    if let Some(reference) = &reference {
+        let (prompts, steps) = (category(PROMPTS), category(STEPS));
+        for (path, _) in case_directories(reference)? {
+            let (prompt, generated) = read_ids(&path)?;
+            let mut ids = prompt.clone();
+            ids.extend(generated.iter().take(generated.len().saturating_sub(1)));
+            let first_step = prompt.len() - 1;
+            texts.push(Text { ids, category: prompts, first_step, step_category: steps });
+            cases.push(Case { prompt, generated });
+        }
+    }
+    if texts.is_empty() {
+        return Err("no texts: --prose or --reference".to_owned());
+    }
+    let (model, _) = read_model(directory)?;
+    let started = Instant::now();
+    let float: Vec<Vec<Vec<f32>>> =
+        in_parallel(&texts, |text| text.ids.len(), threads, |text| float_scores(&model, text))
+            .into_iter()
+            .collect::<Result<_, _>>()?;
+    let total: usize = texts.iter().map(|text| text.ids.len()).sum();
+    println!(
+        "{} texts, {total} positions; the float pass took {:.1} s on {threads} threads",
+        texts.len(),
+        started.elapsed().as_secs_f64()
+    );
+    for (index, name) in categories.iter().enumerate() {
+        let count: usize = texts
+            .iter()
+            .map(|text| (0..text.ids.len()).filter(|&p| text.category(p) == index).count())
+            .sum();
+        println!("  {name}: {count} positions");
+    }
+    println!();
+    let steps = categories.iter().position(|name| name == STEPS);
+    let quantities = [
+        Quantity::Residual,
+        Quantity::Root,
+        Quantity::Normalised,
+        Quantity::Query,
+        Quantity::Key,
+        Quantity::Value,
+        Quantity::Score,
+        Quantity::Attended,
+        Quantity::Gate,
+        Quantity::Up,
+        Quantity::Hidden,
+        Quantity::Logit,
+    ];
+    let mut header = format!(
+        "| configuration | prose: same choice % | prose: float's in first {TOP} % | steps: same | steps: in first {TOP} | greedy: tokens before the first difference | prose: float loss | integer loss | divergence (nats) |"
+    );
+    for quantity in quantities {
+        header.push_str(&format!(" {quantity} bits |"));
+    }
+    header.push_str(" seconds |");
+    println!("{header}");
+    println!("{}", "|---".repeat(10 + quantities.len()) + "|");
+    let mut by_category = Vec::new();
+    for configuration in &configurations {
+        let started = Instant::now();
+        let integer = IntegerModel::quantise(&model, configuration.options())
+            .map_err(|error| format!("{}: {error}", configuration.name()))?;
+        let measured = in_parallel(
+            &texts.iter().zip(&float).collect::<Vec<_>>(),
+            |(text, _)| text.ids.len(),
+            threads,
+            |(text, float)| integer_agreement(&integer, text, float, categories.len()),
+        );
+        let mut agreements = vec![Agreement::default(); categories.len()];
+        for text in measured {
+            match text {
+                Ok(text) => {
+                    for (sum, agreement) in agreements.iter_mut().zip(&text) {
+                        *sum = sum.merged(agreement);
+                    }
+                }
+                Err(error) => {
+                    println!("| {} | {error} |", configuration.name());
+                    agreements.clear();
+                    break;
+                }
+            }
+        }
+        if agreements.is_empty() {
+            continue;
+        }
+        let greedy: Result<Vec<usize>, String> = in_parallel(
+            &cases,
+            |case| case.prompt.len(),
+            threads,
+            |case| greedy_prefix(&integer, case),
+        )
+        .into_iter()
+        .collect();
+        let greedy = greedy?;
+        let prose = prose_categories
+            .iter()
+            .fold(Agreement::default(), |sum, &index| sum.merged(&agreements[index]));
+        let all = agreements.iter().fold(Agreement::default(), |sum, a| sum.merged(a));
+        let step = steps.map(|index| &agreements[index]);
+        let (float_loss, integer_loss) = prose.mean_losses();
+        let mut row = format!(
+            "| {} | {} | {} | {} | {} | {} of {} | {float_loss:.4} | {integer_loss:.4} | {:.5} |",
+            configuration.name(),
+            percent(prose.same_choice_rate()),
+            percent(prose.top_rate()),
+            step.map_or("-".to_owned(), |s| format!("{} of {}", s.same_choice, s.positions)),
+            step.map_or("-".to_owned(), |s| format!(
+                "{} of {}",
+                s.float_choice_in_top, s.positions
+            )),
+            greedy.iter().sum::<usize>(),
+            cases.iter().map(|case| case.generated.len()).sum::<usize>(),
+            prose.mean_divergence(),
+        );
+        for quantity in quantities {
+            row.push_str(&format!(" {} |", all.magnitudes.bits(quantity)));
+        }
+        row.push_str(&format!(" {:.0} |", started.elapsed().as_secs_f64()));
+        println!("{row}");
+        by_category.push((configuration.name(), agreements));
+    }
+    println!();
+    let mut header = "| configuration |".to_owned();
+    for name in &categories {
+        header.push_str(&format!(" {name}: same % / first {TOP} % |"));
+    }
+    println!("{header}");
+    println!("{}", "|---".repeat(1 + categories.len()) + "|");
+    for (name, agreements) in by_category {
+        let mut row = format!("| {name} |");
+        for agreement in &agreements {
+            row.push_str(&format!(
+                " {} / {} |",
+                percent(agreement.same_choice_rate()),
+                percent(agreement.top_rate())
+            ));
+        }
+        println!("{row}");
+    }
+    Ok(())
+}
