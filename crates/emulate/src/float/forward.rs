@@ -6,7 +6,8 @@ use std::fmt;
 use super::mathematics::Mathematics;
 use super::operations::{gated, rms_norm, rotate, softmax};
 use super::steps::{FloatProduct, FloatSteps, NativeFloatSteps};
-use crate::model::{FloatMatrix, FloatModel, Position, TokenId};
+use crate::journal::ModelPart;
+use crate::model::{FloatMatrix, FloatModel, Position, Tensor, TokenId};
 use crate::staged::Step;
 
 /// Why a position could not be computed.
@@ -211,15 +212,15 @@ impl<'model> FloatForward<'model> {
         steps.native(Step::Embedding, count(width), || {
             stream.copy_from_slice(weights.embedding.row(token.index()));
         });
-        for ((layer, keys), values) in
-            weights.layers.iter().zip(&mut self.keys).zip(&mut self.values)
-        {
+        let layers = weights.layers.iter().zip(&mut self.keys).zip(&mut self.values);
+        for (number, ((layer, keys), values)) in layers.enumerate() {
+            let part = |tensor| ModelPart::layer(tensor, number);
             steps.native(Step::Normalisation, count(4 * width + 4), || {
                 rms_norm(stream, &layer.attention_norm, constants.norm_epsilon, normalised);
             });
-            apply(steps, &layer.query, normalised, query)?;
-            apply(steps, &layer.key, normalised, key)?;
-            apply(steps, &layer.value, normalised, value)?;
+            apply(steps, &layer.query, part(Tensor::Query), normalised, query)?;
+            apply(steps, &layer.key, part(Tensor::Key), normalised, key)?;
+            apply(steps, &layer.value, part(Tensor::Value), normalised, value)?;
             // A pair's angle (a power, a reciprocal, a product, a cosine
             // and a sine), four products and two sums.
             steps.native(Step::Rotation, count(11 * (width + key_value_width) / 2), || {
@@ -239,6 +240,7 @@ impl<'model> FloatForward<'model> {
                 scores.resize(positions, 0.0);
                 let product = FloatProduct {
                     step: Step::Scores,
+                    part: None,
                     rows: gathered,
                     columns: head_width,
                     input: own,
@@ -260,29 +262,30 @@ impl<'model> FloatForward<'model> {
                 }
                 let product = FloatProduct {
                     step: Step::WeightedValues,
+                    part: None,
                     rows: gathered,
                     columns: positions,
                     input: scores,
                 };
                 steps.product(product, received)?;
             }
-            apply(steps, &layer.output, attended, added)?;
+            apply(steps, &layer.output, part(Tensor::Output), attended, added)?;
             steps.native(Step::Residual, count(width), || add(stream, added));
             steps.native(Step::Normalisation, count(4 * width + 4), || {
                 rms_norm(stream, &layer.feed_forward_norm, constants.norm_epsilon, normalised);
             });
-            apply(steps, &layer.gate, normalised, gate)?;
-            apply(steps, &layer.up, normalised, up)?;
+            apply(steps, &layer.gate, part(Tensor::Gate), normalised, gate)?;
+            apply(steps, &layer.up, part(Tensor::Up), normalised, up)?;
             // A negation, an exponential, a sum, a quotient and two
             // products an entry.
             steps.native(Step::GatedUnit, count(6 * hidden), || gated(mathematics, gate, up));
-            apply(steps, &layer.down, gate, added)?;
+            apply(steps, &layer.down, part(Tensor::Down), gate, added)?;
             steps.native(Step::Residual, count(width), || add(stream, added));
         }
         steps.native(Step::Normalisation, count(4 * width + 4), || {
             rms_norm(stream, &weights.final_norm, constants.norm_epsilon, normalised);
         });
-        apply(steps, model.classifier(), normalised, logits)?;
+        apply(steps, model.classifier(), ModelPart::model(Tensor::Classifier), normalised, logits)?;
         self.position += 1;
         Ok(&self.scratch.logits)
     }
@@ -293,6 +296,7 @@ impl<'model> FloatForward<'model> {
 fn apply<S: FloatSteps>(
     steps: &mut S,
     matrix: &FloatMatrix,
+    part: ModelPart,
     input: &[f32],
     output: &mut [f32],
 ) -> Result<(), S::Error> {
@@ -300,6 +304,7 @@ fn apply<S: FloatSteps>(
     assert_eq!(output.len(), matrix.rows(), "an output as long as a column");
     let product = FloatProduct {
         step: Step::FloatWeightProduct,
+        part: Some(part),
         rows: matrix.entries(),
         columns: matrix.columns(),
         input,

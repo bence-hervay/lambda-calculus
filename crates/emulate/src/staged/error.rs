@@ -6,6 +6,7 @@ use std::rc::Rc;
 use lambda_library::components::text::token::specification::DecodeError as TokenDecodeError;
 use lambda_library::{DecodeError, ReferenceOverflow};
 use lambda_reduce::{Fuel, MachineError};
+use lambda_syntax::blc::EncodingTooLong;
 use lambda_term::{TermId, TermStore};
 
 use super::step::Step;
@@ -118,6 +119,21 @@ pub enum StagedError {
     },
     /// A reduced step disagreed with its native result.
     Disagreement(Box<StepDisagreement>),
+    /// A step named a component of the library by a name whose
+    /// definition is not the term it used.
+    ComponentName {
+        /// The kind of step.
+        step: Step,
+        /// The name.
+        name: &'static str,
+    },
+    /// A value of a step is too long, as a term, for the journal to keep.
+    ValueTooLarge {
+        /// The kind of step.
+        step: Step,
+        /// How long it is, and the limit.
+        error: EncodingTooLong,
+    },
     /// The integer pass could not go on.
     Integer(IntegerError),
     /// The float pass could not go on.
@@ -148,6 +164,15 @@ impl fmt::Display for StagedError {
                 formatter,
                 "step {} of {} reduced to {} but is {} natively",
                 disagreement.index, disagreement.step, disagreement.reduced, disagreement.native
+            ),
+            Self::ComponentName { step, name } => {
+                write!(formatter, "a step of {step} used a term that is not the library's `{name}`")
+            }
+            Self::ValueTooLarge { step, error } => write!(
+                formatter,
+                "a value of a step of {step} takes {} bits as a term, more than the {} kept",
+                error.length,
+                error.limit.get()
             ),
             Self::Integer(error) => error.fmt(formatter),
             Self::Float(error) => error.fmt(formatter),

@@ -2,16 +2,17 @@
 //! library's `integer_matrix_apply`, row by row an accumulator.
 
 use lambda_library::{
-    Binary, Church, Components, Function, Function2, Integer, List, Natural, ReferenceOverflow,
-    Signed, Typed,
+    Binary, Church, Components, Function, Function2, Integer, Library, List, Natural,
+    ReferenceOverflow, Signed, Typed,
 };
-use lambda_term::TermStore;
 
 use super::error::StagedError;
+use super::recipe::{Part, Recipe};
 use super::report::{ProductShape, Work};
-use super::runner::{Runner, StepStore};
+use super::runner::Runner;
 use super::step::Step;
 use crate::integer::{Product, Rows, Steps, reciprocal, square_root};
+use crate::journal::{RowRange, WeightsRef};
 
 /// A product of a matrix and a vector read at lists, whose lengths are
 /// known when the model is read: a vector of a fixed length is a term of
@@ -56,19 +57,19 @@ struct Terms {
 /// * the reciprocal `round(2^k / d)` is
 ///   `binary_quotient (binary_add 2^k (binary_shift_right d 1)) d`;
 ///
-/// and every other step natively. It borrows the runner and the library's
-/// store for as long as it is used, a position or a run; the runner keeps
-/// what they cost.
+/// and every other step natively. It borrows the runner and the library
+/// for as long as it is used, a position or a run; the runner keeps what
+/// they cost, and its journal what they did.
 pub struct IntegerTermSteps<'a> {
     runner: &'a mut Runner,
-    library: &'a TermStore,
+    library: &'a Library,
     terms: Terms,
 }
 
 impl<'a> IntegerTermSteps<'a> {
     /// The steps run by `runner` with the components of `library`.
     #[must_use]
-    pub fn new(runner: &'a mut Runner, library: &'a TermStore, components: &Components) -> Self {
+    pub fn new(runner: &'a mut Runner, library: &'a Library, components: &Components) -> Self {
         let natural = &components.natural;
         // Every matrix and vector is a list, whatever its length: the term
         // of any one length is the term of all.
@@ -95,25 +96,44 @@ fn natural(value: u128) -> Natural {
     Natural::from_u128(value)
 }
 
-/// The application of a product of kind `rows` to `matrix` and `vector`.
+/// The rows of `product` as the library's integers.
+fn matrix(product: &Product<'_>, shape: ProductShape) -> Vec<Vec<Integer>> {
+    (0..shape.rows)
+        .map(|row| {
+            (0..shape.columns)
+                .map(|column| Integer::from(product.rows.get(row * shape.columns + column)))
+                .collect()
+        })
+        .collect()
+}
+
+/// The application of `product`: `integer_matrix_apply` to the weights
+/// by reference and the vector, or `map (accumulator_dot v)` over the
+/// rows of activations.
 fn product_application(
-    building: &mut StepStore<'_>,
+    recipe: &mut Recipe<'_>,
     terms: Terms,
-    weights: bool,
-    matrix: &Vec<Vec<Integer>>,
-    vector: &Vec<Integer>,
-) -> Typed<List<Signed>> {
-    let matrix = building.encode::<List<List<Signed>>>(matrix);
-    let vector = building.encode::<List<Signed>>(vector);
-    if weights {
-        let rows = building.import(terms.rows);
-        let partial = rows.apply(matrix, building.store());
-        partial.apply(vector, building.store())
+    product: &Product<'_>,
+    shape: ProductShape,
+) -> Result<Part<List<Signed>>, StagedError> {
+    let vector: Vec<Integer> = product.input.iter().map(|&entry| Integer::from(entry)).collect();
+    if let Rows::Weights { part, .. } = product.rows {
+        let rows = recipe.component("integer_matrix_apply", terms.rows)?;
+        let reference = WeightsRef { part, rows: RowRange::first(shape.rows) };
+        let weights = recipe.weights(reference, |building| {
+            building.encode::<List<List<Signed>>>(&matrix(product, shape))
+        });
+        let vector = recipe.value::<List<Signed>>(&vector)?;
+        let partial = recipe.apply(rows, weights);
+        Ok(recipe.apply(partial, vector))
     } else {
-        let (dot, map) = (building.import(terms.dot), building.import(terms.map));
-        let prepared = dot.apply(vector, building.store());
-        let partial = map.apply(prepared, building.store());
-        partial.apply(matrix, building.store())
+        let dot = recipe.component("accumulator_dot", terms.dot)?;
+        let map = recipe.component("map", terms.map)?;
+        let vector = recipe.value::<List<Signed>>(&vector)?;
+        let matrix = recipe.value::<List<List<Signed>>>(&matrix(product, shape))?;
+        let prepared = recipe.apply(dot, vector);
+        let partial = recipe.apply(map, prepared);
+        Ok(recipe.apply(partial, matrix))
     }
 }
 
@@ -123,25 +143,11 @@ impl Steps for IntegerTermSteps<'_> {
     fn product(&mut self, product: Product<'_>, output: &mut Vec<i128>) -> Result<(), StagedError> {
         let shape = ProductShape { rows: product.row_count(), columns: product.columns };
         let terms = self.terms;
-        let weights = matches!(product.rows, Rows::Weights(_));
         let products = self.runner.run(
             self.library,
             product.step,
             Work::Product(shape),
-            |building| {
-                let matrix: Vec<Vec<Integer>> = (0..shape.rows)
-                    .map(|row| {
-                        (0..shape.columns)
-                            .map(|column| {
-                                Integer::from(product.rows.get(row * shape.columns + column))
-                            })
-                            .collect()
-                    })
-                    .collect();
-                let vector: Vec<Integer> =
-                    product.input.iter().map(|&entry| Integer::from(entry)).collect();
-                product_application(building, terms, weights, &matrix, &vector)
-            },
+            |recipe| product_application(recipe, terms, &product, shape),
             || {
                 product
                     .native()
@@ -169,10 +175,10 @@ impl Steps for IntegerTermSteps<'_> {
             self.library,
             Step::SquareRoot,
             Work::Operations(1),
-            |building| {
-                let square_root = building.import(terms.square_root);
-                let value = building.encode::<Binary>(&natural(value));
-                square_root.apply(value, building.store())
+            |recipe| {
+                let square_root = recipe.component("binary_square_root", terms.square_root)?;
+                let value = recipe.value::<Binary>(&natural(value))?;
+                Ok(recipe.apply(square_root, value))
             },
             || Ok(natural(square_root(value))),
         )?;
@@ -186,16 +192,19 @@ impl Steps for IntegerTermSteps<'_> {
             self.library,
             Step::Reciprocal,
             Work::Operations(1),
-            |building| {
-                let [quotient, add] = [terms.quotient, terms.add].map(|term| building.import(term));
-                let shift_right = building.import(terms.shift_right);
-                let divisor = building.encode::<Binary>(&natural(divisor));
-                let power = building.encode::<Binary>(&power);
-                let one = building.encode::<Church>(&1);
-                let half =
-                    shift_right.apply(divisor, building.store()).apply(one, building.store());
-                let numerator = add.apply(power, building.store()).apply(half, building.store());
-                quotient.apply(numerator, building.store()).apply(divisor, building.store())
+            |recipe| {
+                let quotient = recipe.component("binary_quotient", terms.quotient)?;
+                let add = recipe.component("binary_add", terms.add)?;
+                let shift_right = recipe.component("binary_shift_right", terms.shift_right)?;
+                let divisor = recipe.value::<Binary>(&natural(divisor))?;
+                let power = recipe.value::<Binary>(&power)?;
+                let one = recipe.value::<Church>(&1)?;
+                let shifted = recipe.apply(shift_right, divisor);
+                let half = recipe.apply(shifted, one);
+                let adding = recipe.apply(add, power);
+                let numerator = recipe.apply(adding, half);
+                let dividing = recipe.apply(quotient, numerator);
+                Ok(recipe.apply(dividing, divisor))
             },
             || Ok(natural(reciprocal(divisor, bits))),
         )?;

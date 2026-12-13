@@ -7,12 +7,16 @@ use std::rc::Rc;
 use lambda_library::components::text::token::specification::DecodeError;
 use lambda_library::components::text::token::{Entry, TooManyNodes, Vocabulary, vocabulary_term};
 use lambda_library::cost::NodeLimit;
-use lambda_library::{Byte, Components, Function, List, Specified, Token};
-use lambda_term::TermStore;
+use lambda_library::{
+    Byte, Components, Function, Function2, Library, List, Specified, Token, Tokenizer, Typed,
+};
+use lambda_term::{TermId, TermStore};
 
 use super::error::StagedError;
+use super::recipe::{Part, Recipe};
 use super::runner::Runner;
 use super::step::Step;
+use crate::journal::{ModelPart, RowRange, UnpackError, WeightSource, WeightsRef};
 use crate::llama2c::{BEGINNING, END, EncodeOptions};
 use crate::model::TokenId;
 
@@ -28,6 +32,10 @@ use crate::model::TokenId;
 /// [`llama2c::decode`]: crate::llama2c::decode
 pub struct TokenSteps {
     vocabulary: Rc<Vocabulary>,
+    limit: NodeLimit,
+    tokenizer: Typed<Tokenizer>,
+    encode_component: Typed<Function2<Tokenizer, List<Byte>, List<Token>>>,
+    decode_component: Typed<Function2<Tokenizer, List<Token>, List<Byte>>>,
     encode: Specified<Function<List<Byte>, List<Token>>>,
     decode: Specified<Function<List<Token>, List<Byte>>>,
 }
@@ -52,9 +60,35 @@ impl TokenSteps {
         let token = &components.text.token;
         Ok(Self {
             vocabulary: Rc::clone(vocabulary),
+            limit,
+            tokenizer: tokenizer.term(),
+            encode_component: token.encode().term(),
+            decode_component: token.decode().term(),
             encode: token.encode().apply(&tokenizer, library),
             decode: token.decode().apply(&tokenizer, library),
         })
+    }
+
+    /// The vocabulary by reference: all its tokens.
+    fn vocabulary_reference(&self) -> WeightsRef {
+        WeightsRef {
+            part: ModelPart::Vocabulary,
+            rows: RowRange::first(self.vocabulary.token_count()),
+        }
+    }
+
+    /// `component` applied to the vocabulary, by reference.
+    fn function<A: lambda_library::TermType, B: lambda_library::TermType>(
+        &self,
+        recipe: &mut Recipe<'_>,
+        name: &'static str,
+        component: Typed<Function2<Tokenizer, A, B>>,
+    ) -> Result<Part<Function<A, B>>, StagedError> {
+        let component = recipe.component(name, component)?;
+        let tokenizer = self.tokenizer;
+        let vocabulary =
+            recipe.weights(self.vocabulary_reference(), |building| building.import(tokenizer));
+        Ok(recipe.apply(component, vocabulary))
     }
 
     /// The tokens of `text` as llama2.c makes them: the text after a
@@ -67,7 +101,7 @@ impl TokenSteps {
     pub fn encode(
         &self,
         runner: &mut Runner,
-        library: &TermStore,
+        library: &Library,
         text: &[u8],
         options: EncodeOptions,
     ) -> Result<Vec<TokenId>, StagedError> {
@@ -79,7 +113,15 @@ impl TokenSteps {
             let mut spaced = Vec::with_capacity(text.len() + 1);
             spaced.push(b' ');
             spaced.extend_from_slice(text);
-            tokens.extend(runner.apply(library, Step::TokenEncode, &self.encode, &spaced)?);
+            let encode = self.encode_component;
+            let function = |recipe: &mut Recipe<'_>| self.function(recipe, "token_encode", encode);
+            tokens.extend(runner.apply(
+                library,
+                Step::TokenEncode,
+                function,
+                &self.encode,
+                &spaced,
+            )?);
         }
         if options.end {
             tokens.push(END);
@@ -99,7 +141,7 @@ impl TokenSteps {
     pub fn decode(
         &self,
         runner: &mut Runner,
-        library: &TermStore,
+        library: &Library,
         previous: TokenId,
         token: TokenId,
         output: &mut Vec<u8>,
@@ -107,7 +149,10 @@ impl TokenSteps {
         let count = self.vocabulary.token_count();
         let entry =
             self.vocabulary.entry(token).ok_or(DecodeError { position: 0, token, count })?;
-        let bytes = runner.apply(library, Step::TokenDecode, &self.decode, &vec![token])?;
+        let decode = self.decode_component;
+        let function = |recipe: &mut Recipe<'_>| self.function(recipe, "token_decode", decode);
+        let bytes =
+            runner.apply(library, Step::TokenDecode, function, &self.decode, &vec![token])?;
         let bytes = match entry {
             Entry::Text { .. } | Entry::Special(_) if previous == BEGINNING => {
                 bytes.strip_prefix(b" ").unwrap_or(&bytes)
@@ -116,5 +161,23 @@ impl TokenSteps {
         };
         output.extend_from_slice(bytes);
         Ok(())
+    }
+}
+
+/// The vocabulary, the one part of the model's files a step of text
+/// reads.
+impl WeightSource for TokenSteps {
+    fn weights(&self, weights: WeightsRef, store: &mut TermStore) -> Result<TermId, UnpackError> {
+        if weights != self.vocabulary_reference() {
+            return Err(UnpackError::NoWeights { weights });
+        }
+        match vocabulary_term(&self.vocabulary, store, self.limit) {
+            Ok(tokenizer) => Ok(tokenizer.term().term()),
+            Err(error) => Err(UnpackError::WeightsTooLarge {
+                weights,
+                nodes: error.nodes as u64,
+                limit: error.limit,
+            }),
+        }
     }
 }

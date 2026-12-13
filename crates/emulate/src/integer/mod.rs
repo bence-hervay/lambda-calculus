@@ -78,6 +78,7 @@ mod magnitudes;
 mod matrix;
 mod model;
 mod options;
+mod source;
 mod steps;
 pub mod tables;
 #[cfg(test)]

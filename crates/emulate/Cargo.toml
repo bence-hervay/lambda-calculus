@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 lambda-library.workspace = true
 lambda-reduce.workspace = true
+lambda-syntax.workspace = true
 lambda-term.workspace = true
 
 [lints]

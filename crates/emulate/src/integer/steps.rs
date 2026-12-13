@@ -3,14 +3,20 @@
 
 use super::arithmetic::{reciprocal, square_root};
 use super::error::IntegerError;
+use crate::journal::ModelPart;
 use crate::staged::Step;
 
 /// The rows of a matrix, row after row, every row `columns` long: weights
 /// of a model, or activations a pass has cached.
 #[derive(Clone, Copy, Debug)]
 pub enum Rows<'a> {
-    /// Quantised weights.
-    Weights(&'a [i32]),
+    /// Quantised weights of a part of the model.
+    Weights {
+        /// Which part.
+        part: ModelPart,
+        /// The weights.
+        entries: &'a [i32],
+    },
     /// Activations: keys, or values turned on their side.
     Activations(&'a [i64]),
 }
@@ -20,7 +26,7 @@ impl Rows<'_> {
     #[must_use]
     pub const fn len(self) -> usize {
         match self {
-            Self::Weights(entries) => entries.len(),
+            Self::Weights { entries, .. } => entries.len(),
             Self::Activations(entries) => entries.len(),
         }
     }
@@ -35,7 +41,7 @@ impl Rows<'_> {
     #[must_use]
     pub fn get(self, index: usize) -> i64 {
         match self {
-            Self::Weights(entries) => i64::from(entries[index]),
+            Self::Weights { entries, .. } => i64::from(entries[index]),
             Self::Activations(entries) => entries[index],
         }
     }

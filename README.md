@@ -372,20 +372,27 @@ cargo run --release -p lambda-emulate --example llama2c -- generate \
 cargo run --release -p lambda-emulate --example integer_sweep -- stories260K.bin --tokens 10000
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --tokens 2
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --pass float
+cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin \
+    --policy native --journal check
 cargo run --release -p lambda-emulate --example huggingface -- inspect SmolLM2-135M --float
 ```
 
 The second measures how closely the integer definition follows the float
 model, width by width. The last prints what a model's directory holds (its
 shape, every tensor, the parameter count) and reads it into the float
-model. The two before it run a definition staged: every step a
+model. The three before it run a definition staged: every step a
 component application, the prompt encoded and every token decoded by the
 library's tokenizer as terms, the products of matrices and vectors reduced
 as the library's integer or float terms and compared with the native pass
 (the float ones bit for bit), the steps that have no term yet run natively,
 and a report of every kind of step at the end. The library's own
 transformers stage the same way, every step a term, to the tokens the
-whole term reduces to.
+whole term reduces to. Every run keeps a journal of its steps: which
+component was applied to which values and which rows of which weights,
+each value stored once and the weights only named, so that it grows with
+the number of steps and not with their terms. The third of them rebuilds
+every step from the journal and the model's files, those computed
+natively included, reduces it and checks it reaches the recorded result.
 
 ## Benchmarks
 

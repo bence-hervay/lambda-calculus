@@ -7,7 +7,8 @@ use super::matrix::IntegerMatrix;
 use super::model::IntegerModel;
 use super::steps::{NativeSteps, Product, Rows, Steps};
 use super::tables::rotary_row;
-use crate::model::{Position, TokenId};
+use crate::journal::ModelPart;
+use crate::model::{Position, Tensor, TokenId};
 use crate::staged::Step;
 
 /// `x / 2^places` rounded as [`round_shift`] rounds, or `x · 2^−places`
@@ -164,16 +165,18 @@ impl<'model> IntegerForward<'model> {
             + i64::from(options.value.0)
             - i64::from(options.attended.0);
         let hidden_shift = i64::from(options.gate.0 + options.up.0) - i64::from(options.hidden.0);
-        for ((layer, keys), values) in model.layers.iter().zip(&mut self.keys).zip(&mut self.values)
-        {
+        let layers = model.layers.iter().zip(&mut self.keys).zip(&mut self.values);
+        for (number, ((layer, keys), values)) in layers.enumerate() {
+            let part = |tensor| ModelPart::layer(tensor, number);
             normalise(steps, model, &scratch.stream, &mut scratch.normalised, magnitudes)?;
             let matrices = [
-                (&layer.query, &mut scratch.query, Quantity::Query),
-                (&layer.key, &mut scratch.key, Quantity::Key),
-                (&layer.value, &mut scratch.value, Quantity::Value),
+                (&layer.query, Tensor::Query, &mut scratch.query, Quantity::Query),
+                (&layer.key, Tensor::Key, &mut scratch.key, Quantity::Key),
+                (&layer.value, Tensor::Value, &mut scratch.value, Quantity::Value),
             ];
-            for (matrix, output, quantity) in matrices {
-                apply(steps, matrix, &scratch.normalised, &mut scratch.products, output, quantity)?;
+            for (matrix, tensor, output, quantity) in matrices {
+                let input = &scratch.normalised;
+                apply(steps, matrix, part(tensor), input, &mut scratch.products, output, quantity)?;
             }
             // Four multiplications, two sums and two shifts a pair.
             steps.native(Step::Rotation, count(4 * (query_width + key_value_width)), || {
@@ -241,6 +244,7 @@ impl<'model> IntegerForward<'model> {
             apply(
                 steps,
                 output,
+                part(Tensor::Output),
                 attended,
                 &mut scratch.products,
                 &mut scratch.added,
@@ -254,6 +258,7 @@ impl<'model> IntegerForward<'model> {
             apply(
                 steps,
                 &layer.gate,
+                part(Tensor::Gate),
                 normalised,
                 &mut scratch.products,
                 &mut scratch.gate,
@@ -262,6 +267,7 @@ impl<'model> IntegerForward<'model> {
             apply(
                 steps,
                 &layer.up,
+                part(Tensor::Up),
                 normalised,
                 &mut scratch.products,
                 &mut scratch.up,
@@ -282,6 +288,7 @@ impl<'model> IntegerForward<'model> {
             apply(
                 steps,
                 down,
+                part(Tensor::Down),
                 hidden,
                 &mut scratch.products,
                 &mut scratch.added,
@@ -296,6 +303,7 @@ impl<'model> IntegerForward<'model> {
         apply(
             steps,
             classifier,
+            ModelPart::model(Tensor::Classifier),
             normalised,
             &mut scratch.products,
             &mut scratch.logits,
@@ -313,6 +321,7 @@ impl<'model> IntegerForward<'model> {
 fn apply<S: Steps>(
     steps: &mut S,
     matrix: &IntegerMatrix,
+    part: ModelPart,
     input: &[i64],
     products: &mut Vec<i128>,
     output: &mut [i64],
@@ -320,7 +329,7 @@ fn apply<S: Steps>(
 ) -> Result<(), S::Error> {
     let product = Product {
         step: Step::WeightProduct,
-        rows: Rows::Weights(matrix.weights()),
+        rows: Rows::Weights { part, entries: matrix.weights() },
         columns: matrix.columns(),
         input,
     };

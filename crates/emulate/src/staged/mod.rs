@@ -48,12 +48,19 @@
 //! Around either of the last two, the prompt is encoded and every token
 //! decoded by the library's tokenizer as terms ([`TokenSteps`]). The
 //! other steps of the passes have no term yet.
+//!
+//! Every step writes an entry into the runner's [journal](crate::journal):
+//! a step states its application as a [`Recipe`], the library's
+//! components by name applied to the model's weights by reference and to
+//! its inputs as values, whatever its policy, so that a step computed
+//! natively can be rebuilt as a term and reduced afterwards.
 
 pub mod demonstration;
 mod error;
 mod float;
 mod integer;
 mod policy;
+mod recipe;
 mod report;
 mod runner;
 mod step;
@@ -65,6 +72,7 @@ pub use self::error::{SavedApplication, StagedError, StepDisagreement};
 pub use self::float::FloatTermSteps;
 pub use self::integer::IntegerTermSteps;
 pub use self::policy::{Policies, Policy, UnknownPolicy};
+pub use self::recipe::{Part, Recipe};
 pub use self::report::{ProductShape, Report, ShapeCost, StepReport, Work};
 pub use self::runner::{RunOptions, Runner, StepStore};
 pub use self::step::Step;

@@ -3,14 +3,17 @@
 
 use std::time::Instant;
 
-use lambda_library::{Encoding, Function, ReferenceOverflow, Specified, Typed};
+use lambda_library::{Encoding, Function, Library, ReferenceOverflow, Specified, Typed};
 use lambda_reduce::{Fuel, MachineOptions, Normalizer, Outcome, ReadBackLimit};
+use lambda_syntax::blc::BitLimit;
 use lambda_term::{Importer, TermStore};
 
 use super::error::{SavedApplication, StagedError, StepDisagreement};
 use super::policy::{Policies, Policy};
+use super::recipe::{Part, Recipe};
 use super::report::{ProductShape, Report, Work};
 use super::step::Step;
+use crate::journal::{Application, Computed, Cost, Digester, Entry, Journal};
 use crate::sampling::SplitMix64;
 
 /// What a staged run is set up with.
@@ -47,9 +50,9 @@ impl Default for RunOptions {
 /// The store a step is built and reduced in, and the store its components
 /// come from.
 pub struct StepStore<'a> {
-    library: &'a TermStore,
-    store: &'a mut TermStore,
-    importer: &'a mut Importer,
+    pub(super) library: &'a TermStore,
+    pub(super) store: &'a mut TermStore,
+    pub(super) importer: &'a mut Importer,
 }
 
 impl StepStore<'_> {
@@ -85,10 +88,13 @@ impl StepStore<'_> {
 pub struct Runner {
     normalizer: Normalizer,
     importer: Importer,
+    library_digests: Digester,
+    value_digests: Digester,
     policies: Policies,
     fuel: Fuel,
     draws: SplitMix64,
     report: Report,
+    journal: Journal,
 }
 
 impl Runner {
@@ -98,11 +104,26 @@ impl Runner {
         Self {
             normalizer: Normalizer::new(options.machine),
             importer: Importer::new(),
+            library_digests: Digester::new(),
+            value_digests: Digester::new(),
             policies: options.policies,
             fuel: options.fuel,
             draws: SplitMix64::new(options.seed),
             report: Report::default(),
+            journal: Journal::new(options.machine),
         }
+    }
+
+    /// The journal of every step so far.
+    #[must_use]
+    pub const fn journal(&self) -> &Journal {
+        &self.journal
+    }
+
+    /// The journal of every step so far, leaving an empty one.
+    pub fn take_journal(&mut self) -> Journal {
+        let machine = self.journal.machine();
+        std::mem::replace(&mut self.journal, Journal::new(machine))
     }
 
     /// What has run so far.
@@ -135,26 +156,38 @@ impl Runner {
         report.unreduced_operations += operations;
         report.native_time += elapsed;
         report.unreduced_time += elapsed;
+        self.journal.push_entry(Entry {
+            step,
+            policy: Policy::Native,
+            computed: Computed::Native,
+            operations,
+            application: None,
+            cost: None,
+        });
         result
     }
 
-    /// One step of kind `step`: `application` builds its term in the
-    /// step's store, the component applied to the canonical terms of its
-    /// inputs, and `native` computes its result natively. Which of them
-    /// run, the policy says. `work` is how much work the step is, for the
-    /// report: its shape if it is a product of a matrix and a vector.
+    /// One step of kind `step`: `recipe` writes its application, the
+    /// library's components applied to the model's weights and to the
+    /// values of its inputs, into the journal, and builds its term in the
+    /// step's store if it is to be reduced; `native` computes its result
+    /// natively. Which of them run, the policy says; the journal has an
+    /// entry for the step either way, with its result. `work` is how much
+    /// work the step is, for the report: its shape if it is a product of
+    /// a matrix and a vector.
     ///
     /// # Errors
     ///
-    /// Fails if the native result cannot be held, if the machine fails or
-    /// runs out of fuel, if the normal form is no value of `B`, or if the
-    /// reduced and the native result differ.
+    /// Fails if the recipe cannot be written, if the native result cannot
+    /// be held, if the machine fails or runs out of fuel, if the normal
+    /// form is no value of `B`, or if the reduced and the native result
+    /// differ.
     pub fn run<B: Encoding>(
         &mut self,
-        library: &TermStore,
+        library: &Library,
         step: Step,
         work: Work,
-        application: impl FnOnce(&mut StepStore<'_>) -> Typed<B>,
+        recipe: impl FnOnce(&mut Recipe<'_>) -> Result<Part<B>, StagedError>,
         native: impl FnOnce() -> Result<B::Value, ReferenceOverflow>,
     ) -> Result<B::Value, StagedError> {
         let policy = self.policy(step);
@@ -179,26 +212,69 @@ impl Runner {
             if !reduce {
                 report.unreduced_operations += operations;
                 report.unreduced_time += elapsed;
-                return Ok(value);
             }
             Some(value)
         };
         let started = Instant::now();
         let mut store = TermStore::new();
-        let mut building = StepStore { library, store: &mut store, importer: &mut self.importer };
-        let application = application(&mut building).term();
+        let first = self.journal.next_node();
+        let mut writing = Recipe {
+            library,
+            journal: &mut self.journal,
+            store: &mut store,
+            importer: &mut self.importer,
+            library_digests: &mut self.library_digests,
+            value_digests: &mut self.value_digests,
+            build: reduce,
+            limit: BitLimit::DEFAULT,
+            step,
+        };
+        let part = match recipe(&mut writing) {
+            Ok(part) => part,
+            Err(error) => {
+                self.journal.truncate_nodes(first);
+                return Err(error);
+            }
+        };
+        let root = part.node();
+        let Some(application) = part.term() else {
+            let value = native.expect("a native result for a step that is not reduced");
+            let term = B::encode(&value, &mut store).term();
+            let result = self.intern(step, &store, term, first)?;
+            let application = Some(Application { first, root, result });
+            let computed = Computed::Native;
+            self.journal.push_entry(Entry {
+                step,
+                policy,
+                computed,
+                operations,
+                application,
+                cost: None,
+            });
+            return Ok(value);
+        };
         let reduction = self
             .normalizer
             .normalize(&mut store, application, self.fuel, ReadBackLimit::UNLIMITED)
-            .map_err(|error| StagedError::Machine { step, error })?;
+            .map_err(|error| StagedError::Machine { step, error });
+        let reduction = match reduction {
+            Ok(reduction) => reduction,
+            Err(error) => {
+                self.journal.truncate_nodes(first);
+                return Err(error);
+            }
+        };
         let Outcome::Finished(normal_form) = reduction.outcome else {
+            self.journal.truncate_nodes(first);
             return Err(StagedError::OutOfFuel { step, fuel: self.fuel });
         };
-        let value = B::decode(&store, normal_form).map_err(|error| StagedError::NotCanonical {
-            step,
-            normal_form,
-            error,
-        })?;
+        let value = match B::decode(&store, normal_form) {
+            Ok(value) => value,
+            Err(error) => {
+                self.journal.truncate_nodes(first);
+                return Err(StagedError::NotCanonical { step, normal_form, error });
+            }
+        };
         let beta_steps = reduction.metrics.beta_steps;
         if let Some(shape) = shape {
             let cost = self.report.shape_mut(step, shape);
@@ -212,10 +288,11 @@ impl Runner {
         report.instructions += reduction.metrics.instructions;
         report.peak_nodes = report.peak_nodes.max(store.len());
         report.reduction_time += started.elapsed();
-        if let Some(native) = native {
+        if let Some(native) = &native {
             report.compared += 1;
-            if native != value {
+            if *native != value {
                 report.disagreements += 1;
+                self.journal.truncate_nodes(first);
                 return Err(StagedError::Disagreement(Box::new(StepDisagreement {
                     step,
                     index,
@@ -225,33 +302,63 @@ impl Runner {
                 })));
             }
         }
+        let result = self.intern(step, &store, normal_form, first)?;
+        let computed = if native.is_some() { Computed::Compared } else { Computed::Reduced };
+        self.journal.push_entry(Entry {
+            step,
+            policy,
+            computed,
+            operations,
+            application: Some(Application { first, root, result }),
+            cost: Some(Cost::of(&reduction.metrics)),
+        });
         Ok(value)
     }
 
-    /// One step of kind `step` that is `function`, a component of the
-    /// library's store, applied to `input`: the function's term applied
-    /// to the input's, and its reference to the input's value.
+    /// The place in the journal of the result `term` of a step whose
+    /// recipe starts at `first`, which is forgotten if the result cannot
+    /// be kept.
+    fn intern(
+        &mut self,
+        step: Step,
+        store: &TermStore,
+        term: lambda_term::TermId,
+        first: crate::journal::NodeIndex,
+    ) -> Result<crate::journal::ValueId, StagedError> {
+        let interned =
+            self.journal.intern_value(store, term, &mut self.value_digests, BitLimit::DEFAULT);
+        interned.map_err(|error| {
+            self.journal.truncate_nodes(first);
+            StagedError::ValueTooLarge { step, error }
+        })
+    }
+
+    /// One step of kind `step` that applies a function to `input`:
+    /// `function` writes the function, a component of the library applied
+    /// to what it is fixed with, and `reference` is the same function
+    /// natively.
     ///
     /// # Errors
     ///
     /// Fails as [`run`](Self::run) does.
     pub fn apply<A: Encoding, B: Encoding>(
         &mut self,
-        library: &TermStore,
+        library: &Library,
         step: Step,
-        function: &Specified<Function<A, B>>,
+        function: impl FnOnce(&mut Recipe<'_>) -> Result<Part<Function<A, B>>, StagedError>,
+        reference: &Specified<Function<A, B>>,
         input: &A::Value,
     ) -> Result<B::Value, StagedError> {
         self.run(
             library,
             step,
             Work::Operations(0),
-            |building| {
-                let function = building.import(function.term());
-                let argument = building.encode::<A>(input);
-                function.apply(argument, building.store())
+            |recipe| {
+                let function = function(recipe)?;
+                let argument = recipe.value::<A>(input)?;
+                Ok(recipe.apply(function, argument))
             },
-            || function.reference().and_then(|reference| reference(input.clone())),
+            || reference.reference().and_then(|reference| reference(input.clone())),
         )
     }
 }

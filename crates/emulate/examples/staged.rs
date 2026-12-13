@@ -19,6 +19,10 @@
 //! kind runs natively. A policy is `compare`, `lambda`, `native` or
 //! `sample:N`. Every position's scores are also computed by the plain
 //! native pass and must be the same, bit for bit.
+//!
+//! `--journal check` then unpacks every step of the run's journal, the
+//! natively computed ones included, reduces it on its own and checks it
+//! reaches the recorded result at the recorded cost.
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -27,6 +31,7 @@ use std::time::Instant;
 
 use lambda_emulate::float::{FloatForward, Mathematics};
 use lambda_emulate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
+use lambda_emulate::journal::{EntryIndex, Journal, Reached, Unpacker, WeightSource};
 use lambda_emulate::llama2c::{
     BEGINNING, EncodeOptions, encode, read_checkpoint, read_tokenizer, vocabulary,
 };
@@ -34,8 +39,9 @@ use lambda_emulate::staged::{
     FloatTermSteps, IntegerTermSteps, Policies, Policy, RunOptions, Runner, Step, TokenSteps,
 };
 use lambda_emulate::{Choice, Sampler};
-use lambda_library::StandardLibrary;
 use lambda_library::cost::NodeLimit;
+use lambda_library::{Library, StandardLibrary};
+use lambda_reduce::Fuel;
 use lambda_term::option::named_option;
 
 /// The definition of the model a run computes.
@@ -65,12 +71,14 @@ struct Request {
     policy: Policy,
     pass: Pass,
     mathematics: Mathematics,
+    journal: bool,
 }
 
 fn request(arguments: &[String]) -> Result<Request, String> {
     let [checkpoint, tokenizer, options @ ..] = arguments else {
         return Err("CHECKPOINT TOKENIZER [--prompt TEXT] [--tokens N] [--pass PASS] \
-                    [--mathematics M] [--reduce STEP,STEP] [--policy POLICY]"
+                    [--mathematics M] [--reduce STEP,STEP] [--policy POLICY] \
+                    [--journal check]"
             .to_owned());
     };
     let mut request = Request {
@@ -87,6 +95,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         policy: Policy::Compare,
         pass: Pass::Integer,
         mathematics: Mathematics::Defined,
+        journal: false,
     };
     let mut options = options.iter();
     while let Some(option) = options.next() {
@@ -107,6 +116,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
                 request.mathematics = value.parse().map_err(|error| format!("{error}"))?;
             }
             "--policy" => request.policy = value.parse().map_err(|error| format!("{error}"))?,
+            "--journal" if value == "check" => request.journal = true,
             _ => return Err(format!("`{option}` is not an option")),
         }
     }
@@ -151,7 +161,7 @@ fn run(request: &Request) -> Result<(), String> {
     let mut sampler = Sampler::new(Choice::Greedy, 0);
     let bytes = request.prompt.as_bytes();
     let prompt = tokenizer
-        .encode(&mut runner, library.store(), bytes, EncodeOptions::PROMPT)
+        .encode(&mut runner, &library, bytes, EncodeOptions::PROMPT)
         .map_err(|error| error.to_string())?;
     if prompt != encode(&vocabulary, bytes, EncodeOptions::PROMPT) {
         return Err("the staged prompt is not the native one".to_owned());
@@ -164,7 +174,7 @@ fn run(request: &Request) -> Result<(), String> {
         let step_started = Instant::now();
         let scores: Vec<f32> = match &mut passes {
             Passes::Integer { staged, native } => {
-                let mut steps = IntegerTermSteps::new(&mut runner, library.store(), &components);
+                let mut steps = IntegerTermSteps::new(&mut runner, &library, &components);
                 let logits =
                     staged.step_with(token, &mut steps).map_err(|error| error.to_string())?;
                 if logits != native.step(token).map_err(|error| error.to_string())? {
@@ -173,7 +183,7 @@ fn run(request: &Request) -> Result<(), String> {
                 logits.iter().map(|&logit| logit as f32).collect()
             }
             Passes::Float { staged, native } => {
-                let mut steps = FloatTermSteps::new(&mut runner, library.store(), &components);
+                let mut steps = FloatTermSteps::new(&mut runner, &library, &components);
                 let logits =
                     staged.step_with(token, &mut steps).map_err(|error| error.to_string())?;
                 let expected = native.step(token).map_err(|error| error.to_string())?;
@@ -195,7 +205,7 @@ fn run(request: &Request) -> Result<(), String> {
             break;
         }
         tokenizer
-            .decode(&mut runner, library.store(), token, next, &mut text)
+            .decode(&mut runner, &library, token, next, &mut text)
             .map_err(|error| error.to_string())?;
         eprintln!(
             "position {position}: token {next} after {:.2} s: {}",
@@ -212,7 +222,68 @@ fn run(request: &Request) -> Result<(), String> {
         library.store().len()
     );
     print!("{}", runner.report());
+    if request.journal {
+        let mut journal = runner.take_journal();
+        let sources: [&dyn WeightSource; 2] = match request.pass {
+            Pass::Integer => [&integer, &tokenizer],
+            Pass::Float => [&model, &tokenizer],
+        };
+        check_journal(&mut journal, &library, &sources)?;
+    }
     std::io::stdout().flush().map_err(|error| error.to_string())
+}
+
+/// Unpacks and reduces every entry of `journal` that has an application,
+/// and checks it reduces to the recorded result at the recorded cost.
+fn check_journal(
+    journal: &mut Journal,
+    library: &Library,
+    sources: &dyn WeightSource,
+) -> Result<(), String> {
+    let size = journal.size();
+    println!(
+        "\nThe journal: {} entries, {} nodes of recipes, {} components, {} values in {} bytes.",
+        size.entries,
+        size.nodes,
+        size.components,
+        size.values,
+        size.value_bits.div_ceil(8)
+    );
+    let started = Instant::now();
+    let mut unpacker = Unpacker::new(journal.machine());
+    let (mut checked, mut beta_steps, mut costs_found) = (0, 0_u64, 0);
+    for index in 0..journal.len() {
+        let entry = EntryIndex::new(index);
+        let Some(application) = journal.entry(entry).application else { continue };
+        let mut unpacked =
+            unpacker.unpack(journal, entry, library, sources).map_err(|error| error.to_string())?;
+        let reached =
+            unpacker.reduce(&mut unpacked, Fuel::UNLIMITED).map_err(|error| error.to_string())?;
+        let Reached::Finished { normal_form, cost } = reached else {
+            return Err(format!("entry {index} has no normal form"));
+        };
+        if normal_form != journal.value(application.result).term(&mut unpacked.store) {
+            return Err(format!("entry {index} unpacks to another result"));
+        }
+        match journal.record_cost(entry, cost) {
+            None => costs_found += 1,
+            Some(recorded) if recorded == cost => {}
+            Some(recorded) => {
+                return Err(format!(
+                    "entry {index} cost {recorded:?} in the run, {cost:?} unpacked"
+                ));
+            }
+        }
+        checked += 1;
+        beta_steps += cost.beta_steps;
+    }
+    println!(
+        "Unpacked and reduced {checked} entries in {:.1} s: every one to its recorded result, \
+         {beta_steps} beta-steps in all; {costs_found} were not reduced in the run, the others \
+         at the cost the run recorded.",
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
 }
 
 fn main() -> ExitCode {

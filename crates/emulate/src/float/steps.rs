@@ -3,6 +3,7 @@
 
 use super::forward::ForwardError;
 use super::operations::dot;
+use crate::journal::ModelPart;
 use crate::staged::Step;
 
 /// A product of a matrix and a vector of the float pass: a weight matrix
@@ -14,6 +15,8 @@ use crate::staged::Step;
 pub struct FloatProduct<'a> {
     /// The kind of step.
     pub step: Step,
+    /// The part of the model the matrix is, if it is weights.
+    pub part: Option<ModelPart>,
     /// The matrix, row after row.
     pub rows: &'a [f32],
     /// The number of columns, which is the length of `input`.

@@ -143,10 +143,20 @@ fn a_disagreement_stops_the_run_with_its_application() {
     // The same term, said to mean something else.
     let wrong: Specified<_> =
         Specified::new(embed.term(), Rc::new(|_| Ok([[lambda_library::Integer::from(7)]])));
-    let store = library.store();
     let tokens = [Natural::from(1_u64)];
     let mut compare = runner(Policy::Compare);
-    let error = compare.apply(store, Step::Embed, &wrong, &tokens).map(|_| ()).unwrap_err();
+    let embed_component = components.model.layer.embed::<2, 2, 1, 1>();
+    let function = |recipe: &mut Recipe<'_>| {
+        let component = recipe.component("model_embed", embed_component.term())?;
+        let table = recipe
+            .argument(&component, &[[1], [2]].map(|row| row.map(lambda_library::Integer::from)))?;
+        let partial = recipe.apply(component, table);
+        let positions =
+            recipe.argument(&partial, &[[0]].map(|row| row.map(lambda_library::Integer::from)))?;
+        Ok(recipe.apply(partial, positions))
+    };
+    let error =
+        compare.apply(&library, Step::Embed, function, &wrong, &tokens).map(|_| ()).unwrap_err();
     let StagedError::Disagreement(disagreement) = error else { panic!("a disagreement: {error}") };
     assert_eq!((disagreement.step, disagreement.index), (Step::Embed, 0));
     assert_eq!(disagreement.reduced, "[[2]]");
@@ -165,8 +175,8 @@ fn a_disagreement_stops_the_run_with_its_application() {
     assert!(matches!(reduction.map(|reduction| reduction.outcome), Ok(Outcome::Finished(_))));
     assert_eq!(compare.report().get(Step::Embed).disagreements, 1);
     // The right meaning agrees, and a native policy never looks.
-    assert!(compare.apply(store, Step::Embed, &embed, &tokens).is_ok());
-    let native = runner(Policy::Native).apply(store, Step::Embed, &wrong, &tokens);
+    assert!(compare.apply(&library, Step::Embed, function, &embed, &tokens).is_ok());
+    let native = runner(Policy::Native).apply(&library, Step::Embed, function, &wrong, &tokens);
     assert_eq!(native, Ok([[lambda_library::Integer::from(7)]]));
 }
 
@@ -181,7 +191,7 @@ fn the_integer_pass_with_its_products_reduced_is_the_native_pass() {
     for policy in [Policy::Compare, Policy::Lambda] {
         let mut runner = runner(policy);
         let mut forward = IntegerForward::new(&model);
-        let mut steps = IntegerTermSteps::new(&mut runner, library.store(), &components);
+        let mut steps = IntegerTermSteps::new(&mut runner, &library, &components);
         for (token, expected) in tokens.iter().zip(&expected) {
             let logits = forward.step_with(*token, &mut steps).expect("agreeing steps");
             assert_eq!(logits, expected.as_slice(), "{policy}");
@@ -245,7 +255,7 @@ fn a_run_keeps_one_step_of_terms_however_many_positions_it_runs() {
     let peak = |positions: u32| {
         let mut runner = runner(Policy::Lambda);
         let mut forward = IntegerForward::new(&model);
-        let mut steps = IntegerTermSteps::new(&mut runner, library.store(), &components);
+        let mut steps = IntegerTermSteps::new(&mut runner, &library, &components);
         for token in (0..positions).map(|position| TokenId::new(position % 20)) {
             forward.step_with(token, &mut steps).expect("a step");
         }
@@ -275,7 +285,7 @@ fn the_float_pass_with_its_products_reduced_is_the_native_pass_bit_for_bit() {
     for (policy, positions) in [(Policy::Compare, 2), (Policy::Lambda, 1)] {
         let mut runner = runner(policy);
         let mut forward = FloatForward::new_with(&model, Mathematics::Defined);
-        let mut steps = FloatTermSteps::new(&mut runner, library.store(), &components);
+        let mut steps = FloatTermSteps::new(&mut runner, &library, &components);
         for (token, expected) in tokens.iter().zip(&expected).take(positions) {
             let logits = forward.step_with(*token, &mut steps).expect("agreeing steps");
             let logits: Vec<u32> = logits.iter().map(|x| x.to_bits()).collect();
@@ -301,7 +311,7 @@ fn the_token_steps_give_what_llama2c_gives() {
     let vocabulary = Rc::new(llama2c::vocabulary(&pieces(&TEXTS)).expect("a vocabulary"));
     let steps = TokenSteps::new(&vocabulary, store, &components, NodeLimit::DEFAULT)
         .expect("a small vocabulary");
-    let store = library.store();
+    let store = &library;
     let mut runner = runner(Policy::Compare);
     let options = [EncodeOptions::PROMPT, EncodeOptions { beginning: true, end: true }];
     for text in ["ab", "ba", "", "\u{e9}", "a b ab", "abba  ab\n"] {
