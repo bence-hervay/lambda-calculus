@@ -8,7 +8,8 @@
 //! [`generation`] runs a model one token after another, and [`cache`]
 //! does it keeping the keys and the values of every position.
 //! [`llama`] is a Llama-style model in integers sized at run time, the
-//! definition its terms are to compute.
+//! definition its terms are to compute; [`bitnet`] is `BitNet` b1.58 in
+//! floating point of any format.
 //! Every name starts with `model`.
 //!
 //! Numbers are [`Fixed`](crate::Fixed) of one scale throughout, and every
@@ -17,6 +18,7 @@
 //! rounding on [`Integer`](crate::Integer)s, and is checked against it.
 
 pub mod attention;
+pub mod bitnet;
 pub mod cache;
 mod draws;
 pub mod generation;
@@ -40,5 +42,7 @@ crate::component_family! {
         cache: cache::Caches,
         /// A Llama-style model in integers, on lists of any length.
         llama: llama::Llama,
+        /// `BitNet` b1.58 in floating point of any format.
+        bitnet: bitnet::BitNet,
     }
 }

@@ -1,0 +1,27 @@
+-- The components of BitNet b1.58 in floating point of any format, each in
+-- the order of operations of lambda-emulate's BitNet pass: every operation
+-- one of the format, rounded once, and every sum a left fold from +0 in
+-- order. Every operation a component uses is bound once, outside the
+-- numbers it is given, so that a component applied to its constants and
+-- kept has worked out its formats once.
+
+-- model_bitnet_rotate_halves format turns v: every head of v, as wide as twice
+-- the table, turned by halves: entry i of a head with entry i + h/2, by
+-- turn (c, s) i of the table, (a, b) becoming (a·c − b·s, a·s + b·c), as
+-- the checkpoints of Hugging Face store a head. The cosine and the sine of
+-- every turn are prepared once for every head they turn. A last part
+-- shorter than a head, and a vector turned by an empty table, stay.
+model_bitnet_rotate_halves = λformat.
+  (λadd subtract multiply turns. turns (λv. v) (λfirst others.
+    (λtable half. (λlast.
+      fix (λself v. drop last v v (λentry more.
+        (λfirsts rest. (λpaired later.
+            append (zip_with (λturn ab. turn (λc s. ab (λa b. subtract (c a) (s b)))) table paired)
+              (append (zip_with (λturn ab. turn (λc s. ab (λa b. add (s a) (c b)))) table paired)
+                (self later)))
+          (zip_with pair firsts (take half rest)) (drop half rest))
+        (take half v) (drop half v))))
+      (church_predecessor (church_add half half)))
+    (map (λturn. turn (λc s. pair (multiply c) (multiply s))) turns)
+    (length turns)))
+  (float_add format) (float_subtract format) (float_multiply format)
