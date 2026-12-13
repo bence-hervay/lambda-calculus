@@ -37,17 +37,20 @@ impl<'a> BitNetModelLayer<'a> {
 /// layer's matrices and gains, the final gains, and the embedding, which
 /// is also the classifier.
 ///
-/// The packed matrices and the embedding stay the bytes of the file;
-/// the gains are decoded to binary32 once. Every float of the model was
-/// checked to be finite when it was made, so a row of the embedding is
-/// decoded without a check when the pass asks for it.
+/// The packed matrices stay the bytes of the file, 2 bits a weight; the
+/// gains and the embedding are decoded to binary32 once, and checked to be
+/// finite. The embedding is read whole at every position, by the
+/// classifier, so it is kept decoded: four bytes an entry, where the
+/// file's bfloat16 takes two, for the time of decoding it at every
+/// position.
 #[derive(Clone, PartialEq, Debug)]
 pub struct BitNetModel<'a> {
     shape: Shape,
     constants: Constants,
     layers: Vec<BitNetModelLayer<'a>>,
     final_gains: Vec<f32>,
-    embedding: FloatTensor<'a>,
+    /// Row after row, the width wide.
+    embedding: Vec<f32>,
 }
 
 /// The entries of the one-row tensor `tensor`.
@@ -87,10 +90,10 @@ impl<'a> BitNetModel<'a> {
             })
             .collect::<Result<_, BitNetTensorsError>>()?;
         let final_gains = gains(tensors.final_norm())?;
-        let embedding = tensors.embedding().clone();
-        let mut row = vec![0.0; embedding.columns()];
-        for index in 0..embedding.rows() {
-            embedding.read_row(index, &mut row)?;
+        let tensor = tensors.embedding();
+        let mut embedding = vec![0.0; tensor.rows() * tensor.columns()];
+        for (index, row) in embedding.chunks_exact_mut(tensor.columns()).enumerate() {
+            tensor.read_row(index, row)?;
         }
         Ok(Self {
             shape: config.shape,
@@ -125,19 +128,14 @@ impl<'a> BitNetModel<'a> {
         &self.final_gains
     }
 
-    /// The embedding, in the file's own type.
-    #[must_use]
-    pub const fn embedding(&self) -> &FloatTensor<'a> {
-        &self.embedding
-    }
-
     /// Row `token` of the embedding in binary32, exactly.
     ///
     /// # Panics
     ///
-    /// Panics if there is no such row, or `output` is not as long as one.
-    pub fn embedding_row(&self, token: usize, output: &mut [f32]) {
-        let view = self.embedding.view();
-        self.embedding.format().decode(view.row_bytes(token), output);
+    /// Panics if there is no such row.
+    #[must_use]
+    pub fn embedding_row(&self, token: usize) -> &[f32] {
+        let width = self.shape.width();
+        &self.embedding[token * width..(token + 1) * width]
     }
 }

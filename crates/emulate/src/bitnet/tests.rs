@@ -3,7 +3,7 @@
 //! included.
 
 use super::*;
-use crate::float::ForwardError;
+use crate::float::{ForwardError, Mathematics, rotary_angle};
 use crate::huggingface::Checkpoint;
 use crate::huggingface::bitnet::{
     BitNetConfig, BitNetMatrix, BitNetNorm, BitNetTensors, BitNetTensorsError, EMBEDDING,
@@ -262,8 +262,7 @@ fn the_stream_is_shown_after_the_embedding_after_every_layer_and_normalised() {
                 StreamStage::Final
             ]
         );
-        let mut row = vec![0.0; 8];
-        model.embedding_row(4, &mut row);
+        let row = model.embedding_row(4);
         assert_eq!(embedded, row.iter().map(|&x| f64::from(x)).collect::<Vec<_>>());
     });
 }
@@ -357,13 +356,30 @@ fn the_squared_rectifier_drops_negative_gates() {
 }
 
 #[test]
-fn rotation_turns_each_pair_by_the_float_passs_angle() {
-    let mut vector = [1.0_f64, 0.0, 1.0, 0.0];
+fn rotation_turns_entry_i_with_entry_i_plus_half_a_head() {
+    let mut vector = [1.0_f64, 1.0, 0.0, 0.0];
     rotate(&mut vector, 4, 1, 10_000.0);
-    assert_eq!(vector[..2], [f64::from(1.0_f32.cos()), f64::from(1.0_f32.sin())]);
+    // Pair 0, entries 0 and 2, turns by one radian; pair 1, entries 1
+    // and 3, by a hundredth, all in binary64.
+    let angle = 1.0 / 10_000.0_f64.powf(0.5);
+    assert_eq!(angle, 0.01);
+    assert_eq!(vector, [1.0_f64.cos(), angle.cos(), 1.0_f64.sin(), angle.sin()]);
     let mut unturned = [0.5_f64, -2.0];
     rotate(&mut unturned, 2, 0, 500_000.0);
     assert_eq!(unturned, [0.5, -2.0]);
+    // In binary32 the angles, cosines and sines are the float pass's.
+    let mut single = [0.25_f32, -1.5, 2.0, 0.75];
+    rotate(&mut single, 4, 7, 500_000.0);
+    let host = Mathematics::Host;
+    let turned = |pair| {
+        let angle = rotary_angle(host, 7, pair, 4, 500_000.0);
+        (host.cos(angle), host.sin(angle))
+    };
+    let ((c0, s0), (c1, s1)) = (turned(0), turned(1));
+    assert_eq!(
+        single,
+        [0.25 * c0 - 2.0 * s0, -1.5 * c1 - 0.75 * s1, 0.25 * s0 + 2.0 * c0, -1.5 * s1 + 0.75 * c1]
+    );
 }
 
 #[test]

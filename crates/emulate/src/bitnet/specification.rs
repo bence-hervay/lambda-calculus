@@ -3,8 +3,8 @@
 
 use super::float::Float;
 use super::model::BitNetModel;
-use super::operations::{QUANTISATION_FLOOR, QUANTISED_LARGEST};
-use crate::float::{ForwardError, Mathematics, rotary_angle};
+use super::operations::{QUANTISATION_FLOOR, QUANTISED_LARGEST, rotary_turn};
+use crate::float::ForwardError;
 use crate::huggingface::bitnet::{BitNetMatrix, BitNetNorm, TernaryMatrix};
 use crate::model::TokenId;
 
@@ -35,11 +35,7 @@ pub fn specification<F: Float>(
     let head_width = shape.head_width();
     let mut streams: Vec<Vec<F>> = tokens
         .iter()
-        .map(|token| {
-            let mut row = vec![0.0; shape.width()];
-            model.embedding_row(token.index(), &mut row);
-            row.into_iter().map(F::from_f32).collect()
-        })
+        .map(|token| model.embedding_row(token.index()).iter().copied().map(F::from_f32).collect())
         .collect();
     for layer in model.layers() {
         let mut queries = Vec::new();
@@ -99,16 +95,15 @@ pub fn specification<F: Float>(
             }
         }
     }
-    let mut row = vec![0.0; shape.width()];
     Ok(streams
         .iter()
         .map(|stream| {
             let normalised = normalise(stream, model.final_gains(), epsilon);
             (0..shape.vocabulary())
                 .map(|token| {
-                    model.embedding_row(token, &mut row);
-                    let widened: Vec<F> = row.iter().map(|&w| F::from_f32(w)).collect();
-                    dot(&widened, &normalised)
+                    let row: Vec<F> =
+                        model.embedding_row(token).iter().copied().map(F::from_f32).collect();
+                    dot(&row, &normalised)
                 })
                 .collect()
         })
@@ -164,17 +159,17 @@ fn apply<F: Float>(matrix: &TernaryMatrix<'_>, quantised: &[i32], scale: F) -> V
         .collect()
 }
 
-/// `vector` with every pair of every head turned by its angle at
-/// `position`, the angle, cosine and sine in binary32.
+/// `vector` with entries `i` and `i + h/2` of every head of width `h`
+/// turned by the angle of pair `i` at `position`.
 fn turn<F: Float>(vector: &[F], head_width: usize, position: u32, base: f32) -> Vec<F> {
     let mut turned = vector.to_vec();
+    let half = head_width / 2;
     for head in turned.chunks_exact_mut(head_width) {
-        for pair in 0..head_width / 2 {
-            let angle = rotary_angle(Mathematics::Host, position, pair, head_width, base);
-            let (cosine, sine) = (F::from_f32(angle.cos()), F::from_f32(angle.sin()));
-            let (a, b) = (head[2 * pair], head[2 * pair + 1]);
-            head[2 * pair] = a * cosine - b * sine;
-            head[2 * pair + 1] = a * sine + b * cosine;
+        for pair in 0..half {
+            let (cosine, sine) = rotary_turn::<F>(position, pair, head_width, base);
+            let (a, b) = (head[pair], head[pair + half]);
+            head[pair] = a * cosine - b * sine;
+            head[pair + half] = a * sine + b * cosine;
         }
     }
     turned

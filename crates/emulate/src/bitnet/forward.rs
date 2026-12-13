@@ -55,8 +55,6 @@ struct Scratch<F> {
     up: Vec<F>,
     /// The score of every token.
     logits: Vec<F>,
-    /// Rows of the embedding in binary32.
-    rows: Vec<f32>,
 }
 
 /// A `BitNet` run forward in the format `F`, one position after another.
@@ -110,7 +108,6 @@ impl<'model, F: Float> BitNetForward<'model, F> {
             gate: zeros(hidden),
             up: zeros(hidden),
             logits: zeros(shape.vocabulary()),
-            rows: vec![0.0; CLASSIFIER_BLOCK * width],
         };
         Self {
             model,
@@ -196,12 +193,9 @@ impl<'model, F: Float> BitNetForward<'model, F> {
             gate,
             up,
             logits,
-            rows,
         } = &mut self.scratch;
         let hidden = shape.hidden();
-        let row = &mut rows[..width];
-        model.embedding_row(token.index(), row);
-        for (x, &entry) in stream.iter_mut().zip(row.iter()) {
+        for (x, &entry) in stream.iter_mut().zip(model.embedding_row(token.index())) {
             *x = F::from_f32(entry);
         }
         observe(StreamStage::Embedding, stream);
@@ -263,7 +257,7 @@ impl<'model, F: Float> BitNetForward<'model, F> {
         }
         rms_norm(stream, model.final_gains(), epsilon, normalised);
         observe(StreamStage::Final, normalised);
-        classify(model, normalised, rows, logits);
+        classify(model, normalised, logits);
         self.position += 1;
         Ok(&self.scratch.logits)
     }
@@ -273,38 +267,27 @@ impl<'model, F: Float> BitNetForward<'model, F> {
 /// embedding, widened, with `normalised`. Rows are taken
 /// [`CLASSIFIER_BLOCK`] at a time and summed side by side, each in its own
 /// order, so the sums are those of one row at a time.
-fn classify<F: Float>(
-    model: &BitNetModel<'_>,
-    normalised: &[F],
-    rows: &mut [f32],
-    logits: &mut [F],
-) {
-    let width = normalised.len();
+fn classify<F: Float>(model: &BitNetModel<'_>, normalised: &[F], logits: &mut [F]) {
     let mut start = 0;
     while start < logits.len() {
         let block = CLASSIFIER_BLOCK.min(logits.len() - start);
-        for (offset, row) in rows.chunks_exact_mut(width).take(block).enumerate() {
-            model.embedding_row(start + offset, row);
-        }
         if block == CLASSIFIER_BLOCK {
-            let (first, rest) = rows.split_at(width);
-            let (second, rest) = rest.split_at(width);
-            let (third, fourth) = rest.split_at(width);
+            let rows: [&[f32]; CLASSIFIER_BLOCK] =
+                std::array::from_fn(|offset| model.embedding_row(start + offset));
             let mut sums = [F::ZERO; CLASSIFIER_BLOCK];
             for (column, &x) in normalised.iter().enumerate() {
-                sums[0] = sums[0] + F::from_f32(first[column]) * x;
-                sums[1] = sums[1] + F::from_f32(second[column]) * x;
-                sums[2] = sums[2] + F::from_f32(third[column]) * x;
-                sums[3] = sums[3] + F::from_f32(fourth[column]) * x;
+                for (sum, row) in sums.iter_mut().zip(rows) {
+                    *sum = *sum + F::from_f32(row[column]) * x;
+                }
             }
             logits[start..start + CLASSIFIER_BLOCK].copy_from_slice(&sums);
         } else {
-            for (offset, row) in rows.chunks_exact(width).take(block).enumerate() {
+            for (offset, logit) in logits[start..].iter_mut().enumerate() {
                 let mut sum = F::ZERO;
-                for (&w, &x) in row.iter().zip(normalised) {
+                for (&w, &x) in model.embedding_row(start + offset).iter().zip(normalised) {
                     sum = sum + F::from_f32(w) * x;
                 }
-                logits[start + offset] = sum;
+                *logit = sum;
             }
         }
         start += block;

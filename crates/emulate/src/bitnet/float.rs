@@ -58,6 +58,18 @@ pub trait Float:
     #[must_use]
     fn exp(self) -> Self;
 
+    /// `selfᵉ`, the host's.
+    #[must_use]
+    fn power(self, exponent: Self) -> Self;
+
+    /// The cosine of `self` radians, the host's.
+    #[must_use]
+    fn cos(self) -> Self;
+
+    /// The sine of `self` radians, the host's.
+    #[must_use]
+    fn sin(self) -> Self;
+
     /// `|x|`.
     #[must_use]
     fn abs(self) -> Self;
@@ -93,6 +105,18 @@ impl Float for f64 {
 
     fn exp(self) -> Self {
         self.exp()
+    }
+
+    fn power(self, exponent: Self) -> Self {
+        self.powf(exponent)
+    }
+
+    fn cos(self) -> Self {
+        self.cos()
+    }
+
+    fn sin(self) -> Self {
+        self.sin()
     }
 
     fn abs(self) -> Self {
@@ -131,6 +155,18 @@ impl Float for f32 {
 
     fn exp(self) -> Self {
         self.exp()
+    }
+
+    fn power(self, exponent: Self) -> Self {
+        self.powf(exponent)
+    }
+
+    fn cos(self) -> Self {
+        self.cos()
+    }
+
+    fn sin(self) -> Self {
+        self.sin()
     }
 
     fn abs(self) -> Self {

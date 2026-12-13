@@ -64,11 +64,12 @@
 //!   `k_i` by `s` and sums floats; in binary64 the two differ in their
 //!   last bits only.
 //! * **rotation** of the pair `(a, b)` at pair index `p` of a head of
-//!   width `h`, at position `t`: the angle, its cosine `c` and its sine
-//!   `s` are the float pass's, in binary32 by the host
-//!   ([`rotary_angle`](crate::float::rotary_angle) with
-//!   [`Mathematics::Host`](crate::Mathematics::Host)), widened to F,
-//!   as the reference computes them in binary32 whatever its type; then
+//!   width `h`, at position `t`, where `a` is entry `p` of the head and `b`
+//!   entry `p + h/2`, the pairing the checkpoint was trained with (the
+//!   Llama reader reorders rows to turn adjacent entries instead; ternary
+//!   matrices are applied as stored): the frequency
+//!   `f = [1 / [pow(θ, [2p / h])]]`, the angle `φ = [t · f]`, `c = cos φ`,
+//!   `s = sin φ` ([`rotary_turn`]), and the pair becomes
 //!   `([[a · c] − [b · s]], [[a · s] + [b · c]])`.
 //! * **scores**: `z_u = [dot(q_head, k_u) / [√h]]`; **softmax**: `M` the
 //!   first greatest `z_u`, `e_u = [exp([z_u − M])]`, `Σ` their fold,
@@ -77,10 +78,13 @@
 //! * **squared rectifier**: `[[r · r] · up_i]` for `r = max(gate_i, 0)`.
 //! * **residual additions**: `x_j = [x_j + a_j]`.
 //!
-//! Every operation but two is correctly rounded by IEEE 754, so two
-//! implementations of this order agree to the bit. The two are the
-//! exponential, the host's in F, and the cosine and sine of the angles,
-//! the host's in binary32. Rust neither contracts a product into a sum
+//! Every operation but four is correctly rounded by IEEE 754, so two
+//! implementations of this order agree to the bit where they take those
+//! four from one library: the exponential, the power, the cosine and the
+//! sine, the host's in F. In binary32 the rotary angles, their cosines
+//! and sines are then those of the float pass with
+//! [`Mathematics::Host`](crate::Mathematics::Host); in binary64 they are
+//! binary64's, as in the reference. Rust neither contracts a product into a sum
 //! nor reassociates, so the code is this definition as written.
 //!
 //! # Why binary64
@@ -109,6 +113,7 @@ pub use self::float::Float;
 pub use self::forward::{BitNetForward, StreamStage};
 pub use self::model::{BitNetModel, BitNetModelLayer};
 pub use self::operations::{
-    add, apply_ternary, dot, quantise, relu_squared, rms_norm, rotate, softmax, ternary_sums,
+    add, apply_ternary, dot, quantise, relu_squared, rms_norm, rotary_turn, rotate, softmax,
+    ternary_sums,
 };
 pub use self::specification::specification;

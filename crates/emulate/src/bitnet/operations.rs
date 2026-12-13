@@ -3,7 +3,6 @@
 //! other operation rounded once.
 
 use super::float::Float;
-use crate::float::{Mathematics, rotary_angle};
 use crate::huggingface::bitnet::TernaryMatrix;
 
 /// The largest magnitude a quantised entry is scaled to.
@@ -136,25 +135,40 @@ pub fn apply_ternary<F: Float>(
     }
 }
 
-/// Turns every pair `(a, b)` of every head of `vector` by its angle at
-/// `position`: `(a · c − b · s, a · s + b · c)`, each product and sum
-/// rounded once, where the angle, its cosine `c` and its sine `s` are
-/// those of the float pass, computed in binary32 by the host
-/// ([`rotary_angle`] with [`Mathematics::Host`]) and widened.
+/// The cosine and sine of the angle by which pair `pair` of a head of
+/// width `head_width` turns at `position`, for the rotary base `base`, all
+/// in `F`: the frequency `[1 / [pow(θ, [2p / h])]]`, the angle
+/// `[t · frequency]`, and its cosine and sine, the host's functions in `F`.
+#[must_use]
+pub fn rotary_turn<F: Float>(position: u32, pair: usize, head_width: usize, base: f32) -> (F, F) {
+    let integer = |n: usize| F::from_integer(i32::try_from(n).expect("a width of the model"));
+    let exponent = integer(2 * pair) / integer(head_width);
+    let frequency = F::from_integer(1) / F::from_f32(base).power(exponent);
+    let position = i32::try_from(position).expect("a position below 2³¹");
+    let angle = F::from_integer(position) * frequency;
+    (angle.cos(), angle.sin())
+}
+
+/// Turns every pair of every head of `vector` by its angle at `position`,
+/// pairing entries as the checkpoint was trained to: entry `i` of a head
+/// of width `h` with entry `i + h/2`, by the angle of pair `i`. The pair
+/// `(a, b)` becomes `(a · c − b · s, a · s + b · c)`, each product and sum
+/// rounded once, where `c` and `s` are the cosine and sine of
+/// [`rotary_turn`].
 ///
 /// # Panics
 ///
 /// Panics unless `vector` is a whole number of heads of even width.
 pub fn rotate<F: Float>(vector: &mut [F], head_width: usize, position: u32, base: f32) {
     assert!(head_width % 2 == 0 && vector.len() % head_width == 0, "whole heads of pairs");
+    let half = head_width / 2;
     for head in vector.chunks_exact_mut(head_width) {
-        for (pair, entries) in head.chunks_exact_mut(2).enumerate() {
-            let angle = rotary_angle(Mathematics::Host, position, pair, head_width, base);
-            let cosine = F::from_f32(Mathematics::Host.cos(angle));
-            let sine = F::from_f32(Mathematics::Host.sin(angle));
-            let (a, b) = (entries[0], entries[1]);
-            entries[0] = a * cosine - b * sine;
-            entries[1] = a * sine + b * cosine;
+        let (first, second) = head.split_at_mut(half);
+        for (pair, (a, b)) in first.iter_mut().zip(second).enumerate() {
+            let (cosine, sine) = rotary_turn::<F>(position, pair, head_width, base);
+            let (x, y) = (*a, *b);
+            *a = x * cosine - y * sine;
+            *b = x * sine + y * cosine;
         }
     }
 }
