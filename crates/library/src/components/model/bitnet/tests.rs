@@ -6,17 +6,23 @@ use std::fmt::Debug;
 
 use lambda_reduce::Fuel;
 
-use super::components::RotateHalves;
+use super::components::{ACTIVATION_BITS, Linear, RotateHalves, TernaryApply};
+use super::{
+    ScaledTernaryRows, SignedTrit, SignedTrits, TernaryMatrix, TernaryMatrixError, TernaryRow, Trit,
+};
 use crate::StandardLibrary;
 use crate::components::ComponentGroup;
+use crate::encoding::{DecodeError, DecodeStep, Encoding, Found};
 use crate::evaluation::{
-    Component, ComponentIdentity, Evaluator, Held, HeldName, Output, Passed, Stage, Staged, native,
+    Application, Component, ComponentIdentity, Evaluator, Held, HeldName, Lifetime, Observer,
+    Output, Passed, PreparedValue, Rows, SharedValue, Stage, Staged, TermCell, native,
 };
 use crate::library::Library;
-use crate::number::Floating;
 use crate::number::float::network;
+use crate::number::{Floating, Integer};
 use crate::reference::Specified;
 use crate::testing::{FUEL, assert_agrees};
+use crate::typed::{List, Pair, Signed, TermType};
 
 type Double = Floating<53, 11>;
 type Single = Floating<24, 8>;
@@ -24,16 +30,31 @@ type Single = Floating<24, 8>;
 /// Enough for the largest application here.
 const STAGED_FUEL: Fuel = Fuel::steps(1_000_000_000);
 
+/// The beta-steps of every application reduced.
+#[derive(Default)]
+struct Reduced(u64);
+
+impl Observer for Reduced {
+    fn entered<C: Component>(&mut self, _: &Application, _: &Passed<'_, C>) {}
+
+    fn finished<C: Component>(&mut self, application: &Application, _: &Output<C>) {
+        self.0 += application.reduction.map_or(0, |metrics| metrics.beta_steps);
+    }
+}
+
 /// `C` on `arguments` natively, reduced and compared, and by its parts,
-/// each part reduced and compared: all three the same.
+/// each part reduced and compared: all three the same, and the whole
+/// reduced. A component with no parts to apply reduces nothing by parts.
 fn agrees<'a, C: Component>(library: &mut Library, arguments: Passed<'a, C>) -> Output<C>
 where
     Passed<'a, C>: Copy,
     Output<C>: PartialEq + Debug,
 {
     let expected = native::<C>(arguments);
-    let mut compared = Staged::new(library, |_: &ComponentIdentity| Stage::Compare, STAGED_FUEL);
+    let whole = |_: &ComponentIdentity| Stage::Compare;
+    let mut compared = Staged::with_observer(library, whole, Reduced::default(), STAGED_FUEL);
     assert_eq!(compared.apply::<C>(arguments).as_ref(), Ok(&expected), "{} reduced", C::NAME);
+    assert!(compared.into_observer().0 > 0, "{} reduced", C::NAME);
     let by_parts = |component: &ComponentIdentity| {
         if component.name == C::NAME { Stage::Descend } else { Stage::Compare }
     };
@@ -112,4 +133,207 @@ fn the_term_of_a_rotation_by_halves_leaves_what_has_no_turn() {
         .apply_to([1.0, 2.0, 3.0].map(number), store);
     assert_eq!(applied.reference(), Ok(&[1.0, 2.0, 3.0].map(number)));
     assert_agrees(&mut library, &applied);
+}
+
+/// The row of the weights `weights`.
+fn row(weights: &[i8]) -> TernaryRow {
+    weights.iter().map(|&weight| Trit::from_value(i64::from(weight)).expect("a trit")).collect()
+}
+
+#[test]
+fn a_row_packs_four_weights_a_byte_and_gives_them_back_in_order() {
+    for length in [0, 1, 3, 4, 5, 8, 9, 31] {
+        let weights: Vec<i8> =
+            (0..length).map(|column| [1, -1, 0, -1, 1, 1, 0][column % 7]).collect();
+        let packed = row(&weights);
+        assert_eq!(packed.len(), length);
+        assert_eq!(packed.is_empty(), length == 0);
+        assert_eq!(packed.values(), weights);
+        for (column, &weight) in weights.iter().enumerate() {
+            assert_eq!(packed.get(column).value(), weight);
+        }
+    }
+    assert_eq!(Trit::ALL.map(Trit::value), [-1, 0, 1]);
+    assert_eq!(Trit::from_value(2), None);
+    assert_eq!(format!("{:?}", row(&[1, 0, -1])), "[1, 0, -1]");
+}
+
+#[test]
+#[should_panic(expected = "column 4 of a row of 4")]
+fn a_weight_past_the_end_of_a_row_is_a_broken_contract() {
+    let _ = row(&[1, 1, 1, 1]).get(4);
+}
+
+#[test]
+fn a_matrix_needs_a_row_and_rows_of_one_length() {
+    let scale = Single::ONE;
+    assert_eq!(TernaryMatrix::new(Vec::new(), scale), Err(TernaryMatrixError::NoRows));
+    let ragged = TernaryMatrix::new(vec![row(&[1, 0]), row(&[1]), row(&[])], scale);
+    assert_eq!(ragged, Err(TernaryMatrixError::Ragged { row: 1, length: 1, columns: 2 }));
+    assert_eq!(
+        TernaryMatrixError::Ragged { row: 1, length: 1, columns: 2 }.to_string(),
+        "row 1 of a ternary matrix has 1 weights where the first has 2"
+    );
+    assert_eq!(TernaryMatrixError::NoRows.to_string(), "a ternary matrix has no rows");
+    let matrix = TernaryMatrix::new(vec![row(&[1, 0]), row(&[-1, 1])], scale).expect("a matrix");
+    assert_eq!((matrix.columns(), matrix.rows().len(), *matrix.scale()), (2, 2, scale));
+}
+
+#[test]
+fn rows_and_matrices_go_through_their_terms_and_back() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let store = library.store_mut();
+    let weights = row(&[1, -1, 0, 0, 1]);
+    let term = SignedTrits::encode(&weights, store).term();
+    assert_eq!(SignedTrits::decode(store, term), Ok(weights.clone()));
+    // A row is the list of the integers of its weights.
+    let integers: Vec<Integer> =
+        weights.values().into_iter().map(|w| Integer::from(i64::from(w))).collect();
+    assert_eq!(term, List::<Signed>::encode(&integers, store).term());
+    let matrix = TernaryMatrix::new(vec![weights, row(&[0, 0, 0, 0, -1])], Single::from_f32(0.75))
+        .expect("a matrix");
+    let term = ScaledTernaryRows::<24, 8>::encode(&matrix, store).term();
+    assert_eq!(ScaledTernaryRows::<24, 8>::decode(store, term), Ok(matrix));
+}
+
+#[test]
+fn a_weight_other_than_minus_one_zero_or_one_is_no_trit() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let store = library.store_mut();
+    let two = Signed::encode(&Integer::from(2), store).term();
+    let integers = [1, 2, 0].map(Integer::from).to_vec();
+    let term = List::<Signed>::encode(&integers, store).term();
+    assert_eq!(
+        SignedTrits::decode(store, term),
+        Err(DecodeError::new(SignedTrit::signature(), Found::Body, two)
+            .within(DecodeStep::Element(1)))
+    );
+    // Not a list at all names the row.
+    let error = SignedTrits::decode(store, two).expect_err("an integer is no row");
+    assert_eq!((error.expected, error.path), (SignedTrits::signature(), Vec::new()));
+}
+
+#[test]
+fn a_matrix_term_without_rows_or_with_rows_of_two_lengths_is_no_matrix() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let store = library.store_mut();
+    let scale = Single::ONE;
+    let empty =
+        Pair::<crate::typed::Float<24, 8>, List<SignedTrits>>::encode(&(scale, Vec::new()), store)
+            .term();
+    assert_eq!(
+        ScaledTernaryRows::<24, 8>::decode(store, empty),
+        Err(DecodeError::new(
+            ScaledTernaryRows::<24, 8>::signature(),
+            Found::Length { expected: 1, found: 0 },
+            empty
+        ))
+    );
+    let rows = vec![row(&[1, 0, 1]), row(&[1])];
+    let ragged =
+        Pair::<crate::typed::Float<24, 8>, List<SignedTrits>>::encode(&(scale, rows), store).term();
+    let error = ScaledTernaryRows::<24, 8>::decode(store, ragged).expect_err("rows of two lengths");
+    assert_eq!(error.found, Found::Length { expected: 3, found: 1 });
+}
+
+/// A matrix of five rows of seven weights with the scale `0.8125`, and an
+/// input that is not all small.
+fn small_linear_map<const P: usize, const W: usize>()
+-> (Held<TernaryMatrix<P, W>>, Vec<Floating<P, W>>) {
+    let weights: [[i8; 7]; 5] = [
+        [1, -1, 0, 1, 1, 0, -1],
+        [0, 0, 0, 0, 0, 0, 0],
+        [-1, -1, -1, 1, 1, 1, 0],
+        [1, 0, 0, 0, 0, 0, 0],
+        [0, 1, -1, 0, -1, 1, 1],
+    ];
+    let rows = weights.iter().map(|weights| row(weights)).collect();
+    let scale = numbers::<P, W>(&[0.8125])[0];
+    let matrix = TernaryMatrix::new(rows, scale).expect("a matrix");
+    let x = numbers::<P, W>(&[0.3, -1.7, 2.25, 0.001, -0.5, 1.0, 3.1]);
+    (Held::new(HeldName::new("layer 0 query"), matrix), x)
+}
+
+/// The linear map as the float family's references and integer sums give
+/// it, in the order the pass computes it.
+fn linear_by_hand<const P: usize, const W: usize>(
+    floor: Floating<P, W>,
+    matrix: &TernaryMatrix<P, W>,
+    x: &[Floating<P, W>],
+) -> Vec<Floating<P, W>> {
+    let (scale, integers) = network::quantize::<P, W>(ACTIVATION_BITS, floor, x);
+    let factor = *matrix.scale() / scale;
+    matrix
+        .rows()
+        .iter()
+        .map(|row| {
+            let sum: Integer = row
+                .values()
+                .into_iter()
+                .zip(&integers)
+                .map(|(weight, integer)| Integer::from(i64::from(weight)) * integer)
+                .sum();
+            Floating::from_integer(&sum) * factor
+        })
+        .collect()
+}
+
+fn linear_maps_agree<const P: usize, const W: usize>(library: &mut Library) {
+    let floor = numbers::<P, W>(&[1e-5])[0];
+    let (matrix, x) = small_linear_map::<P, W>();
+    let applied = agrees::<Linear<P, W>>(library, (&(), &floor, &matrix, &x));
+    assert_eq!(applied, linear_by_hand(floor, matrix.value(), &x));
+    // Below the floor, and zeros.
+    let small = numbers::<P, W>(&[1e-7, -2e-7, 0.0, 3e-8, 0.0, 0.0, -1e-9]);
+    let applied = agrees::<Linear<P, W>>(library, (&(), &floor, &matrix, &small));
+    assert_eq!(applied, linear_by_hand(floor, matrix.value(), &small));
+}
+
+#[test]
+fn a_linear_map_is_its_quantisation_its_integer_rows_and_their_scaling_back() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    linear_maps_agree::<53, 11>(&mut library);
+    linear_maps_agree::<24, 8>(&mut library);
+}
+
+/// Three matrices applied to one quantised vector, as the query, the key
+/// and the value are, each through the staged evaluator by its parts.
+fn three_matrices_read_one_preparation<const P: usize, const W: usize>(library: &mut Library) {
+    let floor = numbers::<P, W>(&[1e-5])[0];
+    let (query, x) = small_linear_map::<P, W>();
+    let rows = |weights: &[[i8; 7]]| weights.iter().map(|weights| row(weights)).collect();
+    let key = TernaryMatrix::new(rows(&[[1, 1, 1, 1, 1, 1, 1], [0, -1, 0, -1, 0, -1, 0]]), floor)
+        .expect("a matrix");
+    let value = TernaryMatrix::new(rows(&[[-1, 0, 1, 0, -1, 0, 1]]), numbers::<P, W>(&[3.5])[0])
+        .expect("a matrix");
+    // Held for each application, as a released model's matrices are.
+    let key = Held::with_lifetime(HeldName::new("layer 0 key"), key, Lifetime::Application);
+    let value = Held::with_lifetime(HeldName::new("layer 0 value"), value, Lifetime::Application);
+    let (scale, integers) = network::quantize::<P, W>(ACTIVATION_BITS, floor, &x);
+    let cells = (TermCell::new(), TermCell::new());
+    let prepared = PreparedValue::new(SharedValue::new(&integers, &cells.0), &cells.1);
+    let by_parts = |component: &ComponentIdentity| {
+        if component.name == TernaryApply::<P, W>::NAME { Stage::Descend } else { Stage::Compare }
+    };
+    let mut staged = Staged::new(library, by_parts, STAGED_FUEL);
+    for matrix in [&query, &key, &value] {
+        let expected = native::<TernaryApply<P, W>>((&(), matrix, &scale, prepared));
+        assert_eq!(
+            staged.apply::<TernaryApply<P, W>>((&(), matrix, &scale, prepared)),
+            Ok(expected)
+        );
+    }
+    // The integers and their preparation, one root each for the step.
+    assert_eq!(staged.roots_held_for_the_step(), 2);
+    // The query as the linear map gives it from the vector.
+    let mut staged = Staged::new(library, by_parts, STAGED_FUEL);
+    let expected = native::<TernaryApply<P, W>>((&(), &query, &scale, prepared));
+    assert_eq!(staged.apply::<Linear<P, W>>((&(), &floor, &query, &x)), Ok(expected));
+}
+
+#[test]
+fn the_query_the_key_and_the_value_read_one_prepared_vector() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    three_matrices_read_one_preparation::<53, 11>(&mut library);
+    three_matrices_read_one_preparation::<24, 8>(&mut library);
 }

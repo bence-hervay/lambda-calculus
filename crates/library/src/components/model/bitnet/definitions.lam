@@ -25,3 +25,43 @@ model_bitnet_rotate_halves = λformat.
     (map (λturn. turn (λc s. pair (multiply c) (multiply s))) turns)
     (length turns)))
   (float_add format) (float_subtract format) (float_multiply format)
+
+-- model_bitnet_prepare_ternary v: every integer of v prepared by the
+-- accumulator to be added and taken away, made when a row first reads it
+-- and kept for every row after.
+model_bitnet_prepare_ternary = map accumulator_prepare
+
+-- model_bitnet_ternary_row p row: Σ row_i · v_i for the vector v that p
+-- prepares, over the positions both have. A weight is the integer −1, 0
+-- or 1: 1 adds the prepared activation into the accumulator, −1 takes it
+-- away, 0 passes it over; the accumulator is read back once at the end.
+model_bitnet_ternary_row = λprepared row.
+  accumulator_value
+    (fix (λself sum activations weights.
+        weights sum (λweight later.
+          activations sum (λactivation rest.
+            self (weight sum
+                    (λone. accumulator_add_prepared activation sum)
+                    (λone. accumulator_subtract_prepared activation sum))
+                 rest later)))
+      accumulator_zero prepared row)
+
+-- model_bitnet_ternary_apply format m s p: for the integers v that p
+-- prepares, quantised with the scale s: c = σ / s for the scale σ of m,
+-- and every row's sum with v made a number and multiplied by c.
+model_bitnet_ternary_apply = λformat.
+  (λdivide from multiply. λmatrix scale prepared.
+    matrix (λweight_scale rows.
+      (λfactor. map (λrow. multiply (from (model_bitnet_ternary_row prepared row)) factor) rows)
+        (divide weight_scale scale)))
+  (float_divide format) (float_from_integer format) (float_multiply format)
+
+-- model_bitnet_linear format floor m x: x quantised to integers of eight
+-- bits with the floor, which gives the scale and the integers, and m
+-- applied to them, the integers prepared once for all its rows.
+model_bitnet_linear = λformat.
+  (λquantize apply. λfloor matrix x.
+    quantize floor x (λscale integers. apply matrix scale (model_bitnet_prepare_ternary integers)))
+  (float_quantize format (church_double (church_double (church_double church_one))))
+  (model_bitnet_ternary_apply format)
+

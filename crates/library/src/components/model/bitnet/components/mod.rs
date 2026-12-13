@@ -3,16 +3,31 @@
 //! [`Evaluator`](crate::evaluation::Evaluator) of the components below it,
 //! so that a staged run can compute any of them natively, reduce it,
 //! compare the two, or descend into it. Their children are the float
-//! family's [components](crate::components::float::components).
+//! family's [components](crate::components::float::components) and the
+//! product of ternary rows.
 //!
 //! | level  | components |
 //! |--------|------------|
-//! | vector | [`RotateHalves`] (of [`Turn`](crate::components::float::components::Turn)) |
+//! | row    | [`TernaryRowProduct`] on a vector prepared by [`PrepareTernary`] |
+//! | vector | [`TernaryApply`] (of `Divide`, [`TernaryRowProduct`], `FromInteger`, `Multiply`), [`Linear`] (of `Quantize`, [`TernaryApply`]), [`RotateHalves`] (of `Turn`) |
 //!
 //! [`RotateHalves`] is written for no model in particular, on the float
 //! family's operations alone, so that the day a second model turns its
 //! heads by halves it moves into that family, renamed, and nothing else.
+//!
+//! [`TernaryApply`] is written against the two pieces of a product of
+//! ternary rows, a [`Preparation`](crate::evaluation::Preparation) of the
+//! quantised vector and a row on the prepared vector, each row a term of
+//! its own only while it is applied. [`TernaryRowProduct`] is the plain
+//! product, which states what any faster one computes.
 
+mod apply;
+mod linear;
+mod product;
 mod rotate;
 
+pub use self::apply::TernaryApply;
+pub use self::linear::{ACTIVATION_BITS, Linear};
+pub(in crate::components::model::bitnet) use self::product::ternary_sum;
+pub use self::product::{PrepareTernary, TernaryRowProduct};
 pub use self::rotate::RotateHalves;
