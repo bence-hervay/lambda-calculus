@@ -12,7 +12,19 @@
 //! applied to the roots of its arguments. The journal says which argument
 //! reached its reduction how ([`Entry::passings`](super::Entry::passings)),
 //! so a value an earlier application returned is written as the session
-//! had it: its normal form entered again, or a root held from before.
+//! had it: its normal form entered again, or a root held from before. A
+//! constant entered for each application that takes it
+//! ([`Lifetime::Application`](lambda_library::evaluation::Lifetime)) is
+//! passed entered, so each of its rows is bound at each application.
+//!
+//! A value prepared by a definition of the library is bound as the session
+//! made it: the definition's term once, as a component's is, and at the
+//! first application of a step that takes the value, the value and the
+//! definition applied to it, read by the rest of the step. The journal does
+//! not say how long the value's own root was held, so a prepared row of a
+//! constant entered for each application is bound once for the run in the
+//! term, where the session enters it again each step: the beta-steps are
+//! the same, since a row is a normal form.
 //!
 //! Only the applications the run reduced are bound: one computed natively
 //! or descended into made no root, and its result reaches the
