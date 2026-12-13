@@ -1,9 +1,12 @@
 //! Runs `BitNet` b1.58, read from its directory by this crate's own
-//! readers, with the forward pass of `lambda_emulate::bitnet`, and holds
-//! it against a reference's scores and streams.
+//! readers, with the forward pass of `lambda_emulate::bitnet`: holds it
+//! against a reference's scores and streams, and measures whether its
+//! classifier can be scored in integers first.
 //!
 //! ```sh
 //! cargo run --release -p lambda-emulate --example bitnet -- compare \
+//!     bitnet-b1.58-2B-4T reference/bitnet-b1.58-2B-4T-binary64
+//! cargo run --release -p lambda-emulate --example bitnet -- classifier \
 //!     bitnet-b1.58-2B-4T reference/bitnet-b1.58-2B-4T-binary64
 //! ```
 //!
@@ -26,15 +29,21 @@
 //! threads (one by default, so that a position's time is that of one
 //! core); the peak memory of the process is printed at the end.
 //!
+//! `classifier` reads only the reference's `ids.txt`, runs the binary64
+//! pass on the same positions, and measures there how many tokens a bound
+//! on integer scores leaves to be scored in binary64; its module says how.
+//!
 //! The files are read by this crate's own readers; nothing in the
 //! directories is executed.
 
 use std::process::ExitCode;
 
+mod classifier;
 mod compare;
 mod reading;
 mod threads;
 
+use self::classifier::classifier;
 use self::compare::compare;
 
 fn main() -> ExitCode {
@@ -43,7 +52,14 @@ fn main() -> ExitCode {
         [command, directory, reference, rest @ ..] if command == "compare" => {
             compare(directory, reference, rest)
         }
-        _ => Err("usage: bitnet compare MODEL_DIRECTORY REFERENCE_DIRECTORY [--format binary64,binary32] [--threads N] [--threshold X] [--cases case-00,...] [--layers]".to_owned()),
+        [command, directory, reference, rest @ ..] if command == "classifier" => {
+            classifier(directory, reference, rest)
+        }
+        _ => Err(concat!(
+            "usage: bitnet compare MODEL_DIRECTORY REFERENCE_DIRECTORY [--format binary64,binary32] [--threads N] [--threshold X] [--cases case-00,...] [--layers]\n",
+            "       bitnet classifier MODEL_DIRECTORY REFERENCE_DIRECTORY [--threads N] [--fractions 6,8,10,12,14] [--widths 8,10,12] [--cases case-00,...]"
+        )
+        .to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
