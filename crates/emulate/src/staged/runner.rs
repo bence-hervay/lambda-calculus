@@ -6,14 +6,14 @@ use std::time::Instant;
 use lambda_library::{Encoding, Function, Library, ReferenceOverflow, Specified, Typed};
 use lambda_reduce::{Fuel, MachineOptions, Normalizer, Outcome, ReadBackLimit};
 use lambda_syntax::blc::BitLimit;
-use lambda_term::{Importer, TermStore};
+use lambda_term::{Digester, Importer, TermStore};
 
 use super::error::{SavedApplication, StagedError, StepDisagreement};
 use super::policy::{Policies, Policy};
 use super::recipe::{Part, Recipe};
 use super::report::{ProductShape, Report, Work};
 use super::step::Step;
-use crate::journal::{Application, Computed, Cost, Digester, Entry, Journal};
+use crate::journal::{Application, Computed, Cost, Entry, Journal};
 use crate::sampling::SplitMix64;
 
 /// What a staged run is set up with.

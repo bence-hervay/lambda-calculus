@@ -5,12 +5,12 @@ use std::marker::PhantomData;
 
 use lambda_library::{Encoding, Function, Library, TermType, Typed};
 use lambda_syntax::blc::BitLimit;
-use lambda_term::{Importer, TermId, TermStore};
+use lambda_term::{Digester, Importer, TermId, TermStore};
 
 use super::error::StagedError;
 use super::runner::StepStore;
 use super::step::Step;
-use crate::journal::{ComponentRecord, Digester, Journal, Leaf, NodeIndex, RecipeNode, WeightsRef};
+use crate::journal::{ComponentRecord, Journal, Leaf, NodeIndex, RecipeNode, WeightsRef};
 
 /// A part of a step's application, of type `T`: a node of its recipe, and
 /// its term when the step is built as a term.

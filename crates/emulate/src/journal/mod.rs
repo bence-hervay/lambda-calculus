@@ -17,7 +17,7 @@
 //!   took, if the run reduced it.
 //!
 //! A value is kept as its canonical term in binary lambda calculus, found
-//! by the term's [`Digest`] and kept once however many steps read or make
+//! by the term's [`TermDigest`](lambda_term::TermDigest) and kept once however many steps read or make
 //! it; the first entry that made it is where it comes from. As values
 //! are found by content, an equal value that an unrelated step made first
 //! counts as coming from that step, and the run's term reads it through
@@ -37,7 +37,6 @@
 //! were.
 
 mod chain;
-mod digest;
 mod entry;
 mod recipe;
 #[cfg(test)]
@@ -49,10 +48,9 @@ use std::collections::HashMap;
 
 use lambda_reduce::MachineOptions;
 use lambda_syntax::blc::{BitLimit, EncodingTooLong};
-use lambda_term::{TermId, TermStore};
+use lambda_term::{Digester, TermId, TermStore};
 
 pub use self::chain::Chain;
-pub use self::digest::{Digest, Digester, digest};
 pub use self::entry::{Application, Computed, Cost, Entry, EntryIndex};
 pub use self::recipe::{
     ComponentId, ComponentRecord, Leaf, ModelPart, NodeIndex, RecipeNode, RowRange, WeightsRef,

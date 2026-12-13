@@ -7,10 +7,9 @@ use std::fmt;
 use lambda_library::Library;
 use lambda_library::cost::NodeLimit;
 use lambda_reduce::{Fuel, MachineError, MachineOptions, Normalizer, Outcome, ReadBackLimit};
-use lambda_term::{Importer, TermId, TermStore};
+use lambda_term::{Digester, Importer, TermDigest, TermId, TermStore};
 
 use super::Journal;
-use super::digest::{Digest, Digester};
 use super::entry::{Application, Cost, EntryIndex};
 use super::recipe::{ComponentId, Leaf, RecipeNode, WeightsRef};
 use super::value::ValueId;
@@ -86,9 +85,9 @@ pub enum UnpackError {
         /// Its name.
         name: String,
         /// The digest of the term the run used.
-        recorded: Digest,
+        recorded: TermDigest,
         /// The digest of the library's term now.
-        found: Digest,
+        found: TermDigest,
     },
     /// No source holds weights the run read.
     NoWeights {

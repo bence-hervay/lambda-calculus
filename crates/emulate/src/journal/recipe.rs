@@ -4,7 +4,8 @@
 
 use std::fmt;
 
-use super::digest::Digest;
+use lambda_term::TermDigest;
+
 use super::value::ValueId;
 use crate::model::Tensor;
 
@@ -33,7 +34,7 @@ pub struct ComponentRecord {
     /// The name of its definition in the library.
     pub name: String,
     /// The digest of its term.
-    pub digest: Digest,
+    pub digest: TermDigest,
 }
 
 /// A part of a model's files that a step reads.

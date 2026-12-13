@@ -4,9 +4,8 @@
 use std::collections::HashMap;
 
 use lambda_syntax::blc::{self, BitLimit, Bits, EncodingTooLong};
-use lambda_term::{TermId, TermStore};
+use lambda_term::{Digester, TermDigest, TermId, TermStore};
 
-use super::digest::{Digest, Digester};
 use super::entry::EntryIndex;
 
 /// Where a value is in its journal.
@@ -26,7 +25,7 @@ impl ValueId {
 /// binary lambda calculus, from which it is decoded into any store.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct StoredValue {
-    digest: Digest,
+    digest: TermDigest,
     bits: Bits,
     producer: Option<EntryIndex>,
 }
@@ -34,7 +33,7 @@ pub struct StoredValue {
 impl StoredValue {
     /// The digest of the term.
     #[must_use]
-    pub const fn digest(&self) -> Digest {
+    pub const fn digest(&self) -> TermDigest {
         self.digest
     }
 
@@ -74,7 +73,7 @@ impl StoredValue {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Values {
     stored: Vec<StoredValue>,
-    by_digest: HashMap<Digest, ValueId>,
+    by_digest: HashMap<TermDigest, ValueId>,
     bits: u64,
 }
 

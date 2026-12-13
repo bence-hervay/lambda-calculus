@@ -8,7 +8,7 @@ use lambda_library::cost::NodeLimit;
 use lambda_library::{Library, Natural, SelectionRule, StandardLibrary};
 use lambda_reduce::{Fuel, MachineOptions, ReadBackLimit};
 use lambda_syntax::blc;
-use lambda_term::TermStore;
+use lambda_term::{TermStore, term_digest};
 
 use super::*;
 use crate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
@@ -375,7 +375,7 @@ fn the_chain_at_any_beta_step_reduces_to_the_same_results() {
         journal.entries().iter().map(|entry| entry.cost.expect("reduced").beta_steps).collect();
     let total: u64 = costs.iter().sum();
     let start = unpacker.chain(&journal, &library, &nothing, NodeLimit::DEFAULT).expect("a chain");
-    let start = digest(&start.store, start.term);
+    let start = term_digest(&start.store, start.term);
     let first = costs[0];
     for beta_steps in [0, 1, first / 2, first, first + 1, total / 2, total - 1, total, total + 5] {
         let mut chain = unpacker
@@ -392,7 +392,7 @@ fn the_chain_at_any_beta_step_reduces_to_the_same_results() {
         assert_eq!(chain.finished, finished, "at {beta_steps}");
         let result = Unpacker::chain_result(&journal, &mut chain.store);
         if beta_steps == 0 {
-            assert_eq!(digest(&chain.store, chain.term), start);
+            assert_eq!(term_digest(&chain.store, chain.term), start);
         }
         if beta_steps >= total {
             assert_eq!(chain.term, result, "at {beta_steps}");
@@ -455,9 +455,9 @@ fn a_digest_names_a_term_in_every_store() {
         store.abs(x)
     };
     let (a, b) = (identity(&mut first), identity(&mut second));
-    assert_eq!(digest(&first, a), digest(&second, b));
+    assert_eq!(term_digest(&first, a), term_digest(&second, b));
     let applied = first.app(a, a);
-    assert_ne!(digest(&first, applied), digest(&first, a));
+    assert_ne!(term_digest(&first, applied), term_digest(&first, a));
     let k = {
         let x = first.var(lambda_term::Index::new(1));
         let inner = first.abs(x);
@@ -465,6 +465,6 @@ fn a_digest_names_a_term_in_every_store() {
     };
     let swapped = first.app(k, a);
     let other = first.app(a, k);
-    assert_ne!(digest(&first, swapped), digest(&first, other));
-    assert_eq!(digest(&first, a).to_string().len(), 32);
+    assert_ne!(term_digest(&first, swapped), term_digest(&first, other));
+    assert_eq!(term_digest(&first, a).to_string().len(), 32);
 }
