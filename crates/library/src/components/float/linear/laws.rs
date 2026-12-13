@@ -68,6 +68,21 @@ fn applied_widened(matrix_apply: TermId) -> Workload {
     })
 }
 
+/// `float_vector_dot_widened bfloat16 float32 w x` for `k` weights of
+/// bfloat16 and `k` activations of binary32.
+fn dot_widened(vector_dot: TermId) -> Workload {
+    Workload::new(move |library, input| {
+        let weights = dot_steps::<8, 8>(input);
+        let activations = dot_steps::<24, 8>(input);
+        let store = library.store_mut();
+        let weights: Vec<Floating<8, 8>> = weights.iter().map(|step| step.0).collect();
+        let weights = List::<Float<8, 8>>::encode(&weights, store).term();
+        let vector = list(&activations.iter().map(|step| step.1).collect(), store);
+        let (narrow, format) = (format(8, 8, store), format(24, 8, store));
+        store.app_many(vector_dot, [narrow, format, weights, vector])
+    })
+}
+
 /// A law of the beta-steps on the default machine.
 fn law(name: &'static str, workload: Workload, degree: u32, low: u64, high: u64) -> Growth {
     Growth {
@@ -85,7 +100,18 @@ fn law(name: &'static str, workload: Workload, degree: u32, low: u64, high: u64)
 pub(super) fn laws(linear: &FloatLinear) -> Vec<Growth> {
     let matrix_apply = linear.matrix_apply::<24, 8, 2, 3>().term().term();
     let matrix_apply_widened = linear.matrix_apply_widened::<8, 24, 8, 2, 3>().term().term();
+    let vector_dot_widened = linear.vector_dot_widened::<8, 24, 8, 3>().term().term();
     vec![
+        Growth {
+            sizes: 4..=24,
+            ..law(
+                "float_vector_dot_widened, k bfloat16 weights and k binary32 activations",
+                dot_widened(vector_dot_widened),
+                1,
+                2_300,
+                3_990,
+            )
+        },
         law(
             "float_matrix_apply, a k × k matrix times a vector in binary32",
             applied(matrix_apply, |size| size, |size| size),

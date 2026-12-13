@@ -32,6 +32,11 @@ float_rms_norm = λformat.
   (float_add format) (float_multiply format) (float_divide format) (float_square_root format)
   (_float_one format)
 
+-- The pair (a, b) turned by the turn (c, s): (a·c − b·s, a·s + b·c).
+float_turn = λformat. (λadd subtract multiply turn a b. turn (λc s.
+    pair (subtract (multiply a c) (multiply b s)) (add (multiply a s) (multiply b c))))
+  (float_add format) (float_subtract format) (float_multiply format)
+
 -- Every pair (a, b) of v turned by its turn (c, s) of the table, taken in
 -- order and from the start again when it runs out: (a·c − b·s, a·s + b·c).
 -- The cosine and the sine of every turn are prepared once for every head.

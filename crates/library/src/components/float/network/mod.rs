@@ -1,5 +1,6 @@
 //! The pieces of a Llama layer in floating point: the residual sum, the
-//! root-mean-square normalisation, the rotary turn, the softmax, the
+//! root-mean-square normalisation, the rotary turn of one pair and of a
+//! vector, the softmax, the
 //! sigmoid-weighted linear unit and the gated unit, and one head of
 //! attention.
 //!
@@ -86,6 +87,22 @@ component_group! {
         => curried(
             |(): (), epsilon: Floating<P, W>, gains: [Floating<P, W>; N], input: [Floating<P, W>; N]| {
                 entries::<_, N>(network::rms_norm(epsilon, &gains, &input))
+            },
+        );
+
+    /// `float_turn format (c, s) a b`: the pair `(a, b)` turned,
+    /// `(a·c − b·s, a·s + b·c)`.
+    turn[P = 24, W = 8] = "float_turn":
+        Function4<
+            FloatFormat<P, W>,
+            Pair<Float<P, W>, Float<P, W>>,
+            Float<P, W>,
+            Float<P, W>,
+            Pair<Float<P, W>, Float<P, W>>,
+        >
+        => curried(
+            |(): (), turn: (Floating<P, W>, Floating<P, W>), a: Floating<P, W>, b: Floating<P, W>| {
+                network::turn(turn, a, b)
             },
         );
 

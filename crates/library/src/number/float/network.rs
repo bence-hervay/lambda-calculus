@@ -10,11 +10,12 @@
 //! * [`rms_norm`] of `x` of length `n` with gains `g`: `S` the fold of
 //!   `[x_j · x_j]`; `m = [[S / n] + ε]`; `r = [1 / [√m]]`;
 //!   `y_j = [g_j · [r · x_j]]`.
-//! * [`rotate`]: the pair `(a, b)` at pair index `j` turned by the cosine
-//!   and sine `(c, s)` of entry `j mod T` of a table of `T`:
-//!   `([[a · c] − [b · s]], [[a · s] + [b · c]])`. With `T` half the width
-//!   of a head, the table starts again at every head; a last entry of no
-//!   pair, and a vector turned by an empty table, stay as they are.
+//! * [`turn`]: the pair `(a, b)` turned by the cosine and sine `(c, s)`:
+//!   `([[a · c] − [b · s]], [[a · s] + [b · c]])`; and [`rotate`]: the
+//!   pair at pair index `j` turned by entry `j mod T` of a table of `T`
+//!   turns. With `T` half the width of a head, the table starts again at
+//!   every head; a last entry of no pair, and a vector turned by an empty
+//!   table, stay as they are.
 //! * [`silu`]: `[g · [1 / [1 + exp(−g)]]]`, and [`gated_unit`]:
 //!   `[silu(g_i) · u_i]`.
 //! * [`softmax`]: `M` the first greatest `z_u`; `e_u = exp([z_u − M])`;
@@ -61,6 +62,17 @@ pub fn rms_norm<const P: usize, const W: usize>(
     gains.iter().zip(input).map(|(&gain, &x)| gain * (reciprocal * x)).collect()
 }
 
+/// The pair `(a, b)` turned by the cosine and sine of `turn`:
+/// `([[a · c] − [b · s]], [[a · s] + [b · c]])`.
+#[must_use]
+pub fn turn<const P: usize, const W: usize>(
+    (cosine, sine): (Floating<P, W>, Floating<P, W>),
+    a: Floating<P, W>,
+    b: Floating<P, W>,
+) -> (Floating<P, W>, Floating<P, W>) {
+    (a * cosine - b * sine, a * sine + b * cosine)
+}
+
 /// Every pair of `vector` turned by its entry of `turns`, cosine and sine,
 /// as the module says.
 #[must_use]
@@ -74,10 +86,9 @@ pub fn rotate<const P: usize, const W: usize>(
     let mut turned = Vec::with_capacity(vector.len());
     let pairs = vector.chunks_exact(2);
     let rest = pairs.remainder();
-    for (&(cosine, sine), pair) in turns.iter().cycle().zip(pairs) {
-        let (a, b) = (pair[0], pair[1]);
-        turned.push(a * cosine - b * sine);
-        turned.push(a * sine + b * cosine);
+    for (&by, pair) in turns.iter().cycle().zip(pairs) {
+        let (a, b) = turn(by, pair[0], pair[1]);
+        turned.extend([a, b]);
     }
     turned.extend_from_slice(rest);
     turned

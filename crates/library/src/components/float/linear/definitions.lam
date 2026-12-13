@@ -15,6 +15,13 @@ float_vector_dot = λformat. (λadd multiply w.
     (λws v. _float_dot add float_zero v ws) (map multiply w))
   (float_add format) (float_multiply format)
 
+-- The dot product of w, of the format narrow, and x, of format, of as many
+-- bits of exponent: every entry of x is made into its multiplication, which
+-- reads an entry of w in its own bits, as float_multiply_widened does.
+float_vector_dot_widened = λnarrow format. (λadd multiply w x.
+    _float_dot add float_zero w (map multiply x))
+  (float_add format) (float_multiply_widened narrow format)
+
 -- A matrix, as a list of rows, times a vector: every entry of the vector
 -- is made into its multiplication once, for every row.
 _float_matrix_apply = λadd multiply m v.

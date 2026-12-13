@@ -3,10 +3,10 @@
 //! and 2 of either sign, as activations are.
 
 use lambda_reduce::MachineOptions;
-use lambda_term::{TermId, TermStore};
+use lambda_term::{Index, TermId, TermStore};
 
 use super::FloatNetwork;
-use crate::components::float::operands::{RANDOM, near_one};
+use crate::components::float::operands::{RANDOM, bound, near_one};
 use crate::cost::law::{Growth, Input, Shape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::encoding::float::format;
@@ -66,10 +66,33 @@ fn turns(count: u64, store: &mut TermStore) -> TermId {
     List::<Pair<Float<24, 8>, Float<24, 8>>>::encode(&turns, store).term()
 }
 
+/// `k` pairs turned, each by a turn of its own, in a list: `float_turn
+/// format` applied once and given every turn and pair.
+fn turned(turn: TermId) -> Workload {
+    Workload::new(move |library, input| {
+        let cons = library.lookup("cons").expect("the standard library has lists");
+        let nil = library.lookup("nil").expect("the standard library has lists");
+        let store = library.store_mut();
+        let step = store.var(Index::ZERO);
+        let drawn = numbers(input, 4 * input.size);
+        let mut list = nil;
+        for chunk in drawn.chunks(4).rev() {
+            let by = Pair::<Float<24, 8>, Float<24, 8>>::encode(&(chunk[0], chunk[1]), store);
+            let a = Float::<24, 8>::encode(&chunk[2], store).term();
+            let b = Float::<24, 8>::encode(&chunk[3], store).term();
+            let applied = store.app_many(step, [by.term(), a, b]);
+            list = store.app_many(cons, [applied, list]);
+        }
+        let format = format(24, 8, store);
+        bound(store, turn, format, list)
+    })
+}
+
 /// The laws of the group.
 pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
     let vector_add = network.vector_add::<24, 8, 3>().term().term();
     let rms_norm = network.rms_norm::<24, 8, 3>().term().term();
+    let turn = network.turn::<24, 8>().term().term();
     let rotate = network.rotate::<24, 8, 2, 4>().term().term();
     let softmax = network.softmax::<3>().term().term();
     let silu = network.silu().term().term();
@@ -98,6 +121,7 @@ pub(super) fn laws(network: &FloatNetwork) -> Vec<Growth> {
                 13_500,
             )
         },
+        law("float_turn, k pairs turned in binary32", turned(turn), 11_500, 20_000),
         law(
             "float_rotate, a vector of k pairs by a table of four in binary32",
             Workload::new(move |library, input| {

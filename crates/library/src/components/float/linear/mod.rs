@@ -23,7 +23,8 @@
 //! The weights of a released model are often of bfloat16 and its
 //! activations of binary32: `float_matrix_apply_widened bfloat16 float32`
 //! is `float_matrix_apply float32` on the weights widened, which is exact,
-//! and reads every weight in its own eight bits of significand.
+//! and reads every weight in its own eight bits of significand;
+//! `float_vector_dot_widened bfloat16 float32` is one of its rows.
 
 mod laws;
 #[cfg(test)]
@@ -51,6 +52,22 @@ component_group! {
         Function3<FloatFormat<P, W>, Vector<Float<P, W>, N>, Vector<Float<P, W>, N>, Float<P, W>>
         => ternary(|(): (), left: [Floating<P, W>; N], right: [Floating<P, W>; N]| {
             Floating::dot(&left, &right)
+        });
+
+    /// The dot product of a vector of a narrower format of as many bits of
+    /// exponent with a vector: the dot product of the first widened, which
+    /// is exact, with its entries read in their own bits. The narrow
+    /// format comes first: `float_vector_dot_widened bfloat16 float32 w x`.
+    vector_dot_widened[Q = 8, P = 24, W = 8, N = 3] = "float_vector_dot_widened":
+        Function4<
+            FloatFormat<Q, W>,
+            FloatFormat<P, W>,
+            Vector<Float<Q, W>, N>,
+            Vector<Float<P, W>, N>,
+            Float<P, W>,
+        >
+        => curried(|(): (), (): (), left: [Floating<Q, W>; N], right: [Floating<P, W>; N]| {
+            Floating::dot(&left.map(specification::convert::<Q, W, P, W>), &right)
         });
 
     /// A matrix times a vector: the dot product of every row with it.
