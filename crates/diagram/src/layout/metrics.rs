@@ -19,10 +19,9 @@
 /// * [`bitmap_bytes_written`](Self::bitmap_bytes_written) grows by at most
 ///   two for every segment drawn plus nine for every eight pixels lit.
 /// * [`frame_steps`](Self::frame_steps) grows, for a term drawn into a
-///   frame, by one for every output row a segment crosses (times the
-///   output columns, for a vertical one), plus one for every pixel of the
-///   frame: never by anything that depends on the pixels of the full
-///   picture.
+///   frame, by at most 27 for every segment, however long, plus one for
+///   every pixel of the frame: never by anything that depends on the
+///   pixels of the full picture.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct LayoutMetrics {
     /// The number of subterms whose position-independent facts were worked
@@ -39,9 +38,10 @@ pub struct LayoutMetrics {
     /// horizontal line every byte it has pixels in, for a vertical line one
     /// byte for each of its pixels.
     pub bitmap_bytes_written: u64,
-    /// The steps of drawing into frames: one for every output row a
-    /// horizontal segment crosses, one for every output pixel a vertical
-    /// segment covers, and one for every pixel of every frame drawn.
+    /// The steps of drawing into frames: one for every rectangle of
+    /// output pixels a segment adds to, at most nine for a segment and
+    /// three times that for a stem that crosses lines, and one for every
+    /// pixel of every frame drawn.
     pub frame_steps: u64,
 }
 

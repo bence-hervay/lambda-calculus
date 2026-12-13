@@ -4,7 +4,7 @@ use std::ops::ControlFlow;
 
 use lambda_term::{TermId, TermStore};
 
-use super::accumulate::{Accumulator, add_up};
+use super::accumulate::{Accumulator, Sums, add_up};
 use super::coverage::{Coverages, grey_of};
 use super::error::{FrameError, is_countable};
 use super::framing::{Frame, Framing};
@@ -107,7 +107,7 @@ impl Layouter {
         let area = self.accumulate(store, term, frame)?;
         let width = frame.dimensions.width.get() as usize;
         let mut rows = greymap.as_bytes_mut().chunks_exact_mut(width.max(1));
-        add_up(&mut self.sums.values, width, |counts| {
+        add_up(&mut self.sums.values, frame, |counts| {
             let row = rows.next().expect("a row of greys for every row of counts");
             for (grey, &lit) in row.iter_mut().zip(counts) {
                 *grey = grey_of(lit, area, rounding);
@@ -135,12 +135,11 @@ impl Layouter {
             return Err(FrameError::TooManyPixels { frame: size, limit }.into());
         }
         let area = self.accumulate(store, term, frame)?;
-        let width = size.width.get() as usize;
         let mut lit = Vec::new();
         let bytes = size.pixel_count().saturating_mul(8);
         lit.try_reserve_exact(size.pixel_count() as usize)
             .map_err(|_| FrameError::OutOfMemory { frame: size, bytes })?;
-        add_up(&mut self.sums.values, width, |counts| lit.extend_from_slice(counts));
+        add_up(&mut self.sums.values, frame, |counts| lit.extend_from_slice(counts));
         Ok(Coverages::from_parts(size, area, lit))
     }
 
@@ -152,10 +151,11 @@ impl Layouter {
             return Err(FrameError::TooFine { picture, frame }.into());
         }
         let size = frame.dimensions;
-        let numbers = (u64::from(size.width.get()) + 1) * u64::from(size.height.get());
-        let bytes = numbers.saturating_mul(8);
+        let numbers = Sums::numbers(size.width.get(), size.height.get());
+        let bytes = numbers.map_or(u64::MAX, |numbers| numbers.saturating_mul(8));
         let out_of_memory = FrameError::OutOfMemory { frame: size, bytes };
-        let numbers = usize::try_from(numbers).map_err(|_| out_of_memory)?;
+        let numbers =
+            numbers.and_then(|numbers| usize::try_from(numbers).ok()).ok_or(out_of_memory)?;
         let mut sums = std::mem::take(&mut self.sums);
         sums.values.clear();
         if sums.values.try_reserve_exact(numbers).is_err() {

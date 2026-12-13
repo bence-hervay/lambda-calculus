@@ -38,16 +38,20 @@
 //! The renderer is a [`SegmentConsumer`](crate::SegmentConsumer): it takes
 //! the segments as the layout produces them and keeps none. Each segment
 //! adds the pixels it alone accounts for (where a stem crosses a line, the
-//! pixel is the line's) to the output pixels they fall in, one step for
-//! every output row it crosses and, if it is vertical, for every output
-//! column it covers in those rows: a horizontal line a thousand output
-//! pixels long costs the same as a short one, because a row's counts are
-//! kept as differences and added up once at the end. So the time is the
-//! number of segments plus the output pixels they cross plus one pass over
-//! the frame, and the memory is the frame (eight bytes a pixel for the
-//! counts, kept by the [`Layouter`] from one frame to the
-//! next, and one byte a pixel for the greys) and what the layout keeps.
-//! The full bitmap is never built.
+//! pixel is the line's) to the output pixels they fall in. Those pixels
+//! cover a rectangle of output pixels, and the cells they add to each are
+//! a height times a width that differ only in the first and the last row
+//! and column: at most nine rectangles of one value, each four changes to
+//! a table of differences in two dimensions that is added up once at the
+//! end. A stem owns only the odd rows between the lines it crosses, whose
+//! cells in an output row are the same for every stem, so that stretch
+//! goes into a second table that is multiplied by them at the end. A line
+//! a thousand output pixels long, or a stem a million rows high, costs
+//! the same few steps as a short one. So the time is a few steps a
+//! segment plus one pass over the frame, and the memory is the frame
+//! (two tables of eight bytes a pixel, kept by the [`Layouter`] from one
+//! frame to the next, and one byte a pixel for the greys) and what the
+//! layout keeps. The full bitmap is never built.
 //!
 //! # Limits
 //!

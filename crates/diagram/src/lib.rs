@@ -189,7 +189,7 @@
 //! | placing its segments | one step per node of the tree; at most one more than there are segments |
 //! | drawing them         | at most two byte writes per segment and nine per eight lit pixels |
 //! | a new bitmap         | one byte cleared per eight pixels                           |
-//! | a frame              | one step per segment and per output pixel a segment crosses, and a pass over the frame |
+//! | a frame              | at most 27 steps per segment, however long, and a pass over the frame |
 //! | a raster file        | every byte of the bitmap read once, every byte of the file written once |
 //!
 //! The counts are [`LayoutMetrics`], which every [`Layouter`] keeps, and

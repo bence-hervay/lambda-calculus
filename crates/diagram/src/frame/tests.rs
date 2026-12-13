@@ -413,38 +413,39 @@ fn redrawing_onto_a_greymap_of_another_size_is_a_broken_contract() {
     let _ = layouter.redraw_frame(&store, term, frame, Rounding::Visible, &mut greymap);
 }
 
-/// A segment costs one step per output row it crosses, not one per pixel
-/// of the picture: a picture of billions of lit pixels into a small frame
-/// takes a few steps for each of its segments.
+/// A segment costs a few steps however long it is, and a frame its
+/// pixels once: a picture of billions of lit pixels into a small frame
+/// costs its segments, not its pixels.
 #[test]
 fn a_frame_of_a_large_picture_costs_its_segments_not_its_pixels() {
     let mut store = TermStore::new();
     let term = church_numeral(&mut store, 100_000);
     let mut layouter = Layouter::new(Style::Standard);
-    let size = dimensions(64, 48);
-    let frame = layouter.frame_for(&store, term, Framing::Fit(size)).unwrap();
-    // The pixels of the picture, counted from the segments.
-    let mut lit = 0_u64;
-    let mut count = |segment| {
-        let owned =
-            crate::layout::exclusive::exclusive(segment, Style::Standard, store.free_depth(term));
-        lit += owned.pixel_count();
-        std::ops::ControlFlow::<()>::Continue(())
+    let lit = |layouter: &mut Layouter| {
+        let mut lit = 0_u64;
+        let mut count = |segment| {
+            let free_depth = store.free_depth(term);
+            lit += crate::layout::exclusive::exclusive(segment, Style::Standard, free_depth)
+                .pixel_count();
+            std::ops::ControlFlow::<()>::Continue(())
+        };
+        let _ = layouter.place(&store, term, &mut count).unwrap();
+        lit
     };
-    let _ = layouter.place(&store, term, &mut count).unwrap();
-    let before = layouter.metrics();
-    let greymap =
-        layouter.draw_frame(&store, term, frame, Rounding::Visible, PixelLimit::DEFAULT).unwrap();
-    let after = layouter.metrics();
-    assert!(greymap.lit_pixel_count() > 0);
-    let segments = after.segments_emitted - before.segments_emitted;
-    let steps = after.frame_steps - before.frame_steps;
-    // A horizontal segment crosses at most two output rows here, and a
-    // vertical one at most two columns of two more rows than its length at
-    // the scale of the frame.
-    let scaled_lengths = u128::from(lit) * u128::from(frame.vertical.numerator())
-        / u128::from(frame.vertical.denominator());
-    let bound = u128::from(8 * segments + size.pixel_count()) + 2 * scaled_lengths;
-    assert!(u128::from(steps) <= bound, "{steps} steps for {segments} segments");
-    assert!(lit > 1000 * steps, "{lit} lit pixels, {steps} steps");
+    let lit = lit(&mut layouter);
+    for size in [dimensions(64, 48), dimensions(1920, 1080)] {
+        let frame = layouter.frame_for(&store, term, Framing::Fit(size)).unwrap();
+        let before = layouter.metrics();
+        let greymap = layouter
+            .draw_frame(&store, term, frame, Rounding::Visible, PixelLimit::DEFAULT)
+            .unwrap();
+        let after = layouter.metrics();
+        assert!(greymap.lit_pixel_count() > 0);
+        let segments = after.segments_emitted - before.segments_emitted;
+        let steps = after.frame_steps - before.frame_steps;
+        // At most nine rectangles a segment, three stretches of a stem
+        // that crosses lines, and one step a pixel of the frame to add up.
+        assert!(steps <= 27 * segments + size.pixel_count(), "{steps} steps, {segments} segments");
+        assert!(lit > 100 * steps, "{lit} lit pixels, {steps} steps");
+    }
 }
