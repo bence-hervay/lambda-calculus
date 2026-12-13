@@ -167,6 +167,48 @@ fn project_one(
     })
 }
 
+/// The row of the table for `configuration`.
+fn row(configuration: &Configuration, result: Result<Projection, String>) -> String {
+    let projection = match result {
+        Ok(projection) => projection,
+        Err(error) => return format!("| {} | {error} |", configuration.name()),
+    };
+    let per_token = |tally: &Tally| {
+        let (total, variance) = tally.estimate();
+        let positions = projection.positions.max(1) as f64;
+        (total / positions, variance / (positions * positions))
+    };
+    let (mut total, mut variance) = (0.0, 0.0);
+    let mut cells = String::new();
+    let mut rows = 0.0;
+    for (group, names) in GROUPS {
+        let (mut sum, mut spread) = (0.0, 0.0);
+        for name in names {
+            if let Some(tally) = projection.tallies.get(name) {
+                let (estimate, error) = per_token(tally);
+                sum += estimate;
+                spread += error;
+            }
+        }
+        if group == "rows of products" {
+            rows = sum;
+        }
+        total += sum;
+        variance += spread;
+        cells.push_str(&format!(" {} |", short(sum)));
+    }
+    let entries = projection.row_entries as f64 / projection.positions.max(1) as f64;
+    let reduced: u64 = projection.tallies.values().map(|tally| tally.reduced).sum();
+    format!(
+        "| {} | {} | {} |{cells} {:.0} | {reduced} | {:.0} |",
+        configuration.name(),
+        short(total),
+        short(variance.sqrt()),
+        rows / entries.max(1.0),
+        projection.seconds
+    )
+}
+
 /// A count of beta-steps, short.
 fn short(count: f64) -> String {
     format!("{count:.3e}")
@@ -214,24 +256,6 @@ pub fn project(directory: &str, options: &[String]) -> Result<(), String> {
         text.category,
         measured.min(ids.len())
     );
-    let results: Vec<Result<Projection, String>> = std::thread::scope(|scope| {
-        let mut results = Vec::new();
-        for chunk in configurations.chunks(parallel.max(1)) {
-            let handles: Vec<_> = chunk
-                .iter()
-                .map(|configuration| {
-                    let (model, ids) = (&model, &ids);
-                    scope.spawn(move || {
-                        project_one(model, configuration, ids, measured, rate, vector_rate, seed)
-                    })
-                })
-                .collect();
-            results.extend(handles.into_iter().map(|handle| {
-                handle.join().unwrap_or_else(|_| Err("a projection panicked".to_owned()))
-            }));
-        }
-        results
-    });
     let mut header = "| configuration | beta-steps a token | ± |".to_owned();
     for (group, _) in GROUPS {
         header.push_str(&format!(" {group} |"));
@@ -239,48 +263,20 @@ pub fn project(directory: &str, options: &[String]) -> Result<(), String> {
     header.push_str(" a product of the rows | reduced | seconds |");
     println!("{header}");
     println!("{}", "|---".repeat(6 + GROUPS.len()) + "|");
-    for (configuration, result) in configurations.iter().zip(results) {
-        let projection = match result {
-            Ok(projection) => projection,
-            Err(error) => {
-                println!("| {} | {error} |", configuration.name());
-                continue;
-            }
-        };
-        let per_token = |tally: &Tally| {
-            let (total, variance) = tally.estimate();
-            let positions = projection.positions.max(1) as f64;
-            (total / positions, variance / (positions * positions))
-        };
-        let (mut total, mut variance) = (0.0, 0.0);
-        let mut cells = String::new();
-        let mut rows = 0.0;
-        for (group, names) in GROUPS {
-            let (mut sum, mut spread) = (0.0, 0.0);
-            for name in names {
-                if let Some(tally) = projection.tallies.get(name) {
-                    let (estimate, error) = per_token(tally);
-                    sum += estimate;
-                    spread += error;
+    // Each row as soon as its configuration is done, the next begun.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..parallel.clamp(1, configurations.len().max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let taken = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(configuration) = configurations.get(taken) else { break };
+                    let result =
+                        project_one(&model, configuration, &ids, measured, rate, vector_rate, seed);
+                    println!("{}", row(configuration, result));
                 }
-            }
-            if group == "rows of products" {
-                rows = sum;
-            }
-            total += sum;
-            variance += spread;
-            cells.push_str(&format!(" {} |", short(sum)));
+            });
         }
-        let entries = projection.row_entries as f64 / projection.positions.max(1) as f64;
-        let reduced: u64 = projection.tallies.values().map(|tally| tally.reduced).sum();
-        println!(
-            "| {} | {} | {} |{cells} {:.0} | {reduced} | {:.0} |",
-            configuration.name(),
-            short(total),
-            short(variance.sqrt()),
-            rows / entries.max(1.0),
-            projection.seconds
-        );
-    }
+    });
     Ok(())
 }
