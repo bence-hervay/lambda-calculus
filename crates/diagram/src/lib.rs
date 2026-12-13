@@ -229,4 +229,4 @@ pub use layout::{
     DrawOptions, Extent, LayoutError, LayoutMetrics, LayoutOptions, Layouter, PictureTooLarge,
     SegmentLimit, draw, draw_with, layout, layout_with,
 };
-pub use render::{Picture, RenderOptions, Rendering, render, render_with};
+pub use render::{CanvasSize, Picture, RenderOptions, Rendering, render, render_with};

@@ -4,15 +4,14 @@ use std::io::Write;
 
 use lambda_term::{TermId, TermStore};
 
+use super::canvas_size::CanvasSize;
 use super::picture::{Content, Picture};
 use super::rendering::Rendering;
-use crate::bitmap::Bitmap;
 use crate::diagram::Segment;
 use crate::error::Error;
 use crate::export::ExportError;
 use crate::frame::Anchor;
-use crate::geometry::{Column, Dimensions, PictureSize, Position, Row};
-use crate::greymap::Greymap;
+use crate::geometry::{Column, Dimensions, Position, Row};
 use crate::layout::Layouter;
 
 /// From a term to a picture in a format chosen while the program runs; see
@@ -145,40 +144,62 @@ impl Layouter {
         terms: impl IntoIterator<Item = TermId>,
         rendering: Rendering,
     ) -> Result<Picture, Error> {
-        match rendering {
-            Rendering::Bitmap { encoding, limit } => {
-                let canvas = self.enclosing(store, terms)?;
-                encoding.check(canvas)?;
-                Ok(Picture::of_bitmap(Bitmap::new(canvas, limit)?, encoding))
-            }
-            Rendering::Svg { export, limit } => {
-                let canvas = self.enclosing(store, terms)?;
-                Ok(Picture::of_segments(canvas, Vec::new(), export, limit))
-            }
-            Rendering::Greymap { encoding, framing, rounding, limit } => {
-                let canvas = terms.into_iter().fold(PictureSize::default(), |canvas, term| {
-                    canvas.enclosing(self.picture_size(store, term))
-                });
-                let frame = framing.frame(canvas)?;
-                encoding.check(frame.dimensions)?;
-                let greymap = Greymap::new(frame.dimensions, limit)?;
-                Ok(Picture::of_greymap(greymap, encoding, canvas, frame, rounding))
-            }
+        let mut size = CanvasSize::default();
+        for term in terms {
+            size = size.enclosing(self.canvas_size(store, term, rendering)?);
         }
+        Picture::canvas(size, rendering, Anchor::TopLeft)
     }
 
-    /// The size of the smallest picture that holds the diagram of any one
-    /// of `terms`.
-    fn enclosing(
+    /// How large a canvas for `rendering` must be to hold the picture of
+    /// `term`, measured as [`dimensions`](Self::dimensions) or, for a
+    /// picture drawn into a frame, [`picture_size`](Self::picture_size)
+    /// measure it: at the cost of the subterms the worker has not met, and
+    /// without drawing anything.
+    ///
+    /// This is [`canvas_with`](Self::canvas_with) taken apart, for terms
+    /// that are not all at hand at once, such as the terms of a reduction
+    /// watched as it runs: the sizes of the terms,
+    /// [joined](CanvasSize::enclosing) one by one, are all
+    /// [`Picture::canvas`] needs, and the terms need not be kept.
+    ///
+    /// ```
+    /// use lambda_diagram::{Anchor, CanvasSize, Layouter, Picture, PictureFormat, Rendering, Style};
+    /// use lambda_term::{Index, TermStore};
+    ///
+    /// let mut store = TermStore::new();
+    /// let x = store.var(Index::new(0));
+    /// let identity = store.abs(x);
+    /// let pair = store.app(identity, identity);
+    ///
+    /// let mut layouter = Layouter::new(Style::Standard);
+    /// let rendering = Rendering::of(PictureFormat::Pbm);
+    /// let mut size = CanvasSize::default();
+    /// for term in [identity, pair] {
+    ///     size = size.enclosing(layouter.canvas_size(&store, term, rendering)?);
+    /// }
+    /// let canvas = Picture::canvas(size, rendering, Anchor::BottomLeft)?;
+    /// let terms = [identity, pair];
+    /// assert!(canvas == layouter.canvas_with(&store, terms, rendering, Anchor::BottomLeft)?);
+    /// # Ok::<(), lambda_diagram::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails, for a picture that is built, if the diagram of `term` is
+    /// larger than a picture can be.
+    pub fn canvas_size(
         &mut self,
         store: &TermStore,
-        terms: impl IntoIterator<Item = TermId>,
-    ) -> Result<Dimensions, Error> {
-        let mut canvas = Dimensions::default();
-        for term in terms {
-            canvas = canvas.enclosing(self.dimensions(store, term)?);
-        }
-        Ok(canvas)
+        term: TermId,
+        rendering: Rendering,
+    ) -> Result<CanvasSize, Error> {
+        Ok(match rendering {
+            Rendering::Bitmap { .. } | Rendering::Svg { .. } => {
+                CanvasSize::of_built(self.dimensions(store, term)?)
+            }
+            Rendering::Greymap { .. } => CanvasSize::of_measured(self.picture_size(store, term)),
+        })
     }
 
     /// Shows the diagram of `term` on `picture` in place of whatever it

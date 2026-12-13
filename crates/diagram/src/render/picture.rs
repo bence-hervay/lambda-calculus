@@ -3,8 +3,11 @@
 use std::fmt;
 use std::io::Write;
 
+use super::canvas_size::CanvasSize;
+use super::rendering::Rendering;
 use crate::bitmap::Bitmap;
 use crate::diagram::Segment;
+use crate::error::Error;
 use crate::export::{
     BitmapEncoding, ExportError, ExportOptions, GreymapEncoding, PictureFormat, svg,
 };
@@ -85,6 +88,47 @@ impl Picture {
             content: Content::Greymap { greymap, encoding, canvas, frame, rounding },
             anchor: Anchor::TopLeft,
         }
+    }
+
+    /// A blank canvas of size `size`, which
+    /// [`Layouter::canvas_size`](crate::Layouter::canvas_size) measured
+    /// for `rendering`, on which [`redraw`](crate::Layouter::redraw) shows
+    /// each term at the corner `anchor` names: the canvas that
+    /// [`Layouter::canvas_with`](crate::Layouter::canvas_with) builds for
+    /// the terms whose sizes `size` joins.
+    ///
+    /// # Errors
+    ///
+    /// Fails, before building anything, if the canvas or its frame is
+    /// larger than the format can hold or, for a rendering made from a
+    /// bitmap or drawn into a frame, than its limit allows; and fails if
+    /// there is no memory for the canvas. A rendering made from the
+    /// segments has no limit on the canvas.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `size` was measured for a picture drawn into a frame, and
+    /// `rendering` builds one that cannot be as large.
+    pub fn canvas(size: CanvasSize, rendering: Rendering, anchor: Anchor) -> Result<Self, Error> {
+        let mut canvas = match rendering {
+            Rendering::Bitmap { encoding, limit } => {
+                let canvas = size.built();
+                encoding.check(canvas)?;
+                Self::of_bitmap(Bitmap::new(canvas, limit)?, encoding)
+            }
+            Rendering::Svg { export, limit } => {
+                Self::of_segments(size.built(), Vec::new(), export, limit)
+            }
+            Rendering::Greymap { encoding, framing, rounding, limit } => {
+                let canvas = size.picture_size();
+                let frame = framing.frame(canvas)?;
+                encoding.check(frame.dimensions)?;
+                let greymap = Greymap::new(frame.dimensions, limit)?;
+                Self::of_greymap(greymap, encoding, canvas, frame, rounding)
+            }
+        };
+        canvas.anchor = anchor;
+        Ok(canvas)
     }
 
     /// The format the picture is written in.

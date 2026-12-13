@@ -1,9 +1,10 @@
 //! `lambda frames`: draw the terms of a reduction, one picture per step.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use lambda_diagram::Anchor;
+use lambda_diagram::{Anchor, CanvasSize, Style};
 use lambda_term::{NodeLimit, TermId, TermStore};
 
 use crate::engine::{
@@ -67,10 +68,15 @@ pub fn description() -> String {
          they are far wider than high. With --same-size the scale is that of the largest \
          picture, and the bands its bands, fixed for the whole run so that the frames \
          neither zoom nor jump; without, each picture fills the frame at a scale of its \
-         own. Either way the run ends before the first frame is written.\n\n\
+         own.\n\n\
+         A frame is written as soon as the run reaches it, and nothing of it is kept, so \
+         a long run needs the memory of one frame, not of all. --same-size makes the run \
+         twice: once to measure the largest picture, keeping only its size, and once to \
+         draw.\n\n\
          The fuel bounds the number of files. A run that uses it up has drawn every \
          frame it reached and exits with status 3. If a frame cannot be drawn or \
-         written, the frames before it stay where they are.",
+         written, or the run does not take the --total stated, the frames before stay \
+         where they are.",
     )
 }
 
@@ -219,53 +225,56 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
     form.check(task.selection)?;
     let format = arguments.picture.format.unwrap_or(DEFAULT_FORMAT);
     let rendering = held.apply(arguments.picture.rendering(format)?)?;
-    let mut layouter = Layouter::new(arguments.picture.style);
     let mut loaded = arguments.input.load(streams.input)?;
-    let store = &mut loaded.workspace.store;
-
-    // The reduction first: the largest frame is known only at its end.
-    let mut frames: Vec<TermId> = Vec::new();
-    let mut collect = |_: &TermStore, observation: &Observation| {
-        frames.push(observation.term);
-        Ok(())
-    };
-    let watch = Watch { schedule: arguments.schedule(), form, observer: &mut collect };
-    let run = task.reduce(store, loaded.term, Some(watch))?;
-
-    // A canvas that is refused is refused before anything is created.
-    let mut canvas = match arguments.same_size {
-        true => {
-            let anchor = held.anchor.unwrap_or(DEFAULT_ANCHOR);
-            Some(layouter.canvas_with(store, frames.iter().copied(), rendering, anchor)?)
-        }
-        false => None,
-    };
     let directory = arguments.directory.as_path();
+    let mut drawer = Drawer::new(arguments.picture.style, rendering, format, directory);
+
+    // With every frame the size of the largest, the largest is measured
+    // first, in a run that keeps nothing of a frame but its size, and the
+    // frames are drawn in a second, identical run from the same start.
+    let mut schedule = arguments.schedule();
+    if arguments.same_size {
+        let mut store = loaded.workspace.store.clone();
+        let mut size = CanvasSize::default();
+        let mut measure = |store: &TermStore, observation: &Observation| {
+            size = size.enclosing(drawer.measure(store, observation.term)?);
+            Ok(())
+        };
+        let watch = Watch { schedule: schedule.clone(), form, observer: &mut measure };
+        let measured = task.reduce(&mut store, loaded.term, Some(watch))?;
+        drop(store);
+        if let Schedule::Evenly { total: total @ None, .. } = &mut schedule {
+            // Counted once is enough.
+            *total = Some(measured.metrics.beta_steps());
+        }
+        // A canvas that is refused is refused before anything is created.
+        let anchor = held.anchor.unwrap_or(DEFAULT_ANCHOR);
+        drawer.forget();
+        drawer.canvas = Some(Picture::canvas(size, rendering, anchor)?);
+    }
     std::fs::create_dir_all(directory)
         .map_err(|error| Error::Write { target: directory.display().to_string(), error })?;
-    let mut largest = Dimensions::default();
-    for (number, &term) in frames.iter().enumerate() {
-        let path = directory.join(frame_name(number, format));
-        let drawn = draw(&mut layouter, store, term, rendering, canvas.as_mut(), &path, streams)
-            .map_err(|error| Error::Frame {
-                frame: number,
-                directory: directory.to_path_buf(),
-                error: Box::new(error),
-            })?;
-        largest = largest.enclosing(drawn);
-    }
+
+    // Each frame is drawn and written as the run reaches it, and nothing
+    // of it is kept but its size.
+    let store = &mut loaded.workspace.store;
+    let mut draw = |store: &TermStore, observation: &Observation| {
+        drawer.draw(store, observation.term, streams.output)
+    };
+    let watch = Watch { schedule, form, observer: &mut draw };
+    let run = task.reduce(store, loaded.term, Some(watch))?;
 
     let mut report = Record::new()
         .with("directory", Value::text(directory.display().to_string()))
         .with("format", Value::text(format.name()))
-        .with("frames", Value::size(frames.len()))
+        .with("frames", Value::size(drawer.frames))
         .with("beta_steps", Value::Count(run.metrics.beta_steps()))
         .with("outcome", Value::text(run.ending.name()))
-        .with("width", Value::Count(u64::from(largest.width.get())))
-        .with("height", Value::Count(u64::from(largest.height.get())));
+        .with("width", Value::Count(u64::from(drawer.largest.width.get())))
+        .with("height", Value::Count(u64::from(drawer.largest.height.get())));
     // A scale fixed for the whole run is one fact about it, and so are
     // the bands.
-    if let Some(frame) = canvas.as_ref().and_then(Picture::frame) {
+    if let Some(frame) = drawer.canvas.as_ref().and_then(Picture::frame) {
         report = with_frame(report, frame);
     }
     if arguments.json {
@@ -280,6 +289,110 @@ pub fn run(arguments: &Arguments, streams: &mut Streams<'_>) -> Result<ExitStatu
             ExitStatus::Unfinished
         }
     })
+}
+
+/// Draws the frames of a run one by one, as they are observed, into the
+/// files of a directory, and keeps of them only their number and the size
+/// of the largest.
+struct Drawer<'run> {
+    layouter: Layouter,
+    rendering: Rendering,
+    format: PictureFormat,
+    directory: &'run Path,
+    /// The canvas every frame is drawn on, if they are all one size.
+    canvas: Option<Picture>,
+    /// The frames drawn so far.
+    frames: usize,
+    /// The size of the largest picture drawn.
+    largest: Dimensions,
+    /// How many subterms the layouter remembered after the first frame it
+    /// drew since it last forgot them.
+    baseline: Option<usize>,
+}
+
+impl<'run> Drawer<'run> {
+    fn new(
+        style: Style,
+        rendering: Rendering,
+        format: PictureFormat,
+        directory: &'run Path,
+    ) -> Self {
+        Self {
+            layouter: Layouter::new(style),
+            rendering,
+            format,
+            directory,
+            canvas: None,
+            frames: 0,
+            largest: Dimensions::default(),
+            baseline: None,
+        }
+    }
+
+    /// How large a canvas must be for the picture of `term`.
+    fn measure(&mut self, store: &TermStore, term: TermId) -> Result<CanvasSize, Error> {
+        let size = self.layouter.canvas_size(store, term, self.rendering)?;
+        self.keep_bounded();
+        Ok(size)
+    }
+
+    /// Draws `term` as the next frame and writes it to its file.
+    fn draw(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        output: &mut dyn Write,
+    ) -> Result<(), Error> {
+        let number = self.frames;
+        let path = self.directory.join(frame_name(number, self.format));
+        let drawn = draw(
+            &mut self.layouter,
+            store,
+            term,
+            self.rendering,
+            self.canvas.as_mut(),
+            &path,
+            output,
+        )
+        .map_err(|error| Error::Frame {
+            frame: number,
+            directory: self.directory.to_path_buf(),
+            error: Box::new(error),
+        })?;
+        self.largest = self.largest.enclosing(drawn);
+        self.frames += 1;
+        self.keep_bounded();
+        Ok(())
+    }
+
+    /// The subterms the layouter remembers, for its layouts and its frames.
+    fn remembered(&self) -> usize {
+        let frames = usize::try_from(self.layouter.frame_memory().subterms).unwrap_or(usize::MAX);
+        self.layouter.remembered_subterms().saturating_add(frames)
+    }
+
+    /// Makes the layouter forget what it remembers once that has grown to
+    /// twice what it remembered after the first frame since it last
+    /// forgot. Frames in a row share most of their subterms when they are
+    /// one beta-step apart, and the layouter measures only what is new in
+    /// each; the shared forms of a machine share far less, and remembered
+    /// for the whole run they would grow with the number of frames. So it
+    /// holds a few frames' worth, the largest frame's at most, and measures
+    /// a subterm again at most once each time what it holds doubles.
+    fn keep_bounded(&mut self) {
+        let remembered = self.remembered();
+        match self.baseline {
+            None => self.baseline = Some(remembered),
+            Some(baseline) if remembered > 2 * baseline => self.forget(),
+            Some(_) => {}
+        }
+    }
+
+    /// Makes the layouter forget every subterm, and starts counting again.
+    fn forget(&mut self) {
+        self.layouter.clear();
+        self.baseline = None;
+    }
 }
 
 /// The name of the file of the frame with the given number, counted from
@@ -298,7 +411,7 @@ fn draw(
     rendering: Rendering,
     canvas: Option<&mut Picture>,
     path: &Path,
-    streams: &mut Streams<'_>,
+    output: &mut dyn Write,
 ) -> Result<Dimensions, Error> {
     // A frame over a limit is refused before its file is touched.
     let drawn;
@@ -312,7 +425,7 @@ fn draw(
             &drawn
         }
     };
-    let mut file = Destination::open(Some(path), streams.output)?;
+    let mut file = Destination::open(Some(path), output)?;
     picture.write(&mut file)?;
     file.finish()?;
     Ok(picture.dimensions())
@@ -320,7 +433,44 @@ fn draw(
 
 #[cfg(test)]
 mod tests {
+    use lambda_diagram::{Framing, Height, Width};
+    use lambda_term::Index;
+
     use super::*;
+
+    /// `λ…λ. v v … v`, `bindings` binders over `width` occurrences of the
+    /// outermost: frames with no subterm in common, as the shared forms of
+    /// a machine are near enough.
+    fn frame_term(store: &mut TermStore, bindings: u32, width: u32) -> TermId {
+        let variable = store.var(Index::new(bindings - 1));
+        let mut body = variable;
+        for _ in 1..width {
+            body = store.app(body, variable);
+        }
+        store.abs_many(bindings, body)
+    }
+
+    #[test]
+    fn a_drawer_remembers_a_few_frames_not_the_whole_run() {
+        let directory = Path::new("unused");
+        let frame = lambda_diagram::Dimensions::new(Width::new(64), Height::new(36));
+        let framed = Rendering::of(PictureFormat::Pgm).with_framing(Framing::fit(frame)).unwrap();
+        for rendering in [Rendering::of(PictureFormat::Pbm), framed] {
+            let mut drawer = Drawer::new(Style::Standard, rendering, PictureFormat::Pgm, directory);
+            let mut store = TermStore::new();
+            let (mut most, mut largest, mut all) = (0, 0, 0);
+            for frame in 1..=300 {
+                let term = frame_term(&mut store, frame, 40);
+                let nodes = 40 + frame as usize;
+                drawer.measure(&store, term).unwrap();
+                (largest, all) = (largest.max(nodes), all + nodes);
+                most = most.max(drawer.remembered());
+            }
+            // Each kind of picture remembers its subterms once.
+            assert!(most <= 4 * largest, "{most} remembered, the largest frame {largest}");
+            assert!(all > 50 * largest, "the run is far larger than what is remembered");
+        }
+    }
 
     #[test]
     fn a_number_of_frames_has_the_first_and_the_last() {

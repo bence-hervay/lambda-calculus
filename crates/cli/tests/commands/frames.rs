@@ -607,7 +607,9 @@ fn frames_spread_evenly_are_counted_or_stated() {
         "error: the reduction finished after 6 beta-steps, and 9 were stated, over which the \
          looks were spaced; state 6, or nothing to have them counted\n"
     );
-    assert!(!std::path::Path::new(&wrong).exists(), "nothing is written");
+    // The frames are written as the run reaches them, and the total is
+    // known to be wrong only at its end.
+    assert!(std::path::Path::new(&wrong).join("frame-000000.txt").exists());
 }
 
 #[test]

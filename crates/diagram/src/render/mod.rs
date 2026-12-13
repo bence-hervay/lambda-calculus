@@ -30,6 +30,7 @@
 //! | `picture.rs`   | a picture made and ready to be written: [`Picture`]       |
 //! | `worker.rs`    | pictures of many terms: the methods of the layouter       |
 
+mod canvas_size;
 mod options;
 mod picture;
 mod rendering;
@@ -41,6 +42,7 @@ use std::io::Write;
 
 use lambda_term::{TermId, TermStore};
 
+pub use self::canvas_size::CanvasSize;
 pub use self::options::RenderOptions;
 pub use self::picture::Picture;
 pub use self::rendering::Rendering;

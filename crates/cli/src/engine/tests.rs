@@ -702,3 +702,54 @@ fn looks_spread_over_the_shared_form_are_counted_in_that_form() {
     assert!(task(MACHINE, 3).reduce(&mut store, term, Some(watch)).is_err());
     assert_eq!(looks, 0);
 }
+
+/// The distinct subterms of `term`: its nodes as a graph.
+fn graph_nodes(store: &TermStore, term: TermId) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![term];
+    while let Some(term) = stack.pop() {
+        if seen.insert(term) {
+            match store.node(term) {
+                lambda_term::Node::Var(_) => {}
+                lambda_term::Node::Abs(body) => stack.push(body),
+                lambda_term::Node::App(function, argument) => stack.extend([function, argument]),
+            }
+        }
+    }
+    seen.len()
+}
+
+/// Watching a machine's shared form should cost the memory of one shared
+/// form, whatever the number of looks: a timelapse of a real model's
+/// pieces takes hundreds of them, each of up to millions of nodes. Today
+/// every shared form is written into the run's store, which only grows,
+/// so the store holds every look's form, as many as there are looks.
+///
+/// Passing it needs a way to write a machine's shared form into a store
+/// of its own, dropped after the look, as `Session::shared_form` does for
+/// a session: `lambda-reduce` has none for a `Machine`.
+#[test]
+#[ignore = "needs lambda-reduce to write a Machine's shared form into a store other than its own"]
+fn watching_the_shared_form_holds_one_look_in_the_store_not_every_look() {
+    // Three to the fifth: forms that change at every step.
+    let text = "(λf x. f (f (f (f (f x))))) (λf x. f (f (f x)))";
+    let mut store = TermStore::new();
+    let term = parse(&mut store, text);
+    let start = store.len();
+    let (mut largest, mut looks) = (0, 0);
+    let mut observer = |store: &TermStore, observation: &Observation| {
+        largest = largest.max(graph_nodes(store, observation.term));
+        looks += 1;
+        Ok(())
+    };
+    let schedule = Schedule::Every(Interval::new(1).unwrap());
+    let form = Form::SharedForm(NodeLimit::UNLIMITED);
+    let watch = Watch { schedule, form, observer: &mut observer };
+    task(MACHINE, 100_000).reduce(&mut store, term, Some(watch)).unwrap();
+    assert!(looks > 50, "{looks}");
+    let added = store.len() - start;
+    assert!(
+        added <= largest,
+        "{looks} looks added {added} nodes to the store, the largest {largest}"
+    );
+}
