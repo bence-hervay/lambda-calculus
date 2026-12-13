@@ -171,6 +171,20 @@ impl TermStore {
         arguments.into_iter().fold(head, |function, argument| self.app(function, argument))
     }
 
+    /// The hash of the node at `position`, as the table that finds nodes
+    /// by their contents has it.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn hash_at(&self, position: usize) -> u64 {
+        hash_of(self.nodes[position])
+    }
+
+    /// How many nodes the table that finds nodes by their contents holds
+    /// before it grows.
+    #[cfg(test)]
+    pub(crate) fn table_capacity(&self) -> usize {
+        self.interned.capacity()
+    }
+
     /// The handle of `node`, creating the node if it is new.
     pub fn intern(&mut self, node: Node) -> TermId {
         let packed = PackedNode::pack(node);
