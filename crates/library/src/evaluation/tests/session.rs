@@ -397,6 +397,59 @@ fn a_row_made_on_demand_is_passed_as_one_kept_as_a_row() {
     assert!(made.1.iter().all(|&(_, passing)| passing == Passing::Root));
 }
 
+/// The nodes the scratch store gained in each of five applications of a
+/// dot product with a row of a matrix entered for each application, whose
+/// rows are made of the same few weights, and what it held after the last,
+/// replaced once it holds more than `bound`.
+fn scratch_over_rows(bound: usize) -> (Vec<usize>, usize) {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let alphabet = [1_000_003, -2_000_029, 3_000_017, -4_000_037];
+    let values: Vec<Vec<Integer>> = (0..5)
+        .map(|row| {
+            let weights: Vec<i64> = (0..12).map(|column| alphabet[(row + column) % 4]).collect();
+            integers(&weights)
+        })
+        .collect();
+    let matrix = Held::with_lifetime(HeldName::new("m"), values, Lifetime::Application);
+    let x = integers(&[1; 12]);
+    let cell = TermCell::new();
+    let mut staged = Staged::new(&mut library, always(Stage::Reduce), Fuel::steps(1_000_000))
+        .bounding_scratch(bound);
+    let mut gained = Vec::new();
+    for row in 0..5 {
+        let before = staged.scratch_len();
+        let sum = staged
+            .apply::<SharedDot>((matrix.row(row).shared(), SharedValue::new(&x, &cell)))
+            .expect("a dot product");
+        assert_eq!(
+            sum,
+            native::<SharedDot>((matrix.row(row).shared(), SharedValue::new(&x, &cell)))
+        );
+        gained.push(staged.scratch_len().saturating_sub(before));
+    }
+    (gained, staged.scratch_len())
+}
+
+#[test]
+fn rows_entered_for_each_application_build_what_they_share_once() {
+    // The first row builds the terms of the weights, the vector and the
+    // normal form it reads back; the later rows find the weights and the
+    // vector built and add little more than their spines and their sums.
+    let (gained, _) = scratch_over_rows(usize::MAX);
+    assert!(gained[1..].iter().all(|&later| 3 * later < gained[0]), "{gained:?}");
+}
+
+#[test]
+fn a_scratch_store_grown_past_its_bound_is_replaced_after_the_application() {
+    // A bound of no nodes replaces the store after every application, and
+    // every row builds what it shares again; the sums are the same.
+    let (gained, last) = scratch_over_rows(0);
+    assert_eq!(last, 0);
+    assert!(gained.iter().all(|&nodes| nodes == 0), "{gained:?}");
+    let (kept, last) = scratch_over_rows(usize::MAX);
+    assert!(last >= kept.iter().sum::<usize>());
+}
+
 #[test]
 fn every_lifetime_is_known_by_its_name() {
     for lifetime in Lifetime::ALL {

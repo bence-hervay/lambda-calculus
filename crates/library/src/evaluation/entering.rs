@@ -98,7 +98,7 @@ pub(crate) struct Applying {
 /// What entering the arguments of one application needs: the library,
 /// in whose store what is held for the session is built; a scratch store,
 /// in which what is entered for this application or for this step alone
-/// is built and which is dropped after the application; the session; the
+/// is built, which the evaluator replaces when it has grown; the session; the
 /// roots of the definitions the arguments apply; and the roots to release
 /// after the application and at the end of the step.
 pub struct Entering<'a> {

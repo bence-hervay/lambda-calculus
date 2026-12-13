@@ -49,7 +49,8 @@
 //! value is entered once and held to the end of the step
 //! ([`Evaluator::finish_step`]); any other value is entered for its
 //! application alone. What is entered for an application or a step alone
-//! is built in a scratch store the evaluator drops, never in the library's. A value many applications read prepared, such as a
+//! is built in a scratch store the evaluator replaces when it has grown,
+//! never in the library's. A value many applications read prepared, such as a
 //! vector made into what every row of a matrix reads of it, is passed
 //! [`PreparedBy`] a [`Preparation`]: the definition applied to the value's
 //! root, one root a step, which the first application to need it forces

@@ -193,11 +193,14 @@ impl std::error::Error for StagedError {}
 /// session bounded by what one step reaches. What is entered for one
 /// application or one step alone (values, a row of a constant held for
 /// each application, a whole such constant) is built in a scratch store,
-/// and normal forms are read back into it, which the evaluator drops after
-/// every application; so the library's store, which nothing compacts,
-/// grows only with what is held for the session: the constants of
-/// [`Lifetime::Session`](super::Lifetime::Session), their rows and the
-/// entries of kept lists.
+/// and normal forms are read back into it. The scratch store lasts from
+/// one application to the next, so that what rows have in common (the
+/// terms of their weights) is built and entered once rather than once a
+/// row, and the evaluator replaces it whole once it holds more than some
+/// four million nodes; so the library's store, which
+/// nothing compacts, grows only with what is held for the session: the
+/// constants of [`Lifetime::Session`](super::Lifetime::Session), their
+/// rows and the entries of kept lists.
 ///
 /// A run that stops at its fuel or at a limit of the machine is
 /// abandoned: the session goes on with every root it holds, and a
@@ -213,15 +216,23 @@ pub struct Staged<'l, P, O = ()> {
     /// Roots held to the end of the step.
     stepped: Vec<RootId>,
     /// What is entered for one application or one step is built in it,
-    /// and normal forms are read back into it; it is replaced after every
-    /// application.
+    /// and normal forms are read back into it; it is replaced once it holds
+    /// more than `scratch_nodes`.
     scratch: TermStore,
+    /// The most nodes the scratch store holds after an application.
+    scratch_nodes: usize,
     components: HashMap<&'static str, Known>,
     /// The root of every definition entered in the session, by name: the
     /// components', and those their arguments apply.
     definitions: HashMap<&'static str, RootId>,
     descents: Descents,
 }
+
+/// The most nodes the scratch store holds after an application before the
+/// evaluator replaces it with an empty one: what a matrix's rows share is
+/// built and entered again once a replacement, and the store costs some
+/// twenty bytes a node.
+const SCRATCH_NODES: usize = 1 << 22;
 
 /// A component met: its term and its identity.
 #[derive(Clone, Copy)]
@@ -250,6 +261,7 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
             step: 0,
             stepped: Vec::new(),
             scratch: TermStore::new(),
+            scratch_nodes: SCRATCH_NODES,
             components: HashMap::new(),
             definitions: HashMap::new(),
             descents: Descents::NONE,
@@ -286,6 +298,20 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
     /// How much the session holds now.
     pub fn session_size(&self) -> SessionSize {
         self.session.size()
+    }
+
+    /// The nodes the scratch store holds now.
+    #[cfg(test)]
+    pub(crate) fn scratch_len(&self) -> usize {
+        self.scratch.len()
+    }
+
+    /// The evaluator, replacing its scratch store once it holds more than
+    /// `nodes`.
+    #[cfg(test)]
+    pub(crate) const fn bounding_scratch(mut self, nodes: usize) -> Self {
+        self.scratch_nodes = nodes;
+        self
     }
 
     /// How many roots are held to the end of the step.
@@ -333,7 +359,9 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         let mut transient = Vec::new();
         let reduced = self.reduce_entered::<C>(known, arguments, &mut transient);
         let result = self.conclude::<C>(component, reduced, transient);
-        self.scratch = TermStore::new();
+        if self.scratch.len() > self.scratch_nodes {
+            self.scratch = TermStore::new();
+        }
         result
     }
 
