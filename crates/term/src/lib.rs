@@ -16,6 +16,8 @@
 //! * [`TermTable`] and [`TermSet`] hold facts about the terms of a store by
 //!   handle, without hashing, and [`traversal`] computes such facts for a
 //!   term and all of its subterms.
+//! * [`TermDigest`] names a term by its structure in 128 bits that are the
+//!   same in every store and every run, for identities that outlive a store.
 //! * [`option`] gives the small enums that tools offer as choices their
 //!   names: one macro, and one error for a name that is not among them.
 //!
@@ -24,6 +26,7 @@
 
 pub mod analysis;
 pub mod binding;
+pub mod digest;
 pub mod operations;
 pub mod option;
 pub mod store;
@@ -34,6 +37,7 @@ pub mod traversal;
 pub mod tree;
 
 pub use binding::{Depth, Index, Level};
+pub use digest::{Digester, TermDigest, term_digest};
 pub use store::{ImportMetrics, Importer, Node, StoreId, TermId, TermStore};
 pub use table::{TermSet, TermTable};
 pub use tree::TermTree;
