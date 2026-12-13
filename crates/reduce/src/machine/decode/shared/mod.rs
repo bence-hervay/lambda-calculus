@@ -21,17 +21,17 @@ mod contraction;
 mod layout;
 mod sink;
 
-use lambda_term::{Depth, NodeLimit, TermId, TermStore};
+use lambda_term::{Depth, Importer, NodeLimit, TermId, TermSet, TermStore};
 
-use self::analysis::Analysis;
+use self::analysis::{Analysis, Top};
 pub use self::bindings::{BindingKind, Bindings};
 use self::build::{Builder, Plan};
 pub use self::contraction::Contractor;
 use self::layout::Layout;
-use self::sink::{Build, Count};
+use self::sink::{Build, Count, CountCopies, Export, Sink};
 use crate::machine::Machine;
 use crate::machine::error::MachineError;
-use crate::machine::heap::HeapMark;
+use crate::machine::heap::{HeapMark, ThunkId};
 use crate::machine::node_limit::TooManyNodes;
 
 /// The machine's state written as a term with its sharing kept: a term
@@ -85,7 +85,9 @@ impl SharedForm {
     /// The number of abstractions written as what the machine has read
     /// back of them, where the machine would apply the closure: wholly,
     /// as their normal form, or in part, as a reading back in progress
-    /// that something else uses too.
+    /// that something else uses too. A root of a
+    /// [session's form](crate::SessionForm) that only its tuple uses is
+    /// applied nowhere, and is not counted.
     ///
     /// A machine resumed from the form applies these terms where the
     /// paused machine applies closures, and the two can differ in cost
@@ -132,6 +134,10 @@ pub(crate) struct Sharing {
     layout: Layout,
     counted: Builder<()>,
     built: Builder<TermId>,
+    /// The terms of the store read that a form written into another store
+    /// copies, as its count finds them.
+    copied: TermSet,
+    pending: Vec<TermId>,
 }
 
 impl Machine {
@@ -191,30 +197,73 @@ impl Machine {
         self.assert_store(store);
         let mark = self.heap.mark();
         let mut sharing = std::mem::take(&mut self.sharing);
-        let nodes = self.count_shared(store, &mut sharing, mark).map(|(nodes, _)| nodes);
+        let Sharing { analysis, layout, counted, .. } = &mut sharing;
+        let mut count = Count::new(store);
+        let nodes = self
+            .count_shared(&mut count, (analysis, layout, counted), mark, Top::Machine)
+            .map(|_| count.nodes);
         self.heap.release(mark);
         self.sharing = sharing;
         nodes
     }
 
-    /// The first three passes: the nodes the shared form takes, and the
-    /// effort that took.
-    fn count_shared(
+    /// The shared form of a session's state, whose term is the tuple of the
+    /// session's `roots` with each root bound, written into `into`: the
+    /// terms of the machine's store it is made of are copied with
+    /// `importer`, and the limit counts them, each distinct subterm once.
+    pub(crate) fn session_form(
         &mut self,
         store: &TermStore,
-        sharing: &mut Sharing,
+        roots: &[ThunkId],
+        into: &mut TermStore,
+        importer: &mut Importer,
+        limit: NodeLimit,
+    ) -> Result<SharedForm, MachineError> {
+        self.assert_store(store);
+        let mark = self.heap.mark();
+        let mut sharing = std::mem::take(&mut self.sharing);
+        let form = self.decode_session(store, roots, into, importer, &mut sharing, limit, mark);
+        self.heap.release(mark);
+        self.sharing = sharing;
+        form
+    }
+
+    /// The nodes the [`session_form`](Self::session_form) of `roots` adds
+    /// to the store it is written into at most.
+    pub(crate) fn session_form_nodes(
+        &mut self,
+        store: &TermStore,
+        roots: &[ThunkId],
+    ) -> Result<u64, MachineError> {
+        self.assert_store(store);
+        let mark = self.heap.mark();
+        let mut sharing = std::mem::take(&mut self.sharing);
+        let Sharing { analysis, layout, counted, copied, pending, .. } = &mut sharing;
+        let mut count = CountCopies::new(store, copied, pending);
+        let nodes = self
+            .count_shared(&mut count, (analysis, layout, counted), mark, Top::Session(roots))
+            .map(|_| count.nodes);
+        self.heap.release(mark);
+        self.sharing = sharing;
+        nodes
+    }
+
+    /// The first three passes, counting into `count`: the effort they took.
+    fn count_shared<S: Sink<Term = ()>>(
+        &mut self,
+        count: &mut S,
+        (analysis, layout, counted): (&mut Analysis, &mut Layout, &mut Builder<()>),
         mark: HeapMark,
-    ) -> Result<(u64, u64), MachineError> {
-        let Sharing { analysis, layout, counted, .. } = sharing;
-        self.analyse(store, analysis, mark);
+        top: Top<'_>,
+    ) -> Result<u64, MachineError> {
+        self.analyse(count.store(), analysis, mark, top);
         self.lay_out(analysis, layout);
         if layout.deepest > self.capacity.levels {
             return Err(self.too_many_binders(Depth::new(layout.deepest)));
         }
-        let mut count = Count::new(store);
         let plan = Plan { analysis, layout };
-        self.write_shared(plan, &mut count, counted)?;
-        Ok((count.nodes, analysis.effort + layout.effort + counted.effort))
+        self.write_shared(plan, count, counted)?;
+        Ok(analysis.effort + layout.effort + counted.effort)
     }
 
     fn decode_shared(
@@ -224,20 +273,59 @@ impl Machine {
         limit: NodeLimit,
         mark: HeapMark,
     ) -> Result<SharedForm, MachineError> {
-        let (nodes, effort) = self.count_shared(store, sharing, mark)?;
+        let Sharing { analysis, layout, counted, built, .. } = sharing;
+        let mut count = Count::new(store);
+        let effort =
+            self.count_shared(&mut count, (analysis, layout, counted), mark, Top::Machine)?;
+        let nodes = count.nodes;
         if !limit.allows(nodes) {
             return Err(MachineError::TooManyNodes(TooManyNodes { nodes, limit }));
         }
-        let Sharing { analysis, layout, built, .. } = sharing;
         let plan = Plan { analysis, layout };
         let term = self.write_shared(plan, &mut Build { store }, built)?;
-        let bindings = self.bindings(analysis, layout);
-        Ok(SharedForm {
+        Ok(self.finish_shared(analysis, layout, built, term, nodes, effort))
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "the stores, the roots and the tables")]
+    fn decode_session(
+        &mut self,
+        store: &TermStore,
+        roots: &[ThunkId],
+        into: &mut TermStore,
+        importer: &mut Importer,
+        sharing: &mut Sharing,
+        limit: NodeLimit,
+        mark: HeapMark,
+    ) -> Result<SharedForm, MachineError> {
+        let Sharing { analysis, layout, counted, built, copied, pending } = sharing;
+        let mut count = CountCopies::new(store, copied, pending);
+        let top = Top::Session(roots);
+        let effort = self.count_shared(&mut count, (analysis, layout, counted), mark, top)?;
+        let nodes = count.nodes;
+        if !limit.allows(nodes) {
+            return Err(MachineError::TooManyNodes(TooManyNodes { nodes, limit }));
+        }
+        let plan = Plan { analysis, layout };
+        let term = self.write_shared(plan, &mut Export { from: store, into, importer }, built)?;
+        Ok(self.finish_shared(analysis, layout, built, term, nodes, effort))
+    }
+
+    /// The shared form whose term the last pass built.
+    fn finish_shared(
+        &self,
+        analysis: &Analysis,
+        layout: &Layout,
+        built: &Builder<TermId>,
+        term: TermId,
+        nodes: u64,
+        effort: u64,
+    ) -> SharedForm {
+        SharedForm {
             term,
-            bindings,
+            bindings: self.bindings(analysis, layout),
             nodes,
             abstractions_read_back: built.normal_forms + self.readings_in_progress(analysis),
             effort: effort + built.effort,
-        })
+        }
     }
 }

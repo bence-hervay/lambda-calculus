@@ -188,13 +188,16 @@ impl Machine {
         element: ElementId,
         depth: u32,
     ) -> Task {
-        match plan.analysis.elements[element.position()].key {
+        let element = &plan.analysis.elements[element.position()];
+        match element.key {
             Key::Thunk(thunk) => {
                 debug_assert!(plan.analysis.cut_of(thunk).is_none(), "written in its path");
                 if self.written_as_normal_form(thunk)
                     && let Some((from, term)) = self.heap.normal_form(thunk)
                 {
-                    builder.normal_forms += 1;
+                    // A root of a session used only by the tuple is applied
+                    // nowhere.
+                    builder.normal_forms += u64::from(!element.is_only_in_the_tuple());
                     Task::Rename { term, from: from.get(), cutoff: 0, depth }
                 } else {
                     match self.heap.state(thunk) {
@@ -228,6 +231,9 @@ impl Machine {
         let mut depth = path.top_depth;
         let mut term_depth = path.top_term_depth;
         let mut focus = match path.next {
+            None if analysis.session && path.cut.is_none() => {
+                self.tuple(plan, sink, builder, term_depth)?
+            }
             Some(next) => {
                 let thunk = analysis.cuts[next].thunk;
                 let element = analysis.element(Key::Thunk(thunk)).expect("the cut was met");
@@ -286,6 +292,24 @@ impl Machine {
         debug_assert_eq!((depth, term_depth), (path.start_depth, path.start_term_depth));
         builder.spine_values = values;
         Ok(focus)
+    }
+
+    /// The tuple of a session's roots, `λf. f r₀ r₁ …`, written at `depth`.
+    fn tuple<S: Sink>(
+        &mut self,
+        plan: Plan<'_>,
+        sink: &mut S,
+        builder: &mut Builder<S::Term>,
+        depth: u32,
+    ) -> Result<S::Term, MachineError> {
+        let mut tuple = sink.variable(0);
+        for position in 0..plan.analysis.roots.len() {
+            let thunk = plan.analysis.roots[position];
+            let task = Task::Thunk { thunk, depth: depth + 1 };
+            let root = self.run_tasks(plan, sink, builder, task)?;
+            tuple = sink.application(tuple, root);
+        }
+        Ok(sink.abstraction(tuple))
     }
 
     /// Runs one task to completion and returns its term.

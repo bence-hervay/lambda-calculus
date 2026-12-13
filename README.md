@@ -51,9 +51,11 @@ and the program of every term of a store from run to run; a `Session` keeps
 terms too, its roots, entered or applied to each other and normalised one at
 a time, each run sharing what the runs before it forced, at the beta-steps of
 the chain of bindings it stands for, less one a binding; a run stopped at a
-limit is resumed, or abandoned with what its evaluation found kept; and it
+limit is resumed, or abandoned with what its evaluation found kept; it
 compacts its store and its program to what its roots still reach, so that a
-long run that holds few roots stays within a bound.
+long run that holds few roots stays within a bound; and its state, a run
+paused included, is one term in the shared form, the chain with each root
+bound to what it has become, which reduces to the normal forms of its roots.
 
 ```console
 $ lambda reduce --engine stepper --trace '(λx. x x) ((λy. y) (λz. z))'

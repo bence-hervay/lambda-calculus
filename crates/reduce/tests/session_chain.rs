@@ -1,14 +1,16 @@
 //! A session against the chain of bindings it stands for, reduced as one
 //! term: the same normal forms, and the same beta-steps but the one each
 //! binding takes, whatever order the roots are normalised in, and whether
-//! the session compacts never or at every run.
+//! the session compacts never or at every run; and the session's state
+//! taken as one term at every stop of its runs, which reduces to the
+//! normal forms of the roots it holds.
 
 use lambda_reduce::{
-    CollectionPolicy, CompactionPolicy, Fuel, MachineMetrics, MachineOptions, ReadBackLimit,
-    RootId, Session, SessionError, SessionOptions, normalize_with,
+    BindingKind, CollectionPolicy, CompactionPolicy, Fuel, MachineMetrics, MachineOptions,
+    ReadBackLimit, RootId, Session, SessionError, SessionOptions, normalize_with,
 };
 use lambda_syntax::named;
-use lambda_term::{Index, Node, TermId, TermStore};
+use lambda_term::{Index, Node, NodeLimit, TermId, TermStore};
 
 /// A binding of a chain: a closed term entered, or an application of
 /// earlier bindings, by their positions.
@@ -138,15 +140,20 @@ fn as_one_term(
     let reduction =
         normalize_with(store, term, Fuel::UNLIMITED, ReadBackLimit::DEFAULT, options).unwrap();
     let normal_form = reduction.finished().expect("the chain is normalised");
-    let Node::Abs(mut tuple) = store.node(normal_form) else { panic!("a tuple is an abstraction") };
-    let mut normal_forms = Vec::new();
+    (elements(store, normal_form), reduction.metrics.beta_steps)
+}
+
+/// The elements of a tuple `λf. f a b …`, in order.
+fn elements(store: &TermStore, tuple: TermId) -> Vec<TermId> {
+    let Node::Abs(mut tuple) = store.node(tuple) else { panic!("a tuple is an abstraction") };
+    let mut elements = Vec::new();
     while let Node::App(function, argument) = store.node(tuple) {
-        normal_forms.push(argument);
+        elements.push(argument);
         tuple = function;
     }
     assert_eq!(store.node(tuple), Node::Var(Index::ZERO));
-    normal_forms.reverse();
-    (normal_forms, reduction.metrics.beta_steps)
+    elements.reverse();
+    elements
 }
 
 /// Checks the session against the chain on `order`, under every option,
@@ -173,10 +180,15 @@ fn check(chain: &[Definition], order: &[usize]) -> Vec<u64> {
 const PREPARING: &str =
     "(λm. (λp. λv. p v (λx. x)) ((λa b f. a (b f)) m m (λb. b (λx y. y) (λx y. x)) (λx y. x)))";
 
-#[test]
-fn a_definition_applied_to_a_constant_once_is_prepared_once_for_every_application() {
-    // The matrix, the definition, the definition applied to the matrix as a
-    // root of its own, and three vectors each applied to that root.
+const ADDITION: &str = "(λm n f x. m f (n f x))";
+const PRODUCT: &str = "(λm n f. m (n f))";
+
+/// A chain, and the roots its tests normalise, in order.
+type Case = (Vec<Definition>, Vec<usize>);
+
+/// The matrix, the definition, the definition applied to the matrix as a
+/// root of its own, and three vectors each applied to that root.
+fn prepared_once() -> Case {
     let mut chain = vec![enter(church(6)), enter(PREPARING), Definition::Apply(1, vec![0])];
     let mut order = Vec::new();
     for vector in 1..=3 {
@@ -184,12 +196,11 @@ fn a_definition_applied_to_a_constant_once_is_prepared_once_for_every_applicatio
         chain.push(Definition::Apply(2, vec![chain.len() - 1]));
         order.push(chain.len() - 1);
     }
-    let shared = check(&chain, &order);
-    // The first application prepares; the others only select.
-    assert!(shared[0] > 100 + shared[1], "{shared:?}");
-    assert_eq!(shared[1], shared[2]);
-    // Applying the definition to the matrix and the vector at once
-    // prepares again in every application.
+    (chain, order)
+}
+
+/// The definition applied to the matrix and each vector at once.
+fn prepared_every_time() -> Case {
     let mut chain = vec![enter(church(6)), enter(PREPARING)];
     let mut order = Vec::new();
     for vector in 1..=3 {
@@ -197,35 +208,40 @@ fn a_definition_applied_to_a_constant_once_is_prepared_once_for_every_applicatio
         chain.push(Definition::Apply(1, vec![0, chain.len() - 1]));
         order.push(chain.len() - 1);
     }
-    let unshared = check(&chain, &order);
-    assert_eq!(unshared, [shared[0], shared[0], shared[0]]);
+    (chain, order)
 }
 
-#[test]
-fn every_order_of_normalising_takes_the_beta_steps_of_the_chain() {
-    let addition = "(λm n f x. m f (n f x))";
-    let product = "(λm n f. m (n f))";
+/// Sums and products of numerals and of each other.
+fn arithmetic() -> Case {
     let chain = vec![
         enter(church(3)),
         enter(church(4)),
-        enter(addition),
-        enter(product),
+        enter(ADDITION),
+        enter(PRODUCT),
         Definition::Apply(2, vec![0, 1]),
         Definition::Apply(3, vec![4, 4]),
         Definition::Apply(3, vec![5, 0]),
         Definition::Apply(2, vec![4, 0]),
     ];
-    check_every_order(&chain, &[4, 5, 6, 7]);
-    // Partial applications, normalised themselves, which reads back their
-    // closures, as well as applied: the sum, and the preparing definition.
+    (chain, vec![4, 5, 6, 7])
+}
+
+/// A partial application, normalised itself, which reads back its closure,
+/// as well as applied.
+fn partial_sums() -> Case {
     let chain = vec![
         enter(church(3)),
-        enter(addition),
+        enter(ADDITION),
         Definition::Apply(1, vec![0]),
         Definition::Apply(2, vec![0]),
         Definition::Apply(2, vec![3]),
     ];
-    check_every_order(&chain, &[2, 3, 4]);
+    (chain, vec![2, 3, 4])
+}
+
+/// The preparing definition, prepared, normalised itself, and applied to
+/// two vectors.
+fn prepared_and_read_back() -> Case {
     let chain = vec![
         enter(church(6)),
         enter(PREPARING),
@@ -235,23 +251,61 @@ fn every_order_of_normalising_takes_the_beta_steps_of_the_chain() {
         enter(church(2)),
         Definition::Apply(2, vec![5]),
     ];
-    check_every_order(&chain, &[2, 4, 6]);
+    (chain, vec![2, 4, 6])
 }
 
-#[test]
-fn a_root_passed_on_as_it_is_costs_less_normalised_before_the_root_it_passes_on() {
-    let addition = "(λm n f x. m f (n f x))";
-    // A sum, passed on as it is, and read back under a binder.
+/// A sum, passed on as it is, and read back under a binder.
+fn passed_on() -> Case {
     let chain = vec![
         enter(church(3)),
         enter(church(4)),
-        enter(addition),
+        enter(ADDITION),
         Definition::Apply(2, vec![0, 1]),
         enter("(λx. x)"),
         Definition::Apply(4, vec![3]),
         enter("(λx y. x)"),
         Definition::Apply(6, vec![3]),
     ];
+    (chain, vec![3, 5, 7])
+}
+
+/// The sum of two numerals, and its square.
+fn squared_sum() -> Case {
+    let chain = vec![
+        enter(church(3)),
+        enter(church(4)),
+        enter(ADDITION),
+        enter(PRODUCT),
+        Definition::Apply(2, vec![0, 1]),
+        Definition::Apply(3, vec![4, 4]),
+    ];
+    (chain, vec![4, 5])
+}
+
+#[test]
+fn a_definition_applied_to_a_constant_once_is_prepared_once_for_every_application() {
+    let (chain, order) = prepared_once();
+    let shared = check(&chain, &order);
+    // The first application prepares; the others only select.
+    assert!(shared[0] > 100 + shared[1], "{shared:?}");
+    assert_eq!(shared[1], shared[2]);
+    // Applying the definition to the matrix and the vector at once
+    // prepares again in every application.
+    let (chain, order) = prepared_every_time();
+    let unshared = check(&chain, &order);
+    assert_eq!(unshared, [shared[0], shared[0], shared[0]]);
+}
+
+#[test]
+fn every_order_of_normalising_takes_the_beta_steps_of_the_chain() {
+    for (chain, order) in [arithmetic(), partial_sums(), prepared_and_read_back()] {
+        check_every_order(&chain, &order);
+    }
+}
+
+#[test]
+fn a_root_passed_on_as_it_is_costs_less_normalised_before_the_root_it_passes_on() {
+    let (chain, normalised) = passed_on();
     // Every order takes the beta-steps of its chain, which depend on the
     // order: normalised first, the root that passes the sum on is the
     // sum's own thunk by then, which keeps the normal form for both;
@@ -259,7 +313,7 @@ fn a_root_passed_on_as_it_is_costs_less_normalised_before_the_root_it_passes_on(
     // head normal form and reads it back again.
     let mut cheaper = Vec::new();
     let mut dearer = Vec::new();
-    for order in permutations(&[3, 5, 7]) {
+    for order in permutations(&normalised) {
         let total: u64 = check(&chain, &order).iter().sum();
         if order[0] == 5 { &mut cheaper } else { &mut dearer }.push(total);
     }
@@ -342,13 +396,10 @@ fn grow_and_truncate_a_list(options: SessionOptions) {
 
 #[test]
 fn a_result_entered_again_stands_for_the_chain_with_its_normal_form_in_its_place() {
-    let addition = "(λm n f x. m f (n f x))";
-    let product = "(λm n f. m (n f))";
-    let constants = || vec![enter(church(3)), enter(church(4)), enter(addition), enter(product)];
+    let constants = || vec![enter(church(3)), enter(church(4)), enter(ADDITION), enter(PRODUCT)];
     // The sum applied as the root that produced it, and entered again as
     // the normal form read from it.
-    let mut applied = constants();
-    applied.extend([Definition::Apply(2, vec![0, 1]), Definition::Apply(3, vec![4, 4])]);
+    let (applied, _) = squared_sum();
     let mut entered = constants();
     entered.extend([
         Definition::Apply(2, vec![0, 1]),
@@ -361,7 +412,7 @@ fn a_result_entered_again_stands_for_the_chain_with_its_normal_form_in_its_place
         let mut store = TermStore::new();
         let mut session = Session::new(options);
         let mut roots = Vec::new();
-        for source in [church(3), church(4), addition.to_owned(), product.to_owned()] {
+        for source in [church(3), church(4), ADDITION.to_owned(), PRODUCT.to_owned()] {
             let term = parse(&mut store, &source);
             roots.push(session.enter(&store, term).unwrap());
         }
@@ -433,17 +484,10 @@ fn finish(session: &mut Session, root: RootId) -> u64 {
 fn a_run_abandoned_in_evaluation_and_taken_up_again_takes_the_beta_steps_of_the_chain() {
     // A definition prepared with a constant and applied to two vectors:
     // every beta-step is evaluation's, since a numeral reads back in none.
-    let chain = vec![
-        enter(church(6)),
-        enter(PREPARING),
-        Definition::Apply(1, vec![0]),
-        enter(church(1)),
-        Definition::Apply(2, vec![3]),
-        enter(church(2)),
-        Definition::Apply(2, vec![5]),
-    ];
+    let (chain, _) = prepared_and_read_back();
     let steps = check(&chain, &[4, 6]);
     let total: u64 = steps.iter().sum();
+    let expected = expected_normal_forms(&chain);
     for options in every_option() {
         for stop in 1..steps[0] {
             let mut store = TermStore::new();
@@ -453,6 +497,7 @@ fn a_run_abandoned_in_evaluation_and_taken_up_again_takes_the_beta_steps_of_the_
                 session.normalize(first, Fuel::steps(stop), ReadBackLimit::DEFAULT).unwrap();
             assert!(!paused.is_finished());
             assert_eq!(session.abandon(), Ok(first));
+            check_form(&mut session, &mut store, &roots, &expected, false);
             // The other application, after the abandonment, finishes the
             // preparation the first had started; the first is then
             // normalised again from where it was left.
@@ -469,16 +514,16 @@ fn a_run_abandoned_in_evaluation_and_taken_up_again_takes_the_beta_steps_of_the_
 
 #[test]
 fn a_run_abandoned_in_reading_back_reads_back_again() {
-    let addition = "(λm n f x. m f (n f x))";
     let chain = vec![
         enter(church(3)),
         enter(church(4)),
-        enter(addition),
+        enter(ADDITION),
         Definition::Apply(2, vec![0, 1]),
         Definition::Apply(2, vec![3, 3]),
     ];
     let steps = check(&chain, &[3, 4]);
     let total: u64 = steps.iter().sum();
+    let expected = expected_normal_forms(&chain);
     for options in every_option() {
         let mut more = 0;
         for stop in 1..steps[0] {
@@ -487,6 +532,7 @@ fn a_run_abandoned_in_reading_back_reads_back_again() {
             let (sum, double) = (roots[3], roots[4]);
             let paused = session.normalize(sum, Fuel::steps(stop), ReadBackLimit::DEFAULT).unwrap();
             assert_eq!(session.abandon(), Ok(sum));
+            check_form(&mut session, &mut store, &roots, &expected, false);
             let taken = paused.metrics.beta_steps
                 + finish(&mut session, sum)
                 + finish(&mut session, double);
@@ -510,5 +556,122 @@ fn a_run_abandoned_in_reading_back_reads_back_again() {
         finish(&mut session, roots[3]);
         let seven = parse(&mut store, &church(7));
         assert_eq!(session.read(roots[3], &mut store).unwrap(), Some(seven));
+    }
+}
+
+/// The normal forms of every root of `chain`, from the chain reduced as one
+/// term.
+fn expected_normal_forms(chain: &[Definition]) -> (TermStore, Vec<TermId>) {
+    let mut store = TermStore::new();
+    let every: Vec<usize> = (0..chain.len()).collect();
+    let (normal_forms, _) = as_one_term(&mut store, chain, &every, MachineOptions::DEFAULT);
+    (store, normal_forms)
+}
+
+/// Checks the session's state taken as one term: its tuple holds `held`,
+/// and it reduces to their normal forms, of `expected` and the store beside
+/// them; with `contracted`, its bindings contracted too. Returns what its
+/// bindings bind.
+#[track_caller]
+fn check_form(
+    session: &mut Session,
+    store: &mut TermStore,
+    held: &[RootId],
+    expected: &(TermStore, Vec<TermId>),
+    contracted: bool,
+) -> Vec<BindingKind> {
+    let form = session.shared_form(store, NodeLimit::UNLIMITED).unwrap();
+    assert_eq!(form.roots, held);
+    let (expected_store, expected) = expected;
+    let wanted: Vec<TermId> = held
+        .iter()
+        .map(|root| store.import(expected_store, expected[root.number() as usize]))
+        .collect();
+    let mut terms = vec![form.form.term()];
+    if contracted {
+        terms.push(form.form.contract(store, NodeLimit::UNLIMITED).unwrap());
+    }
+    for term in terms {
+        let reduction = normalize_with(
+            store,
+            term,
+            Fuel::UNLIMITED,
+            ReadBackLimit::DEFAULT,
+            MachineOptions::DEFAULT,
+        )
+        .unwrap();
+        let normal_form = reduction.finished().expect("the form is normalised");
+        assert_eq!(elements(store, normal_form), wanted);
+    }
+    form.form.bindings().kinds().to_vec()
+}
+
+/// Takes the session's state as one term at every stop of normalising
+/// `order` one beta-step at a time, under every option, and checks that it
+/// reduces to the normal forms of the roots it holds; under the first
+/// option, its bindings contracted too. With `release`, each root is
+/// released once it is normalised.
+fn check_forms(chain: &[Definition], order: &[usize], release: bool) {
+    let expected = expected_normal_forms(chain);
+    for options in every_option() {
+        let contracted = options == every_option()[0];
+        let mut store = TermStore::new();
+        let (mut session, roots) = build(&mut store, chain, options);
+        let mut held = roots.clone();
+        // Before any run it has a binding for every root, none started.
+        let kinds = check_form(&mut session, &mut store, &held, &expected, contracted);
+        assert!(kinds.len() >= chain.len());
+        assert!(
+            !kinds.iter().any(|&kind| {
+                kind == BindingKind::InProgress || kind == BindingKind::NormalForm
+            })
+        );
+        let (mut stops, mut in_progress) = (0, 0);
+        for &position in order {
+            let mut reduction =
+                session.normalize(roots[position], Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap();
+            loop {
+                let kinds = check_form(&mut session, &mut store, &held, &expected, contracted);
+                stops += 1;
+                in_progress += usize::from(kinds.contains(&BindingKind::InProgress));
+                if reduction.is_finished() {
+                    break;
+                }
+                reduction = session.resume(Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap();
+            }
+            if release {
+                session.release(roots[position]).unwrap();
+                held.retain(|&root| root != roots[position]);
+                check_form(&mut session, &mut store, &held, &expected, contracted);
+            }
+        }
+        assert!(in_progress > 0 && stops > in_progress, "{options:?}: {in_progress} of {stops}");
+        if options.compaction == CompactionPolicy::STRESS {
+            assert_eq!(session.compaction_metrics().compactions, order.len() as u64);
+        }
+    }
+}
+
+#[test]
+fn a_session_taken_as_one_term_at_every_stop_reduces_to_the_normal_forms_of_its_roots() {
+    for (chain, normalised) in [
+        prepared_once(),
+        prepared_every_time(),
+        arithmetic(),
+        partial_sums(),
+        prepared_and_read_back(),
+        passed_on(),
+        squared_sum(),
+    ] {
+        for order in permutations(&normalised) {
+            check_forms(&chain, &order, false);
+        }
+    }
+}
+
+#[test]
+fn a_session_taken_as_one_term_after_releases_holds_only_what_is_not_released() {
+    for (chain, order) in [prepared_once(), arithmetic(), passed_on()] {
+        check_forms(&chain, &order, true);
     }
 }

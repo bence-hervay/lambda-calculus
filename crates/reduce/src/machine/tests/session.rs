@@ -252,16 +252,25 @@ fn a_run_past_the_binders_the_machine_numbers_fails_every_run_after_it() {
         again
     );
     assert_eq!(session.resume(Fuel::UNLIMITED, ReadBackLimit::DEFAULT).map(|_| ()), again);
+    let limit = lambda_term::NodeLimit::UNLIMITED;
+    assert_eq!(session.shared_form(&mut store, limit).map(|_| ()), again);
+    assert_eq!(session.shared_form_nodes().map(|_| ()), again);
     // What was found before is still there.
     let four = parse(&mut store, &church(4));
     assert_eq!(session.read(shallow, &mut store).unwrap(), Some(four));
-    // Abandoned, the failed run lets the session run again.
+    // Abandoned, the failed run lets the session run again. Its root is
+    // still too deep for a form.
     assert_eq!(session.abandon(), Ok(deep));
+    assert!(matches!(
+        session.shared_form(&mut store, limit),
+        Err(SessionError::Machine(MachineError::TooManyBinders { .. }))
+    ));
     let again = parse(&mut store, &format!("{} {}", church(2), church(3)));
     let again = session.enter(&store, again).unwrap();
     finish(&mut session, again);
     assert_eq!(session.read(again, &mut store).unwrap(), Some(parse(&mut store, &church(9))));
     session.release(deep).unwrap();
+    assert_eq!(session.shared_form(&mut store, limit).unwrap().roots, [shallow, again]);
 }
 
 #[test]

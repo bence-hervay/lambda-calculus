@@ -2,7 +2,8 @@
 //! how far out each shared piece can be bound.
 //!
 //! The pass walks the state as the decoding will, from the stack and the
-//! control, and records each piece it meets once, as an element of a graph:
+//! control, or from the roots of a session, and records each piece it
+//! meets once, as an element of a graph:
 //! a thunk, a shared closed subterm without a thunk, code in an
 //! environment, an abstraction in an environment, or the frames of one
 //! computation in progress. An element points at the elements its term is
@@ -41,7 +42,7 @@ impl ElementId {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Key {
     /// The frames below every computation in progress, and the control if
-    /// there is none.
+    /// there is none; for a session, the tuple of its roots.
     Main,
     /// The frames of the computation in progress of the [`Cut`] at this
     /// position: those above its frame, up to the next cut.
@@ -55,6 +56,19 @@ pub(super) enum Key {
     Code(CodeId, Environment),
     /// An abstraction: its body in the environment outside it.
     Closure(CodeId, Environment),
+}
+
+/// What the term of a state is, inside the bindings at its root.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Top<'a> {
+    /// A machine's: the frames below every computation in progress, around
+    /// the control or the first of them.
+    Machine,
+    /// A session's: the tuple `λf. f r₀ r₁ …` of these thunks, its roots,
+    /// each bound however often it is used. The stack holds the run of a
+    /// root, if one is paused, and is written only as far as the roots
+    /// reach it.
+    Session(&'a [ThunkId]),
 }
 
 impl Key {
@@ -131,7 +145,18 @@ pub(super) struct Element {
     under: bool,
     /// Whether it is bound, rather than written where it is used.
     pub(super) bound: bool,
+    /// Whether it is a root of a session, which is bound even if it is
+    /// used once.
+    root: bool,
     visit: Visit,
+}
+
+impl Element {
+    /// Whether its only use is as an element of a session's tuple, where
+    /// nothing applies it.
+    pub(super) const fn is_only_in_the_tuple(&self) -> bool {
+        self.root && self.uses == 1
+    }
 }
 
 /// What the first pass found, kept between decodings for its memory.
@@ -156,12 +181,17 @@ pub(super) struct Analysis {
     /// The heap as it was before the decoding: what was allocated since is
     /// the decoding's own.
     mark: Option<HeapMark>,
+    /// Whether the state is a session's, whose term is the tuple of its
+    /// roots.
+    pub(super) session: bool,
+    /// The roots of the session, resolved, in the order of the tuple.
+    pub(super) roots: Vec<ThunkId>,
     /// The number of tasks performed.
     pub(super) effort: u64,
 }
 
 impl Analysis {
-    fn start_over(&mut self, mark: HeapMark) {
+    fn start_over(&mut self, mark: HeapMark, top: Top<'_>) {
         self.elements.clear();
         self.children.clear();
         self.ids.start_over();
@@ -171,6 +201,14 @@ impl Analysis {
         self.order.clear();
         self.walk.clear();
         self.mark = Some(mark);
+        self.roots.clear();
+        self.session = match top {
+            Top::Machine => false,
+            Top::Session(roots) => {
+                self.roots.extend_from_slice(roots);
+                true
+            }
+        };
         self.effort = 0;
     }
 
@@ -218,6 +256,7 @@ impl Analysis {
             computation: false,
             under: false,
             bound: false,
+            root: false,
             visit: Visit::New,
         });
         self.ids.insert(key, id);
@@ -247,9 +286,18 @@ impl Uses<'_> {
 }
 
 impl Machine {
-    /// Runs the first pass over the current state.
-    pub(super) fn analyse(&mut self, store: &TermStore, analysis: &mut Analysis, mark: HeapMark) {
-        analysis.start_over(mark);
+    /// Runs the first pass over the current state, whose term is `top`.
+    pub(super) fn analyse(
+        &mut self,
+        store: &TermStore,
+        analysis: &mut Analysis,
+        mark: HeapMark,
+        top: Top<'_>,
+    ) {
+        analysis.start_over(mark, top);
+        for root in &mut analysis.roots {
+            *root = self.heap.resolve(*root);
+        }
         self.find_cuts(analysis);
         for (thunk, depth, term) in self.heap.normal_forms() {
             analysis.effort += 1;
@@ -257,6 +305,11 @@ impl Machine {
         }
         let main = analysis.intern(Key::Main);
         self.walk_graph(store, analysis, main);
+        for position in 0..analysis.roots.len() {
+            let root = analysis.element(Key::Thunk(analysis.roots[position]));
+            let root = root.expect("the tuple uses every root");
+            analysis.elements[root.position()].root = true;
+        }
         count_uses(analysis, main);
     }
 
@@ -382,12 +435,14 @@ impl Machine {
 
     /// The number of abstractions being read back that something besides
     /// their reading back uses: their binding is defined as the reading
-    /// back in progress, where the machine would apply the closure.
+    /// back in progress, where the machine would apply the closure. A root
+    /// of a session used only by the tuple is applied nowhere.
     pub(super) fn readings_in_progress(&self, analysis: &Analysis) -> u64 {
         let bound = |thunk| {
-            analysis
-                .element(Key::Thunk(thunk))
-                .is_some_and(|element| analysis.elements[element.position()].bound)
+            analysis.element(Key::Thunk(thunk)).is_some_and(|element| {
+                let element = &analysis.elements[element.position()];
+                element.bound && !element.is_only_in_the_tuple()
+            })
         };
         let readings = analysis.cuts.iter().filter(|cut| {
             !cut.evaluating
@@ -459,6 +514,17 @@ impl Machine {
         let mut uses =
             Uses { analysis, direct: Depth::ZERO, inside_binder: false, computation: false };
         match key {
+            Key::Main if uses.analysis.session => {
+                for position in 0..uses.analysis.roots.len() {
+                    let root = uses.analysis.roots[position];
+                    debug_assert!(
+                        uses.analysis.cut_of(root).is_some()
+                            || self.is_bare_variable(root).is_none(),
+                        "a root is closed"
+                    );
+                    uses.element(Key::Thunk(root), true, true);
+                }
+            }
             Key::Main => {
                 let end = uses.analysis.cuts.first().map_or(self.stack.len(), |cut| cut.position);
                 self.region_uses(store, &mut uses, (0, self.free_depth), end, 0);
@@ -736,14 +802,20 @@ impl Machine {
 /// of the state may be applied as often as it is used, and so may a binder
 /// of a reading back in progress whose thunk is used elsewhere too; the
 /// binders the reading back of the whole term entered are entered once.
+///
+/// In a session every root written is bound, and so is the lowest
+/// computation in progress that is written: the frames below it, if any,
+/// are those of a run whose root was released, which nothing writes, so
+/// its own frames are a path of their own.
 fn count_uses(analysis: &mut Analysis, root: ElementId) {
     analysis.elements[root.position()].uses = 1;
     for &element in analysis.order.iter().rev() {
         analysis.effort += 1;
-        let Element { key, children: (start, end), uses, computation, under, .. } =
+        let Element { key, children: (start, end), uses, computation, under, root, .. } =
             analysis.elements[element.position()];
-        let bound = matches!(key, Key::Thunk(_) | Key::Global(_))
-            && (uses >= 2 || (uses == 1 && under && computation));
+        let shared = uses >= 2 || (uses == 1 && under && computation);
+        let pinned = uses >= 1 && (root || is_lowest_written_cut(analysis, key));
+        let bound = matches!(key, Key::Thunk(_) | Key::Global(_)) && (shared || pinned);
         analysis.elements[element.position()].bound = bound;
         let written = if key.is_decoded_once() { uses.min(1) } else { uses };
         if written == 0 {
@@ -755,9 +827,12 @@ fn count_uses(analysis: &mut Analysis, root: ElementId) {
         let (inside, outside) = match key {
             Key::Main => (false, false),
             Key::Region(cut) => {
+                // A computation in progress bound only because it is a root
+                // or the lowest one written is used once, and its binders
+                // are entered once.
                 let thunk = analysis.cuts[cut].thunk;
-                let node = analysis.ids[&Key::Thunk(thunk)];
-                if analysis.elements[node.position()].bound {
+                let node = analysis.elements[analysis.ids[&Key::Thunk(thunk)].position()];
+                if node.uses >= 2 || (node.under && node.computation) {
                     (true, false)
                 } else {
                     (under, under)
@@ -776,6 +851,22 @@ fn count_uses(analysis: &mut Analysis, root: ElementId) {
             }
         }
     }
+}
+
+/// Whether `key` is a session's computation in progress that the frames
+/// below it do not write: the lowest on the stack, or one above a
+/// computation that is written nowhere. Its uses are final by now, and so
+/// are those of the frames below it, which use it.
+fn is_lowest_written_cut(analysis: &Analysis, key: Key) -> bool {
+    let Key::Thunk(thunk) = key else { return false };
+    if !analysis.session {
+        return false;
+    }
+    analysis.cut_of(thunk).is_some_and(|cut| {
+        cut.checked_sub(1)
+            .and_then(|below| analysis.element(Key::Region(below)))
+            .is_none_or(|below| analysis.elements[below.position()].uses == 0)
+    })
 }
 
 fn to_u32(position: usize) -> u32 {

@@ -9,6 +9,12 @@
 //! with them binders and bindings of their own: the frames between two
 //! such bindings form a path, laid out where its binding is.
 //!
+//! A session's term at the root is the tuple of its roots: the path there
+//! has no frames, and the frames of a run paused are in the paths of its
+//! computations in progress, the lowest of them its root. If that root was
+//! released, the paths start at the lowest computation the roots held
+//! still reach, and the frames below it are not written.
+//!
 //! The bindings move the binders of the state away from the levels they
 //! have in the machine: the pass records, for every level, the level of
 //! its binder in the term, and for every binding the depth it is written
@@ -29,7 +35,9 @@ pub(super) struct Path {
     pub(super) cut: Option<usize>,
     /// The first frame of the path, and one past its last.
     pub(super) frames: (usize, usize),
-    /// The bound cut that ends the path, or `None` if the control does.
+    /// The bound cut that ends the path, or `None` if the control does, or
+    /// the tuple of a session's roots, which ends a session's path at the
+    /// root.
     pub(super) next: Option<usize>,
     /// The machine's depth at the first frame.
     pub(super) start_depth: Depth,
@@ -135,7 +143,20 @@ impl Machine {
         // The paths: one at the root, and one for each bound cut.
         let bound_cuts: Vec<usize> =
             (0..analysis.cuts.len()).filter(|&cut| analysis.is_bound_cut(cut)).collect();
+        let session = analysis.session;
         let path_of = |cut: Option<usize>| -> Path {
+            if session && cut.is_none() {
+                let depth = self.free_depth;
+                return Path {
+                    cut,
+                    frames: (0, 0),
+                    next: None,
+                    start_depth: depth,
+                    start_term_depth: 0,
+                    top_depth: depth,
+                    top_term_depth: 0,
+                };
+            }
             let index = cut.map(|cut| bound_cuts.binary_search(&cut).expect("the cut is bound"));
             let next = index.map_or(0, |index| index + 1);
             let next = bound_cuts.get(next).copied();
@@ -161,7 +182,8 @@ impl Machine {
         let mut main = path_of(None);
         main.start_term_depth = term_depth;
         pending.push(main);
-        let mut deepest = term_depth;
+        // A session's tuple has a binder of its own.
+        let mut deepest = term_depth + u32::from(session);
         while let Some(mut path) = pending.pop() {
             let mut depth = path.start_depth;
             let mut term_depth = path.start_term_depth;

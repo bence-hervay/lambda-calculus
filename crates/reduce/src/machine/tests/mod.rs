@@ -12,6 +12,8 @@
 //! | [`reach`]          | which shared computations a collection keeps, and cost  |
 //! | [`reducts`]        | the term a paused machine stands for, and its cost      |
 //! | [`shared_forms`]   | the same term with the machine's sharing kept           |
+//! | [`session`]        | a session's roots, its pauses, releases and compactions |
+//! | [`session_forms`]  | a session's state as one term, the chain of its roots   |
 //! | [`worker`]         | that a normalizer's runs do not depend on those before  |
 
 mod cost;
@@ -24,6 +26,7 @@ mod read_back;
 mod reducts;
 mod results;
 mod session;
+mod session_forms;
 mod shared_forms;
 mod worker;
 

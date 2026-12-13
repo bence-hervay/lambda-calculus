@@ -2,6 +2,7 @@
 
 mod abandon;
 mod compaction;
+mod form;
 mod options;
 
 use std::fmt;
@@ -10,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use lambda_term::{Depth, Importer, Index, TermId, TermStore};
 
 pub use self::compaction::CompactionMetrics;
+pub use self::form::SessionForm;
 pub use self::options::{CompactionPolicy, SessionOptions};
 use super::capacity::Capacity;
 use super::code::{CodeId, Instruction};
@@ -135,7 +137,10 @@ impl From<MachineError> for SessionError {
 /// its definition. The caller normalises them one at a time, in any order,
 /// and each run shares what the runs before it forced: a definition
 /// applied to a constant and kept as a root of its own is prepared once,
-/// however many applications of it follow.
+/// however many applications of it follow. At any moment, a run paused
+/// included, [`shared_form`](Self::shared_form) writes that chain with
+/// what each root has become, a term in proportion to what the session
+/// holds, which reduces to the normal forms of the roots.
 ///
 /// # Beta-steps
 ///
