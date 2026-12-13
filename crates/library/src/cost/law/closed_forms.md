@@ -332,9 +332,12 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `life_run 4 x (side 2k)` | random(k, seed 2) | 1 to 8 | 274k² + 484k + 106 | 570k² + 1008k + 244 | 6k² + 54k + 35 | 0 |
 | `life_step_small x (one live cell)` | power(k) | 2 to 9 | 79k² + 11k + 22 | 175k² + 28k + 54 | 26k² - 2k + 2 | 0 |
 | `life_step_small x (all alive)` | ones(k) | 2 to 9 | 105k² - 13k + 14 | 236k² - 32k + 38 | 26k² - 2k + 2 | 0 |
-| `display_write (side 2^k - 1, the last pixel)` | ones(k) | 1 to 6 | 8k + 6 | - | - | 0 |
-| `display_write (side 2^k - 1, the last pixel)` | power(k) | 1 to 6 | 8k + 6 | - | - | 0 |
-| `display_write (side 2^k - 1, the last pixel)` | random(k, seed 1) | 1 to 6 | 8k + 6 | - | - | 0 |
-| `display_write (pixels of size k, 3 x 3, the middle pixel)` | ones(k) | 2 to 8 | 22 | - | - | 0 |
-| `display_write (pixels of size k, 3 x 3, the middle pixel)` | power(k) | 2 to 8 | 22 | - | - | 0 |
-| `display_write (pixels of size k, 3 x 3, the middle pixel)` | random(k, seed 1) | 2 to 8 | 22 | - | - | 0 |
+| `display_write (side 2^k - 1, the last pixel)` | ones(k) | 1 to 6 | 10k + 9 | - | - | 0 |
+| `display_write (side 2^k - 1, the last pixel)` | power(k) | 1 to 6 | 10k + 9 | - | - | 0 |
+| `display_write (side 2^k - 1, the last pixel)` | random(k, seed 1) | 1 to 6 | 10k + 9 | - | - | 0 |
+| `display_write (pixels of size k, 3 x 3, the middle pixel)` | ones(k) | 2 to 8 | 29 | - | - | 0 |
+| `display_write (pixels of size k, 3 x 3, the middle pixel)` | power(k) | 2 to 8 | 29 | - | - | 0 |
+| `display_write (pixels of size k, 3 x 3, the middle pixel)` | random(k, seed 1) | 2 to 8 | 29 | - | - | 0 |
+| `display_run (k writes to the last pixel of 7 x 7)` | ones(k) | 1 to 8 | 27k + 5 | - | 5k + 52 | 0 |
+| `display_run (k writes to the last pixel of 7 x 7)` | power(k) | 1 to 8 | 27k + 5 | - | 5k + 52 | 0 |
+| `display_run (k writes to the last pixel of 7 x 7)` | random(k, seed 1) | 1 to 8 | 27k + 5 | - | 5k + 52 | 0 |

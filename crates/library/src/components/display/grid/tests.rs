@@ -2,7 +2,8 @@ use lambda_diagram::{
     Bitmap, Column as PictureColumn, Dimensions, Height, Pixel as Dot, PixelLimit,
     Row as PictureRow, Width, draw,
 };
-use lambda_term::TermStore;
+use lambda_reduce::{Stepper, Strategy};
+use lambda_term::{Node, TermStore};
 
 use super::read::{row_slots, texture_bands};
 use super::*;
@@ -218,13 +219,16 @@ fn a_lens_decodes_to_its_path_and_nothing_else_does() {
     };
     // The lens of the only cell of a trie of one, and the same with the
     // cell under a binder, which no trie of a single cell has.
-    let only = parse("λ λ λ 0 (2 1)", &mut store);
+    let only = parse("λ λ 0 (λ λ λ 0 (4 (1 2))) (λ 0)", &mut store);
     assert_eq!(Column::decode(&store, only), Ok(Path::to(0, 1).unwrap()));
-    let wrapped = parse("λ λ λ 0 (λ 3 (2 0))", &mut store);
+    let wrapped = parse("λ λ 0 (λ λ λ 0 (λ 5 (2 3 0))) (λ 0)", &mut store);
     assert_eq!(Column::decode(&store, wrapped).unwrap_err().found, Found::Body);
-    // A cell given to the wrong function, and no selector at all.
-    let other = parse("λ λ λ 0 (1 1)", &mut store);
+    // A cell given to the wrong function, a selector that goes on without
+    // waiting for the next, and no selector at all.
+    let other = parse("λ λ 0 (λ λ λ 0 (3 (1 2))) (λ 0)", &mut store);
     assert_eq!(Row::decode(&store, other).unwrap_err().found, Found::Body);
+    let eager = parse("λ λ 0 (λ λ 0 (3 1)) (λ 0)", &mut store);
+    assert_eq!(Row::decode(&store, eager).unwrap_err().found, Found::Body);
     let bare = parse("λ 0", &mut store);
     assert_eq!(Row::decode(&store, bare).unwrap_err().found, Found::Body);
 }
@@ -309,4 +313,113 @@ fn the_laws_of_the_group_hold() {
     for law in laws::laws(&components.display.grid) {
         law.check(&mut library, FUEL).unwrap();
     }
+}
+
+/// A program on a display of `shape`: every place on a diagonal and back,
+/// then one place written twice, in shades over the ladder.
+fn diagonal_program(size: PixelSize, shape: Shape) -> Vec<Write> {
+    let ladder = size.ladder();
+    let mut writes = Vec::new();
+    let diagonal = shape.columns.min(shape.rows);
+    for step in 0..diagonal {
+        for (column, row) in [(step, step), (shape.columns - 1 - step, step)] {
+            writes.push(Write {
+                column: Path::to(column, shape.columns).unwrap(),
+                row: Path::to(row, shape.rows).unwrap(),
+                shade: ladder[(column * 5 + row * 3) as usize % ladder.len()],
+            });
+        }
+    }
+    let last = writes[0].clone();
+    writes.push(Write { shade: Shade::full(size), ..last });
+    writes
+}
+
+#[test]
+fn a_program_of_writes_decodes_to_itself_and_nothing_else() {
+    let mut store = TermStore::new();
+    for shape in [Shape { columns: 1, rows: 1 }, Shape { columns: 5, rows: 4 }] {
+        let writes = diagonal_program(size(2), shape);
+        assert_eq!(Writes::encode(&writes, &mut store).decode(&store), Ok(writes.clone()));
+        let none: Vec<Write> = Vec::new();
+        assert_eq!(Writes::encode(&none, &mut store).decode(&store), Ok(none));
+    }
+    let parse = |text: &str, store: &mut TermStore| {
+        lambda_syntax::de_bruijn::parse(text, store, lambda_syntax::de_bruijn::IndexBase::Zero)
+            .unwrap()
+    };
+    // One binder, a write with one selector of two, and another head.
+    let short = parse("λ 0", &mut store);
+    assert_eq!(
+        Writes::decode(&store, short).unwrap_err().found,
+        Found::Binders { expected: 2, found: 1 }
+    );
+    let half = parse("λ λ 0 (λ 0)", &mut store);
+    assert_eq!(Writes::decode(&store, half).unwrap_err().found, Found::Body);
+    let other = parse("λ λ 1", &mut store);
+    assert_eq!(Writes::decode(&store, other).unwrap_err().found, Found::Body);
+}
+
+#[test]
+fn a_run_makes_every_write_of_its_program_in_order() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let run_component = components.display.grid.run();
+    let size = size(2);
+    let shape = Shape { columns: 5, rows: 4 };
+    let canvas = varied(size, shape);
+    let writes = diagonal_program(size, shape);
+    let store = library.store_mut();
+    let display = Display::encode(&canvas, store);
+    let program = Writes::encode(&writes, store);
+    let term = run_component.term().apply(display, store).apply(program, store).term();
+    let normal = library.normalize(term, FUEL).unwrap();
+    let expected = run(canvas, &writes).unwrap();
+    assert_eq!(Display::decode(library.store(), normal.term), Ok(expected));
+    // A write off the display has no meaning, wherever it is in the program.
+    let mut off = writes.clone();
+    off.insert(1, Write { row: Path::to(7, 8).unwrap(), ..writes[0].clone() });
+    assert_eq!(run(varied(size, shape), &off), None);
+}
+
+#[test]
+fn in_applicative_order_the_display_is_whole_between_writes() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let run_component = components.display.grid.run();
+    let size = size(2);
+    let shape = Shape { columns: 5, rows: 4 };
+    let canvas = varied(size, shape);
+    let writes = diagonal_program(size, shape);
+    let store = library.store_mut();
+    let display = Display::encode(&canvas, store);
+    let program = Writes::encode(&writes, store);
+    let term = run_component.term().apply(display, store).apply(program, store).term();
+    let linked = library.link(term).term;
+    // Before every write, and after the last: the root node of the display
+    // as it is then, applied to the selectors of the writes still to come.
+    let store = library.store_mut();
+    let mut wholes = Vec::with_capacity(writes.len() + 1);
+    let mut now = canvas;
+    for done in 0..=writes.len() {
+        let display = Display::encode(&now, store).term();
+        let Node::Abs(root) = store.node(display) else { panic!("a display is under its root") };
+        let rest = super::program::selectors(store, &writes[done..], 1);
+        let body = store.app_many(root, rest);
+        wholes.push(store.abs(body));
+        if let Some(write) = writes.get(done) {
+            now = written(now, &write.column, &write.row, write.shade).unwrap();
+        }
+    }
+    let mut stepper = Stepper::new(Strategy::ApplicativeOrder);
+    let mut term = linked;
+    let mut seen = 0;
+    loop {
+        if wholes.get(seen) == Some(&term) {
+            seen += 1;
+        }
+        match stepper.step(store, term).unwrap() {
+            Some(step) => term = step.term,
+            None => break,
+        }
+    }
+    assert_eq!(seen, wholes.len(), "the display was whole before the first {seen} writes only");
 }

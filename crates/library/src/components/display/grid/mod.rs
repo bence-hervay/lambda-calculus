@@ -26,13 +26,25 @@
 //! `display_write display column row pixel` is the display with one pixel
 //! replaced. A [`Column`] and a [`Row`] are [`Path`]s written as lenses:
 //! the way to a cell of a trie, as a term that takes apart and builds again
-//! only the nodes on that way. A write therefore costs four beta-steps a
+//! only the nodes on that way. A write therefore costs five beta-steps a
 //! level of each trie and a few more, a logarithm of the side, whatever the
 //! pixels are and however large; the laws of the group state it. The old
-//! pixel is dropped unread and the rest of the display is shared, so in
-//! the frames of a reduction the display stays whole: the nodes being
-//! built again, with the new pixel, move through it to their place, and
-//! the pixels after them stand aside by as many slots as they take.
+//! pixel is dropped unread and the rest of the display is shared.
+//!
+//! `display_run display writes` runs a program of [`Writes`], one after
+//! another, and is the term to watch a display being written in: reduced
+//! in applicative order (`lambda frames --engine stepper --strategy
+//! applicative-order`), the display stands first, whole between any two
+//! writes, and the writes still to come wait to its right. During a write
+//! the nodes on its way are taken apart and built again, each put back
+//! whole before the next one down is opened, and the pixels after them
+//! stand aside by as many slots as the selector takes. At the start of
+//! every write the whole display also moves up or down by a few bands for
+//! four beta-steps. That is structural: opening the root node of the rows
+//! takes away its binder, which stands above every pixel, and the selector
+//! then takes the node's fields one at a time, each under the selector's
+//! binders still to come, until the node is built again; any beta-step
+//! that opens a node moves everything under it.
 //!
 //! ```
 //! use lambda_diagram::draw;
@@ -57,6 +69,7 @@
 mod canvas;
 mod laws;
 mod path;
+mod program;
 mod read;
 #[cfg(test)]
 mod tests;
@@ -68,6 +81,7 @@ use lambda_term::{Importer, Index, Node, TermId, TermStore};
 
 pub use self::canvas::{Canvas, CanvasError, Position, Shape};
 pub use self::path::{NoSuchCell, Path, Step, Turn};
+pub use self::program::{Write, Writes, run};
 pub use self::read::{ReadError, read};
 use super::pixel::{self, Pixel, Shade};
 use crate::component_group;
@@ -75,7 +89,7 @@ use crate::components::Naming;
 use crate::encoding::{DecodeError, DecodeStep, Encoding, Found};
 use crate::reference::native::curried;
 use crate::reference::{Sampled, Specified};
-use crate::typed::{Function4, Signature, TermType, Typed};
+use crate::typed::{Function2, Function4, Signature, TermType, Typed};
 
 /// A display as a term: `λd.` a pre-order trie of rows, each a pre-order
 /// trie of pixels. Its native value is a [`Canvas`].
@@ -314,4 +328,9 @@ component_group! {
         => curried(|canvas: Canvas, column: Path, row: Path, shade: Shade| {
             written(canvas, &column, &row, shade)
         });
+
+    /// `display_run display writes`: the display after every write of the
+    /// program in turn.
+    run = "display_run": Function2<Display, Writes, Display>
+        => curried(|canvas: Canvas, writes: Vec<Write>| run(canvas, &writes));
 }

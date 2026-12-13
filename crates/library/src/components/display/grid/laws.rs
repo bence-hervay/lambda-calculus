@@ -6,20 +6,21 @@
 //! rest of the display is shared, untouched. On a square display of side
 //! `2^k − 1`, whose tries are perfect and `k − 1` levels deep, writing the
 //! last pixel, the deepest, costs a polynomial of degree one in `k`: the
-//! logarithm of the side, while the display has `(2^k − 1)²` pixels: four
+//! logarithm of the side, while the display has `(2^k − 1)²` pixels: five
 //! beta-steps a level of each trie. At a fixed shape it costs the same at
-//! every size of pixel. The exact counts are in the
-//! [table of closed forms](crate::cost::law).
+//! every size of pixel. A program of writes costs what its writes cost and
+//! a few beta-steps more, whatever their number. The exact counts are in
+//! the [table of closed forms](crate::cost::law).
 
 use lambda_reduce::MachineOptions;
 
-use super::{Canvas, Column, Display, DisplayGrid, Path, Row, Shape};
+use super::{Canvas, Column, Display, DisplayGrid, Path, Row, Shape, Write, Writes};
 use crate::components::display::pixel::{Pixel, PixelSize, Shade};
 use crate::cost::law::{Growth, Input, Pattern, Seed, Shape as LawShape, Unit, Workload};
 use crate::encoding::Encoding;
 use crate::library::Library;
 use crate::reference::Specified;
-use crate::typed::Function4;
+use crate::typed::{Function2, Function4};
 
 /// Contents of every kind: full, one pixel lit, and about half.
 const PATTERNS: [Pattern; 3] = [Pattern::Ones, Pattern::Power, Pattern::Random(Seed(1))];
@@ -73,6 +74,7 @@ fn side(input: Input) -> u32 {
 pub(super) fn laws(grid: &DisplayGrid) -> Vec<Growth> {
     let write = grid.write();
     let deepest = write.clone();
+    let run = grid.run();
     vec![
         Growth {
             name: "display_write (side 2^k - 1, the last pixel)".into(),
@@ -85,7 +87,7 @@ pub(super) fn laws(grid: &DisplayGrid) -> Vec<Growth> {
             sizes: 1..=6,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: LawShape::Polynomial { degree: 1, leading: 6..=10 },
+            shape: LawShape::Polynomial { degree: 1, leading: 8..=12 },
         },
         Growth {
             name: "display_write (pixels of size k, 3 x 3, the middle pixel)".into(),
@@ -99,7 +101,42 @@ pub(super) fn laws(grid: &DisplayGrid) -> Vec<Growth> {
             sizes: 2..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: LawShape::Polynomial { degree: 0, leading: 17..=27 },
+            shape: LawShape::Polynomial { degree: 0, leading: 24..=34 },
+        },
+        Growth {
+            name: "display_run (k writes to the last pixel of 7 x 7)".into(),
+            workload: Workload::new(move |library, input| {
+                let size = PixelSize::new(PixelSize::MIN).expect("the smallest size");
+                let canvas = canvas(input.pattern, 7, size);
+                let count = u32::try_from(input.size).expect("a law's size is small");
+                let last = Path::to(6, 7).expect("a place on the display");
+                let writes: Vec<Write> = (0..count)
+                    .map(|index| Write {
+                        column: last.clone(),
+                        row: last.clone(),
+                        shade: if index % 2 == 0 { Shade::full(size) } else { Shade::empty(size) },
+                    })
+                    .collect();
+                run_term(library, &run, &canvas, &writes)
+            }),
+            patterns: PATTERNS.to_vec(),
+            sizes: 1..=8,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: LawShape::Polynomial { degree: 1, leading: 22..=32 },
         },
     ]
+}
+
+/// `display_run display writes`.
+fn run_term(
+    library: &mut Library,
+    run: &Specified<Function2<Display, Writes, Display>>,
+    canvas: &Canvas,
+    writes: &[Write],
+) -> lambda_term::TermId {
+    let store = library.store_mut();
+    let display = Display::encode(canvas, store);
+    let writes = Writes::encode(&writes.to_vec(), store);
+    run.term().apply(display, store).apply(writes, store).term()
 }

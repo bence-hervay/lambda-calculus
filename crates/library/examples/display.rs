@@ -1,5 +1,6 @@
 //! Writes a picture into an empty display, a pixel at a time, as one term:
-//! `display_write (… (display_write display c₁ r₁ full) …) cₙ rₙ full`.
+//! `display_run display writes`, the writes a program of one `full` pixel
+//! a place.
 //!
 //! The picture is a lambda (`--picture lambda`, twelve pixels a side at
 //! the least) or the two diagonals (`--picture cross`), in the middle of a
@@ -7,26 +8,26 @@
 //! The program is written to standard output, linked into one closed term,
 //! in binary lambda calculus as the characters `0` and `1`, which the
 //! `lambda` command reads with `--from blc`; its sizes go to standard
-//! error. Its frames are a timelapse of the writes:
+//! error. Its frames, reduced in applicative order, are a timelapse of the
+//! writes in which the display keeps its place, whole between any two:
 //!
 //! ```sh
 //! cargo run -q -p lambda-library --example display -- --picture lambda > lambda.blc
-//! lambda frames --from blc --file lambda.blc --engine machine --shared-form \
-//!     --fuel unlimited --directory frames
+//! lambda frames --from blc --file lambda.blc --engine stepper \
+//!     --strategy applicative-order --fuel unlimited --directory frames
 //! ```
 //!
 //! With `--check` it reduces the program on the machine instead, reads the
 //! display back, compares it with the picture, and reports the beta-steps
 //! in all and per write.
-
-use std::io::Write;
+use std::io::Write as _;
 use std::process::ExitCode;
 
 use lambda_library::components::display::grid::{
-    Canvas, Column, Display, Path, Position, Row, Shape,
+    Canvas, Display, Path, Position, Shape, Write, Writes,
 };
-use lambda_library::components::display::pixel::{Pixel, PixelSize, Shade};
-use lambda_library::{Encoding, StandardLibrary, TermSize, Typed};
+use lambda_library::components::display::pixel::{PixelSize, Shade};
+use lambda_library::{Encoding, StandardLibrary, TermSize};
 use lambda_reduce::Fuel;
 use lambda_syntax::blc::{self, BitLimit};
 
@@ -108,24 +109,19 @@ fn run(request: &Request) -> Result<(), String> {
     let empty = Canvas::filled(shape, Shade::empty(size)).map_err(|error| error.to_string())?;
     let full = Shade::full(size);
     let StandardLibrary { mut library, components } = StandardLibrary::new();
-    let write = components.display.grid.write();
-    let store = library.store_mut();
-    let pixel = Pixel::encode(&full, store);
-    let mut program: Typed<Display> = Display::encode(&empty, store);
-    let mut expected = empty;
+    let run = components.display.grid.run();
+    let mut writes = Vec::with_capacity(positions.len());
+    let mut expected = empty.clone();
     for &position in &positions {
         let column = Path::to(position.column, shape.columns).map_err(|error| error.to_string())?;
         let row = Path::to(position.row, shape.rows).map_err(|error| error.to_string())?;
-        let column = Column::encode(&column, store);
-        let row = Row::encode(&row, store);
-        program = write
-            .term()
-            .apply(program, store)
-            .apply(column, store)
-            .apply(row, store)
-            .apply(pixel, store);
+        writes.push(Write { column, row, shade: full });
         expected.set(position, full).map_err(|error| error.to_string())?;
     }
+    let store = library.store_mut();
+    let display = Display::encode(&empty, store);
+    let writes_term = Writes::encode(&writes, store);
+    let program = run.term().apply(display, store).apply(writes_term, store);
     if request.check {
         let normalized = library
             .normalize(program.term(), Fuel::UNLIMITED)
