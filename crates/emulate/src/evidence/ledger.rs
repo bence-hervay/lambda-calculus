@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -45,6 +46,42 @@ impl fmt::Display for KnownComponent {
     }
 }
 
+/// At how many positions of a run a component is applied, as far as runs
+/// have shown.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub enum PositionsInARun {
+    /// Not known: every run that applied it had one position.
+    #[default]
+    Unknown,
+    /// One: a run applied it at one position and went on to others, and
+    /// no run applied it at more than one. The encoding of a prompt is
+    /// applied so, at the first position.
+    One,
+    /// Several: a run applied it at more than one position.
+    Several,
+}
+
+impl PositionsInARun {
+    /// Every value, from the least known.
+    pub const ALL: [Self; 3] = [Self::Unknown, Self::One, Self::Several];
+
+    /// The word for it, as a ledger's file writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::One => "one",
+            Self::Several => "several",
+        }
+    }
+}
+
+impl fmt::Display for PositionsInARun {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
 /// What runs showed about one component.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Evidence {
@@ -57,6 +94,10 @@ pub struct Evidence {
     pub later_agreements: u64,
     /// The positions those comparisons were at.
     pub positions: BTreeSet<Position>,
+    /// At how many positions of a run it is applied, as runs showed: of a
+    /// component applied at one, a [`Requirement`](super::Requirement)
+    /// asks no comparison at a later position.
+    pub positions_in_a_run: PositionsInARun,
     /// Comparisons that disagreed.
     pub disagreements: u64,
     /// The first disagreement: its position and what each side gave.
@@ -98,6 +139,7 @@ impl Evidence {
         self.agreements += other.agreements;
         self.later_agreements += other.later_agreements;
         self.positions.extend(other.positions.iter().copied());
+        self.positions_in_a_run = self.positions_in_a_run.max(other.positions_in_a_run);
         self.disagreements += other.disagreements;
         if self.first_disagreement.is_none() {
             self.first_disagreement.clone_from(&other.first_disagreement);
@@ -111,7 +153,8 @@ impl Evidence {
 }
 
 /// The evidence of every component a run applied, by identity. It is the
-/// observer of a staged run: tell it the position before each step with
+/// observer of one staged run, within which it sees at how many positions
+/// each component is applied: tell it the position before each step with
 /// [`set_position`](Self::set_position), which it takes by a shared
 /// reference so that the evaluator holding it need not give it up, and
 /// pass it every error of the run with [`record_error`](Self::record_error),
@@ -123,11 +166,23 @@ pub struct Ledger {
     pub(super) evidence: HashMap<KnownComponent, Evidence>,
     /// When each native application still open began.
     started: Vec<Option<Instant>>,
+    /// The first position of the run observed that anything was applied
+    /// at, and whether anything was applied at another since.
+    run: Option<(Position, bool)>,
+    /// The first position of the run observed that each component was
+    /// applied at.
+    first_positions: HashMap<KnownComponent, Position>,
 }
 
 impl Default for Ledger {
     fn default() -> Self {
-        Self { position: Cell::new(Position::ZERO), evidence: HashMap::new(), started: Vec::new() }
+        Self {
+            position: Cell::new(Position::ZERO),
+            evidence: HashMap::new(),
+            started: Vec::new(),
+            run: None,
+            first_positions: HashMap::new(),
+        }
     }
 }
 
@@ -163,12 +218,58 @@ impl Ledger {
         all
     }
 
+    /// The evidence of `component`, applied at the current position of the
+    /// run observed, with what that shows of the positions it is applied
+    /// at.
+    fn applied(&mut self, component: &ComponentIdentity) -> &mut Evidence {
+        let position = self.position.get();
+        let went_on = match &mut self.run {
+            None => {
+                self.run = Some((position, false));
+                false
+            }
+            Some((first, went_on)) => {
+                let now = !*went_on && *first != position;
+                *went_on |= now;
+                now
+            }
+        };
+        if went_on {
+            // What was applied at one position so far was applied at one
+            // of a run that has gone on.
+            for known in self.first_positions.keys() {
+                if let Some(evidence) = self.evidence.get_mut(known) {
+                    evidence.positions_in_a_run =
+                        evidence.positions_in_a_run.max(PositionsInARun::One);
+                }
+            }
+        }
+        let known = KnownComponent::from(component);
+        let several = match self.first_positions.entry(known.clone()) {
+            Entry::Vacant(vacant) => {
+                vacant.insert(position);
+                false
+            }
+            Entry::Occupied(occupied) => *occupied.get() != position,
+        };
+        let shown = if several {
+            PositionsInARun::Several
+        } else if self.run.is_some_and(|(_, went_on)| went_on) {
+            PositionsInARun::One
+        } else {
+            PositionsInARun::Unknown
+        };
+        let evidence = self.evidence.entry(known).or_default();
+        evidence.positions_in_a_run = evidence.positions_in_a_run.max(shown);
+        evidence
+    }
+
     /// Notes `error` of the run: a disagreement counts against its
     /// component at the current position. Other errors are no evidence.
     pub fn record_error(&mut self, error: &StagedError) {
         if let StagedError::Disagreement { component, reduced, native } = error {
             let position = self.position.get();
-            let evidence = self.evidence.entry(KnownComponent::from(component)).or_default();
+            let evidence = self.applied(component);
             evidence.applications += 1;
             evidence.disagreements += 1;
             if evidence.first_disagreement.is_none() {
@@ -197,8 +298,7 @@ impl Observer for Ledger {
     fn finished<C: Component>(&mut self, application: &Application, _: &Output<C>) {
         let started = self.started.pop().flatten();
         let position = self.position.get();
-        let evidence =
-            self.evidence.entry(KnownComponent::from(&application.component)).or_default();
+        let evidence = self.applied(&application.component);
         evidence.applications += 1;
         if let Some(metrics) = application.reduction {
             evidence.reduced += 1;
@@ -226,9 +326,9 @@ impl fmt::Display for Ledger {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             formatter,
-            "| component | digest | applications | agreed | at later positions | positions | disagreed | beta-steps an application | native µs an application |"
+            "| component | digest | applications | agreed | at later positions | positions | positions in a run | disagreed | beta-steps an application | native µs an application |"
         )?;
-        writeln!(formatter, "|---|---|---|---|---|---|---|---|---|")?;
+        writeln!(formatter, "|---|---|---|---|---|---|---|---|---|---|")?;
         for (component, evidence) in self.components() {
             let beta = evidence
                 .beta_steps_an_application()
@@ -238,13 +338,14 @@ impl fmt::Display for Ledger {
                 .map_or_else(|| "-".to_owned(), |time| format!("{:.2}", time.as_secs_f64() * 1e6));
             writeln!(
                 formatter,
-                "| {} | {} | {} | {} | {} | {} | {} | {beta} | {native} |",
+                "| {} | {} | {} | {} | {} | {} | {} | {} | {beta} | {native} |",
                 component.name,
                 component.digest,
                 evidence.applications,
                 evidence.agreements,
                 evidence.later_agreements,
                 evidence.positions.len(),
+                evidence.positions_in_a_run,
                 evidence.disagreements,
             )?;
         }

@@ -10,7 +10,10 @@
 //! definition, at which positions of the run, how many disagreed, and
 //! what the reductions and the native computations cost. The first
 //! position is evidence for no later one: a later token reads a cache the
-//! first never had, so a comparison there is counted apart.
+//! first never had, so a comparison there is counted apart, and so is
+//! whether the run applied the component at more than one position, as
+//! one applied once a run (the encoding of a prompt) has no later
+//! position to be compared at.
 //!
 //! An [`EvidencePolicy`] is built from a ledger and a [`Requirement`]: a
 //! component that meets the requirement, with no disagreement, is
@@ -31,5 +34,5 @@ mod policy;
 mod tests;
 
 pub use self::file::{LedgerFileError, LedgerProblem};
-pub use self::ledger::{Evidence, KnownComponent, Ledger};
+pub use self::ledger::{Evidence, KnownComponent, Ledger, PositionsInARun};
 pub use self::policy::{EvidencePolicy, Requirement};

@@ -5,8 +5,9 @@
 //! component, its fields separated by tabs: the name of its definition,
 //! the digest of its term in 32 hexadecimal digits, the applications, the
 //! agreements, the agreements at later positions, the positions of the
-//! comparisons (numbers separated by commas, or `-` for none), the
-//! disagreements, the applications reduced, their beta-steps and
+//! comparisons (numbers separated by commas, or `-` for none), at how
+//! many positions of a run it is applied (`unknown`, `one` or
+//! `several`), the disagreements, the applications reduced, their beta-steps and
 //! instructions, the applications computed natively and their time in
 //! nanoseconds, and the first disagreement (`-`, or its position, a colon
 //! and what the two sides gave, with `\`, a tab and a line break written
@@ -21,14 +22,14 @@ use std::time::Duration;
 
 use lambda_term::TermDigest;
 
-use super::ledger::{Evidence, KnownComponent, Ledger};
+use super::ledger::{Evidence, KnownComponent, Ledger, PositionsInARun};
 use crate::model::Position;
 
 /// The first line of a ledger's file.
 const HEADER: &str = "lambda-emulate ledger 1";
 
 /// The fields of a component's line.
-const FIELDS: usize = 13;
+const FIELDS: usize = 14;
 
 /// What is wrong with a line of a ledger's file.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -56,6 +57,11 @@ pub enum LedgerProblem {
     },
     /// A text has a `\` before something it does not escape.
     Escape {
+        /// The text.
+        text: String,
+    },
+    /// The positions in a run are not one of their words.
+    PositionsInARun {
         /// The text.
         text: String,
     },
@@ -97,6 +103,12 @@ impl fmt::Display for LedgerFileError {
             }
             LedgerProblem::Escape { text } => {
                 write!(formatter, "`{text}` has a `\\` before what it does not escape")
+            }
+            LedgerProblem::PositionsInARun { text } => {
+                write!(
+                    formatter,
+                    "`{text}` is not `unknown`, `one` or `several` positions in a run"
+                )
             }
             LedgerProblem::Disagreement { text } => {
                 write!(formatter, "`{text}` is not a position, a colon and a text")
@@ -158,12 +170,13 @@ impl Ledger {
             let nanoseconds = u64::try_from(evidence.native_time.as_nanos()).unwrap_or(u64::MAX);
             writeln!(
                 writer,
-                "{}\t{}\t{}\t{}\t{}\t{positions}\t{}\t{}\t{}\t{}\t{}\t{nanoseconds}\t{first}",
+                "{}\t{}\t{}\t{}\t{}\t{positions}\t{}\t{}\t{}\t{}\t{}\t{}\t{nanoseconds}\t{first}",
                 escape(&component.name),
                 component.digest,
                 evidence.applications,
                 evidence.agreements,
                 evidence.later_agreements,
+                evidence.positions_in_a_run,
                 evidence.disagreements,
                 evidence.reduced,
                 evidence.beta_steps,
@@ -213,6 +226,7 @@ fn read_line(text: &str) -> Result<(KnownComponent, Evidence), LedgerProblem> {
         agreements,
         later,
         positions,
+        in_a_run,
         disagreements,
         reduced,
         beta,
@@ -251,6 +265,10 @@ fn read_line(text: &str) -> Result<(KnownComponent, Evidence), LedgerProblem> {
             })
             .collect::<Result<_, _>>()?
     };
+    let positions_in_a_run = PositionsInARun::ALL
+        .into_iter()
+        .find(|value| value.name() == in_a_run)
+        .ok_or_else(|| LedgerProblem::PositionsInARun { text: in_a_run.to_owned() })?;
     let first_disagreement = if first == "-" {
         None
     } else {
@@ -264,6 +282,7 @@ fn read_line(text: &str) -> Result<(KnownComponent, Evidence), LedgerProblem> {
         agreements: count("agreements", agreements)?,
         later_agreements: count("later agreements", later)?,
         positions,
+        positions_in_a_run,
         disagreements: count("disagreements", disagreements)?,
         first_disagreement,
         reduced: count("reduced applications", reduced)?,
