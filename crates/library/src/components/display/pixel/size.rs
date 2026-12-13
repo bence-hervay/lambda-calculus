@@ -114,6 +114,15 @@ impl PixelSize {
         margin
     }
 
+    /// The bands in which every shade of the size draws its texture, in a
+    /// picture of the pixel alone, its root free above it and its own binder
+    /// the second band: below the links of the heads' dark slots, down to
+    /// the last line of the blocks.
+    #[must_use]
+    pub fn texture_bands(self) -> std::ops::RangeInclusive<u32> {
+        3 + ceiling_log2(self.pitch().0)..=self.block_depth() + 1
+    }
+
     /// Every size, from [`MIN`](Self::MIN) to [`MAX`](Self::MAX).
     pub fn all() -> impl Iterator<Item = Self> {
         (Self::MIN..=Self::MAX).map(|k| Self { k })

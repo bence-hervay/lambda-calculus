@@ -2,7 +2,6 @@ use lambda_diagram::{Bitmap, Column, Row, draw};
 use lambda_term::analysis::measure;
 use lambda_term::{Index, TermStore};
 
-use super::size::ceiling_log2;
 use super::*;
 
 fn size(k: u32) -> PixelSize {
@@ -39,12 +38,6 @@ fn slots_in_band(bitmap: &Bitmap, band: u32, first: u32, count: u32) -> Vec<Slot
         .collect()
 }
 
-/// The bands every shade of a size draws its texture in: below the links of
-/// the dark slots, down to the last line of the blocks.
-fn texture_bands(size: PixelSize) -> std::ops::RangeInclusive<u32> {
-    3 + ceiling_log2(size.pitch().0)..=size.block_depth() + 1
-}
-
 #[test]
 fn a_size_outside_the_range_is_refused() {
     assert_eq!(PixelSize::new(1), Err(PixelSizeOutOfRange { requested: 1 }));
@@ -61,7 +54,7 @@ fn a_size_outside_the_range_is_refused() {
 fn every_size_leaves_its_blocks_room_above_the_keeper() {
     for size in PixelSize::all() {
         assert!(size.margin() < size.keeper_depth(), "{size}");
-        assert!(texture_bands(size).count() >= 2, "{size}");
+        assert!(size.texture_bands().count() >= 2, "{size}");
     }
     let margins: Vec<u32> = (2..=8).map(|k| size(k).margin()).collect();
     assert_eq!(margins, [1, 3, 4, 5, 6, 6, 7]);
@@ -107,7 +100,7 @@ fn the_texture_bands_show_the_pattern_and_light_what_the_law_says() {
             let pattern = shade.pattern();
             // The pixel's own slots: all but the selector's.
             let own = &pattern[1..];
-            for band in texture_bands(size) {
+            for band in size.texture_bands() {
                 assert_eq!(
                     slots_in_band(&bitmap, band, 0, size.slots().0),
                     own,
