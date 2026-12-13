@@ -14,6 +14,17 @@
 //! The resident memory is printed as the run goes, its peak set back
 //! before every step reduced.
 //!
+//! `--native NAMES` (by default `model_llama_embed`) names components to
+//! compute natively at the steps reduced, each only on evidence: the
+//! ledger of `--ledger FILE` must hold, under the digest of its term as the
+//! library defines it now, agreeing comparisons at a position after the
+//! first and none disagreeing. The run says which are native and on what
+//! evidence, and reduces as the policy says any without it; it adds its
+//! own ledger to the file. `--reduce-all` computes none natively. The
+//! journal rebuilds any application, a native one too, as a term.
+//! `--float` steps the float pass beside the run and says whether it
+//! chooses the same tokens.
+//!
 //! `--young OBJECTS` collects the young objects of the session's heap
 //! alone in a window of that many between collections of the whole heap.
 //!
@@ -29,7 +40,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use lambda_emulate::TokenId;
+use lambda_emulate::evidence::{Ledger, Requirement};
+use lambda_emulate::float::argmax;
 use lambda_emulate::huggingface::pipeline;
 use lambda_emulate::huggingface::tokenizer::read_tokenizer_file;
 use lambda_emulate::integer::{IntegerForward, IntegerModel};
@@ -37,12 +49,13 @@ use lambda_emulate::run::journal::{
     Argument, Entry, EntryIndex, HeldTable, Journal, Sources, Unpacker,
 };
 use lambda_emulate::run::{ComponentPolicy, IntegerChoice, RunOptions, Runner};
+use lambda_emulate::{FloatForward, TokenId};
 use lambda_library::components::model::llama::ModelForward;
 use lambda_library::evaluation::{ComponentIdentity, Policy, Stage};
-use lambda_library::{Integer, StandardLibrary};
+use lambda_library::{Integer, Library, StandardLibrary};
 use lambda_reduce::{CollectionPolicy, MachineOptions};
 use lambda_syntax::blc;
-use lambda_term::TermStore;
+use lambda_term::{TermDigest, TermStore, term_digest};
 
 use crate::reading::{parse_ids, read_file, read_model};
 use crate::widths::Configuration;
@@ -57,8 +70,22 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let mut young = None;
     let mut suggested = None;
     let mut entries: Vec<(usize, String)> = Vec::new();
+    let mut natives = vec!["model_llama_embed".to_owned()];
+    let mut ledger_path = None;
+    let mut float = false;
     let mut options = options.iter();
     while let Some(option) = options.next() {
+        match option.as_str() {
+            "--reduce-all" => {
+                natives.clear();
+                continue;
+            }
+            "--float" => {
+                float = true;
+                continue;
+            }
+            _ => {}
+        }
         let value = options.next().ok_or_else(|| format!("`{option}` needs a value"))?;
         match option.as_str() {
             "--ids" => ids = parse_ids(value)?,
@@ -68,6 +95,11 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
             }
             "--configuration" => configuration = value.parse()?,
             "--policy" => rules.clone_from(value),
+            "--native" => {
+                natives =
+                    value.split(',').filter(|name| !name.is_empty()).map(str::to_owned).collect();
+            }
+            "--ledger" => ledger_path = Some(value.clone()),
             "--list" => list = Some(value.clone()),
             "--young" => young = Some(value.parse().map_err(|_| format!("`{value}` is no count"))?),
             "--write-suggested" => suggested = Some(value.clone()),
@@ -102,15 +134,34 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let integer = IntegerModel::quantise(&model, configuration.options())
         .map_err(|error| format!("{name}: {error}"))?;
     memory("quantised");
-    drop(model);
+    let float_model = if float {
+        Some(model)
+    } else {
+        drop(model);
+        None
+    };
+    let mut float_forward = float_model.as_ref().map(FloatForward::new);
     let weights = integer.model_weights().map_err(|error| format!("{name}: {error}"))?;
     memory("the float model let go, the library's weights made");
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let stored = match &ledger_path {
+        Some(path) if std::path::Path::new(path).exists() => {
+            let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+            Ledger::read(&text).map_err(|error| format!("{path}: {error}"))?
+        }
+        _ => Ledger::new(),
+    };
+    let native = native_on_evidence(&library, &stored, &natives)?;
     let measuring = Rc::new(Cell::new(false));
     let policy = {
         let measuring = Rc::clone(&measuring);
         move |identity: &ComponentIdentity| {
-            if measuring.get() { rules.stage(identity) } else { Stage::Native }
+            let earned = || {
+                native
+                    .iter()
+                    .any(|(name, digest)| name == identity.name && *digest == identity.digest)
+            };
+            if !measuring.get() || earned() { Stage::Native } else { rules.stage(identity) }
         }
     };
     let forward = ModelForward::new(&weights);
@@ -134,6 +185,9 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         if !measuring.get() {
             runner.step(token).map_err(|error| format!("at {position}: {error}"))?;
             check.step(token).map_err(|error| format!("at {position}: {error}"))?;
+            if let Some(forward) = &mut float_forward {
+                forward.step(token).map_err(|error| format!("float, at {position}: {error}"))?;
+            }
             continue;
         }
         if position > 0 && generate == 0 {
@@ -148,6 +202,15 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         if logits != expected {
             return Err(format!("at position {position}: the logits differ from the integer pass"));
         }
+        let float_choice = match &mut float_forward {
+            Some(forward) => {
+                let logits = forward
+                    .step(token)
+                    .map_err(|error| format!("float, at {position}: {error}"))?;
+                argmax(logits)
+            }
+            None => None,
+        };
         let mut next = String::new();
         if choosing {
             let chosen = runner
@@ -161,6 +224,10 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
                 ));
             }
             next = format!(", next token {} (its first greatest logit)", chosen.index());
+            if let Some(float) = float_choice {
+                let same = if float == chosen.index() { "the same" } else { "NOT the same" };
+                next.push_str(&format!("; the float pass chooses {float}, {same}"));
+            }
             generated.push(chosen);
             fed.push(chosen);
         }
@@ -226,6 +293,13 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         "ledger: {applications} applications, {reduced} reduced, {agreed} agreed with the native \
          definition, {disagreed} disagreed"
     );
+    if let Some(path) = &ledger_path {
+        let mut stored = stored;
+        stored.absorb(&ledger);
+        let mut text = Vec::new();
+        stored.write(&mut text).map_err(|error| format!("{path}: {error}"))?;
+        std::fs::write(path, text).map_err(|error| format!("{path}: {error}"))?;
+    }
     if let Some(path) = &list {
         write_list(&journal, path)?;
     }
@@ -248,6 +322,47 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         write_entry(&mut unpacker, sources, EntryIndex::new(*entry), path)?;
     }
     Ok(())
+}
+
+/// The components of `names` that `stored` holds the evidence for, as the
+/// library defines them now, by name and digest; it says of each whether it
+/// will be computed natively, and on what evidence.
+fn native_on_evidence(
+    library: &Library,
+    stored: &Ledger,
+    names: &[String],
+) -> Result<Vec<(String, TermDigest)>, String> {
+    let mut native = Vec::new();
+    for name in names {
+        let term = library
+            .lookup(name)
+            .ok_or_else(|| format!("`{name}` is no component of the library"))?;
+        let digest = term_digest(library.store(), term);
+        let evidence = stored
+            .components()
+            .into_iter()
+            .find(|(known, _)| known.name == name.as_str() && known.digest == digest)
+            .map(|(_, evidence)| evidence)
+            .filter(|evidence| Requirement::DEFAULT.met_by(evidence));
+        match evidence {
+            Some(evidence) => {
+                println!(
+                    "{name} {digest}: native, on {} agreeing comparisons at {} positions, {} after \
+                     the first, none disagreeing, {:.0} beta-steps an application",
+                    evidence.agreements,
+                    evidence.positions.len(),
+                    evidence.later_positions(),
+                    evidence.beta_steps_an_application().unwrap_or(0.0),
+                );
+                native.push((name.clone(), digest));
+            }
+            None => println!(
+                "{name} {digest}: reduced as the policy says, as the ledger holds no evidence \
+                 that meets the requirement"
+            ),
+        }
+    }
+    Ok(native)
 }
 
 /// A line of `/proc/self/status`, in kilobytes.
