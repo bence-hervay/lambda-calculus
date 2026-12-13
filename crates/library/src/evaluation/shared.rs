@@ -4,7 +4,7 @@
 use std::any::TypeId;
 use std::fmt;
 use std::ops::Deref;
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lambda_term::{StoreId, TermId, TermStore};
 
@@ -16,15 +16,19 @@ use crate::encoding::Encoding;
 /// beside a value it passes to many applications, and what a [`Held`]
 /// constant keeps for itself and for each of its rows.
 ///
-/// It remembers the term in the first store it is built in, for the
-/// encoding it is built with; asked for another store or another
-/// encoding, it builds the term there again every time, and remembers
-/// nothing. A clone remembers what the original did, which is right for
-/// the clone of a value that does not change.
+/// It remembers one term: the last one built, with the store and the
+/// encoding it was built for. Asked for that store and that encoding, it
+/// gives the term back; asked for another, it builds the term there and
+/// remembers that one instead. So a run that moves on to a new store, for
+/// every token of a long generation say, builds the term once in each,
+/// while two stores used alternately build it at every change from one to
+/// the other, as often as the value is passed. A clone remembers what the
+/// original did, which is right for the clone of a value that does not
+/// change.
 ///
 /// [`Held`]: super::Held
-#[derive(Clone, Default)]
-pub struct TermCell(OnceLock<BuiltTerm>);
+#[derive(Default)]
+pub struct TermCell(Mutex<Option<BuiltTerm>>);
 
 /// A term built for a value, with where and how it was built.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,35 +42,47 @@ impl TermCell {
     /// A cell with no term yet.
     #[must_use]
     pub const fn new() -> Self {
-        Self(OnceLock::new())
+        Self(Mutex::new(None))
     }
 
     /// The term of `value` in the encoding `M`, in `store`: the one built
-    /// before if it was built there in that encoding, otherwise built now
-    /// and remembered if nothing was before.
+    /// last if it was built there in that encoding, otherwise built now and
+    /// remembered in its place.
     pub(crate) fn term<M: Encoding>(&self, value: &M::Value, store: &mut TermStore) -> TermId {
         let (identity, encoding) = (store.identity(), TypeId::of::<M>());
-        if let Some(built) = self.0.get() {
-            if built.store == identity && built.encoding == encoding {
-                return built.term;
-            }
-            return M::encode(value, store).term();
+        let remembered = *self.built();
+        if let Some(built) =
+            remembered.filter(|built| (built.store, built.encoding) == (identity, encoding))
+        {
+            return built.term;
         }
         let term = M::encode(value, store).term();
-        let _ = self.0.set(BuiltTerm { store: identity, encoding, term });
+        *self.built() = Some(BuiltTerm { store: identity, encoding, term });
         term
     }
 
     /// Whether a term has been built, in any store.
     #[must_use]
     pub fn is_built(&self) -> bool {
-        self.0.get().is_some()
+        self.built().is_some()
+    }
+
+    /// What the cell remembers. Nothing panics while holding it, so a
+    /// poisoned lock still holds a term built whole, or none.
+    fn built(&self) -> MutexGuard<'_, Option<BuiltTerm>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Clone for TermCell {
+    fn clone(&self) -> Self {
+        Self(Mutex::new(*self.built()))
     }
 }
 
 impl fmt::Debug for TermCell {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0.get() {
+        match *self.built() {
             Some(built) => write!(formatter, "TermCell({:?})", built.term),
             None => formatter.write_str("TermCell(not built)"),
         }

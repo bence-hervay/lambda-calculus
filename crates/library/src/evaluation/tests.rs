@@ -510,19 +510,22 @@ impl Component for SharedDot {
 }
 
 #[test]
-fn a_held_constant_is_encoded_once_a_store_and_at_every_application_in_another() {
+fn a_held_constant_is_encoded_once_in_each_store_a_run_moves_on_to() {
     let held = Held::new(HeldName::new("c"), integers(&[4, -1, 7]));
-    let mut store = TermStore::new();
+    let (mut first, mut second) = (TermStore::new(), TermStore::new());
     let start = encodings();
-    let first = encoded::<Constant<Counted>>(&&held, &mut store);
-    let again = encoded::<Constant<Counted>>(&&held, &mut store);
-    assert_eq!((first, encodings() - start), (again, 1));
-    assert_eq!(first, <List<Signed>>::encode(held.value(), &mut store).term());
-    let mut other = TermStore::new();
-    let elsewhere = encoded::<Constant<Counted>>(&&held, &mut other);
-    let _ = encoded::<Constant<Counted>>(&&held, &mut other);
-    assert_eq!(encodings() - start, 3, "remembered for the first store only");
-    assert_eq!(elsewhere, <List<Signed>>::encode(held.value(), &mut other).term());
+    let term = encoded::<Constant<Counted>>(&&held, &mut first);
+    assert_eq!(encoded::<Constant<Counted>>(&&held, &mut first), term);
+    assert_eq!(encodings() - start, 1);
+    assert_eq!(term, <List<Signed>>::encode(held.value(), &mut first).term());
+    let moved = encoded::<Constant<Counted>>(&&held, &mut second);
+    assert_eq!(encoded::<Constant<Counted>>(&&held, &mut second), moved);
+    assert_eq!(encodings() - start, 2, "once in each store");
+    assert_eq!(moved, <List<Signed>>::encode(held.value(), &mut second).term());
+    // Used alternately, two stores build the term at every change.
+    assert_eq!(encoded::<Constant<Counted>>(&&held, &mut first), term);
+    assert_eq!(encoded::<Constant<Counted>>(&&held, &mut second), moved);
+    assert_eq!(encodings() - start, 4);
 }
 
 #[test]
