@@ -1,0 +1,74 @@
+//! Evaluating applications of components, each by a policy of its own.
+//!
+//! Components form a hierarchy: a scalar operation, a row's dot product,
+//! a product of a matrix and a vector, a head's attention, a whole step
+//! of a model. Each is a [`Component`]: a closed term of the library,
+//! named by its definition, and one native definition that says what the
+//! term computes by applying the components below it through an
+//! [`Evaluator`]. That decomposition is the reference; there is no second
+//! definition to keep in step with it.
+//!
+//! * [`Native`] computes every application by its native definition,
+//!   dispatched statically: the hierarchy runs as fast as the same
+//!   arithmetic written out, and [`native`] is the reference of every
+//!   component.
+//! * [`Staged`] asks a [`Policy`], for every application, whether to
+//!   compute it natively, to reduce its term, to do both and compare, or
+//!   to descend into its native definition and stage every child the same
+//!   way, and tells an [`Observer`] of each application: what a journal
+//!   of a run is made from.
+//!
+//! A component is known by its [`ComponentIdentity`], the name of its
+//! definition and the [`TermDigest`] of its term, so that evidence about a
+//! component belongs to the term it was gathered on. Its arguments are
+//! [`Encoding`](crate::Encoding) values, passed to the native definition by
+//! reference, or [`Owned`] where the definition takes them over; a large
+//! input is passed by name, a [`Held`] constant ([`Constant`]) or a
+//! [`Kept`] list that a run adds to ([`Log`]), so that a journal refers to
+//! it without copying it.
+//!
+//! ```
+//! use lambda_library::evaluation::{
+//!     Component, ComponentIdentity, Evaluator, Passed, Stage, Staged, native,
+//! };
+//! use lambda_library::typed::Signed;
+//! use lambda_library::{Integer, StandardLibrary};
+//! use lambda_reduce::Fuel;
+//!
+//! /// `integer_add x y`, whose native definition is `x + y`.
+//! struct Add;
+//!
+//! impl Component for Add {
+//!     const NAME: &'static str = "integer_add";
+//!     type Arguments = (Signed, Signed);
+//!     type Result = Signed;
+//!
+//!     fn native<E: Evaluator>(_: &mut E, (x, y): Passed<'_, Self>) -> Result<Integer, E::Error> {
+//!         Ok(x + y)
+//!     }
+//! }
+//!
+//! let StandardLibrary { mut library, .. } = StandardLibrary::new();
+//! let (x, y) = (Integer::from(-7), Integer::from(30));
+//! assert_eq!(native::<Add>((&x, &y)), Integer::from(23));
+//! // The term reduced, and compared with the native definition.
+//! let compare = |_: &ComponentIdentity| Stage::Compare;
+//! let mut comparing = Staged::new(&mut library, compare, Fuel::steps(100_000));
+//! assert_eq!(comparing.apply::<Add>((&x, &y)), Ok(Integer::from(23)));
+//! ```
+
+mod argument;
+mod component;
+mod digest;
+mod evaluator;
+mod held;
+mod staged;
+#[cfg(test)]
+mod tests;
+
+pub use self::argument::{Argument, ArgumentVisitor, Arguments, Constant, Log, Owned};
+pub use self::component::{Component, ComponentIdentity, Output, Passed};
+pub use self::digest::{TermDigest, term_digest};
+pub use self::evaluator::{Evaluator, Native, native};
+pub use self::held::{Held, HeldName, Kept};
+pub use self::staged::{Application, Observer, Policy, Stage, Staged, StagedError};

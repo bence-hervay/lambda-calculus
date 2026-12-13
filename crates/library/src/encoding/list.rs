@@ -29,7 +29,7 @@ impl<A: Encoding> Encoding for List<A> {
 }
 
 /// The list of the encoded `elements`.
-pub(super) fn write_list<A: Encoding>(elements: &[A::Value], store: &mut TermStore) -> TermId {
+pub(crate) fn write_list<A: Encoding>(elements: &[A::Value], store: &mut TermStore) -> TermId {
     let mut list = CONSTRUCTORS.construct(EMPTY, &[], store);
     for element in elements.iter().rev() {
         let element = A::encode(element, store).term();

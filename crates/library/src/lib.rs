@@ -38,6 +38,7 @@
 //! | [`components`]               | the components themselves, a directory per family and per group        |
 //! | [`cost`]                     | what an evaluation costs, laws of growth, Church against binary        |
 //! | [`catalogue`]                | every component with its type and its size, spliced and linked         |
+//! | [`evaluation`]               | applications of components, each native, reduced, compared or descended into |
 //! | [`Error`]                    | the union of the errors of all stages                                  |
 //!
 //! # Two kinds of number
@@ -63,6 +64,7 @@ pub mod components;
 pub mod cost;
 pub mod encoding;
 mod error;
+pub mod evaluation;
 pub mod library;
 pub mod number;
 pub mod reference;
@@ -113,6 +115,11 @@ pub use components::{TextFamily, Tokens};
 pub use cost::{CostError, Measurement};
 pub use encoding::{DecodeError, DecodeStep, Encoding, Found};
 pub use error::Error;
+pub use evaluation::{
+    Application, Argument, ArgumentVisitor, Arguments, Component, ComponentIdentity, Constant,
+    Evaluator, Held, HeldName, Kept, Log, Native, Observer, Output, Owned, Passed, Policy, Stage,
+    Staged, StagedError, TermDigest,
+};
 pub use library::{
     DefineError, Definition, DefinitionFile, EvaluateError, Library, Linked, LoadError,
     LoadErrorKind, Mention, NormalizeError, Normalized, Origin, OutOfFuel,

@@ -1,0 +1,359 @@
+use lambda_reduce::Fuel;
+use lambda_term::{Index, TermStore};
+
+use super::{
+    Application, ArgumentVisitor, Arguments, Component, ComponentIdentity, Constant, Evaluator,
+    Held, HeldName, Kept, Native, Observer, Output, Passed, Stage, Staged, StagedError, TermDigest,
+    native, term_digest,
+};
+use crate::StandardLibrary;
+use crate::components::model::llama::{Multiplier, RescaledRows, Rescaling, WeightMatrix};
+use crate::encoding::Encoding;
+use crate::number::{Integer, Natural};
+use crate::typed::{List, Signed};
+
+/// `integer_add x y`: `x + y`.
+struct Add;
+
+impl Component for Add {
+    const NAME: &'static str = "integer_add";
+    type Arguments = (Signed, Signed);
+    type Result = Signed;
+
+    fn native<E: Evaluator>(_: &mut E, (x, y): Passed<'_, Self>) -> Result<Integer, E::Error> {
+        Ok(x + y)
+    }
+}
+
+/// `integer_multiply x y`: `x · y`.
+struct Multiply;
+
+impl Component for Multiply {
+    const NAME: &'static str = "integer_multiply";
+    type Arguments = (Signed, Signed);
+    type Result = Signed;
+
+    fn native<E: Evaluator>(_: &mut E, (x, y): Passed<'_, Self>) -> Result<Integer, E::Error> {
+        Ok(x * y)
+    }
+}
+
+/// `accumulator_dot u v`: a [`Multiply`] and an [`Add`] an entry.
+struct Dot;
+
+impl Component for Dot {
+    const NAME: &'static str = "accumulator_dot";
+    type Arguments = (List<Signed>, List<Signed>);
+    type Result = Signed;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        (u, v): Passed<'_, Self>,
+    ) -> Result<Integer, E::Error> {
+        u.iter().zip(v).try_fold(Integer::zero(), |sum, (x, y)| {
+            let product = evaluator.apply::<Multiply>((x, y))?;
+            evaluator.apply::<Add>((&sum, &product))
+        })
+    }
+}
+
+/// `model_llama_rescale z r`: `⟦z · m⟧_s`.
+struct Rescale;
+
+impl Component for Rescale {
+    const NAME: &'static str = "model_llama_rescale";
+    type Arguments = (Signed, Rescaling);
+    type Result = Signed;
+
+    fn native<E: Evaluator>(_: &mut E, (z, r): Passed<'_, Self>) -> Result<Integer, E::Error> {
+        Ok((z * Integer::from(r.multiplier.clone())).shift_right_rounded(r.shift))
+    }
+}
+
+/// `model_llama_apply w x`: a [`Dot`] and a [`Rescale`] a row, the matrix
+/// held.
+struct Apply;
+
+impl Component for Apply {
+    const NAME: &'static str = "model_llama_apply";
+    type Arguments = (Constant<RescaledRows>, List<Signed>);
+    type Result = List<Signed>;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        (matrix, x): Passed<'_, Self>,
+    ) -> Result<Vec<Integer>, E::Error> {
+        matrix
+            .value()
+            .rows_with_multipliers()
+            .map(|(row, multiplier)| {
+                let sum = evaluator.apply::<Dot>((&row.to_vec(), x))?;
+                evaluator.apply::<Rescale>((&sum, multiplier))
+            })
+            .collect()
+    }
+}
+
+fn integers(values: &[i64]) -> Vec<Integer> {
+    values.iter().map(|&value| Integer::from(value)).collect()
+}
+
+/// A stage for every application, whatever the component.
+fn always(stage: Stage) -> impl FnMut(&ComponentIdentity) -> Stage {
+    move |_: &ComponentIdentity| stage
+}
+
+/// `integer_add` with a native definition that subtracts.
+struct WrongAdd;
+
+impl Component for WrongAdd {
+    const NAME: &'static str = "integer_add";
+    type Arguments = (Signed, Signed);
+    type Result = Signed;
+
+    fn native<E: Evaluator>(_: &mut E, (x, y): Passed<'_, Self>) -> Result<Integer, E::Error> {
+        Ok(x - y)
+    }
+}
+
+/// `integer_add`, read back as a list.
+struct AddAsList;
+
+impl Component for AddAsList {
+    const NAME: &'static str = "integer_add";
+    type Arguments = (Signed, Signed);
+    type Result = List<Signed>;
+
+    fn native<E: Evaluator>(_: &mut E, _: Passed<'_, Self>) -> Result<Vec<Integer>, E::Error> {
+        Ok(Vec::new())
+    }
+}
+
+/// A component the library does not define.
+struct Missing;
+
+impl Component for Missing {
+    const NAME: &'static str = "no_such_definition";
+    type Arguments = (Signed,);
+    type Result = Signed;
+
+    fn native<E: Evaluator>(_: &mut E, (x,): Passed<'_, Self>) -> Result<Integer, E::Error> {
+        Ok(x.clone())
+    }
+}
+
+#[test]
+fn a_reduced_application_gives_what_the_native_definition_gives() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let (left, right) = (integers(&[3, -1, 4, 0, 9]), integers(&[2, 7, -1, 5, -3]));
+    let expected = native::<Dot>((&left, &right));
+    assert_eq!(expected, Integer::from(-32));
+    assert_eq!(Native.apply::<Dot>((&left, &right)), Ok(expected.clone()));
+    for stage in [Stage::Native, Stage::Reduce, Stage::Compare, Stage::Descend] {
+        let mut staged = Staged::new(&mut library, always(stage), Fuel::steps(100_000));
+        assert_eq!(staged.apply::<Dot>((&left, &right)), Ok(expected.clone()), "{stage}");
+    }
+}
+
+#[test]
+fn a_definition_the_library_lacks_is_named_in_the_error() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let mut staged = Staged::new(&mut library, always(Stage::Native), Fuel::steps(100));
+    let error = staged.apply::<Missing>((&Integer::from(1),)).expect_err("no definition");
+    assert_eq!(error, StagedError::Undefined { name: "no_such_definition" });
+    assert!(error.to_string().contains("no_such_definition"), "{error}");
+    assert_eq!(ComponentIdentity::of::<Missing>(&library), None);
+}
+
+#[test]
+fn a_native_definition_that_disagrees_with_its_term_is_caught_by_comparing() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let (x, y) = (Integer::from(5), Integer::from(3));
+    let identity = ComponentIdentity::of::<WrongAdd>(&library).expect("integer_add");
+    // Natively the evaluator trusts the definition; reduced it is right.
+    let mut trusting = Staged::new(&mut library, always(Stage::Native), Fuel::steps(10_000));
+    assert_eq!(trusting.apply::<WrongAdd>((&x, &y)), Ok(Integer::from(2)));
+    let mut reducing = Staged::new(&mut library, always(Stage::Reduce), Fuel::steps(10_000));
+    assert_eq!(reducing.apply::<WrongAdd>((&x, &y)), Ok(Integer::from(8)));
+    let mut comparing = Staged::new(&mut library, always(Stage::Compare), Fuel::steps(10_000));
+    let error = comparing.apply::<WrongAdd>((&x, &y)).expect_err("a disagreement");
+    let StagedError::Disagreement { component, reduced, native } = &error else {
+        panic!("a disagreement, not {error}");
+    };
+    assert_eq!((*component, reduced.as_str(), native.as_str()), (identity, "8", "2"));
+    assert!(error.to_string().contains("integer_add"), "{error}");
+}
+
+#[test]
+fn a_reduction_past_its_fuel_is_an_error_of_its_component() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let identity = ComponentIdentity::of::<Dot>(&library).expect("accumulator_dot");
+    let (left, right) = (integers(&[3, -1, 4]), integers(&[2, 7, -1]));
+    let mut staged = Staged::new(&mut library, always(Stage::Reduce), Fuel::steps(10));
+    let error = staged.apply::<Dot>((&left, &right)).expect_err("too little fuel");
+    assert!(
+        matches!(&error, StagedError::Reduction { component, .. } if *component == identity),
+        "{error}"
+    );
+    assert!(error.to_string().contains("accumulator_dot"), "{error}");
+}
+
+#[test]
+fn a_normal_form_of_another_type_is_an_error_of_its_component() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let (x, y) = (Integer::from(5), Integer::from(3));
+    let mut staged = Staged::new(&mut library, always(Stage::Reduce), Fuel::steps(10_000));
+    let error = staged.apply::<AddAsList>((&x, &y)).expect_err("not a list");
+    assert!(
+        matches!(&error, StagedError::Decode { component, .. } if component.name == "integer_add")
+    );
+}
+
+/// What a journal keeps of an application: the component, the stage,
+/// the depth, whether it was reduced, and the names of the inputs held.
+type Entry = (&'static str, Stage, usize, bool, Vec<String>);
+
+/// A journal of every application.
+#[derive(Default)]
+struct Journal {
+    entered: Vec<(&'static str, usize, Vec<String>)>,
+    finished: Vec<Entry>,
+}
+
+/// The names of the held and kept inputs, and a mark for every value.
+#[derive(Default)]
+struct Names(Vec<String>);
+
+impl ArgumentVisitor for Names {
+    fn value<M: Encoding>(&mut self, _: &M::Value) {
+        self.0.push("value".to_owned());
+    }
+
+    fn held<M: Encoding>(&mut self, held: &Held<M::Value>) {
+        self.0.push(held.name().to_string());
+    }
+
+    fn kept<M: Encoding>(&mut self, kept: &Kept<M::Value>) {
+        self.0.push(format!("{} ({})", kept.name(), kept.len()));
+    }
+}
+
+impl Observer for Journal {
+    fn entered<C: Component>(&mut self, application: &Application, arguments: &Passed<'_, C>) {
+        let mut names = Names::default();
+        C::Arguments::visit(arguments, &mut names);
+        self.entered.push((application.component.name, application.depth, names.0));
+    }
+
+    fn finished<C: Component>(&mut self, application: &Application, _: &Output<C>) {
+        let name = application.component.name;
+        let held = self.entered.iter().rev().find(|entered| entered.0 == name);
+        let names = held.map(|entered| entered.2.clone()).unwrap_or_default();
+        let reduced = application.reduction.is_some();
+        self.finished.push((name, application.stage, application.depth, reduced, names));
+    }
+}
+
+#[test]
+fn a_journal_has_an_entry_an_application_at_its_depth_with_its_inputs_by_name() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let multiplier = |m: u64, s: u64| Multiplier { multiplier: Natural::from(m), shift: s };
+    let rows = vec![integers(&[1, 2, -3]), integers(&[0, 4, 5])];
+    let matrix = WeightMatrix::new(rows, vec![multiplier(3, 1), multiplier(1, 0)]).unwrap();
+    let matrix = Held::new(HeldName::new("layer 0 query"), matrix);
+    let x = integers(&[5, -6, 7]);
+    let policy = |component: &ComponentIdentity| match component.name {
+        "model_llama_apply" | "accumulator_dot" => Stage::Descend,
+        "model_llama_rescale" => Stage::Reduce,
+        _ => Stage::Native,
+    };
+    let mut staged =
+        Staged::with_observer(&mut library, policy, Journal::default(), Fuel::steps(100_000));
+    let product = staged.apply::<Apply>((&matrix, &x)).expect("a product");
+    assert_eq!(product, native::<Apply>((&matrix, &x)));
+    let journal = staged.into_observer();
+    let names: Vec<(&str, usize)> =
+        journal.finished.iter().map(|(name, _, depth, _, _)| (*name, *depth)).collect();
+    let entry = [("integer_multiply", 2), ("integer_add", 2)];
+    let mut expected = Vec::new();
+    for _ in 0..2 {
+        for _ in 0..3 {
+            expected.extend(entry);
+        }
+        expected.extend([("accumulator_dot", 1), ("model_llama_rescale", 1)]);
+    }
+    expected.push(("model_llama_apply", 0));
+    assert_eq!(names, expected, "children finish before their parents");
+    for (name, stage, _, reduced, _) in &journal.finished {
+        assert_eq!(*reduced, *stage == Stage::Reduce, "{name} reduced only when asked to");
+    }
+    let (_, _, _, _, inputs) = journal.finished.last().expect("the product");
+    assert_eq!(inputs, &["layer 0 query".to_owned(), "value".to_owned()]);
+}
+
+#[test]
+fn equal_terms_in_two_stores_have_equal_digests_and_others_differ() {
+    let first = StandardLibrary::new().library;
+    let second = StandardLibrary::new().library;
+    let dot = ComponentIdentity::of::<Dot>(&first).expect("accumulator_dot");
+    assert_eq!(Some(dot), ComponentIdentity::of::<Dot>(&second));
+    let others = [
+        ComponentIdentity::of::<Add>(&first),
+        ComponentIdentity::of::<Multiply>(&first),
+        ComponentIdentity::of::<Rescale>(&first),
+        ComponentIdentity::of::<Apply>(&first),
+    ];
+    for other in others {
+        let other = other.expect("a definition");
+        assert_ne!(other.digest, dot.digest, "{other} against {dot}");
+    }
+    let mut store = TermStore::new();
+    let zero = store.var(Index::ZERO);
+    let one = store.var(Index::new(1));
+    let identity = store.abs(zero);
+    let constant = store.abs_many(2, one);
+    let first_of_two = store.abs_many(2, zero);
+    let digests = [identity, constant, first_of_two].map(|term| term_digest(&store, term));
+    assert_ne!(digests[0], digests[1]);
+    assert_ne!(digests[1], digests[2]);
+    assert_eq!(digests[0].to_string().len(), 32);
+}
+
+#[test]
+fn a_digest_walks_a_term_a_million_nodes_deep() {
+    // The body of the Church numeral for a million, one application a
+    // level.
+    let mut store = TermStore::new();
+    let (successor, zero) = (store.var(Index::new(1)), store.var(Index::ZERO));
+    let mut body = zero;
+    for _ in 0..1_000_000 {
+        body = store.app(successor, body);
+    }
+    let numeral = store.abs_many(2, body);
+    let one = store.app(successor, zero);
+    let shorter = store.abs_many(2, one);
+    let digest: TermDigest = term_digest(&store, numeral);
+    assert_ne!(digest, term_digest(&store, shorter));
+    assert_eq!(digest, term_digest(&store, numeral));
+}
+
+#[test]
+fn every_stage_is_known_by_its_name() {
+    for stage in Stage::ALL {
+        assert_eq!(stage.name().parse::<Stage>(), Ok(stage));
+    }
+    assert!("halfway".parse::<Stage>().is_err());
+}
+
+#[test]
+fn a_held_matrix_is_encoded_as_its_value() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let multiplier = Multiplier { multiplier: Natural::one(), shift: 0 };
+    let matrix = WeightMatrix::new(vec![integers(&[1, -1])], vec![multiplier]).unwrap();
+    let held = Held::new(HeldName::new("m"), matrix.clone());
+    let x = integers(&[2, 3]);
+    let store = library.store_mut();
+    let terms = <<Apply as Component>::Arguments as Arguments>::encode(&(&held, &x), store);
+    assert_eq!(terms[0], RescaledRows::encode(&matrix, store).term());
+    assert_eq!(terms.len(), 2);
+}
