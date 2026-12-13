@@ -2,10 +2,10 @@
 //! `LlamaForCausalLM`, every field accounted for.
 
 use super::config_error::ConfigError;
-use super::field_error::FieldError;
-use super::fields::{self, Fields};
-use crate::json::{self, Kind, ParseOptions, Value};
-use crate::model::{Constants, Shape, Sizes, TokenId};
+use super::config_fields;
+use super::fields::Fields;
+use crate::json::{self, ParseOptions};
+use crate::model::{Constants, Shape, TokenId};
 
 /// The architecture the reader is built for.
 pub const ARCHITECTURE: &str = "LlamaForCausalLM";
@@ -45,18 +45,6 @@ const FIXED: [(&str, &str, &str); 4] = [
     ("model_type", r#""llama""#, "\"llama\""),
 ];
 
-/// The fields read only to be passed over.
-const PASSED_OVER: [&str; 8] = [
-    "initializer_range",
-    "torch_dtype",
-    "transformers_version",
-    "use_cache",
-    "attention_dropout",
-    "pad_token_id",
-    "is_llama_config",
-    "_name_or_path",
-];
-
 /// Reads `text` as a `config.json` with the default limits of JSON.
 ///
 /// # Errors
@@ -78,101 +66,17 @@ pub fn read_config(text: &[u8]) -> Result<LlamaConfig, ConfigError> {
 pub fn read_config_with(text: &[u8], options: ParseOptions) -> Result<LlamaConfig, ConfigError> {
     let value = json::parse_with(text, options)?;
     let mut fields = Fields::new("", &value)?;
-    architecture(&mut fields)?;
-    for (key, expected, words) in FIXED {
-        let expected = json::parse(expected.as_bytes()).expect("a constant of JSON");
-        if let Some(value) = fields.optional(key)
-            && *value != expected
-        {
-            return Err(fields::unsupported(&fields.path(key), value, words).into());
-        }
-    }
-    for key in ["attention_bias", "mlp_bias", "rope_interleaved"] {
-        if fields.boolean_or(key, false)? {
-            let value = fields.optional(key).expect("just read");
-            return Err(fields::unsupported(&fields.path(key), value, "false").into());
-        }
-    }
-    let heads = fields.count("num_attention_heads")?;
-    let sizes = Sizes {
-        width: fields.count("hidden_size")?,
-        hidden: fields.count("intermediate_size")?,
-        layers: fields.count("num_hidden_layers")?,
-        heads,
-        key_value_heads: match fields.optional("num_key_value_heads") {
-            Some(value) => fields::count(&fields.path("num_key_value_heads"), value)?,
-            None => heads,
-        },
-        vocabulary: fields.count("vocab_size")?,
-        context: fields.count("max_position_embeddings")?,
-    };
-    let shape = Shape::new(sizes)?;
-    if let Some(value) = fields.present("head_dim") {
-        let path = fields.path("head_dim");
-        if fields::count(&path, value)? != shape.head_width() {
-            return Err(fields::unsupported(&path, value, "the width over the heads").into());
-        }
-    }
-    let norm_epsilon = fields.float("rms_norm_eps")?;
-    let rotary_base = match fields.optional("rope_theta") {
-        Some(value) => fields::float(&fields.path("rope_theta"), value)?,
-        None => Constants::LLAMA.rotary_base,
-    };
+    config_fields::architecture(&mut fields, ARCHITECTURE, "[\"LlamaForCausalLM\"]")?;
+    config_fields::fixed(&mut fields, &FIXED)?;
+    config_fields::unset(&mut fields, &["attention_bias", "mlp_bias", "rope_interleaved"])?;
+    let shape = config_fields::shape(&mut fields)?;
+    let constants = config_fields::constants(&mut fields, Some(Constants::LLAMA.rotary_base))?;
     let tied_embeddings = fields.boolean_or("tie_word_embeddings", false)?;
-    let beginning = match fields.present("bos_token_id") {
-        Some(value) => Some(token(&fields.path("bos_token_id"), value, &shape)?),
-        None => None,
-    };
-    let ends = match fields.present("eos_token_id") {
-        Some(value) => tokens(&fields.path("eos_token_id"), value, &shape)?,
-        None => Vec::new(),
-    };
-    for key in PASSED_OVER {
+    let (beginning, ends) = config_fields::special_tokens(&mut fields, &shape)?;
+    for key in config_fields::PASSED_OVER {
         fields.ignore(key);
     }
+    fields.ignore("is_llama_config");
     fields.finish()?;
-    Ok(LlamaConfig {
-        shape,
-        constants: Constants { norm_epsilon, rotary_base },
-        tied_embeddings,
-        beginning,
-        ends,
-    })
-}
-
-/// Checks that `architectures` names the one architecture the reader is
-/// built for.
-fn architecture(fields: &mut Fields<'_>) -> Result<(), FieldError> {
-    let value = fields.required("architectures")?;
-    let path = fields.path("architectures");
-    let names = value.as_array().ok_or_else(|| fields::wrong_kind(&path, value, Kind::Array))?;
-    match names {
-        [name] if name.as_str() == Some(ARCHITECTURE) => Ok(()),
-        _ => Err(fields::unsupported(&path, value, "[\"LlamaForCausalLM\"]")),
-    }
-}
-
-/// The token `value` at `path` names, which must be in the vocabulary.
-fn token(path: &str, value: &Value, shape: &Shape) -> Result<TokenId, FieldError> {
-    let number = fields::count(path, value)?;
-    match u32::try_from(number) {
-        Ok(number) if number_in_vocabulary(number, shape) => Ok(TokenId::new(number)),
-        _ => Err(fields::out_of_range(path, value, "a token of the vocabulary")),
-    }
-}
-
-/// The tokens `value` at `path` names: one number or a list of them.
-fn tokens(path: &str, value: &Value, shape: &Shape) -> Result<Vec<TokenId>, FieldError> {
-    match value.as_array() {
-        Some(values) => values
-            .iter()
-            .enumerate()
-            .map(|(index, value)| token(&format!("{path}[{index}]"), value, shape))
-            .collect(),
-        None => Ok(vec![token(path, value, shape)?]),
-    }
-}
-
-fn number_in_vocabulary(number: u32, shape: &Shape) -> bool {
-    (number as usize) < shape.vocabulary()
+    Ok(LlamaConfig { shape, constants, tied_embeddings, beginning, ends })
 }

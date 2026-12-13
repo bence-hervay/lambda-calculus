@@ -24,6 +24,7 @@ mod byte_level;
 mod checkpoint;
 mod config;
 mod config_error;
+mod config_fields;
 mod conversion;
 mod conversion_error;
 mod field_error;
