@@ -4,14 +4,16 @@
 //! |----------|--------------------------------------|--------------|
 //! | [`pbm`]  | portable bitmap, raw and plain       | a bitmap     |
 //! | [`bmp`]  | Windows bitmap, one bit per pixel    | a bitmap     |
-//! | [`png`]  | PNG, one bit per pixel               | a bitmap     |
+//! | [`pgm`]  | portable greymap, raw and plain      | a greymap    |
+//! | [`png`]  | PNG, one bit or eight bits per pixel | a bitmap or a greymap |
 //! | [`svg`]  | scalable vector graphics             | the segments |
 //! | [`text`] | block characters and ASCII art       | a bitmap     |
 //!
 //! Every function writes to any [`std::io::Write`]. Each comes as a pair:
 //! `write(picture, writer)` uses the defaults, white lines on black at the
 //! original size, and `write_with(picture, options, writer)` takes
-//! [`ExportOptions`].
+//! [`ExportOptions`]. A greymap is already the size it is shown at, so
+//! its writers take a [`Polarity`] alone.
 //!
 //! # A format chosen while the program runs
 //!
@@ -47,8 +49,10 @@ pub mod bmp;
 mod encoding;
 mod error;
 mod format;
+mod grey_rows;
 mod options;
 pub mod pbm;
+pub mod pgm;
 pub mod png;
 mod polarity;
 mod rows;

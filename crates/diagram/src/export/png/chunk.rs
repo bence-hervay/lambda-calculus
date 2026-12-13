@@ -74,26 +74,45 @@ pub(super) fn check(letters_and_data: &[u8]) -> [u8; CHECK_BYTES] {
     check.sum().to_be_bytes()
 }
 
-/// The header chunk of a picture of `width` by `height` pixels with one
-/// bit per pixel:
+/// How many bits a pixel of a greyscale image takes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum BitDepth {
+    /// One bit: a pixel is black or white, eight to a byte.
+    One,
+    /// Eight bits: a pixel is one of 256 greys, a byte each.
+    Eight,
+}
+
+impl BitDepth {
+    /// The number of bits.
+    pub(super) const fn bits(self) -> u8 {
+        match self {
+            Self::One => 1,
+            Self::Eight => 8,
+        }
+    }
+}
+
+/// The header chunk of a greyscale picture of `width` by `height` pixels
+/// of `depth`:
 ///
 /// ```text
 /// bytes  field
 ///     4  width in pixels
 ///     4  height in pixels
-///     1  bit depth: 1
+///     1  bit depth: 1 or 8
 ///     1  colour type: 0, greyscale
 ///     1  compression method: 0, zlib
 ///     1  filter method: 0, a filter type before every scanline
 ///     1  interlace method: 0, none
 /// ```
-pub(super) fn header(width: u32, height: u32) -> [u8; HEADER_BYTES] {
+pub(super) fn header(width: u32, height: u32, depth: BitDepth) -> [u8; HEADER_BYTES] {
     let data_bytes = u32::try_from(HEADER_DATA_BYTES).expect("thirteen");
     let mut chunk = [0; HEADER_BYTES];
     chunk[..8].copy_from_slice(&prefix(ChunkKind::Header, data_bytes));
     chunk[8..12].copy_from_slice(&width.to_be_bytes());
     chunk[12..16].copy_from_slice(&height.to_be_bytes());
-    chunk[16..21].copy_from_slice(&[1, 0, 0, 0, 0]);
+    chunk[16..21].copy_from_slice(&[depth.bits(), 0, 0, 0, 0]);
     let check = check(&chunk[4..21]);
     chunk[21..].copy_from_slice(&check);
     chunk
@@ -142,7 +161,7 @@ mod tests {
 
     #[test]
     fn a_header_says_the_size_and_one_bit_greyscale_without_interlacing() {
-        let chunk = header(0x0102_0304, 0x7FFF_FFFF);
+        let chunk = header(0x0102_0304, 0x7FFF_FFFF, BitDepth::One);
         assert_eq!(chunk[..8], [0, 0, 0, 13, b'I', b'H', b'D', b'R']);
         assert_eq!(chunk[8..12], [1, 2, 3, 4], "the width, most significant byte first");
         assert_eq!(chunk[12..16], [0x7F, 0xFF, 0xFF, 0xFF], "the height");
@@ -158,6 +177,15 @@ mod tests {
             0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0x37, 0x6E,
             0xF9, 0x24,
         ];
-        assert_eq!(header(1, 1), expected);
+        assert_eq!(header(1, 1, BitDepth::One), expected);
+    }
+
+    #[test]
+    fn a_header_of_greys_says_eight_bits_and_nothing_else_changes() {
+        let one = header(640, 480, BitDepth::One);
+        let eight = header(640, 480, BitDepth::Eight);
+        assert_eq!(eight[16..21], [8, 0, 0, 0, 0]);
+        assert_eq!(eight[..16], one[..16]);
+        assert_eq!(eight[21..], crc_32(&eight[4..21]).to_be_bytes());
     }
 }

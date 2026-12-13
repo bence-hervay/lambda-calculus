@@ -1,4 +1,10 @@
-//! PNG images with one bit per pixel.
+//! PNG images with one bit per pixel, and with eight.
+//!
+//! A [`Bitmap`] is written with one bit per pixel by [`write()`] and
+//! [`write_with`]; a [`Greymap`] with eight, one of 256 greys, by
+//! [`write_greymap`] and [`write_greymap_with`]. What follows says how a
+//! bitmap is written; a greymap is written the same way, a byte to a pixel
+//! where a bitmap packs eight, and every byte says how white its pixel is.
 //!
 //! The image is greyscale with a bit depth of one, the smallest form PNG
 //! has: a scanline packs eight pixels into a byte exactly as a
@@ -59,15 +65,19 @@ mod testing;
 use std::io::Write;
 use std::num::NonZeroUsize;
 
+use self::chunk::BitDepth;
 pub use self::compression::Compression;
 use self::filter::UpFilter;
 use self::stream::ImageWriter;
 use super::error::ExportError;
 use super::format::RasterFormat;
+use super::grey_rows;
 use super::options::ExportOptions;
-use super::polarity::Shade;
+use super::polarity::{Polarity, Shade};
 use super::rows::{Bits, RowAlignment, RowFormat, RowOrder, Rows};
 use crate::bitmap::Bitmap;
+use crate::geometry::Scale;
+use crate::greymap::Greymap;
 
 /// Writes `bitmap` as a PNG image: white lines on black, at the original
 /// size, as [small](Compression::Small) as it gets.
@@ -109,8 +119,52 @@ pub fn write_with(
     let height = u32::try_from(scaled.height).expect(fits);
     let row_bytes = NonZeroUsize::new(rows.row_bytes()).expect("the picture has pixels");
     let mut filter = UpFilter::new(row_bytes)?;
-    let mut image = ImageWriter::new(writer, width, height, compression);
+    let mut image = ImageWriter::new(writer, width, height, BitDepth::One, compression);
     rows.for_each_block(|block| filter.filter(block, |scanlines| image.compress(scanlines)))?;
+    filter.finish(|scanlines| image.compress(scanlines))?;
+    image.finish()?;
+    Ok(())
+}
+
+/// Writes `greymap` as an eight-bit greyscale PNG image: white lines on
+/// black, as [small](Compression::Small) as it gets.
+///
+/// # Errors
+///
+/// Fails, before writing anything, if the greymap has no pixels or is
+/// larger than a PNG image can be. Fails if `writer` does.
+pub fn write_greymap(greymap: &Greymap, writer: impl Write) -> Result<(), ExportError> {
+    write_greymap_with(greymap, Polarity::default(), Compression::default(), writer)
+}
+
+/// Writes `greymap` as an eight-bit greyscale PNG image, with the lines in
+/// the colour `polarity` says, compressed as `compression` says.
+///
+/// Every pixel is one byte of a scanline, how white it is, so with white
+/// lines the bytes of the greymap are the rows as they stand. The file is
+/// written as a one-bit image is, with the Up filter and in blocks.
+///
+/// # Errors
+///
+/// Fails, before writing anything, if the greymap has no pixels or is
+/// larger than a PNG image can be, or if there is no memory for the rows
+/// being worked on. Fails if `writer` does, with its error, and writes
+/// nothing more once it has.
+pub fn write_greymap_with(
+    greymap: &Greymap,
+    polarity: Polarity,
+    compression: Compression,
+    writer: impl Write,
+) -> Result<(), ExportError> {
+    let size = greymap.dimensions();
+    RasterFormat::Png.check(size, Scale::ONE)?;
+    let row_bytes = NonZeroUsize::new(size.width.get() as usize).expect("the picture has pixels");
+    let mut filter = UpFilter::new(row_bytes)?;
+    let mut image =
+        ImageWriter::new(writer, size.width.get(), size.height.get(), BitDepth::Eight, compression);
+    grey_rows::for_each_block(greymap, polarity, |rows| {
+        filter.filter(rows, |scanlines| image.compress(scanlines))
+    })?;
     filter.finish(|scanlines| image.compress(scanlines))?;
     image.finish()?;
     Ok(())
@@ -450,6 +504,128 @@ mod tests {
                     prop_assert_eq!(streamed, whole);
                 }
             }
+        }
+    }
+
+    /// A greymap of noise: every level, the same one every time.
+    fn grey_noise(width: u32, height: u32) -> Greymap {
+        let mut greymap = Greymap::new(dimensions(width, height), PixelLimit::DEFAULT).unwrap();
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        for row in 0..height {
+            for column in 0..width {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                greymap.set(Column::new(column), Row::new(row), crate::Grey::new(state as u8));
+            }
+        }
+        greymap
+    }
+
+    fn grey_file(greymap: &Greymap, polarity: Polarity, compression: Compression) -> Vec<u8> {
+        let mut file = Vec::new();
+        write_greymap_with(greymap, polarity, compression, &mut file).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_greymap_is_an_eight_bit_greyscale_image_of_its_bytes() {
+        let greymap = grey_noise(5, 3);
+        let mut file = Vec::new();
+        write_greymap(&greymap, &mut file).unwrap();
+        assert_eq!(file, grey_file(&greymap, Polarity::LightOnDark, Compression::Small));
+        assert_eq!(kinds(&file), ["IHDR", "IDAT", "IEND"]);
+        assert_eq!(chunks(&file)[0].data, [0, 0, 0, 5, 0, 0, 0, 3, 8, 0, 0, 0, 0]);
+        let decoded = decode(&file);
+        assert_eq!((decoded.width, decoded.height), (5, 3));
+        assert_eq!((decoded.color, decoded.depth), (ColorType::Grayscale, BitDepth::Eight));
+        assert!(!decoded.interlaced);
+        assert_eq!(decoded.rows, greymap.as_bytes());
+        let dark = decode(&grey_file(&greymap, Polarity::DarkOnLight, Compression::Fast));
+        let flipped: Vec<u8> = greymap.as_bytes().iter().map(|&level| 255 - level).collect();
+        assert_eq!(dark.rows, flipped);
+    }
+
+    #[test]
+    fn the_scanlines_of_a_greymap_are_its_rows_less_the_rows_above() {
+        let greymap = grey_noise(4, 2);
+        let bytes = greymap.as_bytes();
+        let file = grey_file(&greymap, Polarity::LightOnDark, Compression::Fast);
+        let mut expected = vec![2];
+        expected.extend_from_slice(&bytes[..4]);
+        expected.push(2);
+        expected.extend((0..4).map(|column| bytes[4 + column].wrapping_sub(bytes[column])));
+        assert_eq!(scanlines(&file), expected);
+    }
+
+    #[test]
+    fn a_greymap_without_pixels_is_refused_before_anything_is_written() {
+        for size in [dimensions(0, 0), dimensions(0, 4), dimensions(4, 0)] {
+            let greymap = Greymap::new(size, PixelLimit::DEFAULT).unwrap();
+            let mut file = Vec::new();
+            let error = write_greymap(&greymap, &mut file).unwrap_err();
+            assert!(matches!(
+                error,
+                ExportError::EmptyImage { format: RasterFormat::Png, dimensions } if dimensions == size
+            ));
+            assert!(file.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_greymap_larger_than_a_block_is_written_in_pieces_and_reads_back() {
+        // 300 × 400 bytes of noise is more than a block of rows, of
+        // scanlines and of the file.
+        let greymap = grey_noise(300, 400);
+        for polarity in Polarity::ALL {
+            let file = grey_file(&greymap, polarity, Compression::Fast);
+            assert!(chunks(&file).len() > 3, "more than one chunk of image data");
+            let decoded = decode(&file);
+            let expected: Vec<u8> = greymap
+                .as_bytes()
+                .iter()
+                .map(|&level| if polarity == Polarity::DarkOnLight { 255 - level } else { level })
+                .collect();
+            assert_eq!(decoded.rows, expected);
+        }
+    }
+
+    #[test]
+    fn a_failing_writer_fails_a_greymap_with_its_error() {
+        let greymap = grey_noise(300, 400);
+        for budget in [0, 8, 33, 70_000] {
+            let error = write_greymap_with(
+                &greymap,
+                Polarity::DarkOnLight,
+                Compression::Fast,
+                FailingWriter::after(budget),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(error, ExportError::Io(error) if error.kind() == io::ErrorKind::StorageFull)
+            );
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn every_greymap_reads_back_as_it_was(
+            width in 1_u32..120,
+            height in 1_u32..60,
+            dark in any::<bool>(),
+            fast in any::<bool>(),
+        ) {
+            let greymap = grey_noise(width, height);
+            let polarity = if dark { Polarity::DarkOnLight } else { Polarity::LightOnDark };
+            let compression = if fast { Compression::Fast } else { Compression::Small };
+            let decoded = decode(&grey_file(&greymap, polarity, compression));
+            let expected: Vec<u8> = greymap
+                .as_bytes()
+                .iter()
+                .map(|&level| if dark { 255 - level } else { level })
+                .collect();
+            prop_assert_eq!((decoded.width, decoded.height), (width, height));
+            prop_assert_eq!(decoded.rows, expected);
         }
     }
 }

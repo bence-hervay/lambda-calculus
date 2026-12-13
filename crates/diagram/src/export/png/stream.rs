@@ -19,7 +19,7 @@ use std::io::{self, Write};
 use flate2::{Compress, FlushCompress, Status};
 
 use super::chunk::{
-    self, CHECK_BYTES, ChunkKind, END_BYTES, HEADER_BYTES, PREFIX_BYTES, SIGNATURE,
+    self, BitDepth, CHECK_BYTES, ChunkKind, END_BYTES, HEADER_BYTES, PREFIX_BYTES, SIGNATURE,
 };
 use super::compression::Compression;
 use crate::export::rows::BLOCK_BYTES;
@@ -43,10 +43,16 @@ pub(super) struct ImageWriter<W: Write> {
 }
 
 impl<W: Write> ImageWriter<W> {
-    /// The file of a picture of `width` by `height` pixels, to be written
-    /// to `writer`. Nothing is written yet.
-    pub(super) fn new(writer: W, width: u32, height: u32, compression: Compression) -> Self {
-        Self::with_block_bytes(writer, width, height, compression, BLOCK_BYTES)
+    /// The file of a picture of `width` by `height` pixels of `depth`, to
+    /// be written to `writer`. Nothing is written yet.
+    pub(super) fn new(
+        writer: W,
+        width: u32,
+        height: u32,
+        depth: BitDepth,
+        compression: Compression,
+    ) -> Self {
+        Self::with_block_bytes(writer, width, height, depth, compression, BLOCK_BYTES)
     }
 
     /// The same, written in pieces of `block_bytes`.
@@ -54,6 +60,7 @@ impl<W: Write> ImageWriter<W> {
         writer: W,
         width: u32,
         height: u32,
+        depth: BitDepth,
         compression: Compression,
         block_bytes: usize,
     ) -> Self {
@@ -68,7 +75,7 @@ impl<W: Write> ImageWriter<W> {
             chunk_start: 0,
         };
         image.put(&SIGNATURE);
-        image.put(&chunk::header(width, height));
+        image.put(&chunk::header(width, height, depth));
         image.open_chunk();
         image
     }
@@ -247,8 +254,14 @@ mod tests {
         mut pieces: Pieces,
     ) -> (io::Result<()>, Pieces) {
         let result = (|| {
-            let mut image =
-                ImageWriter::with_block_bytes(&mut pieces, 72, height, compression, block_bytes);
+            let mut image = ImageWriter::with_block_bytes(
+                &mut pieces,
+                72,
+                height,
+                BitDepth::One,
+                compression,
+                block_bytes,
+            );
             for scanlines in fed {
                 image.compress(scanlines)?;
             }
@@ -318,17 +331,30 @@ mod tests {
     #[test]
     fn a_block_too_small_for_the_header_and_a_byte_of_data_is_refused() {
         let smallest = Pieces::default();
-        let _ = ImageWriter::with_block_bytes(smallest, 1, 1, Compression::Fast, 46);
+        let _ = ImageWriter::with_block_bytes(smallest, 1, 1, BitDepth::One, Compression::Fast, 46);
         let too_small = std::panic::catch_unwind(|| {
-            let _ = ImageWriter::with_block_bytes(Vec::new(), 1, 1, Compression::Fast, 45);
+            let _ = ImageWriter::with_block_bytes(
+                Vec::new(),
+                1,
+                1,
+                BitDepth::One,
+                Compression::Fast,
+                45,
+            );
         });
         assert!(too_small.is_err());
     }
 
     #[test]
     fn a_chunk_that_received_no_data_is_taken_back() {
-        let mut image =
-            ImageWriter::with_block_bytes(Pieces::default(), 72, 1, Compression::Fast, 64);
+        let mut image = ImageWriter::with_block_bytes(
+            Pieces::default(),
+            72,
+            1,
+            BitDepth::One,
+            Compression::Fast,
+            64,
+        );
         let before = SIGNATURE.len() + HEADER_BYTES;
         assert_eq!((image.chunk_start, image.filled), (before, before + PREFIX_BYTES));
         image.close_chunk();
@@ -348,8 +374,14 @@ mod tests {
     fn a_compressor_that_does_nothing_is_an_error_and_not_an_endless_loop() {
         // Nothing to take and no end to work towards: the compressor has
         // no reason to do anything, and says so.
-        let mut image =
-            ImageWriter::with_block_bytes(Pieces::default(), 72, 1, Compression::Fast, 64);
+        let mut image = ImageWriter::with_block_bytes(
+            Pieces::default(),
+            72,
+            1,
+            BitDepth::One,
+            Compression::Fast,
+            64,
+        );
         let error = image.deflate(&[], FlushCompress::None).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Other);
         assert_eq!(error.to_string(), "the compressor neither took scanlines nor gave bytes");
