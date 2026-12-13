@@ -7,10 +7,10 @@ use crate::components::integer::accumulator::ProductForm;
 
 /// The beta-steps `integer_matrix_apply_formed m v` takes beyond the
 /// form's whole product of the rows and `v`: taking the matrix apart,
-/// choosing the form by its tag, and making the pair that
-/// `accumulator_apply` takes.
+/// choosing the form by its tag, a step for each form the tag is handed,
+/// and making the pair that `accumulator_apply` takes.
 #[cfg(test)]
-pub(super) const DISPATCH: u64 = 14;
+pub(super) const DISPATCH: u64 = 9 + ProductForm::ALL.len() as u64;
 
 /// The definitions of the matrix group: its file, then the product of a
 /// matrix held in a form, generated.

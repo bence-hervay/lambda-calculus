@@ -88,6 +88,7 @@ mod decimal;
 mod error;
 pub(crate) mod float;
 pub(crate) mod list;
+pub(crate) mod lookup;
 pub(crate) mod optional;
 pub(crate) mod pair;
 pub mod scott;

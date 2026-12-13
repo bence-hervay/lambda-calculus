@@ -243,6 +243,7 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `accumulator_tabled_rows m v (64k rows of 4, 64 magnitudes a column)` | ones(k) | 1 to 8 | 55113k + 84233 | 120163k + 176819 | 6729k + 20853 | 0 |
 | `accumulator_digit_rows m v (64k rows of 4, twelve-bit weights)` | ones(k) | 1 to 8 | 94959k + 33858 | 205138k + 70996 | 13508k + 8397 | - |
 | `accumulator_multiplier_rows m v (64k rows of 4, twelve-bit weights)` | ones(k) | 1 to 8 | 88694k + 3472 | 194746k + 7391 | 11881k + 782 | - |
+| `accumulator_lookup_rows m v (64k rows of 4, twelve-bit weights)` | ones(k) | 1 to 8 | 73231k + 32523 | 160548k + 68040 | 9338k + 8077 | 0 |
 | `map (accumulator_digit_rows m) (k vectors, m of 64 rows of 4)` | ones(k) | 1 to 12 | 103066k + 25763 | 222875k + 53292 | 17046k + 4862 | - |
 | `accumulator_digit_rows m v (16 rows of 4, activations of 2k bits)` | ones(k) | 8 to 32 | 3544k + 23359 | 7574k + 49616 | 792k + 4022 | 0 |
 | `accumulator_digit_rows m v (16 rows of 4, activations of 2k bits)` | alternating(k) | 8 to 32 | 3594k + 22078 | 7674k + 46949 | 780k + 3871 | 0 |

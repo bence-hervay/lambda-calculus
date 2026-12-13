@@ -310,18 +310,20 @@ component_group! {
 
 /// Matrices in every form with vectors as long as their rows: no row, a
 /// single weight, rows of zeros and of one weight, rows of weights past
-/// sixteen bits, and more rows than the plain form is chosen for.
+/// sixteen bits in the forms that hold them, rows of the widest weights of
+/// the lookup form, and more rows than the plain form is chosen for.
 fn formed_matrices_and_vectors(
     library: &mut Library,
 ) -> Supply<(Specified<TaggedRows>, Specified<List<Signed>>)> {
     let tall: Vec<Vec<i64>> =
         (0..9).map(|row| vec![row * 457 - 2_047, 0, 2_047 - row * 300]).collect();
     let tall: Vec<&[i64]> = tall.iter().map(Vec::as_slice).collect();
-    let cases: [(Entries<'_>, Entries<'_>); 5] = [
+    let cases: [(Entries<'_>, Entries<'_>); 6] = [
         (&[], &[&[2, 1]]),
         (&[&[3]], &[&[-7], &[0]]),
         (&[&[1, 2, -3], &[0, 0, 0], &[0, -4, 0]], &[&[5, -6, 7], &[1, 1, 1]]),
         (&[&[40_000, -70_000], &[-1, 1]], &[&[3, -2]]),
+        (&[&[4_095, -4_095, 2_080], &[-4_064, 64, -2_081]], &[&[1_023, -1_024, 5]]),
         (&tall, &[&[13, -11, 1_023], &[-1_024, 0, 7]]),
     ];
     let store = library.store_mut();
@@ -329,7 +331,9 @@ fn formed_matrices_and_vectors(
     for form in ProductForm::ALL {
         for (rows, vectors) in cases {
             let rows = rows.iter().map(|row| integers(row)).collect();
-            let matrix = Specified::value(FormedMatrix { form, rows }, store);
+            // A form holds weights up to its maximum only.
+            let Ok(matrix) = FormedMatrix::new(form, rows) else { continue };
+            let matrix = Specified::value(matrix, store);
             for vector in vectors {
                 supplied.push((matrix.clone(), Specified::value(integers(vector), store)));
             }

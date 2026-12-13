@@ -428,6 +428,7 @@ pub fn definitions() -> String {
     text.push_str(ROWS);
     text.push_str(PRODUCTS);
     super::digits::digit_rows(&mut text);
+    text.push_str(super::lookup::LOOKUP_ROWS);
     text.push_str(APPLY);
     text
 }

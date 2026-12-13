@@ -13,6 +13,9 @@
 //! | [`Accumulator`] | [`Integer`]                            | base-four digits, two's complement          |
 //! | [`Prepared`]    | [`Integer`]                            | functions that add it and take it away      |
 //! | [`PreparedVector`], [`TabledVector`], [`DigitVector`], [`MultiplierVector`] | `Vec<Integer>` | a vector made ready for the rows of one form of product |
+//! | [`LookupRow<D, N>`] | `Vec<Integer>`                     | every weight as the paths of its `N` digits into its activation's table |
+//! | [`LookupVector<D>`] | `Vec<Integer>`                     | every activation with a table of its multiples below 4ᴰ |
+//! | [`FormedWeight`] | [`Integer`]                           | a weight in a form's own encoding            |
 //! | [`FormedRow`]   | `Vec<Integer>`                         | the weights in a form's own encoding         |
 //! | [`MadeRow`]     | `Vec<Integer>`                         | a form's row applied to a [`FormedRow`]      |
 //! | [`FormedRows`]  | [`FormedMatrix`]                       | the pair of a form's preparation and its rows |
@@ -156,6 +159,33 @@ pub struct DigitVector(());
 ///
 /// [`accumulator_multiplier_row`]: crate::components::integer::accumulator::Accumulators::multiplier_row
 pub struct MultiplierVector(());
+
+/// A row of integer weights written for lookups into tables of depth `D`:
+/// every weight as `N` signed digits of `2·D` bits, each the path of its
+/// magnitude into the table of its activation, `D` choices of four, with
+/// the field that adds the entry or takes it away. The row is
+/// `λs. s w1 … wn end`, a weight `λT a0 … a(N−1) k. k e0 … e(N−1)` whose
+/// `ei` is `T c1 … cD f ai`, or `ai` for a digit zero, and the end
+/// `λT a0 … a(N−1) k f. f a0 … a(N−1)`: it is written natively, and the
+/// row that reads it compiles nothing. The native value is the weights,
+/// each of magnitude at most 4^(D·N) − 1.
+///
+/// `D` and `N` are at least one, and `D · N` at most 31.
+pub struct LookupRow<const D: usize, const N: usize>(());
+
+/// A vector of integers prepared for lookups: every activation with a
+/// table of its multiples by the magnitudes below 4ᴰ, `D` choices of four
+/// deep, each entry built the first time a row asks for it. The native
+/// value is the vector.
+pub struct LookupVector<const D: usize>(());
+
+/// An integer weight in the own encoding of a form of product: what a row
+/// in that encoding is built over, written natively by
+/// [`ProductForm::encode_weight`]. For the forms that compile their rows,
+/// it is the [`Signed`] integer. The native value is the weight.
+///
+/// [`ProductForm::encode_weight`]: crate::ProductForm::encode_weight
+pub struct FormedWeight(());
 
 /// A row of integer weights in the own encoding of a form of product: what
 /// the form's row takes, written natively by
@@ -312,6 +342,33 @@ impl TermType for FormedRow {
 
     fn signature() -> Signature {
         Signature::named("FormedRow")
+    }
+}
+
+impl<const D: usize, const N: usize> TermType for LookupRow<D, N> {
+    type Value = Vec<Integer>;
+
+    fn signature() -> Signature {
+        Signature::data(
+            "LookupRow",
+            [SignatureArgument::Size(D as u64), SignatureArgument::Size(N as u64)],
+        )
+    }
+}
+
+impl<const D: usize> TermType for LookupVector<D> {
+    type Value = Vec<Integer>;
+
+    fn signature() -> Signature {
+        Signature::data("LookupVector", [SignatureArgument::Size(D as u64)])
+    }
+}
+
+impl TermType for FormedWeight {
+    type Value = Integer;
+
+    fn signature() -> Signature {
+        Signature::named("FormedWeight")
     }
 }
 

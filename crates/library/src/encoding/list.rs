@@ -55,6 +55,17 @@ pub(super) fn read_list<A: Encoding>(
     term: TermId,
     expected: fn() -> Signature,
 ) -> Result<Vec<A::Value>, DecodeError> {
+    read_list_with(store, term, expected, |head| A::decode(store, head))
+}
+
+/// The elements of the list `term`, each read by `read`. `expected` is the
+/// type to name where the term is not a list at all.
+pub(crate) fn read_list_with<T>(
+    store: &TermStore,
+    term: TermId,
+    expected: fn() -> Signature,
+    mut read: impl FnMut(TermId) -> Result<T, DecodeError>,
+) -> Result<Vec<T>, DecodeError> {
     let mut elements = Vec::new();
     let mut fields = Vec::new();
     let mut rest = term;
@@ -67,8 +78,8 @@ pub(super) fn read_list<A: Encoding>(
             (EMPTY, []) => return Ok(elements),
             (CELL, &[head, tail]) => {
                 let position = elements.len();
-                let element = A::decode(store, head)
-                    .map_err(|error| error.within(DecodeStep::Element(position)))?;
+                let element =
+                    read(head).map_err(|error| error.within(DecodeStep::Element(position)))?;
                 elements.push(element);
                 rest = tail;
             }

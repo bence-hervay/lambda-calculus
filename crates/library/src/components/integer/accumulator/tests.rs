@@ -3,6 +3,7 @@
 use proptest::prelude::*;
 
 use super::*;
+use crate::FormedWeight;
 use crate::StandardLibrary;
 use crate::catalogue::TermSize;
 use crate::encoding::Encoding;
@@ -173,8 +174,30 @@ fn product_case() -> impl Strategy<Value = (Vec<Vec<Integer>>, Vec<Integer>)> {
         .prop_flat_map(|(rows, columns, bits)| (matrix(rows, columns, bits), vector(columns)))
 }
 
+/// Rows, a weight size of at most twelve bits and a vector: what the rows
+/// of lookups hold, from ternary weights to the widest.
+fn lookup_case() -> impl Strategy<Value = (Vec<Vec<Integer>>, Vec<Integer>)> {
+    (
+        prop::sample::select(vec![1_usize, 3, 8, 12]),
+        prop::sample::select(vec![0_usize, 1, 4, 11]),
+        prop::sample::select(vec![1_u32, 2, 6, 7, 11, 12]),
+    )
+        .prop_flat_map(|(rows, columns, bits)| (matrix(rows, columns, bits), vector(columns)))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn lookup_rows_are_the_product_of_integers_for_every_weight_of_twelve_bits(
+        (m, v) in lookup_case(),
+    ) {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let rows = components.integer.accumulator.lookup_rows();
+        let store = library.store_mut();
+        let applied = rows.apply_to(m, store).apply_to(v, store);
+        agrees(&mut library, &applied)?;
+    }
 
     #[test]
     fn rows_are_the_product_of_integers_on_every_path((m, v) in product_case()) {
@@ -462,13 +485,13 @@ fn the_generated_text_is_as_large_as_it_was() {
 }
 
 /// How many definitions the generated text has, the internal ones included.
-const DEFINITIONS: usize = 201;
+const DEFINITIONS: usize = 208;
 /// How long the generated text is, in bytes.
-const TEXT_BYTES: usize = 66_143;
+const TEXT_BYTES: usize = 67_862;
 /// The size on the graph of every component, in the order of the listing.
-const GRAPH_NODES: [usize; 28] = [
+const GRAPH_NODES: [usize; 31] = [
     105, 13, 354, 354, 569, 10, 9, 608, 879, 3198, 3765, 2, 600, 628, 691, 813, 721, 122, 840, 153,
-    483, 735, 383, 1103, 792, 1490, 2256, 43,
+    483, 735, 383, 1103, 792, 1490, 2256, 708, 528, 1221, 43,
 ];
 
 #[test]
@@ -498,16 +521,14 @@ fn whole_and_pieces(
     matrix: &[Vec<Integer>],
     vector: &[Integer],
 ) -> Costs {
-    let held = FormedMatrix { form, rows: matrix.to_vec() }.term(library).term();
+    let held =
+        FormedMatrix::new(form, matrix.to_vec()).expect("the weights fit").term(library).term();
     let apply = library.lookup("accumulator_apply").expect("accumulator_apply is defined");
     let [product, preparation, row] = [form.product(), form.preparation(), form.row()]
         .map(|name| library.lookup(name).unwrap_or_else(|| panic!("{name} is defined")));
     let store = library.store_mut();
-    let rows: Vec<TermId> = matrix
-        .iter()
-        .map(|row| Specified::<List<Signed>>::value(row.clone(), store).term().term())
-        .collect();
-    let m = Specified::<List<List<Signed>>>::value(matrix.to_vec(), store).term().term();
+    let rows: Vec<TermId> = matrix.iter().map(|row| form.encode_row(row, store).term()).collect();
+    let m = crate::encoding::list::write_list_of_terms(&rows, store);
     let v = Specified::<List<Signed>>::value(vector.to_vec(), store).term().term();
     let applied = store.app(product, m);
     let whole = store.app(applied, v);
@@ -587,19 +608,31 @@ fn a_held_matrix_is_its_form_s_preparation_and_its_rows_made_by_the_form() {
     // The term of a row passed alone, the form's row applied to the row in
     // the form's encoding, is the very subterm of the held matrix's term, in
     // every form; and that encoding is the list of the weights in every form
-    // that compiles its rows.
+    // that compiles its rows, and their paths in the lookup form, each read
+    // back by the form.
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     for form in ProductForm::ALL {
         for rows in sample_matrices() {
-            let matrix = FormedMatrix { form, rows };
+            let Ok(matrix) = FormedMatrix::new(form, rows) else {
+                assert_eq!(form, ProductForm::Lookup, "only the lookup form has a widest weight");
+                continue;
+            };
             let held = matrix.term(&mut library).term();
-            for weights in &matrix.rows {
+            for weights in matrix.rows() {
                 let encoded = form.encode_row(weights, library.store_mut()).term();
-                let list = <List<Signed>>::encode(weights, library.store_mut()).term();
-                assert_eq!(encoded, list, "{form}");
+                let expected = match form.maximum_weight() {
+                    None => <List<Signed>>::encode(weights, library.store_mut()).term(),
+                    Some(_) => <LookupRow<3, 2>>::encode(weights, library.store_mut()).term(),
+                };
+                assert_eq!(encoded, expected, "{form}");
+                assert_eq!(
+                    form.decode_row(library.store(), encoded).as_ref(),
+                    Ok(weights),
+                    "{form}"
+                );
             }
             let made: Vec<TermId> = matrix
-                .rows
+                .rows()
                 .iter()
                 .map(|weights| {
                     let weights = form.encode_row(weights, library.store_mut());
@@ -622,4 +655,74 @@ fn making_a_row_in_a_library_without_its_form_s_row_panics() {
     let mut library = Library::new();
     let weights = ProductForm::Digits.encode_row(&[Integer::from(3)], library.store_mut());
     let _ = ProductForm::Digits.make_row(weights, &mut library);
+}
+
+#[test]
+fn a_weight_too_wide_for_the_lookup_form_is_told_where_it_is_and_what_the_form_holds() {
+    let rows = vec![
+        vec![Integer::from(4095), Integer::from(-4095)],
+        vec![Integer::from(0), Integer::from(-7), Integer::from(-4096)],
+    ];
+    let error = FormedMatrix::new(ProductForm::Lookup, rows.clone()).unwrap_err();
+    let expected = WeightTooWide {
+        form: ProductForm::Lookup,
+        row: 1,
+        column: 2,
+        weight: Integer::from(-4096),
+        maximum: Natural::from(4095_u64),
+    };
+    assert_eq!(error, expected);
+    assert_eq!(
+        error.to_string(),
+        "the weight -4096 in row 1, column 2 is wider than the 4095 the lookup form holds"
+    );
+    // Every other form holds it.
+    for form in ProductForm::ALL {
+        assert_eq!(form.maximum_weight().is_some(), form == ProductForm::Lookup, "{form}");
+    }
+    assert!(FormedMatrix::new(ProductForm::Digits, rows).is_ok());
+}
+
+#[test]
+fn a_row_of_lookups_writes_each_weight_once_and_a_node_for_every_other() {
+    // As a row is entered for its application, its weights repeat from row
+    // to row and are entered once; what is new in a row is its spine.
+    let mut store = lambda_term::TermStore::new();
+    let weights: Vec<Integer> = (0..576).map(|column| Integer::from(column % 7 - 3)).collect();
+    let row = <LookupRow<3, 2>>::encode(&weights, &mut store).term();
+    let one = <LookupRow<3, 2>>::encode(&weights[..7].to_vec(), &mut store).term();
+    let size = |term| TermSize::of(&store, term).graph_nodes;
+    assert_eq!(size(row), size(one) + 576 - 7);
+}
+
+#[test]
+fn a_row_over_the_alphabet_of_its_weights_adds_its_spine_and_nothing_more() {
+    // A store that keeps the term of every distinct weight, as an evaluator
+    // does from row to row, builds every further row on top of it: in the
+    // lookup form a node a weight and two more, and in the forms of lists
+    // at most a cell of four nodes a weight.
+    for form in [ProductForm::Lookup, ProductForm::Digits] {
+        let mut store = lambda_term::TermStore::new();
+        let alphabet: Vec<Typed<FormedWeight>> = (-4095_i64..=4095)
+            .map(|weight| form.encode_weight(&Integer::from(weight), &mut store))
+            .collect();
+        let _ = form.row_of_weights(&[], &mut store);
+        for row in 0..3_i64 {
+            let weights: Vec<Typed<FormedWeight>> = (0..576_i64)
+                .map(|column| (row * 576 + column) * 997 % 8191)
+                .map(|index| alphabet[usize::try_from(index).expect("an index of the alphabet")])
+                .collect();
+            let before = store.len();
+            let made = form.row_of_weights(&weights, &mut store);
+            let added = store.len() - before;
+            match form.maximum_weight() {
+                Some(_) => assert_eq!(added, 576 + 2, "{form}, row {row}"),
+                None => assert!(added <= 4 * 576, "{form}, row {row}: {added}"),
+            }
+            let expected: Vec<Integer> = (0..576_i64)
+                .map(|column| Integer::from((row * 576 + column) * 997 % 8191 - 4095))
+                .collect();
+            assert_eq!(form.decode_row(&store, made.term()), Ok(expected), "{form}");
+        }
+    }
 }

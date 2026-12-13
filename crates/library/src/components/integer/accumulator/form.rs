@@ -1,15 +1,19 @@
 //! The forms of the product of a matrix with a vector, the names of their
 //! pieces, and a matrix held in a form.
 
+use std::collections::HashMap;
+use std::fmt;
+
 use lambda_term::option::named_option;
 use lambda_term::{TermId, TermStore};
 
-use crate::encoding::list::{write_list, write_list_of_terms};
-use crate::encoding::pair;
+use crate::encoding::list::write_list_of_terms;
+use crate::encoding::lookup::{maximum_weight, write_one_weight, write_row_of_weights};
+use crate::encoding::{DecodeError, Encoding, pair};
 use crate::evaluation::Rows;
 use crate::library::Library;
-use crate::number::Integer;
-use crate::typed::{FormedRow, FormedRows, MadeRow, Signed, Typed};
+use crate::number::{Integer, Natural};
+use crate::typed::{FormedRow, FormedRows, FormedWeight, List, LookupRow, MadeRow, Signed, Typed};
 
 /// A form of the product of a matrix with a vector. Each has the same three
 /// pieces: a preparation of the vector, a row that runs on a prepared
@@ -24,8 +28,9 @@ use crate::typed::{FormedRow, FormedRows, MadeRow, Signed, Typed};
 /// time reduces the term itself. A prepared vector has a type of its own in
 /// each form ([`PreparedVector`](crate::PreparedVector),
 /// [`TabledVector`](crate::TabledVector),
-/// [`DigitVector`](crate::DigitVector) and
-/// [`MultiplierVector`](crate::MultiplierVector)), but for the plain form,
+/// [`DigitVector`](crate::DigitVector),
+/// [`MultiplierVector`](crate::MultiplierVector) and
+/// [`LookupVector`](crate::LookupVector)), but for the plain form,
 /// which prepares nothing and runs on the vector as it is: the row of one
 /// form does not run on another's preparation. Which form suits which matrix is told
 /// in the [module](super).
@@ -53,6 +58,11 @@ pub enum ProductForm {
     /// by its digits: for a matrix of computed numbers, whose entries are
     /// used once each.
     Multipliers,
+    /// Every activation with a table of its multiples by the magnitudes
+    /// below 64, and every weight written natively as the paths of its two
+    /// signed digits of six bits into it ([`LookupRow`](crate::LookupRow)): a row is nothing
+    /// to compile, and a weight is two additions of entries.
+    Lookup,
 }
 
 named_option! {
@@ -62,6 +72,7 @@ named_option! {
         Tabled => "tabled",
         Digits => "digits",
         Multipliers => "multipliers",
+        Lookup => "lookup",
     }
 }
 
@@ -75,6 +86,7 @@ impl ProductForm {
             Self::Tabled => "accumulator_tabled_vector",
             Self::Digits => "accumulator_digit_vector",
             Self::Multipliers => "accumulator_multiplier_vector",
+            Self::Lookup => "accumulator_lookup_vector",
         }
     }
 
@@ -88,18 +100,105 @@ impl ProductForm {
             Self::Tabled => "accumulator_tabled_row",
             Self::Digits => "accumulator_digit_row",
             Self::Multipliers => "accumulator_multiplier_row",
+            Self::Lookup => "accumulator_lookup_row",
+        }
+    }
+
+    /// The largest magnitude of a weight the form holds, if there is one:
+    /// the forms that compile their rows hold every weight.
+    #[must_use]
+    pub fn maximum_weight(self) -> Option<Natural> {
+        match self {
+            Self::Plain | Self::Rows | Self::Tabled | Self::Digits | Self::Multipliers => None,
+            Self::Lookup => {
+                Some(Natural::from(maximum_weight::<LOOKUP_DEPTH, LOOKUP_DIGITS>().unsigned_abs()))
+            }
+        }
+    }
+
+    /// A weight in the form's own encoding, written natively: what a row
+    /// in that encoding is built over ([`row_of_weights`](Self::row_of_weights)).
+    /// For the forms that compile their rows it is the [`Signed`]
+    /// integer; for [`Lookup`](Self::Lookup), the paths of its two digits.
+    ///
+    /// A store that keeps the term of every distinct weight, the alphabet
+    /// of the weights (4,095 paths and zero, of either sign, at twelve
+    /// bits), builds every further row on top of it: a row of `n` weights
+    /// adds `n + 2` nodes in the lookup form, its spine, and at most `4n` in the
+    /// forms of lists, a cell a weight, whatever the rows before it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the weight is wider than the form's
+    /// [maximum](Self::maximum_weight), which [`FormedMatrix::new`] tells
+    /// as an error.
+    #[must_use]
+    pub fn encode_weight(self, weight: &Integer, store: &mut TermStore) -> Typed<FormedWeight> {
+        match self {
+            Self::Plain | Self::Rows | Self::Tabled | Self::Digits | Self::Multipliers => {
+                Typed::assume(Signed::encode(weight, store).term())
+            }
+            Self::Lookup => {
+                Typed::assume(write_one_weight::<LOOKUP_DEPTH, LOOKUP_DIGITS>(weight, store))
+            }
+        }
+    }
+
+    /// The row of `weights`, each in the form's own encoding
+    /// ([`encode_weight`](Self::encode_weight)), in that encoding: what the
+    /// form's [row](Self::row) takes.
+    #[must_use]
+    pub fn row_of_weights(
+        self,
+        weights: &[Typed<FormedWeight>],
+        store: &mut TermStore,
+    ) -> Typed<FormedRow> {
+        let terms: Vec<TermId> = weights.iter().map(|weight| weight.term()).collect();
+        match self {
+            Self::Plain | Self::Rows | Self::Tabled | Self::Digits | Self::Multipliers => {
+                Typed::assume(write_list_of_terms(&terms, store))
+            }
+            Self::Lookup => Typed::assume(write_row_of_weights::<LOOKUP_DIGITS>(&terms, store)),
         }
     }
 
     /// A row of `weights` in the form's own encoding, written natively:
-    /// what the form's [row](Self::row) takes. For every form so far it is
-    /// the [`List`](crate::List) of the weights, which the row compiles.
+    /// the [row of](Self::row_of_weights) their
+    /// [encodings](Self::encode_weight), each distinct weight written once.
+    /// For the forms that compile their rows it is the [`List`](crate::List)
+    /// of the weights; for [`Lookup`](Self::Lookup), the
+    /// [`LookupRow`](crate::LookupRow) of their paths.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a weight is wider than the form's
+    /// [maximum](Self::maximum_weight), which [`FormedMatrix::new`] tells
+    /// as an error.
     #[must_use]
     pub fn encode_row(self, weights: &[Integer], store: &mut TermStore) -> Typed<FormedRow> {
+        let mut written: HashMap<&Integer, Typed<FormedWeight>> = HashMap::new();
+        let encoded: Vec<Typed<FormedWeight>> = weights
+            .iter()
+            .map(|weight| {
+                *written.entry(weight).or_insert_with(|| self.encode_weight(weight, store))
+            })
+            .collect();
+        self.row_of_weights(&encoded, store)
+    }
+
+    /// The weights of `term`, a row in the form's own encoding
+    /// ([`encode_row`](Self::encode_row)).
+    ///
+    /// # Errors
+    ///
+    /// Fails where `term` is not a row in that encoding, as the decoder of
+    /// the encoding tells it.
+    pub fn decode_row(self, store: &TermStore, term: TermId) -> Result<Vec<Integer>, DecodeError> {
         match self {
             Self::Plain | Self::Rows | Self::Tabled | Self::Digits | Self::Multipliers => {
-                Typed::assume(write_list::<Signed>(weights, store))
+                <List<Signed>>::decode(store, term)
             }
+            Self::Lookup => <LookupRow<LOOKUP_DEPTH, LOOKUP_DIGITS>>::decode(store, term),
         }
     }
 
@@ -128,6 +227,7 @@ impl ProductForm {
             Self::Tabled => "accumulator_tabled_rows",
             Self::Digits => "accumulator_digit_rows",
             Self::Multipliers => "accumulator_multiplier_rows",
+            Self::Lookup => "accumulator_lookup_rows",
         }
     }
 }
@@ -143,13 +243,42 @@ impl ProductForm {
 /// the form's row applied.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct FormedMatrix {
-    /// The form its rows are made for.
-    pub form: ProductForm,
-    /// The rows of weights, in order.
-    pub rows: Vec<Vec<Integer>>,
+    form: ProductForm,
+    rows: Vec<Vec<Integer>>,
 }
 
 impl FormedMatrix {
+    /// `rows` held in `form`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with the first weight, in the order of the rows, that is
+    /// wider than the form's [maximum](ProductForm::maximum_weight).
+    pub fn new(form: ProductForm, rows: Vec<Vec<Integer>>) -> Result<Self, WeightTooWide> {
+        if let Some(maximum) = form.maximum_weight() {
+            for (row, weights) in rows.iter().enumerate() {
+                if let Some(column) = weights.iter().position(|weight| weight.magnitude() > maximum)
+                {
+                    let weight = weights[column].clone();
+                    return Err(WeightTooWide { form, row, column, weight, maximum });
+                }
+            }
+        }
+        Ok(Self { form, rows })
+    }
+
+    /// The form its rows are made for.
+    #[must_use]
+    pub const fn form(&self) -> ProductForm {
+        self.form
+    }
+
+    /// The rows of weights, in order.
+    #[must_use]
+    pub fn rows(&self) -> &[Vec<Integer>] {
+        &self.rows
+    }
+
     /// The term, in the store of `library`: `λk. k prepare rows`, the
     /// form's preparation and the list of the rows, each the form's row
     /// applied to the row in the form's encoding
@@ -194,6 +323,39 @@ impl Rows for FormedMatrix {
         &self.rows
     }
 }
+
+/// A weight wider than the form of a matrix holds: where it is, what it
+/// is, and the largest magnitude the form holds.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct WeightTooWide {
+    /// The form asked for.
+    pub form: ProductForm,
+    /// The row of the weight, counted from zero.
+    pub row: usize,
+    /// The column of the weight, counted from zero.
+    pub column: usize,
+    /// The weight.
+    pub weight: Integer,
+    /// The largest magnitude the form holds.
+    pub maximum: Natural,
+}
+
+impl fmt::Display for WeightTooWide {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "the weight {} in row {}, column {} is wider than the {} the {} form holds",
+            self.weight, self.row, self.column, self.maximum, self.form
+        )
+    }
+}
+
+impl std::error::Error for WeightTooWide {}
+
+/// The depth of the tables of the [lookup](ProductForm::Lookup) form.
+const LOOKUP_DEPTH: usize = 3;
+/// The digits of a weight in the [lookup](ProductForm::Lookup) form.
+const LOOKUP_DIGITS: usize = 2;
 
 /// The form's row `row` applied to `weights`.
 fn made_row(row: TermId, weights: Typed<FormedRow>, store: &mut TermStore) -> Typed<MadeRow> {

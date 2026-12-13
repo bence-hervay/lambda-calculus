@@ -93,6 +93,15 @@
 //! form for a matrix of computed numbers, each entry of which is used once,
 //! and the one that keeps least alive.
 //!
+//! [`lookup_rows`](Accumulators::lookup_rows) computes it with nothing
+//! compiled as beta-steps: every activation keeps a table of its multiples
+//! by the magnitudes below 64, and a row is written natively, every weight
+//! as the paths of its two signed digits of six bits into the table of its
+//! activation ([`LookupRow`]). A weight is two additions of entries, one
+//! into an accumulator of units and one into one of sixty-fours; a row is
+//! a node a weight past the weights it shares with every other row, a
+//! third of what a list of integers is.
+//!
 //! [`plain_rows`](Accumulators::plain_rows) multiplies and adds integers in
 //! every row, on the vector as it is: for a matrix of a few rows, which
 //! read the vector too few times to pay for preparing it. The integers'
@@ -135,9 +144,30 @@
 //!
 //! # Which form
 //!
-//! Which form suits a matrix, measured with the rows compiled once and the
-//! vector prepared once for all of them, on rows drawn and quantised as a
-//! released model's are:
+//! A whole model's rows cannot all be kept compiled, so in a real run a
+//! row is entered for its product with one vector and given up after: the
+//! vector's tables are built once a product, and a form that compiles its
+//! rows compiles them again for every vector. There, on weights of twelve
+//! bits at the shapes of `SmolLM2` (576 to 49,152 rows of 576 and 576 rows of
+//! 1,536, activations of ten and twelve bits),
+//! [`lookup_rows`](Accumulators::lookup_rows) is the cheapest form: at 576
+//! rows about three fifths of what
+//! [`multiplier_rows`](Accumulators::multiplier_rows) and
+//! [`digit_rows`](Accumulators::digit_rows) cost, and a little less at
+//! more rows, since a column's table costs what some seventy of its
+//! weights do. Of the splits of twelve bits, two signed digits of six
+//! beat two unsigned ones by a thirtieth at 576 rows and less at more;
+//! three digits of four by a thirteenth at 576 rows and a sixth at 49,152,
+//! whose cheaper tables do not pay for a third addition a weight; and one
+//! table of all twelve bits costs more than twice as much, its tables more
+//! than its rows. Digits written as items of the row of their own cost a
+//! twenty-third more, and two nodes a weight past what rows share instead
+//! of one. The tables keep the most alive of the forms that compile
+//! nothing, about twenty times what the multipliers keep at 576 rows.
+//!
+//! Which form suits a matrix whose rows are kept compiled, measured with the
+//! rows compiled once and the vector prepared once for all of them, on rows
+//! drawn and quantised as a released model's are:
 //!
 //! * weights of twelve bits: [`digit_rows`](Accumulators::digit_rows), from
 //!   a fifth cheaper than [`rows`](Accumulators::rows) at 192 rows to over
@@ -225,17 +255,19 @@ mod digits;
 mod form;
 mod generate;
 mod laws;
+mod lookup;
 #[cfg(test)]
 mod tests;
 
 use lambda_reduce::Fuel;
 use lambda_term::{Index, TermId, TermStore};
 
-pub use self::form::{FormedMatrix, ProductForm};
+pub use self::form::{FormedMatrix, ProductForm, WeightTooWide};
 pub use self::generate::definitions;
 use crate::components::{Checked, ComponentGroup, GroupSource, Listed, Naming, bind_definitions};
 use crate::cost::law::Law;
 use crate::encoding::accumulator::write_digits;
+use crate::encoding::lookup::maximum_weight;
 use crate::library::{Library, LoadError};
 use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, ternary, unary};
@@ -245,8 +277,9 @@ use crate::reference::{
 };
 use crate::typed::number::{Binary, Church};
 use crate::typed::{
-    Accumulator, Boolean, DigitVector, FormedRows, Function, Function2, Function3, List,
-    MultiplierVector, Pair, Prepared, PreparedVector, Signed, TabledVector, TermType, Typed,
+    Accumulator, Boolean, DigitVector, FormedRows, Function, Function2, Function3, List, LookupRow,
+    LookupVector, MultiplierVector, Pair, Prepared, PreparedVector, Signed, TabledVector, TermType,
+    Typed,
 };
 
 /// The accumulator's components: see the [module](self).
@@ -279,6 +312,9 @@ pub struct Accumulators {
     digit_vector: TermId,
     digit_row: TermId,
     digit_rows: TermId,
+    lookup_vector: TermId,
+    lookup_row: TermId,
+    lookup_rows: TermId,
     apply: TermId,
 }
 
@@ -325,8 +361,12 @@ fn preparation<V: TermType<Value = Vec<Integer>>>(term: TermId) -> Specified<Pre
     Specified::new(Typed::assume(term), unary(|vector: Vec<Integer>| vector))
 }
 
-/// The row of a form, `term`, on a vector prepared for it.
-fn row_on<V: TermType<Value = Vec<Integer>>>(term: TermId) -> Specified<Row<V>> {
+/// The row of a form, `term`, written as `R`, on a vector prepared for it.
+fn row_on<R, V>(term: TermId) -> Specified<Function2<R, V, Signed>>
+where
+    R: TermType<Value = Vec<Integer>>,
+    V: TermType<Value = Vec<Integer>>,
+{
     Specified::new(
         Typed::assume(term),
         binary(|row: Vec<Integer>, vector: Vec<Integer>| dot_product(&row, &vector)),
@@ -335,7 +375,7 @@ fn row_on<V: TermType<Value = Vec<Integer>>>(term: TermId) -> Specified<Row<V>> 
 
 impl Accumulators {
     /// The names of the components, in the order of their definitions.
-    pub const NAMES: [&'static str; 28] = [
+    pub const NAMES: [&'static str; 31] = [
         "accumulator_value",
         "accumulator_zero",
         "accumulator_add",
@@ -363,6 +403,9 @@ impl Accumulators {
         "accumulator_digit_vector",
         "accumulator_digit_row",
         "accumulator_digit_rows",
+        "accumulator_lookup_vector",
+        "accumulator_lookup_row",
+        "accumulator_lookup_rows",
         "accumulator_apply",
     ];
 
@@ -460,19 +503,35 @@ impl Accumulators {
         whole(self.rows)
     }
 
-    /// The whole product of a form: [`rows`](Self::rows),
-    /// [`tabled_rows`](Self::tabled_rows), [`digit_rows`](Self::digit_rows)
-    /// [`multiplier_rows`](Self::multiplier_rows) or
-    /// [`plain_rows`](Self::plain_rows).
+    /// A vector prepared for [`lookup_row`](Self::lookup_row): every
+    /// activation with a table of its multiples by the magnitudes below
+    /// 64, each entry built the first time a row asks for it.
     #[must_use]
-    pub fn product(&self, form: ProductForm) -> Specified<Rows> {
-        whole(match form {
-            ProductForm::Plain => self.plain_rows,
-            ProductForm::Rows => self.rows,
-            ProductForm::Tabled => self.tabled_rows,
-            ProductForm::Digits => self.digit_rows,
-            ProductForm::Multipliers => self.multiplier_rows,
-        })
+    pub fn lookup_vector(&self) -> Specified<Preparation<LookupVector<3>>> {
+        preparation(self.lookup_vector)
+    }
+
+    /// A row of lookups on a [vector of tables](Self::lookup_vector): every
+    /// weight adds the entries its two digits name, the low digit's into an
+    /// accumulator of units and the high digit's into one of sixty-fours,
+    /// and the two are read back at the end. The row is written natively
+    /// ([`LookupRow`]), and nothing of it is compiled.
+    #[must_use]
+    pub fn lookup_row(&self) -> Specified<Function2<LookupRow<3, 2>, LookupVector<3>, Signed>> {
+        row_on(self.lookup_row)
+    }
+
+    /// The product of a matrix of rows of lookups with a vector:
+    /// [`lookup_row`](Self::lookup_row) mapped over one
+    /// [preparation](Self::lookup_vector) of the vector.
+    #[must_use]
+    pub fn lookup_rows(
+        &self,
+    ) -> Specified<Function2<List<LookupRow<3, 2>>, List<Signed>, List<Signed>>> {
+        Specified::new(
+            Typed::assume(self.lookup_rows),
+            binary(|matrix: Vec<Vec<Integer>>, vector: Vec<Integer>| product(&matrix, &vector)),
+        )
     }
 
     /// The product of a matrix held in any form with a vector:
@@ -691,13 +750,17 @@ impl Accumulators {
 /// prepared for it, and the preparation through the row, `λr v. row r
 /// (prepare v)` on every pair of samples. The two counts of evaluations
 /// come back in that order: the preparation's, then the row's.
-fn check_form<V: TermType<Value = Vec<Integer>>>(
+fn check_form<R, V>(
     preparation: Specified<Preparation<V>>,
-    row: Specified<Row<V>>,
+    row: Specified<Function2<R, V, Signed>>,
     library: &mut Library,
     fuel: Fuel,
     options: CheckOptions,
-) -> (Result<usize, Disagreement>, Result<usize, Disagreement>) {
+) -> (Result<usize, Disagreement>, Result<usize, Disagreement>)
+where
+    R: Sampled + TermType<Value = Vec<Integer>>,
+    V: TermType<Value = Vec<Integer>>,
+{
     let through = {
         let store = library.store_mut();
         let r = store.var(Index::new(1));
@@ -707,19 +770,20 @@ fn check_form<V: TermType<Value = Vec<Integer>>>(
         let body = store.app(applied, prepared);
         let inner = store.abs(body);
         let term = store.abs(inner);
-        let composed: Specified<Function2<List<Signed>, List<Signed>, Signed>> = Specified::new(
+        let composed: Specified<Function2<R, List<Signed>, Signed>> = Specified::new(
             Typed::assume(term),
             binary(|row: Vec<Integer>, vector: Vec<Integer>| dot_product(&row, &vector)),
         );
         Checkable::check_with(&composed, library, fuel, options)
     };
-    let supplied = move |library: &mut Library| -> Supply<(Specified<List<Signed>>, Specified<V>)> {
+    let supplied = move |library: &mut Library| -> Supply<(Specified<R>, Specified<V>)> {
         let store = library.store_mut();
+        let rows = R::samples(store);
         let mut supplied = Vec::new();
         for vector in sample_vectors() {
             let prepared = preparation.apply_to(vector, store);
-            for row in sample_matrices().into_iter().flatten() {
-                supplied.push((Specified::value(row, store), prepared.clone()));
+            for row in &rows {
+                supplied.push((row.clone(), prepared.clone()));
             }
         }
         Ok(supplied)
@@ -776,7 +840,33 @@ fn sample_matrices() -> Vec<Vec<Vec<Integer>>> {
         row(&[2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]),
         row(&[]),
     ];
-    vec![Vec::new(), few, many]
+    // Twelve bits and less, for the rows of lookups: every split of a
+    // weight into two signed digits of six bits, the top ones included.
+    let lookups = vec![
+        row(&[4095, -4095, 4064, -4063, 2080, -2081, 64, -64]),
+        row(&[31, -32, 32, 33, -33, 63, 0, 1]),
+        row(&[4000, 0, -1, 2047, -2048, 100, 0, 7]),
+    ];
+    vec![Vec::new(), few, many, lookups]
+}
+
+impl<const D: usize, const N: usize> Sampled for LookupRow<D, N> {
+    /// The rows the products are checked on whose weights the row holds,
+    /// and a row of the widest weights it holds, of both signs.
+    fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
+        let maximum = Integer::from(maximum_weight::<D, N>());
+        let held =
+            |row: &Vec<Integer>| row.iter().all(|weight| weight.magnitude() <= maximum.magnitude());
+        let widest =
+            vec![maximum.clone(), -&maximum, Integer::from(1), -&maximum + Integer::from(1)];
+        sample_matrices()
+            .into_iter()
+            .flatten()
+            .filter(held)
+            .chain([widest])
+            .map(|row| Specified::value(row, store))
+            .collect()
+    }
 }
 
 impl Sampled for Accumulator {
@@ -845,6 +935,9 @@ impl ComponentGroup for Accumulators {
             digit_vector,
             digit_row,
             digit_rows,
+            lookup_vector,
+            lookup_row,
+            lookup_rows,
             apply,
         ] = bind_definitions(library, &Self::definitions(), Self::NAMES)?;
         Ok(Self {
@@ -875,6 +968,9 @@ impl ComponentGroup for Accumulators {
             digit_vector,
             digit_row,
             digit_rows,
+            lookup_vector,
+            lookup_row,
+            lookup_rows,
             apply,
         })
     }
@@ -946,6 +1042,21 @@ impl ComponentGroup for Accumulators {
             listed(Self::NAMES[26], rows, self.digit_rows),
             listed(
                 Self::NAMES[27],
+                Preparation::<LookupVector<3>>::signature(),
+                self.lookup_vector,
+            ),
+            listed(
+                Self::NAMES[28],
+                <Function2<LookupRow<3, 2>, LookupVector<3>, Signed>>::signature(),
+                self.lookup_row,
+            ),
+            listed(
+                Self::NAMES[29],
+                <Function2<List<LookupRow<3, 2>>, List<Signed>, List<Signed>>>::signature(),
+                self.lookup_rows,
+            ),
+            listed(
+                Self::NAMES[30],
                 <Function2<FormedRows, List<Signed>, List<Signed>>>::signature(),
                 self.apply,
             ),
@@ -1051,13 +1162,22 @@ impl ComponentGroup for Accumulators {
             let mut supplied = Vec::new();
             for form in ProductForm::ALL {
                 for rows in sample_matrices() {
-                    let matrix = FormedMatrix { form, rows };
-                    supplied.push((Specified::new(matrix.term(library), matrix),));
+                    if let Ok(matrix) = FormedMatrix::new(form, rows) {
+                        supplied.push((Specified::new(matrix.term(library), matrix),));
+                    }
                 }
             }
             Ok(supplied)
         };
-        record(Self::NAMES[27], check_supplied(&self.apply(), formed, library, fuel, options))?;
+        let (through, on_prepared) =
+            check_form(self.lookup_vector(), self.lookup_row(), library, fuel, options);
+        record(Self::NAMES[27], through)?;
+        record(Self::NAMES[28], on_prepared)?;
+        record(
+            Self::NAMES[29],
+            Checkable::check_with(&self.lookup_rows(), library, fuel, options),
+        )?;
+        record(Self::NAMES[30], check_supplied(&self.apply(), formed, library, fuel, options))?;
         Ok(checked)
     }
 

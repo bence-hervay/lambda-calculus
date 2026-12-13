@@ -7,11 +7,12 @@ use super::product::DISPATCH;
 use super::{FormTag, TaggedRows};
 use crate::StandardLibrary;
 use crate::components::integer::accumulator::{FormedMatrix, ProductForm};
+use crate::encoding::list::write_list_of_terms;
 use crate::encoding::{DecodeStep, Encoding, Found};
 use crate::library::Library;
 use crate::number::Integer;
 use crate::reference::Specified;
-use crate::typed::{Boolean, List, Pair, Signed};
+use crate::typed::{Boolean, List, LookupRow, Pair, Signed};
 
 fn integers(values: &[i64]) -> Vec<Integer> {
     values.iter().map(|&value| Integer::from(value)).collect()
@@ -39,12 +40,26 @@ fn a_matrix_in_every_form_is_the_pair_of_its_tag_and_its_rows() {
     let cases: [&[&[i64]]; 3] = [&[&[1, -2, 0], &[3, 2_047, -2_047]], &[&[100_000, 0, -1]], &[]];
     for form in ProductForm::ALL {
         for weights in cases {
-            let matrix = FormedMatrix { form, rows: rows(weights) };
+            let Ok(matrix) = FormedMatrix::new(form, rows(weights)) else {
+                assert_eq!(form, ProductForm::Lookup, "only the lookup form has a maximum");
+                continue;
+            };
             let term = TaggedRows::encode(&matrix, &mut store).term();
             assert_eq!(TaggedRows::decode(&store, term), Ok(matrix.clone()));
-            let pair =
-                <Pair<FormTag, List<List<Signed>>>>::encode(&(form, rows(weights)), &mut store);
-            assert_eq!(term, pair.term(), "{form}");
+            let value = (form, rows(weights));
+            let pair = match form {
+                ProductForm::Plain
+                | ProductForm::Rows
+                | ProductForm::Tabled
+                | ProductForm::Digits
+                | ProductForm::Multipliers => {
+                    <Pair<FormTag, List<List<Signed>>>>::encode(&value, &mut store).term()
+                }
+                ProductForm::Lookup => {
+                    <Pair<FormTag, List<LookupRow<3, 2>>>>::encode(&value, &mut store).term()
+                }
+            };
+            assert_eq!(term, pair, "{form}");
         }
     }
 }
@@ -116,11 +131,14 @@ fn the_product_by_the_tag_is_the_form_s_own_with_the_choice_beyond_it() {
     for form in ProductForm::ALL {
         let whole = library.lookup(form.product()).expect("defined");
         for rows in [&matrix[..3], &matrix[..], &wide[..]] {
-            let value = FormedMatrix { form, rows: rows.to_vec() };
+            // A form holds weights up to its maximum only.
+            let Ok(value) = FormedMatrix::new(form, rows.to_vec()) else { continue };
             let expected = value.product(&vector);
             let store = library.store_mut();
             let term = TaggedRows::encode(&value, store).term();
-            let plain = <List<List<Signed>>>::encode(&rows.to_vec(), store).term();
+            let own_rows: Vec<TermId> =
+                rows.iter().map(|row| form.encode_row(row, store).term()).collect();
+            let plain = write_list_of_terms(&own_rows, store);
             let (by_tag, by_tag_normal) = reduced(&mut library, tagged, term, &vector);
             let (own, own_normal) = reduced(&mut library, whole, plain, &vector);
             assert_eq!(by_tag_normal, expected, "{form}");
