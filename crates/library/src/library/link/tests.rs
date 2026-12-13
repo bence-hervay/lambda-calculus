@@ -27,6 +27,12 @@ fn printed(library: &Library, term: TermId) -> String {
     named::print(library.store(), term)
 }
 
+fn bits(library: &Library, term: TermId) -> u64 {
+    blc::encoded_length(library.store(), term)
+}
+
+const BY_NODES: LinkOptions = LinkOptions { measure: LinkMeasure::Nodes };
+
 #[test]
 fn a_term_that_mentions_no_definition_is_returned_as_it_is() {
     let mut library = library();
@@ -52,7 +58,7 @@ fn a_definition_that_is_used_often_is_bound_once() {
 }
 
 #[test]
-fn binding_pays_only_if_the_tree_gets_smaller() {
+fn binding_by_nodes_pays_only_if_the_tree_gets_smaller() {
     // Binding writes the definition once, a variable per use, an
     // abstraction and an application: a saving of
     // (uses - 1) × (size - 1) - 2 nodes, which has to be positive by more
@@ -72,7 +78,7 @@ fn binding_pays_only_if_the_tree_gets_smaller() {
         ("apply apply", 1),
     ] {
         let term = library.parse(source).unwrap();
-        let linked = library.link(term);
+        let linked = library.link_with(term, BY_NODES);
         assert_eq!(linked.bindings, bindings, "{source}");
         assert!(tree_nodes(&library, linked.term) <= tree_nodes(&library, term), "{source}");
         assert_eq!(unlink(&mut library, linked), term, "{source}");
@@ -205,8 +211,11 @@ fn a_term_far_larger_as_a_tree_than_as_a_graph_is_linked_on_the_graph() {
         term = library.store_mut().app(term, term);
     }
     assert_eq!(tree_nodes(&library, term), u64::MAX, "saturated");
+    assert_eq!(bits(&library, term), u64::MAX, "saturated");
     let nodes = library.store().len();
+    // Its encoding is too long to count, so it is linked by nodes.
     let linked = library.link(term);
+    assert_eq!(linked, library.link_with(term, BY_NODES));
     assert_eq!(linked.bindings, 1);
     assert!(library.store().len() - nodes <= 210, "the linked term shares as the term did");
     assert_eq!(unlink(&mut library, linked), term);
@@ -220,7 +229,10 @@ fn a_term_a_hundred_thousand_binders_deep_is_linked_without_host_recursion() {
     for _ in 0..DEPTH {
         term = library.store_mut().abs(term);
     }
-    let linked = library.link(term);
+    // In bits, a variable under all those binders would cost more than the
+    // definitions it stands for.
+    assert_eq!(library.link(term), Linked { term, bindings: 0 });
+    let linked = library.link_with(term, BY_NODES);
     assert_eq!(linked.bindings, 1);
     // Under all those binders the definition is the variable of the
     // outermost one.
@@ -256,30 +268,110 @@ fn linking_shrinks_what_a_large_component_takes_to_write_down() {
 }
 
 #[test]
-fn linking_never_makes_the_tree_of_a_component_larger_though_it_can_take_more_bits() {
-    // The rule counts nodes. In binary lambda calculus a variable costs a
-    // bit for every binder between it and its own, and a bound definition
-    // is reached past all the binders of the place that uses it, so a
-    // component with few and distant uses can come out a few bits longer.
+fn linking_never_makes_a_component_larger_in_the_measure_it_is_linked_by() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
-    let mut longer = Vec::new();
     for group in components.listing() {
         for component in group.components {
             let linked = library.link(component.term);
+            let (spliced, linked) = (bits(&library, component.term), bits(&library, linked.term));
             assert!(
-                tree_nodes(&library, linked.term) <= tree_nodes(&library, component.term),
-                "{}",
+                linked <= spliced,
+                "{}: {linked} bits linked, {spliced} spliced",
                 component.name
             );
-            let spliced_bits = blc::encoded_length(library.store(), component.term);
-            let linked_bits = blc::encoded_length(library.store(), linked.term);
-            if linked_bits > spliced_bits {
-                // Never by much: here, by less than a quarter. The most is
-                // binary_minimum, a short term around a long comparison.
-                assert!(linked_bits * 4 < spliced_bits * 5, "{}", component.name);
-                longer.push(component.name);
+            let by_nodes = library.link_with(component.term, BY_NODES);
+            let (spliced, by_nodes) =
+                (tree_nodes(&library, component.term), tree_nodes(&library, by_nodes.term));
+            assert!(by_nodes <= spliced, "{}: {by_nodes} nodes, {spliced}", component.name);
+        }
+    }
+}
+
+#[test]
+fn the_bits_of_a_linked_component_are_counted_on_the_graph_exactly() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let named: HashSet<TermId> = library.namespace.named_terms().iter().copied().collect();
+    for group in components.listing() {
+        for component in group.components {
+            let reached = Reached::new(library.store(), &named, component.term);
+            let written = Written::new(&reached);
+            let by_nodes = reached.bound_by_nodes();
+            let by_bits = written.bound_by_bits(by_nodes.clone());
+            let nothing = vec![false; by_nodes.len()];
+            let everything = vec![true; by_nodes.len()];
+            for chosen in [by_bits, by_nodes, nothing, everything] {
+                let counted = written.bits(&chosen);
+                let built = Plan::new(&reached, &chosen).build(library.store_mut(), component.term);
+                assert_eq!(counted, bits(&library, built.term), "{}", component.name);
             }
         }
     }
-    assert!(longer.contains(&"binary_compare".into()), "{longer:?}");
+}
+
+#[test]
+fn every_definition_a_component_binds_by_bits_makes_its_encoding_shorter() {
+    // And none it leaves spliced in would: the search ends nowhere else.
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let named: HashSet<TermId> = library.namespace.named_terms().iter().copied().collect();
+    for group in components.listing() {
+        for component in group.components {
+            let reached = Reached::new(library.store(), &named, component.term);
+            let written = Written::new(&reached);
+            let mut bound = written.bound_by_bits(reached.bound_by_nodes());
+            let best = written.bits(&bound);
+            if best == u64::MAX {
+                continue;
+            }
+            for place in 0..bound.len() {
+                bound[place] = !bound[place];
+                let changed = written.bits(&bound);
+                bound[place] = !bound[place];
+                if bound[place] {
+                    assert!(changed > best, "{} without {place}", component.name);
+                } else {
+                    assert!(changed >= best, "{} with {place}", component.name);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_small_definition_used_deep_inside_a_term_is_bound_by_nodes_but_not_by_bits() {
+    let mut library = Library::new();
+    library.define("yes", "λx y. x").unwrap();
+    // Seven bits written out; a variable under eight binders takes ten.
+    let term = library.parse("λa b c d e f g h. a yes yes yes yes").unwrap();
+    assert_eq!(library.link(term), Linked { term, bindings: 0 });
+    let by_nodes = library.link_with(term, BY_NODES);
+    assert_eq!(by_nodes.bindings, 1);
+    assert!(tree_nodes(&library, by_nodes.term) < tree_nodes(&library, term));
+    assert!(bits(&library, by_nodes.term) > bits(&library, term));
+}
+
+#[test]
+fn a_definition_used_once_is_bound_by_bits_when_its_variables_then_sit_nearer() {
+    let mut library = Library::new();
+    library.define("five", "λf x. f (f (f (f (f x))))").unwrap();
+    library.define("user", "λx. x five five five five five five five five").unwrap();
+    // `user` is used once, under thirty binders: spliced in, each variable
+    // of `five` inside it would sit under thirty binders more.
+    let binders: Vec<String> = (0..30).map(|binder| format!("v{binder}")).collect();
+    let term = library.parse(&format!("λ{}. user", binders.join(" "))).unwrap();
+    let linked = library.link(term);
+    assert_eq!(linked.bindings, 2);
+    assert!(bits(&library, linked.term) < bits(&library, term));
+    assert_eq!(unlink(&mut library, linked), term);
+    assert_eq!(library.link_with(term, BY_NODES).bindings, 1);
+}
+
+#[test]
+fn the_measures_of_linking_are_named() {
+    assert_eq!(LinkMeasure::ALL, [LinkMeasure::Bits, LinkMeasure::Nodes]);
+    for measure in LinkMeasure::ALL {
+        assert_eq!(measure.name().parse(), Ok(measure));
+        assert_eq!(measure.to_string(), measure.name());
+    }
+    assert!("letters".parse::<LinkMeasure>().is_err());
+    assert_eq!(LinkOptions::default().measure, LinkMeasure::Bits);
 }

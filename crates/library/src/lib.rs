@@ -124,8 +124,8 @@ pub use evaluation::{
     Owned, Passed, Policy, Stage, Staged, StagedError,
 };
 pub use library::{
-    DefineError, Definition, DefinitionFile, EvaluateError, Library, Linked, LoadError,
-    LoadErrorKind, Mention, NormalizeError, Normalized, Origin, OutOfFuel,
+    DefineError, Definition, DefinitionFile, EvaluateError, Library, LinkMeasure, LinkOptions,
+    Linked, LoadError, LoadErrorKind, Mention, NormalizeError, Normalized, Origin, OutOfFuel,
 };
 pub use number::{FloatDefect, FloatParts, Floating, Integer, Natural};
 pub use reference::{
