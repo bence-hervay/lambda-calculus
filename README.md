@@ -16,7 +16,7 @@ recoverable as an actual term.
 | ✅ | **Terms** | one hash-consed store of de Bruijn nodes; named, de Bruijn and binary lambda calculus formats |
 | ✅ | **Reduction** | three engines, each checked against the one before: specification → stepper → call-by-need machine |
 | ✅ | **Pictures** | Tromp diagrams of any size, frames and timelapses of whole reductions |
-| ✅ | **Library** | binary, integer, fixed-point and IEEE float arithmetic; lists, matrices, tries; loops and a small imperative language; tokenizers; transformers; Game of Life |
+| ✅ | **Library** | binary, integer, fixed-point and IEEE float arithmetic; lists, matrices, tries; loops and a small imperative language; tokenizers; transformers; Game of Life; displays |
 | ✅ | **stories260K** | every component of a real model's forward pass reduced as a term, every step recoverable |
 | ✅ | **SmolLM2-135M** | writes English as terms: *Once upon a time* → *, there was a little girl named Lily*, every application reduced and checked; about 1.7·10¹⁰ beta-steps and 10–14 minutes a token on one core |
 | ✅ | **SmolLM2-360M** | a whole token as terms, every application but the embedding reduced and checked; 3.9·10¹⁰ beta-steps, 21 minutes and 7.2 GB on one core |
@@ -123,6 +123,7 @@ value).
 | `text` | byte-level BPE tokenizers as terms, checked against Hugging Face's |
 | `model` | transformers as one term: hand-weighted models, Llama, BitNet's parts |
 | `automaton` | Conway's Game of Life, as the fastest and as the smallest term found |
+| `display` | pictures that are terms, seen in their own diagrams: pixels in even shades, written a pixel at a time |
 
 What everything costs is pinned in tables the tests regenerate:
 [machine costs](crates/library/src/cost/table.md) ·
