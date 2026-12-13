@@ -310,6 +310,12 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         self.session.size()
     }
 
+    /// How many times the session has compacted.
+    #[cfg(test)]
+    pub(crate) fn compactions(&self) -> u64 {
+        self.session.compaction_metrics().compactions
+    }
+
     /// The nodes the scratch store holds now.
     #[cfg(test)]
     pub(crate) fn scratch_len(&self) -> usize {

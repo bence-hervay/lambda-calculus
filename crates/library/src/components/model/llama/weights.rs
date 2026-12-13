@@ -457,7 +457,11 @@ impl ModelWeights {
         Ok(Self {
             shape,
             widths,
-            embedding: Held::new(HeldName::new("embedding"), embedding),
+            embedding: Held::with_lifetime(
+                HeldName::new("embedding"),
+                embedding,
+                Lifetime::Application,
+            ),
             layers: layers
                 .into_iter()
                 .enumerate()
@@ -499,7 +503,9 @@ impl ModelWeights {
     }
 
     /// Every token's row, held under its name: what a step looks a token
-    /// up in.
+    /// up in, held [for one application](Lifetime::Application) like the
+    /// matrices, so that a session does not keep the whole table for the
+    /// one row a step reads.
     #[must_use]
     pub const fn embedding_table(&self) -> &Held<Vec<Vec<Integer>>> {
         &self.embedding

@@ -1,7 +1,7 @@
 //! Arguments with a definition named at run time applied to them: held as
 //! long as their value is.
 
-use lambda_reduce::Fuel;
+use lambda_reduce::{CompactionPolicy, Fuel};
 
 use super::super::{
     Application, AppliedBy, AppliedValue, Component, Evaluator, Held, HeldName, Lifetime, Observer,
@@ -184,4 +184,45 @@ fn a_journal_is_shown_an_applied_value_by_the_definition_named() {
     let _ = staged.apply::<AddApplied>((three, &Integer::from(1))).expect("a sum");
     let journal = staged.into_observer();
     assert_eq!(journal.entered[0].2, ["shared value prepared by test_three", "value"]);
+}
+
+#[test]
+fn rows_made_for_one_application_are_given_back_however_many_applications_take_them() {
+    // A made-up model of more rows than fill the session's first
+    // compaction, held for one application, each taken once with a
+    // definition applied to it: the session stays under a bound that does
+    // not grow with the applications, and a row costs what its first pass
+    // did on the second.
+    const ROWS: usize = 1_536;
+    const COLUMNS: usize = 2_048;
+    let mut library = library();
+    let rows: Vec<Vec<Integer>> = (0..ROWS)
+        .map(|row| {
+            let entry = |column: usize| ((row * 31 + column * 17) % 4_001) as i64 - 2_000;
+            (0..COLUMNS).map(|column| Integer::from(entry(column))).collect()
+        })
+        .collect();
+    let matrix = Held::with_lifetime(HeldName::new("m"), rows, Lifetime::Application);
+    let made: Vec<TermCell> = (0..ROWS).map(|_| TermCell::new()).collect();
+    let mut staged = Staged::with_observer(
+        &mut library,
+        always(Stage::Reduce),
+        Reduced::default(),
+        Fuel::steps(100_000),
+    )
+    .compacting(CompactionPolicy::DEFAULT);
+    let y = Integer::from(2);
+    let (mut nodes, mut instructions) = (0, 0);
+    for (row, made) in made.iter().enumerate() {
+        let held_row = matrix.row(row);
+        let first = AppliedValue::new("test_first", held_row.shared(), made);
+        let expected = &matrix.value()[row][0] + &y;
+        assert_eq!(staged.apply::<AddFirst>((first, &y)), Ok(expected));
+        let size = staged.session_size();
+        (nodes, instructions) = (nodes.max(size.nodes), instructions.max(size.instructions));
+    }
+    // The rows take some three times the first compaction's four million
+    // nodes; the session compacts at it and keeps none of them.
+    assert!(staged.compactions() >= 2);
+    assert!(nodes < 5 << 20 && instructions < 5 << 20, "{nodes} nodes, {instructions}");
 }

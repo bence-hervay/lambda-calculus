@@ -466,3 +466,46 @@ fn every_lifetime_is_known_by_its_name() {
     assert!("forever".parse::<Lifetime>().is_err());
     assert_eq!(Lifetime::default(), Lifetime::Session);
 }
+
+#[test]
+fn products_of_matrices_held_for_one_application_are_given_back() {
+    // Many matrices, each held for one application and taken by one
+    // product, reduced and compared at every level as a token is: the
+    // session stays under a bound that does not grow with them.
+    const MATRICES: usize = 48;
+    const SIZE: usize = 24;
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let multiplier = Multiplier { multiplier: Natural::from(3_u64), shift: 1 };
+    let matrices: Vec<Held<WeightMatrix>> = (0..MATRICES)
+        .map(|matrix| {
+            let entry = |row: usize, column: usize| {
+                ((matrix * 131 + row * 31 + column * 17) % 4_001) as i64 - 2_000
+            };
+            let rows = (0..SIZE)
+                .map(|row| (0..SIZE).map(|column| Integer::from(entry(row, column))).collect())
+                .collect();
+            let weights = WeightMatrix::new(rows, vec![multiplier.clone(); SIZE]).unwrap();
+            Held::with_lifetime(HeldName::new(format!("m{matrix}")), weights, Lifetime::Application)
+        })
+        .collect();
+    let x: Vec<Integer> = (0..SIZE).map(|column| Integer::from(column as i64 * 37 - 400)).collect();
+    let compaction = CompactionPolicy { minimum_nodes: 1 << 15, growth_factor: 2 };
+    let mut staged = Staged::with_observer(
+        &mut library,
+        always(Stage::Compare),
+        Applications::default(),
+        Fuel::UNLIMITED,
+    )
+    .compacting(compaction);
+    let mut largest = (0, 0);
+    for matrix in &matrices {
+        let product = staged.apply::<SharedApply>((matrix, &x)).expect("a product");
+        assert_eq!(product, native::<Apply>((matrix, &x)));
+        let size = staged.session_size();
+        largest = (largest.0.max(size.nodes), largest.1.max(size.instructions));
+    }
+    // The definitions take some twenty thousand nodes, and every product
+    // a few thousand more until the session compacts.
+    assert!(largest.0 < 1 << 16 && largest.1 < 1 << 16, "{largest:?}");
+    assert!(staged.compactions() > 0);
+}

@@ -1048,3 +1048,46 @@ fn a_token_past_the_embedding_looks_up_the_empty_row() {
     assert_eq!(agrees::<Embed>(&mut library, (&table, &1)), integers(&[-3, 4]));
     assert_eq!(agrees::<Embed>(&mut library, (&table, &2)), integers(&[]));
 }
+
+#[test]
+fn a_session_after_a_step_holds_no_more_for_a_larger_vocabulary() {
+    // One step of a model of a small and of a large vocabulary, every
+    // application reduced and compared, in a session that compacts at
+    // every run: once a last sum has run, the session holds what is live,
+    // and the embedding and the classifier, held for one application, are
+    // not.
+    let mut live = Vec::new();
+    for vocabulary in [16, 512] {
+        let shape = Shape::new(Sizes {
+            width: 16,
+            hidden: 24,
+            layers: 2,
+            heads: 2,
+            key_value_heads: 1,
+            vocabulary,
+            context: 2,
+        })
+        .expect("a shape");
+        let mut draws = Draws::new(Pattern::Random(Seed(29)), 1 << 15, 4);
+        let blocks = (0..shape.layers()).map(|_| block(&mut draws, &shape)).collect();
+        let classifier = drawn(&mut draws, vocabulary, shape.width());
+        let embedding = draws.matrix(vocabulary as u64, shape.width() as u64);
+        let epsilon = Natural::from(10_u64);
+        let weights =
+            ModelWeights::new(shape, Widths::DEFAULT, embedding, blocks, classifier, epsilon, 1e4)
+                .expect("weights that fit");
+        let expected = run(&weights, &[3]);
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let compare = |_: &ComponentIdentity| Stage::Compare;
+        let mut staged = Staged::new(&mut library, compare, FUEL)
+            .compacting(lambda_reduce::CompactionPolicy::STRESS);
+        let mut forward = ModelForward::new(&weights);
+        assert_eq!(forward.step_with(&mut staged, TokenId::new(3)).as_ref(), Ok(&expected[0]));
+        let x = vec![Integer::from(1); 2];
+        let _ = staged.apply::<Residual>((&x, &x)).expect("a sum");
+        live.push(staged.session_size().nodes);
+    }
+    // The large vocabulary's table alone is more than eight thousand
+    // entries.
+    assert!(live[1] < live[0] + 2_000, "{live:?}");
+}
