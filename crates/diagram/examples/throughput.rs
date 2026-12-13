@@ -338,8 +338,8 @@ fn export_section(bitmaps: &[(&str, Bitmap)]) {
         };
         for (scale, at) in [(Scale::ONE, "×1"), (two, "×2")] {
             let options = ExportOptions { scale, ..ExportOptions::default() };
-            let side = u64::from(scale.get());
-            let written_pixels = pixels * side * side;
+            let written_pixels =
+                pixels * u64::from(scale.horizontal()) * u64::from(scale.vertical());
             row(
                 &format!("raw PBM {at}"),
                 written(|file| pbm::write_raw_with(bitmap, options, file).expect("a sink")),

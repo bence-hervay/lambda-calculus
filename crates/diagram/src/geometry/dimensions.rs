@@ -116,12 +116,13 @@ impl Dimensions {
         Self::new(width, height)
     }
 
-    /// The size of the picture when every pixel becomes a square of `scale`
-    /// pixels a side, or `None` if a side of that picture is longer than
+    /// The size of the picture when every pixel becomes a rectangle of
+    /// `scale` pixels, or `None` if a side of that picture is longer than
     /// `u32::MAX` pixels.
     #[must_use]
     pub const fn scaled_by(self, scale: Scale) -> Option<Self> {
-        match (self.width.0.checked_mul(scale.get()), self.height.0.checked_mul(scale.get())) {
+        let width = self.width.0.checked_mul(scale.horizontal());
+        match (width, self.height.0.checked_mul(scale.vertical())) {
             (Some(width), Some(height)) => Some(Self::new(Width(width), Height(height))),
             _ => None,
         }

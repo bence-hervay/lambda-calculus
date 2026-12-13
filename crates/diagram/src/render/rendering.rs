@@ -4,7 +4,7 @@ use crate::bitmap::PixelLimit;
 use crate::export::png::Compression;
 use crate::export::{BitmapEncoding, ExportOptions, GreymapEncoding, PictureFormat, Polarity};
 use crate::frame::{Framing, Rounding};
-use crate::geometry::{Scale, ScaleRatio};
+use crate::geometry::{Scale, ScaleRatios};
 use crate::layout::SegmentLimit;
 
 /// How the picture of a term is made and written: a [`PictureFormat`]
@@ -81,7 +81,7 @@ impl Rendering {
             (Some(encoding), _) => Self::Bitmap { encoding, limit: PixelLimit::DEFAULT },
             (None, Some(encoding)) => Self::Greymap {
                 encoding,
-                framing: Framing::Scaled(ScaleRatio::ONE),
+                framing: Framing::Scaled(ScaleRatios::ONE),
                 rounding: Rounding::Visible,
                 limit: PixelLimit::DEFAULT,
             },
@@ -122,13 +122,13 @@ impl Rendering {
     /// The same rendering with the picture enlarged `scale` times, or
     /// `None` if the format cannot enlarge a picture. For SVG the scale is
     /// the nominal size of the image; for a greymap it replaces the
-    /// framing with that whole scale.
+    /// framing with that whole scale on each axis.
     #[must_use]
     pub fn with_scale(self, scale: Scale) -> Option<Self> {
         match self {
             Self::Greymap { encoding, rounding, limit, .. } => Some(Self::Greymap {
                 encoding,
-                framing: Framing::Scaled(ScaleRatio::whole(scale)),
+                framing: Framing::Scaled(ScaleRatios::whole(scale)),
                 rounding,
                 limit,
             }),
@@ -236,6 +236,7 @@ impl From<PictureFormat> for Rendering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::ScaleRatio;
 
     /// The names of the formats for which `applies` holds.
     fn takers(applies: impl Fn(Rendering) -> bool) -> Vec<&'static str> {
@@ -265,7 +266,7 @@ mod tests {
                 Rendering::Greymap { encoding, framing, rounding, limit } => {
                     assert_eq!(Some(encoding), GreymapEncoding::of(format));
                     assert!(matches!(format, PictureFormat::Pgm | PictureFormat::PlainPgm));
-                    assert_eq!(framing, Framing::Scaled(ScaleRatio::ONE));
+                    assert_eq!(framing, Framing::scaled(ScaleRatio::ONE));
                     assert_eq!(rounding, Rounding::Visible);
                     assert_eq!(limit, PixelLimit::DEFAULT);
                 }
@@ -332,7 +333,7 @@ mod tests {
         // A scale given afterwards replaces the framing, and the reverse.
         let scaled = png.with_scale(Scale::new(2).unwrap()).unwrap();
         let Rendering::Greymap { framing: replaced, .. } = scaled else { panic!("{scaled:?}") };
-        assert_eq!(replaced, Framing::Scaled(ScaleRatio::new(2, 1).unwrap()));
+        assert_eq!(replaced, Framing::scaled(ScaleRatio::new(2, 1).unwrap()));
         assert_eq!(scaled.with_framing(framing), Some(png));
         assert_eq!(png.format(), PictureFormat::Png);
     }
@@ -368,7 +369,7 @@ mod tests {
     #[test]
     fn a_rendering_is_a_few_words() {
         // It is passed by value on every call. The framing of a greymap
-        // holds a ratio of two 64-bit numbers.
-        assert!(size_of::<Rendering>() <= 48, "{}", size_of::<Rendering>());
+        // holds a ratio of two 64-bit numbers for each axis.
+        assert!(size_of::<Rendering>() <= 64, "{}", size_of::<Rendering>());
     }
 }

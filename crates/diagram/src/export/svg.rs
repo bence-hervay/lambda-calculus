@@ -55,7 +55,9 @@ pub fn write(diagram: &Diagram, writer: impl Write) -> io::Result<()> {
 /// The `viewBox` is the picture in pixels. The
 /// [scale](ExportOptions::scale) only sets the nominal size of the image,
 /// its `width` and `height`: the size at which a viewer shows it when
-/// nothing else decides.
+/// nothing else decides. A scale that is not the same on both axes also
+/// says `preserveAspectRatio="none"`, so that the viewer stretches the
+/// picture to that size instead of keeping its proportions.
 ///
 /// The image is one short line of text per segment. They are collected into
 /// larger writes here, so `writer` need not be buffered.
@@ -103,16 +105,18 @@ pub(crate) fn write_segments(
 ) -> io::Result<()> {
     let mut writer = BufWriter::new(writer);
     let (width, height) = (canvas.width.get(), canvas.height.get());
-    let nominal = |side: u32| u64::from(side) * u64::from(options.scale.get());
+    let nominal = |side: u32, factor: u32| u64::from(side) * u64::from(factor);
+    // An image stretched more one way than the other says that it may be.
+    let proportion = if options.scale.is_square() { "" } else { " preserveAspectRatio=\"none\"" };
     let lines = colour(options.polarity.lines());
     let background = colour(options.polarity.background());
 
     writeln!(
         writer,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" \
-         viewBox=\"0 0 {width} {height}\" shape-rendering=\"crispEdges\">",
-        nominal(width),
-        nominal(height),
+         viewBox=\"0 0 {width} {height}\"{proportion} shape-rendering=\"crispEdges\">",
+        nominal(width, options.scale.horizontal()),
+        nominal(height, options.scale.vertical()),
     )?;
     writeln!(
         writer,
@@ -263,6 +267,17 @@ mod tests {
         let group = lines.next().unwrap();
         assert_eq!(attribute(group, "stroke"), "#000");
         assert_eq!(attribute(group, "stroke-width"), "1");
+        assert!(!header.contains("preserveAspectRatio"));
+        // A scale for each axis, which the viewer is told to stretch to.
+        let options =
+            ExportOptions { scale: Scale::axes(2, 8).unwrap(), ..ExportOptions::default() };
+        let mut image = Vec::new();
+        write_with(&identity_diagram(), options, &mut image).unwrap();
+        let image = String::from_utf8(image).expect("SVG is text");
+        let header = image.lines().next().unwrap();
+        assert_eq!(attribute(header, "width"), "6");
+        assert_eq!(attribute(header, "height"), "24");
+        assert_eq!(attribute(header, "preserveAspectRatio"), "none");
     }
 
     #[test]

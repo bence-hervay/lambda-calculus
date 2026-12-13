@@ -142,8 +142,8 @@ impl ScaledDimensions {
     #[must_use]
     pub const fn of(dimensions: Dimensions, scale: Scale) -> Self {
         Self {
-            width: dimensions.width.get() as u64 * scale.get() as u64,
-            height: dimensions.height.get() as u64 * scale.get() as u64,
+            width: dimensions.width.get() as u64 * scale.horizontal() as u64,
+            height: dimensions.height.get() as u64 * scale.vertical() as u64,
         }
     }
 }

@@ -76,6 +76,7 @@
 
 mod accumulate;
 mod anchor;
+mod aspect;
 mod bands;
 mod coverage;
 mod error;
@@ -93,6 +94,7 @@ use lambda_term::{TermId, TermStore};
 pub(crate) use self::accumulate::Sums;
 pub use self::anchor::Anchor;
 pub(crate) use self::anchor::Edge;
+pub use self::aspect::{Aspect, InvalidAspect};
 pub use self::bands::Bands;
 pub use self::coverage::{Coverage, Coverages};
 pub use self::error::FrameError;

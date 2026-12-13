@@ -6,8 +6,6 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::str::FromStr;
 
-use super::scale::Scale;
-
 /// How many pixels of a frame one pixel of a picture becomes along one
 /// axis: the fraction `numerator / denominator`, kept in lowest terms and
 /// never zero.
@@ -49,15 +47,6 @@ impl ScaleRatio {
         match (NonZeroU64::new(numerator / divisor), NonZeroU64::new(denominator / divisor)) {
             (Some(numerator), Some(denominator)) => Some(Self { numerator, denominator }),
             _ => None,
-        }
-    }
-
-    /// The whole enlargement `scale` as a ratio: `scale / 1`.
-    #[must_use]
-    pub const fn whole(scale: Scale) -> Self {
-        match Self::new(scale.get() as u64, 1) {
-            Some(ratio) => ratio,
-            None => unreachable!(),
         }
     }
 
@@ -118,12 +107,6 @@ impl PartialOrd for ScaleRatio {
 impl Default for ScaleRatio {
     fn default() -> Self {
         Self::ONE
-    }
-}
-
-impl From<Scale> for ScaleRatio {
-    fn from(scale: Scale) -> Self {
-        Self::whole(scale)
     }
 }
 
@@ -199,7 +182,6 @@ mod tests {
         assert_eq!(ScaleRatio::new(0, 0), None);
         assert_eq!(ratio(u64::MAX, u64::MAX), ScaleRatio::ONE);
         assert_eq!(ratio(u64::MAX, 1).numerator(), u64::MAX);
-        assert_eq!(ScaleRatio::whole(Scale::new(9).unwrap()), ratio(9, 1));
         assert_eq!(ScaleRatio::default(), ScaleRatio::ONE);
         assert!(ratio(4, 1).is_whole() && !ratio(1, 4).is_whole());
     }

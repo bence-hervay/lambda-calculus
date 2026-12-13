@@ -4,7 +4,9 @@ use std::path::Path;
 
 use clap::Args;
 use lambda_diagram::export::png::Compression;
-use lambda_diagram::{PictureFormat, PixelLimit, Polarity, Rendering, Scale, SegmentLimit, Style};
+use lambda_diagram::{
+    InvalidScale, PictureFormat, PixelLimit, Polarity, Rendering, Scale, SegmentLimit, Style,
+};
 
 use super::file_name::format_of_path;
 use crate::choice::choice;
@@ -48,12 +50,12 @@ pub struct PictureArguments {
     )]
     pub polarity: Option<Polarity>,
 
-    /// Enlarge the picture: every pixel becomes a square of this many pixels a side.
+    /// Enlarge the picture: every pixel becomes FACTOR pixels a side, or `HxV` across and down.
     #[arg(
         long,
         value_name = "FACTOR",
         help = with_default(
-            "Enlarge the picture: every pixel becomes a square of this many pixels a side",
+            "Enlarge the picture: every pixel becomes FACTOR pixels a side, or HxV across and down",
             Scale::default()
         ),
         value_parser = parse_scale
@@ -97,12 +99,9 @@ pub struct PictureArguments {
     pub segment_limit: Option<Limit>,
 }
 
-/// Reads a scale: a whole number of at least one.
+/// Reads a scale: a whole number of at least one, or two joined by `x`.
 fn parse_scale(text: &str) -> Result<Scale, String> {
-    let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    digits.then(|| text.parse().ok().and_then(Scale::new)).flatten().ok_or_else(|| {
-        format!("{text:?} is not a scale: expected a whole number from 1 to {}", u32::MAX)
-    })
+    text.parse().map_err(|error: InvalidScale| error.to_string())
 }
 
 impl PictureArguments {
@@ -224,9 +223,10 @@ mod tests {
     #[test]
     fn a_scale_is_a_whole_number_of_at_least_one() {
         assert_eq!(parse_scale("1"), Ok(Scale::ONE));
-        assert_eq!(parse_scale("16").map(Scale::get), Ok(16));
-        assert_eq!(parse_scale("4294967295").map(Scale::get), Ok(u32::MAX));
-        for given in ["0", "", "-1", "+2", "1.5", "big", "4294967296"] {
+        assert_eq!(parse_scale("16"), Ok(Scale::new(16).unwrap()));
+        assert_eq!(parse_scale("4294967295").map(Scale::horizontal), Ok(u32::MAX));
+        assert_eq!(parse_scale("1x4"), Ok(Scale::axes(1, 4).unwrap()));
+        for given in ["0", "", "-1", "+2", "1.5", "big", "4294967296", "2x0", "x2", "2x", "2x2x2"] {
             let error = parse_scale(given).unwrap_err();
             assert!(error.contains("is not a scale"), "{given}: {error}");
         }

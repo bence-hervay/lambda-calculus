@@ -12,8 +12,9 @@ use crate::geometry::Scale;
 pub struct ExportOptions {
     /// Which of the two colours the lines get.
     pub polarity: Polarity,
-    /// How many times larger the picture is written: every pixel becomes a
-    /// square of this many pixels a side. The raster formats enlarge the
+    /// How many times larger the picture is written across and down:
+    /// every pixel becomes a rectangle of that many pixels. The raster
+    /// formats enlarge the
     /// picture while they write it and never hold more than one enlarged
     /// row in memory.
     pub scale: Scale,

@@ -61,7 +61,7 @@ fn by_stages(store: &TermStore, term: TermId, style: Style, format: PictureForma
         PictureFormat::Pbm => pbm::write_raw(&bitmap, &mut file).unwrap(),
         PictureFormat::PlainPbm => pbm::write_plain(&bitmap, &mut file).unwrap(),
         PictureFormat::Pgm | PictureFormat::PlainPgm => {
-            let framing = Framing::Scaled(ScaleRatio::ONE);
+            let framing = Framing::scaled(ScaleRatio::ONE);
             let options = FrameOptions { style, ..FrameOptions::new(framing) };
             let greymap = frame_with(store, term, options).unwrap();
             match format {
@@ -93,7 +93,7 @@ fn bitmap_renderings(pixels: u64) -> impl Iterator<Item = Rendering> {
 /// The renderings of every format that holds greys, drawn into a frame at
 /// the original size with a limit of `pixels` pixels.
 fn greymap_renderings(pixels: u64) -> impl Iterator<Item = Rendering> {
-    let framing = Framing::Scaled(ScaleRatio::ONE);
+    let framing = Framing::scaled(ScaleRatio::ONE);
     PictureFormat::ALL.into_iter().filter_map(move |format| {
         Rendering::of(format).with_framing(framing)?.with_pixel_limit(PixelLimit::pixels(pixels))
     })

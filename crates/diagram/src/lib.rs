@@ -217,12 +217,12 @@ pub use export::{
     BitmapEncoding, ExportError, ExportOptions, PictureFormat, Polarity, RasterFormat,
 };
 pub use frame::{
-    Anchor, Bands, Coverage, Coverages, Frame, FrameError, FrameMemory, FrameOptions, Framing,
-    Lead, Rounding, frame, frame_with,
+    Anchor, Aspect, Bands, Coverage, Coverages, Frame, FrameError, FrameMemory, FrameOptions,
+    Framing, InvalidAspect, Lead, Rounding, frame, frame_with,
 };
 pub use geometry::{
-    Column, Dimensions, Height, InvalidScaleRatio, Line, Orientation, PictureSize, Position, Row,
-    Scale, ScaleRatio, Width,
+    Column, Dimensions, Height, InvalidScale, InvalidScaleRatio, Line, Orientation, PictureSize,
+    Position, Row, Scale, ScaleRatio, ScaleRatios, Width,
 };
 pub use greymap::{Grey, Greymap};
 pub use layout::{

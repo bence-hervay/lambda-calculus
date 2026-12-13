@@ -195,8 +195,8 @@ fn every_term_of_the_corpus_is_walked_as_its_segments_are_placed() {
         Framing::fit(dimensions(7, 5)),
         Framing::stretch(dimensions(50, 30)),
         Framing::stretch(dimensions(3, 40)),
-        Framing::Scaled(ratio(2, 7)),
-        Framing::Scaled(ratio(3, 1)),
+        Framing::scaled(ratio(2, 7)),
+        Framing::scaled(ratio(3, 1)),
         Framing::bands(dimensions(64, 48), None, Height::new(1)),
         Framing::bands(dimensions(30, 30), NonZeroU32::new(7), Height::new(0)),
     ];

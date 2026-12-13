@@ -20,7 +20,7 @@ pub enum BitmapError {
     ScaleTooLarge {
         /// The size of the bitmap that was to be enlarged.
         dimensions: Dimensions,
-        /// The factor it was to be enlarged by.
+        /// The factors it was to be enlarged by.
         scale: Scale,
     },
     /// A picture was to be drawn into a bitmap it does not lie wholly
@@ -54,7 +54,7 @@ impl fmt::Display for BitmapError {
             ),
             Self::ScaleTooLarge { dimensions, scale } => write!(
                 formatter,
-                "a bitmap of {dimensions} pixels enlarged {scale} times \
+                "a bitmap of {dimensions} pixels enlarged at scale {scale} \
                  has a side longer than {} pixels",
                 u32::MAX
             ),

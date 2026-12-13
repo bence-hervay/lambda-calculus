@@ -33,8 +33,9 @@
 //! # Scale
 //!
 //! The three raster formats, which [`RasterFormat`] names, can write the
-//! picture enlarged: every pixel becomes a square of
-//! [`scale`](ExportOptions::scale) pixels a side. The enlarged picture is
+//! picture enlarged: every pixel becomes a rectangle of
+//! [`scale`](ExportOptions::scale) pixels, a square unless the scale
+//! differs across and down. The enlarged picture is
 //! never held in memory. Rows are widened one at a time and handed to the
 //! file in blocks of at most 64 KiB, so the memory an export needs besides
 //! the bitmap is one enlarged row and one block, to which [`png`] adds two

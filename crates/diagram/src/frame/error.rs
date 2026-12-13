@@ -3,9 +3,10 @@
 use std::fmt;
 use std::num::NonZeroU32;
 
+use super::aspect::Aspect;
 use super::framing::Frame;
 use crate::bitmap::PixelLimit;
-use crate::geometry::{Dimensions, Height, PictureSize, ScaleRatio};
+use crate::geometry::{Dimensions, Height, PictureSize, ScaleRatio, ScaleRatios};
 
 /// A frame that was refused, and what was asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -22,8 +23,17 @@ pub enum FrameError {
     TooLarge {
         /// The size of the picture.
         picture: PictureSize,
-        /// The scale it was to be drawn at.
-        scale: ScaleRatio,
+        /// The scales it was to be drawn at.
+        scale: ScaleRatios,
+    },
+    /// The picture, its pixels drawn `aspect` times as high as wide, is
+    /// longer on a side than 64 bits count in parts of that proportion: no
+    /// scale can be stated for it.
+    TooLongInProportion {
+        /// The size of the picture.
+        picture: PictureSize,
+        /// How many times as high as wide a pixel was to be drawn.
+        aspect: Aspect,
     },
     /// More bands were asked for than the frame has rows for, one for each
     /// band and the gaps between them.
@@ -76,9 +86,17 @@ impl fmt::Display for FrameError {
                 formatter,
                 "a picture of {picture} pixels at scale {scale} is {} × {} pixels, \
                  and a frame is at most {} pixels a side",
-                scale.scaled_length(picture.width),
-                scale.scaled_length(picture.height),
+                scale.horizontal.scaled_length(picture.width),
+                scale.vertical.scaled_length(picture.height),
                 u32::MAX
+            ),
+            Self::TooLongInProportion { picture, aspect } => write!(
+                formatter,
+                "a picture of {picture} pixels, each drawn {aspect} times as high as wide, \
+                 is {} × {} parts of that proportion, and 64 bits count at most {}",
+                u128::from(picture.width) * u128::from(aspect.wide()),
+                u128::from(picture.height) * u128::from(aspect.high()),
+                u64::MAX
             ),
             Self::TooManyBands { count, frame, gap, most } => write!(
                 formatter,
@@ -178,11 +196,26 @@ mod tests {
             error.to_string(),
             "a frame of 1920 × 1080 pixels, 2073600 in all, was asked for, more than the limit of 1000"
         );
-        let error = FrameError::TooLarge { picture: size(1 << 31, 5), scale: ratio(3, 1) };
+        let error = FrameError::TooLarge { picture: size(1 << 31, 5), scale: ratio(3, 1).into() };
         assert_eq!(
             error.to_string(),
             "a picture of 2147483648 × 5 pixels at scale 3 is 6442450944 × 15 pixels, \
              and a frame is at most 4294967295 pixels a side"
+        );
+        let scale = ScaleRatios { horizontal: ratio(1, 64), vertical: ratio(4, 1) };
+        let error = FrameError::TooLarge { picture: size(64, 1 << 31), scale };
+        assert_eq!(
+            error.to_string(),
+            "a picture of 64 × 2147483648 pixels at scale 1/64x4 is 1 × 8589934592 pixels, \
+             and a frame is at most 4294967295 pixels a side"
+        );
+        let aspect = Aspect::new(4, 1).unwrap();
+        let error = FrameError::TooLongInProportion { picture: size(3, 1 << 62), aspect };
+        assert_eq!(
+            error.to_string(),
+            "a picture of 3 × 4611686018427387904 pixels, each drawn 4 times as high as wide, \
+             is 3 × 18446744073709551616 parts of that proportion, \
+             and 64 bits count at most 18446744073709551615"
         );
         let frame = Frame {
             dimensions: dimensions(7, 3),

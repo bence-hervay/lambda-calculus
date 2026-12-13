@@ -10,7 +10,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::bitmap::PixelLimit;
 use crate::diagram::Style;
-use crate::geometry::{Column, Height, PictureSize, Position, Row, ScaleRatio};
+use crate::geometry::{Column, Height, PictureSize, Position, Row, ScaleRatio, ScaleRatios};
 use crate::layout::Layouter;
 use crate::testing::dimensions;
 
@@ -46,8 +46,21 @@ pub(super) fn framings() -> impl Strategy<Value = Framing> {
         (1_u32..=200).prop_map(|height| dimensions(1, height)),
         (200_u32..=900, 200_u32..=900).prop_map(|(width, height)| dimensions(width, height)),
     ];
-    let scale =
-        (1_u64..=9, 1_u64..=9).prop_map(|(numerator, denominator)| ratio(numerator, denominator));
+    let ratio_of = || {
+        (1_u64..=9, 1_u64..=9).prop_map(|(numerator, denominator)| ratio(numerator, denominator))
+    };
+    // A ratio on each axis, the same on both half of the time.
+    let scale = prop_oneof![
+        ratio_of().prop_map(ScaleRatios::uniform),
+        (ratio_of(), ratio_of())
+            .prop_map(|(horizontal, vertical)| ScaleRatios { horizontal, vertical }),
+    ];
+    // How many times as high as wide a pixel is drawn, square half of the
+    // time.
+    let aspect = prop_oneof![
+        Just(Aspect::SQUARE),
+        (1_u32..=6, 1_u32..=6).prop_map(|(high, wide)| Aspect::new(high, wide).expect("not zero")),
+    ];
     // Bands: as many as fill the frame best, or a count that fits.
     let bands = (size.clone(), 0_u32..4, proptest::option::of(1_u32..=12)).prop_map(
         |(frame, gap, count)| {
@@ -63,11 +76,14 @@ pub(super) fn framings() -> impl Strategy<Value = Framing> {
         extreme.prop_map(Framing::stretch),
         bands,
     ];
-    // Every framing of a given size at every anchor.
-    let anchored =
-        (sized, proptest::sample::select(Anchor::ALL.to_vec())).prop_map(|(framing, anchor)| {
-            framing.with_anchor(anchor).expect("a framing of a given size")
-        });
+    // Every framing of a given size at every anchor, and every one that
+    // keeps a proportion in every aspect.
+    let anchored = (sized, proptest::sample::select(Anchor::ALL.to_vec()), aspect).prop_map(
+        |(framing, anchor, aspect)| {
+            let framing = framing.with_anchor(anchor).expect("a framing of a given size");
+            framing.with_aspect(aspect).unwrap_or(framing)
+        },
+    );
     prop_oneof![anchored, scale.prop_map(Framing::Scaled)]
 }
 
@@ -165,19 +181,34 @@ proptest! {
     }
 
     /// The scale of a fitted frame is the largest that fits: exact below
-    /// one, whole from one on, and the picture is centred.
+    /// one, whole from one on, and the picture is centred. In an aspect,
+    /// the scales are in its proportion, and the scale of a part is the
+    /// one the picture in parts is fitted at.
     #[test]
     fn a_fitted_picture_is_as_large_as_fits_and_centred(
         picture in (1_u32..5000, 1_u32..5000),
         frame in (1_u32..3000, 1_u32..3000),
         stretch in any::<bool>(),
+        aspect in (1_u32..=6, 1_u32..=6),
     ) {
         let (picture, size) = (dimensions(picture.0, picture.1), dimensions(frame.0, frame.1));
-        let framing = if stretch { Framing::stretch(size) } else { Framing::fit(size) };
+        let aspect = Aspect::new(aspect.0, aspect.1).expect("not zero");
+        let framing = match stretch {
+            true => Framing::stretch(size),
+            false => Framing::fit(size).with_aspect(aspect).expect("a fitted framing"),
+        };
         let frame = framing.frame(picture).unwrap();
         prop_assert_eq!(frame.dimensions, size);
         if !stretch {
-            prop_assert_eq!(frame.horizontal, frame.vertical);
+            let (high, wide) = (u64::from(aspect.high()), u64::from(aspect.wide()));
+            let part = ratio(frame.horizontal.numerator(), frame.horizontal.denominator() * wide);
+            prop_assert_eq!(part, ratio(frame.vertical.numerator(), frame.vertical.denominator() * high));
+            let largest = |side: u32, picture: u32, parts: u64| {
+                let (side, picture) = (u64::from(side), u64::from(picture) * parts);
+                if side >= picture { ratio(side / picture, 1) } else { ratio(side, picture) }
+            };
+            let across = largest(size.width.get(), picture.width.get(), wide);
+            prop_assert_eq!(part, across.min(largest(size.height.get(), picture.height.get(), high)));
         }
         let axes = [
             (frame.horizontal, picture.width.get(), size.width.get(), frame.origin.column.get()),
@@ -188,7 +219,9 @@ proptest! {
             let scaled = scale.scaled_length(u64::from(picture));
             prop_assert!(scaled <= u128::from(size));
             prop_assert_eq!(u128::from(origin), (u128::from(size) - scaled) / 2);
-            prop_assert!(scale <= ScaleRatio::ONE || scale.is_whole());
+            if stretch || aspect == Aspect::SQUARE {
+                prop_assert!(scale <= ScaleRatio::ONE || scale.is_whole());
+            }
             // One more step of scale would not fit this axis.
             let larger = if scale.is_whole() {
                 ratio(scale.numerator() + 1, 1)
@@ -202,7 +235,9 @@ proptest! {
                 prop_assert!(!fits_larger || scale == ScaleRatio::ONE && larger == ScaleRatio::ONE);
             }
         }
-        prop_assert!(tight, "at least one axis is as large as it fits");
+        if stretch || aspect == Aspect::SQUARE {
+            prop_assert!(tight, "at least one axis is as large as it fits");
+        }
     }
 
     /// Bands fit the frame, one scale on both axes, centred, and their
@@ -215,25 +250,29 @@ proptest! {
         frame in (1_u32..400, 1_u32..300),
         gap in 0_u32..6,
         count in proptest::option::of(1_u32..40),
+        aspect in prop_oneof![Just((1, 1)), (1_u32..=6, 1_u32..=6)],
     ) {
         let picture = PictureSize { width: picture.0, height: picture.1 };
         let size = dimensions(frame.0, frame.1);
         let most = (frame.1 + gap) / (1 + gap);
         let count = count.map(|count| NonZeroU32::new(count.min(most)).expect("a band"));
-        let framing = Framing::bands(size, count, Height::new(gap));
-        let frame = framing.frame(picture).unwrap();
+        let aspect = Aspect::new(aspect.0, aspect.1).expect("not zero");
+        let framing = Framing::bands(size, count, Height::new(gap)).with_aspect(aspect);
+        let frame = framing.expect("bands keep a proportion").frame(picture).unwrap();
         let bands = frame.bands;
         prop_assert_eq!(frame.dimensions, size);
-        prop_assert_eq!(frame.horizontal, frame.vertical);
-        let scale = frame.horizontal;
+        // The scale of a part, in the proportion of the aspect.
+        let (high, wide) = (u64::from(aspect.high()), u64::from(aspect.wide()));
+        let scale = ratio(frame.horizontal.numerator(), frame.horizontal.denominator() * wide);
+        prop_assert_eq!(scale, ratio(frame.vertical.numerator(), frame.vertical.denominator() * high));
         prop_assert!(scale <= ScaleRatio::ONE || scale.is_whole());
         // The bands cover the picture, and the last has columns.
         let (count_of, width) = (u64::from(bands.count.get()), bands.width.get());
         prop_assert!(count_of * width >= picture.width);
         prop_assert!((count_of - 1) * width < picture.width);
         // They fit, and are centred.
-        let rows = scale.scaled_length(picture.height);
-        let across = scale.scaled_length(width);
+        let rows = frame.vertical.scaled_length(picture.height);
+        let across = frame.horizontal.scaled_length(width);
         prop_assert_eq!(u128::from(bands.pitch.get()), rows + u128::from(gap));
         let block = u128::from(bands.pitch.get()) * u128::from(count_of) - u128::from(gap);
         prop_assert!(across <= u128::from(size.width.get()));
@@ -249,8 +288,8 @@ proptest! {
         };
         let scale_of = |bands: u64| {
             let rows = (u64::from(size.height.get()) + u64::from(gap)) / bands - u64::from(gap);
-            largest(u64::from(size.width.get()), picture.width.div_ceil(bands))
-                .min(largest(rows, picture.height))
+            largest(u64::from(size.width.get()), picture.width.div_ceil(bands) * wide)
+                .min(largest(rows, picture.height * high))
         };
         match count {
             Some(count) => {
@@ -323,7 +362,7 @@ fn the_frames_of_the_corpus_are_the_box_filter_of_its_bitmaps() {
         Framing::fit(dimensions(64, 36)),
         Framing::stretch(dimensions(50, 3)),
         Framing::fit(dimensions(300, 300)),
-        Framing::Scaled(ratio(2, 3)),
+        Framing::scaled(ratio(2, 3)),
         Framing::bands(dimensions(64, 36), None, Height::new(1)),
         Framing::bands(dimensions(9, 40), NonZeroU32::new(5), Height::new(2)),
     ];
@@ -370,7 +409,7 @@ fn a_frame_at_the_original_size_is_the_bitmap() {
     let term = church_numeral(&mut store, 5);
     let mut layouter = Layouter::new(Style::Standard);
     let bitmap = layouter.draw(&store, term, PixelLimit::DEFAULT).unwrap();
-    let frame = layouter.frame_for(&store, term, Framing::Scaled(ScaleRatio::ONE)).unwrap();
+    let frame = layouter.frame_for(&store, term, Framing::scaled(ScaleRatio::ONE)).unwrap();
     assert_eq!(frame, Frame::actual(bitmap.dimensions()));
     for rounding in Rounding::ALL {
         let greymap =
@@ -452,12 +491,24 @@ fn a_frame_over_the_pixel_limit_is_refused_before_anything_is_drawn() {
 #[test]
 fn a_scaled_frame_beyond_the_coordinates_is_refused_with_its_size() {
     let picture = dimensions(3_000_000, 7);
-    let scale = ratio(2000, 1);
+    let scale = ratio(2000, 1).into();
     assert_eq!(
         Framing::Scaled(scale).frame(picture),
         Err(FrameError::TooLarge { picture: picture.into(), scale })
     );
-    assert!(Framing::Scaled(ratio(1, 2000)).frame(picture).is_ok());
+    assert!(Framing::scaled(ratio(1, 2000)).frame(picture).is_ok());
+    // Each axis on its own: the picture may be enlarged down as far as
+    // the coordinates reach, and no further.
+    let tall = |vertical| ScaleRatios { horizontal: ratio(1, 2000), vertical };
+    let most = ratio(u64::from(u32::MAX) / 7, 1);
+    let frame = Framing::Scaled(tall(most)).frame(picture).unwrap();
+    assert_eq!(frame.dimensions, dimensions(1500, u32::MAX / 7 * 7));
+    assert_eq!((frame.horizontal, frame.vertical), (ratio(1, 2000), most));
+    let beyond = tall(ratio(u64::from(u32::MAX) / 7 + 1, 1));
+    assert_eq!(
+        Framing::Scaled(beyond).frame(picture),
+        Err(FrameError::TooLarge { picture: picture.into(), scale: beyond })
+    );
 }
 
 #[test]
@@ -509,7 +560,7 @@ fn a_picture_or_a_frame_without_pixels_is_all_background_at_the_original_size() 
             );
         }
     }
-    let scaled = Framing::Scaled(ratio(5, 1)).frame(dimensions(0, 3)).unwrap();
+    let scaled = Framing::scaled(ratio(5, 1)).frame(dimensions(0, 3)).unwrap();
     assert_eq!(scaled.dimensions, dimensions(0, 15));
 }
 
@@ -560,9 +611,9 @@ fn an_anchor_puts_a_fitted_picture_at_its_corner_of_the_frame() {
     // no anchor.
     assert_eq!(
         Framing::fit(dimensions(20, 10)),
-        Framing::Fit { frame: dimensions(20, 10), anchor: Anchor::Centre }
+        Framing::Fit { frame: dimensions(20, 10), anchor: Anchor::Centre, aspect: Aspect::SQUARE }
     );
-    assert_eq!(Framing::Scaled(ScaleRatio::ONE).with_anchor(Anchor::TopLeft), None);
+    assert_eq!(Framing::scaled(ScaleRatio::ONE).with_anchor(Anchor::TopLeft), None);
 }
 
 #[test]
@@ -635,4 +686,58 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn a_picture_drawn_four_times_as_high_as_wide_fills_more_of_its_frame() {
+    // A thousand by fifty, at a fiftieth on both axes, is one row of a
+    // frame of 20 by 20; four times as high, four.
+    let picture = dimensions(1000, 50);
+    let square = Framing::fit(dimensions(20, 20)).frame(picture).unwrap();
+    assert_eq!((square.horizontal, square.vertical), (ratio(1, 50), ratio(1, 50)));
+    assert_eq!(square.vertical.scaled_length(50), 1);
+    let taller = Framing::fit(dimensions(20, 20)).with_aspect(Aspect::new(4, 1).unwrap()).unwrap();
+    let frame = taller.frame(picture).unwrap();
+    assert_eq!((frame.horizontal, frame.vertical), (ratio(1, 50), ratio(2, 25)));
+    assert_eq!(frame.vertical.scaled_length(50), 4);
+    assert_eq!(frame.origin, Position::new(Column::new(0), Row::new(8)));
+    // Small enough to be enlarged, a part is enlarged by a whole factor,
+    // the largest under which both axes fit: a picture of three by two
+    // is eight parts high, which fit twenty rows twice.
+    let small = taller.frame(dimensions(3, 2)).unwrap();
+    assert_eq!((small.horizontal, small.vertical), (ratio(2, 1), ratio(8, 1)));
+    let wide = Framing::fit(dimensions(9, 9)).with_aspect(Aspect::new(1, 2).unwrap()).unwrap();
+    let small = wide.frame(dimensions(3, 1)).unwrap();
+    assert_eq!((small.horizontal, small.vertical), (ratio(2, 1), ratio(1, 1)));
+    assert_eq!(small.origin, Position::new(Column::new(1), Row::new(4)));
+    // Stretching and given scales keep no proportion to change.
+    let aspect = Aspect::new(4, 1).unwrap();
+    assert_eq!(Framing::stretch(dimensions(9, 9)).with_aspect(aspect), None);
+    assert_eq!(Framing::scaled(ScaleRatio::ONE).with_aspect(aspect), None);
+}
+
+#[test]
+fn an_aspect_that_makes_a_side_longer_than_64_bits_count_is_refused() {
+    let aspect = Aspect::new(4, 1).unwrap();
+    let fit = Framing::fit(dimensions(20, 20)).with_aspect(aspect).unwrap();
+    let bands =
+        Framing::bands(dimensions(20, 20), None, Height::new(0)).with_aspect(aspect).unwrap();
+    let longest = PictureSize { width: 3, height: u64::MAX / 4 };
+    let too_long = PictureSize { width: 3, height: u64::MAX / 4 + 1 };
+    for framing in [fit, bands] {
+        assert!(framing.frame(longest).is_ok(), "{framing:?}");
+        assert_eq!(
+            framing.frame(too_long),
+            Err(FrameError::TooLongInProportion { picture: too_long, aspect })
+        );
+    }
+    // Across, by the other part.
+    let wide = Aspect::new(1, 3).unwrap();
+    let fit = Framing::fit(dimensions(20, 20)).with_aspect(wide).unwrap();
+    assert!(fit.frame(PictureSize { width: u64::MAX / 3, height: 1 }).is_ok());
+    let too_wide = PictureSize { width: u64::MAX / 3 + 1, height: 1 };
+    assert_eq!(
+        fit.frame(too_wide),
+        Err(FrameError::TooLongInProportion { picture: too_wide, aspect: wide })
+    );
 }

@@ -72,8 +72,10 @@ pub(super) struct RowFormat {
 pub(super) struct Rows<'bitmap> {
     bitmap: &'bitmap Bitmap,
     format: RowFormat,
-    /// How many times the picture is enlarged.
+    /// How many times the picture is enlarged across.
     factor: usize,
+    /// How many times every row is repeated: the enlargement down.
+    repeats: usize,
     /// What enlarges a row.
     widener: bits::Widener,
     /// The bytes of a row that hold pixels.
@@ -112,7 +114,8 @@ impl<'bitmap> Rows<'bitmap> {
             );
             io::Error::new(io::ErrorKind::OutOfMemory, message)
         };
-        let factor = usize::try_from(scale.get()).map_err(|_| out_of_memory())?;
+        let factor = usize::try_from(scale.horizontal()).map_err(|_| out_of_memory())?;
+        let repeats = usize::try_from(scale.vertical()).map_err(|_| out_of_memory())?;
         let width =
             (dimensions.width.get() as usize).checked_mul(factor).ok_or_else(out_of_memory)?;
         let pixel_bytes = width.div_ceil(8);
@@ -132,6 +135,7 @@ impl<'bitmap> Rows<'bitmap> {
             bitmap,
             format,
             factor,
+            repeats,
             widener: bits::Widener::new(factor),
             pixel_bytes,
             row_bytes,
@@ -156,7 +160,7 @@ impl<'bitmap> Rows<'bitmap> {
             order: RowOrder::TopDown,
             alignment: RowAlignment::Byte,
         };
-        self.factor == 1 && self.format == stored
+        self.factor == 1 && self.repeats == 1 && self.format == stored
     }
 
     /// The length of one row in bytes, padding included.
@@ -183,7 +187,7 @@ impl<'bitmap> Rows<'bitmap> {
             RowOrder::TopDown => sources.next(),
             RowOrder::BottomUp => sources.next_back(),
         } {
-            if self.factor == 1 && self.block_bytes != 0 {
+            if self.factor == 1 && self.repeats == 1 && self.block_bytes != 0 {
                 // A short row at its own size goes straight to its place
                 // in the block.
                 if self.block.len() == self.block_bytes {
@@ -221,7 +225,7 @@ impl<'bitmap> Rows<'bitmap> {
                     *last &= self.used_bits_of_last_byte;
                 }
             }
-            for _ in 0..self.factor {
+            for _ in 0..self.repeats {
                 if self.block_bytes == 0 {
                     sink(&self.row)?;
                 } else {
@@ -392,6 +396,7 @@ mod tests {
         fn streamed_rows_are_the_rows_of_the_enlarged_bitmap(
             bitmap in arbitrary_bitmap(70, 9),
             factor in 1_u32..=9,
+            down in 1_u32..=4,
             flip in any::<bool>(),
             upwards in any::<bool>(),
             pad in any::<bool>(),
@@ -401,9 +406,11 @@ mod tests {
                 order: if upwards { RowOrder::BottomUp } else { RowOrder::TopDown },
                 alignment: if pad { RowAlignment::FourBytes } else { RowAlignment::Byte },
             };
-            let streamed = rows(&bitmap, factor, format);
+            let scale = Scale::axes(factor, down).expect("nonzero factors");
+            let mut streamed = Vec::new();
+            Rows::new(&bitmap, scale, format).unwrap().write_to(&mut streamed).unwrap();
 
-            let enlarged = bitmap.upscaled(scale(factor), PixelLimit::DEFAULT).unwrap();
+            let enlarged = bitmap.upscaled(scale, PixelLimit::DEFAULT).unwrap();
             let width = enlarged.dimensions().width.get() as usize;
             let row_bytes = if pad { width.div_ceil(32) * 4 } else { width.div_ceil(8) };
             let mut expected = Vec::new();
@@ -421,7 +428,7 @@ mod tests {
                 expected.extend_from_slice(&row);
             }
             prop_assert_eq!(streamed, expected);
-            let rows = Rows::new(&bitmap, scale(factor), format).unwrap();
+            let rows = Rows::new(&bitmap, scale, format).unwrap();
             prop_assert_eq!(rows.row_bytes(), row_bytes);
         }
     }

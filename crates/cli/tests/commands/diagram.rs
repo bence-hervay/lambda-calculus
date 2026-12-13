@@ -199,7 +199,8 @@ fn unknown_values_are_answered_with_those_there_are() {
     assert_eq!(
         usage_error(&["diagram", "--format", "png", "--scale", "0", TWO]),
         "error: invalid value '0' for '--scale <FACTOR>': \"0\" is not a scale: \
-         expected a whole number from 1 to 4294967295\n\nFor more information, try '--help'.\n"
+         expected a whole number from 1 to 4294967295, or two joined by x, across then down\n\n\
+         For more information, try '--help'.\n"
     );
 }
 
@@ -489,4 +490,59 @@ fn an_anchor_is_refused_where_it_holds_nothing() {
     );
     let message = usage_error(&["diagram", "--frame", "8x8", "--anchor", "center", TWO]);
     assert!(message.contains("[possible values: top-left, top-right"), "{message}");
+}
+
+#[test]
+fn a_scale_and_a_ratio_may_differ_across_and_down() {
+    // Two is 11 × 9.
+    let taller = output(&["diagram", "--format", "plain-pbm", "--scale", "1x3", TWO]);
+    let lines: Vec<&str> = taller.lines().collect();
+    assert_eq!(lines[1], "11 27");
+    let rows: Vec<&str> = TWO_PLAIN_PBM.lines().skip(2).collect();
+    let tripled: Vec<&str> = rows.iter().flat_map(|row| [*row; 3]).collect();
+    assert_eq!(lines[2..], tripled[..]);
+    let reduced = output(&["diagram", "--extent", "--ratio", "1/2x1/3", TWO]);
+    assert!(
+        reduced.contains("frame width   6\nframe height  3\nscale         1/2 × 1/3\n"),
+        "{reduced}"
+    );
+    // One value is both.
+    assert_eq!(
+        output(&["diagram", "--extent", "--ratio", "1/3x1/3", TWO]),
+        output(&["diagram", "--extent", "--ratio", "1/3", TWO])
+    );
+}
+
+#[test]
+fn an_aspect_draws_a_pixel_taller_than_wide_at_the_largest_scale_that_fits() {
+    // Two is eleven by nine. Twice as high as wide, it is eleven parts
+    // by eighteen, which fit 44 × 36 twice: two columns and four rows a
+    // pixel; twice as wide, four and two.
+    let extent = |aspect: &str| {
+        output(&["diagram", "--extent", "--frame", "44x36", "--aspect", aspect, TWO])
+    };
+    assert!(extent("2").ends_with("scale         2 × 4\n"), "{}", extent("2"));
+    assert!(extent("1/2").ends_with("scale         4 × 2\n"), "{}", extent("1/2"));
+    assert!(extent("1").ends_with("scale         4\n"), "{}", extent("1"));
+    let banded = ["diagram", "--extent", "--frame", "44x36", "--bands", "--aspect", "2", TWO];
+    assert!(output(&banded).contains("scale         2 × 4\n"), "{}", output(&banded));
+}
+
+#[test]
+fn a_malformed_scale_ratio_or_aspect_is_refused() {
+    let refused = |option: &str, value: &str| {
+        usage_error(&["diagram", "--format", "pgm", "--frame", "8x8", option, value, TWO])
+    };
+    let message = usage_error(&["diagram", "--format", "pbm", "--scale", "2x0", TWO]);
+    assert!(message.contains("\"2x0\" is not a scale: expected a whole number"), "{message}");
+    let message = usage_error(&["diagram", "--format", "pgm", "--ratio", "1/2x", TWO]);
+    assert!(message.contains("\"1/2x\" is not a scale"), "{message}");
+    assert!(refused("--aspect", "0").contains("\"0\" is not an aspect"));
+    assert!(refused("--aspect", "4294967296").contains("is not an aspect"));
+    // An aspect is for a frame whose proportions are kept.
+    let without = usage_error(&["diagram", "--format", "pgm", "--aspect", "4", TWO]);
+    assert!(without.contains("--frame <WIDTHxHEIGHT>"), "{without}");
+    let stretched =
+        ["diagram", "--format", "pgm", "--frame", "8x8", "--stretch", "--aspect", "4", TWO];
+    assert!(usage_error(&stretched).contains("cannot be used with"));
 }

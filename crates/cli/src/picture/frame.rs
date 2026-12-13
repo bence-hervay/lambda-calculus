@@ -4,14 +4,14 @@ use std::num::NonZeroU32;
 
 use clap::Args;
 use lambda_diagram::{
-    Anchor, Bands, Dimensions, Frame, Framing, Height, PictureFormat, Rendering, Rounding,
-    ScaleRatio, Width,
+    Anchor, Aspect, Bands, Dimensions, Frame, Framing, Height, InvalidAspect, PictureFormat,
+    Rendering, Rounding, ScaleRatio, ScaleRatios, Width,
 };
 
 use super::arguments::given;
 use crate::choice::choice;
 use crate::error::Error;
-use crate::help::with_default_among;
+use crate::help::{with_default, with_default_among};
 use crate::report::{Record, Value};
 
 /// How a picture is drawn into a frame: its size, or the scale at which
@@ -53,9 +53,23 @@ pub struct FrameArguments {
     #[arg(long, value_name = "ROWS", requires = "bands")]
     pub band_gap: Option<u32>,
 
-    /// Draw the picture in greys at this scale, such as 1/8, into a frame just large enough
+    /// Draw the picture in greys at this scale, such as 1/8 or 1/64x1/4 across and down
     #[arg(long, value_name = "RATIO", value_parser = parse_ratio, conflicts_with = "scale")]
-    pub ratio: Option<ScaleRatio>,
+    pub ratio: Option<ScaleRatios>,
+
+    /// Draw a pixel of the picture this many times as high as wide, such as 4 or 1/2
+    #[arg(
+        long,
+        value_name = "ASPECT",
+        help = with_default(
+            "Draw a pixel of the picture this many times as high as wide, such as 4 or 1/2",
+            Aspect::default()
+        ),
+        value_parser = parse_aspect,
+        requires = "frame",
+        conflicts_with = "stretch"
+    )]
+    pub aspect: Option<Aspect>,
 
     /// Which corner of each picture to hold at the same corner of its frame.
     #[arg(
@@ -132,15 +146,22 @@ pub fn with_frame(record: Record, frame: Frame) -> Record {
     }
 }
 
-/// Reads a scale: `3`, `1/8` or `3/2`.
-fn parse_ratio(text: &str) -> Result<ScaleRatio, String> {
+/// Reads a scale for both axes, `3`, `1/8` or `3/2`, or one for each
+/// joined by `x`, across then down: `1/64x1/4`.
+fn parse_ratio(text: &str) -> Result<ScaleRatios, String> {
     text.parse().map_err(|_| {
         format!(
             "{text:?} is not a scale: expected a whole number or a fraction such as 1/8, \
+             or one for each axis joined by x, across then down, such as 1/64x1/4, \
              with numbers from 1 to {}",
             u64::MAX
         )
     })
+}
+
+/// Reads an aspect: `4`, `1/2` or `3/2`.
+fn parse_aspect(text: &str) -> Result<Aspect, String> {
+    text.parse().map_err(|error: InvalidAspect| error.to_string())
 }
 
 impl FrameArguments {
@@ -157,6 +178,14 @@ impl FrameArguments {
             (Some(frame), true, None, _) => Framing::stretch(frame),
             (None, _, _, Some(ratio)) => Framing::Scaled(ratio),
             (None, _, _, None) => return None,
+        };
+        // Only a framing that keeps a proportion takes an aspect.
+        let framing = match self.aspect {
+            Some(aspect) => match framing.with_aspect(aspect) {
+                Some(proportioned) => proportioned,
+                None => framing,
+            },
+            None => framing,
         };
         // A framing that leaves nothing of its frame empty has no anchor.
         match self.anchor {
@@ -218,7 +247,7 @@ impl FrameArguments {
         rendering.with_rounding(rounding).ok_or_else(|| {
             let framed = |format| {
                 Rendering::of(format)
-                    .with_framing(Framing::Scaled(ScaleRatio::ONE))
+                    .with_framing(Framing::scaled(ScaleRatio::ONE))
                     .is_some_and(|rendering| rendering.with_rounding(rounding).is_some())
             };
             let takers: Vec<&str> = PictureFormat::ALL
@@ -268,11 +297,29 @@ mod tests {
     }
 
     #[test]
-    fn a_ratio_is_a_whole_number_or_a_fraction() {
-        assert_eq!(parse_ratio("3"), Ok(ScaleRatio::new(3, 1).unwrap()));
-        assert_eq!(parse_ratio("2/16"), Ok(ScaleRatio::new(1, 8).unwrap()));
-        for given in ["", "0", "1/0", "0/3", "1.5", "-1/2", "a/b"] {
-            assert!(parse_ratio(given).is_err(), "{given}");
+    fn a_ratio_is_a_whole_number_or_a_fraction_for_both_axes_or_one_for_each() {
+        let ratio = |numerator, denominator| ScaleRatio::new(numerator, denominator).unwrap();
+        assert_eq!(parse_ratio("3"), Ok(ratio(3, 1).into()));
+        assert_eq!(parse_ratio("2/16"), Ok(ratio(1, 8).into()));
+        assert_eq!(
+            parse_ratio("1/64x1/4"),
+            Ok(ScaleRatios { horizontal: ratio(1, 64), vertical: ratio(1, 4) })
+        );
+        for given in
+            ["", "0", "1/0", "0/3", "1.5", "-1/2", "a/b", "1/2x", "x1/2", "1/2x0", "1x2x3", "1X2"]
+        {
+            let error = parse_ratio(given).unwrap_err();
+            assert!(error.starts_with(&format!("{given:?} is not a scale")), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_aspect_is_a_whole_number_or_a_fraction_of_32_bit_numbers() {
+        assert_eq!(parse_aspect("4"), Ok(Aspect::new(4, 1).unwrap()));
+        assert_eq!(parse_aspect("2/4"), Ok(Aspect::new(1, 2).unwrap()));
+        for given in ["", "0", "1/0", "4294967296", "1.5", "-4", "4x1"] {
+            let error = parse_aspect(given).unwrap_err();
+            assert!(error.starts_with(&format!("{given:?} is not an aspect")), "{error}");
         }
     }
 
@@ -301,7 +348,15 @@ mod tests {
         assert_eq!(framing(None, false, None), None);
         assert_eq!(framing(Some(frame), false, None), Some(Framing::fit(frame)));
         assert_eq!(framing(Some(frame), true, None), Some(Framing::stretch(frame)));
-        assert_eq!(framing(None, false, Some(half)), Some(Framing::Scaled(half)));
+        assert_eq!(framing(None, false, Some(half.into())), Some(Framing::scaled(half)));
+        // An aspect for a framing that keeps a proportion.
+        let four = Aspect::new(4, 1).unwrap();
+        let taller =
+            FrameArguments { frame: Some(frame), aspect: Some(four), ..FrameArguments::default() };
+        assert_eq!(taller.framing(), Framing::fit(frame).with_aspect(four));
+        let bands = FrameArguments { bands: Some(None), ..taller };
+        let gap = Height::new(DEFAULT_BAND_GAP);
+        assert_eq!(bands.framing(), Framing::bands(frame, None, gap).with_aspect(four));
         let bands = |count, band_gap| {
             let frame = Some(frame);
             FrameArguments { frame, bands: Some(count), band_gap, ..FrameArguments::default() }
@@ -327,7 +382,8 @@ mod tests {
             error.to_string(),
             "--frame is not for the format svg: it is for pgm, plain-pgm, png"
         );
-        let ratio = FrameArguments { ratio: ScaleRatio::new(1, 4), ..FrameArguments::default() };
+        let quarter = ScaleRatio::new(1, 4).map(ScaleRatios::uniform);
+        let ratio = FrameArguments { ratio: quarter, ..FrameArguments::default() };
         assert_eq!(
             ratio.apply(Rendering::of(PictureFormat::Bmp)).unwrap_err().to_string(),
             "--ratio is not for the format bmp: it is for pgm, plain-pgm, png"

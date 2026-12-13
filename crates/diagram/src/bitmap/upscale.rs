@@ -25,11 +25,11 @@ impl Bitmap {
             return Ok(enlarged);
         }
 
-        let factor = scale.get() as usize;
+        let (across, down) = (scale.horizontal() as usize, scale.vertical() as usize);
         let width = dimensions.width.get() as usize;
         let enlarged_row = enlarged.bytes_per_row;
-        let widener = bits::Widener::new(factor);
-        let bands = enlarged.bytes.chunks_exact_mut(enlarged_row * factor);
+        let widener = bits::Widener::new(across);
+        let bands = enlarged.bytes.chunks_exact_mut(enlarged_row * down);
         for (source, band) in self.packed_rows().zip(bands) {
             let (first, repeats) = band.split_at_mut(enlarged_row);
             widener.widen(source, width, first);
@@ -69,6 +69,15 @@ mod tests {
     }
 
     #[test]
+    fn every_pixel_becomes_a_rectangle_of_its_factors() {
+        let small = bitmap_of(&["#.#", ".#."]);
+        let taller = small.upscaled(Scale::axes(1, 2).unwrap(), PixelLimit::DEFAULT).unwrap();
+        assert_eq!(taller, bitmap_of(&["#.#", "#.#", ".#.", ".#."]));
+        let wider = small.upscaled(Scale::axes(2, 1).unwrap(), PixelLimit::DEFAULT).unwrap();
+        assert_eq!(wider, bitmap_of(&["##..##", "..##.."]));
+    }
+
+    #[test]
     fn scaling_by_one_changes_nothing() {
         let bitmap = bitmap_of(&["#..#.#.##", ".........", "#########"]);
         assert_eq!(bitmap.upscaled(Scale::ONE, PixelLimit::DEFAULT).unwrap(), bitmap);
@@ -96,18 +105,20 @@ mod tests {
         #[test]
         fn every_pixel_of_the_enlarged_bitmap_is_the_pixel_it_came_from(
             bitmap in arbitrary_bitmap(40, 5),
-            factor in 1_u32..=5,
+            across in 1_u32..=5,
+            down in 1_u32..=5,
         ) {
-            let large = bitmap.upscaled(scale(factor), PixelLimit::DEFAULT).unwrap();
+            let scale = Scale::axes(across, down).expect("nonzero factors");
+            let large = bitmap.upscaled(scale, PixelLimit::DEFAULT).unwrap();
             let dimensions = bitmap.dimensions();
-            prop_assert_eq!(large.dimensions().width.get(), dimensions.width.get() * factor);
-            prop_assert_eq!(large.dimensions().height.get(), dimensions.height.get() * factor);
-            for row in 0..dimensions.height.get() * factor {
-                for column in 0..dimensions.width.get() * factor {
+            prop_assert_eq!(large.dimensions().width.get(), dimensions.width.get() * across);
+            prop_assert_eq!(large.dimensions().height.get(), dimensions.height.get() * down);
+            for row in 0..dimensions.height.get() * down {
+                for column in 0..dimensions.width.get() * across {
                     prop_assert_eq!(
                         large.get(Column::new(column), Row::new(row)),
-                        bitmap.get(Column::new(column / factor), Row::new(row / factor)),
-                        "column {} of row {} at {} times", column, row, factor
+                        bitmap.get(Column::new(column / across), Row::new(row / down)),
+                        "column {} of row {} at {}", column, row, scale
                     );
                 }
             }
@@ -147,8 +158,26 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "a bitmap of 3 × 2 pixels enlarged 2147483647 times \
+            "a bitmap of 3 × 2 pixels enlarged at scale 2147483647 \
              has a side longer than 4294967295 pixels"
         );
+        // Each axis on its own: three columns may be a third of the range
+        // across, and two rows not half of it down.
+        let tall = Scale::axes(u32::MAX / 3, u32::MAX / 2 + 1).unwrap();
+        let error = bitmap.upscaled(tall, PixelLimit::UNLIMITED).unwrap_err();
+        assert_eq!(
+            error,
+            BitmapError::ScaleTooLarge { dimensions: bitmap.dimensions(), scale: tall }
+        );
+        assert_eq!(
+            error.to_string(),
+            "a bitmap of 3 × 2 pixels enlarged at scale 1431655765x2147483648 \
+             has a side longer than 4294967295 pixels"
+        );
+        let scaled = |horizontal, vertical| {
+            bitmap.dimensions().scaled_by(Scale::axes(horizontal, vertical).unwrap())
+        };
+        assert_eq!(scaled(u32::MAX / 3, u32::MAX / 2), Some(dimensions(u32::MAX, u32::MAX - 1)));
+        assert_eq!(scaled(u32::MAX / 3 + 1, 1), None);
     }
 }
