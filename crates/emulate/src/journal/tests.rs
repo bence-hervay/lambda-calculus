@@ -1,12 +1,12 @@
 //! The journal against its runs: every step recorded, every recorded
 //! application rebuilt and reduced to what the run found, at the cost the
-//! run found.
+//! run found, and the run written as one term that reduces to its results.
 
 use std::rc::Rc;
 
 use lambda_library::cost::NodeLimit;
-use lambda_library::{Library, StandardLibrary};
-use lambda_reduce::{Fuel, ReadBackLimit};
+use lambda_library::{Library, Natural, SelectionRule, StandardLibrary};
+use lambda_reduce::{Fuel, MachineOptions, ReadBackLimit};
 use lambda_syntax::blc;
 use lambda_term::TermStore;
 
@@ -14,7 +14,9 @@ use super::*;
 use crate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
 use crate::llama2c::{self, EncodeOptions};
 use crate::model::TokenId;
-use crate::staged::{IntegerTermSteps, Policies, Policy, RunOptions, Runner, Step, TokenSteps};
+use crate::staged::{
+    IntegerTermSteps, Policies, Policy, RunOptions, Runner, Step, TokenSteps, demonstration,
+};
 use crate::testing::{TEXTS, pieces, random_model};
 
 fn runner(policy: Policy) -> Runner {
@@ -298,6 +300,149 @@ fn the_steps_of_text_read_the_vocabulary_by_reference() {
             panic!("a normal form")
         };
         assert_eq!(normal_form, journal.value(application.result).term(&mut unpacked.store));
+    }
+}
+
+/// The journal of the reversal demonstration under `policy`.
+fn demonstration_journal(
+    library: &mut Library,
+    components: &lambda_library::Components,
+    policy: Policy,
+) -> Journal {
+    use lambda_library::components::model::transformer::{DEMONSTRATION_SCALE, reversal};
+    const S: usize = DEMONSTRATION_SCALE;
+    let mut runner = runner(policy);
+    demonstration::forward::<S, 4, 4, 12, 4, 4>(
+        &mut runner,
+        library,
+        components,
+        SelectionRule::Hard,
+        &reversal(),
+        [3, 1, 2, 0].map(Natural::from),
+    )
+    .expect("the reversal");
+    runner.take_journal()
+}
+
+#[test]
+fn the_chain_of_a_run_reduces_to_the_results_of_all_its_steps() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let journal = demonstration_journal(&mut library, &components, Policy::Lambda);
+    let nothing: [&dyn WeightSource; 0] = [];
+    let mut unpacker = Unpacker::new(journal.machine());
+    let mut chain =
+        unpacker.chain(&journal, &library, &nothing, NodeLimit::DEFAULT).expect("a chain");
+    assert_eq!((chain.bindings.len(), chain.finished), (journal.len(), 0));
+    let nodes = unpacker.chain_nodes(&journal, &library, &nothing).expect("measured");
+    assert!(chain.store.len() as u64 <= nodes, "{} nodes, at most {nodes} said", chain.store.len());
+    let reduction = lambda_reduce::normalize(
+        &mut chain.store,
+        chain.term,
+        Fuel::UNLIMITED,
+        ReadBackLimit::UNLIMITED,
+    )
+    .expect("a reduction");
+    let result = Unpacker::chain_result(&journal, &mut chain.store);
+    assert_eq!(reduction.outcome.finished(), Some(result));
+    // Each block reads the sequence the step before made through its
+    // variable, never its value written out.
+    for (place, &entry) in chain.bindings.iter().enumerate().skip(1) {
+        let application = journal.entry(entry).application.expect("an application");
+        let reads_before = journal.recipe(&application).iter().any(|node| match node {
+            RecipeNode::Leaf(Leaf::Value(value)) => {
+                journal.value(*value).producer() == Some(chain.bindings[place - 1])
+            }
+            _ => false,
+        });
+        assert!(reads_before, "binding {place}");
+    }
+    // Too small a limit builds nothing.
+    let error =
+        unpacker.chain(&journal, &library, &nothing, NodeLimit::nodes(10)).map(|_| ()).unwrap_err();
+    assert!(
+        matches!(error, UnpackError::ChainTooLarge { nodes: measured, .. } if measured == nodes),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_chain_at_any_beta_step_reduces_to_the_same_results() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let journal = demonstration_journal(&mut library, &components, Policy::Lambda);
+    let nothing: [&dyn WeightSource; 0] = [];
+    let mut unpacker = Unpacker::new(journal.machine());
+    let costs: Vec<u64> =
+        journal.entries().iter().map(|entry| entry.cost.expect("reduced").beta_steps).collect();
+    let total: u64 = costs.iter().sum();
+    let start = unpacker.chain(&journal, &library, &nothing, NodeLimit::DEFAULT).expect("a chain");
+    let start = digest(&start.store, start.term);
+    let first = costs[0];
+    for beta_steps in [0, 1, first / 2, first, first + 1, total / 2, total - 1, total, total + 5] {
+        let mut chain = unpacker
+            .chain_at(&journal, &library, &nothing, NodeLimit::DEFAULT, beta_steps)
+            .expect("a chain");
+        let finished = costs
+            .iter()
+            .scan(0, |sum, cost| {
+                *sum += cost;
+                Some(*sum)
+            })
+            .take_while(|&sum| sum <= beta_steps)
+            .count();
+        assert_eq!(chain.finished, finished, "at {beta_steps}");
+        let result = Unpacker::chain_result(&journal, &mut chain.store);
+        if beta_steps == 0 {
+            assert_eq!(digest(&chain.store, chain.term), start);
+        }
+        if beta_steps >= total {
+            assert_eq!(chain.term, result, "at {beta_steps}");
+        }
+        let reduction = lambda_reduce::normalize(
+            &mut chain.store,
+            chain.term,
+            Fuel::UNLIMITED,
+            ReadBackLimit::UNLIMITED,
+        )
+        .expect("a reduction");
+        assert_eq!(reduction.outcome.finished(), Some(result), "at {beta_steps}");
+    }
+}
+
+#[test]
+fn the_chain_of_the_integer_pass_needs_the_costs_of_its_native_steps() {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let model = model();
+    let mut journal = integer_journal(&library, &components, &model, Policy::Native, 1);
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    let first = applications(&journal).next().expect("an application");
+    let error = unpacker
+        .chain_at(&journal, &library, &model, NodeLimit::UNLIMITED, 1)
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(error, UnpackError::CostUnknown { entry: first });
+    let mut total = 0;
+    for entry in applications(&journal).collect::<Vec<_>>() {
+        let mut unpacked = unpacker.unpack(&journal, entry, &library, &model).expect("unpacked");
+        let Ok(Reached::Finished { cost, .. }) = unpacker.reduce(&mut unpacked, Fuel::UNLIMITED)
+        else {
+            panic!("a normal form")
+        };
+        journal.record_cost(entry, cost);
+        total += cost.beta_steps;
+    }
+    for beta_steps in [0, total / 3, total] {
+        let mut chain = unpacker
+            .chain_at(&journal, &library, &model, NodeLimit::UNLIMITED, beta_steps)
+            .expect("a chain");
+        let result = Unpacker::chain_result(&journal, &mut chain.store);
+        let reduction = lambda_reduce::normalize(
+            &mut chain.store,
+            chain.term,
+            Fuel::UNLIMITED,
+            ReadBackLimit::UNLIMITED,
+        )
+        .expect("a reduction");
+        assert_eq!(reduction.outcome.finished(), Some(result), "at {beta_steps}");
     }
 }
 

@@ -1,6 +1,6 @@
 //! The journal of a staged run: one entry for every step, in order, from
 //! which any step's application is rebuilt as a term and reduced on its
-//! own.
+//! own, and the whole run's term written down at any moment.
 //!
 //! A run is a straight-line program of component applications,
 //! `let v₁ = c₁ x in let v₂ = c₂ v₁ x in …`, and the journal is that
@@ -20,16 +20,23 @@
 //! by the term's [`Digest`] and kept once however many steps read or make
 //! it; the first entry that made it is where it comes from. As values
 //! are found by content, an equal value that an unrelated step made first
-//! counts as coming from that step. Weights are never copied in, and a
-//! component's term never is: a journal grows with the number of
-//! applications and the values they pass, never with the size of the
-//! terms.
+//! counts as coming from that step, and the run's term reads it through
+//! that step's variable, which reduces to the same. Weights are never
+//! copied in, and a component's term never is: a journal grows with the
+//! number of applications and the values they pass, never with the size
+//! of the terms.
 //!
 //! An [`Unpacker`] rebuilds an entry's application from the journal, the
 //! library and the model's files ([`WeightSource`]) in a store of its own
 //! and reduces it, to its normal form or to any beta-step, where the term
-//! the machine has reached is read off.
+//! the machine has reached is read off. It also writes the whole run as
+//! one term, the [chain](Unpacker::chain) of its applications bound one
+//! after another, and that term [at any beta-step](Unpacker::chain_at) of
+//! the run's own strategy: the bindings before it reduced and
+//! substituted, the one it falls in partly reduced, the rest as they
+//! were.
 
+mod chain;
 mod digest;
 mod entry;
 mod recipe;
@@ -44,6 +51,7 @@ use lambda_reduce::MachineOptions;
 use lambda_syntax::blc::{BitLimit, EncodingTooLong};
 use lambda_term::{TermId, TermStore};
 
+pub use self::chain::Chain;
 pub use self::digest::{Digest, Digester, digest};
 pub use self::entry::{Application, Computed, Cost, Entry, EntryIndex};
 pub use self::recipe::{

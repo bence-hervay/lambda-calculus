@@ -22,7 +22,12 @@
 //!
 //! `--journal check` then unpacks every step of the run's journal, the
 //! natively computed ones included, reduces it on its own and checks it
-//! reaches the recorded result at the recorded cost.
+//! reaches the recorded result at the recorded cost; it reports how many
+//! nodes the whole run takes as one term. `--chain-limit NODES` builds that
+//! term if it takes no more and reduces it to the results of all the
+//! steps; `--term-at BETA-STEPS` builds the run's term at that beta-step,
+//! and `--write-term FILE` writes it in binary lambda calculus if it
+//! takes no more than 2²⁹ bits.
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -41,7 +46,8 @@ use lambda_emulate::staged::{
 use lambda_emulate::{Choice, Sampler};
 use lambda_library::cost::NodeLimit;
 use lambda_library::{Library, StandardLibrary};
-use lambda_reduce::Fuel;
+use lambda_reduce::{Fuel, ReadBackLimit};
+use lambda_syntax::blc;
 use lambda_term::option::named_option;
 
 /// The definition of the model a run computes.
@@ -72,13 +78,17 @@ struct Request {
     pass: Pass,
     mathematics: Mathematics,
     journal: bool,
+    chain_limit: Option<usize>,
+    term_at: Option<u64>,
+    write_term: Option<String>,
 }
 
 fn request(arguments: &[String]) -> Result<Request, String> {
     let [checkpoint, tokenizer, options @ ..] = arguments else {
         return Err("CHECKPOINT TOKENIZER [--prompt TEXT] [--tokens N] [--pass PASS] \
                     [--mathematics M] [--reduce STEP,STEP] [--policy POLICY] \
-                    [--journal check]"
+                    [--journal check] [--chain-limit NODES] [--term-at BETA-STEPS] \
+                    [--write-term FILE]"
             .to_owned());
     };
     let mut request = Request {
@@ -96,6 +106,9 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         pass: Pass::Integer,
         mathematics: Mathematics::Defined,
         journal: false,
+        chain_limit: None,
+        term_at: None,
+        write_term: None,
     };
     let mut options = options.iter();
     while let Some(option) = options.next() {
@@ -117,6 +130,15 @@ fn request(arguments: &[String]) -> Result<Request, String> {
             }
             "--policy" => request.policy = value.parse().map_err(|error| format!("{error}"))?,
             "--journal" if value == "check" => request.journal = true,
+            "--chain-limit" => {
+                request.chain_limit =
+                    Some(value.parse().map_err(|_| format!("`{value}` is no count"))?);
+            }
+            "--term-at" => {
+                request.term_at =
+                    Some(value.parse().map_err(|_| format!("`{value}` is no count"))?);
+            }
+            "--write-term" => request.write_term = Some(value.clone()),
             _ => return Err(format!("`{option}` is not an option")),
         }
     }
@@ -228,14 +250,16 @@ fn run(request: &Request) -> Result<(), String> {
             Pass::Integer => [&integer, &tokenizer],
             Pass::Float => [&model, &tokenizer],
         };
-        check_journal(&mut journal, &library, &sources)?;
+        check_journal(request, &mut journal, &library, &sources)?;
     }
     std::io::stdout().flush().map_err(|error| error.to_string())
 }
 
 /// Unpacks and reduces every entry of `journal` that has an application,
-/// and checks it reduces to the recorded result at the recorded cost.
+/// checks it reduces to the recorded result at the recorded cost, then
+/// writes the run as one term if the request asks.
 fn check_journal(
+    request: &Request,
     journal: &mut Journal,
     library: &Library,
     sources: &dyn WeightSource,
@@ -283,6 +307,63 @@ fn check_journal(
          at the cost the run recorded.",
         started.elapsed().as_secs_f64()
     );
+    let nodes =
+        unpacker.chain_nodes(journal, library, sources).map_err(|error| error.to_string())?;
+    println!("The run as one term takes at most {nodes} nodes.");
+    let Some(limit) = request.chain_limit else { return Ok(()) };
+    let limit = NodeLimit::nodes(limit);
+    let started = Instant::now();
+    let mut chain =
+        unpacker.chain(journal, library, sources, limit).map_err(|error| error.to_string())?;
+    let built = chain.store.len();
+    let reduction = lambda_reduce::normalize_with(
+        &mut chain.store,
+        chain.term,
+        Fuel::UNLIMITED,
+        ReadBackLimit::UNLIMITED,
+        journal.machine(),
+    )
+    .map_err(|error| error.to_string())?;
+    let result = Unpacker::chain_result(journal, &mut chain.store);
+    if reduction.outcome.finished() != Some(result) {
+        return Err("the run's term reduces to something else than its results".to_owned());
+    }
+    println!(
+        "Built it in {built} nodes, and reduced it to the tuple of all {} results in {} \
+         beta-steps ({:.1} s), against {beta_steps} for its bindings one at a time.",
+        chain.bindings.len(),
+        reduction.metrics.beta_steps,
+        started.elapsed().as_secs_f64()
+    );
+    let Some(beta_steps) = request.term_at else { return Ok(()) };
+    let chain = unpacker
+        .chain_at(journal, library, sources, limit, beta_steps)
+        .map_err(|error| error.to_string())?;
+    // The length saturates: a tree can be longer than 2⁶⁴ bits.
+    let bits = blc::encoded_length(&chain.store, chain.term);
+    let written = if bits == u64::MAX { "2⁶⁴ or more".to_owned() } else { bits.to_string() };
+    println!(
+        "At beta-step {beta_steps} the run's term has {} of {} bindings substituted; it takes \
+         {} nodes, and {written} bits written out.",
+        chain.finished,
+        chain.bindings.len(),
+        chain.store.len()
+    );
+    if let Some(path) = &request.write_term {
+        // Written out, the term is its tree, which the graph can be
+        // exponentially smaller than.
+        let limit = blc::BitLimit::DEFAULT;
+        if bits > limit.get() {
+            return Err(format!(
+                "the term takes {bits} bits written out, more than the {} allowed",
+                limit.get()
+            ));
+        }
+        let file = std::fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
+        blc::write(&chain.store, chain.term, std::io::BufWriter::new(file))
+            .map_err(|error| format!("{path}: {error}"))?;
+        println!("Wrote it to {path} in binary lambda calculus.");
+    }
     Ok(())
 }
 

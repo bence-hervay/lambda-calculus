@@ -373,7 +373,7 @@ cargo run --release -p lambda-emulate --example integer_sweep -- stories260K.bin
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --tokens 2
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin --pass float
 cargo run --release -p lambda-emulate --example staged -- stories260K.bin tok512.bin \
-    --policy native --journal check
+    --policy native --journal check --chain-limit 6000000 --term-at 1000000
 cargo run --release -p lambda-emulate --example huggingface -- inspect SmolLM2-135M --float
 ```
 
@@ -392,7 +392,10 @@ component was applied to which values and which rows of which weights,
 each value stored once and the weights only named, so that it grows with
 the number of steps and not with their terms. The third of them rebuilds
 every step from the journal and the model's files, those computed
-natively included, reduces it and checks it reaches the recorded result.
+natively included, reduces it and checks it reaches the recorded result,
+then writes the whole run as one term, each step bound to the next,
+reduces it to the results of all its steps, and gives the run's term at
+a beta-step.
 
 ## Benchmarks
 

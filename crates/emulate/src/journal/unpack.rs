@@ -106,6 +106,20 @@ pub enum UnpackError {
     },
     /// The machine failed.
     Machine(MachineError),
+    /// The term of the whole run may take more nodes than the limit.
+    ChainTooLarge {
+        /// At most how many nodes it takes.
+        nodes: u64,
+        /// The limit.
+        limit: NodeLimit,
+    },
+    /// The cost of an entry before the beta-step asked for is not known:
+    /// the run did not reduce it, and it has not been unpacked and its
+    /// cost [recorded](Journal::record_cost) since.
+    CostUnknown {
+        /// The entry.
+        entry: EntryIndex,
+    },
 }
 
 impl fmt::Display for UnpackError {
@@ -132,6 +146,16 @@ impl fmt::Display for UnpackError {
                 limit.get()
             ),
             Self::Machine(error) => write!(formatter, "the machine failed: {error}"),
+            Self::ChainTooLarge { nodes, limit } => write!(
+                formatter,
+                "the term of the run may take {nodes} nodes, more than the {} allowed",
+                limit.get()
+            ),
+            Self::CostUnknown { entry } => write!(
+                formatter,
+                "what entry {} costs is not known: it was not reduced",
+                entry.index()
+            ),
         }
     }
 }
