@@ -69,6 +69,17 @@ impl Integer {
         Natural::from_digits(self.0.magnitude().clone())
     }
 
+    /// The number `value`. Not a `From` conversion, which would leave an
+    /// integer literal's type for `From` to guess.
+    pub(crate) fn from_i128(value: i128) -> Self {
+        Self(BigInt::from(value))
+    }
+
+    /// The number of bits of its magnitude: none for zero.
+    pub(crate) fn magnitude_bits(&self) -> u64 {
+        self.0.bits()
+    }
+
     /// The bytes its digits take on the heap, a word for each.
     pub(crate) fn heap_bytes(&self) -> usize {
         self.0.magnitude().iter_u64_digits().len() * size_of::<u64>()

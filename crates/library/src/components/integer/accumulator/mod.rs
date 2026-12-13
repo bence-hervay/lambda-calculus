@@ -298,6 +298,7 @@ mod form;
 mod generate;
 mod laws;
 mod lookup;
+mod machine;
 mod ternary;
 #[cfg(test)]
 mod tests;

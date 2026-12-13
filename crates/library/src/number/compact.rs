@@ -66,6 +66,22 @@ impl CompactIntegers {
         }
     }
 
+    /// The number of bits of the largest magnitude among the values: none
+    /// if every one is zero.
+    pub(crate) fn magnitude_bits(&self) -> u64 {
+        match self {
+            Self::Narrow(values) => {
+                let magnitudes = values.iter().fold(0, |bits, value| bits | value.unsigned_abs());
+                u64::from(u16::BITS - magnitudes.leading_zeros())
+            }
+            Self::Wide(values) => {
+                let magnitudes = values.iter().fold(0, |bits, value| bits | value.unsigned_abs());
+                u64::from(u32::BITS - magnitudes.leading_zeros())
+            }
+            Self::Integers(values) => values.iter().map(Integer::magnitude_bits).max().unwrap_or(0),
+        }
+    }
+
     /// The bytes the values take on the heap.
     pub(crate) fn heap_bytes(&self) -> usize {
         match self {

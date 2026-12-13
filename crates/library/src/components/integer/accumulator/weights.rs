@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use lambda_term::TermStore;
 
 use super::form::{ProductForm, WeightTooWide};
+use super::machine::{Summation, machine_dot};
 use crate::evaluation::Letters;
 use crate::number::{CompactIntegers, Integer};
 use crate::typed::{FormedRow, FormedWeight, Typed};
@@ -21,6 +22,9 @@ use crate::typed::{FormedRow, FormedWeight, Typed};
 pub struct WeightRow {
     form: ProductForm,
     weights: CompactIntegers,
+    /// The bits of the largest magnitude of a weight, which bound its
+    /// products' sums.
+    bits: u64,
 }
 
 impl WeightRow {
@@ -41,7 +45,7 @@ impl WeightRow {
             let weight = weights[column].clone();
             return Err(WeightTooWide { form, row, column, weight, maximum });
         }
-        Ok(Self { form, weights: CompactIntegers::new(weights) })
+        Ok(Self::held(form, CompactIntegers::new(weights)))
     }
 
     /// `weights`, given as machine integers, held for `form` as row `row`
@@ -67,7 +71,13 @@ impl WeightRow {
                 return Err(WeightTooWide { form, row, column, weight, maximum });
             }
         }
-        Ok(Self { form, weights: CompactIntegers::from_small(weights) })
+        Ok(Self::held(form, CompactIntegers::from_small(weights)))
+    }
+
+    /// `weights`, held for `form`.
+    fn held(form: ProductForm, weights: CompactIntegers) -> Self {
+        let bits = weights.magnitude_bits();
+        Self { form, weights, bits }
     }
 
     /// The form the row is held for.
@@ -102,9 +112,28 @@ impl WeightRow {
     }
 
     /// The dot product with `vector`, exactly: as long as the shorter of
-    /// the two, as in every form.
+    /// the two, as in every form. It is summed in 64 or 128 bits where the
+    /// widths of the weights, of the vector's entries and of the length
+    /// bound the sum within them, and on integers otherwise; the integer
+    /// is the same.
     #[must_use]
     pub fn dot(&self, vector: &[Integer]) -> Integer {
+        self.summed(vector).1
+    }
+
+    /// The dot product with `vector`, and what it was summed in.
+    pub(crate) fn summed(&self, vector: &[Integer]) -> (Summation, Integer) {
+        let bits = u32::try_from(self.bits).unwrap_or(u32::MAX);
+        let (summation, sum) = match &self.weights {
+            CompactIntegers::Narrow(weights) => machine_dot(weights, bits, vector),
+            CompactIntegers::Wide(weights) => machine_dot(weights, bits, vector),
+            CompactIntegers::Integers(_) => (Summation::Integers, None),
+        };
+        (summation, sum.unwrap_or_else(|| self.integer_dot(vector)))
+    }
+
+    /// The dot product with `vector`, summed on integers.
+    pub(crate) fn integer_dot(&self, vector: &[Integer]) -> Integer {
         match &self.weights {
             CompactIntegers::Narrow(weights) => {
                 weights.iter().zip(vector).map(|(&w, x)| Integer::from(i64::from(w)) * x).sum()
