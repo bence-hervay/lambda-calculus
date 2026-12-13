@@ -87,7 +87,7 @@ pub fn write_on(
 ) -> Result<(), ExportError> {
     let picture = diagram.dimensions();
     if !canvas.contains_picture(Position::ORIGIN, picture) {
-        return Err(ExportError::DoesNotFit { picture, canvas });
+        return Err(ExportError::DoesNotFit { picture: picture.into(), canvas: canvas.into() });
     }
     write_segments(diagram.segments(), canvas, options, writer)?;
     Ok(())
@@ -315,7 +315,7 @@ mod tests {
             let error =
                 write_on(&diagram, canvas, ExportOptions::default(), &mut image).unwrap_err();
             assert!(matches!(error, ExportError::DoesNotFit { picture, canvas: refused }
-                if picture == dimensions(3, 3) && refused == canvas));
+                if picture == dimensions(3, 3).into() && refused == canvas.into()));
             assert!(image.is_empty(), "nothing is written for {canvas}");
         }
     }

@@ -36,6 +36,25 @@ impl PictureSize {
     pub const fn is_empty(self) -> bool {
         self.width == 0 || self.height == 0
     }
+
+    /// The size of the smallest picture that holds this one and `other`,
+    /// each with its top left corner in the top left corner, as
+    /// [`Dimensions::enclosing`] says.
+    #[must_use]
+    pub const fn enclosing(self, other: Self) -> Self {
+        Self {
+            width: if self.width > other.width { self.width } else { other.width },
+            height: if self.height > other.height { self.height } else { other.height },
+        }
+    }
+
+    /// Whether a picture of size `inner` lies wholly inside this one when
+    /// both have their top left corner in the same place. A picture
+    /// without pixels lies inside any.
+    #[must_use]
+    pub const fn holds(self, inner: Self) -> bool {
+        inner.is_empty() || (inner.width <= self.width && inner.height <= self.height)
+    }
 }
 
 impl From<Dimensions> for PictureSize {

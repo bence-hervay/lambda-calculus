@@ -9,7 +9,7 @@ use super::rendering::Rendering;
 use crate::bitmap::Bitmap;
 use crate::error::Error;
 use crate::export::ExportError;
-use crate::geometry::{Dimensions, Position};
+use crate::geometry::{Dimensions, PictureSize, Position};
 use crate::greymap::Greymap;
 use crate::layout::Layouter;
 
@@ -24,7 +24,8 @@ impl Layouter {
     /// worked out first, then checked against what the format can hold,
     /// and only then is the bitmap or the list of segments built, within
     /// the limit of the rendering. What is left for
-    /// [`Picture::write`] is the writer.
+    /// [`Picture::write`] is the writer. A picture drawn into a frame is
+    /// never built, and may be wider than a built one can be.
     ///
     /// ```
     /// use lambda_diagram::{Layouter, PictureFormat, Rendering, Style};
@@ -66,7 +67,7 @@ impl Layouter {
                 Ok(Picture::of_segments(canvas, diagram.into_segments(), export, limit))
             }
             Rendering::Greymap { encoding, framing, rounding, limit } => {
-                let canvas = self.dimensions(store, term)?;
+                let canvas = self.picture_size(store, term);
                 let frame = framing.frame(canvas)?;
                 encoding.check(frame.dimensions)?;
                 let greymap = self.draw_frame(store, term, frame, rounding, limit)?;
@@ -87,8 +88,10 @@ impl Layouter {
     ///
     /// A rendering drawn into a frame applies its framing to the canvas,
     /// once: every term is then drawn into the same frame at one scale, the
-    /// one at which the largest of them fits, with the top left corner of
-    /// its picture where that of the canvas falls. So the frames of a
+    /// one at which the largest of them fits, cut into the same bands if
+    /// the framing cuts the picture, with the top left corner of its
+    /// picture where that of the canvas falls. Such a canvas is only
+    /// measured, and may be wider than a picture that is built can be. So the frames of a
     /// reduction neither zoom nor jump; the price is that the largest
     /// picture must be known before the first is drawn.
     ///
@@ -106,25 +109,40 @@ impl Layouter {
         terms: impl IntoIterator<Item = TermId>,
         rendering: Rendering,
     ) -> Result<Picture, Error> {
-        let mut canvas = Dimensions::default();
-        for term in terms {
-            canvas = canvas.enclosing(self.dimensions(store, term)?);
-        }
         match rendering {
             Rendering::Bitmap { encoding, limit } => {
+                let canvas = self.enclosing(store, terms)?;
                 encoding.check(canvas)?;
                 Ok(Picture::of_bitmap(Bitmap::new(canvas, limit)?, encoding))
             }
             Rendering::Svg { export, limit } => {
+                let canvas = self.enclosing(store, terms)?;
                 Ok(Picture::of_segments(canvas, Vec::new(), export, limit))
             }
             Rendering::Greymap { encoding, framing, rounding, limit } => {
+                let canvas = terms.into_iter().fold(PictureSize::default(), |canvas, term| {
+                    canvas.enclosing(self.picture_size(store, term))
+                });
                 let frame = framing.frame(canvas)?;
                 encoding.check(frame.dimensions)?;
                 let greymap = Greymap::new(frame.dimensions, limit)?;
                 Ok(Picture::of_greymap(greymap, encoding, canvas, frame, rounding))
             }
         }
+    }
+
+    /// The size of the smallest picture that holds the diagram of any one
+    /// of `terms`.
+    fn enclosing(
+        &mut self,
+        store: &TermStore,
+        terms: impl IntoIterator<Item = TermId>,
+    ) -> Result<Dimensions, Error> {
+        let mut canvas = Dimensions::default();
+        for term in terms {
+            canvas = canvas.enclosing(self.dimensions(store, term)?);
+        }
+        Ok(canvas)
     }
 
     /// Shows the diagram of `term` on `picture` in place of whatever it
@@ -148,25 +166,29 @@ impl Layouter {
         term: TermId,
         picture: &mut Picture,
     ) -> Result<(), Error> {
-        let dimensions = self.dimensions(store, term)?;
         match &mut picture.content {
             Content::Bitmap { bitmap, .. } => {
+                let dimensions = self.dimensions(store, term)?;
                 bitmap.check_fits(dimensions, Position::ORIGIN)?;
                 bitmap.clear();
                 self.draw_onto(store, term, bitmap, Position::ORIGIN)
             }
             Content::Svg { canvas, segments, limit, .. } => {
+                let dimensions = self.dimensions(store, term)?;
                 if !canvas.contains_picture(Position::ORIGIN, dimensions) {
-                    let refusal = ExportError::DoesNotFit { picture: dimensions, canvas: *canvas };
+                    let refusal = ExportError::DoesNotFit {
+                        picture: dimensions.into(),
+                        canvas: (*canvas).into(),
+                    };
                     return Err(refusal.into());
                 }
                 *segments = self.layout(store, term, *limit)?.into_segments();
                 Ok(())
             }
             Content::Greymap { greymap, canvas, frame, rounding, .. } => {
-                if !canvas.contains_picture(Position::ORIGIN, dimensions) {
-                    let refusal = ExportError::DoesNotFit { picture: dimensions, canvas: *canvas };
-                    return Err(refusal.into());
+                let size = self.picture_size(store, term);
+                if !canvas.holds(size) {
+                    return Err(ExportError::DoesNotFit { picture: size, canvas: *canvas }.into());
                 }
                 self.redraw_frame(store, term, *frame, *rounding, greymap)
             }

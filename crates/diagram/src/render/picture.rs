@@ -9,7 +9,7 @@ use crate::export::{
     BitmapEncoding, ExportError, ExportOptions, GreymapEncoding, PictureFormat, svg,
 };
 use crate::frame::{Frame, Rounding};
-use crate::geometry::Dimensions;
+use crate::geometry::{Dimensions, PictureSize};
 use crate::greymap::Greymap;
 use crate::layout::SegmentLimit;
 
@@ -46,7 +46,7 @@ pub(super) enum Content {
     Greymap {
         greymap: Greymap,
         encoding: GreymapEncoding,
-        canvas: Dimensions,
+        canvas: PictureSize,
         frame: Frame,
         rounding: Rounding,
     },
@@ -73,7 +73,7 @@ impl Picture {
     pub(super) const fn of_greymap(
         greymap: Greymap,
         encoding: GreymapEncoding,
-        canvas: Dimensions,
+        canvas: PictureSize,
         frame: Frame,
         rounding: Rounding,
     ) -> Self {

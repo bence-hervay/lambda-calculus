@@ -536,7 +536,8 @@ mod tests {
     fn a_picture_that_does_not_fit_its_canvas_is_a_refusal() {
         let picture = Dimensions::new(Width::new(11), Height::new(9));
         let canvas = Dimensions::new(Width::new(11), Height::new(7));
-        let error = Error::from(ExportError::DoesNotFit { picture, canvas });
+        let refusal = ExportError::DoesNotFit { picture: picture.into(), canvas: canvas.into() };
+        let error = Error::from(refusal);
         assert_eq!(error.status(), ExitStatus::Refused);
         assert_eq!(
             error.to_string(),

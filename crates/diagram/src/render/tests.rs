@@ -285,14 +285,49 @@ fn a_term_shared_into_an_astronomical_tree_is_refused_at_once_in_every_format() 
                 matches!(error, Error::Layout(LayoutError::TooManySegments { .. })),
                 "{error}"
             ),
+            // A greymap at its own size is a frame as large as the picture.
+            PictureFormat::Pgm | PictureFormat::PlainPgm => {
+                assert!(matches!(error, Error::Frame(FrameError::TooLarge { .. })), "{error}");
+            }
             _ => assert!(matches!(error, Error::Layout(LayoutError::TooLarge { .. })), "{error}"),
         }
         assert!(file.is_empty(), "{format}");
     }
-    // Every subterm was measured once, for the first format, and nothing
-    // was placed or drawn.
-    let expected = LayoutMetrics { subterms_measured: 202, ..LayoutMetrics::default() };
+    // Every subterm was measured once for laying out and once for drawing
+    // into a frame, and nothing was placed or drawn.
+    let expected = LayoutMetrics { subterms_measured: 2 * 202, ..LayoutMetrics::default() };
     assert_eq!(layouter.metrics(), expected);
+}
+
+#[test]
+fn a_picture_drawn_into_a_frame_may_be_wider_than_a_built_one() {
+    // 2^33 variables are 2^35 − 1 pixels across: no picture can be built
+    // so wide, and a frame of it can.
+    let mut store = TermStore::new();
+    let narrower = doubled(&mut store, 32);
+    let wide = doubled(&mut store, 33);
+    let mut layouter = Layouter::new(Style::Standard);
+    assert!(layouter.dimensions(&store, wide).is_err());
+    let fit = Framing::Fit(dimensions(64, 36));
+    let framed = Rendering::of(PictureFormat::Png).with_framing(fit).unwrap();
+    let picture = layouter.picture(&store, wide, framed).unwrap();
+    assert_eq!(picture.dimensions(), dimensions(64, 36));
+    assert!(picture.greymap().unwrap().lit_pixel_count() > 0);
+    // On a canvas for both, each at the scale of the wider.
+    let mut canvas = layouter.canvas(&store, [narrower, wide], framed).unwrap();
+    assert_eq!(canvas.frame(), picture.frame());
+    layouter.redraw(&store, narrower, &mut canvas).unwrap();
+    layouter.redraw(&store, wide, &mut canvas).unwrap();
+    assert_eq!(canvas, picture);
+    // The wider on a canvas made for the narrower is refused, with both
+    // sizes.
+    let mut small = layouter.canvas(&store, [narrower], framed).unwrap();
+    let error = layouter.redraw(&store, wide, &mut small).unwrap_err();
+    assert!(
+        matches!(error, Error::Export(ExportError::DoesNotFit { picture, canvas })
+            if picture.width == (1 << 35) - 1 && canvas.width == (1 << 34) - 1),
+        "{error}"
+    );
 }
 
 #[test]
@@ -453,11 +488,20 @@ fn a_canvas_is_refused_for_the_first_term_that_has_no_picture_and_for_what_the_f
     for format in PictureFormat::ALL {
         let rendering = Rendering::of(format);
         let error = layouter.canvas(&store, [small, astronomical, wide], rendering).unwrap_err();
-        assert!(
-            matches!(&error, Error::Layout(LayoutError::TooLarge { term, .. })
-                if *term == astronomical),
-            "{format}: {error}"
-        );
+        match format {
+            // A greymap is only measured, and its frame at the scale of one
+            // is refused.
+            PictureFormat::Pgm | PictureFormat::PlainPgm => assert!(
+                matches!(&error, Error::Frame(FrameError::TooLarge { picture, .. })
+                    if picture.width == u64::MAX),
+                "{format}: {error}"
+            ),
+            _ => assert!(
+                matches!(&error, Error::Layout(LayoutError::TooLarge { term, .. })
+                    if *term == astronomical),
+                "{format}: {error}"
+            ),
+        }
     }
     let png = Rendering::of(PictureFormat::Png);
     let error = layouter.canvas(&store, [small, wide], png).unwrap_err();
@@ -559,7 +603,7 @@ fn a_term_that_does_not_fit_the_picture_is_refused_and_the_picture_stays_as_it_w
         match format {
             PictureFormat::Svg | PictureFormat::Pgm | PictureFormat::PlainPgm => assert!(
                 matches!(error, Error::Export(ExportError::DoesNotFit { picture, canvas })
-                    if picture == dimensions(3, 5) && canvas == dimensions(3, 3)),
+                    if picture == dimensions(3, 5).into() && canvas == dimensions(3, 3).into()),
                 "{error}"
             ),
             _ => assert!(
@@ -584,11 +628,20 @@ fn a_term_without_a_picture_is_refused_and_the_picture_stays_as_it_was() {
         let mut picture = layouter.picture(&store, small, Rendering::of(format)).unwrap();
         let before = picture.clone();
         let error = layouter.redraw(&store, astronomical, &mut picture).unwrap_err();
-        assert!(
-            matches!(&error, Error::Layout(LayoutError::TooLarge { term, .. })
-                if *term == astronomical),
-            "{format}: {error}"
-        );
+        match format {
+            // A greymap is only measured, and the picture is wider than
+            // its canvas.
+            PictureFormat::Pgm | PictureFormat::PlainPgm => assert!(
+                matches!(&error, Error::Export(ExportError::DoesNotFit { picture, .. })
+                    if picture.width == u64::MAX),
+                "{format}: {error}"
+            ),
+            _ => assert!(
+                matches!(&error, Error::Layout(LayoutError::TooLarge { term, .. })
+                    if *term == astronomical),
+                "{format}: {error}"
+            ),
+        }
         assert_eq!(picture, before, "{format}");
     }
 }

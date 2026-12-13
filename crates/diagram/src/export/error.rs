@@ -4,7 +4,7 @@ use std::fmt;
 use std::io;
 
 use super::format::{RasterFormat, ScaledDimensions};
-use crate::geometry::{Dimensions, Scale};
+use crate::geometry::{Dimensions, PictureSize, Scale};
 
 /// A picture that could not be written.
 #[derive(Debug)]
@@ -34,9 +34,9 @@ pub enum ExportError {
     /// inside. Nothing was written.
     DoesNotFit {
         /// The size of the picture that was to be written.
-        picture: Dimensions,
+        picture: PictureSize,
         /// The size of the canvas it was to be written on.
-        canvas: Dimensions,
+        canvas: PictureSize,
     },
 }
 
@@ -122,8 +122,10 @@ mod tests {
 
     #[test]
     fn a_picture_too_large_for_its_canvas_says_both_sizes() {
-        let error =
-            ExportError::DoesNotFit { picture: dimensions(11, 9), canvas: dimensions(11, 7) };
+        let error = ExportError::DoesNotFit {
+            picture: dimensions(11, 9).into(),
+            canvas: dimensions(11, 7).into(),
+        };
         assert_eq!(
             error.to_string(),
             "a picture of 11 × 9 pixels does not fit a canvas of 11 × 7 pixels"
