@@ -296,8 +296,8 @@ The component library holds closed lambda terms with types, in families:
 | `fraction`  | fixed-point numbers as scaled integers: multiply and divide with a rounded or floored rescale |
 | `float`     | IEEE 754 binary floating point, bit for bit, in binary16, bfloat16, binary32 and binary64 from one definition: sums, differences, products, quotients, square roots and scalings by powers of two rounded to the nearest; comparisons, the total order, minimum and maximum; dot products and matrix-vector products in the order of a plain loop, the vector prepared once for every row, and with a matrix of bfloat16 read in its own bits; the exponential of binary32 by a stated table-driven algorithm; the pieces of a Llama layer (residual sum, RMS normalisation, rotary turn, softmax, SiLU and gated unit, a head of attention) in the order of the float pass; bit patterns; one NaN |
 | `control`   | loops (while, bounded, repeat, over a range, over a list), each lazy or strict; statements with sequence, `if` and `while`; blocks that can be left early; stores of variables; a small imperative language over them with arrays, written as text, compiled to one term and checked against a native interpreter; a counter machine and a stack machine, as threaded code and as instruction lists; a seeded generator of uniform numbers (the minimal standard one, `std::minstd_rand`), held to the 10,000th number the C++ standard requires |
-| `model`     | a transformer as one term: embedding through a trie, linear maps, rectifier, residual sums, unembedding by argmax; attention as a list of heads, each with its query, key, value and output matrices, under a hard or a normalised rule, masked causally or not; a model of any number of blocks whose weights are one value; generation of one token after another on a strict loop; four models with weights written by hand (reversal, indirection, period, and a sum of neighbours that needs two heads) |
-| `text`      | byte strings into the tokens of a model's vocabulary and back: a vocabulary made into a term of tries, counted against a limit on nodes before it is built; encoding by a start as bytes or as characters with byte fallback and merges by rank in a balanced tree, n log n; checked against a native specification that encodes as llama2.c and tiktoken do |
+| `model`     | a transformer as one term: embedding through a trie, linear maps, rectifier, residual sums, unembedding by argmax; attention as a list of heads, each with its query, key, value and output matrices, under a hard or a normalised rule, masked causally or not; a model of any number of blocks whose weights are one value; generation of one token after another on a strict loop; four models with weights written by hand (reversal, indirection, period, and a sum of neighbours that needs two heads); a Llama in integers sized when its file is read: matrices quantised row by row, RMS normalisation, rotary positions, attention with grouped heads over a cache of every position's keys and values, the gated unit, each a term on lists of any length and a component at one of four levels (scalar, row, vector, head) |
+| `text`      | byte strings into the tokens of a model's vocabulary and back: a vocabulary made into a term of tries, counted against a limit on nodes before it is built; encoding by a start as bytes, as characters with byte fallback, or as the bytes it knows with the others left out, and merges by rank in a balanced tree, n log n, by any split or by a listed order as Hugging Face's BPE does; checked against a native specification that encodes as llama2.c and tiktoken do; text cut by Digits, GPT-2's pattern and special tokens, and a released byte-level BPE tokenizer put together from its parts, checked token for token against Hugging Face's `tokenizers` on SmolLM2's vocabulary |
 | `automaton` | Conway's Game of Life on a square board of any side, the cells outside it dead: one generation and many on a strict loop, as the fastest term found and as the smallest |
 
 Each component is defined in a `.lam` file next to a native reference it is
@@ -314,6 +314,19 @@ the same way: a strict loop keeps 19 objects alive however long it runs, and
 the lazy one a number that grows with its rounds. `lambda library laws` lists
 them all, group by group, with the sharing pairs that pin the work the
 machine still repeats.
+
+Components form a hierarchy, and `lambda_library::evaluation` evaluates an
+application of one by a policy of its own. A component is the name of a
+definition, the kinds of its arguments and one native definition, written
+against an evaluator of the components below it, so the native definition
+is also the decomposition. The plain evaluator computes everything
+natively. The staged one asks, for each application, whether to compute
+it natively, reduce its term, do both and compare, or descend into the
+native definition and stage every child the same way, and tells an
+observer of each application. A component is known by its name and a
+digest of its term, so what was learned about it by comparison belongs to
+that term and to no later definition under the same name. The Llama's step
+is one straight line of such applications, the same for every evaluator.
 
 The model family is where the library was heading: a transformer, weights
 included, is one closed lambda term from token ids to token ids.
