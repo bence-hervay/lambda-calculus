@@ -185,12 +185,17 @@ fn a_short_run_is_repeated_in_rounds_until_a_repetition_is_long_enough() {
     assert_eq!(rounds_for(Duration::ZERO, millisecond), MAXIMUM_ROUNDS);
     assert_eq!(rounds_for(Duration::from_nanos(1), Duration::from_secs(3_600)), MAXIMUM_ROUNDS);
 
+    // A real run, whose times depend on the load: what holds at any load
+    // is how the rounds follow from the first pass, and that a repetition's
+    // time is that of one pass, not of all its rounds.
     let options = MeasureOptions { minimum_time: Duration::from_millis(2), ..fast() };
     let measurement =
         measure_with(&addition(Engine::Machine, 7, Fuel::UNLIMITED), options).outcome.unwrap();
-    assert!(measurement.rounds > 1, "adding three and four takes less than two milliseconds");
-    // The time of a repetition is that of one pass, not of all its rounds.
-    assert!(measurement.times.minimum() < Duration::from_millis(2));
+    assert_eq!(measurement.rounds, rounds_for(measurement.first_pass, options.minimum_time));
+    let repetitions = measurement.times.samples().iter().zip(&measurement.disturbances);
+    for (&time, disturbance) in repetitions {
+        assert!(time * measurement.rounds <= disturbance.elapsed);
+    }
 }
 
 #[test]
@@ -200,8 +205,15 @@ fn rates_are_work_per_second_of_the_fastest_repetition() {
         .with(Counter::BetaSteps, 1_000)
         .with(Counter::Collections, 4)
         .with(Counter::PeakSurvivors, 100);
-    let measurement =
-        Measurement { times, rounds: 1, terms: 1, counts, disturbances: vec![], page_faults: None };
+    let measurement = Measurement {
+        times,
+        rounds: 1,
+        first_pass: Duration::ZERO,
+        terms: 1,
+        counts,
+        disturbances: vec![],
+        page_faults: None,
+    };
     assert_eq!(measurement.per_second(Counter::BetaSteps), Some(4_000.0));
     assert_eq!(measurement.per_second(Counter::Instructions), None, "not counted");
     assert_eq!(measurement.per_second(Counter::Collections), None, "not work");
@@ -223,6 +235,7 @@ fn the_disturbances_of_the_repetitions_add_up() {
     let measurement = |disturbances: Vec<Disturbance>| Measurement {
         times: Times::new(vec![milliseconds(1); disturbances.len()]).unwrap(),
         rounds: 1,
+        first_pass: Duration::ZERO,
         terms: 1,
         counts: Counts::default(),
         disturbances,
@@ -372,6 +385,7 @@ fn the_quiet_times_are_those_of_the_quiet_repetitions_in_order() {
     let measurement = |disturbances: Vec<Disturbance>| Measurement {
         times: Times::new(milliseconds(&[30, 10, 20, 40])).unwrap(),
         rounds: 1,
+        first_pass: Duration::ZERO,
         terms: 1,
         counts: Counts::default(),
         disturbances,

@@ -121,7 +121,8 @@ fn entry(entry: &Entry) -> String {
 }
 
 fn measured(measurement: &Measurement) -> Vec<(&'static str, String)> {
-    let Measurement { times, rounds, terms, counts, disturbances, page_faults } = measurement;
+    let Measurement { times, rounds, first_pass: _, terms, counts, disturbances, page_faults } =
+        measurement;
     let quiet: Vec<String> = disturbances
         .iter()
         .map(|disturbance| disturbance.is_quiet().map_or_else(null, |quiet| quiet.to_string()))

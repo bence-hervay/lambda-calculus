@@ -163,8 +163,13 @@ pub struct Measurement {
     /// The time of each timed repetition: the time of one pass over all
     /// terms of the workload, averaged over the rounds of the repetition.
     pub times: Times,
-    /// How many passes each repetition made over the terms.
+    /// How many passes each repetition made over the terms: the fewest
+    /// passes as long as the first that last the
+    /// [minimum time](MeasureOptions::minimum_time).
     pub rounds: u32,
+    /// How long the first pass took, which is not timed for the report and
+    /// chooses the rounds.
+    pub first_pass: Duration,
     /// How many terms the workload reduces in one pass.
     pub terms: usize,
     /// What one pass did, in the engine's own units. The same for every
@@ -356,7 +361,8 @@ fn run(workload: &Workload, size: Size, options: MeasureOptions) -> Result<Measu
     }
     let times = Times::new(samples).expect("at least one repetition was timed");
     let (terms, counts) = (problems.len(), first.counts);
-    Ok(Measurement { times, rounds, terms, counts, disturbances, page_faults })
+    let first_pass = first.time;
+    Ok(Measurement { times, rounds, first_pass, terms, counts, disturbances, page_faults })
 }
 
 /// The most rounds a repetition is given, however short a pass is.

@@ -35,6 +35,7 @@ pub(crate) fn sample() -> Report {
     let machine = Measurement {
         times: milliseconds(&[50, 40, 60]),
         rounds: 1,
+        first_pass: Duration::from_millis(55),
         terms: 1,
         counts: Counts::default()
             .with(Counter::BetaSteps, 4_000_000)
@@ -58,6 +59,7 @@ pub(crate) fn sample() -> Report {
         times: Times::new(vec![Duration::from_micros(2_500), Duration::from_micros(2_600)])
             .unwrap(),
         rounds: 4,
+        first_pass: Duration::from_micros(2_700),
         terms: 2,
         counts: Counts::default()
             .with(Counter::BetaSteps, 10_556)
