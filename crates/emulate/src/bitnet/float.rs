@@ -12,7 +12,7 @@ use lambda_library::Floating;
 /// Addition, subtraction, multiplication, division and the square root
 /// are correctly rounded in both, so two implementations of one order of
 /// operations agree on them to the bit; the exponential is the library's
-/// in binary32 and the host's in binary64.
+/// in both, which its terms compute bit for bit.
 pub trait Float:
     Copy
     + PartialOrd
@@ -57,10 +57,8 @@ pub trait Float:
     #[must_use]
     fn sqrt(self) -> Self;
 
-    /// `eˣ`: in binary32 the library's
-    /// [`Floating::exp`](lambda_library::Floating::exp), which its term
-    /// computes bit for bit; in binary64 the host's, until the library
-    /// defines one.
+    /// `eˣ`: the library's [`Floating::exp`](lambda_library::Floating::exp)
+    /// of the format, which its term computes bit for bit.
     #[must_use]
     fn exp(self) -> Self;
 
@@ -113,7 +111,7 @@ impl Float for f64 {
     }
 
     fn exp(self) -> Self {
-        self.exp()
+        Floating::<53, 11>::from_f64(self).exp().to_f64()
     }
 
     fn power(self, exponent: Self) -> Self {

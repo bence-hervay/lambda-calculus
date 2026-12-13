@@ -81,14 +81,14 @@
 //! Every operation but four is correctly rounded by IEEE 754, so two
 //! implementations of this order agree to the bit where they take those
 //! four from one library. The exponential is the one the library defines
-//! in binary32, [`Floating::exp`](lambda_library::Floating::exp), a fixed
-//! sequence of binary32 operations that its term computes bit for bit, so
-//! that attention has a term; in binary64 it is the host's until the
-//! library defines one. The power, the cosine and the sine are the host's
-//! in F: only the rotary angles read them, constants of the model. In
-//! binary32 the rotary angles, their cosines and sines are then those of
-//! the float pass with [`Mathematics::Defined`](crate::Mathematics::Defined);
-//! in binary64 they are binary64's, as in the reference. Rust neither
+//! in the format, [`Floating::exp`](lambda_library::Floating::exp), a fixed
+//! sequence of the format's operations that its term computes bit for
+//! bit, so that attention has a term. The power, the cosine and the sine
+//! are the host's in F: only the rotary angles read them, constants of the
+//! model. In binary32 the rotary angles, their cosines and sines are then
+//! those of the float pass with
+//! [`Mathematics::Defined`](crate::Mathematics::Defined); in binary64 they
+//! are binary64's, as in the reference. Rust neither
 //! contracts a product into a sum nor reassociates, so the code is this
 //! definition as written.
 //!
