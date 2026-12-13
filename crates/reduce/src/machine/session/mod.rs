@@ -185,7 +185,10 @@ impl From<MachineError> for SessionError {
 /// The store grows by every term entered and every normal form read back,
 /// and the program by the code of every distinct subterm entered; a
 /// [compaction](CompactionPolicy), when a run starts, makes both again from
-/// what the roots still reach and gives back the rest. The table of roots
+/// what the roots still reach and gives back the rest. It waits for the
+/// store to grow past what the session holds by the policy's factor, and a
+/// root counts as holding the nodes its term added to the store while it
+/// is held, so a large term entered and held is not compacted for nothing. The table of roots
 /// has an entry for each root not released, and a root made later takes
 /// the entry of one released. So a long run of entering, applying,
 /// normalising and releasing that holds a bounded set of roots keeps the
@@ -235,8 +238,11 @@ pub struct Session {
     metrics: MachineMetrics,
     /// How the session runs and when it compacts.
     options: SessionOptions,
-    /// The size of the store that starts the next compaction.
-    compaction_threshold: usize,
+    /// The nodes the last compaction kept, none before the first.
+    nodes_kept: usize,
+    /// The nodes that entering the roots still held added to the store
+    /// since the last compaction: the sum of `entered`.
+    entered_held: usize,
     /// What the compactions have cost.
     compaction_metrics: CompactionMetrics,
     /// What the runs have allocated, which says when to collect between
@@ -245,6 +251,10 @@ pub struct Session {
     /// The number of the root that each entry of the table of roots holds,
     /// or held last; the thunks are the machine's.
     numbers: Vec<u32>,
+    /// The nodes that entering the root in each entry added to the store,
+    /// if it was entered since the last compaction and is still held, and
+    /// none otherwise.
+    entered: Vec<usize>,
     /// The entries of the table of roots that hold no root.
     free_entries: Vec<u32>,
     /// The number of the next root.
@@ -293,10 +303,12 @@ impl Session {
             failed: None,
             metrics: MachineMetrics::default(),
             options,
-            compaction_threshold: options.compaction.next_threshold(0),
+            nodes_kept: 0,
+            entered_held: 0,
             compaction_metrics: CompactionMetrics::default(),
             allocations: Allocations::NONE,
             numbers: Vec::new(),
+            entered: Vec::new(),
             free_entries: Vec::new(),
             next_number: 0,
         };
@@ -360,6 +372,7 @@ impl Session {
         if free != Depth::ZERO {
             return Err(SessionError::Open { free });
         }
+        let nodes_before = self.store.len();
         let copied = self.entering.import(store, term, &mut self.store);
         let entry = self.compile(copied)?;
         let state = match self.machine.code.instruction(entry) {
@@ -370,7 +383,11 @@ impl Session {
             _ => ThunkState::Delayed { code: entry, environment: Environment::EMPTY },
         };
         let thunk = self.machine.heap.allocate(state);
-        Ok(self.hold(thunk))
+        let root = self.hold(thunk);
+        let added = self.store.len() - nodes_before;
+        self.entered[root.entry as usize] = added;
+        self.entered_held += added;
+        Ok(root)
     }
 
     /// Makes the application of `function` to `arguments`, in order, a new
@@ -420,7 +437,9 @@ impl Session {
     /// Panics if `root` is of another session.
     pub fn release(&mut self, root: RootId) -> Result<(), SessionError> {
         self.thunk(root)?;
-        self.machine.roots[root.entry as usize] = None;
+        let entry = root.entry as usize;
+        self.machine.roots[entry] = None;
+        self.entered_held -= std::mem::take(&mut self.entered[entry]);
         self.free_entries.push(root.entry);
         Ok(())
     }
@@ -557,11 +576,13 @@ impl Session {
             Some(entry) => {
                 roots[entry as usize] = Some(thunk);
                 self.numbers[entry as usize] = number;
+                debug_assert_eq!(self.entered[entry as usize], 0, "released");
                 entry
             }
             None => {
                 roots.push(Some(thunk));
                 self.numbers.push(number);
+                self.entered.push(0);
                 u32::try_from(roots.len() - 1).expect("fewer roots than 2^32")
             }
         };

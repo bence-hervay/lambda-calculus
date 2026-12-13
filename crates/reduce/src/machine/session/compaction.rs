@@ -23,9 +23,12 @@ pub struct CompactionMetrics {
 }
 
 impl Session {
-    /// Compacts if the store has grown as far as the policy lets it.
+    /// Compacts if the store has grown as far as the policy lets it: the
+    /// nodes the last compaction kept and those that entering the roots
+    /// still held has added since, taken the policy's factor of times.
     pub(super) fn compact_if_due(&mut self) {
-        if self.store.len() >= self.compaction_threshold {
+        let held = self.nodes_kept.saturating_add(self.entered_held);
+        if self.store.len() >= self.options.compaction.next_threshold(held) {
             self.compact();
         }
     }
@@ -95,7 +98,9 @@ impl Session {
         metrics.nodes_dropped += nodes_before.saturating_sub(nodes) as u64;
         metrics.instructions_kept += instructions as u64;
         metrics.instructions_dropped += instructions_before.saturating_sub(instructions) as u64;
-        self.compaction_threshold = self.options.compaction.next_threshold(nodes);
+        self.nodes_kept = nodes;
+        self.entered_held = 0;
+        self.entered.fill(0);
     }
 }
 

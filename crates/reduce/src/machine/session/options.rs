@@ -32,7 +32,12 @@ impl From<MachineOptions> for SessionOptions {
 /// can still reach, and gives back the rest.
 ///
 /// A compaction runs when a run starts, once the store holds as many nodes
-/// as the policy allows. It costs two collections, a walk over the heap
+/// as the policy allows. What the policy is told the session holds is what
+/// the last compaction kept and what entering the roots still held has
+/// added to the store since: a term entered and held is not garbage, and a
+/// session that enters a large one compacts no sooner for it, but later,
+/// once the garbage has grown to match. Released, its nodes count as what
+/// they may have become. It costs two collections, a walk over the heap
 /// they keep, a pass over the old program and one over the new, and the
 /// copy of the terms kept into a new store, in proportion to them as a
 /// graph; the first collection after it finds again what the code kept can
@@ -47,8 +52,9 @@ impl From<MachineOptions> for SessionOptions {
 pub struct CompactionPolicy {
     /// No compaction happens while the store holds fewer nodes than this.
     pub minimum_nodes: usize,
-    /// After a compaction, the next one waits until the store has grown to
-    /// this many times the nodes it kept. One compacts at every run.
+    /// The next compaction waits until the store has grown to this many
+    /// times the nodes the last one kept and those entered since by roots
+    /// still held. One compacts at every run.
     pub growth_factor: usize,
 }
 
@@ -63,7 +69,8 @@ impl CompactionPolicy {
     pub const NEVER: Self = Self { minimum_nodes: usize::MAX, growth_factor: 1 };
 
     /// The size of the store that starts the next compaction, given how
-    /// many nodes the last one kept.
+    /// many nodes the session holds: those the last one kept and those
+    /// entered since by roots still held.
     pub(super) fn next_threshold(self, kept_nodes: usize) -> usize {
         kept_nodes.saturating_mul(self.growth_factor.max(1)).max(self.minimum_nodes)
     }

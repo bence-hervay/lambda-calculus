@@ -124,3 +124,58 @@ fn without_compaction_the_store_and_the_program_grow_with_the_run() {
     assert_eq!(long_steps, compacted);
     assert_eq!(long_steps[..40], short_steps[..]);
 }
+
+/// A tuple of the rows of the numbers below `count`: a closed term that
+/// adds about ten nodes a row to a store.
+fn rows(count: u32) -> String {
+    let rows: String = (0..count).map(|number| format!(" {}", row(number))).collect();
+    format!("(λf. f{rows})")
+}
+
+/// The compactions a session has made after each of `steps` steps, when it
+/// first enters and holds `held`, then at each step enters a row of its
+/// own, normalises the row applied to the identity and releases both: and
+/// the most nodes its store held.
+fn compactions_holding(held: &str, steps: u32, compaction: CompactionPolicy) -> (Vec<u64>, usize) {
+    let mut session = Session::new(options(compaction));
+    let mut constants = TermStore::new();
+    let held = parse(&mut constants, held);
+    let identity = parse(&mut constants, "(λx. x)");
+    let _held = session.enter(&constants, held).unwrap();
+    let identity = session.enter(&constants, identity).unwrap();
+    let mut compactions = Vec::new();
+    let mut peak = 0;
+    for step in 0..steps {
+        let mut scratch = TermStore::new();
+        let term = parse(&mut scratch, &row(2048 + step));
+        let entered = session.enter(&scratch, term).unwrap();
+        let applied = session.apply(entered, &[identity]).unwrap();
+        peak = peak.max(session.size().nodes);
+        let reduction =
+            session.normalize(applied, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap();
+        assert!(reduction.is_finished());
+        session.release(applied).unwrap();
+        session.release(entered).unwrap();
+        compactions.push(session.compaction_metrics().compactions);
+    }
+    (compactions, peak)
+}
+
+#[test]
+fn a_large_term_entered_and_held_is_not_compacted_for_nothing() {
+    let policy = CompactionPolicy { minimum_nodes: 500, growth_factor: 2 };
+    let held = rows(200);
+    let (holding_large, peak) = compactions_holding(&held, 1_000, policy);
+    let (holding_small, _) = compactions_holding(&rows(2), 1_000, policy);
+    for (step, (large, small)) in holding_large.iter().zip(&holding_small).enumerate() {
+        assert!(large <= small, "step {step}: {large} compactions against {small}");
+    }
+    // Both still give back the rows they released: the small one each time
+    // they reach the minimum, the large one once they reach what it holds.
+    let (large, small) = (holding_large[999], holding_small[999]);
+    assert!(small >= 4, "{small}");
+    assert!(large >= 1, "{large}");
+    let mut store = TermStore::new();
+    parse(&mut store, &held);
+    assert!(peak <= 3 * store.len(), "{peak} nodes at most, holding {}", store.len());
+}
