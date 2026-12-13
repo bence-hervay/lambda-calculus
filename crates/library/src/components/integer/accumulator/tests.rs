@@ -276,6 +276,43 @@ fn dropping_digits_rounds_down_and_says_whether_any_was_not_zero() {
 }
 
 #[test]
+fn the_top_bits_of_a_magnitude_are_found_with_the_count_and_the_sticky_bit_below() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let accumulator = components.integer.accumulator;
+    let mut values = bounds();
+    for bits in [1_u64, 2, 3, 4, 5, 6, 7, 8, 24, 25, 47, 48] {
+        let power = Integer::from(Natural::from(1_u64) << bits);
+        let one = Integer::from(1);
+        for value in [&power - &one, power.clone(), &power + &one] {
+            values.push(-value.clone());
+            values.push(value);
+        }
+    }
+    values.extend([Integer::from(0b1011_0110_i64), Integer::from(-0b1011_0110_i64)]);
+    for value in values {
+        for bits in [0_u64, 1, 2, 3, 4, 5, 6, 24, 25, 53] {
+            let store = library.store_mut();
+            let into = Specified::<Accumulator>::value(value.clone(), store);
+            let top = accumulator.top().apply_to(bits, store).apply(&into, store);
+            assert_agrees(&mut library, &top);
+        }
+    }
+    // Spare digits above, zeros above a positive number and threes above
+    // a negative one, are no part of the length.
+    for (digits, negative, value) in [(&[2, 1, 0, 0][..], false, 6), (&[2, 2, 3, 3][..], true, -6)]
+    {
+        let store = library.store_mut();
+        let spare: Specified<Accumulator> = Specified::new(
+            Typed::assume(write_digits(digits, negative, store)),
+            Integer::from(value),
+        );
+        let top = accumulator.top().apply_to(2, store).apply(&spare, store);
+        assert_eq!(top.reference(), Ok(&(Natural::from(3_u64), (Natural::from(1_u64), false))));
+        assert_agrees(&mut library, &top);
+    }
+}
+
+#[test]
 fn a_dot_product_is_as_long_as_the_shorter_vector() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let dot = components.integer.accumulator.dot();
@@ -339,11 +376,11 @@ fn the_generated_text_is_as_large_as_it_was() {
 }
 
 /// How many definitions the generated text has, the internal ones included.
-const DEFINITIONS: usize = 149;
+const DEFINITIONS: usize = 161;
 /// How long the generated text is, in bytes.
-const TEXT_BYTES: usize = 40_542;
+const TEXT_BYTES: usize = 46_319;
 /// The size on the graph of every component, in the order of the listing.
-const GRAPH_NODES: [usize; 12] = [105, 13, 354, 354, 569, 10, 9, 879, 3850, 691, 813, 153];
+const GRAPH_NODES: [usize; 13] = [105, 13, 354, 354, 569, 10, 9, 879, 3850, 691, 813, 153, 483];
 
 #[test]
 fn an_accumulator_is_its_integer() {

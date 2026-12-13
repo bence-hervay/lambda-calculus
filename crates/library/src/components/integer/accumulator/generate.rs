@@ -253,6 +253,99 @@ _drop_digit = λnext acc sticky. acc (λs. next (_end s) (s true sticky))
     (λr. next r sticky) (λr. next r true) (λr. next r true) (λr. next r true)
 accumulator_drop_digits = λj acc.
     j _drop_digit (λrest sticky. pair (accumulator_value rest) sticky) acc false
+
+-- The top k bits of the magnitude, found: accumulator_top k acc is
+-- pair t (pair c s) for a Church numeral k, where c is how many bits of
+-- |acc| lie below its top k (none for a number of k bits or fewer), t is
+-- ⌊|acc| / 2^c⌋ and s says whether |acc| mod 2^c is not zero.
+--
+-- The walk up from the lowest digit counts the digits below each one, a
+-- count read only where the top bits end, and whether any of them is not
+-- zero; at the end it comes back down from the top, taking two bits a
+-- digit while bits are wanted. What is still wanted is a chain that says
+-- whether two bits, one or none are, made once from k (with the chains
+-- for k − 1 and k + 1 beside it). Below zero the digits are read
+-- complemented, which is the magnitude less one, and one is added back:
+-- to the top bits if nothing below them is set, and once more past k bits
+-- if that carries out of them.
+_want_one  = λtwo one none. one
+_want_none = λtwo one none. none
+_wanted = λk. k (λt. t (λa b c. λsel. sel b c (λtwo one none. two b)))
+    (λsel. sel _want_none _want_none _want_one)
+_top_search = λs t. s
+_top_take = λchain top s t. t chain top
+_top_plain = λtop count sticky. pair top (pair count sticky)
+_top_magnitude = λP top count sticky. (λt. binary_equal t P
+        (pair (binary_halve t) (pair (binary_successor count) (binary_is_odd t)))
+        (pair t (pair count sticky)))
+    (sticky top (binary_successor top))
+-- A digit d on the way down, given the count n of the digits below it,
+-- whether any of them is set, s, the state from above and the digits
+-- below, next: the top bits so far and what is still wanted. Each digit
+-- has its own, read as it is or, below zero, complemented.
+_top_plain_digits = λK F sel. sel
+    (λn s st next. st
+      (next _top_search)
+      (λchain top. chain (λr. next (_top_take r (_zero_bit (_zero_bit top))))
+        (F (_zero_bit top) (binary_double_plus_one n) s)
+        (F top (_zero_bit (binary_successor n)) s)))
+    (λn s st next. st
+      (K (λCkm1 Ck. Ck (λr. next (_top_take Ckm1 binary_one)) (next (_top_take Ckm1 binary_one))
+        (F binary_zero (binary_double_plus_one n) true)))
+      (λchain top. chain (λr. next (_top_take r (binary_double_plus_one (_zero_bit top))))
+        (F (_zero_bit top) (binary_double_plus_one n) true)
+        (F top (_zero_bit (binary_successor n)) true)))
+    (λn s st next. st
+      (K (λCkm1 Ck. Ck (λr. next (_top_take r (_zero_bit binary_one)))
+        (F binary_one (binary_double_plus_one n) s)
+        (F binary_zero (_zero_bit (binary_successor n)) true)))
+      (λchain top. chain (λr. next (_top_take r (_zero_bit (binary_double_plus_one top))))
+        (F (binary_double_plus_one top) (binary_double_plus_one n) s)
+        (F top (_zero_bit (binary_successor n)) true)))
+    (λn s st next. st
+      (K (λCkm1 Ck. Ck (λr. next (_top_take r (binary_double_plus_one binary_one)))
+        (F binary_one (binary_double_plus_one n) true)
+        (F binary_zero (_zero_bit (binary_successor n)) true)))
+      (λchain top. chain (λr. next (_top_take r (binary_double_plus_one (binary_double_plus_one top))))
+        (F (binary_double_plus_one top) (binary_double_plus_one n) true)
+        (F top (_zero_bit (binary_successor n)) true)))
+_top_negative_digits = λK F sel. sel
+    (λn s st next. st
+      (K (λCkm1 Ck. Ck (λr. next (_top_take r (binary_double_plus_one binary_one)))
+        (F binary_one (binary_double_plus_one n) s)
+        (F binary_zero (_zero_bit (binary_successor n)) s)))
+      (λchain top. chain (λr. next (_top_take r (binary_double_plus_one (binary_double_plus_one top))))
+        (F (binary_double_plus_one top) (binary_double_plus_one n) s)
+        (F top (_zero_bit (binary_successor n)) s)))
+    (λn s st next. st
+      (K (λCkm1 Ck. Ck (λr. next (_top_take r (_zero_bit binary_one)))
+        (F binary_one (binary_double_plus_one n) true)
+        (F binary_zero (_zero_bit (binary_successor n)) true)))
+      (λchain top. chain (λr. next (_top_take r (_zero_bit (binary_double_plus_one top))))
+        (F (binary_double_plus_one top) (binary_double_plus_one n) true)
+        (F top (_zero_bit (binary_successor n)) true)))
+    (λn s st next. st
+      (K (λCkm1 Ck. Ck (λr. next (_top_take Ckm1 binary_one)) (next (_top_take Ckm1 binary_one))
+        (F binary_zero (binary_double_plus_one n) s)))
+      (λchain top. chain (λr. next (_top_take r (binary_double_plus_one (_zero_bit top))))
+        (F (_zero_bit top) (binary_double_plus_one n) s)
+        (F top (_zero_bit (binary_successor n)) true)))
+    (λn s st next. st
+      (next _top_search)
+      (λchain top. chain (λr. next (_top_take r (_zero_bit (_zero_bit top))))
+        (F (_zero_bit top) (binary_double_plus_one n) true)
+        (F top (_zero_bit (binary_successor n)) true)))
+_top_up = λP N. P (λP0 P1 P2 P3. N (λN0 N1 N2 N3. fix (λself B n s acc. acc
+    (λsign. B sign _top_search)
+    (λr. self (λneg. neg (λst. N0 n s st (B neg)) (λst. P0 n s st (B neg))) (binary_successor n) s r)
+    (λr. self (λneg. neg (λst. N1 n s st (B neg)) (λst. P1 n s st (B neg))) (binary_successor n) true r)
+    (λr. self (λneg. neg (λst. N2 n s st (B neg)) (λst. P2 n s st (B neg))) (binary_successor n) true r)
+    (λr. self (λneg. neg (λst. N3 n s st (B neg)) (λst. P3 n s st (B neg))) (binary_successor n) true r))))
+_top_bottom = λFN neg. (λF st. st (F binary_zero binary_zero false) (λchain top. F top binary_zero false))
+    (neg FN _top_plain)
+accumulator_top = λk. (λK FN. (λup. λacc. up (_top_bottom FN) binary_zero false acc)
+        (_top_up (_top_plain_digits K _top_plain) (_top_negative_digits K FN)))
+    ((λt. λsel. t (λa b c. sel a b)) (_wanted k)) (_top_magnitude (binary_shift_left binary_one k))
 ";
 
 /// The definitions of the accumulator group, as the text of a

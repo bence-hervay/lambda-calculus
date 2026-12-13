@@ -128,13 +128,13 @@ use crate::components::{Checked, ComponentGroup, GroupSource, Listed, Naming, bi
 use crate::cost::law::Law;
 use crate::encoding::accumulator::write_digits;
 use crate::library::{Library, LoadError};
-use crate::number::Integer;
+use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, ternary, unary};
 use crate::reference::{
     CheckOptions, Checkable, Disagreement, ReferenceOverflow, Sampled, Specified, Supply,
     check_supplied,
 };
-use crate::typed::number::Church;
+use crate::typed::number::{Binary, Church};
 use crate::typed::{
     Accumulator, Boolean, Function, Function2, Function3, List, Pair, Prepared, Signed, TermType,
     Typed,
@@ -155,11 +155,17 @@ pub struct Accumulators {
     multiplier: TermId,
     dot: TermId,
     drop_digits: TermId,
+    top: TermId,
 }
 
 /// The type of [`Accumulators::rows`]: a matrix of integers, then a
 /// vector, to the vector of their products.
 pub type Rows = Function2<List<List<Signed>>, List<Signed>, List<Signed>>;
+
+/// The type of [`Accumulators::top`]: a count of bits, then an
+/// accumulator, to its top bits, the count of the bits below them, and
+/// whether any of those is not zero.
+pub type Top = Function2<Church, Accumulator, Pair<Binary, Pair<Binary, Boolean>>>;
 
 /// The product of a matrix with a vector, row by row; a row longer than the
 /// vector meets zeros, and one shorter ignores the rest of the vector.
@@ -169,7 +175,7 @@ fn product(matrix: &[Vec<Integer>], vector: &[Integer]) -> Vec<Integer> {
 
 impl Accumulators {
     /// The names of the components, in the order of their definitions.
-    pub const NAMES: [&'static str; 12] = [
+    pub const NAMES: [&'static str; 13] = [
         "accumulator_value",
         "accumulator_zero",
         "accumulator_add",
@@ -182,6 +188,7 @@ impl Accumulators {
         "accumulator_multiplier",
         "accumulator_dot",
         "accumulator_drop_digits",
+        "accumulator_top",
     ];
 
     /// Zero, as the end that stands for zeros.
@@ -306,6 +313,28 @@ impl Accumulators {
         )
     }
 
+    /// `pair t (pair c s)`, for a Church numeral `k`: the top `k` bits `t`
+    /// of the magnitude of the accumulator, the number `c` of its bits below
+    /// them, and whether any of those is not zero. A number of `k` bits or
+    /// fewer is its own top, with nothing below. It is what rounding to `k`
+    /// bits needs without knowing the length first; where the length is
+    /// known, [`drop_digits`](Self::drop_digits) costs less a digit: a digit
+    /// below the top costs about one and a half read back, and a digit of
+    /// the top about two and a half.
+    #[must_use]
+    pub fn top(&self) -> Specified<Top> {
+        Specified::new(
+            Typed::assume(self.top),
+            binary(|bits: u64, accumulator: Integer| {
+                let magnitude = accumulator.magnitude();
+                let below = magnitude.bit_length().saturating_sub(bits);
+                let top = &magnitude >> below;
+                let sticky = &top << below != magnitude;
+                (top, (Natural::from(below), sticky))
+            }),
+        )
+    }
+
     /// `λx acc. accumulator_add_prepared (accumulator_prepare x) acc`, and
     /// the same with the subtraction: how a prepared integer is checked,
     /// since it has no encoding to compare.
@@ -419,6 +448,7 @@ impl ComponentGroup for Accumulators {
             multiplier,
             dot,
             drop_digits,
+            top,
         ] = bind_definitions(library, &Self::definitions(), Self::NAMES)?;
         Ok(Self {
             zero,
@@ -433,6 +463,7 @@ impl ComponentGroup for Accumulators {
             multiplier,
             dot,
             drop_digits,
+            top,
         })
     }
 
@@ -484,6 +515,7 @@ impl ComponentGroup for Accumulators {
                 <Function2<Church, Accumulator, Pair<Signed, Boolean>>>::signature(),
                 self.drop_digits,
             ),
+            listed(Self::NAMES[12], <Top>::signature(), self.top),
         ]
     }
 
@@ -554,6 +586,7 @@ impl ComponentGroup for Accumulators {
             Self::NAMES[11],
             Checkable::check_with(&self.drop_digits(), library, fuel, options),
         )?;
+        record(Self::NAMES[12], Checkable::check_with(&self.top(), library, fuel, options))?;
         Ok(checked)
     }
 

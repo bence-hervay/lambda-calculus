@@ -173,6 +173,8 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
     let rows = accumulators.rows();
     let value = accumulators.value();
     let drop_digits = accumulators.drop_digits();
+    let top = accumulators.top();
+    let top_all = top.clone();
     vec![
         // What a prepared activation costs, preparing it included: the
         // bits of the activation, two a step, whatever the accumulator.
@@ -310,6 +312,35 @@ pub(super) fn laws(accumulators: &Accumulators) -> Vec<Growth> {
             &[Pattern::Ones, Pattern::Power, Pattern::Alternating],
             1..=16,
             polynomial(1, 7, 11),
+        ),
+        // The top two bits of a number of 2k: every digit is walked up, and
+        // the count of the digits below the top one is read, which carries
+        // through more of its bits at some sizes than at others.
+        law(
+            "accumulator_top 2 x (x of 2k bits)",
+            Workload::new(move |library, input| {
+                let store = library.store_mut();
+                let into = Specified::<Accumulator>::value(in_pairs(input), store);
+                top.apply_to(2, store).apply(&into, store).term().term()
+            }),
+            &[Pattern::Ones, Pattern::Power, Pattern::Alternating],
+            16..=48,
+            // 24 to 27 a digit with sharing; the top is wide enough for the
+            // machine without it, 29 to 32.
+            Shape::Bounded { degree: 1, leading: 18..=33 },
+        ),
+        // All 2k bits of a number of 2k kept: every digit is walked up and
+        // taken on the way down.
+        law(
+            "accumulator_top 2k x (x of 2k bits)",
+            Workload::new(move |library, input| {
+                let store = library.store_mut();
+                let into = Specified::<Accumulator>::value(in_pairs(input), store);
+                top_all.apply_to(2 * input.size, store).apply(&into, store).term().term()
+            }),
+            &[Pattern::Ones, Pattern::Power, Pattern::Alternating],
+            1..=16,
+            polynomial(1, 32, 52),
         ),
         // A matrix of ternary weights, sixteen rows of k: each column is an
         // activation prepared once and added or taken away by the rows
