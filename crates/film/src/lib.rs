@@ -6,11 +6,12 @@
 //! marked in colour and captions written over it. The [`Director`] makes
 //! the frames: every picture in them is the Tromp diagram of an actual
 //! state of an actual reduction, or one state turning into the next. A
-//! step slow enough to watch is a [motion]: one morph in which every
-//! line moves from its place before the step to its place after it, both
-//! its ends at once, the copies of the argument splitting off it and
-//! fanning out to the occurrences of its variable, so that its first
-//! frame is the diagram before the step and its last the diagram after.
+//! step slow enough to watch is a [motion]: one morph, a literal
+//! substitution, in which every line moves from its place before the step
+//! to its place after it, straight down or across all the way, a whole
+//! copy of the argument travelling to each occurrence of its variable and
+//! landing on its line, so that its first frame is the diagram before the
+//! step and its last the diagram after.
 //! Faster steps are mixed or cut. A card introduces a component: an
 //! example in words whose parts turn into the parts of its term, kept in
 //! their colours through the reduction, and the result in words. Colours,

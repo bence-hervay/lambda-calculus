@@ -2,17 +2,22 @@
 //!
 //! A step contracts a redex `(λx. B) A` standing in a context `C`. Shown as
 //! a motion, it is one morph, eased as its [`Timing`] says, in which
-//! everything happens at once. Every node of the diagram has one segment
-//! ([`node_segments`]), and every segment moves from where the diagram
-//! before the step draws it to where the diagram after draws it, both its
-//! ends on straight lines, so that it lengthens and shortens as it goes.
-//! The segments of `C` and `B` glide to their new places; a copy of `A`
-//! splits off `A` and fans out to each occurrence of `x`; each occurrence
-//! becomes the first segment of the copy that takes its place; the line of
-//! `λx` and the link of the application shrink onto the contractum; and an
-//! argument that no copy is made of fades where it is ([`pairs`]). Colours
-//! turn with the same progress as places, and the segments that go
-//! furthest are drawn last, over those that stay put.
+//! everything happens at once, as a literal substitution. Every node of
+//! the diagram has one segment ([`node_segments`]), straight down or
+//! across, and every segment keeps its direction through the step: it
+//! moves, and lengthens or shortens along itself, every edge on a straight
+//! way from where the diagram before the step draws it to where the
+//! diagram after draws it. The segments of `C` and `B` glide to their new
+//! places. Every occurrence of `x` gets a whole copy of `A`, every copy
+//! carried alike from where `A` was, whose place is left empty; the
+//! leftmost line of `A`, which reached down to the redex's link, ends at
+//! the copy's foot. The occurrence's own line stays in its column, its
+//! foot where `B` takes it, and only its top comes down onto the copy's
+//! foot, so that the two end as one line. The line of `λx` and the link
+//! of the application shrink to their left ends and fade, and an argument
+//! that no copy is made of fades where it is ([`pairs`]). Colours turn
+//! with the same progress as places, and the copies are drawn over
+//! everything else.
 //!
 //! What makes it a motion and not a mix is the [`Provenance`] of the step:
 //! for every position of the term after it, the position before it that

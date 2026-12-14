@@ -303,11 +303,11 @@ pub(super) fn draw_said(
             .zip(parts)
             .filter(|&(_, part)| *part == Some(index))
             .map(|(ink, _)| {
-                let Segment { start, end } = ink.segment;
-                let segment = if start.0 == end.0 && end.1 > whole.bottom {
-                    Segment { start, end: (end.0, reach(end.1)) }
-                } else {
-                    ink.segment
+                let segment = match ink.segment {
+                    Segment::Down { column, top, bottom } if bottom > whole.bottom => {
+                        Segment::Down { column, top, bottom: reach(bottom) }
+                    }
+                    segment => segment,
                 };
                 Ink { segment, opacity: ink.opacity * amount as f32, ..*ink }
             })

@@ -3,7 +3,7 @@
 use lambda_term::TermId;
 
 use super::provenance::{Arrival, Departure, Provenance};
-use super::segments::{Pairing, Segment, node_segments, pairs};
+use super::segments::{Pair, Pairing, Segment, node_segments, pairs};
 use super::tree::{Position, Tree};
 use crate::colour::Rgb;
 use crate::picture::PictureBox;
@@ -183,7 +183,7 @@ pub struct Ink {
     pub colour: Rgb,
     /// How opaque it is, from 0 to 1.
     pub opacity: f32,
-    /// Whether it moves in the step, and so is drawn over every line that
+    /// Whether it moves in the step, and so is laid over every line that
     /// stays put.
     pub moving: bool,
 }
@@ -208,8 +208,9 @@ struct Moving {
     to: Segment,
     pairing: Pairing,
     part: Part,
-    /// How far it goes in the step.
-    travel: (f64, f64),
+    /// Where it is drawn among the lines: the copies of the argument over
+    /// everything else, and within each, what goes furthest last.
+    order: (bool, (f64, f64)),
     /// Its colour as the step starts.
     was: Rgb,
     /// Its colour in the step, which it turns to while the state is held.
@@ -224,22 +225,30 @@ struct Moving {
 /// One beta-step, or one state held still, as lines that move.
 ///
 /// The step is one morph: every line moves from where the diagram before
-/// draws it to where the diagram after draws it, all at once, both its
-/// ends on straight lines, so that it lengthens and shortens as it goes
-/// ([`pairs`] says what becomes what). With the hold after the morph, the
-/// step's parts are at full colour as it starts, their colours turn as the
-/// lines move, and in the hold the next step's parts light up while the
-/// rest fade back; with the hold first, the parts light up in it. The
-/// lines are drawn in the order of how far they go, those that stay put
-/// first, so that the argument and its copies, which go furthest, pass
-/// over everything else; the order is the step's, and holds while it
-/// lasts.
+/// draws it to where the diagram after draws it, all at once, keeping its
+/// direction, so that it moves and lengthens or shortens along itself as
+/// it goes ([`pairs`] says what becomes what). The copies of the argument
+/// all start on the argument, where one is drawn until they part; the
+/// redex's line and link fade as they shrink, and an argument nothing is
+/// made of fades where it is. With the hold after the morph, the step's
+/// parts are at full colour as it starts, their colours turn as the lines
+/// move, and in the hold the next step's parts light up while the rest
+/// fade back; with the hold first, the parts light up in it. The copies
+/// are drawn over everything else, and within each, the lines in the
+/// order of how far they go, those that stay put first; the order is the
+/// step's, and holds while it lasts.
 #[derive(Clone, Debug)]
 pub struct Tween {
     strokes: Vec<Moving>,
     bounds: PictureBox,
     /// The diagram before the step and the diagram after it.
     ends: (PictureBox, PictureBox),
+}
+
+/// Where the line of `pair` is drawn among the others: a copy of the
+/// argument over everything else, and then by how far it goes.
+fn order(pair: &Pair) -> (bool, (f64, f64)) {
+    (matches!(pair.pairing, Pairing::Copied { .. }), pair.from.travel(pair.to))
 }
 
 fn mixed(from: PictureBox, to: PictureBox, amount: f64) -> PictureBox {
@@ -300,7 +309,7 @@ impl Tween {
             .into_iter()
             .map(|pair| {
                 let part = match (pair.pairing, departures[pair.before.index()]) {
-                    (Pairing::Split, _) => Part::Argument,
+                    (Pairing::Copied { .. }, _) => Part::Argument,
                     (_, Departure::Context) => Part::Context,
                     (_, Departure::Body) => Part::Body,
                     (_, Departure::Argument) => Part::Argument,
@@ -308,12 +317,14 @@ impl Tween {
                 };
                 if carried {
                     // Each line keeps the colour of where it comes from, and
-                    // an occurrence turns to the colour of its copy.
+                    // an occurrence turns to the colour of the line of its
+                    // copy it ends as part of.
                     let was = arrived[pair.before.index()];
                     let becomes = match (pair.pairing, pair.after) {
-                        (Pairing::Same | Pairing::Split | Pairing::Becomes, Some(after)) => {
-                            arrived[origins[after.index()].position.index()]
-                        }
+                        (
+                            Pairing::Same | Pairing::Copied { .. } | Pairing::Occurrence,
+                            Some(after),
+                        ) => arrived[origins[after.index()].position.index()],
                         _ => was,
                     };
                     return Moving {
@@ -321,7 +332,7 @@ impl Tween {
                         to: pair.to,
                         pairing: pair.pairing,
                         part,
-                        travel: pair.from.travel(pair.to),
+                        order: order(&pair),
                         was,
                         lit: was,
                         becomes,
@@ -329,7 +340,7 @@ impl Tween {
                     };
                 }
                 let (becomes, next) = match (pair.pairing, pair.after) {
-                    (Pairing::Same | Pairing::Split | Pairing::Becomes, Some(after)) => {
+                    (Pairing::Same | Pairing::Copied { .. } | Pairing::Occurrence, Some(after)) => {
                         (becomes(after), upcoming(after))
                     }
                     // What goes keeps the colour of what it is in the step.
@@ -340,7 +351,7 @@ impl Tween {
                     to: pair.to,
                     pairing: pair.pairing,
                     part,
-                    travel: pair.from.travel(pair.to),
+                    order: order(&pair),
                     was: was(pair.before),
                     lit: lit(pair.before),
                     becomes,
@@ -349,8 +360,11 @@ impl Tween {
             })
             .collect();
         strokes.sort_by(|first, second| {
-            let ((middle, end), (other_middle, other_end)) = (first.travel, second.travel);
-            middle.total_cmp(&other_middle).then(end.total_cmp(&other_end))
+            let ((copy, (middle, end)), (other_copy, (other_middle, other_end))) =
+                (first.order, second.order);
+            copy.cmp(&other_copy)
+                .then(middle.total_cmp(&other_middle))
+                .then(end.total_cmp(&other_end))
         });
         Self {
             strokes,
@@ -379,7 +393,7 @@ impl Tween {
                     to: segment,
                     pairing: Pairing::Same,
                     part: Part::Context,
-                    travel: (0.0, 0.0),
+                    order: (false, (0.0, 0.0)),
                     was: colour,
                     lit: colour,
                     becomes: colour,
@@ -411,7 +425,7 @@ impl Tween {
         self.strokes
             .iter()
             .filter(|stroke| parts.contains(&stroke.part))
-            .map(|stroke| stroke.from.bounds().union(stroke.to.bounds()))
+            .map(|stroke| stroke.from.rectangle().union(stroke.to.rectangle()))
             .reduce(PictureBox::union)
     }
 
@@ -426,17 +440,15 @@ impl Tween {
         let lighting = timing.lighting(within);
         let (leads, settling) = (timing.leads(), timing.settling(within));
         for stroke in &self.strokes {
-            // A copy lies on the argument as the step starts, and an
-            // occurrence on the copy that takes its place as it ends: each
-            // is drawn once, as the line it lies on.
+            // Every copy lies on the argument as the step starts, and is
+            // drawn once there, as the first.
             let hidden = match stroke.pairing {
-                Pairing::Split => progress <= 0.0,
-                Pairing::Becomes | Pairing::Collapses => progress >= 1.0,
-                Pairing::Same | Pairing::FadesOut => false,
+                Pairing::Copied { copy } => copy > 0 && progress <= 0.0,
+                Pairing::Same | Pairing::Occurrence | Pairing::Shrinks | Pairing::FadesOut => false,
             };
             let opacity = match stroke.pairing {
-                Pairing::FadesOut => 1.0 - progress,
-                _ => 1.0,
+                Pairing::Shrinks | Pairing::FadesOut => 1.0 - progress,
+                Pairing::Same | Pairing::Copied { .. } | Pairing::Occurrence => 1.0,
             };
             if hidden || opacity <= 0.0 {
                 continue;

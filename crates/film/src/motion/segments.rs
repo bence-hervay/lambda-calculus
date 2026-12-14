@@ -4,109 +4,149 @@
 //! A diagram draws an abstraction as its line, an application as its link,
 //! and a variable as the line that hangs down from its binder, which the
 //! applications below it lengthen in its own column. Taken so, every node
-//! has exactly one segment, and a step, which keeps every node of the
-//! context, the body and the argument (in each copy of it), says for every
-//! segment after it which segment before it it is. What has no place after
-//! the step becomes something that has one: an occurrence of the bound
-//! variable becomes the copy of the argument that takes its place, and the
-//! redex's abstraction line and application link shrink onto the
-//! contractum. Only an argument that no copy is made of has nothing to
-//! become, and fades.
+//! has exactly one segment, straight down or straight across, and a step
+//! is a literal substitution: the segments of the context and the body are
+//! the same segments after it; every occurrence of the bound variable gets
+//! a whole copy of the argument, carried from where the argument is, every
+//! copy alike, and the occurrence's own line stays in its column, its top
+//! coming down onto the foot of the copy above it; the redex's abstraction
+//! line and application link shrink along themselves and fade; and an
+//! argument that no copy is made of fades where it is. No segment turns or
+//! tilts: each keeps its direction, and moves and lengthens or shortens
+//! along it.
 
 use std::collections::HashMap;
 
-use lambda_diagram::Role;
+use lambda_diagram::{Orientation, Role};
 
 use super::provenance::{Arrival, Departure, Provenance};
 use super::tree::{Position, Shape, Tree};
 use crate::picture::PictureBox;
 
 /// A line of a diagram one picture pixel thick, as the segment along its
-/// middle, from one end to the other, in picture pixels.
+/// middle, in picture pixels: straight down or straight across, as every
+/// line of a diagram is.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Segment {
-    /// One end: the top of a line that runs down, the left of one across.
-    pub start: (f64, f64),
-    /// The other end.
-    pub end: (f64, f64),
+pub enum Segment {
+    /// A line down the middle of a column of pixels.
+    Down {
+        /// The middle of the column.
+        column: f64,
+        /// Its top end.
+        top: f64,
+        /// Its bottom end, at or below the top.
+        bottom: f64,
+    },
+    /// A line across the middle of a row of pixels.
+    Across {
+        /// The middle of the row.
+        row: f64,
+        /// Its left end.
+        left: f64,
+        /// Its right end, at or right of the left.
+        right: f64,
+    },
 }
 
 impl Segment {
     /// The segment along the middle of the pixels `rectangle` covers, a
     /// line that runs down or across.
     #[must_use]
-    pub fn of(rectangle: PictureBox, vertical: bool) -> Self {
-        if vertical {
-            let middle = (rectangle.left + rectangle.right) / 2.0;
-            Self { start: (middle, rectangle.top), end: (middle, rectangle.bottom) }
+    pub fn of(rectangle: PictureBox, down: bool) -> Self {
+        if down {
+            Self::Down {
+                column: (rectangle.left + rectangle.right) / 2.0,
+                top: rectangle.top,
+                bottom: rectangle.bottom,
+            }
         } else {
-            let middle = (rectangle.top + rectangle.bottom) / 2.0;
-            Self { start: (rectangle.left, middle), end: (rectangle.right, middle) }
+            Self::Across {
+                row: (rectangle.top + rectangle.bottom) / 2.0,
+                left: rectangle.left,
+                right: rectangle.right,
+            }
         }
     }
 
-    /// A segment of no length at `point`.
+    /// The pixels the line covers, half a pixel either side of its middle;
+    /// a line of no length covers none.
     #[must_use]
-    pub const fn point(point: (f64, f64)) -> Self {
-        Self { start: point, end: point }
-    }
-
-    /// The pixels the line covers, if it runs straight down or across; a
-    /// line of no length covers none.
-    #[must_use]
-    pub fn rectangle(self) -> Option<PictureBox> {
-        let ((x0, y0), (x1, y1)) = (self.start, self.end);
-        if x0 == x1 {
-            Some(PictureBox {
-                left: x0 - 0.5,
-                top: y0.min(y1),
-                right: x0 + 0.5,
-                bottom: y0.max(y1),
-            })
-        } else if y0 == y1 {
-            Some(PictureBox {
-                left: x0.min(x1),
-                top: y0 - 0.5,
-                right: x0.max(x1),
-                bottom: y0 + 0.5,
-            })
-        } else {
-            None
+    pub fn rectangle(self) -> PictureBox {
+        match self {
+            Self::Down { column, top, bottom } => {
+                PictureBox { left: column - 0.5, top, right: column + 0.5, bottom }
+            }
+            Self::Across { row, left, right } => {
+                PictureBox { left, top: row - 0.5, right, bottom: row + 0.5 }
+            }
         }
     }
 
-    /// Whether it runs down: straight down, or more down than across.
+    /// Whether it runs down.
     #[must_use]
-    pub fn vertical(self) -> bool {
-        (self.end.1 - self.start.1).abs() >= (self.end.0 - self.start.0).abs()
-            && self.start != self.end
+    pub const fn is_down(self) -> bool {
+        matches!(self, Self::Down { .. })
     }
 
     /// How long it is.
     #[must_use]
     pub fn length(self) -> f64 {
-        (self.end.0 - self.start.0).hypot(self.end.1 - self.start.1)
+        match self {
+            Self::Down { top, bottom, .. } => bottom - top,
+            Self::Across { left, right, .. } => right - left,
+        }
     }
 
-    /// Everything the line covers, half a pixel around its middle.
+    /// Its two ends: the top and the bottom of a line down, the left and
+    /// the right of one across.
     #[must_use]
-    pub fn bounds(self) -> PictureBox {
-        PictureBox {
-            left: self.start.0.min(self.end.0) - 0.5,
-            top: self.start.1.min(self.end.1) - 0.5,
-            right: self.start.0.max(self.end.0) + 0.5,
-            bottom: self.start.1.max(self.end.1) + 0.5,
+    pub const fn ends(self) -> ((f64, f64), (f64, f64)) {
+        match self {
+            Self::Down { column, top, bottom } => ((column, top), (column, bottom)),
+            Self::Across { row, left, right } => ((left, row), (right, row)),
+        }
+    }
+
+    /// The same line shrunk to no length at its first end, its top or its
+    /// left.
+    #[must_use]
+    pub const fn shrunk(self) -> Self {
+        match self {
+            Self::Down { column, top, .. } => Self::Down { column, top, bottom: top },
+            Self::Across { row, left, .. } => Self::Across { row, left, right: left },
         }
     }
 
     /// The segment `amount` of the way from `self` to `other`, from 0 to
-    /// 1: each end on the straight line between theirs.
+    /// 1: the line moved and lengthened or shortened along its own
+    /// direction, every edge of its rectangle on its straight way.
+    ///
+    /// # Panics
+    ///
+    /// Panics if one runs down and the other across: a line keeps its
+    /// direction.
     #[must_use]
     pub fn mixed(self, other: Self, amount: f64) -> Self {
-        let mix = |from: (f64, f64), to: (f64, f64)| {
-            (from.0 + (to.0 - from.0) * amount, from.1 + (to.1 - from.1) * amount)
-        };
-        Self { start: mix(self.start, other.start), end: mix(self.end, other.end) }
+        let mix = |from: f64, to: f64| from + (to - from) * amount;
+        match (self, other) {
+            (
+                Self::Down { column, top, bottom },
+                Self::Down { column: other_column, top: other_top, bottom: other_bottom },
+            ) => Self::Down {
+                column: mix(column, other_column),
+                top: mix(top, other_top),
+                bottom: mix(bottom, other_bottom),
+            },
+            (
+                Self::Across { row, left, right },
+                Self::Across { row: other_row, left: other_left, right: other_right },
+            ) => Self::Across {
+                row: mix(row, other_row),
+                left: mix(left, other_left),
+                right: mix(right, other_right),
+            },
+            _ => panic!("a line keeps its direction: {self:?} cannot become {other:?}"),
+        }
     }
 
     /// How far it goes on its way to `other`: how far its middle goes,
@@ -116,12 +156,11 @@ impl Segment {
     pub fn travel(self, other: Self) -> (f64, f64) {
         let distance = |from: (f64, f64), to: (f64, f64)| (to.0 - from.0).hypot(to.1 - from.1);
         let middle = |segment: Self| {
-            ((segment.start.0 + segment.end.0) / 2.0, (segment.start.1 + segment.end.1) / 2.0)
+            let ((x0, y0), (x1, y1)) = segment.ends();
+            ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
         };
-        (
-            distance(middle(self), middle(other)),
-            distance(self.start, other.start).max(distance(self.end, other.end)),
-        )
+        let (from, to) = (self.ends(), other.ends());
+        (distance(middle(self), middle(other)), distance(from.0, to.0).max(distance(from.1, to.1)))
     }
 }
 
@@ -173,22 +212,27 @@ pub fn node_segments(tree: &Tree) -> Vec<Segment> {
 /// What a segment before a step becomes in it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pairing {
-    /// The same node after the step: of the context, of the body, or of
-    /// the first copy of the argument.
+    /// The same node after the step, of the context or of the body.
     Same,
-    /// A node of another copy of the argument, which splits off the
-    /// argument's segment where it was.
-    Split,
-    /// An occurrence of the bound variable, which becomes the first
-    /// segment of the copy of the argument that takes its place.
-    Becomes,
-    /// The redex's abstraction line or application link, which shrinks to
-    /// a point of the contractum: the line to the left end of the
-    /// contractum's top row, where it lay, the link to the foot of the
-    /// contractum's leftmost line, on which it hung.
-    Collapses,
-    /// A node of an argument no copy is made of, which has nothing to
-    /// become and fades where it is.
+    /// A node of the argument, carried by one of its copies from where
+    /// the argument is to the occurrence the copy takes the place of.
+    /// Every copy is carried alike, and the argument's own place is left
+    /// empty; the argument's leftmost line, which reaches down to the
+    /// redex's link, ends at the foot of the copy.
+    Copied {
+        /// Which copy, counted from the left.
+        copy: u32,
+    },
+    /// An occurrence of the bound variable, whose line stays in its
+    /// column, its foot where the body takes it: only its top comes down,
+    /// onto the foot of the copy that takes the place above it, so that
+    /// the two end as one line. It may end with no length.
+    Occurrence,
+    /// The redex's abstraction line or application link, which shrinks
+    /// along itself to its left end, where the contractum stands and the
+    /// function hangs, and fades.
+    Shrinks,
+    /// A node of an argument no copy is made of, which fades where it is.
     FadesOut,
 }
 
@@ -203,16 +247,56 @@ pub struct Pair {
     pub pairing: Pairing,
     /// The node it belongs to before the step.
     pub before: Position,
-    /// The node it belongs to, or becomes part of, after the step.
+    /// The node it belongs to, or is drawn as part of, after the step.
     pub after: Option<Position>,
+}
+
+/// The leftmost variable of each copy of the argument after the step, and
+/// the foot of the copy in its column: how far down the copy's own lines
+/// reach there, which is where the line of the occurrence it replaced
+/// starts.
+fn copy_feet(after: &Tree, to: &[Segment], provenance: &Provenance) -> Vec<(Position, f64)> {
+    let mut feet = vec![(Position::ROOT, 0.0); provenance.copies() as usize];
+    for (index, origin) in provenance.origins().iter().enumerate() {
+        let Arrival::Copy { copy } = origin.arrival else { continue };
+        if origin.position != provenance.argument() {
+            continue;
+        }
+        let root = Position(index as u32);
+        let end = after.place(root).end;
+        let leftmost = (root.index()..end.index())
+            .find(|&at| matches!(after.places()[at].shape, Shape::Var(_)))
+            .expect("a term has a variable");
+        let Segment::Down { column, .. } = to[leftmost] else {
+            panic!("a variable's line runs down");
+        };
+        // The copy's own strokes are those of its positions, in preorder.
+        let strokes = after.place(root).strokes.start..after.place(Position(end.0 - 1)).strokes.end;
+        let foot = after.strokes()[strokes]
+            .iter()
+            .filter(|stroke| {
+                stroke.role.orientation() == Orientation::Vertical
+                    && (stroke.rectangle.left + stroke.rectangle.right) / 2.0 == column
+            })
+            .map(|stroke| stroke.rectangle.bottom)
+            .fold(f64::NEG_INFINITY, f64::max);
+        feet[copy as usize] = (Position(leftmost as u32), foot);
+    }
+    feet
 }
 
 /// What the step `provenance` describes makes of every segment, from the
 /// diagram of `before`, whose node segments are `from`, to that of
-/// `after`, whose node segments are `to`: every segment after the step is
-/// the end of exactly one pair that is [`Same`](Pairing::Same) or
-/// [`Split`](Pairing::Split), and every segment before it the start of
-/// exactly one that is not [`Split`](Pairing::Split).
+/// `after`, whose node segments are `to`.
+///
+/// Every node after the step is the end of exactly one pair that is
+/// [`Same`](Pairing::Same) or [`Copied`](Pairing::Copied), which ends on
+/// its segment, but for the leftmost variable of each copy: that ends at
+/// the copy's foot, and the [`Occurrence`](Pairing::Occurrence) the copy
+/// replaced ends on the rest of its line, below. Every segment before the
+/// step is the start of exactly one pair, but for those of an argument
+/// that is copied, each of which starts one pair a copy. Every pair keeps
+/// its segment's direction.
 ///
 /// # Panics
 ///
@@ -225,61 +309,57 @@ pub fn pairs(
 ) -> Vec<Pair> {
     assert_eq!(from.len(), before.places().len(), "a segment for every node before");
     assert_eq!(to.len(), after.places().len(), "a segment for every node after");
-    let origins = provenance.origins();
-    let mut pairs = Vec::with_capacity(to.len() + 4);
-    // The root of each copy of the argument, after the step.
-    let mut copy_roots: Vec<Option<Position>> = vec![None; provenance.copies() as usize];
-    for (index, origin) in origins.iter().enumerate() {
-        let position = Position(index as u32);
-        let pairing = match origin.arrival {
-            Arrival::Context | Arrival::Body | Arrival::Copy { copy: 0 } => Pairing::Same,
-            Arrival::Copy { .. } => Pairing::Split,
+    let feet = copy_feet(after, to, provenance);
+    // The line of a copy's leftmost variable down to the copy's foot, and
+    // the rest of it, which the occurrence becomes.
+    let cut = |copy: u32| {
+        let (leftmost, foot) = feet[copy as usize];
+        let Segment::Down { column, top, bottom } = to[leftmost.index()] else {
+            panic!("a variable's line runs down");
         };
-        if let Arrival::Copy { copy } = origin.arrival
-            && origin.position == provenance.argument()
-        {
-            copy_roots[copy as usize] = Some(position);
-        }
+        (
+            leftmost,
+            Segment::Down { column, top, bottom: foot },
+            Segment::Down { column, top: foot, bottom: bottom.max(foot) },
+        )
+    };
+    let mut pairs = Vec::with_capacity(to.len() + 2 + provenance.copies() as usize);
+    for (index, origin) in provenance.origins().iter().enumerate() {
+        let position = Position(index as u32);
+        let (pairing, target) = match origin.arrival {
+            Arrival::Context | Arrival::Body => (Pairing::Same, to[index]),
+            Arrival::Copy { copy } => {
+                let (leftmost, upper, _) = cut(copy);
+                (Pairing::Copied { copy }, if leftmost == position { upper } else { to[index] })
+            }
+        };
         pairs.push(Pair {
             from: from[origin.position.index()],
-            to: to[index],
+            to: target,
             pairing,
             before: origin.position,
             after: Some(position),
         });
     }
-    // Where the redex's line and link shrink to: the contractum stands
-    // where the redex stood.
-    let contractum = provenance.redex();
-    let leftmost = (contractum.index()..after.place(contractum).end.index())
-        .find(|&index| matches!(after.places()[index].shape, Shape::Var(_)))
-        .expect("a term has a variable");
-    // The line of `λx` lies in the contractum's top row: an abstraction
-    // has its own line there, and otherwise the contractum's leftmost line
-    // passes through it.
-    let row = 2.0 * f64::from(after.place(contractum).depth) + 0.5;
-    let top_left = match after.place(contractum).shape {
-        Shape::Abs => to[contractum.index()].start,
-        Shape::Var(_) | Shape::App { .. } => (to[leftmost].start.0, row),
-    };
-    let foot = to[leftmost].end;
     for (index, departure) in provenance.departures().iter().enumerate() {
-        let position = Position(index as u32);
         let segment = from[index];
-        let (target, pairing, at) = match *departure {
+        let (target, pairing, after) = match *departure {
             Departure::Context | Departure::Body => continue,
             Departure::Argument if provenance.copies() > 0 => continue,
             Departure::Argument => (segment, Pairing::FadesOut, None),
             Departure::Occurrence { copy } => {
-                let root = copy_roots[copy as usize].expect("every occurrence has its copy");
-                (to[root.index()], Pairing::Becomes, Some(root))
+                let (leftmost, _, lower) = cut(copy);
+                (lower, Pairing::Occurrence, Some(leftmost))
             }
-            Departure::Redex if position == provenance.redex() => {
-                (Segment::point(foot), Pairing::Collapses, Some(Position(leftmost as u32)))
-            }
-            Departure::Redex => (Segment::point(top_left), Pairing::Collapses, Some(contractum)),
+            Departure::Redex => (segment.shrunk(), Pairing::Shrinks, None),
         };
-        pairs.push(Pair { from: segment, to: target, pairing, before: position, after: at });
+        pairs.push(Pair {
+            from: segment,
+            to: target,
+            pairing,
+            before: Position(index as u32),
+            after,
+        });
     }
     pairs
 }
