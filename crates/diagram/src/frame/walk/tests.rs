@@ -15,7 +15,8 @@ use crate::bitmap::{Bitmap, Pixel, PixelLimit};
 use crate::diagram::Style;
 use crate::frame::tests::{framings, free_frames, style_of};
 use crate::frame::{
-    Coverage, Coverages, Frame, Framing, LocateOptions, Placement, Skip, specification,
+    Coverage, Coverages, Frame, Framing, LocateOptions, MarkedCoverages, Placement, Skip,
+    specification,
 };
 use crate::geometry::{Column, Height, PictureSize, Row, ScaleRatio, ScaleRatios};
 use crate::layout::{Layouter, SegmentLimit};
@@ -626,4 +627,162 @@ fn occurrences(store: &TermStore, term: TermId, part: TermId) -> u64 {
         }
     }
     count
+}
+
+/// The coverage of `frame` split by `marks`, from a fresh worker.
+fn marked(
+    store: &TermStore,
+    term: TermId,
+    style: Style,
+    frame: Frame,
+    marks: &[TermId],
+) -> MarkedCoverages {
+    let mut layouter = Layouter::new(style);
+    layouter.frame_coverage_marked(store, term, frame, marks, PixelLimit::DEFAULT).unwrap()
+}
+
+/// The lit cells of every pixel of `coverages`, row by row.
+fn lit(coverages: &Coverages) -> Vec<u128> {
+    let size = coverages.dimensions();
+    let mut cells = Vec::new();
+    for row in 0..size.height.get() {
+        for column in 0..size.width.get() {
+            cells.push(coverages.get(Column::new(column), Row::new(row)).unwrap().lit());
+        }
+    }
+    cells
+}
+
+/// The bitmap of the picture of `term` in which only the pixels of the
+/// own picture of `part`, closed and occurring once, are lit, where its
+/// box puts them.
+fn only_part(layouter: &mut Layouter, store: &TermStore, term: TermId, part: TermId) -> Bitmap {
+    let size = layouter.dimensions(store, term).unwrap();
+    let mut only = Bitmap::new(size, PixelLimit::DEFAULT).unwrap();
+    let placement = layouter.locate(store, term, &[part])[0].unwrap();
+    let own = picture(layouter, store, part);
+    // Below the top, a closed part's box has the upper row of its band.
+    let above = u32::from(placement.top > 0);
+    let (left, top) = (placement.left as u32, placement.top as u32 + above);
+    let own_size = own.dimensions();
+    for row in 0..own_size.height.get() {
+        for column in 0..own_size.width.get() {
+            if own.get(Column::new(column), Row::new(row)) == Some(Pixel::Lit) {
+                only.set(Column::new(left + column), Row::new(top + row), Pixel::Lit);
+            }
+        }
+    }
+    only
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
+
+    /// Added up pixel by pixel, the rest and the marks are the whole
+    /// coverage, whatever is marked: open or closed subterms, nested ones,
+    /// shared ones and the same one twice, whose second mark is empty.
+    #[test]
+    fn the_marked_parts_of_a_frame_add_up_to_its_coverage(
+        recipe in recipes(),
+        alternative in any::<bool>(),
+        frame in free_frames(),
+        choices in prop::collection::vec(any::<u16>(), 0..5),
+    ) {
+        let style = style_of(alternative);
+        let mut store = TermStore::new();
+        let term = graph(&mut store, &recipe, 1500);
+        let parts = subterms(&store, term);
+        let mut marks: Vec<TermId> =
+            choices.iter().map(|&choice| parts[usize::from(choice) % parts.len()]).collect();
+        if let Some(&first) = marks.first() {
+            marks.push(first);
+        }
+        let split = marked(&store, term, style, frame, &marks);
+        let whole = Layouter::new(style).frame_coverage(&store, term, frame, PixelLimit::DEFAULT);
+        let whole = lit(&whole.unwrap());
+        let mut added = lit(&split.rest);
+        for coverages in &split.marks {
+            for (sum, cells) in added.iter_mut().zip(lit(coverages)) {
+                *sum += cells;
+            }
+        }
+        prop_assert_eq!(added, whole);
+        if let Some(last) = split.marks.last() {
+            prop_assert!(lit(last).iter().all(|&cells| cells == 0));
+        }
+    }
+
+    /// A closed subterm that occurs once covers, marked, exactly what its
+    /// own picture covers where its box lies, at every scale, cut by the
+    /// frame or not: the parts holding it are gone into, not drawn whole.
+    #[test]
+    fn a_closed_mark_covers_its_own_picture_where_it_lies(
+        recipe in recipes(),
+        alternative in any::<bool>(),
+        frame in free_frames(),
+        choice in any::<u16>(),
+    ) {
+        let style = style_of(alternative);
+        let mut store = TermStore::new();
+        let term = graph(&mut store, &recipe, 1500);
+        let parts: Vec<TermId> = subterms(&store, term)
+            .into_iter()
+            .filter(|&part| store.is_closed(part) && occurrences(&store, term, part) == 1)
+            .collect();
+        prop_assume!(!parts.is_empty());
+        let part = parts[usize::from(choice) % parts.len()];
+        let mut layouter = Layouter::new(style);
+        let only = only_part(&mut layouter, &store, term, part);
+        let split = marked(&store, term, style, frame, &[part]);
+        prop_assert_eq!(lit(&split.marks[0]), lit(&specification::coverages(&only, frame)));
+    }
+}
+
+/// `λx. x x` at its own size: the abstraction draws its line, on the top
+/// row, and its body everything else; a mark inside another takes what
+/// lies inside it.
+#[test]
+fn a_pixel_belongs_to_the_innermost_mark_around_what_draws_it() {
+    let mut store = TermStore::new();
+    let x = store.var(Index::ZERO);
+    let body = store.app(x, x);
+    let term = store.abs(body);
+    let frame = Frame::actual(dimensions(7, 5));
+    let lit_cells =
+        |coverages: &Coverages| lit(coverages).iter().filter(|&&cells| cells > 0).count();
+    let line: Vec<u128> = (0..35).map(|pixel| u128::from(pixel < 7)).collect();
+    for style in Style::ALL {
+        let whole = lit(&Layouter::new(style)
+            .frame_coverage(&store, term, frame, PixelLimit::DEFAULT)
+            .unwrap());
+        let split = marked(&store, term, style, frame, &[body]);
+        assert_eq!(lit(&split.rest), line, "{style}");
+        let below: Vec<u128> = whole.iter().zip(&line).map(|(all, top)| all - top).collect();
+        assert_eq!(lit(&split.marks[0]), below, "{style}");
+        let nested = marked(&store, term, style, frame, &[term, body]);
+        assert_eq!(lit_cells(&nested.rest), 0, "{style}");
+        assert_eq!(lit(&nested.marks[0]), line, "{style}");
+        assert_eq!(lit(&nested.marks[1]), below, "{style}");
+    }
+}
+
+/// More marks than a frame keeps counts for are refused before anything
+/// is drawn.
+#[test]
+fn more_than_eight_marks_are_refused() {
+    let mut store = TermStore::new();
+    let term = church_numeral(&mut store, 3);
+    let mut layouter = Layouter::new(Style::Standard);
+    let frame = Frame::actual(dimensions(8, 8));
+    let marks = [term; 9];
+    let refused = layouter.frame_coverage_marked(&store, term, frame, &marks, PixelLimit::DEFAULT);
+    let refused = refused.unwrap_err();
+    let expected = crate::FrameError::TooManyMarks { marks: 9, most: 8 };
+    assert!(matches!(refused, crate::Error::Frame(error) if error == expected), "{refused}");
+    assert_eq!(layouter.metrics().frame_steps, 0);
+    assert!(
+        layouter
+            .frame_coverage_marked(&store, term, frame, &marks[..8], PixelLimit::DEFAULT)
+            .is_ok()
+    );
 }

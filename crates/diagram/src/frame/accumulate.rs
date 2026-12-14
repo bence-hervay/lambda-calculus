@@ -265,6 +265,11 @@ pub(crate) struct Accumulator<'sums> {
     stride: usize,
     /// Where the second table starts.
     odd_rows: usize,
+    /// The numbers of one set of counts: the sums hold one set for what
+    /// lies outside every mark and one for each mark.
+    numbers: usize,
+    /// Where the set the rectangles go into starts.
+    set: usize,
     frame: Frame,
     /// The horizontal axis of every band, its columns counted from its
     /// first.
@@ -278,7 +283,9 @@ pub(crate) struct Accumulator<'sums> {
 impl<'sums> Accumulator<'sums> {
     /// A consumer that adds the segments of a diagram of `style` whose
     /// free variables need `free_depth` invisible binders to `sums`, which
-    /// holds as many zeros as [`Sums::numbers`] says for `frame`. The
+    /// holds as many zeros as [`Sums::numbers`] says for `frame`, or a
+    /// whole multiple of that: one set of counts for what lies outside
+    /// every mark and one for each mark, the first to begin with. The
     /// caller has checked that the positions of the frame fit 64 bits.
     pub(crate) fn new(
         sums: &'sums mut [u64],
@@ -289,11 +296,14 @@ impl<'sums> Accumulator<'sums> {
         let size = frame.dimensions;
         let stride = size.width.get() as usize + 1;
         let table = stride * (size.height.get() as usize + 1);
-        debug_assert_eq!(sums.len(), 2 * table + stride - 1, "two tables and a row");
+        let numbers = 2 * table + stride - 1;
+        debug_assert_eq!(sums.len() % numbers, 0, "sets of two tables and a row");
         Self {
             sums,
             stride,
             odd_rows: table,
+            numbers,
+            set: 0,
             frame,
             across: Axis::new(
                 frame.horizontal,
@@ -305,6 +315,12 @@ impl<'sums> Accumulator<'sums> {
             free_depth,
             steps: 0,
         }
+    }
+
+    /// Makes the rectangles go into set `set`: 0 for what lies outside
+    /// every mark, and a mark's number for what lies inside it.
+    pub(crate) fn select(&mut self, set: usize) {
+        self.set = set * self.numbers;
     }
 
     /// The rectangles added so far, a few for every segment.
@@ -358,10 +374,11 @@ impl<'sums> Accumulator<'sums> {
             return;
         }
         self.steps += 1;
-        let base = match table {
-            Table::Cells => 0,
-            Table::OddRows => self.odd_rows,
-        };
+        let base = self.set
+            + match table {
+                Table::Cells => 0,
+                Table::OddRows => self.odd_rows,
+            };
         let stride = self.stride;
         let mut change = |row: u64, column: u64, add: bool| {
             let number = &mut self.sums[base + row as usize * stride + column as usize];

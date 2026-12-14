@@ -219,3 +219,15 @@ mod tests {
         }
     }
 }
+
+/// The coverage of a frame split by marked subterms, as
+/// [`frame_coverage_marked`](crate::Layouter::frame_coverage_marked)
+/// counts it: added up pixel by pixel, the parts are the whole coverage.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MarkedCoverages {
+    /// What lies inside no marked occurrence.
+    pub rest: Coverages,
+    /// What lies inside the occurrences of each mark, in the order the
+    /// marks were given.
+    pub marks: Vec<Coverages>,
+}

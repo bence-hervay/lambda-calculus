@@ -3,11 +3,12 @@
 use lambda_term::{TermId, TermStore};
 
 use super::accumulate::{Accumulator, Sums, add_up};
-use super::coverage::{Coverages, grey_of};
+use super::coverage::{Coverages, MarkedCoverages, grey_of};
 use super::error::{FrameError, is_countable};
 use super::framing::{Frame, Framing};
 use super::placement::{LocateOptions, Placement};
 use super::rounding::Rounding;
+use super::walk::MOST_MARKS;
 use crate::bitmap::PixelLimit;
 use crate::error::Error;
 use crate::geometry::PictureSize;
@@ -170,7 +171,7 @@ impl Layouter {
         greymap: &mut Greymap,
     ) -> Result<(), Error> {
         assert_eq!(greymap.dimensions(), frame.dimensions, "the greymap is the size of the frame");
-        let area = self.accumulate(store, term, frame)?;
+        let area = self.accumulate(store, (term, &[]), frame)?;
         let width = frame.dimensions.width.get() as usize;
         let mut rows = greymap.as_bytes_mut().chunks_exact_mut(width.max(1));
         add_up(&mut self.sums.values, frame, |counts| {
@@ -200,7 +201,7 @@ impl Layouter {
         if size.pixel_count() > limit.get() {
             return Err(FrameError::TooManyPixels { frame: size, limit }.into());
         }
-        let area = self.accumulate(store, term, frame)?;
+        let area = self.accumulate(store, (term, &[]), frame)?;
         let mut lit = Vec::new();
         let bytes = size.pixel_count().saturating_mul(8);
         lit.try_reserve_exact(size.pixel_count() as usize)
@@ -209,17 +210,76 @@ impl Layouter {
         Ok(Coverages::from_parts(size, area, lit))
     }
 
+    /// The exact coverage of every pixel of the diagram of `term` drawn
+    /// into `frame`, split by `marks`: for each, the cells covered by what
+    /// lies inside its occurrences, and the cells covered by the rest.
+    /// Added up, the parts are what [`frame_coverage`](Self::frame_coverage)
+    /// gives.
+    ///
+    /// A pixel of the picture lies inside the innermost marked occurrence
+    /// that holds the subterm which draws it: a line of an abstraction,
+    /// the link and the stems of an application, a variable's stem up to
+    /// its binder, even where the binder lies outside the mark. A subterm
+    /// marked twice is the first mark's; the second's coverage is empty.
+    ///
+    /// It costs what [`frame_coverage`](Self::frame_coverage) does, one
+    /// pass more over the graph of `term`, and the parts holding a marked
+    /// subterm gone into down to it, where they would have been drawn
+    /// whole: a subterm marked where its tree repeats it many times is
+    /// reached in every place.
+    ///
+    /// # Errors
+    ///
+    /// Fails, before anything is drawn, if more than eight subterms are
+    /// marked, and fails as [`frame_coverage`](Self::frame_coverage) does,
+    /// with the counts of every mark in the memory asked for.
+    pub fn frame_coverage_marked(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        frame: Frame,
+        marks: &[TermId],
+        limit: PixelLimit,
+    ) -> Result<MarkedCoverages, Error> {
+        if marks.len() > MOST_MARKS {
+            return Err(FrameError::TooManyMarks { marks: marks.len(), most: MOST_MARKS }.into());
+        }
+        let size = frame.dimensions;
+        if size.pixel_count() > limit.get() {
+            return Err(FrameError::TooManyPixels { frame: size, limit }.into());
+        }
+        let area = self.accumulate(store, (term, marks), frame)?;
+        let numbers = self.sums.values.len() / (marks.len() + 1);
+        let pixels = size.pixel_count() as usize;
+        let bytes = size.pixel_count().saturating_mul(8).saturating_mul(marks.len() as u64 + 1);
+        let mut sets = Vec::with_capacity(marks.len() + 1);
+        for set in self.sums.values.chunks_exact_mut(numbers.max(1)).take(marks.len() + 1) {
+            let mut lit = Vec::new();
+            lit.try_reserve_exact(pixels)
+                .map_err(|_| FrameError::OutOfMemory { frame: size, bytes })?;
+            add_up(set, frame, |counts| lit.extend_from_slice(counts));
+            sets.push(Coverages::from_parts(size, area, lit));
+        }
+        let rest = sets.remove(0);
+        Ok(MarkedCoverages { rest, marks: sets })
+    }
+
     /// Counts the lit cells of every output pixel into the worker's sums,
-    /// by the walk over the graph, and returns the cells of one output
-    /// pixel.
-    fn accumulate(&mut self, store: &TermStore, term: TermId, frame: Frame) -> Result<u64, Error> {
+    /// by the walk over the graph, a set of counts for the rest and one
+    /// for each of `marks`, and returns the cells of one output pixel.
+    fn accumulate(
+        &mut self,
+        store: &TermStore,
+        (term, marks): (TermId, &[TermId]),
+        frame: Frame,
+    ) -> Result<u64, Error> {
         let picture = self.picture_size(store, term);
-        let mut sums = self.prepared_sums(picture, frame)?;
+        let mut sums = self.prepared_sums(picture, frame, marks.len() + 1)?;
         let free_depth = store.free_depth(term);
         let mut accumulator = Accumulator::new(&mut sums.values, frame, self.style(), free_depth);
         let (mut visited, mut measured) = (0, 0);
         let counts = (&mut visited, &mut measured);
-        let walked = self.walker.draw(store, term, &mut accumulator, counts);
+        let walked = self.walker.draw(store, (term, marks), &mut accumulator, counts);
         let rectangles = accumulator.steps();
         self.sums = sums;
         self.count_subterms_measured(measured);
@@ -227,14 +287,21 @@ impl Layouter {
         Ok(frame.horizontal.denominator() * frame.vertical.denominator())
     }
 
-    /// The worker's sums, taken out of it and zeroed for `frame`, once the
-    /// positions of `picture` in it are known to be countable.
-    fn prepared_sums(&mut self, picture: PictureSize, frame: Frame) -> Result<Sums, Error> {
+    /// The worker's sums, taken out of it and zeroed for `sets` sets of
+    /// counts of `frame`, once the positions of `picture` in it are known
+    /// to be countable.
+    fn prepared_sums(
+        &mut self,
+        picture: PictureSize,
+        frame: Frame,
+        sets: usize,
+    ) -> Result<Sums, Error> {
         if !is_countable(picture, frame) {
             return Err(FrameError::TooFine { picture, frame }.into());
         }
         let size = frame.dimensions;
-        let numbers = Sums::numbers(size.width.get(), size.height.get());
+        let numbers = Sums::numbers(size.width.get(), size.height.get())
+            .and_then(|numbers| numbers.checked_mul(sets as u64));
         let bytes = numbers.map_or(u64::MAX, |numbers| numbers.saturating_mul(8));
         let out_of_memory = FrameError::OutOfMemory { frame: size, bytes };
         let numbers =
@@ -259,7 +326,7 @@ impl Layouter {
         frame: Frame,
     ) -> Result<Coverages, Error> {
         let picture = crate::geometry::PictureSize::from(self.dimensions(store, term)?);
-        let mut sums = self.prepared_sums(picture, frame)?;
+        let mut sums = self.prepared_sums(picture, frame, 1)?;
         let free_depth = store.free_depth(term);
         let mut accumulator = Accumulator::new(&mut sums.values, frame, self.style(), free_depth);
         let placed = self.place(store, term, &mut accumulator);

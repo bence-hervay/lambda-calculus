@@ -16,6 +16,7 @@
 use lambda_term::{Node, TermId, TermStore};
 
 use super::free::FreeLists;
+use super::marks::Marks;
 use super::profile::Profiles;
 use super::sharing::Sharing;
 use super::summary::{Summaries, Summary, VARIABLE_STEM};
@@ -31,6 +32,9 @@ pub(super) struct Pending {
     /// The binders around it, the invisible ones of the free variables of
     /// the whole term included: its band.
     depth: u64,
+    /// The mark of the innermost marked subterm it lies inside, from 1,
+    /// or 0.
+    mark: u8,
 }
 
 /// A column of output pixels in one band of the picture.
@@ -49,6 +53,7 @@ pub(super) struct Walk<'walk, 'sums> {
     pub(super) sharing: &'walk Sharing,
     pub(super) profiles: &'walk mut Profiles,
     pub(super) accumulator: &'walk mut Accumulator<'sums>,
+    pub(super) marks: &'walk Marks,
     /// The invisible binders of the free variables of the whole term.
     pub(super) free_depth: u64,
     /// The steps taken: subterms visited, profile rows worked out and
@@ -65,9 +70,11 @@ impl Walk<'_, '_> {
         pending.clear();
         let left = self.accumulator.lead_columns();
         let skips_rows = self.accumulator.skips_rows();
-        pending.push(Pending { term: root, left, depth: self.free_depth });
+        pending.push(Pending { term: root, left, depth: self.free_depth, mark: 0 });
         while let Some(part) = pending.pop() {
             self.steps += 1;
+            let part = Pending { mark: self.marks.of(part.term, part.mark), ..part };
+            self.accumulator.select(usize::from(part.mark));
             let summary = self.summaries.get(self.store, part.term);
             let band = bands.of(part.left);
             if !bands.contains(band) {
@@ -91,6 +98,7 @@ impl Walk<'_, '_> {
                 let cell = Cell { band, column: first };
                 if start >= across.start()
                     && first == across.output_at(end - 1)
+                    && !self.marks.inside(self.store, part.term)
                     && self.drawn_whole(part, summary, cell, style)
                 {
                     continue;
@@ -214,7 +222,7 @@ impl Walk<'_, '_> {
         style: Style,
         pending: &mut Vec<Pending>,
     ) {
-        let Pending { term, left, depth } = part;
+        let Pending { term, left, depth, mark } = part;
         match self.store.node(term) {
             Node::Var(index) => {
                 let binder = depth - 1 - u64::from(index.get());
@@ -232,7 +240,7 @@ impl Walk<'_, '_> {
             Node::Abs(body) => {
                 let row = 2 * depth;
                 self.accumulator.block((row, row), (left, left + summary.width() - 1));
-                pending.push(Pending { term: body, left, depth: depth + 1 });
+                pending.push(Pending { term: body, left, depth: depth + 1, mark });
             }
             Node::App(function, argument) => {
                 let (left_part, right_part) = (
@@ -263,8 +271,8 @@ impl Walk<'_, '_> {
                 }
                 let row = 2 * link;
                 self.accumulator.block((row, row), (function_stem + 1, argument_stem - 1));
-                pending.push(Pending { term: argument, left: argument_left, depth });
-                pending.push(Pending { term: function, left, depth });
+                pending.push(Pending { term: argument, left: argument_left, depth, mark });
+                pending.push(Pending { term: function, left, depth, mark });
             }
         }
     }

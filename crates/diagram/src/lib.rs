@@ -218,8 +218,8 @@ pub use export::{
 };
 pub use frame::{
     Anchor, Aspect, Bands, ComposeOptions, Coverage, Coverages, Frame, FrameError, FrameMemory,
-    FrameOptions, Framing, Inset, InvalidAspect, Lead, LocateOptions, Placement, Rectangle,
-    Rounding, Skip, frame, frame_with,
+    FrameOptions, Framing, Inset, InvalidAspect, Lead, LocateOptions, MarkedCoverages, Placement,
+    Rectangle, Rounding, Skip, frame, frame_with,
 };
 pub use geometry::{
     Column, Dimensions, Height, InvalidScale, InvalidScaleRatio, Line, Orientation, PictureSize,

@@ -63,6 +63,13 @@ pub enum FrameError {
         /// The frame it was to be drawn into.
         frame: Frame,
     },
+    /// More subterms were marked than a frame keeps counts for.
+    TooManyMarks {
+        /// The subterms that were marked.
+        marks: usize,
+        /// The most a frame marks.
+        most: usize,
+    },
     /// The frame is within the limit that was given but its pixels, or
     /// the counts it is drawn with, could not be allocated.
     OutOfMemory {
@@ -109,6 +116,10 @@ impl fmt::Display for FrameError {
                 "a picture of {picture} pixels at scale {} across and {} down \
                  in a frame of {} pixels splits pixels more finely than 64-bit counts follow",
                 frame.horizontal, frame.vertical, frame.dimensions
+            ),
+            Self::TooManyMarks { marks, most } => write!(
+                formatter,
+                "{marks} subterms were marked in a frame, and a frame marks at most {most}"
             ),
             Self::OutOfMemory { frame, bytes } => write!(
                 formatter,

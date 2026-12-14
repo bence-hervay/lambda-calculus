@@ -45,6 +45,7 @@
 mod descent;
 mod free;
 mod locate;
+mod marks;
 mod profile;
 mod sharing;
 mod summary;
@@ -56,6 +57,8 @@ use lambda_term::{TermId, TermStore};
 use self::descent::{Pending, Walk};
 use self::free::FreeLists;
 use self::locate::Locator;
+pub(crate) use self::marks::MOST as MOST_MARKS;
+use self::marks::Marks;
 use self::profile::Profiles;
 use self::sharing::Sharing;
 use self::summary::Summaries;
@@ -74,6 +77,7 @@ pub(crate) struct Walker {
     profiles: Profiles,
     pending: Vec<Pending>,
     locator: Locator,
+    marks: Marks,
 }
 
 /// How much a [`Layouter`](crate::Layouter) keeps to draw into frames: the
@@ -111,6 +115,7 @@ impl Walker {
             profiles: Profiles::new(),
             pending: Vec::new(),
             locator: Locator::new(),
+            marks: Marks::new(),
         }
     }
 
@@ -129,7 +134,8 @@ impl Walker {
             + self.sharing.bytes()
             + self.profiles.bytes()
             + self.pending.capacity() * size_of::<Pending>()
-            + self.locator.bytes();
+            + self.locator.bytes()
+            + self.marks.bytes();
         FrameMemory {
             subterms: self.summaries.len() as u64,
             kept: self.summaries.kept() as u64,
@@ -176,17 +182,20 @@ impl Walker {
     }
 
     /// Adds the lit cells of every output pixel of the picture of `term`,
-    /// which has been measured, to `accumulator`; returns the steps taken,
-    /// adds the subterms looked at for references to `visited`, and those
+    /// which has been measured, to `accumulator`, those inside occurrences
+    /// of the `marks` to their tables; returns the steps taken, adds the
+    /// subterms looked at for references or marks to `visited`, and those
     /// inside closed subterms measured again to `measured`.
     pub(crate) fn draw(
         &mut self,
         store: &TermStore,
-        term: TermId,
+        (term, marks): (TermId, &[TermId]),
         accumulator: &mut Accumulator<'_>,
         (visited, measured): (&mut u64, &mut u64),
     ) -> u64 {
         self.sharing.count(store, term, visited);
+        self.marks.prepare(store, term, marks);
+        *visited += self.marks.subterms();
         let mut walk = Walk {
             store,
             summaries: &self.summaries,
@@ -194,6 +203,7 @@ impl Walker {
             sharing: &self.sharing,
             profiles: &mut self.profiles,
             accumulator,
+            marks: &self.marks,
             free_depth: u64::from(store.free_depth(term).get()),
             steps: 0,
         };

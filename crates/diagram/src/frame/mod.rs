@@ -99,7 +99,7 @@ pub(crate) use self::anchor::Edge;
 pub use self::aspect::{Aspect, InvalidAspect};
 pub use self::bands::Bands;
 pub use self::compose::{ComposeOptions, Inset};
-pub use self::coverage::{Coverage, Coverages};
+pub use self::coverage::{Coverage, Coverages, MarkedCoverages};
 pub use self::error::FrameError;
 pub use self::framing::{Frame, Framing, Lead, Skip};
 pub use self::options::FrameOptions;
