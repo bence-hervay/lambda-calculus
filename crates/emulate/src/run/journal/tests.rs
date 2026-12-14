@@ -10,8 +10,9 @@ use lambda_library::typed::{List, Signed};
 use lambda_library::{Integer, Library, StandardLibrary};
 use lambda_reduce::{Fuel, ReadBackLimit};
 use lambda_syntax::blc::BitLimit;
-use lambda_term::{NodeLimit, TermStore};
+use lambda_term::{Digester, NodeLimit, TermStore};
 
+use super::value::PackedSigned;
 use super::*;
 use crate::integer::{IntegerModel, QuantiseOptions};
 use crate::model::TokenId;
@@ -749,4 +750,55 @@ fn a_row_entered_for_each_application_is_bound_for_each_in_the_runs_term() {
     // the three rows once for the run held for the session, and once an
     // application entered for each.
     assert_eq!(bindings, [1 + 2 + 6 + 3, 1 + 2 + 6 + 6]);
+}
+
+#[test]
+fn a_value_interned_again_right_after_itself_is_encoded_once() {
+    let mut journal = Journal::new(BitLimit::DEFAULT);
+    let (five, other) = (Integer::from(5), Integer::from(-9));
+    let first = journal.intern_value::<Signed>(&five).expect("kept");
+    assert_eq!(journal.intern_value::<Signed>(&five).expect("kept"), first);
+    assert_eq!(journal.size().encodings, 1);
+    assert_ne!(journal.intern_value::<Signed>(&other).expect("kept"), first);
+    // Seen before but not last: encoded again, and found by its digest.
+    assert_eq!(journal.intern_value::<Signed>(&five).expect("kept"), first);
+    assert_eq!((journal.size().encodings, journal.size().values), (3, 2));
+}
+
+#[test]
+fn a_list_of_signed_numbers_is_kept_packed_at_its_widest_and_made_its_canonical_term() {
+    let numbers: Vec<Integer> = [0, 1, -1, 1000, -1001, 3].map(Integer::from).to_vec();
+    let mut journal = Journal::new(BitLimit::DEFAULT);
+    let place = journal.intern_value::<List<Signed>>(&numbers).expect("kept");
+    // Ten bits and a sign each, and nothing encoded as a term.
+    assert_eq!((journal.size().encodings, journal.size().value_bits), (0, 6 * 11));
+    let mut store = TermStore::new();
+    let term = journal.value(place).term(&mut store);
+    assert_eq!(term, <List<Signed>>::encode(&numbers, &mut store).term());
+    let mut digester = Digester::new();
+    assert_eq!(journal.value(place).digest(), digester.digest(&store, term));
+    assert_eq!(journal.intern_value::<List<Signed>>(&numbers.clone()).expect("kept"), place);
+    let other: Vec<Integer> = [0, 1].map(Integer::from).to_vec();
+    assert_ne!(journal.intern_value::<List<Signed>>(&other).expect("kept"), place);
+    assert_eq!(journal.intern_value::<List<Signed>>(&numbers).expect("kept"), place);
+}
+
+#[test]
+fn packed_numbers_come_back_at_every_width_and_wider_ones_are_not_packed() {
+    let lists: [Vec<i64>; 5] =
+        [vec![], vec![0], vec![-1, 0], vec![i64::MIN, i64::MAX, 0, -1], (-70..70).collect()];
+    for numbers in lists {
+        let numbers: Vec<Integer> = numbers.into_iter().map(Integer::from).collect();
+        let packed = PackedSigned::new(&numbers).expect("within 64 bits");
+        assert_eq!(packed.numbers(), numbers);
+    }
+    let wide = Integer::from(i64::MAX) + Integer::from(1);
+    assert_eq!(PackedSigned::new(&[wide]), None);
+}
+
+#[test]
+fn a_packed_list_longer_than_the_journal_keeps_is_kept_as_a_term_or_its_failure() {
+    let numbers: Vec<Integer> = (0..100).map(Integer::from).collect();
+    let mut journal = Journal::new(BitLimit::bits(64));
+    assert!(journal.intern_value::<List<Signed>>(&numbers).is_err());
 }

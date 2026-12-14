@@ -57,14 +57,16 @@ pub(crate) mod tests;
 mod unpack;
 mod value;
 
+use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
 
-use lambda_library::Encoding;
 use lambda_library::evaluation::{
     Application, Arguments as _, Component, ComponentIdentity, HeldName, Observer, Output, Passed,
 };
+use lambda_library::typed::{List, Signed};
+use lambda_library::{Encoding, Integer};
 use lambda_syntax::blc::{BitLimit, EncodingTooLong};
 use lambda_term::{Digester, TermStore};
 
@@ -75,7 +77,7 @@ pub use self::entry::{
 pub use self::held::{HeldError, HeldTable};
 use self::record::Recorder;
 pub use self::unpack::{Checked, Reached, Sources, UnpackError, Unpacker};
-use self::value::Values;
+use self::value::{PackedSigned, Values};
 pub use self::value::{StoredValue, ValueId};
 use super::inputs::RunInput;
 use crate::model::Position;
@@ -133,6 +135,11 @@ pub struct Journal {
     /// Where values are encoded before they are kept.
     store: TermStore,
     digester: Digester,
+    /// Of each encoding, the value interned last and its place.
+    last_values: HashMap<TypeId, (Box<dyn Any>, ValueId)>,
+    /// Values encoded as terms: those found remembered or packed not among
+    /// them.
+    encodings: u64,
     limit: BitLimit,
     /// The calls the run was made with, once it has finished.
     inputs: Vec<RunInput>,
@@ -153,6 +160,10 @@ pub struct JournalSize {
     pub values: usize,
     /// The bits of all values.
     pub value_bits: u64,
+    /// Values encoded as terms as they were recorded: a value recorded
+    /// again right after itself, or a list of signed numbers, which is kept
+    /// packed, not among them.
+    pub encodings: u64,
 }
 
 /// The store values are encoded in is started again past this many nodes,
@@ -180,6 +191,8 @@ impl Journal {
             failure: None,
             store: TermStore::new(),
             digester: Digester::new(),
+            last_values: HashMap::new(),
+            encodings: 0,
             limit,
             inputs: Vec::new(),
         }
@@ -325,6 +338,7 @@ impl Journal {
             names: self.names.len(),
             values: self.values.len(),
             value_bits: self.values.bits(),
+            encodings: self.encodings,
         }
     }
 
@@ -375,15 +389,39 @@ impl Journal {
         place
     }
 
-    /// The place of the canonical term of `value`, added if it is new.
+    /// The place of the canonical term of `value`, added if it is new. The
+    /// value interned last of each encoding is remembered with its place,
+    /// so that a value passed to many applications in turn, as a product
+    /// passes its vector to every row, is encoded once; a list of signed
+    /// numbers is packed and not encoded at all.
     fn intern_value<M: Encoding>(&mut self, value: &M::Value) -> Result<ValueId, EncodingTooLong> {
-        if self.store.len() > STORE_NODES {
-            // The digester's table belongs to the store it was made on.
-            self.store = TermStore::new();
-            self.digester = Digester::new();
+        let encoding = TypeId::of::<M>();
+        let remembered = self.last_values.get(&encoding).and_then(|(last, place)| {
+            last.downcast_ref::<M::Value>().filter(|last| *last == value).map(|_| *place)
+        });
+        if let Some(place) = remembered {
+            return Ok(place);
         }
-        let term = M::encode(value, &mut self.store).term();
-        self.values.intern(&self.store, term, &mut self.digester, self.limit)
+        let numbers = (encoding == TypeId::of::<List<Signed>>())
+            .then(|| (value as &dyn Any).downcast_ref::<Vec<Integer>>())
+            .flatten()
+            .and_then(|numbers| PackedSigned::new(numbers))
+            .filter(|packed| packed.bits() <= self.limit.get());
+        let place = match numbers {
+            Some(packed) => self.values.intern_packed(packed),
+            None => {
+                if self.store.len() > STORE_NODES {
+                    // The digester's table belongs to the store it was made on.
+                    self.store = TermStore::new();
+                    self.digester = Digester::new();
+                }
+                self.encodings += 1;
+                let term = M::encode(value, &mut self.store).term();
+                self.values.intern(&self.store, term, &mut self.digester, self.limit)?
+            }
+        };
+        self.last_values.insert(encoding, (Box::new(value.clone()), place));
+        Ok(place)
     }
 
     /// Notes the first failure.
