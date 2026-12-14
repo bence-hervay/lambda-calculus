@@ -13,6 +13,7 @@ use super::components::{
     ACTIVATION_BITS, ApplyFormed, Attention, Classify, Embed, FeedForward, Layer, Linear, Lookup,
     RotateHalves, TernaryApply,
 };
+use super::types::BoundsShape;
 use super::{
     BfloatRows, ClassifierWeights, Embedding, FeedForwardParts, FeedForwardWeights, FirstPassTerm,
     ScaledTernaryRows, ScoreBoundsTerm, TernaryMatrix, TernaryMatrixError, TernaryRow, Trit,
@@ -34,7 +35,7 @@ use crate::number::float::network;
 use crate::number::{Floating, Integer};
 use crate::reference::Specified;
 use crate::testing::{FUEL, assert_agrees};
-use crate::typed::{List, Pair, Signed, TermType};
+use crate::typed::{List, Pair, TermType};
 use crate::{FormedMatrix, ProductForm, TaggedRows};
 
 type Double = Floating<53, 11>;
@@ -96,7 +97,9 @@ fn table<const P: usize, const W: usize>(
 #[test]
 fn the_group_checks() {
     let StandardLibrary { mut library, components } = StandardLibrary::new();
-    assert!(components.model.bitnet.check(&mut library, FUEL).is_ok());
+    if let Err(disagreement) = components.model.bitnet.check(&mut library, FUEL) {
+        panic!("{}", disagreement.render(&library));
+    }
 }
 
 /// Two heads of four turned by a table of two, and a last entry that
@@ -483,7 +486,8 @@ fn the_parts_of_a_feed_forward_part_go_through_their_term_and_back_under_the_nam
 #[test]
 fn the_classifier_is_its_two_passes_whole_and_by_parts() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
-    let ClassifierWeights { factor, first_pass, bounds, embedding } = small_classifier::<11, 8>();
+    let ClassifierWeights { factor, first_pass, bounds, embedding, .. } =
+        small_classifier::<11, 8>();
     let classifier = Classifier::<11, 8>::new(embedding.value(), ClassifyOptions::DEFAULT)
         .expect("a classifier");
     for stream in small_streams::<11, 8>() {
@@ -517,7 +521,7 @@ fn classify_by_rows<const P: usize, const W: usize>(library: &mut Library, seed:
     let stream = numbers::<P, W>(&stream);
     let classifier = Classifier::<P, W>::new(&embedding, ClassifyOptions::DEFAULT).unwrap();
     let expected = classifier.classify(&embedding, &stream);
-    let ClassifierWeights { factor, first_pass, bounds, embedding } =
+    let ClassifierWeights { factor, first_pass, bounds, embedding, .. } =
         ClassifierWeights::<P, W>::new(
             embedding,
             ClassifyOptions::DEFAULT,
@@ -573,7 +577,7 @@ fn classify_is_the_classifier<const P: usize, const W: usize>(seed: u64) {
     let classifier = Classifier::<P, W>::new(&embedding, ClassifyOptions::DEFAULT).unwrap();
     let expected = classifier.classify(&embedding, &stream);
     for form in [ProductForm::Plain, ProductForm::Tabled, ProductForm::Lookup] {
-        let ClassifierWeights { factor, first_pass, bounds, embedding } =
+        let ClassifierWeights { factor, first_pass, bounds, embedding, .. } =
             ClassifierWeights::<P, W>::new(
                 embedding.clone(),
                 ClassifyOptions::DEFAULT,
@@ -612,24 +616,21 @@ fn an_embedding_and_the_bounds_go_through_their_terms_and_back() {
     let ragged = List::<List<crate::typed::Float<8, 8>>>::encode(&ragged, &mut store).term();
     let error = BfloatRows::decode(&store, ragged).unwrap_err();
     assert_eq!(error.found, Found::Length { expected: 1, found: 2 });
-    // A magnitude below zero is no bound.
+    // A magnitude below zero is no bound, and neither is a margin below
+    // zero.
     let negative = ScoreBounds {
         rows: vec![RowBound { shift: 0, magnitude: 1 }],
         ..small_classifier::<24, 8>().bounds.value().clone()
     };
-    let mut term = ScoreBoundsTerm::encode(&negative, &mut store).term();
-    let shape = <Pair<
-        Pair<Pair<Signed, Signed>, Pair<crate::typed::Church, Signed>>,
-        List<Pair<crate::typed::Church, Signed>>,
-    >>::decode(&store, term)
-    .unwrap();
-    let wrong = (shape.0, vec![(0, Integer::from(-1))]);
-    term = <Pair<
-        Pair<Pair<Signed, Signed>, Pair<crate::typed::Church, Signed>>,
-        List<Pair<crate::typed::Church, Signed>>,
-    >>::encode(&wrong, &mut store)
-    .term();
-    assert_eq!(ScoreBoundsTerm::decode(&store, term).unwrap_err().found, Found::Body);
+    let term = ScoreBoundsTerm::encode(&negative, &mut store).term();
+    let (constants, (margin, _)) = BoundsShape::decode(&store, term).unwrap();
+    for wrong in [
+        (constants.clone(), (margin, vec![(0, Integer::from(-1))])),
+        (constants, (Integer::from(-1), vec![(0, Integer::from(1))])),
+    ] {
+        let term = BoundsShape::encode(&wrong, &mut store).term();
+        assert_eq!(ScoreBoundsTerm::decode(&store, term).unwrap_err().found, Found::Body);
+    }
 }
 
 #[test]

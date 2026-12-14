@@ -40,14 +40,31 @@
 //! the candidates is the first best of all, since every token whose score
 //! equals the best is a candidate too. The bound holds for every stream
 //! whose scores are finite.
+//!
+//! A draw needs more candidates than the best: a [`Reach`] of `ℓ`
+//! entries at `f` bits after the point lowers the floor the upper ends
+//! must reach by the margin `m = ⌈ℓ · 2^(1 + q − L − f)⌉`. The logit of
+//! token `t` is `z_t = round(2^f f_t)`, and a table of at most `ℓ`
+//! entries gives it a weight only if `z_t > z_max − ℓ`, where `z_max` is
+//! the best token's, since rounding keeps the order. Each logit is within
+//! a half of `2^f f_t`, so `f_t ≥ f_max − ℓ · 2^−f`; in the units of the
+//! ends, `2 f_t` is at least `2 f_max − m`, and the upper end of `t` at
+//! least the greatest lower end less `m`. Every token with a weight is
+//! then a candidate, the best among them, and a draw over the
+//! candidates' logits in order sees the same total and passes the same
+//! running sums as a draw over every token's, so it draws the same token
+//! with the same bits. This holds for every stream whose scores times
+//! `2^f` are below `2^61` in magnitude, within which a logit is exact.
 
 mod bounds;
+mod reach;
 mod rows;
 mod scores;
 #[cfg(test)]
 mod tests;
 
 pub use self::bounds::{RowBound, ScoreBounds};
+pub use self::reach::Reach;
 pub use self::rows::{FirstPassRows, ScaledRow, ScaledRows};
 pub(in crate::components::model::bitnet) use self::scores::best;
 pub use self::scores::{Classification, Classifier, ClassifierError, ClassifyOptions};

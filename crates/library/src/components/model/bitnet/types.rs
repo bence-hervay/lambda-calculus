@@ -50,13 +50,15 @@ pub struct BfloatRows(());
 pub struct FirstPassTerm(());
 
 /// [`ScoreBounds`]: `pair (pair (pair half reach) (pair shift
-/// subnormals)) rows`, each row `pair shift magnitude`; the shifts
-/// [`Church`] numerals and the rest [`Signed`] integers.
+/// subnormals)) (pair margin rows)`, each row `pair shift magnitude`; the
+/// shifts [`Church`] numerals and the rest [`Signed`] integers.
 pub struct ScoreBoundsTerm(());
 
 /// The term the constants of [`ScoreBounds`] are read from.
-type BoundsShape =
-    Pair<Pair<Pair<Signed, Signed>, Pair<Church, Signed>>, List<Pair<Church, Signed>>>;
+pub(super) type BoundsShape = Pair<
+    Pair<Pair<Signed, Signed>, Pair<Church, Signed>>,
+    Pair<Signed, List<Pair<Church, Signed>>>,
+>;
 
 impl TermType for BfloatRows {
     type Value = Embedding;
@@ -83,7 +85,7 @@ impl TermType for ScoreBoundsTerm {
 }
 
 /// `error`, said of `expected` where it is about the whole term.
-fn of_the_whole(error: DecodeError, expected: Signature) -> DecodeError {
+pub(super) fn of_the_whole(error: DecodeError, expected: Signature) -> DecodeError {
     if error.path.is_empty() { DecodeError { expected, ..error } } else { error }
 }
 
@@ -140,15 +142,16 @@ impl Encoding for ScoreBoundsTerm {
                 (signed(value.half), signed(value.reach)),
                 (value.rounding_shift, value.subnormals.clone()),
             ),
-            rows,
+            (Integer::from(value.margin.clone()), rows),
         );
         Typed::assume(BoundsShape::encode(&shape, store).term())
     }
 
     fn decode(store: &TermStore, term: TermId) -> Result<ScoreBounds, DecodeError> {
-        let (((half, reach), (rounding_shift, subnormals)), rows) =
+        let (((half, reach), (rounding_shift, subnormals)), (margin, rows)) =
             BoundsShape::decode(store, term)
                 .map_err(|error| of_the_whole(error, Self::signature()))?;
+        let margin = Natural::try_from(&margin).ok();
         let natural = |number: &Integer| {
             i64::try_from(number).ok().and_then(|number| u64::try_from(number).ok())
         };
@@ -158,9 +161,9 @@ impl Encoding for ScoreBoundsTerm {
                 Some(RowBound { shift: *shift, magnitude: natural(magnitude)? })
             })
             .collect();
-        match (natural(&half), natural(&reach), rows) {
-            (Some(half), Some(reach), Some(rows)) => {
-                Ok(ScoreBounds { half, reach, rounding_shift, subnormals, rows })
+        match (natural(&half), natural(&reach), margin, rows) {
+            (Some(half), Some(reach), Some(margin), Some(rows)) => {
+                Ok(ScoreBounds { half, reach, rounding_shift, subnormals, margin, rows })
             }
             _ => Err(DecodeError::new(Self::signature(), Found::Body, term)),
         }
@@ -179,7 +182,7 @@ impl<const P: usize, const W: usize> TermType for ScaledTernaryRows<P, W> {
 }
 
 /// The signature of a type of the group in the format `P`, `W`.
-fn of_format<const P: usize, const W: usize>(name: &'static str) -> Signature {
+pub(super) fn of_format<const P: usize, const W: usize>(name: &'static str) -> Signature {
     Signature::data(name, [SignatureArgument::Size(P as u64), SignatureArgument::Size(W as u64)])
 }
 
@@ -270,7 +273,7 @@ const FEED_FORWARD: Constructors<'static> = Constructors::new(&[5]);
 
 /// A decoded part, held under the name of its role: what was decoded has
 /// no name of its own.
-fn decoded<T>(role: &str, value: T) -> Held<T> {
+pub(super) fn decoded<T>(role: &str, value: T) -> Held<T> {
     Held::new(HeldName::new(role), value)
 }
 
@@ -331,7 +334,7 @@ const LAYER: Constructors<'static> = Constructors::new(&[2]);
 const CONSTANTS: Constructors<'static> = Constructors::new(&[4]);
 
 /// The step into field `field` of the constructor `constructor`.
-fn field_step(constructor: &'static str, field: usize) -> DecodeStep {
+pub(super) fn field_step(constructor: &'static str, field: usize) -> DecodeStep {
     DecodeStep::Field { constructor, position: u32::try_from(field).unwrap_or(u32::MAX) }
 }
 

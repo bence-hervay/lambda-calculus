@@ -1,7 +1,12 @@
 use super::rows::power_of_two;
 use super::scores::{best, float_score};
 use super::*;
+use crate::ProductForm;
+use crate::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
+use crate::components::model::bitnet::ClassifierWeights;
+use crate::components::model::bitnet::components::{ClassifierStream, Scores};
 use crate::components::model::bitnet::embedding::{Bfloat16, Embedding, EmbeddingError};
+use crate::evaluation::{Lifetime, native};
 use crate::number::{Floating, Integer, Natural};
 
 fn bfloat(x: f64) -> Bfloat16 {
@@ -134,12 +139,19 @@ fn equal_best_scores_choose_the_first_and_a_clear_best_leaves_few_candidates() {
 #[test]
 fn a_classifier_out_of_its_ranges_is_refused_with_what_was_asked() {
     let (embedding, _) = drawn(3);
-    let with = |weight_width, fraction| ClassifyOptions { weight_width, fraction };
+    let with =
+        |weight_width, fraction| ClassifyOptions { weight_width, fraction, reach: Reach::BEST };
     let refused = |options| Classifier::<53, 11>::new(&embedding, options).unwrap_err();
     assert_eq!(refused(with(0, 10)), ClassifierError::WeightWidth { asked: 0 });
     assert_eq!(refused(with(16, 10)), ClassifierError::WeightWidth { asked: 16 });
     assert!(Classifier::<53, 11>::new(&embedding, with(15, 30)).is_ok());
     assert_eq!(refused(with(8, 31)), ClassifierError::Fraction { asked: 31 });
+    let reaching = |logits| ClassifyOptions {
+        reach: Reach { logits, entries: 100 },
+        ..ClassifyOptions::DEFAULT
+    };
+    assert!(Classifier::<53, 11>::new(&embedding, reaching(32)).is_ok());
+    assert_eq!(refused(reaching(33)), ClassifierError::Logits { asked: 33 });
     assert_eq!(
         Classifier::<11, 5>::new(&embedding, ClassifyOptions::DEFAULT).unwrap_err(),
         ClassifierError::Format { precision: 11, exponent: 5 }
@@ -167,6 +179,10 @@ fn a_classifier_out_of_its_ranges_is_refused_with_what_was_asked() {
         ClassifierError::Fraction { asked: 31 }.to_string(),
         "31 fractional bits; a classifier takes at most 30"
     );
+    assert_eq!(
+        ClassifierError::Logits { asked: 33 }.to_string(),
+        "logits of 33 bits after the point; a classifier takes at most 32"
+    );
     assert!(ClassifierError::Format { precision: 11, exponent: 5 }.to_string().contains("11 bits"));
 }
 
@@ -191,4 +207,171 @@ fn an_embedding_keeps_its_rows_and_refuses_none_or_ragged_ones() {
 #[should_panic(expected = "row 3 of an embedding of 3 rows")]
 fn a_row_past_the_embedding_is_a_broken_contract() {
     let _ = embedding(&[&[1.0], &[2.0], &[3.0]]).row(3);
+}
+
+#[test]
+fn a_reach_widens_by_its_entries_at_the_units_of_the_ends_rounded_up() {
+    // 1 + q − L − f = 1 + 10 + 5 − 8 = 8: 2^8 a unit of the logits.
+    assert_eq!(Reach { logits: 8, entries: 3 }.margin(10, -5), Natural::from(768_u64));
+    // 1 + 10 − 4 − 12 = −5: 33 / 32 rounds up to 2, and 32 / 32 is 1.
+    assert_eq!(Reach { logits: 12, entries: 33 }.margin(10, 4), Natural::from(2_u64));
+    assert_eq!(Reach { logits: 12, entries: 32 }.margin(10, 4), Natural::from(1_u64));
+    assert_eq!(Reach::BEST.margin(10, -40), Natural::zero());
+    // The best alone keeps the candidates as they were.
+    let (embedding, _) = drawn(4);
+    let classifier = Classifier::<53, 11>::new(&embedding, ClassifyOptions::DEFAULT).unwrap();
+    assert_eq!(classifier.bounds().margin, Natural::zero());
+}
+
+/// The classifier of `embedding` whose candidates cover `reach`, as a
+/// step holds it.
+fn reaching<const P: usize, const W: usize>(
+    embedding: &Embedding,
+    reach: Reach,
+) -> ClassifierWeights<P, W> {
+    let options = ClassifyOptions { reach, ..ClassifyOptions::DEFAULT };
+    ClassifierWeights::new(embedding.clone(), options, ProductForm::Plain, Lifetime::Session)
+        .expect("a classifier")
+}
+
+/// The candidates of `stream` with their scores and logits, as the step
+/// gives them, and the logits of every token, as a draw over all of them
+/// reads them.
+fn candidates_and_all<const P: usize, const W: usize>(
+    classifier: &ClassifierWeights<P, W>,
+    stream: &Vec<Floating<P, W>>,
+) -> (Vec<u64>, Vec<Integer>, Vec<Integer>) {
+    let ClassifierWeights { factor, first_pass, bounds, embedding, logit_factor, .. } = classifier;
+    let (tokens, (scores, logits)) =
+        native::<Scores<P, W>>((&(), factor, first_pass, bounds, embedding, logit_factor, stream));
+    let embedding = embedding.value();
+    let all: Vec<Floating<P, W>> =
+        (0..embedding.rows()).map(|token| float_score(embedding, token, stream)).collect();
+    let every = native::<ClassifierStream<P, W>>((&(), logit_factor, &all));
+    for ((&token, score), logit) in tokens.iter().zip(&scores).zip(&logits) {
+        let token = usize::try_from(token).expect("a token");
+        assert_eq!(score.to_bits(), all[token].to_bits(), "the score of {token}");
+        assert_eq!(logit, &every[token], "the logit of {token}");
+    }
+    (tokens, logits, every)
+}
+
+/// Whether the draw by `table` from every one of `states` gives the same
+/// token and the same state over the candidates as over every token.
+fn draws_agree(
+    table: &SamplingTable,
+    tokens: &[u64],
+    logits: &[Integer],
+    every: &[Integer],
+    states: impl IntoIterator<Item = u64>,
+) -> bool {
+    states.into_iter().all(|state| {
+        let state = Natural::from(state);
+        let over_all = table.draw(every, state.clone());
+        let over_candidates = table.draw(logits, state);
+        let index = usize::try_from(&over_candidates.index).expect("an index");
+        over_all.index == tokens[index] && over_candidates.state == over_all.state
+    })
+}
+
+/// The tokens a table gives a weight: those fewer than its length below
+/// the greatest logit.
+fn weighted(table: &SamplingTable, every: &[Integer]) -> Vec<u64> {
+    let greatest = every.iter().max().expect("a token");
+    (0_u64..)
+        .zip(every)
+        .filter(|(_, logit)| table.get(&(greatest.clone() - *logit).magnitude()) > 0)
+        .map(|(token, _)| token)
+        .collect()
+}
+
+/// Draws by the tables of `temperatures` from many states over the
+/// candidates of the drawn embeddings, which their reach covers; and how
+/// many tokens the candidates left out, and how many tokens were drawn.
+fn a_draw_over_the_candidates_is_one_over_every_token<const P: usize, const W: usize>(
+    temperatures: &[f64],
+) -> (usize, usize) {
+    let (mut left_out, mut spread) = (0, std::collections::BTreeSet::new());
+    for &temperature in temperatures {
+        let options = TableOptions { temperature, ..TableOptions::DEFAULT };
+        let table = SamplingTable::exponential(options, LengthLimit::DEFAULT).expect("a table");
+        let reach = Reach::of(&table, options.logits);
+        assert!(reach.covers(&table, options.logits));
+        for seed in 1..=12 {
+            let (embedding, stream) = drawn(seed);
+            // Scores of a few nats, as a model's are.
+            let stream: Vec<f64> = stream.iter().map(|x| 4.0 * x).collect();
+            let classifier = reaching::<P, W>(&embedding, reach);
+            let (tokens, logits, every) = candidates_and_all(&classifier, &in_format(&stream));
+            for token in weighted(&table, &every) {
+                assert!(tokens.contains(&token), "{token} has a weight; seed {seed}");
+            }
+            left_out += every.len() - tokens.len();
+            assert!(
+                draws_agree(&table, &tokens, &logits, &every, (1..=40).map(|state| state * 7_919)),
+                "seed {seed} at {temperature}"
+            );
+            for state in 1..=40 {
+                spread.insert(table.draw(&every, Natural::from(state * 7_919_u64)).index);
+            }
+        }
+    }
+    (left_out, spread.len())
+}
+
+#[test]
+fn a_draw_over_the_candidates_of_its_reach_is_the_draw_over_every_token() {
+    let (left_out, drawn) =
+        a_draw_over_the_candidates_is_one_over_every_token::<53, 11>(&[0.05, 0.25, 1.0]);
+    // The cold tables leave tokens out, and the draws are spread.
+    assert!(left_out > 100, "{left_out} left out");
+    assert!(drawn > 10, "{drawn} tokens drawn");
+    let (left_out, _) = a_draw_over_the_candidates_is_one_over_every_token::<24, 8>(&[0.05, 0.5]);
+    assert!(left_out > 100, "{left_out} left out");
+}
+
+/// Scores 3, 7, 10, 6, 6.5 and 6.625 on a stream of one 1, read as logits
+/// with no bits after the point, and a table of four weights: tokens 1
+/// and 5, three below the best, are at the table's last weight; 3 and 4,
+/// which rounds to the even 6, are one past it.
+fn at_the_boundary<const P: usize, const W: usize>() -> (Embedding, Vec<Floating<P, W>>) {
+    let embedding = embedding(&[&[3.0], &[7.0], &[10.0], &[6.0], &[6.5], &[6.625]]);
+    (embedding, in_format::<P, W>(&[1.0]))
+}
+
+#[test]
+fn a_token_at_the_tables_last_weight_is_a_candidate_and_one_past_it_is_never_drawn() {
+    let (embedding, stream) = at_the_boundary::<53, 11>();
+    let table = SamplingTable::new(vec![8, 4, 2, 1]);
+    let classifier = reaching::<53, 11>(&embedding, Reach::of(&table, 0));
+    let (tokens, logits, every) = candidates_and_all(&classifier, &stream);
+    let integers = |values: &[i64]| values.iter().map(|&x| Integer::from(x)).collect::<Vec<_>>();
+    assert_eq!(every, integers(&[3, 7, 10, 6, 6, 7]));
+    assert_eq!(weighted(&table, &every), [1, 2, 5]);
+    for token in [1, 2, 5] {
+        assert!(tokens.contains(&token), "{token} in {tokens:?}");
+    }
+    assert!(!tokens.contains(&0), "{tokens:?}");
+    let states = 1..=400;
+    assert!(draws_agree(&table, &tokens, &logits, &every, states.clone()));
+    let drawn: std::collections::BTreeSet<Natural> =
+        states.map(|state| table.draw(&every, Natural::from(state)).index).collect();
+    let expected: std::collections::BTreeSet<Natural> = [1_u64, 2, 5].map(Natural::from).into();
+    assert_eq!(drawn, expected, "the tokens at the last weight are drawn, those past it never");
+}
+
+#[test]
+fn a_reach_short_of_the_table_draws_otherwise() {
+    let (embedding, stream) = at_the_boundary::<53, 11>();
+    let table = SamplingTable::new(vec![8, 4, 2, 1]);
+    for short in [Reach { logits: 0, entries: 0 }, Reach { logits: 0, entries: 2 }] {
+        assert!(!short.covers(&table, 0));
+        let classifier = reaching::<53, 11>(&embedding, short);
+        let (tokens, logits, every) = candidates_and_all(&classifier, &stream);
+        assert_eq!(tokens, [2], "{short:?}");
+        assert!(!draws_agree(&table, &tokens, &logits, &every, 1..=400), "{short:?}");
+    }
+    // Logits of other bits are another reach, whatever its length.
+    assert!(!Reach { logits: 8, entries: 4 }.covers(&table, 0));
+    assert!(Reach { logits: 0, entries: 5 }.covers(&table, 0));
 }

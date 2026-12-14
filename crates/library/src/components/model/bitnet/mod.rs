@@ -62,10 +62,10 @@ pub use self::weights::{
     AttentionWeights, ClassifierWeights, FeedForwardWeights, LayerConstants, LayerWeights,
 };
 
-use self::classifier::{ClassifyOptions, FirstPassRows, ScoreBounds};
+use self::classifier::{ClassifyOptions, FirstPassRows, Reach, ScoreBounds};
 use self::components::{
     Attention, Best, Candidates, ClassifierStream, Classify, Embed, FeedForward, HeadLists, Layer,
-    Linear, PartResult, RotateHalves, Score, Slice, TernaryApply,
+    Linear, PartResult, RotateHalves, Score, Scored, Scores, Slice, TernaryApply,
 };
 use crate::ProductForm;
 use crate::components::Naming;
@@ -381,13 +381,15 @@ fn small_embedding() -> Embedding {
 
 /// The classifier of [`small_embedding`], its first pass in the plain form.
 fn small_classifier<const P: usize, const W: usize>() -> ClassifierWeights<P, W> {
-    ClassifierWeights::new(
-        small_embedding(),
-        ClassifyOptions::DEFAULT,
-        ProductForm::Plain,
-        Lifetime::Session,
-    )
-    .expect("a classifier")
+    classifier_reaching(Reach::BEST)
+}
+
+/// The classifier of [`small_embedding`] whose candidates cover `reach`,
+/// its first pass in the plain form.
+fn classifier_reaching<const P: usize, const W: usize>(reach: Reach) -> ClassifierWeights<P, W> {
+    let options = ClassifyOptions { reach, ..ClassifyOptions::DEFAULT };
+    ClassifierWeights::new(small_embedding(), options, ProductForm::Plain, Lifetime::Session)
+        .expect("a classifier")
 }
 
 /// Streams of two in the format: a clear best, a tie of the first and the
@@ -534,7 +536,8 @@ type ClassifyArguments<const P: usize, const W: usize> = (
 fn classified_streams<const P: usize, const W: usize>(
     library: &mut Library,
 ) -> Supply<ClassifyArguments<P, W>> {
-    let ClassifierWeights { factor, first_pass, bounds, embedding } = small_classifier::<P, W>();
+    let ClassifierWeights { factor, first_pass, bounds, embedding, .. } =
+        small_classifier::<P, W>();
     let store = library.store_mut();
     Ok(small_streams::<P, W>()
         .into_iter()
@@ -550,6 +553,44 @@ fn classified_streams<const P: usize, const W: usize>(
             )
         })
         .collect())
+}
+
+/// The arguments of the scores: the format, `2^q`, the first pass, the
+/// bounds, the embedding, `2^f` and the stream.
+type ScoresArguments<const P: usize, const W: usize> = (
+    Specified<FloatFormat<P, W>>,
+    Specified<Float<P, W>>,
+    Specified<FirstPassTerm>,
+    Specified<ScoreBoundsTerm>,
+    Specified<BfloatRows>,
+    Specified<Float<P, W>>,
+    Specified<List<Float<P, W>>>,
+);
+
+/// The small classifier for the best alone and for a draw that reaches
+/// some of the other tokens, on a stream with a clear best and on one
+/// with a tie.
+fn scored_streams<const P: usize, const W: usize>(
+    library: &mut Library,
+) -> Supply<ScoresArguments<P, W>> {
+    let reaches = [Reach::BEST, Reach { logits: 4, entries: 40 }];
+    let store = library.store_mut();
+    let mut supply = Vec::new();
+    for reach in reaches {
+        let classifier = classifier_reaching::<P, W>(reach);
+        for stream in small_streams::<P, W>().into_iter().take(2) {
+            supply.push((
+                Specified::value((), store),
+                Specified::value(classifier.factor, store),
+                Specified::value(classifier.first_pass.value().clone(), store),
+                Specified::value(classifier.bounds.value().clone(), store),
+                Specified::value(classifier.embedding.value().clone(), store),
+                Specified::value(classifier.logit_factor, store),
+                Specified::value(stream, store),
+            ));
+        }
+    }
+    Ok(supply)
 }
 
 crate::component_group! {
@@ -871,4 +912,34 @@ crate::component_group! {
             },
         ),
         checked with classified_streams::<P, W>;
+
+    /// `model_bitnet_scores format factor m bounds table g x`: the
+    /// candidates of the stream `x`, their scores in floating point and
+    /// their logits, the scores times `g` rounded.
+    scores[P = 11, W = 8] = "model_bitnet_scores":
+        Function2<
+            FloatFormat<P, W>,
+            Float<P, W>,
+            Function5<FirstPassTerm, ScoreBoundsTerm, BfloatRows, Float<P, W>, List<Float<P, W>>, Scored<P, W>>,
+        >
+        => curried(
+            |(): (),
+             factor: Floating<P, W>,
+             matrix: FirstPassRows,
+             bounds: ScoreBounds,
+             table: Embedding,
+             logits: Floating<P, W>,
+             stream: Vec<Floating<P, W>>| {
+                native::<Scores<P, W>>((
+                    &(),
+                    &factor,
+                    &held(matrix),
+                    &held(bounds),
+                    &held(table),
+                    &logits,
+                    &stream,
+                ))
+            },
+        ),
+        checked with scored_streams::<P, W>;
 }

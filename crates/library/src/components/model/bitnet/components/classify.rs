@@ -1,13 +1,15 @@
-//! The classifier in two passes, whole.
+//! The classifier in two passes, whole, and up to its choice.
 
 use super::embed::Lookup;
 use super::first_pass::{Candidates, ClassifierStream, Widening};
 use super::second_pass::{Best, Score};
 use crate::components::data::matrix::apply_by_rows;
+use crate::components::model::bitnet::classifier::{FirstPassRows, ScoreBounds};
+use crate::components::model::bitnet::embedding::Embedding;
 use crate::components::model::bitnet::types::{BfloatRows, FirstPassTerm, ScoreBoundsTerm};
-use crate::evaluation::{Component, Constant, Evaluator, Passed};
-use crate::number::Integer;
-use crate::typed::{Church, Float, FloatFormat, List, Signed};
+use crate::evaluation::{Component, Constant, Evaluator, Held, Passed};
+use crate::number::{Floating, Integer};
+use crate::typed::{Church, Float, FloatFormat, List, Pair, Signed, TermType};
 
 /// `integer_matrix_apply_formed m v`: the integer family's product of a
 /// matrix held in a form with a vector, here of the first pass's rows
@@ -53,17 +55,71 @@ impl<const P: usize, const W: usize> Component for Classify<P, W> {
         evaluator: &mut E,
         ((), factor, matrix, bounds, table, stream): Passed<'_, Self>,
     ) -> Result<u64, E::Error> {
-        let integers = evaluator.apply::<ClassifierStream<P, W>>((&(), factor, stream))?;
-        let scores = evaluator.apply::<ApplyFormed>((matrix, &integers))?;
-        let widening = evaluator.apply::<Widening>((bounds, &integers))?;
-        let candidates = evaluator.apply::<Candidates>((bounds, &widening, &scores))?;
-        let scores = candidates
-            .iter()
-            .map(|&token| {
-                let row = evaluator.apply::<Lookup>((table, &token))?;
-                evaluator.apply::<Score<P, W>>((&(), &row, stream))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let (candidates, scores) = scored(evaluator, factor, matrix, bounds, table, stream)?;
         evaluator.apply::<Best<P, W>>((&candidates, &scores))
+    }
+}
+
+/// The candidates of `stream` and their scores in floating point, as
+/// [`Classify`] finds them before its [`Best`].
+fn scored<E: Evaluator, const P: usize, const W: usize>(
+    evaluator: &mut E,
+    factor: &Floating<P, W>,
+    matrix: &Held<FirstPassRows>,
+    bounds: &Held<ScoreBounds>,
+    table: &Held<Embedding>,
+    stream: &Vec<Floating<P, W>>,
+) -> Result<(Vec<u64>, Vec<Floating<P, W>>), E::Error> {
+    let integers = evaluator.apply::<ClassifierStream<P, W>>((&(), factor, stream))?;
+    let scores = evaluator.apply::<ApplyFormed>((matrix, &integers))?;
+    let widening = evaluator.apply::<Widening>((bounds, &integers))?;
+    let candidates = evaluator.apply::<Candidates>((bounds, &widening, &scores))?;
+    let scores = candidates
+        .iter()
+        .map(|&token| {
+            let row = evaluator.apply::<Lookup>((table, &token))?;
+            evaluator.apply::<Score<P, W>>((&(), &row, stream))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((candidates, scores))
+}
+
+/// What a step gives a draw and a choice to read: the candidates, in
+/// order; their scores in floating point; and their logits, each score
+/// times `2^f` rounded to the nearest integer.
+pub type Scored<const P: usize, const W: usize> =
+    Pair<List<Church>, Pair<List<Float<P, W>>, List<Signed>>>;
+
+/// The value of [`Scored`].
+pub type ScoredValue<const P: usize, const W: usize> = <Scored<P, W> as TermType>::Value;
+
+/// `model_bitnet_scores format factor m bounds table g x`: the two passes
+/// of [`Classify`] up to its [`Best`], the candidates and their scores,
+/// and their logits, the scores times `g = 2^f` rounded to the nearest
+/// integer, a [`ClassifierStream`]. With the candidates of a
+/// [`Reach`](crate::components::model::bitnet::classifier::Reach) they
+/// are every token a draw by a table of its length can give.
+pub struct Scores<const P: usize, const W: usize>;
+
+impl<const P: usize, const W: usize> Component for Scores<P, W> {
+    const NAME: &'static str = "model_bitnet_scores";
+    type Arguments = (
+        FloatFormat<P, W>,
+        Float<P, W>,
+        Constant<FirstPassTerm>,
+        Constant<ScoreBoundsTerm>,
+        Constant<BfloatRows>,
+        Float<P, W>,
+        List<Float<P, W>>,
+    );
+    type Result = Scored<P, W>;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        ((), factor, matrix, bounds, table, logits, stream): Passed<'_, Self>,
+    ) -> Result<ScoredValue<P, W>, E::Error> {
+        let (candidates, scores) = scored(evaluator, factor, matrix, bounds, table, stream)?;
+        let logits = evaluator.apply::<ClassifierStream<P, W>>((&(), logits, &scores))?;
+        Ok((candidates, (scores, logits)))
     }
 }

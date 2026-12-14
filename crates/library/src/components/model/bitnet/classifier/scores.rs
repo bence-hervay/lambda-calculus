@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use super::bounds::{RowBound, ScoreBounds};
+use super::reach::Reach;
 use super::rows::{ScaledRow, ScaledRows};
 use crate::ProductForm;
 use crate::components::model::bitnet::embedding::Embedding;
@@ -18,11 +19,15 @@ pub struct ClassifyOptions {
     /// `q`: the fractional bits of an entry of the stream, at most
     /// [`ClassifyOptions::MAXIMUM_FRACTION`].
     pub fraction: u32,
+    /// The tokens scored in floating point beside those that may be the
+    /// best, for a draw.
+    pub reach: Reach,
 }
 
 impl ClassifyOptions {
-    /// Eight bits a weight with a scale a row, and ten fractional bits.
-    pub const DEFAULT: Self = Self { weight_width: 8, fraction: 10 };
+    /// Eight bits a weight with a scale a row, ten fractional bits, and
+    /// the best token alone.
+    pub const DEFAULT: Self = Self { weight_width: 8, fraction: 10, reach: Reach::BEST };
     /// The most bits a weight's magnitude may take.
     pub const MAXIMUM_WEIGHT_WIDTH: u32 = 15;
     /// The most fractional bits an entry may take.
@@ -46,6 +51,11 @@ pub enum ClassifierError {
     },
     /// More fractional bits than the most.
     Fraction {
+        /// The bits asked for.
+        asked: u32,
+    },
+    /// Logits of more bits after the point than the most.
+    Logits {
         /// The bits asked for.
         asked: u32,
     },
@@ -87,6 +97,11 @@ impl fmt::Display for ClassifierError {
                 formatter,
                 "{asked} fractional bits; a classifier takes at most {}",
                 ClassifyOptions::MAXIMUM_FRACTION
+            ),
+            Self::Logits { asked } => write!(
+                formatter,
+                "logits of {asked} bits after the point; a classifier takes at most {}",
+                Reach::MAXIMUM_LOGITS
             ),
             Self::Format { precision, exponent } => write!(
                 formatter,
@@ -137,12 +152,15 @@ impl<const P: usize, const W: usize> Classifier<P, W> {
     /// Fails if a choice is out of its range, if the format is narrower
     /// than bfloat16, or if the rows are too long for the format.
     pub fn new(embedding: &Embedding, options: ClassifyOptions) -> Result<Self, ClassifierError> {
-        let ClassifyOptions { weight_width, fraction } = options;
+        let ClassifyOptions { weight_width, fraction, reach } = options;
         if !(1..=ClassifyOptions::MAXIMUM_WEIGHT_WIDTH).contains(&weight_width) {
             return Err(ClassifierError::WeightWidth { asked: weight_width });
         }
         if fraction > ClassifyOptions::MAXIMUM_FRACTION {
             return Err(ClassifierError::Fraction { asked: fraction });
+        }
+        if reach.logits > Reach::MAXIMUM_LOGITS {
+            return Err(ClassifierError::Logits { asked: reach.logits });
         }
         if P < 8 || W < 8 {
             return Err(ClassifierError::Format { precision: P, exponent: W });
@@ -172,6 +190,7 @@ impl<const P: usize, const W: usize> Classifier<P, W> {
             reach: rows.largest_magnitude() + half,
             rounding_shift: u64::try_from(P).expect("a precision") - 2 - bits,
             subnormals,
+            margin: reach.margin(fraction, lowest),
             rows: rows
                 .rows()
                 .iter()

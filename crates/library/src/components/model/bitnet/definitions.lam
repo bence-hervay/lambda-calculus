@@ -139,7 +139,7 @@ model_bitnet_classifier_stream = λformat.
 -- Δ = ‖X‖₁ + ⌈n/2⌉ + ⌈(‖X‖∞ + 1)(R + ⌈n/2⌉) / 2^shift⌉ + U, the ceiling
 -- as the negation of the floor of the negation.
 model_bitnet_widening = λbounds integers.
-  bounds (λconstants rows. constants (λsizes rounding. sizes (λhalf reach.
+  bounds (λconstants others. constants (λsizes rounding. sizes (λhalf reach.
     rounding (λshift subnormals.
       (λmagnitudes.
         integer_add
@@ -160,20 +160,22 @@ _bitnet_reaching = fix (λself floor t ends.
       (self floor (church_successor t) rest))))
 
 -- The tokens whose upper end (2 S_t + B_t) · 2^shift reaches the greatest
--- lower end (2 S_u − B_u) · 2^shift of all, B_t = R_t + Δ.
+-- lower end (2 S_u − B_u) · 2^shift of all less the margin, B_t = R_t + Δ.
 model_bitnet_candidates = λbounds widening scores.
-  bounds (λconstants rows.
+  bounds (λconstants others. others (λmargin rows.
     (λends. ends nil (λfirst rest.
         _bitnet_reaching
-          (fold_left (λlowest end. end (λlower upper. integer_maximum lowest lower))
-            (first (λlower upper. lower)) rest)
+          (integer_subtract
+            (fold_left (λlowest end. end (λlower upper. integer_maximum lowest lower))
+              (first (λlower upper. lower)) rest)
+            margin)
           church_zero ends))
     (zip_with (λrow score. row (λshift magnitude.
         (λdoubled bound.
           pair (integer_shift_left (integer_subtract doubled bound) shift)
             (integer_shift_left (integer_add doubled bound) shift))
         (integer_add score score) (integer_add magnitude widening)))
-      rows scores))
+      rows scores)))
 
 -- The classifier's second pass: a bfloat16 row's score, and the first
 -- token with the greatest score.
@@ -184,14 +186,28 @@ model_bitnet_best = λtokens scores.
     fold_left (λbest next. best (λt s. next (λu r. float_less s r next best))) first rest
       (λt s. t))
 
--- Both passes: the candidates of the integer scores, each scored in
--- floating point, and the first best of them.
+-- Both passes up to the choice: the candidates of the integer scores of
+-- the stream x, and each candidate's score in floating point, handed to k.
+_bitnet_scored = λstream score factor matrix bounds table x k.
+  (λintegers.
+    (λcandidates. k candidates (map (λt. score (model_llama_embed table t) x) candidates))
+      (model_bitnet_candidates bounds (model_bitnet_widening bounds integers)
+        (integer_matrix_apply_formed matrix integers)))
+  (stream factor x)
+
+-- Both passes: the first best of the candidates.
 model_bitnet_classify = λformat.
   (λstream score. λfactor matrix bounds table x.
-    (λintegers.
-      (λcandidates. model_bitnet_best candidates
-          (map (λt. score (model_llama_embed table t) x) candidates))
-        (model_bitnet_candidates bounds (model_bitnet_widening bounds integers)
-          (integer_matrix_apply_formed matrix integers)))
-    (stream factor x))
+    _bitnet_scored stream score factor matrix bounds table x model_bitnet_best)
   (model_bitnet_classifier_stream format) (model_bitnet_score format)
+
+-- model_bitnet_scores format factor m bounds table g x: what a draw and
+-- a choice read of the stream x: the candidates, their scores in floating
+-- point and their logits, each score times g = 2^f rounded to the nearest
+-- integer.
+model_bitnet_scores = λformat.
+  (λstream score. λfactor matrix bounds table logits x.
+    _bitnet_scored stream score factor matrix bounds table x (λtokens values.
+      pair tokens (pair values (stream logits values))))
+  (model_bitnet_classifier_stream format) (model_bitnet_score format)
+

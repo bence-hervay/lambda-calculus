@@ -24,6 +24,10 @@ pub struct ScoreBounds {
     pub rounding_shift: u64,
     /// `U`, for products among the subnormals.
     pub subnormals: Integer,
+    /// How far below the greatest lower end an upper end may be and its
+    /// token still be a candidate: zero for the best alone, and the
+    /// margin of a [`Reach`](super::Reach) for a draw.
+    pub margin: Natural,
     /// Every row's own.
     pub rows: Vec<RowBound>,
 }
@@ -54,7 +58,7 @@ impl ScoreBounds {
     }
 
     /// The tokens, in order, whose upper end reaches the greatest lower
-    /// end of all.
+    /// end of all less the margin.
     ///
     /// # Panics
     ///
@@ -67,9 +71,10 @@ impl ScoreBounds {
             .enumerate()
             .map(|(token, score)| self.ends(token, score, widening))
             .collect();
-        let Some(floor) = ends.iter().map(|(lower, _)| lower).max().cloned() else {
+        let Some(greatest) = ends.iter().map(|(lower, _)| lower).max() else {
             return Vec::new();
         };
+        let floor = greatest.clone() - Integer::from(self.margin.clone());
         ends.iter()
             .enumerate()
             .filter(|(_, (_, upper))| *upper >= floor)

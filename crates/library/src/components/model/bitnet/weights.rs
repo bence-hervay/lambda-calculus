@@ -2,7 +2,9 @@
 //! each held under a name of its own (`layer 3 gate`), so that a journal
 //! refers to it without copying it.
 
-use super::classifier::{Classifier, ClassifierError, ClassifyOptions, FirstPassRows, ScoreBounds};
+use super::classifier::{
+    Classifier, ClassifierError, ClassifyOptions, FirstPassRows, Reach, ScoreBounds,
+};
 use super::components::stream_factor;
 use super::embedding::Embedding;
 use super::matrix::TernaryMatrix;
@@ -126,8 +128,9 @@ impl<const P: usize, const W: usize> FeedForwardWeights<P, W> {
 
 /// The classifier as its components take it: the factor `2^q` of the
 /// stream's integers, the first pass's rows held in a form of the integer
-/// product, the constants of the bound, and the embedding, whose rows the
-/// second pass scores and a step begins with.
+/// product, the constants of the bound, the embedding, whose rows the
+/// second pass scores and a step begins with, and the factor `2^f` of the
+/// logits a draw reads.
 #[derive(Clone, PartialEq, Debug)]
 pub struct ClassifierWeights<const P: usize, const W: usize> {
     /// `2^q`, in the format.
@@ -138,6 +141,10 @@ pub struct ClassifierWeights<const P: usize, const W: usize> {
     pub bounds: Held<ScoreBounds>,
     /// The embedding.
     pub embedding: Held<Embedding>,
+    /// `2^f`, in the format, for the logits of the reach.
+    pub logit_factor: Floating<P, W>,
+    /// The reach the candidates cover.
+    pub reach: Reach,
 }
 
 impl<const P: usize, const W: usize> ClassifierWeights<P, W> {
@@ -167,6 +174,8 @@ impl<const P: usize, const W: usize> ClassifierWeights<P, W> {
             first_pass: Held::with_lifetime(HeldName::new("classifier first pass"), rows, lifetime),
             bounds: Held::new(HeldName::new("classifier bounds"), classifier.bounds().clone()),
             embedding: Held::with_lifetime(HeldName::new("embedding"), embedding, lifetime),
+            logit_factor: stream_factor(options.reach.logits),
+            reach: options.reach,
         })
     }
 }
