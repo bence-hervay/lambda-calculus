@@ -6,18 +6,24 @@
 //! made at every stage, and descended into with its steps counted.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use lambda_reduce::Fuel;
 
-use super::{GenerateWindow, GenerateWindowDrawn, SampledGeneration, WindowedGeneration, placed};
-use crate::components::text::token::TokenId;
+use super::{
+    GenerateWindow, GenerateWindowDrawn, GenerateWindowDrawnShown, GenerateWindowShown, HeldShow,
+    SampledGeneration, ShownGeneration, ShownSampledGeneration, Sink, WindowedGeneration, placed,
+};
+use crate::components::text::token::{self, Entry, Rank, Shortcut, Start, TokenId, Vocabulary};
+use crate::cost::DEFAULT_NODE_LIMIT;
+use crate::encoding::Encoding;
 use crate::evaluation::{
-    Application, Component, ComponentIdentity, Constant, Evaluator, Held, HeldName, Log, Observer,
-    Output, Passed, Stage, Staged,
+    Application, Built, Component, ComponentIdentity, Constant, Evaluator, Held, HeldName,
+    HeldTerm, Log, Observer, Output, Passed, Stage, Staged,
 };
 use crate::number::Natural;
 use crate::typed::number::Binary;
-use crate::typed::{Pair, Token};
+use crate::typed::{Byte, List, Pair, Token};
 use crate::{Library, StandardLibrary};
 
 /// The multiplier and the modulus of the model's hash.
@@ -122,6 +128,76 @@ impl SampledGeneration for Model {
     type Draw = Draw;
 }
 
+impl ShownGeneration for Model {
+    const SHOWN: &'static str = "window_shown";
+}
+
+impl ShownSampledGeneration for Model {
+    const SHOWN_DRAWN: &'static str = "window_drawn_shown";
+}
+
+/// The append of a sink of bytes that shows what it holds before every
+/// piece, so that the pieces can be told apart.
+pub(crate) struct Separated;
+
+impl Component for Separated {
+    const NAME: &'static str = "window_append";
+    type Arguments = (Built<Vec<u8>, List<Byte>>, List<Byte>, List<Byte>);
+    type Result = List<Byte>;
+
+    fn native<E: Evaluator>(
+        _: &mut E,
+        (separator, text, bytes): Passed<'_, Self>,
+    ) -> Result<Vec<u8>, E::Error> {
+        Ok([text.as_slice(), separator.value(), bytes].concat())
+    }
+}
+
+/// The sink of [`Separated`].
+pub(crate) struct Bytes;
+
+impl Sink for Bytes {
+    type Value = Vec<u8>;
+    type Held = List<Byte>;
+    type State = List<Byte>;
+    type Append = Separated;
+}
+
+/// What the sink shows before every piece.
+const SEPARATOR: &[u8] = b"|";
+
+/// The definition of [`Separated`].
+const SEPARATED: &str = "λseparator text bytes. append text (append separator bytes)";
+
+/// The sink [`Bytes`] held, its append defined in `library` if it is not
+/// yet: what it shows before every piece is `separator`.
+pub(crate) fn separated(library: &mut Library, separator: &[u8]) -> HeldTerm<Vec<u8>, List<Byte>> {
+    if library.lookup(Separated::NAME).is_none() {
+        library.define(Separated::NAME, SEPARATED).expect("a new name");
+    }
+    let store = library.store_mut();
+    let separator = separator.to_vec();
+    let term = <List<Byte>>::encode(&separator, store);
+    HeldTerm::new(Held::new(HeldName::new("separator"), separator), term, store)
+}
+
+/// The bytes of a token: a letter, `a` for 0, of the vocabulary
+/// [`letters`].
+fn letter(token: TokenId) -> u8 {
+    b'a' + u8::try_from(token.get()).expect("a token of the hash")
+}
+
+/// A token for every value of the hash: a letter each.
+fn letters() -> Vocabulary {
+    let entries = (0..HASH.1)
+        .map(|token| {
+            let byte = letter(TokenId::new(u32::try_from(token).expect("a small token")));
+            Entry::Text { bytes: vec![byte], rank: Rank::new(u32::from(byte)) }
+        })
+        .collect();
+    Vocabulary::new(entries, Start::KnownBytes, Shortcut::Never).expect("a vocabulary")
+}
+
 /// The standard library with the model's step, choice, draw and loops.
 fn library() -> Library {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
@@ -133,6 +209,12 @@ fn library() -> Library {
         (
             "window_drawn",
             "λc t. generate_window_drawn force_binary (window_step c) (window_draw t)",
+        ),
+        (Separated::NAME, SEPARATED),
+        ("window_shown", "λc. generate_window_shown force_binary (window_step c) window_choose"),
+        (
+            "window_drawn_shown",
+            "λc t. generate_window_drawn_shown force_binary (window_step c) (window_draw t)",
         ),
     ] {
         library.define(name, source).expect("a new name");
@@ -448,4 +530,118 @@ fn a_draw_carries_its_generator_across_the_rolls() {
         let ended = checked(&run(&[5, 6], 10, Some(late.get()), 3, 0), Some(2));
         assert_eq!(ended.tokens, unended.tokens[..4]);
     }
+}
+
+/// The show of the tests on `library`: the letters, and the sink that
+/// shows [`SEPARATOR`] before every piece.
+fn show(library: &mut Library) -> HeldShow<Bytes> {
+    let store = library.store_mut();
+    let vocabulary =
+        token::hold(HeldName::new("letters"), Rc::new(letters()), store, DEFAULT_NODE_LIMIT)
+            .expect("a small vocabulary");
+    let held = separated(library, SEPARATOR);
+    HeldShow::new(HeldName::new("show"), vocabulary, held, library)
+}
+
+impl Applied<'_> {
+    /// The name of the loop that shows its tokens.
+    fn shown_name(&self) -> &'static str {
+        if self.seed.is_some() { Model::SHOWN_DRAWN } else { Model::SHOWN }
+    }
+
+    /// The tokens the loop puts out through `evaluator`, each shown by
+    /// `show` on `shown`, and what is shown after the last.
+    fn apply_shown<E: Evaluator>(
+        &self,
+        evaluator: &mut E,
+        show: &HeldShow<Bytes>,
+        shown: &Vec<u8>,
+    ) -> Result<(Vec<TokenId>, Vec<u8>), E::Error> {
+        let (end, prompt) = (&self.run.end, &self.run.prompt);
+        match &self.seed {
+            None => evaluator.apply::<GenerateWindowShown<Model, Bytes>>((
+                &self.hash,
+                show,
+                shown,
+                &self.count,
+                end,
+                &self.size,
+                prompt,
+            )),
+            Some(seed) => evaluator.apply::<GenerateWindowDrawnShown<Model, Bytes>>((
+                &self.hash,
+                &self.table,
+                show,
+                &(seed.clone(), shown.clone()),
+                &self.count,
+                end,
+                &self.size,
+                prompt,
+            )),
+        }
+    }
+}
+
+/// Makes `run` with the loop that shows its tokens, at every stage, and
+/// checks the tokens are the specification's and what is shown is the
+/// prompt's bytes and then every token's after the separator; then
+/// descends into it with every part computed natively and checks it
+/// decoded and appended once a token put out, and never the end.
+fn checked_shown(run: &Run, seed: Option<u64>) -> Specified {
+    let expected = specification(run, seed);
+    let mut library = library();
+    let show = show(&mut library);
+    let prompt = b"prompt".to_vec();
+    let text: Vec<u8> = expected.tokens.iter().fold(prompt.clone(), |mut text, &token| {
+        text.extend(SEPARATOR);
+        text.push(letter(token));
+        text
+    });
+    let applied = Applied::new(run, seed);
+    let name = applied.shown_name();
+    for stage in [Stage::Native, Stage::Reduce, Stage::Compare, Stage::Descend] {
+        let policy = move |component: &ComponentIdentity| {
+            if component.name == name { stage } else { Stage::Compare }
+        };
+        let mut staged = Staged::new(&mut library, policy, Fuel::DEFAULT);
+        let (tokens, shown) = applied
+            .apply_shown(&mut staged, &show, &prompt)
+            .unwrap_or_else(|error| panic!("{stage:?}, {run:?}, {seed:?}: {error}"));
+        assert_eq!(tokens, expected.tokens, "{stage:?}: {run:?}, {seed:?}");
+        assert_eq!(shown, text, "{stage:?}: {run:?}, {seed:?}");
+    }
+    let policy = move |component: &ComponentIdentity| {
+        if component.name == name { Stage::Descend } else { Stage::Native }
+    };
+    let mut staged = Staged::with_observer(&mut library, policy, Counted::default(), Fuel::DEFAULT);
+    let (tokens, shown) = applied.apply_shown(&mut staged, &show, &prompt).expect("generated");
+    assert_eq!((&tokens, &shown), (&expected.tokens, &text), "{run:?}, {seed:?}");
+    let counted = staged.into_observer().0;
+    let count = |name| counted.get(name).copied().unwrap_or(0);
+    assert_eq!(count("window_step"), expected.steps, "{run:?}");
+    assert_eq!((count("token_decode"), count("window_append")), (tokens.len(), tokens.len()));
+    expected
+}
+
+#[test]
+fn a_loop_shows_every_token_it_puts_out_and_not_the_end_across_the_rolls() {
+    // The rolls of the choice and of two seeds, shown at every stage.
+    let rolling = run(&[1, 2, 3], 9, None, 4, 2);
+    let chosen = checked_shown(&rolling, None);
+    assert_eq!(chosen, check(&rolling));
+    let drawn = checked_shown(&rolling, Some(4));
+    assert!(drawn.rolls >= 3, "{drawn:?}");
+    assert_eq!(drawn, checked(&rolling, Some(4)));
+    // An end after a roll that keeps nothing is not shown.
+    let unended = specification(&run(&[5, 6], 10, None, 3, 0), Some(2));
+    let late = unended.tokens[4];
+    assert!(!unended.tokens[..4].contains(&late), "{unended:?}");
+    let ended = checked_shown(&run(&[5, 6], 10, Some(late.get()), 3, 0), Some(2));
+    assert_eq!(ended.tokens, unended.tokens[..4]);
+    let unended = specification(&run(&[1, 2, 3], 6, None, 5, 2), None);
+    let first = unended.tokens[0];
+    assert_eq!(checked_shown(&run(&[1, 2, 3], 6, Some(first.get()), 5, 2), None).tokens, []);
+    // Without a prompt or a count, only what was shown at first.
+    assert_eq!(checked_shown(&run(&[], 4, None, 3, 1), None).tokens, []);
+    assert_eq!(checked_shown(&run(&[1, 2], 0, None, 3, 1), Some(3)).tokens, []);
 }

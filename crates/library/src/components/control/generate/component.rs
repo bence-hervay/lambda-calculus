@@ -3,8 +3,9 @@
 
 use std::marker::PhantomData;
 
+use super::sink::{HeldShow, Showing, Sink};
 use super::{Placed, Window, WindowRequest, WindowRun, next, placed, windowed};
-use crate::components::text::token::TokenId;
+use crate::components::text::token::{Decode, TokenId};
 use crate::encoding::Encoding;
 use crate::evaluation::{
     Argument, Built, Component, Constant, Evaluator, Held, HeldName, HeldTerm, Kept, Log, Passed,
@@ -190,7 +191,12 @@ impl<G: WindowedGeneration> Component for GenerateWindow<G> {
         let log = HeldName::new(format!("{} log", Self::NAME));
         let seed = Natural::zero();
         let request = WindowRequest { log, seed: &seed, count, end: *end, size, prompt };
-        let mut run = Evaluated::<G, E, Chosen> { evaluator, constants, picking: Chosen };
+        let mut run = Evaluated::<G, E, Chosen, Unshown> {
+            evaluator,
+            constants,
+            picking: Chosen,
+            showing: Unshown,
+        };
         windowed(&mut run, &request)
     }
 }
@@ -223,7 +229,166 @@ impl<G: SampledGeneration> Component for GenerateWindowDrawn<G> {
         let log = HeldName::new(format!("{} log", Self::NAME));
         let request = WindowRequest { log, seed, count, end: *end, size, prompt };
         let picking = Drawn::<G> { table };
-        windowed(&mut Evaluated::<G, E, Drawn<'_, G>> { evaluator, constants, picking }, &request)
+        let showing = Unshown;
+        windowed(
+            &mut Evaluated::<G, E, Drawn<'_, G>, Unshown> {
+                evaluator,
+                constants,
+                picking,
+                showing,
+            },
+            &request,
+        )
+    }
+}
+
+/// A model whose windowed loop shows its text: [`GenerateWindowShown`]
+/// runs it.
+pub trait ShownGeneration: WindowedGeneration {
+    /// The name of the definition of the model's loop that shows its
+    /// tokens, `λconstants. generate_window_shown force (step constants)
+    /// choose`, taking the same parts as the loop named
+    /// [`WINDOWED`](WindowedGeneration::WINDOWED).
+    const SHOWN: &'static str;
+}
+
+/// A model whose drawn loop shows its text: [`GenerateWindowDrawnShown`]
+/// runs it.
+pub trait ShownSampledGeneration: SampledGeneration + ShownGeneration {
+    /// The name of the definition of the model's drawn loop that shows its
+    /// tokens, `λconstants table. generate_window_drawn_shown force (step
+    /// constants) (draw table)`, taking the same parts as the loop named
+    /// [`DRAWN`](SampledGeneration::DRAWN).
+    const SHOWN_DRAWN: &'static str;
+}
+
+/// The loop of the model `G` that shows its text on the sink `K`, applied
+/// as `loop constants show shown count end size prompt`: the tokens
+/// [`GenerateWindow`] puts out, each shown on what is shown so far, from
+/// `shown` on, and what is shown after the last, as
+/// `generate_window_shown` gives them. A token is shown once it is found
+/// not to be the end, so the end is never shown; the prompt is shown by
+/// whoever frames it, on `shown`, before the loop. Its native definition
+/// is [`GenerateWindow`]'s, and shows every token by applying
+/// [`Decode`] to it and the sink's append to the bytes, through the
+/// evaluator, so that a journal holds every append and can rebuild it.
+pub struct GenerateWindowShown<G, K>(PhantomData<(G, K)>);
+
+impl<G: ShownGeneration, K: Sink> Component for GenerateWindowShown<G, K> {
+    const NAME: &'static str = G::SHOWN;
+    type Arguments = (
+        G::Constants,
+        Showing<K>,
+        K::State,
+        Binary,
+        Optional<Token>,
+        Pair<Binary, Binary>,
+        List<Token>,
+    );
+    type Result = Pair<List<Token>, K::State>;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        (constants, show, shown, count, end, size, prompt): Passed<'_, Self>,
+    ) -> Result<(Vec<TokenId>, <K::State as TermType>::Value), E::Error> {
+        let log = HeldName::new(format!("{} log", Self::NAME));
+        let seed = Natural::zero();
+        let request = WindowRequest { log, seed: &seed, count, end: *end, size, prompt };
+        let showing = ShownOn::<K> { show, shown: Some(shown.clone()) };
+        let mut run = Evaluated::<G, E, Chosen, ShownOn<'_, K>> {
+            evaluator,
+            constants,
+            picking: Chosen,
+            showing,
+        };
+        let tokens = windowed(&mut run, &request)?;
+        Ok((tokens, run.showing.into_shown()))
+    }
+}
+
+/// The drawn loop of the model `G` that shows its text on the sink `K`,
+/// applied as `loop constants table show from count end size prompt`: the
+/// tokens [`GenerateWindowDrawn`] puts out from the generator's state
+/// `seed`, where `from` is `pair seed shown`, shown as
+/// [`GenerateWindowShown`] shows them, as `generate_window_drawn_shown`
+/// gives them.
+pub struct GenerateWindowDrawnShown<G, K>(PhantomData<(G, K)>);
+
+impl<G: ShownSampledGeneration, K: Sink> Component for GenerateWindowDrawnShown<G, K> {
+    const NAME: &'static str = G::SHOWN_DRAWN;
+    type Arguments = (
+        G::Constants,
+        G::Table,
+        Showing<K>,
+        Pair<Binary, K::State>,
+        Binary,
+        Optional<Token>,
+        Pair<Binary, Binary>,
+        List<Token>,
+    );
+    type Result = Pair<List<Token>, K::State>;
+
+    fn native<E: Evaluator>(
+        evaluator: &mut E,
+        (constants, table, show, (seed, shown), count, end, size, prompt): Passed<'_, Self>,
+    ) -> Result<(Vec<TokenId>, <K::State as TermType>::Value), E::Error> {
+        let log = HeldName::new(format!("{} log", Self::NAME));
+        let request = WindowRequest { log, seed, count, end: *end, size, prompt };
+        let picking = Drawn::<G> { table };
+        let showing = ShownOn::<K> { show, shown: Some(shown.clone()) };
+        let mut run = Evaluated::<G, E, Drawn<'_, G>, ShownOn<'_, K>> {
+            evaluator,
+            constants,
+            picking,
+            showing,
+        };
+        let tokens = windowed(&mut run, &request)?;
+        Ok((tokens, run.showing.into_shown()))
+    }
+}
+
+/// How a loop run through an evaluator shows the tokens it puts out.
+trait Shows<E: Evaluator> {
+    /// Shows `token`.
+    fn show(&mut self, evaluator: &mut E, token: TokenId) -> Result<(), E::Error>;
+}
+
+/// A loop that shows nothing.
+struct Unshown;
+
+impl<E: Evaluator> Shows<E> for Unshown {
+    fn show(&mut self, _: &mut E, _: TokenId) -> Result<(), E::Error> {
+        Ok(())
+    }
+}
+
+/// A loop that shows its tokens on the sink `K`, and what it has shown.
+struct ShownOn<'s, K: Sink> {
+    show: &'s HeldShow<K>,
+    /// What is shown; none only while an append is under way.
+    shown: Option<<K::State as TermType>::Value>,
+}
+
+impl<K: Sink> ShownOn<'_, K> {
+    /// What is shown at the end.
+    fn into_shown(self) -> <K::State as TermType>::Value {
+        self.shown.expect("what is shown is put back after every append")
+    }
+}
+
+impl<E: Evaluator, K: Sink> Shows<E> for ShownOn<'_, K> {
+    fn show(&mut self, evaluator: &mut E, token: TokenId) -> Result<(), E::Error> {
+        let bytes = evaluator.apply::<Decode>((self.show.vocabulary(), &vec![token]))?;
+        let shown = self.shown.take().expect("what is shown is put back after every append");
+        let after = evaluator.apply::<K::Append>((self.show.held(), &shown, &bytes));
+        self.shown = Some(match after {
+            Ok(after) => after,
+            Err(error) => {
+                self.shown = Some(shown);
+                return Err(error);
+            }
+        });
+        Ok(())
     }
 }
 
@@ -280,14 +445,17 @@ impl<G: SampledGeneration> Picking<G> for Drawn<'_, G> {
 }
 
 /// The model `G` run part by part through an evaluator, its tokens picked
-/// by `P`.
-struct Evaluated<'r, 'c, G: WindowedGeneration, E, P> {
+/// by `P` and shown by `Q`.
+struct Evaluated<'r, 'c, G: WindowedGeneration, E, P, Q> {
     evaluator: &'r mut E,
     constants: <G::Constants as Argument>::Passed<'c>,
     picking: P,
+    showing: Q,
 }
 
-impl<G: WindowedGeneration, E: Evaluator, P: Picking<G>> WindowRun for Evaluated<'_, '_, G, E, P> {
+impl<G: WindowedGeneration, E: Evaluator, P: Picking<G>, Q: Shows<E>> WindowRun
+    for Evaluated<'_, '_, G, E, P, Q>
+{
     type Entry = <G::Entry as TermType>::Value;
     type Scores = <G::Scores as TermType>::Value;
     type Error = E::Error;
@@ -325,6 +493,10 @@ impl<G: WindowedGeneration, E: Evaluator, P: Picking<G>> WindowRun for Evaluated
         chosen: TokenId,
     ) -> Result<Option<Natural>, E::Error> {
         self.evaluator.apply::<WindowNext>((&end, count, &chosen))
+    }
+
+    fn show(&mut self, chosen: TokenId) -> Result<(), E::Error> {
+        self.showing.show(self.evaluator, chosen)
     }
 
     fn finish_step(&mut self) {

@@ -67,20 +67,46 @@
 //! reduces every piece of the loop as its term while the step and the
 //! choice are computed natively, or reduced in turn. What a token and a
 //! roll cost the loop are laws of the group.
+//!
+//! # Showing the text
+//!
+//! `generate_window_shown force step choose show shown count end size
+//! prompt` is the loop that shows its text as it goes: every token it puts
+//! out, once it is found not to be the end, is shown by `show` on what is
+//! shown so far, `shown` at first, and the loop gives `pair tokens shown`,
+//! the tokens and what is shown after the last. `generate_window_drawn_shown
+//! force step draw show (pair seed shown) …` is the same with a draw. What
+//! is shown is a sink's state: a list of bytes, or a page of a display.
+//! The prompt is the caller's to show, on the state it begins with, so
+//! that the whole text appears. `generate_show decode append` is the show
+//! of a sink: the token's bytes, `decode (cons token nil)`, appended by
+//! `append : S → List Byte → S`.
+//!
+//! A [`Sink`] names the append as a component and what it holds, such as
+//! a display's terminal; a [`HeldShow`] holds a vocabulary and a sink and
+//! builds the show once, which the loops take as the argument
+//! [`Showing`]. [`GenerateWindowShown`] and [`GenerateWindowDrawnShown`]
+//! are the loops in a staged run: their native definitions apply the
+//! decoding and the append through the evaluator, so that a journal
+//! records every append as an application it can rebuild. What showing
+//! costs the loop a token, beside the show itself, is a law of the group.
 
 mod checks;
 mod component;
 mod laws;
+mod sink;
 #[cfg(test)]
 mod tests;
 pub(super) mod tiny;
 #[cfg(test)]
-mod window_tests;
+pub(crate) mod window_tests;
 
 pub use self::component::{
-    Generate, GenerateWindow, GenerateWindowDrawn, Generation, HeldArgument, SampledGeneration,
+    Generate, GenerateWindow, GenerateWindowDrawn, GenerateWindowDrawnShown, GenerateWindowShown,
+    Generation, HeldArgument, SampledGeneration, ShownGeneration, ShownSampledGeneration,
     WindowNext, WindowPlace, WindowedGeneration,
 };
+pub use self::sink::{HeldShow, ShowType, Showing, Sink};
 use std::rc::Rc;
 
 use crate::component_group;
@@ -92,8 +118,8 @@ use crate::reference::ReferenceOverflow;
 use crate::reference::native::curried;
 use crate::typed::number::Binary;
 use crate::typed::{
-    Force, Function, Function2, Function3, Function5, List, NativeFunction, Optional, Pair,
-    TermType, Token,
+    Byte, Force, Function, Function2, Function3, Function4, Function5, List, NativeFunction,
+    Optional, Pair, TermType, Token,
 };
 
 /// The window of a loop: how many positions are free, and the tokens fed
@@ -174,6 +200,9 @@ trait WindowRun {
         chosen: TokenId,
     ) -> Result<Option<Natural>, Self::Error>;
 
+    /// Shows `chosen`, a token put out, on what is shown so far.
+    fn show(&mut self, chosen: TokenId) -> Result<(), Self::Error>;
+
     /// The end of a step of the model.
     fn finish_step(&mut self);
 }
@@ -237,6 +266,9 @@ fn windowed<R: WindowRun>(
         let (after, scores) = fed(run, request.size, &mut log, &window, token)?;
         let (chosen, drawn) = run.draw(&scores, &generator)?;
         let left = run.next(request.end, &count, chosen)?;
+        if left.is_some() {
+            run.show(chosen)?;
+        }
         run.finish_step();
         let Some(left) = left else { break };
         tokens.push(chosen);
@@ -256,13 +288,19 @@ type NativeStep<L, P> = NativeFunction<List<L>, Function<Token, Pair<L, P>>>;
 /// generator.
 type NativeDraw<P> = NativeFunction<P, Function<Binary, Pair<Token, Binary>>>;
 
-/// A model of native functions, for the meanings of the windowed loops.
-struct NativeWindow<L: TermType, P: TermType> {
+/// A show of what is shown `S` as a native function of it and a token.
+type NativeShow<S> = NativeFunction<S, Function<Token, S>>;
+
+/// A model of native functions, for the meanings of the windowed loops,
+/// with the show of a loop that shows its tokens and what it has shown.
+struct NativeWindow<L: TermType, P: TermType, S: TermType> {
     step: NativeStep<L, P>,
     draw: NativeDraw<P>,
+    show: Option<NativeShow<S>>,
+    shown: S::Value,
 }
 
-impl<L: TermType, P: TermType> WindowRun for NativeWindow<L, P> {
+impl<L: TermType, P: TermType, S: TermType> WindowRun for NativeWindow<L, P, S> {
     type Entry = L::Value;
     type Scores = P::Value;
     type Error = ReferenceOverflow;
@@ -301,6 +339,13 @@ impl<L: TermType, P: TermType> WindowRun for NativeWindow<L, P> {
         Ok(next(end, count, chosen))
     }
 
+    fn show(&mut self, chosen: TokenId) -> Result<(), ReferenceOverflow> {
+        if let Some(show) = &self.show {
+            self.shown = show(self.shown.clone())?(chosen)?;
+        }
+        Ok(())
+    }
+
     fn finish_step(&mut self) {}
 }
 
@@ -322,7 +367,94 @@ pub(crate) fn drawn_window<L: TermType, P: TermType>(
     let log = HeldName::new("log");
     let request =
         WindowRequest { log, seed: &seed, count: &count, end, size: &size, prompt: &prompt };
-    windowed(&mut NativeWindow::<L, P> { step, draw }, &request)
+    let mut run = NativeWindow::<L, P, Binary> { step, draw, show: None, shown: Natural::zero() };
+    windowed(&mut run, &request)
+}
+
+/// What is left of a loop that shows its tokens once it has its model,
+/// its draw or its choice, its show and where it starts: the count, the
+/// end, the size and the prompt, to the tokens and what is shown after the
+/// last.
+pub(crate) type ShownRest<S> =
+    Function4<Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, Pair<List<Token>, S>>;
+
+/// The loop of `step`, `draw` and `show` from the generator `seed` and
+/// what is `shown` at first, as [`drawn_shown_window`] gives what is left
+/// of it.
+fn shown_rest<L: TermType, P: TermType, S: TermType>(
+    step: NativeStep<L, P>,
+    draw: NativeDraw<P>,
+    show: NativeShow<S>,
+    (seed, shown): (Natural, S::Value),
+) -> <ShownRest<S> as TermType>::Value {
+    curried(
+        move |count: Natural,
+              end: Option<TokenId>,
+              size: (Natural, Natural),
+              prompt: Vec<TokenId>| {
+            let log = HeldName::new("log");
+            let request = WindowRequest {
+                log,
+                seed: &seed,
+                count: &count,
+                end,
+                size: &size,
+                prompt: &prompt,
+            };
+            let (step, draw, show) = (Rc::clone(&step), Rc::clone(&draw), Some(Rc::clone(&show)));
+            let mut run = NativeWindow::<L, P, S> { step, draw, show, shown: shown.clone() };
+            let tokens = windowed(&mut run, &request)?;
+            Ok::<_, ReferenceOverflow>((tokens, run.shown))
+        },
+    )
+}
+
+/// The meaning of `generate_window_drawn_shown force step draw show from
+/// count end size prompt`: the drawn loop, every token it puts out shown,
+/// run natively.
+pub(crate) fn drawn_shown_window<L: TermType, P: TermType, S: TermType>(
+    (): (),
+    step: NativeStep<L, P>,
+    draw: NativeDraw<P>,
+    show: NativeShow<S>,
+    from: (Natural, S::Value),
+) -> <ShownRest<S> as TermType>::Value {
+    shown_rest::<L, P, S>(step, draw, show, from)
+}
+
+/// The draw that is the choice `choose` and keeps the generator.
+fn chosen_draw<P: TermType>(choose: NativeFunction<P, Token>) -> NativeDraw<P> {
+    Rc::new(move |scores| {
+        let chosen = choose(scores)?;
+        let kept: NativeFunction<Binary, Pair<Token, Binary>> =
+            Rc::new(move |generator| Ok((chosen, generator)));
+        Ok(kept)
+    })
+}
+
+/// The meaning of `generate_window_shown force step choose show shown
+/// count end size prompt`: the loop with a rolling window, every token
+/// chosen and shown, run natively.
+pub(crate) fn shown_window<L: TermType, P: TermType, S: TermType>(
+    (): (),
+    step: NativeStep<L, P>,
+    choose: NativeFunction<P, Token>,
+    show: NativeShow<S>,
+    shown: S::Value,
+) -> <ShownRest<S> as TermType>::Value {
+    shown_rest::<L, P, S>(step, chosen_draw::<P>(choose), show, (Natural::zero(), shown))
+}
+
+/// The meaning of `generate_show decode append shown token`: the bytes of
+/// `token` appended to `shown`.
+pub(crate) fn shown_token<S: TermType>(
+    decode: NativeFunction<List<Token>, List<Byte>>,
+    append: NativeFunction<S, Function<List<Byte>, S>>,
+    shown: S::Value,
+    token: TokenId,
+) -> Result<S::Value, ReferenceOverflow> {
+    let bytes = decode(vec![token])?;
+    append(shown)?(bytes)
 }
 
 /// The meaning of `generate_window force step choose count end size
@@ -337,12 +469,7 @@ pub(crate) fn generated_window<L: TermType, P: TermType>(
     size: (Natural, Natural),
     prompt: Vec<TokenId>,
 ) -> Result<Vec<TokenId>, ReferenceOverflow> {
-    let draw: NativeDraw<P> = Rc::new(move |scores| {
-        let chosen = choose(scores)?;
-        let kept: NativeFunction<Binary, Pair<Token, Binary>> =
-            Rc::new(move |generator| Ok((chosen, generator)));
-        Ok(kept)
-    });
+    let draw = chosen_draw::<P>(choose);
     drawn_window::<L, P>((), step, draw, Natural::zero(), count, end, size, prompt)
 }
 
@@ -446,4 +573,43 @@ component_group! {
         >
         => curried(generated_window::<L, P>),
         checked with checks::windows;
+
+    /// `generate_window_drawn_shown force step draw show from count end
+    /// size prompt`: the tokens `generate_window_drawn` puts out from the
+    /// generator's state `seed`, where `from` is `pair seed shown`, each
+    /// shown by `show` on what is shown so far, `shown` at first, once it
+    /// is found not to be the end: `pair tokens shown`, the tokens and
+    /// what is shown after the last.
+    window_drawn_shown<L = Binary, P = Binary, S = Binary> = "generate_window_drawn_shown"
+        : Function2<
+            Force<L>,
+            Function2<List<L>, Token, Pair<L, P>>,
+            Function3<
+                Function2<P, Binary, Pair<Token, Binary>>,
+                Function2<S, Token, S>,
+                Pair<Binary, S>,
+                ShownRest<S>,
+            >,
+        >
+        => curried(drawn_shown_window::<L, P, S>),
+        checked with checks::drawn_shows;
+
+    /// `generate_window_shown force step choose show shown count end size
+    /// prompt`: the same with the token `choose` picks from the scores.
+    window_shown<L = Binary, P = Binary, S = Binary> = "generate_window_shown"
+        : Function2<
+            Force<L>,
+            Function2<List<L>, Token, Pair<L, P>>,
+            Function3<Function<P, Token>, Function2<S, Token, S>, S, ShownRest<S>>,
+        >
+        => curried(shown_window::<L, P, S>),
+        checked with checks::shows;
+
+    /// `generate_show decode append shown token`: the bytes `decode` gives
+    /// `token`, appended to `shown` by `append`: the show of a loop whose
+    /// text is bytes.
+    show<S = List<Byte>> = "generate_show"
+        : Function4<Function<List<Token>, List<Byte>>, Function2<S, List<Byte>, S>, S, Token, S>
+        => curried(shown_token::<S>),
+        checked with checks::token_shows;
 }

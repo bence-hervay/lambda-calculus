@@ -16,6 +16,12 @@
 //! two seeds; and `generate_window_place` on windows that are full and
 //! windows that are not, for sizes that keep none, some and more than
 //! they hold.
+//!
+//! The loops that show their text are checked with the same steps and a
+//! show that doubles what is shown and adds the token, so that a token
+//! shown twice, out of order or not at all gives itself away; and
+//! `generate_show` with decodings that give a token's byte once and twice
+//! and appends at the end and at the front.
 
 use std::rc::Rc;
 
@@ -29,7 +35,7 @@ use crate::number::Natural;
 use crate::reference::native::{binary, unary};
 use crate::reference::{Specified, Supply};
 use crate::typed::number::Binary;
-use crate::typed::{Force, Function, Function2, List, NativeFunction, Pair, Token, Typed};
+use crate::typed::{Byte, Force, Function, Function2, List, NativeFunction, Pair, Token, Typed};
 
 /// A step on binary numerals whose scores are a binary numeral.
 type Step = Specified<Function2<Binary, Token, Pair<Binary, Binary>>>;
@@ -204,6 +210,113 @@ pub(super) fn draws(library: &mut Library) -> Supply<Drawn> {
         for seed in [0_u64, 3] {
             let seed = Specified::value(Natural::from(seed), store);
             supply.push((forces.binary(), step.clone(), draw.clone(), seed));
+        }
+    }
+    Ok(supply)
+}
+
+/// A show on binary numerals.
+type Show = Specified<Function2<Binary, Token, Binary>>;
+
+/// The show that doubles what is shown and adds the token, so that a token
+/// shown twice, left out or shown out of order gives itself away.
+fn show(library: &mut Library) -> Show {
+    let term = parsed(library, "λshown token. binary_add token (binary_double shown)");
+    let meaning = binary(|shown: Natural, token: TokenId| {
+        &(&shown + &shown) + &Natural::from(u64::from(token.get()))
+    });
+    Specified::new(Typed::assume(term), meaning)
+}
+
+/// The steps of a log under a force, the choice, the show and what is
+/// shown at first: the arguments supplied to `generate_window_shown`
+/// ahead of the sampled ones.
+type Shown = (Specified<Force<Binary>>, LogStep, Choice, Show, Specified<Binary>);
+
+/// Both steps of a log under the force of a binary numeral, the counting
+/// one showing from 0 and the summing one from 5.
+pub(super) fn shows(library: &mut Library) -> Supply<Shown> {
+    let forces = Forces::bind(library)?;
+    let steps = log_steps(library);
+    let choice = choice(library);
+    let show = show(library);
+    let store = library.store_mut();
+    Ok(steps
+        .into_iter()
+        .zip([0_u64, 5])
+        .map(|(step, shown)| {
+            let shown = Specified::value(Natural::from(shown), store);
+            (forces.binary(), step, choice.clone(), show.clone(), shown)
+        })
+        .collect())
+}
+
+/// The steps of a log under a force, a draw, the show, and a seed with
+/// what is shown at first: the arguments supplied to
+/// `generate_window_drawn_shown` ahead of the sampled ones.
+type DrawnShown = (Specified<Force<Binary>>, LogStep, Draw, Show, Specified<Pair<Binary, Binary>>);
+
+/// The draws of [`draws`] with the show, the counting step from the seed 3
+/// showing from 0 and the summing one from the seed 0 showing from 5.
+pub(super) fn drawn_shows(library: &mut Library) -> Supply<DrawnShown> {
+    let show = show(library);
+    let drawn = draws(library)?;
+    let store = library.store_mut();
+    Ok(drawn
+        .into_iter()
+        .zip([None, Some(0_u64), Some(5), None])
+        .filter_map(|((force, step, draw, seed), shown)| {
+            let from = (seed.reference().ok()?.clone(), Natural::from(shown?));
+            Some((force, step, draw, show.clone(), Specified::value(from, store)))
+        })
+        .collect())
+}
+
+/// A decoding of tokens into bytes.
+type Decoding = Specified<Function<List<Token>, List<Byte>>>;
+
+/// An append of bytes to bytes.
+type Appending = Specified<Function2<List<Byte>, List<Byte>, List<Byte>>>;
+
+/// The bytes of `tokens`, a byte a token, each `times` times.
+fn bytes_of(tokens: &[TokenId], times: usize) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    for token in tokens {
+        let byte = u8::try_from(token.get()).ok()?;
+        bytes.extend(std::iter::repeat_n(byte, times));
+    }
+    Some(bytes)
+}
+
+/// Decodings that make a token its byte, once and twice, with an append at
+/// the end and one at the front, so that bytes in the wrong place give
+/// themselves away, each showing on nothing and on some bytes: the
+/// arguments supplied to `generate_show` ahead of the token.
+pub(super) fn token_shows(
+    library: &mut Library,
+) -> Supply<(Decoding, Appending, Specified<List<Byte>>)> {
+    let once = parsed(library, "λtokens. tokens");
+    let once: Decoding =
+        Specified::new(Typed::assume(once), unary(|tokens: Vec<TokenId>| bytes_of(&tokens, 1)));
+    let twice = parsed(library, "fold (λt rest. cons t (cons t rest)) nil");
+    let twice: Decoding =
+        Specified::new(Typed::assume(twice), unary(|tokens: Vec<TokenId>| bytes_of(&tokens, 2)));
+    let after = parsed(library, "append");
+    let after: Appending = Specified::new(
+        Typed::assume(after),
+        binary(|shown: Vec<u8>, bytes: Vec<u8>| [shown, bytes].concat()),
+    );
+    let before = parsed(library, "λshown bytes. append bytes shown");
+    let before: Appending = Specified::new(
+        Typed::assume(before),
+        binary(|shown: Vec<u8>, bytes: Vec<u8>| [bytes, shown].concat()),
+    );
+    let store = library.store_mut();
+    let mut supply = Vec::new();
+    for (decode, append) in [(once, after), (twice, before)] {
+        for shown in [&b""[..], b"Hi"] {
+            let shown = Specified::value(shown.to_vec(), store);
+            supply.push((decode.clone(), append.clone(), shown));
         }
     }
     Ok(supply)

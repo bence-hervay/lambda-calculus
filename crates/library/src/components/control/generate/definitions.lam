@@ -76,31 +76,63 @@ _generate_window_feed = λforce step size log place token k.
             force entry (k (_generate_window_log ready entry) after scores)))
         (roll log (_generate_window_refeed force step nil)))
 
--- The rounds of the loop, from `count`, the generator, a log, a window
--- and the token to feed.
-_generate_window_rounds = λforce step draw size end. (λs. s s)
-    (λs count generator log place token.
+-- The rounds of the loop, from `count`, the generator, what is shown, a
+-- log, a window and the token to feed. A token put out goes to `put`
+-- with what is shown and the rest of the rounds, which take what is shown
+-- after it; `stop` makes the end of the rounds from what is shown.
+_generate_window_rounds = λforce step draw size end put stop. (λs. s s)
+    (λs count generator shown log place token.
         _generate_window_feed force step size log place token (λnext after scores.
             draw scores generator (λchosen drawn.
-                generate_window_next end count chosen nil (λleft.
-                    cons chosen (binary_is_zero left nil (s s left drawn next after chosen))))))
+                generate_window_next end count chosen (stop shown) (λleft.
+                    put shown chosen (λshown. binary_is_zero left (stop shown)
+                        (s s left drawn shown next after chosen))))))
 
--- Every token of the prompt fed but the last, from which the rounds go.
-_generate_window_prompt = λfeed rounds. (λs. s s) (λs log place tokens.
-    tokens nil (λtoken rest. rest (rounds log place token)
+-- Every token of the prompt fed but the last, from which the rounds go;
+-- `none` if there is no token.
+_generate_window_prompt = λfeed rounds none. (λs. s s) (λs log place tokens.
+    tokens none (λtoken rest. rest (rounds log place token)
         (λu v. feed log place token (λnext after scores. s s next after rest))))
+
+-- The loop, with `put` and `stop` as the rounds take them.
+_generate_window_loop = λforce step draw put stop seed shown count end size prompt.
+    binary_is_zero count (stop shown)
+        (_generate_window_prompt (_generate_window_feed force step size)
+            (_generate_window_rounds force step draw size end put stop count seed shown)
+            (stop shown) nil (size (λwidth keep. pair width nil)) prompt)
+
+-- A token put out at the head of the rest, which is made as it is read.
+_generate_window_listed = λshown chosen rest. cons chosen (rest shown)
 
 -- The tokens a model generates after `prompt` in a window of `size`,
 -- `pair width keep`, each drawn by `draw` from the scores and the
 -- generator, `seed` at first, as `pair token generator`: `count` of them,
 -- or fewer if the next would be `end`.
-generate_window_drawn = λforce step draw seed count end size prompt.
-    binary_is_zero count nil
-        (_generate_window_prompt (_generate_window_feed force step size)
-            (_generate_window_rounds force step draw size end count seed)
-            nil (size (λwidth keep. pair width nil)) prompt)
+generate_window_drawn = λforce step draw seed.
+    _generate_window_loop force step draw _generate_window_listed (λshown. nil) seed nil
 
 -- The same with the token `choose` picks from the scores, which draws
 -- nothing.
 generate_window = λforce step choose. generate_window_drawn force step
     (λscores generator. pair (choose scores) generator) binary_zero
+
+-- A loop that shows its text: every token it puts out is shown by `show`
+-- on what is shown so far, after it is found not to be the end and
+-- before the next round, and the loop gives `pair tokens shown`, the
+-- tokens and what is shown at the end.
+_generate_window_shows = λshow shown chosen rest.
+    rest (show shown chosen) (λtokens last. pair (cons chosen tokens) last)
+
+-- The tokens `generate_window_drawn` puts out from `from`, `pair seed
+-- shown`, each shown by `show` on what is shown, `shown` at first, and
+-- what is shown after the last: `pair tokens shown`.
+generate_window_drawn_shown = λforce step draw show from. from (λseed shown.
+    _generate_window_loop force step draw (_generate_window_shows show) (pair nil) seed shown)
+
+-- The same with the token `choose` picks from the scores.
+generate_window_shown = λforce step choose show shown. generate_window_drawn_shown force step
+    (λscores generator. pair (choose scores) generator) show (pair binary_zero shown)
+
+-- What shows a token: its bytes, as `decode` gives the bytes of a list of
+-- tokens, appended by `append` to what is shown.
+generate_show = λdecode append shown token. append shown (decode (cons token nil))

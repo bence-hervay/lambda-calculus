@@ -412,3 +412,4 @@ arguments!(A 0, B 1, C 2, D 3);
 arguments!(A 0, B 1, C 2, D 3, E 4);
 arguments!(A 0, B 1, C 2, D 3, E 4, G 5);
 arguments!(A 0, B 1, C 2, D 3, E 4, G 5, H 6);
+arguments!(A 0, B 1, C 2, D 3, E 4, G 5, H 6, I 7);

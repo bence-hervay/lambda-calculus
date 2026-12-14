@@ -18,7 +18,9 @@
 //! positions that keeps `k` tokens, filled by a prompt of `k + 2` tokens,
 //! so that one roll feeds `k` again, what a roll costs beside the steps it
 //! makes. A step that reads the log pays for its length, as the log is
-//! added to at its end.
+//! added to at its end. The loop that shows its tokens is held to the
+//! first with a show that keeps what is shown, which costs next to
+//! nothing: what showing costs the loop a token beside the show itself.
 
 use lambda_reduce::MachineOptions;
 use lambda_term::TermId;
@@ -132,15 +134,18 @@ const LOGGING: [&str; 3] = ["force_nothing", "λlog token. pair token token", "�
 
 /// `generate_window` with the step that logs its token, for `count`
 /// tokens or until 0 is chosen, in a window of `width` that keeps `keep`,
-/// after `prompt` tokens 0.
+/// after `prompt` tokens 0; or another loop of the window, the parts
+/// written in `shows` after the choice.
 fn window_run(
     library: &mut Library,
     window: TermId,
+    shows: &[&str],
     count: u64,
     (width, keep): (u64, u64),
     prompt: u64,
 ) -> TermId {
-    let before = LOGGING.map(|source| parsed(library, source));
+    let mut before: Vec<TermId> = LOGGING.map(|source| parsed(library, source)).into();
+    before.extend(shows.iter().map(|source| parsed(library, source)));
     let count = numeral(library, count);
     let end = parsed(library, "none");
     let [width, keep] = [width, keep].map(|value| numeral(library, value));
@@ -152,10 +157,15 @@ fn window_run(
     library.store_mut().app_many(window, arguments)
 }
 
+/// The show of the laws, which keeps what is shown as it is, and what is
+/// shown at first.
+const SHOWN: [&str; 2] = ["λshown token. shown", "nil"];
+
 /// The laws of the group.
 pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
     let tokens = generations.tokens::<Binary, Binary>().term().term();
     let window = generations.window::<Binary, Binary>().term().term();
+    let shown = generations.window_shown::<Binary, Binary, Binary>().term().term();
     vec![
         // About 46 beta-steps a token from 2 tokens on (50 without closed
         // sharing), a few of them the step's and the choice's, and more at
@@ -219,7 +229,7 @@ pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
         linear(
             "generate_window force_nothing (λl t. pair t t) (λp. p) k none (pair 1000 0) [0]",
             Workload::new(move |library, input| {
-                window_run(library, window, input.size, (1_000, 0), 1)
+                window_run(library, window, &[], input.size, (1_000, 0), 1)
             }),
             77..=144,
         ),
@@ -234,7 +244,8 @@ pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
                    (pair (k + 1) k) [0 × (k + 2)]"
                 .into(),
             workload: Workload::new(move |library, input| {
-                window_run(library, window, 1, (input.size + 1, input.size), input.size + 2)
+                let size = (input.size + 1, input.size);
+                window_run(library, window, &[], 1, size, input.size + 2)
             }),
             patterns: SIZE_ONLY.to_vec(),
             sizes: 16..=48,
@@ -242,5 +253,60 @@ pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
             machine: MachineOptions::DEFAULT,
             shape: Shape::Bounded { degree: 1, leading: 52..=103 },
         },
+        // Showing every token on a sink, with a show that keeps what is
+        // shown and costs 2 beta-steps, costs the loop 7 beta-steps a
+        // token more than generate_window, and a few once: what the loop
+        // does beside the show is to hand it the state and the token and
+        // take the state back, the same at every token whatever the sink
+        // (a test of the group pins that it is the same). 121 to 138 a
+        // token, 131 to 142 without closed sharing.
+        linear(
+            "generate_window_shown force_nothing (λl t. pair t t) (λp. p) (λs t. s) nil k none \
+             (pair 1000 0) [0]",
+            Workload::new(move |library, input| {
+                window_run(library, shown, &SHOWN, input.size, (1_000, 0), 1)
+            }),
+            90..=170,
+        ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use lambda_reduce::MachineOptions;
+
+    use crate::StandardLibrary;
+    use crate::cost::law::{Growth, Unit};
+    use crate::testing::FUEL;
+
+    /// The beta-steps of the law whose name begins with `name`, on
+    /// `machine`, at every size.
+    fn counted(laws: &[Growth], name: &str, machine: MachineOptions) -> Vec<u64> {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let law = laws.iter().find(|law| law.name.starts_with(name)).expect("a law of that name");
+        let law = Growth { machine, ..law.clone() };
+        let series = law.measure(&mut library, FUEL).expect("measured");
+        series[0].counts(Unit::BetaSteps)
+    }
+
+    #[test]
+    fn showing_costs_the_loop_the_same_few_beta_steps_at_every_token() {
+        // The loop that shows its tokens, its show keeping what is shown,
+        // against the loop that does not: whatever the count's bits make
+        // a token cost, showing adds the same to every token, the show's
+        // own two beta-steps among them, and no more than a tenth of what
+        // the cheapest token costs the loop.
+        let StandardLibrary { components, .. } = StandardLibrary::new();
+        let laws = super::laws(&components.control.generate);
+        let unshared = MachineOptions { share_closed_subterms: false, ..MachineOptions::DEFAULT };
+        for machine in [MachineOptions::DEFAULT, unshared] {
+            let shown = counted(&laws, "generate_window_shown", machine);
+            let unshown = counted(&laws, "generate_window force_nothing", machine);
+            let added: Vec<u64> = shown.iter().zip(&unshown).map(|(a, b)| a - b).collect();
+            let a_token: Vec<u64> = added.windows(2).map(|pair| pair[1] - pair[0]).collect();
+            let cheapest = unshown.windows(2).map(|pair| pair[1] - pair[0]).min().expect("sizes");
+            assert!(a_token.iter().all(|&steps| steps == a_token[0]), "{machine:?}: {added:?}");
+            assert!((2..=cheapest / 10).contains(&a_token[0]), "{a_token:?} of {cheapest}");
+        }
+    }
 }
