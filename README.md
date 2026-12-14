@@ -166,7 +166,7 @@ frame stretched to fill the picture.*
 | model | native pass | tokenizer | as terms |
 |---|---|---|---|
 | stories260K (llama2.c) | bit for bit with the reference C | ✅ | every application, with journal and replay |
-| SmolLM2-135M | matches the reference's scores | ✅ as a term | eight tokens of English, every application checked |
+| SmolLM2-135M | matches the reference's scores | ✅ as a term | eight tokens of English, every application checked; 2,000 tokens in a rolling window, the loop and sampling as terms |
 | SmolLM2-360M | float and integer passes choose the same tokens | shared with 135M | a whole token, the embedding native on recorded evidence |
 | SmolLM2-1.7B | float and integer passes choose the same tokens | shared with 135M | a whole token, the embedding native on recorded evidence |
 | BitNet b1.58 2B | binary64 within 2·10⁻¹³ of the reference | ✅ as a term | a whole token, the embedding's lookup native on the Llama's evidence |
