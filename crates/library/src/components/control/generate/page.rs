@@ -13,18 +13,24 @@ use std::rc::Rc;
 
 use super::Sink;
 use crate::components::display::text::{Page, PageState, Terminal, TextLayout};
-use crate::evaluation::{Built, Carried, Component, Evaluator, Journaling, Passed};
+use crate::evaluation::{Built, Carried, Carrying, Component, Evaluator, Journaling, Passed};
 use crate::typed::{Byte, List};
 
 /// `display_text_append terminal page bytes`, the append of [`PageSink`]:
 /// the page with the bytes written after the pending ones, the terminal
 /// held. A journal does not keep the page it gives, as large as the
 /// display, but makes it again from the page before and the bytes. The
-/// page is carried from the append before ([`Carried`]): in a staged
-/// session whose policy [carries](crate::evaluation::Policy::carries) the
-/// append, the root of that append, not the page entered again. No policy
-/// should yet: held as a root, a page keeps a part of every page written
-/// before it, which entered again it does not.
+/// page is carried from the append before ([`Carried`]) as the root of
+/// that append in a staged session, not the page entered again, unless a
+/// policy enters it ([`Policy::carrying`](crate::evaluation::Policy::carrying)).
+///
+/// Measured on the default page of forty cells by twelve, over a
+/// thousand tokens with the session collecting: a page held as a root
+/// takes the same beta-steps as one entered again and about a twentieth
+/// less time an append, the store's work of building and compiling the
+/// page saved; it holds the display in the heap, about as many objects as
+/// the cells written on it make, which stops growing once the page is
+/// full, where a page entered again holds a hundredth of that.
 pub struct PageAppend;
 
 impl Component for PageAppend {
@@ -32,6 +38,7 @@ impl Component for PageAppend {
     type Arguments = (Built<Rc<TextLayout>, Terminal>, Carried<Page>, List<Byte>);
     type Result = Page;
     const JOURNALING: Journaling = Journaling::Shown;
+    const CARRYING: Carrying = Carrying::Root;
 
     /// # Panics
     ///

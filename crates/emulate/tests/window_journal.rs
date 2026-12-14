@@ -33,7 +33,7 @@ use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::encoding::Encoding;
 use lambda_library::evaluation::{
     Application, Built, Carried, Component, ComponentIdentity, Evaluator, Held, HeldName, HeldTerm,
-    Observer, Output, Passed, Passing, Policy, Stage, Staged,
+    Observer, Output, Passed, Passing, Stage, Staged,
 };
 use lambda_library::number::Natural;
 use lambda_library::typed::{Byte, List};
@@ -354,28 +354,6 @@ fn letters() -> Vocabulary {
     Vocabulary::new(entries, Start::KnownBytes, Shortcut::Never).expect("a vocabulary")
 }
 
-/// The stages of a page run, the append's as the run asks, and every page
-/// carried from one append to the next as the root of the append that
-/// returned it.
-struct PagePolicy {
-    append: Stage,
-}
-
-impl Policy for PagePolicy {
-    fn stage(&mut self, component: &ComponentIdentity) -> Stage {
-        match component.name {
-            "model_llama_shown" => Stage::Descend,
-            "generate_window_place" | "generate_window_next" => Stage::Reduce,
-            "display_text_append" => self.append,
-            _ => Stage::Native,
-        }
-    }
-
-    fn carries(&mut self, component: &ComponentIdentity) -> bool {
-        component.name == PageAppend::NAME
-    }
-}
-
 /// A model and the letters it shows on a page of a display, held by
 /// name, and the library their terms come from.
 struct PageSetup {
@@ -426,7 +404,12 @@ impl PageSetup {
         let size = (Natural::from(6_u64), Natural::from(2_u64));
         let prompt: Vec<TokenId> = [1, 5].map(TokenId::new).into();
         let first = self.page(&[]);
-        let policy = PagePolicy { append };
+        let policy = |component: &ComponentIdentity| match component.name {
+            "model_llama_shown" => Stage::Descend,
+            "generate_window_place" | "generate_window_next" => Stage::Reduce,
+            "display_text_append" => append,
+            _ => Stage::Native,
+        };
         let journal = Journal::with_replay(BitLimit::DEFAULT, replay);
         let observer = Appended { journal, bits: Vec::new() };
         let mut staged =

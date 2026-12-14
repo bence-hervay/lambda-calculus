@@ -12,6 +12,7 @@ use lambda_term::option::named_option;
 use lambda_term::{TermId, TermStore, term_digest};
 
 use super::argument::Arguments;
+use super::carried::Carrying;
 use super::component::{Component, ComponentIdentity, Output, Passed};
 use super::entering::{Entering, Passing, Passings};
 use super::evaluator::{Evaluator, native};
@@ -44,26 +45,20 @@ named_option! {
 }
 
 /// Chooses the stage of every application from the component's identity,
-/// and whether a result carried from it is held as a root.
+/// and how a result carried from it is passed on.
 pub trait Policy {
     /// The stage of the next application of `component`.
     fn stage(&mut self, component: &ComponentIdentity) -> Stage;
 
-    /// Whether the next application of `component`, if it is reduced and
-    /// given a cell to carry its result in
-    /// ([`apply_carried`](Evaluator::apply_carried)), holds the root of its
-    /// reduction there, to be passed to the application its result is
-    /// carried to: by default none does, and a carried result is entered
-    /// again like any other value.
-    ///
-    /// A root holds what the machine made of the result, which may reach
-    /// more than its normal form does: a page of the text display, held,
-    /// keeps a part of every page written before it. A component's results
-    /// are carried as roots only once that is measured to cost less, in
-    /// work and in memory, than entering them again.
-    fn carries(&mut self, component: &ComponentIdentity) -> bool {
+    /// How the result of the next application of `component`, if it is
+    /// reduced and given a cell to carry its result in
+    /// ([`apply_carried`](Evaluator::apply_carried)), is passed to the
+    /// application it is carried to: as the root of its reduction, held in
+    /// the cell, or entered again. By default as the component was measured
+    /// to be cheaper (`measured`, its [`CARRYING`](Component::CARRYING)).
+    fn carrying(&mut self, component: &ComponentIdentity, measured: Carrying) -> Carrying {
         let _ = component;
-        false
+        measured
     }
 }
 
@@ -203,7 +198,7 @@ impl std::error::Error for StagedError {}
 /// and a native definition carries to the next
 /// ([`apply_carried`](Evaluator::apply_carried)) is passed as the root of
 /// that application, held until the cell it was given is dropped, if the
-/// policy [carries](Policy::carries) the component's results; any other
+/// component's results are [carried as roots](Policy::carrying); any other
 /// value is entered for its application alone, and let go with it.
 /// Every application records, in [`Application::passings`], which
 /// argument was entered and which was a root held from before.
@@ -584,7 +579,8 @@ impl<P: Policy, O: Observer> Staged<'_, P, O> {
         let known = self.component::<C>()?;
         let component = known.identity;
         let stage = self.policy.stage(&component);
-        let carrying = carrying.filter(|_| self.policy.carries(&component));
+        let carrying =
+            carrying.filter(|_| self.policy.carrying(&component, C::CARRYING) == Carrying::Root);
         let mut application = Application {
             component,
             stage,
@@ -638,7 +634,7 @@ impl<P: Policy, O: Observer> Evaluator for Staged<'_, P, O> {
     /// A reduced application's root is held in `cell` until the cell is
     /// dropped, across the ends of steps, and passed to the application
     /// that takes its result [`Carried`](super::Carried) with the cell, if
-    /// the policy [carries](Policy::carries) the component's results.
+    /// the component's results are [carried as roots](Policy::carrying).
     fn apply_carried<C: Component>(
         &mut self,
         arguments: Passed<'_, C>,

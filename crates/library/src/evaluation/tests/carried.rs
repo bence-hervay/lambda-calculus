@@ -6,13 +6,13 @@
 use lambda_reduce::{CollectionPolicy, CompactionPolicy, Fuel, MachineOptions, SessionOptions};
 
 use super::super::{
-    Application, Carried, CarriedValue, Component, ComponentIdentity, Evaluator, Native, Observer,
-    Output, Passed, Passing, Policy, Stage, Staged, TermCell,
+    Application, Carried, CarriedValue, Carrying, Component, ComponentIdentity, Evaluator, Native,
+    Observer, Output, Passed, Passing, Policy, Stage, Staged, TermCell,
 };
 use super::always;
-use crate::StandardLibrary;
 use crate::number::Integer;
 use crate::typed::Signed;
+use crate::{Library, StandardLibrary};
 
 /// `integer_add sum x`, the sum carried from the application before.
 struct Accumulate;
@@ -27,6 +27,20 @@ impl Component for Accumulate {
     }
 }
 
+/// [`Accumulate`] measured to carry its sums as roots.
+struct RootAccumulate;
+
+impl Component for RootAccumulate {
+    const NAME: &'static str = "integer_add";
+    type Arguments = (Carried<Signed>, Signed);
+    type Result = Signed;
+    const CARRYING: Carrying = Carrying::Root;
+
+    fn native<E: Evaluator>(_: &mut E, (sum, x): Passed<'_, Self>) -> Result<Integer, E::Error> {
+        Ok(sum.value() + x)
+    }
+}
+
 /// Every application at the stage, and every result carried as a root.
 struct CarriedAt(Stage);
 
@@ -35,16 +49,16 @@ impl Policy for CarriedAt {
         self.0
     }
 
-    fn carries(&mut self, _: &ComponentIdentity) -> bool {
-        true
+    fn carrying(&mut self, _: &ComponentIdentity, _: Carrying) -> Carrying {
+        Carrying::Root
     }
 }
 
 /// How each application passed its carried sum, in order.
 #[derive(Default)]
-struct Carrying(Vec<Option<Passing>>);
+struct Passes(Vec<Option<Passing>>);
 
-impl Observer for Carrying {
+impl Observer for Passes {
     fn entered<C: Component>(&mut self, _: &Application, _: &Passed<'_, C>) {}
 
     fn finished<C: Component>(&mut self, application: &Application, _: &Output<C>) {
@@ -83,7 +97,7 @@ fn a_carried_sum_is_passed_as_the_root_of_the_addition_that_returned_it() {
         let mut staged = Staged::with_observer(
             &mut library,
             CarriedAt(stage),
-            Carrying::default(),
+            Passes::default(),
             Fuel::steps(1_000_000),
         );
         let (sum, cell) = accumulate(&mut staged, Integer::from(5), TermCell::new(), &[3, -9, 4]);
@@ -104,7 +118,7 @@ fn a_cell_given_again_lets_go_of_the_root_it_held_and_a_dropped_one_before_the_n
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let fuel = Fuel::steps(1_000_000);
     let mut staged =
-        Staged::with_observer(&mut library, CarriedAt(Stage::Reduce), Carrying::default(), fuel);
+        Staged::with_observer(&mut library, CarriedAt(Stage::Reduce), Passes::default(), fuel);
     let (zero, one, cell) = (Integer::from(0), Integer::from(1), TermCell::new());
     let empty = TermCell::new();
     for _ in 0..3 {
@@ -130,17 +144,13 @@ fn a_sum_no_session_reduced_is_entered_for_its_addition() {
     for producer in [Stage::Native, Stage::Descend] {
         let (sum, after) = {
             let mut staged =
-                Staged::with_observer(&mut library, always(producer), Carrying::default(), fuel);
+                Staged::with_observer(&mut library, always(producer), Passes::default(), fuel);
             let (sum, after) = accumulate(&mut staged, sum.clone(), TermCell::new(), &[1]);
             assert_eq!(staged.roots_carried(), 0, "{producer:?}");
             (sum, after)
         };
-        let mut reducing = Staged::with_observer(
-            &mut library,
-            CarriedAt(Stage::Reduce),
-            Carrying::default(),
-            fuel,
-        );
+        let mut reducing =
+            Staged::with_observer(&mut library, CarriedAt(Stage::Reduce), Passes::default(), fuel);
         let (sum, _) = accumulate(&mut reducing, sum, after, &[-4]);
         assert_eq!(sum, Integer::from(7), "{producer:?}");
         assert_eq!(reducing.into_observer().0, [Some(Passing::Entered)], "{producer:?}");
@@ -148,13 +158,14 @@ fn a_sum_no_session_reduced_is_entered_for_its_addition() {
 }
 
 #[test]
-fn a_policy_that_carries_no_component_has_every_carried_sum_entered() {
-    // The default: a policy chooses the stage alone, and every sum is
-    // entered for its addition, the root of the one before let go of.
+fn a_component_not_measured_to_carry_has_every_carried_sum_entered() {
+    // The default: a policy chooses the stage alone, the addition carries
+    // its sums as it was measured to, entered, and the root of the one
+    // before is let go of.
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let fuel = Fuel::steps(1_000_000);
     let mut staged =
-        Staged::with_observer(&mut library, always(Stage::Reduce), Carrying::default(), fuel);
+        Staged::with_observer(&mut library, always(Stage::Reduce), Passes::default(), fuel);
     let (sum, _cell) = accumulate(&mut staged, Integer::from(5), TermCell::new(), &[3, -9, 4]);
     assert_eq!((sum, staged.roots_carried()), (Integer::from(3), 0));
     assert_eq!(staged.into_observer().0, [Some(Passing::Entered); 3]);
@@ -179,7 +190,7 @@ fn a_carried_sum_keeps_as_much_after_hundreds_of_additions_as_after_dozens() {
             let mut staged = Staged::with_observer(
                 &mut library,
                 CarriedAt(Stage::Reduce),
-                Carrying::default(),
+                Passes::default(),
                 Fuel::steps(100_000_000),
             )
             .in_session(options);
@@ -207,4 +218,41 @@ fn a_carried_sum_keeps_as_much_after_hundreds_of_additions_as_after_dozens() {
     assert_eq!(carried_dozens, carried_hundreds);
     assert_eq!(entered_dozens, entered_hundreds);
     assert!(carried_hundreds <= entered_hundreds + 8, "{peaks:?}");
+}
+
+#[test]
+fn a_component_measured_to_carry_is_carried_unless_the_policy_enters_it() {
+    // A policy that chooses the stage alone carries as the component was
+    // measured to; one that says otherwise has every sum entered.
+    struct Entering;
+
+    impl Policy for Entering {
+        fn stage(&mut self, _: &ComponentIdentity) -> Stage {
+            Stage::Reduce
+        }
+
+        fn carrying(&mut self, _: &ComponentIdentity, _: Carrying) -> Carrying {
+            Carrying::Entered
+        }
+    }
+
+    fn passings(library: &mut Library, policy: impl Policy) -> Vec<Option<Passing>> {
+        let fuel = Fuel::steps(1_000_000);
+        let mut staged = Staged::with_observer(library, policy, Passes::default(), fuel);
+        let (mut sum, mut cell, one) = (Integer::from(0), TermCell::new(), Integer::from(1));
+        for _ in 0..3 {
+            let next = TermCell::new();
+            let carried = CarriedValue::new(&sum, &cell);
+            sum = staged.apply_carried::<RootAccumulate>((carried, &one), &next).expect("a sum");
+            cell = next;
+            staged.finish_step();
+        }
+        assert_eq!(sum, Integer::from(3));
+        staged.into_observer().0
+    }
+
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let (entered, returned) = (Some(Passing::Entered), Some(Passing::Returned));
+    assert_eq!(passings(&mut library, always(Stage::Reduce)), [entered, returned, returned]);
+    assert_eq!(passings(&mut library, Entering), [entered; 3]);
 }

@@ -7,6 +7,19 @@ use std::ops::Deref;
 
 use super::shared::TermCell;
 
+/// How a result carried to the next application
+/// ([`apply_carried`](super::Evaluator::apply_carried)) is passed there.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Carrying {
+    /// Entered again from its value, as any other argument is.
+    #[default]
+    Entered,
+    /// As the root of the reduction that returned it, held until the cell
+    /// it was carried in is dropped: what the machine made of it, which
+    /// the next application finds forced.
+    Root,
+}
+
 /// A value passed with the [`TermCell`] the application that returned it
 /// was given: what a [`Carried`](super::Carried) argument receives. It
 /// reads as the value.

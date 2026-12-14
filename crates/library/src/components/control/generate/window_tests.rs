@@ -22,8 +22,9 @@ use crate::components::text::token::{self, Entry, Rank, Shortcut, Start, TokenId
 use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::encoding::Encoding;
 use crate::evaluation::{
-    Application, Built, Carried, CarriedValue, Component, ComponentIdentity, Constant, Evaluator,
-    Held, HeldName, HeldTerm, Log, Observer, Output, Passed, Policy, Stage, Staged, TermCell,
+    Application, Built, Carried, CarriedValue, Carrying, Component, ComponentIdentity, Constant,
+    Evaluator, Held, HeldName, HeldTerm, Log, Observer, Output, Passed, Policy, Stage, Staged,
+    TermCell,
 };
 use crate::number::Natural;
 use crate::typed::number::Binary;
@@ -706,7 +707,8 @@ fn a_loop_shows_its_text_on_a_page_that_scrolls_as_the_terms_do() {
 }
 
 /// Every application reduced, and a page carried from one append to the
-/// next as the root of the append that returned it, if `carries` says so.
+/// next as the root of the append that returned it, if `carries` says so,
+/// and entered again if not.
 struct Appending {
     carries: bool,
 }
@@ -716,8 +718,8 @@ impl Policy for Appending {
         Stage::Reduce
     }
 
-    fn carries(&mut self, component: &ComponentIdentity) -> bool {
-        self.carries && component.name == PageAppend::NAME
+    fn carrying(&mut self, _: &ComponentIdentity, _: Carrying) -> Carrying {
+        if self.carries { Carrying::Root } else { Carrying::Entered }
     }
 }
 
@@ -769,8 +771,6 @@ fn a_page_entered_again_at_every_append_keeps_as_much_after_many_as_after_few() 
 }
 
 #[test]
-#[ignore = "a display of more than two rows reaches, on the machine, a part of every display it \
-            was written from: display_text_run as one term grows too"]
 fn a_page_carried_from_append_to_append_keeps_as_much_after_many_as_after_few() {
     // Four pages' letters and sixteen, the first filled and scrolled.
     let (few, many) = (peak_survivors_of_appends(96, true), peak_survivors_of_appends(384, true));

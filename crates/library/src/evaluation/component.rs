@@ -6,6 +6,7 @@ use std::fmt;
 use lambda_term::{TermDigest, term_digest};
 
 use super::argument::Arguments;
+use super::carried::Carrying;
 use super::evaluator::Evaluator;
 use crate::encoding::Encoding;
 use crate::library::Library;
@@ -30,6 +31,16 @@ pub trait Component: 'static {
 
     /// How a journal of a run holds what it gives.
     const JOURNALING: Journaling = Journaling::Kept;
+
+    /// How what it gives is passed to the application it is carried to
+    /// ([`Carried`](super::Carried)), unless a policy chooses otherwise
+    /// ([`Policy::carrying`](super::Policy::carrying)). A root holds what
+    /// the machine made of the result, which may reach more than its
+    /// normal form; so a component's results are carried as roots only
+    /// once that is measured against entering them again, over a long run
+    /// with the session collecting: no more work, less time, and what it
+    /// holds bounded however long the run.
+    const CARRYING: Carrying = Carrying::Entered;
 
     /// What the component computes, its children applied through
     /// `evaluator`.
