@@ -165,6 +165,7 @@ impl Sink for Bytes {
     type Held = List<Byte>;
     type State = List<Byte>;
     type Append = Separated;
+    const FORCE: &'static str = "window_bytes_force";
 }
 
 /// What the sink shows before every piece.
@@ -178,6 +179,7 @@ const SEPARATED: &str = "λseparator text bytes. append text (append separator b
 pub(crate) fn separated(library: &mut Library, separator: &[u8]) -> HeldTerm<Vec<u8>, List<Byte>> {
     if library.lookup(Separated::NAME).is_none() {
         library.define(Separated::NAME, SEPARATED).expect("a new name");
+        library.define(Bytes::FORCE, "force_list force_binary").expect("a new name");
     }
     let store = library.store_mut();
     let separator = separator.to_vec();
@@ -215,6 +217,7 @@ fn library() -> Library {
             "λc t. generate_window_drawn force_binary (window_step c) (window_draw t)",
         ),
         (Separated::NAME, SEPARATED),
+        (Bytes::FORCE, "force_list force_binary"),
         ("window_shown", "λc. generate_window_shown force_binary (window_step c) window_choose"),
         (
             "window_drawn_shown",

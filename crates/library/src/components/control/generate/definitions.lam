@@ -116,23 +116,40 @@ generate_window_drawn = λforce step draw seed.
 generate_window = λforce step choose. generate_window_drawn force step
     (λscores generator. pair (choose scores) generator) binary_zero
 
--- A loop that shows its text: every token it puts out is shown by `show`
--- on what is shown so far, after it is found not to be the end and
--- before the next round, and the loop gives `pair tokens shown`, the
--- tokens and what is shown at the end.
-_generate_window_shows = λshow shown chosen rest.
-    rest (show shown chosen) (λtokens last. pair (cons chosen tokens) last)
+-- A loop that shows its text holds `pair tokens shown`, the tokens put
+-- out so far, the latest first, and what is shown: every token it puts
+-- out, once it is found not to be the end, is shown by `show` on what is
+-- shown so far, and what is shown then is forced by `strict`, and the
+-- token's cell made, before the next round. So the loop holds what it
+-- shows as a value and never a chain of shows still to be made, and
+-- nothing it holds keeps what was shown before. It gives `pair tokens
+-- shown`, the tokens in the order they came and what is shown at the end.
+_generate_window_shows = λshow strict state chosen rest. state (λtokens shown.
+    (λtokens shown. strict shown (tokens rest (λfirst after. rest) (pair tokens shown)))
+    (cons chosen tokens) (show shown chosen))
+_generate_window_shown = λstate. state (λtokens shown. pair (reverse tokens) shown)
 
 -- The tokens `generate_window_drawn` puts out from `from`, `pair seed
--- shown`, each shown by `show` on what is shown, `shown` at first, and
--- what is shown after the last: `pair tokens shown`.
-generate_window_drawn_shown = λforce step draw show from. from (λseed shown.
-    _generate_window_loop force step draw (_generate_window_shows show) (pair nil) seed shown)
+-- shown`, each shown by the show of `showing`, `pair show strict`, on
+-- what is shown, `shown` at first, and forced by its force: `pair tokens
+-- shown`, with what is shown after the last.
+generate_window_drawn_shown = λforce step draw showing from. showing (λshow strict.
+    from (λseed shown. _generate_window_loop force step draw
+        (_generate_window_shows show strict) _generate_window_shown seed (pair nil shown)))
 
 -- The same with the token `choose` picks from the scores.
-generate_window_shown = λforce step choose show shown. generate_window_drawn_shown force step
-    (λscores generator. pair (choose scores) generator) show (pair binary_zero shown)
+generate_window_shown = λforce step choose showing shown. generate_window_drawn_shown force step
+    (λscores generator. pair (choose scores) generator) showing (pair binary_zero shown)
 
 -- What shows a token: its bytes, as `decode` gives the bytes of a list of
 -- tokens, appended by `append` to what is shown.
 generate_show = λdecode append shown token. append shown (decode (cons token nil))
+
+-- The force of a page of a display's text, λs. s DISPLAY LINE LEFT ROW
+-- BELOW PENDING: the cells left in the row, the rows below and the bytes
+-- pending. The display is a function of the root of its tries, which a
+-- machine that evaluates by need holds as a closure and does not evaluate
+-- under its binder, so no force reaches it: between tokens a page holds
+-- its display as the stamps made on it since it was blank.
+generate_page_force = λpage next. page (λdisplay line left row below pending.
+    force_list force_nothing left (force_list force_nothing below (force_list force_binary pending next)))

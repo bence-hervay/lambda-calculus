@@ -58,6 +58,10 @@ pub enum Journaling {
     /// that making one again goes back through a bounded number of
     /// applications.
     Replayed,
+    /// Replayed, and what the run shows: a page of the text it writes,
+    /// which a journal lists so that the page at any point of the run is
+    /// found, the result of the last of them before it.
+    Shown,
 }
 
 /// What the native definition of `C` receives.

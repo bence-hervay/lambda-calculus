@@ -70,22 +70,29 @@
 //!
 //! # Showing the text
 //!
-//! `generate_window_shown force step choose show shown count end size
-//! prompt` is the loop that shows its text as it goes: every token it puts
-//! out, once it is found not to be the end, is shown by `show` on what is
-//! shown so far, `shown` at first, and the loop gives `pair tokens shown`,
-//! the tokens and what is shown after the last. `generate_window_drawn_shown
-//! force step draw show (pair seed shown) …` is the same with a draw. What
-//! is shown is a sink's state: a list of bytes, or a page of a display.
+//! `generate_window_shown force step choose (pair show strict) shown count
+//! end size prompt` is the loop that shows its text as it goes: every
+//! token it puts out, once it is found not to be the end, is shown by
+//! `show` on what is shown so far, `shown` at first, and what is shown then
+//! is forced by `strict` before the next round, so that on a machine that
+//! evaluates by need the loop holds it as a value and not as a chain of
+//! shows still to be made (a test of the laws measures it). The loop gives
+//! `pair tokens shown`, the tokens and what is shown after the last.
+//! `generate_window_drawn_shown force step draw (pair show strict) (pair
+//! seed shown) …` is the same with a draw. What is shown is a sink's
+//! state: a list of bytes, or a page of a display. In the loop's term it
+//! has one place: the third argument of every round, `s s count generator
+//! state log place token`, is `pair tokens shown`, and `shown` is the
+//! value `strict` is applied to after every token.
 //! The prompt is the caller's to show, on the state it begins with, so
 //! that the whole text appears. `generate_show decode append` is the show
 //! of a sink: the token's bytes, `decode (cons token nil)`, appended by
 //! `append : S → List Byte → S`.
 //!
-//! A [`Sink`] names the append as a component and what it holds, such as
-//! a display's terminal; a [`HeldShow`] holds a vocabulary and a sink and
-//! builds the show once, which the loops take as the argument
-//! [`Showing`]. [`GenerateWindowShown`] and [`GenerateWindowDrawnShown`]
+//! A [`Sink`] names the append as a component, what it holds, such as a
+//! display's terminal, and the force of its state; a [`HeldShow`] holds a
+//! vocabulary and a sink and builds the show and its force once, which the
+//! loops take as the argument [`Showing`]. [`GenerateWindowShown`] and [`GenerateWindowDrawnShown`]
 //! are the loops in a staged run: their native definitions apply the
 //! decoding and the append through the evaluator, so that a journal
 //! records every append as an application it can rebuild. A
@@ -115,15 +122,16 @@ use std::rc::Rc;
 
 use crate::component_group;
 use crate::components::Naming;
+use crate::components::display::text::{Page, PageState};
 use crate::components::text::token::TokenId;
 use crate::evaluation::{HeldName, Kept};
 use crate::number::Natural;
 use crate::reference::ReferenceOverflow;
-use crate::reference::native::curried;
+use crate::reference::native::{binary, curried};
 use crate::typed::number::Binary;
 use crate::typed::{
-    Byte, Force, Function, Function2, Function3, Function4, Function5, List, NativeFunction,
-    Optional, Pair, TermType, Token,
+    Byte, Church, Force, Function, Function2, Function3, Function4, Function5, List,
+    NativeFunction, Optional, Pair, TermType, Token,
 };
 
 /// The window of a loop: how many positions are free, and the tokens fed
@@ -420,7 +428,7 @@ pub(crate) fn drawn_shown_window<L: TermType, P: TermType, S: TermType>(
     (): (),
     step: NativeStep<L, P>,
     draw: NativeDraw<P>,
-    show: NativeShow<S>,
+    (show, ()): (NativeShow<S>, ()),
     from: (Natural, S::Value),
 ) -> <ShownRest<S> as TermType>::Value {
     shown_rest::<L, P, S>(step, draw, show, from)
@@ -443,7 +451,7 @@ pub(crate) fn shown_window<L: TermType, P: TermType, S: TermType>(
     (): (),
     step: NativeStep<L, P>,
     choose: NativeFunction<P, Token>,
-    show: NativeShow<S>,
+    (show, ()): (NativeShow<S>, ()),
     shown: S::Value,
 ) -> <ShownRest<S> as TermType>::Value {
     shown_rest::<L, P, S>(step, chosen_draw::<P>(choose), show, (Natural::zero(), shown))
@@ -590,7 +598,7 @@ component_group! {
             Function2<List<L>, Token, Pair<L, P>>,
             Function3<
                 Function2<P, Binary, Pair<Token, Binary>>,
-                Function2<S, Token, S>,
+                ShowType<S>,
                 Pair<Binary, S>,
                 ShownRest<S>,
             >,
@@ -604,7 +612,7 @@ component_group! {
         : Function2<
             Force<L>,
             Function2<List<L>, Token, Pair<L, P>>,
-            Function3<Function<P, Token>, Function2<S, Token, S>, S, ShownRest<S>>,
+            Function3<Function<P, Token>, ShowType<S>, S, ShownRest<S>>,
         >
         => curried(shown_window::<L, P, S>),
         checked with checks::shows;
@@ -616,4 +624,11 @@ component_group! {
         : Function4<Function<List<Token>, List<Byte>>, Function2<S, List<Byte>, S>, S, Token, S>
         => curried(shown_token::<S>),
         checked with checks::token_shows;
+
+    /// `generate_page_force page next`: the force of a page of a display's
+    /// text, as far as a force reaches it: its cursor and the bytes it has
+    /// pending, and not its display. It is `next` once it is done.
+    page_force = "generate_page_force": Function2<Page, Church, Church>
+        => binary(|_: PageState, next: u64| next),
+        checked with checks::pages;
 }

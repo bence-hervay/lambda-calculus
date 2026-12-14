@@ -13,7 +13,8 @@ use crate::evaluation::{
     Argument, ArgumentVisitor, Built, Component, Entered, Entering, Held, HeldName, HeldTerm,
 };
 use crate::library::Library;
-use crate::typed::{Byte, Function2, List, TermType, Token, Typed};
+use crate::typed::control::Force;
+use crate::typed::{Byte, Function2, List, Pair, TermType, Token, Typed};
 
 /// What a loop shows its text on: a state, the text shown so far, and the
 /// append that shows more bytes on it, with what the append holds for the
@@ -34,16 +35,22 @@ pub trait Sink: 'static {
             Arguments = (Built<Self::Value, Self::Held>, Self::State, List<Byte>),
             Result = Self::State,
         >;
+
+    /// The name of the force of the state in the library, which a loop
+    /// applies to what is shown after every token, so that it holds the
+    /// state as a value and not a chain of appends still to be made.
+    const FORCE: &'static str;
 }
 
-/// The type of a show: what is shown, and a token, to what is shown after
-/// it.
-pub type ShowType<S> = Function2<S, Token, S>;
+/// The type of a show: a function from what is shown and a token to what
+/// is shown after it, and the force of what is shown.
+pub type ShowType<S> = Pair<Function2<S, Token, S>, Force<S>>;
 
 /// How a loop shows its tokens on the sink `K`: every token decoded by a
-/// vocabulary and appended to the state, the term of
-/// `generate_show (token_decode vocabulary) (append held)` built once in
-/// a library's store and held for the run under a name of its own.
+/// vocabulary and appended to the state, which is then forced, the term
+/// of `pair (generate_show (token_decode vocabulary) (append held))
+/// force` built once in a library's store and held for the run under a
+/// name of its own.
 pub struct HeldShow<K: Sink> {
     vocabulary: HeldVocabulary,
     held: HeldTerm<K::Value, K::Held>,
@@ -57,8 +64,9 @@ impl<K: Sink> HeldShow<K> {
     ///
     /// # Panics
     ///
-    /// Panics if the library lacks `generate_show`, `token_decode` or the
-    /// sink's append, or if a term was built in another store.
+    /// Panics if the library lacks `generate_show`, `token_decode`, the
+    /// sink's append or its force, or if a term was built in another
+    /// store.
     pub fn new(
         name: HeldName,
         vocabulary: HeldVocabulary,
@@ -71,10 +79,13 @@ impl<K: Sink> HeldShow<K> {
         let show = definition(library, "generate_show");
         let decode = definition(library, "token_decode");
         let append = definition(library, K::Append::NAME);
+        let force = definition(library, K::FORCE);
+        let pair = definition(library, "pair");
         let store = library.store_mut();
         let decode = store.app(decode, vocabulary.term(store).term());
         let append = store.app(append, held.term(store).term());
-        let term = store.app_many(show, [decode, append]);
+        let show = store.app_many(show, [decode, append]);
+        let term = store.app_many(pair, [show, force]);
         let show = HeldTerm::new(Held::new(name, ()), Typed::assume(term), store);
         Self { vocabulary, held, show }
     }

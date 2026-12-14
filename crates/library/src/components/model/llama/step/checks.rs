@@ -12,6 +12,7 @@ use super::super::{
 };
 use super::{EntryValue, LlamaEntry, LlamaModel, natively};
 use crate::TokenId;
+use crate::components::control::generate::ShowType;
 use crate::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use crate::components::model::draws::Draws;
 use crate::cost::DEFAULT_NODE_LIMIT;
@@ -22,7 +23,7 @@ use crate::number::Natural;
 use crate::reference::native::binary;
 use crate::reference::{Specified, Supply};
 use crate::typed::number::Binary;
-use crate::typed::{Byte, Function2, List, Optional, Pair, Token, Typed};
+use crate::typed::{Byte, List, Optional, Pair, Token, Typed};
 
 /// One block of width two, one head, a vocabulary of twelve tokens, the
 /// largest a sample names, and a context of sixteen positions, more than
@@ -179,17 +180,18 @@ pub(in super::super) fn draws(library: &mut Library) -> Supply<Drawn> {
 }
 
 /// A show of tokens on bytes.
-type Show = Specified<Function2<List<Byte>, Token, List<Byte>>>;
+type Show = Specified<ShowType<List<Byte>>>;
 
 /// The show that appends a token as its byte, which every token of the
 /// small models is.
 fn show(library: &mut Library) -> Show {
-    let term = library.parse("λshown token. append shown (cons token nil)").expect("a show");
+    let source = "pair (λshown token. append shown (cons token nil)) (force_list force_binary)";
+    let term = library.parse(source).expect("a show");
     let meaning = binary(|shown: Vec<u8>, token: TokenId| {
         let byte = u8::try_from(token.get()).ok()?;
         Some([shown, vec![byte]].concat())
     });
-    Specified::new(Typed::assume(term), meaning)
+    Specified::new(Typed::assume(term), (meaning, ()))
 }
 
 /// What the shown loops show on at first: a prompt's bytes.

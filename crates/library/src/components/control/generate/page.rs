@@ -2,6 +2,14 @@
 //! bytes are written on the page with `display_text_append terminal page
 //! bytes`, after the pending bytes of a character that a token began and
 //! the next one finishes, so that the loop shows its text as a display.
+//!
+//! The append is [`Journaling::Shown`]: a journal replays the page and
+//! lists the appends, so that the page at any point of a run is found. Its
+//! force, `generate_page_force`, reaches the page's cursor and its pending
+//! bytes but not its display, which is a function of the root of its tries
+//! that a machine evaluating by need never evaluates under its binder:
+//! between tokens the loop holds the stamps made on it, until a display
+//! that is a value once it is written takes its place.
 
 use std::rc::Rc;
 
@@ -20,7 +28,7 @@ impl Component for PageAppend {
     const NAME: &'static str = "display_text_append";
     type Arguments = (Built<Rc<TextLayout>, Terminal>, Page, List<Byte>);
     type Result = Page;
-    const JOURNALING: Journaling = Journaling::Replayed;
+    const JOURNALING: Journaling = Journaling::Shown;
 
     /// # Panics
     ///
@@ -42,4 +50,5 @@ impl Sink for PageSink {
     type Held = Terminal;
     type State = Page;
     type Append = PageAppend;
+    const FORCE: &'static str = "generate_page_force";
 }

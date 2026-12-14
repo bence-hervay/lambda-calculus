@@ -72,14 +72,16 @@ impl fmt::Display for ProgramError {
 impl std::error::Error for ProgramError {}
 
 /// The program, applied to what it shows its text on and to its options:
-/// `append`, which shows bytes on what is shown, `empty`, what is shown
-/// at first, and `finish`, which makes the normal form from the space,
+/// `append`, which shows bytes on what is shown, `strict`, the force of
+/// what is shown, `empty`, what is shown at first, and `finish`, which
+/// makes the normal form from the space,
 /// the input and what is shown at the end. Its input is the prompt; an
 /// empty one is the token a text begins with alone. What is shown is the
 /// prompt as it was read, and then every token the model puts out.
-const PROGRAM: &str = "λmodel vocabulary append empty finish count end size begin space input.
+const PROGRAM: &str =
+    "λmodel vocabulary append strict empty finish count end size begin space input.
   (λbytes. finish space bytes
-      (model_llama_shown model (generate_show (token_decode vocabulary) append)
+      (model_llama_shown model (pair (generate_show (token_decode vocabulary) append) strict)
         (append empty bytes) count end size
         (cons begin (bytes nil (λfirst rest. token_encode vocabulary (cons space bytes))))
         (λtokens shown. shown)))
@@ -98,7 +100,8 @@ const WRITTEN: &str = "λspace bytes text. blc_from_bytes
 ///
 /// ```text
 /// λinput. (λbytes. blc_from_bytes (second
-///     (model_llama_shown model (generate_show (token_decode vocabulary) append)
+///     (model_llama_shown model
+///         (pair (generate_show (token_decode vocabulary) append) force_nothing)
 ///         (append nil bytes) count end (pair width keep)
 ///         (cons begin (token_encode vocabulary (cons ' ' bytes))))))
 ///   (blc_to_bytes input)
@@ -106,7 +109,9 @@ const WRITTEN: &str = "λspace bytes text. blc_from_bytes
 ///
 /// The loop shows its text on a list of bytes: the prompt first, as it was
 /// read, and then every token it puts out, and the program writes what is
-/// shown at the end. The prompt follows the token a text begins with and
+/// shown at the end. The bytes are not forced as they are shown: nothing
+/// reads them before the end, and an append copies the text it is
+/// applied to, so that forcing them would only walk them again. The prompt follows the token a text begins with and
 /// a space, and an empty prompt is that token alone, whose continuation
 /// loses a leading space. The model chooses the token of the first
 /// greatest score, in a window that rolls as `generate_window` does,
@@ -130,6 +135,7 @@ pub fn program(
 ) -> Result<Typed<Function<BlcStream, BlcStream>>, ProgramError> {
     let sink = Sink {
         append: library.parse("append").expect("the library has `append`"),
+        strict: library.parse("force_nothing").expect("the library has `force_nothing`"),
         empty: <List<Byte>>::encode(&Vec::new(), library.store_mut()).term(),
         finish: library.parse(WRITTEN).expect("the finish names definitions only"),
     };
@@ -137,10 +143,11 @@ pub fn program(
 }
 
 /// The program [`program`] makes, showing its text on the sink `K`: what
-/// `held` holds for its append, and `empty`, what is shown at first. Its
-/// normal form is what is shown at the end, the prompt as it was read and
-/// then every token the model put out: a display's page for a display's
-/// text writer, a term to draw rather than bytes to write.
+/// `held` holds for its append, and `empty`, what is shown at first,
+/// which the sink's force forces after every token. Its normal form is
+/// what is shown at the end, the prompt as it was read and then every
+/// token the model put out: a display's page for a display's text writer,
+/// a term to draw rather than bytes to write.
 ///
 /// # Errors
 ///
@@ -148,8 +155,8 @@ pub fn program(
 ///
 /// # Panics
 ///
-/// Panics if the library lacks the sink's append, or if `held` was built
-/// in another store.
+/// Panics if the library lacks the sink's append or its force, or if
+/// `held` was built in another store.
 pub fn shown_program<K: generate::Sink>(
     library: &mut Library,
     model: &HeldModel,
@@ -160,10 +167,13 @@ pub fn shown_program<K: generate::Sink>(
 ) -> Result<Typed<Function<BlcStream, K::State>>, ProgramError> {
     let name = <K::Append as Component>::NAME;
     let append = library.lookup(name).unwrap_or_else(|| panic!("the library has no `{name}`"));
+    let strict =
+        library.lookup(K::FORCE).unwrap_or_else(|| panic!("the library has no `{}`", K::FORCE));
     let store = library.store_mut();
     let append = store.app(append, held.term(store).term());
     let sink = Sink {
         append,
+        strict,
         empty: K::State::encode(empty, store).term(),
         finish: library.parse("λspace bytes shown. shown").expect("a closed term"),
     };
@@ -173,6 +183,7 @@ pub fn shown_program<K: generate::Sink>(
 /// What a program shows its text on, as terms.
 struct Sink {
     append: TermId,
+    strict: TermId,
     empty: TermId,
     finish: TermId,
 }
@@ -201,6 +212,7 @@ fn framed(
         model.term(store).term(),
         vocabulary.term(store).term(),
         sink.append,
+        sink.strict,
         sink.empty,
         sink.finish,
         Binary::encode(&Natural::from(count), store).term(),

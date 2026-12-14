@@ -245,6 +245,7 @@ impl Sink for Bytes {
     type Held = List<Byte>;
     type State = List<Byte>;
     type Append = Separated;
+    const FORCE: &'static str = "journal_bytes_force";
 }
 
 #[test]
@@ -253,6 +254,7 @@ fn a_shown_run_journals_every_append_and_rebuilds_one_after_a_roll() {
     library
         .define(Separated::NAME, "λseparator text bytes. append text (append separator bytes)")
         .expect("a new name");
+    library.define(Bytes::FORCE, "force_list force_binary").expect("a new name");
     let weights = Rc::new(model());
     let store = library.store_mut();
     let model = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), store);
@@ -421,6 +423,14 @@ fn a_page_is_replayed_so_that_a_token_adds_as_much_to_the_journal_whatever_the_p
         held.built(show.show(), |(): &(), store: &mut TermStore| {
             Ok::<_, Infallible>(show.term_in(&library, store))
         });
+        // The journal lists the appends as what the run shows, and the
+        // page at any application is the last append's before it.
+        assert_eq!(journal.shown(), appends);
+        for index in 0..journal.len() {
+            let entry = EntryIndex::new(index);
+            let before = appends.iter().copied().rfind(|&append| append <= entry);
+            assert_eq!(journal.shown_at(entry), before, "entry {index}");
+        }
         let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
         let mut kept = Vec::new();
         for (index, &entry) in appends.iter().enumerate() {

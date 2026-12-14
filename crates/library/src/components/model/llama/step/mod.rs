@@ -420,7 +420,7 @@ type NativeDraw = NativeFunction<List<Signed>, Function<Binary, Pair<Token, Bina
 /// prompt`.
 pub(super) fn shown<S: TermType>(
     weights: Rc<ModelWeights>,
-    show: NativeFunction<S, Function<Token, S>>,
+    show: (NativeFunction<S, Function<Token, S>>, ()),
     shown: S::Value,
     count: Natural,
     end: Option<TokenId>,
@@ -439,7 +439,7 @@ pub(super) fn shown<S: TermType>(
 pub(super) fn drawn_shown<S: TermType>(
     weights: Rc<ModelWeights>,
     table: SamplingValue,
-    show: NativeFunction<S, Function<Token, S>>,
+    show: (NativeFunction<S, Function<Token, S>>, ()),
     from: (Natural, S::Value),
 ) -> <ShownRest<S> as TermType>::Value {
     let step = native_step(weights);

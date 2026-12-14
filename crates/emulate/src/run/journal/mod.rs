@@ -33,8 +33,8 @@
 //! Its result is a value too, and the costs of its reduction: what it
 //! cost the run, if the run reduced it, and what it costs alone, once it
 //! has been rebuilt from the journal and reduced on a machine of its own.
-//! The result of a component [`Journaling::Replayed`] is known by its
-//! digest alone, and a later application passed it names this entry as
+//! The result of a component [`Journaling::Replayed`] or
+//! [`Journaling::Shown`] is known by its digest alone, and a later application passed it names this entry as
 //! any result is named: a page of text, which every token makes from the
 //! page before, is made again by rebuilding the application that gave it
 //! and reducing it, its own page argument made again the same way. So
@@ -43,7 +43,10 @@
 //! more applications than its [`ReplayDepth`]: what a run of `n` tokens
 //! keeps of its pages is a page every `K + 1` tokens, and making any page
 //! again reduces at most `K` appends, each of which costs what the
-//! append's law says.
+//! append's law says. The applications of a component
+//! [`Journaling::Shown`] are listed besides ([`Journal::shown`]): the page
+//! a run shows at any of its applications is the result of the last of
+//! them that finished before it ([`Journal::shown_at`]).
 //!
 //! An [`Unpacker`] rebuilds an entry's application in a store of its own
 //! from the journal, the library and the run's constants by name (a
@@ -192,6 +195,9 @@ pub struct Journal {
     limit: BitLimit,
     /// The most applications making a replayed result again reduces.
     replay: ReplayDepth,
+    /// The applications of components that show what the run writes, in
+    /// the order they finished.
+    shown: Vec<EntryIndex>,
     /// The calls the run was made with, once it has finished.
     inputs: Vec<RunInput>,
 }
@@ -254,6 +260,7 @@ impl Journal {
             encodings: 0,
             limit,
             replay,
+            shown: Vec::new(),
             inputs: Vec::new(),
         }
     }
@@ -315,6 +322,23 @@ impl Journal {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// The applications of components [`Journaling::Shown`] that
+    /// finished, in order: every page of the text the run wrote.
+    #[must_use]
+    pub fn shown(&self) -> &[EntryIndex] {
+        &self.shown
+    }
+
+    /// The application whose result is what the run shows at `entry`: the
+    /// last of [`shown`](Self::shown) that began no later than it, `entry`
+    /// itself if it is one. Its result is the page; nothing is shown before
+    /// the first.
+    #[must_use]
+    pub fn shown_at(&self, entry: EntryIndex) -> Option<EntryIndex> {
+        let after = self.shown.partition_point(|&shown| shown <= entry);
+        after.checked_sub(1).map(|last| self.shown[last])
     }
 
     /// The arguments of `entry`, in order.
@@ -583,7 +607,7 @@ impl Observer for Journal {
         };
         let interned = match C::JOURNALING {
             Journaling::Kept => self.intern_value::<C::Result>(output),
-            Journaling::Replayed => {
+            Journaling::Replayed | Journaling::Shown => {
                 let depth = self.argument_replays(place).saturating_add(1);
                 if depth > self.replay.get() {
                     self.intern_value::<C::Result>(output)
@@ -594,6 +618,9 @@ impl Observer for Journal {
         };
         match interned {
             Ok(result) => {
+                if C::JOURNALING == Journaling::Shown {
+                    self.shown.push(place);
+                }
                 self.values.produced(result, place);
                 let entry = &mut self.entries[place.index()];
                 entry.result = Some(result);

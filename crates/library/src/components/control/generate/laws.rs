@@ -159,7 +159,7 @@ fn window_run(
 
 /// The show of the laws, which keeps what is shown as it is, and what is
 /// shown at first.
-const SHOWN: [&str; 2] = ["λshown token. shown", "nil"];
+const SHOWN: [&str; 2] = ["pair (λshown token. shown) force_nothing", "nil"];
 
 /// The laws of the group.
 pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
@@ -254,15 +254,16 @@ pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
             shape: Shape::Bounded { degree: 1, leading: 52..=103 },
         },
         // Showing every token on a sink, with a show that keeps what is
-        // shown and costs 2 beta-steps, costs the loop 7 beta-steps a
-        // token more than generate_window, and a few once: what the loop
-        // does beside the show is to hand it the state and the token and
-        // take the state back, the same at every token whatever the sink
-        // (a test of the group pins that it is the same). 121 to 138 a
-        // token, 131 to 142 without closed sharing.
+        // shown and costs 2 beta-steps and a force that forces nothing,
+        // costs the loop about a quarter more a token than generate_window
+        // and a few steps once: beside the show and the force, the loop
+        // takes its state apart and makes it again with the token's cell,
+        // forces the cell, and turns the tokens round at the end, the same
+        // at every token whatever the sink (a test of the group pins that
+        // it is the same).
         linear(
-            "generate_window_shown force_nothing (λl t. pair t t) (λp. p) (λs t. s) nil k none \
-             (pair 1000 0) [0]",
+            "generate_window_shown force_nothing (λl t. pair t t) (λp. p) (pair (λs t. s) \
+             force_nothing) nil k none (pair 1000 0) [0]",
             Workload::new(move |library, input| {
                 window_run(library, shown, &SHOWN, input.size, (1_000, 0), 1)
             }),
@@ -275,9 +276,12 @@ pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
 mod tests {
     use lambda_reduce::MachineOptions;
 
+    use super::{SIZE_ONLY, window_run};
     use crate::StandardLibrary;
-    use crate::cost::law::{Growth, Unit};
+    use crate::components::control::memory::{COLLECTING, ROUNDS_PER_SIZE};
+    use crate::cost::law::{Growth, Shape, Unit, Workload};
     use crate::testing::FUEL;
+    use crate::typed::number::Binary;
 
     /// The beta-steps of the law whose name begins with `name`, on
     /// `machine`, at every size.
@@ -294,7 +298,7 @@ mod tests {
         // The loop that shows its tokens, its show keeping what is shown,
         // against the loop that does not: whatever the count's bits make
         // a token cost, showing adds the same to every token, the show's
-        // own two beta-steps among them, and no more than a tenth of what
+        // own two beta-steps among them, and no more than a third of what
         // the cheapest token costs the loop.
         let StandardLibrary { components, .. } = StandardLibrary::new();
         let laws = super::laws(&components.control.generate);
@@ -306,7 +310,49 @@ mod tests {
             let a_token: Vec<u64> = added.windows(2).map(|pair| pair[1] - pair[0]).collect();
             let cheapest = unshown.windows(2).map(|pair| pair[1] - pair[0]).min().expect("sizes");
             assert!(a_token.iter().all(|&steps| steps == a_token[0]), "{machine:?}: {added:?}");
-            assert!((2..=cheapest / 10).contains(&a_token[0]), "{a_token:?} of {cheapest}");
+            assert!((2..=cheapest / 3).contains(&a_token[0]), "{a_token:?} of {cheapest}");
+        }
+    }
+
+    /// The most objects that survive a collection on a machine that
+    /// collects at every chance, while the loop shows `64k` tokens with
+    /// `showing` from `true`, in a window that rolls every other token, so
+    /// that the log keeps nothing: at sizes 2 to 6.
+    fn survivors(showing: &'static str) -> Vec<u64> {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let shown = components.control.generate.window_shown::<Binary, Binary, Binary>();
+        let shown = shown.term().term();
+        let law = Growth {
+            name: showing.into(),
+            workload: Workload::new(move |library, input| {
+                let count = ROUNDS_PER_SIZE * input.size;
+                window_run(library, shown, &[showing, "true"], count, (2, 0), 1)
+            }),
+            patterns: SIZE_ONLY.to_vec(),
+            sizes: 2..=6,
+            unit: Unit::PeakSurvivors,
+            machine: COLLECTING,
+            shape: Shape::Bounded { degree: 1, leading: 0..=u64::MAX },
+        };
+        let series = law.measure(&mut library, FUEL).expect("measured");
+        series[0].counts(Unit::PeakSurvivors)
+    }
+
+    #[test]
+    fn a_loop_holds_what_it_shows_as_a_value_on_the_machine() {
+        // A flag negated at every token: forced by the loop, it is a value
+        // between tokens, on the machine that evaluates by need; not
+        // forced, it is a chain of negations still to be made, which keeps
+        // at least two objects a token more. What else survives, the same
+        // for both, is the loop's own and moves with the collections.
+        let forced = survivors("pair (λshown token. not shown) force_boolean");
+        let unforced = survivors("pair (λshown token. not shown) force_nothing");
+        for (size, (&forced, &unforced)) in (2_u64..).zip(forced.iter().zip(&unforced)) {
+            let tokens = ROUNDS_PER_SIZE * size;
+            assert!(
+                unforced >= forced + 2 * tokens,
+                "at {size}: {forced} survive forced, {unforced} not"
+            );
         }
     }
 }
