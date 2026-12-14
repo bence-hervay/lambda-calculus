@@ -380,3 +380,31 @@ proptest! {
         holds(Family::Programs, &recipe, &slices, 8)?;
     }
 }
+
+#[test]
+fn a_finished_machine_shows_its_normal_form_and_builds_nothing_more() {
+    // `(λx y. y x x) (λz. z)`, whose normal form `λy. y (λz. z) (λz. z)`
+    // the machine has read back when it finishes. The shared form after
+    // that is the same term, with no bindings, and costs no node: what a
+    // timelapse reports as the nodes of its last frame.
+    let mut store = TermStore::new();
+    let z = store.var(lambda_term::Index::new(0));
+    let identity = store.abs(z);
+    let x = store.var(lambda_term::Index::new(1));
+    let y_x = store.app(z, x);
+    let y_x_x = store.app(y_x, x);
+    let function = store.abs_many(2, y_x_x);
+    let term = store.app(function, identity);
+    let y_i = store.app(z, identity);
+    let y_i_i = store.app(y_i, identity);
+    let expected = store.abs(y_i_i);
+    for options in MACHINE_OPTIONS {
+        let mut machine = Machine::new(&store, term, options).unwrap();
+        let outcome = machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED).unwrap();
+        assert_eq!(outcome, Outcome::Finished(expected), "{options:?}");
+        let form = machine.shared_form(&mut store, NodeLimit::nodes(0)).unwrap();
+        assert_eq!(form.term(), expected, "{options:?}");
+        assert!(form.bindings().is_empty(), "{options:?}");
+        assert_eq!(form.nodes(), 0, "{options:?}");
+    }
+}
