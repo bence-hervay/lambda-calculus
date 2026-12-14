@@ -23,7 +23,7 @@ run stories
     page       41x2
     draw       0.8 seed 7
 
-shot cards 52.3s
+shot cards 61.3s
 
 -- The term of the whole run comes up beneath the cards as they gather.
 layer cards/whole
@@ -42,7 +42,7 @@ layer cards/whole
     tone    gamma 0.5
     camera  at 0s fit regions embedding,attention,mlp,classifier squeeze 20000x margin 3%
     follow  0.3s
-    appear  at 49.3s fade 1.2s
+    appear  at 58.3s fade 1.2s
 
 layer cards/not
     source  exhibit not-true
@@ -51,7 +51,7 @@ layer cards/not
     beat    4.50s at all ease-in-out
     beat    8.70s at all
     beat    8.80s at 0 linear
-    beat    48.70s at all linear
+    beat    57.70s at all linear
     style   move hold 0.4s after tint keep smooth
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
@@ -64,115 +64,115 @@ layer cards/not
     result  "false" hue 120 at 4.70s
     move    at 7.20s to cell 1,3 of 3x4
     appear  at 0.30s fade 0.5s
-    fly     at 49.60s over 1.6s to cards/whole loop ease-in-out
+    fly     at 58.60s over 1.6s to cards/whole loop ease-in-out
 
 layer cards/binary-add
     source  exhibit binary-add
     engine  stepper
-    beat    10.00s at 0
-    beat    12.40s at all ease-in-out
-    beat    16.60s at all
-    beat    16.70s at 0 linear
-    beat    48.70s at all linear
+    beat    11.50s at 0
+    beat    13.90s at all ease-in-out
+    beat    18.10s at all
+    beat    18.20s at 0 linear
+    beat    57.70s at all linear
     style   move hold 0.4s after tint keep smooth
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 12.40s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 13.90s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "binary addition" at 7.20s
-    example at 7.70s become 8.70s
+    title   "binary addition" at 8.70s
+    example at 9.20s become 10.20s
     say     "5" argument 1 hue 200
     say     "+" rest hue 330
     say     "3" argument 2 hue 50
-    result  "8" hue 120 at 12.60s
-    move    at 15.10s to cell 2,3 of 3x4
-    appear  at 7.20s fade 0.5s
-    fly     at 49.70s over 1.6s to cards/whole tokens ease-in-out
+    result  "8" hue 120 at 14.10s
+    move    at 16.60s to cell 2,3 of 3x4
+    appear  at 8.70s fade 0.5s
+    fly     at 58.70s over 1.6s to cards/whole tokens ease-in-out
 
 layer cards/float-add
     source  exhibit float8-add
     engine  stepper
-    beat    17.90s at 0
-    beat    21.30s at all ease-in-out
-    beat    25.50s at all
-    beat    25.60s at 0 linear
-    beat    48.70s at all linear
+    beat    20.90s at 0
+    beat    24.30s at all ease-in-out
+    beat    28.50s at all
+    beat    28.60s at 0 linear
+    beat    57.70s at all linear
     style   move hold 0.4s after tint keep smooth
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 21.30s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 24.30s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "floating-point addition" at 15.10s
-    example at 15.60s become 16.60s
+    title   "floating-point addition" at 18.10s
+    example at 18.60s become 19.60s
     say     "1.5" argument 2 hue 200
     say     "+" rest hue 330
     say     "2.25" argument 3 hue 50
-    result  "3.75" hue 120 at 21.50s
-    move    at 24.00s to cell 3,3 of 3x4
-    appear  at 15.10s fade 0.5s
-    fly     at 49.80s over 1.6s to cards/whole embedding ease-in-out
+    result  "3.75" hue 120 at 24.50s
+    move    at 27.00s to cell 3,3 of 3x4
+    appear  at 18.10s fade 0.5s
+    fly     at 58.80s over 1.6s to cards/whole embedding ease-in-out
 
 layer cards/matrix
     source  exhibit matrix-times-ones
     engine  stepper
-    beat    26.80s at 0
-    beat    30.20s at all ease-in-out
-    beat    34.40s at all
-    beat    34.50s at 0 linear
-    beat    48.70s at all linear
+    beat    31.30s at 0
+    beat    34.70s at all ease-in-out
+    beat    38.90s at all
+    beat    39.00s at 0 linear
+    beat    57.70s at all linear
     style   move hold 0.4s after tint keep smooth
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 30.20s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 34.70s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "a matrix times a vector" at 24.00s
-    example at 24.50s become 25.50s
+    title   "a matrix times a vector" at 28.50s
+    example at 29.00s become 30.00s
     say     "[[1,2],[3,4]]" argument 1 hue 200
     say     "·" rest hue 330
     say     "[1,1]" argument 2 hue 50
-    result  "[3,7]" hue 120 at 30.40s
-    move    at 32.90s to cell 1,4 of 3x4
-    appear  at 24.00s fade 0.5s
-    fly     at 49.90s over 1.6s to cards/whole mlp ease-in-out
+    result  "[3,7]" hue 120 at 34.90s
+    move    at 37.40s to cell 1,4 of 3x4
+    appear  at 28.50s fade 0.5s
+    fly     at 58.90s over 1.6s to cards/whole mlp ease-in-out
 
 layer cards/softmax
     source  exhibit softmax-quarters
     engine  machine
-    beat    35.70s at 0
-    beat    38.30s at all ease-in-out
+    beat    41.70s at 0
+    beat    44.30s at all ease-in-out
     style   move hold 0.4s after tint keep smooth
     tint    330
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 38.30s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 44.30s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "softmax" at 32.90s
-    example at 33.40s become 34.40s
+    title   "softmax" at 38.90s
+    example at 39.40s become 40.40s
     say     "softmax" rest hue 330
     say     "[0, ln 3]" argument 1 hue 200
-    result  "[0.25, 0.75]" hue 120 at 38.50s
-    move    at 41.00s to cell 2,4 of 3x4
-    appear  at 32.90s fade 0.5s
-    fly     at 50.00s over 1.6s to cards/whole attention ease-in-out
+    result  "[0.25, 0.75]" hue 120 at 44.50s
+    move    at 47.00s to cell 2,4 of 3x4
+    appear  at 38.90s fade 0.5s
+    fly     at 59.00s over 1.6s to cards/whole attention ease-in-out
 
 layer cards/argmax
     source  exhibit choose
     engine  stepper
-    beat    43.80s at 0
-    beat    46.40s at all ease-in-out
+    beat    51.30s at 0
+    beat    53.90s at all ease-in-out
     style   move hold 0.4s after tint keep smooth
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 46.40s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 53.90s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "choosing the next token" at 41.00s
-    example at 41.50s become 42.50s
+    title   "choosing the next token" at 48.50s
+    example at 49.00s become 50.00s
     say     "argmax" rest hue 330
     say     "[3, 7, 5]" argument 1 hue 200
-    result  "1" hue 120 at 46.60s
-    move    at 49.10s to cell 3,4 of 3x4
-    appear  at 41.00s fade 0.5s
-    fly     at 50.10s over 1.6s to cards/whole sampling ease-in-out
+    result  "1" hue 120 at 54.10s
+    move    at 56.60s to cell 3,4 of 3x4
+    appear  at 48.50s fade 0.5s
+    fly     at 59.10s over 1.6s to cards/whole sampling ease-in-out
 
 shot whole 26s
 
@@ -263,6 +263,6 @@ layer whole/page
     beat    20.5s at end display_text_append 2
     beat    25s   at all ease-in-out
     tint    #f0f0f0
-    place   inset bottom-left 40% by 10%
+    place   inset bottom-left 48% by 10%
     camera  at 0s fit whole
 
