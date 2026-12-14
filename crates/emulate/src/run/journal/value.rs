@@ -2,14 +2,15 @@
 //! canonical term, written in binary lambda calculus, each kept once; a
 //! list of signed numbers, such as a step's logits, kept packed instead, at
 //! the width its widest number takes, and a list of floating-point numbers,
-//! such as a row of an embedding, as the bits of each, either made its
-//! canonical term when it is read; and a result that is replayed, known by
+//! such as a row of an embedding, as the bits of each, and a Church
+//! numeral, such as a row's index, as its count, each made its canonical
+//! term when it is read; and a result that is replayed, known by
 //! its digest alone and made again by reducing the application that gave it.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use lambda_library::typed::{Float, List, Signed};
+use lambda_library::typed::{Church, Float, List, Signed};
 use lambda_library::{Encoding, Floating, Integer};
 use lambda_syntax::blc::{self, BitLimit, Bits, EncodingTooLong};
 use lambda_term::{Digester, TermDigest, TermId, TermStore};
@@ -160,13 +161,18 @@ impl PackedFloats {
     }
 }
 
-/// A list kept packed.
+/// A list or a numeral kept packed.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Packed {
     /// Signed numbers.
     Signed(PackedSigned),
     /// Floating-point numbers.
     Floats(PackedFloats),
+    /// A Church numeral, as its count: its term takes a node a unit, so a
+    /// row's index into a vocabulary takes as many nodes as the index.
+    Church(u64),
+    /// A list of Church numerals, as their counts.
+    Churches(Vec<u64>),
 }
 
 impl Packed {
@@ -175,6 +181,8 @@ impl Packed {
         match self {
             Self::Signed(packed) => packed.bits(),
             Self::Floats(packed) => packed.bits(),
+            Self::Church(_) => u64::BITS.into(),
+            Self::Churches(counts) => u64::from(u64::BITS) * counts.len() as u64,
         }
     }
 
@@ -183,6 +191,8 @@ impl Packed {
         match self {
             Self::Signed(packed) => <List<Signed>>::encode(&packed.numbers(), store).term(),
             Self::Floats(packed) => packed.term(store),
+            Self::Church(count) => Church::encode(count, store).term(),
+            Self::Churches(counts) => <List<Church>>::encode(counts, store).term(),
         }
     }
 }

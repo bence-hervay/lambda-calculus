@@ -834,3 +834,25 @@ fn a_list_of_floats_is_kept_packed_as_their_bits_and_made_its_canonical_term() {
     journal.intern_value::<List<Float<53, 11>>>(&wide).expect("kept");
     assert_eq!(journal.intern_value::<List<Float<8, 8>>>(&numbers).expect("kept"), place);
 }
+
+#[test]
+fn a_church_numeral_is_kept_as_its_count_and_made_its_canonical_term() {
+    // A row's index into a vocabulary of a hundred thousand, and a list of
+    // candidates: kept as 64 bits a count, not as terms of a node a unit.
+    use lambda_library::typed::Church;
+    let mut journal = Journal::new(BitLimit::DEFAULT);
+    let index = 100_000_u64;
+    let place = journal.intern_value::<Church>(&index).expect("kept");
+    let counts = vec![3, 99_999, 0, 3];
+    let list = journal.intern_value::<List<Church>>(&counts).expect("kept");
+    assert_eq!(journal.value(place).stored_bits(), 64);
+    assert_eq!(journal.value(list).stored_bits(), 4 * 64);
+    assert_eq!(journal.size().encodings, 0);
+    let mut store = TermStore::new();
+    let term = journal.value(place).term(&mut store).expect("kept");
+    assert_eq!(term, Church::encode(&index, &mut store).term());
+    let term = journal.value(list).term(&mut store).expect("kept");
+    assert_eq!(term, <List<Church>>::encode(&counts, &mut store).term());
+    assert_eq!(journal.intern_value::<Church>(&index).expect("kept"), place);
+    assert_ne!(journal.intern_value::<Church>(&(index + 1)).expect("kept"), place);
+}

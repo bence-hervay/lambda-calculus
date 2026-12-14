@@ -82,7 +82,7 @@ use lambda_library::evaluation::{
     Application, Arguments as _, Component, ComponentIdentity, HeldName, Journaling, Observer,
     Output, Passed,
 };
-use lambda_library::typed::{Float, List, Signed};
+use lambda_library::typed::{Church, Float, List, Signed};
 use lambda_library::{Encoding, Floating, Integer};
 use lambda_syntax::blc::{BitLimit, EncodingTooLong};
 use lambda_term::{Digester, TermStore};
@@ -562,7 +562,8 @@ impl Journal {
 }
 
 /// `value`, of the encoding `M`, packed if it is a list of signed numbers
-/// within 64 bits each or of floating-point numbers of a packed format.
+/// within 64 bits each or of floating-point numbers of a packed format, a
+/// Church numeral or a list of them.
 fn packed<M: Encoding>(value: &M::Value) -> Option<Packed> {
     /// The floats of `value` packed, if it is a list of them in `P`, `W`.
     fn floats<const P: usize, const W: usize>(value: &dyn Any) -> Option<Packed> {
@@ -579,6 +580,10 @@ fn packed<M: Encoding>(value: &M::Value) -> Option<Packed> {
         floats::<24, 8>(value)
     } else if encoding == TypeId::of::<List<Float<53, 11>>>() {
         floats::<53, 11>(value)
+    } else if encoding == TypeId::of::<Church>() {
+        value.downcast_ref::<u64>().map(|&count| Packed::Church(count))
+    } else if encoding == TypeId::of::<List<Church>>() {
+        value.downcast_ref::<Vec<u64>>().map(|counts| Packed::Churches(counts.clone()))
     } else {
         None
     }
