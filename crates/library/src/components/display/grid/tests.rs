@@ -625,3 +625,38 @@ s = 320   0.072 (0.000) 0.117 (0.003) 0.161 (0.000) 0.208 (0.003) 0.252 (0.000) 
     let spreads = inside.matches("(0.000)").count();
     assert_eq!(spreads, 2 * levels as usize, "\n{inside}");
 }
+
+#[test]
+fn a_gradient_is_even_in_boxes_as_wide_as_its_units() {
+    for units in [4, 8, 16] {
+        let gradient = Gradient::new(size(8), units).unwrap();
+        let levels = gradient.levels();
+        let shape = Shape { columns: 2 * levels, rows: 2 };
+        let shades = gradient.shades();
+        let canvas = Canvas::new(
+            shape,
+            (0..shape.pixels())
+                .map(|index| shades[(index % u64::from(shape.columns) / 2) as usize])
+                .collect(),
+        )
+        .unwrap();
+        let mut store = TermStore::new();
+        let term = Display::encode(&canvas, &mut store).term();
+        let picture = draw(&store, term).unwrap();
+        let unit_width = 4 * gradient.unit();
+        for side in [40, 80] {
+            // Away from the heads and feet, the levels whose boxes are all
+            // lit alike.
+            let inside = box_means(&picture, gradient, shape, &[side], true);
+            let even = inside.matches("(0.000)").count();
+            // A box as wide as a unit, or a multiple, holds a whole number
+            // of them wherever it lies; the darkest level's long unit is even
+            // in boxes of half of it too.
+            if side % unit_width == 0 {
+                assert_eq!(even, levels as usize, "{units} units, boxes of {side}:\n{inside}");
+            } else {
+                assert!(even < levels as usize, "{units} units, boxes of {side}:\n{inside}");
+            }
+        }
+    }
+}

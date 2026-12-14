@@ -233,12 +233,17 @@ fn every_shade_decodes_from_its_term_and_nothing_else_does() {
 
 #[test]
 fn a_gradient_that_would_not_repeat_across_pixels_is_refused() {
-    assert_eq!(Gradient::new(size(8), 2), Err(GradientError::UnitTooShort { unit: 2 }));
+    assert_eq!(Gradient::new(size(8), 0), Err(GradientError::NoUnits));
     assert_eq!(
-        Gradient::new(size(8), 12),
-        Err(GradientError::UnitDoesNotDivide { unit: 12, pitch: 80 })
+        Gradient::new(size(8), 27),
+        Err(GradientError::TooManyUnits { units: 27, most: 26 })
     );
-    assert_eq!(Gradient::new(size(8), 10), Ok(Gradient::DEFAULT));
+    assert_eq!(
+        Gradient::new(size(8), 6),
+        Err(GradientError::UnitsDoNotDivide { units: 6, pitch: 80 })
+    );
+    assert_eq!(Gradient::new(size(8), 8), Ok(Gradient::DEFAULT));
+    assert_eq!(Gradient::DEFAULT.unit(), 10);
     assert_eq!(Gradient::DEFAULT.shade(Gradient::DEFAULT.levels()), None);
 }
 
@@ -247,12 +252,14 @@ fn a_gradient_goes_up_in_equal_steps_of_one_texture_a_unit() {
     for k in 2..=12 {
         let size = size(k);
         let pitch = size.pitch().0;
-        for unit in (3..=pitch).filter(|unit| pitch % unit == 0) {
-            let gradient = Gradient::new(size, unit).unwrap();
+        for units in (1..=pitch / 3).filter(|units| pitch % units == 0) {
+            let gradient = Gradient::new(size, units).unwrap();
+            let unit = gradient.unit();
+            assert_eq!(unit * units, pitch);
             let shades = gradient.shades();
-            // The first step, a unit twice as long, where the pitch holds an
+            // The first step, a unit twice as long, where a pixel has an
             // even number of units.
-            let first = if (pitch / unit) % 2 == 0 { 1 } else { 2 };
+            let first = if units % 2 == 0 { 1 } else { 2 };
             assert_eq!(shades.len() as u32, unit - first, "{gradient}");
             for (step, shade) in (first..).zip(&shades) {
                 let texture = shade.texture();

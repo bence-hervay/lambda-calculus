@@ -5,22 +5,29 @@ use std::fmt;
 use super::shade::Shade;
 use super::size::PixelSize;
 
-/// The shades of one size lit in equal steps of `1 / 2·unit`, the pitch cut
-/// into units of `unit` slots, each `e e`, dark slots `f`, lined slots `c`
-/// and a bar `b`.
+/// The shades of one size lit in equal steps of `1 / 2·unit`, a pixel's
+/// pitch cut into `units` units of `unit = P / units` slots, the stripes
+/// across the pixel, each `e e`, dark slots `f`, lined slots `c` and a bar
+/// `b`.
 ///
 /// A unit with `j` slots lined lights `8 + 4j` pixels of a band's `8·unit`:
 /// `(2 + j) / 2·unit`. Lining none to all `unit − 3` of a unit's slots gives
 /// every step from two to `unit − 1`. The first step is a unit twice as
-/// long with none lined, which a pitch holds when it holds an even number
-/// of units: its mark falls half in each half of the long unit, `e e` in
+/// long with none lined, which a pixel has when it has an even number of
+/// units: its mark falls half in each half of the long unit, `e e` in
 /// the first and the bar in the second, four pixels a band each, so that
 /// boxes as wide as a unit are lit alike there too. The texture repeats
 /// every unit, across the border between two pixels as well, so a field of
 /// one level is one texture and looks the same however it is cut.
 ///
-/// [`DEFAULT`](Self::DEFAULT), the ladder a display is drawn in, is size 8
-/// with units of ten slots: nine levels, lit from one twentieth to nine in
+/// The more units, the finer the stripes and the fewer the levels. Every
+/// number of units that divides the pitch, up to a third of it, makes a
+/// gradient, and its levels look even in boxes as wide as a unit, `4P /
+/// units` pixels, or any multiple: such a box holds whole units wherever
+/// it lies. A narrower box falls between the marks, and the stripes show.
+/// So four units a pixel give finer steps but stripes at an eighth of a
+/// cell, and sixteen are even to a sixteenth but have few levels; [`DEFAULT`](Self::DEFAULT), the ladder a display is drawn in,
+/// is size 8 with eight units of ten slots: nine levels, lit from one twentieth to nine in
 /// steps of a twentieth: the lowest size at which such a gradient looks
 /// even, its pixels 315 pixels a side.
 ///
@@ -39,22 +46,28 @@ use super::size::PixelSize;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Gradient {
     size: PixelSize,
-    unit: u32,
+    units: u32,
 }
 
 /// A gradient that a size cannot draw.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GradientError {
-    /// A unit shorter than its mark: two stems and a bar.
-    UnitTooShort {
-        /// The unit asked for.
-        unit: u32,
+    /// No units: a pixel's border is one mark already.
+    NoUnits,
+    /// More units than the pitch holds: a unit has at least its mark, two
+    /// stems and a bar.
+    TooManyUnits {
+        /// The units asked for.
+        units: u32,
+        /// The most the pitch holds.
+        most: u32,
     },
-    /// A unit that does not divide the pitch, so that the texture would not
-    /// repeat across the border between two pixels.
-    UnitDoesNotDivide {
-        /// The unit asked for.
-        unit: u32,
+    /// A number of units that does not divide the pitch, so that the units
+    /// would not all be as long and the texture would not repeat across the
+    /// border between two pixels.
+    UnitsDoNotDivide {
+        /// The units asked for.
+        units: u32,
         /// The pitch of the size.
         pitch: u32,
     },
@@ -63,11 +76,12 @@ pub enum GradientError {
 impl fmt::Display for GradientError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::UnitTooShort { unit } => {
-                write!(formatter, "a unit of {unit} slots was asked for; a unit has at least 3")
+            Self::NoUnits => write!(formatter, "a gradient has at least one unit a pixel"),
+            Self::TooManyUnits { units, most } => {
+                write!(formatter, "{units} units a pixel were asked for; the pitch holds {most}")
             }
-            Self::UnitDoesNotDivide { unit, pitch } => {
-                write!(formatter, "a unit of {unit} slots does not divide the pitch of {pitch}")
+            Self::UnitsDoNotDivide { units, pitch } => {
+                write!(formatter, "{units} units a pixel do not divide the pitch of {pitch}")
             }
         }
     }
@@ -76,28 +90,32 @@ impl fmt::Display for GradientError {
 impl std::error::Error for GradientError {}
 
 impl Gradient {
-    /// The ladder a display is drawn in: size 8, units of ten slots, nine
-    /// levels.
+    /// The ladder a display is drawn in: size 8, eight units a pixel of ten
+    /// slots each, nine levels.
     pub const DEFAULT: Self = match PixelSize::new(8) {
-        Ok(size) => Self { size, unit: 10 },
+        Ok(size) => Self { size, units: 8 },
         Err(_) => panic!("8 is a pixel size"),
     };
 
-    /// The gradient of `size` in units of `unit` slots.
+    /// The gradient of `size` with `units` units a pixel: the stripes
+    /// across it, each `P / units` slots.
     ///
     /// # Errors
     ///
-    /// Fails if the unit is shorter than three slots or does not divide the
-    /// pitch.
-    pub const fn new(size: PixelSize, unit: u32) -> Result<Self, GradientError> {
+    /// Fails if there are no units, more than a third of the pitch, or a
+    /// number that does not divide it.
+    pub const fn new(size: PixelSize, units: u32) -> Result<Self, GradientError> {
         let pitch = size.pitch().0;
-        if unit < 3 {
-            return Err(GradientError::UnitTooShort { unit });
+        if units == 0 {
+            return Err(GradientError::NoUnits);
         }
-        if pitch % unit != 0 {
-            return Err(GradientError::UnitDoesNotDivide { unit, pitch });
+        if units > pitch / 3 {
+            return Err(GradientError::TooManyUnits { units, most: pitch / 3 });
         }
-        Ok(Self { size, unit })
+        if pitch % units != 0 {
+            return Err(GradientError::UnitsDoNotDivide { units, pitch });
+        }
+        Ok(Self { size, units })
     }
 
     /// The size the gradient is drawn at.
@@ -106,22 +124,28 @@ impl Gradient {
         self.size
     }
 
-    /// The slots of a unit.
+    /// The units a pixel: the stripes across it.
     #[must_use]
-    pub const fn unit(self) -> u32 {
-        self.unit
+    pub const fn units(self) -> u32 {
+        self.units
     }
 
-    /// The first step the gradient has: one twice-long unit's worth if the
-    /// pitch holds an even number of units, two otherwise.
+    /// The slots of a unit, `P / units`.
+    #[must_use]
+    pub const fn unit(self) -> u32 {
+        self.size.pitch().0 / self.units
+    }
+
+    /// The first step the gradient has: one twice-long unit's worth if a
+    /// pixel has an even number of units, two otherwise.
     const fn first_step(self) -> u32 {
-        if (self.size.pitch().0 / self.unit) % 2 == 0 { 1 } else { 2 }
+        if self.units % 2 == 0 { 1 } else { 2 }
     }
 
     /// The levels: the steps from the first to `unit − 1`.
     #[must_use]
     pub const fn levels(self) -> u32 {
-        self.unit - self.first_step()
+        self.unit() - self.first_step()
     }
 
     /// The shade of `level`, darkest first, if there is such a level: lit
@@ -131,7 +155,7 @@ impl Gradient {
         if level >= self.levels() {
             return None;
         }
-        let marks = self.size.pitch().0 / self.unit;
+        let marks = self.units;
         let step = self.first_step() + level;
         let shade = if step == 1 {
             Shade::new(self.size, marks / 2, 0, 0)
@@ -150,6 +174,6 @@ impl Gradient {
 
 impl fmt::Display for Gradient {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}, units of {} slots", self.size, self.unit)
+        write!(formatter, "{}, {} units of {} slots", self.size, self.units, self.unit())
     }
 }
