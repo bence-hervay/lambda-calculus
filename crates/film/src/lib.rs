@@ -5,9 +5,13 @@
 //! schedule says at every frame, looked at by a camera, with parts of it
 //! marked in colour and captions written over it. The [`Director`] makes
 //! the frames: every picture in them is the Tromp diagram of an actual
-//! state of an actual reduction, or two consecutive states mixed while
-//! one turns into the next. Colours, captions and the count of beta-steps
-//! are drawn on top and change no pixel's place.
+//! state of an actual reduction, or one state turning into the next. A
+//! step slow enough to watch is a [motion](motion): the argument travels
+//! to the occurrences of its variable and the rest moves to its new
+//! place, so that its first frame is the diagram before the step and its
+//! last the diagram after. Faster steps are mixed or cut. Colours,
+//! captions and the count of beta-steps are drawn on top and change no
+//! pixel's place.
 //!
 //! | module         | holds                                                       |
 //! |----------------|-------------------------------------------------------------|
@@ -18,6 +22,7 @@
 //! | [`camera`]     | which part of a picture a layer shows                       |
 //! | [`source`]     | the reductions                                              |
 //! | [`picture`]    | a term's diagram as labelled runs of pixels                 |
+//! | [`motion`]     | a beta-step as lines that travel, dissolve and reflow       |
 //! | [`raster`]     | exact areas, layers, text                                   |
 //! | [`director`]   | frame after frame                                           |
 //! | [`output`]     | ffmpeg and PNG                                              |
@@ -31,7 +36,10 @@
 //! ([`Accumulator::add_rectangle`](raster::Accumulator::add_rectangle)):
 //! the box filter of the picture, computed by the film and not left to a
 //! scaler, so that a line far thinner than a pixel is a faint line and not
-//! a missing one.
+//! a missing one. Lines that move are rectangles at fractional places,
+//! added the same way ([`motion::paint`]); where two cross, the share they
+//! have in common is taken away once, so a still picture is exactly the
+//! union of its lines.
 //!
 //! # Example
 //!
@@ -56,6 +64,7 @@
 pub mod camera;
 pub mod colour;
 pub mod director;
+pub mod motion;
 pub mod output;
 pub mod picture;
 pub mod raster;

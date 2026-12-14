@@ -21,6 +21,12 @@ impl Seconds {
         (seconds.is_finite() && seconds >= 0.0).then_some(Self(seconds))
     }
 
+    /// `milliseconds` thousandths of a second.
+    #[must_use]
+    pub const fn milliseconds(milliseconds: u32) -> Self {
+        Self(milliseconds as f64 / 1000.0)
+    }
+
     /// The number of seconds.
     #[must_use]
     pub const fn get(self) -> f64 {

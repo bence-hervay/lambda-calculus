@@ -3,15 +3,17 @@
 use lambda_diagram::Layouter;
 use lambda_term::TermId;
 
+use super::moving::{Motions, Unmoving};
 use super::{FilmError, PICTURE_LIMIT, presence};
 use crate::camera::{View, between, fit, follow};
 use crate::colour::Rgb;
+use crate::motion::{Ink, Mapping, Part, Phases, StepColours, paint};
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::Schedule;
 use crate::source::SteppedTerm;
 use crate::storyboard::{
-    CameraTarget, CaptionPosition, Corner, Layer, MarkRule, Place, ShotIndex, Storyboard,
+    CameraTarget, CaptionPosition, Corner, Layer, MarkRule, Place, ShotIndex, StepStyle, Storyboard,
 };
 use crate::time::{Seconds, progress};
 
@@ -26,11 +28,20 @@ pub(super) struct Slot {
     pub(super) shown: u64,
     /// Pictures drawn lately: the layer, the state and the picture.
     pictures: Vec<(usize, u64, Picture)>,
+    /// What its steps shown in motion need.
+    motions: Motions,
 }
 
 impl Slot {
     pub(super) fn new(reduction: SteppedTerm) -> Self {
-        Self { reduction, base: 0, base_shot: None, shown: 0, pictures: Vec::new() }
+        Self {
+            reduction,
+            base: 0,
+            base_shot: None,
+            shown: 0,
+            pictures: Vec::new(),
+            motions: Motions::default(),
+        }
     }
 }
 
@@ -49,6 +60,10 @@ pub(super) struct LayerState {
     pub(super) slot: usize,
     marks: Vec<(MarkRule, Option<TermId>)>,
     colours: Vec<Rgb>,
+    /// The marks' colours as a motion wears them.
+    step_colours: StepColours,
+    /// The lines of a motion at the frame drawn last.
+    inks: Vec<Ink>,
     schedule: Option<Schedule>,
     view: Option<View>,
     /// The camera key in force, and the view when it took over.
@@ -59,18 +74,46 @@ pub(super) struct LayerState {
 /// The pictures a layer keeps at most, of the states it shows lately.
 const KEPT_PICTURES: usize = 6;
 
+/// The fewest frames a step lasts that is shown in motion; faster steps
+/// are mixed.
+const WATCHABLE_FRAMES: f64 = 8.0;
+
+/// The parts of a motion a camera that follows a mark of `rule` looks at.
+fn parts_of(rule: &MarkRule) -> &'static [Part] {
+    match rule {
+        MarkRule::Redex => &[Part::Redex, Part::Body, Part::Argument],
+        MarkRule::Argument => &[Part::Argument],
+        MarkRule::Contractum => &[Part::Body, Part::Argument],
+        MarkRule::Term(_) => &[Part::Context, Part::Redex, Part::Body, Part::Argument],
+    }
+}
+
 impl LayerState {
     pub(super) fn new(
         index: usize,
         slot: usize,
         marks: Vec<(MarkRule, Option<TermId>)>,
         colours: Vec<Rgb>,
+        plain: Rgb,
     ) -> Self {
+        let mut step_colours =
+            StepColours { plain, redex: None, argument: None, contractum: None, terms: Vec::new() };
+        for ((rule, term), &colour) in marks.iter().zip(&colours) {
+            match (rule, term) {
+                (MarkRule::Redex, _) => step_colours.redex = Some(colour),
+                (MarkRule::Argument, _) => step_colours.argument = Some(colour),
+                (MarkRule::Contractum, _) => step_colours.contractum = Some(colour),
+                (MarkRule::Term(_), Some(term)) => step_colours.terms.push((*term, colour)),
+                (MarkRule::Term(_), None) => {}
+            }
+        }
         Self {
             index,
             slot,
             marks,
             colours,
+            step_colours,
+            inks: Vec::new(),
             schedule: None,
             view: None,
             key: None,
@@ -159,26 +202,73 @@ impl LayerState {
         let moment = self.schedule.as_ref().expect("made above").at(frame);
         let state = slot.base + moment.state;
         slot.reduction.reach(state + 1).map_err(failed)?;
-        slot.shown = slot.shown.max(slot.base + moment.counted());
-
-        // The camera.
         let rectangle = Self::rectangle(layer, storyboard);
-        let current = self.picture(layer, slot, state, layouter)?;
-        let next = if moment.towards_next > 0.0 {
-            Some(self.picture(layer, slot, state + 1, layouter)?)
-        } else {
-            None
-        };
         let key_index = layer.cameras.iter().rposition(|key| key.at <= local).unwrap_or(0);
         let key = &layer.cameras[key_index];
         let mark = match &key.target {
             CameraTarget::Whole => None,
             CameraTarget::Mark(name) => layer.marks.iter().position(|mark| &mark.name == name),
         };
-        let mut wanted = Self::target(&slot.pictures[current].2, mark);
-        if let Some(next) = next {
-            wanted = wanted.union(Self::target(&slot.pictures[next].2, mark));
+
+        // A step slow enough to watch moves, and so does a state held
+        // still, unless its tree is too large to follow.
+        let watchable = moment.step_length.get() * f64::from(film.rate.get()) >= WATCHABLE_FRAMES;
+        let standing = moment.step_length.get() == 0.0;
+        let motion = match layer.style {
+            StepStyle::Move(motion) if watchable || standing => Some(motion),
+            StepStyle::Move(_) | StepStyle::Fade => None,
+        };
+        let mut moved = None;
+        if let Some(motion) = motion {
+            let shown = slot.motions.tween(
+                &slot.reduction,
+                (self.index, state, watchable),
+                &self.step_colours,
+                layouter,
+            );
+            match shown {
+                Ok(tween) => {
+                    let phases = Phases::new(motion, moment.step_length);
+                    let within = if watchable { f64::from(moment.within) } else { 0.0 };
+                    let wanted = mark
+                        .and_then(|mark| tween.bounds_of(parts_of(&self.marks[mark].0)))
+                        .unwrap_or_else(|| tween.bounds());
+                    self.inks.clear();
+                    if draw {
+                        tween.inks(within, &phases, &mut self.inks);
+                    }
+                    let landed = watchable && within >= phases.landing();
+                    moved = Some((wanted, landed));
+                }
+                Err(Unmoving::TooLarge) => {}
+                Err(Unmoving::Failed(error)) => {
+                    return Err(FilmError::Motion { layer: layer.name.clone(), error });
+                }
+            }
         }
+        let counted = match moved {
+            Some((_, landed)) => moment.state + u64::from(landed),
+            None => moment.counted(),
+        };
+        slot.shown = slot.shown.max(slot.base + counted);
+
+        // The camera.
+        let (wanted, pictures) = match moved {
+            Some((wanted, _)) => (wanted, None),
+            None => {
+                let current = self.picture(layer, slot, state, layouter)?;
+                let next = if moment.towards_next > 0.0 {
+                    Some(self.picture(layer, slot, state + 1, layouter)?)
+                } else {
+                    None
+                };
+                let mut wanted = Self::target(&slot.pictures[current].2, mark);
+                if let Some(next) = next {
+                    wanted = wanted.union(Self::target(&slot.pictures[next].2, mark));
+                }
+                (wanted, Some((current, next)))
+            }
+        };
         let target = fit(wanted, rectangle, key.fit, key.margin);
         let view = match self.view {
             None => {
@@ -212,26 +302,35 @@ impl LayerState {
         let height = rectangle.height.round().max(1.0) as u32;
         accumulator.reset(width, height);
         let (across, down) = view.scales(rectangle);
-        let colour = |label: Label| match label.mark_number() {
-            Some(mark) => self.colours.get(mark).copied().unwrap_or(film.plain),
-            None => film.plain,
-        };
-        let mut shown = vec![(current, 1.0 - moment.towards_next, moment.settled)];
-        if let Some(next) = next {
-            shown.push((next, moment.towards_next, 0.0));
-        }
-        for (picture, weight, settled) in shown {
-            let picture = &slot.pictures[picture].2;
-            for run in picture.runs() {
-                let top = (f64::from(run.row) - view.top) * down;
-                let bottom = top + down;
-                if bottom <= 0.0 || top >= f64::from(height) {
-                    continue;
+        let mapping = Mapping { left: view.left, top: view.top, across, down };
+        match pictures {
+            None => {
+                let below: Vec<Ink> = self.inks.iter().filter(|ink| !ink.above).copied().collect();
+                paint(&below, mapping, accumulator);
+            }
+            Some((current, next)) => {
+                let colour = |label: Label| match label.mark_number() {
+                    Some(mark) => self.colours.get(mark).copied().unwrap_or(film.plain),
+                    None => film.plain,
+                };
+                let mut shown = vec![(current, 1.0 - moment.towards_next, moment.settled)];
+                if let Some(next) = next {
+                    shown.push((next, moment.towards_next, 0.0));
                 }
-                let left = (f64::from(run.start) - view.left) * across;
-                let right = (f64::from(run.end) - view.left) * across;
-                let ink = colour(run.arrival).mixed(colour(run.departure), settled);
-                accumulator.add_rectangle((left, top), (right, bottom), ink, weight);
+                for (picture, weight, settled) in shown {
+                    let picture = &slot.pictures[picture].2;
+                    for run in picture.runs() {
+                        let top = (f64::from(run.row) - view.top) * down;
+                        let bottom = top + down;
+                        if bottom <= 0.0 || top >= f64::from(height) {
+                            continue;
+                        }
+                        let left = (f64::from(run.start) - view.left) * across;
+                        let right = (f64::from(run.end) - view.left) * across;
+                        let ink = colour(run.arrival).mixed(colour(run.departure), settled);
+                        accumulator.add_rectangle((left, top), (right, bottom), ink, weight);
+                    }
+                }
             }
         }
         let opacity =
@@ -249,6 +348,12 @@ impl LayerState {
             canvas.blend_rectangle(corner, far, film.background, opacity);
         }
         canvas.compose(accumulator, corner, opacity);
+        if pictures.is_none() && self.inks.iter().any(|ink| ink.above) {
+            accumulator.reset(width, height);
+            let above: Vec<Ink> = self.inks.iter().filter(|ink| ink.above).copied().collect();
+            paint(&above, mapping, accumulator);
+            canvas.compose(accumulator, corner, opacity);
+        }
 
         // The captions.
         for caption in &layer.captions {

@@ -7,8 +7,8 @@ use lambda_syntax::entries::{Entry, entries};
 use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
     Appearance, CameraKey, CameraTarget, Caption, CaptionPosition, Corner, Engine, Fade, Film, Fit,
-    Layer, LayerIndex, MarkRule, MarkSpec, Palette, Place, Shot, ShotIndex, SourceSpec, StepsSpec,
-    Storyboard,
+    Layer, LayerIndex, MarkRule, MarkSpec, Motion, Palette, Place, Shot, ShotIndex, SourceSpec,
+    StepStyle, StepsSpec, Storyboard,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -225,6 +225,7 @@ struct LayerParts {
     engine: Option<(Engine, Span)>,
     steps: Option<StepsSpec>,
     fade: Fade,
+    style: Option<StepStyle>,
     marks: Vec<MarkSpec>,
     cameras: Vec<CameraKey>,
     follow: Seconds,
@@ -282,6 +283,7 @@ fn read_layer(
         engine: None,
         steps: None,
         fade: Fade { length: Seconds::ZERO, easing: Easing::EaseInOut },
+        style: None,
         marks: Vec::new(),
         cameras: Vec::new(),
         follow: Seconds::new(0.3).expect("a time"),
@@ -351,6 +353,12 @@ fn read_layer(
                 let length = within(word, seconds(word)?)?;
                 let easing = arguments.optional_name().unwrap_or(Easing::EaseInOut);
                 parts.fade = Fade { length, easing };
+            }
+            "style" => {
+                if parts.style.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("style"), directive.span));
+                }
+                parts.style = Some(read_style(&mut arguments)?);
             }
             "mark" => {
                 let mark = read_mark(&mut arguments, &storyboard.palette)?;
@@ -482,6 +490,7 @@ fn read_layer(
         source,
         steps: parts.steps.unwrap_or(StepsSpec::Hold),
         fade: parts.fade,
+        style: parts.style.unwrap_or(StepStyle::Move(Motion::DEFAULT)),
         marks: parts.marks,
         cameras: parts.cameras,
         follow: parts.follow,
@@ -520,6 +529,46 @@ fn read_steps(arguments: &mut Arguments<'_, '_>) -> Result<StepsSpec, Storyboard
         "fill" => StepsSpec::Fill(arguments.optional_name().unwrap_or(Easing::Linear)),
         "hold" => StepsSpec::Hold,
         _ => return Err(unknown_directive("steps", kind)),
+    })
+}
+
+fn read_style(arguments: &mut Arguments<'_, '_>) -> Result<StepStyle, StoryboardError> {
+    let kind = arguments.word("move or fade")?;
+    Ok(match bare(kind, "move or fade")? {
+        "fade" => StepStyle::Fade,
+        "move" => {
+            let mut motion = Motion::DEFAULT;
+            let mut given: Vec<&str> = Vec::new();
+            let mut easing = None;
+            while let Some(word) = arguments.peek() {
+                let text = if word.quoted { "" } else { &*word.text };
+                let phase: Option<(&'static str, &mut Seconds)> = match text {
+                    "highlight" => Some(("highlight", &mut motion.highlight)),
+                    "travel" => Some(("travel", &mut motion.travel)),
+                    "dissolve" => Some(("dissolve", &mut motion.dissolve)),
+                    "reflow" => Some(("reflow", &mut motion.reflow)),
+                    _ => None,
+                };
+                let span = word.span;
+                if let Some((name, length)) = phase {
+                    if given.contains(&name) {
+                        return Err(error(StoryboardErrorKind::Repeated(name), span));
+                    }
+                    given.push(name);
+                    arguments.keyword(name);
+                    *length = seconds(arguments.word("a time")?)?;
+                } else if easing.is_none() {
+                    easing = Some(named::<Easing>(arguments.word("an easing")?)?);
+                } else {
+                    break;
+                }
+            }
+            if let Some(easing) = easing {
+                motion.easing = easing;
+            }
+            StepStyle::Move(motion)
+        }
+        _ => return Err(unknown_directive("style", kind)),
     })
 }
 

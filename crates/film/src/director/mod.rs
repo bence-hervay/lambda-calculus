@@ -3,6 +3,7 @@
 //! written, and the frame handed out in sRGB.
 
 mod layer;
+mod moving;
 
 use std::fmt;
 
@@ -47,6 +48,13 @@ pub enum FilmError {
         /// Why.
         error: PictureError,
     },
+    /// A layer's step could not be shown in motion.
+    Motion {
+        /// The layer.
+        layer: String,
+        /// Why.
+        error: String,
+    },
 }
 
 impl fmt::Display for FilmError {
@@ -55,6 +63,7 @@ impl fmt::Display for FilmError {
             Self::Source { layer, error } => write!(formatter, "layer {layer}: {error}"),
             Self::Schedule { layer, error } => write!(formatter, "layer {layer}: {error}"),
             Self::Picture { layer, error } => write!(formatter, "layer {layer}: {error}"),
+            Self::Motion { layer, error } => write!(formatter, "layer {layer}: {error}"),
         }
     }
 }
@@ -131,7 +140,7 @@ impl Director {
                 marks.push((mark.rule.clone(), term));
             }
             let colours = layer.marks.iter().map(|mark| mark.colour).collect();
-            layers.push(LayerState::new(index, slot, marks, colours));
+            layers.push(LayerState::new(index, slot, marks, colours, storyboard.film.plain));
         }
         let size = storyboard.film.size;
         Ok(Self {

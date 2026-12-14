@@ -45,6 +45,7 @@
 //! | `engine`  | `stepper [normal-order\|applicative-order]` |
 //! | `steps`   | `each TIME` · `per-frame COUNT` · `ramp FROM TO [EASING]` · `fill [EASING]` · `hold` |
 //! | `fade`    | `TIME [EASING]`: how long two states are mixed at the end of the first |
+//! | `style`   | `move [highlight TIME] [travel TIME] [dissolve TIME] [reflow TIME] [EASING]` · `fade`: how a step slow enough to watch is shown; `move` is the default |
 //! | `mark`    | `NAME redex\|argument\|contractum\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given |
 //! | `camera`  | `at TIME fit whole\|mark NAME [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]` |
 //! | `follow`  | `TIME`: how quickly the camera follows a target that moves |
@@ -67,7 +68,7 @@ mod words;
 pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
     Appearance, CameraKey, CameraTarget, Caption, CaptionPosition, Corner, Engine, Fade, Film, Fit,
-    FrameSize, Layer, LayerIndex, MarkRule, MarkSpec, Palette, Place, Shot, ShotIndex, SourceSpec,
-    StepsSpec, Storyboard,
+    FrameSize, Layer, LayerIndex, MarkRule, MarkSpec, Motion, Palette, Place, Shot, ShotIndex,
+    SourceSpec, StepStyle, StepsSpec, Storyboard,
 };
 pub use self::read::read;

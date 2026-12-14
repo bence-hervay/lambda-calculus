@@ -161,6 +161,13 @@ impl SteppedTerm {
         self.states[index]
     }
 
+    /// The step from state `state` to the next, if it has been
+    /// [reached](Self::reach) and the state is not the normal form.
+    #[must_use]
+    pub fn step(&self, state: u64) -> Option<&Step> {
+        self.steps.get(usize::try_from(state).ok()?)
+    }
+
     /// The left column of the redex of step `step` in the state before it.
     fn column(&mut self, step: usize) -> u64 {
         if self.columns.len() <= step {

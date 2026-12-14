@@ -6,8 +6,8 @@ use crate::storyboard::{Fade, StepsSpec};
 use crate::time::{FrameRate, Seconds};
 
 /// What a layer shows of its reduction at one frame: the state after so
-/// many beta-steps, how far it has turned into the next, and how far the
-/// marks of its arrival have turned into those of its departure.
+/// many beta-steps, how far it has gone into the step to the next, and
+/// how the two are mixed if the step is shown as a fade.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Moment {
     /// The beta-steps from the start of the shot.
@@ -17,6 +17,11 @@ pub struct Moment {
     /// From 0, the marks of what the last step made, to 1, the marks of
     /// what the next will take apart.
     pub settled: f32,
+    /// How far into the step to the next state, from 0 to 1.
+    pub within: f32,
+    /// How long that step lasts, at the pace of this moment; no time when
+    /// the reduction stands still.
+    pub step_length: Seconds,
 }
 
 impl Moment {
@@ -75,8 +80,15 @@ impl Schedule {
         let frames = rate.frames_in(length).max(1);
         let frame_time = rate.frame_time().get();
         let last = total.unwrap_or(u64::MAX);
-        let still = |state: u64| Moment { state: state.min(last), towards_next: 0.0, settled: 1.0 };
-        let mixed = |position: f64| {
+        let still = |state: u64| Moment {
+            state: state.min(last),
+            towards_next: 0.0,
+            settled: 1.0,
+            within: 0.0,
+            step_length: Seconds::ZERO,
+        };
+        // A position in beta-steps, gone on at `pace` beta-steps a frame.
+        let mixed = |position: f64, pace: f64| {
             // Positions are far below 2^53 beta-steps.
             let state = position.floor() as u64;
             if state >= last {
@@ -85,7 +97,27 @@ impl Schedule {
             let fraction = position - position.floor();
             let towards_next =
                 if fade.length.get() > 0.0 { fade.easing.apply(fraction) as f32 } else { 0.0 };
-            Moment { state, towards_next, settled: 1.0 }
+            let step_length = if pace > 0.0 { frame_time / pace } else { 0.0 };
+            Moment {
+                state,
+                towards_next,
+                settled: 1.0,
+                within: fraction as f32,
+                step_length: Seconds::new(step_length).unwrap_or(Seconds::ZERO),
+            }
+        };
+        // The moments of positions given frame by frame.
+        let paced = |positions: Vec<f64>| -> Vec<Moment> {
+            (0..positions.len())
+                .map(|frame| {
+                    let pace = match positions.get(frame + 1) {
+                        Some(next) => next - positions[frame],
+                        None if frame > 0 => positions[frame] - positions[frame - 1],
+                        None => 0.0,
+                    };
+                    mixed(positions[frame], pace)
+                })
+                .collect()
         };
         let moments = match steps {
             StepsSpec::Hold => vec![still(0); frames as usize + 1],
@@ -107,7 +139,9 @@ impl Schedule {
                     };
                     let settling = (SETTLING * interval).min(interval - fading).max(1e-9);
                     let settled = (into / settling).clamp(0.0, 1.0) as f32;
-                    Moment { state, towards_next, settled }
+                    let within = (into / interval) as f32;
+                    let step_length = Seconds::new(interval).unwrap_or(Seconds::ZERO);
+                    Moment { state, towards_next, settled, within, step_length }
                 })
                 .collect(),
             StepsSpec::PerFrame(steps) => {
@@ -115,9 +149,9 @@ impl Schedule {
             }
             StepsSpec::Ramp { from, to, easing } => {
                 let mut position = 0.0f64;
-                let mut moments = Vec::with_capacity(frames as usize + 1);
+                let mut positions = Vec::with_capacity(frames as usize + 1);
                 for frame in 0..=frames {
-                    moments.push(mixed(position));
+                    positions.push(position);
                     let amount = easing.apply(f64::from(frame) / f64::from(frames));
                     let rate = if from > 0.0 && to > 0.0 {
                         from * (to / from).powf(amount)
@@ -126,16 +160,17 @@ impl Schedule {
                     };
                     position += rate.max(0.0);
                 }
-                moments
+                paced(positions)
             }
             StepsSpec::Fill(easing) => {
                 let total = total.ok_or(ScheduleError::LengthUnknown)?;
-                (0..=frames)
-                    .map(|frame| {
-                        let amount = easing.apply(f64::from(frame) / f64::from(frames));
-                        mixed(amount * total as f64)
-                    })
-                    .collect()
+                paced(
+                    (0..=frames)
+                        .map(|frame| {
+                            easing.apply(f64::from(frame) / f64::from(frames)) * total as f64
+                        })
+                        .collect(),
+                )
             }
         };
         Ok(Self { moments })
@@ -188,8 +223,17 @@ mod tests {
         assert!((schedule.at(45).towards_next - 0.5).abs() < 1e-6);
         assert_eq!(schedule.at(60).state, 1);
         assert_eq!(schedule.at(60).towards_next, 0.0);
+        assert!((schedule.at(45).within - 0.75).abs() < 1e-6);
+        assert_eq!(schedule.at(45).step_length.get(), 1.0);
         // At the normal form it stays.
-        assert_eq!(schedule.at(200), Moment { state: 3, towards_next: 0.0, settled: 1.0 });
+        let still = Moment {
+            state: 3,
+            towards_next: 0.0,
+            settled: 1.0,
+            within: 0.0,
+            step_length: Seconds::ZERO,
+        };
+        assert_eq!(schedule.at(200), still);
         assert_eq!(schedule.reach(), 3);
     }
 
@@ -226,6 +270,13 @@ mod tests {
         let early = schedule.at(10).state - schedule.at(9).state;
         let late = schedule.at(60).state - schedule.at(59).state;
         assert!(late > 100 * early.max(1), "{early} {late}");
+        // A slow ramp knows how long each step lasts and how far into it
+        // a frame is.
+        let slow = StepsSpec::Ramp { from: 0.1, to: 0.1, easing: Easing::Linear };
+        let schedule = Schedule::new(slow, NO_FADE, seconds(1.0), FrameRate::SIXTY, None).unwrap();
+        assert_eq!(schedule.at(15).state, 1);
+        assert!((schedule.at(15).within - 0.5).abs() < 1e-5);
+        assert!((schedule.at(15).step_length.get() - 10.0 / 60.0).abs() < 1e-9);
     }
 
     #[test]

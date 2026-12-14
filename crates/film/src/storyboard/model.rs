@@ -125,8 +125,11 @@ pub struct Layer {
     pub source: SourceSpec,
     /// How far the reduction has gone at each moment.
     pub steps: StepsSpec,
-    /// How one state of the reduction turns into the next.
+    /// How one state of the reduction turns into the next when the steps
+    /// come too fast to watch, or when the style says so.
     pub fade: Fade,
+    /// How a step is shown when it is slow enough to watch.
+    pub style: StepStyle,
     /// The parts of each state that are coloured.
     pub marks: Vec<MarkSpec>,
     /// Where the camera looks, from when.
@@ -198,6 +201,53 @@ pub struct Fade {
     pub length: Seconds,
     /// How the mix goes.
     pub easing: Easing,
+}
+
+/// How a beta-step is shown when it is slow enough to watch.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum StepStyle {
+    /// The two states are mixed, as the layer's [`Fade`] says.
+    Fade,
+    /// The step is a motion: the redex lights up, its argument travels to
+    /// every occurrence of the variable it is bound to, the abstraction
+    /// and the application dissolve, and the rest flows into its new
+    /// place.
+    Move(Motion),
+}
+
+/// The phases of a step shown as a motion, in the order they come. A step
+/// first holds still for whatever time the phases leave of it; if they
+/// take more than it has, they are shortened alike.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Motion {
+    /// The redex lights up: its abstraction, its application, its
+    /// argument and the occurrences of its variable.
+    pub highlight: Seconds,
+    /// The argument travels to every occurrence, a copy to each.
+    pub travel: Seconds,
+    /// The abstraction and the application fade away.
+    pub dissolve: Seconds,
+    /// Everything moves from where it was to where it is drawn now.
+    pub reflow: Seconds,
+    /// How each phase goes.
+    pub easing: Easing,
+}
+
+impl Motion {
+    /// A motion of a little over a second.
+    pub const DEFAULT: Self = Self {
+        highlight: Seconds::milliseconds(250),
+        travel: Seconds::milliseconds(500),
+        dissolve: Seconds::milliseconds(250),
+        reflow: Seconds::milliseconds(500),
+        easing: Easing::EaseInOut,
+    };
+
+    /// The phases together.
+    #[must_use]
+    pub fn length(self) -> Seconds {
+        self.highlight.plus(self.travel).plus(self.dissolve).plus(self.reflow)
+    }
 }
 
 /// A part of each state that is coloured, and its colour.

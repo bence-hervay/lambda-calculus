@@ -73,7 +73,7 @@ impl Accumulator {
     /// Adds the rectangle from `(left, top)` to `(right, bottom)`, in
     /// pixels of the accumulator, in `colour`, `weight` of it: every pixel
     /// gets the area of it the rectangle covers. What lies outside is cut
-    /// off.
+    /// off. A negative weight takes away what the same weight added.
     pub fn add_rectangle(
         &mut self,
         (left, top): (f64, f64),
@@ -84,7 +84,7 @@ impl Accumulator {
         let (width, height) = (f64::from(self.width), f64::from(self.height));
         let (left, right) = (left.max(0.0), right.min(width));
         let (top, bottom) = (top.max(0.0), bottom.min(height));
-        if left >= right || top >= bottom || weight <= 0.0 {
+        if left >= right || top >= bottom || weight == 0.0 {
             return;
         }
         // Within the accumulator, so the conversions are in range.
@@ -94,17 +94,18 @@ impl Accumulator {
             (top.floor() as usize, (bottom.ceil() as usize).min(self.height as usize));
         let stride = self.width as usize;
         for row in first_row..last_row {
-            let row_cover = (bottom.min(row as f64 + 1.0) - top.max(row as f64)) as f32 * weight;
-            if row_cover <= 0.0 {
+            let row_part = (bottom.min(row as f64 + 1.0) - top.max(row as f64)) as f32;
+            if row_part <= 0.0 {
                 continue;
             }
+            let row_cover = row_part * weight;
             let base = row * stride;
             for column in first_column..last_column {
-                let cover =
-                    (right.min(column as f64 + 1.0) - left.max(column as f64)) as f32 * row_cover;
-                if cover <= 0.0 {
+                let part = (right.min(column as f64 + 1.0) - left.max(column as f64)) as f32;
+                if part <= 0.0 {
                     continue;
                 }
+                let cover = part * row_cover;
                 let light = &mut self.light[base + column];
                 light[0] += colour.red * cover;
                 light[1] += colour.green * cover;
