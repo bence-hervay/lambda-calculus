@@ -476,10 +476,11 @@ fn the_machine_watched_in_its_shared_form_is_seen_at_the_same_steps_and_ends_the
 
 #[test]
 fn a_shared_form_is_smaller_than_the_term_it_stands_for() {
-    // After one step the argument is shared by four occurrences: read
-    // back, it is copied four times.
+    // After one step the argument, a computation, is shared by four
+    // occurrences: read back, it is copied four times. (A small closed
+    // value is copied in the shared form too: it holds no work to share.)
     let mut store = TermStore::new();
-    let term = parse(&mut store, "(λx. x x x x) (λa b. b (λc. c a))");
+    let term = parse(&mut store, "(λx. x x x x) ((λa b. b (λc. c a)) (λd. d))");
     let mut last = |form| {
         let mut seen = Vec::new();
         let mut observer = |_: &TermStore, observation: &Observation| {
@@ -496,7 +497,7 @@ fn a_shared_form_is_smaller_than_the_term_it_stands_for() {
     let shared = last(Form::SharedForm(NodeLimit::UNLIMITED));
     let read_back = last(Form::Term);
     let tree = |term| lambda_term::analysis::measure(&store, term).tree_nodes;
-    assert_eq!(tree(read_back), 35, "four copies of eight nodes, applied");
+    assert_eq!(tree(read_back), 47, "four copies of eleven nodes, applied");
     assert!(tree(shared) < tree(read_back), "{}", tree(shared));
     // Both stand for the same term.
     let normal = |store: &mut TermStore, term| {

@@ -3,7 +3,7 @@ use lambda_term::{Index, Node, NodeLimit, TermSet};
 use super::*;
 use crate::machine::capacity::Capacity;
 use crate::machine::error::MachineError;
-use crate::machine::{BindingKind, Contractor, TooManyNodes};
+use crate::machine::{BindingKind, Contractor, CopiedValues, SharedFormOptions, TooManyNodes};
 
 /// A capacity of `levels` binders, with room for any program.
 const fn levels(levels: u32) -> Capacity {
@@ -254,7 +254,13 @@ fn a_shared_form_is_in_proportion_to_the_state_it_decodes() {
 /// and holds the constant itself; a model's weights are such constants.
 #[test]
 fn a_constant_costs_a_shared_form_the_same_whatever_its_size() {
-    for options in machine_options() {
+    // Whether its value is bound or written where it is used.
+    let copies = [CopiedValues::NONE, CopiedValues::ALL];
+    for (options, copied_values) in machine_options()
+        .into_iter()
+        .flat_map(|options| copies.map(|copied_values| (options, copied_values)))
+    {
+        let written = SharedFormOptions { copied_values };
         let mut costs = Vec::new();
         for size in [10, 1_000] {
             let mut store = TermStore::new();
@@ -266,7 +272,8 @@ fn a_constant_costs_a_shared_form_the_same_whatever_its_size() {
             // Before the first step, and after the binding of the constant,
             // paused at its application with its thunk evaluated.
             for _ in 0..2 {
-                let form = machine.shared_form(&mut store, NodeLimit::UNLIMITED).unwrap();
+                let form =
+                    machine.shared_form_with(&mut store, NodeLimit::UNLIMITED, written).unwrap();
                 let reduct = machine.reduct(&mut store).unwrap().term;
                 assert_eq!(form.contract(&mut store, NodeLimit::UNLIMITED), Ok(reduct));
                 assert!(
@@ -280,7 +287,7 @@ fn a_constant_costs_a_shared_form_the_same_whatever_its_size() {
             assert_eq!(machine.metrics().beta_steps, 2);
             costs.push(forms);
         }
-        assert_eq!(costs[0], costs[1], "{options:?}");
+        assert_eq!(costs[0], costs[1], "{options:?}, {copied_values:?}");
     }
 }
 
@@ -328,6 +335,96 @@ fn a_variable_bound_far_out_is_written_as_the_reduct_has_it() {
                 Ok(reduct),
                 "{options:?} after {steps} steps"
             );
+        }
+    }
+}
+
+/// A display of two by two pixels, one full and three empty.
+const DISPLAY: &str = "λs. s (λa b. a) (λa b. b) (λa b. b) (λa b. b)";
+
+/// The display with its empty pixel computed, by the first step of its
+/// thunk, and used in three places; the identity is an argument twice.
+const COMPUTED_PIXEL: &str = "(λe. e (λd. d) (λd. d) (λs. s (λa b. a) e e e)) ((λp. p) (λa b. b))";
+
+#[test]
+fn a_closed_value_used_in_several_places_is_written_in_each() {
+    let source = format!("(λx y. x) ({DISPLAY}) (λz. z)");
+    for options in machine_options() {
+        let mut store = TermStore::new();
+        let term = parse(&mut store, &source);
+        let display = parse(&mut store, DISPLAY);
+        let mut machine = Machine::new(&store, term, options).unwrap();
+        for steps in 0..3 {
+            let form = machine.shared_form(&mut store, NodeLimit::UNLIMITED).unwrap();
+            let shown = named::print(&store, form.term());
+            assert!(occurs(&store, form.term(), display), "{options:?}, {steps} steps: {shown}");
+            assert_eq!(form.bindings().len(), 0, "{options:?}, {steps} steps: {shown}");
+            let reduct = machine.reduct(&mut store).unwrap().term;
+            assert_eq!(form.contract(&mut store, NodeLimit::UNLIMITED), Ok(reduct));
+            machine.run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_closed_value_computed_once_is_bound_until_it_is_computed_and_then_written_in_each_place() {
+    // The empty pixel is computed, by the first step of its thunk, and
+    // used three times.
+    for options in machine_options() {
+        let mut store = TermStore::new();
+        let term = parse(&mut store, COMPUTED_PIXEL);
+        let display = parse(&mut store, DISPLAY);
+        let mut machine = Machine::new(&store, term, options).unwrap();
+        let mut steps = 0;
+        loop {
+            let form = machine.shared_form(&mut store, NodeLimit::UNLIMITED).unwrap();
+            let shown = named::print(&store, form.term());
+            let reduct = machine.reduct(&mut store).unwrap().term;
+            assert_eq!(form.contract(&mut store, NodeLimit::UNLIMITED), Ok(reduct), "{shown}");
+            // Bound while it is a computation, whose work the binding
+            // shares; written in place once it is a value.
+            let computed = steps >= 2;
+            let expected = usize::from(!computed && steps >= 1);
+            assert_eq!(form.bindings().len(), expected, "{options:?}, {steps} steps: {shown}");
+            if computed {
+                assert!(occurs(&store, form.term(), display), "{options:?}, {steps}: {shown}");
+            }
+            let ran = machine.run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap();
+            if ran.finished().is_some() {
+                assert_eq!(ran.finished(), Some(display));
+                break;
+            }
+            steps += 1;
+        }
+        assert_eq!(steps, 4);
+    }
+}
+
+#[test]
+fn a_closed_value_is_written_in_each_place_up_to_the_nodes_chosen_and_bound_past_them() {
+    // After two steps the empty pixel, of three nodes, is computed, and
+    // used in three places, and the identity, of two, is an argument twice.
+    let cases = [
+        (CopiedValues::NONE, 2),
+        (CopiedValues::up_to(2), 1),
+        (CopiedValues::up_to(3), 0),
+        (CopiedValues::DEFAULT, 0),
+        (CopiedValues::ALL, 0),
+    ];
+    for options in machine_options() {
+        let mut store = TermStore::new();
+        let term = parse(&mut store, COMPUTED_PIXEL);
+        let mut machine = Machine::new(&store, term, options).unwrap();
+        machine.run(&mut store, Fuel::steps(2), ReadBackLimit::DEFAULT).unwrap();
+        let reduct = machine.reduct(&mut store).unwrap().term;
+        for (copied_values, bindings) in cases {
+            let written = SharedFormOptions { copied_values };
+            let nodes = machine.shared_form_nodes_with(&store, written).unwrap();
+            let form = machine.shared_form_with(&mut store, NodeLimit::UNLIMITED, written).unwrap();
+            let shown = named::print(&store, form.term());
+            assert_eq!(form.nodes(), nodes, "{copied_values:?}");
+            assert_eq!(form.bindings().len(), bindings, "{copied_values:?}: {shown}");
+            assert_eq!(form.contract(&mut store, NodeLimit::UNLIMITED), Ok(reduct));
         }
     }
 }

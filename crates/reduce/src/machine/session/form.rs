@@ -3,8 +3,8 @@
 use lambda_term::{NodeLimit, TermStore};
 
 use super::{RootId, Session, SessionError};
-use crate::machine::SharedForm;
 use crate::machine::heap::ThunkId;
+use crate::machine::{SharedForm, SharedFormOptions};
 
 /// A [`Session`]'s state written as one term: the chain of bindings the
 /// session stands for, with what each root has become,
@@ -63,12 +63,27 @@ impl Session {
         into: &mut TermStore,
         limit: NodeLimit,
     ) -> Result<SessionForm, SessionError> {
+        self.shared_form_with(into, limit, SharedFormOptions::DEFAULT)
+    }
+
+    /// The [`shared_form`](Self::shared_form), written as `options` say.
+    ///
+    /// # Errors
+    ///
+    /// As for [`shared_form`](Self::shared_form).
+    pub fn shared_form_with(
+        &mut self,
+        into: &mut TermStore,
+        limit: NodeLimit,
+        options: SharedFormOptions,
+    ) -> Result<SessionForm, SessionError> {
         if let Some(error) = self.failed {
             return Err(SessionError::Machine(error));
         }
         let (roots, thunks) = self.tuple();
+        let reading = &mut self.reading;
         let form =
-            self.machine.session_form(&self.store, &thunks, into, &mut self.reading, limit)?;
+            self.machine.session_form(&self.store, &thunks, into, reading, limit, options)?;
         Ok(SessionForm { form, roots })
     }
 
@@ -81,11 +96,25 @@ impl Session {
     ///
     /// As for [`shared_form`](Self::shared_form), but for the limit.
     pub fn shared_form_nodes(&mut self) -> Result<u64, SessionError> {
+        self.shared_form_nodes_with(SharedFormOptions::DEFAULT)
+    }
+
+    /// The nodes that taking the
+    /// [`shared_form_with`](Self::shared_form_with) these `options` now
+    /// adds to a store at most.
+    ///
+    /// # Errors
+    ///
+    /// As for [`shared_form`](Self::shared_form), but for the limit.
+    pub fn shared_form_nodes_with(
+        &mut self,
+        options: SharedFormOptions,
+    ) -> Result<u64, SessionError> {
         if let Some(error) = self.failed {
             return Err(SessionError::Machine(error));
         }
         let (_, thunks) = self.tuple();
-        Ok(self.machine.session_form_nodes(&self.store, &thunks)?)
+        Ok(self.machine.session_form_nodes(&self.store, &thunks, options)?)
     }
 
     /// The roots not released, in the order they were made, and their

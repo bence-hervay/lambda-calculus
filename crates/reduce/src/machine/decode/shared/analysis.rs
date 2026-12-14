@@ -24,6 +24,8 @@ use crate::machine::frame::Frame;
 use crate::machine::heap::{Binding, Environment, HeapMark, Spine, ThunkId, ThunkState, Value};
 use crate::machine::{Control, Machine};
 
+use super::SharedFormOptions;
+use super::copied::{ClosedValue, Copies};
 use super::index::ElementIndex;
 use super::memory::{map_bytes, vector_bytes};
 
@@ -208,6 +210,8 @@ pub(super) struct Analysis {
     pub(super) session: bool,
     /// The roots of the session, resolved, in the order of the tuple.
     pub(super) roots: Vec<ThunkId>,
+    /// The closed values written in every place they are used.
+    pub(super) copies: Copies,
     /// The number of tasks performed.
     pub(super) effort: u64,
 }
@@ -225,9 +229,10 @@ impl Analysis {
             + vector_bytes(&self.walk)
             + vector_bytes(&self.spine_values)
             + vector_bytes(&self.roots)
+            + self.copies.bytes()
     }
 
-    fn start_over(&mut self, mark: HeapMark, top: Top<'_>) {
+    fn start_over(&mut self, mark: HeapMark, top: Top<'_>, options: SharedFormOptions) {
         self.ids.start_over(self.elements.iter().map(|element| element.key));
         self.elements.clear();
         self.children.clear();
@@ -245,6 +250,7 @@ impl Analysis {
                 true
             }
         };
+        self.copies.start_over(options.copied_values);
         self.effort = 0;
     }
 
@@ -329,11 +335,13 @@ impl Machine {
         analysis: &mut Analysis,
         mark: HeapMark,
         top: Top<'_>,
+        options: SharedFormOptions,
     ) {
-        analysis.start_over(mark, top);
+        analysis.start_over(mark, top, options);
         for root in &mut analysis.roots {
             *root = self.heap.resolve(*root);
         }
+        analysis.copies.note_roots(&analysis.roots);
         self.find_cuts(analysis);
         for (thunk, depth, term) in self.heap.normal_forms() {
             analysis.effort += 1;
@@ -623,7 +631,7 @@ impl Machine {
                     self.value_uses(store, uses, value, true, true);
                 }
                 Frame::Argument(thunk) | Frame::SpineArgument(thunk) => {
-                    self.thunk_use(uses, thunk, true, true);
+                    self.thunk_use(store, uses, thunk, true, true);
                 }
                 Frame::Abstraction => {
                     uses.inside_binder = true;
@@ -639,12 +647,12 @@ impl Machine {
                     loop {
                         uses.analysis.effort += 1;
                         if let Some(thunk) = uses.analysis.read_back_to(function, depth) {
-                            self.thunk_use(uses, thunk, true, true);
+                            self.thunk_use(store, uses, thunk, true, true);
                             break;
                         }
                         let Node::App(head, argument) = store.node(function) else { break };
                         if let Some(thunk) = uses.analysis.read_back_to(argument, depth) {
-                            self.thunk_use(uses, thunk, true, true);
+                            self.thunk_use(store, uses, thunk, true, true);
                         }
                         function = head;
                     }
@@ -725,7 +733,7 @@ impl Machine {
             Value::Neutral { level, mut spine } => {
                 uses.level(level);
                 while let Some((thunk, before)) = self.heap.last_argument(spine) {
-                    self.thunk_use(uses, thunk, counted, scoped);
+                    self.thunk_use(store, uses, thunk, counted, scoped);
                     spine = before;
                 }
             }
@@ -734,18 +742,52 @@ impl Machine {
 
     /// A use of a thunk: of its element, or of the level of the variable it
     /// holds.
-    fn thunk_use(&mut self, uses: &mut Uses<'_>, thunk: ThunkId, counted: bool, scoped: bool) {
+    fn thunk_use(
+        &mut self,
+        store: &TermStore,
+        uses: &mut Uses<'_>,
+        thunk: ThunkId,
+        counted: bool,
+        scoped: bool,
+    ) {
         let thunk = self.heap.resolve(thunk);
         if uses.analysis.is_decoding_variable(self, thunk) {
             return;
         }
-        if uses.analysis.cut_of(thunk).is_none()
-            && let Some(level) = self.is_bare_variable(thunk)
-        {
-            uses.level(level);
-            return;
+        if uses.analysis.cut_of(thunk).is_none() {
+            if let Some(level) = self.is_bare_variable(thunk) {
+                uses.level(level);
+                return;
+            }
+            if let Some(value) = self.closed_value(store, uses.analysis, thunk)
+                && uses.analysis.copies.measure(store, value)
+            {
+                return;
+            }
         }
         uses.element(Key::Thunk(thunk), counted, scoped);
+    }
+
+    /// The closed value a thunk holds, if it is not a root of a session,
+    /// which the decoding may write in every place the thunk is used: the
+    /// thunk's code if that is a [constant](Self::constant), or the
+    /// abstraction it evaluated to if its body is one.
+    pub(super) fn closed_value(
+        &self,
+        store: &TermStore,
+        analysis: &Analysis,
+        thunk: ThunkId,
+    ) -> Option<ClosedValue> {
+        if analysis.copies.is_root(thunk) {
+            return None;
+        }
+        match self.heap.state(thunk) {
+            ThunkState::Delayed { code, .. } => self.constant(store, code).map(ClosedValue::Term),
+            ThunkState::Evaluated(Value::Closure { body, .. }) => {
+                self.constant_body(store, body).map(ClosedValue::Abstraction)
+            }
+            ThunkState::Evaluated(Value::Neutral { .. }) => None,
+        }
     }
 
     /// The uses of code in an environment.
@@ -761,10 +803,10 @@ impl Machine {
                 .kind()
             {
                 HeadKind::Code(function) => machine.code_use(store, uses, function, environment),
-                HeadKind::Variable(index) => machine.variable_use(uses, environment, index),
+                HeadKind::Variable(index) => machine.variable_use(store, uses, environment, index),
             };
         match self.code.instruction(code) {
-            Instruction::Variable(index) => self.variable_use(uses, environment, index),
+            Instruction::Variable(index) => self.variable_use(store, uses, environment, index),
             Instruction::Global(global) => self.global_use(store, uses, global),
             Instruction::Abstraction { body } => self.closure_use(store, uses, body, environment),
             Instruction::ClosedAbstraction { body } => {
@@ -776,7 +818,7 @@ impl Machine {
             }
             Instruction::ApplyVariable { function, argument } => {
                 head(self, uses, function);
-                self.variable_use(uses, environment, argument);
+                self.variable_use(store, uses, environment, argument);
             }
             Instruction::ApplyGlobal { function, argument } => {
                 head(self, uses, function);
@@ -791,12 +833,13 @@ impl Machine {
 
     fn variable_use(
         &mut self,
+        store: &TermStore,
         uses: &mut Uses<'_>,
         environment: Environment,
         index: lambda_term::Index,
     ) {
         match self.heap.find(environment, index) {
-            Binding::Bound(thunk) => self.thunk_use(uses, thunk, true, true),
+            Binding::Bound(thunk) => self.thunk_use(store, uses, thunk, true, true),
             Binding::Outside(index) => {
                 let Value::Neutral { level, .. } = self.free_variable(index) else {
                     unreachable!("a free variable is neutral")
@@ -840,7 +883,7 @@ impl Machine {
             return;
         }
         match self.globals[global.position()] {
-            Some(thunk) => self.thunk_use(uses, thunk, true, true),
+            Some(thunk) => self.thunk_use(store, uses, thunk, true, true),
             None => uses.element(Key::Global(global), true, true),
         }
     }

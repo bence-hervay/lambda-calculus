@@ -10,6 +10,7 @@ use lambda_term::operations::ScratchMap;
 use lambda_term::{Depth, Index, Level, Node, TermId, TermStore};
 
 use super::analysis::{Analysis, ElementId, Key};
+use super::copied::ClosedValue;
 use super::layout::{Layout, Path};
 use super::memory::{map_bytes, vector_bytes};
 use super::sink::Sink;
@@ -540,12 +541,25 @@ impl Machine {
             builder.terms.push(term);
             return;
         }
-        if analysis.cut_of(thunk).is_none()
-            && let Some(level) = self.is_bare_variable(thunk)
-        {
-            let term = sink.variable(depth - 1 - layout.term_level(level));
-            builder.terms.push(term);
-            return;
+        if analysis.cut_of(thunk).is_none() {
+            if let Some(level) = self.is_bare_variable(thunk) {
+                let term = sink.variable(depth - 1 - layout.term_level(level));
+                builder.terms.push(term);
+                return;
+            }
+            if let Some(value) = self.closed_value(sink.store(), analysis, thunk)
+                && analysis.copies.copied(value)
+            {
+                let term = match value {
+                    ClosedValue::Term(term) => sink.existing(term),
+                    ClosedValue::Abstraction(body) => {
+                        let body = sink.existing(body);
+                        sink.abstraction(body)
+                    }
+                };
+                builder.terms.push(term);
+                return;
+            }
         }
         let element = analysis.element(Key::Thunk(thunk)).expect("the analysis met every thunk");
         match layout.location(element) {
