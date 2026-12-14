@@ -1,25 +1,27 @@
 -- Displays: pictures that are terms, seen through their diagrams. A display
--- is λroot. a pre-order trie of rows, each a pre-order trie of pixels, every
--- node λs. s CELL C1 C2 and every cell wrapped in the binders that bring
--- all pixels to one depth (see grid/mod.rs). A pixel refers to the root.
+-- is a pre-order trie of rows, each a pre-order trie of pixels, every node
+-- λs. s CELL C1 C2 and every cell wrapped in the binders that bring all
+-- pixels to one depth (see grid/mod.rs). A pixel is closed, λd. PIXEL, and
+-- nothing in a display is bound outside it.
 --
--- A column and a row are lenses, λf n. n S0 S1: given a function and a
--- trie, the trie with the cell at their place replaced by the function of
--- it, the nodes on the way taken apart and built again and nothing else
--- touched (see grid/path.rs). A pixel is closed, λroot. PIXEL, and is put
--- in place applied to the root of the display it is written into.
+-- A column and a row are lenses, λv n. n S0 S1, used as lens v trie k: the
+-- trie with the cell at their place set to v (a column) or changed by v (a
+-- row), handed to k, the nodes on the way taken apart and built again from
+-- the bottom up and nothing else touched (see grid/path.rs). A row's v is
+-- given the row and a continuation, and hands the new row on to it.
 
 -- The display with the pixel at the column and the row replaced: the row
--- lens rebuilds the way to the row, the column lens the way to the pixel,
--- and the old pixel is dropped without being looked at.
-display_write = λdisplay column row pixel root.
-  row (λcells. column (λold. pixel root) cells) (display root)
+-- lens goes down the trie of rows, the column lens down the row, and the
+-- old pixel is dropped without being looked at. The display handed back is
+-- built of values: the write is finished when it is.
+display_write = λdisplay column row pixel.
+  row (λcells k. column pixel cells k) display (λdisplay. display)
 
--- A program of writes, λroot node. node R1 R2 …, holds the selectors of
--- every write in order: the row's two, with the column's at the row and the
--- pixel at the column, under the root of the display it is run on. The
--- display comes first and the program after it. Reduced in applicative
--- order, every write is finished, the display whole again, before the next
--- is applied, and what is left of the program waits to the right of the
--- display, which does not move.
-display_run = λdisplay writes root. writes root (display root)
+-- A program of writes, λn. n R1 R2 (λn. n R3 R4 (… (λn. n))), holds the
+-- selectors of every write in order, the row's two with the column's at
+-- the row and the pixel at the column, each write handing the display it
+-- makes to the rest of the program. The display comes first and the
+-- program after it: each write is finished, the display whole again,
+-- before the next one starts, and what is left of the program waits to the
+-- right of the display.
+display_run = λdisplay writes. writes display

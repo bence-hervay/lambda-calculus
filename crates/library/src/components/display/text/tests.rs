@@ -1,17 +1,19 @@
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
-use lambda_reduce::Fuel;
+use lambda_reduce::{Fuel, Machine, MachineOptions, Outcome, ReadBackLimit};
 use lambda_syntax::LineNumber;
-use lambda_term::TermStore;
+use lambda_term::operations::Instantiator;
+use lambda_term::{Node, NodeLimit, TermId, TermStore};
 
 use super::checks::{byte_strings, font, layout};
 use super::*;
 use crate::StandardLibrary;
-use crate::components::display::grid::{Position, Shape};
+use crate::components::display::grid::{Display, Position, Shape};
 use crate::components::display::pixel::{Binary, PixelSize};
 use crate::cost::DEFAULT_NODE_LIMIT;
-use crate::encoding::Encoding;
+use crate::encoding::{Encoding, Found};
 use crate::reference::Specified;
 use crate::typed::{Byte, List};
 
@@ -164,6 +166,126 @@ fn appending_in_pieces_as_terms_reduces_to_the_page_of_the_whole() {
             Ok(&whole),
             "split at {split}"
         );
+    }
+}
+
+/// The shared form with every binding of a closed abstraction on its
+/// spine of bindings contracted: what the machine shows once it writes a
+/// closed value wherever it is used, however large. Until it does, a value
+/// used twice is bound at the root and every use written as a variable: a
+/// pixel, and a part of the display the page shares with the terminal's
+/// blank one, which is as large as a row.
+fn constants_in_place(store: &mut TermStore, term: TermId) -> TermId {
+    let mut instantiator = Instantiator::new();
+    let mut kept = Vec::new();
+    let mut now = term;
+    while let Node::App(function, definition) = store.node(now) {
+        let Node::Abs(body) = store.node(function) else { break };
+        if matches!(store.node(definition), Node::Abs(_)) && store.is_closed(definition) {
+            now = instantiator.instantiate(store, body, definition).unwrap().term;
+        } else {
+            kept.push(definition);
+            now = body;
+        }
+    }
+    while let Some(definition) = kept.pop() {
+        let function = store.abs(now);
+        now = store.app(function, definition);
+    }
+    now
+}
+
+/// Whether `part` is a subterm of `term`.
+fn occurs(store: &TermStore, term: TermId, part: TermId) -> bool {
+    let mut seen = HashSet::new();
+    let mut pending = vec![term];
+    while let Some(now) = pending.pop() {
+        if now == part {
+            return true;
+        }
+        if seen.insert(now) {
+            match store.node(now) {
+                Node::Var(_) => {}
+                Node::Abs(body) => pending.push(body),
+                Node::App(function, argument) => pending.extend([function, argument]),
+            }
+        }
+    }
+    false
+}
+
+/// Runs `display_text_run` on the machine a beta-step at a time and
+/// checks that its shared form shows every page the pieces make, whole, in
+/// turn: each page a value, its display and cursor built, before the next
+/// piece is appended to it.
+fn check_pages_between_pieces(constants_written_in_place: bool) {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let layout = layout(3, 2);
+    let pieces: Vec<Vec<u8>> =
+        vec![b"ab".to_vec(), vec![b' ', 0xC3], vec![0xA9, b'b', b'a'], b"\nab".to_vec()];
+    let mut page = PageState::empty(&layout);
+    let mut pages = Vec::new();
+    for piece in &pieces {
+        page = page.appended(&layout, piece).unwrap();
+        pages.push(page.clone());
+    }
+    let store = library.store_mut();
+    let terminal = layout.term(store, DEFAULT_NODE_LIMIT).unwrap();
+    let start = Specified::value(PageState::empty(&layout), store);
+    let pieces: Specified<List<List<Byte>>> = Specified::value(pieces, store);
+    let run = components.display.text.run();
+    let term = run.apply(&terminal, store).apply(&start, store).apply(&pieces, store).term().term();
+    let linked = library.link(term).term;
+    let store = library.store_mut();
+    let wanted: Vec<TermId> = pages.iter().map(|page| Page::encode(page, store).term()).collect();
+    let mut machine = Machine::new(store, linked, MachineOptions::DEFAULT).unwrap();
+    let mut seen = 0;
+    while seen < wanted.len() {
+        let outcome = machine.run(store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap();
+        if let Outcome::Finished(_) = outcome {
+            break;
+        }
+        let shared = machine.shared_form(store, NodeLimit::UNLIMITED).unwrap().term();
+        let shown =
+            if constants_written_in_place { constants_in_place(store, shared) } else { shared };
+        if occurs(store, shown, wanted[seen]) {
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, wanted.len(), "the page after piece {} was never shown whole", seen + 1);
+}
+
+#[test]
+fn on_the_machine_every_page_of_a_run_is_a_value_shown_whole() {
+    check_pages_between_pieces(true);
+}
+
+#[test]
+#[ignore = "waits on lambda-reduce writing closed values where they are used, up to the size of \
+            a display: today a pixel used twice is bound at the root of the shared form and its \
+            cells show a variable"]
+fn on_the_machine_every_page_of_a_run_is_drawn_whole() {
+    check_pages_between_pieces(false);
+}
+
+#[test]
+fn a_page_s_display_is_its_first_field_and_only_a_page_has_one() {
+    let layout = layout(3, 2);
+    let page = PageState::empty(&layout).appended(&layout, b"ab\nb").unwrap();
+    let mut store = TermStore::new();
+    let term = Page::encode(&page, &mut store).term();
+    let display = Display::encode(page.canvas(), &mut store).term();
+    assert_eq!(Page::display(&store, term), Ok(display));
+    let parse = |text: &str, store: &mut TermStore| {
+        lambda_syntax::de_bruijn::parse(text, store, lambda_syntax::de_bruijn::IndexBase::Zero)
+            .unwrap()
+    };
+    let applied = parse("(λ 0) (λ 0)", &mut store);
+    let found = Page::display(&store, applied).unwrap_err().found;
+    assert_eq!(found, Found::Binders { expected: 1, found: 0 });
+    for other in ["λ 0 (λ 0)", "λ (λ 0) (λ 0) (λ 0) (λ 0) (λ 0) (λ 0) (λ 0)"] {
+        let other = parse(other, &mut store);
+        assert_eq!(Page::display(&store, other).unwrap_err().found, Found::Body, "{other:?}");
     }
 }
 

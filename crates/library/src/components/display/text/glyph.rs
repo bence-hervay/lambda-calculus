@@ -188,17 +188,18 @@ impl fmt::Display for GlyphBitmap {
 /// trie of a display's rows, and leaves every other pixel as it was.
 ///
 /// ```text
-/// λset row column trie. row (λr₀ … r_{h−1}. column (λc₀ … c_{w−1}.
-///     r_j (λcells. c_i set (… cells)) (… trie)))
+/// λset row column trie k. row (λr₀ … r_{h−1}. column (λc₀ … c_{w−1}.
+///     r_j (λcells k. c_i set cells (λcells. … k)) trie (λtrie. … k)))
 /// ```
 ///
 /// `row` and `column` are the lenses of a cell of a display, its `h` rows
 /// and `w` columns as tuples (a [`CellRow`](super::CellRow) and a
-/// [`CellColumn`](super::CellColumn)), and `set` is what a lit pixel's
-/// cell becomes. Every row with a lit pixel is opened once, the topmost
-/// first, and in it every lit pixel is set, the leftmost first. A row with
-/// nothing lit is not opened, so a glyph costs its lit pixels and the rows
-/// they are in. The native value is a [`GlyphBitmap`].
+/// [`CellColumn`](super::CellColumn)), `set` is the pixel a lit pixel
+/// becomes, and the trie with the glyph stamped is handed to `k`. Every row
+/// with a lit pixel is opened once, the topmost first, and in it every lit
+/// pixel is set, the leftmost first, each write finished before the next
+/// starts. A row with nothing lit is not opened, so a glyph costs its lit
+/// pixels and the rows they are in. The native value is a [`GlyphBitmap`].
 pub struct Glyph(());
 
 impl TermType for Glyph {
@@ -212,11 +213,11 @@ impl TermType for Glyph {
 /// The program of `glyph`, as [`Glyph`] describes.
 pub(super) fn program<N: Nodes>(terms: &mut Terms<'_, N>, glyph: &GlyphBitmap) -> N::Node {
     let GlyphSize { width, height } = glyph.size;
-    // set, row, column and trie, then the rows' lenses, then the columns'.
-    let scope = Scope::new(4 + height + width);
-    let (set, trie) = (0, 3);
-    let row_lens = |row: u32| 4 + row;
-    let column_lens = |column: u32| 4 + height + column;
+    // set, row, column, trie and k, then the rows' lenses, then the columns'.
+    let base = Scope::new(5 + height + width);
+    let (set, trie, next) = (0, 3, 4);
+    let row_lens = |row: u32| 5 + row;
+    let column_lens = |column: u32| 5 + height + column;
     let mut rows: Vec<(u32, Vec<u32>)> = Vec::new();
     for (column, row) in glyph.lit() {
         match rows.last_mut() {
@@ -224,26 +225,52 @@ pub(super) fn program<N: Nodes>(terms: &mut Terms<'_, N>, glyph: &GlyphBitmap) -
             _ => rows.push((row, vec![column])),
         }
     }
-    let mut body = terms.var(&scope, trie);
-    for (row, columns) in &rows {
-        let inner = scope.under(1);
-        let mut cells = terms.var(&inner, inner.last());
-        for &column in columns {
-            let lens = terms.var(&inner, column_lens(column));
-            let set = terms.var(&inner, set);
-            cells = terms.apply(lens, &[set, cells]);
-        }
-        let function = terms.lambdas(1, cells);
+    // Each write is built inside the continuations of those before it, the
+    // last innermost, so they are made from the last outwards.
+    let mut body = None;
+    for (position, (row, columns)) in rows.iter().enumerate().rev() {
+        let scope = base.under(position as u32);
+        let given = if position == 0 { trie } else { scope.last() };
+        // λcells k. c_i set cells (λcells. … k), under the row's function.
+        let function = {
+            let inside = scope.under(2);
+            let (cells, handed) = (scope.last() + 1, scope.last() + 2);
+            let mut cells_body = None;
+            for (place, &column) in columns.iter().enumerate().rev() {
+                let here = inside.under(place as u32);
+                let given = if place == 0 { cells } else { here.last() };
+                let continuation = match cells_body.take() {
+                    None => terms.var(&here, handed),
+                    Some(inner) => terms.lambdas(1, inner),
+                };
+                let lens = terms.var(&here, column_lens(column));
+                let set = terms.var(&here, set);
+                let given = terms.var(&here, given);
+                cells_body = Some(terms.apply(lens, &[set, given, continuation]));
+            }
+            let cells_body = cells_body.expect("a row with a lit pixel");
+            terms.lambdas(2, cells_body)
+        };
+        let continuation = match body.take() {
+            None => terms.var(&scope, next),
+            Some(inner) => terms.lambdas(1, inner),
+        };
         let lens = terms.var(&scope, row_lens(*row));
-        body = terms.apply(lens, &[function, body]);
+        let given = terms.var(&scope, given);
+        body = Some(terms.apply(lens, &[function, given, continuation]));
     }
+    let body = body.unwrap_or_else(|| {
+        let handed = terms.var(&base, next);
+        let given = terms.var(&base, trie);
+        terms.apply(handed, &[given])
+    });
     let columns = terms.lambdas(width as usize, body);
-    let column = terms.var(&Scope::new(4 + height), 2);
+    let column = terms.var(&Scope::new(5 + height), 2);
     let inner = terms.apply(column, &[columns]);
     let rows = terms.lambdas(height as usize, inner);
-    let row = terms.var(&Scope::new(4), 1);
+    let row = terms.var(&Scope::new(5), 1);
     let applied = terms.apply(row, &[rows]);
-    terms.lambdas(4, applied)
+    terms.lambdas(5, applied)
 }
 
 /// Written as [`Glyph`] describes. Read back by its form, then built again
@@ -298,42 +325,50 @@ fn spine(store: &TermStore, mut term: TermId) -> (TermId, Vec<TermId>) {
 /// its lenses; whether it is that form exactly is left to the comparison
 /// with the canonical program.
 fn read_program(store: &TermStore, term: TermId) -> Option<GlyphBitmap> {
-    let body = strip(store, term, 4)?;
+    let body = strip(store, term, 5)?;
     let Node::App(_, rows) = store.node(body) else { return None };
     let (height, inner) = strip_all(store, rows);
     let Node::App(_, columns) = store.node(inner) else { return None };
     let (width, mut body) = strip_all(store, columns);
     let size = GlyphSize::new(width, height)?;
     let mut glyph = GlyphBitmap::blank(size);
-    // Under set, row, column, trie, the rows' and the columns' lenses: a
-    // row's lens is `width + height − 1 − row` binders up, a column's
-    // `width − 1 − column`, one more inside a row's function.
-    let depth = 4 + height + width;
+    // Under set, row, column, trie, k, the rows' and the columns' lenses,
+    // and the continuations of the writes so far: a lens is found by its
+    // position from the outermost binder.
+    let mut depth = 5 + height + width;
+    let position = |depth: u32, index: u32| (depth - 1).checked_sub(index);
     loop {
         let (head, arguments) = spine(store, body);
-        match (store.node(head), arguments.as_slice()) {
-            (Node::Var(index), []) if index.get() == depth - 1 - 3 => break,
-            (Node::Var(index), [function, rest]) => {
-                let row = (depth - 1).checked_sub(index.get())?.checked_sub(4)?;
-                let mut cells = strip(store, *function, 1)?;
-                loop {
-                    let (head, arguments) = spine(store, cells);
-                    match (store.node(head), arguments.as_slice()) {
-                        (Node::Var(index), []) if index.get() == 0 => break,
-                        (Node::Var(index), [_, inner]) => {
-                            let column = depth.checked_sub(index.get())?.checked_sub(4 + height)?;
-                            if column >= width || row >= height {
-                                return None;
-                            }
-                            glyph.set(column, row, true);
-                            cells = *inner;
-                        }
-                        _ => return None,
-                    }
-                }
-                body = *rest;
+        let Node::Var(index) = store.node(head) else { return None };
+        let [function, _, continuation] = arguments.as_slice() else {
+            break;
+        };
+        let row = position(depth, index.get())?.checked_sub(5)?;
+        let mut cells = strip(store, *function, 2)?;
+        let mut inside = depth + 2;
+        loop {
+            let (head, arguments) = spine(store, cells);
+            let Node::Var(index) = store.node(head) else { return None };
+            let [_, _, continuation] = arguments.as_slice() else { return None };
+            let column = position(inside, index.get())?.checked_sub(5 + height)?;
+            if column >= width || row >= height {
+                return None;
             }
-            _ => return None,
+            glyph.set(column, row, true);
+            match store.node(*continuation) {
+                Node::Abs(inner) => {
+                    cells = inner;
+                    inside += 1;
+                }
+                _ => break,
+            }
+        }
+        match store.node(*continuation) {
+            Node::Abs(inner) => {
+                body = inner;
+                depth += 1;
+            }
+            _ => break,
         }
     }
     Some(glyph)

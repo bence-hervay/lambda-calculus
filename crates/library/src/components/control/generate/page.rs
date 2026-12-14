@@ -5,11 +5,9 @@
 //!
 //! The append is [`Journaling::Shown`]: a journal replays the page and
 //! lists the appends, so that the page at any point of a run is found. Its
-//! force, `generate_page_force`, reaches the page's cursor and its pending
-//! bytes but not its display, which is a function of the root of its tries
-//! that a machine evaluating by need never evaluates under its binder:
-//! between tokens the loop holds the stamps made on it, until a display
-//! that is a value once it is written takes its place.
+//! force, `display_text_force`, takes the page apart, which an append
+//! builds of values, its display written: between tokens the loop holds
+//! the page whole, as a value.
 
 use std::rc::Rc;
 
@@ -50,5 +48,5 @@ impl Sink for PageSink {
     type Held = Terminal;
     type State = Page;
     type Append = PageAppend;
-    const FORCE: &'static str = "generate_page_force";
+    const FORCE: &'static str = "display_text_force";
 }

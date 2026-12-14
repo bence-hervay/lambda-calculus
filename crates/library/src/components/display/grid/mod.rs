@@ -1,9 +1,11 @@
 //! The grid: pixels in rows, one term, a ribbon of rows in its diagram.
 //!
-//! A display of `columns × rows` pixels is `λd. ROWS`, and `ROWS` and every
-//! row are *pre-order tries*: a node is `λs. s CELL C1 C2`, its own cell
-//! first, then up to two children, the first holding the larger half of the
-//! cells after it. A diagram draws a node's selector just before its cell,
+//! A display of `columns × rows` pixels is a closed term, the trie of its
+//! rows, and that trie and every row are *pre-order tries*: a node is
+//! `λs. s CELL C1 C2`, its own cell first, then up to two children, the
+//! first holding the larger half of the cells after it. A pixel is the
+//! closed term of its [`Pixel`], `λd. PIXEL`, its keeper bound by its own
+//! `d`. A diagram draws a node's selector just before its cell,
 //! so exactly one selector stands before every pixel and every row: the
 //! pixels of a row are one pitch apart and the rows one period apart, and
 //! the picture cut into as many bands as there are rows
@@ -11,11 +13,13 @@
 //!
 //! A node's cell is wrapped in as many binders as its level is short of the
 //! deepest level of its trie, `λ^{L − level}. cell`, so that every pixel sits
-//! under the same binders: the pixel is one term wherever it stands, and
-//! its texture lies in the same bands of the picture as every other's. The
-//! lines of those binders and of the nodes' selectors are drawn above the
-//! pixels, the links of the nodes below: the tries show there, and nowhere
-//! between two pixels but as the selector's stem.
+//! under the same binders and its texture lies in the same bands of the
+//! picture as every other's. The lines of those binders and of the nodes'
+//! selectors are drawn above the pixels, the links of the nodes below: the
+//! tries show there, and nowhere between two pixels but as the selector's
+//! stem. Nothing in a display is bound outside it, so a display that has
+//! been written to is a value that a lazy evaluator holds as it is, and
+//! not a function it never looks inside.
 //!
 //! [`Canvas`] is the native value, [`Display`] its type as a term, and
 //! [`read`] reads a canvas back from the picture of its term, pixel by
@@ -28,25 +32,21 @@
 //! `display_write display column row pixel` is the display with one pixel
 //! replaced. A [`Column`] and a [`Row`] are [`Path`]s written as lenses:
 //! the way to a cell of a trie, as a term that takes apart and builds again
-//! only the nodes on that way. A write therefore costs five beta-steps a
-//! level of each trie and a few more, a logarithm of the side, whatever the
-//! pixels are and however large; the laws of the group state it. The old
-//! pixel is dropped unread and the rest of the display is shared.
+//! only the nodes on that way, in continuation-passing style, so that the
+//! nodes a write builds are values when it is done. A write therefore
+//! costs a few beta-steps a level of each trie, a logarithm of the side,
+//! whatever the pixels are and however large; the laws of the group state
+//! it. The old pixel is dropped unread and the rest of the display is
+//! shared.
 //!
 //! `display_run display writes` runs a program of [`Writes`], one after
-//! another, and is the term to watch a display being written in: reduced
-//! in applicative order (`lambda frames --engine stepper --strategy
-//! applicative-order`), the display stands first, whole between any two
-//! writes, and the writes still to come wait to its right. During a write
-//! the nodes on its way are taken apart and built again, each put back
-//! whole before the next one down is opened, and the pixels after them
-//! stand aside by as many slots as the selector takes. At the start of
-//! every write the whole display also moves up or down by a few bands for
-//! four beta-steps. That is structural: opening the root node of the rows
-//! takes away its binder, which stands above every pixel, and the selector
-//! then takes the node's fields one at a time, each under the selector's
-//! binders still to come, until the node is built again; any beta-step
-//! that opens a node moves everything under it.
+//! another, and is the term to watch a display being written in: the
+//! display stands first, whole between any two writes, and the writes
+//! still to come wait to its right. During a write the nodes on its way
+//! are taken apart, the child on the way first, the fields left behind
+//! waiting in the write's continuations to the right of it, and built
+//! again from the bottom up; the display is whole again when the last of
+//! them is.
 //!
 //! ```
 //! use lambda_diagram::draw;
@@ -83,10 +83,11 @@ use std::collections::HashMap;
 use lambda_term::{Importer, Index, Node, TermId, TermStore};
 
 pub use self::canvas::{Canvas, CanvasError, Position, Shape};
+use self::path::LensKind;
 pub use self::path::{NoSuchCell, Path, Step, Turn};
 pub use self::program::{Write, Writes, run};
 pub use self::read::{ReadError, read};
-pub use self::screen::{ScreenError, cell_side, screen, screen_dimensions};
+pub use self::screen::{ScreenError, box_average, cell_side, screen, screen_dimensions};
 use super::pixel::{self, Pixel, Shade};
 use crate::component_group;
 use crate::components::Naming;
@@ -95,8 +96,8 @@ use crate::reference::native::curried;
 use crate::reference::{Sampled, Specified};
 use crate::typed::{Function2, Function4, Signature, TermType, Typed};
 
-/// A display as a term: `λd.` a pre-order trie of rows, each a pre-order
-/// trie of pixels. Its native value is a [`Canvas`].
+/// A display as a term: a pre-order trie of rows, each a pre-order trie of
+/// closed pixels. Its native value is a [`Canvas`].
 pub struct Display(());
 
 impl TermType for Display {
@@ -107,8 +108,9 @@ impl TermType for Display {
     }
 }
 
-/// The binders between the root `d` of a display of `shape` and each of
-/// its pixels: every node and wrapper of both tries.
+/// The binders above the own binder `d` of each pixel of a display of
+/// `shape`: every node and wrapper of both tries. A pixel's picture in a
+/// display is its picture alone moved down by as many bands.
 pub(crate) fn pixel_depth(shape: Shape) -> u32 {
     trie::height(shape.columns as usize) + trie::height(shape.rows as usize) + 2
 }
@@ -170,28 +172,23 @@ fn unwrap(store: &TermStore, mut cell: TermId, binders: u32) -> Option<TermId> {
 impl Encoding for Display {
     fn encode(canvas: &Canvas, store: &mut TermStore) -> Typed<Self> {
         let shape = canvas.shape();
-        let depth = pixel_depth(shape);
         let mut pixels: HashMap<Shade, TermId> = HashMap::new();
         let mut rows = Vec::with_capacity(shape.rows as usize);
         for row in 0..shape.rows {
             let cells: Vec<TermId> = (0..shape.columns)
                 .map(|column| {
                     let shade = canvas.shade(Position { column, row });
-                    *pixels.entry(shade).or_insert_with(|| pixel::term::pixel(store, shade, depth))
+                    *pixels.entry(shade).or_insert_with(|| Pixel::encode(&shade, store).term())
                 })
                 .collect();
             rows.push(trie_term(store, &cells));
         }
-        let rows = trie_term(store, &rows);
-        Typed::assume(store.abs(rows))
+        Typed::assume(trie_term(store, &rows))
     }
 
     fn decode(store: &TermStore, term: TermId) -> Result<Canvas, DecodeError> {
         let error = |found, at: TermId| DecodeError::new(Self::signature(), found, at);
-        let Node::Abs(root) = store.node(term) else {
-            return Err(error(Found::Binders { expected: 1, found: 0 }, term));
-        };
-        let rows = trie_cells(store, root).ok_or_else(|| error(Found::Body, root))?;
+        let rows = trie_cells(store, term).ok_or_else(|| error(Found::Body, term))?;
         let row_height = trie::height(rows.len());
         let mut shades = Vec::new();
         let mut columns = None;
@@ -209,7 +206,7 @@ impl Encoding for Display {
             }
             let height = trie::height(cells.len());
             for (level, wrapped) in cells {
-                let shade = unwrap(store, wrapped, height - level)
+                let shade = unwrap(store, wrapped, height - level + 1)
                     .and_then(|pixel| pixel::shade_of(store, pixel))
                     .ok_or_else(|| within(Found::Body))?;
                 shades.push(shade);
@@ -254,15 +251,18 @@ impl Sampled for Display {
 }
 
 /// A column of a display as a term: the [`Path`] to it in the trie of a
-/// row, written as its lens.
+/// row, written as its lens that sets a pixel: `column pixel row k` hands
+/// `k` the row with the pixel in that column.
 pub struct Column(());
 
 /// A row of a display as a term: the [`Path`] to it in the trie of the
-/// rows, written as its lens.
+/// rows, written as its lens that changes a row: `row f rows k` hands `k`
+/// the trie of rows with that row changed by `f`, which is given the row
+/// and a continuation to hand the new one to.
 pub struct Row(());
 
 macro_rules! lens_type {
-    ($type:ident, $name:literal, $count:expr) => {
+    ($type:ident, $name:literal, $kind:expr, $count:expr) => {
         impl TermType for $type {
             type Value = Path;
 
@@ -275,7 +275,7 @@ macro_rules! lens_type {
         /// compared, and only if some trie has the path.
         impl Encoding for $type {
             fn encode(path: &Path, store: &mut TermStore) -> Typed<Self> {
-                Typed::assume(path.lens(store))
+                Typed::assume(path.lens(store, $kind))
             }
 
             fn decode(store: &TermStore, term: TermId) -> Result<Path, DecodeError> {
@@ -283,7 +283,7 @@ macro_rules! lens_type {
                 let path = Path::of_lens(store, term).ok_or_else(|| error.clone())?;
                 path.counts().ok_or_else(|| error.clone())?;
                 let mut scratch = TermStore::new();
-                let canonical = path.lens(&mut scratch);
+                let canonical = path.lens(&mut scratch, $kind);
                 let copy = Importer::new().import(store, term, &mut scratch);
                 if copy == canonical { Ok(path) } else { Err(error) }
             }
@@ -302,8 +302,8 @@ macro_rules! lens_type {
     };
 }
 
-lens_type!(Column, "Column", SAMPLE_SHAPE.columns);
-lens_type!(Row, "Row", SAMPLE_SHAPE.rows);
+lens_type!(Column, "Column", LensKind::Set, SAMPLE_SHAPE.columns);
+lens_type!(Row, "Row", LensKind::Change, SAMPLE_SHAPE.rows);
 
 /// `canvas` with the pixel at `column` and `row` set to `shade`, if the
 /// paths lead to a pixel of its shape and the shade is of its size: the

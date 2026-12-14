@@ -1,16 +1,17 @@
 //! How the cost of a write grows: with the depth of the tries, and not with
 //! the pixels or their size.
 //!
-//! A write takes the nodes on the way to its pixel apart and builds them
-//! again, a few beta-steps a level, and drops the old pixel unread; the
-//! rest of the display is shared, untouched. On a square display of side
-//! `2^k − 1`, whose tries are perfect and `k − 1` levels deep, writing the
-//! last pixel, the deepest, costs a polynomial of degree one in `k`: the
-//! logarithm of the side, while the display has `(2^k − 1)²` pixels: five
-//! beta-steps a level of each trie. At a fixed shape it costs the same at
-//! every size of pixel. A program of writes costs what its writes cost and
-//! a few beta-steps more, whatever their number. The exact counts are in
-//! the [table of closed forms](crate::cost::law).
+//! A write takes the nodes on the way to its pixel apart on the way down
+//! and hands each, built again, to the level above on the way back, a few
+//! beta-steps a level, and drops the old pixel unread; the rest of the
+//! display is shared, untouched. On a square display of side `2^k − 1`,
+//! whose tries are perfect and `k − 1` levels deep, writing the last
+//! pixel, the deepest, costs a polynomial of degree one in `k`: the
+//! logarithm of the side, while the display has `(2^k − 1)²` pixels. At a
+//! fixed shape it costs the same at every size of pixel. A program of
+//! writes costs what its writes cost and a few beta-steps more, whatever
+//! their number. The exact counts are in the
+//! [table of closed forms](crate::cost::law).
 
 use lambda_reduce::MachineOptions;
 
@@ -87,7 +88,7 @@ pub(super) fn laws(grid: &DisplayGrid) -> Vec<Growth> {
             sizes: 1..=6,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: LawShape::Polynomial { degree: 1, leading: 8..=12 },
+            shape: LawShape::Polynomial { degree: 1, leading: 12..=18 },
         },
         Growth {
             name: "display_write (pixels of size k, 3 x 3, the middle pixel)".into(),
@@ -101,7 +102,7 @@ pub(super) fn laws(grid: &DisplayGrid) -> Vec<Growth> {
             sizes: 2..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: LawShape::Polynomial { degree: 0, leading: 24..=34 },
+            shape: LawShape::Polynomial { degree: 0, leading: 28..=40 },
         },
         Growth {
             name: "display_run (k writes to the last pixel of 7 x 7)".into(),
@@ -123,7 +124,7 @@ pub(super) fn laws(grid: &DisplayGrid) -> Vec<Growth> {
             sizes: 1..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: LawShape::Polynomial { degree: 1, leading: 22..=32 },
+            shape: LawShape::Polynomial { degree: 1, leading: 32..=46 },
         },
     ]
 }

@@ -2,9 +2,11 @@
 -- stamped into them, and a page that text is appended to a piece at a time
 -- (see text/mod.rs). A terminal is λs. s COLUMNS ROWS ON OFF BLANK SCROLL
 -- FONT, a font λs. s LOOKUP REPLACEMENT FULL, a page λs. s DISPLAY LINE
--- LEFT ROW BELOW PENDING; a glyph is λset row column trie. …, the program
--- that stamps its lit pixels into a cell; the terminal and the font are
--- made natively (terminal.rs, font.rs).
+-- LEFT ROW BELOW PENDING; a glyph is λset row column trie k. …, the program
+-- that stamps its lit pixels into a cell and hands the display on to k; the
+-- terminal and the font are made natively (terminal.rs, font.rs). Every
+-- display is handed on once its writes are done, so a page holds a display
+-- that is a value, never writes still to do.
 
 -- Whether a byte is the line feed, ten: the bits 0 1 0 1 from the lowest,
 -- and none above them.
@@ -12,16 +14,11 @@ _display_text_newline = λb. b false
   (λr. r false (λr. false) (λr. r false (λr. r false (λr. false) binary_is_zero) (λr. false)))
   (λr. false)
 
--- The display with a glyph stamped at a cell, its lit pixels made the
--- pixel and the others left as they are.
-_display_text_stamp = λpixel glyph row column display root.
-  glyph (λold. pixel root) row column (display root)
-
 -- The display, the row and the rows below once the cursor goes on to the
 -- next row, handed to k: the row below if there is one, and the same row
 -- of the display scrolled up by one if not.
 _display_text_next = λscroll blank display row below k.
-  below (k (λroot. scroll blank root (display root)) row below) (λnext rest. k display next rest)
+  below (scroll blank display (λdisplay. k display row below)) (λnext rest. k display next rest)
 
 -- The page of a terminal with nothing written: the blank display, the
 -- cursor at the first column of the first row, nothing pending.
@@ -43,15 +40,27 @@ _display_text_loop = λlookup on scroll blank line. fix (λself display left row
         (λglyph rest. left
           (_display_text_next scroll blank display row below (λdisplay row below.
             line display (λcolumn left.
-              self (_display_text_stamp on glyph row column display) left row below rest)))
+              glyph on row column display (λdisplay. self display left row below rest))))
           (λcolumn left.
-            self (_display_text_stamp on glyph row column display) left row below rest))
+            glyph on row column display (λdisplay. self display left row below rest)))
         (λs. s display line left row below bytes))))
 
 -- The page after the bytes are written, the pending ones first.
 display_text_append = λterminal page bytes. terminal (λcolumns rows on off blank scroll font.
   font (λlookup replacement full. page (λdisplay line left row below pending.
     _display_text_loop lookup on scroll blank line display left row below (append pending bytes))))
+
+-- next, once the page is built: an appended page holds its display and its
+-- cursor as values, so this is all a page needs to be forced.
+display_text_force = λpage next. page (λdisplay line left row below pending. next)
+
+-- The page after every piece of text is appended in turn. Each page is
+-- forced before the next piece is appended to it, so the page stands whole
+-- between any two pieces, and the pieces still to come wait to its right.
+display_text_run = λterminal page pieces. fix (λself page pieces.
+  pieces page (λpiece rest.
+    (λpage. display_text_force page (self page rest)) (display_text_append terminal page piece)))
+  page pieces
 
 -- The display of a terminal with the bytes written from the start.
 display_text_show = λterminal bytes.
@@ -62,11 +71,10 @@ display_text_show = λterminal bytes.
 -- glyph of the first character of the bytes stamped there; the cell only
 -- cleared if there are no bytes.
 display_text_put = λterminal display column row bytes. terminal (λcolumns rows on off blank scroll font.
-  font (λlookup replacement full.
-    (λcleared. bytes cleared (λbyte rest. lookup byte rest
-        (λglyph rest. _display_text_stamp on glyph row column cleared)
-        (_display_text_stamp on replacement row column cleared)))
-    (_display_text_stamp off full row column display)))
+  font (λlookup replacement full. full off row column display (λcleared.
+    bytes cleared (λbyte rest. lookup byte rest
+      (λglyph rest. glyph on row column cleared (λdisplay. display))
+      (replacement on row column cleared (λdisplay. display))))))
 
 -- The glyph of every character of the bytes, in order.
 display_text_glyphs = λfont. font (λlookup replacement full. fix (λself bytes.

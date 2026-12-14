@@ -32,8 +32,8 @@ pub(crate) fn balanced(store: &mut TermStore, leaves: &[TermId]) -> TermId {
     built.pop().expect("the tree is built")
 }
 
-/// The pixel `λp. …` of `shade`, under `depth` binders below the root `d`
-/// of the display it belongs to, which its keeper refers to.
+/// The pixel `λp. …` of `shade`, its keeper referring to the binder just
+/// outside it, the pixel's own `d`.
 ///
 /// Every unit is `T(p) BLOCK`, `T` a balanced tree of `p` for its two
 /// stems and its dark slots, and every unit after the first is `p` applied
@@ -43,7 +43,7 @@ pub(crate) fn balanced(store: &mut TermStore, leaves: &[TermId]) -> TermId {
 /// The last block's bar is the keeper instead, `λ^…. d`, reaching as deep
 /// as makes every shade one height. The pixel is the tree of the units
 /// before the last, applied to the last.
-pub(crate) fn pixel(store: &mut TermStore, shade: Shade, depth: u32) -> TermId {
+pub(crate) fn pixel(store: &mut TermStore, shade: Shade) -> TermId {
     let size = shade.size();
     let block_depth = size.block_depth();
     let units = shade.units();
@@ -61,8 +61,8 @@ pub(crate) fn pixel(store: &mut TermStore, shade: Shade, depth: u32) -> TermId {
             .collect();
         let bar = if position == last {
             let tail_binders = size.keeper_depth() - block_depth + extra;
-            let root = store.var(Index::new(size.keeper_depth() + extra + 1 + depth));
-            store.abs_many(tail_binders, root)
+            let own = store.var(Index::new(size.keeper_depth() + extra + 1));
+            store.abs_many(tail_binders, own)
         } else {
             store.var(Index::new(block_depth))
         };

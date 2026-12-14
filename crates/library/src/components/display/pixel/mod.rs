@@ -85,8 +85,8 @@ use crate::encoding::{DecodeError, Encoding, Found};
 use crate::reference::{Sampled, Specified};
 use crate::typed::{Signature, TermType, Typed};
 
-/// One pixel as a closed term: `λd. PIXEL`, its keeper referring to `d`
-/// as it refers to the root of a display. Its native value is its
+/// One pixel as a closed term: `λd. PIXEL`, its keeper referring to `d`,
+/// as it stands in every cell of a display. Its native value is its
 /// [`Shade`], which carries its size.
 pub struct Pixel(());
 
@@ -98,12 +98,12 @@ impl TermType for Pixel {
     }
 }
 
-/// Written as the pixel term of its shade, under a root of its own. Read
+/// Written as the pixel term of its shade, under its own `d`. Read
 /// back by its form, then built again and compared: only the canonical term
 /// of a shade decodes.
 impl Encoding for Pixel {
     fn encode(shade: &Shade, store: &mut TermStore) -> Typed<Self> {
-        let pixel = term::pixel(store, *shade, 0);
+        let pixel = term::pixel(store, *shade);
         Typed::assume(store.abs(pixel))
     }
 

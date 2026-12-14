@@ -9,7 +9,8 @@
 //! in binary lambda calculus as the characters `0` and `1`, which the
 //! `lambda` command reads with `--from blc`; its sizes go to standard
 //! error. Its frames, reduced in applicative order, are a timelapse of the
-//! writes in which the display keeps its place, whole between any two:
+//! writes in which the display is whole between any two, and taken apart
+//! along the way to its pixel during one:
 //!
 //! ```sh
 //! cargo run -q -p lambda-library --example display -- --picture lambda > lambda.blc

@@ -1,24 +1,27 @@
 //! Places in a pre-order trie: the way from the root to a cell, and the term
 //! that goes that way.
 //!
-//! A path is written as a *lens*, `λf n. n S₀ S₁`: given a function `f` and
-//! a trie, the trie with the cell at the end of the path replaced by `f` of
-//! it. The node at each level is applied to that level's selector and the
-//! next one's: `λc c₁ c₂ t. λs. s c (c₁ t Sᵢ₊₂) c₂` to go into the first
-//! child, `λc c₁ c₂ t. λs. s c c₁ (c₂ t Sᵢ₊₂)` into the second, and at the
-//! cell `λc c₁ c₂ t. λs. s (λ^w. f (t c x₁ … x_w)) c₁ c₂`: the node taken
-//! apart and built again, as many fields as it has, and the cell taken out
-//! of its `w` binders, given to `f`, and put back in them. Past the cell the
-//! next selector is the identity.
+//! A path is written as a *lens*, `λv n. n S₀ S₁`, used as `lens v trie k`:
+//! the trie with the cell at the end of the path set to `v`, or changed by
+//! `v`, handed to `k`. The node at each level is applied to that level's
+//! selector, the next one's and `k`: `λc c₁ c₂ t k. c₁ t Sᵢ₊₂ (λx. k (λs. s
+//! c x c₂))` to go into the first child, `λc c₁ c₂ t k. c₂ t Sᵢ₊₂ (λx. k
+//! (λs. s c c₁ x))` into the second, and at the cell either `λc c₁ c₂ t k.
+//! k (λs. s (λ^w. v) c₁ c₂)`, the cell set, or `λc c₁ c₂ t k. v (c t … t)
+//! (λx. k (λs. s (λ^w. x) c₁ c₂))`, the cell taken out of its `w` binders,
+//! changed by `v` and put back in them. Past the cell the next selector, the
+//! `t` that takes the binders away, is the identity.
 //!
-//! A selector goes on only once its `t`, the next level's selector, has
-//! come, and that comes after the node's fields. So a reduction that works
-//! innermost first, applicative order, puts every field of a node back in
-//! its place before it goes into the child on the path, and the rest of the
-//! trie stays where it is while a write goes down. It costs one beta-step a
-//! level more than a selector that holds the next one itself; the lens does
-//! nothing on its way but select, so a write costs a few beta-steps a level,
-//! whatever is in the trie.
+//! A write is in continuation-passing style: a node is built again only
+//! once the child on the path is, and handed on to the level above, so
+//! every node a write makes is a value when the write is done. Call by
+//! need, which evaluates nothing it is not asked for, therefore keeps a
+//! display that has been written to as a trie of values, not as a chain of
+//! writes still to do, and a display is whole again whenever a write is
+//! finished. While a write goes down, the fields it leaves wait in the
+//! continuations, to the right of the child it goes into; the lens does
+//! nothing on its way but select, so a write costs a few beta-steps a
+//! level, whatever is in the trie.
 
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -77,27 +80,49 @@ impl fmt::Display for NoSuchCell {
 
 impl std::error::Error for NoSuchCell {}
 
-/// Where a selector puts the new cell: inside the old cell's wrappers, under
-/// `depth` binders counted from the outermost binder of the term the
-/// selectors are built into, and there the indices of the selector's `t`
-/// and of the old cell.
+/// The selector at a path's cell, where the new cell is made, seen from
+/// inside the selector's binders, `λc c₁ c₂ t k.`: the depth of its body,
+/// counted from the outermost binder of the term the selectors are built
+/// into, the node's fields, and the binders the cell is wrapped in.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CellPlace {
     pub(crate) depth: u32,
-    pub(crate) next: Index,
-    pub(crate) old: Index,
+    pub(crate) fields: u32,
     pub(crate) wrappers: u32,
 }
 
 impl CellPlace {
-    /// `t c x₁ … x_w`: the old cell out of its wrappers, once the selector's
-    /// `t` has come.
+    /// `c t … t`: the old cell out of its wrappers, each taken away by the
+    /// selector's `t`, which past the cell is the identity.
     pub(crate) fn old_cell(self, store: &mut TermStore) -> TermId {
-        let next = store.var(self.next);
-        let old = store.var(self.old);
-        let mut arguments = vec![old];
-        arguments.extend((0..self.wrappers).rev().map(|index| store.var(Index::new(index))));
-        store.app_many(next, arguments)
+        let cell = store.var(Index::new(self.fields + 1));
+        let next = store.var(Index::new(1));
+        store.app_many(cell, vec![next; self.wrappers as usize])
+    }
+
+    /// `k (λs. s (λ^w. cell) c₁ c₂)`, `under` binders inside the selector's
+    /// body: the node built again with `cell`, a term made `under + 1 + w`
+    /// binders inside the body, in place of the old cell, and handed on.
+    pub(crate) fn handed_on(self, store: &mut TermStore, under: u32, cell: TermId) -> TermId {
+        let wrapped = store.abs_many(self.wrappers, cell);
+        let mut arguments = vec![wrapped];
+        arguments.extend(
+            (1..self.fields)
+                .map(|field| store.var(Index::new(self.fields + 1 - field + under + 1))),
+        );
+        let selector = store.var(Index::ZERO);
+        let body = store.app_many(selector, arguments);
+        let node = store.abs(body);
+        let next = store.var(Index::new(under));
+        store.app(next, node)
+    }
+
+    /// `λx. k (λs. s (λ^w. x) c₁ c₂)`: the node built again with whatever
+    /// it is given as its cell, and handed on.
+    pub(crate) fn rebuilt(self, store: &mut TermStore) -> TermId {
+        let given = store.var(Index::new(self.wrappers + 1));
+        let handed = self.handed_on(store, 1, given);
+        store.abs(handed)
     }
 }
 
@@ -208,17 +233,17 @@ impl Path {
     }
 
     /// The two selectors a node is applied to to go down the path, built in
-    /// `store` under `depth` binders, with `cell` building what is put in
-    /// place of the old cell (see the module's documentation).
+    /// `store` under `depth` binders, with `here` building the body of the
+    /// selector at the cell (see the module's documentation).
     pub(crate) fn selectors(
         &self,
         store: &mut TermStore,
         depth: u32,
-        cell: &mut dyn FnMut(&mut TermStore, CellPlace) -> TermId,
+        here: &mut dyn FnMut(&mut TermStore, CellPlace) -> TermId,
     ) -> (TermId, TermId) {
         let levels = self.turns.len();
         // Selector i sits inside selector i - 2, under its fields, its `t`
-        // and its node's binder; the first two sit at `depth`.
+        // and its `k`; the first two sit at `depth`.
         let mut depths = Vec::with_capacity(levels);
         for level in 0..levels {
             depths.push(if level < 2 {
@@ -234,108 +259,113 @@ impl Path {
         let mut built = vec![identity; levels + 1];
         for level in (0..levels).rev() {
             let Turn { step, fields } = self.turns[level];
-            let mut arguments: Vec<TermId> =
-                (0..fields).map(|field| store.var(Index::new(fields - field + 1))).collect();
-            match step {
-                Step::Here => {
-                    let wrappers = self.wrappers;
-                    let place = CellPlace {
-                        depth: depths[level] + fields + 2 + wrappers,
-                        next: Index::new(wrappers + 1),
-                        old: Index::new(fields + 1 + wrappers),
-                        wrappers,
-                    };
-                    let inner = cell(store, place);
-                    arguments[0] = store.abs_many(wrappers, inner);
-                }
+            let body = match step {
+                Step::Here => here(
+                    store,
+                    CellPlace {
+                        depth: depths[level] + fields + 2,
+                        fields,
+                        wrappers: self.wrappers,
+                    },
+                ),
                 Step::First | Step::Second => {
-                    let field = if step == Step::First { 1 } else { 2 };
+                    let way = if step == Step::First { 1 } else { 2 };
+                    // c_way t S (λx. k (λs. s … x …)).
+                    let child = store.var(Index::new(fields + 1 - way));
                     let next = store.var(Index::new(1));
-                    arguments[field] = store.app_many(arguments[field], [next, built[level + 2]]);
+                    let arguments: Vec<TermId> = (0..fields)
+                        .map(|field| {
+                            let index = if field == way { 1 } else { fields + 1 - field + 2 };
+                            store.var(Index::new(index))
+                        })
+                        .collect();
+                    let selector = store.var(Index::ZERO);
+                    let node = store.app_many(selector, arguments);
+                    let node = store.abs(node);
+                    let handed = store.var(Index::new(1));
+                    let handed = store.app(handed, node);
+                    let continuation = store.abs(handed);
+                    store.app_many(child, [next, built[level + 2], continuation])
                 }
-            }
-            let selector = store.var(Index::ZERO);
-            let body = store.app_many(selector, arguments);
-            let node = store.abs(body);
-            built[level] = store.abs_many(fields + 1, node);
+            };
+            built[level] = store.abs_many(fields + 2, body);
         }
         (built[0], built[1])
     }
 
-    /// The lens of the path, `λf n. n S₀ S₁`, built in `store`: at the cell,
-    /// `f (t c x₁ … x_w)`.
-    pub(crate) fn lens(&self, store: &mut TermStore) -> TermId {
-        let (first, second) = self.selectors(store, 2, &mut |store, place| {
-            let given = place.old_cell(store);
-            let function = store.var(Index::new(place.depth - 1));
-            store.app(function, given)
+    /// The lens of the path, `λv n. n S₀ S₁`, built in `store`: at the cell,
+    /// `k (λs. s (λ^w. v) c₁ c₂)`, the cell set to `v`, if `kind` is
+    /// [`LensKind::Set`]; `v (c t … t) (λx. k (λs. s (λ^w. x) c₁ c₂))`, the
+    /// old cell handed to `v` and the node built again with what `v` hands
+    /// on, if it is [`LensKind::Change`].
+    pub(crate) fn lens(&self, store: &mut TermStore, kind: LensKind) -> TermId {
+        let (first, second) = self.selectors(store, 2, &mut |store, place| match kind {
+            LensKind::Set => {
+                let value = store.var(Index::new(place.depth + place.wrappers));
+                place.handed_on(store, 0, value)
+            }
+            LensKind::Change => {
+                let function = store.var(Index::new(place.depth - 1));
+                let old = place.old_cell(store);
+                let rebuilt = place.rebuilt(store);
+                store.app_many(function, [old, rebuilt])
+            }
         });
         let node = store.var(Index::ZERO);
         let body = store.app_many(node, [first, second]);
         store.abs_many(2, body)
     }
 
-    /// The path two selectors are the form of, with what they put in place
-    /// of the cell, taken out of its wrappers, a cell that has `own`
-    /// binders of its own; or `None`. The form only: the caller builds them
-    /// again and compares.
+    /// The path two selectors are the form of, with the body of the
+    /// selector at its cell and the cell that selector builds, taken out of
+    /// its wrappers: a cell that has `own` binders of its own. `None` if
+    /// they have no such form. The form only: the caller builds them again
+    /// and compares.
     pub(crate) fn of_selectors(
         store: &TermStore,
         first: TermId,
         second: TermId,
         own: u32,
-    ) -> Option<(Self, TermId)> {
+    ) -> Option<(Self, TermId, TermId)> {
         let mut pending = [first, second];
         let mut turns = Vec::new();
         loop {
             let selector = pending[turns.len() % 2];
-            let mut binders = 0;
-            let mut body = selector;
-            while let Node::Abs(inner) = store.node(body) {
-                binders += 1;
-                body = inner;
-            }
-            let mut arguments = Vec::with_capacity(3);
-            while let Node::App(function, argument) = store.node(body) {
-                arguments.push(argument);
-                body = function;
-            }
-            arguments.reverse();
-            let fields = u32::try_from(arguments.len()).ok()?;
-            if store.node(body) != Node::Var(Index::ZERO) || binders != fields + 2 {
+            let (binders, body) = strip(store, selector);
+            let fields = binders.checked_sub(2)?;
+            if !(1..=3).contains(&fields) {
                 return None;
             }
-            let plain = |field: usize| Node::Var(Index::new(fields - field as u32 + 1));
-            let way =
-                (0..arguments.len()).find(|&field| store.node(arguments[field]) != plain(field))?;
+            let (head, arguments) = spine(store, body);
+            let child = |way: u32| Node::Var(Index::new(fields + 1 - way));
+            let way = (1..fields).find(|&way| store.node(head) == child(way));
             match way {
-                0 => {
-                    let mut binders: u32 = 0;
-                    let mut inner = arguments[0];
-                    while let Node::Abs(body) = store.node(inner) {
-                        binders += 1;
-                        inner = body;
-                    }
-                    let wrappers = binders.checked_sub(own)?;
-                    let mut cell = arguments[0];
-                    for _ in 0..wrappers {
-                        let Node::Abs(body) = store.node(cell) else { return None };
-                        cell = body;
-                    }
-                    turns.push(Turn { step: Step::Here, fields });
-                    return Some((Self { turns, wrappers }, cell));
-                }
-                1 | 2 => {
-                    let Node::App(applied, below) = store.node(arguments[way]) else { return None };
-                    let Node::App(child, _) = store.node(applied) else { return None };
-                    if store.node(child) != plain(way) {
-                        return None;
-                    }
+                Some(way) if arguments.len() == 3 => {
                     let step = if way == 1 { Step::First } else { Step::Second };
                     turns.push(Turn { step, fields });
-                    pending[(turns.len() - 1) % 2] = below;
+                    pending[(turns.len() - 1) % 2] = arguments[1];
                 }
-                _ => return None,
+                _ => {
+                    // At the cell the new node is handed on, `k NODE`, at
+                    // the end of the body or inside its last argument.
+                    let last = *arguments.last()?;
+                    let handed = match store.node(last) {
+                        Node::Abs(inner) if arguments.len() > 1 => inner,
+                        _ => body,
+                    };
+                    let Node::App(_, node) = store.node(handed) else { return None };
+                    let Node::Abs(node) = store.node(node) else { return None };
+                    let (_, given) = spine(store, node);
+                    let given = *given.first()?;
+                    let wrappers = strip(store, given).0.checked_sub(own)?;
+                    let mut cell = given;
+                    for _ in 0..wrappers {
+                        let Node::Abs(inner) = store.node(cell) else { return None };
+                        cell = inner;
+                    }
+                    turns.push(Turn { step: Step::Here, fields });
+                    return Some((Self { turns, wrappers }, body, cell));
+                }
             }
         }
     }
@@ -347,8 +377,39 @@ impl Path {
         let Node::Abs(body) = store.node(inner) else { return None };
         let Node::App(applied, second) = store.node(body) else { return None };
         let Node::App(_, first) = store.node(applied) else { return None };
-        Self::of_selectors(store, first, second, 0).map(|(path, _)| path)
+        Self::of_selectors(store, first, second, 0).map(|(path, _, _)| path)
     }
+}
+
+/// What a lens does at its cell.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum LensKind {
+    /// Puts its value there, the old cell dropped unread: a [`Column`](super::Column).
+    Set,
+    /// Hands the old cell to its function and puts there what that hands
+    /// on: a [`Row`](super::Row).
+    Change,
+}
+
+/// The binders at the top of a term and the body under them.
+fn strip(store: &TermStore, mut term: TermId) -> (u32, TermId) {
+    let mut binders = 0;
+    while let Node::Abs(body) = store.node(term) {
+        binders += 1;
+        term = body;
+    }
+    (binders, term)
+}
+
+/// The head of an application and its arguments, in order.
+fn spine(store: &TermStore, mut term: TermId) -> (TermId, Vec<TermId>) {
+    let mut arguments = Vec::new();
+    while let Node::App(function, argument) = store.node(term) {
+        arguments.push(argument);
+        term = function;
+    }
+    arguments.reverse();
+    (term, arguments)
 }
 
 impl fmt::Display for Path {

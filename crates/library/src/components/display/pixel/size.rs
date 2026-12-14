@@ -115,7 +115,7 @@ impl PixelSize {
     }
 
     /// The bands in which every shade of the size draws its texture, in a
-    /// picture of the pixel alone, its root free above it and its own binder
+    /// picture of the pixel alone, its `d` free above it and its own binder
     /// the second band: below the links of the heads' dark slots, down to
     /// the last line of the blocks.
     #[must_use]

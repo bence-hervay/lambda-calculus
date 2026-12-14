@@ -7,7 +7,7 @@ use lambda_term::{Importer, Index, Node, TermId, TermStore};
 
 use super::path::Path;
 use super::{Canvas, SAMPLE_SHAPE, written};
-use crate::components::display::pixel::{self, PixelSize, Shade};
+use crate::components::display::pixel::{Pixel, PixelSize, Shade};
 use crate::encoding::{DecodeError, DecodeStep, Encoding, Found};
 use crate::reference::{Sampled, Specified};
 use crate::typed::{Signature, TermType, Typed};
@@ -29,20 +29,19 @@ impl fmt::Display for Write {
     }
 }
 
-/// A program of writes, `λroot node. node R₁ R₂ …`: the selectors of every
-/// write in order, two a write, the row's, with the column's two at the
-/// row and the pixel at the column, all under the root of the display the
-/// program is run on. The selectors are those of the lenses
-/// [`Column`](super::Column) and [`Row`](super::Row) applied to the write's
-/// function, already reduced: the column puts the pixel in place of the
-/// old one, which it drops unread.
+/// A program of writes, `λn. n R₁ R₂ (λn. n R₃ R₄ (… (λn. n)))`: the
+/// selectors of every write in order, two a write, the row's, with the
+/// column's two at the row and the pixel at the column, each write handing
+/// the display it makes to the rest of the program. The selectors are
+/// those of the lenses [`Column`](super::Column) and [`Row`](super::Row)
+/// applied to the write's pixel, already reduced: the column puts the
+/// pixel in place of the old one, which it drops unread.
 ///
-/// `display_run display program` is `λroot. program root (display root)`,
-/// the root node applied to every selector in turn. Reduced in applicative
-/// order, innermost first, a node rebuilt by a write is not applied to the
-/// next write's selector until it is in normal form, so every write is
-/// finished, the display whole, before the next one starts; and the
-/// selectors left wait to the right of the display, which keeps its place.
+/// `display_run display program` is `program display`: the root node
+/// applied to the first write's selectors, and the display it hands on to
+/// the next write's. Every write is finished, the display a value and
+/// whole, before the next one starts, whatever the order of reduction; and
+/// the writes left wait to the right of the display.
 pub struct Writes(());
 
 impl TermType for Writes {
@@ -53,32 +52,54 @@ impl TermType for Writes {
     }
 }
 
-/// The selectors of `writes` in order, built under `depth` binders, the
-/// outermost the root of the display.
-pub(crate) fn selectors(store: &mut TermStore, writes: &[Write], depth: u32) -> Vec<TermId> {
-    let mut selectors = Vec::with_capacity(2 * writes.len());
-    for write in writes {
-        let (first, second) = write.row.selectors(store, depth, &mut |store, place| {
-            let given = place.old_cell(store);
-            let (first, second) =
-                write.column.selectors(store, place.depth, &mut |store, place| {
-                    pixel::term::pixel(store, write.shade, place.depth - 1)
-                });
-            store.app_many(given, [first, second])
-        });
-        selectors.extend([first, second]);
+/// The two selectors of `write`, built under `depth` binders.
+pub(crate) fn write_selectors(
+    store: &mut TermStore,
+    write: &Write,
+    depth: u32,
+) -> (TermId, TermId) {
+    let pixel = Pixel::encode(&write.shade, store).term();
+    write.row.selectors(store, depth, &mut |store, place| {
+        let (first, second) = write
+            .column
+            .selectors(store, place.depth, &mut |store, place| place.handed_on(store, 0, pixel));
+        let old = place.old_cell(store);
+        let rebuilt = place.rebuilt(store);
+        store.app_many(old, [first, second, rebuilt])
+    })
+}
+
+/// The program of `writes`, as [`Writes`] describes.
+pub(crate) fn program(store: &mut TermStore, writes: &[Write]) -> TermId {
+    let mut rest = {
+        let variable = store.var(Index::ZERO);
+        store.abs(variable)
+    };
+    for (position, write) in writes.iter().enumerate().rev() {
+        let depth = u32::try_from(position).expect("a program has fewer than 2^32 writes") + 1;
+        let (first, second) = write_selectors(store, write, depth);
+        let node = store.var(Index::ZERO);
+        let body = store.app_many(node, [first, second, rest]);
+        rest = store.abs(body);
     }
-    selectors
+    rest
 }
 
 /// The write a row's two selectors are the form of, or `None`. The form
 /// only: the caller builds the program again and compares.
 fn write_of(store: &TermStore, first: TermId, second: TermId) -> Option<Write> {
-    let (row, at_row) = Path::of_selectors(store, first, second, 0)?;
-    let Node::App(applied, second) = store.node(at_row) else { return None };
-    let Node::App(_, first) = store.node(applied) else { return None };
-    let (column, at_column) = Path::of_selectors(store, first, second, 1)?;
-    let shade = pixel::shade_of(store, at_column)?;
+    let (row, at_row, _) = Path::of_selectors(store, first, second, 0)?;
+    let mut arguments = Vec::new();
+    let mut head = at_row;
+    while let Node::App(function, argument) = store.node(head) {
+        arguments.push(argument);
+        head = function;
+    }
+    arguments.reverse();
+    let wrappers = row.wrappers() as usize;
+    let (&first, &second) = (arguments.get(wrappers)?, arguments.get(wrappers + 1)?);
+    let (column, _, pixel) = Path::of_selectors(store, first, second, 2)?;
+    let shade = Pixel::decode(store, pixel).ok()?;
     row.counts()?;
     column.counts()?;
     Some(Write { column, row, shade })
@@ -88,34 +109,29 @@ fn write_of(store: &TermStore, first: TermId, second: TermId) -> Option<Write> {
 /// and compared: only the canonical term of a program decodes.
 impl Encoding for Writes {
     fn encode(writes: &Vec<Write>, store: &mut TermStore) -> Typed<Self> {
-        let selectors = selectors(store, writes, 2);
-        let node = store.var(Index::ZERO);
-        let body = store.app_many(node, selectors);
-        Typed::assume(store.abs_many(2, body))
+        Typed::assume(program(store, writes))
     }
 
     fn decode(store: &TermStore, term: TermId) -> Result<Vec<Write>, DecodeError> {
         let error = |found, at: TermId| DecodeError::new(Self::signature(), found, at);
-        let Node::Abs(inner) = store.node(term) else {
-            return Err(error(Found::Binders { expected: 2, found: 0 }, term));
-        };
-        let Node::Abs(mut body) = store.node(inner) else {
-            return Err(error(Found::Binders { expected: 2, found: 1 }, term));
-        };
-        let mut arguments = Vec::new();
-        while let Node::App(function, argument) = store.node(body) {
-            arguments.push(argument);
-            body = function;
-        }
-        arguments.reverse();
-        if store.node(body) != Node::Var(Index::ZERO) || arguments.len() % 2 != 0 {
-            return Err(error(Found::Body, term));
-        }
-        let mut writes = Vec::with_capacity(arguments.len() / 2);
-        for (position, pair) in arguments.chunks(2).enumerate() {
-            let write = write_of(store, pair[0], pair[1])
-                .ok_or_else(|| error(Found::Body, pair[0]).within(DecodeStep::Element(position)))?;
-            writes.push(write);
+        let mut writes = Vec::new();
+        let mut rest = term;
+        loop {
+            let Node::Abs(body) = store.node(rest) else {
+                return Err(error(Found::Binders { expected: 1, found: 0 }, rest));
+            };
+            if store.node(body) == Node::Var(Index::ZERO) {
+                break;
+            }
+            let found = || error(Found::Body, body).within(DecodeStep::Element(writes.len()));
+            let Node::App(applied, next) = store.node(body) else { return Err(found()) };
+            let Node::App(applied, second) = store.node(applied) else { return Err(found()) };
+            let Node::App(node, first) = store.node(applied) else { return Err(found()) };
+            if store.node(node) != Node::Var(Index::ZERO) {
+                return Err(found());
+            }
+            writes.push(write_of(store, first, second).ok_or_else(found)?);
+            rest = next;
         }
         let mut scratch = TermStore::new();
         let canonical = Self::encode(&writes, &mut scratch).term();

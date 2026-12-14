@@ -5,6 +5,7 @@ use std::fmt;
 
 use lambda_term::{Importer, Index, Node, TermId, TermStore};
 
+use super::checks;
 use super::glyph::{GlyphBitmap, GlyphSize};
 use super::terminal::{
     CellColumn, CellRow, Leading, TextLayout, column_paths, geometry, row_paths,
@@ -12,6 +13,7 @@ use super::terminal::{
 use crate::components::display::grid::{Canvas, Display, Path, Position, Shape};
 use crate::components::display::pixel::Shade;
 use crate::encoding::{DecodeError, Encoding, Found};
+use crate::reference::{Sampled, Specified};
 use crate::typed::{Byte, List, Signature, TermType, Typed};
 
 /// Where a page writes its next character: a column and a row of cells,
@@ -279,11 +281,61 @@ pub fn put(
 /// [`PageState`].
 pub struct Page(());
 
+impl Page {
+    /// The display of the page `page`, its first field, as it stands: not
+    /// read, so that a page of any terminal, or one whose display is in the
+    /// middle of a write, gives it.
+    ///
+    /// # Errors
+    ///
+    /// Fails, saying where, if `page` is not a selector applied to the six
+    /// fields of a page.
+    pub fn display(store: &TermStore, page: TermId) -> Result<TermId, DecodeError> {
+        fields(store, page).map(|fields| fields[0])
+    }
+}
+
+/// The six fields of a page's term, display first.
+fn fields(store: &TermStore, term: TermId) -> Result<[TermId; 6], DecodeError> {
+    let Node::Abs(mut body) = store.node(term) else {
+        return Err(DecodeError::new(
+            Page::signature(),
+            Found::Binders { expected: 1, found: 0 },
+            term,
+        ));
+    };
+    let mut fields = Vec::new();
+    while let Node::App(function, argument) = store.node(body) {
+        fields.push(argument);
+        body = function;
+    }
+    fields.reverse();
+    if store.node(body) != Node::Var(Index::ZERO) {
+        return Err(DecodeError::new(Page::signature(), Found::Body, term));
+    }
+    fields.try_into().map_err(|_| DecodeError::new(Page::signature(), Found::Body, term))
+}
+
 impl TermType for Page {
     type Value = PageState;
 
     fn signature() -> Signature {
         Signature::named("Page")
+    }
+}
+
+/// Pages of a terminal of three cells by two in the font of the checks:
+/// empty, part of a row written, a character pending and the last row
+/// reached.
+impl Sampled for Page {
+    fn samples(store: &mut TermStore) -> Vec<Specified<Self>> {
+        let layout = checks::layout(3, 2);
+        let empty = PageState::empty(&layout);
+        [&b""[..], b"ab", &[b'a', 0xE2], b"a\nbb"]
+            .into_iter()
+            .filter_map(|before| empty.appended(&layout, before).ok())
+            .map(|page| Specified::value(page, store))
+            .collect()
     }
 }
 
@@ -312,22 +364,7 @@ impl Encoding for Page {
 
     fn decode(store: &TermStore, term: TermId) -> Result<PageState, DecodeError> {
         let error = |at: TermId| DecodeError::new(Self::signature(), Found::Body, at);
-        let Node::Abs(mut body) = store.node(term) else {
-            return Err(DecodeError::new(
-                Self::signature(),
-                Found::Binders { expected: 1, found: 0 },
-                term,
-            ));
-        };
-        let mut fields = Vec::new();
-        while let Node::App(function, argument) = store.node(body) {
-            fields.push(argument);
-            body = function;
-        }
-        fields.reverse();
-        if store.node(body) != Node::Var(Index::ZERO) || fields.len() != 6 {
-            return Err(error(term));
-        }
+        let fields = fields(store, term)?;
         let canvas = Display::decode(store, fields[0])?;
         let line_list = <List<CellColumn>>::decode(store, fields[1])?;
         let left = <List<CellColumn>>::decode(store, fields[2])?;

@@ -332,18 +332,19 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `life_run 4 x (side 2k)` | random(k, seed 2) | 1 to 8 | 274k² + 484k + 106 | 570k² + 1008k + 244 | 6k² + 54k + 35 | 0 |
 | `life_step_small x (one live cell)` | power(k) | 2 to 9 | 79k² + 11k + 22 | 175k² + 28k + 54 | 26k² - 2k + 2 | 0 |
 | `life_step_small x (all alive)` | ones(k) | 2 to 9 | 105k² - 13k + 14 | 236k² - 32k + 38 | 26k² - 2k + 2 | 0 |
-| `display_write (side 2^k - 1, the last pixel)` | ones(k) | 1 to 6 | 10k + 9 | - | - | 0 |
-| `display_write (side 2^k - 1, the last pixel)` | power(k) | 1 to 6 | 10k + 9 | - | - | 0 |
-| `display_write (side 2^k - 1, the last pixel)` | random(k, seed 1) | 1 to 6 | 10k + 9 | - | - | 0 |
-| `display_write (pixels of size k, 3 x 3, the middle pixel)` | ones(k) | 2 to 8 | 29 | - | - | 0 |
-| `display_write (pixels of size k, 3 x 3, the middle pixel)` | power(k) | 2 to 8 | 29 | - | - | 0 |
-| `display_write (pixels of size k, 3 x 3, the middle pixel)` | random(k, seed 1) | 2 to 8 | 29 | - | - | 0 |
-| `display_run (k writes to the last pixel of 7 x 7)` | ones(k) | 1 to 8 | 27k + 5 | - | 5k + 52 | 0 |
-| `display_run (k writes to the last pixel of 7 x 7)` | power(k) | 1 to 8 | 27k + 5 | - | 5k + 52 | 0 |
-| `display_run (k writes to the last pixel of 7 x 7)` | random(k, seed 1) | 1 to 8 | 27k + 5 | - | 5k + 52 | 0 |
-| `display_text_append (an empty page of one cell, n bytes)` | ones(k) | 2 to 9 | 146k + 72 | 304k + 462 | 15k + 36 | 0 |
-| `display_text_append (a page of one cell after n bytes, one more)` | ones(k) | 1 to 8 | 251 | 835 | 54 | 0 |
-| `display_text_glyphs (n bytes)` | ones(k) | 1 to 8 | 51k + 11 | 108k + 61 | 3k + 7 | 0 |
-| `display_life_show (a dead board, side n)` | ones(k) | 1 to 12 | 18k² + 28k + 32 | - | 2k² + 2k + 4 | 0 |
-| `display_life_run 1 (a dead board, side 2k)` | ones(k) | 1 to 8 | 238k² + 288k + 97 | - | 10k² + 26k + 22 | 0 |
-| `display_life_run k (a dead board, side 8)` | ones(k) | 1 to 8 | 3625k + 1432 | 7350k + 4411 | 126k + 160 | 0 |
+| `display_write (side 2^k - 1, the last pixel)` | ones(k) | 1 to 6 | 14k + 6 | k² + 65k + 1 | k + 4 | 0 |
+| `display_write (side 2^k - 1, the last pixel)` | power(k) | 1 to 6 | 14k + 6 | - | - | 0 |
+| `display_write (side 2^k - 1, the last pixel)` | random(k, seed 1) | 1 to 6 | 14k + 6 | - | - | 0 |
+| `display_write (pixels of size k, 3 x 3, the middle pixel)` | ones(k) | 2 to 8 | 34 | - | - | 0 |
+| `display_write (pixels of size k, 3 x 3, the middle pixel)` | power(k) | 2 to 8 | 34 | - | - | 0 |
+| `display_write (pixels of size k, 3 x 3, the middle pixel)` | random(k, seed 1) | 2 to 8 | 34 | - | - | 0 |
+| `display_run (k writes to the last pixel of 7 x 7)` | ones(k) | 1 to 8 | 38k + 3 | - | - | 0 |
+| `display_run (k writes to the last pixel of 7 x 7)` | power(k) | 1 to 8 | 38k + 3 | - | - | 0 |
+| `display_run (k writes to the last pixel of 7 x 7)` | random(k, seed 1) | 1 to 8 | 38k + 3 | 76k + 206 | 8 | 0 |
+| `display_text_append (an empty page of one cell, n bytes)` | ones(k) | 2 to 9 | 229k - 6 | 467k + 273 | 10k + 11 | 0 |
+| `display_text_append (a page of one cell after n bytes, one more)` | ones(k) | 1 to 8 | 273 | 845 | 25 | 0 |
+| `display_text_glyphs (n bytes)` | ones(k) | 1 to 8 | 51k + 11 | 108k + 73 | 3k + 3 | 0 |
+| `display_text_run (an empty page of one cell, k pieces of a byte)` | ones(k) | 1 to 8 | 288k - 37 | 589k + 210 | 15k + 10 | 0 |
+| `display_life_show (a dead board, side n)` | ones(k) | 1 to 12 | 18k² + 28k + 32 | - | - | 0 |
+| `display_life_run 1 (a dead board, side 2k)` | ones(k) | 1 to 8 | 238k² + 288k + 97 | - | - | 0 |
+| `display_life_run k (a dead board, side 8)` | ones(k) | 1 to 8 | 3625k + 1432 | 7350k + 3090 | 126k + 100 | 0 |

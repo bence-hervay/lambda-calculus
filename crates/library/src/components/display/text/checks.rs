@@ -120,6 +120,40 @@ pub(super) fn appends(library: &mut Library) -> Supply<Appending> {
     Ok(supply)
 }
 
+/// The arguments `display_text_run` is checked on.
+type Running = (Specified<Terminal>, Specified<Page>, Specified<List<List<Byte>>>);
+
+/// Pages of three cells by two, empty and with a character pending, each
+/// with texts in pieces: none, an empty one, pieces split inside a
+/// character, and enough to scroll.
+pub(super) fn runs(library: &mut Library) -> Supply<Running> {
+    let layout = layout(3, 2);
+    let term = terminal(&layout, library);
+    let empty = PageState::empty(&layout);
+    let texts: [&[&[u8]]; 5] = [
+        &[],
+        &[b""],
+        &[b"ab", b" ba"],
+        &[&[0xC3], &[0xA9, b'a', 0xE2], &[0x94, 0x80]],
+        &[
+            b"a
+b", b"abab", b"", b"ab
+", b"b",
+        ],
+    ];
+    let mut supply = Vec::new();
+    for before in [&b""[..], &[b'a', 0xE2]] {
+        let page = empty.appended(&layout, before).expect("a page of the terminal");
+        let page = Specified::value(page, library.store_mut());
+        for pieces in texts {
+            let pieces: Vec<Vec<u8>> = pieces.iter().map(|piece| piece.to_vec()).collect();
+            let pieces = Specified::value(pieces, library.store_mut());
+            supply.push((term.clone(), page.clone(), pieces));
+        }
+    }
+    Ok(supply)
+}
+
 /// Every string on terminals of one cell and of three by two.
 pub(super) fn shows(library: &mut Library) -> Supply<(Specified<Terminal>, Specified<List<Byte>>)> {
     let mut supply = Vec::new();

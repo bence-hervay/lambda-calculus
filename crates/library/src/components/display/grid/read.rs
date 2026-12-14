@@ -63,8 +63,7 @@ impl std::error::Error for ReadError {}
 
 /// The bands of a display of `shape` in which every pixel draws its texture.
 pub(crate) fn texture_bands(size: PixelSize, shape: Shape) -> std::ops::RangeInclusive<u32> {
-    // A pixel drawn alone has its root, free, above it; in a display the
-    // root is the display's, and every binder down to the pixel lies between.
+    // In a display every binder of both tries lies above the pixel's own.
     let above = pixel_depth(shape);
     let own = size.texture_bands();
     own.start() + above..=own.end() + above

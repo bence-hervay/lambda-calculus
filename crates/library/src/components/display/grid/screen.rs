@@ -3,8 +3,11 @@
 
 use std::fmt;
 
+use std::num::NonZeroU32;
+
 use lambda_diagram::{
-    Bitmap, BitmapError, Column, Dimensions, Height, Pixel, PixelLimit, Row, Width,
+    Bitmap, BitmapError, Column, Dimensions, FrameError, Grey, Greymap, Height, Pixel, PixelLimit,
+    Row, Width,
 };
 
 use super::super::pixel::PixelSize;
@@ -19,6 +22,9 @@ pub enum ScreenError {
     Picture(ReadError),
     /// The screen has more pixels than the limit allows.
     Pixels(BitmapError),
+    /// The greys of a screen averaged in boxes are more than the limit
+    /// allows.
+    Greys(FrameError),
 }
 
 impl fmt::Display for ScreenError {
@@ -26,6 +32,7 @@ impl fmt::Display for ScreenError {
         match self {
             Self::Picture(error) => error.fmt(formatter),
             Self::Pixels(error) => error.fmt(formatter),
+            Self::Greys(error) => error.fmt(formatter),
         }
     }
 }
@@ -41,6 +48,12 @@ impl From<ReadError> for ScreenError {
 impl From<BitmapError> for ScreenError {
     fn from(error: BitmapError) -> Self {
         Self::Pixels(error)
+    }
+}
+
+impl From<FrameError> for ScreenError {
+    fn from(error: FrameError) -> Self {
+        Self::Greys(error)
     }
 }
 
@@ -62,9 +75,9 @@ pub fn screen_dimensions(size: PixelSize, shape: Shape) -> Option<Dimensions> {
 }
 
 /// The row of a display's picture at which every pixel's cell begins: four
-/// rows above the line of the pixel's own binder. Its band is the one below
-/// the display's root and the binders of both tries, and the line of band
-/// `b` is row `2b`.
+/// rows above the line of the pixel's binder `p`. Its band is the one below
+/// the binders of both tries and the pixel's `d`, and the line of band `b`
+/// is row `2b`.
 fn cell_top(shape: Shape) -> u32 {
     let own = pixel_depth(shape) + 1;
     2 * own - 4
@@ -110,4 +123,40 @@ pub fn screen(
         }
     }
     Ok(screen)
+}
+
+/// `screen` averaged in boxes of `side` pixels a side, a grey a box: the
+/// share of its pixels that are lit, from black for none to white for all.
+/// Boxes run from the top left; the pixels past the last whole box on the
+/// right and at the bottom are left out. A side that divides a cell
+/// ([`cell_side`]) gives every pixel of the display the same boxes.
+///
+/// # Errors
+///
+/// Fails, before allocating anything, if the greys would be more than
+/// `limit` allows.
+pub fn box_average(
+    screen: &Bitmap,
+    side: NonZeroU32,
+    limit: PixelLimit,
+) -> Result<Greymap, ScreenError> {
+    let side = side.get();
+    let dimensions = screen.dimensions();
+    let (width, height) = (dimensions.width.get() / side, dimensions.height.get() / side);
+    let mut greys = Greymap::new(Dimensions::new(Width::new(width), Height::new(height)), limit)?;
+    let area = u64::from(side) * u64::from(side);
+    for row in 0..height {
+        for column in 0..width {
+            let mut lit = 0u64;
+            for y in 0..side {
+                for x in 0..side {
+                    let at = (Column::new(column * side + x), Row::new(row * side + y));
+                    lit += u64::from(screen.get(at.0, at.1).is_some_and(Pixel::is_lit));
+                }
+            }
+            let level = u8::try_from((255 * lit + area / 2) / area).expect("no more than 255");
+            greys.set(Column::new(column), Row::new(row), Grey::new(level));
+        }
+    }
+    Ok(greys)
 }

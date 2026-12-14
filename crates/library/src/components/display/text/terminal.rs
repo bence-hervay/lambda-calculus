@@ -187,7 +187,7 @@ impl TextLayout {
             Pixel::encode(&self.binary.on(), store).term(),
             Pixel::encode(&self.binary.off(), store).term(),
             Display::encode(&self.blank(), store).term(),
-            scroll(store, self.shape().rows, cell.height() + leading.0),
+            scroll(store, self.shape(), cell.height() + leading.0),
             font.term().term(),
         ];
         let selector = store.var(Index::ZERO);
@@ -247,12 +247,11 @@ pub(super) fn row_paths(cells: Shape, cell: GlyphSize, leading: Leading, row: u3
 ///   [`CellColumn`] and a [`CellRow`] each, in order;
 /// * the [`Pixel`]s `ON` and `OFF`;
 /// * `BLANK`, the [`Display`] with nothing written;
-/// * `SCROLL`, which takes the blank display, the root of a display and
-///   the trie of its rows, and gives the trie with every row moved up by a
+/// * `SCROLL`, which takes the blank display, a display and a
+///   continuation, and hands it the display with every row moved up by a
 ///   row of text, its glyphs and leading, and blank rows below: each node
-///   of the old trie taken
-///   apart once, each of the new one built once, a cell's binders made as
-///   many as its new place needs;
+///   of the old trie taken apart once, each of the new one built once, a
+///   cell's binders made as many as its new place needs;
 /// * the [`Font`](super::Font).
 ///
 /// The native value is the [`TextLayout`], shared; the term is made by
@@ -330,62 +329,89 @@ macro_rules! cell_type {
 cell_type!(CellColumn, Column, "CellColumn");
 cell_type!(CellRow, Row, "CellRow");
 
-/// `SCROLL` for a display of `rows` pixel rows, moved up by `shift`.
+/// `SCROLL` for a display of `shape`, its rows moved up by `shift`.
 ///
 /// ```text
-/// λblank root trie. blank root (λb …. trie (λx₀ t₁ t₂. t₁ (λx₁ … BUILD)))
+/// λblank trie k. blank (λb …. trie (λx₀ t₁ t₂. t₁ (λx₁ … FORCE (k BUILD))))
 /// ```
 ///
 /// The blank display's first row `b` is the blank row; then every node of
 /// the old trie is taken apart in pre-order, `x_j` its row in the binders
 /// of its level. The new trie has at row `y` the old row `y + shift`, or
-/// the blank row past the last, put in the binders of its new level:
-/// itself where the levels hold as many, `λ^b. x I … I` elsewhere.
-pub(super) fn scroll(store: &mut TermStore, rows: u32, shift: u32) -> TermId {
+/// the blank row past the last, put in the binders of its new level: itself
+/// where the levels hold as many, `λ^b. x` where the new one holds more.
+/// Where it holds fewer, the row is first taken out of its binders and
+/// made a value, `(λr. r (λ^a. …)) (x I … I)`, its root node taken apart
+/// and dropped, so that `λ^b. r` holds the row and not a computation of it:
+/// the trie handed to `k` is built of values.
+pub(super) fn scroll(store: &mut TermStore, shape: Shape, shift: u32) -> TermId {
+    let rows = shape.rows;
     let nodes = trie::nodes(rows as usize);
     let deepest = trie::height(rows as usize);
     let fields =
         |node: &trie::Node| 1 + u32::from(node.first.is_some()) + u32::from(node.second.is_some());
+    let row_fields = fields(&trie::nodes(shape.columns as usize)[0]);
     let mut terms = Terms::new(store);
-    let (blank, root, old) = (0, 1, 2);
+    let (blank, old, next) = (0, 1, 2);
     let blank_row = 3;
     // Where each node's row is bound when the old trie is taken apart, and
     // where each node's own trie is bound: the old root by `trie`, every
     // other one by its parent.
     let mut starts = Vec::with_capacity(nodes.len());
     let mut tries = vec![old; nodes.len()];
-    let mut next = 3 + fields(&nodes[0]);
+    let mut position = 3 + fields(&nodes[0]);
     for node in &nodes {
-        starts.push(next);
+        starts.push(position);
         if let Some(first) = node.first {
-            tries[first] = next + 1;
+            tries[first] = position + 1;
         }
         if let Some(second) = node.second {
-            tries[second] = next + 2;
+            tries[second] = position + 2;
         }
-        next += fields(node);
+        position += fields(node);
     }
-    let base = next;
+    // Every new row: where its old row is bound, in how many binders, and
+    // the binders it needs.
+    let moved: Vec<(u32, u32, u32)> = (0..nodes.len())
+        .map(|y| {
+            let source = y + shift as usize;
+            let (place, held) = if source < nodes.len() {
+                (starts[source], deepest - nodes[source].level)
+            } else {
+                (blank_row, deepest)
+            };
+            (place, held, deepest - nodes[y].level)
+        })
+        .collect();
+    // The rows to be taken out of more binders than their place keeps,
+    // each bound to a value `r` in turn.
+    let mut values = vec![None; nodes.len()];
+    let mut forces = Vec::new();
+    for (y, &(place, held, binders)) in moved.iter().enumerate() {
+        if held > binders {
+            values[y] = Some(position);
+            forces.push((position, place, held));
+            position += 1 + row_fields;
+        }
+    }
+    let base = position;
     // The new trie, its deepest nodes first.
     let mut built: Vec<Option<TermId>> = vec![None; nodes.len()];
     for y in (0..nodes.len()).rev() {
         let node = &nodes[y];
         let inside = Scope::new(base + node.level + 1);
-        let binders = deepest - node.level;
-        let source = y + shift as usize;
-        let (position, held) = if source < nodes.len() {
-            (starts[source], deepest - nodes[source].level)
-        } else {
-            (blank_row, deepest)
-        };
-        let cell = if held == binders {
-            terms.var(&inside, position)
-        } else {
-            let wrapped = inside.under(binders);
-            let variable = terms.var(&wrapped, position);
-            let identities: Vec<TermId> = (0..held).map(|_| terms.identity()).collect();
-            let unwrapped = terms.apply(variable, &identities);
-            terms.lambdas(binders as usize, unwrapped)
+        let (place, held, binders) = moved[y];
+        let cell = match values[y] {
+            Some(value) => {
+                let wrapped = inside.under(binders);
+                let variable = terms.var(&wrapped, value);
+                terms.lambdas(binders as usize, variable)
+            }
+            None => {
+                let wrapped = inside.under(binders - held);
+                let variable = terms.var(&wrapped, place);
+                terms.lambdas((binders - held) as usize, variable)
+            }
         };
         let selector = terms.var(&inside, inside.last());
         let mut arguments = vec![cell];
@@ -398,7 +424,21 @@ pub(super) fn scroll(store: &mut TermStore, rows: u32, shift: u32) -> TermId {
         let body = terms.apply(selector, &arguments);
         built[y] = Some(terms.lambdas(1, body));
     }
-    let mut body = built[0].expect("a display has a row");
+    let trie = built[0].expect("a display has a row");
+    let handed = terms.var(&Scope::new(base), next);
+    let mut body = terms.apply(handed, &[trie]);
+    // The rows made values, the last innermost.
+    for &(value, place, held) in forces.iter().rev() {
+        let scope = Scope::new(value);
+        let dropped = terms.lambdas(row_fields as usize, body);
+        let row = terms.var(&scope.under(1), value);
+        let taken = terms.apply(row, &[dropped]);
+        let function = terms.lambdas(1, taken);
+        let wrapped = terms.var(&scope, place);
+        let identities: Vec<TermId> = (0..held).map(|_| terms.identity()).collect();
+        let unwrapped = terms.apply(wrapped, &identities);
+        body = terms.apply(function, &[unwrapped]);
+    }
     // The old trie taken apart, the last node innermost.
     for (index, node) in nodes.iter().enumerate().rev() {
         let scope = Scope::new(starts[index]);
@@ -408,8 +448,8 @@ pub(super) fn scroll(store: &mut TermStore, rows: u32, shift: u32) -> TermId {
     }
     let first = terms.lambdas(fields(&nodes[0]) as usize, body);
     let scope = Scope::new(3);
-    let (blank, root) = (terms.var(&scope, blank), terms.var(&scope, root));
-    let body = terms.apply(blank, &[root, first]);
+    let blank = terms.var(&scope, blank);
+    let body = terms.apply(blank, &[first]);
     terms.lambdas(3, body)
 }
 

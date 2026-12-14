@@ -8,9 +8,9 @@ fn size(k: u32) -> PixelSize {
     PixelSize::new(k).unwrap()
 }
 
-/// The pixel of `shade` as it stands in a display, its root free.
+/// The pixel of `shade` as it stands in a display, its `d` free.
 fn drawn(store: &mut TermStore, shade: Shade) -> Bitmap {
-    let pixel = term::pixel(store, shade, 0);
+    let pixel = term::pixel(store, shade);
     draw(store, pixel).unwrap()
 }
 
@@ -208,7 +208,7 @@ fn every_shade_decodes_from_its_term_and_nothing_else_does() {
     let shade = Shade::empty(size(2));
     let canonical = Pixel::encode(&shade, &mut store).term();
     let short = {
-        let pixel = term::pixel(&mut store, shade, 0);
+        let pixel = term::pixel(&mut store, shade);
         let lambda_term::Node::Abs(body) = store.node(pixel) else { unreachable!() };
         let lambda_term::Node::App(head, keeper) = store.node(body) else { unreachable!() };
         let lambda_term::Node::Abs(inner) = store.node(keeper) else { unreachable!() };

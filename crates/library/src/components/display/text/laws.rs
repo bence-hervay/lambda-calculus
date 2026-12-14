@@ -8,7 +8,9 @@
 //! on to the next row, which is not there, and scrolls, so appending `n`
 //! bytes of one character costs a polynomial of degree one in `n`, and
 //! appending one more to a page of any length costs the same, a polynomial
-//! of degree zero. The exact counts are in the
+//! of degree zero. A run of `k` pieces of one byte each costs as much a
+//! piece: an append, and the page taken apart once to be a value before
+//! the next. The exact counts are in the
 //! [table of closed forms](crate::cost::law).
 
 use lambda_reduce::MachineOptions;
@@ -28,7 +30,8 @@ fn letters(count: u64) -> Vec<u8> {
 
 /// The laws of the group.
 pub(super) fn laws(group: &DisplayText) -> Vec<Growth> {
-    let (append, after, glyphs) = (group.append(), group.append(), group.glyphs());
+    let (append, after, glyphs, run) =
+        (group.append(), group.append(), group.glyphs(), group.run());
     vec![
         Growth {
             name: "display_text_append (an empty page of one cell, n bytes)".into(),
@@ -50,7 +53,7 @@ pub(super) fn laws(group: &DisplayText) -> Vec<Growth> {
             sizes: 2..=9,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: LawShape::Polynomial { degree: 1, leading: 120..=180 },
+            shape: LawShape::Polynomial { degree: 1, leading: 190..=280 },
         },
         Growth {
             name: "display_text_append (a page of one cell after n bytes, one more)".into(),
@@ -69,7 +72,7 @@ pub(super) fn laws(group: &DisplayText) -> Vec<Growth> {
             sizes: 1..=8,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: LawShape::Polynomial { degree: 0, leading: 200..=300 },
+            shape: LawShape::Polynomial { degree: 0, leading: 230..=340 },
         },
         Growth {
             name: "display_text_glyphs (n bytes)".into(),
@@ -85,6 +88,25 @@ pub(super) fn laws(group: &DisplayText) -> Vec<Growth> {
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
             shape: LawShape::Polynomial { degree: 1, leading: 40..=70 },
+        },
+        Growth {
+            name: "display_text_run (an empty page of one cell, k pieces of a byte)".into(),
+            workload: Workload::new(move |library, input| {
+                let layout = layout(1, 1);
+                let page = PageState::empty(&layout);
+                let store = library.store_mut();
+                let terminal = layout.term(store, DEFAULT_NODE_LIMIT).expect("a small font");
+                let page = Specified::value(page, store);
+                let count = usize::try_from(input.size).expect("a law's size is small");
+                let pieces: Specified<List<List<Byte>>> =
+                    Specified::value(vec![letters(1); count], store);
+                run.apply(&terminal, store).apply(&page, store).apply(&pieces, store).term().term()
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 1..=8,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: LawShape::Polynomial { degree: 1, leading: 240..=360 },
         },
     ]
 }

@@ -103,14 +103,14 @@ fn a_display_is_read_back_from_its_picture() {
 }
 
 #[test]
-fn a_pixel_that_does_not_reach_the_root_is_refused() {
+fn a_pixel_that_is_not_closed_is_refused() {
     let mut store = TermStore::new();
     let shade = Shade::empty(size(2));
-    // A one-pixel display whose pixel was built for a display of another shape.
-    let pixel = pixel::term::pixel(&mut store, shade, 3);
+    // A one-pixel display whose pixel has lost its own binder, its keeper
+    // bound by the node instead.
+    let pixel = pixel::term::pixel(&mut store, shade);
     let cell = trie_term(&mut store, &[pixel]);
-    let rows = trie_term(&mut store, &[cell]);
-    let term = store.abs(rows);
+    let term = trie_term(&mut store, &[cell]);
     let error = Display::decode(&store, term).unwrap_err();
     assert_eq!(error.found, Found::Body);
     let canonical =
@@ -122,12 +122,10 @@ fn a_pixel_that_does_not_reach_the_root_is_refused() {
 fn rows_of_different_lengths_are_refused_where_they_differ() {
     let mut store = TermStore::new();
     let shade = Shade::empty(size(2));
-    let depth = pixel_depth(Shape { columns: 2, rows: 2 });
-    let pixel = pixel::term::pixel(&mut store, shade, depth);
+    let pixel = Pixel::encode(&shade, &mut store).term();
     let long = trie_term(&mut store, &[pixel, pixel]);
     let short = trie_term(&mut store, &[pixel]);
-    let rows = trie_term(&mut store, &[long, short]);
-    let term = store.abs(rows);
+    let term = trie_term(&mut store, &[long, short]);
     assert_eq!(
         Display::decode(&store, term),
         Err(DecodeError::new(Display::signature(), Found::Length { expected: 2, found: 1 }, short)
@@ -217,17 +215,23 @@ fn a_lens_decodes_to_its_path_and_nothing_else_does() {
         lambda_syntax::de_bruijn::parse(text, store, lambda_syntax::de_bruijn::IndexBase::Zero)
             .unwrap()
     };
-    // The lens of the only cell of a trie of one, and the same with the
-    // cell under a binder, which no trie of a single cell has.
-    let only = parse("λ λ 0 (λ λ λ 0 (4 (1 2))) (λ 0)", &mut store);
+    // The lenses of the only cell of a trie of one: the column's sets it,
+    // the row's hands it to the function and builds the node again with
+    // what that hands on. The same with the cell under a binder, which no
+    // trie of a single cell has.
+    let only = parse("λ λ 0 (λ λ λ 0 (λ 0 5)) (λ 0)", &mut store);
     assert_eq!(Column::decode(&store, only), Ok(Path::to(0, 1).unwrap()));
-    let wrapped = parse("λ λ 0 (λ λ λ 0 (λ 5 (2 3 0))) (λ 0)", &mut store);
+    let changed = parse("λ λ 0 (λ λ λ 4 2 (λ 1 (λ 0 1))) (λ 0)", &mut store);
+    assert_eq!(Row::decode(&store, changed), Ok(Path::to(0, 1).unwrap()));
+    let wrapped = parse("λ λ 0 (λ λ λ 0 (λ 0 (λ 6))) (λ 0)", &mut store);
     assert_eq!(Column::decode(&store, wrapped).unwrap_err().found, Found::Body);
-    // A cell given to the wrong function, a selector that goes on without
-    // waiting for the next, and no selector at all.
-    let other = parse("λ λ 0 (λ λ λ 0 (3 (1 2))) (λ 0)", &mut store);
+    // A lens of the other kind, a cell given to the wrong function, a
+    // selector that takes no continuation, and no selector at all.
+    assert_eq!(Row::decode(&store, only).unwrap_err().found, Found::Body);
+    assert_eq!(Column::decode(&store, changed).unwrap_err().found, Found::Body);
+    let other = parse("λ λ 0 (λ λ λ 3 2 (λ 1 (λ 0 1))) (λ 0)", &mut store);
     assert_eq!(Row::decode(&store, other).unwrap_err().found, Found::Body);
-    let eager = parse("λ λ 0 (λ λ 0 (3 1)) (λ 0)", &mut store);
+    let eager = parse("λ λ 0 (λ λ 3 1 (λ 0 1)) (λ 0)", &mut store);
     assert_eq!(Row::decode(&store, eager).unwrap_err().found, Found::Body);
     let bare = parse("λ 0", &mut store);
     assert_eq!(Row::decode(&store, bare).unwrap_err().found, Found::Body);
@@ -348,16 +352,33 @@ fn a_program_of_writes_decodes_to_itself_and_nothing_else() {
         lambda_syntax::de_bruijn::parse(text, store, lambda_syntax::de_bruijn::IndexBase::Zero)
             .unwrap()
     };
-    // One binder, a write with one selector of two, and another head.
-    let short = parse("λ 0", &mut store);
+    // No binder, a write with one selector of two, a write whose rest is
+    // not a program, and another head.
+    let applied = parse("(λ 0) (λ 0)", &mut store);
     assert_eq!(
-        Writes::decode(&store, short).unwrap_err().found,
-        Found::Binders { expected: 2, found: 1 }
+        Writes::decode(&store, applied).unwrap_err().found,
+        Found::Binders { expected: 1, found: 0 }
     );
-    let half = parse("λ λ 0 (λ 0)", &mut store);
+    let half = parse("λ 0 (λ 0) (λ 0)", &mut store);
     assert_eq!(Writes::decode(&store, half).unwrap_err().found, Found::Body);
-    let other = parse("λ λ 1", &mut store);
+    let written = Writes::encode(&writes_of_one(), &mut store).term();
+    let Node::Abs(body) = store.node(written) else { unreachable!() };
+    let Node::App(selectors, _) = store.node(body) else { unreachable!() };
+    let variable = store.var(lambda_term::Index::ZERO);
+    let unended = store.app(selectors, variable);
+    let unended = store.abs(unended);
+    assert_eq!(
+        Writes::decode(&store, unended).unwrap_err().found,
+        Found::Binders { expected: 1, found: 0 }
+    );
+    let other = parse("λ (λ 0) (λ 0)", &mut store);
     assert_eq!(Writes::decode(&store, other).unwrap_err().found, Found::Body);
+}
+
+/// A program of one write, to the only pixel of a display of one.
+fn writes_of_one() -> Vec<Write> {
+    let only = Path::to(0, 1).unwrap();
+    vec![Write { column: only.clone(), row: only, shade: Shade::full(size(2)) }]
 }
 
 #[test]
@@ -394,19 +415,22 @@ fn in_applicative_order_the_display_is_whole_between_writes() {
     let program = Writes::encode(&writes, store);
     let term = run_component.term().apply(display, store).apply(program, store).term();
     let linked = library.link(term).term;
-    // Before every write, and after the last: the root node of the display
-    // as it is then, applied to the selectors of the writes still to come.
+    // Before every write: the display as it is then, applied to the
+    // selectors of the write and to the rest of the program; after the
+    // last, the display alone.
     let store = library.store_mut();
     let mut wholes = Vec::with_capacity(writes.len() + 1);
     let mut now = canvas;
     for done in 0..=writes.len() {
         let display = Display::encode(&now, store).term();
-        let Node::Abs(root) = store.node(display) else { panic!("a display is under its root") };
-        let rest = super::program::selectors(store, &writes[done..], 1);
-        let body = store.app_many(root, rest);
-        wholes.push(store.abs(body));
-        if let Some(write) = writes.get(done) {
-            now = written(now, &write.column, &write.row, write.shade).unwrap();
+        match writes.get(done) {
+            Some(write) => {
+                let (first, second) = super::program::write_selectors(store, write, 1);
+                let rest = super::program::program(store, &writes[done + 1..]);
+                wholes.push(store.app_many(display, [first, second, rest]));
+                now = written(now, &write.column, &write.row, write.shade).unwrap();
+            }
+            None => wholes.push(display),
         }
     }
     let mut stepper = Stepper::new(Strategy::ApplicativeOrder);
@@ -521,8 +545,8 @@ fn binary_pixels_keep_their_contrast_in_boxes_of_every_size() {
         table.push_str(&format!(" lightest black box | darkest white box:{boxes}\n"));
     }
     let pinned = "\
-k =  4: black 0.1150, white 0.5133,  4.5 times; lightest black box | darkest white box: 24: 0.326 | 0.253; 48: 0.168 | 0.432; 96: 0.120 | 0.508;\n\
-k =  8: black 0.0392, white 0.5805, 14.8 times; lightest black box | darkest white box: 80: 0.123 | 0.472; 160: 0.060 | 0.544; 320: 0.041 | 0.579;\n\
+k =  4: black 0.1145, white 0.5129,  4.5 times; lightest black box | darkest white box: 24: 0.323 | 0.253; 48: 0.168 | 0.432; 96: 0.119 | 0.508;\n\
+k =  8: black 0.0391, white 0.5805, 14.8 times; lightest black box | darkest white box: 80: 0.123 | 0.472; 160: 0.060 | 0.544; 320: 0.041 | 0.579;\n\
 k = 16: black 0.0118, white 0.6110, 51.8 times; lightest black box | darkest white box: 288: 0.038 | 0.575; 576: 0.018 | 0.599; 1152: 0.012 | 0.611;\n";
     assert_eq!(table, pinned, "\n{table}");
 }
@@ -616,7 +640,7 @@ fn the_default_gradient_rises_evenly_at_every_box_size() {
     let pinned = "\
 s =  40   0.072 (0.144) 0.117 (0.113) 0.161 (0.130) 0.208 (0.141) 0.252 (0.147) 0.296 (0.159) 0.344 (0.165) 0.389 (0.176) 0.432 (0.193)\n\
 s =  80   0.072 (0.068) 0.117 (0.053) 0.161 (0.061) 0.208 (0.068) 0.252 (0.072) 0.296 (0.077) 0.344 (0.082) 0.389 (0.087) 0.432 (0.096)\n\
-s = 160   0.072 (0.030) 0.117 (0.023) 0.161 (0.027) 0.208 (0.030) 0.252 (0.032) 0.296 (0.035) 0.344 (0.037) 0.389 (0.039) 0.432 (0.043)\n\
+s = 160   0.072 (0.030) 0.117 (0.023) 0.161 (0.027) 0.208 (0.030) 0.252 (0.032) 0.296 (0.035) 0.344 (0.036) 0.389 (0.039) 0.432 (0.043)\n\
 s = 320   0.072 (0.000) 0.117 (0.003) 0.161 (0.000) 0.208 (0.003) 0.252 (0.000) 0.296 (0.000) 0.344 (0.003) 0.389 (0.003) 0.432 (0.000)\n";
     assert_eq!(table, pinned, "\n{table}");
     // Away from the heads and feet, every box as wide as a unit or two is
@@ -715,4 +739,29 @@ fn a_screen_is_cut_only_from_a_display_s_picture_and_within_its_limit() {
         Err(ScreenError::Pixels(BitmapError::TooManyPixels { .. }))
     ));
     assert!(screen(&picture, binary.size(), shape, PixelLimit::pixels(pixels)).is_ok());
+}
+
+#[test]
+fn a_box_average_is_the_share_of_each_box_lit_and_leaves_out_what_is_past_the_last_box() {
+    // Five by three pixels in boxes of two: two boxes by one, the last
+    // column and row left out. The first box has three of four lit, the
+    // second one, and the pixels left out are all lit.
+    let dimensions = Dimensions::new(Width::new(5), Height::new(3));
+    let mut bitmap = Bitmap::new(dimensions, PixelLimit::DEFAULT).unwrap();
+    let lit = [(0, 0), (1, 0), (0, 1), (3, 1), (4, 0), (4, 1), (4, 2), (0, 2), (1, 2), (2, 2)];
+    for (column, row) in lit {
+        bitmap.set(PictureColumn::new(column), PictureRow::new(row), Dot::Lit);
+    }
+    let two = std::num::NonZeroU32::new(2).unwrap();
+    let greys = box_average(&bitmap, two, PixelLimit::DEFAULT).unwrap();
+    assert_eq!(greys.dimensions(), Dimensions::new(Width::new(2), Height::new(1)));
+    let levels: Vec<u8> = (0..2)
+        .map(|x| greys.get(PictureColumn::new(x), PictureRow::new(0)).unwrap().get())
+        .collect();
+    assert_eq!(levels, [191, 64]);
+    assert!(matches!(
+        box_average(&bitmap, two, PixelLimit::pixels(1)),
+        Err(ScreenError::Greys(lambda_diagram::FrameError::TooManyPixels { .. }))
+    ));
+    assert!(box_average(&bitmap, two, PixelLimit::pixels(2)).is_ok());
 }

@@ -29,11 +29,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use lambda_diagram::export::GreymapEncoding;
-use lambda_diagram::{
-    Bitmap, BitmapEncoding, Column, Dimensions, DrawOptions, Grey, Greymap, Height, PictureFormat,
-    Pixel, PixelLimit, Row, Width, draw_with,
-};
-use lambda_library::components::display::grid::{Shape, cell_side, screen};
+use lambda_diagram::{Bitmap, BitmapEncoding, DrawOptions, PictureFormat, PixelLimit, draw_with};
+use lambda_library::components::display::grid::{Shape, box_average, cell_side, screen};
 use lambda_library::components::display::pixel::{Binary, PixelSize};
 use lambda_library::components::display::text::{
     GlyphSet, Leading, Page, PageState, TextLayout, read_hex,
@@ -42,7 +39,7 @@ use lambda_library::reference::Specified;
 use lambda_library::typed::{Byte, List};
 use lambda_library::{Encoding, StandardLibrary};
 use lambda_reduce::Fuel;
-use lambda_term::{Index, Node, NodeLimit, TermId, TermStore};
+use lambda_term::NodeLimit;
 
 /// What the command line asked for.
 struct Request {
@@ -96,43 +93,6 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Request, String>
         }
     }
     Ok(request)
-}
-
-/// The display of a page's normal form, its first field.
-fn display_of(store: &TermStore, page: TermId) -> Option<TermId> {
-    let Node::Abs(mut body) = store.node(page) else { return None };
-    let mut fields = Vec::new();
-    while let Node::App(function, argument) = store.node(body) {
-        fields.push(argument);
-        body = function;
-    }
-    (store.node(body) == Node::Var(Index::ZERO)).then(|| fields.last().copied()).flatten()
-}
-
-/// The screen averaged in boxes of `side`, as greys.
-fn boxes(screen: &Bitmap, side: u32) -> Result<Greymap, String> {
-    let dimensions = screen.dimensions();
-    let (width, height) = (dimensions.width.get() / side, dimensions.height.get() / side);
-    let mut greys = Greymap::new(
-        Dimensions::new(Width::new(width), Height::new(height)),
-        PixelLimit::UNLIMITED,
-    )
-    .map_err(|e| e.to_string())?;
-    for row in 0..height {
-        for column in 0..width {
-            let mut count = 0u64;
-            for y in 0..side {
-                for x in 0..side {
-                    let pixel =
-                        screen.get(Column::new(column * side + x), Row::new(row * side + y));
-                    count += u64::from(pixel.is_some_and(Pixel::is_lit));
-                }
-            }
-            let level = (255 * count + u64::from(side * side) / 2) / u64::from(side * side);
-            greys.set(Column::new(column), Row::new(row), Grey::new(level as u8));
-        }
-    }
-    Ok(greys)
 }
 
 fn main_with(request: &Request) -> Result<(), String> {
@@ -193,7 +153,7 @@ fn main_with(request: &Request) -> Result<(), String> {
         normal.metrics.beta_steps as f64 / request.text.len().max(1) as f64,
     );
     let Some(prefix) = &request.screen else { return Ok(()) };
-    let display = display_of(library.store(), normal.term).ok_or("a page has a display")?;
+    let display = Page::display(library.store(), normal.term).map_err(|e| e.to_string())?;
     let options = DrawOptions { limit: PixelLimit::UNLIMITED, ..DrawOptions::default() };
     let ribbon = draw_with(library.store(), display, options).map_err(|e| e.to_string())?;
     let shape = layout.shape();
@@ -208,7 +168,8 @@ fn main_with(request: &Request) -> Result<(), String> {
     write_bitmap(format!("{prefix}.png"), &screen)?;
     let cell = cell_side(size);
     for side in [cell / 8, cell / 4, cell / 2, cell] {
-        let greys = boxes(&screen, side)?;
+        let side = NonZeroU32::new(side).ok_or("a cell is a pixel or more")?;
+        let greys = box_average(&screen, side, PixelLimit::UNLIMITED).map_err(|e| e.to_string())?;
         let path = format!("{prefix}-box{side}.png");
         let file = File::create(&path).map_err(|error| format!("{path}: {error}"))?;
         GreymapEncoding::of(PictureFormat::Png)

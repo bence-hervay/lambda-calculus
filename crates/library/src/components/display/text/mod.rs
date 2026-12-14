@@ -99,7 +99,7 @@ use super::grid::{Canvas, Display, Path};
 use crate::component_group;
 use crate::components::Naming;
 use crate::reference::native::curried;
-use crate::typed::{Byte, Function, Function2, Function3, Function5, List};
+use crate::typed::{Byte, Force, Function, Function2, Function3, Function5, List};
 
 component_group! {
     /// Text written into a display, in a font's glyphs.
@@ -123,6 +123,19 @@ component_group! {
             page.appended(&layout, &bytes).ok()
         }),
         checked with checks::appends;
+
+    /// `display_text_force page next`: `next`, once the page is built.
+    /// An appended page holds its display and cursor as values, so this
+    /// is all a loop that carries a page needs to keep it forced.
+    force = "display_text_force": Force<Page> => ();
+
+    /// `display_text_run terminal page pieces`: the page with every piece
+    /// of text appended in turn, each page forced before the next piece.
+    run = "display_text_run": Function3<Terminal, Page, List<List<Byte>>, Page>
+        => curried(|layout: Rc<TextLayout>, page: PageState, pieces: Vec<Vec<u8>>| {
+            pieces.iter().try_fold(page, |page, piece| page.appended(&layout, piece)).ok()
+        }),
+        checked with checks::runs;
 
     /// `display_text_show terminal bytes`: the display of the bytes
     /// written on an empty page.
