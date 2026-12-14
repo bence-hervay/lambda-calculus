@@ -206,6 +206,23 @@ fn marks_need_a_hue_and_cameras_need_marks() {
 }
 
 #[test]
+fn a_step_s_binder_and_link_can_be_marked_apart_from_its_redex() {
+    let source = format!(
+        "{FILM}palette\n    binder 55  link 130\nshot a 4s\nlayer a/b\n    source term \"x\"\n    \
+         mark v redex hue 0\n    mark binder binder\n    mark link link\n"
+    );
+    let board = read(&source).unwrap();
+    let rules: Vec<&MarkRule> = board.layers[0].marks.iter().map(|mark| &mark.rule).collect();
+    assert_eq!(rules, [&MarkRule::Redex, &MarkRule::Binder, &MarkRule::Link]);
+    let layer = format!("{FILM}shot a 4s\nlayer a/b\n    source term \"x\"\n");
+    let (kind, _) = failure(&format!("{layer}    mark l links hue 30\n"));
+    assert_eq!(
+        kind,
+        StoryboardErrorKind::UnknownDirective { entry: "mark", found: "links".into() }
+    );
+}
+
+#[test]
 fn cameras_go_forwards_in_time_and_stay_within_the_shot() {
     let layer = format!("{FILM}shot a 4s\nlayer a/b\n    source term \"x\"\n");
     let (kind, _) =
