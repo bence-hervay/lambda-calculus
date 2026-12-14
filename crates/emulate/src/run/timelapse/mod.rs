@@ -13,15 +13,18 @@
 //! shared form, which the next frame mostly shares.
 
 use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use lambda_diagram::export::{ExportError, GreymapEncoding};
 use lambda_diagram::{
-    Anchor, Aspect, Dimensions, Framing, Greymap, Height, Layouter, PictureSize, PixelLimit,
-    Rounding, Style,
+    Anchor, Aspect, Dimensions, Framing, Greymap, Height, Layouter, PictureFormat, PictureSize,
+    PixelLimit, Rounding, Style,
 };
 use lambda_term::{NodeLimit, TermStore};
 
-use super::journal::{Sources, UnpackError, Unpacker};
+use super::journal::{EntryIndex, Journal, Sources, UnpackError, Unpacker};
 
 #[cfg(test)]
 mod tests;
@@ -58,6 +61,20 @@ pub enum TimelapseError {
     Unpack(UnpackError),
     /// A frame could not be drawn.
     Diagram(lambda_diagram::Error),
+    /// A frame could not be written.
+    Write {
+        /// The file.
+        path: PathBuf,
+        /// What went wrong.
+        error: ExportError,
+    },
+    /// The directory could not be made.
+    Directory {
+        /// The directory.
+        path: PathBuf,
+        /// What went wrong.
+        error: io::Error,
+    },
 }
 
 impl fmt::Display for TimelapseError {
@@ -65,6 +82,8 @@ impl fmt::Display for TimelapseError {
         match self {
             Self::Unpack(error) => write!(formatter, "the run's term: {error}"),
             Self::Diagram(error) => write!(formatter, "a frame: {error}"),
+            Self::Write { path, error } => write!(formatter, "{}: {error}", path.display()),
+            Self::Directory { path, error } => write!(formatter, "{}: {error}", path.display()),
         }
     }
 }
@@ -81,6 +100,16 @@ impl From<lambda_diagram::Error> for TimelapseError {
     fn from(error: lambda_diagram::Error) -> Self {
         Self::Diagram(error)
     }
+}
+
+/// The beta-steps the run of `journal` took in its reductions: the length
+/// of its timelapse.
+#[must_use]
+pub fn run_beta_steps(journal: &Journal) -> u64 {
+    (0..journal.len())
+        .filter_map(|index| journal.entry(EntryIndex::new(index)).cost_in_run)
+        .map(|cost| cost.beta_steps)
+        .fold(0, u64::saturating_add)
 }
 
 /// The beta-steps of the run `options.frames` frames are drawn after, of
@@ -163,4 +192,44 @@ pub fn timelapse(
         costs.push(cost);
     }
     Ok(costs)
+}
+
+/// Draws the timelapse of the run of `sources` into `directory`, made if it
+/// is not there, as PNG files `frame-000000.png` on, each written as it is
+/// drawn, and hands what each took to `report`: what every frame took.
+///
+/// # Errors
+///
+/// Fails as [`timelapse`] does, or if the directory or a file cannot be
+/// written; the frames before stay written.
+///
+/// # Panics
+///
+/// Panics if `options.frames` is fewer than two.
+pub fn write_frames(
+    unpacker: &mut Unpacker,
+    sources: Sources<'_, '_>,
+    options: TimelapseOptions,
+    directory: &Path,
+    mut report: impl FnMut(usize, FrameCost),
+) -> Result<Vec<FrameCost>, TimelapseError> {
+    std::fs::create_dir_all(directory)
+        .map_err(|error| TimelapseError::Directory { path: directory.to_path_buf(), error })?;
+    let encoding = GreymapEncoding::of(PictureFormat::Png).expect("PNG holds greys");
+    let total = run_beta_steps(sources.journal);
+    let mut failure = None;
+    let costs = timelapse(unpacker, sources, total, options, |index, greymap, cost| {
+        if failure.is_some() {
+            return;
+        }
+        let path = directory.join(format!("frame-{index:06}.png"));
+        let written = std::fs::File::create(&path)
+            .map_err(ExportError::from)
+            .and_then(|file| encoding.write(greymap, io::BufWriter::new(file)));
+        match written {
+            Ok(()) => report(index, cost),
+            Err(error) => failure = Some(TimelapseError::Write { path, error }),
+        }
+    })?;
+    failure.map_or(Ok(costs), Err)
 }

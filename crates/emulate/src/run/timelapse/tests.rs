@@ -4,7 +4,7 @@ use lambda_term::NodeLimit;
 
 use super::*;
 use crate::run::journal::tests::{journal_of, rows_compared, weights};
-use crate::run::journal::{EntryIndex, HeldTable, Sources, Unpacker};
+use crate::run::journal::{HeldTable, Sources, Unpacker};
 
 fn options(frames: u64) -> TimelapseOptions {
     let frame = Dimensions::new(Width::new(64), Height::new(36));
@@ -32,10 +32,7 @@ fn a_timelapse_draws_every_frame_of_a_run_at_one_size_from_its_start_to_its_resu
     let journal = journal_of(&mut library, &weights, rows_compared, &[3]);
     let held = HeldTable::llama(&weights);
     let sources = Sources { journal: &journal, library: &library, held: &held };
-    let total: u64 = (0..journal.len())
-        .filter_map(|index| journal.entry(EntryIndex::new(index)).cost_in_run)
-        .map(|cost| cost.beta_steps)
-        .sum();
+    let total = run_beta_steps(&journal);
     let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
     let mut drawn = Vec::new();
     let costs = timelapse(&mut unpacker, sources, total, options(4), |index, greymap, cost| {
@@ -51,4 +48,67 @@ fn a_timelapse_draws_every_frame_of_a_run_at_one_size_from_its_start_to_its_resu
     assert!(costs[3].nodes < costs[0].nodes, "{costs:?}");
     // The store keeps what the frames share, not a copy of each.
     assert!(costs[3].store_nodes < 4 * costs[0].store_nodes, "{costs:?}");
+}
+
+/// A directory of its own for `name`, under the system's temporary one.
+fn scratch(name: &str) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("lambda-timelapse-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&path);
+    path
+}
+
+#[test]
+fn the_frames_of_a_timelapse_are_written_as_png_files_in_order() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let journal = journal_of(&mut library, &weights, rows_compared, &[3]);
+    let held = HeldTable::llama(&weights);
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let directory = scratch("written");
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let mut reported = Vec::new();
+    let costs = write_frames(&mut unpacker, sources, options(3), &directory, |index, cost| {
+        reported.push((index, cost));
+    })
+    .expect("written");
+    assert_eq!(reported.iter().map(|&(index, _)| index).collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!(costs.last().map(|cost| cost.beta_steps), Some(run_beta_steps(&journal)));
+    for index in 0..3 {
+        let bytes = std::fs::read(directory.join(format!("frame-{index:06}.png"))).expect("there");
+        assert_eq!(&bytes[1..4], b"PNG");
+    }
+    std::fs::remove_dir_all(&directory).expect("removed");
+}
+
+#[test]
+fn a_timelapse_into_a_directory_that_cannot_be_made_says_which() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let journal = journal_of(&mut library, &weights, rows_compared, &[3]);
+    let held = HeldTable::llama(&weights);
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let file = scratch("file");
+    std::fs::write(&file, b"not a directory").expect("written");
+    let directory = file.join("frames");
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let failed = write_frames(&mut unpacker, sources, options(2), &directory, |_, _| {
+        panic!("nothing is drawn")
+    });
+    let Err(TimelapseError::Directory { path, .. }) = failed else { panic!("{failed:?}") };
+    assert_eq!(path, directory);
+    std::fs::remove_file(&file).expect("removed");
+}
+
+#[test]
+fn a_frame_whose_term_is_past_the_limit_on_nodes_is_an_error_before_any_is_drawn() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let journal = journal_of(&mut library, &weights, rows_compared, &[3]);
+    let held = HeldTable::llama(&weights);
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let small = TimelapseOptions { limit: NodeLimit::nodes(10), ..options(2) };
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let total = run_beta_steps(&journal);
+    let failed = timelapse(&mut unpacker, sources, total, small, |_, _, _| panic!("none drawn"));
+    assert!(matches!(failed, Err(TimelapseError::Unpack(_))), "{failed:?}");
 }

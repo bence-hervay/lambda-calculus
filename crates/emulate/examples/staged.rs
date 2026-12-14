@@ -93,8 +93,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Instant;
 
-use lambda_diagram::export::GreymapEncoding;
-use lambda_diagram::{Dimensions, Height, PictureFormat, Width};
+use lambda_diagram::{Dimensions, Height, Width};
 use lambda_emulate::evidence::{EvidencePolicy, Ledger, Requirement};
 use lambda_emulate::float::{FloatComponentForward, FloatForward, HeldFloatModel, Mathematics};
 use lambda_emulate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
@@ -102,7 +101,7 @@ use lambda_emulate::llama2c::{
     BEGINNING, EncodeOptions, decode_all, encode, read_checkpoint, read_tokenizer, vocabulary,
 };
 use lambda_emulate::run::journal::{Checked, EntryIndex, HeldTable, Journal, Sources, Unpacker};
-use lambda_emulate::run::timelapse::{TimelapseOptions, timelapse};
+use lambda_emulate::run::timelapse::{TimelapseOptions, run_beta_steps, write_frames};
 use lambda_emulate::run::window::{self, Drawing, WindowOptions};
 use lambda_emulate::run::{
     ComponentPolicy, IntegerChoice, Pass, RunOptions, RunTokenizer, Runner, hold_vocabulary,
@@ -624,31 +623,18 @@ fn draw_timelapse(
     library: &Library,
     held: &HeldTable<'_>,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(directory).map_err(|error| format!("{directory}: {error}"))?;
     let sources = Sources { journal, library, held };
-    let total: u64 = (0..journal.len())
-        .filter_map(|index| journal.entry(EntryIndex::new(index)).cost_in_run)
-        .map(|cost| cost.beta_steps)
-        .sum();
+    let total = run_beta_steps(journal);
     let (width, height) = request.timelapse_size;
     let options = TimelapseOptions {
         frames: request.timelapse_frames.max(2),
         frame: Dimensions::new(Width::new(width), Height::new(height)),
         limit: request.chain_limit.map_or(DEFAULT_NODE_LIMIT, NodeLimit::nodes),
     };
-    let encoding = GreymapEncoding::of(PictureFormat::Png).expect("PNG holds greys");
-    let mut failure = None;
     let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
     let started = Instant::now();
-    let costs = timelapse(&mut unpacker, sources, total, options, |index, greymap, cost| {
-        let path = format!("{directory}/frame-{index:06}.png");
-        let written =
-            std::fs::File::create(&path).map_err(|error| error.to_string()).and_then(|file| {
-                encoding.write(greymap, std::io::BufWriter::new(file)).map_err(|e| e.to_string())
-            });
-        if let Err(error) = written {
-            failure.get_or_insert(format!("{path}: {error}"));
-        }
+    let path = std::path::Path::new(directory);
+    let costs = write_frames(&mut unpacker, sources, options, path, |index, cost| {
         println!(
             "frame {index}: beta-step {} of {total}, a shared form of {} nodes, the store {} \
              nodes, {:.2} s; {:.2} GB resident",
@@ -660,9 +646,6 @@ fn draw_timelapse(
         );
     })
     .map_err(|error| error.to_string())?;
-    if let Some(failure) = failure {
-        return Err(failure);
-    }
     println!(
         "The timelapse: {} frames of {width}x{height} in {directory}, in {:.1} s, the run's \
          term measured once and drawn once.",
