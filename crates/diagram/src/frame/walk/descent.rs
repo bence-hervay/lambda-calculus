@@ -64,6 +64,7 @@ impl Walk<'_, '_> {
         let bands = self.accumulator.bands();
         pending.clear();
         let left = self.accumulator.lead_columns();
+        let skips_rows = self.accumulator.skips_rows();
         pending.push(Pending { term: root, left, depth: self.free_depth });
         while let Some(part) = pending.pop() {
             self.steps += 1;
@@ -77,13 +78,19 @@ impl Walk<'_, '_> {
             if bands.of(right) == band {
                 let first_column = bands.first_column(band);
                 let (start, end) = across.span(part.left - first_column, right - first_column);
-                let first = across.output_at(start);
+                if end <= across.start() || skips_rows && self.is_above(part, summary, band, style)
+                {
+                    // Before the window, with everything that leaves it.
+                    continue;
+                }
+                let first = across.output_at(start.max(across.start()));
                 if first >= across.pixels() {
                     // Right of the frame, with everything that leaves it.
                     continue;
                 }
                 let cell = Cell { band, column: first };
-                if first == across.output_at(end - 1)
+                if start >= across.start()
+                    && first == across.output_at(end - 1)
                     && self.drawn_whole(part, summary, cell, style)
                 {
                     continue;
@@ -92,6 +99,17 @@ impl Walk<'_, '_> {
             self.summaries.enter(self.store, part.term);
             self.draw_own(part, summary, style, pending);
         }
+    }
+
+    /// Whether `part`, which lies in band `band`, lies above it: above
+    /// the window a frame shows of the picture, where the stems that
+    /// leave it go too. A part without rows of its own, a variable in the
+    /// alternative style, is where its top is.
+    fn is_above(&self, part: Pending, summary: Summary, band: u64, style: Style) -> bool {
+        let down = self.accumulator.down(band);
+        let (top, skipped) = if part.depth == 0 { (0, 1) } else { (2 * part.depth - 1, 0) };
+        let rows = summary.rows(style).saturating_sub(skipped);
+        down.span(top, top + rows.saturating_sub(1)).1 <= down.start()
     }
 
     /// Draws `part`, which lies in one column of output pixels, whole if
@@ -108,7 +126,7 @@ impl Walk<'_, '_> {
         }
         let bottom = top + rows - skipped - 1;
         let (start, end) = down.span(top, bottom);
-        let (first, last) = (down.output_at(start), down.output_at(end - 1));
+        let (first, last) = (down.output_at(start.max(down.start())), down.output_at(end - 1));
         if first >= down.pixels() {
             // Below the frame or the band: only stems that leave it can be
             // seen.
@@ -117,7 +135,7 @@ impl Walk<'_, '_> {
         }
         let across = self.accumulator.across();
         let column = cell.column;
-        if first == last {
+        if first == last && start >= down.start() {
             self.stems_above(part, cell);
             let cells = across.numerator().wrapping_mul(down.numerator());
             self.accumulator.pixel(first, column, summary.lit.wrapping_mul(cells));
@@ -138,8 +156,8 @@ impl Walk<'_, '_> {
         let last = last.min(down.pixels() - 1);
         for output in first..=last {
             self.steps += 1;
-            let low = start.max(output * down.denominator());
-            let high = end.min((output + 1) * down.denominator());
+            let low = start.max(down.box_start(output));
+            let high = end.min(down.box_start(output + 1));
             let (upper, lower) = (down.pixel_at(low), down.pixel_at(high - 1));
             let lit = |from: u64, to: u64| self.profiles.lit(part.term, row_of(from), row_of(to));
             let cells = if upper == lower {

@@ -164,7 +164,7 @@ mod tests {
     use std::num::NonZeroU64;
 
     use super::*;
-    use crate::frame::{Bands, Lead};
+    use crate::frame::{Bands, Lead, Skip};
     use crate::geometry::{Column, Position, Row};
     use crate::testing::dimensions;
 
@@ -224,6 +224,7 @@ mod tests {
             origin: Position::new(Column::new(1), Row::new(0)),
             bands: Bands::ONE,
             lead: Lead::NONE,
+            skip: Skip::NONE,
         };
         let error = FrameError::TooFine { picture: size(11, 3), frame };
         assert_eq!(
@@ -258,6 +259,7 @@ mod tests {
             origin: Position::ORIGIN,
             bands: Bands::ONE,
             lead: Lead::NONE,
+            skip: Skip::NONE,
         };
         let picture = size(u64::from(u32::MAX), u64::from(u32::MAX));
         let whole = frame(ScaleRatio::ONE, ScaleRatio::ONE, u32::MAX, u32::MAX);
@@ -297,6 +299,7 @@ mod tests {
             origin: Position::ORIGIN,
             bands,
             lead: Lead::NONE,
+            skip: Skip::NONE,
         };
         assert!(!is_countable(size(4, 1), frame(Bands::ONE)));
         assert!(is_countable(size(4, 1), frame(bands(2, 2, 1))));
@@ -310,6 +313,7 @@ mod tests {
             origin: Position::ORIGIN,
             bands: bands(u32::MAX - 1, 1, pitch),
             lead: Lead::NONE,
+            skip: Skip::NONE,
         };
         let tall = size(1, (1 << 63) + (1 << 33));
         assert!(is_countable(tall, down(1 << 30)));

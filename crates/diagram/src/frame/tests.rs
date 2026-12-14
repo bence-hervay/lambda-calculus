@@ -110,14 +110,19 @@ pub(super) fn free_frames() -> impl Strategy<Value = Frame> {
         Just(Lead::NONE),
         (0_u64..12, 0_u64..12).prop_map(|(columns, rows)| Lead { columns, rows }),
     ];
-    (1_u32..=40, 1_u32..=40, scale.clone(), scale, origin, bands, lead).prop_map(
-        |(width, height, horizontal, vertical, origin, bands, lead)| Frame {
+    let skip = prop_oneof![
+        Just(Skip::NONE),
+        (0_u64..30, 0_u64..30).prop_map(|(columns, rows)| Skip { columns, rows }),
+    ];
+    (1_u32..=40, 1_u32..=40, scale.clone(), scale, origin, bands, (lead, skip)).prop_map(
+        |(width, height, horizontal, vertical, origin, bands, (lead, skip))| Frame {
             dimensions: dimensions(width, height),
             horizontal,
             vertical,
             origin,
             bands,
             lead,
+            skip,
         },
     )
 }
@@ -524,6 +529,7 @@ fn a_frame_too_fine_to_count_is_refused_before_anything_is_drawn() {
         origin: Position::ORIGIN,
         bands: Bands::ONE,
         lead: Lead::NONE,
+        skip: Skip::NONE,
     };
     let error = layouter
         .draw_frame(&store, term, frame, Rounding::Visible, PixelLimit::UNLIMITED)

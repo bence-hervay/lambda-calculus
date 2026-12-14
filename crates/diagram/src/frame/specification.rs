@@ -17,7 +17,8 @@ use crate::geometry::{Column, Row, ScaleRatio};
 /// of that band, from `k · width` up to `(k + 1) · width`, measured from
 /// the left edge of the picture and from the top of the band; a pixel in
 /// no band's rows stands for nothing. Both are measured as if the picture
-/// had the empty columns and rows of the frame's lead before it.
+/// had the empty columns and rows of the frame's lead before it, and
+/// from as far into each band as the frame's skip says.
 ///
 /// # Panics
 ///
@@ -43,13 +44,13 @@ pub fn coverages(bitmap: &Bitmap, frame: Frame) -> Coverages {
             continue;
         };
         let top = bands.top(origin, band);
-        let rows = meeting(output_row, top, frame.vertical, height);
+        let rows = meeting(output_row, (top, frame.skip.rows), frame.vertical, height);
         // The columns of the band, from its first.
         let first = bands.first_column(band);
         let columns = width.saturating_sub(first).min(bands.width.get());
         for output in 0..size.width.get() {
             let origin = u64::from(frame.origin.column.get());
-            let columns = meeting(output, origin, frame.horizontal, columns);
+            let columns = meeting(output, (origin, frame.skip.columns), frame.horizontal, columns);
             let mut cells = 0_u128;
             for &(row, height) in &rows {
                 for &(column, width) in &columns {
@@ -75,12 +76,18 @@ pub fn coverages(bitmap: &Bitmap, frame: Frame) -> Coverages {
 
 /// The pixels of the picture, along one axis, that meet output pixel
 /// `output`, each with the number of its cells inside the box of that
-/// output pixel: the picture starts at output pixel `origin`, is `pixels`
-/// long, and is drawn at `scale`.
-fn meeting(output: u32, origin: u64, scale: ScaleRatio, pixels: u64) -> Vec<(u64, u64)> {
+/// output pixel: the picture starts at output pixel `origin` less the
+/// `skip` pixels left out, is `pixels` long, and is drawn at `scale`.
+fn meeting(
+    output: u32,
+    (origin, skip): (u64, u64),
+    scale: ScaleRatio,
+    pixels: u64,
+) -> Vec<(u64, u64)> {
     let (numerator, denominator) = (i128::from(scale.numerator()), i128::from(scale.denominator()));
     // The box, in cells from where the picture starts.
-    let box_start = (i128::from(output) - i128::from(origin)) * denominator;
+    let box_start =
+        (i128::from(output) - i128::from(origin)) * denominator + i128::from(skip) * numerator;
     let box_end = box_start + denominator;
     (0..pixels)
         .filter_map(|pixel| {

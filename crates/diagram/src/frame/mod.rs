@@ -99,7 +99,7 @@ pub use self::aspect::{Aspect, InvalidAspect};
 pub use self::bands::Bands;
 pub use self::coverage::{Coverage, Coverages};
 pub use self::error::FrameError;
-pub use self::framing::{Frame, Framing, Lead};
+pub use self::framing::{Frame, Framing, Lead, Skip};
 pub use self::options::FrameOptions;
 pub use self::placement::{LocateOptions, Placement};
 pub use self::rounding::Rounding;

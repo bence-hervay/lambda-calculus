@@ -63,8 +63,15 @@ pub(super) struct Axis {
     numerator: u64,
     /// Cells to an output pixel.
     denominator: u64,
-    /// Where the picture starts, in cells from the edge of the frame.
+    /// Where the picture starts, in cells from the edge of the frame,
+    /// were nothing skipped.
     offset: u64,
+    /// The cells of the picture the frame skips: output pixel `o` is the
+    /// cells from `skip + o · denominator` on, saturated.
+    skip: u64,
+    /// The first output pixel of this axis: that of the frame, or the top
+    /// of the band. What the skip moves before it is not drawn.
+    first: u64,
     /// The output pixels before the edge at which the picture is cut on
     /// this axis: that of the frame, or the top of the next band.
     pixels: u64,
@@ -72,13 +79,16 @@ pub(super) struct Axis {
 
 impl Axis {
     /// The axis of a frame `pixels` output pixels long, at `scale`, with
-    /// the picture starting at output pixel `origin`. The caller has
-    /// checked that its positions fit 64 bits.
-    pub(super) const fn new(scale: ScaleRatio, origin: u32, pixels: u32) -> Self {
+    /// the picture starting at output pixel `origin`, less the `skip`
+    /// pixels of the picture the frame leaves out. The caller has checked
+    /// that its positions fit 64 bits.
+    pub(super) const fn new(scale: ScaleRatio, origin: u32, pixels: u32, skip: u64) -> Self {
         Self {
             numerator: scale.numerator(),
             denominator: scale.denominator(),
             offset: origin as u64 * scale.denominator(),
+            skip: skip.saturating_mul(scale.numerator()),
+            first: 0,
             pixels: pixels as u64,
         }
     }
@@ -86,11 +96,6 @@ impl Axis {
     /// Cells to a pixel of the picture.
     pub(super) const fn numerator(self) -> u64 {
         self.numerator
-    }
-
-    /// Cells to an output pixel.
-    pub(super) const fn denominator(self) -> u64 {
-        self.denominator
     }
 
     /// The vertical axis of band `band` of `frame`: its picture starts at
@@ -107,6 +112,8 @@ impl Axis {
             denominator: frame.vertical.denominator(),
             offset: top * frame.vertical.denominator()
                 + frame.lead.rows * frame.vertical.numerator(),
+            skip: frame.skip.rows.saturating_mul(frame.vertical.numerator()),
+            first: top,
             pixels: if end < height { end } else { height },
         }
     }
@@ -133,27 +140,42 @@ impl Axis {
         (cell - self.offset) / self.numerator
     }
 
-    /// The output pixel that cell `cell` lies in, which may be past the
-    /// frame.
+    /// The first cell of output pixel `output`.
+    pub(super) const fn box_start(self, output: u64) -> u64 {
+        self.skip.saturating_add(output * self.denominator)
+    }
+
+    /// The first cell drawn on this axis: what lies before it is before
+    /// the frame, or above the band.
+    pub(super) const fn start(self) -> u64 {
+        self.box_start(self.first)
+    }
+
+    /// The output pixel that cell `cell`, which is not before the
+    /// [`start`](Self::start), lies in; it may be past the frame.
     pub(super) const fn output_at(self, cell: u64) -> u64 {
-        cell / self.denominator
+        (cell - self.skip) / self.denominator
     }
 
     /// The first and the last output pixel inside the frame that the
     /// cells from `start` up to `end` reach, if any.
     const fn outputs(self, start: u64, end: u64) -> Option<(u64, u64)> {
-        let first = start / self.denominator;
-        if first >= self.pixels || end <= start {
+        let low = if start > self.start() { start } else { self.start() };
+        if end <= low {
             return None;
         }
-        let last = (end - 1) / self.denominator;
+        let first = self.output_at(low);
+        if first >= self.pixels {
+            return None;
+        }
+        let last = self.output_at(end - 1);
         Some((first, if last < self.pixels { last } else { self.pixels - 1 }))
     }
 
     /// The cells from `start` up to `end` that lie in output pixel
     /// `output`.
     pub(super) const fn overlap(self, start: u64, end: u64, output: u64) -> u64 {
-        let box_start = output * self.denominator;
+        let box_start = self.box_start(output);
         let box_end = box_start + self.denominator;
         let low = if start > box_start { start } else { box_start };
         let high = if end < box_end { end } else { box_end };
@@ -175,8 +197,8 @@ impl Axis {
     /// The cells of output pixel `output` that belong to odd pixels of
     /// the picture.
     const fn odd_cells_of(self, output: u64) -> u64 {
-        let start = output * self.denominator;
-        self.odd_cells_before(start + self.denominator) - self.odd_cells_before(start)
+        let start = self.box_start(output);
+        self.odd_cells_before(self.box_start(output + 1)) - self.odd_cells_before(start)
     }
 }
 
@@ -273,7 +295,12 @@ impl<'sums> Accumulator<'sums> {
             stride,
             odd_rows: table,
             frame,
-            across: Axis::new(frame.horizontal, frame.origin.column.get(), size.width.get()),
+            across: Axis::new(
+                frame.horizontal,
+                frame.origin.column.get(),
+                size.width.get(),
+                frame.skip.columns,
+            ),
             style,
             free_depth,
             steps: 0,
@@ -288,6 +315,11 @@ impl<'sums> Accumulator<'sums> {
     /// How the picture is cut into bands.
     pub(super) const fn bands(&self) -> Bands {
         self.frame.bands
+    }
+
+    /// Whether the frame skips rows of the picture.
+    pub(super) const fn skips_rows(&self) -> bool {
+        self.frame.skip.rows > 0
     }
 
     /// The empty columns before the picture: its left edge is the column
@@ -419,9 +451,8 @@ impl<'sums> Accumulator<'sums> {
         let (start, end) = down.span(top, bottom);
         let Some(rows) = Groups::of(down, start, end) else { return };
         let odd = |first_row: u64| {
-            let box_start = first_row * down.denominator;
-            let low = start.max(box_start);
-            let high = end.min(box_start + down.denominator);
+            let low = start.max(down.box_start(first_row));
+            let high = end.min(down.box_start(first_row + 1));
             down.odd_cells_before(high) - down.odd_cells_before(low)
         };
         for (first_row, last_row, _) in rows.each() {

@@ -14,8 +14,10 @@ use super::summary::Summaries;
 use crate::bitmap::{Bitmap, Pixel, PixelLimit};
 use crate::diagram::Style;
 use crate::frame::tests::{framings, free_frames, style_of};
-use crate::frame::{Coverages, Frame, Framing, LocateOptions, Placement, specification};
-use crate::geometry::{Column, Height, PictureSize, Row, ScaleRatio};
+use crate::frame::{
+    Coverage, Coverages, Frame, Framing, LocateOptions, Placement, Skip, specification,
+};
+use crate::geometry::{Column, Height, PictureSize, Row, ScaleRatio, ScaleRatios};
 use crate::layout::{Layouter, SegmentLimit};
 use crate::testing::dimensions;
 
@@ -487,6 +489,102 @@ fn every_occurrence_of_a_subterm_is_located_where_its_picture_is_drawn() {
         }
     }
     assert!(located > 1000, "only {located} located");
+}
+
+/// A window shows what the whole picture shows where it lies, at the same
+/// scale: for every term of the corpus, in both styles and at whole and
+/// fractional scales, windows at the corner, inside, at the far edges and
+/// past them are the parts of the whole frame they cover.
+#[test]
+fn a_window_shows_the_part_of_the_whole_picture_it_covers() {
+    let (width, height) = (17, 11);
+    let mut compared = 0;
+    for case in SUITES.iter().flat_map(Suite::cases) {
+        let case = case.unwrap_or_else(|error| panic!("{error}"));
+        let mut store = TermStore::new();
+        let term = case.decode(&mut store).unwrap_or_else(|error| panic!("{error}")).term;
+        if measure(&store, term).tree_nodes > 3000 {
+            continue;
+        }
+        for style in Style::ALL {
+            let mut layouter = Layouter::new(style);
+            let picture = layouter.picture_size(&store, term);
+            for (numerator, denominator) in [(1, 1), (3, 1), (1, 2), (2, 3)] {
+                let ratio = ScaleRatio::new(numerator, denominator).unwrap();
+                let scale = ScaleRatios::uniform(ratio);
+                let whole = Framing::Scaled(scale).frame(picture).unwrap();
+                if whole.dimensions.pixel_count() > 1 << 20 {
+                    continue;
+                }
+                let whole = layouter.frame_coverage(&store, term, whole, PixelLimit::DEFAULT);
+                let whole = whole.unwrap();
+                let area = u128::from(denominator * denominator);
+                // Where the windows start, in output pixels of the whole:
+                // a skip of whole output pixels.
+                let (across, down) = (picture.width / denominator, picture.height / denominator);
+                let starts =
+                    [(0, 0), (1, 3), (across / 2, down / 3), (across, down), (across + 4, 0)];
+                for (across, down) in starts {
+                    let skip = Skip { columns: across * denominator, rows: down * denominator };
+                    let window = Frame::window(dimensions(width, height), scale, skip);
+                    let shown = layouter.frame_coverage(&store, term, window, PixelLimit::DEFAULT);
+                    let shown = shown.unwrap();
+                    for row in 0..height {
+                        for column in 0..width {
+                            let at = |x: u64, y: u64| {
+                                let (x, y) = (u32::try_from(x).ok()?, u32::try_from(y).ok()?);
+                                whole.get(Column::new(x), Row::new(y))
+                            };
+                            let (x, y) = (
+                                u64::from(column) + across * numerator,
+                                u64::from(row) + down * numerator,
+                            );
+                            let expected = at(x, y).unwrap_or(Coverage::new(0, area).unwrap());
+                            let got = shown.get(Column::new(column), Row::new(row));
+                            assert_eq!(
+                                got,
+                                Some(expected),
+                                "{} in {style} at {ratio} from {skip:?}",
+                                case.name()
+                            );
+                        }
+                    }
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert!(compared > 500, "only {compared} windows compared");
+}
+
+/// A window costs the way down to it and what it shows, not the picture
+/// it is a window onto: on a term whose tree doubles with every node, a
+/// window of one size in the middle of the picture costs a few steps more
+/// a doubling, up to a picture four trillion pixels wide.
+#[test]
+fn a_window_costs_the_way_down_to_it_not_the_whole_picture() {
+    let mut store = TermStore::new();
+    let x = store.var(Index::ZERO);
+    let base = store.abs(x);
+    let size = dimensions(64, 48);
+    let costs: Vec<u64> = (8..=40)
+        .map(|doublings| {
+            let term = doubled_term(&mut store, base, doublings);
+            let mut layouter = Layouter::new(Style::Standard);
+            let picture = layouter.picture_size(&store, term);
+            let skip = Skip { columns: picture.width / 2, rows: picture.height / 2 };
+            let window = Frame::window(size, ScaleRatios::ONE, skip);
+            let before = layouter.metrics().frame_steps;
+            layouter.frame_coverage(&store, term, window, PixelLimit::DEFAULT).unwrap();
+            layouter.metrics().frame_steps - before
+        })
+        .collect();
+    for pair in costs.windows(2) {
+        assert!(pair[1] <= pair[0] + 16, "a doubling added more than 16 steps: {costs:?}");
+    }
+    // The pass over the pixels, and a few steps for each part shown.
+    let last = *costs.last().unwrap();
+    assert!(last < 4 * size.pixel_count(), "{last} steps for a window of 2^40 copies");
 }
 
 /// The bitmap of the picture of `term`.

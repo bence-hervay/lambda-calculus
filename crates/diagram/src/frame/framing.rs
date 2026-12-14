@@ -104,8 +104,9 @@ pub enum Framing {
 /// picture from `(X − origin.column) / horizontal` to
 /// `(X − origin.column + 1) / horizontal` across and likewise down, in
 /// pixels of the picture, which need not be whole, less the
-/// [`Lead`]. A frame may cut the picture off: what falls outside it is
-/// not drawn. A picture cut into [`Bands`] is drawn so band by band, each
+/// [`Lead`] and past the [`Skip`]. A frame may cut the picture off: what
+/// falls outside it is not drawn, and a frame that skips the start of a
+/// picture is a window onto it, which costs what it shows. A picture cut into [`Bands`] is drawn so band by band, each
 /// with the origin of its own, its columns counted after the lead.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Frame {
@@ -125,6 +126,10 @@ pub struct Frame {
     /// the picture is drawn where a larger one would be, at its right or
     /// its bottom, or is cut into bands from the right.
     pub lead: Lead,
+    /// The pixels of the picture before the frame, which it leaves out:
+    /// [`Skip::NONE`] unless the frame is a [window](Frame::window) onto
+    /// the picture.
+    pub skip: Skip,
 }
 
 /// Pixels of the picture left empty before it, across and down: the
@@ -145,6 +150,26 @@ pub struct Lead {
 
 impl Lead {
     /// No empty pixels: the picture is where the frame puts it.
+    pub const NONE: Self = Self { columns: 0, rows: 0 };
+}
+
+/// Pixels of the picture left out before the frame, across and down: the
+/// frame starts that far into the picture, as if its first columns and
+/// rows were cut off.
+///
+/// In a picture cut into [`Bands`] the columns are skipped in every band,
+/// counted from its first, and the rows in every band, from its top; a
+/// band shows nothing of the rows of the next.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Skip {
+    /// The columns of the picture before the left edge of the frame.
+    pub columns: u64,
+    /// The rows of the picture above its top edge.
+    pub rows: u64,
+}
+
+impl Skip {
+    /// Nothing left out: the frame starts with the picture.
     pub const NONE: Self = Self { columns: 0, rows: 0 };
 }
 
@@ -307,6 +332,7 @@ impl Framing {
                         origin: Position::ORIGIN,
                         bands: Bands::ONE,
                         lead: Lead::NONE,
+                        skip: Skip::NONE,
                     }),
                     _ => Err(FrameError::TooLarge { picture, scale }),
                 }
@@ -395,6 +421,7 @@ fn fitted(
             origin: Position::new(Column::new(column), Row::new(row)),
             bands: Bands::ONE,
             lead: Lead::NONE,
+            skip: Skip::NONE,
         }
     };
     let exact = centred(largest_fitting);
@@ -520,6 +547,7 @@ fn cut(
                 .expect("a band has a row"),
         },
         lead: Lead { columns: lead, rows: 0 },
+        skip: Skip::NONE,
     }
 }
 
@@ -555,6 +583,38 @@ impl Frame {
             origin: Position::ORIGIN,
             bands: Bands::ONE,
             lead: Lead::NONE,
+            skip: Skip::NONE,
+        }
+    }
+
+    /// A window onto a picture: `dimensions` output pixels showing the
+    /// picture at `scale`, from the pixel `skip` names, in the frame's top
+    /// left corner.
+    ///
+    /// Drawing it costs what it shows, not what the picture would cost at
+    /// that scale: whatever lies before the window, or past it, is passed
+    /// over with everything inside it.
+    ///
+    /// ```
+    /// use lambda_diagram::{Dimensions, Frame, Height, ScaleRatio, ScaleRatios, Skip, Width};
+    ///
+    /// // Ten by ten pixels of a picture, from its column 4000 and row 30,
+    /// // each drawn three output pixels a side.
+    /// let size = Dimensions::new(Width::new(30), Height::new(30));
+    /// let scale = ScaleRatios::uniform(ScaleRatio::new(3, 1).unwrap());
+    /// let frame = Frame::window(size, scale, Skip { columns: 4000, rows: 30 });
+    /// assert_eq!(frame.skip.columns, 4000);
+    /// ```
+    #[must_use]
+    pub const fn window(dimensions: Dimensions, scale: ScaleRatios, skip: Skip) -> Self {
+        Self {
+            dimensions,
+            horizontal: scale.horizontal,
+            vertical: scale.vertical,
+            origin: Position::ORIGIN,
+            bands: Bands::ONE,
+            lead: Lead::NONE,
+            skip,
         }
     }
 
