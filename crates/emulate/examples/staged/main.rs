@@ -87,6 +87,26 @@
 //!     --write-program stories260K-program.blc
 //! printf 'Once upon a time' | lambda run --file stories260K-program.blc
 //! ```
+//!
+//! `--show COLUMNSxROWS` runs the loop that shows its text instead,
+//! `model_llama_shown` or `model_llama_drawn_shown`, on a page of that
+//! many cells of unscii-8's printable characters in the default
+//! terminal's pixels, from the page that shows the prompt: every token
+//! decoded and appended to the page, the append reduced as its term by
+//! default, and the page scrolled when it is full. The last page must be
+//! the native page of the same text; what every token's append took is
+//! stated. `--show-frames DIRECTORY` writes those numbers to
+//! `appends.tsv` there and draws the prompt's page and the page after
+//! every token, made from the journal, averaged in boxes of an eighth of
+//! a cell, into `frame-NNNN.png`, and the last at full resolution, whole
+//! and its top left ninth, into `last-full.png` and `last-crop.png`:
+//!
+//! ```sh
+//! cargo run --release -p lambda-emulate --example staged -- \
+//!     stories260K.bin tok512.bin --window 64,8 --tokens 48 --show 24x6 --show-frames frames
+//! ```
+
+mod show;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -108,6 +128,7 @@ use lambda_emulate::run::{
 };
 use lambda_emulate::{Choice, Sampler, TokenId};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
+use lambda_library::components::display::grid::Shape;
 use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
 use lambda_library::components::model::llama::{
     LlamaGeneration, LlamaModel, ModelForward, ModelWeights, ProgramOptions, program,
@@ -143,7 +164,9 @@ named_option! {
 /// descended into, the window's bookkeeping reduced as terms, the step and
 /// the choice or the draw native.
 const WINDOW_POLICY: &str = "native,model_llama_window=descend,model_llama_drawn=descend,\
-                             generate_window_place=reduce,generate_window_next=reduce";
+                             model_llama_shown=descend,model_llama_drawn_shown=descend,\
+                             generate_window_place=reduce,generate_window_next=reduce,\
+                             display_text_append=reduce";
 
 /// What every product, the tokenizer and the choice are, by default.
 const POLICY: &str = "native,model_llama_apply=compare,float_matrix_apply=compare,\
@@ -173,6 +196,8 @@ struct Request {
     window: Option<(u64, u64)>,
     end: Option<TokenId>,
     write_program: Option<String>,
+    show: Option<Shape>,
+    show_frames: Option<String>,
 }
 
 fn request(arguments: &[String]) -> Result<Request, String> {
@@ -182,7 +207,8 @@ fn request(arguments: &[String]) -> Result<Request, String> {
                     [--ledger FILE] [--journal check] [--chain-limit NODES] \
                     [--term-at BETA-STEPS] [--write-term FILE] [--write-chain FILE] \
                     [--timelapse DIRECTORY [--timelapse-frames N] [--timelapse-size WxH]] \
-                    [--window W,K] [--end TOKEN|none] [--write-program FILE]"
+                    [--window W,K] [--end TOKEN|none] [--write-program FILE] \
+                    [--show COLUMNSxROWS [--show-frames DIRECTORY]]"
             .to_owned());
     };
     let mut request = Request {
@@ -207,6 +233,8 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         window: None,
         end: Some(BEGINNING),
         write_program: None,
+        show: None,
+        show_frames: None,
     };
     let mut policy_given = false;
     fn count<T: std::str::FromStr>(value: &str) -> Result<T, String> {
@@ -253,6 +281,13 @@ fn request(arguments: &[String]) -> Result<Request, String> {
             "--end" if value == "none" => request.end = None,
             "--end" => request.end = Some(TokenId::new(count(value)?)),
             "--write-program" => request.write_program = Some(value.clone()),
+            "--show" => {
+                let Some((columns, rows)) = value.split_once('x') else {
+                    return Err(format!("`{value}` is no page: COLUMNSxROWS"));
+                };
+                request.show = Some(Shape { columns: count(columns)?, rows: count(rows)? });
+            }
+            "--show-frames" => request.show_frames = Some(value.clone()),
             _ => return Err(format!("`{option}` is not an option")),
         }
     }
@@ -388,7 +423,7 @@ fn run(request: &Request) -> Result<(), String> {
         None
     };
     if let Some(window) = request.window {
-        let held = (vocabulary.as_ref(), &held_vocabulary);
+        let held = (&vocabulary, &held_vocabulary);
         return windowed(request, window, (&integer, weights, table.as_ref()), held, &mut library);
     }
     let mut choice = match &table {
@@ -765,7 +800,7 @@ fn windowed(
     request: &Request,
     (width, keep): (u64, u64),
     (integer, weights, table): (&IntegerModel, ModelWeights, Option<&HeldSamplingTable>),
-    (vocabulary, held_vocabulary): (&Vocabulary, &HeldVocabulary),
+    (vocabulary, held_vocabulary): (&Rc<Vocabulary>, &HeldVocabulary),
     library: &mut Library,
 ) -> Result<(), String> {
     if request.definition != Definition::Integer {
@@ -816,6 +851,14 @@ fn windowed(
         window::natively(IntegerPass::new(integer), &prompt, options, drawing.map(HeldTerm::value))
             .map_err(|error| error.to_string())?;
     let native_seconds = started.elapsed().as_secs_f64();
+    if let Some(cells) = request.show {
+        let frames = request.show_frames.as_deref();
+        let show = show::ShowRequest { cells, prompt: text, frames };
+        let held = (&model, vocabulary);
+        let policy = request.policy.clone();
+        let run = (prompt.as_slice(), options, drawing);
+        return show::shown(library, held, run, &show, policy, &native.tokens);
+    }
     let started = Instant::now();
     let policy = request.policy.clone();
     let mut run = window::staged::<LlamaGeneration>(
