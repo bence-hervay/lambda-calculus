@@ -233,7 +233,9 @@ fn a_root_read_back_as_an_argument_inside_another_has_its_normal_form_found() {
 fn a_run_past_the_binders_the_machine_numbers_fails_every_run_after_it() {
     let mut store = TermStore::new();
     let shallow = parse(&mut store, &format!("{} {}", church(2), church(2)));
-    let deep = parse(&mut store, "(λa. a) (λa b c d e. a)");
+    // A redex under its binders keeps the root from being a constant, which
+    // a form writes as it is, without numbering its binders.
+    let deep = parse(&mut store, "(λa. a) (λa b c d e. (λx. x) a)");
     let capacity = Capacity { levels: 3, instructions: Capacity::REPRESENTABLE.instructions };
     let mut session = Session::with_capacity(MachineOptions::DEFAULT.into(), capacity);
     let shallow = session.enter(&store, shallow).unwrap();

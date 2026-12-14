@@ -325,10 +325,21 @@ impl Machine {
             builder.effort += 1;
             match task {
                 Task::Code { code, environment, depth } => {
-                    self.write_code(sink.store(), builder, code, environment, depth);
+                    if let Some(constant) = self.constant(sink.store(), code) {
+                        let term = sink.existing(constant);
+                        builder.terms.push(term);
+                    } else {
+                        self.write_code(sink.store(), builder, code, environment, depth);
+                    }
                 }
                 Task::Closure { body, environment, depth } => {
-                    self.write_closure(builder, body, environment, depth)?;
+                    if let Some(constant) = self.constant_body(sink.store(), body) {
+                        let body = sink.existing(constant);
+                        let term = sink.abstraction(body);
+                        builder.terms.push(term);
+                    } else {
+                        self.write_closure(builder, body, environment, depth)?;
+                    }
                 }
                 Task::Thunk { thunk, depth } => {
                     self.write_thunk(plan, sink, builder, thunk, depth);
@@ -529,8 +540,9 @@ impl Machine {
         }
     }
 
-    /// The task that writes a shared closed subterm, or nothing if it is
-    /// bound and its variable has been written.
+    /// The task that writes a shared closed subterm, or nothing if it has
+    /// been written: as itself if it is a constant, or as the variable of
+    /// its binding.
     fn shared_global_task<S: Sink>(
         &self,
         plan: Plan<'_>,
@@ -539,6 +551,11 @@ impl Machine {
         global: GlobalId,
         depth: u32,
     ) -> Option<Task> {
+        if let Some(constant) = self.constant(sink.store(), self.code.global_body(global)) {
+            let term = sink.existing(constant);
+            builder.terms.push(term);
+            return None;
+        }
         if let Some(thunk) = self.globals[global.position()] {
             return Some(Task::Thunk { thunk, depth });
         }

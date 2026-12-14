@@ -1,4 +1,4 @@
-use lambda_term::NodeLimit;
+use lambda_term::{Node, NodeLimit, TermSet};
 
 use super::*;
 use crate::machine::capacity::Capacity;
@@ -245,6 +245,62 @@ fn a_shared_form_is_in_proportion_to_the_state_it_decodes() {
             assert!(pauses > 50, "{pauses}");
         }
     }
+}
+
+/// A constant, a closed term in normal form, is written as the term it was
+/// compiled from, wherever the state holds it: as code yet to run, as a
+/// thunk's value, or as the body of an abstraction applied. However large
+/// it is, a form costs the same work and the same nodes, and holds the
+/// constant itself; a model's weights are such constants.
+#[test]
+fn a_constant_costs_a_shared_form_the_same_whatever_its_size() {
+    for options in machine_options() {
+        let mut costs = Vec::new();
+        for size in [10, 1_000] {
+            let mut store = TermStore::new();
+            let large = parse(&mut store, &church(size));
+            let source = format!("(λc. p (c q) c c) (λg. {})", church(size));
+            let term = parse(&mut store, &source);
+            let mut machine = Machine::new(&store, term, options).unwrap();
+            let mut forms = Vec::new();
+            // Before the first step, and after the binding of the constant,
+            // paused at its application with its thunk evaluated.
+            for _ in 0..2 {
+                let form = machine.shared_form(&mut store, NodeLimit::UNLIMITED).unwrap();
+                let reduct = machine.reduct(&mut store).unwrap().term;
+                assert_eq!(form.contract(&mut store, NodeLimit::UNLIMITED), Ok(reduct));
+                assert!(
+                    occurs(&store, form.term(), large),
+                    "{}",
+                    named::print(&store, form.term())
+                );
+                forms.push((form.nodes(), form.effort()));
+                machine.run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap();
+            }
+            assert_eq!(machine.metrics().beta_steps, 2);
+            costs.push(forms);
+        }
+        assert_eq!(costs[0], costs[1], "{options:?}");
+    }
+}
+
+/// Whether `part` is a subterm of `term`, by the graph.
+fn occurs(store: &TermStore, term: TermId, part: TermId) -> bool {
+    let mut seen = TermSet::new();
+    let mut stack = vec![term];
+    while let Some(term) = stack.pop() {
+        if term == part {
+            return true;
+        }
+        if seen.insert(term) {
+            match store.node(term) {
+                Node::Var(_) => {}
+                Node::Abs(body) => stack.push(body),
+                Node::App(function, argument) => stack.extend([function, argument]),
+            }
+        }
+    }
+    false
 }
 
 /// Written into a store of the caller's, the shared form is the one the

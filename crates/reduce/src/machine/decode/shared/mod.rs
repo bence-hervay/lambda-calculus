@@ -7,7 +7,9 @@
 //! where it is used. The binding goes as far out as what the thunk refers
 //! to allows: just inside the binder of the deepest level it refers to, or
 //! at the root. A computation in progress is bound to the frames of its
-//! work so far, which carry binders and bindings of their own.
+//! work so far, which carry binders and bindings of their own. A constant,
+//! a closed term in normal form, is written as itself wherever it is used,
+//! and never bound: it holds no work, and the store shares it already.
 //!
 //! The decoding takes four passes: one finds what is shared and how far
 //! out each piece can go, one lays the bindings and binders out, one counts
@@ -155,7 +157,10 @@ impl Machine {
     /// state, an abstraction counted at the size of its code: every thunk
     /// is written once, every piece of code once for each place in the term
     /// it stands in, and every term the machine has built once, renumbered
-    /// for the bindings among its binders. A term built out of the normal
+    /// for the bindings among its binders. A constant, code closed and in
+    /// normal form, is the term it was compiled from wherever it stands,
+    /// and costs nothing: a model's weights are the same terms in every
+    /// form of a run. A term built out of the normal
     /// forms of thunks is written as the thunks where the heap still
     /// remembers them: a variable applied to arguments being read back is
     /// the thunk's value with fewer arguments, and elsewhere the arguments

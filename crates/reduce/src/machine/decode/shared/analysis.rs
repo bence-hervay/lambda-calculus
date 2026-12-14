@@ -539,8 +539,7 @@ impl Machine {
             Key::Global(global) => {
                 let body = self.code.global_body(global);
                 uses.computation = self.is_shared_computation(global);
-                let key = self.code_key(store, body, Environment::EMPTY);
-                uses.element(key, true, true);
+                self.code_use(store, &mut uses, body, Environment::EMPTY);
             }
             Key::Code(code, environment) => self.code_uses(store, &mut uses, code, environment),
             Key::Closure(body, environment) => {
@@ -549,9 +548,8 @@ impl Machine {
                 let variable = Value::Neutral { level: Level::new(0), spine: Spine::EMPTY };
                 let variable = self.heap.allocate(ThunkState::Evaluated(variable));
                 let inside = self.heap.bind(environment, variable);
-                let key = self.code_key(store, body, inside);
                 uses.inside_binder = true;
-                uses.element(key, true, true);
+                self.code_use(store, &mut uses, body, inside);
             }
         }
         let (direct, computation) = (uses.direct, uses.computation);
@@ -586,7 +584,7 @@ impl Machine {
                     if values_left.peek().is_some_and(|&(at, _)| at == position) =>
                 {
                     let (_, value) = values_left.next().expect("the value was peeked at");
-                    self.value_uses(uses, value, true, true);
+                    self.value_uses(store, uses, value, true, true);
                 }
                 Frame::Argument(thunk) | Frame::SpineArgument(thunk) => {
                     self.thunk_use(uses, thunk, true, true);
@@ -626,11 +624,10 @@ impl Machine {
         }
         match self.control {
             Control::Evaluate { code, environment } => {
-                let key = self.code_key(store, code, environment);
-                uses.element(key, true, true);
+                self.code_use(store, uses, code, environment);
             }
             Control::Continue(value) | Control::Normalize(value) => {
-                self.value_uses(uses, value, true, true);
+                self.value_uses(store, uses, value, true, true);
             }
             Control::Rebuild(_) | Control::Halted(_) => {}
         }
@@ -650,32 +647,44 @@ impl Machine {
                 let ThunkState::Evaluated(value) = self.heap.state(thunk) else {
                     unreachable!("a thunk is read back once it has been evaluated")
                 };
-                self.value_uses(uses, value, false, true);
+                self.value_uses(store, uses, value, false, true);
             }
         } else if self.written_as_normal_form(thunk) {
             // Written as its normal form, which refers to no more levels
             // than the value it was read back from.
             match self.heap.state(thunk) {
-                ThunkState::Evaluated(value) => self.value_uses(uses, value, false, true),
+                ThunkState::Evaluated(value) => self.value_uses(store, uses, value, false, true),
                 ThunkState::Delayed { .. } => unreachable!("a normal form is read from a value"),
             }
         } else {
             match self.heap.state(thunk) {
+                // A constant is no computation: evaluating it takes no
+                // beta-step.
                 ThunkState::Delayed { code, environment } => {
-                    uses.computation = true;
-                    let key = self.code_key(store, code, environment);
-                    uses.element(key, true, true);
+                    if self.constant(store, code).is_none() {
+                        uses.computation = true;
+                        self.code_use(store, uses, code, environment);
+                    }
                 }
-                ThunkState::Evaluated(value) => self.value_uses(uses, value, true, true),
+                ThunkState::Evaluated(value) => self.value_uses(store, uses, value, true, true),
             }
         }
     }
 
     /// The uses of a value.
-    fn value_uses(&mut self, uses: &mut Uses<'_>, value: Value, counted: bool, scoped: bool) {
+    fn value_uses(
+        &mut self,
+        store: &TermStore,
+        uses: &mut Uses<'_>,
+        value: Value,
+        counted: bool,
+        scoped: bool,
+    ) {
         match value {
             Value::Closure { body, environment } => {
-                uses.element(Key::Closure(body, environment), counted, scoped);
+                if self.constant_body(store, body).is_none() {
+                    uses.element(Key::Closure(body, environment), counted, scoped);
+                }
             }
             Value::Neutral { level, mut spine } => {
                 uses.level(level);
@@ -715,25 +724,19 @@ impl Machine {
             |machine: &mut Self, uses: &mut Uses<'_>, head: crate::machine::code::Head| match head
                 .kind()
             {
-                HeadKind::Code(function) => {
-                    let key = machine.code_key(store, function, environment);
-                    uses.element(key, true, true);
-                }
+                HeadKind::Code(function) => machine.code_use(store, uses, function, environment),
                 HeadKind::Variable(index) => machine.variable_use(uses, environment, index),
             };
         match self.code.instruction(code) {
             Instruction::Variable(index) => self.variable_use(uses, environment, index),
-            Instruction::Global(global) => self.global_use(uses, global),
-            Instruction::Abstraction { body } => {
-                uses.element(Key::Closure(body, environment), true, true);
-            }
+            Instruction::Global(global) => self.global_use(store, uses, global),
+            Instruction::Abstraction { body } => self.closure_use(store, uses, body, environment),
             Instruction::ClosedAbstraction { body } => {
-                uses.element(Key::Closure(body, Environment::EMPTY), true, true);
+                self.closure_use(store, uses, body, Environment::EMPTY);
             }
             Instruction::Apply { function, argument } => {
                 head(self, uses, function);
-                let key = self.code_key(store, argument, environment);
-                uses.element(key, true, true);
+                self.code_use(store, uses, argument, environment);
             }
             Instruction::ApplyVariable { function, argument } => {
                 head(self, uses, function);
@@ -741,11 +744,11 @@ impl Machine {
             }
             Instruction::ApplyGlobal { function, argument } => {
                 head(self, uses, function);
-                self.global_use(uses, argument);
+                self.global_use(store, uses, argument);
             }
             Instruction::ApplyAbstraction { function, body } => {
                 head(self, uses, function);
-                uses.element(Key::Closure(body, environment), true, true);
+                self.closure_use(store, uses, body, environment);
             }
         }
     }
@@ -767,11 +770,66 @@ impl Machine {
         }
     }
 
-    fn global_use(&mut self, uses: &mut Uses<'_>, global: GlobalId) {
+    /// A use of code in an environment: of its element, or of nothing if
+    /// it is a constant, which is written as it is.
+    fn code_use(
+        &mut self,
+        store: &TermStore,
+        uses: &mut Uses<'_>,
+        code: CodeId,
+        environment: Environment,
+    ) {
+        if self.constant(store, code).is_none() {
+            let key = self.code_key(store, code, environment);
+            uses.element(key, true, true);
+        }
+    }
+
+    /// A use of an abstraction: of its element, or of nothing if it is a
+    /// constant.
+    fn closure_use(
+        &mut self,
+        store: &TermStore,
+        uses: &mut Uses<'_>,
+        body: CodeId,
+        environment: Environment,
+    ) {
+        if self.constant_body(store, body).is_none() {
+            uses.element(Key::Closure(body, environment), true, true);
+        }
+    }
+
+    fn global_use(&mut self, store: &TermStore, uses: &mut Uses<'_>, global: GlobalId) {
+        if self.constant(store, self.code.global_body(global)).is_some() {
+            return;
+        }
         match self.globals[global.position()] {
             Some(thunk) => self.thunk_use(uses, thunk, true, true),
             None => uses.element(Key::Global(global), true, true),
         }
+    }
+
+    /// The term of code that is a constant, closed and in normal form,
+    /// which the decoding writes as it is.
+    ///
+    /// No state of the machine is anything but such a term: its
+    /// abstractions are made again wherever they are applied, its shared
+    /// closed subterms are constants too, and a normal form read back from
+    /// it is itself. So it is written as its source, which the store holds
+    /// already, and nothing in it is analysed, walked or bound: a model's
+    /// weights cost the decoding nothing, and every form of a run holds
+    /// them as the same terms.
+    pub(super) fn constant(&self, store: &TermStore, code: CodeId) -> Option<TermId> {
+        let source = self.code.source(code);
+        (store.is_closed(source) && store.is_normal(source)).then_some(source)
+    }
+
+    /// The body of an abstraction that is a [constant](Self::constant),
+    /// whatever its environment: one that refers to no variable but its
+    /// own, and is in normal form.
+    pub(super) fn constant_body(&self, store: &TermStore, body: CodeId) -> Option<TermId> {
+        let source = self.code.source(body);
+        (store.free_depth(source).get() <= 1 && store.is_normal(source)).then_some(source)
     }
 
     /// The key of code in an environment: closed code means the same in
