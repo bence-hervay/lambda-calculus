@@ -26,6 +26,12 @@
 //! alone. Never a closed term, so the machine reduces it at every binding,
 //! as the session did.
 //!
+//! A value an application returned and the next was passed as that
+//! application's root ([`Passing::Returned`]), such as the page a loop
+//! shows its text on, is the binding of the latest application before it
+//! that returned the value: neither its normal form entered again nor a
+//! binding of its own.
+//!
 //! Only the applications the run reduced are bound: one computed natively
 //! or descended into made no root, and its result reaches the
 //! applications after it as a value. Reduced whole, the chain takes one
@@ -127,6 +133,8 @@ fn held(journal: &Journal, argument: Argument, position: Position) -> Result<Hel
 struct Planner {
     definitions: Vec<Definition>,
     found: HashMap<Held, usize>,
+    /// The binding of the latest application that returned each value.
+    returned: HashMap<ValueId, usize>,
 }
 
 impl Planner {
@@ -202,7 +210,13 @@ fn plan(journal: &Journal) -> Result<Plan, UnpackError> {
                     let value = planner.push(Definition::Argument(from.into()));
                     planner.apply(journal, by, value)
                 }
-                (Some(Passing::Made), _) => return Err(not_made),
+                // The binding of the application that returned it.
+                (Some(Passing::Returned), Argument::Result(earlier)) => {
+                    let result = journal.entry(earlier).result;
+                    let result = result.ok_or(UnpackError::NoResult { entry: earlier })?;
+                    *planner.returned.get(&result).ok_or(not_made)?
+                }
+                (Some(Passing::Made | Passing::Returned), _) => return Err(not_made),
                 (Some(Passing::Root), _) => {
                     let key = held(journal, argument, entry.position)?;
                     planner.root(key, Definition::Argument(argument))
@@ -213,6 +227,9 @@ fn plan(journal: &Journal) -> Result<Plan, UnpackError> {
         }
         let application = planner.push(Definition::Apply { function, arguments: places });
         applications.push((place, application));
+        if let Some(result) = entry.result {
+            planner.returned.insert(result, application);
+        }
     }
     Ok(Plan { definitions: planner.definitions, applications })
 }

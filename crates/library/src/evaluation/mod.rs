@@ -57,7 +57,14 @@
 //! and the rest find forced. [`AppliedBy`] passes a value with a definition
 //! named at run time applied to it, held as long as the value is: what the
 //! form of a matrix held as data names, its preparation of a vector and
-//! its row. Each application records which of its
+//! its row. A value one application returns and a native definition
+//! passes on to the next, such as the page a loop shows its text on, is
+//! passed [`Carried`] with the cell
+//! [`apply_carried`](Evaluator::apply_carried) gave that application: as
+//! its root, held until the cell is dropped, if the application was
+//! reduced in the session and the policy
+//! [carries](Policy::carries) the component's results, and entered again
+//! otherwise. Each application records which of its
 //! arguments were entered and which were roots held from before
 //! ([`Passings`]).
 //!
@@ -92,6 +99,7 @@
 //! ```
 
 mod argument;
+mod carried;
 mod component;
 mod entering;
 mod evaluator;
@@ -105,10 +113,12 @@ mod stepped;
 #[cfg(test)]
 mod tests;
 
+pub use self::argument::Carried;
 pub use self::argument::{
     AppliedBy, Argument, ArgumentVisitor, Arguments, Built, Constant, Log, Owned, PreparedBy,
     Shared,
 };
+pub use self::carried::CarriedValue;
 pub use self::component::Journaling;
 pub use self::component::{Component, ComponentIdentity, Output, Passed};
 pub(crate) use self::entering::Applying;

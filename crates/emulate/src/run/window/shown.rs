@@ -9,7 +9,9 @@ use lambda_library::components::control::generate::{
     Sink,
 };
 use lambda_library::components::text::token::Encode;
-use lambda_library::evaluation::{Component, Evaluator, Policy, Staged, StagedError};
+use lambda_library::evaluation::{
+    CarriedValue, Component, Evaluator, Policy, Staged, StagedError, TermCell,
+};
 use lambda_library::number::Natural;
 use lambda_library::{Library, TermType};
 use lambda_reduce::Fuel;
@@ -92,7 +94,9 @@ pub fn shown<'a, G: ShownSampledGeneration, K: Sink>(
     let observer = Journaled { journal, step, picks, steps: 0, progress };
     let mut run = Staged::with_observer(library, policy, observer, Fuel::UNLIMITED);
     let bytes = prompt.bytes.to_vec();
-    let first = run.apply::<K::Append>((show.held(), prompt.empty, &bytes))?;
+    let nothing_carried = TermCell::new();
+    let empty = CarriedValue::new(prompt.empty, &nothing_carried);
+    let first = run.apply::<K::Append>((show.held(), empty, &bytes))?;
     let tokens = match prompt.tokens {
         PromptTokens::Spaced { begin } if bytes.is_empty() => vec![begin],
         PromptTokens::Spaced { begin } => {

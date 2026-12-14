@@ -8,7 +8,8 @@ use super::{Placed, Window, WindowRequest, WindowRun, next, placed, windowed};
 use crate::components::text::token::{Decode, TokenId};
 use crate::encoding::Encoding;
 use crate::evaluation::{
-    Argument, Built, Component, Constant, Evaluator, Held, HeldName, HeldTerm, Kept, Log, Passed,
+    Argument, Built, CarriedValue, Component, Constant, Evaluator, Held, HeldName, HeldTerm, Kept,
+    Log, Passed, TermCell,
 };
 use crate::number::Natural;
 use crate::typed::number::Binary;
@@ -294,7 +295,7 @@ impl<G: ShownGeneration, K: Sink> Component for GenerateWindowShown<G, K> {
         let log = HeldName::new(format!("{} log", Self::NAME));
         let seed = Natural::zero();
         let request = WindowRequest { log, seed: &seed, count, end: *end, size, prompt };
-        let showing = ShownOn::<K> { show, shown: Some(shown.clone()) };
+        let showing = ShownOn::<K> { show, shown: Some(shown.clone()), cell: TermCell::new() };
         let mut run = Evaluated::<G, E, Chosen, ShownOn<'_, K>> {
             evaluator,
             constants,
@@ -335,7 +336,7 @@ impl<G: ShownSampledGeneration, K: Sink> Component for GenerateWindowDrawnShown<
         let log = HeldName::new(format!("{} log", Self::NAME));
         let request = WindowRequest { log, seed, count, end: *end, size, prompt };
         let picking = Drawn::<G> { table };
-        let showing = ShownOn::<K> { show, shown: Some(shown.clone()) };
+        let showing = ShownOn::<K> { show, shown: Some(shown.clone()), cell: TermCell::new() };
         let mut run = Evaluated::<G, E, Drawn<'_, G>, ShownOn<'_, K>> {
             evaluator,
             constants,
@@ -367,6 +368,9 @@ struct ShownOn<'s, K: Sink> {
     show: &'s HeldShow<K>,
     /// What is shown; none only while an append is under way.
     shown: Option<<K::State as TermType>::Value>,
+    /// The cell the append that showed it was given, which carries it to
+    /// the next append: empty for what was shown at first.
+    cell: TermCell,
 }
 
 impl<K: Sink> ShownOn<'_, K> {
@@ -380,7 +384,10 @@ impl<E: Evaluator, K: Sink> Shows<E> for ShownOn<'_, K> {
     fn show(&mut self, evaluator: &mut E, token: TokenId) -> Result<(), E::Error> {
         let bytes = evaluator.apply::<Decode>((self.show.vocabulary(), &vec![token]))?;
         let shown = self.shown.take().expect("what is shown is put back after every append");
-        let after = evaluator.apply::<K::Append>((self.show.held(), &shown, &bytes));
+        let cell = TermCell::new();
+        let carried = CarriedValue::new(&shown, &self.cell);
+        let after =
+            evaluator.apply_carried::<K::Append>((self.show.held(), carried, &bytes), &cell);
         self.shown = Some(match after {
             Ok(after) => after,
             Err(error) => {
@@ -388,6 +395,8 @@ impl<E: Evaluator, K: Sink> Shows<E> for ShownOn<'_, K> {
                 return Err(error);
             }
         });
+        // The cell before is dropped, and what it held let go of.
+        self.cell = cell;
         Ok(())
     }
 }

@@ -6,6 +6,7 @@ use std::marker::PhantomData;
 use lambda_reduce::SessionError;
 use lambda_term::TermId;
 
+use super::carried::CarriedValue;
 use super::entering::{Applying, Entered, Entering};
 use super::held::{Held, HeldTerm, Kept};
 use super::lifetime::Holding;
@@ -21,8 +22,9 @@ use crate::typed::TermType;
 /// and encoded at every application; [`Owned`], [`Constant`], [`Log`] and
 /// [`Shared`] pass it otherwise, the last three with terms built at most
 /// once a store, [`Built`] passes a constant whose term was built once
-/// and is not an encoding, and [`PreparedBy`] and [`AppliedBy`] a value
-/// with a definition of the library applied to it.
+/// and is not an encoding, [`PreparedBy`] and [`AppliedBy`] a value
+/// with a definition of the library applied to it, and [`Carried`] a
+/// value an earlier application returned, as that application.
 pub trait Argument: 'static {
     /// What the native definition receives.
     type Passed<'a>;
@@ -251,6 +253,34 @@ impl<V: 'static, T: TermType + 'static> Argument for Built<V, T> {
 
     fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
         visitor.built::<V, T>(passed);
+    }
+}
+
+/// A value of the encoding `M` that a native definition carries from the
+/// application that returned it to this one, passed as a
+/// [`CarriedValue`] with the cell that application was given: in a staged
+/// session, the root of that application if it was reduced there
+/// ([`Passing::Returned`](super::Passing::Returned)), and otherwise the
+/// value entered for this application alone. A journal is shown it as any
+/// other value, the result of the application that returned it.
+pub struct Carried<M>(PhantomData<M>);
+
+impl<M: Encoding> Argument for Carried<M> {
+    type Passed<'a> = CarriedValue<'a, M::Value>;
+
+    fn encode(passed: &Self::Passed<'_>, library: &mut Library) -> TermId {
+        M::encode(passed.value(), library.store_mut()).term()
+    }
+
+    fn enter(
+        passed: &Self::Passed<'_>,
+        entering: &mut Entering<'_>,
+    ) -> Result<Entered, SessionError> {
+        entering.carried(passed.cell(), |store| M::encode(passed.value(), store).term())
+    }
+
+    fn visit(passed: &Self::Passed<'_>, visitor: &mut impl ArgumentVisitor) {
+        visitor.value::<M>(passed.value());
     }
 }
 

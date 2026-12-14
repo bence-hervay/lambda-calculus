@@ -87,7 +87,9 @@ pub enum UnpackError {
     },
     /// An argument of an entry the run reduced is passed as a value
     /// prepared by a definition and held, which no earlier application
-    /// made, or as made by the entry, though no definition prepares it.
+    /// made, or as made by the entry, though no definition prepares it, or
+    /// as the root of an application that returned it, which no earlier
+    /// application the run reduced did.
     NotMade {
         /// The entry.
         entry: EntryIndex,
@@ -140,7 +142,8 @@ impl fmt::Display for UnpackError {
             Self::NotMade { entry, argument } => write!(
                 formatter,
                 "argument {argument} of entry {} is passed as a prepared value no application \
-                 made, or as made though nothing prepares it",
+                 made, as made though nothing prepares it, or as returned by an application \
+                 the run did not reduce",
                 entry.index()
             ),
         }

@@ -129,6 +129,7 @@ pub use evaluation::{
     Policy, Preparation, PreparedBy, PreparedValue, Shared, SharedValue, Stage, Staged,
     StagedError, TermCell,
 };
+pub use evaluation::{Carried, CarriedValue};
 pub use library::{
     DefineError, Definition, DefinitionFile, EvaluateError, Library, LinkMeasure, LinkOptions,
     Linked, LoadError, LoadErrorKind, Mention, NormalizeError, Normalized, Origin, OutOfFuel,

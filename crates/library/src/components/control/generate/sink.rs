@@ -10,7 +10,8 @@ use super::HeldArgument;
 use crate::components::text::token::HeldVocabulary;
 use crate::encoding::Encoding;
 use crate::evaluation::{
-    Argument, ArgumentVisitor, Built, Component, Entered, Entering, Held, HeldName, HeldTerm,
+    Argument, ArgumentVisitor, Built, Carried, Component, Entered, Entering, Held, HeldName,
+    HeldTerm,
 };
 use crate::library::Library;
 use crate::typed::control::Force;
@@ -30,9 +31,13 @@ pub trait Sink: 'static {
     /// What is shown so far: a page.
     type State: Encoding;
     /// `append held state bytes`: the state once `bytes` are shown after
-    /// what it shows.
+    /// what it shows. The state is the last append's result, carried from
+    /// it ([`Carried`]): in a staged session, the root of that append if
+    /// it was reduced there and the policy
+    /// [carries](crate::evaluation::Policy::carries) it, so that the state
+    /// is not entered again at every token.
     type Append: Component<
-            Arguments = (Built<Self::Value, Self::Held>, Self::State, List<Byte>),
+            Arguments = (Built<Self::Value, Self::Held>, Carried<Self::State>, List<Byte>),
             Result = Self::State,
         >;
 

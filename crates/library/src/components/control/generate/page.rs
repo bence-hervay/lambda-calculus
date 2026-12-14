@@ -13,18 +13,23 @@ use std::rc::Rc;
 
 use super::Sink;
 use crate::components::display::text::{Page, PageState, Terminal, TextLayout};
-use crate::evaluation::{Built, Component, Evaluator, Journaling, Passed};
+use crate::evaluation::{Built, Carried, Component, Evaluator, Journaling, Passed};
 use crate::typed::{Byte, List};
 
 /// `display_text_append terminal page bytes`, the append of [`PageSink`]:
 /// the page with the bytes written after the pending ones, the terminal
 /// held. A journal does not keep the page it gives, as large as the
-/// display, but makes it again from the page before and the bytes.
+/// display, but makes it again from the page before and the bytes. The
+/// page is carried from the append before ([`Carried`]): in a staged
+/// session whose policy [carries](crate::evaluation::Policy::carries) the
+/// append, the root of that append, not the page entered again. No policy
+/// should yet: held as a root, a page keeps a part of every page written
+/// before it, which entered again it does not.
 pub struct PageAppend;
 
 impl Component for PageAppend {
     const NAME: &'static str = "display_text_append";
-    type Arguments = (Built<Rc<TextLayout>, Terminal>, Page, List<Byte>);
+    type Arguments = (Built<Rc<TextLayout>, Terminal>, Carried<Page>, List<Byte>);
     type Result = Page;
     const JOURNALING: Journaling = Journaling::Shown;
 

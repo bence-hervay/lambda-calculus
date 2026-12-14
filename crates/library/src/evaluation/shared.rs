@@ -46,12 +46,15 @@ use crate::encoding::Encoding;
 #[derive(Default)]
 pub struct TermCell(Mutex<Remembered>);
 
-/// What a cell remembers: a term, a root, both or neither, and for a root
-/// held to the end of the step, where to put it when the cell is dropped.
+/// What a cell remembers: a term, a root, both or neither, the root of an
+/// application whose result the cell carries, and for a root held to the
+/// end of the step or until the cell is dropped, where to put it when the
+/// cell is dropped.
 #[derive(Default)]
 struct Remembered {
     built: Option<BuiltTerm>,
     root: Option<HeldRoot>,
+    returned: Option<RootId>,
     dropped: Option<Arc<Dropped>>,
 }
 
@@ -84,7 +87,7 @@ impl TermCell {
     /// A cell with no term yet.
     #[must_use]
     pub const fn new() -> Self {
-        Self(Mutex::new(Remembered { built: None, root: None, dropped: None }))
+        Self(Mutex::new(Remembered { built: None, root: None, returned: None, dropped: None }))
     }
 
     /// The term of `value` in the encoding `M`, in `store`: the one built
@@ -131,12 +134,32 @@ impl TermCell {
         (alive && session.owns(held.root)).then_some(held.root)
     }
 
+    /// The root of the application that returned the value, if the cell
+    /// holds one in `session`: what
+    /// [`apply_carried`](super::Evaluator::apply_carried) left in it.
+    pub(crate) fn returned(&self, session: &Session) -> Option<RootId> {
+        self.remembered().returned.filter(|&root| session.owns(root))
+    }
+
+    /// Remembers `root`, the root of the application that returned the
+    /// value, held until the cell is dropped, across the ends of steps, in
+    /// place of any such root before, to be put on `dropped` when the cell
+    /// is dropped. Gives back the root it held so before, if it held one,
+    /// which it holds no longer.
+    pub(crate) fn hold_returned(&self, root: RootId, dropped: &Arc<Dropped>) -> Option<RootId> {
+        let mut remembered = self.remembered();
+        remembered.dropped = Some(Arc::clone(dropped));
+        remembered.returned.replace(root)
+    }
+
     /// Remembers `root`, held for the session, in place of any root
     /// before.
     pub(crate) fn hold_for_the_session(&self, root: RootId) {
         let mut remembered = self.remembered();
         remembered.root = Some(HeldRoot { keeping: Keeping::ForTheSession, root });
-        remembered.dropped = None;
+        if remembered.returned.is_none() {
+            remembered.dropped = None;
+        }
     }
 
     /// Remembers `root`, made at step `step` and held to its end, in place
@@ -158,19 +181,28 @@ impl Clone for TermCell {
     fn clone(&self) -> Self {
         let remembered = self.remembered();
         let root = remembered.root.filter(|held| held.keeping == Keeping::ForTheSession);
-        Self(Mutex::new(Remembered { built: remembered.built, root, dropped: None }))
+        Self(Mutex::new(Remembered {
+            built: remembered.built,
+            root,
+            returned: None,
+            dropped: None,
+        }))
     }
 }
 
-/// A root held to the end of the step is put on the queue of roots to
-/// give up.
+/// A root held to the end of the step, and the root of an application
+/// that returned the value, are put on the queue of roots to give up.
 impl Drop for TermCell {
     fn drop(&mut self) {
         let remembered = self.0.get_mut().unwrap_or_else(PoisonError::into_inner);
-        if let (Some(held), Some(dropped)) = (remembered.root, &remembered.dropped)
+        let Some(dropped) = &remembered.dropped else { return };
+        if let Some(held) = remembered.root
             && matches!(held.keeping, Keeping::ForTheStep(_))
         {
             dropped.push(held.root);
+        }
+        if let Some(returned) = remembered.returned {
+            dropped.push(returned);
         }
     }
 }
@@ -182,6 +214,7 @@ impl fmt::Debug for TermCell {
             .debug_struct("TermCell")
             .field("term", &remembered.built.map(|built| built.term))
             .field("root", &remembered.root.map(|held| held.root))
+            .field("returned", &remembered.returned)
             .finish()
     }
 }

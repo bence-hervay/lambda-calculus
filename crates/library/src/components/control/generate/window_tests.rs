@@ -8,12 +8,12 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use lambda_reduce::Fuel;
+use lambda_reduce::{CollectionPolicy, CompactionPolicy, Fuel, MachineOptions, SessionOptions};
 
 use super::{
     GenerateWindow, GenerateWindowDrawn, GenerateWindowDrawnShown, GenerateWindowShown, HeldShow,
-    PageSink, SampledGeneration, ShownGeneration, ShownSampledGeneration, Sink, WindowedGeneration,
-    placed,
+    PageAppend, PageSink, SampledGeneration, ShownGeneration, ShownSampledGeneration, Sink,
+    WindowedGeneration, placed,
 };
 use crate::components::display::grid::Shape;
 use crate::components::display::pixel::{self, PixelSize};
@@ -22,8 +22,8 @@ use crate::components::text::token::{self, Entry, Rank, Shortcut, Start, TokenId
 use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::encoding::Encoding;
 use crate::evaluation::{
-    Application, Built, Component, ComponentIdentity, Constant, Evaluator, Held, HeldName,
-    HeldTerm, Log, Observer, Output, Passed, Stage, Staged,
+    Application, Built, Carried, CarriedValue, Component, ComponentIdentity, Constant, Evaluator,
+    Held, HeldName, HeldTerm, Log, Observer, Output, Passed, Policy, Stage, Staged, TermCell,
 };
 use crate::number::Natural;
 use crate::typed::number::Binary;
@@ -146,7 +146,7 @@ pub(crate) struct Separated;
 
 impl Component for Separated {
     const NAME: &'static str = "window_append";
-    type Arguments = (Built<Vec<u8>, List<Byte>>, List<Byte>, List<Byte>);
+    type Arguments = (Built<Vec<u8>, List<Byte>>, Carried<List<Byte>>, List<Byte>);
     type Result = List<Byte>;
 
     fn native<E: Evaluator>(
@@ -703,4 +703,76 @@ fn a_loop_shows_its_text_on_a_page_that_scrolls_as_the_terms_do() {
             assert!(page == whole, "{stage:?}, {seed:?}");
         }
     }
+}
+
+/// Every application reduced, and a page carried from one append to the
+/// next as the root of the append that returned it, if `carries` says so.
+struct Appending {
+    carries: bool,
+}
+
+impl Policy for Appending {
+    fn stage(&mut self, _: &ComponentIdentity) -> Stage {
+        Stage::Reduce
+    }
+
+    fn carries(&mut self, component: &ComponentIdentity) -> bool {
+        self.carries && component.name == PageAppend::NAME
+    }
+}
+
+/// The most a session that collects often kept while `count` letters were
+/// appended one by one to a page of four cells by six, scrolling it, each
+/// page carried to the next append as the root of the one that returned
+/// it if `carries` says so, and entered again if not.
+fn peak_survivors_of_appends(count: usize, carries: bool) -> usize {
+    let mut library = library();
+    let glyphs = Rc::new(GlyphSet::unscii_8().in_range('a'..='z'));
+    let binary = pixel::Binary::new(PixelSize::new(2).expect("a size"));
+    let cells = Shape { columns: 4, rows: 6 };
+    let layout = Rc::new(TextLayout::new(glyphs, cells, Leading(1), binary).expect("a terminal"));
+    let store = library.store_mut();
+    let terminal = layout.term(store, DEFAULT_NODE_LIMIT).expect("a small font").term();
+    let held =
+        HeldTerm::new(Held::new(HeldName::new("terminal"), Rc::clone(&layout)), terminal, store);
+    let collection =
+        CollectionPolicy { minimum_objects: 4_096, growth_factor: 2, young_objects: usize::MAX };
+    let options = SessionOptions {
+        machine: MachineOptions { collection, ..MachineOptions::DEFAULT },
+        compaction: CompactionPolicy::DEFAULT,
+    };
+    let policy = Appending { carries };
+    let mut staged = Staged::new(&mut library, policy, Fuel::UNLIMITED).in_session(options);
+    let (mut page, mut cell) = (PageState::empty(&layout), TermCell::new());
+    let mut text = Vec::new();
+    for index in 0..count {
+        let letter = b'a' + u8::try_from(index % 26).expect("a letter");
+        let next = TermCell::new();
+        let carried = CarriedValue::new(&page, &cell);
+        page = staged
+            .apply_carried::<PageAppend>((&held, carried, &vec![letter]), &next)
+            .expect("appended");
+        cell = next;
+        staged.finish_step();
+        text.push(letter);
+    }
+    let whole = PageState::empty(&layout).appended(&layout, &text).expect("its terminal");
+    assert!(page == whole, "{count} letters, carried: {carries}");
+    staged.session_metrics().peak_survivors
+}
+
+#[test]
+fn a_page_entered_again_at_every_append_keeps_as_much_after_many_as_after_few() {
+    // Four pages' letters and sixteen, the first filled and scrolled.
+    let (few, many) = (peak_survivors_of_appends(96, false), peak_survivors_of_appends(384, false));
+    assert!(many <= few + few / 8, "{few} after 96 letters, {many} after 384");
+}
+
+#[test]
+#[ignore = "a display of more than two rows reaches, on the machine, a part of every display it \
+            was written from: display_text_run as one term grows too"]
+fn a_page_carried_from_append_to_append_keeps_as_much_after_many_as_after_few() {
+    // Four pages' letters and sixteen, the first filled and scrolled.
+    let (few, many) = (peak_survivors_of_appends(96, true), peak_survivors_of_appends(384, true));
+    assert!(many <= few + few / 8, "{few} after 96 letters, {many} after 384");
 }

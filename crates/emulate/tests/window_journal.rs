@@ -5,8 +5,9 @@
 //! their recorded results. A run that shows its text records every
 //! token's decoding and append, which are rebuilt and reduced in turn; a
 //! page of a display it shows the text on is replayed, so that what the
-//! journal holds a token does not grow with the page, and the run as one
-//! term reduces to its results with its replayed pages made again.
+//! journal holds a token does not grow with the page; and the run as one
+//! term, each page passed on as the root of the append that returned it,
+//! reduces to its results with its replayed pages made again.
 
 use std::convert::Infallible;
 use std::num::NonZeroU32;
@@ -31,8 +32,8 @@ use lambda_library::components::text::token::{self, Entry, Rank, Shortcut, Start
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::encoding::Encoding;
 use lambda_library::evaluation::{
-    Application, Built, Component, ComponentIdentity, Evaluator, Held, HeldName, HeldTerm,
-    Observer, Output, Passed, Stage, Staged,
+    Application, Built, Carried, Component, ComponentIdentity, Evaluator, Held, HeldName, HeldTerm,
+    Observer, Output, Passed, Passing, Policy, Stage, Staged,
 };
 use lambda_library::number::Natural;
 use lambda_library::typed::{Byte, List};
@@ -227,7 +228,7 @@ struct Separated;
 
 impl Component for Separated {
     const NAME: &'static str = "journal_append";
-    type Arguments = (Built<Vec<u8>, List<Byte>>, List<Byte>, List<Byte>);
+    type Arguments = (Built<Vec<u8>, List<Byte>>, Carried<List<Byte>>, List<Byte>);
     type Result = List<Byte>;
 
     fn native<E: Evaluator>(
@@ -353,6 +354,28 @@ fn letters() -> Vocabulary {
     Vocabulary::new(entries, Start::KnownBytes, Shortcut::Never).expect("a vocabulary")
 }
 
+/// The stages of a page run, the append's as the run asks, and every page
+/// carried from one append to the next as the root of the append that
+/// returned it.
+struct PagePolicy {
+    append: Stage,
+}
+
+impl Policy for PagePolicy {
+    fn stage(&mut self, component: &ComponentIdentity) -> Stage {
+        match component.name {
+            "model_llama_shown" => Stage::Descend,
+            "generate_window_place" | "generate_window_next" => Stage::Reduce,
+            "display_text_append" => self.append,
+            _ => Stage::Native,
+        }
+    }
+
+    fn carries(&mut self, component: &ComponentIdentity) -> bool {
+        component.name == PageAppend::NAME
+    }
+}
+
 /// A model and the letters it shows on a page of a display, held by
 /// name, and the library their terms come from.
 struct PageSetup {
@@ -403,12 +426,7 @@ impl PageSetup {
         let size = (Natural::from(6_u64), Natural::from(2_u64));
         let prompt: Vec<TokenId> = [1, 5].map(TokenId::new).into();
         let first = self.page(&[]);
-        let policy = |component: &ComponentIdentity| match component.name {
-            "model_llama_shown" => Stage::Descend,
-            "generate_window_place" | "generate_window_next" => Stage::Reduce,
-            "display_text_append" => append,
-            _ => Stage::Native,
-        };
+        let policy = PagePolicy { append };
         let journal = Journal::with_replay(BitLimit::DEFAULT, replay);
         let observer = Appended { journal, bits: Vec::new() };
         let mut staged =
@@ -533,10 +551,21 @@ fn a_run_whose_pages_are_replayed_is_one_term_that_reduces_to_its_results() {
         })
         .collect();
     assert_eq!(replays, [1, 2, 0, 1, 2, 0]);
+    // Every append but the first is passed the page as the root of the
+    // append before it, which the session holds until the next.
+    let passed: Vec<Option<Passing>> = appends
+        .iter()
+        .map(|&entry| journal.entry(entry).passings.and_then(|passings| passings.get(1)))
+        .collect();
+    let mut returned = vec![Some(Passing::Returned); appends.len()];
+    returned[0] = Some(Passing::Entered);
+    assert_eq!(passed, returned);
 
-    // The run as one term reduces to the tuple of what its applications
-    // reduced to, every replayed page made again by reducing the appends
-    // that gave it.
+    // The run as one term, each page the binding of the append that
+    // returned it, reduces to the tuple of what its applications reduced
+    // to, every replayed page made again by reducing the appends that gave
+    // it: in a beta-step to put each root in place, and then what the
+    // run's reductions took.
     let held = setup.held();
     let sources = Sources { journal: &journal, library: &setup.library, held: &held };
     let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
@@ -548,6 +577,12 @@ fn a_run_whose_pages_are_replayed_is_one_term_that_reduces_to_its_results() {
         .expect("reduces");
     let results = unpacker.chain_result(sources, &mut chain.store).expect("made again");
     assert_eq!(reduction.outcome.finished(), Some(results));
+    let in_run: u64 = chain
+        .applications
+        .iter()
+        .map(|&entry| journal.entry(entry).cost_in_run.expect("reduced").beta_steps)
+        .sum();
+    assert_eq!(reduction.metrics.beta_steps, chain.bindings as u64 + in_run);
     // The last append's part of it is the page the run shows.
     let mut parts = Vec::new();
     let Node::Abs(mut tuple) = chain.store.node(results) else { panic!("a tuple") };

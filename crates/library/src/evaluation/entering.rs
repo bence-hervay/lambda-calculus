@@ -31,6 +31,11 @@ pub enum Passing {
     /// applied to the value's, which later applications pass as a
     /// [`Root`](Self::Root).
     Made,
+    /// The root of the application that returned the value, held since:
+    /// a value a native definition carries from one application to the
+    /// next ([`Carried`](super::Carried)), passed as the binding of that
+    /// application rather than its normal form entered again.
+    Returned,
 }
 
 /// How each argument of an application reached its reduction, in order.
@@ -39,6 +44,7 @@ pub struct Passings {
     count: u8,
     roots: u8,
     made: u8,
+    returned: u8,
 }
 
 impl Passings {
@@ -60,7 +66,12 @@ impl Passings {
                 .filter(|(_, passing)| **passing == kind)
                 .fold(0_u8, |mask, (index, _)| mask | (1 << index))
         };
-        Self { count: passings.len() as u8, roots: mask(Passing::Root), made: mask(Passing::Made) }
+        Self {
+            count: passings.len() as u8,
+            roots: mask(Passing::Root),
+            made: mask(Passing::Made),
+            returned: mask(Passing::Returned),
+        }
     }
 
     /// How many arguments there are.
@@ -84,6 +95,8 @@ impl Passings {
             Some(Passing::Root)
         } else if self.made & (1 << index) != 0 {
             Some(Passing::Made)
+        } else if self.returned & (1 << index) != 0 {
+            Some(Passing::Returned)
         } else {
             Some(Passing::Entered)
         }
@@ -153,6 +166,21 @@ impl Entering<'_> {
         let root = self.session.enter(self.scratch, term)?;
         self.transient.push(root);
         Ok(Entered { root, passing: Passing::Entered })
+    }
+
+    /// The root of the application that returned the value `cell` stands
+    /// for, if the cell holds it in this session; otherwise the term
+    /// `build` builds in the scratch store, entered as a root that only
+    /// this application uses.
+    pub(crate) fn carried(
+        &mut self,
+        cell: &TermCell,
+        build: impl FnOnce(&mut TermStore) -> TermId,
+    ) -> Result<Entered, SessionError> {
+        match cell.returned(self.session) {
+            Some(root) => Ok(Entered { root, passing: Passing::Returned }),
+            None => self.fresh(build),
+        }
     }
 
     /// The term `build` builds in the library's store, entered as a root

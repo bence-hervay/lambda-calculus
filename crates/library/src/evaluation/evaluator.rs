@@ -3,6 +3,7 @@
 use std::convert::Infallible;
 
 use super::component::{Component, Output, Passed};
+use super::shared::TermCell;
 
 /// Evaluates applications of components. A native definition applies its
 /// children through one, so that the evaluator, not the definition,
@@ -18,6 +19,24 @@ pub trait Evaluator: Sized {
     /// Fails as the evaluator may: a reduction that runs out of fuel, a
     /// comparison that disagrees.
     fn apply<C: Component>(&mut self, arguments: Passed<'_, C>) -> Result<Output<C>, Self::Error>;
+
+    /// `C` applied to `arguments`, its result to be carried with `cell` to
+    /// a later application as a [`Carried`](super::Carried) argument: an
+    /// evaluator may keep in the cell what stands for the application,
+    /// such as its root in a session, for as long as the cell lives. As
+    /// [`apply`](Self::apply), unless the evaluator keeps something.
+    ///
+    /// # Errors
+    ///
+    /// Fails where [`apply`](Self::apply) does.
+    fn apply_carried<C: Component>(
+        &mut self,
+        arguments: Passed<'_, C>,
+        cell: &TermCell,
+    ) -> Result<Output<C>, Self::Error> {
+        let _ = cell;
+        self.apply::<C>(arguments)
+    }
 
     /// Says that a step of a run is over: what the evaluator held for the
     /// step alone it may let go. Nothing, unless the evaluator holds

@@ -16,6 +16,7 @@ use super::component::{Component, ComponentIdentity, Output, Passed};
 use super::entering::{Entering, Passing, Passings};
 use super::evaluator::{Evaluator, native};
 use super::letters::Letters;
+use super::shared::TermCell;
 use super::stepped::Stepped;
 use crate::encoding::{DecodeError, Encoding};
 use crate::library::{Library, NormalizeError, OutOfFuel};
@@ -42,10 +43,28 @@ named_option! {
     }
 }
 
-/// Chooses the stage of every application from the component's identity.
+/// Chooses the stage of every application from the component's identity,
+/// and whether a result carried from it is held as a root.
 pub trait Policy {
     /// The stage of the next application of `component`.
     fn stage(&mut self, component: &ComponentIdentity) -> Stage;
+
+    /// Whether the next application of `component`, if it is reduced and
+    /// given a cell to carry its result in
+    /// ([`apply_carried`](Evaluator::apply_carried)), holds the root of its
+    /// reduction there, to be passed to the application its result is
+    /// carried to: by default none does, and a carried result is entered
+    /// again like any other value.
+    ///
+    /// A root holds what the machine made of the result, which may reach
+    /// more than its normal form does: a page of the text display, held,
+    /// keeps a part of every page written before it. A component's results
+    /// are carried as roots only once that is measured to cost less, in
+    /// work and in memory, than entering them again.
+    fn carries(&mut self, component: &ComponentIdentity) -> bool {
+        let _ = component;
+        false
+    }
 }
 
 impl<F: FnMut(&ComponentIdentity) -> Stage> Policy for F {
@@ -180,10 +199,14 @@ impl std::error::Error for StagedError {}
 /// session's life, with what their runs forced: a matrix is compiled once,
 /// and a definition applied to a constant is prepared once however many
 /// applications follow. A value passed to many applications is entered
-/// once and held to the end of the step; any other value is entered for
-/// its application alone, and let go with it. Every application records,
-/// in [`Application::passings`], which argument was entered and which was
-/// a root held from before.
+/// once and held to the end of the step; a value an application returned
+/// and a native definition carries to the next
+/// ([`apply_carried`](Evaluator::apply_carried)) is passed as the root of
+/// that application, held until the cell it was given is dropped, if the
+/// policy [carries](Policy::carries) the component's results; any other
+/// value is entered for its application alone, and let go with it.
+/// Every application records, in [`Application::passings`], which
+/// argument was entered and which was a root held from before.
 ///
 /// The session holds what its live roots reach: the constants, their rows
 /// and the entries of kept lists, the components' terms and what their
@@ -344,6 +367,13 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         self.stepped.len()
     }
 
+    /// How many roots of applications are held until their cells are
+    /// dropped.
+    #[cfg(test)]
+    pub(crate) fn roots_carried(&self) -> usize {
+        self.stepped.carried()
+    }
+
     /// Gives up the roots held to the end of the step whose cells were
     /// dropped.
     fn give_up_dropped(&mut self) {
@@ -380,16 +410,26 @@ impl<'l, P: Policy, O: Observer> Staged<'l, P, O> {
         Ok(root)
     }
 
-    /// `C` applied to `arguments` by reducing its term in the session.
+    /// `C` applied to `arguments` by reducing its term in the session; the
+    /// root of the application held in `carrying` until the cell is
+    /// dropped, if there is one, and otherwise let go of.
     fn reduce<C: Component>(
         &mut self,
         known: Known,
         arguments: &Passed<'_, C>,
+        carrying: Option<&TermCell>,
     ) -> Result<(Output<C>, MachineMetrics, Passings), StagedError> {
         let component = known.identity;
         self.give_up_dropped();
         let mut transient = Vec::new();
         let reduced = self.reduce_entered::<C>(known, arguments, &mut transient);
+        if let (Some(cell), Ok(_)) = (carrying, &reduced) {
+            // The application's root is the last made.
+            let applied = transient.pop().expect("the root of the application");
+            if let Some(before) = self.stepped.carry(cell, applied) {
+                transient.push(before);
+            }
+        }
         let result = self.conclude::<C>(component, reduced, transient);
         if self.scratch.len() > self.scratch_nodes {
             self.scratch = TermStore::new();
@@ -532,13 +572,19 @@ fn broken(error: &SessionError) -> ! {
     panic!("a staged evaluator keeps its session's contract: {error}")
 }
 
-impl<P: Policy, O: Observer> Evaluator for Staged<'_, P, O> {
-    type Error = StagedError;
-
-    fn apply<C: Component>(&mut self, arguments: Passed<'_, C>) -> Result<Output<C>, StagedError> {
+impl<P: Policy, O: Observer> Staged<'_, P, O> {
+    /// `C` applied to `arguments` as the policy says, the root of its
+    /// reduction held in `carrying` if there is a cell, the policy carries
+    /// the component's results and it is reduced.
+    fn evaluate<C: Component>(
+        &mut self,
+        arguments: Passed<'_, C>,
+        carrying: Option<&TermCell>,
+    ) -> Result<Output<C>, StagedError> {
         let known = self.component::<C>()?;
         let component = known.identity;
         let stage = self.policy.stage(&component);
+        let carrying = carrying.filter(|_| self.policy.carries(&component));
         let mut application = Application {
             component,
             stage,
@@ -550,13 +596,13 @@ impl<P: Policy, O: Observer> Evaluator for Staged<'_, P, O> {
         let output = match stage {
             Stage::Native => native::<C>(arguments),
             Stage::Reduce => {
-                let (output, metrics, passings) = self.reduce::<C>(known, &arguments)?;
+                let (output, metrics, passings) = self.reduce::<C>(known, &arguments, carrying)?;
                 application.reduction = Some(metrics);
                 application.passings = Some(passings);
                 output
             }
             Stage::Compare => {
-                let (reduced, metrics, passings) = self.reduce::<C>(known, &arguments)?;
+                let (reduced, metrics, passings) = self.reduce::<C>(known, &arguments, carrying)?;
                 application.reduction = Some(metrics);
                 application.passings = Some(passings);
                 let computed = native::<C>(arguments);
@@ -579,6 +625,26 @@ impl<P: Policy, O: Observer> Evaluator for Staged<'_, P, O> {
         };
         self.observer.finished::<C>(&application, &output);
         Ok(output)
+    }
+}
+
+impl<P: Policy, O: Observer> Evaluator for Staged<'_, P, O> {
+    type Error = StagedError;
+
+    fn apply<C: Component>(&mut self, arguments: Passed<'_, C>) -> Result<Output<C>, StagedError> {
+        self.evaluate::<C>(arguments, None)
+    }
+
+    /// A reduced application's root is held in `cell` until the cell is
+    /// dropped, across the ends of steps, and passed to the application
+    /// that takes its result [`Carried`](super::Carried) with the cell, if
+    /// the policy [carries](Policy::carries) the component's results.
+    fn apply_carried<C: Component>(
+        &mut self,
+        arguments: Passed<'_, C>,
+        cell: &TermCell,
+    ) -> Result<Output<C>, StagedError> {
+        self.evaluate::<C>(arguments, Some(cell))
     }
 
     fn finish_step(&mut self) {
