@@ -102,7 +102,7 @@ use lambda_emulate::llama2c::{
 };
 use lambda_emulate::run::journal::{Checked, EntryIndex, HeldTable, Journal, Sources, Unpacker};
 use lambda_emulate::run::timelapse::{TimelapseOptions, run_beta_steps, write_frames};
-use lambda_emulate::run::window::{self, Drawing, WindowOptions};
+use lambda_emulate::run::window::{self, Drawing, IntegerPass, WindowOptions};
 use lambda_emulate::run::{
     ComponentPolicy, IntegerChoice, Pass, RunOptions, RunTokenizer, Runner, hold_vocabulary,
 };
@@ -110,14 +110,14 @@ use lambda_emulate::{Choice, Sampler, TokenId};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
 use lambda_library::components::model::llama::{
-    LlamaModel, ModelForward, ModelWeights, ProgramOptions, program,
+    LlamaGeneration, LlamaModel, ModelForward, ModelWeights, ProgramOptions, program,
 };
 use lambda_library::components::text::token::HeldVocabulary;
 use lambda_library::components::text::token::{Entry, Vocabulary};
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::evaluation::{ComponentIdentity, HeldName, Policy, Stage};
 use lambda_library::number::Natural;
-use lambda_library::{Library, StandardLibrary};
+use lambda_library::{HeldTerm, Library, StandardLibrary};
 use lambda_reduce::{Fuel, MachineOptions, Normalizer, ReadBackLimit};
 use lambda_syntax::blc;
 use lambda_term::NodeLimit;
@@ -813,12 +813,14 @@ fn windowed(
     };
     let started = Instant::now();
     let native =
-        window::natively(integer, &prompt, options, drawing).map_err(|error| error.to_string())?;
+        window::natively(IntegerPass::new(integer), &prompt, options, drawing.map(HeldTerm::value))
+            .map_err(|error| error.to_string())?;
     let native_seconds = started.elapsed().as_secs_f64();
     let started = Instant::now();
     let policy = request.policy.clone();
-    let mut run = window::staged(library, &model, &prompt, options, drawing, policy)
-        .map_err(|error| error.to_string())?;
+    let mut run =
+        window::staged::<LlamaGeneration>(library, &model, &prompt, options, drawing, policy)
+            .map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
     let previous = prompt.last().copied();
     let decoded =
@@ -852,9 +854,13 @@ fn windowed(
     if request.journal {
         let held = window::held_table(&model, drawing);
         let started = Instant::now();
-        let (last, cost) =
-            window::check_last_step(&mut run.journal, library, &held, Fuel::UNLIMITED)
-                .map_err(|error| error.to_string())?;
+        let (last, cost) = window::check_last_step::<LlamaGeneration>(
+            &mut run.journal,
+            library,
+            &held,
+            Fuel::UNLIMITED,
+        )
+        .map_err(|error| error.to_string())?;
         println!(
             "The last step, entry {}, rebuilt from the journal and reduced alone as its term, \
              reaches its recorded result in {} beta-steps ({:.1} s).",

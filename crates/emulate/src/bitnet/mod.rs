@@ -113,7 +113,7 @@ pub mod operations;
 mod specification;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use self::float::Float;
 pub use self::forward::{BitNetForward, StreamStage};

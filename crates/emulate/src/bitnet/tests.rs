@@ -137,8 +137,14 @@ fn file_of(written: &[Written]) -> Vec<u8> {
     write_safetensors(&[("format", "pt")], &to_write)
 }
 
+/// The file of a small `BitNet` drawn from `seed`: width 8, two layers,
+/// ten tokens, six positions.
+pub(crate) fn small_model_file(seed: u64) -> Vec<u8> {
+    file_of(&tensors(seed))
+}
+
 /// What `run` makes of the model whose file is `bytes`.
-fn with_model<R>(bytes: &[u8], run: impl FnOnce(&BitNetModel<'_>) -> R) -> R {
+pub(crate) fn with_model<R>(bytes: &[u8], run: impl FnOnce(&BitNetModel<'_>) -> R) -> R {
     let config = config();
     let file = read_safetensors(bytes).expect("well formed");
     let checkpoint = Checkpoint::single(&file);

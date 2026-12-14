@@ -1,29 +1,34 @@
-//! Generation in a rolling window: the library's loop applied once
-//! through a staged evaluator, the native integer pass rolled the same way
-//! to check it by, and the check of the journal such a run keeps.
+//! Generation in a rolling window: a model's loop applied once through a
+//! staged evaluator, the model's plain pass rolled the same way to check
+//! it by, and the check of the journal such a run keeps.
 //!
 //! A window of `width` positions keeps its last `keep` tokens when it is
 //! full and feeds them again from the first position, so a run can go on
-//! past the model's context. [`staged`] applies the loop
-//! ([`GenerateWindow`], or [`GenerateWindowDrawn`] with a sampling table
-//! and a seed) once, as its policy says; [`natively`] is the plain
-//! integer pass rolled and drawn the same way, whose tokens and steps the
-//! run must match. The journal of the run gains one entry a step, from
-//! which [`check_last_step`] rebuilds the last step as a term and reduces
-//! it alone.
+//! past the model's context. [`staged`] applies the loop of any
+//! [`SampledGeneration`] ([`GenerateWindow`], or [`GenerateWindowDrawn`]
+//! with a table and a seed) once, as its policy says; [`natively`] is a
+//! plain [`Pass`] rolled and drawn the same way, whose tokens and steps
+//! the run must match: the integer Llama's ([`IntegerPass`]) or
+//! `BitNet`'s ([`BitNetPass`]). The journal of the run gains one entry a
+//! step, from which [`check_last_step`] rebuilds the last step as a term
+//! and reduces it alone, and [`check_reduced`] every application the run
+//! reduced.
 
 use std::fmt;
 use std::rc::Rc;
 
-use lambda_library::components::control::generate::{GenerateWindow, GenerateWindowDrawn};
-use lambda_library::components::model::llama::components::HeldSamplingTable;
-use lambda_library::components::model::llama::{
-    HeldModel, LlamaGeneration, LlamaModel, ModelWeights, Step,
+use lambda_library::components::control::generate::{
+    GenerateWindow, GenerateWindowDrawn, HeldArgument, SampledGeneration, WindowedGeneration,
 };
+use lambda_library::components::control::sample::SamplingTable;
+use lambda_library::components::model::bitnet::components::{DrawTable, HeldDrawTable};
+use lambda_library::components::model::bitnet::{ModelParts, ModelWeights as BitNetWeights};
+use lambda_library::components::model::llama::components::HeldSamplingTable;
+use lambda_library::components::model::llama::{HeldModel, LlamaModel, ModelWeights};
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::evaluation::{
-    Application, Component, Evaluator, HeldName, Observer, Output, Passed, Policy, Staged,
-    StagedError,
+    Application, Argument, Component, Evaluator, Held, HeldName, Observer, Output, Passed, Policy,
+    Staged, StagedError,
 };
 use lambda_library::number::Natural;
 use lambda_library::{Integer, Library};
@@ -32,6 +37,8 @@ use lambda_syntax::blc::BitLimit;
 use lambda_term::TermStore;
 
 use super::journal::{Checked, Cost, EntryIndex, HeldTable, Journal, UnpackError, Unpacker};
+use crate::bitnet::{BitNetForward, BitNetModel, Float};
+use crate::float::ForwardError;
 use crate::integer::{IntegerError, IntegerForward, IntegerModel};
 use crate::model::TokenId;
 
@@ -51,18 +58,128 @@ pub struct WindowOptions {
     pub keep: u64,
 }
 
-/// How a run picks its tokens.
-#[derive(Clone, Copy)]
-pub enum Drawing<'t> {
-    /// The first greatest logit.
+/// How a run picks its tokens, `T` the table a draw reads: the table held
+/// for a staged run, its value for a plain pass.
+#[derive(Clone, Copy, Debug)]
+pub enum Drawing<T> {
+    /// The model's choice: the first greatest score.
     Greatest,
-    /// Drawn by the sampling table from the generator's state `seed` on.
+    /// Drawn by the table from the generator's state `seed` on.
     Drawn {
-        /// The table, held for the run.
-        table: &'t HeldSamplingTable,
+        /// The table.
+        table: T,
         /// The generator's first state.
         seed: u64,
     },
+}
+
+impl<T> Drawing<T> {
+    /// The same drawing with the table `table` gives for it.
+    pub fn map<U>(self, table: impl FnOnce(T) -> U) -> Drawing<U> {
+        match self {
+            Self::Greatest => Drawing::Greatest,
+            Self::Drawn { table: drawn, seed } => Drawing::Drawn { table: table(drawn), seed },
+        }
+    }
+}
+
+/// What a plain pass gives at a position: the token of its first greatest
+/// score, and the logits a draw reads.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Fed {
+    /// The index of the first greatest score.
+    pub greatest: usize,
+    /// The logits, a token's at its index.
+    pub logits: Vec<Integer>,
+}
+
+/// A model's plain pass as a window feeds it: a position at a time, from
+/// the first again after a reset.
+pub trait Pass {
+    /// Why a position fails.
+    type Error;
+    /// Forgets every position.
+    fn reset(&mut self);
+    /// Feeds `token` at the next position.
+    ///
+    /// # Errors
+    ///
+    /// Whatever the pass fails with at that position.
+    fn feed(&mut self, token: TokenId) -> Result<Fed, Self::Error>;
+}
+
+/// The index of the first greatest of `values`.
+fn first_greatest<T: PartialOrd>(values: &[T]) -> usize {
+    (0..values.len()).fold(0, |best, index| if values[index] > values[best] { index } else { best })
+}
+
+/// The integer Llama's pass, whose logits are its scores.
+pub struct IntegerPass<'m>(IntegerForward<'m>);
+
+impl<'m> IntegerPass<'m> {
+    /// The pass of `integer`, at its first position.
+    #[must_use]
+    pub fn new(integer: &'m IntegerModel) -> Self {
+        Self(IntegerForward::new(integer))
+    }
+}
+
+impl Pass for IntegerPass<'_> {
+    type Error = IntegerError;
+
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+
+    fn feed(&mut self, token: TokenId) -> Result<Fed, IntegerError> {
+        let logits = self.0.step(token)?;
+        let greatest = first_greatest(logits);
+        Ok(Fed { greatest, logits: logits.iter().map(|&logit| Integer::from(logit)).collect() })
+    }
+}
+
+/// `BitNet`'s pass in the floating point of `F`, whose logits are its
+/// scores times `2^f` rounded to the nearest integer, a tie to the even
+/// one, as the library's classifier gives its candidates'.
+pub struct BitNetPass<'m, F> {
+    forward: BitNetForward<'m, F>,
+    fraction: u32,
+}
+
+impl<'m, F: Float> BitNetPass<'m, F> {
+    /// The pass of `model`, at its first position, its logits with
+    /// `fraction` bits after the point.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `fraction` is past 64, beyond any table's logits.
+    #[must_use]
+    pub fn new(model: &'m BitNetModel<'m>, fraction: u32) -> Self {
+        assert!(fraction <= 64, "a logit's fraction within 64 bits");
+        Self { forward: BitNetForward::new(model), fraction }
+    }
+}
+
+impl<F: Float> Pass for BitNetPass<'_, F> {
+    type Error = ForwardError;
+
+    fn reset(&mut self) {
+        self.forward.reset();
+    }
+
+    fn feed(&mut self, token: TokenId) -> Result<Fed, ForwardError> {
+        let factor = 2_f64.powi(i32::try_from(self.fraction).expect("at most 64"));
+        let scores = self.forward.step(token)?;
+        let greatest = first_greatest(scores);
+        let logits = scores
+            .iter()
+            .map(|score| {
+                let logit = (score.to_f64() * factor).round_ties_even();
+                Integer::from(logit as i64)
+            })
+            .collect();
+        Ok(Fed { greatest, logits })
+    }
 }
 
 /// What the plain integer pass generated in a window.
@@ -76,10 +193,10 @@ pub struct Generated {
     pub rolls: u64,
 }
 
-/// The plain integer pass in a window: the tokens it holds, and the rolls
-/// and steps it has taken.
-struct NativeWindow<'m> {
-    forward: IntegerForward<'m>,
+/// A plain pass in a window: the tokens it holds, and the rolls and steps
+/// it has taken.
+struct NativeWindow<P> {
+    pass: P,
     fed: Vec<TokenId>,
     width: usize,
     keep: usize,
@@ -87,47 +204,46 @@ struct NativeWindow<'m> {
     steps: u64,
 }
 
-impl NativeWindow<'_> {
-    /// The logits after `token`, fed after the last `keep` tokens again if
-    /// every position is taken.
-    fn feed(&mut self, token: TokenId) -> Result<Vec<i64>, IntegerError> {
+impl<P: Pass> NativeWindow<P> {
+    /// What the pass gives after `token`, fed after the last `keep` tokens
+    /// again if every position is taken.
+    fn feed(&mut self, token: TokenId) -> Result<Fed, P::Error> {
         if self.fed.len() == self.width {
             self.fed.drain(..self.width - self.keep);
-            self.forward.reset();
+            self.pass.reset();
             for &again in &self.fed {
-                self.forward.step(again)?;
+                self.pass.feed(again)?;
                 self.steps += 1;
             }
             self.rolls += 1;
         }
         self.fed.push(token);
         self.steps += 1;
-        Ok(self.forward.step(token)?.to_vec())
+        self.pass.feed(token)
     }
 }
 
-/// The tokens the plain integer pass generates after `prompt` in the
-/// window of `options`, picked as `drawing` says.
+/// The tokens `pass` generates after `prompt` in the window of `options`,
+/// picked as `drawing` says.
 ///
 /// # Errors
 ///
-/// Whatever a step of the integer pass fails with.
+/// Whatever a position of the pass fails with.
 ///
 /// # Panics
 ///
 /// Panics if the window keeps more tokens than it has positions, or has
 /// none, or if a table draws past the vocabulary.
-pub fn natively(
-    integer: &IntegerModel,
+pub fn natively<P: Pass>(
+    pass: P,
     prompt: &[TokenId],
     options: WindowOptions,
-    drawing: Drawing<'_>,
-) -> Result<Generated, IntegerError> {
+    drawing: Drawing<&SamplingTable>,
+) -> Result<Generated, P::Error> {
     let size = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
     let (width, keep) = (size(options.width), size(options.keep));
     assert!(0 < keep && keep < width, "a window keeps fewer tokens than it has positions");
-    let forward = IntegerForward::new(integer);
-    let mut window = NativeWindow { forward, fed: Vec::new(), width, keep, rolls: 0, steps: 0 };
+    let mut window = NativeWindow { pass, fed: Vec::new(), width, keep, rolls: 0, steps: 0 };
     let Some((&last, earlier)) = prompt.split_last() else {
         return Ok(Generated { tokens: Vec::new(), steps: 0, rolls: 0 });
     };
@@ -140,14 +256,11 @@ pub fn natively(
     };
     let (mut token, mut tokens) = (last, Vec::new());
     while (tokens.len() as u64) < options.count {
-        let logits = window.feed(token)?;
+        let fed = window.feed(token)?;
         let index = match drawing {
-            Drawing::Greatest => (0..logits.len())
-                .fold(0, |best, index| if logits[index] > logits[best] { index } else { best }),
+            Drawing::Greatest => fed.greatest,
             Drawing::Drawn { table, .. } => {
-                let logits: Vec<Integer> =
-                    logits.iter().map(|&logit| Integer::from(logit)).collect();
-                let drawn = table.value().draw(&logits, state);
+                let drawn = table.draw(&fed.logits, state);
                 state = drawn.state;
                 usize::try_from(&drawn.index).expect("a draw within the vocabulary")
             }
@@ -162,15 +275,17 @@ pub fn natively(
     Ok(Generated { tokens, steps: window.steps, rolls: window.rolls })
 }
 
-/// A staged run's journal, and the steps it took.
+/// A staged run's journal, and the steps of the model named `step` it
+/// took.
 struct Journaled {
     journal: Journal,
+    step: &'static str,
     steps: u64,
 }
 
 impl Observer for Journaled {
     fn entered<C: Component>(&mut self, application: &Application, arguments: &Passed<'_, C>) {
-        if C::NAME == Step::NAME {
+        if C::NAME == self.step {
             self.steps += 1;
         }
         self.journal.entered::<C>(application, arguments);
@@ -200,39 +315,50 @@ pub struct WindowRun {
     pub journal: Journal,
 }
 
-/// Generates after `prompt` in the window of `options`, picked as
-/// `drawing` says, as one application of the library's loop staged by
-/// `policy`, with unlimited fuel.
+/// The table a drawn loop of `G` reads, as a staged run passes it.
+pub type PassedTable<'a, G> = <<G as SampledGeneration>::Table as Argument>::Passed<'a>;
+
+/// The model's constants a loop of `G` reads, as a staged run passes them.
+pub type PassedConstants<'a, G> = <<G as WindowedGeneration>::Constants as Argument>::Passed<'a>;
+
+/// Generates after `prompt` in the window of `options` with the model of
+/// `G` whose constants are `constants`, picked as `drawing` says, as one
+/// application of the model's loop staged by `policy`, with unlimited
+/// fuel.
 ///
 /// # Errors
 ///
 /// Whatever the staged run fails with.
-pub fn staged(
+pub fn staged<'a, G: SampledGeneration>(
     library: &mut Library,
-    model: &HeldModel,
+    constants: PassedConstants<'a, G>,
     prompt: &[TokenId],
     options: WindowOptions,
-    drawing: Drawing<'_>,
+    drawing: Drawing<PassedTable<'a, G>>,
     policy: impl Policy,
 ) -> Result<WindowRun, StagedError> {
     let count = Natural::from(options.count);
     let size = (Natural::from(options.width), Natural::from(options.keep));
     let prompt = prompt.to_vec();
-    let observer = Journaled { journal: Journal::new(BitLimit::DEFAULT), steps: 0 };
+    let step = <G::Step as Component>::NAME;
+    let observer = Journaled { journal: Journal::new(BitLimit::DEFAULT), step, steps: 0 };
     let mut run = Staged::with_observer(library, policy, observer, Fuel::UNLIMITED);
     let end = options.end;
     let tokens = match drawing {
         Drawing::Greatest => {
-            run.apply::<GenerateWindow<LlamaGeneration>>((model, &count, &end, &size, &prompt))?
+            let constants = <G::Constants as HeldArgument>::again(&constants);
+            run.apply::<GenerateWindow<G>>((constants, &count, &end, &size, &prompt))?
         }
         Drawing::Drawn { table, seed } => {
             let seed = Natural::from(seed);
-            run.apply::<GenerateWindowDrawn<LlamaGeneration>>((
-                model, table, &seed, &count, &end, &size, &prompt,
+            let constants = <G::Constants as HeldArgument>::again(&constants);
+            let table = <G::Table as HeldArgument>::again(&table);
+            run.apply::<GenerateWindowDrawn<G>>((
+                constants, table, &seed, &count, &end, &size, &prompt,
             ))?
         }
     };
-    let Journaled { journal, steps } = run.into_observer();
+    let Journaled { journal, steps, .. } = run.into_observer();
     Ok(WindowRun { tokens, steps, journal })
 }
 
@@ -269,10 +395,13 @@ impl fmt::Display for WindowCheckError {
 
 impl std::error::Error for WindowCheckError {}
 
-/// The table a window's journal is rebuilt with: the model's term built
-/// from its weights, and the sampling table's, if the run drew.
+/// The table a Llama window's journal is rebuilt with: the model's term
+/// built from its weights, and the sampling table's, if the run drew.
 #[must_use]
-pub fn held_table<'a>(model: &'a HeldModel, drawing: Drawing<'a>) -> HeldTable<'a> {
+pub fn held_table<'a>(
+    model: &'a HeldModel,
+    drawing: Drawing<&'a HeldSamplingTable>,
+) -> HeldTable<'a> {
     let mut held = HeldTable::new();
     held.built(model, |weights: &Rc<ModelWeights>, store: &mut TermStore| {
         Ok::<_, std::convert::Infallible>(LlamaModel::term(weights, store).term())
@@ -283,15 +412,33 @@ pub fn held_table<'a>(model: &'a HeldModel, drawing: Drawing<'a>) -> HeldTable<'
     held
 }
 
-/// Rebuilds the last step of a window's run from its journal as a term,
-/// reduces it alone with `fuel` and checks that it reaches its recorded
-/// result: the entry and what reducing it cost.
+/// The table a `BitNet` window's journal is rebuilt with: every constant
+/// the model's step holds, the model itself as one term, and the draw's
+/// table, if the run drew.
+#[must_use]
+pub fn bitnet_held_table<'a, const P: usize, const W: usize>(
+    model: &'a Held<BitNetWeights<P, W>>,
+    drawing: Drawing<&'a HeldDrawTable>,
+) -> HeldTable<'a> {
+    let mut held = crate::bitnet::library::held_table(model.value());
+    held.constant::<ModelParts<P, W>>(model);
+    if let Drawing::Drawn { table, .. } = drawing {
+        held.built(table, |table: &DrawTable, store: &mut TermStore| {
+            table.table().term(store, DEFAULT_NODE_LIMIT).map(|term| term.term().term())
+        });
+    }
+    held
+}
+
+/// Rebuilds the last step of the model of `G` in a window's run from its
+/// journal as a term, reduces it alone with `fuel` and checks that it
+/// reaches its recorded result: the entry and what reducing it cost.
 ///
 /// # Errors
 ///
 /// [`WindowCheckError`] if the run took no step, the entry does not
 /// rebuild or reduce to its result, or the fuel runs out.
-pub fn check_last_step(
+pub fn check_last_step<G: WindowedGeneration>(
     journal: &mut Journal,
     library: &Library,
     held: &HeldTable<'_>,
@@ -300,7 +447,9 @@ pub fn check_last_step(
     let last = (0..journal.len())
         .rev()
         .map(EntryIndex::new)
-        .find(|&entry| journal.component(journal.entry(entry).component).name == Step::NAME)
+        .find(|&entry| {
+            journal.component(journal.entry(entry).component).name == <G::Step as Component>::NAME
+        })
         .ok_or(WindowCheckError::NoStep)?;
     check_entry(journal, library, held, last, fuel).map(|cost| (last, cost))
 }

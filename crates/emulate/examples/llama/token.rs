@@ -68,18 +68,18 @@ use lambda_emulate::run::journal::{
     Argument, Entry, EntryIndex, HeldTable, Journal, Sources, Unpacker,
 };
 use lambda_emulate::run::timelapse::{TimelapseOptions, run_beta_steps, write_frames};
-use lambda_emulate::run::window::{self, Drawing, WindowOptions};
+use lambda_emulate::run::window::{self, Drawing, IntegerPass, WindowOptions};
 use lambda_emulate::run::{ComponentPolicy, IntegerChoice, RunOptions, Runner};
 use lambda_emulate::{FloatForward, TokenId};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::model::llama::ModelForward;
-use lambda_library::components::model::llama::ModelWeights;
 use lambda_library::components::model::llama::components::Sample;
+use lambda_library::components::model::llama::{LlamaGeneration, ModelWeights};
 use lambda_library::components::text::pipeline::Pipeline;
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::evaluation::HeldName;
 use lambda_library::evaluation::{ComponentIdentity, Policy, Stage};
-use lambda_library::{Integer, Library, StandardLibrary};
+use lambda_library::{HeldTerm, Integer, Library, StandardLibrary};
 use lambda_reduce::Fuel;
 use lambda_reduce::{CollectionPolicy, MachineOptions};
 use lambda_syntax::blc;
@@ -527,12 +527,14 @@ fn windowed(
     };
     let started = Instant::now();
     let native =
-        window::natively(integer, prompt, options, drawing).map_err(|error| error.to_string())?;
+        window::natively(IntegerPass::new(integer), prompt, options, drawing.map(HeldTerm::value))
+            .map_err(|error| error.to_string())?;
     let native_seconds = started.elapsed().as_secs_f64();
     memory("the native pass rolled");
     let started = Instant::now();
-    let mut run = window::staged(&mut library, &model, prompt, options, drawing, rules)
-        .map_err(|error| error.to_string())?;
+    let mut run =
+        window::staged::<LlamaGeneration>(&mut library, &model, prompt, options, drawing, rules)
+            .map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
     memory("the run in the window");
     if let Some(pipeline) = pipeline {
@@ -578,9 +580,13 @@ fn windowed(
     if check_last {
         let held = window::held_table(&model, drawing);
         let started = Instant::now();
-        let (last, cost) =
-            window::check_last_step(&mut run.journal, &library, &held, Fuel::UNLIMITED)
-                .map_err(|error| error.to_string())?;
+        let (last, cost) = window::check_last_step::<LlamaGeneration>(
+            &mut run.journal,
+            &library,
+            &held,
+            Fuel::UNLIMITED,
+        )
+        .map_err(|error| error.to_string())?;
         println!(
             "the last step, entry {}, rebuilt from the journal and reduced alone as its term, \
              reaches its recorded result in {} beta-steps ({:.1} s)",
