@@ -74,12 +74,38 @@ impl Accumulator {
     /// pixels of the accumulator, in `colour`, `weight` of it: every pixel
     /// gets the area of it the rectangle covers. What lies outside is cut
     /// off. A negative weight takes away what the same weight added.
-    pub fn add_rectangle(
+    pub fn add_rectangle(&mut self, from: (f64, f64), to: (f64, f64), colour: Rgb, weight: f32) {
+        self.cover_pixels(from, to, weight, |light, cover, part| {
+            light[0] += colour.red * part;
+            light[1] += colour.green * part;
+            light[2] += colour.blue * part;
+            *cover += part;
+        });
+    }
+
+    /// Lays the rectangle from `(left, top)` to `(right, bottom)`, in
+    /// pixels of the accumulator, in `colour`, `weight` of it, over what
+    /// is there: every pixel shows it in the share of its area the
+    /// rectangle covers, and what was there in the rest.
+    pub fn over_rectangle(&mut self, from: (f64, f64), to: (f64, f64), colour: Rgb, weight: f32) {
+        self.cover_pixels(from, to, weight, |light, cover, part| {
+            let keep = 1.0 - part;
+            light[0] = light[0] * keep + colour.red * part;
+            light[1] = light[1] * keep + colour.green * part;
+            light[2] = light[2] * keep + colour.blue * part;
+            *cover = *cover * keep + part;
+        });
+    }
+
+    /// Calls `apply` on the light and cover of every pixel the rectangle
+    /// from `(left, top)` to `(right, bottom)` covers, with `weight` of
+    /// the area of it covered.
+    fn cover_pixels(
         &mut self,
         (left, top): (f64, f64),
         (right, bottom): (f64, f64),
-        colour: Rgb,
         weight: f32,
+        mut apply: impl FnMut(&mut [f32; 3], &mut f32, f32),
     ) {
         let (width, height) = (f64::from(self.width), f64::from(self.height));
         let (left, right) = (left.max(0.0), right.min(width));
@@ -105,12 +131,11 @@ impl Accumulator {
                 if part <= 0.0 {
                     continue;
                 }
-                let cover = part * row_cover;
-                let light = &mut self.light[base + column];
-                light[0] += colour.red * cover;
-                light[1] += colour.green * cover;
-                light[2] += colour.blue * cover;
-                self.cover[base + column] += cover;
+                apply(
+                    &mut self.light[base + column],
+                    &mut self.cover[base + column],
+                    part * row_cover,
+                );
             }
         }
     }

@@ -1,7 +1,9 @@
--- Church addition, 2 + 1, every beta-step a motion: held while the redex
--- lights up, then one morph in which the argument's copies fan out to the
--- occurrences of its variable, the redex's lines fade where they are, and
--- everything else glides to its new place.
+-- Church addition, 2 + 1, every beta-step a motion: one morph in which
+-- every line moves from its place before the step to its place after it,
+-- both its ends at once: the argument's copies split off it and fan out to
+-- the occurrences of its variable, each occurrence turns into the copy
+-- that takes its place, the redex's line and link shrink onto what is
+-- left, and what moves furthest passes over the rest.
 film 1920x1080 60fps
     background #0a0a1e
     plain      #f0f0f0

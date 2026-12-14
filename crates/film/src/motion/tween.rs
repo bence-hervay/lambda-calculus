@@ -3,6 +3,7 @@
 use lambda_term::TermId;
 
 use super::provenance::{Arrival, Departure, Provenance};
+use super::segments::{Pairing, Segment, node_segments, pairs};
 use super::tree::{Position, Tree};
 use crate::colour::Rgb;
 use crate::picture::PictureBox;
@@ -171,14 +172,15 @@ impl Timing {
 /// A line drawn at one moment: where, in what colour, how opaque.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Ink {
-    /// The pixels of the picture it covers.
-    pub rectangle: PictureBox,
+    /// The middle of the line, one picture pixel thick.
+    pub segment: Segment,
     /// Its colour.
     pub colour: Rgb,
     /// How opaque it is, from 0 to 1.
     pub opacity: f32,
-    /// Whether it runs down rather than across.
-    pub vertical: bool,
+    /// Whether it moves in the step, and so is drawn over every line that
+    /// stays put.
+    pub moving: bool,
 }
 
 /// The part of the step a line belongs to, for a camera that follows one.
@@ -195,32 +197,14 @@ pub enum Part {
     Argument,
 }
 
-/// How much of a line is there as the morph goes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Presence {
-    /// All of it, all the time.
-    Whole,
-    /// A line with no place after the step: it fades where it is.
-    FadesOut,
-    /// A line with no line before it: it grows and comes in as its
-    /// position moves.
-    FadesIn,
-    /// A copy of the argument but the first: it lies on the argument as
-    /// the step starts, and comes in as it parts from it.
-    SplitsOff,
-}
-
-/// The part of the morph over which a copy of the argument but the first
-/// comes in.
-const SPLITTING: f64 = 0.2;
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Moving {
-    from: PictureBox,
-    to: PictureBox,
-    presence: Presence,
+    from: Segment,
+    to: Segment,
+    pairing: Pairing,
     part: Part,
-    vertical: bool,
+    /// How far it goes in the step.
+    travel: (f64, f64),
     /// Its colour as the step starts.
     was: Rgb,
     /// Its colour in the step, which it turns to while the state is held.
@@ -235,17 +219,16 @@ struct Moving {
 /// One beta-step, or one state held still, as lines that move.
 ///
 /// The step is one morph: every line moves from where the diagram before
-/// draws it to where the diagram after draws it, all at once, stretching
-/// as it goes. With the hold after the morph, the step's parts are at full
-/// colour as it starts, their colours turn as the lines move, and in the
-/// hold the next step's parts light up while the rest fade back; with the
-/// hold first, the parts light up in it. Every line after the step
-/// comes from a line before it: the same line of the context or the body,
-/// or a line of the argument, every copy starting on the argument and
-/// fanning out to its occurrence. Lines with no place after (the redex's
-/// application and abstraction, the occurrences, an argument that is not
-/// used) fade where they are; lines with nothing before grow and come in
-/// as their position moves.
+/// draws it to where the diagram after draws it, all at once, both its
+/// ends on straight lines, so that it lengthens and shortens as it goes
+/// ([`pairs`] says what becomes what). With the hold after the morph, the
+/// step's parts are at full colour as it starts, their colours turn as the
+/// lines move, and in the hold the next step's parts light up while the
+/// rest fade back; with the hold first, the parts light up in it. The
+/// lines are drawn in the order of how far they go, those that stay put
+/// first, so that the argument and its copies, which go furthest, pass
+/// over everything else; the order is the step's, and holds while it
+/// lasts.
 #[derive(Clone, Debug)]
 pub struct Tween {
     strokes: Vec<Moving>,
@@ -283,6 +266,7 @@ impl Tween {
         let marked_before = colours.marked(before);
         let marked_after = colours.marked(after);
         let departures = provenance.departures();
+        let origins = provenance.origins();
         let was = |position: Position| {
             marked_before[position.index()].unwrap_or(arrived[position.index()])
         };
@@ -295,111 +279,51 @@ impl Tween {
         if let Some(next) = next {
             assert_eq!(next.departures().len(), after.places().len(), "the step from after");
         }
-        let upcoming = |index: usize, becomes: Rgb| {
+        let becomes = |position: Position| {
+            marked_after[position.index()]
+                .unwrap_or_else(|| colours.arrival(origins[position.index()].arrival))
+        };
+        let upcoming = |position: Position| {
+            let index = position.index();
             marked_after[index].unwrap_or_else(|| {
-                next.map_or(becomes, |next| colours.departure(next.departures()[index]))
+                next.map_or(becomes(position), |next| colours.departure(next.departures()[index]))
             })
         };
-        let mut strokes = Vec::with_capacity(after.strokes().len() + 8);
-        let mut used = vec![false; before.strokes().len()];
-        for (index, origin) in provenance.origins().iter().enumerate() {
-            let position = Position(index as u32);
-            let from_strokes = before.place(origin.position).strokes.clone();
-            let (part, presence) = match origin.arrival {
-                Arrival::Context => (Part::Context, Presence::Whole),
-                Arrival::Body => (Part::Body, Presence::Whole),
-                Arrival::Copy { copy: 0 } => (Part::Argument, Presence::Whole),
-                Arrival::Copy { .. } => (Part::Argument, Presence::SplitsOff),
-            };
-            let becomes = marked_after[index].unwrap_or_else(|| colours.arrival(origin.arrival));
-            let next = upcoming(index, becomes);
-            // How far the position moves: as its first line that has one
-            // before it moves.
-            let mut shift = None;
-            let mut growing = Vec::new();
-            for (ordinal, stroke) in after.strokes_of(position).iter().enumerate() {
-                // The line of the same role, counted alike, if there is one.
-                let alike = after.strokes_of(position)[..ordinal]
-                    .iter()
-                    .filter(|other| other.role == stroke.role)
-                    .count();
-                let found = from_strokes
-                    .clone()
-                    .filter(|&candidate| before.strokes()[candidate].role == stroke.role)
-                    .nth(alike);
-                let Some(found) = found else {
-                    growing.push(*stroke);
-                    continue;
+        let (from, to) = (node_segments(before), node_segments(after));
+        let mut strokes: Vec<Moving> = pairs((before, &from), (after, &to), provenance)
+            .into_iter()
+            .map(|pair| {
+                let part = match (pair.pairing, departures[pair.before.index()]) {
+                    (Pairing::Split, _) => Part::Argument,
+                    (_, Departure::Context) => Part::Context,
+                    (_, Departure::Body) => Part::Body,
+                    (_, Departure::Argument) => Part::Argument,
+                    (_, Departure::Redex | Departure::Occurrence { .. }) => Part::Redex,
                 };
-                used[found] = true;
-                let from = before.strokes()[found].rectangle;
-                shift.get_or_insert((
-                    stroke.rectangle.left - from.left,
-                    stroke.rectangle.top - from.top,
-                ));
-                strokes.push(Moving {
-                    from,
-                    to: stroke.rectangle,
-                    presence,
+                let (becomes, next) = match (pair.pairing, pair.after) {
+                    (Pairing::Same | Pairing::Split | Pairing::Becomes, Some(after)) => {
+                        (becomes(after), upcoming(after))
+                    }
+                    // What goes keeps the colour of what it is in the step.
+                    _ => (lit(pair.before), lit(pair.before)),
+                };
+                Moving {
+                    from: pair.from,
+                    to: pair.to,
+                    pairing: pair.pairing,
                     part,
-                    vertical: stroke.vertical(),
-                    was: was(origin.position),
-                    lit: lit(origin.position),
+                    travel: pair.from.travel(pair.to),
+                    was: was(pair.before),
+                    lit: lit(pair.before),
                     becomes,
                     next,
-                });
-            }
-            // A line with nothing before it grows out of nothing and comes in,
-            // moving with its position.
-            for stroke in growing {
-                let (across, down) = shift.unwrap_or((0.0, 0.0));
-                let mut from = stroke.rectangle;
-                (from.left, from.top) = (from.left - across, from.top - down);
-                if stroke.vertical() {
-                    from.right = from.left + (stroke.rectangle.right - stroke.rectangle.left);
-                    from.bottom = from.top;
-                } else {
-                    from.bottom = from.top + (stroke.rectangle.bottom - stroke.rectangle.top);
-                    from.right = from.left;
                 }
-                strokes.push(Moving {
-                    from,
-                    to: stroke.rectangle,
-                    presence: Presence::FadesIn,
-                    part,
-                    vertical: stroke.vertical(),
-                    was: becomes,
-                    lit: becomes,
-                    becomes,
-                    next,
-                });
-            }
-        }
-        for (index, stroke) in before.strokes().iter().enumerate() {
-            if used[index] {
-                continue;
-            }
-            let position = stroke.position;
-            let departure = departures[position.index()];
-            let part = match departure {
-                Departure::Redex | Departure::Occurrence { .. } => Part::Redex,
-                Departure::Argument => Part::Argument,
-                Departure::Body => Part::Body,
-                Departure::Context => Part::Context,
-            };
-            // It keeps the colour of what it is in the step as it goes.
-            strokes.push(Moving {
-                from: stroke.rectangle,
-                to: stroke.rectangle,
-                presence: Presence::FadesOut,
-                part,
-                vertical: stroke.vertical(),
-                was: was(position),
-                lit: lit(position),
-                becomes: lit(position),
-                next: lit(position),
-            });
-        }
+            })
+            .collect();
+        strokes.sort_by(|first, second| {
+            let ((middle, end), (other_middle, other_end)) = (first.travel, second.travel);
+            middle.total_cmp(&other_middle).then(end.total_cmp(&other_end))
+        });
         Self {
             strokes,
             bounds: before.whole().union(after.whole()),
@@ -417,18 +341,17 @@ impl Tween {
     pub fn still(tree: &Tree, arrived: &[Rgb], colours: &StepColours) -> Self {
         assert_eq!(arrived.len(), tree.places().len(), "a colour for every position");
         let marked = colours.marked(tree);
-        let strokes = tree
-            .strokes()
-            .iter()
-            .map(|stroke| {
-                let index = stroke.position.index();
+        let strokes = node_segments(tree)
+            .into_iter()
+            .enumerate()
+            .map(|(index, segment)| {
                 let colour = marked[index].unwrap_or(arrived[index]);
                 Moving {
-                    from: stroke.rectangle,
-                    to: stroke.rectangle,
-                    presence: Presence::Whole,
+                    from: segment,
+                    to: segment,
+                    pairing: Pairing::Same,
                     part: Part::Context,
-                    vertical: stroke.vertical(),
+                    travel: (0.0, 0.0),
                     was: colour,
                     lit: colour,
                     becomes: colour,
@@ -460,12 +383,12 @@ impl Tween {
         self.strokes
             .iter()
             .filter(|stroke| parts.contains(&stroke.part))
-            .map(|stroke| stroke.from.union(stroke.to))
+            .map(|stroke| stroke.from.bounds().union(stroke.to.bounds()))
             .reduce(PictureBox::union)
     }
 
     /// The lines drawn `within` the step, from 0 to 1, as `timing` times
-    /// it, appended to `inks`.
+    /// it, appended to `inks` in the order they are drawn in.
     pub fn inks(&self, within: f64, timing: &Timing, inks: &mut Vec<Ink>) {
         let progress = timing.progress(within);
         // Held before the morph, the step's parts light up and then turn
@@ -475,17 +398,23 @@ impl Tween {
         let lighting = timing.lighting(within);
         let (leads, settling) = (timing.leads(), timing.settling(within));
         for stroke in &self.strokes {
-            let opacity = match stroke.presence {
-                Presence::Whole => 1.0,
-                Presence::FadesOut => 1.0 - progress,
-                Presence::FadesIn => progress,
-                Presence::SplitsOff => (progress / SPLITTING).min(1.0),
+            // A copy lies on the argument as the step starts, and an
+            // occurrence on the copy that takes its place as it ends: each
+            // is drawn once, as the line it lies on.
+            let hidden = match stroke.pairing {
+                Pairing::Split => progress <= 0.0,
+                Pairing::Becomes | Pairing::Collapses => progress >= 1.0,
+                Pairing::Same | Pairing::FadesOut => false,
             };
-            if opacity <= 0.0 {
+            let opacity = match stroke.pairing {
+                Pairing::FadesOut => 1.0 - progress,
+                _ => 1.0,
+            };
+            if hidden || opacity <= 0.0 {
                 continue;
             }
             inks.push(Ink {
-                rectangle: mixed(stroke.from, stroke.to, progress),
+                segment: stroke.from.mixed(stroke.to, progress),
                 colour: if !leads {
                     stroke
                         .was
@@ -497,7 +426,7 @@ impl Tween {
                     stroke.lit.blended(stroke.becomes, progress as f32)
                 },
                 opacity: opacity as f32,
-                vertical: stroke.vertical,
+                moving: stroke.from != stroke.to,
             });
         }
     }
