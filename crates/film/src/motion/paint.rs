@@ -41,6 +41,10 @@ fn overlap(first: PictureBox, second: PictureBox) -> Option<PictureBox> {
     (common.left < common.right && common.top < common.bottom).then_some(common)
 }
 
+/// How many pixels of the frame an emphasised line is at least thick
+/// across the way it runs.
+pub const EMPHASISED_THICKNESS: f64 = 2.0;
+
 /// Draws every ink into `accumulator`.
 ///
 /// The inks that stay put are added first, so that each pixel gathers the
@@ -53,8 +57,9 @@ fn overlap(first: PictureBox, second: PictureBox) -> Option<PictureBox> {
 /// cover, taken at most whole, hides. The inks that move are then laid
 /// over them, one after another in the order given, each covering what
 /// is under it, and last the emphasised inks, in the order given, each
-/// at least a pixel of the frame thick across the way it runs, about its
-/// middle, so that it shows whole however far out the view is. What lies
+/// at least [`EMPHASISED_THICKNESS`] pixels of the frame thick across the
+/// way it runs, about its middle, so that it shows however far out the
+/// view is. What lies
 /// outside the accumulator is passed over.
 pub fn paint(inks: &[Ink], mapping: Mapping, accumulator: &mut Accumulator) {
     let (width, height) = (f64::from(accumulator.width()), f64::from(accumulator.height()));
@@ -103,7 +108,7 @@ pub fn paint(inks: &[Ink], mapping: Mapping, accumulator: &mut Accumulator) {
         if in_view(rectangle) {
             let ((mut left, mut top), (mut right, mut bottom)) = mapping.corners(rectangle);
             let widen = |from: &mut f64, to: &mut f64| {
-                let missing = 1.0 - (*to - *from);
+                let missing = EMPHASISED_THICKNESS - (*to - *from);
                 if missing > 0.0 {
                     *from -= missing / 2.0;
                     *to += missing / 2.0;

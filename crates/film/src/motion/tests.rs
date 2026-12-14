@@ -784,13 +784,13 @@ fn a_line_laid_over_another_hides_it_where_they_cross() {
 }
 
 #[test]
-fn an_emphasised_line_is_laid_over_the_rest_at_least_a_frame_pixel_thick() {
+fn an_emphasised_line_is_laid_over_the_rest_at_least_two_frame_pixels_thick() {
     // Ten picture pixels to a frame pixel: a line one picture pixel wide
-    // covers a tenth of the pixel it is in.
+    // covers a tenth of a pixel, halves of two here.
     let mapping = Mapping { left: 0.0, top: 0.0, across: 0.1, down: 0.1 };
     let (red, blue) = (Rgb::grey(1.0), Rgb::grey(0.0));
     let down = |emphasised| Ink {
-        segment: Segment::Down { column: 5.0, top: 0.0, bottom: 50.0 },
+        segment: Segment::Down { column: 10.0, top: 0.0, bottom: 50.0 },
         colour: red,
         opacity: 1.0,
         moving: false,
@@ -803,18 +803,20 @@ fn an_emphasised_line_is_laid_over_the_rest_at_least_a_frame_pixel_thick() {
         moving: true,
         emphasised: false,
     };
-    for (emphasised, cover) in [(false, 0.1), (true, 1.0)] {
+    for (emphasised, cover) in [(false, 0.05), (true, 1.0)] {
         let mut accumulator = Accumulator::new(5, 5);
         paint(&[down(emphasised)], mapping, &mut accumulator);
-        let (_, covered) = accumulator.pixel(0, 1);
-        assert!((f64::from(covered) - cover).abs() < 1e-6, "{covered} for {emphasised}");
-        assert_eq!(accumulator.pixel(1, 1).1, 0.0);
+        for column in [0, 1] {
+            let (_, covered) = accumulator.pixel(column, 1);
+            assert!((f64::from(covered) - cover).abs() < 1e-6, "{covered} for {emphasised}");
+        }
+        assert_eq!(accumulator.pixel(2, 1).1, 0.0);
     }
     // Given first, it is still laid over a line that moves.
     let mut accumulator = Accumulator::new(5, 5);
     paint(&[down(true), across], mapping, &mut accumulator);
-    let (light, _) = accumulator.pixel(0, 2);
-    let (under, _) = accumulator.pixel(1, 2);
+    let (light, _) = accumulator.pixel(1, 2);
+    let (under, _) = accumulator.pixel(3, 2);
     assert!(light[0] > under[0] + 0.5, "the emphasised line on top: {light:?} over {under:?}");
 }
 

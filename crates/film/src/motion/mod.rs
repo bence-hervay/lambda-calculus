@@ -34,7 +34,7 @@ mod tween;
 #[cfg(test)]
 mod tests;
 
-pub use self::paint::{Mapping, paint};
+pub use self::paint::{EMPHASISED_THICKNESS, Mapping, paint};
 pub use self::provenance::{Arrival, Departure, Origin, Provenance, ProvenanceError};
 pub use self::segments::{Pair, Pairing, Segment, node_segments, pairs};
 pub use self::tree::{Place, Position, Shape, Stroke, Tree, TreeError, TreeLimit};

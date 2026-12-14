@@ -34,8 +34,8 @@ pub struct StepColours {
     /// one for what it does in the step: then a copy of the argument is
     /// in the argument's colours wherever it goes.
     pub carried: Option<Vec<Rgb>>,
-    /// Colours whose lines are drawn over all the others and at least a
-    /// pixel of the frame thick, so that a part a few lines wide stays in
+    /// Colours whose lines are drawn over all the others and at least two
+    /// pixels of the frame thick, so that a part a few lines wide stays in
     /// sight however far out the camera is: the arguments of a card's
     /// example, carried through a term far larger than they are.
     pub emphasised: Vec<Rgb>,
@@ -191,8 +191,9 @@ pub struct Ink {
     /// Whether it moves in the step, and so is laid over every line that
     /// stays put.
     pub moving: bool,
-    /// Whether it is laid over every other line, at least a pixel of the
-    /// frame thick.
+    /// Whether it is laid over every other line, at least
+    /// [`EMPHASISED_THICKNESS`](super::EMPHASISED_THICKNESS) pixels
+    /// of the frame thick.
     pub emphasised: bool,
 }
 
