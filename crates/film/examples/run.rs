@@ -1,6 +1,6 @@
 //! A run a storyboard names, made and measured: what it wrote, the
 //! applications it made by component, and what reading back its term
-//! costs at the beta-steps given.
+//! costs at the beta-steps given, and where its regions are drawn then.
 //!
 //! ```sh
 //! cargo run --release -p lambda-film --example run -- STORYBOARD RUN [STEPS,STEPS,…]
@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
 
+use lambda_diagram::{Layouter, Style};
 use lambda_film::source::{RecordedRun, RunTerm, RunTermOptions};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -48,6 +49,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => Vec::new(),
     };
     let mut term = RunTerm::new(Rc::clone(&run), RunTermOptions::DEFAULT)?;
+    let mut layouter = Layouter::new(Style::Standard);
+    for &beta_steps in &steps {
+        term.reach(beta_steps)?;
+        where_the_regions_are(&mut term, &mut layouter, beta_steps)?;
+    }
     for beta_steps in steps {
         let started = Instant::now();
         term.reach(beta_steps)?;
@@ -59,4 +65,72 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     Ok(())
+}
+
+/// Where the run's term at `beta_steps` draws each of its regions: how
+/// many parts of it are found, the columns they span and how many they
+/// take, of the picture's.
+fn where_the_regions_are(
+    term: &mut RunTerm,
+    layouter: &mut Layouter,
+    beta_steps: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let regions = term.regions()?;
+    let whole = term.current();
+    let size = layouter.picture_size(term.store(), whole);
+    println!("at {beta_steps}: the picture {} by {}", size.width, size.height);
+    let parts: Vec<_> = regions.iter().map(|&(_, part)| part).collect();
+    let found = layouter.locate(term.store(), whole, &parts);
+    let mut spans: BTreeMap<String, Span> = BTreeMap::new();
+    // The parts wider than a hundredth of the picture, where they are.
+    for (&(region, _), placement) in regions.iter().zip(&found) {
+        if let Some(placed) = placement
+            && placed.size.width * 100 > size.width
+        {
+            println!(
+                "  {region}: columns {}..{}, rows {}..{}",
+                placed.left,
+                placed.left + placed.size.width,
+                placed.top,
+                placed.top + placed.size.height
+            );
+        }
+    }
+    for (&(region, _), placement) in regions.iter().zip(found) {
+        let span = spans.entry(region.name().to_owned()).or_default();
+        span.parts += 1;
+        if let Some(placed) = placement {
+            span.found += 1;
+            span.left = span.left.min(placed.left);
+            span.right = span.right.max(placed.left + placed.size.width);
+            span.columns += placed.size.width;
+            span.top = span.top.min(placed.top);
+            span.bottom = span.bottom.max(placed.top + placed.size.height);
+        }
+    }
+    println!("region\tfound\tof\tcolumns\trows\twidth");
+    for (name, span) in spans {
+        println!(
+            "{name}\t{}\t{}\t{}..{}\t{}..{}\t{}",
+            span.found, span.parts, span.left, span.right, span.top, span.bottom, span.columns
+        );
+    }
+    Ok(())
+}
+
+/// The parts of a region and where they are drawn.
+struct Span {
+    parts: u32,
+    found: u32,
+    left: u64,
+    right: u64,
+    top: u64,
+    bottom: u64,
+    columns: u64,
+}
+
+impl Default for Span {
+    fn default() -> Self {
+        Self { parts: 0, found: 0, left: u64::MAX, right: 0, top: u64::MAX, bottom: 0, columns: 0 }
+    }
 }

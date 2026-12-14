@@ -203,6 +203,11 @@ pub struct Layer {
     pub beats: Vec<Beat>,
     /// The colour of what no mark colours.
     pub tint: Option<Rgb>,
+    /// The colours of the regions of a run's term, each where the run's
+    /// term draws it.
+    pub regions: Vec<(RunRegion, Rgb)>,
+    /// How the share of a pixel the lines cover becomes its light.
+    pub tone: Tone,
     /// How one state of the reduction turns into the next when the steps
     /// come too fast to watch, or when the style says so.
     pub fade: Fade,
@@ -353,6 +358,80 @@ pub enum StepStyle {
     Move(Motion),
 }
 
+/// A region of a run's term, found in it by its structure: a part of the
+/// model it binds, or an application of one kind of component.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum RunRegion {
+    /// The model's embedding of the tokens.
+    Embedding,
+    /// The matrices of each layer's attention: queries, keys, values and
+    /// output.
+    Attention,
+    /// The matrices of each layer's feed-forward network.
+    Mlp,
+    /// The model's classifier.
+    Classifier,
+    /// The model's tables: of powers, of gates, of angles, and its sizes.
+    Tables,
+    /// An application of the model's step, its cache with it.
+    Step,
+    /// An application that samples a token from the logits.
+    Sampling,
+    /// An application of the loop that moves the window of tokens.
+    Loop,
+    /// An application that encodes text or decodes a token.
+    Tokens,
+    /// An application that writes text on the page.
+    Page,
+}
+
+named_option! {
+    RunRegion: "region of a run" {
+        Embedding => "embedding",
+        Attention => "attention",
+        Mlp => "mlp",
+        Classifier => "classifier",
+        Tables => "tables",
+        Step => "step",
+        Sampling => "sampling",
+        Loop => "loop",
+        Tokens => "tokens",
+        Page => "page",
+    }
+}
+
+/// How the share of a pixel the lines cover becomes its light: raised to
+/// a power, so that a power below one shows texture where lines are dense
+/// and sparse alike. A pixel covered whole, or not at all, stays so.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tone {
+    gamma: f32,
+}
+
+impl Tone {
+    /// Light in proportion to the share covered: averaging exactly.
+    pub const LINEAR: Self = Self { gamma: 1.0 };
+
+    /// The tone that raises the share to `gamma`, or `None` unless it is
+    /// above 0 and at most 4.
+    #[must_use]
+    pub fn gamma(gamma: f32) -> Option<Self> {
+        (gamma > 0.0 && gamma <= 4.0).then_some(Self { gamma })
+    }
+
+    /// The power.
+    #[must_use]
+    pub const fn get(self) -> f32 {
+        self.gamma
+    }
+
+    /// The light of a pixel `cover` of which the lines cover.
+    #[must_use]
+    pub fn light(self, cover: f32) -> f32 {
+        if self.gamma == 1.0 { cover } else { cover.clamp(0.0, 1.0).powf(self.gamma) }
+    }
+}
+
 /// A step shown as a motion: one morph, and a moment held still.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Motion {
@@ -467,6 +546,9 @@ pub enum CameraTarget {
     Whole,
     /// The first occurrence of a mark.
     Mark(String),
+    /// The regions of a run's term that the layer colours: those named,
+    /// or all of them if none is.
+    Regions(Vec<RunRegion>),
 }
 
 /// How a target fills a layer.
@@ -484,13 +566,16 @@ pub enum Fit {
 pub enum Place {
     /// The whole frame.
     Full,
-    /// A rectangle in a corner, of the proportions of the frame, the given
-    /// part of its width.
+    /// A rectangle in a corner, the given part of the frame's width, and
+    /// of its height if that is given, of the frame's proportions if not.
     Inset {
         /// The corner.
         corner: Corner,
         /// The part of the width of the frame, above 0 and at most 1.
         fraction: f64,
+        /// The part of the height of the frame, above 0 and at most 1, if
+        /// it is given.
+        height: Option<f64>,
     },
     /// A cell of a grid that fills the frame, counted from 0 at the top
     /// left.
@@ -548,8 +633,11 @@ pub struct Caption {
     pub to: Seconds,
     /// The text.
     pub text: String,
-    /// Where.
+    /// Where, across the layer.
     pub position: CaptionPosition,
+    /// The region of a run's term it is written on instead, over the
+    /// widest piece of it in view; if none is in view, it is not written.
+    pub on: Option<RunRegion>,
 }
 
 /// Where a caption is written.

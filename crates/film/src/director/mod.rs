@@ -296,9 +296,20 @@ impl Director {
     fn write_counter(&mut self) {
         let film = self.storyboard.film;
         let Some(corner) = film.counter else { return };
-        // A run's page shows the beta-steps its term counts.
-        let counted = |slot: &&Slot| !matches!(slot.reduction, Reduction::Page(_));
-        let total: u64 = self.slots.iter().filter(counted).map(|slot| slot.shown).sum();
+        // A run's page shows the beta-steps its term counts, and the
+        // layers that show one run's term count its beta-steps once.
+        let shown: Vec<(Option<usize>, u64)> = self
+            .slots
+            .iter()
+            .filter_map(|slot| match &slot.reduction {
+                Reduction::Page(_) => None,
+                Reduction::Run(term) => {
+                    Some((Some(std::ptr::from_ref(term.run()).addr()), slot.shown))
+                }
+                Reduction::Stepped(_) | Reduction::Machine(_) => Some((None, slot.shown)),
+            })
+            .collect();
+        let total = total_shown(&shown);
         let text = format!("β {}", grouped(total));
         let scale = film.text_scale;
         let width = self.text.width(&text, scale);
@@ -341,6 +352,24 @@ pub fn grouped(number: u64) -> String {
 
 /// How much of something that fades in from `enter` over `fade`, and out
 /// from `leave` over `fade`, is there at `now`.
+/// The beta-steps shown in all, of reductions each shown so far as far as
+/// given: those of one run, by the run, counted once, as far as the
+/// furthest shows it.
+fn total_shown(shown: &[(Option<usize>, u64)]) -> u64 {
+    let mut runs: Vec<(usize, u64)> = Vec::new();
+    let mut total = 0u64;
+    for &(run, steps) in shown {
+        match run {
+            None => total = total.saturating_add(steps),
+            Some(run) => match runs.iter_mut().find(|(known, _)| *known == run) {
+                Some((_, furthest)) => *furthest = (*furthest).max(steps),
+                None => runs.push((run, steps)),
+            },
+        }
+    }
+    runs.iter().fold(total, |total, &(_, steps)| total.saturating_add(steps))
+}
+
 fn presence(now: Seconds, enter: Seconds, leave: Option<Seconds>, fade: Seconds) -> f32 {
     let ramp = |from: Seconds| {
         if now < from {
@@ -365,6 +394,13 @@ mod tests {
         assert_eq!(grouped(999), "999");
         assert_eq!(grouped(1000), "1,000");
         assert_eq!(grouped(50_628_811), "50,628,811");
+    }
+
+    #[test]
+    fn the_layers_of_one_run_count_its_beta_steps_once() {
+        let shown = [(None, 5), (Some(1), 100), (Some(1), 80), (None, 7), (Some(2), 3)];
+        assert_eq!(total_shown(&shown), 5 + 100 + 7 + 3);
+        assert_eq!(total_shown(&[]), 0);
     }
 
     #[test]

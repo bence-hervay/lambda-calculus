@@ -2,6 +2,7 @@ use lambda_reduce::Strategy;
 use lambda_syntax::Location;
 
 use super::*;
+use crate::colour::Rgb;
 use crate::time::Easing;
 
 const GOOD: &str = "\
@@ -76,7 +77,7 @@ fn a_storyboard_reads_into_its_parts() {
     let rest = &storyboard.layers[1];
     assert_eq!(rest.source, SourceSpec::Same(LayerIndex(0)));
     assert_eq!(rest.steps, StepsSpec::Fill { easing: Easing::EaseIn, over: None });
-    assert_eq!(rest.place, Place::Inset { corner: Corner::TopRight, fraction: 0.3 });
+    assert_eq!(rest.place, Place::Inset { corner: Corner::TopRight, fraction: 0.3, height: None });
     assert_eq!(rest.appearance.fade.get(), 0.25);
     // A layer that says no style moves its steps.
     assert_eq!(rest.style, StepStyle::Move(Motion::DEFAULT));
@@ -483,6 +484,72 @@ fn a_malformed_run_is_refused_where_it_goes_wrong() {
         failure(&format!("{FILM}{run}{engine}")).0,
         StoryboardErrorKind::Unexpected(_)
     ));
+}
+
+#[test]
+fn a_run_s_term_takes_colours_for_its_regions_and_a_tone() {
+    let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
+    let layer = "shot a 1s\nlayer a/b\n    source run stories\n";
+    let board = read(&format!(
+        "{FILM}{run}{layer}    region attention hue 230\n    region page #ff00ff\n    tone gamma 0.5\n    place inset bottom-left 30% by 9%\n"
+    ))
+    .unwrap();
+    let layer_read = &board.layers[0];
+    let hue = |degrees| Rgb::of_hue(crate::colour::Hue::new(degrees).unwrap());
+    assert_eq!(
+        layer_read.regions,
+        vec![(RunRegion::Attention, hue(230.0)), (RunRegion::Page, Rgb::from_srgb8(255, 0, 255))]
+    );
+    assert_eq!(layer_read.tone, Tone::gamma(0.5).unwrap());
+    assert_eq!(
+        layer_read.place,
+        Place::Inset { corner: Corner::BottomLeft, fraction: 0.3, height: Some(0.09) }
+    );
+    assert_eq!(read(&format!("{FILM}{run}{layer}")).unwrap().layers[0].tone, Tone::LINEAR);
+    // Malformed: an unknown region, one given twice, regions of what is not
+    // a run's term, tones out of range or repeated.
+    let with = |line: &str| failure(&format!("{FILM}{run}{layer}    {line}\n")).0;
+    assert!(matches!(with("region heads hue 30"), StoryboardErrorKind::UnknownName(_)));
+    assert!(matches!(
+        with("region mlp hue 30\n    region mlp hue 40"),
+        StoryboardErrorKind::Duplicate { what: "region", .. }
+    ));
+    assert!(matches!(
+        failure(&format!(
+            "{FILM}shot a 1s\nlayer a/b\n    source term \"x\"\n    region mlp hue 30\n"
+        ))
+        .0,
+        StoryboardErrorKind::Unexpected(_)
+    ));
+    assert!(matches!(with("tone gamma 0"), StoryboardErrorKind::Expected { .. }));
+    assert!(matches!(with("tone gamma 5"), StoryboardErrorKind::Expected { .. }));
+    assert!(matches!(with("tone loud"), StoryboardErrorKind::UnknownDirective { .. }));
+    assert_eq!(with("tone linear\n    tone linear"), StoryboardErrorKind::Repeated("tone"));
+    assert!(matches!(
+        with("place inset top-left 30% by 0%"),
+        StoryboardErrorKind::OutOfRange { what: "the height of an inset", .. }
+    ));
+    let camera =
+        read(&format!("{FILM}{run}{layer}    camera at 0s fit regions squeeze 100x\n")).unwrap();
+    assert_eq!(camera.layers[0].cameras[0].target, CameraTarget::Regions(Vec::new()));
+    let caption =
+        read(&format!("{FILM}{run}{layer}    caption 0s..1s \"attention\" on attention\n"))
+            .unwrap();
+    assert_eq!(caption.layers[0].captions[0].on, Some(RunRegion::Attention));
+    let across = read(&format!("{FILM}{run}{layer}    caption 0s..1s \"a\" bottom\n")).unwrap();
+    assert_eq!(across.layers[0].captions[0].on, None);
+    assert_eq!(across.layers[0].captions[0].position, CaptionPosition::Bottom);
+    assert!(read(&format!("{FILM}{run}{layer}    caption 0s..1s \"a\" on heads\n")).is_err());
+    assert!(read(&format!("{FILM}{run}{layer}    caption 0s..1s \"a\" on\n")).is_err());
+    let camera =
+        read(&format!("{FILM}{run}{layer}    camera at 0s fit regions mlp,embedding keep\n"))
+            .unwrap();
+    assert_eq!(
+        camera.layers[0].cameras[0].target,
+        CameraTarget::Regions(vec![RunRegion::Mlp, RunRegion::Embedding])
+    );
+    assert_eq!(Tone::gamma(0.5).unwrap().light(0.25), 0.5);
+    assert_eq!(Tone::LINEAR.light(0.25), 0.25);
 }
 
 #[test]

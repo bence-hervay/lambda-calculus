@@ -45,16 +45,18 @@
 //! | `source`  | `term "TEXT"`, named text in which the standard library's names stand for its components · `exhibit NAME`, a component on trivial arguments (see [`exhibit`](crate::source::exhibit)) · `same SHOT/LAYER`, the reduction an earlier layer shows, gone on with · `run NAME`, the term of a run at its beta-steps · `page NAME`, the page the run shows then |
 //! | `engine`  | `stepper [normal-order\|applicative-order]`, the default for a term · `machine [copy-limit COUNT]`, the default for an exhibit: closed values up to so many nodes written where they are used |
 //! | `tint`    | `HUE` or `#rrggbb`: the colour of what no mark colours |
+//! | `region`  | `NAME hue HUE` or `NAME #rrggbb`, NAME one of embedding, attention, mlp, classifier, tables, step, sampling, loop, tokens, page: the colour of that region of a run's term, found by its structure |
+//! | `tone`    | `linear` or `gamma POWER`: the light of a pixel as the share the lines cover raised to POWER (above 0, at most 4), so that dense and sparse parts both show texture; linear by default |
 //! | `steps`   | `each TIME` · `per-frame COUNT` · `ramp FROM TO [EASING]` · `fill [EASING] [over TIME]` · `hold`, counted from when the layer appears |
 //! | `beat`    | `TIME at COUNT\|all\|start COMPONENT [N]\|end COMPONENT [N] [EASING]`, repeated, in order: where the reduction is at that time, a run's applications named by component and counted from 1; a layer paced by beats has no `steps` |
 //! | `fade`    | `TIME [EASING]`: how long two states are mixed at the end of the first |
 //! | `style`   | `move [hold TIME [before\|after]] [tint mix\|keep] [EASING]`, one morph from each diagram to the next and a hold, after it by default; the copies of the argument land in a mix of its colour and the variable's, or keep its colour; smooth by default · `fade`: how a step slow enough to watch is shown; `move` is the default |
 //! | `mark`    | `NAME redex\|argument\|contractum\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given |
-//! | `camera`  | `at TIME fit whole\|mark NAME [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]` |
+//! | `camera`  | `at TIME fit whole\|mark NAME\|regions [NAME,NAME…] [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]` |
 //! | `follow`  | `TIME`: how quickly the camera follows a target that moves |
-//! | `place`   | `full` · `inset CORNER PART` · `cell C,R of CxR`, counted from 1 |
+//! | `place`   | `full` · `inset CORNER PART [by PART]`, of the frame's width and, if given, its height · `cell C,R of CxR`, counted from 1 |
 //! | `appear`  | `at TIME [fade TIME]` · `leave at TIME` |
-//! | `caption` | `FROM..TO "TEXT" [top\|bottom]` |
+//! | `caption` | `FROM..TO "TEXT" [top\|bottom\|on REGION]`, across the layer or on the widest piece of a region of a run's term in view |
 //!
 //! [`read`] turns the text into a [`Storyboard`], every name resolved and
 //! every value checked, or fails with a [`StoryboardError`] whose
@@ -72,7 +74,7 @@ pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
     Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, CopyTint,
     Corner, Engine, Fade, Film, Fit, FrameSize, Held, Layer, LayerIndex, MarkRule, MarkSpec,
-    Motion, PageCells, Palette, Place, RunDrawing, RunIndex, RunSpec, RunView, RunWindow, Shot,
-    ShotIndex, SourceSpec, StepStyle, StepsSpec, Storyboard,
+    Motion, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec, RunView,
+    RunWindow, Shot, ShotIndex, SourceSpec, StepStyle, StepsSpec, Storyboard, Tone,
 };
 pub use self::read::read;

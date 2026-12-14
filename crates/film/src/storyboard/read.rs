@@ -10,8 +10,8 @@ use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
     Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, CopyTint,
     Corner, Engine, Fade, Film, Fit, Layer, LayerIndex, MarkRule, MarkSpec, Motion, PageCells,
-    Palette, Place, RunDrawing, RunIndex, RunSpec, RunView, RunWindow, Shot, ShotIndex, SourceSpec,
-    StepStyle, StepsSpec, Storyboard,
+    Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Shot, ShotIndex,
+    SourceSpec, StepStyle, StepsSpec, Storyboard, Tone,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -239,6 +239,8 @@ struct LayerParts {
     beats: Vec<Beat>,
     fade: Fade,
     tint: Option<Rgb>,
+    regions: Vec<(RunRegion, Rgb)>,
+    tone: Option<(Tone, Span)>,
     style: Option<StepStyle>,
     marks: Vec<MarkSpec>,
     cameras: Vec<CameraKey>,
@@ -299,6 +301,8 @@ fn read_layer(
         beats: Vec::new(),
         fade: Fade { length: Seconds::ZERO, easing: Easing::EaseInOut },
         tint: None,
+        regions: Vec::new(),
+        tone: None,
         style: None,
         marks: Vec::new(),
         cameras: Vec::new(),
@@ -440,6 +444,58 @@ fn read_layer(
                     Rgb::of_hue(hue(word, &storyboard.palette)?)
                 });
             }
+            "region" => {
+                let word = arguments.word("a region of a run")?;
+                let region = named::<RunRegion>(word)?;
+                if parts.regions.iter().any(|(other, _)| *other == region) {
+                    return Err(error(
+                        StoryboardErrorKind::Duplicate {
+                            what: "region",
+                            name: region.name().to_owned(),
+                        },
+                        word.span,
+                    ));
+                }
+                let colour_word = arguments.word("a colour, or hue and a hue")?;
+                let colour_of = if colour_word.text == "hue" {
+                    Rgb::of_hue(hue(arguments.word("a hue")?, &storyboard.palette)?)
+                } else {
+                    colour(colour_word)?
+                };
+                parts.regions.push((region, colour_of));
+            }
+            "tone" => {
+                if parts.tone.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("tone"), directive.span));
+                }
+                let kind = arguments.word("linear or gamma")?;
+                let tone = match bare(kind, "linear or gamma")? {
+                    "linear" => Tone::LINEAR,
+                    "gamma" => {
+                        let word = arguments.word("a power")?;
+                        let power: f32 = word.text.parse().map_err(|_| {
+                            error(
+                                StoryboardErrorKind::Expected {
+                                    expected: "a power above 0, at most 4",
+                                    found: word.text.to_string(),
+                                },
+                                word.span,
+                            )
+                        })?;
+                        Tone::gamma(power).ok_or_else(|| {
+                            error(
+                                StoryboardErrorKind::Expected {
+                                    expected: "a power above 0, at most 4",
+                                    found: word.text.to_string(),
+                                },
+                                word.span,
+                            )
+                        })?
+                    }
+                    _ => return Err(unknown_directive("tone", kind)),
+                };
+                parts.tone = Some((tone, directive.span));
+            }
             "style" => {
                 if parts.style.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("style"), directive.span));
@@ -483,6 +539,7 @@ fn read_layer(
                     at: key.at,
                     target: match key.target {
                         TargetWords::Whole => CameraTarget::Whole,
+                        TargetWords::Regions(regions) => CameraTarget::Regions(regions),
                         TargetWords::Mark((mark_name, _)) => CameraTarget::Mark(mark_name),
                     },
                     fit: key.fit,
@@ -498,19 +555,33 @@ fn read_layer(
                     "full" => Place::Full,
                     "inset" => {
                         let corner = named::<Corner>(arguments.word("a corner")?)?;
-                        let word = arguments.word("the part of the width")?;
-                        let fraction = percent(word)?;
-                        if fraction <= 0.0 {
-                            return Err(error(
-                                StoryboardErrorKind::OutOfRange {
-                                    what: "the width of an inset",
-                                    range: "more than 0%",
-                                    found: word.text.to_string(),
-                                },
-                                word.span,
-                            ));
-                        }
-                        Place::Inset { corner, fraction }
+                        let part = |word: &Word<'_>, what: &'static str| {
+                            let fraction = percent(word)?;
+                            if fraction <= 0.0 {
+                                return Err(error(
+                                    StoryboardErrorKind::OutOfRange {
+                                        what,
+                                        range: "more than 0%",
+                                        found: word.text.to_string(),
+                                    },
+                                    word.span,
+                                ));
+                            }
+                            Ok(fraction)
+                        };
+                        let fraction = part(
+                            arguments.word("the part of the width")?,
+                            "the width of an inset",
+                        )?;
+                        let height = if arguments.keyword("by") {
+                            Some(part(
+                                arguments.word("the part of the height")?,
+                                "the height of an inset",
+                            )?)
+                        } else {
+                            None
+                        };
+                        Place::Inset { corner, fraction, height }
                     }
                     "cell" => read_cell(&mut arguments)?,
                     _ => return Err(unknown_directive("place", kind)),
@@ -538,9 +609,19 @@ fn read_layer(
                 let (from, to) = time_range(word)?;
                 within(word, to)?;
                 let text = quoted(arguments.word("the text")?, "the text, quoted")?;
-                let position =
-                    arguments.optional_name::<CaptionPosition>().unwrap_or(CaptionPosition::Top);
-                parts.captions.push(Caption { from, to, text: text.to_owned(), position });
+                let on = if arguments.peek().is_some_and(|word| word.text == "on") {
+                    arguments.word("on")?;
+                    Some(named::<RunRegion>(arguments.word("the region it is written on")?)?)
+                } else {
+                    None
+                };
+                let position = match on {
+                    Some(_) => CaptionPosition::Top,
+                    None => {
+                        arguments.optional_name::<CaptionPosition>().unwrap_or(CaptionPosition::Top)
+                    }
+                };
+                parts.captions.push(Caption { from, to, text: text.to_owned(), position, on });
             }
             _ => return Err(unknown_directive("layer", directive)),
         }
@@ -579,6 +660,16 @@ fn read_layer(
         }
         (source, None) => source,
     };
+    if let (Some(&(region, _)), false) =
+        (parts.regions.first(), matches!(source, SourceSpec::Run { view: RunView::Term, .. }))
+    {
+        return Err(error(
+            StoryboardErrorKind::Unexpected(format!(
+                "region {region}: regions are found in a run's term"
+            )),
+            entry.head().span(),
+        ));
+    }
     if parts.cameras.is_empty() {
         parts.cameras.push(CameraKey {
             at: Seconds::ZERO,
@@ -596,6 +687,8 @@ fn read_layer(
         steps: parts.steps.map_or(StepsSpec::Hold, |(steps, _)| steps),
         beats: parts.beats,
         tint: parts.tint,
+        regions: parts.regions,
+        tone: parts.tone.map_or(Tone::LINEAR, |(tone, _)| tone),
         fade: parts.fade,
         style: parts.style.unwrap_or(StepStyle::Move(Motion::DEFAULT)),
         marks: parts.marks,
@@ -943,6 +1036,7 @@ struct CameraWords {
 /// A target with the span of its mark's name.
 enum TargetWords {
     Whole,
+    Regions(Vec<RunRegion>),
     Mark((String, Span)),
 }
 
@@ -966,9 +1060,23 @@ fn read_camera(
             word.span,
         ));
     }
-    let kind = arguments.word("whole or mark")?;
-    let target = match bare(kind, "whole or mark")? {
+    let kind = arguments.word("whole, mark or regions")?;
+    let target = match bare(kind, "whole, mark or regions")? {
         "whole" => TargetWords::Whole,
+        "regions" => {
+            // The regions named, joined by commas, if the next word names
+            // them.
+            let named = arguments.peek().and_then(|word| {
+                word.text
+                    .split(',')
+                    .map(|name| name.parse::<RunRegion>().ok())
+                    .collect::<Option<Vec<_>>>()
+            });
+            if named.is_some() {
+                arguments.word("the regions")?;
+            }
+            TargetWords::Regions(named.unwrap_or_default())
+        }
         "mark" => {
             let word = arguments.word("the mark")?;
             TargetWords::Mark((name(word, "the name of a mark")?.to_owned(), word.span))

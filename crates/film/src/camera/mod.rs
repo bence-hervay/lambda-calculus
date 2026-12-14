@@ -122,14 +122,21 @@ pub fn between(from: View, to: View, amount: f64) -> View {
 /// The view `current` becomes after `elapsed` seconds of following
 /// `target` with the time constant `constant`: what is left of the way, in
 /// the centre and in the logarithm of the size, shrinks by `e` every
-/// `constant` seconds.
+/// `constant` seconds. A target further away on either axis than twice the
+/// larger of the two views is cut to, not swept to through all that lies
+/// between.
 #[must_use]
 pub fn follow(current: View, target: View, elapsed: f64, constant: f64) -> View {
-    if constant <= 0.0 {
+    let (from, to) = (current.centre(), target.centre());
+    let far =
+        |from: f64, to: f64, sizes: (f64, f64)| (to - from).abs() > 2.0 * sizes.0.max(sizes.1);
+    if constant <= 0.0
+        || far(from.0, to.0, (current.width, target.width))
+        || far(from.1, to.1, (current.height, target.height))
+    {
         return target;
     }
     let amount = 1.0 - (-elapsed / constant).exp();
-    let (from, to) = (current.centre(), target.centre());
     let centre = (from.0 + (to.0 - from.0) * amount, from.1 + (to.1 - from.1) * amount);
     let width = current.width * (target.width / current.width).powf(amount);
     let height = current.height * (target.height / current.height).powf(amount);
@@ -214,9 +221,19 @@ mod tests {
     #[test]
     fn following_closes_the_gap_by_e_each_time_constant() {
         let current = View { left: 0.0, top: 0.0, width: 10.0, height: 10.0 };
-        let target = View { left: 100.0, top: 0.0, width: 10.0, height: 10.0 };
+        let target = View { left: 15.0, top: 0.0, width: 10.0, height: 10.0 };
         let after = follow(current, target, 0.5, 0.5);
-        assert!(close(after.left, 100.0 * (1.0 - (-1f64).exp())));
+        assert!(close(after.left, 15.0 * (1.0 - (-1f64).exp())));
         assert_eq!(follow(current, target, 0.1, 0.0), target);
+    }
+
+    #[test]
+    fn a_target_far_beyond_the_view_is_cut_to() {
+        let current = View { left: 0.0, top: 0.0, width: 10.0, height: 10.0 };
+        let far = View { left: 0.0, top: 100.0, width: 10.0, height: 10.0 };
+        assert_eq!(follow(current, far, 0.01, 0.5), far);
+        // Near enough when the target is large.
+        let large = View { left: -50.0, top: -40.0, width: 100.0, height: 100.0 };
+        assert_ne!(follow(current, large, 0.01, 0.5), large);
     }
 }

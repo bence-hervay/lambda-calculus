@@ -24,7 +24,9 @@ use lambda_diagram::{Bitmap, Dimensions};
 use lambda_emulate::TokenId;
 use lambda_emulate::integer::{IntegerModel, QuantiseOptions};
 use lambda_emulate::llama2c::{BEGINNING, decode_all, read_checkpoint, read_tokenizer, vocabulary};
-use lambda_emulate::run::journal::{EntryIndex, HeldTable, Interval, Journal, Sources, Unpacker};
+use lambda_emulate::run::journal::{
+    EntryIndex, HeldTable, Interval, Journal, Part, Role, Sources, Unpacker,
+};
 use lambda_emulate::run::pages::{hold_page_show, page_screen, printable_layout};
 use lambda_emulate::run::window::{self, Drawing, PromptTokens, ShownPrompt, WindowOptions};
 use lambda_emulate::run::{ComponentPolicy, hold_vocabulary};
@@ -38,10 +40,10 @@ use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::evaluation::HeldName;
 use lambda_library::{Encoding, Library, StandardLibrary};
 use lambda_reduce::MachineOptions;
-use lambda_term::{NodeLimit, TermId, TermStore};
+use lambda_term::{Node, NodeLimit, TermId, TermStore};
 
 use super::SourceError;
-use crate::storyboard::RunSpec;
+use crate::storyboard::{RunRegion, RunSpec};
 
 /// What making or showing a run was doing when it failed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -294,6 +296,8 @@ pub struct RunTerm {
     options: RunTermOptions,
     reached: Option<(u64, TermId)>,
     nodes: u64,
+    /// The model's term in the store, once looked for.
+    model: Option<Option<TermId>>,
 }
 
 impl fmt::Debug for RunTerm {
@@ -320,6 +324,7 @@ impl RunTerm {
             options,
             reached: None,
             nodes: 0,
+            model: None,
         };
         term.reach(0)?;
         Ok(term)
@@ -344,6 +349,7 @@ impl RunTerm {
         }
         if self.store.len() > self.options.store {
             self.store = TermStore::new();
+            self.model = None;
         }
         let run = &*self.run;
         let held = run.held();
@@ -375,9 +381,11 @@ impl RunTerm {
         self.nodes
     }
 
-    /// The arguments of the application the run is reducing at the
-    /// beta-step reached last, as terms of its store, each once: none
-    /// once it has reduced them all.
+    /// The values the application the run is reducing at the beta-step
+    /// reached last takes, as terms of its store, each once: what it is
+    /// given or an earlier application made, not the constants it reads,
+    /// such as the model, which its region shows. None once it has reduced
+    /// them all.
     ///
     /// # Errors
     ///
@@ -393,11 +401,83 @@ impl RunTerm {
             .map_err(|error| failed(RunStage::Unpack)(&error))?;
         let mut terms: Vec<TermId> = Vec::new();
         for part in tracked.arguments {
-            if !terms.contains(&part.term) {
+            let value = matches!(part.role, Role::Value | Role::Prepared(_));
+            if value && !terms.contains(&part.term) {
                 terms.push(part.term);
             }
         }
         Ok(terms)
+    }
+
+    /// Every constant and row of one that the run's term binds, once
+    /// each, in the order the run first read it, as terms of its store.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a constant's term cannot be made.
+    pub fn constants(&mut self) -> Result<Vec<Part>, SourceError> {
+        let run = &*self.run;
+        let held = run.held();
+        let sources = Sources { journal: &run.journal, library: &run.library, held: &held };
+        self.unpacker
+            .constants(sources, &mut self.store)
+            .map_err(|error| failed(RunStage::Unpack)(&error))
+    }
+
+    /// The regions of the term reached last, each a subterm: the parts of
+    /// the model it binds, its embedding, each layer's matrices and the
+    /// rest, and the applications it binds that are of a kind of
+    /// component a region names.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the model's term cannot be made.
+    pub fn regions(&mut self) -> Result<Vec<(RunRegion, TermId)>, SourceError> {
+        if self.model.is_none() {
+            let constants = self.constants()?;
+            let model = constants
+                .into_iter()
+                .find(|part| matches!(&part.role, Role::Constant(name) if name.as_str() == MODEL));
+            self.model = Some(model.map(|part| part.term));
+        }
+        let store = &self.store;
+        let mut regions = Vec::new();
+        if let Some(Some(model)) = self.model {
+            model_regions(store, model, &mut regions);
+        }
+        // The chain binds its roots one after another, and its body is the
+        // tuple of the applications, in the order of their intervals.
+        let mut body = self.current();
+        while let Node::App(function, _) = store.node(body) {
+            let Node::Abs(inner) = store.node(function) else { break };
+            body = inner;
+        }
+        let intervals = self.run.intervals();
+        if let Some(applications) = record(store, body, 1)
+            && applications.len() == intervals.len()
+        {
+            for (application, interval) in applications.into_iter().zip(intervals) {
+                if let Some(region) = component_region(interval.component) {
+                    regions.push((region, application));
+                }
+            }
+        }
+        Ok(regions)
+    }
+
+    /// The term the library defines as `name`, made in the store, if the
+    /// library defines it: where the run's term holds it whole, it is this
+    /// subterm.
+    pub fn definition(&mut self, name: &str) -> Option<TermId> {
+        let library = &self.run.library;
+        let term = library.lookup(name)?;
+        Some(self.store.import(library.store(), term))
+    }
+
+    /// The names the library defines, in the order it made them.
+    #[must_use]
+    pub fn definition_names(&self) -> Vec<String> {
+        self.run.library.definitions().iter().map(|definition| definition.name.clone()).collect()
     }
 
     /// The term reached last.
@@ -532,5 +612,81 @@ impl RunPage {
     #[must_use]
     pub fn total(&self) -> u64 {
         self.run.total()
+    }
+}
+
+/// The name the run holds the model by.
+const MODEL: &str = "model";
+
+/// The fields of the record `term`: its arguments, if it is `binders`
+/// binders and then a variable applied to them.
+fn record(store: &TermStore, term: TermId, binders: usize) -> Option<Vec<TermId>> {
+    let mut inner = term;
+    for _ in 0..binders {
+        let Node::Abs(body) = store.node(inner) else { return None };
+        inner = body;
+    }
+    let mut fields = Vec::new();
+    while let Node::App(function, argument) = store.node(inner) {
+        fields.push(argument);
+        inner = function;
+    }
+    fields.reverse();
+    matches!(store.node(inner), Node::Var(_)).then_some(fields)
+}
+
+/// The regions of the model's term: its embedding, the matrices of each
+/// layer on its list, its classifier and the rest. A model of another
+/// shape gives what of it matches.
+fn model_regions(store: &TermStore, model: TermId, regions: &mut Vec<(RunRegion, TermId)>) {
+    /// The matrices of a layer: four of attention, then three of the
+    /// feed-forward network.
+    const MATRICES: usize = 7;
+    const ATTENTION: usize = 4;
+    let Some(fields) = record(store, model, 1) else { return };
+    for (index, &field) in fields.iter().enumerate() {
+        match index {
+            0 => regions.push((RunRegion::Embedding, field)),
+            1 => {
+                // A list: a cell of two binders, the layer and the rest.
+                let mut list = field;
+                while let Some(cell) = record(store, list, 2)
+                    && let [layer, rest] = cell.as_slice()
+                {
+                    if let Some(matrices) = record(store, *layer, 1)
+                        && matrices.len() == MATRICES
+                    {
+                        for (place, matrix) in matrices.into_iter().enumerate() {
+                            let region = if place < ATTENTION {
+                                RunRegion::Attention
+                            } else {
+                                RunRegion::Mlp
+                            };
+                            regions.push((region, matrix));
+                        }
+                    }
+                    list = *rest;
+                }
+            }
+            2 => regions.push((RunRegion::Classifier, field)),
+            _ => regions.push((RunRegion::Tables, field)),
+        }
+    }
+}
+
+/// The region of an application of the component named `component`.
+fn component_region(component: &str) -> Option<RunRegion> {
+    if component.starts_with("model_") {
+        Some(RunRegion::Step)
+    } else if component.starts_with("sample_") {
+        Some(RunRegion::Sampling)
+    } else if component.starts_with("generate_") {
+        Some(RunRegion::Loop)
+    } else if component.starts_with("token_") {
+        Some(RunRegion::Tokens)
+    } else if component.starts_with("display_") {
+        Some(RunRegion::Page)
+    } else {
+        None
     }
 }

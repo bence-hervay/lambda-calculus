@@ -3,7 +3,7 @@
 use lambda_diagram::Layouter;
 use lambda_term::TermId;
 
-use super::framed::draw_framed;
+use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
 use super::{FilmError, PICTURE_LIMIT, presence};
 use crate::camera::{View, between, fit, follow};
@@ -14,8 +14,8 @@ use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
 use crate::source::Reduction;
 use crate::storyboard::{
-    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Place, ShotIndex, StepStyle,
-    Storyboard,
+    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Place, RunRegion, ShotIndex,
+    StepStyle, Storyboard,
 };
 use crate::time::{Seconds, progress};
 
@@ -79,6 +79,11 @@ pub(super) struct LayerState {
     step_colours: StepColours,
     /// The lines of a motion at the frame drawn last.
     inks: Vec<Ink>,
+    /// The regions of a run's term in the frame drawn last, boxes of its
+    /// picture with their colours.
+    regions: Vec<(PictureBox, Rgb)>,
+    /// What each of those regions is.
+    region_names: Vec<RunRegion>,
     schedule: Option<Schedule>,
     view: Option<View>,
     /// The camera key in force, and the view when it took over.
@@ -137,6 +142,8 @@ impl LayerState {
             colours,
             step_colours,
             inks: Vec::new(),
+            regions: Vec::new(),
+            region_names: Vec::new(),
             schedule: None,
             view: None,
             key: None,
@@ -150,9 +157,12 @@ impl LayerState {
         let (width, height) = (f64::from(size.width), f64::from(size.height));
         match layer.place {
             Place::Full => ScreenRect { left: 0.0, top: 0.0, width, height },
-            Place::Inset { corner, fraction } => {
+            Place::Inset { corner, fraction, height: part } => {
                 let inset_width = (width * fraction).round();
-                let inset_height = (inset_width * height / width).round();
+                let inset_height = match part {
+                    Some(part) => (height * part).round(),
+                    None => (inset_width * height / width).round(),
+                };
                 let margin = (height / 30.0).round();
                 let left = match corner {
                     Corner::TopLeft | Corner::BottomLeft => margin,
@@ -188,7 +198,12 @@ impl LayerState {
     fn free_of_captions(layer: &Layer, rectangle: ScreenRect, text_height: i64) -> ScreenRect {
         let gap = (rectangle.height / 18.0).floor();
         let band = gap * 1.5 + text_height as f64;
-        let at = |position| layer.captions.iter().any(|caption| caption.position == position);
+        let at = |position| {
+            layer
+                .captions
+                .iter()
+                .any(|caption| caption.on.is_none() && caption.position == position)
+        };
         let (top, bottom) = (at(CaptionPosition::Top), at(CaptionPosition::Bottom));
         let top_band = if top { band } else { 0.0 };
         let bottom_band = if bottom { band } else { 0.0 };
@@ -278,8 +293,12 @@ impl LayerState {
         let state = slot.base + moment.state;
         // A run's term is read back whole at every state it reaches, which
         // takes a second or so: a frame not drawn only counts.
+        // A layer counts what it shows once it has appeared.
+        let appeared = local >= layer.appearance.enter;
         if !draw && matches!(slot.reduction, Reduction::Run(_)) {
-            slot.shown = slot.shown.max(slot.base + moment.counted());
+            if appeared {
+                slot.shown = slot.shown.max(slot.base + moment.counted());
+            }
             return Ok(());
         }
         // A step in motion also looks at the step after it, whose parts
@@ -291,7 +310,7 @@ impl LayerState {
         let key_index = layer.cameras.iter().rposition(|key| key.at <= local).unwrap_or(0);
         let key = &layer.cameras[key_index];
         let mark = match &key.target {
-            CameraTarget::Whole => None,
+            CameraTarget::Whole | CameraTarget::Regions(_) => None,
             CameraTarget::Mark(name) => layer.marks.iter().position(|mark| &mark.name == name),
         };
         let mark_target = mark;
@@ -337,7 +356,9 @@ impl LayerState {
             Some((_, landed)) => moment.state + u64::from(landed),
             None => moment.counted(),
         };
-        slot.shown = slot.shown.max(slot.base + counted);
+        if appeared {
+            slot.shown = slot.shown.max(slot.base + counted);
+        }
 
         // The camera.
         let (wanted, drawing) = match moved {
@@ -393,6 +414,54 @@ impl LayerState {
                             .iter()
                             .position(|(rule, _)| matches!(rule, MarkRule::Current));
                         let mut wanted = whole;
+                        self.regions.clear();
+                        self.region_names.clear();
+                        if let (false, Reduction::Run(run)) =
+                            (layer.regions.is_empty(), &mut slot.reduction)
+                        {
+                            let found = run.regions().map_err(failed)?;
+                            let coloured: Vec<(RunRegion, TermId, Rgb)> = found
+                                .into_iter()
+                                .filter_map(|(region, part)| {
+                                    let (_, colour) =
+                                        layer.regions.iter().find(|(named, _)| *named == region)?;
+                                    Some((region, part, *colour))
+                                })
+                                .collect();
+                            let parts: Vec<TermId> =
+                                coloured.iter().map(|&(_, part, _)| part).collect();
+                            let placements = layouter.locate(run.store(), term, &parts);
+                            for (placed, (region, _, colour)) in
+                                placements.into_iter().zip(coloured)
+                            {
+                                if let Some(placed) = placed {
+                                    self.region_names.push(region);
+                                    self.regions.push((
+                                        PictureBox {
+                                            left: placed.left as f64,
+                                            top: placed.top as f64,
+                                            right: (placed.left + placed.size.width) as f64,
+                                            bottom: (placed.top + placed.size.height) as f64,
+                                        },
+                                        colour,
+                                    ));
+                                }
+                            }
+                        }
+                        // A camera on the regions looks at the band of them
+                        // that holds the most.
+                        if let CameraTarget::Regions(named) = &key.target {
+                            let framed: Vec<(PictureBox, Rgb)> = self
+                                .regions
+                                .iter()
+                                .zip(&self.region_names)
+                                .filter(|(_, name)| named.is_empty() || named.contains(name))
+                                .map(|(&region, _)| region)
+                                .collect();
+                            if let Some(band) = widest_band(&framed) {
+                                wanted = band;
+                            }
+                        }
                         if let (Some(mark), Reduction::Run(run)) = (current, &mut slot.reduction) {
                             let arguments = run.current_arguments().map_err(failed)?;
                             let colour = self.colours[mark];
@@ -459,10 +528,24 @@ impl LayerState {
             Drawing::Framed { term } => {
                 let store = slot.reduction.store();
                 let shape = ((width, height), (across, down));
-                let colours = (plain, framed_marks.as_slice());
-                draw_framed(layouter, (store, term), view, shape, colours, accumulator).map_err(
-                    |error| FilmError::Frame { layer: layer.name.clone(), error: Box::new(error) },
-                )?;
+                let colouring = Colouring {
+                    plain,
+                    marks: framed_marks.as_slice(),
+                    regions: self.regions.as_slice(),
+                };
+                draw_framed(
+                    layouter,
+                    (store, term),
+                    view,
+                    shape,
+                    &colouring,
+                    layer.tone,
+                    accumulator,
+                )
+                .map_err(|error| FilmError::Frame {
+                    layer: layer.name.clone(),
+                    error: Box::new(error),
+                })?;
             }
             Drawing::Screen => {
                 let Reduction::Page(page) = &slot.reduction else {
@@ -537,11 +620,32 @@ impl LayerState {
             }
             let scale = film.text_scale;
             let text_width = text.width(&caption.text, scale);
-            let left = corner.0 + (i64::from(width) - text_width) / 2;
-            let gap = i64::from(height) / 18;
-            let top = match caption.position {
-                CaptionPosition::Top => corner.1 + gap,
-                CaptionPosition::Bottom => corner.1 + i64::from(height) - gap - text.height(scale),
+            let (left, top) = if let Some(region) = caption.on {
+                let pieces = self
+                    .regions
+                    .iter()
+                    .zip(&self.region_names)
+                    .filter(|&(_, name)| *name == region)
+                    .map(|(&(area, _), _)| area);
+                let Some(piece) = widest_in_view(pieces, mapping, (width, height)) else {
+                    continue;
+                };
+                let gap = i64::from(scale) * 3;
+                let left = ((piece.left + piece.right) / 2.0).round() as i64 - text_width / 2;
+                let most = (i64::from(width) - text_width - gap).max(gap);
+                let lowest = (i64::from(height) - text.height(scale) - gap).max(gap);
+                let top = (piece.top.round() as i64 + gap).clamp(gap, lowest);
+                (corner.0 + left.clamp(gap, most), corner.1 + top)
+            } else {
+                let left = corner.0 + (i64::from(width) - text_width) / 2;
+                let gap = i64::from(height) / 18;
+                let top = match caption.position {
+                    CaptionPosition::Top => corner.1 + gap,
+                    CaptionPosition::Bottom => {
+                        corner.1 + i64::from(height) - gap - text.height(scale)
+                    }
+                };
+                (left, top)
             };
             text.write(
                 canvas,
@@ -554,5 +658,111 @@ impl LayerState {
             );
         }
         Ok(())
+    }
+}
+
+/// Of `pieces`, boxes in the picture, the one that shows widest on a
+/// layer of `size` pixels seen through `mapping`, as the part of it on the
+/// layer, in the layer's pixels; none if no piece is in view.
+fn widest_in_view(
+    pieces: impl Iterator<Item = PictureBox>,
+    mapping: Mapping,
+    (width, height): (u32, u32),
+) -> Option<PictureBox> {
+    let (width, height) = (f64::from(width), f64::from(height));
+    pieces
+        .map(|piece| PictureBox {
+            left: ((piece.left - mapping.left) * mapping.across).max(0.0),
+            top: ((piece.top - mapping.top) * mapping.down).max(0.0),
+            right: ((piece.right - mapping.left) * mapping.across).min(width),
+            bottom: ((piece.bottom - mapping.top) * mapping.down).min(height),
+        })
+        .filter(|seen| seen.right > seen.left && seen.bottom > seen.top)
+        .max_by(|first, second| (first.right - first.left).total_cmp(&(second.right - second.left)))
+}
+
+/// The band of `regions` that holds the most of their width: the regions,
+/// each counted only to four times the height most of them have, so that
+/// one deep region neither flattens the rest nor bridges two bands, grouped
+/// by their rows, a region joining the band above it if it starts less
+/// than that band's height below it; of the bands, the one whose regions
+/// are widest, as the box around them.
+fn widest_band(regions: &[(PictureBox, Rgb)]) -> Option<PictureBox> {
+    let mut heights: Vec<f64> = regions.iter().map(|(area, _)| area.bottom - area.top).collect();
+    heights.sort_by(f64::total_cmp);
+    let most = 4.0 * heights.get(heights.len() / 2)?;
+    let mut areas: Vec<PictureBox> = regions
+        .iter()
+        .map(|&(area, _)| PictureBox { bottom: area.bottom.min(area.top + most), ..area })
+        .collect();
+    areas.sort_by(|first, second| first.top.total_cmp(&second.top));
+    // Each band: the box around it and the width it holds.
+    let mut bands: Vec<(PictureBox, f64)> = Vec::new();
+    for area in areas {
+        let width = area.right - area.left;
+        match bands.last_mut() {
+            Some((band, held)) if area.top < band.bottom + (band.bottom - band.top) => {
+                *band = band.union(area);
+                *held += width;
+            }
+            _ => bands.push((area, width)),
+        }
+    }
+    bands.into_iter().max_by(|first, second| first.1.total_cmp(&second.1)).map(|(band, _)| band)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(left: f64, top: f64, right: f64, bottom: f64) -> PictureBox {
+        PictureBox { left, top, right, bottom }
+    }
+
+    #[test]
+    fn a_camera_on_regions_frames_the_band_that_holds_most_of_them() {
+        let colour = Rgb::WHITE;
+        let regions = [
+            (area(0.0, 0.0, 10.0, 5.0), colour),
+            (area(10.0, 3.0, 20.0, 8.0), colour),
+            (area(0.0, 100.0, 100.0, 104.0), colour),
+            (area(100.0, 102.0, 150.0, 110.0), colour),
+        ];
+        // The band at the top holds 20 columns, the one below 150.
+        assert_eq!(widest_band(&regions), Some(area(0.0, 100.0, 150.0, 110.0)));
+        // A region starting within a band's height below it joins it.
+        let near = [(area(0.0, 0.0, 10.0, 5.0), colour), (area(10.0, 9.0, 20.0, 12.0), colour)];
+        assert_eq!(widest_band(&near), Some(area(0.0, 0.0, 20.0, 12.0)));
+        // One deep region counts to four times the band's usual height.
+        let deep = [
+            (area(0.0, 0.0, 10.0, 2.0), colour),
+            (area(10.0, 0.0, 20.0, 2.0), colour),
+            (area(20.0, 0.0, 30.0, 100.0), colour),
+        ];
+        assert_eq!(widest_band(&deep), Some(area(0.0, 0.0, 30.0, 8.0)));
+        // Nor does it bridge two bands.
+        let bridge = [
+            (area(0.0, 0.0, 10.0, 2.0), colour),
+            (area(10.0, 0.0, 20.0, 100.0), colour),
+            (area(0.0, 90.0, 30.0, 92.0), colour),
+        ];
+        assert_eq!(widest_band(&bridge), Some(area(0.0, 90.0, 30.0, 92.0)));
+        assert_eq!(widest_band(&[]), None);
+    }
+
+    #[test]
+    fn a_caption_on_a_region_goes_on_its_widest_piece_in_view() {
+        let area = |left, top, right, bottom| PictureBox { left, top, right, bottom };
+        // A view of columns 100 to 200 and rows 0 to 50 on 200 by 100 pixels.
+        let mapping = Mapping { left: 100.0, top: 0.0, across: 2.0, down: 2.0 };
+        let pieces = [
+            area(0.0, 0.0, 90.0, 10.0),
+            area(150.0, 10.0, 165.0, 20.0),
+            area(180.0, 40.0, 400.0, 80.0),
+        ];
+        let seen = widest_in_view(pieces.into_iter(), mapping, (200, 100));
+        assert_eq!(seen, Some(area(160.0, 80.0, 200.0, 100.0)));
+        assert_eq!(widest_in_view(pieces[..1].iter().copied(), mapping, (200, 100)), None);
+        assert_eq!(widest_band(&[]), None);
     }
 }

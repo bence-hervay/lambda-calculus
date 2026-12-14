@@ -1,8 +1,15 @@
 -- stories260K writes after "Once upon a time": the term of its whole run,
 -- every application it made bound one after another, the model's weights
--- among them, reduced by the machine; and the page it shows.
+-- among them, reduced by the machine; and the page it shows. The first
+-- token's forward pass goes by in five seconds, the term framed on its
+-- regions, coloured by what they are: the model's embedding, attention and
+-- feed-forward matrices and classifier, and the applications of the step,
+-- the sampling, the loop, the tokens and the page. The view then closes in
+-- on the sampling of its logits, slowed down, and draws back as the page
+-- takes the token and the rest of the generation runs.
 film 1920x1080 60fps
-    background #06060a
+    background #0a0a1e
+    plain      #8a8aa0
     font       unscii-8 scale 2
     counter    bottom-right
 
@@ -17,7 +24,10 @@ run stories
 
 shot whole 14s
 
-layer whole/term
+-- Beats are times of the shot; a layer that appears later starts at the
+-- beat of its appearance.
+
+layer whole/map
     source  run stories
     beat    0s    at 0
     beat    5s    at start sample_logits ease-in
@@ -25,8 +35,69 @@ layer whole/term
     beat    9.5s  at end display_text_append 2
     beat    14s   at all ease-in
     mark    current current hue 50
-    camera  at 0s fit whole squeeze 4x margin 3%
+    region  embedding hue 130
+    region  attention hue 230
+    region  mlp hue 160
+    region  classifier hue 185
+    region  step hue 260
+    region  sampling hue 290
+    region  loop hue 52
+    region  tokens hue 80
+    region  page hue 320
+    tone    gamma 0.5
+    camera  at 0s fit regions embedding,attention,mlp,classifier squeeze 20000x margin 3%
     follow  0.3s
+    caption 0.3s..2.6s "embedding" on embedding
+    caption 0.3s..2.6s "attention" on attention
+    caption 0.3s..2.6s "MLP" on mlp
+    caption 0.3s..2.6s "classifier" on classifier
+    appear  at 0s fade 0.6s
+    leave   at 5.4s
+
+layer whole/close
+    source  run stories
+    beat    4.8s  at start sample_logits
+    beat    5s    at start sample_logits
+    beat    8s    at end sample_logits linear
+    beat    9.5s  at end display_text_append 2
+    mark    current current hue 50
+    region  embedding hue 130
+    region  attention hue 230
+    region  mlp hue 160
+    region  classifier hue 185
+    region  step hue 260
+    region  sampling hue 290
+    region  loop hue 52
+    region  tokens hue 80
+    region  page hue 320
+    tone    gamma 0.5
+    camera  at 0s fit mark current squeeze 40x margin 12%
+    follow  0.3s
+    caption 5.4s..8s "softmax" on step
+    caption 5.4s..8s "sample" on sampling
+    caption 8s..9.4s "page" on page
+    appear  at 4.8s fade 0.6s
+    leave   at 9.6s
+
+layer whole/after
+    source  run stories
+    beat    9s    at end sample_logits
+    beat    9.5s  at end display_text_append 2
+    beat    14s   at all ease-in
+    mark    current current hue 50
+    region  embedding hue 130
+    region  attention hue 230
+    region  mlp hue 160
+    region  classifier hue 185
+    region  step hue 260
+    region  sampling hue 290
+    region  loop hue 52
+    region  tokens hue 80
+    region  page hue 320
+    tone    gamma 0.5
+    camera  at 0s fit regions step,sampling,loop,tokens,page squeeze 20000x margin 3%
+    follow  0.3s
+    appear  at 9.0s fade 0.6s
 
 layer whole/page
     source  page stories
@@ -35,5 +106,6 @@ layer whole/page
     beat    8s    at end sample_logits linear
     beat    9.5s  at end display_text_append 2
     beat    14s   at all ease-in
-    place   inset bottom-left 32%
+    tint    #f0f0f0
+    place   inset bottom-left 34% by 10%
     camera  at 0s fit whole
