@@ -122,18 +122,19 @@ pub fn between(from: View, to: View, amount: f64) -> View {
 /// The view `current` becomes after `elapsed` seconds of following
 /// `target` with the time constant `constant`: what is left of the way, in
 /// the centre and in the logarithm of the size, shrinks by `e` every
-/// `constant` seconds. A target further away on either axis than twice the
-/// larger of the two views is cut to, not swept to through all that lies
-/// between.
+/// `constant` seconds. A target apart from the view, neither holding its
+/// middle nor having its own middle in it, is cut to, not swept to through
+/// all that lies between: a picture that grows on one side carries what
+/// the camera looks at away in a frame. A target that has grown around the
+/// view, or shrunk within it, is followed.
 #[must_use]
 pub fn follow(current: View, target: View, elapsed: f64, constant: f64) -> View {
     let (from, to) = (current.centre(), target.centre());
-    let far =
-        |from: f64, to: f64, sizes: (f64, f64)| (to - from).abs() > 2.0 * sizes.0.max(sizes.1);
-    if constant <= 0.0
-        || far(from.0, to.0, (current.width, target.width))
-        || far(from.1, to.1, (current.height, target.height))
-    {
+    let holds = |view: View, (x, y): (f64, f64)| {
+        (view.left..=view.left + view.width).contains(&x)
+            && (view.top..=view.top + view.height).contains(&y)
+    };
+    if constant <= 0.0 || !(holds(current, to) || holds(target, from)) {
         return target;
     }
     let amount = 1.0 - (-elapsed / constant).exp();
@@ -221,19 +222,29 @@ mod tests {
     #[test]
     fn following_closes_the_gap_by_e_each_time_constant() {
         let current = View { left: 0.0, top: 0.0, width: 10.0, height: 10.0 };
-        let target = View { left: 15.0, top: 0.0, width: 10.0, height: 10.0 };
+        let target = View { left: 4.0, top: 0.0, width: 10.0, height: 10.0 };
         let after = follow(current, target, 0.5, 0.5);
-        assert!(close(after.left, 15.0 * (1.0 - (-1f64).exp())));
+        assert!(close(after.left, 4.0 * (1.0 - (-1f64).exp())));
         assert_eq!(follow(current, target, 0.1, 0.0), target);
     }
 
     #[test]
-    fn a_target_far_beyond_the_view_is_cut_to() {
+    fn a_target_apart_from_the_view_is_cut_to() {
         let current = View { left: 0.0, top: 0.0, width: 10.0, height: 10.0 };
-        let far = View { left: 0.0, top: 100.0, width: 10.0, height: 10.0 };
-        assert_eq!(follow(current, far, 0.01, 0.5), far);
-        // Near enough when the target is large.
-        let large = View { left: -50.0, top: -40.0, width: 100.0, height: 100.0 };
+        // Just past the right edge, as a picture that grew on its left
+        // leaves it, and far below.
+        let beside = View { left: 6.0, top: 0.0, width: 10.0, height: 10.0 };
+        let below = View { left: 0.0, top: 100.0, width: 10.0, height: 10.0 };
+        assert_eq!(follow(current, beside, 0.01, 0.5), beside);
+        assert_eq!(follow(current, below, 0.01, 0.5), below);
+        // A target around the view, or within it, is followed.
+        let large = View { left: -45.0, top: -45.0, width: 100.0, height: 100.0 };
         assert_ne!(follow(current, large, 0.01, 0.5), large);
+        let within = View { left: 2.0, top: 3.0, width: 4.0, height: 4.0 };
+        assert_ne!(follow(current, within, 0.01, 0.5), within);
+        // A picture three times as wide from the same left edge: its
+        // middle is out of the view, but it holds the view's.
+        let wider = View { left: 0.0, top: 0.0, width: 30.0, height: 10.0 };
+        assert_ne!(follow(current, wider, 0.01, 0.5), wider);
     }
 }
