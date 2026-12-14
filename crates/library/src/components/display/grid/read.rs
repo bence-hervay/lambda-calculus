@@ -75,6 +75,23 @@ pub(crate) fn row_slots(size: PixelSize, shape: Shape) -> u64 {
     1 + u64::from(shape.columns) * u64::from(size.pitch().0)
 }
 
+/// Whether `picture` has the width of a display of pixels of `size` and
+/// `shape`, and the height of its pixels' texture.
+pub(crate) fn check(picture: &Bitmap, size: PixelSize, shape: Shape) -> Result<(), ReadError> {
+    let dimensions = picture.dimensions();
+    let slots = u64::from(shape.rows) * row_slots(size, shape);
+    let expected = u32::try_from(4 * slots - 1).unwrap_or(u32::MAX);
+    let found = dimensions.width.get();
+    if found != expected {
+        return Err(ReadError::Width { expected, found });
+    }
+    let needed = 2 * texture_bands(size, shape).end() + 1;
+    if dimensions.height.get() < needed {
+        return Err(ReadError::Height { needed, found: dimensions.height.get() });
+    }
+    Ok(())
+}
+
 /// The canvas a picture of a [`Display`](super::Display) of pixels of `size`
 /// and `shape` shows, read from the slots in the bands of its texture.
 ///
@@ -88,18 +105,8 @@ pub(crate) fn row_slots(size: PixelSize, shape: Shape) -> u64 {
 /// its texture, or if a pixel's texture changes from band to band or is not
 /// a shade's.
 pub fn read(picture: &Bitmap, size: PixelSize, shape: Shape) -> Result<Canvas, ReadError> {
-    let dimensions = picture.dimensions();
-    let slots = u64::from(shape.rows) * row_slots(size, shape);
-    let expected = u32::try_from(4 * slots - 1).unwrap_or(u32::MAX);
-    let found = dimensions.width.get();
-    if found != expected {
-        return Err(ReadError::Width { expected, found });
-    }
+    check(picture, size, shape)?;
     let bands = texture_bands(size, shape);
-    let needed = 2 * bands.end() + 1;
-    if dimensions.height.get() < needed {
-        return Err(ReadError::Height { needed, found: dimensions.height.get() });
-    }
     let lit = |column: u64, row: u32| {
         u32::try_from(column).is_ok_and(|column| {
             picture

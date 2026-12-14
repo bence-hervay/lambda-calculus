@@ -1,5 +1,5 @@
 use lambda_diagram::{
-    Bitmap, Column as PictureColumn, Dimensions, Height, Pixel as Dot, PixelLimit,
+    Bitmap, BitmapError, Column as PictureColumn, Dimensions, Height, Pixel as Dot, PixelLimit,
     Row as PictureRow, Width, draw,
 };
 use lambda_reduce::{Stepper, Strategy};
@@ -659,4 +659,60 @@ fn a_gradient_is_even_in_boxes_as_wide_as_its_units() {
             }
         }
     }
+}
+
+#[test]
+fn a_screen_puts_every_pixel_s_cell_where_the_display_has_it() {
+    for (k, shape) in [
+        (2, Shape { columns: 3, rows: 2 }),
+        (4, Shape { columns: 2, rows: 3 }),
+        (8, Shape { columns: 1, rows: 1 }),
+        (4, Shape { columns: 5, rows: 1 }),
+    ] {
+        let binary = Binary::new(size(k));
+        let shades = (0..shape.pixels())
+            .map(|pixel| if pixel % 3 == 0 { binary.on() } else { binary.off() })
+            .collect();
+        let canvas = Canvas::new(shape, shades).unwrap();
+        let mut store = TermStore::new();
+        let term = Display::encode(&canvas, &mut store).term();
+        let picture = draw(&store, term).unwrap();
+        let screen = screen(&picture, binary.size(), shape, PixelLimit::DEFAULT).unwrap();
+        let cell = cell_side(binary.size());
+        assert_eq!(Some(screen.dimensions()), screen_dimensions(binary.size(), shape));
+        for row in 0..shape.rows {
+            for column in 0..shape.columns {
+                let position = Position { column, row };
+                // The same square as the one found by looking for the
+                // lowest line across a pixel.
+                let expected = box_counts(&picture, binary.size(), shape, position, cell);
+                let found = (0..cell)
+                    .flat_map(|y| (0..cell).map(move |x| (x, y)))
+                    .filter(|&(x, y)| lit_at(&screen, column * cell + x, row * cell + y))
+                    .count();
+                assert_eq!(vec![u32::try_from(found).unwrap()], expected, "k = {k}, {position}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_screen_is_cut_only_from_a_display_s_picture_and_within_its_limit() {
+    let binary = Binary::new(size(4));
+    let shape = Shape { columns: 2, rows: 2 };
+    let canvas = Canvas::new(shape, vec![binary.on(); 4]).unwrap();
+    let mut store = TermStore::new();
+    let term = Display::encode(&canvas, &mut store).term();
+    let picture = draw(&store, term).unwrap();
+    let wider = Shape { columns: 3, rows: 2 };
+    assert!(matches!(
+        screen(&picture, binary.size(), wider, PixelLimit::DEFAULT),
+        Err(ScreenError::Picture(ReadError::Width { .. }))
+    ));
+    let pixels = u64::from(cell_side(binary.size())).pow(2) * 4;
+    assert!(matches!(
+        screen(&picture, binary.size(), shape, PixelLimit::pixels(pixels - 1)),
+        Err(ScreenError::Pixels(BitmapError::TooManyPixels { .. }))
+    ));
+    assert!(screen(&picture, binary.size(), shape, PixelLimit::pixels(pixels)).is_ok());
 }

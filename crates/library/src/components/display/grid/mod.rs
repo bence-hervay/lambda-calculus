@@ -19,7 +19,9 @@
 //!
 //! [`Canvas`] is the native value, [`Display`] its type as a term, and
 //! [`read`] reads a canvas back from the picture of its term, pixel by
-//! pixel, from the slots its texture shows.
+//! pixel, from the slots its texture shows. [`screen`] cuts the same
+//! picture into the display as it is meant to be seen: every pixel's cell,
+//! [`cell_side`] picture pixels a side, put in its column and row.
 //!
 //! # Writing
 //!
@@ -71,6 +73,7 @@ mod laws;
 mod path;
 mod program;
 mod read;
+mod screen;
 #[cfg(test)]
 mod tests;
 pub(crate) mod trie;
@@ -83,6 +86,7 @@ pub use self::canvas::{Canvas, CanvasError, Position, Shape};
 pub use self::path::{NoSuchCell, Path, Step, Turn};
 pub use self::program::{Write, Writes, run};
 pub use self::read::{ReadError, read};
+pub use self::screen::{ScreenError, cell_side, screen, screen_dimensions};
 use super::pixel::{self, Pixel, Shade};
 use crate::component_group;
 use crate::components::Naming;

@@ -33,7 +33,7 @@ use lambda_diagram::{
     Bitmap, BitmapEncoding, Column, Dimensions, DrawOptions, Grey, Greymap, Height, PictureFormat,
     Pixel, PixelLimit, Row, Width, draw_with,
 };
-use lambda_library::components::display::grid::Shape;
+use lambda_library::components::display::grid::{Shape, cell_side, screen};
 use lambda_library::components::display::pixel::{Binary, PixelSize};
 use lambda_library::components::display::text::{
     GlyphSet, Leading, Page, PageState, TextLayout, read_hex,
@@ -107,46 +107,6 @@ fn display_of(store: &TermStore, page: TermId) -> Option<TermId> {
         body = function;
     }
     (store.node(body) == Node::Var(Index::ZERO)).then(|| fields.last().copied()).flatten()
-}
-
-/// The screen: every pixel's cell, a square of four pitches a side from its
-/// selector and from four rows above the lowest line across it, cut out of
-/// the ribbon and put in its place.
-fn screen(ribbon: &Bitmap, size: PixelSize, shape: Shape) -> Result<Bitmap, String> {
-    let pitch = size.pitch().0;
-    let cell = 4 * pitch;
-    let lit = |column: u32, row: u32| {
-        ribbon.get(Column::new(column), Row::new(row)).is_some_and(Pixel::is_lit)
-    };
-    let first = 8;
-    let across = |row: u32| (first..first + size.side()).all(|column| lit(column, row));
-    let height = ribbon.dimensions().height.get();
-    let mut binder = (0..height).find(|&row| across(row)).ok_or("no line across a pixel")?;
-    while across(binder + 2) {
-        binder += 2;
-    }
-    let top = binder - 4;
-    let row_slots = 1 + shape.columns * pitch;
-    let dimensions =
-        Dimensions::new(Width::new(shape.columns * cell), Height::new(shape.rows * cell));
-    let mut screen = Bitmap::new(dimensions, PixelLimit::UNLIMITED).map_err(|e| e.to_string())?;
-    for row in 0..shape.rows {
-        for column in 0..shape.columns {
-            let left = 4 * (row * row_slots + 1 + column * pitch);
-            for y in 0..cell {
-                for x in 0..cell {
-                    if lit(left + x, top + y) {
-                        screen.set(
-                            Column::new(column * cell + x),
-                            Row::new(row * cell + y),
-                            Pixel::Lit,
-                        );
-                    }
-                }
-            }
-        }
-    }
-    Ok(screen)
 }
 
 /// The screen averaged in boxes of `side`, as greys.
@@ -237,7 +197,7 @@ fn main_with(request: &Request) -> Result<(), String> {
     let options = DrawOptions { limit: PixelLimit::UNLIMITED, ..DrawOptions::default() };
     let ribbon = draw_with(library.store(), display, options).map_err(|e| e.to_string())?;
     let shape = layout.shape();
-    let screen = screen(&ribbon, size, shape)?;
+    let screen = screen(&ribbon, size, shape, PixelLimit::UNLIMITED).map_err(|e| e.to_string())?;
     let write_bitmap = |path: String, bitmap: &Bitmap| -> Result<(), String> {
         let file = File::create(&path).map_err(|error| format!("{path}: {error}"))?;
         BitmapEncoding::of(PictureFormat::Png)
@@ -246,7 +206,7 @@ fn main_with(request: &Request) -> Result<(), String> {
             .map_err(|error| error.to_string())
     };
     write_bitmap(format!("{prefix}.png"), &screen)?;
-    let cell = 4 * size.pitch().0;
+    let cell = cell_side(size);
     for side in [cell / 8, cell / 4, cell / 2, cell] {
         let greys = boxes(&screen, side)?;
         let path = format!("{prefix}-box{side}.png");
