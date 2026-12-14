@@ -8,10 +8,11 @@ use lambda_syntax::entries::{Entry, entries};
 
 use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
-    Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, CopyTint,
-    Corner, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule, MarkSpec, Motion,
-    PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Shot,
-    ShotIndex, SourceSpec, StepStyle, StepsSpec, Storyboard, Tone,
+    Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
+    CopyTint, Corner, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule, MarkSpec,
+    Motion, Move, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec, RunView,
+    RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard,
+    Tempo, Tone,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -129,6 +130,7 @@ fn read_film(entry: &Entry<'_>) -> Result<Film, StoryboardError> {
         plain: Rgb::grey(0.62),
         text_scale: 3,
         counter: None,
+        tempo: Tempo::DEFAULT,
     };
     for (line, end) in directives(entry)? {
         let mut arguments = Arguments::new(&line[1..], end);
@@ -161,6 +163,12 @@ fn read_film(entry: &Entry<'_>) -> Result<Film, StoryboardError> {
                     }
                     film.text_scale = u32::try_from(scale).expect("at most 16");
                 }
+            }
+            "tempo" => {
+                let easing = named::<Easing>(arguments.word("an easing")?)?;
+                let short = positive(arguments.word("the length of a fade")?)?;
+                let long = positive(arguments.word("the length of a move")?)?;
+                film.tempo = Tempo { easing, short, long };
             }
             "counter" => {
                 film.counter = if arguments.keyword("off") {
@@ -249,6 +257,8 @@ struct LayerParts {
     appearance: Appearance,
     captions: Vec<Caption>,
     fly: Option<(Flight, Span)>,
+    moves: Vec<Move>,
+    card: Card,
 }
 
 fn read_layer(
@@ -312,6 +322,8 @@ fn read_layer(
         appearance: Appearance { enter: Seconds::ZERO, leave: None, fade: Seconds::ZERO },
         captions: Vec::new(),
         fly: None,
+        moves: Vec::new(),
+        card: Card::default(),
     };
     for (line, end) in directives(entry)? {
         let directive = &line[0];
@@ -432,6 +444,83 @@ fn read_layer(
                 let easing = arguments.optional_name().unwrap_or(Easing::EaseInOut);
                 parts.beats.push(Beat { at, position, easing });
             }
+            "pace" => {
+                // pace end COMPONENT N at TIME first LENGTH ratio R floor LENGTH [EASING]
+                let word = arguments.word("end")?;
+                if bare(word, "end")? != "end" {
+                    return Err(unknown_directive("pace", word));
+                }
+                let component =
+                    name(arguments.word("a component")?, "the name of a component")?.to_owned();
+                let word = arguments.word("which application")?;
+                let nth =
+                    u32::try_from(count(word)?).ok().filter(|&nth| nth > 0).ok_or_else(|| {
+                        error(
+                            StoryboardErrorKind::OutOfRange {
+                                what: "which application",
+                                range: "from 1, the first",
+                                found: word.text.to_string(),
+                            },
+                            word.span,
+                        )
+                    })?;
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                }
+                let word = arguments.word("a time")?;
+                let mut at = within(word, seconds(word)?)?;
+                if parts.beats.last().is_some_and(|beat| beat.at >= at) {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "the time of a beat",
+                            range: "after the beat before",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+                if !arguments.keyword("first") {
+                    return Err(error(StoryboardErrorKind::Missing("first"), end));
+                }
+                let first = positive(arguments.word("how long the next application takes")?)?;
+                if !arguments.keyword("ratio") {
+                    return Err(error(StoryboardErrorKind::Missing("ratio"), end));
+                }
+                let word = arguments.word("the part one application's time is of the last's")?;
+                let ratio = percent(word)?;
+                if !(ratio > 0.0 && ratio < 1.0) {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "the part one application's time is of the last's",
+                            range: "above 0% and below 100%",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+                if !arguments.keyword("floor") {
+                    return Err(error(StoryboardErrorKind::Missing("floor"), end));
+                }
+                let floor = positive(arguments.word("the shortest time paced")?)?;
+                let easing = arguments.optional_name().unwrap_or(Easing::Linear);
+                parts.beats.push(Beat {
+                    at,
+                    position: BeatPosition::End { component: component.clone(), nth },
+                    easing,
+                });
+                let mut length = first.get();
+                let mut next = nth;
+                while length >= floor.get() {
+                    next += 1;
+                    at = within(word, at.plus(Seconds::new(length).expect("a time")))?;
+                    parts.beats.push(Beat {
+                        at,
+                        position: BeatPosition::End { component: component.clone(), nth: next },
+                        easing,
+                    });
+                    length *= ratio;
+                }
+            }
             "fade" => {
                 let word = arguments.word("the length of the fade")?;
                 let length = within(word, seconds(word)?)?;
@@ -439,12 +528,8 @@ fn read_layer(
                 parts.fade = Fade { length, easing };
             }
             "tint" => {
-                let word = arguments.word("a colour or a hue")?;
-                parts.tint = Some(if word.text.starts_with('#') {
-                    colour(word)?
-                } else {
-                    Rgb::of_hue(hue(word, &storyboard.palette)?)
-                });
+                parts.tint =
+                    Some(read_colour(arguments.word("a colour or a hue")?, &storyboard.palette)?);
             }
             "region" => {
                 let word = arguments.word("a region of a run")?;
@@ -551,43 +636,128 @@ fn read_layer(
                 });
             }
             "follow" => parts.follow = seconds(arguments.word("a time")?)?,
-            "place" => {
-                let kind = arguments.word("full, inset or cell")?;
-                parts.place = match bare(kind, "full, inset or cell")? {
-                    "full" => Place::Full,
-                    "inset" => {
-                        let corner = named::<Corner>(arguments.word("a corner")?)?;
-                        let part = |word: &Word<'_>, what: &'static str| {
-                            let fraction = percent(word)?;
-                            if fraction <= 0.0 {
-                                return Err(error(
+            "place" => parts.place = read_place(&mut arguments)?,
+            "move" => {
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                }
+                let word = arguments.word("a time")?;
+                let at = within(word, seconds(word)?)?;
+                if parts.moves.last().is_some_and(|other| other.at >= at) {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "the time of a move",
+                            range: "after the move before",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+                let over = if arguments.keyword("over") {
+                    positive(arguments.word("a time")?)?
+                } else {
+                    storyboard.film.tempo.long
+                };
+                if !arguments.keyword("to") {
+                    return Err(error(StoryboardErrorKind::Missing("to"), end));
+                }
+                let to = read_place(&mut arguments)?;
+                parts.moves.push(Move { at, over, to });
+            }
+            "title" => {
+                if parts.card.title.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("title"), directive.span));
+                }
+                let text = quoted(arguments.word("the title")?, "the title, quoted")?;
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                }
+                let word = arguments.word("a time")?;
+                let at = within(word, seconds(word)?)?;
+                parts.card.title = Some((text.to_owned(), at));
+            }
+            "example" => {
+                if parts.card.example.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("example"), directive.span));
+                }
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                }
+                let word = arguments.word("a time")?;
+                let at = within(word, seconds(word)?)?;
+                if !arguments.keyword("become") {
+                    return Err(error(StoryboardErrorKind::Missing("become"), end));
+                }
+                let word = arguments.word("a time")?;
+                let turns = within(word, seconds(word)?)?;
+                if turns < at {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "when the example becomes the term",
+                            range: "once it has appeared",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+                parts.card.example = Some((at, turns));
+            }
+            "say" => {
+                let text = quoted(arguments.word("the words")?, "the words, quoted")?;
+                let kind = arguments.word("argument N or rest")?;
+                let stands_for = match bare(kind, "argument N or rest")? {
+                    "rest" => {
+                        if parts.card.said.iter().any(|said| said.stands_for == StandsFor::Rest) {
+                            return Err(error(StoryboardErrorKind::Repeated("rest"), kind.span));
+                        }
+                        StandsFor::Rest
+                    }
+                    "argument" => {
+                        let word = arguments.word("the argument's number, from 1")?;
+                        let number = count(word)?;
+                        let number = u32::try_from(number)
+                            .ok()
+                            .filter(|&number| (1..=64).contains(&number))
+                            .ok_or_else(|| {
+                                error(
                                     StoryboardErrorKind::OutOfRange {
-                                        what,
-                                        range: "more than 0%",
+                                        what: "an argument",
+                                        range: "from 1 to 64",
                                         found: word.text.to_string(),
                                     },
                                     word.span,
-                                ));
-                            }
-                            Ok(fraction)
-                        };
-                        let fraction = part(
-                            arguments.word("the part of the width")?,
-                            "the width of an inset",
-                        )?;
-                        let height = if arguments.keyword("by") {
-                            Some(part(
-                                arguments.word("the part of the height")?,
-                                "the height of an inset",
-                            )?)
-                        } else {
-                            None
-                        };
-                        Place::Inset { corner, fraction, height }
+                                )
+                            })?;
+                        if parts
+                            .card
+                            .said
+                            .iter()
+                            .any(|said| said.stands_for == StandsFor::Argument(number))
+                        {
+                            return Err(error(
+                                StoryboardErrorKind::Repeated("argument"),
+                                word.span,
+                            ));
+                        }
+                        StandsFor::Argument(number)
                     }
-                    "cell" => read_cell(&mut arguments)?,
-                    _ => return Err(unknown_directive("place", kind)),
+                    _ => return Err(unknown_directive("say", kind)),
                 };
+                let colour = read_named_colour(&mut arguments, &storyboard.palette)?;
+                parts.card.said.push(Said { text: text.to_owned(), stands_for, colour });
+            }
+            "result" => {
+                if parts.card.result.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("result"), directive.span));
+                }
+                let text = quoted(arguments.word("the result")?, "the result, quoted")?;
+                let colour = read_named_colour(&mut arguments, &storyboard.palette)?;
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                }
+                let word = arguments.word("a time")?;
+                let at = within(word, seconds(word)?)?;
+                parts.card.result = Some((text.to_owned(), colour, at));
             }
             "appear" => {
                 if !arguments.keyword("at") {
@@ -718,6 +888,31 @@ fn read_layer(
             entry.head().span(),
         ));
     }
+    let card = &parts.card;
+    if !card.said.is_empty() && card.example.is_none() {
+        return Err(error(
+            StoryboardErrorKind::Unexpected("say: words are said in an example".into()),
+            entry.head().span(),
+        ));
+    }
+    if card.example.is_some() && card.said.is_empty() {
+        return Err(error(
+            StoryboardErrorKind::Unexpected("example: an example says some words".into()),
+            entry.head().span(),
+        ));
+    }
+    if card.example.is_some()
+        && !matches!(source, SourceSpec::Term { .. } | SourceSpec::Exhibit { .. })
+    {
+        return Err(error(
+            StoryboardErrorKind::Unexpected(
+                "example: the words of an example stand for parts of a term or an exhibit".into(),
+            ),
+            entry.head().span(),
+        ));
+    }
+    let card = (card.title.is_some() || card.example.is_some() || card.result.is_some())
+        .then(|| parts.card.clone());
     if parts.cameras.is_empty() {
         parts.cameras.push(CameraKey {
             at: Seconds::ZERO,
@@ -746,6 +941,8 @@ fn read_layer(
         appearance: parts.appearance,
         captions: parts.captions,
         fly: parts.fly.map(|(flight, _)| flight),
+        moves: parts.moves,
+        card,
         span: entry.head().span(),
     })
 }
@@ -984,6 +1181,84 @@ fn read_steps(arguments: &mut Arguments<'_, '_>) -> Result<StepsSpec, Storyboard
 }
 
 /// `C,R of CxR`: a cell of a grid, counted from 1.
+/// A colour as `#rrggbb`, or a hue by its number or its name in the
+/// palette.
+fn read_colour(word: &Word<'_>, palette: &Palette) -> Result<Rgb, StoryboardError> {
+    if word.text.starts_with('#') { colour(word) } else { Ok(Rgb::of_hue(hue(word, palette)?)) }
+}
+
+/// A colour as `hue HUE` or `#rrggbb`, the hue by its number or its name
+/// in the palette.
+fn read_named_colour(
+    arguments: &mut Arguments<'_, '_>,
+    palette: &Palette,
+) -> Result<Rgb, StoryboardError> {
+    if arguments.keyword("hue") {
+        return Ok(Rgb::of_hue(hue(arguments.word("a hue")?, palette)?));
+    }
+    let word = arguments.word("hue HUE or #rrggbb")?;
+    if word.text.starts_with('#') {
+        colour(word)
+    } else {
+        Err(error(
+            StoryboardErrorKind::Expected {
+                expected: "hue HUE or #rrggbb",
+                found: word.text.to_string(),
+            },
+            word.span,
+        ))
+    }
+}
+
+/// A time longer than none.
+fn positive(word: &Word<'_>) -> Result<Seconds, StoryboardError> {
+    let time = seconds(word)?;
+    if time.get() <= 0.0 {
+        return Err(error(
+            StoryboardErrorKind::OutOfRange {
+                what: "a length of time",
+                range: "longer than none",
+                found: word.text.to_string(),
+            },
+            word.span,
+        ));
+    }
+    Ok(time)
+}
+
+fn read_place(arguments: &mut Arguments<'_, '_>) -> Result<Place, StoryboardError> {
+    let kind = arguments.word("full, inset or cell")?;
+    Ok(match bare(kind, "full, inset or cell")? {
+        "full" => Place::Full,
+        "inset" => {
+            let corner = named::<Corner>(arguments.word("a corner")?)?;
+            let part = |word: &Word<'_>, what: &'static str| {
+                let fraction = percent(word)?;
+                if fraction <= 0.0 {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what,
+                            range: "more than 0%",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+                Ok(fraction)
+            };
+            let fraction = part(arguments.word("the part of the width")?, "the width of an inset")?;
+            let height = if arguments.keyword("by") {
+                Some(part(arguments.word("the part of the height")?, "the height of an inset")?)
+            } else {
+                None
+            };
+            Place::Inset { corner, fraction, height }
+        }
+        "cell" => read_cell(arguments)?,
+        _ => return Err(unknown_directive("place", kind)),
+    })
+}
+
 fn read_cell(arguments: &mut Arguments<'_, '_>) -> Result<Place, StoryboardError> {
     const CELL: &str = "a cell such as 2,1";
     const GRID: &str = "a grid such as 4x3";

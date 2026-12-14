@@ -37,6 +37,7 @@ fn colours() -> StepColours {
         contractum: hue(55.0),
         terms: Vec::new(),
         copies: CopyTint::Keep,
+        carried: None,
     }
 }
 

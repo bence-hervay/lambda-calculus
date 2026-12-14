@@ -12,7 +12,7 @@ use lambda_library::components::display::grid::{Canvas, Path, Shape};
 use lambda_library::components::display::pixel::{Binary, PixelSize};
 use lambda_library::components::display::text::{GlyphSet, PageState, TextLayout};
 use lambda_library::number::{Floating, Integer};
-use lambda_library::{Components, Library};
+use lambda_library::{Components, Library, Linked};
 use lambda_reduce::DEFAULT_NODE_LIMIT;
 use lambda_term::{TermId, TermStore};
 
@@ -37,13 +37,26 @@ impl Exhibit {
     /// Its term, built and linked in the store of `library`.
     #[must_use]
     pub fn build(&self, components: &Components, library: &mut Library) -> TermId {
+        self.linked(components, library).term
+    }
+
+    /// Its term, built and linked in the store of `library`, with the
+    /// number of definitions bound around it.
+    #[must_use]
+    pub fn linked(&self, components: &Components, library: &mut Library) -> Linked {
         let written = self.written(components, library.store_mut());
-        library.link(written).term
+        library.link(written)
     }
 }
 
 fn single(value: f32) -> Floating<24, 8> {
     Floating::from_f32(value)
+}
+
+/// A float of eight bits, one of sign, four of exponent and three of
+/// fraction, the smallest that holds 1.5, 2.25 and their sum exactly.
+fn eighth(bits: u64) -> Floating<4, 4> {
+    Floating::from_bits(bits).expect("eight bits")
 }
 
 fn integers<const N: usize>(values: [i64; N]) -> [Integer; N] {
@@ -91,6 +104,35 @@ pub const EXHIBITS: &[Exhibit] = &[
             let add = components.float.arithmetic.add::<24, 8>().apply_to((), store);
             let add = add.apply_to(single(1.5), store);
             add.apply_to(single(2.25), store).term().term()
+        },
+    },
+    Exhibit {
+        name: "float8-add",
+        description: "1.5 + 2.25 in floats of eight bits",
+        build: |components, store| {
+            let add = components.float.arithmetic.add::<4, 4>().apply_to((), store);
+            // 1.5 is 1.100 × 2⁰ and 2.25 is 1.001 × 2¹: a sign bit, the
+            // exponent biased by 7 and the fraction, 0 0111 100 and
+            // 0 1000 001.
+            let add = add.apply_to(eighth(0x3C), store);
+            add.apply_to(eighth(0x41), store).term().term()
+        },
+    },
+    Exhibit {
+        name: "matrix-times-ones",
+        description: "[[1, 2], [3, 4]] times [1, 1]",
+        build: |components, store| {
+            let apply = components.data.matrix.integer_apply::<2, 2>();
+            let apply = apply.apply_to([integers([1, 2]), integers([3, 4])], store);
+            apply.apply_to(integers([1, 1]), store).term().term()
+        },
+    },
+    Exhibit {
+        name: "softmax-quarters",
+        description: "softmax of (0, ln 3) in binary32, a quarter and three",
+        build: |components, store| {
+            let softmax = components.float.network.softmax::<2>();
+            softmax.apply_to([single(0.0), single(3f32.ln())], store).term().term()
         },
     },
     Exhibit {

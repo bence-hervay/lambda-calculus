@@ -34,7 +34,7 @@
 //!
 //! | entry              | says                                                       |
 //! |--------------------|------------------------------------------------------------|
-//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER` |
+//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER`, `tempo EASING SHORT LONG` (how every text and card moves, how long a fade takes and how long a move) |
 //! | `palette`          | names and hues, in degrees, as pairs: `softmax 190`        |
 //! | `shot NAME LENGTH` | a stretch of the film; shots follow one another            |
 //! | `layer SHOT/NAME`  | a rectangle of the screen during a shot                    |
@@ -49,6 +49,7 @@
 //! | `tone`    | `linear` or `gamma POWER`: the light of a pixel as the share the lines cover raised to POWER (above 0, at most 4), so that dense and sparse parts both show texture; linear by default |
 //! | `steps`   | `each TIME` · `per-frame COUNT` · `ramp FROM TO [EASING]` · `fill [EASING] [over TIME]` · `hold`, counted from when the layer appears |
 //! | `beat`    | `TIME at COUNT\|all\|start COMPONENT [N]\|end COMPONENT [N] [EASING]`, repeated, in order: where the reduction is at that time, a run's applications named by component and counted from 1; a layer paced by beats has no `steps` |
+//! | `pace`    | `end COMPONENT N at TIME first TIME ratio PART floor TIME [EASING]`: beats for a run, the `N`th application of a component ending at the time given, the next one `first` later, and each after it in that part of the time of the one before, while that is at least `floor`: a reduction that slows down for one application and speeds up after it |
 //! | `fade`    | `TIME [EASING]`: how long two states are mixed at the end of the first |
 //! | `style`   | `move [hold TIME [before\|after]] [tint mix\|keep] [EASING]`, one morph from each diagram to the next and a hold, after it by default; the copies of the argument land in a mix of its colour and the variable's, or keep its colour; smooth by default · `fade`: how a step slow enough to watch is shown; `move` is the default |
 //! | `mark`    | `NAME redex\|argument\|contractum\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given |
@@ -58,6 +59,11 @@
 //! | `appear`  | `at TIME [fade TIME]` · `leave at TIME` |
 //! | `fly`     | `at TIME over TIME to SHOT/LAYER REGION [EASING]`: the layer moves and shrinks onto the widest piece of a region in view of an earlier layer of the shot, fading as it lands |
 //! | `caption` | `FROM..TO "TEXT" [top\|bottom\|on REGION]`, across the layer or on the widest piece of a region of a run's term in view |
+//! | `move`    | `at TIME [over TIME] to PLACE`, as `place` takes it: the layer moves and grows or shrinks to another place, over the tempo's long time unless given |
+//! | `title`   | `"TEXT" at TIME`: a card's title, written large at its top, fading in |
+//! | `example` | `at TIME become TIME`: when a card's example is written large, and when its words turn into the parts of the term they stand for while the example moves down to become the caption |
+//! | `say`     | `"WORDS" argument N\|rest hue HUE\|#rrggbb`, repeated, in the order they are written: a part of the example and the part of the term it stands for, an argument of the component, counted from 1, or the rest, drawn in that colour through the reduction |
+//! | `result`  | `"TEXT" hue HUE\|#rrggbb at TIME`: written large, then moved to the end of the caption, after an `=` that fades in |
 //!
 //! [`read`] turns the text into a [`Storyboard`], every name resolved and
 //! every value checked, or fails with a [`StoryboardError`] whose
@@ -73,9 +79,10 @@ mod words;
 
 pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
-    Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, CopyTint,
-    Corner, Engine, Fade, Film, Fit, Flight, FrameSize, Held, Layer, LayerIndex, MarkRule,
-    MarkSpec, Motion, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec, RunView,
-    RunWindow, Shot, ShotIndex, SourceSpec, StepStyle, StepsSpec, Storyboard, Tone,
+    Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
+    CopyTint, Corner, Engine, Fade, Film, Fit, Flight, FrameSize, Held, Layer, LayerIndex,
+    MarkRule, MarkSpec, Motion, Move, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion,
+    RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle,
+    StepsSpec, Storyboard, Tempo, Tone,
 };
 pub use self::read::read;

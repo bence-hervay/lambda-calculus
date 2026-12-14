@@ -29,6 +29,11 @@ pub struct StepColours {
     pub terms: Vec<(TermId, Rgb)>,
     /// The colour the copies of the argument land in.
     pub copies: CopyTint,
+    /// The colours of the first state's positions, if each position keeps
+    /// the colour of the one it comes from through every step, instead of
+    /// one for what it does in the step: then a copy of the argument is
+    /// in the argument's colours wherever it goes.
+    pub carried: Option<Vec<Rgb>>,
 }
 
 impl StepColours {
@@ -290,6 +295,7 @@ impl Tween {
             })
         };
         let (from, to) = (node_segments(before), node_segments(after));
+        let carried = colours.carried.is_some();
         let mut strokes: Vec<Moving> = pairs((before, &from), (after, &to), provenance)
             .into_iter()
             .map(|pair| {
@@ -300,6 +306,28 @@ impl Tween {
                     (_, Departure::Argument) => Part::Argument,
                     (_, Departure::Redex | Departure::Occurrence { .. }) => Part::Redex,
                 };
+                if carried {
+                    // Each line keeps the colour of where it comes from, and
+                    // an occurrence turns to the colour of its copy.
+                    let was = arrived[pair.before.index()];
+                    let becomes = match (pair.pairing, pair.after) {
+                        (Pairing::Same | Pairing::Split | Pairing::Becomes, Some(after)) => {
+                            arrived[origins[after.index()].position.index()]
+                        }
+                        _ => was,
+                    };
+                    return Moving {
+                        from: pair.from,
+                        to: pair.to,
+                        pairing: pair.pairing,
+                        part,
+                        travel: pair.from.travel(pair.to),
+                        was,
+                        lit: was,
+                        becomes,
+                        next: becomes,
+                    };
+                }
                 let (becomes, next) = match (pair.pairing, pair.after) {
                     (Pairing::Same | Pairing::Split | Pairing::Becomes, Some(after)) => {
                         (becomes(after), upcoming(after))
@@ -332,7 +360,7 @@ impl Tween {
     }
 
     /// The state of `tree` held still, its positions in the colours
-    /// `arrived`.
+    /// `arrived`, its lines drawn position by position in preorder.
     ///
     /// # Panics
     ///

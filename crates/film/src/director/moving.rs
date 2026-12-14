@@ -3,6 +3,7 @@
 
 use lambda_diagram::Layouter;
 
+use crate::colour::Rgb;
 use crate::motion::{Provenance, StepColours, Tree, TreeError, TreeLimit, Tween};
 use crate::source::SteppedTerm;
 
@@ -26,12 +27,25 @@ impl From<TreeError> for Unmoving {
 }
 
 /// What a reduction keeps for its motions.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Motions {
+    /// The most positions a state it moves may have.
+    limit: TreeLimit,
     trees: Vec<(u64, Tree)>,
     provenances: Vec<(u64, Provenance)>,
     /// The layer, the state, whether it moves, and the tween.
     tweens: Vec<((usize, u64, bool), Tween)>,
+    /// The colours carried to the latest state they were carried to.
+    carried: Option<(u64, Vec<Rgb>)>,
+    /// The first step they could not be carried through, a state too
+    /// large to follow on either side of it.
+    uncarried: Option<u64>,
+}
+
+impl Default for Motions {
+    fn default() -> Self {
+        Self::new(TreeLimit::DEFAULT)
+    }
 }
 
 /// The entries of each kind kept, the latest used.
@@ -61,6 +75,66 @@ fn find<'a, K: PartialEq, T>(list: &'a [(K, T)], key: &K) -> &'a T {
 }
 
 impl Motions {
+    /// Motions of states of at most `limit` positions.
+    pub(super) const fn new(limit: TreeLimit) -> Self {
+        Self {
+            limit,
+            trees: Vec::new(),
+            provenances: Vec::new(),
+            tweens: Vec::new(),
+            carried: None,
+            uncarried: None,
+        }
+    }
+
+    /// The tree of `state`.
+    pub(super) fn tree(
+        &mut self,
+        reduction: &SteppedTerm,
+        state: u64,
+        layouter: &mut Layouter,
+    ) -> Result<&Tree, Unmoving> {
+        self.ensure_tree(reduction, state, layouter)?;
+        Ok(find(&self.trees, &state))
+    }
+
+    /// The colours of `state`'s positions, carried from `initial`, the
+    /// first state's, through every step before it: each position in the
+    /// colour of the one it comes from.
+    fn carried(
+        &mut self,
+        reduction: &SteppedTerm,
+        state: u64,
+        initial: &[Rgb],
+        layouter: &mut Layouter,
+    ) -> Result<Vec<Rgb>, Unmoving> {
+        if self.uncarried.is_some_and(|step| step < state) {
+            return Err(Unmoving::TooLarge);
+        }
+        let (mut at, mut colours) = match self.carried.take() {
+            Some((at, colours)) if at <= state => (at, colours),
+            _ => (0, initial.to_vec()),
+        };
+        while at < state {
+            if let Err(error) = self.ensure_provenance(reduction, at, layouter) {
+                if matches!(error, Unmoving::TooLarge) {
+                    self.uncarried = Some(at);
+                }
+                self.carried = Some((at, colours));
+                return Err(error);
+            }
+            let provenance = find(&self.provenances, &at);
+            colours = provenance
+                .origins()
+                .iter()
+                .map(|origin| colours[origin.position.index()])
+                .collect();
+            at += 1;
+        }
+        self.carried = Some((state, colours.clone()));
+        Ok(colours)
+    }
+
     fn ensure_tree(
         &mut self,
         reduction: &SteppedTerm,
@@ -69,7 +143,7 @@ impl Motions {
     ) -> Result<(), Unmoving> {
         if !touch(&mut self.trees, &state) {
             let term = reduction.state(state);
-            let tree = Tree::new(layouter, reduction.store(), term, TreeLimit::DEFAULT)?;
+            let tree = Tree::new(layouter, reduction.store(), term, self.limit)?;
             keep(&mut self.trees, state, tree);
         }
         Ok(())
@@ -130,9 +204,24 @@ impl Motions {
             } else {
                 self.ensure_tree(reduction, state, layouter)?;
             }
+            let arrived = match &colours.carried {
+                Some(initial) => self.carried(reduction, state, initial, layouter)?,
+                None => {
+                    let tree = find(&self.trees, &state);
+                    let previous = (state > 0).then(|| find(&self.provenances, &(state - 1)));
+                    colours.arrived(tree, previous)
+                }
+            };
+            // Carrying the colours may have built other trees since.
+            self.ensure_tree(reduction, state, layouter)?;
+            if moving {
+                self.ensure_provenance(reduction, state, layouter)?;
+                if next {
+                    self.ensure_provenance(reduction, state + 1, layouter)?;
+                    self.ensure_provenance(reduction, state, layouter)?;
+                }
+            }
             let tree = find(&self.trees, &state);
-            let previous = (state > 0).then(|| find(&self.provenances, &(state - 1)));
-            let arrived = colours.arrived(tree, previous);
             let tween = if moving {
                 let after = find(&self.trees, &(state + 1));
                 let next = next.then(|| find(&self.provenances, &(state + 1)));

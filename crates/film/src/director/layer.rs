@@ -3,12 +3,13 @@
 use lambda_diagram::{Layouter, LocateOptions};
 use lambda_term::TermId;
 
+use super::card::{Layout, Writing, draw_said, said_boxes, said_colours, said_parts, write_texts};
 use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
 use super::{FilmError, PICTURE_LIMIT, presence};
 use crate::camera::{View, between, fit, follow};
 use crate::colour::Rgb;
-use crate::motion::{Ink, Mapping, Part, StepColours, Timing, paint};
+use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, paint};
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
@@ -31,6 +32,8 @@ pub(super) struct Slot {
     base_shot: Option<ShotIndex>,
     /// The most beta-steps shown so far.
     pub(super) shown: u64,
+    /// The definitions bound around its term.
+    bindings: u32,
     /// Pictures drawn lately: the layer, the state and the picture.
     pictures: Vec<(usize, u64, Picture)>,
     /// What its steps shown in motion need.
@@ -38,14 +41,15 @@ pub(super) struct Slot {
 }
 
 impl Slot {
-    pub(super) fn new(reduction: Reduction) -> Self {
+    pub(super) fn new(reduction: Reduction, bindings: u32, limit: TreeLimit) -> Self {
         Self {
             reduction,
             base: 0,
             base_shot: None,
             shown: 0,
+            bindings,
             pictures: Vec::new(),
-            motions: Motions::default(),
+            motions: Motions::new(limit),
         }
     }
 }
@@ -98,6 +102,12 @@ pub(super) struct LayerState {
     seen_regions: Vec<(RunRegion, ScreenRect)>,
     /// Where the region it flies to showed last.
     landing: Option<ScreenRect>,
+    /// For each position of the first state of a card's term, the words of
+    /// its example it is a part of.
+    said: Option<Vec<Option<usize>>>,
+    /// The box of each of those parts of the first state, its own lines
+    /// without what the applications around it lengthen.
+    said_boxes: Vec<Option<PictureBox>>,
     schedule: Option<Schedule>,
     view: Option<View>,
     /// The camera key in force, and the view when it took over.
@@ -139,6 +149,7 @@ impl LayerState {
             contractum: None,
             terms: Vec::new(),
             copies,
+            carried: None,
         };
         for ((rule, term), &colour) in marks.iter().zip(&colours) {
             match (rule, term) {
@@ -161,6 +172,8 @@ impl LayerState {
             held: (None, None),
             seen_regions: Vec::new(),
             landing: None,
+            said: None,
+            said_boxes: Vec::new(),
             schedule: None,
             view: None,
             key: None,
@@ -168,11 +181,30 @@ impl LayerState {
         }
     }
 
-    /// The rectangle of the frame the layer is in.
-    fn rectangle(layer: &Layer, storyboard: &Storyboard) -> ScreenRect {
+    /// The rectangle of the frame the layer is in at `local`, from the
+    /// start of the shot: at its place, or on its way to the next.
+    fn rectangle(layer: &Layer, storyboard: &Storyboard, local: Seconds) -> ScreenRect {
+        let mut place = layer.place;
+        for step in &layer.moves {
+            if local.get() < step.at.get() {
+                break;
+            }
+            let tempo = storyboard.film.tempo;
+            let amount = progress(local, step.at, step.over, tempo.easing);
+            if amount < 1.0 {
+                let from = Self::placed(place, storyboard);
+                return flown_to(from, Self::placed(step.to, storyboard), amount);
+            }
+            place = step.to;
+        }
+        Self::placed(place, storyboard)
+    }
+
+    /// The rectangle of the frame `place` is.
+    fn placed(place: Place, storyboard: &Storyboard) -> ScreenRect {
         let size = storyboard.film.size;
         let (width, height) = (f64::from(size.width), f64::from(size.height));
-        match layer.place {
+        match place {
             Place::Full => ScreenRect { left: 0.0, top: 0.0, width, height },
             Place::Inset { corner, fraction, height: part } => {
                 let inset_width = (width * fraction).round();
@@ -213,6 +245,11 @@ impl LayerState {
     /// The part of `rectangle` the layer's captions, `text_height` pixels
     /// high, leave free.
     fn free_of_captions(layer: &Layer, rectangle: ScreenRect, text_height: i64) -> ScreenRect {
+        if let Some(card) = &layer.card {
+            let layout = Layout::new(card, (rectangle.width, rectangle.height));
+            let height = rectangle.height - layout.top - layout.bottom;
+            return ScreenRect { top: rectangle.top + layout.top, height, ..rectangle };
+        }
         let gap = (rectangle.height / 18.0).floor();
         let band = gap * 1.5 + text_height as f64;
         let at = |position| {
@@ -337,9 +374,9 @@ impl LayerState {
         let flown = layer.fly.map(|flight| progress(local, flight.at, flight.over, flight.easing));
         let rectangle = match (flown, self.landing) {
             (Some(amount), Some(to)) if amount > 0.0 => {
-                flown_to(Self::rectangle(layer, storyboard), to, amount)
+                flown_to(Self::rectangle(layer, storyboard, local), to, amount)
             }
-            _ => Self::rectangle(layer, storyboard),
+            _ => Self::rectangle(layer, storyboard, local),
         };
         let key_index = layer.cameras.iter().rposition(|key| key.at <= local).unwrap_or(0);
         let key = &layer.cameras[key_index];
@@ -354,6 +391,22 @@ impl LayerState {
         // still, unless its tree is too large to follow.
         let watchable = moment.step_length.get() * f64::from(film.rate.get()) >= WATCHABLE_FRAMES;
         let standing = moment.step_length.get() == 0.0;
+        // A card's words stand for parts of its term, whose colours are
+        // carried through every step, shown in motion however quick.
+        if let (Some(card), Reduction::Stepped(stepped), None) =
+            (&layer.card, &slot.reduction, &self.said)
+            && !card.said.is_empty()
+        {
+            if let Ok(tree) = slot.motions.tree(stepped, slot.base, layouter) {
+                let parts = said_parts(tree, slot.bindings, &card.said);
+                self.said_boxes = said_boxes(tree, &parts, card.said.len());
+                let plain = layer.tint.unwrap_or(film.plain);
+                self.step_colours.carried = Some(said_colours(&parts, &card.said, plain));
+                self.said = Some(parts);
+            }
+        }
+        let carrying = self.step_colours.carried.is_some();
+        let watchable = watchable || (carrying && !standing);
         let motion = match layer.style {
             StepStyle::Move(motion) if watchable || standing => Some(motion),
             StepStyle::Move(_) | StepStyle::Fade => None,
@@ -587,9 +640,33 @@ impl LayerState {
             }
         }
         let plain = layer.tint.unwrap_or(film.plain);
+        // A card's term comes out of the words of its example; one whose
+        // parts are not known fades in as the words go.
+        let mut shown = 1.0;
+        let drawing = match (&layer.card, &self.said) {
+            (Some(card), said) if card.example.is_some() => {
+                let (_, turns) = card.example.expect("matched");
+                let amount = progress(local, turns, film.tempo.long, film.tempo.easing);
+                match said {
+                    _ if local.get() < turns.get() => None,
+                    Some(parts) if amount < 1.0 => {
+                        let size = (f64::from(width), f64::from(height));
+                        let said = (self.inks.as_slice(), parts.as_slice(), &*self.said_boxes);
+                        draw_said(card, said, (mapping, size), amount, accumulator);
+                        None
+                    }
+                    _ => {
+                        shown = amount as f32;
+                        Some(drawing)
+                    }
+                }
+            }
+            _ => Some(drawing),
+        };
         match drawing {
-            Drawing::Moving => paint(&self.inks, mapping, accumulator),
-            Drawing::Framed { term } => {
+            None => {}
+            Some(Drawing::Moving) => paint(&self.inks, mapping, accumulator),
+            Some(Drawing::Framed { term }) => {
                 let store = slot.reduction.store();
                 let shape = ((width, height), (across, down));
                 let colouring = Colouring {
@@ -611,7 +688,7 @@ impl LayerState {
                     error: Box::new(error),
                 })?;
             }
-            Drawing::Screen => {
+            Some(Drawing::Screen) => {
                 let Reduction::Page(page) = &slot.reduction else {
                     unreachable!("a screen is a page's")
                 };
@@ -627,7 +704,7 @@ impl LayerState {
                     accumulator.add_rectangle((left, top), (right, bottom), plain, 1.0);
                 }
             }
-            Drawing::Pictures { current, next } => {
+            Some(Drawing::Pictures { current, next }) => {
                 let colour = |label: Label| match label.mark_number() {
                     Some(mark) => self.colours.get(mark).copied().unwrap_or(plain),
                     None => plain,
@@ -652,6 +729,13 @@ impl LayerState {
                 }
             }
         }
+        // A card's title and caption have their bands to themselves.
+        if let Some(card) = &layer.card {
+            let layout = Layout::new(card, (f64::from(width), f64::from(height)));
+            accumulator.clear_rows(0, layout.top.floor() as u32);
+            let caption = (f64::from(height) - layout.bottom).ceil().max(0.0) as u32;
+            accumulator.clear_rows(caption, height);
+        }
         let opacity =
             presence(local, layer.appearance.enter, layer.appearance.leave, layer.appearance.fade)
                 * flown.map_or(1.0, landed);
@@ -673,7 +757,7 @@ impl LayerState {
                 canvas.blend_rectangle(from, to, film.plain, 0.6 * opacity);
             }
         }
-        canvas.compose(accumulator, corner, opacity);
+        canvas.compose(accumulator, corner, opacity * shown);
 
         // The captions.
         for caption in &layer.captions {
@@ -722,6 +806,22 @@ impl LayerState {
                 film.background,
                 amount,
             );
+        }
+        if let Some(card) = &layer.card {
+            let writing = Writing {
+                canvas,
+                scratch: accumulator,
+                text,
+                tempo: film.tempo,
+                background: film.background,
+                rectangle: ScreenRect {
+                    width: f64::from(width),
+                    height: f64::from(height),
+                    ..rectangle
+                },
+                opacity,
+            };
+            write_texts(card, local, writing);
         }
         Ok(())
     }
@@ -818,6 +918,26 @@ fn widest_band(regions: &[PictureBox], held: Option<f64>) -> Option<PictureBox> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_layer_moves_from_its_place_to_the_next_and_stays() {
+        let storyboard = crate::storyboard::read(
+            "film 1920x1080 60fps\nshot a 10s\nlayer a/b\n    source term \"x\"\n    \
+             place cell 1,1 of 1x2\n    move at 2s over 1s to cell 3,4 of 3x4\n",
+        )
+        .unwrap();
+        let layer = &storyboard.layers[0];
+        let at = |time: f64| LayerState::rectangle(layer, &storyboard, Seconds::new(time).unwrap());
+        let (from, to) = (layer.place, layer.moves[0].to);
+        assert_eq!(at(0.0), LayerState::placed(from, &storyboard));
+        assert_eq!(at(2.0), LayerState::placed(from, &storyboard));
+        assert_eq!(at(3.0), LayerState::placed(to, &storyboard));
+        assert_eq!(at(9.0), LayerState::placed(to, &storyboard));
+        let half = at(2.5);
+        let (start, end) = (at(2.0), at(3.0));
+        assert!(half.width < start.width && half.width > end.width);
+        assert!(half.left > start.left && half.left < end.left);
+    }
 
     fn area(left: f64, top: f64, right: f64, bottom: f64) -> PictureBox {
         PictureBox { left, top, right, bottom }

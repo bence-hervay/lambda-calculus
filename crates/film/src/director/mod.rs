@@ -2,6 +2,7 @@
 //! its schedule says, its camera moved, its picture drawn, the overlays
 //! written, and the frame handed out in sRGB.
 
+mod card;
 mod framed;
 mod layer;
 mod moving;
@@ -15,6 +16,7 @@ use lambda_term::{TermId, TermStore};
 
 use self::layer::{LayerState, Slot};
 use crate::colour::SrgbTable;
+use crate::motion::TreeLimit;
 use crate::raster::{Accumulator, Canvas, TextWriter};
 use crate::schedule::ScheduleError;
 use crate::source::exhibit::exhibit;
@@ -31,6 +33,10 @@ use crate::time::{FrameIndex, Seconds};
 /// The most pixels a picture drawn whole may have: two bytes a pixel are
 /// held while it is labelled.
 pub const PICTURE_LIMIT: PixelLimit = PixelLimit::pixels(1 << 25);
+
+/// The most positions a state of a card's reduction may have to be shown
+/// in motion, its colours carried.
+const CARD_TREE_LIMIT: TreeLimit = TreeLimit::positions(1 << 22);
 
 /// Why a frame could not be made.
 #[derive(Debug)]
@@ -134,6 +140,8 @@ impl Director {
         let mut layers: Vec<LayerState> = Vec::new();
         for (index, layer) in storyboard.layers.iter().enumerate() {
             let failed = |error| FilmError::Source { layer: layer.name.clone(), error };
+            // The definitions bound around the term.
+            let mut bindings = 0;
             let reduction = match &layer.source {
                 SourceSpec::Term { text, engine } => {
                     let library = &standard.as_ref().expect("loaded for a term").library;
@@ -145,8 +153,9 @@ impl Director {
                     let StandardLibrary { library, components } =
                         standard.as_mut().expect("loaded for an exhibit");
                     let exhibit = exhibit(name).expect("the storyboard names exhibits that exist");
-                    let term = exhibit.build(components, library);
-                    Some(reduction(library.store().clone(), term, *engine).map_err(failed)?)
+                    let linked = exhibit.linked(components, library);
+                    bindings = linked.bindings;
+                    Some(reduction(library.store().clone(), linked.term, *engine).map_err(failed)?)
                 }
                 SourceSpec::Same(_) => None,
                 SourceSpec::Run { run: RunIndex(run), view } => {
@@ -171,7 +180,14 @@ impl Director {
             };
             let slot = match (reduction, &layer.source) {
                 (Some(reduction), _) => {
-                    slots.push(Slot::new(reduction));
+                    // A card carries its colours through states larger than
+                    // a step is otherwise followed in.
+                    let limit = if layer.card.as_ref().is_some_and(|card| !card.said.is_empty()) {
+                        CARD_TREE_LIMIT
+                    } else {
+                        TreeLimit::DEFAULT
+                    };
+                    slots.push(Slot::new(reduction, bindings, limit));
                     slots.len() - 1
                 }
                 (None, SourceSpec::Same(LayerIndex(other))) => layers[*other].slot,

@@ -2,7 +2,7 @@
 
 use lambda_library::components::display::text::GlyphSet;
 
-use super::Canvas;
+use super::{Accumulator, Canvas};
 use crate::colour::Rgb;
 
 /// Writes text on a canvas in unscii-8, each pixel of a glyph a square of
@@ -63,5 +63,61 @@ impl TextWriter {
                 x += i64::from(self.width) * side;
             }
         }
+    }
+
+    /// The width of a character written `scale` pixels a pixel of the
+    /// font, in pixels.
+    #[must_use]
+    pub fn advance(&self, scale: f64) -> f64 {
+        f64::from(self.width) * scale
+    }
+
+    /// The height of a line written `scale` pixels a pixel of the font, in
+    /// pixels.
+    #[must_use]
+    pub fn line_height(&self, scale: f64) -> f64 {
+        f64::from(self.height) * scale
+    }
+
+    /// Writes `parts`, each text in its colour, one after another, with
+    /// the top left corner at `(left, top)`, each pixel of a glyph a
+    /// square `scale` pixels a side, anywhere and of any size, `amount` of
+    /// it over what is there. The glyphs are drawn into `scratch` first,
+    /// each pixel the area of them it holds, so that their edges are
+    /// smooth as they move and grow.
+    pub fn write_scaled(
+        &self,
+        (canvas, scratch): (&mut Canvas, &mut Accumulator),
+        parts: &[(&str, Rgb)],
+        (left, top): (f64, f64),
+        scale: f64,
+        amount: f32,
+    ) {
+        let characters: usize = parts.iter().map(|(text, _)| text.chars().count()).sum();
+        if amount <= 0.0 || scale <= 0.0 || characters == 0 {
+            return;
+        }
+        let (corner_left, corner_top) = (left.floor(), top.floor());
+        let (offset_left, offset_top) = (left - corner_left, top - corner_top);
+        let width = (offset_left + self.advance(scale) * characters as f64).ceil() + 1.0;
+        let height = (offset_top + self.line_height(scale)).ceil() + 1.0;
+        let size = canvas.size();
+        // Only so much of it as could be on the canvas.
+        if width > f64::from(size.width) * 4.0 || height > f64::from(size.height) * 4.0 {
+            return;
+        }
+        scratch.reset(width as u32, height as u32);
+        let mut x = offset_left;
+        for &(text, colour) in parts {
+            for character in text.chars() {
+                let glyph = self.font.drawn(character);
+                for (column, row) in glyph.lit() {
+                    let from = (x + f64::from(column) * scale, offset_top + f64::from(row) * scale);
+                    scratch.add_rectangle(from, (from.0 + scale, from.1 + scale), colour, 1.0);
+                }
+                x += self.advance(scale);
+            }
+        }
+        canvas.compose(scratch, (corner_left as i64, corner_top as i64), amount);
     }
 }

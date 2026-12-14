@@ -66,6 +66,30 @@ pub struct Film {
     /// Where the count of every beta-step shown so far is written, if
     /// anywhere.
     pub counter: Option<Corner>,
+    /// How everything that moves or fades on a card moves and how long it
+    /// takes.
+    pub tempo: Tempo,
+}
+
+/// The one way a film's texts and cards move, and the two lengths they
+/// take: every fade is short, every move is long.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tempo {
+    /// How every move and fade speeds up and slows down.
+    pub easing: Easing,
+    /// How long a fade takes.
+    pub short: Seconds,
+    /// How long a move takes.
+    pub long: Seconds,
+}
+
+impl Tempo {
+    /// Smooth, half a second to fade and a second and a fifth to move.
+    pub const DEFAULT: Self = Self {
+        easing: Easing::Smooth,
+        short: Seconds::milliseconds(500),
+        long: Seconds::milliseconds(1200),
+    };
 }
 
 /// Named hues.
@@ -227,8 +251,62 @@ pub struct Layer {
     pub captions: Vec<Caption>,
     /// Where it flies to, if it does.
     pub fly: Option<Flight>,
+    /// Where it moves to, and when, in order.
+    pub moves: Vec<Move>,
+    /// The component it introduces, if it is a card.
+    pub card: Option<Card>,
     /// Where the storyboard declares it.
     pub span: Span,
+}
+
+/// A move of a layer from where it is to another place.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Move {
+    /// When it starts, from the start of the shot.
+    pub at: Seconds,
+    /// How long it takes.
+    pub over: Seconds,
+    /// Where it goes.
+    pub to: Place,
+}
+
+/// A layer that introduces a component: its title, an example of it in
+/// words whose parts turn into the parts of its term, the reduction, and
+/// the result in words, written after the example.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Card {
+    /// The title, and when it appears, from the start of the shot.
+    pub title: Option<(String, Seconds)>,
+    /// When the example appears, and when its parts turn into the term's
+    /// while it moves down to become the caption.
+    pub example: Option<(Seconds, Seconds)>,
+    /// The parts of the example, in the order they are written.
+    pub said: Vec<Said>,
+    /// The result: its text, its colour and when it appears.
+    pub result: Option<(String, Rgb, Seconds)>,
+}
+
+/// A part of a card's example: a few words that stand for a part of the
+/// term, written in the colour that part is drawn in.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Said {
+    /// The words.
+    pub text: String,
+    /// The part of the term.
+    pub stands_for: StandsFor,
+    /// Its colour.
+    pub colour: Rgb,
+}
+
+/// The part of a card's term some words stand for. The term is a
+/// component applied to arguments, its definitions bound around it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StandsFor {
+    /// An argument, counted from 1.
+    Argument(u32),
+    /// Everything that is not an argument some words stand for: the
+    /// component and its definitions.
+    Rest,
 }
 
 /// A flight of a layer from its place onto a region of a run's term that

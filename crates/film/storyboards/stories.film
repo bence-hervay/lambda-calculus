@@ -1,37 +1,34 @@
--- stories260K writes after "Once upon a time": the components of the
--- showcase gather into the term of its whole run,
--- every application it made bound one after another, the model's weights
--- among them, reduced by the machine; and the page it shows. The first
--- token's forward pass goes by in five seconds, the term framed on its
--- regions, coloured by what they are: the model's embedding, attention and
--- feed-forward matrices and classifier, and the applications of the step,
--- the sampling, the loop, the tokens and the page. The view then closes in
--- on the sampling of its logits, slowed down, and draws back as the page
--- takes the token and the rest of the generation runs.
+-- stories260K writes after "Once upon a time,". First its parts, each on a
+-- card of its own: a title, an example in words whose parts turn into the
+-- parts of its term, the reduction, and the result. Each card then sits
+-- small in the grid below and runs again while the next is introduced.
+-- The cards then fly onto the regions of the term of the whole run where
+-- their kind of work is done, and the run goes: its first forward pass
+-- slowly, every application bound one after another and reduced by the
+-- machine, each pass after it quicker, a close view of the sampling of the
+-- first token, and the rest of the text quickly onto the page.
 film 1920x1080 60fps
     background #0a0a1e
     plain      #8a8aa0
     font       unscii-8 scale 2
     counter    bottom-right
+    tempo      smooth 0.5s 1.2s
 
 run stories
     model      ~/untrusted-models/stories260K/stories260K.bin
     tokenizer  ~/untrusted-models/stories260K/tok512.bin
-    prompt     "Once upon a time"
-    tokens     8
-    window     64,32
-    page       32x4
+    prompt     "Once upon a time,"
+    tokens     24
+    window     64,8
+    page       41x2
     draw       0.8 seed 7
 
-shot assembly 3s
+shot cards 52.3s
 
--- The showcase's cells, at their normal forms, fly onto the regions of
--- the whole term where their kind of work is done, as the term, before
--- its first beta-step, comes up beneath them.
-layer assembly/whole
+-- The term of the whole run comes up beneath the cards as they gather.
+layer cards/whole
     source  run stories
     beat    0s    at 0
-    beat    3s    at 0
     tint    #2e2e44
     region  embedding hue 130
     region  attention hue 230
@@ -45,156 +42,152 @@ layer assembly/whole
     tone    gamma 0.5
     camera  at 0s fit regions embedding,attention,mlp,classifier squeeze 20000x margin 3%
     follow  0.3s
-    caption 2.2s..3s "embedding" on embedding
-    caption 2.2s..3s "attention" on attention
-    caption 2.2s..3s "MLP" on mlp
-    caption 2.2s..3s "classifier" on classifier
-    appear  at 0.2s fade 1.2s
+    appear  at 49.3s fade 1.2s
 
-layer assembly/not-true
+layer cards/not
     source  exhibit not-true
     engine  stepper
-    beat    0s    at all
-    beat    3s    at all
-    tint    0
-    place   cell 1,1 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 0.30s over 1.6s to assembly/whole loop ease-in-out
+    beat    3.10s at 0
+    beat    4.50s at all ease-in-out
+    beat    8.70s at all
+    beat    8.80s at 0 linear
+    beat    48.70s at all linear
+    style   move hold 0.4s after tint keep smooth
+    place   cell 1,1 of 1x2
+    camera  at 0s fit whole squeeze 40x margin 6%
+    camera  at 4.50s fit whole squeeze 40x margin 12% over 0.6s
+    follow  0.25s
+    title   "truth values" at 0.30s
+    example at 0.80s become 1.80s
+    say     "not" rest hue 330
+    say     "true" argument 1 hue 200
+    result  "false" hue 120 at 4.70s
+    move    at 7.20s to cell 1,3 of 3x4
+    appear  at 0.30s fade 0.5s
+    fly     at 49.60s over 1.6s to cards/whole loop ease-in-out
 
-layer assembly/church-multiply
-    source  exhibit church-multiply
-    engine  stepper
-    beat    0s    at all
-    beat    3s    at all
-    tint    28
-    place   cell 2,1 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 0.38s over 1.6s to assembly/whole tokens ease-in-out
-
-layer assembly/binary-add
+layer cards/binary-add
     source  exhibit binary-add
-    engine  machine
-    beat    0s    at all
-    beat    3s    at all
-    tint    52
-    place   cell 3,1 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 0.46s over 1.6s to assembly/whole loop ease-in-out
+    engine  stepper
+    beat    10.00s at 0
+    beat    12.40s at all ease-in-out
+    beat    16.60s at all
+    beat    16.70s at 0 linear
+    beat    48.70s at all linear
+    style   move hold 0.4s after tint keep smooth
+    place   cell 1,1 of 1x2
+    camera  at 0s fit whole squeeze 40x margin 6%
+    camera  at 12.40s fit whole squeeze 40x margin 12% over 0.6s
+    follow  0.25s
+    title   "binary addition" at 7.20s
+    example at 7.70s become 8.70s
+    say     "5" argument 1 hue 200
+    say     "+" rest hue 330
+    say     "3" argument 2 hue 50
+    result  "8" hue 120 at 12.60s
+    move    at 15.10s to cell 2,3 of 3x4
+    appear  at 7.20s fade 0.5s
+    fly     at 49.70s over 1.6s to cards/whole tokens ease-in-out
 
-layer assembly/multiply-add
-    source  exhibit multiply-add
-    engine  machine
-    beat    0s    at all
-    beat    3s    at all
-    tint    80
-    place   cell 4,1 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 0.54s over 1.6s to assembly/whole mlp ease-in-out
+layer cards/float-add
+    source  exhibit float8-add
+    engine  stepper
+    beat    17.90s at 0
+    beat    21.30s at all ease-in-out
+    beat    25.50s at all
+    beat    25.60s at 0 linear
+    beat    48.70s at all linear
+    style   move hold 0.4s after tint keep smooth
+    place   cell 1,1 of 1x2
+    camera  at 0s fit whole squeeze 40x margin 6%
+    camera  at 21.30s fit whole squeeze 40x margin 12% over 0.6s
+    follow  0.25s
+    title   "floating-point addition" at 15.10s
+    example at 15.60s become 16.60s
+    say     "1.5" argument 2 hue 200
+    say     "+" rest hue 330
+    say     "2.25" argument 3 hue 50
+    result  "3.75" hue 120 at 21.50s
+    move    at 24.00s to cell 3,3 of 3x4
+    appear  at 15.10s fade 0.5s
+    fly     at 49.80s over 1.6s to cards/whole embedding ease-in-out
 
-layer assembly/float-add
-    source  exhibit float-add
-    engine  machine
-    beat    0s    at all
-    beat    3s    at all
-    tint    130
-    place   cell 1,2 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 0.62s over 1.6s to assembly/whole embedding ease-in-out
+layer cards/matrix
+    source  exhibit matrix-times-ones
+    engine  stepper
+    beat    26.80s at 0
+    beat    30.20s at all ease-in-out
+    beat    34.40s at all
+    beat    34.50s at 0 linear
+    beat    48.70s at all linear
+    style   move hold 0.4s after tint keep smooth
+    place   cell 1,1 of 1x2
+    camera  at 0s fit whole squeeze 40x margin 6%
+    camera  at 30.20s fit whole squeeze 40x margin 12% over 0.6s
+    follow  0.25s
+    title   "a matrix times a vector" at 24.00s
+    example at 24.50s become 25.50s
+    say     "[[1,2],[3,4]]" argument 1 hue 200
+    say     "·" rest hue 330
+    say     "[1,1]" argument 2 hue 50
+    result  "[3,7]" hue 120 at 30.40s
+    move    at 32.90s to cell 1,4 of 3x4
+    appear  at 24.00s fade 0.5s
+    fly     at 49.90s over 1.6s to cards/whole mlp ease-in-out
 
-layer assembly/matrix-vector
-    source  exhibit matrix-vector
+layer cards/softmax
+    source  exhibit softmax-quarters
     engine  machine
-    beat    0s    at all
-    beat    3s    at all
-    tint    160
-    place   cell 2,2 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 0.70s over 1.6s to assembly/whole classifier ease-in-out
+    beat    35.70s at 0
+    beat    38.30s at all ease-in-out
+    style   move hold 0.4s after tint keep smooth
+    tint    330
+    place   cell 1,1 of 1x2
+    camera  at 0s fit whole squeeze 40x margin 6%
+    camera  at 38.30s fit whole squeeze 40x margin 12% over 0.6s
+    follow  0.25s
+    title   "softmax" at 32.90s
+    example at 33.40s become 34.40s
+    say     "softmax" rest hue 330
+    say     "[0, ln 3]" argument 1 hue 200
+    result  "[0.25, 0.75]" hue 120 at 38.50s
+    move    at 41.00s to cell 2,4 of 3x4
+    appear  at 32.90s fade 0.5s
+    fly     at 50.00s over 1.6s to cards/whole attention ease-in-out
 
-layer assembly/rms-norm
-    source  exhibit rms-norm
-    engine  machine
-    beat    0s    at all
-    beat    3s    at all
-    tint    185
-    place   cell 3,2 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 0.78s over 1.6s to assembly/whole mlp ease-in-out
-
-layer assembly/softmax
-    source  exhibit softmax
-    engine  machine
-    beat    0s    at all
-    beat    3s    at all
-    tint    205
-    place   cell 4,2 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 0.86s over 1.6s to assembly/whole attention ease-in-out
-
-layer assembly/attention
-    source  exhibit attention
-    engine  machine
-    beat    0s    at all
-    beat    3s    at all
-    tint    230
-    place   cell 1,3 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 0.94s over 1.6s to assembly/whole attention ease-in-out
-
-layer assembly/cache-push
-    source  exhibit cache-push
-    engine  machine
-    beat    0s    at all
-    beat    3s    at all
-    tint    260
-    place   cell 2,3 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 1.02s over 1.6s to assembly/whole attention ease-in-out
-
-layer assembly/choose
+layer cards/argmax
     source  exhibit choose
-    engine  machine
-    beat    0s    at all
-    beat    3s    at all
-    tint    290
-    place   cell 3,3 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 1.10s over 1.6s to assembly/whole classifier ease-in-out
+    engine  stepper
+    beat    43.80s at 0
+    beat    46.40s at all ease-in-out
+    style   move hold 0.4s after tint keep smooth
+    place   cell 1,1 of 1x2
+    camera  at 0s fit whole squeeze 40x margin 6%
+    camera  at 46.40s fit whole squeeze 40x margin 12% over 0.6s
+    follow  0.25s
+    title   "choosing the next token" at 41.00s
+    example at 41.50s become 42.50s
+    say     "argmax" rest hue 330
+    say     "[3, 7, 5]" argument 1 hue 200
+    result  "1" hue 120 at 46.60s
+    move    at 49.10s to cell 3,4 of 3x4
+    appear  at 41.00s fade 0.5s
+    fly     at 50.10s over 1.6s to cards/whole sampling ease-in-out
 
-layer assembly/pixel-write
-    source  exhibit pixel-write
-    engine  machine
-    beat    0s    at all
-    beat    3s    at all
-    tint    320
-    place   cell 4,3 of 4x3
-    camera  at 0s fit whole squeeze 80x margin 8%
-    follow  0.1s
-    fly     at 1.18s over 1.6s to assembly/whole page ease-in-out
-
-shot whole 14s
+shot whole 26s
 
 -- Beats are times of the shot; a layer that appears later starts at the
--- beat of its appearance.
-
+-- beat of its appearance. The first forward pass is slow, and each after
+-- it takes half the time of the one before; the sampling of the first
+-- token is seen close, and the rest of the text goes onto the page.
 layer whole/map
     source  run stories
     beat    0s    at 0
-    beat    5s    at start sample_logits ease-in
-    beat    8s    at end sample_logits linear
-    beat    9.5s  at end display_text_append 2
-    beat    14s   at all ease-in
+    pace    end model_llama_step 1 at 8s first 4s ratio 50% floor 0.5s
+    beat    16s   at start sample_logits ease-in
+    beat    19s   at end sample_logits linear
+    beat    20.5s at end display_text_append 2
+    beat    25s   at all ease-in-out
     tint    #2e2e44
     mark    current current hue 50
     region  embedding hue 130
@@ -209,17 +202,17 @@ layer whole/map
     tone    gamma 0.5
     camera  at 0s fit regions embedding,attention,mlp,classifier squeeze 20000x margin 3%
     follow  0.3s
-    caption 0.3s..2.6s "embedding" on embedding
-    caption 0.3s..2.6s "attention" on attention
-    caption 0.3s..2.6s "MLP" on mlp
-    caption 0.3s..2.6s "classifier" on classifier
-    leave   at 5.4s
+    caption 0.3s..3.6s "embedding" on embedding
+    caption 0.3s..3.6s "attention" on attention
+    caption 0.3s..3.6s "MLP" on mlp
+    caption 0.3s..3.6s "classifier" on classifier
+    leave   at 16.4s
 
 layer whole/close
     source  run stories
-    beat    4.8s  at start sample_logits
-    beat    5s    at start sample_logits
-    beat    8s    at end sample_logits linear
+    beat    15.8s at start sample_logits
+    beat    16s   at start sample_logits
+    beat    19s   at end sample_logits linear
     tint    #2e2e44
     mark    current current hue 50
     region  embedding hue 130
@@ -234,16 +227,16 @@ layer whole/close
     tone    gamma 0.5
     camera  at 0s fit mark current squeeze 40x margin 12%
     follow  0.3s
-    caption 5.4s..8s "softmax" on step
-    caption 5.4s..8s "sample" on sampling
-    appear  at 4.8s fade 0.6s
-    leave   at 8.2s
+    caption 16.4s..19s "softmax" on step
+    caption 16.4s..19s "sample" on sampling
+    appear  at 15.8s fade 0.6s
+    leave   at 19.2s
 
 layer whole/after
     source  run stories
-    beat    8.2s  at end sample_logits
-    beat    9.5s  at end display_text_append 2
-    beat    14s   at all ease-in
+    beat    19.2s at end sample_logits
+    beat    20.5s at end display_text_append 2
+    beat    25s   at all ease-in-out
     tint    #2e2e44
     mark    current current hue 50
     region  embedding hue 130
@@ -258,16 +251,18 @@ layer whole/after
     tone    gamma 0.5
     camera  at 0s fit regions step,sampling,loop,tokens,page squeeze 20000x margin 3%
     follow  0.3s
-    caption 8.6s..10.4s "page" on page
-    appear  at 8.2s fade 0.6s
+    caption 19.6s..21.4s "page" on page
+    appear  at 19.2s fade 0.6s
 
 layer whole/page
     source  page stories
     beat    0s    at 0
-    beat    5s    at start sample_logits ease-in
-    beat    8s    at end sample_logits linear
-    beat    9.5s  at end display_text_append 2
-    beat    14s   at all ease-in
+    pace    end model_llama_step 1 at 8s first 4s ratio 50% floor 0.5s
+    beat    16s   at start sample_logits ease-in
+    beat    19s   at end sample_logits linear
+    beat    20.5s at end display_text_append 2
+    beat    25s   at all ease-in-out
     tint    #f0f0f0
-    place   inset bottom-left 34% by 10%
+    place   inset bottom-left 40% by 10%
     camera  at 0s fit whole
+

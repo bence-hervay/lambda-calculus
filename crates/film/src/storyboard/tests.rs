@@ -3,7 +3,7 @@ use lambda_syntax::Location;
 
 use super::*;
 use crate::colour::Rgb;
-use crate::time::Easing;
+use crate::time::{Easing, Seconds};
 
 const GOOD: &str = "\
 -- Church addition, one beta-step at a time.
@@ -651,5 +651,138 @@ fn a_layer_flies_onto_a_region_an_earlier_layer_of_its_shot_colours() {
     assert!(matches!(
         failure(&format!("{FILM}{run}{whole}{other}")).0,
         StoryboardErrorKind::Undefined { .. }
+    ));
+}
+
+#[test]
+fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
+    let card = "shot a 12s\nlayer a/card\n    source term \"(λx. x) (λy. y)\"\n";
+    let lines = "    title   \"identity\" at 0s
+    example at 0.5s become 1.5s
+    say     \"id\" rest hue 330
+    say     \"y\" argument 1 #ff8800
+    result  \"y\" hue 120 at 5s
+    move    at 8s to cell 1,2 of 3x2
+    move    at 10s over 0.5s to full
+";
+    let board = read(&format!("{FILM}{card}{lines}")).unwrap();
+    let layer = &board.layers[0];
+    let card = layer.card.as_ref().expect("a card");
+    assert_eq!(card.title, Some(("identity".into(), Seconds::ZERO)));
+    assert_eq!(card.example.map(|(at, turns)| (at.get(), turns.get())), Some((0.5, 1.5)));
+    assert_eq!(
+        card.said.iter().map(|said| (said.text.as_str(), said.stands_for)).collect::<Vec<_>>(),
+        [("id", StandsFor::Rest), ("y", StandsFor::Argument(1))]
+    );
+    assert_eq!(card.said[1].colour, Rgb::from_srgb8(0xff, 0x88, 0x00));
+    assert_eq!(
+        card.result.as_ref().map(|(text, _, at)| (text.as_str(), at.get())),
+        Some(("y", 5.0))
+    );
+    // A move takes the tempo's long time unless it says.
+    assert_eq!(layer.moves.len(), 2);
+    assert_eq!(layer.moves[0].over, board.film.tempo.long);
+    assert_eq!(layer.moves[0].to, Place::Cell { column: 0, row: 1, columns: 3, rows: 2 });
+    assert_eq!((layer.moves[1].over.get(), layer.moves[1].to), (0.5, Place::Full));
+    // A layer with none of it is no card.
+    assert_eq!(
+        read(&format!("{FILM}shot a 1s\nlayer a/b\n    source term \"x\"\n")).unwrap().layers[0]
+            .card,
+        None
+    );
+    // Malformed: words with no example, an example with no words, a part
+    // given twice, a colour that is not one, a move back in time, an
+    // example that turns before it appears.
+    let with = |text: &str| {
+        failure(&format!("{FILM}shot a 12s\nlayer a/card\n    source term \"x\"\n{text}")).0
+    };
+    assert!(matches!(with("    say \"x\" rest hue 3\n"), StoryboardErrorKind::Unexpected(_)));
+    assert!(matches!(with("    example at 0s become 1s\n"), StoryboardErrorKind::Unexpected(_)));
+    assert!(matches!(
+        with("    example at 0s become 1s\n    say \"a\" rest hue 3\n    say \"b\" rest hue 4\n"),
+        StoryboardErrorKind::Repeated("rest")
+    ));
+    assert!(matches!(
+        with(
+            "    example at 0s become 1s\n    say \"a\" argument 1 hue 3\n    say \"b\" argument 1 hue 4\n"
+        ),
+        StoryboardErrorKind::Repeated("argument")
+    ));
+    assert!(matches!(
+        with("    example at 0s become 1s\n    say \"a\" argument 0 hue 3\n"),
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    assert!(matches!(
+        with("    example at 0s become 1s\n    say \"a\" rest red\n"),
+        StoryboardErrorKind::Expected { .. }
+    ));
+    assert!(matches!(
+        with("    move at 2s to full\n    move at 1s to full\n"),
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    assert!(matches!(
+        with("    example at 2s become 1s\n"),
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    assert!(matches!(with("    move at 2s full\n"), StoryboardErrorKind::Missing("to")));
+    assert!(matches!(
+        with("    title \"a\" at 1s\n    title \"b\" at 2s\n"),
+        StoryboardErrorKind::Repeated("title")
+    ));
+}
+
+#[test]
+fn a_film_moves_everything_at_one_tempo() {
+    assert_eq!(read(GOOD).unwrap().film.tempo, Tempo::DEFAULT);
+    let film = |tempo: &str| {
+        format!(
+            "film 1920x1080 60fps\n    tempo {tempo}\nshot a 1s\nlayer a/b\n    source term \"x\"\n"
+        )
+    };
+    let tempo = read(&film("linear 0.25s 2s")).unwrap().film.tempo;
+    assert_eq!((tempo.easing, tempo.short.get(), tempo.long.get()), (Easing::Linear, 0.25, 2.0));
+    assert!(matches!(failure(&film("linear 0s 2s")).0, StoryboardErrorKind::OutOfRange { .. }));
+    assert!(matches!(failure(&film("linear 1s")).0, StoryboardErrorKind::Missing(_)));
+}
+
+#[test]
+fn a_pace_ends_each_application_in_a_part_of_the_time_of_the_one_before() {
+    let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
+    let layer = "shot a 30s\nlayer a/whole\n    source run stories\n    beat 0s at 0\n";
+    let board = read(&format!(
+        "{FILM}{run}{layer}    pace end step 1 at 8s first 4s ratio 50% floor 0.5s\n    beat 20s at all\n"
+    ))
+    .unwrap();
+    let beats: Vec<(f64, BeatPosition)> =
+        board.layers[0].beats.iter().map(|beat| (beat.at.get(), beat.position.clone())).collect();
+    let end = |nth| BeatPosition::End { component: "step".into(), nth };
+    assert_eq!(
+        beats,
+        [
+            (0.0, BeatPosition::Steps(0)),
+            (8.0, end(1)),
+            (12.0, end(2)),
+            (14.0, end(3)),
+            (15.0, end(4)),
+            (15.5, end(5)),
+            (20.0, BeatPosition::All),
+        ]
+    );
+    let with = |line: &str| failure(&format!("{FILM}{run}{layer}    {line}\n")).0;
+    assert!(matches!(
+        with("pace end step 1 at 8s first 4s ratio 100% floor 1s"),
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    assert!(matches!(
+        with("pace end step 1 at 8s first 4s floor 1s"),
+        StoryboardErrorKind::Missing("ratio")
+    ));
+    assert!(matches!(
+        with("pace end step 1 at 28s first 4s ratio 50% floor 1s"),
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    assert!(matches!(
+        with("pace start step 1 at 8s first 4s ratio 50% floor 1s"),
+        StoryboardErrorKind::UnknownDirective { .. }
     ));
 }
