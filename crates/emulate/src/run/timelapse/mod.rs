@@ -5,12 +5,19 @@
 //! The run's term is the chain of its bindings
 //! ([`Unpacker::run_term_at`]): the machine reduces it once, from the
 //! first frame to the last, and at each frame its state is read off as its
-//! shared form, drawn and let go. Every frame is drawn at the scale of the
-//! largest, so a first pass measures the picture of each frame on the
-//! graph, without drawing it, and a second draws them; the pictures are
-//! cut into bands stacked like lines of text, as a run's term is far wider
-//! than high. Nothing of a frame is kept but what the store holds of its
-//! shared form, which the next frame mostly shares.
+//! shared form into one store. Every frame is drawn at the scale of the
+//! largest, so this first pass measures the picture of each frame on the
+//! graph, without drawing it, and a second draws the frames from the
+//! store; the pictures are cut into bands stacked like lines of text, as
+//! a run's term is far wider than high. Nothing of a frame is kept but
+//! what the store holds of its shared form, which the next frame mostly
+//! shares, and its handle.
+//!
+//! One layouter serves both passes and keeps what it measured, so every
+//! subterm is measured once in the whole timelapse: the subterms a frame
+//! shares with the frames before it cost it nothing, and a model's
+//! weights, constants the shared form writes as themselves, are measured
+//! with the first frame and never again.
 
 use std::fmt;
 use std::io;
@@ -50,7 +57,11 @@ pub struct FrameCost {
     pub nodes: u64,
     /// The nodes of the store after it.
     pub store_nodes: usize,
-    /// The time from the frame before, reducing and drawing.
+    /// The subterms of its term the layouter measured: those no frame
+    /// before it had.
+    pub measured: u64,
+    /// The time it took, reducing to it, reading its term off, measuring
+    /// and drawing it.
     pub time: Duration,
 }
 
@@ -151,17 +162,26 @@ pub fn timelapse(
     mut frame: impl FnMut(usize, &Greymap, FrameCost),
 ) -> Result<Vec<FrameCost>, TimelapseError> {
     let steps = frame_steps(total, options);
-    // The size that encloses every picture, measured on the graph.
+    // The term of every frame, and the size that encloses every picture,
+    // measured on the graph.
     let mut layouter = Layouter::new(Style::Standard);
     let mut largest = PictureSize { width: 0, height: 0 };
-    {
-        let mut store = TermStore::new();
-        for &beta_steps in &steps {
-            let reached = unpacker.run_term_at(sources, beta_steps, &mut store, options.limit)?;
-            largest = largest.enclosing(layouter.picture_size(&store, reached.term));
-        }
+    let mut store = TermStore::new();
+    let mut reached = Vec::with_capacity(steps.len());
+    for &beta_steps in &steps {
+        let started = Instant::now();
+        let before = layouter.metrics().subterms_measured;
+        let frame = unpacker.run_term_at(sources, beta_steps, &mut store, options.limit)?;
+        largest = largest.enclosing(layouter.picture_size(&store, frame.term));
+        let cost = FrameCost {
+            beta_steps,
+            nodes: frame.nodes,
+            store_nodes: store.len(),
+            measured: layouter.metrics().subterms_measured - before,
+            time: started.elapsed(),
+        };
+        reached.push((frame.term, cost));
     }
-    layouter.clear();
     let framing = Framing::Bands {
         frame: options.frame,
         count: None,
@@ -170,24 +190,14 @@ pub fn timelapse(
         aspect: Aspect::SQUARE,
     };
     let fixed = framing.frame(largest).map_err(lambda_diagram::Error::from)?;
-    let mut store = TermStore::new();
     let mut costs = Vec::with_capacity(steps.len());
-    for (index, &beta_steps) in steps.iter().enumerate() {
+    for (index, (term, mut cost)) in reached.into_iter().enumerate() {
         let started = Instant::now();
-        let reached = unpacker.run_term_at(sources, beta_steps, &mut store, options.limit)?;
-        let greymap = layouter.draw_frame(
-            &store,
-            reached.term,
-            fixed,
-            Rounding::Visible,
-            PixelLimit::DEFAULT,
-        )?;
-        let cost = FrameCost {
-            beta_steps,
-            nodes: reached.nodes,
-            store_nodes: store.len(),
-            time: started.elapsed(),
-        };
+        let before = layouter.metrics().subterms_measured;
+        let greymap =
+            layouter.draw_frame(&store, term, fixed, Rounding::Visible, PixelLimit::DEFAULT)?;
+        cost.measured += layouter.metrics().subterms_measured - before;
+        cost.time += started.elapsed();
         frame(index, &greymap, cost);
         costs.push(cost);
     }

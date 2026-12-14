@@ -1,6 +1,6 @@
 use lambda_diagram::{Dimensions, Height, Width};
 use lambda_library::StandardLibrary;
-use lambda_term::NodeLimit;
+use lambda_term::{Node, NodeLimit, TermId, TermSet, TermStore};
 
 use super::*;
 use crate::run::journal::tests::{journal_of, rows_compared, weights};
@@ -48,6 +48,48 @@ fn a_timelapse_draws_every_frame_of_a_run_at_one_size_from_its_start_to_its_resu
     assert!(costs[3].nodes < costs[0].nodes, "{costs:?}");
     // The store keeps what the frames share, not a copy of each.
     assert!(costs[3].store_nodes < 4 * costs[0].store_nodes, "{costs:?}");
+}
+
+/// Every subterm of the frames is measured once in the whole timelapse:
+/// a frame measures only what no frame before it had, and drawing
+/// measures nothing again.
+#[test]
+fn a_timelapse_measures_each_subterm_of_its_frames_once() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let journal = journal_of(&mut library, &weights, rows_compared, &[3]);
+    let held = HeldTable::llama(&weights);
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let total = run_beta_steps(&journal);
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let costs = timelapse(&mut unpacker, sources, total, options(5), |_, _, _| {}).expect("drawn");
+    // The frames again, each subterm counted with the first that has it.
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let mut store = TermStore::new();
+    let mut seen = TermSet::new();
+    let mut new = Vec::new();
+    for beta_steps in frame_steps(total, options(5)) {
+        let reached = unpacker.run_term_at(sources, beta_steps, &mut store, NodeLimit::UNLIMITED);
+        new.push(count_new(&store, reached.expect("reached").term, &mut seen));
+    }
+    assert_eq!(costs.iter().map(|cost| cost.measured).collect::<Vec<_>>(), new);
+}
+
+/// The subterms of `term` not in `seen`, put there.
+fn count_new(store: &TermStore, term: TermId, seen: &mut TermSet) -> u64 {
+    let mut count = 0;
+    let mut stack = vec![term];
+    while let Some(term) = stack.pop() {
+        if seen.insert(term) {
+            count += 1;
+            match store.node(term) {
+                Node::Var(_) => {}
+                Node::Abs(body) => stack.push(body),
+                Node::App(function, argument) => stack.extend([function, argument]),
+            }
+        }
+    }
+    count
 }
 
 /// A directory of its own for `name`, under the system's temporary one.
