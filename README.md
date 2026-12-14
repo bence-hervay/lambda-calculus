@@ -21,7 +21,7 @@ recoverable as an actual term.
 | ✅ | **SmolLM2-135M** | writes English as terms: *Once upon a time* → *, there was a little girl named Lily*, every application reduced and checked; about 1.7·10¹⁰ beta-steps and 10–14 minutes a token on one core |
 | ✅ | **SmolLM2-360M** | a whole token as terms, every application but the embedding reduced and checked; 3.9·10¹⁰ beta-steps, 21 minutes and 7.2 GB on one core |
 | ✅ | **SmolLM2-1.7B** | a whole token as terms, 1.4 million applications reduced and checked, the embedding native on recorded evidence; 1.6·10¹¹ beta-steps, 98 minutes and about 10 GB on one core |
-| ✅ | **BitNet b1.58 2B** | a whole token as terms, every application but the embedding's lookup reduced and checked, the token and the final stream the float pass's to the bit; 6.8·10¹⁰ beta-steps, 92 minutes and 6.5 GB on one core |
+| ✅ | **BitNet b1.58 2B** | a whole token as terms, every application but the embedding's lookup reduced and checked, the token and the final stream the float pass's to the bit; 6.8·10¹⁰ beta-steps, 92 minutes and 6.5 GB on one core; a later position too, its attention over the cache |
 
 ## How it fits together
 
@@ -123,7 +123,7 @@ value).
 | `text` | byte-level BPE tokenizers as terms, checked against Hugging Face's |
 | `model` | transformers as one term: hand-weighted models; Llama and BitNet, each a step over a log of positions, run in a rolling window |
 | `automaton` | Conway's Game of Life, as the fastest and as the smallest term found |
-| `display` | pictures that are terms, seen in their own diagrams: pixels in even shades, written a pixel at a time |
+| `display` | pictures that are terms, seen in their own diagrams: pixels binary or in even shades, written a pixel at a time; text in a bitmap font (unscii-8, or any `.hex` font); the Game of Life |
 
 What everything costs is pinned in tables the tests regenerate:
 [machine costs](crates/library/src/cost/table.md) ·
@@ -136,6 +136,9 @@ What everything costs is pinned in tables the tests regenerate:
 
 ![A λ written into a display of 12 × 12 pixels, as one lambda term](docs/images/display-lambda.png)
 <sub>A λ written into a display of 12 × 12 pixels a pixel at a time: the display is one term, drawn by `lambda diagram --bands=12`, a row a band.</sub>
+
+![SmolLM2-135M's text written into a display in unscii-8, as one lambda term](docs/images/display-text.png)
+<sub>SmolLM2-135M's continuation appended to a text display in unscii-8, a few bytes at a time, as terms; every square is a pixel's own diagram, averaged here to an eighth of a cell.</sub>
 
 ## Real models as reduction
 
