@@ -63,16 +63,54 @@ fn a_timelapse_measures_each_subterm_of_its_frames_once() {
     let total = run_beta_steps(&journal);
     let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
     let costs = timelapse(&mut unpacker, sources, total, options(5), |_, _, _| {}).expect("drawn");
-    // The frames again, each subterm counted with the first that has it.
+    // The frames again, measured by one layouter as the timelapse
+    // measures them: each subterm outside constants, and each inside
+    // them, counted with the first frame that has it. Drawing goes into
+    // some constants again, and adds to that.
     let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
     let mut store = TermStore::new();
-    let mut seen = TermSet::new();
-    let mut new = Vec::new();
-    for beta_steps in frame_steps(total, options(5)) {
+    let mut layouter = Layouter::new(Style::Standard);
+    let (mut kept, mut scratch) = (TermSet::new(), TermSet::new());
+    for (beta_steps, cost) in frame_steps(total, options(5)).into_iter().zip(&costs) {
         let reached = unpacker.run_term_at(sources, beta_steps, &mut store, NodeLimit::UNLIMITED);
-        new.push(count_new(&store, reached.expect("reached").term, &mut seen));
+        let term = reached.expect("reached").term;
+        let before = layouter.metrics().subterms_measured;
+        layouter.picture_size(&store, term);
+        let measured = layouter.metrics().subterms_measured - before;
+        assert_eq!(measured, count_measured(&store, term, &mut kept, &mut scratch));
+        assert!(cost.measured >= measured, "{} < {measured}", cost.measured);
     }
-    assert_eq!(costs.iter().map(|cost| cost.measured).collect::<Vec<_>>(), new);
+    assert_eq!(layouter.frame_memory().kept, kept.len() as u64);
+}
+
+/// The subterms of `term` a layouter measures that it had not: those
+/// outside constants, closed and in normal form, put in `kept`, and of
+/// each constant next to those that is not in `kept`, the subterms not in
+/// `scratch`, put there.
+fn count_measured(
+    store: &TermStore,
+    term: TermId,
+    kept: &mut TermSet,
+    scratch: &mut TermSet,
+) -> u64 {
+    let mut count = 0;
+    let mut stack = vec![term];
+    while let Some(term) = stack.pop() {
+        if !kept.insert(term) {
+            continue;
+        }
+        if store.is_closed(term) && store.is_normal(term) {
+            count += count_new(store, term, scratch);
+            continue;
+        }
+        count += 1;
+        match store.node(term) {
+            Node::Var(_) => {}
+            Node::Abs(body) => stack.push(body),
+            Node::App(function, argument) => stack.extend([function, argument]),
+        }
+    }
+    count
 }
 
 /// The subterms of `term` not in `seen`, put there.

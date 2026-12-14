@@ -12,9 +12,11 @@
 //!
 //! For every distinct subterm, once, bottom-up ([`summary`]): its width
 //! and height in 64 bits, the lit pixels of its box, and its free
-//! occurrences by de Bruijn index ([`free`]). For the term being drawn,
-//! once: which subterms are referred to more than once in its graph
-//! ([`sharing`]).
+//! occurrences by de Bruijn index ([`free`]). Those of the insides of a
+//! constant, a subterm closed and in normal form, are not kept from frame
+//! to frame, only the constant's own: they are measured in a scratch
+//! space, and again when the walk goes into the constant. For the term being drawn, once: which
+//! subterms are referred to more than once in its graph ([`sharing`]).
 //!
 //! # The walk
 //!
@@ -34,7 +36,9 @@
 //! nesting depth for every boundary between columns, and the subterms of
 //! the graph referred to once. The summaries are one step for every node
 //! of the graph that is new; the profiles one for every row and part
-//! drawn of the subterms that need them. The tree never enters into it: a
+//! drawn of the subterms that need them; and one step for every node of
+//! the graph of each constant the walk goes into, measured again.
+//! The tree never enters into it: a
 //! term whose tree doubles while its graph grows by one node costs a few
 //! steps more for each boundary between columns.
 
@@ -73,8 +77,13 @@ pub(crate) struct Walker {
 /// needed one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct FrameMemory {
-    /// The distinct subterms summarised.
+    /// The distinct subterms summarised: those kept, and those of the
+    /// insides of constants, closed and in normal form, in the scratch
+    /// space.
     pub subterms: u64,
+    /// The distinct subterms whose summaries are kept from frame to frame:
+    /// those outside constants, and the constants next to them.
+    pub kept: u64,
     /// The most entries of lists of free occurrences held at once: those
     /// of the subterms drawn whole in a frame, and those a measure worked
     /// out and had not dropped yet. Neither is kept for long, since kept
@@ -117,7 +126,8 @@ impl Walker {
             + self.pending.capacity() * size_of::<Pending>();
         FrameMemory {
             subterms: self.summaries.len() as u64,
-            free_entries: self.summaries.lists().peak().max(self.lists.peak()),
+            kept: self.summaries.kept() as u64,
+            free_entries: self.summaries.peak_free_entries().max(self.lists.peak()),
             profile_rows: self.profiles.rows() as u64,
             bytes: bytes as u64,
         }
@@ -143,14 +153,15 @@ impl Walker {
     }
 
     /// Adds the lit cells of every output pixel of the picture of `term`,
-    /// which has been measured, to `accumulator`; returns the steps taken
-    /// and adds the subterms looked at for references to `visited`.
+    /// which has been measured, to `accumulator`; returns the steps taken,
+    /// adds the subterms looked at for references to `visited`, and those
+    /// inside closed subterms measured again to `measured`.
     pub(crate) fn draw(
         &mut self,
         store: &TermStore,
         term: TermId,
         accumulator: &mut Accumulator<'_>,
-        visited: &mut u64,
+        (visited, measured): (&mut u64, &mut u64),
     ) -> u64 {
         self.sharing.count(store, term, visited);
         let mut walk = Walk {
@@ -165,6 +176,7 @@ impl Walker {
         };
         walk.run(term, &mut self.pending);
         let steps = walk.steps;
+        *measured += self.summaries.take_remeasured();
         // Nor are they the next frame's: they go, and only the memory stays.
         self.lists.clear();
         steps

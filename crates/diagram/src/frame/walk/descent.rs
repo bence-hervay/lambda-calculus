@@ -67,7 +67,7 @@ impl Walk<'_, '_> {
         pending.push(Pending { term: root, left, depth: self.free_depth });
         while let Some(part) = pending.pop() {
             self.steps += 1;
-            let summary = self.summaries.get(part.term);
+            let summary = self.summaries.get(self.store, part.term);
             let band = bands.of(part.left);
             if !bands.contains(band) {
                 // Right of the last band, with everything that leaves it.
@@ -89,6 +89,7 @@ impl Walk<'_, '_> {
                     continue;
                 }
             }
+            self.summaries.enter(self.store, part.term);
             self.draw_own(part, summary, style, pending);
         }
     }
@@ -216,12 +217,16 @@ impl Walk<'_, '_> {
                 pending.push(Pending { term: body, left, depth: depth + 1 });
             }
             Node::App(function, argument) => {
-                let (left_part, right_part) =
-                    (self.summaries.get(function), self.summaries.get(argument));
+                let (left_part, right_part) = (
+                    self.summaries.get(self.store, function),
+                    self.summaries.get(self.store, argument),
+                );
                 let argument_left = left + left_part.pitch();
                 let (function_stem, argument_stem) = {
-                    let (left_stems, right_stems) =
-                        (self.summaries.stems(function), self.summaries.stems(argument));
+                    let (left_stems, right_stems) = (
+                        self.summaries.stems(self.store, function),
+                        self.summaries.stems(self.store, argument),
+                    );
                     (left + left_stems.function, argument_left + right_stems.argument)
                 };
                 let function_end = depth + u64::from(left_part.height);

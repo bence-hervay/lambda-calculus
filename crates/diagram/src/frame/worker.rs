@@ -178,10 +178,12 @@ impl Layouter {
         let mut sums = self.prepared_sums(picture, frame)?;
         let free_depth = store.free_depth(term);
         let mut accumulator = Accumulator::new(&mut sums.values, frame, self.style(), free_depth);
-        let mut visited = 0;
-        let walked = self.walker.draw(store, term, &mut accumulator, &mut visited);
+        let (mut visited, mut measured) = (0, 0);
+        let counts = (&mut visited, &mut measured);
+        let walked = self.walker.draw(store, term, &mut accumulator, counts);
         let rectangles = accumulator.steps();
         self.sums = sums;
+        self.count_subterms_measured(measured);
         self.count_frame_steps(walked + visited + rectangles + frame.dimensions.pixel_count());
         Ok(frame.horizontal.denominator() * frame.vertical.denominator())
     }

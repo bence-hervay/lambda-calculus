@@ -29,6 +29,8 @@
 //! whatever the parts wrapped around to on the way.
 
 use lambda_term::traversal::{Folded, tabulate};
+use std::cell::{Cell, RefCell};
+
 use lambda_term::{Node, StoreId, TermId, TermStore, TermTable};
 
 use super::free::FreeLists;
@@ -98,10 +100,9 @@ impl Stems {
     const VARIABLE: Self = Self { function: VARIABLE_STEM, argument: VARIABLE_STEM };
 }
 
-/// The summaries of every subterm met so far, in one style.
+/// The summaries of one table, and the scratch space that works them out.
 #[derive(Clone, Debug)]
-pub(super) struct Summaries {
-    style: Style,
+struct Measure {
     summaries: TermTable<Summary>,
     /// The stems of every subterm, in the alternative style only.
     stems: TermTable<Stems>,
@@ -109,36 +110,23 @@ pub(super) struct Summaries {
     lists: FreeLists,
     /// Those occurrences, for the abstractions of the measure under way.
     binds: TermTable<u64>,
-    /// The store the summaries are about.
-    store: Option<StoreId>,
 }
 
-impl Summaries {
-    /// Nothing summarised yet.
-    pub(super) const fn new(style: Style) -> Self {
+impl Measure {
+    const fn new() -> Self {
         Self {
-            style,
             summaries: TermTable::new(),
             stems: TermTable::new(),
             lists: FreeLists::new(),
             binds: TermTable::new(),
-            store: None,
         }
     }
 
-    /// The style the summaries are of.
-    pub(super) const fn style(&self) -> Style {
-        self.style
-    }
-
-    /// The number of subterms summarised.
-    pub(super) fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.summaries.len()
     }
 
-    /// The bytes the summaries take: the records, the indices that find
-    /// them, and the scratch space of the free lists.
-    pub(super) fn bytes(&self) -> usize {
+    fn bytes(&self) -> usize {
         let records = self.summaries.len() * size_of::<Summary>()
             + self.stems.len() * size_of::<Stems>()
             + self.binds.len() * size_of::<u64>();
@@ -148,33 +136,29 @@ impl Summaries {
         records + indices + self.lists.bytes()
     }
 
-    /// The free lists worked out to measure.
-    pub(super) const fn lists(&self) -> &FreeLists {
-        &self.lists
-    }
-
-    /// Forgets every summary and keeps the memory.
-    pub(super) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.summaries.clear();
         self.stems.clear();
         self.lists.clear();
         self.binds.clear();
     }
 
-    /// Summarises `term` and every subterm of it not summarised yet,
+    /// The stems of a term in this table, in the alternative style.
+    fn stems(&self, term: TermId) -> Option<Stems> {
+        self.stems.get(term).copied()
+    }
+
+    /// Summarises `term` and every subterm of it not in the table yet,
     /// counts those in `measured`, and returns the summary of `term`.
-    pub(super) fn measure(
+    fn measure(
         &mut self,
+        style: Style,
         store: &TermStore,
         term: TermId,
         measured: &mut u64,
     ) -> Summary {
-        if self.store != Some(store.identity()) {
-            self.clear();
-            self.store = Some(store.identity());
-        }
-        let Self { style, summaries, stems, lists, binds, .. } = self;
-        let style = *style;
+        let Self { summaries, stems, lists, binds } = self;
+        summaries.attach(store);
         stems.attach(store);
         // What each new abstraction binds, from free lists that are not
         // kept.
@@ -270,19 +254,219 @@ impl Summaries {
             }
         })
     }
+}
 
-    /// The summary of a term that has been [measured](Self::measure).
-    pub(super) fn get(&self, term: TermId) -> Summary {
-        self.summaries[term]
-    }
+/// The subterms of constants whose summaries are kept in the
+/// scratch space at most, past which it is emptied before it measures
+/// another: about 150 MB. The crate's own tests take a handful, so that
+/// every picture they draw goes into constants measured again.
+const SCRATCH_SUBTERMS: usize = if cfg!(test) { 16 } else { 1 << 22 };
 
-    /// The stems links reach in a term that has been measured.
-    pub(super) fn stems(&self, term: TermId) -> Stems {
-        match self.style {
-            Style::Standard => Stems::VARIABLE,
-            Style::Alternative => stems_of(&self.stems, term),
+/// The summaries of the subterms met so far, in one style.
+///
+/// Those of the insides of a constant, a subterm closed and in normal
+/// form, are not kept. A model's weights are constants in every frame of
+/// its run, and as many subterms as the model has weights: kept, their
+/// summaries would take several times the memory of the store that holds
+/// them. Only the subterms outside constants are kept, and the constants
+/// that border them; the insides of those are measured in a scratch
+/// space, which is emptied once it holds [`SCRATCH_SUBTERMS`], and
+/// measured again when the walk goes into them. It goes into few: only
+/// into those that reach over a boundary between output pixels. A term
+/// that runs, a frame of a run, has redexes along its spine, which are
+/// not constants and are kept.
+#[derive(Clone, Debug)]
+pub(super) struct Summaries {
+    style: Style,
+    /// The summaries of the subterms outside constants, and of the
+    /// constants next to them.
+    kept: Measure,
+    /// The summaries of the insides of constants, while they last.
+    scratch: RefCell<Measure>,
+    /// The subterms measured into the scratch space by the walk, not yet
+    /// counted.
+    remeasured: Cell<u64>,
+    /// The subterms met looking for the constants, and the stack of that
+    /// search.
+    seen: TermTable<()>,
+    stack: Vec<TermId>,
+    /// The store the summaries are about.
+    store: Option<StoreId>,
+}
+
+impl Summaries {
+    /// Nothing summarised yet.
+    pub(super) const fn new(style: Style) -> Self {
+        Self {
+            style,
+            kept: Measure::new(),
+            scratch: RefCell::new(Measure::new()),
+            remeasured: Cell::new(0),
+            seen: TermTable::new(),
+            stack: Vec::new(),
+            store: None,
         }
     }
+
+    /// The style the summaries are of.
+    pub(super) const fn style(&self) -> Style {
+        self.style
+    }
+
+    /// The number of subterms summarised: kept, and in the scratch space.
+    pub(super) fn len(&self) -> usize {
+        self.kept.len() + self.scratch.borrow().len()
+    }
+
+    /// The number of subterms whose summaries are kept.
+    pub(super) fn kept(&self) -> usize {
+        self.kept.len()
+    }
+
+    /// The bytes the summaries take: the records, the indices that find
+    /// them, and the scratch space of the free lists.
+    pub(super) fn bytes(&self) -> usize {
+        self.kept.bytes()
+            + self.scratch.borrow().bytes()
+            + self.seen.len()
+            + self.seen.index_cells() * 4
+            + self.stack.capacity() * size_of::<TermId>()
+    }
+
+    /// The most entries of free lists the measures held at once.
+    pub(super) fn peak_free_entries(&self) -> u64 {
+        self.kept.lists.peak().max(self.scratch.borrow().lists.peak())
+    }
+
+    /// Forgets every summary and keeps the memory.
+    pub(super) fn clear(&mut self) {
+        self.kept.clear();
+        self.scratch.get_mut().clear();
+        self.seen.clear();
+    }
+
+    /// The subterms the walk measured into the scratch space since the
+    /// last call.
+    pub(super) fn take_remeasured(&self) -> u64 {
+        self.remeasured.replace(0)
+    }
+
+    /// Summarises `term` and every subterm of it not summarised yet,
+    /// counts those in `measured`, and returns the summary of `term`. The
+    /// constants are measured in the scratch space, and only their own
+    /// summaries kept.
+    pub(super) fn measure(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        measured: &mut u64,
+    ) -> Summary {
+        if self.store != Some(store.identity()) {
+            self.clear();
+            self.store = Some(store.identity());
+        }
+        self.kept.summaries.attach(store);
+        if let Some(&summary) = self.kept.summaries.get(term) {
+            return summary;
+        }
+        self.keep_constants(store, term, measured);
+        self.kept.measure(self.style, store, term, measured)
+    }
+
+    /// Keeps the summaries of the constants of `root` that are not inside
+    /// constants, and that are not kept: each measured in the scratch
+    /// space.
+    fn keep_constants(&mut self, store: &TermStore, root: TermId, measured: &mut u64) {
+        let Self { style, kept, scratch, seen, stack, .. } = self;
+        let scratch = scratch.get_mut();
+        seen.attach(store);
+        seen.clear();
+        stack.clear();
+        stack.push(root);
+        while let Some(term) = stack.pop() {
+            if kept.summaries.contains(term) || seen.insert(term, ()).is_some() {
+                continue;
+            }
+            if is_constant(store, term) {
+                if scratch.len() > SCRATCH_SUBTERMS {
+                    scratch.clear();
+                }
+                let summary = scratch.measure(*style, store, term, measured);
+                kept.summaries.insert(term, summary);
+                if let Some(stems) = scratch.stems(term) {
+                    kept.stems.attach(store);
+                    kept.stems.insert(term, stems);
+                }
+                continue;
+            }
+            match store.node(term) {
+                Node::Var(_) => {}
+                Node::Abs(body) => stack.push(body),
+                Node::App(function, argument) => stack.extend([function, argument]),
+            }
+        }
+    }
+
+    /// The summary of a subterm of a term that has been
+    /// [measured](Self::measure): kept, or in the scratch space, where it
+    /// is measured again if it has gone.
+    pub(super) fn get(&self, store: &TermStore, term: TermId) -> Summary {
+        if let Some(&summary) = self.kept.summaries.get(term) {
+            return summary;
+        }
+        let mut scratch = self.scratch.borrow_mut();
+        if let Some(&summary) = scratch.summaries.get(term) {
+            return summary;
+        }
+        if scratch.len() > SCRATCH_SUBTERMS {
+            scratch.clear();
+        }
+        let mut measured = 0;
+        let summary = scratch.measure(self.style, store, term, &mut measured);
+        self.remeasured.set(self.remeasured.get() + measured);
+        summary
+    }
+
+    /// Readies the summaries of the insides of `term`, which the walk is
+    /// about to go into: if it is a constant and not in the scratch space,
+    /// the space is emptied and it is measured there. The walk goes into a
+    /// subterm's parts one after another, depth first, so the space holds
+    /// the insides of one constant at a time.
+    pub(super) fn enter(&self, store: &TermStore, term: TermId) {
+        if !is_constant(store, term) {
+            return;
+        }
+        let mut scratch = self.scratch.borrow_mut();
+        if scratch.summaries.contains(term) {
+            return;
+        }
+        scratch.clear();
+        let mut measured = 0;
+        scratch.measure(self.style, store, term, &mut measured);
+        self.remeasured.set(self.remeasured.get() + measured);
+    }
+
+    /// The stems links reach in a subterm of a term that has been
+    /// measured.
+    pub(super) fn stems(&self, store: &TermStore, term: TermId) -> Stems {
+        match self.style {
+            Style::Standard => Stems::VARIABLE,
+            Style::Alternative => {
+                if let Some(stems) = self.kept.stems(term) {
+                    return stems;
+                }
+                self.get(store, term);
+                let stems = self.scratch.borrow().stems(term);
+                stems.expect("a measured term has its stems")
+            }
+        }
+    }
+}
+
+/// Whether `term` is a constant, closed and in normal form, whose insides
+/// are not kept.
+fn is_constant(store: &TermStore, term: TermId) -> bool {
+    store.is_closed(term) && store.is_normal(term)
 }
 
 /// The stems of a term measured in the alternative style.

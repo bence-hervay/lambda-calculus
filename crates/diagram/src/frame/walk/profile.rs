@@ -171,7 +171,7 @@ impl Profiles {
         steps: &mut u64,
     ) {
         let style = summaries.style();
-        let rows = summaries.get(subterm).rows(style);
+        let rows = summaries.get(store, subterm).rows(style);
         let length = usize::try_from(rows).expect("the rows of a profile fit memory");
         if pass == Pass::Draw {
             for (scratch, length) in [
@@ -207,7 +207,7 @@ impl Profiles {
             if chain {
                 chained.push((term, band));
             }
-            let summary = summaries.get(term);
+            let summary = summaries.get(store, term);
             match store.node(term) {
                 Node::Var(index) => {
                     if pass == Pass::Draw {
@@ -234,7 +234,8 @@ impl Profiles {
                 }
                 Node::App(function, argument) => {
                     if pass == Pass::Draw {
-                        let (left, right) = (summaries.get(function), summaries.get(argument));
+                        let (left, right) =
+                            (summaries.get(store, function), summaries.get(store, argument));
                         let link_band = u64::from(left.height.max(right.height));
                         let (function_end, argument_end) =
                             (u64::from(left.height), u64::from(right.height));
@@ -249,8 +250,10 @@ impl Profiles {
                             Style::Alternative => {
                                 self.whole_bands(band + function_end, band + link_band);
                                 self.whole_bands(band + argument_end, band + link_band);
-                                let (left_stems, right_stems) =
-                                    (summaries.stems(function), summaries.stems(argument));
+                                let (left_stems, right_stems) = (
+                                    summaries.stems(store, function),
+                                    summaries.stems(store, argument),
+                                );
                                 left.pitch()
                                     .wrapping_add(right_stems.argument)
                                     .wrapping_sub(left_stems.function)
@@ -301,7 +304,7 @@ impl Profiles {
         band: u64,
         steps: &mut u64,
     ) {
-        let rows = summaries.get(term).rows(summaries.style());
+        let rows = summaries.get(store, term).rows(summaries.style());
         let start = self.starts[term];
         let top = usize_of(2 * band);
         for row in 0..usize_of(rows) {

@@ -374,3 +374,39 @@ fn a_picture_wider_than_coordinates_reach_is_drawn_into_a_frame() {
         "{error}"
     );
 }
+
+/// The summaries kept of a term are those of its part outside constants,
+/// closed and in normal form, and of the constants next to it; the
+/// insides of a constant are measured again when a frame goes into them,
+/// and the frame is the same. A redex is not a constant, closed or not.
+#[test]
+fn a_constants_insides_are_not_kept_and_its_frames_are_the_same() {
+    let mut store = TermStore::new();
+    let constant = church_numeral(&mut store, 2_000);
+    // (λx. x C) I, closed, with a redex at the top.
+    let x = store.var(Index::ZERO);
+    let applied = store.app(x, constant);
+    let function = store.abs(applied);
+    let identity = store.abs(x);
+    let term = store.app(function, identity);
+    let constant_nodes = measure(&store, constant).distinct_nodes as u64;
+    for style in [Style::Standard, Style::Alternative] {
+        let mut layouter = Layouter::new(style);
+        layouter.picture_size(&store, term);
+        let memory = layouter.frame_memory();
+        // The redex, and the constants λx. x C and I. Measured: the redex,
+        // and in the scratch space λx. x C, x C and C, whose x is the
+        // numeral's, and I.
+        assert_eq!(memory.kept, 3, "{style:?}");
+        let measured = layouter.metrics().subterms_measured;
+        assert_eq!(measured, 4 + constant_nodes, "{style:?}");
+        for framing in [Framing::fit(dimensions(64, 48)), Framing::fit(dimensions(1920, 40))] {
+            let frame = layouter.frame_for(&store, term, framing).unwrap();
+            let drawn = layouter.frame_coverage(&store, term, frame, PixelLimit::DEFAULT).unwrap();
+            let mut fresh = Layouter::new(style);
+            let again = fresh.frame_coverage(&store, term, frame, PixelLimit::DEFAULT).unwrap();
+            assert_eq!(drawn, again, "{style:?}");
+            assert_eq!(layouter.frame_memory().kept, 3, "{style:?}");
+        }
+    }
+}
