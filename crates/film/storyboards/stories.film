@@ -34,7 +34,7 @@ layer whole/map
     beat    8s    at end sample_logits linear
     beat    9.5s  at end display_text_append 2
     beat    14s   at all ease-in
-    tint    #4a4a60
+    tint    #2e2e44
     mark    current current hue 50
     region  embedding hue 130
     region  attention hue 230
@@ -60,8 +60,7 @@ layer whole/close
     beat    4.8s  at start sample_logits
     beat    5s    at start sample_logits
     beat    8s    at end sample_logits linear
-    beat    9.5s  at end display_text_append 2
-    tint    #4a4a60
+    tint    #2e2e44
     mark    current current hue 50
     region  embedding hue 130
     region  attention hue 230
@@ -77,16 +76,15 @@ layer whole/close
     follow  0.3s
     caption 5.4s..8s "softmax" on step
     caption 5.4s..8s "sample" on sampling
-    caption 8s..9.4s "page" on page
     appear  at 4.8s fade 0.6s
-    leave   at 9.6s
+    leave   at 8.2s
 
 layer whole/after
     source  run stories
-    beat    9s    at end sample_logits
+    beat    8.2s  at end sample_logits
     beat    9.5s  at end display_text_append 2
     beat    14s   at all ease-in
-    tint    #4a4a60
+    tint    #2e2e44
     mark    current current hue 50
     region  embedding hue 130
     region  attention hue 230
@@ -100,7 +98,8 @@ layer whole/after
     tone    gamma 0.5
     camera  at 0s fit regions step,sampling,loop,tokens,page squeeze 20000x margin 3%
     follow  0.3s
-    appear  at 9.0s fade 0.6s
+    caption 8.6s..10.4s "page" on page
+    appear  at 8.2s fade 0.6s
 
 layer whole/page
     source  page stories
