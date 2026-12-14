@@ -12,7 +12,7 @@ use super::model::{
     CopyTint, Corner, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule, MarkSpec,
     Motion, Move, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec, RunView,
     RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard,
-    Tempo, Tone,
+    Tempo, Tone, Unfold,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -259,6 +259,9 @@ struct LayerParts {
     captions: Vec<Caption>,
     fly: Option<(Flight, Span)>,
     moves: Vec<Move>,
+    unfold: Option<(Unfold, Span)>,
+    /// Where a camera first looks at a display, if one does.
+    display_camera: Option<Span>,
     card: Card,
 }
 
@@ -325,6 +328,8 @@ fn read_layer(
         captions: Vec::new(),
         fly: None,
         moves: Vec::new(),
+        unfold: None,
+        display_camera: None,
         card: Card::default(),
     };
     for (line, end) in directives(entry)? {
@@ -607,6 +612,9 @@ fn read_layer(
             }
             "camera" => {
                 let key = read_camera(&mut arguments, &within)?;
+                if matches!(key.target, TargetWords::Display) {
+                    parts.display_camera.get_or_insert(directive.span);
+                }
                 if let TargetWords::Mark((mark_name, span)) = &key.target {
                     if !parts.marks.iter().any(|mark| &mark.name == mark_name) {
                         return Err(error(
@@ -634,6 +642,7 @@ fn read_layer(
                         TargetWords::Whole => CameraTarget::Whole,
                         TargetWords::Regions(regions) => CameraTarget::Regions(regions),
                         TargetWords::Mark((mark_name, _)) => CameraTarget::Mark(mark_name),
+                        TargetWords::Display => CameraTarget::Display,
                     },
                     fit: key.fit,
                     margin: key.margin,
@@ -782,6 +791,22 @@ fn read_layer(
                 let word = arguments.word("a time")?;
                 parts.appearance.leave = Some(within(word, seconds(word)?)?);
             }
+            "unfold" => {
+                if parts.unfold.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("unfold"), directive.span));
+                }
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                }
+                let word = arguments.word("a time")?;
+                let at = within(word, seconds(word)?)?;
+                if !arguments.keyword("over") {
+                    return Err(error(StoryboardErrorKind::Missing("over"), end));
+                }
+                let over = seconds(arguments.word("a time")?)?;
+                let easing = arguments.optional_name::<Easing>().unwrap_or(Easing::EaseInOut);
+                parts.unfold = Some((Unfold { at, over, easing }, directive.span));
+            }
             "fly" => {
                 if parts.fly.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("fly"), directive.span));
@@ -894,6 +919,22 @@ fn read_layer(
             entry.head().span(),
         ));
     }
+    if let (Some((_, span)), false) =
+        (parts.unfold, matches!(source, SourceSpec::Run { view: RunView::Page, .. }))
+    {
+        return Err(error(
+            StoryboardErrorKind::Unexpected("unfold: a page unfolds from its display".into()),
+            span,
+        ));
+    }
+    if let (Some(span), false) =
+        (parts.display_camera, matches!(source, SourceSpec::Run { view: RunView::Term, .. }))
+    {
+        return Err(error(
+            StoryboardErrorKind::Unexpected("camera: a display is found in a run's term".into()),
+            span,
+        ));
+    }
     let card = &parts.card;
     if !card.said.is_empty() && card.example.is_none() {
         return Err(error(
@@ -949,6 +990,7 @@ fn read_layer(
         captions: parts.captions,
         fly: parts.fly.map(|(flight, _)| flight),
         moves: parts.moves,
+        unfold: parts.unfold.map(|(unfold, _)| unfold),
         card,
         span: entry.head().span(),
     })
@@ -1371,6 +1413,7 @@ enum TargetWords {
     Whole,
     Regions(Vec<RunRegion>),
     Mark((String, Span)),
+    Display,
 }
 
 fn read_camera(
@@ -1393,9 +1436,10 @@ fn read_camera(
             word.span,
         ));
     }
-    let kind = arguments.word("whole, mark or regions")?;
-    let target = match bare(kind, "whole, mark or regions")? {
+    let kind = arguments.word("whole, mark, regions or display")?;
+    let target = match bare(kind, "whole, mark, regions or display")? {
         "whole" => TargetWords::Whole,
+        "display" => TargetWords::Display,
         "regions" => {
             // The regions named, joined by commas, if the next word names
             // them.

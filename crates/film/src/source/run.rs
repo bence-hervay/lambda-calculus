@@ -44,7 +44,7 @@ use lambda_library::{Encoding, Library, StandardLibrary};
 use lambda_reduce::MachineOptions;
 use lambda_term::{Node, NodeLimit, TermId, TermStore};
 
-use super::SourceError;
+use super::{Ribbon, SourceError};
 use crate::storyboard::{RunRegion, RunSpec};
 
 /// What making or showing a run was doing when it failed.
@@ -271,6 +271,35 @@ impl RecordedRun {
     pub fn text(&self) -> &[u8] {
         &self.text
     }
+
+    /// Where the cells of the screen of a page lie in its display's
+    /// diagram.
+    #[must_use]
+    pub fn ribbon(&self) -> Ribbon {
+        Ribbon::new(self.layout.binary().size(), self.layout.shape())
+    }
+
+    /// The page shown after `beta_steps` beta-steps, made in `store`: the
+    /// empty page before the first append is reduced, then the result of
+    /// the last that is.
+    fn page(
+        &self,
+        beta_steps: u64,
+        unpacker: &mut Unpacker,
+        store: &mut TermStore,
+    ) -> Result<TermId, SourceError> {
+        let shown = self.pages.partition_point(|&(from, _)| from <= beta_steps);
+        let Some(&(_, append)) = shown.checked_sub(1).map(|last| &self.pages[last]) else {
+            return Ok(<Page>::encode(&PageState::empty(&self.layout), store).term());
+        };
+        let value = self.journal.entry(append).result.ok_or_else(|| SourceError::Run {
+            stage: RunStage::Page,
+            message: "an append the run showed gave nothing".to_owned(),
+        })?;
+        let held = self.held();
+        let sources = Sources { journal: &self.journal, library: &self.library, held: &held };
+        unpacker.value_term(sources, value, store).map_err(|error| failed(RunStage::Unpack)(&error))
+    }
 }
 
 /// How the term of a run is read back at a frame.
@@ -487,6 +516,18 @@ impl RunTerm {
     pub fn current(&self) -> TermId {
         self.reached.expect("made at the start").1
     }
+
+    /// The display of the page shown at the beta-steps reached last, made
+    /// in the store: where the term holds that page whole, this subterm.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the page cannot be made from the journal.
+    pub fn display(&mut self) -> Result<TermId, SourceError> {
+        let (beta_steps, _) = self.reached.expect("made at the start");
+        let page = self.run.page(beta_steps, &mut self.unpacker, &mut self.store)?;
+        Page::display(&self.store, page).map_err(|error| failed(RunStage::Page)(&error))
+    }
 }
 
 /// The screen of one page: its pixels as runs along its rows.
@@ -655,17 +696,7 @@ impl RunPage {
         if self.pages[self.current].is_some() {
             return Ok(());
         }
-        let (_, append) = run.pages[self.current - 1];
-        let value = run.journal.entry(append).result.ok_or_else(|| SourceError::Run {
-            stage: RunStage::Page,
-            message: "an append the run showed gave nothing".to_owned(),
-        })?;
-        let held = run.held();
-        let sources = Sources { journal: &run.journal, library: &run.library, held: &held };
-        let term = self
-            .unpacker
-            .value_term(sources, value, &mut self.store)
-            .map_err(|error| failed(RunStage::Unpack)(&error))?;
+        let term = run.page(beta_steps, &mut self.unpacker, &mut self.store)?;
         let screen = page_screen(&self.store, term, &run.layout)
             .map_err(|error| failed(RunStage::Page)(&error))?;
         self.pages[self.current] = Some((term, Screen::of(&screen, self.side, &self.unlit)));
@@ -683,6 +714,14 @@ impl RunPage {
     pub fn current(&self) -> (TermId, &Screen) {
         let (term, screen) = self.pages[self.current].as_ref().expect("made when reached");
         (*term, screen)
+    }
+
+    /// The display of the page shown last, whose diagram its screen is cut
+    /// from.
+    #[must_use]
+    pub fn display(&self) -> TermId {
+        let (page, _) = self.current();
+        Page::display(&self.store, page).expect("a page made by the run")
     }
 
     /// The beta-steps of the run.

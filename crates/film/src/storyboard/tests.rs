@@ -504,6 +504,53 @@ fn a_malformed_run_is_refused_where_it_goes_wrong() {
 }
 
 #[test]
+fn a_page_unfolds_from_the_display_a_camera_on_the_run_s_term_finds() {
+    let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
+    let shot = "shot a 4s\n";
+    let term = "layer a/term\n    source run stories\n";
+    let page = "layer a/page\n    source page stories\n";
+    let board = read(&format!(
+        "{FILM}{run}{shot}{term}    camera at 1s fit display keep margin 4% over 0.5s\n\
+         {page}    camera at 0s fit whole keep margin 4%\n    unfold at 2s over 1.5s linear\n"
+    ))
+    .unwrap();
+    assert_eq!(board.layers[0].cameras[0].target, CameraTarget::Display);
+    assert_eq!(board.layers[0].unfold, None);
+    assert_eq!(
+        board.layers[1].unfold,
+        Some(Unfold {
+            at: Seconds::new(2.0).unwrap(),
+            over: Seconds::new(1.5).unwrap(),
+            easing: Easing::Linear
+        })
+    );
+    // An unfold eases in and out unless it says otherwise.
+    let board = read(&format!("{FILM}{run}{shot}{page}    unfold at 2s over 1s\n")).unwrap();
+    assert_eq!(board.layers[0].unfold.map(|unfold| unfold.easing), Some(Easing::EaseInOut));
+    // Malformed: an unfold twice, without its times, past the shot, or of
+    // what is not a page; a display looked for where there is none.
+    let with = |layer: &str, line: &str| failure(&format!("{FILM}{run}{shot}{layer}    {line}\n"));
+    assert_eq!(
+        with(page, "unfold at 1s over 1s\n    unfold at 2s over 1s").0,
+        StoryboardErrorKind::Repeated("unfold")
+    );
+    assert_eq!(with(page, "unfold 1s").0, StoryboardErrorKind::Missing("at"));
+    assert_eq!(with(page, "unfold at 1s").0, StoryboardErrorKind::Missing("over"));
+    assert!(matches!(with(page, "unfold at 5s over 1s").0, StoryboardErrorKind::OutOfRange { .. }));
+    let (kind, at) = with(term, "unfold at 1s over 1s");
+    assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)));
+    assert_eq!(at, Location::new(8, 5));
+    let (kind, at) = with(page, "camera at 0s fit display");
+    assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)));
+    assert_eq!(at, Location::new(8, 5));
+    let term_of_text = "layer a/text\n    source term \"x\"\n";
+    assert!(matches!(
+        with(term_of_text, "camera at 0s fit display").0,
+        StoryboardErrorKind::Unexpected(_)
+    ));
+}
+
+#[test]
 fn a_run_s_term_takes_colours_for_its_regions_and_a_tone() {
     let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
     let layer = "shot a 1s\nlayer a/b\n    source run stories\n";

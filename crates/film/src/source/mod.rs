@@ -3,6 +3,7 @@
 
 pub mod exhibit;
 mod machine;
+mod ribbon;
 mod run;
 mod stepped;
 
@@ -14,6 +15,7 @@ use lambda_term::{TermId, TermStore};
 use crate::storyboard::BeatPosition;
 
 pub use self::machine::{MachineSourceOptions, MachineStepLimit, MachineTerm};
+pub use self::ribbon::Ribbon;
 pub use self::run::{RecordedRun, RunPage, RunStage, RunTerm, RunTermOptions, Screen};
 pub use self::stepped::{StepLimit, SteppedTerm, read_term};
 

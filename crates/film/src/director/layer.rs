@@ -102,6 +102,10 @@ pub(super) struct LayerState {
     seen_regions: Vec<(RunRegion, ScreenRect)>,
     /// Where the region it flies to showed last.
     landing: Option<ScreenRect>,
+    /// Where a camera on the display found the part of it that becomes
+    /// the screen last: held while the run's term holds the display in
+    /// pieces.
+    display: Option<PictureBox>,
     /// For each position of the first state of a card's term, the words of
     /// its example it is a part of.
     said: Option<Vec<Option<usize>>>,
@@ -180,6 +184,7 @@ impl LayerState {
             held: (None, None),
             seen_regions: Vec::new(),
             landing: None,
+            display: None,
             said: None,
             said_boxes: Vec::new(),
             steps: None,
@@ -397,7 +402,7 @@ impl LayerState {
         let key_index = layer.cameras.iter().rposition(|key| key.at <= local).unwrap_or(0);
         let key = &layer.cameras[key_index];
         let mark = match &key.target {
-            CameraTarget::Whole | CameraTarget::Regions(_) => None,
+            CameraTarget::Whole | CameraTarget::Regions(_) | CameraTarget::Display => None,
             CameraTarget::Mark(name) => layer.marks.iter().position(|mark| &mark.name == name),
         };
         let mark_target = mark;
@@ -585,6 +590,30 @@ impl LayerState {
                                 self.held.1 = Some((band.top + band.bottom) / 2.0);
                             }
                         }
+                        // A camera on the display looks at the part of it
+                        // the screen unfolds from, as high as the screen.
+                        if let (CameraTarget::Display, Reduction::Run(run)) =
+                            (&key.target, &mut slot.reduction)
+                        {
+                            let display = run.display().map_err(failed)?;
+                            let ribbon = run.run().ribbon();
+                            let placed = layouter.locate(run.store(), term, &[display]);
+                            if let Some(placed) = placed.into_iter().flatten().next() {
+                                let (across, down) = ribbon.row_offset(0);
+                                let left = placed.left as f64 + across;
+                                let top = placed.top as f64 + down;
+                                let side = f64::from(ribbon.side);
+                                self.display = Some(PictureBox {
+                                    left,
+                                    top,
+                                    right: left + f64::from(ribbon.shape.columns) * side,
+                                    bottom: top + f64::from(ribbon.shape.rows) * side,
+                                });
+                            }
+                            if let Some(display) = self.display {
+                                wanted = display;
+                            }
+                        }
                         if let (Some(mark), Reduction::Run(run)) = (current, &mut slot.reduction) {
                             let arguments = run.current_arguments().map_err(failed)?;
                             let colour = self.colours[mark];
@@ -731,12 +760,54 @@ impl LayerState {
                 let Reduction::Page(page) = &slot.reduction else {
                     unreachable!("a screen is a page's")
                 };
+                // How far the screen has unfolded from its display's
+                // diagram: all the way unless it unfolds.
+                let unfolded = layer
+                    .unfold
+                    .map_or(1.0, |unfold| progress(local, unfold.at, unfold.over, unfold.easing));
+                let ribbon = page.run().ribbon();
+                if unfolded < 1.0 {
+                    // The diagram, its first cell where the screen's is,
+                    // fading as the rows leave it.
+                    let (along, up) = ribbon.row_offset(0);
+                    let at = View { left: view.left + along, top: view.top + up, ..view };
+                    let shape = ((width, height), (across, down));
+                    let colouring = Colouring {
+                        plain: plain.scaled((1.0 - unfolded) as f32),
+                        marks: &[],
+                        regions: &[],
+                    };
+                    draw_framed(
+                        layouter,
+                        (page.store(), page.display()),
+                        at,
+                        shape,
+                        &colouring,
+                        layer.tone,
+                        accumulator,
+                    )
+                    .map_err(|error| FilmError::Frame {
+                        layer: layer.name.clone(),
+                        error: Box::new(error),
+                    })?;
+                }
                 let (layer_width, layer_height) = (f64::from(width), f64::from(height));
+                let first = ribbon.row_offset(0);
                 for &(row, start, end) in &page.current().1.runs {
-                    let top = (f64::from(row) - view.top) * down;
+                    // A row of the screen comes from as far along the ribbon
+                    // as its cells lie after the first row's, and as far
+                    // up as it is below the first row.
+                    let (along, up) = ribbon.row_offset(row / ribbon.side);
+                    let away = 1.0 - unfolded;
+                    let (start, end) = (
+                        f64::from(start) + away * (along - first.0),
+                        f64::from(end) + away * (along - first.0),
+                    );
+                    let row = f64::from(row) + away * (up - first.1);
+                    let top = (row - view.top) * down;
                     let bottom = top + down;
-                    let left = (f64::from(start) - view.left) * across;
-                    let right = (f64::from(end) - view.left) * across;
+                    let left = (start - view.left) * across;
+                    let right = (end - view.left) * across;
                     if bottom <= 0.0 || top >= layer_height || right <= 0.0 || left >= layer_width {
                         continue;
                     }
@@ -793,7 +864,9 @@ impl LayerState {
             .unwrap_or((film.plain, 0.0));
         accumulator.tint(coded.0, coded.1);
         let corner = (rectangle.left.round() as i64, rectangle.top.round() as i64);
-        if layer.place != Place::Full {
+        // A layer that does not fill the screen, or is given a border of
+        // its own, stands on the background, in its frame.
+        if layer.place != Place::Full || layer.border.is_some() {
             let far = (corner.0 + i64::from(width), corner.1 + i64::from(height));
             canvas.blend_rectangle(corner, far, film.background, opacity);
             // A thin frame around it, its four sides apart so that what is

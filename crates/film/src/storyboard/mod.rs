@@ -52,14 +52,16 @@
 //! | `pace`    | `end COMPONENT N at TIME first TIME ratio PART floor TIME [EASING]`: beats for a run, the `N`th application of a component ending at the time given, the next one `first` later, and each after it in that part of the time of the one before, while that is at least `floor`: a reduction that slows down for one application and speeds up after it |
 //! | `fade`    | `TIME [EASING]`: how long two states are mixed at the end of the first |
 //! | `style`   | `move [hold TIME [before\|after]] [tint mix\|keep] [EASING]`, one morph from each diagram to the next and a hold, after it by default; the copies of the argument land in a mix of its colour and the variable's, or keep its colour; smooth by default · `fade`: how a step slow enough to watch is shown; `move` is the default |
-//! | `mark`    | `NAME redex\|argument\|contractum\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given |
-//! | `camera`  | `at TIME fit whole\|mark NAME\|regions [NAME,NAME…] [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]` |
+//! | `mark`    | `NAME redex\|binder\|link\|argument\|contractum\|current\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given; `binder` and `link` colour a step's binder and its L apart from its occurrences, `current` the arguments of the application a run is reducing |
+//! | `border`  | `HUE` or `#rrggbb`: the colour of the thin frame around a layer that does not fill the screen |
+//! | `camera`  | `at TIME fit whole\|mark NAME\|regions [NAME,NAME…]\|display [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]`; `display`, in a run's term, the part of the page's display that its screen unfolds from |
 //! | `follow`  | `TIME`: how quickly the camera follows a target that moves |
 //! | `place`   | `full` · `inset CORNER PART [by PART]`, of the frame's width and, if given, its height · `cell C,R of CxR`, counted from 1 |
 //! | `appear`  | `at TIME [fade TIME]` · `leave at TIME` |
 //! | `fly`     | `at TIME over TIME to SHOT/LAYER REGION [EASING]`: the layer moves and shrinks onto the widest piece of a region in view of an earlier layer of the shot, fading as it lands |
 //! | `caption` | `FROM..TO "TEXT" [top\|bottom\|on REGION]`, across the layer or on the widest piece of a region of a run's term in view |
 //! | `move`    | `at TIME [over TIME] to PLACE`, as `place` takes it: the layer moves and grows or shrinks to another place, over the tempo's long time unless given |
+//! | `unfold`  | `at TIME over TIME [EASING]`: a page is shown first as its display's diagram, a ribbon in which the rows of its screen lie one after another, and its rows then slide into their places while the rest of the diagram fades |
 //! | `title`   | `"TEXT" at TIME`: a card's title, written large at its top, fading in |
 //! | `example` | `at TIME become TIME`: when a card's example is written large, and when its words turn into the parts of the term they stand for while the example moves down to become the caption |
 //! | `say`     | `"WORDS" argument N\|rest hue HUE\|#rrggbb`, repeated, in the order they are written: a part of the example and the part of the term it stands for, an argument of the component, counted from 1, or the rest, drawn in that colour through the reduction |
@@ -83,6 +85,6 @@ pub use self::model::{
     CopyTint, Corner, Engine, Fade, Film, Fit, Flight, FrameSize, Held, Layer, LayerIndex,
     MarkRule, MarkSpec, Motion, Move, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion,
     RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle,
-    StepsSpec, Storyboard, Tempo, Tone,
+    StepsSpec, Storyboard, Tempo, Tone, Unfold,
 };
 pub use self::read::read;

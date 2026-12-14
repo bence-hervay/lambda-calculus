@@ -256,10 +256,29 @@ pub struct Layer {
     pub fly: Option<Flight>,
     /// Where it moves to, and when, in order.
     pub moves: Vec<Move>,
+    /// When a page's screen unfolds from the ribbon its display's
+    /// diagram is, if it does.
+    pub unfold: Option<Unfold>,
     /// The component it introduces, if it is a card.
     pub card: Option<Card>,
     /// Where the storyboard declares it.
     pub span: Span,
+}
+
+/// A page shown first as its display's diagram, a ribbon in which the
+/// rows of its screen lie one after another, each pixel a cell of the
+/// diagram, whose rows then slide into their places on the screen, the
+/// first where it is and each after it from further along the ribbon,
+/// while the rest of the diagram fades and the cells of unlit pixels with
+/// it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Unfold {
+    /// When it starts, from the start of the shot.
+    pub at: Seconds,
+    /// How long it takes.
+    pub over: Seconds,
+    /// How it speeds up and slows down.
+    pub easing: Easing,
 }
 
 /// A move of a layer from where it is to another place.
@@ -657,6 +676,12 @@ pub enum CameraTarget {
     /// The regions of a run's term that the layer colours: those named,
     /// or all of them if none is.
     Regions(Vec<RunRegion>),
+    /// In a run's term, the display of the page the run shows then, where
+    /// the term holds it whole: as much of the ribbon its diagram is as
+    /// its screen is wide, from its first cell, and as high as the screen,
+    /// so that a page layer whose screen unfolds from that ribbon
+    /// ([`Unfold`]), fitted the same, takes over pixel for pixel.
+    Display,
 }
 
 /// How a target fills a layer.
