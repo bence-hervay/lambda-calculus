@@ -298,18 +298,18 @@ pub(super) fn draw_said(
         // The lines the applications around the part lengthen grow down
         // as it lands.
         let reach = |end: f64| whole.bottom + (end - whole.bottom).max(0.0) * amount;
-        let mut part: Vec<Ink> = inks
+        let part: Vec<Ink> = inks
             .iter()
             .zip(parts)
             .filter(|&(_, part)| *part == Some(index))
             .map(|(ink, _)| {
-                let segment = match ink.segment {
+                let segment = match ink.segment() {
                     Segment::Down { column, top, bottom } if bottom > whole.bottom => {
                         Segment::Down { column, top, bottom: reach(bottom) }
                     }
                     segment => segment,
                 };
-                Ink { segment, opacity: ink.opacity * amount as f32, ..*ink }
+                Ink::resting(segment, ink.colour, ink.opacity * amount as f32, ink.emphasised)
             })
             .collect();
         let (picture_width, picture_height) =
@@ -328,9 +328,6 @@ pub(super) fn draw_said(
         );
         let moving =
             Mapping { left: centre.0 - at.0 / across, top: centre.1 - at.1 / down, across, down };
-        for ink in &mut part {
-            ink.moving = false;
-        }
         paint(&part, moving, accumulator);
     }
 }

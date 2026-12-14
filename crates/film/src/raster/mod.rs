@@ -152,6 +152,22 @@ impl Accumulator {
         }
     }
 
+    /// Lays `light`, premultiplied by `cover`, over the pixel in `column`
+    /// and `row`: what a painter worked out for the whole pixel at once.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pixel is outside the accumulator.
+    pub fn over_pixel(&mut self, column: u32, row: u32, light: [f32; 3], cover: f32) {
+        assert!(column < self.width && row < self.height, "a pixel of the accumulator");
+        let index = row as usize * self.width as usize + column as usize;
+        let keep = 1.0 - cover.min(1.0);
+        for (under, light) in self.light[index].iter_mut().zip(light) {
+            *under = light + *under * keep;
+        }
+        self.cover[index] = cover + self.cover[index] * keep;
+    }
+
     /// Adds `cover` of the pixel in `column` and `row` in `colour`: what a
     /// frame counted exactly. A pixel outside is left alone.
     pub fn add_cover(&mut self, column: u32, row: u32, colour: Rgb, cover: f32) {

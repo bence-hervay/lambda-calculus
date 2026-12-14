@@ -182,19 +182,42 @@ impl Timing {
 /// A line drawn at one moment: where, in what colour, how opaque.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Ink {
-    /// The middle of the line, one picture pixel thick.
-    pub segment: Segment,
+    /// The middle of the line where it rests before the step, one picture
+    /// pixel thick.
+    pub from: Segment,
+    /// Where it rests after the step, in the same direction.
+    pub to: Segment,
+    /// How far it has gone from the one to the other, from 0 to 1.
+    pub progress: f64,
     /// Its colour.
     pub colour: Rgb,
     /// How opaque it is, from 0 to 1.
     pub opacity: f32,
-    /// Whether it moves in the step, and so is laid over every line that
-    /// stays put.
-    pub moving: bool,
     /// Whether it is laid over every other line, at least
     /// [`EMPHASISED_THICKNESS`](super::EMPHASISED_THICKNESS) pixels
     /// of the frame thick.
     pub emphasised: bool,
+}
+
+impl Ink {
+    /// A line that stays where it is.
+    #[must_use]
+    pub const fn resting(segment: Segment, colour: Rgb, opacity: f32, emphasised: bool) -> Self {
+        Self { from: segment, to: segment, progress: 0.0, colour, opacity, emphasised }
+    }
+
+    /// Where the line is.
+    #[must_use]
+    pub fn segment(&self) -> Segment {
+        self.from.mixed(self.to, self.progress)
+    }
+
+    /// Whether it moves in the step, and so is laid over every line that
+    /// stays put.
+    #[must_use]
+    pub fn moving(&self) -> bool {
+        self.from != self.to
+    }
 }
 
 /// The part of the step a line belongs to, for a camera that follows one.
@@ -218,9 +241,9 @@ struct Moving {
     pairing: Pairing,
     part: Part,
     /// Where it is drawn among the lines: what is emphasised over
-    /// everything, then the copies of the argument over the rest, and
-    /// within each, what goes furthest last.
-    order: (bool, bool, (f64, f64)),
+    /// everything, then by [`Layer`], and within each what goes furthest
+    /// last.
+    order: (bool, Layer, (f64, f64)),
     /// Whether it is emphasised in the colour it starts in, and in the
     /// colour it lands in.
     emphasis: (bool, bool),
@@ -246,10 +269,12 @@ struct Moving {
 /// made of fades where it is. With the hold after the morph, the step's
 /// parts are at full colour as it starts, their colours turn as the lines
 /// move, and in the hold the next step's parts light up while the rest
-/// fade back; with the hold first, the parts light up in it. The copies
-/// are drawn over everything else, and within each, the lines in the
-/// order of how far they go, those that stay put first; the order is the
-/// step's, and holds while it lasts.
+/// fade back; with the hold first, the parts light up in it. The lines are
+/// drawn in three layers: the rest of the term at the bottom, then what
+/// the step works on where it stands (the occurrences, the redex's line
+/// and link, an argument that fades), and the copies of the argument on
+/// top; within each, in the order of how far they go, those that stay put
+/// first. The order is the step's, and holds while it lasts.
 #[derive(Clone, Debug)]
 pub struct Tween {
     strokes: Vec<Moving>,
@@ -258,11 +283,35 @@ pub struct Tween {
     ends: (PictureBox, PictureBox),
 }
 
+/// Which of three layers of a step a line is drawn in, the lowest first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Layer {
+    /// What the step leaves be: the context and the body.
+    Rest,
+    /// What the step works on where it stands: the occurrences the copies
+    /// go to, the redex's line and link as they shrink, an argument that
+    /// fades.
+    Worked,
+    /// What the step substitutes: the copies of the argument, on their
+    /// way.
+    Substituted,
+}
+
+impl Layer {
+    const fn of(pairing: Pairing) -> Self {
+        match pairing {
+            Pairing::Same => Self::Rest,
+            Pairing::Occurrence | Pairing::Shrinks | Pairing::FadesOut => Self::Worked,
+            Pairing::Copied { .. } => Self::Substituted,
+        }
+    }
+}
+
 /// Where the line of `pair` is drawn among the others, `emphasised` or
-/// not: what is emphasised over everything, then a copy of the argument
-/// over the rest, and then by how far it goes.
-fn order(pair: &Pair, emphasised: bool) -> (bool, bool, (f64, f64)) {
-    (emphasised, matches!(pair.pairing, Pairing::Copied { .. }), pair.from.travel(pair.to))
+/// not: what is emphasised over everything, then by its layer, and then by
+/// how far it goes.
+fn order(pair: &Pair, emphasised: bool) -> (bool, Layer, (f64, f64)) {
+    (emphasised, Layer::of(pair.pairing), pair.from.travel(pair.to))
 }
 
 fn mixed(from: PictureBox, to: PictureBox, amount: f64) -> PictureBox {
@@ -383,12 +432,12 @@ impl Tween {
             .collect();
         strokes.sort_by(|first, second| {
             let (
-                (emphasis, copy, (middle, end)),
-                (other_emphasis, other_copy, (other_middle, other_end)),
+                (emphasis, layer, (middle, end)),
+                (other_emphasis, other_layer, (other_middle, other_end)),
             ) = (first.order, second.order);
             emphasis
                 .cmp(&other_emphasis)
-                .then(copy.cmp(&other_copy))
+                .then(layer.cmp(&other_layer))
                 .then(middle.total_cmp(&other_middle))
                 .then(end.total_cmp(&other_end))
         });
@@ -419,7 +468,7 @@ impl Tween {
                     to: segment,
                     pairing: Pairing::Same,
                     part: Part::Context,
-                    order: (colours.emphasised.contains(&colour), false, (0.0, 0.0)),
+                    order: (colours.emphasised.contains(&colour), Layer::Rest, (0.0, 0.0)),
                     emphasis: (
                         colours.emphasised.contains(&colour),
                         colours.emphasised.contains(&colour),
@@ -484,7 +533,9 @@ impl Tween {
                 continue;
             }
             inks.push(Ink {
-                segment: stroke.from.mixed(stroke.to, progress),
+                from: stroke.from,
+                to: stroke.to,
+                progress,
                 colour: if !leads {
                     stroke
                         .was
@@ -496,7 +547,6 @@ impl Tween {
                     stroke.lit.blended(stroke.becomes, progress as f32)
                 },
                 opacity: opacity as f32,
-                moving: stroke.from != stroke.to,
                 // Emphasised as the colour it wears: the one it starts in
                 // until it lands.
                 emphasised: if progress >= 1.0 { stroke.emphasis.1 } else { stroke.emphasis.0 },

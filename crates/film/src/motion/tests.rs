@@ -87,7 +87,7 @@ fn coloured(tween: &Tween, within: f64, timing: &Timing) -> Vec<([f64; 4], [u8; 
     joined(
         inks.iter()
             .filter(|ink| ink.opacity == 1.0)
-            .map(|ink| (ink.segment.rectangle(), ink.colour.to_srgb8())),
+            .map(|ink| (ink.segment().rectangle(), ink.colour.to_srgb8())),
     )
 }
 
@@ -95,7 +95,7 @@ fn drawn(tween: &Tween, within: f64, timing: &Timing) -> Vec<[f64; 4]> {
     let mut inks = Vec::new();
     tween.inks(within, timing, &mut inks);
     assert!(inks.iter().all(|ink| ink.opacity == 1.0), "nothing half there at {within}");
-    sorted(inks.iter().map(|ink| ink.segment.rectangle()))
+    sorted(inks.iter().map(|ink| ink.segment().rectangle()))
 }
 
 /// The inks painted one picture pixel to one pixel, as the diagram is
@@ -190,7 +190,7 @@ fn a_picture_held_still_is_painted_exactly_as_the_diagram() {
         let still = Tween::still(&tree, &colours.arrived(&tree, None), &colours);
         let mut inks = Vec::new();
         still.inks(0.5, &Timing::new(Motion::DEFAULT, Seconds::ZERO), &mut inks);
-        assert!(inks.iter().all(|ink| !ink.moving));
+        assert!(inks.iter().all(|ink| !ink.moving()));
         let printed = printed(&inks, tree.whole());
         assert_eq!(printed, draw(&store, term).unwrap().to_string(), "{text}");
     }
@@ -346,10 +346,13 @@ fn colours_are_full_as_the_lines_move_and_what_goes_dims_in_the_redex_colour() {
     inks.clear();
     tween.inks(timing.end / 2.0, &timing, &mut inks);
     assert!(inks.iter().any(|ink| ink.colour == redex));
-    // Only the redex's line and link fade, as they shrink.
+    // Only the redex's line and link fade, as they shrink, and with the
+    // link the stub by which it lengthened the argument's line.
     let fading: Vec<&Ink> = inks.iter().filter(|ink| ink.opacity < 1.0).collect();
-    assert_eq!(fading.len(), 2);
-    assert!(fading.iter().all(|ink| ink.colour == redex && !ink.segment.is_down()));
+    assert_eq!(fading.len(), 3);
+    let across = fading.iter().filter(|ink| !ink.segment().is_down());
+    assert!(across.clone().count() == 2 && across.into_iter().all(|ink| ink.colour == redex));
+    assert!(fading.iter().any(|ink| ink.colour == argument && ink.segment().is_down()));
     // After the step, `(λy. y) (λy. y)`, the application is the body's
     // and the rest is the copies', through the hold when no step follows.
     for within in [timing.end, 1.0] {
@@ -357,7 +360,7 @@ fn colours_are_full_as_the_lines_move_and_what_goes_dims_in_the_redex_colour() {
         tween.inks(within, &timing, &mut inks);
         let links = inks
             .iter()
-            .filter(|ink| matches!(ink.segment, Segment::Across { row, .. } if row > 0.5));
+            .filter(|ink| matches!(ink.segment(), Segment::Across { row, .. } if row > 0.5));
         assert!(links.into_iter().all(|ink| ink.colour == contractum));
         assert!(inks.iter().all(|ink| ink.colour == contractum || ink.colour == argument));
     }
@@ -463,7 +466,7 @@ fn copies_fan_out_from_the_argument_as_everything_else_moves() {
             let way = pair.from.mixed(pair.to, progress);
             let ink = inks
                 .iter()
-                .find(|ink| ink.segment.travel(way).1 < 1e-9)
+                .find(|ink| ink.segment().travel(way).1 < 1e-9)
                 .unwrap_or_else(|| panic!("copy {copy} at {within}"));
             assert_eq!(ink.opacity, 1.0);
             seen[copy as usize] += 1;
@@ -491,8 +494,25 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
             let at = |pair: &Pair| format!("{text} step {index}: {pair:?}");
             let mut ends = vec![0; to.len()];
             let mut starts = vec![0; from.len()];
+            let mut stubs = 0;
+            // The argument's leftmost line is cut at its own foot: above it
+            // it starts the copies, below it the stub.
+            let piece_of = |pair: &Pair| {
+                let whole = from[pair.before.index()];
+                let (Segment::Down { column, top, bottom }, Segment::Down { column: line, .. }) =
+                    (pair.from, whole)
+                else {
+                    return false;
+                };
+                let (whole_top, whole_bottom) = whole.ends();
+                column == line
+                    && pair.from != whole
+                    && (top == whole_top.1 || bottom == whole_bottom.1)
+            };
             for pair in &pairs {
-                assert_eq!(pair.from, from[pair.before.index()], "{}", at(pair));
+                if !piece_of(pair) {
+                    assert_eq!(pair.from, from[pair.before.index()], "{}", at(pair));
+                }
                 match pair.pairing {
                     Pairing::Same => {
                         let after = pair.after.unwrap();
@@ -536,7 +556,41 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
                     Pairing::Occurrence => assert!(pair.after.is_some()),
                     Pairing::Shrinks => {
                         assert_eq!(pair.to.length(), 0.0);
-                        assert_eq!(pair.to, pair.from.shrunk());
+                        match provenance.departures()[pair.before.index()] {
+                            Departure::Redex => {
+                                assert_eq!(pair.to, pair.from.shrunk_to_start(), "{}", at(pair));
+                            }
+                            // The stub goes down onto the link, and with
+                            // the link's right end to its left.
+                            Departure::Argument => {
+                                assert!(piece_of(pair), "{}", at(pair));
+                                let link = from[provenance.redex().index()];
+                                let (
+                                    Segment::Down { bottom, .. },
+                                    Segment::Across { left, right, .. },
+                                ) = (pair.from, link)
+                                else {
+                                    panic!("{}", at(pair));
+                                };
+                                let column = left - 0.5;
+                                assert_eq!(
+                                    pair.to,
+                                    Segment::Down { column, top: bottom, bottom },
+                                    "{}",
+                                    at(pair)
+                                );
+                                assert_eq!(pair.from.ends().0.0, right - 0.5, "{}", at(pair));
+                                assert_eq!(
+                                    pair.from.ends().1,
+                                    from[pair.before.index()].ends().1,
+                                    "{}",
+                                    at(pair)
+                                );
+                                stubs += 1;
+                                continue;
+                            }
+                            departure => panic!("{departure:?} shrinks: {}", at(pair)),
+                        }
                     }
                     Pairing::FadesOut => assert_eq!(pair.to, pair.from),
                 }
@@ -545,6 +599,7 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
                 }
             }
             assert!(ends.iter().all(|&count| count == 1), "{text} step {index}: {ends:?}");
+            assert!(stubs <= 1, "{text} step {index}: {stubs} stubs");
             // Every segment of the argument goes to every copy.
             for (position, &count) in starts.iter().enumerate() {
                 let expected = match provenance.departures()[position] {
@@ -589,12 +644,25 @@ fn a_copying_step_carries_a_whole_copy_to_each_occurrence_and_leaves_its_line_in
         assert_eq!(find(6, Pairing::Copied { copy }).after, Some(Position(stem)));
     }
     assert!(pairs.iter().all(|pair| pair.to != from[5] && pair.to != from[6]));
-    // The argument's leftmost line keeps its place in the copy, and only
-    // its foot comes up: in the redex it reached down to the link, in the
-    // copy it ends at the copy's foot.
+    // The argument's leftmost line travels in its own shape, its foot a
+    // band below its lowest line across, `λy`, from the start: in the
+    // redex it reached down to the link, and that stub goes down with the
+    // link.
     assert_eq!(from[6], down(9.5, 1.0, 5.0));
+    for copy in [0, 1] {
+        assert_eq!(find(6, Pairing::Copied { copy }).from, down(9.5, 1.0, 3.0));
+    }
     assert_eq!(find(6, Pairing::Copied { copy: 0 }).to, down(1.5, 1.0, 3.0));
     assert_eq!(find(6, Pairing::Copied { copy: 1 }).to, down(5.5, 1.0, 3.0));
+    // It hangs from the link's right end, and comes with it.
+    let stub = find(6, Pairing::Shrinks);
+    assert_eq!(from[0], across(4.5, 1.0, 10.0));
+    assert_eq!((stub.from, stub.to, stub.after), (down(9.5, 3.0, 5.0), down(0.5, 5.0, 5.0), None));
+    let link = find(0, Pairing::Shrinks);
+    for progress in [0.0, 0.3, 0.7, 1.0] {
+        let (stub, link) = (stub.from.mixed(stub.to, progress), link.from.mixed(link.to, progress));
+        assert_eq!(stub.rectangle().right, link.rectangle().right, "at {progress}");
+    }
     // Each occurrence stays in its column, its top coming down onto the
     // copy's foot. The first keeps the line the body's application
     // lengthens it by, and loses the stub the redex drew below its link;
@@ -611,7 +679,7 @@ fn a_copying_step_carries_a_whole_copy_to_each_occurrence_and_leaves_its_line_in
     assert_eq!(find(2, Pairing::Same).after, Some(Position(0)));
     assert_eq!(find(0, Pairing::Shrinks).to, across(4.5, 1.0, 1.0));
     assert_eq!(find(1, Pairing::Shrinks).to, across(0.5, 0.0, 0.0));
-    assert_eq!(pairs.len(), after.places().len() + 4);
+    assert_eq!(pairs.len(), after.places().len() + 5);
 }
 
 #[test]
@@ -632,7 +700,7 @@ fn an_occurrence_keeps_its_column_and_foot_while_its_top_comes_down() {
         let progress = timing.progress(within);
         let lines: Vec<(f64, f64)> = inks
             .iter()
-            .filter_map(|ink| match ink.segment {
+            .filter_map(|ink| match ink.segment() {
                 Segment::Down { column, top, bottom } if column == 5.5 && bottom == 3.0 => {
                     Some((top, bottom))
                 }
@@ -675,7 +743,7 @@ fn an_erasing_step_fades_only_the_argument_it_drops() {
 }
 
 #[test]
-fn copies_are_drawn_over_the_rest_and_what_moves_furthest_last_in_an_order_that_holds() {
+fn copies_are_drawn_over_what_the_step_works_on_over_the_rest_furthest_last_in_each() {
     let mut store = TermStore::new();
     let steps = steps(&mut store, "λz. (λx. x (z x)) (λy. y)");
     let (before, after, provenance) = &steps[0];
@@ -696,23 +764,30 @@ fn copies_are_drawn_over_the_rest_and_what_moves_furthest_last_in_an_order_that_
                 pairs
                     .iter()
                     .position(|pair| {
-                        pair.from.mixed(pair.to, progress).travel(ink.segment).1 < 1e-9
+                        pair.from.mixed(pair.to, progress).travel(ink.segment()).1 < 1e-9
                     })
                     .unwrap()
             })
             .collect();
-        let ranks: Vec<(bool, (f64, f64))> = drawn
+        // The rest, then what the step works on where it stands, then the
+        // copies.
+        let ranks: Vec<(u8, (f64, f64))> = drawn
             .iter()
             .map(|&at| {
                 let pair = &pairs[at];
-                (matches!(pair.pairing, Pairing::Copied { .. }), pair.from.travel(pair.to))
+                let layer = match pair.pairing {
+                    Pairing::Same => 0,
+                    Pairing::Occurrence | Pairing::Shrinks | Pairing::FadesOut => 1,
+                    Pairing::Copied { .. } => 2,
+                };
+                (layer, pair.from.travel(pair.to))
             })
             .collect();
         assert!(ranks.windows(2).all(|pair| pair[0] <= pair[1]), "furthest last at {within}");
-        let copies = ranks.iter().filter(|(copy, _)| *copy).count();
-        assert!(ranks[ranks.len() - copies..].iter().all(|(copy, _)| *copy));
+        let layers: Vec<u8> = ranks.iter().map(|&(layer, _)| layer).collect();
+        assert!([0, 1, 2].iter().all(|layer| layers.contains(layer)), "{layers:?}");
         for (ink, &at) in inks.iter().zip(&drawn) {
-            assert_eq!(ink.moving, pairs[at].from != pairs[at].to);
+            assert_eq!(ink.moving(), pairs[at].from != pairs[at].to);
         }
         if let Some(order) = order.replace(drawn.clone()) {
             assert_eq!(order, drawn, "the order holds at {within}");
@@ -720,7 +795,8 @@ fn copies_are_drawn_over_the_rest_and_what_moves_furthest_last_in_an_order_that_
         // The copies of the argument are drawn last.
         let last = pairs[*drawn.last().unwrap()];
         assert_eq!(provenance.departures()[last.before.index()], Departure::Argument);
-        assert_eq!(copies, 4);
+        // Both copies of `λy. y`, two lines each.
+        assert_eq!(layers.iter().filter(|&&layer| layer == 2).count(), 4);
     }
 }
 
@@ -768,8 +844,7 @@ fn a_line_down_cannot_become_one_across() {
 fn a_line_laid_over_another_hides_it_where_they_cross() {
     let mapping = Mapping { left: 0.0, top: 0.0, across: 1.0, down: 1.0 };
     let (red, blue) = (Rgb::grey(1.0), Rgb::grey(0.0));
-    let line =
-        |segment, colour| Ink { segment, colour, opacity: 1.0, moving: true, emphasised: false };
+    let line = |segment, colour| Ink::resting(segment, colour, 1.0, false);
     let across = line(Segment::Across { row: 2.5, left: 0.0, right: 5.0 }, red);
     let down = line(Segment::Down { column: 2.5, top: 0.0, bottom: 5.0 }, blue);
     let mut accumulator = Accumulator::new(5, 5);
@@ -789,19 +864,14 @@ fn an_emphasised_line_is_laid_over_the_rest_at_least_two_frame_pixels_thick() {
     // covers a tenth of a pixel, halves of two here.
     let mapping = Mapping { left: 0.0, top: 0.0, across: 0.1, down: 0.1 };
     let (red, blue) = (Rgb::grey(1.0), Rgb::grey(0.0));
-    let down = |emphasised| Ink {
-        segment: Segment::Down { column: 10.0, top: 0.0, bottom: 50.0 },
-        colour: red,
-        opacity: 1.0,
-        moving: false,
-        emphasised,
+    let down = |emphasised| {
+        Ink::resting(Segment::Down { column: 10.0, top: 0.0, bottom: 50.0 }, red, 1.0, emphasised)
     };
+    // On its way down, a picture pixel from where it started.
     let across = Ink {
-        segment: Segment::Across { row: 25.0, left: 0.0, right: 50.0 },
-        colour: blue,
-        opacity: 1.0,
-        moving: true,
-        emphasised: false,
+        to: Segment::Across { row: 35.0, left: 0.0, right: 50.0 },
+        progress: 0.1,
+        ..Ink::resting(Segment::Across { row: 25.0, left: 0.0, right: 50.0 }, blue, 1.0, false)
     };
     for (emphasised, cover) in [(false, 0.05), (true, 1.0)] {
         let mut accumulator = Accumulator::new(5, 5);
@@ -872,4 +942,121 @@ fn a_morph_holds_while_steps_are_slow_and_not_when_they_are_quick() {
         assert_eq!(room(0.5), 0.0);
     }
     assert_eq!(Timing::new(Motion::DEFAULT, Seconds::ZERO).end, 1.0);
+}
+
+/// Whether every pixel of `accumulator` is empty or wholly covered in one
+/// of `colours`: nothing mixed at an edge, a seam or a fringe.
+fn in_colours_alone(accumulator: &Accumulator, colours: &[Rgb]) -> Result<(), String> {
+    for row in 0..accumulator.height() {
+        for column in 0..accumulator.width() {
+            let (light, cover) = accumulator.pixel(column, row);
+            if cover == 0.0 {
+                continue;
+            }
+            let pure = (cover - 1.0).abs() < 1e-5
+                && colours.iter().any(|colour| {
+                    (light[0] - colour.red).abs() < 1e-5
+                        && (light[1] - colour.green).abs() < 1e-5
+                        && (light[2] - colour.blue).abs() < 1e-5
+                });
+            if !pure {
+                return Err(format!("({column}, {row}): {light:?} at {cover}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Views of the picture a frame pixel or more to a picture pixel, at
+/// scales and offsets that are not whole.
+const NEAR: [Mapping; 4] = [
+    Mapping { left: 0.0, top: 0.0, across: 1.0, down: 1.0 },
+    Mapping { left: -0.3, top: 0.0, across: 2.5, down: 2.5 },
+    Mapping { left: 0.37, top: -1.13, across: 3.7, down: 3.7 },
+    Mapping { left: -2.0, top: -0.5, across: 7.25, down: 6.5 },
+];
+
+#[test]
+fn a_step_at_rest_is_drawn_in_its_colours_alone_however_near_the_view() {
+    let mut store = TermStore::new();
+    let colours = colours();
+    for text in ["(λx. x x) (λy. y)", "λz. (λx. x (z x)) (λy. y)", "(λf x. f (f x)) (λf x. f x)"]
+    {
+        let steps = steps(&mut store, text);
+        let (before, after, provenance) = &steps[0];
+        let arrived = colours.arrived(before, None);
+        let tween = Tween::new((before, after), (provenance, None), &arrived, &colours);
+        let timing = Timing::new(Motion::DEFAULT, Seconds::ZERO);
+        for within in [0.0, timing.end] {
+            let mut inks = Vec::new();
+            tween.inks(within, &timing, &mut inks);
+            let used: Vec<Rgb> = inks.iter().map(|ink| ink.colour).collect();
+            for mapping in NEAR {
+                let mut accumulator = Accumulator::new(160, 120);
+                paint(&inks, mapping, &mut accumulator);
+                let drawn = in_colours_alone(&accumulator, &used);
+                assert_eq!(drawn, Ok(()), "{text} at {within} through {mapping:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn lines_that_meet_leave_no_seam_even_on_their_way() {
+    let colour = Rgb::grey(0.8);
+    let on_the_way = |from: Segment, to: Segment| Ink {
+        to,
+        progress: 0.37,
+        ..Ink::resting(from, colour, 1.0, false)
+    };
+    let down = |column, top, bottom| Segment::Down { column, top, bottom };
+    let across = |row, left, right| Segment::Across { row, left, right };
+    // A line down cut in two, and a line across with a line down hanging
+    // from it, each moving a picture pixel and a bit.
+    let pieces = [
+        on_the_way(down(2.5, 1.0, 4.0), down(2.5, 2.0, 5.0)),
+        on_the_way(down(2.5, 4.0, 7.0), down(2.5, 5.0, 8.0)),
+        on_the_way(across(1.5, 4.0, 9.0), across(2.5, 4.0, 9.0)),
+        on_the_way(down(4.5, 2.0, 6.0), down(4.5, 3.0, 7.0)),
+    ];
+    for mapping in NEAR {
+        let mut accumulator = Accumulator::new(80, 80);
+        paint(&pieces, mapping, &mut accumulator);
+        // Every pixel the lines cover whole, inside where they meet, is
+        // covered whole: down the middle of the first line, and along the
+        // line across where the second hangs.
+        let inside = |x: f64, y: f64| {
+            let (column, row) =
+                ((x - mapping.left) * mapping.across, (y - mapping.top) * mapping.down);
+            accumulator.pixel(column as u32, row as u32).1
+        };
+        for y in [4.37, 5.37] {
+            let cover = inside(2.5, y);
+            assert!((cover - 1.0).abs() < 1e-5, "{cover} at {y} through {mapping:?}");
+        }
+        for (x, y) in [(4.5, 2.87), (4.5, 3.37)] {
+            let cover = inside(x, y);
+            assert!((cover - 1.0).abs() < 1e-5, "{cover} at ({x}, {y}) through {mapping:?}");
+        }
+    }
+}
+
+#[test]
+fn a_line_laid_exactly_over_another_leaves_no_fringe_of_it() {
+    let (under, over) = (Rgb::grey(1.0), Rgb::grey(0.0));
+    let from = Segment::Down { column: 3.5, top: 1.0, bottom: 6.0 };
+    let to = Segment::Down { column: 5.5, top: 2.0, bottom: 4.0 };
+    for progress in [0.0, 0.29, 0.5, 1.0] {
+        let line = |colour| Ink { to, progress, ..Ink::resting(from, colour, 1.0, false) };
+        for mapping in NEAR {
+            let mut accumulator = Accumulator::new(80, 80);
+            paint(&[line(under), line(over)], mapping, &mut accumulator);
+            for row in 0..80 {
+                for column in 0..80 {
+                    let (light, _) = accumulator.pixel(column, row);
+                    assert!(light[0].abs() < 1e-6, "({column}, {row}) at {progress}: {light:?}");
+                }
+            }
+        }
+    }
 }

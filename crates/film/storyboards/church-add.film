@@ -1,10 +1,10 @@
 -- Church addition, 2 + 1, every beta-step a motion: one morph, a literal
 -- substitution, in which every line moves from its place before the step
 -- to its place after it and keeps its direction: a whole copy of the
--- argument travels to each occurrence of its variable, over everything
--- else, the occurrence's line stays in its column and its top comes down
--- onto the copy's foot, and the redex's line and link shrink to their left
--- ends and fade.
+-- argument, in its own shape, travels to each occurrence of its variable,
+-- over everything else, the occurrence's line stays in its column and its
+-- top comes down onto the copy's foot, and the redex's line and link
+-- shrink to their left ends and fade.
 film 1920x1080 60fps
     background #0a0a1e
     plain      #f0f0f0

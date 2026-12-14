@@ -110,7 +110,7 @@ impl Segment {
     /// The same line shrunk to no length at its first end, its top or its
     /// left.
     #[must_use]
-    pub const fn shrunk(self) -> Self {
+    pub const fn shrunk_to_start(self) -> Self {
         match self {
             Self::Down { column, top, .. } => Self::Down { column, top, bottom: top },
             Self::Across { row, left, .. } => Self::Across { row, left, right: left },
@@ -230,7 +230,10 @@ pub enum Pairing {
     Occurrence,
     /// The redex's abstraction line or application link, which shrinks
     /// along itself to its left end, where the contractum stands and the
-    /// function hangs, and fades.
+    /// function hangs, and fades; or the stub by which the redex lengthens
+    /// the argument's leftmost line from the argument's own foot down to
+    /// the link, which goes with the link: it hangs from the link's right
+    /// end as that comes left, shrinking down onto it, and fades.
     Shrinks,
     /// A node of an argument no copy is made of, which fades where it is.
     FadesOut,
@@ -251,38 +254,40 @@ pub struct Pair {
     pub after: Option<Position>,
 }
 
-/// The leftmost variable of each copy of the argument after the step, and
-/// the foot of the copy in its column: how far down the copy's own lines
-/// reach there, which is where the line of the occurrence it replaced
-/// starts.
-fn copy_feet(after: &Tree, to: &[Segment], provenance: &Provenance) -> Vec<(Position, f64)> {
-    let mut feet = vec![(Position::ROOT, 0.0); provenance.copies() as usize];
-    for (index, origin) in provenance.origins().iter().enumerate() {
-        let Arrival::Copy { copy } = origin.arrival else { continue };
-        if origin.position != provenance.argument() {
-            continue;
-        }
-        let root = Position(index as u32);
-        let end = after.place(root).end;
-        let leftmost = (root.index()..end.index())
-            .find(|&at| matches!(after.places()[at].shape, Shape::Var(_)))
-            .expect("a term has a variable");
-        let Segment::Down { column, .. } = to[leftmost] else {
-            panic!("a variable's line runs down");
-        };
-        // The copy's own strokes are those of its positions, in preorder.
-        let strokes = after.place(root).strokes.start..after.place(Position(end.0 - 1)).strokes.end;
-        let foot = after.strokes()[strokes]
-            .iter()
-            .filter(|stroke| {
-                stroke.role.orientation() == Orientation::Vertical
-                    && (stroke.rectangle.left + stroke.rectangle.right) / 2.0 == column
-            })
-            .map(|stroke| stroke.rectangle.bottom)
-            .fold(f64::NEG_INFINITY, f64::max);
-        feet[copy as usize] = (Position(leftmost as u32), foot);
-    }
-    feet
+/// The leftmost variable of the subterm at `root` of `tree`, whose node
+/// segments are `segments`, and the subterm's own foot in its column: how
+/// far down the lines the subterm draws itself reach there, one band
+/// below its lowest line across. The applications around it may lengthen
+/// that line further.
+fn own_foot(tree: &Tree, segments: &[Segment], root: Position) -> (Position, f64) {
+    let end = tree.place(root).end;
+    let leftmost = (root.index()..end.index())
+        .find(|&at| matches!(tree.places()[at].shape, Shape::Var(_)))
+        .expect("a term has a variable");
+    let Segment::Down { column, .. } = segments[leftmost] else {
+        panic!("a variable's line runs down");
+    };
+    // The subterm's own strokes are those of its positions, in preorder.
+    let strokes = tree.place(root).strokes.start..tree.place(Position(end.0 - 1)).strokes.end;
+    let foot = tree.strokes()[strokes]
+        .iter()
+        .filter(|stroke| {
+            stroke.role.orientation() == Orientation::Vertical
+                && (stroke.rectangle.left + stroke.rectangle.right) / 2.0 == column
+        })
+        .map(|stroke| stroke.rectangle.bottom)
+        .fold(f64::NEG_INFINITY, f64::max);
+    (Position(leftmost as u32), foot)
+}
+
+/// A line down cut at `at`: the part above and the part below, either of
+/// which may have no length.
+fn cut_at(segment: Segment, at: f64) -> (Segment, Segment) {
+    let Segment::Down { column, top, bottom } = segment else {
+        panic!("a variable's line runs down");
+    };
+    let at = at.clamp(top, bottom);
+    (Segment::Down { column, top, bottom: at }, Segment::Down { column, top: at, bottom })
 }
 
 /// What the step `provenance` describes makes of every segment, from the
@@ -295,8 +300,12 @@ fn copy_feet(after: &Tree, to: &[Segment], provenance: &Provenance) -> Vec<(Posi
 /// the copy's foot, and the [`Occurrence`](Pairing::Occurrence) the copy
 /// replaced ends on the rest of its line, below. Every segment before the
 /// step is the start of exactly one pair, but for those of an argument
-/// that is copied, each of which starts one pair a copy. Every pair keeps
-/// its segment's direction.
+/// that is copied, each of which starts one pair a copy, and for the
+/// leftmost line of an argument that is copied, which starts them down to
+/// the argument's own foot and, if the redex lengthens it further, one
+/// more pair that [`Shrinks`](Pairing::Shrinks) from there down to the
+/// link. So every copy travels in its own shape, its foot a band below
+/// its lowest line across. Every pair keeps its segment's direction.
 ///
 /// # Panics
 ///
@@ -309,21 +318,31 @@ pub fn pairs(
 ) -> Vec<Pair> {
     assert_eq!(from.len(), before.places().len(), "a segment for every node before");
     assert_eq!(to.len(), after.places().len(), "a segment for every node after");
-    let feet = copy_feet(after, to, provenance);
+    // The leftmost variable of each copy and its own foot.
+    let mut feet = vec![(Position::ROOT, 0.0); provenance.copies() as usize];
+    for (index, origin) in provenance.origins().iter().enumerate() {
+        if let Arrival::Copy { copy } = origin.arrival
+            && origin.position == provenance.argument()
+        {
+            feet[copy as usize] = own_foot(after, to, Position(index as u32));
+        }
+    }
     // The line of a copy's leftmost variable down to the copy's foot, and
     // the rest of it, which the occurrence becomes.
     let cut = |copy: u32| {
         let (leftmost, foot) = feet[copy as usize];
-        let Segment::Down { column, top, bottom } = to[leftmost.index()] else {
-            panic!("a variable's line runs down");
-        };
-        (
-            leftmost,
-            Segment::Down { column, top, bottom: foot },
-            Segment::Down { column, top: foot, bottom: bottom.max(foot) },
-        )
+        let (upper, lower) = cut_at(to[leftmost.index()], foot);
+        (leftmost, upper, lower)
     };
-    let mut pairs = Vec::with_capacity(to.len() + 2 + provenance.copies() as usize);
+    // The argument's leftmost line down to its own foot, which every copy
+    // carries, and the stub below it, down to the redex's link. An
+    // argument no copy is made of fades whole.
+    let (leftmost, foot) = own_foot(before, from, provenance.argument());
+    let foot = if provenance.copies() > 0 { foot } else { f64::INFINITY };
+    let (own, stub) = cut_at(from[leftmost.index()], foot);
+    let from_of =
+        |position: Position| if position == leftmost { own } else { from[position.index()] };
+    let mut pairs = Vec::with_capacity(to.len() + 3 + provenance.copies() as usize);
     for (index, origin) in provenance.origins().iter().enumerate() {
         let position = Position(index as u32);
         let (pairing, target) = match origin.arrival {
@@ -334,15 +353,30 @@ pub fn pairs(
             }
         };
         pairs.push(Pair {
-            from: from[origin.position.index()],
+            from: from_of(origin.position),
             to: target,
             pairing,
             before: origin.position,
             after: Some(position),
         });
     }
+    if let (Segment::Down { bottom, .. }, Segment::Across { left, .. }) =
+        (stub, from[provenance.redex().index()])
+        && stub.length() > 0.0
+    {
+        // The stub's right edge is the link's right end, and stays on it
+        // as it comes to the link's left end.
+        let column = left - 0.5;
+        pairs.push(Pair {
+            from: stub,
+            to: Segment::Down { column, top: bottom, bottom },
+            pairing: Pairing::Shrinks,
+            before: leftmost,
+            after: None,
+        });
+    }
     for (index, departure) in provenance.departures().iter().enumerate() {
-        let segment = from[index];
+        let segment = from_of(Position(index as u32));
         let (target, pairing, after) = match *departure {
             Departure::Context | Departure::Body => continue,
             Departure::Argument if provenance.copies() > 0 => continue,
@@ -351,7 +385,7 @@ pub fn pairs(
                 let (leftmost, _, lower) = cut(copy);
                 (lower, Pairing::Occurrence, Some(leftmost))
             }
-            Departure::Redex => (segment.shrunk(), Pairing::Shrinks, None),
+            Departure::Redex => (segment.shrunk_to_start(), Pairing::Shrinks, None),
         };
         pairs.push(Pair {
             from: segment,
