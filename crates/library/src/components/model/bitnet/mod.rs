@@ -85,6 +85,7 @@ use self::components::{
 use crate::ProductForm;
 use crate::TokenId;
 use crate::components::Naming;
+use crate::components::control::generate::{ShowType, ShownRest};
 use crate::components::model::llama::components::SamplingTerm;
 use crate::evaluation::{Held, HeldName, Lifetime, SharedValue, TermCell, native};
 use crate::library::Library;
@@ -93,7 +94,7 @@ use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{Specified, Supply};
 use crate::typed::number::Binary;
 use crate::typed::{
-    Church, Float, FloatFormat, Function, Function2, Function3, Function4, Function5, List,
+    Byte, Church, Float, FloatFormat, Function, Function2, Function3, Function4, Function5, List,
     Optional, Pair, Signed, TermType, Token, Vector,
 };
 
@@ -1100,4 +1101,36 @@ crate::component_group! {
         >
         => curried(step::drawn::<53, 11>),
         checked with step::draws::<53, 11>(1);
+
+    /// `model_bitnet_float32_shown model show shown count end size
+    /// prompt`: the tokens `model_bitnet_float32_window` puts out, each
+    /// shown by `show` on what is shown so far, from `shown` on, and what
+    /// is shown after the last, as `generate_window_shown` gives them.
+    shown<S = List<Byte>> = "model_bitnet_float32_shown":
+        Function3<ModelParts<24, 8>, ShowType<S>, S, ShownRest<S>>
+        => curried(step::shown::<24, 8, S>),
+        checked with step::shows::<24, 8>;
+
+    /// `model_bitnet_float64_shown model show shown count end size
+    /// prompt`: the same in binary64.
+    shown_binary64<S = List<Byte>> = "model_bitnet_float64_shown":
+        Function3<ModelParts<53, 11>, ShowType<S>, S, ShownRest<S>>
+        => curried(step::shown::<53, 11, S>),
+        checked with step::shows::<53, 11>;
+
+    /// `model_bitnet_float32_drawn_shown model table show from count end
+    /// size prompt`: the tokens `model_bitnet_float32_drawn` puts out from
+    /// the seed, where `from` is `pair seed shown`, shown as
+    /// `model_bitnet_float32_shown` shows them.
+    drawn_shown<S = List<Byte>> = "model_bitnet_float32_drawn_shown":
+        Function4<ModelParts<24, 8>, SamplingTerm, ShowType<S>, Pair<Binary, S>, ShownRest<S>>
+        => curried(step::drawn_shown::<24, 8, S>),
+        checked with step::drawn_shows::<24, 8>(2);
+
+    /// `model_bitnet_float64_drawn_shown model table show from count end
+    /// size prompt`: the same in binary64.
+    drawn_shown_binary64<S = List<Byte>> = "model_bitnet_float64_drawn_shown":
+        Function4<ModelParts<53, 11>, SamplingTerm, ShowType<S>, Pair<Binary, S>, ShownRest<S>>
+        => curried(step::drawn_shown::<53, 11, S>),
+        checked with step::drawn_shows::<53, 11>(1);
 }

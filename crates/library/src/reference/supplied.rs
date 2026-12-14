@@ -30,7 +30,7 @@ use crate::typed::{Function, Function2, TermType, Typed};
 
 /// The most arguments that can be [`Supplied`] to a function ahead of the
 /// sampled ones.
-pub const MAXIMUM_SUPPLIED: usize = 4;
+pub const MAXIMUM_SUPPLIED: usize = 8;
 
 /// What a function that supplies arguments returns: the tuples of
 /// arguments, or the reason the library cannot supply them (it lacks a
@@ -97,6 +97,7 @@ supplied_arguments!(A 0, B 1, C 2, D 3);
 supplied_arguments!(A 0, B 1, C 2, D 3, E 4);
 supplied_arguments!(A 0, B 1, C 2, D 3, E 4, G 5);
 supplied_arguments!(A 0, B 1, C 2, D 3, E 4, G 5, H 6);
+supplied_arguments!(A 0, B 1, C 2, D 3, E 4, G 5, H 6, I 7);
 
 /// Compares a function with its reference after supplying it with each
 /// tuple of arguments that `supply` takes from the library, on every

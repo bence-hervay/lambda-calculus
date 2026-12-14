@@ -6,6 +6,7 @@
 use super::{BitNetEntry, EntryValue, ModelParts, natively};
 use crate::ProductForm;
 use crate::TokenId;
+use crate::components::control::generate::ShowType;
 use crate::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use crate::components::model::bitnet::classifier::{ClassifyOptions, Reach};
 use crate::components::model::bitnet::components::Choose;
@@ -25,9 +26,10 @@ use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::evaluation::{Lifetime, native};
 use crate::library::Library;
 use crate::number::{FixedExponential, Floating, Integer, Natural};
+use crate::reference::native::binary;
 use crate::reference::{Specified, Supply};
 use crate::typed::number::Binary;
-use crate::typed::{List, Optional, Pair, Token};
+use crate::typed::{Byte, List, Optional, Pair, Token, Typed};
 
 /// Two layers four wide, two heads of two that read one key-value head, a
 /// hidden layer of three, five tokens and six positions.
@@ -320,6 +322,89 @@ where
             Specified::value(size(), store),
             Specified::value(vec![TokenId::new(1)], store),
         )])
+    }
+}
+
+/// A show of tokens on bytes.
+type Show = Specified<ShowType<List<Byte>>>;
+
+/// The show that appends a token as its byte, which every token of the
+/// checked model is, and forces every byte.
+fn show(library: &mut Library) -> Show {
+    let source = "pair (λshown token. append shown (cons token nil)) (force_list force_binary)";
+    let term = library.parse(source).expect("a show");
+    let meaning = binary(|shown: Vec<u8>, token: TokenId| {
+        let byte = u8::try_from(token.get()).ok()?;
+        Some([shown, vec![byte]].concat())
+    });
+    Specified::new(Typed::assume(term), (meaning, ()))
+}
+
+/// What the shown loops show on at first: a prompt's bytes.
+const SHOWN: &[u8] = b"Hi";
+
+/// The arguments of `model_bitnet_float32_shown`, every one supplied, as
+/// the window's are.
+type Shown<const P: usize, const W: usize> = (
+    Specified<ModelParts<P, W>>,
+    Show,
+    Specified<List<Byte>>,
+    Specified<Binary>,
+    Specified<Optional<Token>>,
+    Specified<Pair<Binary, Binary>>,
+    Specified<List<Token>>,
+);
+
+/// The runs of [`windows`], shown from [`SHOWN`] on.
+pub(in super::super) fn shows<const P: usize, const W: usize>(
+    library: &mut Library,
+) -> Supply<Shown<P, W>>
+where
+    Floating<P, W>: FixedExponential,
+{
+    let show = show(library);
+    let windows = windows::<P, W>(library)?;
+    let shown = Specified::value(SHOWN.to_vec(), library.store_mut());
+    Ok(windows
+        .into_iter()
+        .map(|(weights, count, end, size, prompt)| {
+            (weights, show.clone(), shown.clone(), count, end, size, prompt)
+        })
+        .collect())
+}
+
+/// The arguments of `model_bitnet_float32_drawn_shown`, every one
+/// supplied, as the window's are.
+type DrawnShown<const P: usize, const W: usize> = (
+    Specified<ModelParts<P, W>>,
+    Specified<SamplingTerm>,
+    Show,
+    Specified<Pair<Binary, List<Byte>>>,
+    Specified<Binary>,
+    Specified<Optional<Token>>,
+    Specified<Pair<Binary, Binary>>,
+    Specified<List<Token>>,
+);
+
+/// The runs of [`draws`] of `count` tokens, shown from [`SHOWN`] on.
+pub(in super::super) fn drawn_shows<const P: usize, const W: usize>(
+    count: u64,
+) -> impl FnOnce(&mut Library) -> Supply<DrawnShown<P, W>>
+where
+    Floating<P, W>: FixedExponential,
+{
+    move |library| {
+        let show = show(library);
+        let draws = draws::<P, W>(count)(library)?;
+        let store = library.store_mut();
+        Ok(draws
+            .into_iter()
+            .filter_map(|(weights, table, seed, count, end, size, prompt)| {
+                let from =
+                    Specified::value((seed.reference().ok()?.clone(), SHOWN.to_vec()), store);
+                Some((weights, table, show.clone(), from, count, end, size, prompt))
+            })
+            .collect())
     }
 }
 

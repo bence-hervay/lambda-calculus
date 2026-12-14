@@ -22,7 +22,9 @@
 //! greatest score, a [`Choose`]: the token `BitNetForward` finds; or draw
 //! from the candidates' logits with the library's sampler, a [`Draw`],
 //! by a [`DrawTable`] the model's candidates cover, so that the draw is
-//! the one over every token's logits.
+//! the one over every token's logits. As a [`ShownGeneration`] and a
+//! [`ShownSampledGeneration`] its loops show every token they put out on
+//! a sink as they go, a display's page for one.
 //!
 //! [`Kept`]: crate::evaluation::Kept
 
@@ -40,7 +42,10 @@ use super::components::{
 use super::forward::HeadCache;
 use super::model::ModelWeights;
 use crate::TokenId;
-use crate::components::control::generate::{self, SampledGeneration, WindowedGeneration};
+use crate::components::control::generate::{
+    self, SampledGeneration, ShowType, ShownGeneration, ShownRest, ShownSampledGeneration,
+    WindowedGeneration,
+};
 use crate::components::float::components::Normalise;
 use crate::components::model::llama::components::SamplingTerm;
 use crate::evaluation::{Built, Component, Constant, Evaluator, Log, Native, Passed, native};
@@ -49,7 +54,9 @@ use crate::reference::ReferenceOverflow;
 use crate::typed::number::Binary;
 use crate::typed::{Float, Function, List, NativeFunction, Pair, TermType, Token};
 
-pub(super) use self::checks::{checked_model_with, drawn_scores, draws, steps, windows};
+pub(super) use self::checks::{
+    checked_model_with, drawn_scores, drawn_shows, draws, shows, steps, windows,
+};
 pub use self::model::ModelParts;
 
 /// What a step adds at one key-value head of one layer: the key, turned
@@ -170,7 +177,8 @@ where
 /// [`Step`], and the [`Choose`] of the first greatest score or the
 /// [`Draw`] of the library's sampler with its [`DrawTable`] held;
 /// `model_bitnet_float64_window` and `model_bitnet_float64_drawn` (or
-/// `float32`) are its loops.
+/// `float32`) are its loops, and `model_bitnet_float64_shown` and
+/// `model_bitnet_float64_drawn_shown` the same loops showing their text.
 pub struct BitNetGeneration<const P: usize, const W: usize>;
 
 impl<const P: usize, const W: usize> WindowedGeneration for BitNetGeneration<P, W>
@@ -194,6 +202,22 @@ where
         named::<P, W>("model_bitnet_float32_drawn", "model_bitnet_float64_drawn");
     type Table = Built<DrawTable, SamplingTerm>;
     type Draw = Draw<P, W>;
+}
+
+impl<const P: usize, const W: usize> ShownGeneration for BitNetGeneration<P, W>
+where
+    Floating<P, W>: FixedExponential,
+{
+    const SHOWN: &'static str =
+        named::<P, W>("model_bitnet_float32_shown", "model_bitnet_float64_shown");
+}
+
+impl<const P: usize, const W: usize> ShownSampledGeneration for BitNetGeneration<P, W>
+where
+    Floating<P, W>: FixedExponential,
+{
+    const SHOWN_DRAWN: &'static str =
+        named::<P, W>("model_bitnet_float32_drawn_shown", "model_bitnet_float64_drawn_shown");
 }
 
 /// The meaning of `model_bitnet_float64_step model log token`: the step
@@ -242,18 +266,21 @@ pub(super) fn windowed<const P: usize, const W: usize>(
 where
     Floating<P, W>: FixedExponential,
 {
-    let choose: NativeFunction<Scored<P, W>, Token> =
-        Rc::new(|scores: ScoredValue<P, W>| Ok(native::<Choose<P, W>>((&scores,))));
     let step = native_step(Rc::new(weights));
     generate::generated_window::<BitNetEntry<P, W>, Scored<P, W>>(
         (),
         step,
-        choose,
+        native_choose(),
         count,
         end,
         size,
         prompt,
     )
+}
+
+/// The choice of the first greatest score as a native function.
+fn native_choose<const P: usize, const W: usize>() -> NativeFunction<Scored<P, W>, Token> {
+    Rc::new(|scores: ScoredValue<P, W>| Ok(native::<Choose<P, W>>((&scores,))))
 }
 
 /// The value of a [`SamplingTerm`]: its length and its trie.
@@ -278,26 +305,85 @@ pub(super) fn drawn<const P: usize, const W: usize>(
 where
     Floating<P, W>: FixedExponential,
 {
-    let draw: NativeFunction<Scored<P, W>, Function<Binary, Pair<Token, Binary>>> =
-        Rc::new(move |scores: ScoredValue<P, W>| {
-            let table = table.clone();
-            let from: NativeFunction<Binary, Pair<Token, Binary>> =
-                Rc::new(move |generator: Natural| {
-                    let (token, after) = drawn_from(&table, &scores, generator)?;
-                    let token = u32::try_from(&token).expect("a candidate is a token");
-                    Ok((TokenId::new(token), after))
-                });
-            Ok(from)
-        });
     let step = native_step(Rc::new(weights));
     generate::drawn_window::<BitNetEntry<P, W>, Scored<P, W>>(
         (),
         step,
-        draw,
+        native_draw(table),
         seed,
         count,
         end,
         size,
         prompt,
+    )
+}
+
+/// A draw from a step's scores as a native function.
+type NativeDraw<const P: usize, const W: usize> =
+    NativeFunction<Scored<P, W>, Function<Binary, Pair<Token, Binary>>>;
+
+/// The draw of `model_bitnet_draw table` as a native function.
+///
+/// # Panics
+///
+/// The function panics if a draw gives an index past the candidates,
+/// which a draw among their logits never does.
+fn native_draw<const P: usize, const W: usize>(table: SamplingValue) -> NativeDraw<P, W> {
+    Rc::new(move |scores: ScoredValue<P, W>| {
+        let table = table.clone();
+        let from: NativeFunction<Binary, Pair<Token, Binary>> =
+            Rc::new(move |generator: Natural| {
+                let (token, after) = drawn_from(&table, &scores, generator)?;
+                let token = u32::try_from(&token).expect("a candidate is a token");
+                Ok((TokenId::new(token), after))
+            });
+        Ok(from)
+    })
+}
+
+/// The meaning of `model_bitnet_float64_shown model show shown count end
+/// size prompt`, or `float32`.
+pub(super) fn shown<const P: usize, const W: usize, S: TermType>(
+    weights: ModelWeights<P, W>,
+    show: <ShowType<S> as TermType>::Value,
+    shown: S::Value,
+    count: Natural,
+    end: Option<TokenId>,
+    size: (Natural, Natural),
+    prompt: Vec<TokenId>,
+) -> Result<(Vec<TokenId>, S::Value), ReferenceOverflow>
+where
+    Floating<P, W>: FixedExponential,
+{
+    let step = native_step(Rc::new(weights));
+    let rest = generate::shown_window::<BitNetEntry<P, W>, Scored<P, W>, S>(
+        (),
+        step,
+        native_choose(),
+        show,
+        shown,
+    );
+    rest(count)?(end)?(size)?(prompt)
+}
+
+/// The meaning of `model_bitnet_float64_drawn_shown model table show
+/// from`, or `float32`, which takes the count, the end, the size and the
+/// prompt.
+pub(super) fn drawn_shown<const P: usize, const W: usize, S: TermType>(
+    weights: ModelWeights<P, W>,
+    table: SamplingValue,
+    show: <ShowType<S> as TermType>::Value,
+    from: (Natural, S::Value),
+) -> <ShownRest<S> as TermType>::Value
+where
+    Floating<P, W>: FixedExponential,
+{
+    let step = native_step(Rc::new(weights));
+    generate::drawn_shown_window::<BitNetEntry<P, W>, Scored<P, W>, S>(
+        (),
+        step,
+        native_draw(table),
+        show,
+        from,
     )
 }

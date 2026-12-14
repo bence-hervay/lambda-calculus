@@ -1,31 +1,41 @@
 //! The step against the forward pass, the step reduced against its native
 //! definition at the first position and after it, the loops in a staged
 //! run, a draw over the candidates against one over every token and one
-//! that takes no randomness from a candidate it gives no weight, and the
-//! model's term.
+//! that takes no randomness from a candidate it gives no weight, the
+//! model's term, and the loops that show their text.
+
+use std::rc::Rc;
 
 use lambda_reduce::Fuel;
 
 use super::checks::{SMALL, TEMPERATURE, chosen, logs, model, reach_of, table, table_options};
 use super::{BitNetGeneration, EntryValue, ModelParts, Step, drawn, natively, windowed};
+use crate::components::control::generate::window_tests::{Bytes, separated};
 use crate::components::control::generate::{
-    GenerateWindow, GenerateWindowDrawn, SampledGeneration, WindowedGeneration,
+    GenerateWindow, GenerateWindowDrawn, GenerateWindowDrawnShown, GenerateWindowShown, HeldShow,
+    PageSink, SampledGeneration, ShownGeneration, ShownSampledGeneration, Sink, WindowedGeneration,
 };
 use crate::components::control::sample::SamplingTable;
+use crate::components::display::grid::Shape;
+use crate::components::display::pixel::{self, PixelSize};
+use crate::components::display::text::{GlyphSet, Leading, PageState, TextLayout};
 use crate::components::model::bitnet::BitNetForward;
 use crate::components::model::bitnet::classifier::Reach;
 use crate::components::model::bitnet::components::{
-    Choose, ClassifierStream, Draw, DrawError, DrawTable, Score, ScoredValue, Scores, Within,
-    drawn_from,
+    Choose, ClassifierStream, Draw, DrawError, DrawTable, HeldDrawTable, Score, ScoredValue,
+    Scores, Within, drawn_from,
 };
+use crate::components::model::bitnet::model::ModelWeights;
+use crate::components::text::token::{self, Entry, Rank, Shortcut, Start, Vocabulary};
 use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::encoding::scott::Constructors;
 use crate::encoding::{DecodeStep, Encoding, Found};
 use crate::evaluation::{
-    Component, ComponentIdentity, Evaluator, Held, HeldName, Kept, Stage, Staged, native,
+    Component, ComponentIdentity, Evaluator, Held, HeldName, HeldTerm, Kept, Stage, Staged, native,
 };
+use crate::library::Library;
 use crate::number::{FixedExponential, Floating, Integer, Natural};
-use crate::typed::Float;
+use crate::typed::{Float, TermType};
 use crate::{StandardLibrary, TokenId};
 
 /// Enough for every run here, reduced whole.
@@ -481,4 +491,206 @@ where
 fn a_seed_draws_the_same_tokens_natively_and_as_terms_across_rolls() {
     a_seed_draws_the_same_tokens::<24, 8>();
     a_seed_draws_the_same_tokens::<53, 11>();
+}
+
+/// A letter a token of the small model's vocabulary.
+fn letter(token: TokenId) -> u8 {
+    b'a' + u8::try_from(token.get()).expect("a token of the small model")
+}
+
+/// A token for every row of the small model's embedding: a letter each.
+fn letters() -> Vocabulary {
+    let entries = (0..SMALL.vocabulary)
+        .map(|token| {
+            let byte = letter(TokenId::new(u32::try_from(token).expect("a small token")));
+            Entry::Text { bytes: vec![byte], rank: Rank::new(u32::from(byte)) }
+        })
+        .collect();
+    Vocabulary::new(entries, Start::KnownBytes, Shortcut::Never).expect("a vocabulary")
+}
+
+/// What the sink `K` shows, natively.
+type Shown<K> = <<K as Sink>::State as TermType>::Value;
+
+/// The small model, its candidates covering the sampler's table at
+/// [`TEMPERATURE`], the table held, and the loops' tokens natively: those
+/// chosen and those drawn from a seed, after a prompt of three tokens.
+struct Shows<const P: usize, const W: usize> {
+    held: Held<ModelWeights<P, W>>,
+    table: HeldDrawTable,
+    seed: Natural,
+    count: Natural,
+    size: (Natural, Natural),
+    prompt: Vec<TokenId>,
+    chosen: Vec<TokenId>,
+    drawn: Vec<TokenId>,
+}
+
+impl<const P: usize, const W: usize> Shows<P, W>
+where
+    Floating<P, W>: FixedExponential,
+{
+    /// The runs of `count` tokens, the table held in `library`'s store.
+    fn new(library: &mut Library, count: u64) -> Self {
+        let options = table_options(TEMPERATURE);
+        let weights = model::<P, W>(reach_of(TEMPERATURE));
+        let sampling = table(TEMPERATURE);
+        let meaning = sampling.term(library.store_mut(), DEFAULT_NODE_LIMIT).expect("a table");
+        let meaning = meaning.reference().expect("a table's meaning").clone();
+        let table = DrawTable::new(sampling, options.logits, &weights)
+            .expect("covered")
+            .hold(HeldName::new("sampling"), library.store_mut(), DEFAULT_NODE_LIMIT)
+            .expect("a table within the limit");
+        let (seed, count) = (Natural::from(2_026_u64), Natural::from(count));
+        let size = (Natural::from(4_u64), Natural::from(2_u64));
+        let prompt: Vec<TokenId> = [1, 4, 0].map(TokenId::new).into();
+        let chosen = windowed(weights.clone(), count.clone(), None, size.clone(), prompt.clone())
+            .expect("no overflow");
+        let (from, length) = (seed.clone(), count.clone());
+        let drawn =
+            drawn(weights.clone(), meaning, from, length, None, size.clone(), prompt.clone())
+                .expect("no overflow");
+        assert_ne!(chosen, drawn, "the draws are spread");
+        let held = Held::new(HeldName::new("model"), weights);
+        Self { held, table, seed, count, size, prompt, chosen, drawn }
+    }
+
+    /// The tokens the loop puts out and what it shows after them, shown
+    /// by `show` from `shown` on: chosen, or drawn if `drawing`.
+    fn apply<K: Sink, E: Evaluator>(
+        &self,
+        evaluator: &mut E,
+        show: &HeldShow<K>,
+        shown: &Shown<K>,
+        drawing: bool,
+    ) -> Result<(Vec<TokenId>, Shown<K>), E::Error>
+    where
+        Shown<K>: Clone,
+    {
+        let (count, size, prompt) = (&self.count, &self.size, &self.prompt);
+        if drawing {
+            evaluator.apply::<GenerateWindowDrawnShown<BitNetGeneration<P, W>, K>>((
+                &self.held,
+                &self.table,
+                show,
+                &(self.seed.clone(), shown.clone()),
+                count,
+                &None,
+                size,
+                prompt,
+            ))
+        } else {
+            evaluator.apply::<GenerateWindowShown<BitNetGeneration<P, W>, K>>((
+                &self.held, show, shown, count, &None, size, prompt,
+            ))
+        }
+    }
+}
+
+/// The loops of the small model showing their tokens on a list of bytes,
+/// each after a separator, in a staged run, the loops native, descended
+/// into or reduced, the decoding, the append and the draw native or
+/// compared: the tokens of the loops that show nothing.
+fn a_loop_shows_its_tokens<const P: usize, const W: usize>()
+where
+    Floating<P, W>: FixedExponential,
+{
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let runs = Shows::<P, W>::new(&mut library, 5);
+    let name = HeldName::new("vocabulary");
+    let vocabulary = token::hold(name, Rc::new(letters()), library.store_mut(), DEFAULT_NODE_LIMIT)
+        .expect("a small vocabulary");
+    let sink = separated(&mut library, b"/");
+    let show = HeldShow::<Bytes>::new(HeldName::new("show"), vocabulary, sink, &mut library);
+    let first = b"Hi".to_vec();
+    let text = |tokens: &[TokenId]| {
+        tokens.iter().fold(first.clone(), |mut text, &token| {
+            text.extend([b'/', letter(token)]);
+            text
+        })
+    };
+    let stages = [
+        (Stage::Native, Stage::Native),
+        (Stage::Descend, Stage::Native),
+        (Stage::Descend, Stage::Compare),
+        (Stage::Reduce, Stage::Native),
+    ];
+    for (whole, parts) in stages {
+        let policy = move |component: &ComponentIdentity| match component.name {
+            name if name == BitNetGeneration::<P, W>::SHOWN => whole,
+            name if name == BitNetGeneration::<P, W>::SHOWN_DRAWN => whole,
+            "token_decode" | "window_append" | "model_bitnet_draw" => parts,
+            "generate_window_place" | "generate_window_next" => Stage::Reduce,
+            _ => Stage::Native,
+        };
+        let mut staged = Staged::new(&mut library, policy, FUEL);
+        for (drawing, expected) in [(false, &runs.chosen), (true, &runs.drawn)] {
+            let shown = runs
+                .apply(&mut staged, &show, &first, drawing)
+                .unwrap_or_else(|error| panic!("{whole:?} {parts:?} {drawing}: {error}"));
+            assert_eq!(shown, (expected.clone(), text(expected)), "{whole:?} {parts:?} {drawing}");
+        }
+    }
+}
+
+#[test]
+fn a_loop_shows_the_tokens_it_puts_out_natively_and_as_terms() {
+    a_loop_shows_its_tokens::<24, 8>();
+    a_loop_shows_its_tokens::<53, 11>();
+}
+
+/// The loops of the small model showing their text on a display's page
+/// of four cells by two, which nine letters scroll, in a staged run, the
+/// loops native, reduced or descended into, the appends to the page
+/// compared: the tokens of the loops that show nothing, and the page the
+/// prompt's letters and theirs make natively.
+fn a_loop_shows_its_text_on_a_page<const P: usize, const W: usize>()
+where
+    Floating<P, W>: FixedExponential,
+{
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let runs = Shows::<P, W>::new(&mut library, 7);
+    let glyphs = Rc::new(GlyphSet::unscii_8().in_range('a'..='z'));
+    let binary = pixel::Binary::new(PixelSize::new(2).expect("a size"));
+    let cells = Shape { columns: 4, rows: 2 };
+    let layout = Rc::new(TextLayout::new(glyphs, cells, Leading(1), binary).expect("a terminal"));
+    let store = library.store_mut();
+    let terminal = layout.term(store, DEFAULT_NODE_LIMIT).expect("a small font").term();
+    let held =
+        HeldTerm::new(Held::new(HeldName::new("terminal"), Rc::clone(&layout)), terminal, store);
+    let vocabulary =
+        token::hold(HeldName::new("letters"), Rc::new(letters()), store, DEFAULT_NODE_LIMIT)
+            .expect("a small vocabulary");
+    let show = HeldShow::<PageSink>::new(HeldName::new("page"), vocabulary, held, &mut library);
+    let prompt = b"ab";
+    let first = PageState::empty(&layout).appended(&layout, prompt).expect("its terminal");
+    for (drawing, expected) in [(false, &runs.chosen), (true, &runs.drawn)] {
+        let text: Vec<u8> =
+            prompt.iter().copied().chain(expected.iter().map(|&token| letter(token))).collect();
+        assert!(text.len() > 8, "the page scrolls");
+        let whole = PageState::empty(&layout).appended(&layout, &text).expect("its terminal");
+        let name = match drawing {
+            false => BitNetGeneration::<P, W>::SHOWN,
+            true => BitNetGeneration::<P, W>::SHOWN_DRAWN,
+        };
+        for stage in [Stage::Native, Stage::Reduce, Stage::Descend] {
+            let policy = move |component: &ComponentIdentity| match component.name {
+                shown if shown == name => stage,
+                part if part.starts_with("model_bitnet") => Stage::Native,
+                _ => Stage::Compare,
+            };
+            let mut staged = Staged::new(&mut library, policy, FUEL);
+            let (tokens, page) = runs
+                .apply(&mut staged, &show, &first, drawing)
+                .unwrap_or_else(|error| panic!("{stage:?} {drawing}: {error}"));
+            assert_eq!(&tokens, expected, "{stage:?} {drawing}");
+            assert!(page == whole, "{stage:?} {drawing}");
+        }
+    }
+}
+
+#[test]
+fn a_loop_shows_its_text_on_a_page_as_the_native_page() {
+    // The page is the same whatever the format of the scores.
+    a_loop_shows_its_text_on_a_page::<24, 8>();
 }

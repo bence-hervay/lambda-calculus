@@ -624,7 +624,7 @@ mod supplied {
         let seven = partial.apply(&four, library.store_mut());
         assert_eq!(seven.reference(), Ok(&Natural::from(7)));
         assert_agrees(&mut library, &seven);
-        assert_eq!(MAXIMUM_SUPPLIED, 4);
+        assert_eq!(MAXIMUM_SUPPLIED, 8);
     }
 
     #[test]

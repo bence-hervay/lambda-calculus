@@ -303,3 +303,18 @@ model_bitnet_float32_drawn = λmodel table.
   generate_window_drawn _model_llama_force (model_bitnet_float32_step model) (model_bitnet_draw table)
 model_bitnet_float64_drawn = λmodel table.
   generate_window_drawn _model_llama_force (model_bitnet_float64_step model) (model_bitnet_draw table)
+
+-- The model's loops that show their text: `generate_window_shown` with the
+-- same parts, every token they put out shown by the show they are given.
+model_bitnet_float32_shown = λmodel.
+  generate_window_shown _model_llama_force (model_bitnet_float32_step model) model_bitnet_choose
+model_bitnet_float64_shown = λmodel.
+  generate_window_shown _model_llama_force (model_bitnet_float64_step model) model_bitnet_choose
+
+-- The same, every token drawn by `model_bitnet_draw table`.
+model_bitnet_float32_drawn_shown = λmodel table.
+  generate_window_drawn_shown _model_llama_force (model_bitnet_float32_step model)
+    (model_bitnet_draw table)
+model_bitnet_float64_drawn_shown = λmodel table.
+  generate_window_drawn_shown _model_llama_force (model_bitnet_float64_step model)
+    (model_bitnet_draw table)
