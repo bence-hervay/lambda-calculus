@@ -43,12 +43,12 @@
 //! as a constant ([`ModelParts`]), the log of what the positions before
 //! added and a token, what the token's position adds and the scores of
 //! the stream it leaves, the candidates of the classifier's first pass
-//! with their scores and logits. [`BitNetGeneration`] runs it in the
-//! rolling window of the control family's loops, choosing the first best
-//! candidate, the token `BitNetForward` finds, or drawing by the library's
-//! sampler with a [`DrawTable`](components::DrawTable) the candidates'
-//! [`Reach`] covers, which draws as it would among
-//! every token.
+//! [within](components::Within) its reach, with their scores and logits.
+//! [`BitNetGeneration`] runs it in the rolling window of the control
+//! family's loops, choosing the first best candidate, the token
+//! `BitNetForward` finds, or drawing by the library's sampler with a
+//! [`DrawTable`](components::DrawTable) the candidates' [`Reach`] covers,
+//! which draws as it would among every token.
 
 pub mod classifier;
 pub mod components;
@@ -80,7 +80,7 @@ use self::classifier::{ClassifyOptions, FirstPassRows, Reach, ScoreBounds};
 use self::components::{
     Attention, Best, Candidates, Choose, ClassifierStream, Classify, Embed, FeedForward, HeadLists,
     Layer, Linear, PartResult, RotateHalves, Score, Scored, ScoredValue, Scores, Slice,
-    TernaryApply, drawn_from,
+    TernaryApply, Within, drawn_from,
 };
 use crate::ProductForm;
 use crate::TokenId;
@@ -596,6 +596,35 @@ fn scored_choices<const P: usize, const W: usize>(
         .collect())
 }
 
+/// Scores kept whole by no entries, kept to the greatest and its ties by
+/// one, cut at a logit as far below the greatest as the entries, kept
+/// whole by entries past every logit, and empty.
+fn within_cases<const P: usize, const W: usize>(
+    library: &mut Library,
+) -> Supply<(Specified<Binary>, Specified<Scored<P, W>>)> {
+    let number = |logit: i64| Floating::<53, 11>::from_f64(logit as f64 / 16.0).convert::<P, W>();
+    let cases: [(u64, &[u32], &[i64]); 5] = [
+        (0, &[3, 5, 9], &[10, -400, 7]),
+        (1, &[0, 3, 4, 6], &[5, 9, 9, 8]),
+        (4, &[1, 2, 3, 4, 5, 6], &[100, 96, 97, 103, 99, -1_000]),
+        (1_000, &[7, 0, 2], &[-5, -3, -900]),
+        (3, &[], &[]),
+    ];
+    let store = library.store_mut();
+    Ok(cases
+        .iter()
+        .map(|&(entries, tokens, logits)| {
+            let tokens = tokens.iter().copied().map(TokenId::new).collect();
+            let scores = logits.iter().map(|&logit| number(logit)).collect();
+            let logits = logits.iter().map(|&logit| Integer::from(logit)).collect();
+            (
+                Specified::value(Natural::from(entries), store),
+                Specified::value((tokens, (scores, logits)), store),
+            )
+        })
+        .collect())
+}
+
 /// The arguments of the scores: the format, `2^q`, the first pass, the
 /// bounds, the embedding, `2^f` and the stream.
 type ScoresArguments<const P: usize, const W: usize> = (
@@ -984,6 +1013,16 @@ crate::component_group! {
             },
         ),
         checked with scored_streams::<P, W>;
+
+    /// `model_bitnet_within entries scores`: the candidates of `scores`
+    /// whose logits are fewer than `entries` below the greatest, every one
+    /// if `entries` is zero; see [`Within`].
+    within[P = 24, W = 8] = "model_bitnet_within":
+        Function2<Binary, Scored<P, W>, Scored<P, W>>
+        => binary(|entries: Natural, scores: ScoredValue<P, W>| {
+            native::<Within<P, W>>((&entries, &scores))
+        }),
+        checked with within_cases::<P, W>;
 
     /// `model_bitnet_choose scores`: the first candidate with the
     /// greatest score.

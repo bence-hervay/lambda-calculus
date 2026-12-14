@@ -1,6 +1,7 @@
 //! The step against the forward pass, the step reduced against its native
 //! definition at the first position and after it, the loops in a staged
-//! run, a draw over the candidates against one over every token, and the
+//! run, a draw over the candidates against one over every token and one
+//! that takes no randomness from a candidate it gives no weight, and the
 //! model's term.
 
 use lambda_reduce::Fuel;
@@ -14,7 +15,8 @@ use crate::components::control::sample::SamplingTable;
 use crate::components::model::bitnet::BitNetForward;
 use crate::components::model::bitnet::classifier::Reach;
 use crate::components::model::bitnet::components::{
-    Choose, ClassifierStream, Draw, DrawError, DrawTable, Score,
+    Choose, ClassifierStream, Draw, DrawError, DrawTable, Score, ScoredValue, Scores, Within,
+    drawn_from,
 };
 use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::encoding::scott::Constructors;
@@ -22,7 +24,7 @@ use crate::encoding::{DecodeStep, Encoding, Found};
 use crate::evaluation::{
     Component, ComponentIdentity, Evaluator, Held, HeldName, Kept, Stage, Staged, native,
 };
-use crate::number::{FixedExponential, Floating, Natural};
+use crate::number::{FixedExponential, Floating, Integer, Natural};
 use crate::typed::Float;
 use crate::{StandardLibrary, TokenId};
 
@@ -256,10 +258,11 @@ fn a_table_the_models_candidates_do_not_cover_is_refused() {
 }
 
 /// Draws by tables at `temperature` from the scores of the small model's
-/// steps, their candidates covering the table, against draws over every
-/// token's logits, each token scored natively from the forward pass's
-/// stream: the same token and the same state from many states. And how
-/// many tokens the candidates left out.
+/// steps, their candidates covering the table and kept within its reach,
+/// against draws over every token's logits, each token scored natively
+/// from the forward pass's stream, and over every candidate of the first
+/// pass: the same token and the same state from many states. And how many
+/// tokens the scores left out.
 fn a_drawn_step_draws_over_every_token<const P: usize, const W: usize>(temperature: f64) -> usize
 where
     Floating<P, W>: FixedExponential,
@@ -279,21 +282,32 @@ where
         let predicted = forward.step(token).expect("a position inside the context");
         let (entry, scores) = natively(&weights, &log, token);
         log.push(entry);
-        let embedding = weights.classifier().embedding.value();
+        let classifier = weights.classifier();
+        let embedding = classifier.embedding.value();
         let every: Vec<Floating<P, W>> = (0..embedding.rows())
             .map(|row| native::<Score<P, W>>((&(), &embedding.row(row), &predicted.stream)))
             .collect();
-        let logits =
-            native::<ClassifierStream<P, W>>((&(), &weights.classifier().logit_factor, &every));
+        let logits = native::<ClassifierStream<P, W>>((&(), &classifier.logit_factor, &every));
+        let first_pass = native::<Scores<P, W>>((
+            &(),
+            &classifier.factor,
+            &classifier.first_pass,
+            &classifier.bounds,
+            &classifier.embedding,
+            &classifier.logit_factor,
+            &predicted.stream,
+        ));
+        let entries = Natural::from(classifier.reach.entries);
+        let kept = native::<Within<P, W>>((&entries, &first_pass));
+        assert_eq!((&scores.0, &scores.1.1), (&kept.0, &kept.1.1), "{token:?} at {temperature}");
         left_out += every.len() - scores.0.len();
         for state in (1..=60_u64).map(|state| Natural::from(state * 104_729)) {
             let over_all = draw_table.table().draw(&logits, state.clone());
-            let (drawn, after) = native::<Draw<P, W>>((&held, &scores, &state));
-            assert_eq!(
-                (drawn, after),
-                (over_all.index, over_all.state),
-                "{token:?} at {temperature}"
-            );
+            let over_all = (over_all.index, over_all.state);
+            let drawn = native::<Draw<P, W>>((&held, &scores, &state));
+            assert_eq!(drawn, over_all, "{token:?} at {temperature}");
+            let unkept = native::<Draw<P, W>>((&held, &first_pass, &state));
+            assert_eq!(unkept, over_all, "{token:?} at {temperature}");
         }
     }
     left_out
@@ -302,11 +316,101 @@ where
 #[test]
 fn a_draw_from_a_steps_candidates_is_the_draw_over_every_token() {
     let mut left_out = 0;
-    for temperature in [0.01, TEMPERATURE, 2.0] {
+    for temperature in [0.01, TEMPERATURE, 0.8, 2.0] {
         left_out += a_drawn_step_draws_over_every_token::<24, 8>(temperature);
         left_out += a_drawn_step_draws_over_every_token::<53, 11>(temperature);
     }
     assert!(left_out > 0, "a cold table leaves tokens out");
+}
+
+/// Scores of candidates whose logits a generator of its own spreads up to
+/// four times `entries` below the greatest, or, for the case 0, all but
+/// one at least `entries` below it.
+fn spread(case: u64, entries: u64) -> ScoredValue<24, 8> {
+    let mut state = case.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut next = move || {
+        state =
+            state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        state >> 33
+    };
+    let count = 20 + 13 * case;
+    let greatest = 1_000 * case as i64 - 500;
+    let alone = next() % count;
+    let logits: Vec<Integer> = (0..count)
+        .map(|at| {
+            let below = match case {
+                0 if at == alone => 0,
+                0 => entries + next() % (2 * entries),
+                _ => next() % (4 * entries),
+            };
+            Integer::from(greatest - below as i64)
+        })
+        .collect();
+    let tokens = (0..count).map(|at| TokenId::new((7 * at + case) as u32)).collect();
+    let scores = logits
+        .iter()
+        .map(|logit| {
+            let logit = i64::try_from(logit).expect("a small logit");
+            Floating::<53, 11>::from_f64(logit as f64 / 256.0).convert()
+        })
+        .collect();
+    (tokens, (scores, logits))
+}
+
+/// `scored` with a candidate as far below its greatest logit as `entries`,
+/// or a little farther, before every candidate and after the last.
+fn padded(scored: &ScoredValue<24, 8>, entries: u64) -> ScoredValue<24, 8> {
+    let (tokens, (scores, logits)) = scored;
+    let greatest = logits.iter().max().cloned().expect("a candidate");
+    let mut padded: ScoredValue<24, 8> = (Vec::new(), (Vec::new(), Vec::new()));
+    for at in 0..=tokens.len() {
+        let logit = &greatest - Integer::from((entries + at as u64 % 3) as i64);
+        padded.0.push(TokenId::new(100_000 + at as u32));
+        padded.1.0.push(Floating::<53, 11>::from_f64(-1.0).convert());
+        padded.1.1.push(logit);
+        if at < tokens.len() {
+            padded.0.push(tokens[at]);
+            padded.1.0.push(scores[at]);
+            padded.1.1.push(logits[at].clone());
+        }
+    }
+    padded
+}
+
+#[test]
+fn a_draw_takes_no_randomness_from_a_candidate_it_gives_no_weight() {
+    // Over the candidates, over those within a reach of the table or of
+    // three times it, and over them with candidates the table gives no
+    // weight before and after every one: the same token, and the
+    // generator in the same state after, from many states and at many
+    // temperatures.
+    let mut store = lambda_term::TermStore::new();
+    let (mut left_out, mut alone) = (0, 0);
+    for temperature in [0.05, 0.25, TEMPERATURE, 0.8, 1.0, 2.0] {
+        let table = table(temperature);
+        let entries = table.entries().len() as u64;
+        let term = table.term(&mut store, DEFAULT_NODE_LIMIT).expect("a table within the limit");
+        let value = term.reference().expect("a table's meaning").clone();
+        for case in 0..10 {
+            let scored = spread(case, entries);
+            let padded = padded(&scored, entries);
+            for reach in [entries, 3 * entries] {
+                let kept = native::<Within<24, 8>>((&Natural::from(reach), &scored));
+                left_out += scored.0.len() - kept.0.len();
+                alone += usize::from(kept.0.len() == 1);
+                for state in (1..=40_u64).map(|state| Natural::from(state * 104_729 + case)) {
+                    let draw = |scores: &ScoredValue<24, 8>| {
+                        drawn_from(&value, scores, state.clone()).expect("a draw")
+                    };
+                    let over_all = draw(&scored);
+                    assert_eq!(draw(&kept), over_all, "{case} at {temperature} in {reach}");
+                    assert_eq!(draw(&padded), over_all, "{case} at {temperature}");
+                }
+            }
+        }
+    }
+    assert!(left_out > 0, "candidates past the reach are left out");
+    assert!(alone > 0, "one candidate is kept alone");
 }
 
 /// The drawn loop of the small model in a staged run, the loop, the steps

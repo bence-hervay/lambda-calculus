@@ -14,7 +14,7 @@
 //! | vector | [`Lookup`], [`Embed`] (of `Widen`), [`ClassifierStream`] (of `Multiply`, `ToIntegerSaturated`), [`Widening`], [`Candidates`], [`Best`], [`ApplyFormed`] |
 //! | block  | [`Attention`] (of `Normalise`, `Quantize`, [`TernaryApply`], [`RotateHalves`], [`Slice`], `Attend`, [`Append`], `Residual`), [`FeedForward`] (of `Normalise`, `Quantize`, [`TernaryApply`], `SquaredGated`, `Residual`) |
 //! | layer  | [`Layer`] (of the children of [`Attention`] and [`FeedForward`]) |
-//! | step   | [`Classify`] (of [`ClassifierStream`], [`ApplyFormed`], [`Widening`], [`Candidates`], [`Lookup`], [`Score`], [`Best`]), [`Scores`] (of the same but [`Best`]), [`Choose`] (of [`Best`]), [`Draw`] |
+//! | step   | [`Classify`] (of [`ClassifierStream`], [`ApplyFormed`], [`Widening`], [`Candidates`], [`Lookup`], [`Score`], [`Best`]), [`Scores`] (of the same but [`Best`]), [`Within`], [`Choose`] (of [`Best`]), [`Draw`] |
 //!
 //! [`RotateHalves`] is written for no model in particular, on the float
 //! family's operations alone, so that the day a second model turns its
@@ -44,6 +44,7 @@ mod layer;
 mod linear;
 mod rotate;
 mod second_pass;
+mod within;
 
 pub use self::apply::TernaryApply;
 pub use self::attention::{Attention, HeadLists, PartResult, PartValue};
@@ -61,3 +62,4 @@ pub use self::layer::Layer;
 pub use self::linear::{ACTIVATION_BITS, Linear};
 pub use self::rotate::RotateHalves;
 pub use self::second_pass::{Best, Score};
+pub use self::within::Within;

@@ -213,6 +213,30 @@ model_bitnet_scores = λformat.
       pair tokens (pair values (stream logits values))))
   (model_bitnet_classifier_stream format) (model_bitnet_score format)
 
+-- The candidates of three lists in step, tokens, scores and logits, whose
+-- logits are above floor, handed to k as three lists.
+_bitnet_above = λfloor. fix (λself tokens values logits k.
+  tokens (k nil nil nil) (λt ts. values (k nil nil nil) (λv vs. logits (k nil nil nil) (λz zs.
+    integer_less_or_equal z floor
+      (self ts vs zs k)
+      (self ts vs zs (λa b c. k (cons t a) (cons v b) (cons z c)))))))
+
+-- The greatest of the logits after best, each compared as it is reached,
+-- as the sampler finds it.
+_bitnet_greatest = fix (λself best logits. logits best (λz rest.
+    integer_less_or_equal z best (self best rest) (self z rest)))
+
+-- model_bitnet_within entries scores: the candidates of scores whose
+-- logits are fewer than entries below the greatest, with their scores and
+-- logits, in order; every candidate if entries is zero. A draw by a table
+-- of entries weights or fewer gives no weight to a logit at or below the
+-- greatest less entries.
+model_bitnet_within = λentries scores. binary_is_zero entries scores
+  (scores (λtokens rest. rest (λvalues logits.
+    _bitnet_above
+      (integer_subtract (logits integer_zero _bitnet_greatest) (integer_from_natural entries))
+      tokens values logits (λa b c. pair a (pair b c)))))
+
 -- model_bitnet_choose scores: the first candidate with the greatest score.
 model_bitnet_choose = λscores.
   scores (λtokens rest. rest (λvalues logits. model_bitnet_best tokens values))
@@ -242,7 +266,8 @@ _bitnet_layers = λlayer turns. fix (λself layers caches x k.
 
 -- The step: the token's row of the embedding, widened, through the layers
 -- at the position after those of the log, with the caches the log holds;
--- what the layers add, and the scores of the stream normalised once more.
+-- what the layers add, and the scores of the stream normalised once more,
+-- those of its candidates within the reach.
 -- In binary32 and in binary64, by the layer of each.
 _bitnet_step_with = λlayer format.
   (λlayer embed normalise scores. λmodel log token.
@@ -251,8 +276,8 @@ _bitnet_step_with = λlayer format.
         _bitnet_layers (layer constants) (index rotary (length log) nil (λrow. row)) layers
           (_model_llama_caches (map (λparts. heads (cons (pair nil nil)) nil) layers) log)
           (embed (model_llama_embed table (binary_to_church token)))
-          (λentry x. pair entry
-            (scores factor first_pass bounds table logits (normalise epsilon gains x))))))
+          (λentry x. pair entry (model_bitnet_within (reach (λbits entries. entries))
+            (scores factor first_pass bounds table logits (normalise epsilon gains x)))))))
   (layer format) (model_bitnet_embed format) (float_rms_norm format) (model_bitnet_scores format)
 model_bitnet_float32_step = _bitnet_step_with model_bitnet_float32_layer float32
 model_bitnet_float64_step = _bitnet_step_with model_bitnet_float64_layer float64

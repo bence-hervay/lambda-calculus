@@ -6,16 +6,16 @@
 //! position as a single component, `model_bitnet_float64_step model log
 //! token` (or `float32`), whose term composes the components' terms and
 //! whose cache is a term too: the log of the positions before, an entry a
-//! position, the key and the value of every key-value head of every
-//! layer, the earliest first. The step gives the entry of its own
-//! position and the [`Scores`] of the stream it leaves: the candidates of
-//! the classifier's first pass, their scores in floating point and their
-//! logits. A loop adds one entry a step to the log, a [`Kept`] list, and
-//! a journal of a staged run holds what a step adds and never the whole
-//! cache. Its native definition applies the components through its
-//! evaluator on the log it is passed, as `BitNetForward` does, so that a
-//! staged run can compute the step natively, reduce it as its term, or
-//! descend into it.
+//! position, the key and the value of every key-value head of every layer,
+//! the earliest first. The step gives the entry of its own position and the
+//! [`Scores`] of the stream it leaves: the candidates of the classifier's
+//! first pass, their scores in floating point and their logits, those
+//! [`Within`] the classifier's reach. A loop adds one entry a step to the
+//! log, a [`Kept`] list, and a journal of a staged run holds what a step
+//! adds and never the whole cache. Its native definition applies the
+//! components through its evaluator on the log it is passed, as
+//! `BitNetForward` does, so that a staged run can compute the step
+//! natively, reduce it as its term, or descend into it.
 //!
 //! With [`BitNetGeneration`] the model is a [`WindowedGeneration`] and a
 //! [`SampledGeneration`] of [`generate`], whose loops choose the first
@@ -34,7 +34,7 @@ mod tests;
 use std::rc::Rc;
 
 use super::components::{
-    Choose, Draw, DrawTable, Embed, Lookup, Scored, ScoredValue, Scores, attention_part,
+    Choose, Draw, DrawTable, Embed, Lookup, Scored, ScoredValue, Scores, Within, attention_part,
     drawn_from, feed_forward_part, named, newest,
 };
 use super::forward::HeadCache;
@@ -68,7 +68,7 @@ pub type EntryValue<const P: usize, const W: usize> = <BitNetEntry<P, W> as Term
 /// those `log` holds, the key and the value of every key-value head of
 /// every layer, and the [`Scores`] of the stream it leaves, as
 /// [`BitNetForward::step`](super::BitNetForward::step) computes them with
-/// the cache the log holds.
+/// the cache the log holds, those [`Within`] the classifier's reach.
 ///
 /// The native definition applies the components through its evaluator as
 /// `BitNetForward` does: the token's row of the embedding, a
@@ -77,8 +77,8 @@ pub type EntryValue<const P: usize, const W: usize> = <BitNetEntry<P, W> as Term
 /// values [`Kept`](crate::evaluation::Kept) under the name
 /// `BitNetForward` gives it (`layer 3 head 1 keys`), made of the log's
 /// entries and the position's; the stream normalised, a [`Normalise`];
-/// and its [`Scores`]. After a window rolls, the lists begin again under
-/// those names, which a journal follows.
+/// its [`Scores`]; and those [`Within`] the reach. After a window rolls,
+/// the lists begin again under those names, which a journal follows.
 ///
 /// # Panics
 ///
@@ -160,6 +160,8 @@ where
         &classifier.logit_factor,
         &normalised,
     ))?;
+    let entries = Natural::from(classifier.reach.entries);
+    let scores = evaluator.apply::<Within<P, W>>((&entries, &scores))?;
     Ok((entry, scores))
 }
 
