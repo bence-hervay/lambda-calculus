@@ -292,9 +292,6 @@ fn on_the_machine_every_page_of_a_run_is_a_value_shown_whole() {
 }
 
 #[test]
-#[ignore = "waits on lambda-reduce writing closed values where they are used, up to the size of \
-            a display: today a pixel used twice is bound at the root of the shared form and its \
-            cells show a variable"]
 fn on_the_machine_every_page_of_a_run_is_drawn_whole() {
     check_pages_between_pieces(false);
 }
