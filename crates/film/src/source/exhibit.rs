@@ -85,21 +85,21 @@ pub const EXHIBITS: &[Exhibit] = &[
         },
     },
     Exhibit {
-        name: "matrix-vector",
-        description: "a matrix times a vector",
-        build: |components, store| {
-            let apply = components.data.matrix.integer_apply::<2, 2>();
-            let apply = apply.apply_to([integers([1, 2]), integers([3, 4])], store);
-            apply.apply_to(integers([1, -1]), store).term().term()
-        },
-    },
-    Exhibit {
         name: "float-add",
         description: "1.5 + 2.25 in binary32",
         build: |components, store| {
             let add = components.float.arithmetic.add::<24, 8>().apply_to((), store);
             let add = add.apply_to(single(1.5), store);
             add.apply_to(single(2.25), store).term().term()
+        },
+    },
+    Exhibit {
+        name: "matrix-vector",
+        description: "a matrix times a vector",
+        build: |components, store| {
+            let apply = components.data.matrix.integer_apply::<2, 2>();
+            let apply = apply.apply_to([integers([1, 2]), integers([3, 4])], store);
+            apply.apply_to(integers([1, -1]), store).term().term()
         },
     },
     Exhibit {

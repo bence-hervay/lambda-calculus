@@ -172,6 +172,22 @@ impl LayerState {
         }
     }
 
+    /// The part of `rectangle` the layer's captions, `text_height` pixels
+    /// high, leave free.
+    fn free_of_captions(layer: &Layer, rectangle: ScreenRect, text_height: i64) -> ScreenRect {
+        let gap = (rectangle.height / 18.0).floor();
+        let band = gap * 1.5 + text_height as f64;
+        let at = |position| layer.captions.iter().any(|caption| caption.position == position);
+        let (top, bottom) = (at(CaptionPosition::Top), at(CaptionPosition::Bottom));
+        let top_band = if top { band } else { 0.0 };
+        let bottom_band = if bottom { band } else { 0.0 };
+        let height = rectangle.height - top_band - bottom_band;
+        if height < rectangle.height / 3.0 {
+            return rectangle;
+        }
+        ScreenRect { top: rectangle.top + top_band, height, ..rectangle }
+    }
+
     /// The picture of `state` with this layer's marks, drawn or kept, or
     /// none if it is too large to draw whole.
     fn picture(&self, slot: &mut Slot, state: u64, layouter: &mut Layouter) -> Option<usize> {
@@ -323,7 +339,9 @@ impl LayerState {
                 }
             }
         };
-        let target = fit(wanted, rectangle, key.fit, key.margin);
+        // The picture keeps clear of the captions.
+        let free = Self::free_of_captions(layer, rectangle, text.height(film.text_scale));
+        let target = fit(wanted, free, key.fit, key.margin).extended(free, rectangle);
         let view = match self.view {
             None => {
                 self.key = Some((key_index, target));

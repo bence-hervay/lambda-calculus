@@ -26,6 +26,20 @@ pub struct View {
 }
 
 impl View {
+    /// The view of `outer` that shows on its part `inner` what this view
+    /// shows on all of `inner`, at the same scales: a picture fitted to a
+    /// part of a layer, the rest of the layer showing what is around it.
+    #[must_use]
+    pub fn extended(self, inner: ScreenRect, outer: ScreenRect) -> Self {
+        let (across, down) = self.scales(inner);
+        Self {
+            left: self.left - (inner.left - outer.left) / across,
+            top: self.top - (inner.top - outer.top) / down,
+            width: outer.width / across,
+            height: outer.height / down,
+        }
+    }
+
     /// The pixels of the layer to a pixel of the picture, across and down.
     #[must_use]
     pub fn scales(self, screen: ScreenRect) -> (f64, f64) {
@@ -130,6 +144,19 @@ mod tests {
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-6 * (1.0 + a.abs().max(b.abs()))
+    }
+
+    #[test]
+    fn an_extended_view_keeps_its_scales_and_puts_the_picture_on_its_part() {
+        let outer = ScreenRect { left: 100.0, top: 50.0, width: 400.0, height: 300.0 };
+        let inner = ScreenRect { left: 100.0, top: 50.0, width: 400.0, height: 240.0 };
+        let view = View { left: 10.0, top: 20.0, width: 200.0, height: 120.0 };
+        let extended = view.extended(inner, outer);
+        assert_eq!(extended.scales(outer), view.scales(inner));
+        assert_eq!((extended.left, extended.top), (10.0, 20.0));
+        assert_eq!(extended.height, 150.0);
+        let lower = ScreenRect { top: 110.0, ..inner };
+        assert_eq!(view.extended(lower, outer).top, 20.0 - 60.0 / 2.0);
     }
 
     #[test]

@@ -52,8 +52,8 @@ layer showcase/multiply-add
     appear  at 1.05s fade 0.3s
     caption 1.05s..10s "10 + 3 x -2" bottom
 
-layer showcase/matrix-vector
-    source  exhibit matrix-vector
+layer showcase/float-add
+    source  exhibit float-add
     engine  machine
     steps   fill ease-in-out over 5s
     tint    130
@@ -61,10 +61,10 @@ layer showcase/matrix-vector
     camera  at 0s fit whole squeeze 80x margin 8%
     follow  0.1s
     appear  at 1.40s fade 0.3s
-    caption 1.40s..10s "matrix x vector" bottom
+    caption 1.40s..10s "1.5 + 2.25, binary32" bottom
 
-layer showcase/float-add
-    source  exhibit float-add
+layer showcase/matrix-vector
+    source  exhibit matrix-vector
     engine  machine
     steps   fill ease-in-out over 5s
     tint    160
@@ -72,7 +72,7 @@ layer showcase/float-add
     camera  at 0s fit whole squeeze 80x margin 8%
     follow  0.1s
     appear  at 1.75s fade 0.3s
-    caption 1.75s..10s "1.5 + 2.25, binary32" bottom
+    caption 1.75s..10s "matrix x vector" bottom
 
 layer showcase/rms-norm
     source  exhibit rms-norm
