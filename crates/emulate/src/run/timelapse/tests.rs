@@ -1,10 +1,11 @@
 use lambda_diagram::{Dimensions, Height, Width};
 use lambda_library::StandardLibrary;
+use lambda_library::evaluation::Passing;
 use lambda_term::{Node, NodeLimit, TermId, TermSet, TermStore};
 
 use super::*;
 use crate::run::journal::tests::{journal_of, rows_compared, weights};
-use crate::run::journal::{HeldTable, Sources, Unpacker};
+use crate::run::journal::{HeldTable, Role, Sources, Unpacker};
 
 fn options(frames: u64) -> TimelapseOptions {
     let frame = Dimensions::new(Width::new(64), Height::new(36));
@@ -191,4 +192,46 @@ fn a_frame_whose_term_is_past_the_limit_on_nodes_is_an_error_before_any_is_drawn
     let total = run_beta_steps(&journal);
     let failed = timelapse(&mut unpacker, sources, total, small, |_, _, _| panic!("none drawn"));
     assert!(matches!(failed, Err(TimelapseError::Unpack(_))), "{failed:?}");
+}
+
+#[test]
+fn a_frame_holds_the_constants_and_arguments_of_the_applications_still_to_read_them() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let journal = journal_of(&mut library, &weights, rows_compared, &[3]);
+    let held = HeldTable::llama(&weights);
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let mut store = TermStore::new();
+    let mut layouter = Layouter::new(Style::Standard);
+    // Every row the products read, each once, all in the term at its start.
+    let constants = unpacker.constants(sources, &mut store).expect("built");
+    let mut terms = TermSet::new();
+    assert!(constants.iter().all(|part| terms.insert(part.term)));
+    assert!(constants.iter().all(|part| matches!(part.role, Role::Row(..))));
+    let frame =
+        unpacker.run_term_at(sources, 0, &mut store, NodeLimit::UNLIMITED).expect("reaches");
+    let terms: Vec<TermId> = constants.iter().map(|part| part.term).collect();
+    assert!(layouter.locate(&store, frame.term, &terms).iter().all(Option::is_some));
+    // An application's arguments are in the term as it starts, but for a
+    // value an earlier application prepared: the row a product reads and
+    // the vector it reads with, the vector made by the first row alone.
+    let mut prepared = 0;
+    for interval in journal.intervals().into_iter().step_by(16) {
+        let tracked = unpacker.tracked_at(sources, interval.start, &mut store).expect("tracks");
+        assert_eq!(tracked.interval, Some(interval));
+        let frame = unpacker
+            .run_term_at(sources, interval.start, &mut store, NodeLimit::UNLIMITED)
+            .expect("reaches");
+        let terms: Vec<TermId> = tracked.arguments.iter().map(|part| part.term).collect();
+        let found = layouter.locate(&store, frame.term, &terms);
+        let passings = journal.entry(interval.entry).passings.expect("noted");
+        for (index, (part, found)) in tracked.arguments.iter().zip(&found).enumerate() {
+            let root = passings.get(index) == Some(Passing::Root);
+            let made_before = matches!(part.role, Role::Prepared(_)) && root;
+            assert!(found.is_some() || made_before, "{part:?} at {}", interval.start);
+            prepared += usize::from(made_before);
+        }
+    }
+    assert!(prepared > 0);
 }

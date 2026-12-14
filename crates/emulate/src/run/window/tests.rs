@@ -24,7 +24,7 @@ use crate::bitnet::library::{HoldOptions, model_weights};
 use crate::bitnet::tests::{small_model_file, with_model};
 use crate::integer::{IntegerModel, QuantiseOptions};
 use crate::model::TokenId;
-use crate::run::journal::{Sources, Tracked, Unpacker};
+use crate::run::journal::{Sources, Unpacker};
 use crate::run::timelapse::run_beta_steps;
 use crate::testing::random_model;
 
@@ -273,7 +273,7 @@ fn a_shown_run_is_tracked_by_the_application_it_reduces_and_the_page_it_shows() 
     // Nothing is shown while the prompt's append is reduced; after each
     // append its page, in the term of the run, until the next.
     let tracked = unpacker.tracked_at(sources, 0, &mut store).expect("tracks");
-    assert_eq!(tracked, Tracked { interval: Some(intervals[0]), page: None });
+    assert_eq!((tracked.interval, tracked.page), (Some(intervals[0]), None));
     let shown = journal.shown();
     for &append in shown {
         let after = intervals.iter().find(|interval| interval.entry > append).copied();
