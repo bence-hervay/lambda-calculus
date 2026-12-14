@@ -23,7 +23,14 @@ use crate::machine::heap::ThunkId;
 /// Code is written as the term it was compiled from in any case, closed
 /// parts and all: this chooses only for the values of thunks, which the
 /// machine shares between the places that use them.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+///
+/// The default keeps the values a large term uses everywhere bound. A
+/// display is one: the page of a terminal starts as its blank display,
+/// which it keeps for scrolling, so every row the page has not touched is
+/// shared with the blank, and with the default the page stays bound at the
+/// root, its rows variables. A display is drawn whole with a limit about
+/// its own size, the nodes of its tree.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct CopiedValues(u64);
 
 impl CopiedValues {
@@ -48,7 +55,7 @@ impl CopiedValues {
 }
 
 /// How a shared form is written.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct SharedFormOptions {
     /// The closed values written in every place they are used.
     pub copied_values: CopiedValues,

@@ -4,6 +4,7 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::str::FromStr;
 
+use lambda_reduce::CopiedValues;
 use lambda_term::{NodeLimit, TermId, TermStore};
 
 use super::{Schedule, Selection};
@@ -80,8 +81,9 @@ pub enum Form {
     /// The machine's shared form, built with at most this many nodes: the
     /// state as a term that writes every thunk once, bound to a variable,
     /// so that it beta-reduces to the term the state stands for and can be
-    /// exponentially smaller than it.
-    SharedForm(NodeLimit),
+    /// exponentially smaller than it. The closed values it writes in every
+    /// place that uses them rather than binding them are the second.
+    SharedForm(NodeLimit, CopiedValues),
 }
 
 impl Form {
@@ -93,8 +95,8 @@ impl Form {
     /// is not the machine.
     pub fn check(self, selection: Selection) -> Result<(), Error> {
         match (self, selection) {
-            (Self::Term, _) | (Self::SharedForm(_), Selection::Machine(_)) => Ok(()),
-            (Self::SharedForm(_), Selection::Stepper(_) | Selection::Specification) => {
+            (Self::Term, _) | (Self::SharedForm(..), Selection::Machine(_)) => Ok(()),
+            (Self::SharedForm(..), Selection::Stepper(_) | Selection::Specification) => {
                 Err(Error::usage(format!(
                     "the shared form is a form of the machine's state, and the engine is the \
                      {}, whose states are terms; add `--engine machine`",

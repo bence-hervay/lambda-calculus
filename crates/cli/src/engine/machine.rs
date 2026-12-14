@@ -1,6 +1,6 @@
 //! The machine, run in slices and decoded in between.
 
-use lambda_reduce::{Machine, MachineOptions, Outcome, ReadBackLimit};
+use lambda_reduce::{Machine, MachineOptions, Outcome, ReadBackLimit, SharedFormOptions};
 use lambda_term::{TermId, TermStore};
 
 use super::{Form, Fuel, Metrics, Observation, Plan, Run, remaining_after};
@@ -55,9 +55,11 @@ pub(super) fn run(
                     let term = machine.reduct(store)?.term;
                     observer.observe(store, &Observation { beta_steps, term, redex: None })?;
                 }
-                Form::SharedForm(limit) => {
+                Form::SharedForm(limit, copied_values) => {
                     let mut look = TermStore::new();
-                    let term = machine.shared_form_into(store, &mut look, limit)?.term();
+                    let options = SharedFormOptions { copied_values };
+                    let form = machine.shared_form_into_with(store, &mut look, limit, options)?;
+                    let term = form.term();
                     observer.observe(&look, &Observation { beta_steps, term, redex: None })?;
                 }
             }
@@ -88,8 +90,12 @@ fn finished(
         (Outcome::OutOfFuel(()) | Outcome::OutOfReadBack(()), Form::Term) => {
             machine.reduct(store)?.term
         }
-        (Outcome::OutOfFuel(()) | Outcome::OutOfReadBack(()), Form::SharedForm(limit)) => {
-            machine.shared_form(store, limit)?.term()
+        (
+            Outcome::OutOfFuel(()) | Outcome::OutOfReadBack(()),
+            Form::SharedForm(limit, copied_values),
+        ) => {
+            let options = SharedFormOptions { copied_values };
+            machine.shared_form_with(store, limit, options)?.term()
         }
     };
     Ok(Run { term, ending: outcome.into(), metrics: Metrics::Machine(*machine.metrics()) })

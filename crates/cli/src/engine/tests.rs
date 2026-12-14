@@ -1,6 +1,7 @@
 //! The engines behind one interface: every one of them is run on the
 //! same terms and must tell the same story.
 
+use lambda_reduce::CopiedValues;
 use lambda_syntax::named;
 use lambda_term::{NodeLimit, TermId, TermStore};
 
@@ -447,7 +448,11 @@ fn watched_shared(
     };
     let every = Interval::new(every).unwrap();
     let schedule = Schedule::Every(every);
-    let watch = Watch { schedule, form: Form::SharedForm(nodes), observer: &mut observer };
+    let watch = Watch {
+        schedule,
+        form: Form::SharedForm(nodes, CopiedValues::DEFAULT),
+        observer: &mut observer,
+    };
     let run = task(MACHINE, steps).reduce(&mut store, term, Some(watch));
     (store, looks, run, seen)
 }
@@ -494,7 +499,7 @@ fn a_shared_form_is_smaller_than_the_term_it_stands_for() {
         assert_eq!(seen.last(), Some(&run.term));
         run.term
     };
-    let shared = last(Form::SharedForm(NodeLimit::UNLIMITED));
+    let shared = last(Form::SharedForm(NodeLimit::UNLIMITED, CopiedValues::DEFAULT));
     let read_back = last(Form::Term);
     let tree = |term| lambda_term::analysis::measure(&store, term).tree_nodes;
     assert_eq!(tree(read_back), 47, "four copies of eleven nodes, applied");
@@ -520,7 +525,7 @@ fn a_shared_form_over_its_limit_ends_the_run_with_the_machines_error() {
 #[test]
 fn only_the_machine_has_a_shared_form() {
     for selection in Selection::all(ReadBackLimit::DEFAULT) {
-        let form = Form::SharedForm(NodeLimit::UNLIMITED);
+        let form = Form::SharedForm(NodeLimit::UNLIMITED, CopiedValues::DEFAULT);
         assert_eq!(
             form.check(selection).is_ok(),
             selection.engine() == Engine::Machine,
@@ -692,7 +697,7 @@ fn looks_spread_over_the_shared_form_are_counted_in_that_form() {
         seen.push(observation.term);
         Ok(())
     };
-    let form = Form::SharedForm(NodeLimit::UNLIMITED);
+    let form = Form::SharedForm(NodeLimit::UNLIMITED, CopiedValues::DEFAULT);
     let watch = Watch { schedule: evenly(3, None), form, observer: &mut observer };
     let run = task(MACHINE, 10_000).reduce(&mut store, term, Some(watch)).unwrap();
     assert_eq!(seen.len(), 3);
@@ -703,7 +708,7 @@ fn looks_spread_over_the_shared_form_are_counted_in_that_form() {
         looks += 1;
         Ok(())
     };
-    let form = Form::SharedForm(NodeLimit::nodes(0));
+    let form = Form::SharedForm(NodeLimit::nodes(0), CopiedValues::DEFAULT);
     let watch = Watch { schedule: evenly(3, None), form, observer: &mut observer };
     assert!(task(MACHINE, 3).reduce(&mut store, term, Some(watch)).is_err());
     assert_eq!(looks, 0);
@@ -744,7 +749,7 @@ fn watching_the_shared_form_holds_one_look_in_the_store_not_every_look() {
         Ok(())
     };
     let schedule = Schedule::Every(Interval::new(1).unwrap());
-    let form = Form::SharedForm(NodeLimit::UNLIMITED);
+    let form = Form::SharedForm(NodeLimit::UNLIMITED, CopiedValues::DEFAULT);
     let watch = Watch { schedule, form, observer: &mut observer };
     task(MACHINE, 100_000).reduce(&mut store, term, Some(watch)).unwrap();
     assert!(looks > 50, "{looks}");

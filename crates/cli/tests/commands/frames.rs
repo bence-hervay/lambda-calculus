@@ -647,6 +647,35 @@ fn the_machine_draws_its_shared_form_on_request() {
     assert_eq!(run.status, ExitStatus::Refused, "{}", run.error);
 }
 
+/// A closed value computed once and used in four places is written in
+/// each by default, and bound once, drawn as variables, with a copy limit
+/// below its size; without a limit it is written in each as by default.
+#[test]
+fn the_shared_form_writes_closed_values_up_to_the_copy_limit() {
+    let scratch = Scratch::new("frames-copied");
+    let term = "(λx. x x x x) ((λa b. b (λc. c a)) (λd. d))";
+    let frames = |name: &str, limit: Option<&str>| {
+        let directory = scratch.path(name);
+        let mut arguments = vec!["frames", "-d", &directory, "--format", "ascii", "-e", "machine"];
+        arguments.extend(["--shared-form", "--every", "1"]);
+        if let Some(limit) = limit {
+            arguments.extend(["--copy-limit", limit]);
+        }
+        arguments.push(term);
+        output(&arguments);
+        let files = scratch.files(name);
+        files.iter().map(|file| scratch.read(&format!("{name}/{file}"))).collect::<Vec<_>>()
+    };
+    let copied = frames("default", None);
+    let bound = frames("bound", Some("0"));
+    let unlimited = frames("unlimited", Some("unlimited"));
+    assert_eq!(copied.len(), bound.len());
+    assert_ne!(copied, bound);
+    assert_eq!(copied, unlimited);
+    // The last frame is the normal form, which has nothing left to bind.
+    assert_eq!(copied.last(), bound.last());
+}
+
 #[test]
 fn the_options_of_a_frame_are_refused_where_they_mean_nothing() {
     let scratch = Scratch::new("frames-refused");
@@ -667,6 +696,7 @@ fn the_options_of_a_frame_are_refused_where_they_mean_nothing() {
     assert!(with(&["--frames", "3", "--every", "2", TWO_TWO]).contains("cannot be used with"));
     assert!(with(&["--total", "6", TWO_TWO]).contains("--frames <COUNT>"));
     assert!(with(&["--node-limit", "6", TWO_TWO]).contains("--shared-form"));
+    assert!(with(&["--copy-limit", "6", TWO_TWO]).contains("--shared-form"));
     assert!(with(&["--frame", "0x8", TWO_TWO]).contains("is not the size of a frame"));
     assert!(with(&["--frames", "1", TWO_TWO]).contains("is not a number of frames"));
     assert!(!std::path::Path::new(&directory).exists());

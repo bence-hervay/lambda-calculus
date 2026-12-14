@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use lambda_diagram::{Anchor, CanvasSize, Style};
+use lambda_reduce::CopiedValues;
 use lambda_term::{NodeLimit, TermId, TermStore};
 
 use crate::engine::{
@@ -155,6 +156,19 @@ pub struct Arguments {
     )]
     pub node_limit: Option<Limit>,
 
+    /// The largest closed value, in nodes, written wherever it is used, or `unlimited`.
+    #[arg(
+        long,
+        value_name = "NODES",
+        requires = "shared_form",
+        help = with_default(
+            "The largest closed value, in nodes, written wherever it is used, or `unlimited`",
+            Limit::of(CopiedValues::DEFAULT.nodes())
+        ),
+        help_heading = "Reduction"
+    )]
+    pub copy_limit: Option<Limit>,
+
     /// How the frames are drawn.
     #[command(flatten)]
     pub picture: PictureArguments,
@@ -201,6 +215,8 @@ impl Arguments {
             true => Form::SharedForm(
                 self.node_limit
                     .map_or(SHARED_FORM_NODE_LIMIT, |nodes| NodeLimit::nodes(nodes.get())),
+                self.copy_limit
+                    .map_or(CopiedValues::DEFAULT, |nodes| CopiedValues::up_to(nodes.get())),
             ),
             false => Form::Term,
         }
