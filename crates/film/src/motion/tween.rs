@@ -366,6 +366,18 @@ impl Tween {
                 next.map_or(becomes(position), |next| colours.departure(next.departures()[index]))
             })
         };
+        // The colour of the substitution a position has a part in, if the
+        // step's colours name one.
+        let substituted = |departure: Departure| match departure {
+            Departure::Redex | Departure::Occurrence { .. } => colours.redex,
+            Departure::Argument => colours.argument,
+            Departure::Context | Departure::Body => None,
+        };
+        // What a position after the step settles into in the hold after
+        // it: the colour of its part in the next step, or `otherwise`.
+        let settled = |after: Position, otherwise: Rgb| {
+            next.and_then(|next| substituted(next.departures()[after.index()])).unwrap_or(otherwise)
+        };
         let (from, to) = (node_segments(before), node_segments(after));
         let carried = colours.carried.is_some();
         let emphasised = |colour: Rgb| colours.emphasised.contains(&colour);
@@ -384,14 +396,34 @@ impl Tween {
                     // an occurrence turns to the colour of the line of its
                     // copy it ends as part of.
                     let was = arrived[pair.before.index()];
-                    let becomes = match (pair.pairing, pair.after) {
+                    let kept = |after: Position| arrived[origins[after.index()].position.index()];
+                    let landed = match (pair.pairing, pair.after) {
                         (
                             Pairing::Same | Pairing::Copied { .. } | Pairing::Occurrence,
                             Some(after),
-                        ) => arrived[origins[after.index()].position.index()],
+                        ) => kept(after),
                         _ => was,
                     };
-                    let emphasis = (emphasised(was), emphasised(becomes));
+                    let emphasis = (emphasised(was), emphasised(landed));
+                    // While the step lasts, the substitution's own colours,
+                    // if it has them, are over the carried ones: the
+                    // argument, the places it goes to, and the copies as
+                    // they land, which settle back into the carried colours
+                    // or into the next step's.
+                    let lit = substituted(departures[pair.before.index()]).unwrap_or(was);
+                    let (becomes, next) = match (pair.pairing, pair.after) {
+                        (Pairing::Copied { .. } | Pairing::Occurrence, Some(after))
+                            if colours.argument.is_some() =>
+                        {
+                            let arrival = origins[after.index()].arrival;
+                            (colours.arrival(arrival), settled(after, kept(after)))
+                        }
+                        (
+                            Pairing::Same | Pairing::Copied { .. } | Pairing::Occurrence,
+                            Some(after),
+                        ) => (landed, settled(after, landed)),
+                        _ => (lit, lit),
+                    };
                     return Moving {
                         from: pair.from,
                         to: pair.to,
@@ -400,9 +432,9 @@ impl Tween {
                         order: order(&pair, emphasis.0 || emphasis.1),
                         emphasis,
                         was,
-                        lit: was,
+                        lit,
                         becomes,
-                        next: becomes,
+                        next,
                     };
                 }
                 let (becomes, next) = match (pair.pairing, pair.after) {

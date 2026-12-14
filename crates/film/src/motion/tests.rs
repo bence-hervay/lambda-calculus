@@ -900,8 +900,14 @@ fn the_lines_of_an_emphasised_colour_are_drawn_last_wherever_they_are_carried() 
     let mut initial = vec![Rgb::grey(0.6); before.places().len()];
     let at = provenance.argument().index();
     initial[at..before.place(provenance.argument()).end.index()].fill(argument);
-    let colours =
-        StepColours { carried: Some(initial.clone()), emphasised: vec![argument], ..colours() };
+    // No colours of the substitution's own over the carried ones.
+    let colours = StepColours {
+        carried: Some(initial.clone()),
+        emphasised: vec![argument],
+        redex: None,
+        argument: None,
+        ..colours()
+    };
     let tween = Tween::new((before, after), (provenance, None), &initial, &colours);
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     for within in [0.0, 0.3, timing.end] {
@@ -1093,4 +1099,45 @@ fn lines_that_fade_together_are_one_shape_where_one_lies_on_another() {
     let (light, cover) = accumulator.pixel(4, 5);
     let expected = 0.25 * stub.red + 0.75 * 0.5 * link.red;
     assert!((light[0] - expected).abs() < 1e-6 && (cover - 0.625).abs() < 1e-6);
+}
+
+#[test]
+fn a_step_lights_its_substitution_over_carried_colours_and_settles_back_into_them() {
+    let mut store = TermStore::new();
+    let steps = steps(&mut store, "λz. (λx. x (z x)) (λy. y)");
+    let (before, after, provenance) = &steps[0];
+    let (part, rest) = (Rgb::of_hue(Hue::new(200.0).unwrap()), Rgb::grey(0.6));
+    // The argument, `λy. y`, carried in the colour of its part.
+    let mut initial = vec![rest; before.places().len()];
+    let at = provenance.argument().index();
+    initial[at..before.place(provenance.argument()).end.index()].fill(part);
+    let colours =
+        StepColours { carried: Some(initial.clone()), copies: CopyTint::Mix, ..colours() };
+    let (variable, argument) = (colours.redex.unwrap(), colours.argument.unwrap());
+    let landing = colours.arrival(Arrival::Copy { copy: 0 });
+    let tween = Tween::new((before, after), (provenance, None), &initial, &colours);
+    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    assert!(timing.leads());
+    let worn = |within: f64| {
+        let mut inks = Vec::new();
+        tween.inks(within, &timing, &mut inks);
+        inks.iter().map(|ink| ink.colour).collect::<Vec<Rgb>>()
+    };
+    let count =
+        |colours: &[Rgb], colour: Rgb| colours.iter().filter(|&&worn| worn == colour).count();
+    // Lit from the start: the argument blue, its places red, the rest in
+    // the colours it carries.
+    let start = worn(0.0);
+    assert!(count(&start, argument) > 0 && count(&start, variable) > 0);
+    assert_eq!(count(&start, part), 0);
+    assert!(start.iter().all(|colour| [argument, variable, rest].contains(colour)));
+    // Landed, the two copies of `λy. y` and the places they fill are
+    // purple, and nothing is lit.
+    let landed = worn(timing.end);
+    assert!(count(&landed, landing) >= 4, "{landed:?}");
+    assert_eq!(count(&landed, argument) + count(&landed, variable), 0);
+    // Held, they settle back into the colour of the part they carry.
+    let settled = worn(1.0);
+    assert!(count(&settled, part) >= 4);
+    assert!(settled.iter().all(|colour| [part, rest].contains(colour)), "{settled:?}");
 }
