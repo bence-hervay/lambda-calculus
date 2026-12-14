@@ -8,7 +8,7 @@ use lambda_term::{Node, TermStore};
 use super::read::{row_slots, texture_bands};
 use super::*;
 use crate::StandardLibrary;
-use crate::components::display::pixel::{Gradient, PixelSize};
+use crate::components::display::pixel::{Binary, Gradient, PixelSize};
 use crate::testing::FUEL;
 
 fn size(k: u32) -> PixelSize {
@@ -424,6 +424,109 @@ fn in_applicative_order_the_display_is_whole_between_writes() {
     assert_eq!(seen, wholes.len(), "the display was whole before the first {seen} writes only");
 }
 
+/// Whether the picture lights the pixel at `column` and `row`.
+fn lit_at(picture: &Bitmap, column: u32, row: u32) -> bool {
+    picture
+        .get(PictureColumn::new(column), PictureRow::new(row))
+        .is_some_and(lambda_diagram::Pixel::is_lit)
+}
+
+/// The first row of every cell of a display's picture: four rows above the
+/// pixels' own binders, the lowest of the lines that run across a pixel.
+fn cell_top(picture: &Bitmap, size: PixelSize) -> u32 {
+    let first = 8;
+    let across = |row: u32| (first..first + size.side()).all(|column| lit_at(picture, column, row));
+    let mut binder = (0..picture.dimensions().height.get()).find(|&row| across(row)).unwrap();
+    while across(binder + 2) {
+        binder += 2;
+    }
+    binder - 4
+}
+
+/// The lit pixels of every box of `side` in the cell of the pixel at
+/// `position`, the square of `4P` pixels a side from its selector.
+fn box_counts(
+    picture: &Bitmap,
+    size: PixelSize,
+    shape: Shape,
+    position: Position,
+    side: u32,
+) -> Vec<u32> {
+    let cell = 4 * size.pitch().0;
+    let top = cell_top(picture, size);
+    let left = 4
+        * (u64::from(position.row) * row_slots(size, shape)
+            + 1
+            + u64::from(position.column) * u64::from(size.pitch().0));
+    let left = u32::try_from(left).unwrap();
+    let mut counts = Vec::new();
+    for box_row in 0..cell / side {
+        for box_column in 0..cell / side {
+            let count = (0..side)
+                .flat_map(|dy| (0..side).map(move |dx| (dx, dy)))
+                .filter(|&(dx, dy)| {
+                    lit_at(picture, left + box_column * side + dx, top + box_row * side + dy)
+                })
+                .count();
+            counts.push(u32::try_from(count).unwrap());
+        }
+    }
+    counts
+}
+
+#[test]
+fn binary_pixels_keep_their_contrast_in_boxes_of_every_size() {
+    let mut table = String::new();
+    for k in [4, 8, 16] {
+        let binary = Binary::new(size(k));
+        let shape = Shape { columns: 2, rows: 2 };
+        let (on, off) = (binary.on(), binary.off());
+        let canvas = Canvas::new(shape, vec![on, off, off, on]).unwrap();
+        let mut store = TermStore::new();
+        let term = Display::encode(&canvas, &mut store).term();
+        let picture = draw(&store, term).unwrap();
+        let cell = 4 * binary.size().pitch().0;
+        let mut boxes = String::new();
+        for side in [cell / 4, cell / 2, cell] {
+            let area = f64::from(side * side);
+            let counts = |cells: [(u32, u32); 2]| {
+                cells
+                    .into_iter()
+                    .flat_map(|(column, row)| {
+                        box_counts(&picture, binary.size(), shape, Position { column, row }, side)
+                    })
+                    .map(|count| f64::from(count) / area)
+                    .collect::<Vec<f64>>()
+            };
+            let black = counts([(1, 0), (0, 1)]);
+            let white = counts([(0, 0), (1, 1)]);
+            let darkest_white = white.iter().copied().fold(f64::MAX, f64::min);
+            let lightest_black = black.iter().copied().fold(f64::MIN, f64::max);
+            // A box as large as a cell, or half of one from size 8, tells
+            // the two apart wherever it is.
+            if side == cell || (side == cell / 2 && k >= 8) {
+                assert!(lightest_black < darkest_white, "k = {k}, boxes of {side}");
+            }
+            if side == cell {
+                let mean = |values: &[f64]| values.iter().sum::<f64>() / values.len() as f64;
+                table.push_str(&format!(
+                    "k = {k:2}: black {:.4}, white {:.4}, {:4.1} times;",
+                    mean(&black),
+                    mean(&white),
+                    mean(&white) / mean(&black)
+                ));
+            }
+            boxes.push_str(&format!(" {side}: {lightest_black:.3} | {darkest_white:.3};"));
+        }
+        table.push_str(&format!(" lightest black box | darkest white box:{boxes}\n"));
+    }
+    let pinned = "\
+k =  4: black 0.1150, white 0.5133,  4.5 times; lightest black box | darkest white box: 24: 0.326 | 0.253; 48: 0.168 | 0.432; 96: 0.120 | 0.508;\n\
+k =  8: black 0.0392, white 0.5805, 14.8 times; lightest black box | darkest white box: 80: 0.123 | 0.472; 160: 0.060 | 0.544; 320: 0.041 | 0.579;\n\
+k = 16: black 0.0118, white 0.6110, 51.8 times; lightest black box | darkest white box: 288: 0.038 | 0.575; 576: 0.018 | 0.599; 1152: 0.012 | 0.611;\n";
+    assert_eq!(table, pinned, "\n{table}");
+}
+
 /// The table of the default gradient averaged in boxes: for every box side
 /// that divides a cell, the mean of each level and, in parentheses, how far
 /// its lightest box is from its darkest.
@@ -448,14 +551,7 @@ fn box_means(
             .get(PictureColumn::new(column), PictureRow::new(row))
             .is_some_and(lambda_diagram::Pixel::is_lit)
     };
-    // The pixel's own binder: the lowest of the lines that run across it.
-    let first = 8;
-    let across = |row: u32| (first..first + size.side()).all(|column| lit(column, row));
-    let mut binder = (0..picture.dimensions().height.get()).find(|&row| across(row)).unwrap();
-    while across(binder + 2) {
-        binder += 2;
-    }
-    let top = binder - 4;
+    let top = cell_top(picture, size);
     // A point of the picture of the levels side by side, a level a square.
     let at = |x: u32, y: u32| {
         let (row, down) = (y / cell, y % cell);
