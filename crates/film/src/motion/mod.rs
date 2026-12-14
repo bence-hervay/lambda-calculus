@@ -16,15 +16,15 @@
 //! foot where `B` takes it, and only its top comes down onto the copy's
 //! foot, so that the two end as one line, the occurrence a unit at least.
 //! The line of `λx` and the link of the application shrink to their left
-//! ends and fade, and with the link the upright below it that the
-//! function hangs from, the two an L; an argument that no copy is made of
-//! fades where it is ([`pairs`]). Colours turn with the same progress as
-//! places, and may tell the binder, the L, the occurrences and the
-//! argument apart ([`StepColours`]). A step is drawn in three layers: the
-//! rest of the term, then what the step works on where it stands, then
-//! the copies; and near, every pixel shows exactly what is on top in each
-//! part of it ([`paint`]). At rest, where a line down meets one across,
-//! the pixel is the line across's.
+//! ends and fade; an argument that no copy is made of fades where it is
+//! ([`pairs`]). Colours turn with the same progress as places, and may
+//! tell the binder, the link, the occurrences and the argument apart
+//! ([`StepColours`]). A step is drawn in three layers: the rest of the
+//! term, then what the step works on where it stands, then the copies; and
+//! near, every pixel shows exactly what is on top in each part of it
+//! ([`paint`]). The order is the step's from when its parts light up, in
+//! the hold after the step before, to its end, so that no line goes over
+//! or under another as colours change.
 //!
 //! What makes it a motion and not a mix is the [`Provenance`] of the step:
 //! for every position of the term after it, the position before it that

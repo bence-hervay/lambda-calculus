@@ -2,7 +2,7 @@
 -- truth value to text on a display, each reduced to its normal form in
 -- its own cell, appearing one after another.
 film 1920x1080 60fps
-    background #0a0a1e
+    background #000000
     font       unscii-8 scale 2
     counter    bottom-right
 

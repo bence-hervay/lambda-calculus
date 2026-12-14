@@ -248,9 +248,7 @@ pub enum Pairing {
     Occurrence,
     /// The redex's abstraction line or application link, which shrinks
     /// along itself to its left end, where the contractum stands and the
-    /// function hangs, and fades; or the line below the link that the
-    /// function hangs from, which with the link is an L, and goes with it,
-    /// shrinking up to its top.
+    /// function hangs, and fades.
     Shrinks,
     /// A node of an argument no copy is made of, which fades where it is.
     FadesOut,
@@ -308,25 +306,6 @@ fn root_foot(tree: &Tree, segments: &[Segment], root: Position) -> (Position, f6
     (Position(leftmost as u32), foot.min(bottom - 1.0).max(top))
 }
 
-/// The leftmost variable of the redex at `redex` of `tree`, whose node
-/// segments are `segments`, and the top of the upright of the L its link
-/// makes: the bottom of the link, from which the variable's line goes on
-/// down. None if the line ends at the link.
-pub(super) fn redex_upright(
-    tree: &Tree,
-    segments: &[Segment],
-    redex: Position,
-) -> Option<(Position, f64)> {
-    let leftmost = leftmost_variable(tree, redex);
-    let (Segment::Across { row, .. }, Segment::Down { bottom, .. }) =
-        (segments[redex.index()], segments[leftmost.index()])
-    else {
-        return None;
-    };
-    let top = row + 0.5;
-    (bottom > top).then_some((leftmost, top))
-}
-
 /// The first variable at or below `root` of `tree`, in preorder: the one
 /// whose line is the subterm's leftmost.
 pub(super) fn leftmost_variable(tree: &Tree, root: Position) -> Position {
@@ -358,10 +337,7 @@ fn cut_at(segment: Segment, at: f64) -> (Segment, Segment) {
 /// exactly one pair, but for those of an argument that is copied, each of
 /// which starts one pair a copy; the leftmost line of such an argument
 /// starts them from its top down to the redex's link, whose row is the
-/// link's. The redex's own leftmost line starts its pair above the
-/// upright of the L its application draws, and one more pair from there
-/// down, which [`Shrinks`](Pairing::Shrinks) with the link. Every pair
-/// keeps its segment's direction.
+/// link's. Every pair keeps its segment's direction.
 ///
 /// # Panics
 ///
@@ -399,22 +375,9 @@ pub fn pairs(
         _ => f64::INFINITY,
     };
     let (root, _) = cut_at(from[leftmost.index()], link);
-    // The redex's leftmost line above the upright of its L, and the
-    // upright, from the function's foot down.
-    let upright = redex_upright(before, from, provenance.redex());
-    let (hangs, upright) = match upright {
-        Some((line, top)) => {
-            let (above, below) = cut_at(from[line.index()], top);
-            (Some((line, above)), Some(below).filter(|below| below.length() > 0.0))
-        }
-        None => (None, None),
-    };
-    let from_of = |position: Position| match hangs {
-        _ if position == leftmost => root,
-        Some((line, above)) if position == line => above,
-        _ => from[position.index()],
-    };
-    let mut pairs = Vec::with_capacity(to.len() + 3 + provenance.copies() as usize);
+    let from_of =
+        |position: Position| if position == leftmost { root } else { from[position.index()] };
+    let mut pairs = Vec::with_capacity(to.len() + 2 + provenance.copies() as usize);
     for (index, origin) in provenance.origins().iter().enumerate() {
         let position = Position(index as u32);
         let (pairing, target) = match origin.arrival {
@@ -430,15 +393,6 @@ pub fn pairs(
             pairing,
             before: origin.position,
             after: Some(position),
-        });
-    }
-    if let Some(upright) = upright {
-        pairs.push(Pair {
-            from: upright,
-            to: upright.shrunk_to_start(),
-            pairing: Pairing::Shrinks,
-            before: provenance.redex(),
-            after: None,
         });
     }
     for (index, departure) in provenance.departures().iter().enumerate() {

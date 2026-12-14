@@ -3,9 +3,7 @@
 use lambda_term::TermId;
 
 use super::provenance::{Arrival, Departure, Provenance};
-use super::segments::{
-    Pair, Pairing, Segment, leftmost_variable, node_segments, pairs, redex_upright,
-};
+use super::segments::{Pair, Pairing, Segment, leftmost_variable, node_segments, pairs};
 use super::tree::{Position, Tree};
 use crate::colour::Rgb;
 use crate::picture::PictureBox;
@@ -270,10 +268,11 @@ struct Moving {
     to: Segment,
     pairing: Pairing,
     part: Part,
-    /// Where it is drawn among the lines: what is emphasised over
-    /// everything, then by [`Layer`], and within each what goes furthest
-    /// last.
-    order: (bool, Layer, (f64, f64)),
+    /// Where it is drawn among the lines in the step.
+    order: Order,
+    /// The position it is, or is drawn as part of, after the step, if it
+    /// is still there.
+    after: Option<Position>,
     /// Whether it is emphasised in the colour it starts in, and in the
     /// colour it lands in.
     emphasis: (bool, bool),
@@ -304,10 +303,16 @@ struct Moving {
 /// the step works on where it stands (the occurrences, the redex's line
 /// and link, an argument that fades), and the copies of the argument on
 /// top; within each, in the order of how far they go, those that stay put
-/// first. The order is the step's, and holds while it lasts.
+/// first. The order is the step's, from when its parts start to light up
+/// to its end: in a hold after the morph, as the next step's parts light
+/// up, the lines are drawn in the next step's order, so that nothing goes
+/// over or under another as the next step starts.
 #[derive(Clone, Debug)]
 pub struct Tween {
     strokes: Vec<Moving>,
+    /// The strokes in the order of the next step, for the hold after the
+    /// morph in which its parts light up; empty if there is none.
+    held: Vec<usize>,
     bounds: PictureBox,
     /// The diagram before the step and the diagram after it.
     ends: (PictureBox, PictureBox),
@@ -337,11 +342,40 @@ impl Layer {
     }
 }
 
-/// Where the line of `pair` is drawn among the others, `emphasised` or
-/// not: what is emphasised over everything, then by its layer, and then by
-/// how far it goes.
-fn order(pair: &Pair, emphasised: bool) -> (bool, Layer, (f64, f64)) {
-    (emphasised, Layer::of(pair.pairing), pair.from.travel(pair.to))
+/// Where a line is drawn among the others in a step: what is emphasised
+/// over everything, then by its [`Layer`], then by how far it goes, the
+/// furthest last, and then by the position it comes from and its copy.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Order {
+    emphasised: bool,
+    layer: Layer,
+    travel: (f64, f64),
+    from: (Position, u32),
+}
+
+impl Order {
+    /// The order of the line of `pair`, `emphasised` or not.
+    fn of(pair: &Pair, emphasised: bool) -> Self {
+        let copy = match pair.pairing {
+            Pairing::Copied { copy } => copy,
+            Pairing::Same | Pairing::Occurrence | Pairing::Shrinks | Pairing::FadesOut => 0,
+        };
+        Self {
+            emphasised,
+            layer: Layer::of(pair.pairing),
+            travel: pair.from.travel(pair.to),
+            from: (pair.before, copy),
+        }
+    }
+
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.emphasised
+            .cmp(&other.emphasised)
+            .then(self.layer.cmp(&other.layer))
+            .then(self.travel.0.total_cmp(&other.travel.0))
+            .then(self.travel.1.total_cmp(&other.travel.1))
+            .then(self.from.cmp(&other.from))
+    }
 }
 
 fn mixed(from: PictureBox, to: PictureBox, amount: f64) -> PictureBox {
@@ -357,10 +391,9 @@ fn mixed(from: PictureBox, to: PictureBox, amount: f64) -> PictureBox {
 impl Tween {
     /// Ends the lines of a step, `strokes`, made of `pairs`, in the pieces
     /// the step after it, `next`, starts from, on the diagram `after`,
-    /// whose node segments are `to`: below the top of the upright of the
-    /// next redex's L, and in the row of the next link the next argument's
-    /// root reaches down to, a line settles, in the hold after the step,
-    /// into the colour the next link settles into.
+    /// whose node segments are `to`: in the row of the next link the next
+    /// argument's root reaches down to, a line settles, in the hold after
+    /// the step, into the colour the next link settles into.
     fn hand_over(
         (after, to): (&Tree, &[Segment]),
         next: &Provenance,
@@ -380,11 +413,6 @@ impl Tween {
             return;
         };
         let mut cuts: Vec<(f64, f64)> = Vec::new();
-        if let Some((line, top)) = redex_upright(after, to, link)
-            && let Segment::Down { column, .. } = to[line.index()]
-        {
-            cuts.push((column, top));
-        }
         if let (Segment::Across { row, .. }, true) = (to[link.index()], next.copies() > 0) {
             let root = leftmost_variable(after, next.argument());
             if let Segment::Down { column, .. } = to[root.index()] {
@@ -423,7 +451,7 @@ impl Tween {
 
     /// The step from `before` to `after` that `provenance` describes, its
     /// positions wearing the colours `arrived` as it starts, and `next`
-    /// the step from `after`, if there is one.
+    /// the step from `after`, if there is one, and the tree it goes to.
     ///
     /// # Panics
     ///
@@ -431,10 +459,11 @@ impl Tween {
     #[must_use]
     pub fn new(
         (before, after): (&Tree, &Tree),
-        (provenance, next): (&Provenance, Option<&Provenance>),
+        (provenance, following): (&Provenance, Option<(&Provenance, &Tree)>),
         arrived: &[Rgb],
         colours: &StepColours,
     ) -> Self {
+        let next = following.map(|(next, _)| next);
         assert_eq!(arrived.len(), before.places().len(), "a colour for every position");
         let marked_before = colours.marked(before);
         let marked_after = colours.marked(after);
@@ -523,7 +552,8 @@ impl Tween {
                         to: pair.to,
                         pairing: pair.pairing,
                         part,
-                        order: order(&pair, emphasis.0 || emphasis.1),
+                        order: Order::of(&pair, emphasis.0 || emphasis.1),
+                        after: pair.after,
                         emphasis,
                         was,
                         lit,
@@ -547,7 +577,8 @@ impl Tween {
                     to: pair.to,
                     pairing: pair.pairing,
                     part,
-                    order: order(&pair, emphasis.0 || emphasis.1),
+                    order: Order::of(&pair, emphasis.0 || emphasis.1),
+                    after: pair.after,
                     emphasis,
                     was: was(pair.before),
                     lit: lit(pair.before),
@@ -559,22 +590,55 @@ impl Tween {
         if let Some(next) = next {
             Self::hand_over((after, &to), next, &pairs, &mut strokes);
         }
-        strokes.sort_by(|first, second| {
-            let (
-                (emphasis, layer, (middle, end)),
-                (other_emphasis, other_layer, (other_middle, other_end)),
-            ) = (first.order, second.order);
-            emphasis
-                .cmp(&other_emphasis)
-                .then(layer.cmp(&other_layer))
-                .then(middle.total_cmp(&other_middle))
-                .then(end.total_cmp(&other_end))
+        strokes.sort_by(|first, second| first.order.cmp(&second.order));
+        let held = following.map_or_else(Vec::new, |(next, beyond)| {
+            Self::held_order((after, &to), (next, beyond), &strokes)
         });
         Self {
             strokes,
+            held,
             bounds: before.whole().union(after.whole()),
             ends: (before.whole(), after.whole()),
         }
+    }
+
+    /// The order `strokes`, the lines of a step to `after`, whose node
+    /// segments are `to`, are drawn in once they have landed and the next
+    /// step's parts light up: the order of the next step, `next`, to
+    /// `beyond`, each line as the line it starts from in that step, the
+    /// first copy where a line starts several.
+    fn held_order(
+        (after, to): (&Tree, &[Segment]),
+        (next, beyond): (&Provenance, &Tree),
+        strokes: &[Moving],
+    ) -> Vec<usize> {
+        let ahead = node_segments(beyond);
+        let mut orders: Vec<Option<Order>> = vec![None; to.len()];
+        for pair in pairs((after, to), (beyond, &ahead), next) {
+            let order = Order::of(&pair, false);
+            let slot = &mut orders[pair.before.index()];
+            if slot.is_none_or(|kept| order.from.1 < kept.from.1) {
+                *slot = Some(order);
+            }
+        }
+        let mut held: Vec<usize> = (0..strokes.len()).collect();
+        // What is gone by then goes first, where it is not seen.
+        let key = |index: usize| {
+            let stroke = &strokes[index];
+            let order = stroke.after.and_then(|after| orders[after.index()]);
+            (stroke.emphasis.1, order.is_some(), order)
+        };
+        held.sort_by(|&first, &second| {
+            let ((emphasis, seen, order), (other_emphasis, other_seen, other_order)) =
+                (key(first), key(second));
+            emphasis.cmp(&other_emphasis).then(seen.cmp(&other_seen)).then(
+                match (order, other_order) {
+                    (Some(order), Some(other)) => order.cmp(&other),
+                    _ => std::cmp::Ordering::Equal,
+                },
+            )
+        });
+        held
     }
 
     /// The state of `tree` held still, its positions in the colours
@@ -597,7 +661,13 @@ impl Tween {
                     to: segment,
                     pairing: Pairing::Same,
                     part: Part::Context,
-                    order: (colours.emphasised.contains(&colour), Layer::Rest, (0.0, 0.0)),
+                    order: Order {
+                        emphasised: colours.emphasised.contains(&colour),
+                        layer: Layer::Rest,
+                        travel: (0.0, 0.0),
+                        from: (Position(index as u32), 0),
+                    },
+                    after: Some(Position(index as u32)),
                     emphasis: (
                         colours.emphasised.contains(&colour),
                         colours.emphasised.contains(&colour),
@@ -609,7 +679,7 @@ impl Tween {
                 }
             })
             .collect();
-        Self { strokes, bounds: tree.whole(), ends: (tree.whole(), tree.whole()) }
+        Self { strokes, held: Vec::new(), bounds: tree.whole(), ends: (tree.whole(), tree.whole()) }
     }
 
     /// Everything any line covers at any moment of the step.
@@ -647,8 +717,15 @@ impl Tween {
         // held; with no hold, the colours turn as the lines move.
         let lighting = timing.lighting(within);
         let (leads, settling) = (timing.leads(), timing.settling(within));
-        let first = inks.len();
-        for stroke in &self.strokes {
+        // Landed, in a hold after the morph, the lines are drawn in the
+        // order of the step whose parts light up.
+        let order: Box<dyn Iterator<Item = &Moving>> =
+            if leads && progress >= 1.0 && !self.held.is_empty() {
+                Box::new(self.held.iter().map(|&index| &self.strokes[index]))
+            } else {
+                Box::new(self.strokes.iter())
+            };
+        for stroke in order {
             // Every copy lies on the argument as the step starts, and is
             // drawn once there, as the first.
             let hidden = match stroke.pairing {
@@ -681,13 +758,6 @@ impl Tween {
                 // until it lands.
                 emphasised: if progress >= 1.0 { stroke.emphasis.1 } else { stroke.emphasis.0 },
             });
-        }
-        // At rest, before the morph and after it, where a line down meets
-        // one across the pixel is the line across's, so that a step ends
-        // in the colours the next starts in; the order of the step's
-        // parts is for the lines in motion.
-        if progress <= 0.0 || progress >= 1.0 {
-            inks[first..].sort_by_key(|ink| (ink.emphasised, !ink.segment().is_down()));
         }
     }
 }

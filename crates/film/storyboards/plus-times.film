@@ -1,7 +1,7 @@
 -- 2 × (1 + 1): multiplication of Church numerals applied to a sum, every
 -- beta-step a motion, slow at first and quicker as it goes.
 film 1920x1080 60fps
-    background #0a0a1e
+    background #000000
     plain      #f0f0f0
     font       unscii-8 scale 3
     counter    bottom-right

@@ -224,7 +224,9 @@ impl Motions {
             let tree = find(&self.trees, &state);
             let tween = if moving {
                 let after = find(&self.trees, &(state + 1));
-                let next = next.then(|| find(&self.provenances, &(state + 1)));
+                let next = next.then(|| {
+                    (find(&self.provenances, &(state + 1)), find(&self.trees, &(state + 2)))
+                });
                 Tween::new(
                     (tree, after),
                     (find(&self.provenances, &state), next),

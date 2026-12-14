@@ -6,21 +6,23 @@
 -- their kind of work is done, and the run goes: its first forward pass
 -- slowly, every application bound one after another and reduced by the
 -- machine, each pass after it quicker, a close view of the sampling of the
--- first token, and the rest of the text quickly onto the page.
+-- first token, the token written into the page's display in the term, the
+-- page's screen unfolded from that display, and the rest of the text
+-- quickly onto the page.
 film 1920x1080 60fps
-    background #0a0a1e
+    background #000000
     plain      #8a8aa0
     font       unscii-8 scale 2
     counter    bottom-right
     tempo      smooth 0.5s 1.2s
 
 -- The substitution's colours, the same in every step of every card: the
--- argument in blue, the places it goes to in red, the binder in yellow
--- and the link with the upright below it, an L, in green; the copies land
--- half blue and half red, in purple, which fades in the hold after the
--- step as the next step's parts light up.
+-- argument in blue, the places it goes to and their binder in red, and
+-- the link in green; the copies land half blue and half red, in purple,
+-- which fades in the hold after the step as the next step's parts light
+-- up.
 palette
-    variable 0  argument 220  binder 55  link 130
+    variable 0  argument 220  link 130
 
 run stories
     model      ~/untrusted-models/stories260K/stories260K.bin
@@ -63,7 +65,6 @@ layer cards/not
     beat    86.30s at all linear
     style   move hold 0.4s after tint mix smooth
     mark    variable redex
-    mark    binder binder
     mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
@@ -89,7 +90,6 @@ layer cards/church-multiply
     beat    86.30s at all linear
     style   move hold 0.4s after tint mix smooth
     mark    variable redex
-    mark    binder binder
     mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
@@ -116,7 +116,6 @@ layer cards/binary-add
     beat    86.30s at all linear
     style   move hold 0.4s after tint mix smooth
     mark    variable redex
-    mark    binder binder
     mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
@@ -143,7 +142,6 @@ layer cards/float-add
     beat    86.30s at all linear
     style   move hold 0.4s after tint mix smooth
     mark    variable redex
-    mark    binder binder
     mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
@@ -170,7 +168,6 @@ layer cards/matrix
     beat    86.30s at all linear
     style   move hold 0.4s after tint mix smooth
     mark    variable redex
-    mark    binder binder
     mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
@@ -197,7 +194,6 @@ layer cards/softmax
     beat    86.30s at all linear
     style   move hold 0.4s after tint mix smooth
     mark    variable redex
-    mark    binder binder
     mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
@@ -223,7 +219,6 @@ layer cards/cache
     beat    86.30s at all linear
     style   move hold 0.4s after tint mix smooth
     mark    variable redex
-    mark    binder binder
     mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
@@ -251,7 +246,6 @@ layer cards/argmax
     beat    86.30s at all linear
     style   move hold 0.4s after tint mix smooth
     mark    variable redex
-    mark    binder binder
     mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
@@ -274,7 +268,6 @@ layer cards/display
     beat    82.50s at all ease-in-out
     style   move hold 0.4s after tint mix smooth
     mark    variable redex
-    mark    binder binder
     mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
@@ -291,20 +284,25 @@ layer cards/display
     appear  at 77.10s fade 0.5s
     fly     at 89.36s over 1.6s to cards/whole page ease-in-out
 
-shot whole 26s
+shot whole 32s
 
 -- Beats are times of the shot; a layer that appears later starts at the
 -- beat of its appearance. The first forward pass is slow, and each after
 -- it takes half the time of the one before; the sampling of the first
--- token is seen close, and the rest of the text goes onto the page.
+-- token is seen close. Then the camera goes to the display of the page in
+-- the run's term, stretched to show it, while the first token is written
+-- into it; the page's screen unfolds from that display, row by row, and
+-- moves to its inset, where the rest of the text goes onto it.
 layer whole/map
     source  run stories
     beat    0s    at 0
     pace    end model_llama_step 1 at 8s first 4s ratio 50% floor 0.5s
     beat    16s   at start sample_logits ease-in
     beat    19s   at end sample_logits linear
-    beat    20.5s at end display_text_append 2
-    beat    25s   at all ease-in-out
+    beat    20.2s at start display_text_append 2
+    beat    23.2s at end display_text_append 2 linear
+    beat    26.8s at end display_text_append 2
+    beat    31s   at all ease-in-out
     tint    #2e2e44
     mark    current current hue 50
     region  embedding hue 130
@@ -354,8 +352,10 @@ layer whole/close
 layer whole/after
     source  run stories
     beat    19.2s at end sample_logits
-    beat    20.5s at end display_text_append 2
-    beat    25s   at all ease-in-out
+    beat    20.2s at start display_text_append 2
+    beat    23.2s at end display_text_append 2 linear
+    beat    26.8s at end display_text_append 2
+    beat    31s   at all ease-in-out
     tint    #2e2e44
     mark    current current hue 50
     region  embedding hue 130
@@ -370,19 +370,25 @@ layer whole/after
     region  page hue 320
     tone    gamma 0.5
     camera  at 0s fit regions step,sampling,loop,tokens,page squeeze 20000x margin 3%
+    camera  at 19.8s fit display squeeze margin 4% over 1.4s
+    camera  at 27.2s fit regions step,sampling,loop,tokens,page squeeze 20000x margin 3% over 1.2s
     follow  0.3s
-    caption 19.6s..21.4s "page" on page
+    caption 19.4s..20.8s "page" on page
     appear  at 19.2s fade 0.6s
 
 layer whole/page
     source  page stories
     beat    0s    at 0
-    pace    end model_llama_step 1 at 8s first 4s ratio 50% floor 0.5s
-    beat    16s   at start sample_logits ease-in
-    beat    19s   at end sample_logits linear
-    beat    20.5s at end display_text_append 2
-    beat    25s   at all ease-in-out
+    beat    19.2s at end sample_logits
+    beat    20.2s at start display_text_append 2
+    beat    23.2s at end display_text_append 2 linear
+    beat    26.8s at end display_text_append 2
+    beat    31s   at all ease-in-out
     tint    #f0f0f0
-    place   inset bottom-left 48% by 10%
-    camera  at 0s fit whole
+    border  #ffffff
+    camera  at 0s fit whole squeeze margin 4%
+    camera  at 27s fit whole keep margin 4% over 0.8s
+    appear  at 23.6s fade 0.5s
+    unfold  at 24.2s over 2.4s
+    move    at 27.2s over 1.2s to inset bottom-left 48% by 10%
 

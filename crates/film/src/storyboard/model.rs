@@ -632,8 +632,7 @@ pub enum MarkRule {
     /// In a step in motion, the redex's binder: its abstraction's line.
     Binder,
     /// In a step in motion, the redex's link: its application's line
-    /// across, and the line below it that its function hangs from, the two
-    /// an L.
+    /// across.
     Link,
     /// The argument of that redex, and, in the state after the step, the
     /// copies of it that the step made.
