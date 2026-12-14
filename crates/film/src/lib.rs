@@ -14,9 +14,11 @@
 //! step and its last the diagram after.
 //! Faster steps are mixed or cut. A card introduces a component: an
 //! example in words whose parts turn into the parts of its term, kept in
-//! their colours through the reduction, and the result in words. Colours,
-//! captions and the count of beta-steps are drawn on top and change no
-//! pixel's place.
+//! their colours through the reduction, and the result in words. A run of
+//! a model shows as the term of the whole run, its regions coloured, and
+//! as the page it writes, whose screen can unfold from the display that
+//! term holds. Colours, captions and the count of beta-steps are drawn on
+//! top and change no pixel's place.
 //!
 //! | module         | holds                                                       |
 //! |----------------|-------------------------------------------------------------|
