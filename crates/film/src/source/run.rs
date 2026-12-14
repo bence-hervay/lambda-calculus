@@ -16,7 +16,9 @@
 //! and the next frame builds the run's term again and reduces it from the
 //! start, which costs the beta-steps before that frame once.
 
+use std::collections::hash_map::DefaultHasher;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -32,7 +34,7 @@ use lambda_emulate::run::window::{self, Drawing, PromptTokens, ShownPrompt, Wind
 use lambda_emulate::run::{ComponentPolicy, hold_vocabulary};
 use lambda_library::components::control::generate::{HeldShow, PageSink};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
-use lambda_library::components::display::grid::Shape;
+use lambda_library::components::display::grid::{Shape, cell_side};
 use lambda_library::components::display::text::{Page, PageState, TextLayout};
 use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
 use lambda_library::components::model::llama::{HeldModel, LlamaGeneration, LlamaModel};
@@ -488,30 +490,98 @@ impl RunTerm {
 }
 
 /// The screen of one page: its pixels as runs along its rows.
+///
+/// A page's screen is its display drawn as a diagram, every pixel of the
+/// display a square cell holding the diagram of that pixel, lit or not; the
+/// cells that show an unlit pixel are left out, so that the text stands
+/// on black.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Screen {
     /// Its size.
     pub dimensions: Dimensions,
-    /// Every run of lit pixels: its row, its first column and the column
-    /// after its last.
+    /// Every run of lit pixels outside the cells of unlit pixels: its row,
+    /// its first column and the column after its last.
     pub runs: Vec<(u32, u32, u32)>,
 }
 
+/// The pixels of one cell of a screen, row after row, those past the
+/// screen's edge unlit.
+type Cell = Vec<bool>;
+
+/// Whether the pixel at a column and a row of a bitmap is lit.
+struct Lit<'bitmap> {
+    rows: Vec<&'bitmap [u8]>,
+    width: u32,
+}
+
+impl<'bitmap> Lit<'bitmap> {
+    fn new(bitmap: &'bitmap Bitmap) -> Self {
+        Self { rows: bitmap.packed_rows().collect(), width: bitmap.dimensions().width.get() }
+    }
+
+    fn at(&self, column: u32, row: u32) -> bool {
+        let Some(bytes) = self.rows.get(row as usize) else { return false };
+        column < self.width && bytes[(column / 8) as usize] & (0x80 >> (column % 8)) != 0
+    }
+
+    /// The cell at `(across, down)`, cells of `side` pixels a side.
+    fn cell(&self, (across, down): (u32, u32), side: u32) -> Cell {
+        let (left, top) = (across * side, down * side);
+        (top..top + side)
+            .flat_map(|row| (left..left + side).map(move |column| (column, row)))
+            .map(|(column, row)| self.at(column, row))
+            .collect()
+    }
+
+    /// How many cells of `side` there are across and down.
+    fn cells(&self, side: u32) -> (u32, u32) {
+        let height = u32::try_from(self.rows.len()).expect("a bitmap's height");
+        (self.width.div_ceil(side), height.div_ceil(side))
+    }
+}
+
+/// A digest of every cell of `bitmap`, of `side` pixels a side, row after
+/// row of cells: of the empty page, what each cell shows unlit.
+fn cell_digests(bitmap: &Bitmap, side: u32) -> Vec<u64> {
+    let lit = Lit::new(bitmap);
+    let side = side.max(1);
+    let (across, down) = lit.cells(side);
+    let mut digests = Vec::with_capacity((across * down) as usize);
+    for cell_row in 0..down {
+        for cell_column in 0..across {
+            let mut hasher = DefaultHasher::new();
+            lit.cell((cell_column, cell_row), side).hash(&mut hasher);
+            digests.push(hasher.finish());
+        }
+    }
+    digests
+}
+
 impl Screen {
-    fn of(bitmap: &Bitmap) -> Self {
+    /// The screen of `bitmap`, in cells of `side` pixels a side, with the
+    /// cells that show what the cell in their place shows unlit, by its
+    /// digest in `unlit`, left out.
+    fn of(bitmap: &Bitmap, side: u32, unlit: &[u64]) -> Self {
         let dimensions = bitmap.dimensions();
         let width = dimensions.width.get();
+        let lit = Lit::new(bitmap);
+        let side = side.max(1);
+        let (across, _) = lit.cells(side);
+        let dark: Vec<bool> = cell_digests(bitmap, side)
+            .into_iter()
+            .zip(unlit.iter().copied().map(Some).chain(std::iter::repeat(None)))
+            .map(|(digest, unlit)| unlit == Some(digest))
+            .collect();
+        let shown = |column: u32, row: u32| {
+            lit.at(column, row) && !dark[((row / side) * across + column / side) as usize]
+        };
         let mut runs = Vec::new();
-        for (row, bytes) in (0u32..).zip(bitmap.packed_rows()) {
-            let lit = |column: u32| {
-                let byte = bytes[(column / 8) as usize];
-                byte & (0x80 >> (column % 8)) != 0
-            };
+        for row in 0..dimensions.height.get() {
             let mut column = 0;
             while column < width {
-                if lit(column) {
+                if shown(column, row) {
                     let start = column;
-                    while column < width && lit(column) {
+                    while column < width && shown(column, row) {
                         column += 1;
                     }
                     runs.push((row, start, column));
@@ -533,6 +603,10 @@ pub struct RunPage {
     /// The empty page's term and screen, then every page's, once made.
     pages: Vec<Option<(TermId, Screen)>>,
     current: usize,
+    /// The side of a pixel's cell on a screen.
+    side: u32,
+    /// A digest of what the cell in each place shows unlit.
+    unlit: Vec<u64>,
 }
 
 impl fmt::Debug for RunPage {
@@ -556,9 +630,12 @@ impl RunPage {
         let empty = <Page>::encode(&PageState::empty(&run.layout), &mut store).term();
         let screen = page_screen(&store, empty, &run.layout)
             .map_err(|error| failed(RunStage::Page)(&error))?;
-        let mut pages = vec![Some((empty, Screen::of(&screen)))];
+        let side = cell_side(run.layout.binary().size());
+        let unlit = cell_digests(&screen, side);
+        let mut pages = vec![Some((empty, Screen::of(&screen, side, &unlit)))];
         pages.resize(run.pages.len() + 1, None);
-        Ok(Self { run, unpacker: Unpacker::new(MachineOptions::DEFAULT), store, pages, current: 0 })
+        let unpacker = Unpacker::new(MachineOptions::DEFAULT);
+        Ok(Self { run, unpacker, store, pages, current: 0, side, unlit })
     }
 
     /// The store the pages' terms are in.
@@ -591,7 +668,7 @@ impl RunPage {
             .map_err(|error| failed(RunStage::Unpack)(&error))?;
         let screen = page_screen(&self.store, term, &run.layout)
             .map_err(|error| failed(RunStage::Page)(&error))?;
-        self.pages[self.current] = Some((term, Screen::of(&screen)));
+        self.pages[self.current] = Some((term, Screen::of(&screen, self.side, &self.unlit)));
         Ok(())
     }
 
@@ -688,5 +765,46 @@ fn component_region(component: &str) -> Option<RunRegion> {
         Some(RunRegion::Page)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lambda_diagram::{Column, Height, Pixel, PixelLimit, Row, Width};
+
+    use super::*;
+
+    /// A bitmap of cells of side two, `cells` across, each lit where its
+    /// pattern says, row after row.
+    fn bitmap(cells: &[[bool; 4]]) -> Bitmap {
+        let width = Width::new(2 * u32::try_from(cells.len()).unwrap());
+        let mut bitmap = Bitmap::new(Dimensions::new(width, Height::new(2)), PixelLimit::DEFAULT)
+            .expect("small");
+        for (index, cell) in (0u32..).zip(cells) {
+            for (place, &lit) in (0u32..).zip(cell) {
+                if lit {
+                    bitmap.set(Column::new(2 * index + place % 2), Row::new(place / 2), Pixel::Lit);
+                }
+            }
+        }
+        bitmap
+    }
+
+    #[test]
+    fn the_cells_that_show_their_place_unlit_are_left_out_of_a_screen() {
+        // Unlit cells differ by place: the third shows another pattern.
+        let dark = [true, false, false, false];
+        let other = [false, false, false, true];
+        let lit = [true, true, true, false];
+        let unlit = cell_digests(&bitmap(&[dark, dark, other]), 2);
+        let page = bitmap(&[lit, dark, other]);
+        let screen = Screen::of(&page, 2, &unlit);
+        assert_eq!(screen.runs, vec![(0, 0, 2), (1, 0, 1)]);
+        // A cell that shows another place's unlit pattern is not unlit.
+        let moved = Screen::of(&bitmap(&[dark, other, lit]), 2, &unlit);
+        assert_eq!(moved.runs, vec![(0, 4, 6), (1, 3, 5)]);
+        // Nothing is left out where nothing is known unlit.
+        let all = Screen::of(&page, 2, &[]);
+        assert_eq!(all.runs, vec![(0, 0, 3), (1, 0, 1), (1, 5, 6)]);
     }
 }

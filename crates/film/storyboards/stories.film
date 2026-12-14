@@ -34,6 +34,7 @@ layer whole/map
     beat    8s    at end sample_logits linear
     beat    9.5s  at end display_text_append 2
     beat    14s   at all ease-in
+    tint    #4a4a60
     mark    current current hue 50
     region  embedding hue 130
     region  attention hue 230
@@ -60,6 +61,7 @@ layer whole/close
     beat    5s    at start sample_logits
     beat    8s    at end sample_logits linear
     beat    9.5s  at end display_text_append 2
+    tint    #4a4a60
     mark    current current hue 50
     region  embedding hue 130
     region  attention hue 230
@@ -84,6 +86,7 @@ layer whole/after
     beat    9s    at end sample_logits
     beat    9.5s  at end display_text_append 2
     beat    14s   at all ease-in
+    tint    #4a4a60
     mark    current current hue 50
     region  embedding hue 130
     region  attention hue 230

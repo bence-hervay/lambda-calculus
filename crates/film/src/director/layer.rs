@@ -1,6 +1,6 @@
 //! One layer at one frame: its reduction, its camera, its picture.
 
-use lambda_diagram::Layouter;
+use lambda_diagram::{Layouter, LocateOptions};
 use lambda_term::TermId;
 
 use super::framed::{Colouring, draw_framed};
@@ -18,6 +18,9 @@ use crate::storyboard::{
     StepStyle, Storyboard,
 };
 use crate::time::{Seconds, progress};
+
+/// The places at most at which a region of a run's term is found.
+const REGION_OCCURRENCES: u32 = 4;
 
 /// A reduction, shared by the layers that show it.
 pub(super) struct Slot {
@@ -82,8 +85,11 @@ pub(super) struct LayerState {
     /// The regions of a run's term in the frame drawn last, boxes of its
     /// picture with their colours.
     regions: Vec<(PictureBox, Rgb)>,
-    /// What each of those regions is.
-    region_names: Vec<RunRegion>,
+    /// What each of those regions is, and its place among the run's.
+    region_names: Vec<(RunRegion, usize)>,
+    /// The middle row of the band a camera on regions held last, and the
+    /// key of the camera that held it.
+    held: (Option<usize>, Option<f64>),
     schedule: Option<Schedule>,
     view: Option<View>,
     /// The camera key in force, and the view when it took over.
@@ -144,6 +150,7 @@ impl LayerState {
             inks: Vec::new(),
             regions: Vec::new(),
             region_names: Vec::new(),
+            held: (None, None),
             schedule: None,
             view: None,
             key: None,
@@ -420,22 +427,30 @@ impl LayerState {
                             (layer.regions.is_empty(), &mut slot.reduction)
                         {
                             let found = run.regions().map_err(failed)?;
-                            let coloured: Vec<(RunRegion, TermId, Rgb)> = found
+                            // A region is known by its place among the run's
+                            // regions, which no state of the run changes.
+                            let coloured: Vec<(RunRegion, TermId, Rgb, usize)> = found
                                 .into_iter()
-                                .filter_map(|(region, part)| {
+                                .enumerate()
+                                .filter_map(|(place, (region, part))| {
                                     let (_, colour) =
                                         layer.regions.iter().find(|(named, _)| *named == region)?;
-                                    Some((region, part, *colour))
+                                    Some((region, part, *colour, place))
                                 })
                                 .collect();
                             let parts: Vec<TermId> =
-                                coloured.iter().map(|&(_, part, _)| part).collect();
-                            let placements = layouter.locate(run.store(), term, &parts);
-                            for (placed, (region, _, colour)) in
+                                coloured.iter().map(|&(_, part, _, _)| part).collect();
+                            // A part shared between places, such as a matrix
+                            // of the model and its copy in the step that uses
+                            // it, is coloured, and framed, at each.
+                            let options = LocateOptions { occurrences: REGION_OCCURRENCES };
+                            let placements =
+                                layouter.locate_with(run.store(), term, &parts, options);
+                            for (placed, (region, _, colour, place)) in
                                 placements.into_iter().zip(coloured)
                             {
-                                if let Some(placed) = placed {
-                                    self.region_names.push(region);
+                                for placed in placed {
+                                    self.region_names.push((region, place));
                                     self.regions.push((
                                         PictureBox {
                                             left: placed.left as f64,
@@ -451,16 +466,19 @@ impl LayerState {
                         // A camera on the regions looks at the band of them
                         // that holds the most.
                         if let CameraTarget::Regions(named) = &key.target {
-                            let framed: Vec<(PictureBox, Rgb)> = self
+                            if self.held.0 != Some(key_index) {
+                                self.held = (Some(key_index), None);
+                            }
+                            let framed: Vec<PictureBox> = self
                                 .regions
                                 .iter()
                                 .zip(&self.region_names)
-                                .filter(|(_, name)| named.is_empty() || named.contains(name))
-                                .map(|(&region, _)| region)
+                                .filter(|(_, (name, _))| named.is_empty() || named.contains(name))
+                                .map(|(&(area, _), _)| area)
                                 .collect();
-                            let seen = self.view.map(|view| (view.top, view.top + view.height));
-                            if let Some(band) = widest_band(&framed, seen) {
+                            if let Some(band) = widest_band(&framed, self.held.1) {
                                 wanted = band;
+                                self.held.1 = Some((band.top + band.bottom) / 2.0);
                             }
                         }
                         if let (Some(mark), Reduction::Run(run)) = (current, &mut slot.reduction) {
@@ -626,7 +644,7 @@ impl LayerState {
                     .regions
                     .iter()
                     .zip(&self.region_names)
-                    .filter(|&(_, name)| *name == region)
+                    .filter(|&(_, &(name, _))| name == region)
                     .map(|(&(area, _), _)| area);
                 let Some(piece) = widest_in_view(pieces, mapping, (width, height)) else {
                     continue;
@@ -682,22 +700,22 @@ fn widest_in_view(
         .max_by(|first, second| (first.right - first.left).total_cmp(&(second.right - second.left)))
 }
 
-/// The band of `regions` that holds the most of their width: the regions,
-/// each counted only to four times the height most of them have, so that
-/// one deep region neither flattens the rest nor bridges two bands, grouped
-/// by their rows, a region joining the band above it if it starts less
-/// than that band's height below it; of the bands, the one whose regions
-/// are widest, as the box around them. A band across the rows `seen`, the
-/// view the camera has, is kept while it holds at least half the width of
-/// the widest, so that the camera does not cut back and forth between two
-/// bands of about the same width.
-fn widest_band(regions: &[(PictureBox, Rgb)], seen: Option<(f64, f64)>) -> Option<PictureBox> {
-    let mut heights: Vec<f64> = regions.iter().map(|(area, _)| area.bottom - area.top).collect();
+/// The band of `regions` a camera on them frames. The regions, each
+/// counted only to four times the height most of them have, so that one
+/// deep region neither flattens the rest nor bridges two bands, are grouped
+/// by their rows, a region joining the band above it if it starts less than
+/// that band's height below it. Of the bands that hold at least a quarter
+/// of the width the widest holds, the one whose middle row is nearest
+/// `held`, the middle of the band framed last, is framed, so that the
+/// camera stays on one band while parts move between bands; with nothing
+/// held, the widest.
+fn widest_band(regions: &[PictureBox], held: Option<f64>) -> Option<PictureBox> {
+    let mut heights: Vec<f64> = regions.iter().map(|area| area.bottom - area.top).collect();
     heights.sort_by(f64::total_cmp);
     let most = 4.0 * heights.get(heights.len() / 2)?;
     let mut areas: Vec<PictureBox> = regions
         .iter()
-        .map(|&(area, _)| PictureBox { bottom: area.bottom.min(area.top + most), ..area })
+        .map(|&area| PictureBox { bottom: area.bottom.min(area.top + most), ..area })
         .collect();
     areas.sort_by(|first, second| first.top.total_cmp(&second.top));
     // Each band: the box around it and the width it holds.
@@ -705,22 +723,24 @@ fn widest_band(regions: &[(PictureBox, Rgb)], seen: Option<(f64, f64)>) -> Optio
     for area in areas {
         let width = area.right - area.left;
         match bands.last_mut() {
-            Some((band, held)) if area.top < band.bottom + (band.bottom - band.top) => {
+            Some((band, holds)) if area.top < band.bottom + (band.bottom - band.top) => {
                 *band = band.union(area);
-                *held += width;
+                *holds += width;
             }
             _ => bands.push((area, width)),
         }
     }
-    let widest = bands.iter().map(|&(_, held)| held).fold(0.0, f64::max);
-    let kept = seen.and_then(|(top, bottom)| {
-        bands
-            .iter()
-            .filter(|(band, held)| band.top < bottom && band.bottom > top && 2.0 * held >= widest)
-            .max_by(|first, second| first.1.total_cmp(&second.1))
-    });
-    kept.or_else(|| bands.iter().max_by(|first, second| first.1.total_cmp(&second.1)))
-        .map(|&(band, _)| band)
+    let widest = bands.iter().map(|&(_, holds)| holds).fold(0.0, f64::max);
+    let chosen = match held {
+        Some(middle) => bands.iter().filter(|&&(_, holds)| 4.0 * holds >= widest).min_by(
+            |(first, _), (second, _)| {
+                let distance = |band: &PictureBox| ((band.top + band.bottom) / 2.0 - middle).abs();
+                distance(first).total_cmp(&distance(second))
+            },
+        ),
+        None => bands.iter().max_by(|first, second| first.1.total_cmp(&second.1)),
+    };
+    chosen.map(|&(band, _)| band)
 }
 
 #[cfg(test)]
@@ -733,37 +753,37 @@ mod tests {
 
     #[test]
     fn a_camera_on_regions_frames_the_band_that_holds_most_of_them() {
-        let colour = Rgb::WHITE;
         let regions = [
-            (area(0.0, 0.0, 10.0, 5.0), colour),
-            (area(10.0, 3.0, 20.0, 8.0), colour),
-            (area(0.0, 100.0, 100.0, 104.0), colour),
-            (area(100.0, 102.0, 150.0, 110.0), colour),
+            area(0.0, 0.0, 10.0, 2.0),
+            area(10.0, 0.0, 20.0, 3.0),
+            area(0.0, 100.0, 100.0, 104.0),
+            area(100.0, 102.0, 150.0, 110.0),
         ];
         // The band at the top holds 20 columns, the one below 150.
         assert_eq!(widest_band(&regions, None), Some(area(0.0, 100.0, 150.0, 110.0)));
         // A region starting within a band's height below it joins it.
-        let near = [(area(0.0, 0.0, 10.0, 5.0), colour), (area(10.0, 9.0, 20.0, 12.0), colour)];
+        let near = [area(0.0, 0.0, 10.0, 4.0), area(10.0, 6.0, 20.0, 12.0)];
         assert_eq!(widest_band(&near, None), Some(area(0.0, 0.0, 20.0, 12.0)));
         // One deep region counts to four times the band's usual height.
-        let deep = [
-            (area(0.0, 0.0, 10.0, 2.0), colour),
-            (area(10.0, 0.0, 20.0, 2.0), colour),
-            (area(20.0, 0.0, 30.0, 100.0), colour),
-        ];
+        let deep =
+            [area(0.0, 0.0, 10.0, 2.0), area(10.0, 0.0, 20.0, 2.0), area(20.0, 0.0, 30.0, 100.0)];
         assert_eq!(widest_band(&deep, None), Some(area(0.0, 0.0, 30.0, 8.0)));
         // Nor does it bridge two bands.
-        let bridge = [
-            (area(0.0, 0.0, 10.0, 2.0), colour),
-            (area(10.0, 0.0, 20.0, 100.0), colour),
-            (area(0.0, 90.0, 30.0, 92.0), colour),
-        ];
+        let bridge =
+            [area(0.0, 0.0, 10.0, 2.0), area(10.0, 0.0, 20.0, 100.0), area(0.0, 90.0, 30.0, 92.0)];
         assert_eq!(widest_band(&bridge, None), Some(area(0.0, 90.0, 30.0, 92.0)));
         assert_eq!(widest_band(&[], None), None);
-        // A band in view is kept while it holds half the widest's width.
-        assert_eq!(widest_band(&bridge, Some((0.0, 5.0))), Some(area(0.0, 0.0, 20.0, 8.0)));
-        let narrow = [(area(0.0, 0.0, 10.0, 2.0), colour), (area(0.0, 90.0, 30.0, 92.0), colour)];
-        assert_eq!(widest_band(&narrow, Some((0.0, 5.0))), Some(area(0.0, 90.0, 30.0, 92.0)));
+    }
+
+    #[test]
+    fn a_camera_on_regions_keeps_the_band_nearest_its_last_while_it_holds_a_quarter() {
+        // The band near the last holds 10 columns, the other 30: kept,
+        // though it has moved.
+        let kept = [area(0.0, 20.0, 10.0, 22.0), area(0.0, 90.0, 30.0, 92.0)];
+        assert_eq!(widest_band(&kept, Some(1.0)), Some(area(0.0, 20.0, 10.0, 22.0)));
+        // The band near the last holds 10 columns, the other 50: left.
+        let left = [area(0.0, 0.0, 10.0, 2.0), area(0.0, 90.0, 50.0, 92.0)];
+        assert_eq!(widest_band(&left, Some(1.0)), Some(area(0.0, 90.0, 50.0, 92.0)));
     }
 
     #[test]
