@@ -1,10 +1,11 @@
 -- Church addition, 2 + 1, every beta-step a motion: one morph, a literal
 -- substitution, in which every line moves from its place before the step
 -- to its place after it and keeps its direction: a whole copy of the
--- argument, in its own shape, travels to each occurrence of its variable,
--- over everything else, the occurrence's line stays in its column and its
--- top comes down onto the copy's foot, and the redex's line and link
--- shrink to their left ends and fade.
+-- argument travels to each occurrence of its variable, over everything
+-- else, its root shrinking to a unit below its lowest line across; the
+-- occurrence's line stays in its column and its top comes down onto the
+-- copy's foot; and the redex's binder, and its link with the upright
+-- below it, shrink to their left ends and fade.
 film 1920x1080 60fps
     background #0a0a1e
     plain      #f0f0f0
@@ -12,11 +13,12 @@ film 1920x1080 60fps
     counter    bottom-right
 
 -- The substitution's colours, the same in every step: the argument in
--- blue, the places it goes to, and their binder and link, in red; the
--- copies land half of each, in purple, which fades in the hold after the
--- step as the next step's argument and places light up.
+-- blue, the places it goes to in red, the binder in yellow and the link
+-- with the upright below it, an L, in green; the copies land half blue
+-- and half red, in purple, which fades in the hold after the step as the
+-- next step's parts light up.
 palette
-    variable 0  argument 220
+    variable 0  argument 220  binder 55  link 130
 
 shot add 11.5s
 
@@ -26,6 +28,8 @@ layer add/main
     steps   each 2.6s
     style   move hold 0.9s after tint mix smooth
     mark    variable redex
+    mark    binder binder
+    mark    link link
     mark    argument argument
     camera  at 0s fit whole keep margin 10%
     follow  0.4s

@@ -128,6 +128,7 @@ const WATCHABLE_FRAMES: f64 = 8.0;
 fn parts_of(rule: &MarkRule) -> &'static [Part] {
     match rule {
         MarkRule::Redex => &[Part::Redex, Part::Body, Part::Argument],
+        MarkRule::Binder | MarkRule::Link => &[Part::Redex],
         MarkRule::Argument => &[Part::Argument],
         MarkRule::Contractum => &[Part::Body, Part::Argument],
         MarkRule::Term(_) | MarkRule::Current => {
@@ -147,6 +148,8 @@ impl LayerState {
         let mut step_colours = StepColours {
             plain,
             redex: None,
+            binder: None,
+            link: None,
             argument: None,
             contractum: None,
             terms: Vec::new(),
@@ -157,6 +160,8 @@ impl LayerState {
         for ((rule, term), &colour) in marks.iter().zip(&colours) {
             match (rule, term) {
                 (MarkRule::Redex, _) => step_colours.redex = Some(colour),
+                (MarkRule::Binder, _) => step_colours.binder = Some(colour),
+                (MarkRule::Link, _) => step_colours.link = Some(colour),
                 (MarkRule::Argument, _) => step_colours.argument = Some(colour),
                 (MarkRule::Contractum, _) => step_colours.contractum = Some(colour),
                 (MarkRule::Term(_), Some(term)) => step_colours.terms.push((*term, colour)),

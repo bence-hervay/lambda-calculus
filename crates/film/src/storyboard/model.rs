@@ -606,8 +606,16 @@ pub struct MarkSpec {
 /// Which part of a state a mark is.
 #[derive(Clone, PartialEq, Debug)]
 pub enum MarkRule {
-    /// The redex the next step contracts.
+    /// The redex the next step contracts: in a step in motion, the
+    /// occurrences of its variable, and its binder and link unless marks of
+    /// their own colour them.
     Redex,
+    /// In a step in motion, the redex's binder: its abstraction's line.
+    Binder,
+    /// In a step in motion, the redex's link: its application's line
+    /// across, and the line below it that its function hangs from, the two
+    /// an L.
+    Link,
     /// The argument of that redex, and, in the state after the step, the
     /// copies of it that the step made.
     Argument,

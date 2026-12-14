@@ -3,7 +3,9 @@
 use lambda_term::TermId;
 
 use super::provenance::{Arrival, Departure, Provenance};
-use super::segments::{Pair, Pairing, Segment, node_segments, pairs};
+use super::segments::{
+    Pair, Pairing, Segment, leftmost_variable, node_segments, pairs, redex_upright,
+};
 use super::tree::{Position, Tree};
 use crate::colour::Rgb;
 use crate::picture::PictureBox;
@@ -17,9 +19,14 @@ use crate::time::{Easing, Seconds};
 pub struct StepColours {
     /// What the step leaves alone.
     pub plain: Rgb,
-    /// The application and the abstraction of the redex, and the
-    /// occurrences of its variable.
+    /// The occurrences of the redex's variable, and its application and
+    /// abstraction unless they have colours of their own.
     pub redex: Option<Rgb>,
+    /// The redex's abstraction, its binder's line.
+    pub binder: Option<Rgb>,
+    /// The redex's application: its link, and the line below it that its
+    /// function hangs from.
+    pub link: Option<Rgb>,
     /// The argument and its copies.
     pub argument: Option<Rgb>,
     /// The body of the abstraction, which becomes the contractum with the
@@ -42,16 +49,39 @@ pub struct StepColours {
 }
 
 impl StepColours {
-    /// The colour of a position that does `departure` in the step.
+    /// The colour of `position` in the step `provenance` describes, for
+    /// what it does in it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `position` is not one of the step's term before it.
     #[must_use]
-    pub fn departure(&self, departure: Departure) -> Rgb {
+    pub fn of(&self, provenance: &Provenance, position: Position) -> Rgb {
+        let departure = provenance.departures()[position.index()];
         match departure {
             Departure::Context => Some(self.plain),
-            Departure::Redex | Departure::Occurrence { .. } => self.redex,
             Departure::Body => self.contractum,
-            Departure::Argument => self.argument,
+            departure => self.substituted(provenance, position, departure),
         }
         .unwrap_or(self.plain)
+    }
+
+    /// The colour of the part `position` has in the substitution of the
+    /// step `provenance` describes, if the colours name one: the argument,
+    /// the redex's link and binder, and the occurrences of its variable.
+    fn substituted(
+        &self,
+        provenance: &Provenance,
+        position: Position,
+        departure: Departure,
+    ) -> Option<Rgb> {
+        match departure {
+            Departure::Redex if position == provenance.redex() => self.link.or(self.redex),
+            Departure::Redex => self.binder.or(self.redex),
+            Departure::Occurrence { .. } => self.redex,
+            Departure::Argument => self.argument,
+            Departure::Context | Departure::Body => None,
+        }
     }
 
     /// The colour of a position that the step made out of `arrival`: a
@@ -325,6 +355,72 @@ fn mixed(from: PictureBox, to: PictureBox, amount: f64) -> PictureBox {
 }
 
 impl Tween {
+    /// Ends the lines of a step, `strokes`, made of `pairs`, in the pieces
+    /// the step after it, `next`, starts from, on the diagram `after`,
+    /// whose node segments are `to`: below the top of the upright of the
+    /// next redex's L, and in the row of the next link the next argument's
+    /// root reaches down to, a line settles, in the hold after the step,
+    /// into the colour the next link settles into.
+    fn hand_over(
+        (after, to): (&Tree, &[Segment]),
+        next: &Provenance,
+        pairs: &[Pair],
+        strokes: &mut Vec<Moving>,
+    ) {
+        let link = next.redex();
+        let Some(settles) = pairs
+            .iter()
+            .zip(strokes.iter())
+            .find(|(pair, _)| {
+                pair.after == Some(link)
+                    && matches!(pair.pairing, Pairing::Same | Pairing::Copied { .. })
+            })
+            .map(|(_, moving)| moving.next)
+        else {
+            return;
+        };
+        let mut cuts: Vec<(f64, f64)> = Vec::new();
+        if let Some((line, top)) = redex_upright(after, link)
+            && let Segment::Down { column, .. } = to[line.index()]
+        {
+            cuts.push((column, top));
+        }
+        if let (Segment::Across { row, .. }, true) = (to[link.index()], next.copies() > 0) {
+            let root = leftmost_variable(after, next.argument());
+            if let Segment::Down { column, .. } = to[root.index()] {
+                cuts.push((column, row - 0.5));
+            }
+        }
+        let mut pieces = Vec::new();
+        for moving in strokes.iter_mut() {
+            if !matches!(
+                moving.pairing,
+                Pairing::Same | Pairing::Copied { .. } | Pairing::Occurrence
+            ) {
+                continue;
+            }
+            let Segment::Down { column, top, bottom } = moving.to else { continue };
+            let Some(&(_, cut)) = cuts.iter().find(|&&(at, cut)| at == column && cut < bottom)
+            else {
+                continue;
+            };
+            if cut <= top {
+                moving.next = settles;
+                continue;
+            }
+            // Cut where the piece starts, in the same part of the line
+            // before, so that the two move as the whole did.
+            let part = (cut - top) / (bottom - top);
+            let (upper, lower) = moving.from.split(part);
+            let mut piece = *moving;
+            (piece.from, piece.to, piece.next) =
+                (lower, Segment::Down { column, top: cut, bottom }, settles);
+            (moving.from, moving.to) = (upper, Segment::Down { column, top, bottom: cut });
+            pieces.push(piece);
+        }
+        strokes.extend(pieces);
+    }
+
     /// The step from `before` to `after` that `provenance` describes, its
     /// positions wearing the colours `arrived` as it starts, and `next`
     /// the step from `after`, if there is one.
@@ -348,8 +444,7 @@ impl Tween {
             marked_before[position.index()].unwrap_or(arrived[position.index()])
         };
         let lit = |position: Position| {
-            marked_before[position.index()]
-                .unwrap_or_else(|| colours.departure(departures[position.index()]))
+            marked_before[position.index()].unwrap_or_else(|| colours.of(provenance, position))
         };
         // The colours after the step as the next one's parts light up; as
         // the step leaves them if there is no next.
@@ -363,27 +458,26 @@ impl Tween {
         let upcoming = |position: Position| {
             let index = position.index();
             marked_after[index].unwrap_or_else(|| {
-                next.map_or(becomes(position), |next| colours.departure(next.departures()[index]))
+                next.map_or(becomes(position), |next| colours.of(next, position))
             })
         };
         // The colour of the substitution a position has a part in, if the
         // step's colours name one.
-        let substituted = |departure: Departure| match departure {
-            Departure::Redex | Departure::Occurrence { .. } => colours.redex,
-            Departure::Argument => colours.argument,
-            Departure::Context | Departure::Body => None,
+        let substituted = |step: &Provenance, position: Position| {
+            colours.substituted(step, position, step.departures()[position.index()])
         };
         // What a position after the step settles into in the hold after
         // it: the colour of its part in the next step, or `otherwise`.
         let settled = |after: Position, otherwise: Rgb| {
-            next.and_then(|next| substituted(next.departures()[after.index()])).unwrap_or(otherwise)
+            next.and_then(|next| substituted(next, after)).unwrap_or(otherwise)
         };
         let (from, to) = (node_segments(before), node_segments(after));
         let carried = colours.carried.is_some();
         let emphasised = |colour: Rgb| colours.emphasised.contains(&colour);
-        let mut strokes: Vec<Moving> = pairs((before, &from), (after, &to), provenance)
-            .into_iter()
-            .map(|pair| {
+        let pairs = pairs((before, &from), (after, &to), provenance);
+        let mut strokes: Vec<Moving> = pairs
+            .iter()
+            .map(|&pair| {
                 let part = match (pair.pairing, departures[pair.before.index()]) {
                     (Pairing::Copied { .. }, _) => Part::Argument,
                     (_, Departure::Context) => Part::Context,
@@ -410,7 +504,7 @@ impl Tween {
                     // argument, the places it goes to, and the copies as
                     // they land, which settle back into the carried colours
                     // or into the next step's.
-                    let lit = substituted(departures[pair.before.index()]).unwrap_or(was);
+                    let lit = substituted(provenance, pair.before).unwrap_or(was);
                     let (becomes, next) = match (pair.pairing, pair.after) {
                         (Pairing::Copied { .. } | Pairing::Occurrence, Some(after))
                             if colours.argument.is_some() =>
@@ -462,6 +556,9 @@ impl Tween {
                 }
             })
             .collect();
+        if let Some(next) = next {
+            Self::hand_over((after, &to), next, &pairs, &mut strokes);
+        }
         strokes.sort_by(|first, second| {
             let (
                 (emphasis, layer, (middle, end)),
@@ -550,6 +647,7 @@ impl Tween {
         // held; with no hold, the colours turn as the lines move.
         let lighting = timing.lighting(within);
         let (leads, settling) = (timing.leads(), timing.settling(within));
+        let first = inks.len();
         for stroke in &self.strokes {
             // Every copy lies on the argument as the step starts, and is
             // drawn once there, as the first.
@@ -583,6 +681,13 @@ impl Tween {
                 // until it lands.
                 emphasised: if progress >= 1.0 { stroke.emphasis.1 } else { stroke.emphasis.0 },
             });
+        }
+        // At rest, before the morph and after it, where a line down meets
+        // one across the pixel is the line across's, so that a step ends
+        // in the colours the next starts in; the order of the step's
+        // parts is for the lines in motion.
+        if progress <= 0.0 || progress >= 1.0 {
+            inks[first..].sort_by_key(|ink| (ink.emphasised, !ink.segment().is_down()));
         }
     }
 }

@@ -257,8 +257,10 @@ impl SteppedTerm {
                         });
                     }
                 }
-                // Only a run reduces applications.
-                MarkRule::Current => {}
+                // Only a run reduces applications, and only a step in
+                // motion is coloured by its parts; a picture paints the
+                // redex whole.
+                MarkRule::Current | MarkRule::Binder | MarkRule::Link => {}
                 MarkRule::Term(_) => {
                     if let Some(root) = *term {
                         paints.push(Paint {

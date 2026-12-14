@@ -1329,11 +1329,13 @@ fn read_mark(
 ) -> Result<(MarkSpec, Span), StoryboardError> {
     let word = arguments.word("the name of the mark")?;
     let mark_name = name(word, "the name of a mark")?;
-    const RULES: &str = "redex, argument, contractum, term or current";
+    const RULES: &str = "redex, binder, link, argument, contractum, term or current";
     let kind = arguments.word(RULES)?;
     let rule = match bare(kind, RULES)? {
         "current" => MarkRule::Current,
         "redex" => MarkRule::Redex,
+        "binder" => MarkRule::Binder,
+        "link" => MarkRule::Link,
         "argument" => MarkRule::Argument,
         "contractum" => MarkRule::Contractum,
         "term" => {

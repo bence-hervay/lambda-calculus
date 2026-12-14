@@ -9,24 +9,29 @@
 //! way from where the diagram before the step draws it to where the
 //! diagram after draws it. The segments of `C` and `B` glide to their new
 //! places. Every occurrence of `x` gets a whole copy of `A`, every copy
-//! carried alike from where `A` was, whose place is left empty, in the
-//! shape `A` draws itself: its leftmost line ends a band below its lowest
-//! line across all the way, and the stub the redex drew below that, down
-//! to its link, goes with the link. The occurrence's own line stays in
-//! its column, its foot where `B` takes it, and only its top comes down
-//! onto the copy's foot, so that the two end as one line. The line of
-//! `λx` and the link of the application shrink to their left ends and
-//! fade, and an argument that no copy is made of fades where it is
-//! ([`pairs`]). Colours turn with the same progress as places. A step is
-//! drawn in three layers: the rest of the term, then what the step works
-//! on where it stands, then the copies; and near, every pixel shows
-//! exactly what is on top in each part of it ([`paint`]).
+//! carried alike from where `A` was, whose place is left empty: `A`'s
+//! root, its leftmost line down to the link, but for the link's row,
+//! goes whole and only shrinks from below, to a unit under the copy's
+//! lowest line across. The occurrence's own line stays in its column, its
+//! foot where `B` takes it, and only its top comes down onto the copy's
+//! foot, so that the two end as one line, the occurrence a unit at least.
+//! The line of `λx` and the link of the application shrink to their left
+//! ends and fade, and with the link the upright below it that the
+//! function hangs from, the two an L; an argument that no copy is made of
+//! fades where it is ([`pairs`]). Colours turn with the same progress as
+//! places, and may tell the binder, the L, the occurrences and the
+//! argument apart ([`StepColours`]). A step is drawn in three layers: the
+//! rest of the term, then what the step works on where it stands, then
+//! the copies; and near, every pixel shows exactly what is on top in each
+//! part of it ([`paint`]). At rest, where a line down meets one across,
+//! the pixel is the line across's.
 //!
 //! What makes it a motion and not a mix is the [`Provenance`] of the step:
 //! for every position of the term after it, the position before it that
 //! it comes from, in the context, in the body, or in copy `i` of the
 //! argument. The first frame of a step is the diagram before it and the
-//! last is the diagram after it, line for line.
+//! last is the diagram after it, pixel for pixel; a step ends in the
+//! pieces, and the colours, the next one starts in.
 
 mod occlusion;
 mod paint;
