@@ -394,3 +394,124 @@ fn exhibits_machines_tints_and_cells_are_read_and_checked() {
         StoryboardErrorKind::Missing("a time")
     );
 }
+
+#[test]
+fn a_run_is_read_with_its_defaults_and_shown_by_layers() {
+    let run =
+        "run stories\n    model /models/stories260K.bin\n    tokenizer \"/models/tok 512.bin\"\n";
+    let layers =
+        "shot a 4s\nlayer a/term\n    source run stories\nlayer a/page\n    source page stories\n";
+    let board = read(&format!("{FILM}{run}{layers}")).unwrap();
+    let spec = &board.runs[0];
+    assert_eq!(spec.name, "stories");
+    assert_eq!(spec.model, std::path::PathBuf::from("/models/stories260K.bin"));
+    assert_eq!(spec.tokenizer, std::path::PathBuf::from("/models/tok 512.bin"));
+    assert_eq!((spec.prompt.as_str(), spec.tokens), ("", 8));
+    assert_eq!(spec.window, RunWindow { width: 64, keep: 32 });
+    assert_eq!(spec.page, PageCells { columns: 32, rows: 4 });
+    assert_eq!(spec.drawing, None);
+    assert_eq!(board.layers[0].source, SourceSpec::Run { run: RunIndex(0), view: RunView::Term });
+    assert_eq!(board.layers[1].source, SourceSpec::Run { run: RunIndex(0), view: RunView::Page });
+
+    let given = format!(
+        "{FILM}{run}    prompt \"Once upon a time\"\n    tokens 12\n    window 128,64\n    page 24x6\n    policy reduce\n    draw 0.8 seed 7\n{layers}"
+    );
+    let spec = &read(&given).unwrap().runs[0];
+    assert_eq!((spec.prompt.as_str(), spec.tokens), ("Once upon a time", 12));
+    assert_eq!(spec.window, RunWindow { width: 128, keep: 64 });
+    assert_eq!(spec.page, PageCells { columns: 24, rows: 6 });
+    assert_eq!(spec.policy, "reduce");
+    assert_eq!(spec.drawing, Some(RunDrawing { temperature: 0.8, seed: 7 }));
+}
+
+#[test]
+fn a_malformed_run_is_refused_where_it_goes_wrong() {
+    let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
+    let with = |line: &str| failure(&format!("{FILM}{run}    {line}\nshot a 1s\n"));
+    assert_eq!(with("window 64,64").1, Location::new(5, 12));
+    assert!(matches!(
+        with("window 64,64").0,
+        StoryboardErrorKind::OutOfRange { what: "the tokens a window keeps", .. }
+    ));
+    assert!(matches!(with("window 64").0, StoryboardErrorKind::Expected { .. }));
+    assert!(matches!(
+        with("tokens 0").0,
+        StoryboardErrorKind::OutOfRange { what: "the tokens of a run", .. }
+    ));
+    assert!(matches!(
+        with("page 0x4").0,
+        StoryboardErrorKind::OutOfRange { what: "the sides of a page", .. }
+    ));
+    assert!(matches!(with("policy sometimes").0, StoryboardErrorKind::Unexpected(_)));
+    assert!(matches!(
+        with("draw 0").0,
+        StoryboardErrorKind::OutOfRange { what: "a temperature", .. }
+    ));
+    assert!(matches!(with("prompt once").0, StoryboardErrorKind::Expected { .. }));
+    assert_eq!(with("model n.bin"), (StoryboardErrorKind::Repeated("model"), Location::new(5, 5)));
+    assert!(matches!(with("weights w.bin").0, StoryboardErrorKind::UnknownDirective { .. }));
+    assert_eq!(
+        failure(&format!("{FILM}run stories\n    model m.bin\nshot a 1s\n")).0,
+        StoryboardErrorKind::Required("tokenizer")
+    );
+    assert!(matches!(
+        failure(&format!("{FILM}{run}{run}shot a 1s\n")).0,
+        StoryboardErrorKind::Duplicate { what: "run", .. }
+    ));
+    let layer = "shot a 1s\nlayer a/b\n    source run elsewhere\n";
+    assert_eq!(
+        failure(&format!("{FILM}{run}{layer}")).0,
+        StoryboardErrorKind::Undefined { what: "run", name: "elsewhere".into() }
+    );
+    let engine = "shot a 1s\nlayer a/b\n    source run stories\n    engine machine\n";
+    assert!(matches!(
+        failure(&format!("{FILM}{run}{engine}")).0,
+        StoryboardErrorKind::Unexpected(_)
+    ));
+}
+
+#[test]
+fn beats_are_read_in_order_and_take_the_place_of_steps() {
+    let layer = "shot a 10s\nlayer a/b\n    source term \"x\"\n";
+    let board = read(&format!(
+        "{FILM}{layer}    beat 0s at 0\n    beat 2s at start sample_logits ease-in\n    beat 4s at end sample_logits 3\n    beat 9s at all linear\n"
+    ))
+    .unwrap();
+    let beats = &board.layers[0].beats;
+    let at = |time: f64| crate::time::Seconds::new(time).unwrap();
+    assert_eq!(
+        beats,
+        &[
+            Beat { at: at(0.0), position: BeatPosition::Steps(0), easing: Easing::EaseInOut },
+            Beat {
+                at: at(2.0),
+                position: BeatPosition::Start { component: "sample_logits".into(), nth: 1 },
+                easing: Easing::EaseIn,
+            },
+            Beat {
+                at: at(4.0),
+                position: BeatPosition::End { component: "sample_logits".into(), nth: 3 },
+                easing: Easing::EaseInOut,
+            },
+            Beat { at: at(9.0), position: BeatPosition::All, easing: Easing::Linear },
+        ]
+    );
+    let with = |lines: &str| failure(&format!("{FILM}{layer}{lines}"));
+    assert!(matches!(
+        with("    beat 2s at 0\n    beat 1s at 5\n").0,
+        StoryboardErrorKind::OutOfRange { what: "the time of a beat", .. }
+    ));
+    assert_eq!(with("    beat 2s 0\n").0, StoryboardErrorKind::Missing("at"));
+    assert!(matches!(
+        with("    beat 2s at end sample_logits 0\n").0,
+        StoryboardErrorKind::OutOfRange { what: "which application", .. }
+    ));
+    assert!(matches!(
+        with("    beat 11s at 0\n").0,
+        StoryboardErrorKind::OutOfRange { what: "a time in a shot", .. }
+    ));
+    assert!(matches!(
+        with("    steps fill\n    beat 1s at all\n").0,
+        StoryboardErrorKind::Unexpected(_)
+    ));
+}

@@ -3,6 +3,7 @@
 
 pub mod exhibit;
 mod machine;
+mod run;
 mod stepped;
 
 use std::fmt;
@@ -10,7 +11,10 @@ use std::fmt;
 use lambda_syntax::named::Definitions;
 use lambda_term::{TermId, TermStore};
 
+use crate::storyboard::BeatPosition;
+
 pub use self::machine::{MachineSourceOptions, MachineStepLimit, MachineTerm};
+pub use self::run::{RecordedRun, RunPage, RunStage, RunTerm, RunTermOptions, Screen};
 pub use self::stepped::{StepLimit, SteppedTerm, read_term};
 
 /// Why a reduction could not give a state.
@@ -35,6 +39,24 @@ pub enum SourceError {
     },
     /// A step could not be taken.
     Step(String),
+    /// A run of a model could not be made or shown.
+    Run {
+        /// What it was doing.
+        stage: RunStage,
+        /// What went wrong.
+        message: String,
+    },
+    /// A run's term or page is marked by what the run tracks, never by
+    /// a term read for it.
+    NoText,
+    /// A place named by an application of a run that the reduction does
+    /// not have.
+    NoApplication {
+        /// The component.
+        component: String,
+        /// Which of its applications, from 1.
+        nth: u32,
+    },
 }
 
 impl fmt::Display for SourceError {
@@ -54,6 +76,13 @@ impl fmt::Display for SourceError {
                 limit.get()
             ),
             Self::Step(message) => write!(formatter, "a beta-step: {message}"),
+            Self::Run { stage, message } => write!(formatter, "a run, {stage}: {message}"),
+            Self::NoText => {
+                formatter.write_str("a run is marked by what it tracks, not by terms read for it")
+            }
+            Self::NoApplication { component, nth } => {
+                write!(formatter, "no application {nth} of {component} in a run shown here")
+            }
         }
     }
 }
@@ -67,6 +96,10 @@ pub enum Reduction {
     Stepped(Box<SteppedTerm>),
     /// By the machine, forward only, its shared forms shown.
     Machine(Box<MachineTerm>),
+    /// The term of a run of a model, at its beta-steps.
+    Run(Box<RunTerm>),
+    /// The page a run of a model shows, at its beta-steps.
+    Page(Box<RunPage>),
 }
 
 impl Reduction {
@@ -76,6 +109,8 @@ impl Reduction {
         match self {
             Self::Stepped(stepped) => stepped.store(),
             Self::Machine(machine) => machine.store(),
+            Self::Run(run) => run.store(),
+            Self::Page(page) => page.store(),
         }
     }
 
@@ -93,6 +128,7 @@ impl Reduction {
         match self {
             Self::Stepped(stepped) => stepped.read(text, definitions),
             Self::Machine(machine) => machine.read(text, definitions),
+            Self::Run(_) | Self::Page(_) => Err(SourceError::NoText),
         }
     }
 
@@ -105,6 +141,8 @@ impl Reduction {
         match self {
             Self::Stepped(stepped) => stepped.reach(state),
             Self::Machine(machine) => machine.reach(state),
+            Self::Run(run) => run.reach(state),
+            Self::Page(page) => page.reach(state),
         }
     }
 
@@ -117,6 +155,8 @@ impl Reduction {
         match self {
             Self::Stepped(stepped) => stepped.total(),
             Self::Machine(machine) => machine.total(),
+            Self::Run(run) => Ok(run.total()),
+            Self::Page(page) => Ok(page.total()),
         }
     }
 
@@ -127,6 +167,37 @@ impl Reduction {
         match self {
             Self::Stepped(stepped) => stepped.state(state),
             Self::Machine(machine) => machine.current(),
+            Self::Run(run) => run.current(),
+            Self::Page(page) => page.current().0,
+        }
+    }
+
+    /// The run it shows, if it shows one.
+    #[must_use]
+    pub fn run(&self) -> Option<&RecordedRun> {
+        match self {
+            Self::Stepped(_) | Self::Machine(_) => None,
+            Self::Run(run) => Some(run.run()),
+            Self::Page(page) => Some(page.run()),
+        }
+    }
+
+    /// The beta-steps at which `position` is.
+    ///
+    /// # Errors
+    ///
+    /// Fails on an application the reduction does not have, or on a
+    /// reduction longer than its limit for the normal form.
+    pub fn position(&mut self, position: &BeatPosition) -> Result<u64, SourceError> {
+        let application = |component: &String, nth: u32| {
+            let found = self.run().and_then(|run| run.application(component, nth));
+            found.ok_or_else(|| SourceError::NoApplication { component: component.clone(), nth })
+        };
+        match position {
+            BeatPosition::Steps(steps) => Ok(*steps),
+            BeatPosition::Start { component, nth } => Ok(application(component, *nth)?.0),
+            BeatPosition::End { component, nth } => Ok(application(component, *nth)?.1),
+            BeatPosition::All => self.total(),
         }
     }
 

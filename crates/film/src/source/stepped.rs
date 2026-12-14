@@ -257,6 +257,8 @@ impl SteppedTerm {
                         });
                     }
                 }
+                // Only a run reduces applications.
+                MarkRule::Current => {}
                 MarkRule::Term(_) => {
                     if let Some(root) = *term {
                         paints.push(Paint {

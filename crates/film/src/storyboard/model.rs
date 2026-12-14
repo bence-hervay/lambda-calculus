@@ -1,6 +1,8 @@
 //! A storyboard as the film reads it: typed, checked, with every name
 //! resolved.
 
+use std::path::PathBuf;
+
 use lambda_reduce::{CopiedValues, Strategy};
 use lambda_syntax::Span;
 use lambda_term::option::named_option;
@@ -19,6 +21,8 @@ pub struct Storyboard {
     pub shots: Vec<Shot>,
     /// The layers of every shot, in the order they are drawn.
     pub layers: Vec<Layer>,
+    /// The runs of models the layers show.
+    pub runs: Vec<RunSpec>,
 }
 
 impl Storyboard {
@@ -96,6 +100,75 @@ impl Palette {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ShotIndex(pub usize);
 
+/// A run of a model the layers can show: the window loop that shows its
+/// text on a page, staged in lambda-emulate and journaled, made once
+/// before the film is drawn.
+#[derive(Clone, PartialEq, Debug)]
+pub struct RunSpec {
+    /// Its name.
+    pub name: String,
+    /// The checkpoint, in llama2.c's format.
+    pub model: PathBuf,
+    /// The tokenizer, in llama2.c's format.
+    pub tokenizer: PathBuf,
+    /// The text before what it writes.
+    pub prompt: String,
+    /// The most tokens it writes.
+    pub tokens: u64,
+    /// The window it runs in.
+    pub window: RunWindow,
+    /// The cells of the page it writes on.
+    pub page: PageCells,
+    /// What the run reduces, computes natively or descends into, as
+    /// lambda-emulate reads a policy. The term of the run is the same
+    /// whatever it says; the policy says how finely the run is journaled.
+    pub policy: String,
+    /// How it picks a token: drawn, or the first greatest score if none.
+    pub drawing: Option<RunDrawing>,
+}
+
+/// The rolling window of a run: its positions, and those it keeps when it
+/// rolls.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RunWindow {
+    /// Its positions.
+    pub width: u64,
+    /// The positions kept, fewer than the width and more than none.
+    pub keep: u64,
+}
+
+/// The cells of a page of text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PageCells {
+    /// Across.
+    pub columns: u32,
+    /// Down.
+    pub rows: u32,
+}
+
+/// A run's token drawn from its scores.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct RunDrawing {
+    /// The temperature, more than none.
+    pub temperature: f64,
+    /// The generator's first state.
+    pub seed: u64,
+}
+
+/// The number of a run in its storyboard.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct RunIndex(pub usize);
+
+/// What a layer shows of a run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RunView {
+    /// The term of the whole run, reduced: every application the run
+    /// made, bound one after another, the model's weights among them.
+    Term,
+    /// The page the run shows, drawn from its term.
+    Page,
+}
+
 /// The number of a layer in its storyboard.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct LayerIndex(pub usize);
@@ -125,6 +198,9 @@ pub struct Layer {
     pub source: SourceSpec,
     /// How far the reduction has gone at each moment.
     pub steps: StepsSpec,
+    /// Where the reduction is at given times, in order, if the layer is
+    /// paced by them and not by its steps.
+    pub beats: Vec<Beat>,
     /// The colour of what no mark colours.
     pub tint: Option<Rgb>,
     /// How one state of the reduction turns into the next when the steps
@@ -170,6 +246,13 @@ pub enum SourceSpec {
     /// The same reduction an earlier layer shows, gone on with: another
     /// camera on it, or the next shot of it.
     Same(LayerIndex),
+    /// A run of a model, at the run's beta-steps.
+    Run {
+        /// The run.
+        run: RunIndex,
+        /// What of it.
+        view: RunView,
+    },
 }
 
 /// What reduces a term.
@@ -182,6 +265,42 @@ pub enum Engine {
     /// state the machine's shared form with closed values up to the size
     /// given written in every place they are used.
     Machine(CopiedValues),
+}
+
+/// Where a layer's reduction is at a time of its shot: between two beats
+/// it goes from the one to the other, eased as the later says.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Beat {
+    /// The time, in the shot.
+    pub at: Seconds,
+    /// Where the reduction is then.
+    pub position: BeatPosition,
+    /// How it goes there from the beat before.
+    pub easing: Easing,
+}
+
+/// A place in a reduction.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum BeatPosition {
+    /// So many beta-steps.
+    Steps(u64),
+    /// Where an application of a run starts: the `nth` of its component,
+    /// counted from 1.
+    Start {
+        /// The component's name.
+        component: String,
+        /// Which of its applications.
+        nth: u32,
+    },
+    /// Where an application of a run ends.
+    End {
+        /// The component's name.
+        component: String,
+        /// Which of its applications.
+        nth: u32,
+    },
+    /// The normal form.
+    All,
 }
 
 /// How many beta-steps a reduction has gone at each moment of its shot.
@@ -294,6 +413,9 @@ pub enum MarkRule {
     /// Every occurrence of a term, given in named text with the library's
     /// names.
     Term(String),
+    /// In a run's term, the arguments of the application the run is
+    /// reducing: its rows of weights, its vectors, its tables.
+    Current,
 }
 
 /// From a moment of the shot on, what the camera looks at.

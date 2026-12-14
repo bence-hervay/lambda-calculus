@@ -1,0 +1,536 @@
+//! A run of a model, shown as it reduces.
+//!
+//! A [`RecordedRun`] is the loop of lambda-emulate's staged evaluator
+//! that writes after a prompt in a rolling window and shows its text on a
+//! page: run once, before the film is drawn, under a policy that reduces
+//! every application, so that its journal knows the beta-steps each took.
+//! What a layer shows of it is made from the journal at any beta-step of
+//! the run: the term of the whole run ([`RunTerm`]), the chain of every
+//! application it made, bound one after another, the model's weights
+//! among them, as the machine has reduced it so far; or the page it shows
+//! then ([`RunPage`]), drawn from the page's term.
+//!
+//! The term of a run is far wider than anything else a film shows, and
+//! every frame reads it back into a store that only grows; a frame's
+//! store is let go once it holds more than [`RunTermOptions::store`] nodes,
+//! and the next frame builds the run's term again and reduces it from the
+//! start, which costs the beta-steps before that frame once.
+
+use std::fmt;
+use std::path::Path;
+use std::rc::Rc;
+
+use lambda_diagram::{Bitmap, Dimensions};
+use lambda_emulate::TokenId;
+use lambda_emulate::integer::{IntegerModel, QuantiseOptions};
+use lambda_emulate::llama2c::{BEGINNING, decode_all, read_checkpoint, read_tokenizer, vocabulary};
+use lambda_emulate::run::journal::{EntryIndex, HeldTable, Interval, Journal, Sources, Unpacker};
+use lambda_emulate::run::pages::{hold_page_show, page_screen, printable_layout};
+use lambda_emulate::run::window::{self, Drawing, PromptTokens, ShownPrompt, WindowOptions};
+use lambda_emulate::run::{ComponentPolicy, hold_vocabulary};
+use lambda_library::components::control::generate::{HeldShow, PageSink};
+use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
+use lambda_library::components::display::grid::Shape;
+use lambda_library::components::display::text::{Page, PageState, TextLayout};
+use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
+use lambda_library::components::model::llama::{HeldModel, LlamaGeneration, LlamaModel};
+use lambda_library::cost::DEFAULT_NODE_LIMIT;
+use lambda_library::evaluation::HeldName;
+use lambda_library::{Encoding, Library, StandardLibrary};
+use lambda_reduce::MachineOptions;
+use lambda_term::{NodeLimit, TermId, TermStore};
+
+use super::SourceError;
+use crate::storyboard::RunSpec;
+
+/// What making or showing a run was doing when it failed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RunStage {
+    /// Reading the checkpoint or the tokenizer.
+    Read,
+    /// Holding the model, the vocabulary, the page or the table.
+    Hold,
+    /// The staged run itself.
+    Run,
+    /// Making a term of the run from its journal.
+    Unpack,
+    /// Drawing a page.
+    Page,
+}
+
+impl fmt::Display for RunStage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Read => "reading its files",
+            Self::Hold => "holding its constants",
+            Self::Run => "running it",
+            Self::Unpack => "making its term from the journal",
+            Self::Page => "drawing its page",
+        })
+    }
+}
+
+fn failed(stage: RunStage) -> impl Fn(&dyn fmt::Display) -> SourceError {
+    move |error| SourceError::Run { stage, message: error.to_string() }
+}
+
+/// A run made once and journaled, which layers show at its beta-steps.
+pub struct RecordedRun {
+    library: Library,
+    model: HeldModel,
+    table: Option<HeldSamplingTable>,
+    seed: u64,
+    show: HeldShow<PageSink>,
+    layout: Rc<TextLayout>,
+    journal: Journal,
+    intervals: Vec<Interval>,
+    /// The beta-step of the run from which each page is shown, and the
+    /// append whose result it is, in order.
+    pages: Vec<(u64, EntryIndex)>,
+    tokens: Vec<TokenId>,
+    text: Vec<u8>,
+}
+
+impl fmt::Debug for RecordedRun {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RecordedRun")
+            .field("tokens", &self.tokens.len())
+            .field("applications", &self.intervals.len())
+            .field("beta_steps", &self.total())
+            .finish_non_exhaustive()
+    }
+}
+
+impl RecordedRun {
+    /// Runs `spec`: reads its files, holds the model in the standard
+    /// library, and runs the loop that shows its text, staged under its
+    /// policy and journaled.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a file cannot be read or is malformed, if a constant is too
+    /// large to hold, or if the run stops.
+    pub fn new(spec: &RunSpec) -> Result<Self, SourceError> {
+        let read = |path: &Path| {
+            std::fs::read(path).map_err(|error| SourceError::Run {
+                stage: RunStage::Read,
+                message: format!("{}: {error}", path.display()),
+            })
+        };
+        let checkpoint = read_checkpoint(&read(&spec.model)?)
+            .map_err(|error| failed(RunStage::Read)(&error))?
+            .model;
+        let pieces = read_tokenizer(&read(&spec.tokenizer)?, checkpoint.shape().vocabulary())
+            .map_err(|error| failed(RunStage::Read)(&error))?;
+        let vocabulary =
+            Rc::new(vocabulary(&pieces).map_err(|error| failed(RunStage::Read)(&error))?);
+        let integer = IntegerModel::quantise(&checkpoint, QuantiseOptions::STORIES_260K)
+            .map_err(|error| failed(RunStage::Hold)(&error))?;
+        let weights = integer.model_weights().map_err(|error| failed(RunStage::Hold)(&error))?;
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let held_vocabulary = hold_vocabulary(
+            &mut library,
+            HeldName::new("vocabulary"),
+            Rc::clone(&vocabulary),
+            DEFAULT_NODE_LIMIT,
+        )
+        .map_err(|error| failed(RunStage::Hold)(&error))?;
+        let model = LlamaModel::hold(HeldName::new("model"), Rc::new(weights), library.store_mut());
+        let table = match spec.drawing {
+            None => None,
+            Some(drawing) => {
+                let options = TableOptions {
+                    temperature: drawing.temperature,
+                    logits: integer.options().logits.0,
+                    power: TableOptions::DEFAULT.power,
+                };
+                let table = SamplingTable::exponential(options, LengthLimit::DEFAULT)
+                    .map_err(|error| failed(RunStage::Hold)(&error))?;
+                let held = Sample::hold(
+                    HeldName::new("sampling"),
+                    table,
+                    library.store_mut(),
+                    DEFAULT_NODE_LIMIT,
+                )
+                .map_err(|error| failed(RunStage::Hold)(&error))?;
+                Some(held)
+            }
+        };
+        let seed = spec.drawing.map_or(0, |drawing| drawing.seed);
+        let cells = Shape { columns: spec.page.columns, rows: spec.page.rows };
+        let layout = printable_layout(cells).map_err(|error| failed(RunStage::Hold)(&error))?;
+        let show = hold_page_show(&mut library, held_vocabulary, &layout, DEFAULT_NODE_LIMIT)
+            .map_err(|error| failed(RunStage::Hold)(&error))?;
+        let policy: ComponentPolicy =
+            spec.policy.parse().map_err(|error| failed(RunStage::Run)(&error))?;
+        let empty = PageState::empty(&layout);
+        let prompt = ShownPrompt {
+            bytes: spec.prompt.as_bytes(),
+            tokens: PromptTokens::Spaced { begin: BEGINNING },
+            empty: &empty,
+        };
+        let options = WindowOptions {
+            count: spec.tokens,
+            end: None,
+            width: spec.window.width,
+            keep: spec.window.keep,
+        };
+        let drawing = match &table {
+            Some(table) => Drawing::Drawn { table, seed },
+            None => Drawing::Greatest,
+        };
+        let run = window::shown::<LlamaGeneration, PageSink>(
+            &mut library,
+            (&model, &show),
+            prompt,
+            options,
+            drawing,
+            policy,
+            |_| (),
+        )
+        .map_err(|error| failed(RunStage::Run)(&error))?;
+        let previous = run.prompt.last().copied();
+        let decoded = decode_all(&vocabulary, previous, &run.tokens)
+            .map_err(|error| failed(RunStage::Run)(&error))?;
+        let text = [spec.prompt.as_bytes(), &decoded].concat();
+        let journal = run.journal;
+        let intervals = journal.intervals();
+        // A page is shown once the append that made it is reduced: from the
+        // end of the last application up to it.
+        let pages = journal
+            .shown()
+            .iter()
+            .map(|&append| {
+                let before = intervals.partition_point(|interval| interval.entry <= append);
+                let from = before.checked_sub(1).map_or(0, |last| intervals[last].end);
+                (from, append)
+            })
+            .collect();
+        Ok(Self {
+            library,
+            model,
+            table,
+            seed,
+            show,
+            layout,
+            journal,
+            intervals,
+            pages,
+            tokens: run.tokens,
+            text,
+        })
+    }
+
+    /// The constants the journal is rebuilt with.
+    fn held(&self) -> HeldTable<'_> {
+        let drawing = match &self.table {
+            Some(table) => Drawing::Drawn { table, seed: self.seed },
+            None => Drawing::Greatest,
+        };
+        let mut held = window::held_table(&self.model, drawing);
+        held.page(&self.show, &self.library, DEFAULT_NODE_LIMIT);
+        held
+    }
+
+    /// The beta-steps the run took: the length of its term's reduction.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.intervals.last().map_or(0, |interval| interval.end)
+    }
+
+    /// The applications the run reduced, in order, each with the
+    /// beta-steps of the run it took.
+    #[must_use]
+    pub fn intervals(&self) -> &[Interval] {
+        &self.intervals
+    }
+
+    /// Where the `nth` application of `component`, counted from 1, starts
+    /// and ends, in beta-steps of the run, if it made one.
+    #[must_use]
+    pub fn application(&self, component: &str, nth: u32) -> Option<(u64, u64)> {
+        let index = usize::try_from(nth.checked_sub(1)?).ok()?;
+        let interval =
+            self.intervals.iter().filter(|interval| interval.component == component).nth(index)?;
+        Some((interval.start, interval.end))
+    }
+
+    /// The tokens it wrote.
+    #[must_use]
+    pub fn tokens(&self) -> &[TokenId] {
+        &self.tokens
+    }
+
+    /// The prompt and what it wrote after it.
+    #[must_use]
+    pub fn text(&self) -> &[u8] {
+        &self.text
+    }
+}
+
+/// How the term of a run is read back at a frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RunTermOptions {
+    /// The most nodes a frame's term may take.
+    pub nodes: NodeLimit,
+    /// The nodes past which the store of the frames is let go and the
+    /// run's term made again in a new one.
+    pub store: usize,
+}
+
+impl RunTermOptions {
+    /// Fifty million nodes a frame, a store let go past a hundred and
+    /// twenty million, some seven gigabytes.
+    pub const DEFAULT: Self = Self { nodes: NodeLimit::nodes(50_000_000), store: 120_000_000 };
+}
+
+/// The term of a run at its beta-steps, read back as the machine's shared
+/// form, forward only.
+pub struct RunTerm {
+    run: Rc<RecordedRun>,
+    unpacker: Unpacker,
+    store: TermStore,
+    options: RunTermOptions,
+    reached: Option<(u64, TermId)>,
+    nodes: u64,
+}
+
+impl fmt::Debug for RunTerm {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RunTerm")
+            .field("run", &self.run)
+            .field("reached", &self.reached.map(|(beta_steps, _)| beta_steps))
+            .finish_non_exhaustive()
+    }
+}
+
+impl RunTerm {
+    /// The term of `run`, at its start.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the run's term cannot be made from its journal.
+    pub fn new(run: Rc<RecordedRun>, options: RunTermOptions) -> Result<Self, SourceError> {
+        let mut term = Self {
+            run,
+            unpacker: Unpacker::new(MachineOptions::DEFAULT),
+            store: TermStore::new(),
+            options,
+            reached: None,
+            nodes: 0,
+        };
+        term.reach(0)?;
+        Ok(term)
+    }
+
+    /// The store the term is in.
+    #[must_use]
+    pub fn store(&self) -> &TermStore {
+        &self.store
+    }
+
+    /// Takes the run's term to `beta_steps` beta-steps of the run, or to its
+    /// normal form if it has fewer.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the term cannot be made from the journal or reduced.
+    pub fn reach(&mut self, beta_steps: u64) -> Result<(), SourceError> {
+        let beta_steps = beta_steps.min(self.run.total());
+        if self.reached.is_some_and(|(reached, _)| reached == beta_steps) {
+            return Ok(());
+        }
+        if self.store.len() > self.options.store {
+            self.store = TermStore::new();
+        }
+        let run = &*self.run;
+        let held = run.held();
+        let sources = Sources { journal: &run.journal, library: &run.library, held: &held };
+        let reached = self
+            .unpacker
+            .run_term_at(sources, beta_steps, &mut self.store, self.options.nodes)
+            .map_err(|error| failed(RunStage::Unpack)(&error))?;
+        self.reached = Some((beta_steps, reached.term));
+        self.nodes = reached.nodes;
+        Ok(())
+    }
+
+    /// The beta-steps of the run.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.run.total()
+    }
+
+    /// The run.
+    #[must_use]
+    pub fn run(&self) -> &RecordedRun {
+        &self.run
+    }
+
+    /// The nodes reading back the term reached last took.
+    #[must_use]
+    pub const fn nodes(&self) -> u64 {
+        self.nodes
+    }
+
+    /// The arguments of the application the run is reducing at the
+    /// beta-step reached last, as terms of its store, each once: none
+    /// once it has reduced them all.
+    ///
+    /// # Errors
+    ///
+    /// Fails if an argument's term cannot be made from the journal.
+    pub fn current_arguments(&mut self) -> Result<Vec<TermId>, SourceError> {
+        let Some((beta_steps, _)) = self.reached else { return Ok(Vec::new()) };
+        let run = &*self.run;
+        let held = run.held();
+        let sources = Sources { journal: &run.journal, library: &run.library, held: &held };
+        let tracked = self
+            .unpacker
+            .tracked_at(sources, beta_steps, &mut self.store)
+            .map_err(|error| failed(RunStage::Unpack)(&error))?;
+        let mut terms: Vec<TermId> = Vec::new();
+        for part in tracked.arguments {
+            if !terms.contains(&part.term) {
+                terms.push(part.term);
+            }
+        }
+        Ok(terms)
+    }
+
+    /// The term reached last.
+    #[must_use]
+    pub fn current(&self) -> TermId {
+        self.reached.expect("made at the start").1
+    }
+}
+
+/// The screen of one page: its pixels as runs along its rows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Screen {
+    /// Its size.
+    pub dimensions: Dimensions,
+    /// Every run of lit pixels: its row, its first column and the column
+    /// after its last.
+    pub runs: Vec<(u32, u32, u32)>,
+}
+
+impl Screen {
+    fn of(bitmap: &Bitmap) -> Self {
+        let dimensions = bitmap.dimensions();
+        let width = dimensions.width.get();
+        let mut runs = Vec::new();
+        for (row, bytes) in (0u32..).zip(bitmap.packed_rows()) {
+            let lit = |column: u32| {
+                let byte = bytes[(column / 8) as usize];
+                byte & (0x80 >> (column % 8)) != 0
+            };
+            let mut column = 0;
+            while column < width {
+                if lit(column) {
+                    let start = column;
+                    while column < width && lit(column) {
+                        column += 1;
+                    }
+                    runs.push((row, start, column));
+                } else {
+                    column += 1;
+                }
+            }
+        }
+        Self { dimensions, runs }
+    }
+}
+
+/// The page a run shows at its beta-steps: the empty page before the
+/// first, then the result of every append once it is reduced.
+pub struct RunPage {
+    run: Rc<RecordedRun>,
+    unpacker: Unpacker,
+    store: TermStore,
+    /// The empty page's term and screen, then every page's, once made.
+    pages: Vec<Option<(TermId, Screen)>>,
+    current: usize,
+}
+
+impl fmt::Debug for RunPage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RunPage")
+            .field("run", &self.run)
+            .field("current", &self.current)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RunPage {
+    /// The pages of `run`, at its start.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the empty page cannot be drawn.
+    pub fn new(run: Rc<RecordedRun>) -> Result<Self, SourceError> {
+        let mut store = TermStore::new();
+        let empty = <Page>::encode(&PageState::empty(&run.layout), &mut store).term();
+        let screen = page_screen(&store, empty, &run.layout)
+            .map_err(|error| failed(RunStage::Page)(&error))?;
+        let mut pages = vec![Some((empty, Screen::of(&screen)))];
+        pages.resize(run.pages.len() + 1, None);
+        Ok(Self { run, unpacker: Unpacker::new(MachineOptions::DEFAULT), store, pages, current: 0 })
+    }
+
+    /// The store the pages' terms are in.
+    #[must_use]
+    pub fn store(&self) -> &TermStore {
+        &self.store
+    }
+
+    /// Makes the page shown after `beta_steps` beta-steps of the run.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the page cannot be made from the journal or drawn.
+    pub fn reach(&mut self, beta_steps: u64) -> Result<(), SourceError> {
+        let run = &*self.run;
+        self.current = run.pages.partition_point(|&(from, _)| from <= beta_steps);
+        if self.pages[self.current].is_some() {
+            return Ok(());
+        }
+        let (_, append) = run.pages[self.current - 1];
+        let value = run.journal.entry(append).result.ok_or_else(|| SourceError::Run {
+            stage: RunStage::Page,
+            message: "an append the run showed gave nothing".to_owned(),
+        })?;
+        let held = run.held();
+        let sources = Sources { journal: &run.journal, library: &run.library, held: &held };
+        let term = self
+            .unpacker
+            .value_term(sources, value, &mut self.store)
+            .map_err(|error| failed(RunStage::Unpack)(&error))?;
+        let screen = page_screen(&self.store, term, &run.layout)
+            .map_err(|error| failed(RunStage::Page)(&error))?;
+        self.pages[self.current] = Some((term, Screen::of(&screen)));
+        Ok(())
+    }
+
+    /// The run.
+    #[must_use]
+    pub fn run(&self) -> &RecordedRun {
+        &self.run
+    }
+
+    /// The page shown last, its term and its screen.
+    #[must_use]
+    pub fn current(&self) -> (TermId, &Screen) {
+        let (term, screen) = self.pages[self.current].as_ref().expect("made when reached");
+        (*term, screen)
+    }
+
+    /// The beta-steps of the run.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.run.total()
+    }
+}

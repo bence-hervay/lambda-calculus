@@ -38,13 +38,15 @@
 //! | `palette`          | names and hues, in degrees, as pairs: `softmax 190`        |
 //! | `shot NAME LENGTH` | a stretch of the film; shots follow one another            |
 //! | `layer SHOT/NAME`  | a rectangle of the screen during a shot                    |
+//! | `run NAME`         | a model's run, made once and shown by layers: `model FILE`, `tokenizer FILE` (llama2.c's), `prompt "TEXT"`, `tokens COUNT`, `window WIDTH,KEEP`, `page CxR`, `policy POLICY`, `draw TEMPERATURE [seed COUNT]` |
 //!
 //! | directive of a layer | forms |
 //! |----------------------|-------|
-//! | `source`  | `term "TEXT"`, named text in which the standard library's names stand for its components · `exhibit NAME`, a component on trivial arguments (see [`exhibit`](crate::source::exhibit)) · `same SHOT/LAYER`, the reduction an earlier layer shows, gone on with |
+//! | `source`  | `term "TEXT"`, named text in which the standard library's names stand for its components · `exhibit NAME`, a component on trivial arguments (see [`exhibit`](crate::source::exhibit)) · `same SHOT/LAYER`, the reduction an earlier layer shows, gone on with · `run NAME`, the term of a run at its beta-steps · `page NAME`, the page the run shows then |
 //! | `engine`  | `stepper [normal-order\|applicative-order]`, the default for a term · `machine [copy-limit COUNT]`, the default for an exhibit: closed values up to so many nodes written where they are used |
 //! | `tint`    | `HUE` or `#rrggbb`: the colour of what no mark colours |
 //! | `steps`   | `each TIME` · `per-frame COUNT` · `ramp FROM TO [EASING]` · `fill [EASING] [over TIME]` · `hold`, counted from when the layer appears |
+//! | `beat`    | `TIME at COUNT\|all\|start COMPONENT [N]\|end COMPONENT [N] [EASING]`, repeated, in order: where the reduction is at that time, a run's applications named by component and counted from 1; a layer paced by beats has no `steps` |
 //! | `fade`    | `TIME [EASING]`: how long two states are mixed at the end of the first |
 //! | `style`   | `move [highlight TIME] [travel TIME] [dissolve TIME] [reflow TIME] [EASING]` · `fade`: how a step slow enough to watch is shown; `move` is the default |
 //! | `mark`    | `NAME redex\|argument\|contractum\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given |
@@ -68,8 +70,9 @@ mod words;
 
 pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
-    Appearance, CameraKey, CameraTarget, Caption, CaptionPosition, Corner, Engine, Fade, Film, Fit,
-    FrameSize, Layer, LayerIndex, MarkRule, MarkSpec, Motion, Palette, Place, Shot, ShotIndex,
-    SourceSpec, StepStyle, StepsSpec, Storyboard,
+    Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, Corner,
+    Engine, Fade, Film, Fit, FrameSize, Layer, LayerIndex, MarkRule, MarkSpec, Motion, PageCells,
+    Palette, Place, RunDrawing, RunIndex, RunSpec, RunView, RunWindow, Shot, ShotIndex, SourceSpec,
+    StepStyle, StepsSpec, Storyboard,
 };
 pub use self::read::read;

@@ -11,7 +11,7 @@ use crate::colour::Rgb;
 use crate::motion::{Ink, Mapping, Part, Phases, StepColours, paint};
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
-use crate::schedule::{Moment, Schedule};
+use crate::schedule::{Key, Moment, Schedule};
 use crate::source::Reduction;
 use crate::storyboard::{
     CameraTarget, CaptionPosition, Corner, Layer, MarkRule, Place, ShotIndex, StepStyle, Storyboard,
@@ -55,6 +55,8 @@ enum Drawing {
     Pictures { current: usize, next: Option<usize> },
     /// A term too large to draw whole, through a frame.
     Framed { term: TermId },
+    /// The screen of a page.
+    Screen,
 }
 
 /// What the director lends a layer to draw with.
@@ -96,7 +98,9 @@ fn parts_of(rule: &MarkRule) -> &'static [Part] {
         MarkRule::Redex => &[Part::Redex, Part::Body, Part::Argument],
         MarkRule::Argument => &[Part::Argument],
         MarkRule::Contractum => &[Part::Body, Part::Argument],
-        MarkRule::Term(_) => &[Part::Context, Part::Redex, Part::Body, Part::Argument],
+        MarkRule::Term(_) | MarkRule::Current => {
+            &[Part::Context, Part::Redex, Part::Body, Part::Argument]
+        }
     }
 }
 
@@ -116,7 +120,7 @@ impl LayerState {
                 (MarkRule::Argument, _) => step_colours.argument = Some(colour),
                 (MarkRule::Contractum, _) => step_colours.contractum = Some(colour),
                 (MarkRule::Term(_), Some(term)) => step_colours.terms.push((*term, colour)),
-                (MarkRule::Term(_), None) => {}
+                (MarkRule::Term(_), None) | (MarkRule::Current, _) => {}
             }
         }
         Self {
@@ -198,7 +202,7 @@ impl LayerState {
         }
         let paints = match &mut slot.reduction {
             Reduction::Stepped(stepped) => stepped.paints(state, &self.marks),
-            Reduction::Machine(_) => Vec::new(),
+            Reduction::Machine(_) | Reduction::Run(_) | Reduction::Page(_) => Vec::new(),
         };
         let term = slot.reduction.state(state);
         let picture =
@@ -237,9 +241,21 @@ impl LayerState {
         if self.schedule.is_none() {
             let total = slot.reduction.total().map_err(failed)?;
             let remaining = total.saturating_sub(slot.base);
-            let schedule =
+            let schedule = if layer.beats.is_empty() {
                 Schedule::new(layer.steps, layer.fade, shown_for, film.rate, Some(remaining))
-                    .map_err(|error| FilmError::Schedule { layer: layer.name.clone(), error })?;
+                    .map_err(|error| FilmError::Schedule { layer: layer.name.clone(), error })?
+            } else {
+                let mut keys = Vec::with_capacity(layer.beats.len());
+                for beat in &layer.beats {
+                    let position = slot.reduction.position(&beat.position).map_err(failed)?;
+                    keys.push(Key {
+                        at: beat.at.since(layer.appearance.enter),
+                        position: position.saturating_sub(slot.base),
+                        easing: beat.easing,
+                    });
+                }
+                Schedule::keyed(&keys, layer.fade, shown_for, film.rate, Some(remaining))
+            };
             self.schedule = Some(schedule);
         }
         let frame = film.rate.frames_in(local.since(layer.appearance.enter));
@@ -253,6 +269,12 @@ impl LayerState {
             Moment { state: moment.counted(), towards_next: 0.0, ..moment }
         };
         let state = slot.base + moment.state;
+        // A run's term is read back whole at every state it reaches, which
+        // takes a second or so: a frame not drawn only counts.
+        if !draw && matches!(slot.reduction, Reduction::Run(_)) {
+            slot.shown = slot.shown.max(slot.base + moment.counted());
+            return Ok(());
+        }
         slot.reduction.reach(state + u64::from(keeps_states)).map_err(failed)?;
         let rectangle = Self::rectangle(layer, storyboard);
         let key_index = layer.cameras.iter().rposition(|key| key.at <= local).unwrap_or(0);
@@ -261,6 +283,8 @@ impl LayerState {
             CameraTarget::Whole => None,
             CameraTarget::Mark(name) => layer.marks.iter().position(|mark| &mark.name == name),
         };
+        let mark_target = mark;
+        let mut framed_marks: Vec<(TermId, Rgb)> = Vec::new();
 
         // A step slow enough to watch moves, and so does a state held
         // still, unless its tree is too large to follow.
@@ -307,8 +331,24 @@ impl LayerState {
         // The camera.
         let (wanted, drawing) = match moved {
             Some((wanted, _)) => (wanted, Drawing::Moving),
+            None if matches!(slot.reduction, Reduction::Page(_)) => {
+                let Reduction::Page(page) = &slot.reduction else { unreachable!("matched") };
+                let dimensions = page.current().1.dimensions;
+                let whole = PictureBox {
+                    left: 0.0,
+                    top: 0.0,
+                    right: f64::from(dimensions.width.get()),
+                    bottom: f64::from(dimensions.height.get()),
+                };
+                (whole, Drawing::Screen)
+            }
             None => {
-                let current = self.picture(slot, state, layouter);
+                // A run's term is never small enough to draw whole.
+                let current = if matches!(slot.reduction, Reduction::Run(_)) {
+                    None
+                } else {
+                    self.picture(slot, state, layouter)
+                };
                 let next = if moment.towards_next > 0.0 {
                     self.picture(slot, state + 1, layouter)
                 } else {
@@ -323,8 +363,8 @@ impl LayerState {
                         (wanted, Drawing::Pictures { current, next })
                     }
                     None => {
-                        // Too large to draw whole: drawn through a frame, in
-                        // one colour, the state a mix would show most of.
+                        // Too large to draw whole: drawn through a frame, the
+                        // state a mix would show most of.
                         let shown = state + u64::from(moment.towards_next >= 0.5);
                         let term = slot.reduction.state(shown);
                         let extent = layouter.extent(slot.reduction.store(), term);
@@ -334,7 +374,34 @@ impl LayerState {
                             right: extent.width as f64,
                             bottom: extent.height as f64,
                         };
-                        (whole, Drawing::Framed { term })
+                        // A run marks the arguments of the application it
+                        // reduces, and a camera on them looks at them all.
+                        framed_marks.clear();
+                        let current = self
+                            .marks
+                            .iter()
+                            .position(|(rule, _)| matches!(rule, MarkRule::Current));
+                        let mut wanted = whole;
+                        if let (Some(mark), Reduction::Run(run)) = (current, &mut slot.reduction) {
+                            let arguments = run.current_arguments().map_err(failed)?;
+                            let colour = self.colours[mark];
+                            framed_marks
+                                .extend(arguments.iter().take(8).map(|&term| (term, colour)));
+                            if mark_target == Some(mark) {
+                                let placements = layouter.locate(run.store(), term, &arguments);
+                                let found =
+                                    placements.into_iter().flatten().map(|placed| PictureBox {
+                                        left: placed.left as f64,
+                                        top: placed.top as f64,
+                                        right: (placed.left + placed.size.width) as f64,
+                                        bottom: (placed.top + placed.size.height) as f64,
+                                    });
+                                if let Some(union) = found.reduce(PictureBox::union) {
+                                    wanted = union;
+                                }
+                            }
+                        }
+                        (wanted, Drawing::Framed { term })
                     }
                 }
             }
@@ -384,9 +451,26 @@ impl LayerState {
             Drawing::Framed { term } => {
                 let store = slot.reduction.store();
                 let shape = ((width, height), (across, down));
-                draw_framed(layouter, (store, term), view, shape, plain, accumulator).map_err(
+                let colours = (plain, framed_marks.as_slice());
+                draw_framed(layouter, (store, term), view, shape, colours, accumulator).map_err(
                     |error| FilmError::Frame { layer: layer.name.clone(), error: Box::new(error) },
                 )?;
+            }
+            Drawing::Screen => {
+                let Reduction::Page(page) = &slot.reduction else {
+                    unreachable!("a screen is a page's")
+                };
+                let (layer_width, layer_height) = (f64::from(width), f64::from(height));
+                for &(row, start, end) in &page.current().1.runs {
+                    let top = (f64::from(row) - view.top) * down;
+                    let bottom = top + down;
+                    let left = (f64::from(start) - view.left) * across;
+                    let right = (f64::from(end) - view.left) * across;
+                    if bottom <= 0.0 || top >= layer_height || right <= 0.0 || left >= layer_width {
+                        continue;
+                    }
+                    accumulator.add_rectangle((left, top), (right, bottom), plain, 1.0);
+                }
             }
             Drawing::Pictures { current, next } => {
                 let colour = |label: Label| match label.mark_number() {

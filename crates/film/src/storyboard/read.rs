@@ -1,13 +1,16 @@
 //! Reading a storyboard: entries, then the directives of each.
 
+use std::path::PathBuf;
+
 use lambda_reduce::{CopiedValues, Strategy};
 use lambda_syntax::Span;
 use lambda_syntax::entries::{Entry, entries};
 
 use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
-    Appearance, CameraKey, CameraTarget, Caption, CaptionPosition, Corner, Engine, Fade, Film, Fit,
-    Layer, LayerIndex, MarkRule, MarkSpec, Motion, Palette, Place, Shot, ShotIndex, SourceSpec,
+    Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, Corner,
+    Engine, Fade, Film, Fit, Layer, LayerIndex, MarkRule, MarkSpec, Motion, PageCells, Palette,
+    Place, RunDrawing, RunIndex, RunSpec, RunView, RunWindow, Shot, ShotIndex, SourceSpec,
     StepStyle, StepsSpec, Storyboard,
 };
 use super::values::{
@@ -60,8 +63,13 @@ pub fn read(source: &str) -> Result<Storyboard, StoryboardError> {
     let mut entries = entries.iter();
     let first = entries.next().ok_or_else(|| error(StoryboardErrorKind::NoFilm, Span::empty(0)))?;
     let film = read_film(first)?;
-    let mut storyboard =
-        Storyboard { film, palette: Palette::default(), shots: Vec::new(), layers: Vec::new() };
+    let mut storyboard = Storyboard {
+        film,
+        palette: Palette::default(),
+        shots: Vec::new(),
+        layers: Vec::new(),
+        runs: Vec::new(),
+    };
     for entry in entries {
         let head = entry.head();
         let head_words = words(head.text, head.offset)?;
@@ -80,6 +88,10 @@ pub fn read(source: &str) -> Result<Storyboard, StoryboardError> {
             "layer" => {
                 let layer = read_layer(entry, &mut arguments, &storyboard)?;
                 storyboard.layers.push(layer);
+            }
+            "run" => {
+                let run = read_run(entry, &mut arguments, &storyboard)?;
+                storyboard.runs.push(run);
             }
             "film" => {
                 return Err(error(StoryboardErrorKind::Repeated("the film entry"), kind.span));
@@ -223,7 +235,8 @@ fn read_shot(
 struct LayerParts {
     source: Option<(SourceSpec, Span)>,
     engine: Option<(Engine, Span)>,
-    steps: Option<StepsSpec>,
+    steps: Option<(StepsSpec, Span)>,
+    beats: Vec<Beat>,
     fade: Fade,
     tint: Option<Rgb>,
     style: Option<StepStyle>,
@@ -283,6 +296,7 @@ fn read_layer(
         source: None,
         engine: None,
         steps: None,
+        beats: Vec::new(),
         fade: Fade { length: Seconds::ZERO, easing: Easing::EaseInOut },
         tint: None,
         style: None,
@@ -301,8 +315,9 @@ fn read_layer(
                 if parts.source.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("source"), directive.span));
                 }
-                let kind = arguments.word("term, exhibit or same")?;
-                let source = match bare(kind, "term, exhibit or same")? {
+                const KINDS: &str = "term, exhibit, run, page or same";
+                let kind = arguments.word(KINDS)?;
+                let source = match bare(kind, KINDS)? {
                     "term" => {
                         let text = quoted(arguments.word("the term")?, "the term, quoted")?;
                         SourceSpec::Term {
@@ -326,6 +341,22 @@ fn read_layer(
                             name: exhibit.to_owned(),
                             engine: Engine::Machine(CopiedValues::DEFAULT),
                         }
+                    }
+                    view @ ("run" | "page") => {
+                        let word = arguments.word("the name of a run")?;
+                        let run_name = name(word, "the name of a run")?;
+                        let run = storyboard.runs.iter().position(|run| run.name == run_name);
+                        let run = run.ok_or_else(|| {
+                            error(
+                                StoryboardErrorKind::Undefined {
+                                    what: "run",
+                                    name: run_name.to_owned(),
+                                },
+                                word.span,
+                            )
+                        })?;
+                        let view = if view == "run" { RunView::Term } else { RunView::Page };
+                        SourceSpec::Run { run: RunIndex(run), view }
                     }
                     "same" => {
                         let word = arguments.word("the layer")?;
@@ -374,7 +405,27 @@ fn read_layer(
                     _ => return Err(unknown_directive("engine", kind)),
                 }
             }
-            "steps" => parts.steps = Some(read_steps(&mut arguments)?),
+            "steps" => parts.steps = Some((read_steps(&mut arguments)?, directive.span)),
+            "beat" => {
+                let word = arguments.word("the time of the beat")?;
+                let at = within(word, seconds(word)?)?;
+                if parts.beats.last().is_some_and(|beat| beat.at >= at) {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "the time of a beat",
+                            range: "after the beat before",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), word.span));
+                }
+                let position = read_beat_position(&mut arguments)?;
+                let easing = arguments.optional_name().unwrap_or(Easing::EaseInOut);
+                parts.beats.push(Beat { at, position, easing });
+            }
             "fade" => {
                 let word = arguments.word("the length of the fade")?;
                 let length = within(word, seconds(word)?)?;
@@ -495,6 +546,12 @@ fn read_layer(
         }
         arguments.finish()?;
     }
+    if let (Some((_, span)), false) = (parts.steps, parts.beats.is_empty()) {
+        return Err(error(
+            StoryboardErrorKind::Unexpected("steps: a layer paced by beats has no steps".into()),
+            span,
+        ));
+    }
     let (source, _) = parts
         .source
         .ok_or_else(|| error(StoryboardErrorKind::Required("source"), entry.head().span()))?;
@@ -507,6 +564,15 @@ fn read_layer(
             return Err(error(
                 StoryboardErrorKind::Unexpected(
                     "engine: a layer that shows the same reduction has its engine".into(),
+                ),
+                span,
+            ));
+        }
+        (SourceSpec::Run { .. }, Some((_, span))) => {
+            return Err(error(
+                StoryboardErrorKind::Unexpected(
+                    "engine: a run's term is reduced by the machine its run was journaled for"
+                        .into(),
                 ),
                 span,
             ));
@@ -527,7 +593,8 @@ fn read_layer(
         name: full_name.to_owned(),
         shot: ShotIndex(shot),
         source,
-        steps: parts.steps.unwrap_or(StepsSpec::Hold),
+        steps: parts.steps.map_or(StepsSpec::Hold, |(steps, _)| steps),
+        beats: parts.beats,
         tint: parts.tint,
         fade: parts.fade,
         style: parts.style.unwrap_or(StepStyle::Move(Motion::DEFAULT)),
@@ -538,6 +605,200 @@ fn read_layer(
         appearance: parts.appearance,
         captions: parts.captions,
         span: entry.head().span(),
+    })
+}
+
+/// The policy a run is journaled with unless it says otherwise: every
+/// application reduced, the loop that shows the text descended into.
+const RUN_POLICY: &str = "reduce,model_llama_shown=descend,model_llama_drawn_shown=descend";
+
+fn read_run(
+    entry: &Entry<'_>,
+    arguments: &mut Arguments<'_, '_>,
+    storyboard: &Storyboard,
+) -> Result<RunSpec, StoryboardError> {
+    let word = arguments.word("the name of the run")?;
+    let run_name = name(word, "the name of a run")?;
+    if storyboard.runs.iter().any(|run| run.name == run_name) {
+        return Err(error(
+            StoryboardErrorKind::Duplicate { what: "run", name: run_name.to_owned() },
+            word.span,
+        ));
+    }
+    arguments.finish()?;
+    let mut model = None;
+    let mut tokenizer = None;
+    let mut run = RunSpec {
+        name: run_name.to_owned(),
+        model: PathBuf::new(),
+        tokenizer: PathBuf::new(),
+        prompt: String::new(),
+        tokens: 8,
+        window: RunWindow { width: 64, keep: 32 },
+        page: PageCells { columns: 32, rows: 4 },
+        policy: RUN_POLICY.to_owned(),
+        drawing: None,
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    for (line, end) in directives(entry)? {
+        let directive = &line[0];
+        let mut arguments = Arguments::new(&line[1..], end);
+        let known = ["model", "tokenizer", "prompt", "tokens", "window", "page", "policy", "draw"];
+        let Some(&kind) = known.iter().find(|&&known| known == &*directive.text) else {
+            return Err(unknown_directive("run", directive));
+        };
+        if seen.contains(&kind) {
+            return Err(error(StoryboardErrorKind::Repeated(kind), directive.span));
+        }
+        seen.push(kind);
+        match kind {
+            "model" => model = Some(file(arguments.word("the checkpoint's file")?)),
+            "tokenizer" => tokenizer = Some(file(arguments.word("the tokenizer's file")?)),
+            "prompt" => {
+                run.prompt =
+                    quoted(arguments.word("the prompt")?, "the prompt, quoted")?.to_owned();
+            }
+            "tokens" => {
+                let word = arguments.word("a count of tokens")?;
+                run.tokens = count(word)?;
+                if !(1..=4096).contains(&run.tokens) {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "the tokens of a run",
+                            range: "from 1 to 4096",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+            }
+            "window" => {
+                const WINDOW: &str = "a window such as 64,32: its width, then the tokens it keeps";
+                let word = arguments.word(WINDOW)?;
+                let (width, keep) = pair(word, ',', WINDOW)?;
+                if keep == 0 || keep >= width {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "the tokens a window keeps",
+                            range: "more than none and fewer than its width",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+                run.window = RunWindow { width: u64::from(width), keep: u64::from(keep) };
+            }
+            "page" => {
+                const PAGE: &str = "the cells of a page such as 32x4";
+                let word = arguments.word(PAGE)?;
+                let (columns, rows) = pair(word, 'x', PAGE)?;
+                if !(1..=256).contains(&columns) || !(1..=256).contains(&rows) {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "the sides of a page",
+                            range: "from 1 to 256 cells",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+                run.page = PageCells { columns, rows };
+            }
+            "policy" => {
+                let word = arguments.word("a policy")?;
+                if let Err(problem) = word.text.parse::<lambda_emulate::run::ComponentPolicy>() {
+                    return Err(error(
+                        StoryboardErrorKind::Unexpected(format!("policy: {problem}")),
+                        word.span,
+                    ));
+                }
+                run.policy = word.text.to_string();
+            }
+            "draw" => {
+                let word = arguments.word("a temperature")?;
+                let temperature = rate(word)?;
+                if !(temperature > 0.0 && temperature <= 16.0) {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "a temperature",
+                            range: "more than 0 and at most 16",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+                let seed =
+                    if arguments.keyword("seed") { count(arguments.word("a seed")?)? } else { 0 };
+                run.drawing = Some(RunDrawing { temperature, seed });
+            }
+            _ => unreachable!("every known directive is read"),
+        }
+        arguments.finish()?;
+    }
+    let head = entry.head().span();
+    run.model = model.ok_or_else(|| error(StoryboardErrorKind::Required("model"), head))?;
+    run.tokenizer =
+        tokenizer.ok_or_else(|| error(StoryboardErrorKind::Required("tokenizer"), head))?;
+    Ok(run)
+}
+
+/// A file, quoted or bare: `~/` at its start stands for the home
+/// directory.
+fn file(word: &Word<'_>) -> PathBuf {
+    match (word.text.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(&*word.text),
+    }
+}
+
+/// Two counts with `separator` between them.
+fn pair(
+    word: &Word<'_>,
+    separator: char,
+    what: &'static str,
+) -> Result<(u32, u32), StoryboardError> {
+    let text = bare(word, what)?;
+    let parts = text.split_once(separator).and_then(|(first, second)| {
+        Some((first.parse::<u32>().ok()?, second.parse::<u32>().ok()?))
+    });
+    parts.ok_or_else(|| {
+        error(
+            StoryboardErrorKind::Expected { expected: what, found: word.text.to_string() },
+            word.span,
+        )
+    })
+}
+
+fn read_beat_position(arguments: &mut Arguments<'_, '_>) -> Result<BeatPosition, StoryboardError> {
+    const WHAT: &str = "a count, all, start or end";
+    let word = arguments.word(WHAT)?;
+    let edge = match &*word.text {
+        "all" if !word.quoted => return Ok(BeatPosition::All),
+        "start" | "end" if !word.quoted => word.text.to_string(),
+        _ => return Ok(BeatPosition::Steps(count(word)?)),
+    };
+    let component = name(arguments.word("a component")?, "the name of a component")?.to_owned();
+    let nth = match arguments.peek() {
+        Some(next) if !next.quoted && next.text.starts_with(|c: char| c.is_ascii_digit()) => {
+            let word = arguments.word("which application")?;
+            let nth = count(word)?;
+            u32::try_from(nth).ok().filter(|&nth| nth > 0).ok_or_else(|| {
+                error(
+                    StoryboardErrorKind::OutOfRange {
+                        what: "which application",
+                        range: "from 1, the first",
+                        found: word.text.to_string(),
+                    },
+                    word.span,
+                )
+            })?
+        }
+        _ => 1,
+    };
+    Ok(if edge == "start" {
+        BeatPosition::Start { component, nth }
+    } else {
+        BeatPosition::End { component, nth }
     })
 }
 
@@ -585,18 +846,6 @@ fn read_cell(arguments: &mut Arguments<'_, '_>) -> Result<Place, StoryboardError
     const CELL: &str = "a cell such as 2,1";
     const GRID: &str = "a grid such as 4x3";
     let cell = arguments.word(CELL)?;
-    let pair = |word: &Word<'_>, separator: char, what: &'static str| {
-        let text = bare(word, what)?;
-        let parts = text.split_once(separator).and_then(|(first, second)| {
-            Some((first.parse::<u32>().ok()?, second.parse::<u32>().ok()?))
-        });
-        parts.ok_or_else(|| {
-            error(
-                StoryboardErrorKind::Expected { expected: what, found: word.text.to_string() },
-                word.span,
-            )
-        })
-    };
     let (column, row) = pair(cell, ',', CELL)?;
     if !arguments.keyword("of") {
         return Err(error(StoryboardErrorKind::Missing("of"), cell.span));
@@ -672,8 +921,10 @@ fn read_mark(
 ) -> Result<(MarkSpec, Span), StoryboardError> {
     let word = arguments.word("the name of the mark")?;
     let mark_name = name(word, "the name of a mark")?;
-    let kind = arguments.word("redex, argument, contractum or term")?;
-    let rule = match bare(kind, "redex, argument, contractum or term")? {
+    const RULES: &str = "redex, argument, contractum, term or current";
+    let kind = arguments.word(RULES)?;
+    let rule = match bare(kind, RULES)? {
+        "current" => MarkRule::Current,
         "redex" => MarkRule::Redex,
         "argument" => MarkRule::Argument,
         "contractum" => MarkRule::Contractum,

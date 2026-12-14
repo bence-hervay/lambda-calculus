@@ -3,7 +3,7 @@
 use std::fmt;
 
 use crate::storyboard::{Fade, StepsSpec};
-use crate::time::{FrameRate, Seconds};
+use crate::time::{Easing, FrameRate, Seconds};
 
 /// What a layer shows of its reduction at one frame: the state after so
 /// many beta-steps, how far it has gone into the step to the next, and
@@ -58,6 +58,72 @@ pub struct Schedule {
     moments: Vec<Moment>,
 }
 
+/// A place a reduction is at, at a time: what a beat of a storyboard
+/// comes to once its place is known.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Key {
+    /// The time, from the start of the schedule.
+    pub at: Seconds,
+    /// The beta-steps.
+    pub position: u64,
+    /// How the reduction goes there from the key before.
+    pub easing: Easing,
+}
+
+/// How positions in beta-steps, frame by frame, are made moments.
+struct Pacing {
+    fade: Fade,
+    frame_time: f64,
+    last: u64,
+}
+
+impl Pacing {
+    fn still(&self, state: u64) -> Moment {
+        Moment {
+            state: state.min(self.last),
+            towards_next: 0.0,
+            settled: 1.0,
+            within: 0.0,
+            step_length: Seconds::ZERO,
+        }
+    }
+
+    /// A position in beta-steps, gone on at `pace` beta-steps a frame.
+    fn mixed(&self, position: f64, pace: f64) -> Moment {
+        // Positions are far below 2^53 beta-steps.
+        let state = position.floor() as u64;
+        if state >= self.last {
+            return self.still(self.last);
+        }
+        let fraction = position - position.floor();
+        let fade = self.fade;
+        let towards_next =
+            if fade.length.get() > 0.0 { fade.easing.apply(fraction) as f32 } else { 0.0 };
+        let step_length = if pace > 0.0 { self.frame_time / pace } else { 0.0 };
+        Moment {
+            state,
+            towards_next,
+            settled: 1.0,
+            within: fraction as f32,
+            step_length: Seconds::new(step_length).unwrap_or(Seconds::ZERO),
+        }
+    }
+
+    /// The moments of positions given frame by frame.
+    fn paced(&self, positions: &[f64]) -> Vec<Moment> {
+        (0..positions.len())
+            .map(|frame| {
+                let pace = match positions.get(frame + 1) {
+                    Some(next) => next - positions[frame],
+                    None if frame > 0 => positions[frame] - positions[frame - 1],
+                    None => 0.0,
+                };
+                self.mixed(positions[frame], pace)
+            })
+            .collect()
+    }
+}
+
 /// The part of the time a state is shown in which its marks turn from
 /// those of its arrival to those of its departure.
 const SETTLING: f64 = 0.3;
@@ -80,45 +146,9 @@ impl Schedule {
         let frames = rate.frames_in(length).max(1);
         let frame_time = rate.frame_time().get();
         let last = total.unwrap_or(u64::MAX);
-        let still = |state: u64| Moment {
-            state: state.min(last),
-            towards_next: 0.0,
-            settled: 1.0,
-            within: 0.0,
-            step_length: Seconds::ZERO,
-        };
-        // A position in beta-steps, gone on at `pace` beta-steps a frame.
-        let mixed = |position: f64, pace: f64| {
-            // Positions are far below 2^53 beta-steps.
-            let state = position.floor() as u64;
-            if state >= last {
-                return still(last);
-            }
-            let fraction = position - position.floor();
-            let towards_next =
-                if fade.length.get() > 0.0 { fade.easing.apply(fraction) as f32 } else { 0.0 };
-            let step_length = if pace > 0.0 { frame_time / pace } else { 0.0 };
-            Moment {
-                state,
-                towards_next,
-                settled: 1.0,
-                within: fraction as f32,
-                step_length: Seconds::new(step_length).unwrap_or(Seconds::ZERO),
-            }
-        };
-        // The moments of positions given frame by frame.
-        let paced = |positions: Vec<f64>| -> Vec<Moment> {
-            (0..positions.len())
-                .map(|frame| {
-                    let pace = match positions.get(frame + 1) {
-                        Some(next) => next - positions[frame],
-                        None if frame > 0 => positions[frame] - positions[frame - 1],
-                        None => 0.0,
-                    };
-                    mixed(positions[frame], pace)
-                })
-                .collect()
-        };
+        let pacing = Pacing { fade, frame_time, last };
+        let still = |state: u64| pacing.still(state);
+        let paced = |positions: Vec<f64>| pacing.paced(&positions);
         let moments = match steps {
             StepsSpec::Hold => vec![still(0); frames as usize + 1],
             StepsSpec::Each(interval) => (0..=frames)
@@ -179,6 +209,41 @@ impl Schedule {
         Ok(Self { moments })
     }
 
+    /// The schedule that goes through `keys`, in order of their times,
+    /// for `length` at `rate`, states mixed as `fade` says, of a reduction
+    /// of `total` beta-steps if that is known: at each key's position at
+    /// its time, eased between, before the first at the first's and after
+    /// the last at the last's.
+    #[must_use]
+    pub fn keyed(
+        keys: &[Key],
+        fade: Fade,
+        length: Seconds,
+        rate: FrameRate,
+        total: Option<u64>,
+    ) -> Self {
+        let frames = rate.frames_in(length).max(1);
+        let frame_time = rate.frame_time().get();
+        let pacing = Pacing { fade, frame_time, last: total.unwrap_or(u64::MAX) };
+        let positions: Vec<f64> = (0..=frames)
+            .map(|frame| {
+                let time = f64::from(frame) * frame_time;
+                let after = keys.partition_point(|key| key.at.get() <= time);
+                match (after.checked_sub(1).map(|before| keys[before]), keys.get(after).copied()) {
+                    (Some(from), Some(to)) => {
+                        let span = (to.at.get() - from.at.get()).max(f64::MIN_POSITIVE);
+                        let amount = to.easing.apply((time - from.at.get()) / span);
+                        let (from, to) = (from.position as f64, to.position as f64);
+                        from + (to - from) * amount
+                    }
+                    (Some(key), None) | (None, Some(key)) => key.position as f64,
+                    (None, None) => 0.0,
+                }
+            })
+            .collect();
+        Self { moments: pacing.paced(&positions) }
+    }
+
     /// The moment of frame `frame` of the shot; past its end, the last.
     #[must_use]
     pub fn at(&self, frame: u32) -> Moment {
@@ -201,7 +266,6 @@ impl Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::Easing;
 
     fn seconds(value: f64) -> Seconds {
         Seconds::new(value).unwrap()
@@ -273,6 +337,22 @@ mod tests {
         assert_eq!(early.at(30).state, 300);
         assert_eq!(early.at(60).state, 600);
         assert_eq!(early.at(90).state, 600);
+    }
+
+    #[test]
+    fn a_keyed_schedule_goes_through_its_keys_and_holds_outside_them() {
+        let key =
+            |at: f64, position: u64| Key { at: seconds(at), position, easing: Easing::Linear };
+        let keys = [key(0.5, 100), key(1.0, 400), key(1.5, 400)];
+        let schedule = Schedule::keyed(&keys, NO_FADE, seconds(2.0), FrameRate::SIXTY, Some(1000));
+        assert_eq!(schedule.at(0).state, 100);
+        assert_eq!(schedule.at(30).state, 100);
+        assert_eq!(schedule.at(45).state, 250);
+        assert_eq!(schedule.at(60).state, 400);
+        assert_eq!(schedule.at(119).state, 400);
+        // Ten beta-steps a frame between the first two keys.
+        assert!((schedule.at(40).step_length.get() * 60.0 - 0.1).abs() < 1e-9);
+        assert_eq!(schedule.at(90).step_length, Seconds::ZERO);
     }
 
     #[test]

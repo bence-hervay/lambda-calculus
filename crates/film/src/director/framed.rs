@@ -3,8 +3,8 @@
 //! cover, counted on the term as a graph.
 
 use lambda_diagram::{
-    Bands, Column, Dimensions, Error, Frame, Height, Layouter, Lead, PixelLimit, Position, Row,
-    ScaleRatio, Skip, Width,
+    Bands, Column, Coverages, Dimensions, Error, Frame, Height, Layouter, Lead, PixelLimit,
+    Position, Row, ScaleRatio, Skip, Width,
 };
 use lambda_term::{TermId, TermStore};
 
@@ -45,17 +45,19 @@ fn start(view_start: f64, scale: f64, output: u32) -> Option<(u64, u32)> {
 
 /// Adds the picture of `term`, as `view` shows it on a layer of `size`
 /// pixels at `scales` pixels of the layer to one of the picture, to
-/// `accumulator` in `colour`.
+/// `accumulator`: each of `marks`, a subterm and a colour, in its colour
+/// wherever it occurs, the innermost where marks nest, and the rest in
+/// `plain`.
 ///
 /// # Errors
 ///
-/// Fails if the diagram cannot be framed.
+/// Fails if the diagram cannot be framed, or on more than eight marks.
 pub(super) fn draw_framed(
     layouter: &mut Layouter,
     (store, term): (&TermStore, TermId),
     view: View,
     (size, scales): ((u32, u32), (f64, f64)),
-    colour: Rgb,
+    (plain, marks): (Rgb, &[(TermId, Rgb)]),
     accumulator: &mut Accumulator,
 ) -> Result<(), Error> {
     let (width, height) = size;
@@ -74,18 +76,29 @@ pub(super) fn draw_framed(
         lead: Lead::NONE,
         skip: Skip { columns: skip_columns, rows: skip_rows },
     };
-    let coverages = layouter.frame_coverage(store, term, frame, PixelLimit::DEFAULT)?;
-    for row in 0..height {
-        for column in 0..width {
-            let Some(coverage) = coverages.get(Column::new(column), Row::new(row)) else {
-                continue;
-            };
-            if coverage.lit() == 0 {
-                continue;
+    let mut add = |coverages: &Coverages, colour: Rgb| {
+        for row in 0..height {
+            for column in 0..width {
+                let Some(coverage) = coverages.get(Column::new(column), Row::new(row)) else {
+                    continue;
+                };
+                if coverage.lit() == 0 {
+                    continue;
+                }
+                let cover = (coverage.lit() as f64 / coverage.area() as f64) as f32;
+                accumulator.add_cover(column, row, colour, cover);
             }
-            let cover = (coverage.lit() as f64 / coverage.area() as f64) as f32;
-            accumulator.add_cover(column, row, colour, cover);
         }
+    };
+    if marks.is_empty() {
+        add(&layouter.frame_coverage(store, term, frame, PixelLimit::DEFAULT)?, plain);
+        return Ok(());
+    }
+    let terms: Vec<TermId> = marks.iter().map(|&(term, _)| term).collect();
+    let marked = layouter.frame_coverage_marked(store, term, frame, &terms, PixelLimit::DEFAULT)?;
+    add(&marked.rest, plain);
+    for (coverages, &(_, colour)) in marked.marks.iter().zip(marks) {
+        add(coverages, colour);
     }
     Ok(())
 }

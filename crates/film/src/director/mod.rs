@@ -7,6 +7,7 @@ mod layer;
 mod moving;
 
 use std::fmt;
+use std::rc::Rc;
 
 use lambda_diagram::{Layouter, PixelLimit, Style};
 use lambda_library::StandardLibrary;
@@ -18,9 +19,12 @@ use crate::raster::{Accumulator, Canvas, TextWriter};
 use crate::schedule::ScheduleError;
 use crate::source::exhibit::exhibit;
 use crate::source::{
-    MachineSourceOptions, MachineTerm, Reduction, SourceError, StepLimit, SteppedTerm, read_term,
+    MachineSourceOptions, MachineTerm, RecordedRun, Reduction, RunPage, RunTerm, RunTermOptions,
+    SourceError, StepLimit, SteppedTerm, read_term,
 };
-use crate::storyboard::{Corner, Engine, LayerIndex, MarkRule, SourceSpec, Storyboard};
+use crate::storyboard::{
+    Corner, Engine, LayerIndex, MarkRule, RunIndex, RunView, SourceSpec, Storyboard,
+};
 use crate::time::{FrameIndex, Seconds};
 
 /// The most pixels a picture drawn whole may have: two bytes a pixel are
@@ -123,6 +127,8 @@ impl Director {
             matches!(layer.source, SourceSpec::Term { .. } | SourceSpec::Exhibit { .. })
         });
         let mut standard = needs_library.then(StandardLibrary::new);
+        // Each run is made once, when the first layer that shows it needs it.
+        let mut runs: Vec<Option<Rc<RecordedRun>>> = vec![None; storyboard.runs.len()];
         let mut slots = Vec::new();
         let mut layers: Vec<LayerState> = Vec::new();
         for (index, layer) in storyboard.layers.iter().enumerate() {
@@ -142,6 +148,25 @@ impl Director {
                     Some(reduction(library.store().clone(), term, *engine).map_err(failed)?)
                 }
                 SourceSpec::Same(_) => None,
+                SourceSpec::Run { run: RunIndex(run), view } => {
+                    let recorded = match &runs[*run] {
+                        Some(recorded) => Rc::clone(recorded),
+                        None => {
+                            let recorded =
+                                Rc::new(RecordedRun::new(&storyboard.runs[*run]).map_err(failed)?);
+                            runs[*run] = Some(Rc::clone(&recorded));
+                            recorded
+                        }
+                    };
+                    Some(match view {
+                        RunView::Term => Reduction::Run(Box::new(
+                            RunTerm::new(recorded, RunTermOptions::DEFAULT).map_err(failed)?,
+                        )),
+                        RunView::Page => {
+                            Reduction::Page(Box::new(RunPage::new(recorded).map_err(failed)?))
+                        }
+                    })
+                }
             };
             let slot = match (reduction, &layer.source) {
                 (Some(reduction), _) => {
@@ -266,7 +291,9 @@ impl Director {
     fn write_counter(&mut self) {
         let film = self.storyboard.film;
         let Some(corner) = film.counter else { return };
-        let total: u64 = self.slots.iter().map(|slot| slot.shown).sum();
+        // A run's page shows the beta-steps its term counts.
+        let counted = |slot: &&Slot| !matches!(slot.reduction, Reduction::Page(_));
+        let total: u64 = self.slots.iter().filter(counted).map(|slot| slot.shown).sum();
         let text = format!("β {}", grouped(total));
         let scale = film.text_scale;
         let width = self.text.width(&text, scale);
