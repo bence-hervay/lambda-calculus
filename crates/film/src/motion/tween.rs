@@ -139,6 +139,24 @@ impl Timing {
         self.end
     }
 
+    /// Whether the step's parts are lit as the morph starts, having lit
+    /// up in the hold after the step before, and the next step's light up
+    /// in the hold after this one.
+    #[must_use]
+    pub fn leads(&self) -> bool {
+        !self.lights_first && self.end < 1.0
+    }
+
+    /// How far the next step's parts have lit up `within` this one, in
+    /// the first half of the hold after the morph.
+    fn settling(&self, within: f64) -> f32 {
+        if within <= self.end {
+            0.0
+        } else {
+            self.easing.apply(((within - self.end) / ((1.0 - self.end) / 2.0)).min(1.0)) as f32
+        }
+    }
+
     /// How far the step's parts have lit up `within` it, while held
     /// before the morph; none if the hold comes after.
     fn lighting(&self, within: f64) -> f32 {
@@ -209,14 +227,19 @@ struct Moving {
     lit: Rgb,
     /// Its colour as the step ends.
     becomes: Rgb,
+    /// Its colour once the next step's parts have lit up, in a hold after
+    /// the morph.
+    next: Rgb,
 }
 
 /// One beta-step, or one state held still, as lines that move.
 ///
 /// The step is one morph: every line moves from where the diagram before
 /// draws it to where the diagram after draws it, all at once, stretching
-/// as it goes, and colours turn as the lines move, or light up while the
-/// state before is held if the hold comes first. Every line after the step
+/// as it goes. With the hold after the morph, the step's parts are at full
+/// colour as it starts, their colours turn as the lines move, and in the
+/// hold the next step's parts light up while the rest fade back; with the
+/// hold first, the parts light up in it. Every line after the step
 /// comes from a line before it: the same line of the context or the body,
 /// or a line of the argument, every copy starting on the argument and
 /// fanning out to its occurrence. Lines with no place after (the redex's
@@ -243,16 +266,16 @@ fn mixed(from: PictureBox, to: PictureBox, amount: f64) -> PictureBox {
 
 impl Tween {
     /// The step from `before` to `after` that `provenance` describes, its
-    /// positions wearing the colours `arrived` as it starts.
+    /// positions wearing the colours `arrived` as it starts, and `next`
+    /// the step from `after`, if there is one.
     ///
     /// # Panics
     ///
-    /// Panics if `provenance` or `arrived` belong to other trees.
+    /// Panics if `provenance`, `next` or `arrived` belong to other trees.
     #[must_use]
     pub fn new(
-        before: &Tree,
-        after: &Tree,
-        provenance: &Provenance,
+        (before, after): (&Tree, &Tree),
+        (provenance, next): (&Provenance, Option<&Provenance>),
         arrived: &[Rgb],
         colours: &StepColours,
     ) -> Self {
@@ -267,6 +290,16 @@ impl Tween {
             marked_before[position.index()]
                 .unwrap_or_else(|| colours.departure(departures[position.index()]))
         };
+        // The colours after the step as the next one's parts light up; as
+        // the step leaves them if there is no next.
+        if let Some(next) = next {
+            assert_eq!(next.departures().len(), after.places().len(), "the step from after");
+        }
+        let upcoming = |index: usize, becomes: Rgb| {
+            marked_after[index].unwrap_or_else(|| {
+                next.map_or(becomes, |next| colours.departure(next.departures()[index]))
+            })
+        };
         let mut strokes = Vec::with_capacity(after.strokes().len() + 8);
         let mut used = vec![false; before.strokes().len()];
         for (index, origin) in provenance.origins().iter().enumerate() {
@@ -279,6 +312,7 @@ impl Tween {
                 Arrival::Copy { .. } => (Part::Argument, Presence::SplitsOff),
             };
             let becomes = marked_after[index].unwrap_or_else(|| colours.arrival(origin.arrival));
+            let next = upcoming(index, becomes);
             // How far the position moves: as its first line that has one
             // before it moves.
             let mut shift = None;
@@ -312,6 +346,7 @@ impl Tween {
                     was: was(origin.position),
                     lit: lit(origin.position),
                     becomes,
+                    next,
                 });
             }
             // A line with nothing before it grows out of nothing and comes in,
@@ -336,6 +371,7 @@ impl Tween {
                     was: becomes,
                     lit: becomes,
                     becomes,
+                    next,
                 });
             }
         }
@@ -361,6 +397,7 @@ impl Tween {
                 was: was(position),
                 lit: lit(position),
                 becomes: lit(position),
+                next: lit(position),
             });
         }
         Self {
@@ -395,6 +432,7 @@ impl Tween {
                     was: colour,
                     lit: colour,
                     becomes: colour,
+                    next: colour,
                 }
             })
             .collect();
@@ -430,9 +468,12 @@ impl Tween {
     /// it, appended to `inks`.
     pub fn inks(&self, within: f64, timing: &Timing, inks: &mut Vec<Ink>) {
         let progress = timing.progress(within);
-        // Held before the morph, the step's parts light up; otherwise the
-        // colours turn as the lines move.
+        // Held before the morph, the step's parts light up and then turn
+        // as the lines move. Held after, they are lit from the start, turn
+        // as the lines move, and settle into the next step's colours while
+        // held; with no hold, the colours turn as the lines move.
         let lighting = timing.lighting(within);
+        let (leads, settling) = (timing.leads(), timing.settling(within));
         for stroke in &self.strokes {
             let opacity = match stroke.presence {
                 Presence::Whole => 1.0,
@@ -445,10 +486,16 @@ impl Tween {
             }
             inks.push(Ink {
                 rectangle: mixed(stroke.from, stroke.to, progress),
-                colour: stroke
-                    .was
-                    .blended(stroke.lit, lighting)
-                    .blended(stroke.becomes, progress as f32),
+                colour: if !leads {
+                    stroke
+                        .was
+                        .blended(stroke.lit, lighting)
+                        .blended(stroke.becomes, progress as f32)
+                } else if settling > 0.0 {
+                    stroke.becomes.blended(stroke.next, settling)
+                } else {
+                    stroke.lit.blended(stroke.becomes, progress as f32)
+                },
                 opacity: opacity as f32,
                 vertical: stroke.vertical,
             });

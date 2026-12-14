@@ -282,7 +282,11 @@ impl LayerState {
             slot.shown = slot.shown.max(slot.base + moment.counted());
             return Ok(());
         }
-        slot.reduction.reach(state + u64::from(keeps_states)).map_err(failed)?;
+        // A step in motion also looks at the step after it, whose parts
+        // light up as it settles.
+        let ahead =
+            u64::from(keeps_states) * if matches!(layer.style, StepStyle::Move(_)) { 2 } else { 1 };
+        slot.reduction.reach(state + ahead).map_err(failed)?;
         let rectangle = Self::rectangle(layer, storyboard);
         let key_index = layer.cameras.iter().rposition(|key| key.at <= local).unwrap_or(0);
         let key = &layer.cameras[key_index];

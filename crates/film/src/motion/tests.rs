@@ -50,6 +50,26 @@ fn sorted(rectangles: impl Iterator<Item = PictureBox>) -> Vec<[f64; 4]> {
     rectangles
 }
 
+/// The lines drawn whole, each with its colour, in order.
+fn coloured(tween: &Tween, within: f64, timing: &Timing) -> Vec<([f64; 4], [u8; 3])> {
+    let mut inks = Vec::new();
+    tween.inks(within, timing, &mut inks);
+    let mut lines: Vec<([f64; 4], [u8; 3])> = inks
+        .iter()
+        .filter(|ink| ink.opacity == 1.0)
+        .map(|ink| {
+            let rectangle = ink.rectangle;
+            (
+                [rectangle.left, rectangle.top, rectangle.right, rectangle.bottom],
+                ink.colour.to_srgb8(),
+            )
+        })
+        .filter(|([left, top, right, bottom], _)| left < right && top < bottom)
+        .collect();
+    lines.sort_by(|first, second| first.partial_cmp(second).unwrap());
+    lines
+}
+
 fn drawn(tween: &Tween, within: f64, timing: &Timing) -> Vec<[f64; 4]> {
     let mut inks = Vec::new();
     tween.inks(within, timing, &mut inks);
@@ -207,50 +227,91 @@ fn a_step_starts_as_the_diagram_before_and_ends_as_the_diagram_after() {
         "λa. (λx y. y x x) (λb. a b)",
     ];
     for text in texts {
-        let mut term = parse(text, &mut store).unwrap();
-        let mut previous: Option<Provenance> = None;
+        let mut terms = vec![parse(text, &mut store).unwrap()];
+        let mut steps = Vec::new();
         let mut stepper = Stepper::new(Strategy::NormalOrder);
-        while let Some(step) = stepper.step(&mut store, term).unwrap() {
-            let (before, after) = (tree(&store, term), tree(&store, step.term));
-            let provenance = Provenance::new(&before, &after, step.redex, step.contractum).unwrap();
-            let colours = colours();
-            let arrived = colours.arrived(&before, previous.as_ref());
-            let tween = Tween::new(&before, &after, &provenance, &arrived, &colours);
+        while let Some(step) = stepper.step(&mut store, *terms.last().unwrap()).unwrap() {
+            terms.push(step.term);
+            steps.push(step);
+        }
+        let trees: Vec<Tree> = terms.iter().map(|&term| tree(&store, term)).collect();
+        let provenances: Vec<Provenance> = steps
+            .iter()
+            .enumerate()
+            .map(|(index, step)| {
+                Provenance::new(&trees[index], &trees[index + 1], step.redex, step.contractum)
+                    .unwrap()
+            })
+            .collect();
+        let colours = colours();
+        let mut ending = None;
+        for (index, provenance) in provenances.iter().enumerate() {
+            let (before, after) = (&trees[index], &trees[index + 1]);
+            let arrived = colours.arrived(before, index.checked_sub(1).map(|at| &provenances[at]));
+            let next = provenances.get(index + 1);
+            let tween = Tween::new((before, after), (provenance, next), &arrived, &colours);
             let lines = |tree: &Tree| sorted(tree.strokes().iter().map(|stroke| stroke.rectangle));
-            assert_eq!(drawn(&tween, 0.0, &timing), lines(&before), "{text} before");
-            assert_eq!(drawn(&tween, 1.0, &timing), lines(&after), "{text} after");
+            assert_eq!(drawn(&tween, 0.0, &timing), lines(before), "{text} before");
+            assert_eq!(drawn(&tween, 1.0, &timing), lines(after), "{text} after");
             let bounds = tween.bounds();
             assert!(bounds.right >= before.whole().right && bounds.right >= after.whole().right);
-            term = step.term;
-            previous = Some(provenance);
+            // Each step starts in the colours the step before settled in.
+            if let Some(ending) = ending.replace(coloured(&tween, 1.0, &timing)) {
+                assert_eq!(coloured(&tween, 0.0, &timing), ending, "{text} colours at {index}");
+            }
         }
     }
 }
 
 #[test]
-fn colours_turn_as_the_lines_move_and_what_goes_turns_to_the_redex() {
+fn colours_are_full_as_the_lines_move_and_what_goes_dims_in_the_redex_colour() {
     let mut store = TermStore::new();
     let term = parse("(λx. x x) (λy. y)", &mut store).unwrap();
     let step = step(&mut store, term);
     let (before, after) = (tree(&store, term), tree(&store, step.term));
     let provenance = Provenance::new(&before, &after, step.redex, step.contractum).unwrap();
     let colours = colours();
-    let tween = Tween::new(&before, &after, &provenance, &colours.arrived(&before, None), &colours);
-    let redex = colours.redex.unwrap();
-    // The morph first: what goes turns to the redex's colour as it fades,
-    // at the pace everything moves.
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let arrived = colours.arrived(&before, None);
+    let tween = Tween::new((&before, &after), (&provenance, None), &arrived, &colours);
+    let (redex, argument) = (colours.redex.unwrap(), colours.argument.unwrap());
+    let contractum = colours.contractum.unwrap();
     let mut inks = Vec::new();
+    // Held after, the step's parts are at full colour as the morph starts,
+    // and what goes dims in the redex's colour as everything moves.
+    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    assert!(timing.leads());
     tween.inks(0.0, &timing, &mut inks);
-    assert!(inks.iter().all(|ink| ink.colour == colours.plain));
+    assert!(inks.iter().any(|ink| ink.colour == redex));
+    assert!(inks.iter().any(|ink| ink.colour == argument));
+    let lit = [redex, argument, contractum, colours.plain];
+    assert!(inks.iter().all(|ink| lit.contains(&ink.colour)));
     inks.clear();
     tween.inks(timing.end / 2.0, &timing, &mut inks);
+    assert!(inks.iter().any(|ink| ink.opacity == 0.5 && ink.colour == redex));
+    // After the step, `(λy. y) (λy. y)`, the application is the body's
+    // and the rest is the copies', through the hold when no step follows.
+    for within in [timing.end, 1.0] {
+        inks.clear();
+        tween.inks(within, &timing, &mut inks);
+        let links = inks.iter().filter(|ink| !ink.vertical && ink.rectangle.top > 0.0);
+        assert!(links.into_iter().all(|ink| ink.colour == contractum));
+        assert!(inks.iter().all(|ink| ink.colour == contractum || ink.colour == argument));
+    }
+    let arrived = colours.arrived(&after, Some(&provenance));
+    assert_eq!(arrived[0], contractum);
+    assert!(arrived[1..].iter().all(|colour| *colour == argument));
+    // With no hold the colours turn as the lines move.
+    let quick = Timing::new(Motion::DEFAULT, Motion::DEFAULT.hold);
+    assert!(!quick.leads());
+    inks.clear();
+    tween.inks(0.5, &quick, &mut inks);
     let half = colours.plain.blended(redex, 0.5);
     assert!(inks.iter().any(|ink| ink.opacity == 0.5 && ink.colour == half));
     // Held first, the redex lights up while nothing moves, and what goes
     // fades in its colour.
     let first = Motion { held: Held::Before, ..Motion::DEFAULT };
     let timing = Timing::new(first, Seconds::new(2.0).unwrap());
+    assert!(!timing.leads());
     inks.clear();
     tween.inks(timing.start / 2.0, &timing, &mut inks);
     let lighting = first.easing.apply(0.5) as f32;
@@ -259,17 +320,36 @@ fn colours_turn_as_the_lines_move_and_what_goes_turns_to_the_redex() {
     inks.clear();
     tween.inks((timing.start + 1.0) / 2.0, &timing, &mut inks);
     assert!(inks.iter().any(|ink| ink.opacity == 0.5 && ink.colour == redex));
-    // After the step, `(λy. y) (λy. y)`, the application is the body's
-    // and the rest is the copies', and the next state starts so.
-    let (argument, contractum) = (colours.argument.unwrap(), colours.contractum.unwrap());
+}
+
+#[test]
+fn the_next_redex_lights_up_while_a_step_settles() {
+    let mut store = TermStore::new();
+    // `(λx. x) ((λy. y) (λz. z))` steps to `(λy. y) (λz. z)`, a redex
+    // made of the step's argument.
+    let term = parse("(λx. x) ((λy. y) (λz. z))", &mut store).unwrap();
+    let first = step(&mut store, term);
+    let second = step(&mut store, first.term);
+    let trees = [tree(&store, term), tree(&store, first.term), tree(&store, second.term)];
+    let provenance = |index: usize, step: &Step| {
+        Provenance::new(&trees[index], &trees[index + 1], step.redex, step.contractum).unwrap()
+    };
+    let (now, next) = (provenance(0, &first), provenance(1, &second));
+    let colours = colours();
+    let arrived = colours.arrived(&trees[0], None);
+    let tween = Tween::new((&trees[0], &trees[1]), (&now, Some(&next)), &arrived, &colours);
+    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let (redex, argument) = (colours.redex.unwrap(), colours.argument.unwrap());
+    // As the morph ends, the copy is in the argument's colour; half way
+    // through the hold, the next step's redex and argument are lit.
+    let mut inks = Vec::new();
+    tween.inks(timing.end, &timing, &mut inks);
+    assert!(inks.iter().all(|ink| ink.colour == argument));
     inks.clear();
-    tween.inks(1.0, &timing, &mut inks);
-    let links = inks.iter().filter(|ink| !ink.vertical && ink.rectangle.top > 0.0);
-    assert!(links.into_iter().all(|ink| ink.colour == contractum));
-    assert!(inks.iter().all(|ink| ink.colour == contractum || ink.colour == argument));
-    let arrived = colours.arrived(&after, Some(&provenance));
-    assert_eq!(arrived[0], contractum);
-    assert!(arrived[1..].iter().all(|colour| *colour == argument));
+    tween.inks((timing.end + 1.0) / 2.0, &timing, &mut inks);
+    assert!(inks.iter().any(|ink| ink.colour == redex));
+    assert!(inks.iter().any(|ink| ink.colour == argument));
+    assert_eq!(drawn(&tween, (timing.end + 1.0) / 2.0, &timing), drawn(&tween, 1.0, &timing));
 }
 
 #[test]
@@ -280,7 +360,8 @@ fn copies_can_land_as_a_mix_of_the_argument_and_the_variable() {
     let (before, after) = (tree(&store, term), tree(&store, step.term));
     let provenance = Provenance::new(&before, &after, step.redex, step.contractum).unwrap();
     let colours = StepColours { copies: CopyTint::Mix, ..colours() };
-    let tween = Tween::new(&before, &after, &provenance, &colours.arrived(&before, None), &colours);
+    let arrived = colours.arrived(&before, None);
+    let tween = Tween::new((&before, &after), (&provenance, None), &arrived, &colours);
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     let mixed = colours.argument.unwrap().blended(colours.redex.unwrap(), 0.5);
     let mut inks = Vec::new();
@@ -302,7 +383,8 @@ fn copies_fan_out_from_the_argument_as_everything_else_moves() {
     let provenance = Provenance::new(&before, &after, step.redex, step.contractum).unwrap();
     assert_eq!(provenance.copies(), 2);
     let colours = colours();
-    let tween = Tween::new(&before, &after, &provenance, &colours.arrived(&before, None), &colours);
+    let arrived = colours.arrived(&before, None);
+    let tween = Tween::new((&before, &after), (&provenance, None), &arrived, &colours);
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     for within in [timing.start + 0.01, timing.landing(), 0.9] {
         let progress = timing.progress(within);

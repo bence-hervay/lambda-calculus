@@ -113,8 +113,20 @@ impl Motions {
             if state > 0 {
                 self.ensure_provenance(reduction, state - 1, layouter)?;
             }
+            // The step after, whose parts light up as this one settles,
+            // unless there is none or it is too large to follow.
+            let mut next = false;
             if moving {
                 self.ensure_provenance(reduction, state, layouter)?;
+                if reduction.step(state + 1).is_some() {
+                    match self.ensure_provenance(reduction, state + 1, layouter) {
+                        Ok(()) => next = true,
+                        Err(Unmoving::TooLarge) => {}
+                        Err(failed) => return Err(failed),
+                    }
+                    // Keep this step's trees the latest used.
+                    self.ensure_provenance(reduction, state, layouter)?;
+                }
             } else {
                 self.ensure_tree(reduction, state, layouter)?;
             }
@@ -123,7 +135,13 @@ impl Motions {
             let arrived = colours.arrived(tree, previous);
             let tween = if moving {
                 let after = find(&self.trees, &(state + 1));
-                Tween::new(tree, after, find(&self.provenances, &state), &arrived, colours)
+                let next = next.then(|| find(&self.provenances, &(state + 1)));
+                Tween::new(
+                    (tree, after),
+                    (find(&self.provenances, &state), next),
+                    &arrived,
+                    colours,
+                )
             } else {
                 Tween::still(tree, &arrived, colours)
             };
