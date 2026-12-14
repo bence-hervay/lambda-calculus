@@ -12,8 +12,12 @@ use lambda_reduce::Fuel;
 
 use super::{
     GenerateWindow, GenerateWindowDrawn, GenerateWindowDrawnShown, GenerateWindowShown, HeldShow,
-    SampledGeneration, ShownGeneration, ShownSampledGeneration, Sink, WindowedGeneration, placed,
+    PageSink, SampledGeneration, ShownGeneration, ShownSampledGeneration, Sink, WindowedGeneration,
+    placed,
 };
+use crate::components::display::grid::Shape;
+use crate::components::display::pixel::{self, PixelSize};
+use crate::components::display::text::{GlyphSet, Leading, PageState, TextLayout};
 use crate::components::text::token::{self, Entry, Rank, Shortcut, Start, TokenId, Vocabulary};
 use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::encoding::Encoding;
@@ -23,7 +27,7 @@ use crate::evaluation::{
 };
 use crate::number::Natural;
 use crate::typed::number::Binary;
-use crate::typed::{Byte, List, Pair, Token};
+use crate::typed::{Byte, List, Pair, TermType, Token};
 use crate::{Library, StandardLibrary};
 
 /// The multiplier and the modulus of the model's hash.
@@ -543,6 +547,9 @@ fn show(library: &mut Library) -> HeldShow<Bytes> {
     HeldShow::new(HeldName::new("show"), vocabulary, held, library)
 }
 
+/// What the sink `K` shows.
+type Shown<K> = <<K as Sink>::State as TermType>::Value;
+
 impl Applied<'_> {
     /// The name of the loop that shows its tokens.
     fn shown_name(&self) -> &'static str {
@@ -551,15 +558,18 @@ impl Applied<'_> {
 
     /// The tokens the loop puts out through `evaluator`, each shown by
     /// `show` on `shown`, and what is shown after the last.
-    fn apply_shown<E: Evaluator>(
+    fn apply_shown<K: Sink, E: Evaluator>(
         &self,
         evaluator: &mut E,
-        show: &HeldShow<Bytes>,
-        shown: &Vec<u8>,
-    ) -> Result<(Vec<TokenId>, Vec<u8>), E::Error> {
+        show: &HeldShow<K>,
+        shown: &Shown<K>,
+    ) -> Result<(Vec<TokenId>, Shown<K>), E::Error>
+    where
+        Shown<K>: Clone,
+    {
         let (end, prompt) = (&self.run.end, &self.run.prompt);
         match &self.seed {
-            None => evaluator.apply::<GenerateWindowShown<Model, Bytes>>((
+            None => evaluator.apply::<GenerateWindowShown<Model, K>>((
                 &self.hash,
                 show,
                 shown,
@@ -568,7 +578,7 @@ impl Applied<'_> {
                 &self.size,
                 prompt,
             )),
-            Some(seed) => evaluator.apply::<GenerateWindowDrawnShown<Model, Bytes>>((
+            Some(seed) => evaluator.apply::<GenerateWindowDrawnShown<Model, K>>((
                 &self.hash,
                 &self.table,
                 show,
@@ -644,4 +654,50 @@ fn a_loop_shows_every_token_it_puts_out_and_not_the_end_across_the_rolls() {
     // Without a prompt or a count, only what was shown at first.
     assert_eq!(checked_shown(&run(&[], 4, None, 3, 1), None).tokens, []);
     assert_eq!(checked_shown(&run(&[1, 2], 0, None, 3, 1), Some(3)).tokens, []);
+}
+
+#[test]
+fn a_loop_shows_its_text_on_a_page_that_scrolls_as_the_terms_do() {
+    // Four cells by two of unscii-8's letters: nine letters after the
+    // prompt's two fill the page and scroll it, at every stage of the
+    // loop, the appends reduced as their terms and compared.
+    let mut library = library();
+    let glyphs = Rc::new(GlyphSet::unscii_8().in_range('a'..='z'));
+    let binary = pixel::Binary::new(PixelSize::new(2).expect("a size"));
+    let cells = Shape { columns: 4, rows: 2 };
+    let layout = Rc::new(TextLayout::new(glyphs, cells, Leading(1), binary).expect("a terminal"));
+    let store = library.store_mut();
+    let terminal = layout.term(store, DEFAULT_NODE_LIMIT).expect("a small font").term();
+    let held =
+        HeldTerm::new(Held::new(HeldName::new("terminal"), Rc::clone(&layout)), terminal, store);
+    let vocabulary =
+        token::hold(HeldName::new("letters"), Rc::new(letters()), store, DEFAULT_NODE_LIMIT)
+            .expect("a small vocabulary");
+    let show = HeldShow::<PageSink>::new(HeldName::new("page"), vocabulary, held, &mut library);
+    let rolling = run(&[1, 2, 3], 9, None, 4, 2);
+    for seed in [None, Some(4)] {
+        let expected = specification(&rolling, seed);
+        let prompt = b"ab";
+        let first = PageState::empty(&layout).appended(&layout, prompt).expect("its terminal");
+        let text: Vec<u8> = prompt
+            .iter()
+            .copied()
+            .chain(expected.tokens.iter().map(|&token| letter(token)))
+            .collect();
+        assert!(text.len() > 8, "the page scrolls");
+        let whole = PageState::empty(&layout).appended(&layout, &text).expect("its terminal");
+        let applied = Applied::new(&rolling, seed);
+        let name = applied.shown_name();
+        for stage in [Stage::Native, Stage::Reduce, Stage::Descend] {
+            let policy = move |component: &ComponentIdentity| {
+                if component.name == name { stage } else { Stage::Compare }
+            };
+            let mut staged = Staged::new(&mut library, policy, Fuel::DEFAULT);
+            let (tokens, page) = applied
+                .apply_shown(&mut staged, &show, &first)
+                .unwrap_or_else(|error| panic!("{stage:?}, {seed:?}: {error}"));
+            assert_eq!(tokens, expected.tokens, "{stage:?}, {seed:?}");
+            assert!(page == whole, "{stage:?}, {seed:?}");
+        }
+    }
 }

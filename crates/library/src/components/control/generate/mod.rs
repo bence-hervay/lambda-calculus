@@ -88,12 +88,15 @@
 //! [`Showing`]. [`GenerateWindowShown`] and [`GenerateWindowDrawnShown`]
 //! are the loops in a staged run: their native definitions apply the
 //! decoding and the append through the evaluator, so that a journal
-//! records every append as an application it can rebuild. What showing
+//! records every append as an application it can rebuild. A
+//! [`PageSink`] shows the text on a page of a display's terminal, a
+//! character at a time and scrolling when the page is full. What showing
 //! costs the loop a token, beside the show itself, is a law of the group.
 
 mod checks;
 mod component;
 mod laws;
+mod page;
 mod sink;
 #[cfg(test)]
 mod tests;
@@ -106,6 +109,7 @@ pub use self::component::{
     Generation, HeldArgument, SampledGeneration, ShownGeneration, ShownSampledGeneration,
     WindowNext, WindowPlace, WindowedGeneration,
 };
+pub use self::page::{PageAppend, PageSink};
 pub use self::sink::{HeldShow, ShowType, Showing, Sink};
 use std::rc::Rc;
 

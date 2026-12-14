@@ -1,0 +1,43 @@
+//! A page of a display's text as the sink of the loop: every token's
+//! bytes are written on the page with `display_text_append terminal page
+//! bytes`, after the pending bytes of a character that a token began and
+//! the next one finishes, so that the loop shows its text as a display.
+
+use std::rc::Rc;
+
+use super::Sink;
+use crate::components::display::text::{Page, PageState, Terminal, TextLayout};
+use crate::evaluation::{Built, Component, Evaluator, Passed};
+use crate::typed::{Byte, List};
+
+/// `display_text_append terminal page bytes`, the append of [`PageSink`]:
+/// the page with the bytes written after the pending ones, the terminal
+/// held.
+pub struct PageAppend;
+
+impl Component for PageAppend {
+    const NAME: &'static str = "display_text_append";
+    type Arguments = (Built<Rc<TextLayout>, Terminal>, Page, List<Byte>);
+    type Result = Page;
+
+    /// # Panics
+    ///
+    /// Panics if the page is not of the terminal: a caller's mistake.
+    fn native<E: Evaluator>(
+        _: &mut E,
+        (terminal, page, bytes): Passed<'_, Self>,
+    ) -> Result<PageState, E::Error> {
+        Ok(page.appended(terminal.value(), bytes).unwrap_or_else(|error| panic!("{error}")))
+    }
+}
+
+/// The page of a terminal, which the loop writes its text on: what is
+/// shown is the page, `display_text_empty terminal` at first.
+pub struct PageSink;
+
+impl Sink for PageSink {
+    type Value = Rc<TextLayout>;
+    type Held = Terminal;
+    type State = Page;
+    type Append = PageAppend;
+}
