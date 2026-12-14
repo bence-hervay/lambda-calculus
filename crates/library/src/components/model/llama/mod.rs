@@ -119,6 +119,7 @@ use self::components::{
 };
 use crate::TokenId;
 use crate::components::Naming;
+use crate::components::control::generate::{ShowType, ShownRest};
 use crate::evaluation::{Held, HeldName, Kept, SharedValue, TermCell, native};
 use crate::library::Library;
 use crate::number::{Integer, Natural};
@@ -126,7 +127,9 @@ use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{Specified, Supply};
 use crate::typed::Optional;
 use crate::typed::number::Binary;
-use crate::typed::{Church, Function, Function2, Function3, Function4, List, Pair, Signed, Token};
+use crate::typed::{
+    Byte, Church, Function, Function2, Function3, Function4, List, Pair, Signed, Token,
+};
 use std::rc::Rc;
 
 pub use self::embedding::EmbeddingTable;
@@ -135,7 +138,7 @@ pub use self::recompute::RecomputeCosts;
 pub use self::shape::{Shape, ShapeError, Size, Sizes};
 pub use self::step::{
     EntryValue, HeadEntry, HeldModel, LlamaEntry, LlamaGeneration, LlamaModel, ProgramError,
-    ProgramOptions, Step, program,
+    ProgramOptions, Step, program, shown_program,
 };
 pub use self::tables::{GATE_LIMIT, GateTable, PowerTable, RotaryTable};
 pub use self::types::{
@@ -368,6 +371,33 @@ crate::component_group! {
         >
         => curried(step::drawn),
         checked with step::draws;
+
+    /// `model_llama_shown model show shown count end size prompt`: the
+    /// tokens `model_llama_window` puts out, each shown by `show` on what
+    /// is shown so far, from `shown` on, and what is shown after the last,
+    /// as `generate_window_shown` gives them.
+    shown<S = List<Byte>> = "model_llama_shown": Function3<
+            LlamaModel,
+            ShowType<S>,
+            S,
+            ShownRest<S>,
+        >
+        => curried(step::shown::<S>),
+        checked with step::shows;
+
+    /// `model_llama_drawn_shown model table show from count end size
+    /// prompt`: the tokens `model_llama_drawn` puts out from the seed,
+    /// where `from` is `pair seed shown`, shown as `model_llama_shown`
+    /// shows them.
+    drawn_shown<S = List<Byte>> = "model_llama_drawn_shown": Function4<
+            LlamaModel,
+            SamplingTerm,
+            ShowType<S>,
+            Pair<Binary, S>,
+            ShownRest<S>,
+        >
+        => curried(step::drawn_shown::<S>),
+        checked with step::drawn_shows;
 }
 
 /// `values` as integers.

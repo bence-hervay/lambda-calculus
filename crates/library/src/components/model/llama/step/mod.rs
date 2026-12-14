@@ -36,7 +36,9 @@ use super::components::{
 use super::types::{EmbeddingRows, FractionNumeral, Gates, PlacesNumeral, Powers, RescaledRows};
 use super::weights::{HeldLayer, ModelWeights};
 use crate::TokenId;
-use crate::components::control::generate::{self, SampledGeneration, WindowedGeneration};
+use crate::components::control::generate::{
+    self, SampledGeneration, ShownGeneration, ShownRest, ShownSampledGeneration, WindowedGeneration,
+};
 use crate::components::control::sample::{self, SamplingTable};
 use crate::encoding::Encoding;
 use crate::encoding::list::write_list_of_terms;
@@ -52,8 +54,8 @@ use crate::typed::{
     Church, Function, List, NativeFunction, Pair, Signature, Signed, TermType, Token, Typed,
 };
 
-pub(super) use self::checks::{draws, steps, windows};
-pub use self::program::{ProgramError, ProgramOptions, program};
+pub(super) use self::checks::{drawn_shows, draws, shows, steps, windows};
+pub use self::program::{ProgramError, ProgramOptions, program, shown_program};
 
 /// The weights of a model as one term, a record of sixteen fields:
 /// `λk. k embedding layers classifier e n p t angles d powers f o gates h
@@ -284,8 +286,18 @@ pub(super) fn stepped<E: Evaluator>(
 /// The model as the loops of [`generate`] in a rolling window run it: the
 /// weights held, the [`Step`], and the [`Choose`] of the first greatest
 /// score or the [`Sample`] of the library's sampler with its table held;
-/// `model_llama_window` and `model_llama_drawn` are its loops.
+/// `model_llama_window` and `model_llama_drawn` are its loops, and
+/// `model_llama_shown` and `model_llama_drawn_shown` the same loops
+/// showing their text.
 pub struct LlamaGeneration;
+
+impl ShownGeneration for LlamaGeneration {
+    const SHOWN: &'static str = "model_llama_shown";
+}
+
+impl ShownSampledGeneration for LlamaGeneration {
+    const SHOWN_DRAWN: &'static str = "model_llama_drawn_shown";
+}
 
 impl WindowedGeneration for LlamaGeneration {
     const WINDOWED: &'static str = "model_llama_window";
@@ -369,26 +381,73 @@ pub(super) fn drawn(
     size: (Natural, Natural),
     prompt: Vec<TokenId>,
 ) -> Result<Vec<TokenId>, ReferenceOverflow> {
-    let draw: NativeFunction<List<Signed>, Function<Binary, Pair<Token, Binary>>> =
-        Rc::new(move |logits: Vec<Integer>| {
-            let table = table.clone();
-            let from: NativeFunction<Binary, Pair<Token, Binary>> =
-                Rc::new(move |generator: Natural| {
-                    let (index, after) = sample::drawn_by(&table, &logits, generator)?;
-                    let index = u32::try_from(&index).expect("a draw gives the index of a token");
-                    Ok((TokenId::new(index), after))
-                });
-            Ok(from)
-        });
     let step = native_step(weights);
     generate::drawn_window::<LlamaEntry, List<Signed>>(
         (),
         step,
-        draw,
+        native_draw(table),
         seed,
         count,
         end,
         size,
         prompt,
+    )
+}
+
+/// The draw of `sample_logits table` as a native function.
+///
+/// # Panics
+///
+/// Panics if a draw gives an index past the tokens, which a draw among
+/// the scores never does.
+fn native_draw(table: SamplingValue) -> NativeDraw {
+    Rc::new(move |logits: Vec<Integer>| {
+        let table = table.clone();
+        let from: NativeFunction<Binary, Pair<Token, Binary>> =
+            Rc::new(move |generator: Natural| {
+                let (index, after) = sample::drawn_by(&table, &logits, generator)?;
+                let index = u32::try_from(&index).expect("a draw gives the index of a token");
+                Ok((TokenId::new(index), after))
+            });
+        Ok(from)
+    })
+}
+
+/// A draw from the scores as a native function.
+type NativeDraw = NativeFunction<List<Signed>, Function<Binary, Pair<Token, Binary>>>;
+
+/// The meaning of `model_llama_shown model show shown count end size
+/// prompt`.
+pub(super) fn shown<S: TermType>(
+    weights: Rc<ModelWeights>,
+    show: NativeFunction<S, Function<Token, S>>,
+    shown: S::Value,
+    count: Natural,
+    end: Option<TokenId>,
+    size: (Natural, Natural),
+    prompt: Vec<TokenId>,
+) -> Result<(Vec<TokenId>, S::Value), ReferenceOverflow> {
+    let choose: NativeFunction<List<Signed>, Token> =
+        Rc::new(|scores: Vec<Integer>| Ok(native::<Choose>((&scores,))));
+    let step = native_step(weights);
+    let rest = generate::shown_window::<LlamaEntry, List<Signed>, S>((), step, choose, show, shown);
+    rest(count)?(end)?(size)?(prompt)
+}
+
+/// The meaning of `model_llama_drawn_shown model table show from`, which
+/// takes the count, the end, the size and the prompt.
+pub(super) fn drawn_shown<S: TermType>(
+    weights: Rc<ModelWeights>,
+    table: SamplingValue,
+    show: NativeFunction<S, Function<Token, S>>,
+    from: (Natural, S::Value),
+) -> <ShownRest<S> as TermType>::Value {
+    let step = native_step(weights);
+    generate::drawn_shown_window::<LlamaEntry, List<Signed>, S>(
+        (),
+        step,
+        native_draw(table),
+        show,
+        from,
     )
 }

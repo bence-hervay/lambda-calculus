@@ -1,6 +1,7 @@
 //! The step against the forward pass, the loops in a staged run, a seed
-//! that draws the same tokens natively and as terms across rolls, and the
-//! model as a program against the loop run natively.
+//! that draws the same tokens natively and as terms across rolls, the
+//! loops that show their text, and the model as a program against the
+//! loop run natively.
 
 use std::rc::Rc;
 
@@ -11,9 +12,12 @@ use super::super::{ModelForward, ModelWeights};
 use super::checks::{GROUPED, SINGLE, model, table};
 use super::{
     EntryValue, LlamaGeneration, LlamaModel, ProgramError, ProgramOptions, drawn, natively,
-    program, windowed,
+    program, shown_program, windowed,
 };
-use crate::components::control::generate::{GenerateWindow, GenerateWindowDrawn};
+use crate::components::control::generate::window_tests::{Bytes, separated};
+use crate::components::control::generate::{
+    GenerateWindow, GenerateWindowDrawn, GenerateWindowDrawnShown, GenerateWindowShown, HeldShow,
+};
 use crate::components::text::blc::BlcStream;
 use crate::components::text::token::{
     self, Entry, Rank, Shortcut, Start, Vocabulary, specification,
@@ -22,7 +26,7 @@ use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::encoding::Encoding;
 use crate::evaluation::{ComponentIdentity, Evaluator, HeldName, Stage, Staged};
 use crate::number::Natural;
-use crate::typed::Typed;
+use crate::typed::{Byte, List, Typed};
 use crate::{StandardLibrary, TokenId};
 
 /// Enough for every run here, reduced whole.
@@ -188,15 +192,26 @@ fn generated_after(
     windowed(Rc::clone(weights), count, options.end, size, prompt).expect("no overflow")
 }
 
-/// The bytes of those tokens, an empty input's without a leading space.
-fn continued(
+/// The input and the bytes of those tokens: what the loop shows.
+fn shown_text(
     weights: &Rc<ModelWeights>,
     vocabulary: &Vocabulary,
     options: ProgramOptions,
     input: &[u8],
 ) -> Vec<u8> {
     let tokens = generated_after(weights, vocabulary, options, input);
-    let bytes = specification::decode_total(vocabulary, &tokens);
+    [input.to_vec(), specification::decode_total(vocabulary, &tokens)].concat()
+}
+
+/// What the program writes: what the loop shows, an empty input's without
+/// a leading space.
+fn continued(
+    weights: &Rc<ModelWeights>,
+    vocabulary: &Vocabulary,
+    options: ProgramOptions,
+    input: &[u8],
+) -> Vec<u8> {
+    let bytes = shown_text(weights, vocabulary, options, input);
     match bytes.strip_prefix(b" ") {
         Some(rest) if input.is_empty() => rest.to_vec(),
         _ => bytes,
@@ -204,7 +219,7 @@ fn continued(
 }
 
 #[test]
-fn a_model_made_a_program_writes_the_continuation_of_its_input() {
+fn a_model_made_a_program_writes_its_input_and_its_continuation() {
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let weights = Rc::new(model(SINGLE, 7));
     let held = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), library.store_mut());
@@ -256,4 +271,118 @@ fn a_window_that_cannot_roll_or_is_wider_than_the_context_makes_no_program() {
     // The widest window and the most a roll can keep make one.
     let widest = ProgramOptions { width: 16, keep: 15, ..options };
     assert!(program(&mut library, &held, &held_vocabulary, widest).is_ok());
+}
+
+#[test]
+fn a_program_shown_on_a_list_of_bytes_ends_in_what_the_program_writes() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = Rc::new(model(SINGLE, 7));
+    let held = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), library.store_mut());
+    let vocabulary = Rc::new(vocabulary());
+    let name = HeldName::new("vocabulary");
+    let held_vocabulary =
+        token::hold(name, Rc::clone(&vocabulary), library.store_mut(), DEFAULT_NODE_LIMIT)
+            .expect("a small vocabulary");
+    let sink = separated(&mut library, b"");
+    let options = ProgramOptions { count: 6, end: None, width: 4, keep: 2, begin: TokenId::new(1) };
+    let written = program(&mut library, &held, &held_vocabulary, options).expect("a program");
+    let shown =
+        shown_program::<Bytes>(&mut library, &held, &held_vocabulary, &sink, &Vec::new(), options)
+            .expect("a program");
+    for input in [b"ab".as_slice(), b"", b"cab a\xFF"] {
+        let expected = shown_text(&weights, &vocabulary, options, input);
+        let store = library.store_mut();
+        let encoded = BlcStream::encode(&input.to_vec(), store).term();
+        let applied = store.app(shown.term(), encoded);
+        let last = library.evaluate(Typed::<List<Byte>>::assume(applied), FUEL);
+        assert_eq!(last.as_ref(), Ok(&expected), "{input:?}");
+        let store = library.store_mut();
+        let applied = store.app(written.term(), encoded);
+        let output = library.evaluate(Typed::<BlcStream>::assume(applied), FUEL);
+        // The bytes written are those shown, but for a leading space an
+        // empty input's continuation loses.
+        let written = continued(&weights, &vocabulary, options, input);
+        let lost = if input.is_empty() { expected.strip_prefix(b" ") } else { None };
+        assert_eq!(written, lost.unwrap_or(&expected), "{input:?}");
+        assert_eq!(output, Ok(written), "{input:?}");
+    }
+}
+
+#[test]
+fn a_loop_shows_the_tokens_it_puts_out_natively_and_as_terms() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = Rc::new(model(SINGLE, 7));
+    let held = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), library.store_mut());
+    let vocabulary = Rc::new(vocabulary());
+    let name = HeldName::new("vocabulary");
+    let held_vocabulary =
+        token::hold(name, Rc::clone(&vocabulary), library.store_mut(), DEFAULT_NODE_LIMIT)
+            .expect("a small vocabulary");
+    let sink = separated(&mut library, b"/");
+    let show = HeldShow::<Bytes>::new(HeldName::new("show"), held_vocabulary, sink, &mut library);
+    let sampling = table();
+    let specified = sampling.term(library.store_mut(), DEFAULT_NODE_LIMIT).expect("a table");
+    let meaning = specified.reference().expect("a table's meaning").clone();
+    let held_table =
+        Sample::hold(HeldName::new("sampling"), sampling, library.store_mut(), DEFAULT_NODE_LIMIT)
+            .expect("a table within the limit");
+    let (count, end) = (Natural::from(9_u64), None);
+    let size = (Natural::from(4_u64), Natural::from(2_u64));
+    let prompt: Vec<TokenId> = [1, 5, 9].map(TokenId::new).into();
+    let first = b"Hi".to_vec();
+    let text = |tokens: &[TokenId]| {
+        tokens.iter().fold(first.clone(), |mut text, &token| {
+            text.push(b'/');
+            text.extend(specification::decode_total(&vocabulary, &[token]));
+            text
+        })
+    };
+    let chosen = windowed(Rc::clone(&weights), count.clone(), end, size.clone(), prompt.clone())
+        .expect("no overflow");
+    let seed = Natural::from(2_026_u64);
+    let drawn = drawn(
+        Rc::clone(&weights),
+        meaning,
+        seed.clone(),
+        count.clone(),
+        end,
+        size.clone(),
+        prompt.clone(),
+    )
+    .expect("no overflow");
+    let stages = [
+        (Stage::Native, Stage::Native),
+        (Stage::Descend, Stage::Native),
+        (Stage::Descend, Stage::Compare),
+        (Stage::Reduce, Stage::Native),
+    ];
+    for (whole, parts) in stages {
+        let policy = move |component: &ComponentIdentity| match component.name {
+            "model_llama_shown" | "model_llama_drawn_shown" => whole,
+            "token_decode" | "window_append" | "sample_logits" => parts,
+            "generate_window_place" | "generate_window_next" => Stage::Reduce,
+            _ => Stage::Native,
+        };
+        let mut staged = Staged::new(&mut library, policy, FUEL);
+        let shown = staged
+            .apply::<GenerateWindowShown<LlamaGeneration, Bytes>>((
+                &held, &show, &first, &count, &end, &size, &prompt,
+            ))
+            .unwrap_or_else(|error| panic!("{whole:?} {parts:?}: {error}"));
+        assert_eq!(shown, (chosen.clone(), text(&chosen)), "{whole:?} {parts:?}");
+        let from = (seed.clone(), first.clone());
+        let shown = staged
+            .apply::<GenerateWindowDrawnShown<LlamaGeneration, Bytes>>((
+                &held,
+                &held_table,
+                &show,
+                &from,
+                &count,
+                &end,
+                &size,
+                &prompt,
+            ))
+            .unwrap_or_else(|error| panic!("{whole:?} {parts:?}: {error}"));
+        assert_eq!(shown, (drawn.clone(), text(&drawn)), "{whole:?} {parts:?}");
+    }
 }

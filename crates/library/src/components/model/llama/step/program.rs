@@ -1,17 +1,22 @@
-//! The model made a program that reads its prompt and writes its
-//! continuation as bytes, in the convention of binary lambda calculus.
+//! The model made a program that reads its prompt and writes it with its
+//! continuation as bytes, in the convention of binary lambda calculus, or
+//! shows them on a sink.
 
 use std::fmt;
 
+use lambda_term::TermId;
+
 use super::HeldModel;
 use crate::TokenId;
+use crate::components::control::generate;
 use crate::components::text::blc::BlcStream;
 use crate::components::text::token::HeldVocabulary;
 use crate::encoding::Encoding;
+use crate::evaluation::{Component, HeldTerm};
 use crate::library::Library;
 use crate::number::Natural;
 use crate::typed::number::Binary;
-use crate::typed::{Byte, Function, Optional, Pair, Token, Typed};
+use crate::typed::{Byte, Function, List, Optional, Pair, TermType, Token, Typed};
 
 /// How [`program`] makes a model a program.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -66,34 +71,48 @@ impl fmt::Display for ProgramError {
 
 impl std::error::Error for ProgramError {}
 
-/// The program, applied to its options. Its input is the prompt; an empty
-/// one is the token a text begins with alone, and the first token after it
-/// loses a leading space, as llama2.c frames a text.
-const PROGRAM: &str = "λmodel vocabulary count end size begin space input.
-  (λbytes. (λrun. blc_from_bytes (bytes
-        ((λout. out nil (λfirst rest. binary_equal first space rest out))
-          (token_decode vocabulary (run nil)))
-        (λfirst rest. token_decode vocabulary
-          (run (token_encode vocabulary (cons space bytes))))))
-    (λtokens. model_llama_window model count end size
-      (cons begin tokens)))
+/// The program, applied to what it shows its text on and to its options:
+/// `append`, which shows bytes on what is shown, `empty`, what is shown
+/// at first, and `finish`, which makes the normal form from the space,
+/// the input and what is shown at the end. Its input is the prompt; an
+/// empty one is the token a text begins with alone. What is shown is the
+/// prompt as it was read, and then every token the model puts out.
+const PROGRAM: &str = "λmodel vocabulary append empty finish count end size begin space input.
+  (λbytes. finish space bytes
+      (model_llama_shown model (generate_show (token_decode vocabulary) append)
+        (append empty bytes) count end size
+        (cons begin (bytes nil (λfirst rest. token_encode vocabulary (cons space bytes))))
+        (λtokens shown. shown)))
   (blc_to_bytes input)";
 
+/// What makes the bytes the program writes from what it shows: the bytes
+/// in the convention of binary lambda calculus, after an empty prompt
+/// without their leading space, as llama2.c frames a text.
+const WRITTEN: &str = "λspace bytes text. blc_from_bytes
+  (bytes (text nil (λfirst rest. binary_equal first space rest text)) (λfirst rest. text))";
+
 /// The model and the vocabulary made a program that reads its prompt and
-/// writes its continuation, both as bytes in the convention of binary
-/// lambda calculus ([`BlcStream`]), as llama2.c frames a text:
+/// writes it with its continuation, both as bytes in the convention of
+/// binary lambda calculus ([`BlcStream`]), as llama2.c frames a text and
+/// prints it:
 ///
 /// ```text
-/// λinput. blc_from_bytes (token_decode vocabulary
-///     (model_llama_window model count end (pair width keep)
-///         (cons begin (token_encode vocabulary (cons ' ' (blc_to_bytes input))))))
+/// λinput. (λbytes. blc_from_bytes (second
+///     (model_llama_shown model (generate_show (token_decode vocabulary) append)
+///         (append nil bytes) count end (pair width keep)
+///         (cons begin (token_encode vocabulary (cons ' ' bytes))))))
+///   (blc_to_bytes input)
 /// ```
 ///
-/// The prompt follows the token a text begins with and a space, and an
-/// empty prompt is that token alone, whose continuation loses a leading
-/// space. The model chooses the token of the first greatest score, in a
-/// window that rolls as `generate_window` does, until it chooses `end`,
-/// which it leaves out, or has written `count` tokens.
+/// The loop shows its text on a list of bytes: the prompt first, as it was
+/// read, and then every token it puts out, and the program writes what is
+/// shown at the end. The prompt follows the token a text begins with and
+/// a space, and an empty prompt is that token alone, whose continuation
+/// loses a leading space. The model chooses the token of the first
+/// greatest score, in a window that rolls as `generate_window` does,
+/// until it chooses `end`, which it leaves out, or has written `count`
+/// tokens. [`shown_program`] is the same program showing its text on
+/// another sink, a display, whose last state is its normal form.
 ///
 /// The program is the term above applied to the model's held term, the
 /// vocabulary's and the options; [`Library::link`] makes it one closed
@@ -107,6 +126,64 @@ pub fn program(
     library: &mut Library,
     model: &HeldModel,
     vocabulary: &HeldVocabulary,
+    options: ProgramOptions,
+) -> Result<Typed<Function<BlcStream, BlcStream>>, ProgramError> {
+    let sink = Sink {
+        append: library.parse("append").expect("the library has `append`"),
+        empty: <List<Byte>>::encode(&Vec::new(), library.store_mut()).term(),
+        finish: library.parse(WRITTEN).expect("the finish names definitions only"),
+    };
+    framed(library, model, vocabulary, &sink, options)
+}
+
+/// The program [`program`] makes, showing its text on the sink `K`: what
+/// `held` holds for its append, and `empty`, what is shown at first. Its
+/// normal form is what is shown at the end, the prompt as it was read and
+/// then every token the model put out: a display's page for a display's
+/// text writer, a term to draw rather than bytes to write.
+///
+/// # Errors
+///
+/// Fails as [`program`] does.
+///
+/// # Panics
+///
+/// Panics if the library lacks the sink's append, or if `held` was built
+/// in another store.
+pub fn shown_program<K: generate::Sink>(
+    library: &mut Library,
+    model: &HeldModel,
+    vocabulary: &HeldVocabulary,
+    held: &HeldTerm<K::Value, K::Held>,
+    empty: &<K::State as TermType>::Value,
+    options: ProgramOptions,
+) -> Result<Typed<Function<BlcStream, K::State>>, ProgramError> {
+    let name = <K::Append as Component>::NAME;
+    let append = library.lookup(name).unwrap_or_else(|| panic!("the library has no `{name}`"));
+    let store = library.store_mut();
+    let append = store.app(append, held.term(store).term());
+    let sink = Sink {
+        append,
+        empty: K::State::encode(empty, store).term(),
+        finish: library.parse("λspace bytes shown. shown").expect("a closed term"),
+    };
+    framed(library, model, vocabulary, &sink, options).map(|program| Typed::assume(program.term()))
+}
+
+/// What a program shows its text on, as terms.
+struct Sink {
+    append: TermId,
+    empty: TermId,
+    finish: TermId,
+}
+
+/// [`PROGRAM`] applied to `sink`, the model, the vocabulary and the
+/// options.
+fn framed(
+    library: &mut Library,
+    model: &HeldModel,
+    vocabulary: &HeldVocabulary,
+    sink: &Sink,
     options: ProgramOptions,
 ) -> Result<Typed<Function<BlcStream, BlcStream>>, ProgramError> {
     let ProgramOptions { count, end, width, keep, begin } = options;
@@ -123,6 +200,9 @@ pub fn program(
     let arguments = [
         model.term(store).term(),
         vocabulary.term(store).term(),
+        sink.append,
+        sink.empty,
+        sink.finish,
         Binary::encode(&Natural::from(count), store).term(),
         <Optional<Token>>::encode(&end, store).term(),
         <Pair<Binary, Binary>>::encode(&size, store).term(),

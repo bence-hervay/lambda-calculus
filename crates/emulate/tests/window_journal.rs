@@ -2,25 +2,31 @@
 //! seed: the model's log is held by its name and its length, so that the
 //! journal grows by what a step adds and not by the whole cache, and a
 //! step and a draw from after a roll are rebuilt from it and reduced to
-//! their recorded results.
+//! their recorded results. A run that shows its text records every
+//! token's decoding and append, which are rebuilt and reduced in turn.
 
 use std::convert::Infallible;
 use std::rc::Rc;
 
 use lambda_emulate::run::journal::{Argument, Checked, EntryIndex, HeldTable, Journal, Unpacker};
-use lambda_library::components::control::generate::GenerateWindowDrawn;
+use lambda_library::components::control::generate::{
+    GenerateWindowDrawn, GenerateWindowShown, HeldShow, Sink,
+};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::model::llama::components::Sample;
 use lambda_library::components::model::llama::{
     EmbeddingTable, LayerWeights, LlamaGeneration, LlamaModel, ModelWeights, Multiplier, Shape,
     Sizes, Step, WeightMatrix, Widths,
 };
+use lambda_library::components::text::token::{self, Entry, Rank, Shortcut, Start, Vocabulary};
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
+use lambda_library::encoding::Encoding;
 use lambda_library::evaluation::{
-    Application, Component, ComponentIdentity, Evaluator, HeldName, Observer, Output, Passed,
-    Stage, Staged,
+    Application, Built, Component, ComponentIdentity, Evaluator, Held, HeldName, HeldTerm,
+    Observer, Output, Passed, Stage, Staged,
 };
 use lambda_library::number::Natural;
+use lambda_library::typed::{Byte, List};
 use lambda_library::{Integer, StandardLibrary, TokenId};
 use lambda_reduce::{Fuel, MachineOptions};
 use lambda_syntax::blc::{self, BitLimit};
@@ -194,6 +200,114 @@ fn a_run_in_a_window_journals_what_a_step_adds_and_rebuilds_a_step_after_a_roll(
         .expect("draws");
     let (step, _) = *steps.last().expect("steps");
     for entry in [step, draw] {
+        let checked = unpacker.check(&mut journal, &library, &held, entry, Fuel::UNLIMITED);
+        assert!(matches!(checked, Ok(Checked::Agrees(_))), "{checked:?}");
+    }
+    for index in 0..journal.len() {
+        let entry = EntryIndex::new(index);
+        if journal.entry(entry).cost_in_run.is_some() {
+            let checked = unpacker.check(&mut journal, &library, &held, entry, Fuel::UNLIMITED);
+            assert!(matches!(checked, Ok(Checked::Agrees(_))), "entry {index}: {checked:?}");
+        }
+    }
+}
+
+/// The append of a sink of bytes that shows what it holds between the
+/// pieces.
+struct Separated;
+
+impl Component for Separated {
+    const NAME: &'static str = "journal_append";
+    type Arguments = (Built<Vec<u8>, List<Byte>>, List<Byte>, List<Byte>);
+    type Result = List<Byte>;
+
+    fn native<E: Evaluator>(
+        _: &mut E,
+        (separator, text, bytes): Passed<'_, Self>,
+    ) -> Result<Vec<u8>, E::Error> {
+        Ok([text.as_slice(), separator.value(), bytes].concat())
+    }
+}
+
+/// The sink of [`Separated`].
+struct Bytes;
+
+impl Sink for Bytes {
+    type Value = Vec<u8>;
+    type Held = List<Byte>;
+    type State = List<Byte>;
+    type Append = Separated;
+}
+
+#[test]
+fn a_shown_run_journals_every_append_and_rebuilds_one_after_a_roll() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    library
+        .define(Separated::NAME, "λseparator text bytes. append text (append separator bytes)")
+        .expect("a new name");
+    let weights = Rc::new(model());
+    let store = library.store_mut();
+    let model = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), store);
+    // A letter a token.
+    let entries = (b'a'..b'a' + 12)
+        .map(|byte| Entry::Text { bytes: vec![byte], rank: Rank::new(u32::from(byte)) })
+        .collect();
+    let vocabulary =
+        Vocabulary::new(entries, Start::KnownBytes, Shortcut::Never).expect("a vocabulary");
+    let vocabulary =
+        token::hold(HeldName::new("vocabulary"), Rc::new(vocabulary), store, DEFAULT_NODE_LIMIT)
+            .expect("a small vocabulary");
+    let separator = b"/".to_vec();
+    let term = <List<Byte>>::encode(&separator, store);
+    let sink = HeldTerm::new(Held::new(HeldName::new("separator"), separator), term, store);
+    let show = HeldShow::<Bytes>::new(HeldName::new("show"), vocabulary, sink, &mut library);
+    // Six positions that keep two: a roll every four tokens.
+    let (count, end) = (Natural::from(12_u64), None);
+    let size = (Natural::from(6_u64), Natural::from(2_u64));
+    let prompt: Vec<TokenId> = [1, 5].map(TokenId::new).into();
+    let policy = |component: &ComponentIdentity| match component.name {
+        "model_llama_shown" => Stage::Descend,
+        "generate_window_place" | "generate_window_next" => Stage::Reduce,
+        _ => Stage::Native,
+    };
+    let journal = Journal::new(BitLimit::DEFAULT);
+    let mut staged = Staged::with_observer(&mut library, policy, journal, Fuel::UNLIMITED);
+    let first = b"bf".to_vec();
+    let arguments = (&model, &show, &first, &count, &end, &size, &prompt);
+    let (tokens, shown) =
+        staged.apply::<GenerateWindowShown<LlamaGeneration, Bytes>>(arguments).expect("shown");
+    let mut journal = staged.into_observer();
+    assert_eq!(tokens.len(), 12);
+    let letters = tokens.iter().map(|token| [b'/', b'a' + token.get() as u8]);
+    assert_eq!(shown, [first, letters.flatten().collect()].concat());
+
+    // A decoding and an append a token, in order, the last after the
+    // third roll; rebuilt from the journal and reduced, each reaches the
+    // result the run recorded.
+    let named = |journal: &Journal, entry: EntryIndex| {
+        journal.component(journal.entry(entry).component).name
+    };
+    let entries = |name: &str| -> Vec<EntryIndex> {
+        (0..journal.len())
+            .map(EntryIndex::new)
+            .filter(|&entry| named(&journal, entry) == name)
+            .collect()
+    };
+    let (decodings, appends) = (entries("token_decode"), entries(Separated::NAME));
+    assert_eq!((decodings.len(), appends.len()), (12, 12));
+    let mut held = HeldTable::new();
+    held.built(&model, |weights: &Rc<ModelWeights>, store: &mut TermStore| {
+        Ok::<_, Infallible>(LlamaModel::term(weights, store).term())
+    });
+    held.vocabulary(show.vocabulary(), DEFAULT_NODE_LIMIT);
+    held.built(show.held(), |separator: &Vec<u8>, store: &mut TermStore| {
+        Ok::<_, Infallible>(<List<Byte>>::encode(separator, store).term())
+    });
+    held.built(show.show(), |(): &(), store: &mut TermStore| {
+        Ok::<_, Infallible>(show.term_in(&library, store))
+    });
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    for &entry in [decodings.last(), appends.first(), appends.last()].into_iter().flatten() {
         let checked = unpacker.check(&mut journal, &library, &held, entry, Fuel::UNLIMITED);
         assert!(matches!(checked, Ok(Checked::Agrees(_))), "{checked:?}");
     }

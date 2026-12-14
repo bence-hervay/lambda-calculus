@@ -19,9 +19,10 @@ use crate::cost::law::{Pattern, Seed};
 use crate::evaluation::native;
 use crate::library::Library;
 use crate::number::Natural;
+use crate::reference::native::binary;
 use crate::reference::{Specified, Supply};
 use crate::typed::number::Binary;
-use crate::typed::{List, Optional, Token};
+use crate::typed::{Byte, Function2, List, Optional, Pair, Token, Typed};
 
 /// One block of width two, one head, a vocabulary of twelve tokens, the
 /// largest a sample names, and a context of sixteen positions, more than
@@ -175,4 +176,65 @@ pub(in super::super) fn draws(library: &mut Library) -> Supply<Drawn> {
     let seed = Specified::value(Natural::from(2_026_u64), store);
     let count = Specified::value(Natural::from(2_u64), store);
     Ok(vec![(weights, table, seed, count)])
+}
+
+/// A show of tokens on bytes.
+type Show = Specified<Function2<List<Byte>, Token, List<Byte>>>;
+
+/// The show that appends a token as its byte, which every token of the
+/// small models is.
+fn show(library: &mut Library) -> Show {
+    let term = library.parse("λshown token. append shown (cons token nil)").expect("a show");
+    let meaning = binary(|shown: Vec<u8>, token: TokenId| {
+        let byte = u8::try_from(token.get()).ok()?;
+        Some([shown, vec![byte]].concat())
+    });
+    Specified::new(Typed::assume(term), meaning)
+}
+
+/// What the shown loops show on at first: a prompt's bytes.
+const SHOWN: &[u8] = b"Hi";
+
+/// The arguments of `model_llama_shown` before its size and its prompt.
+type Shown = (
+    Specified<LlamaModel>,
+    Show,
+    Specified<List<Byte>>,
+    Specified<Binary>,
+    Specified<Optional<Token>>,
+);
+
+/// The runs of [`windows`], with the show from [`SHOWN`].
+pub(in super::super) fn shows(library: &mut Library) -> Supply<Shown> {
+    let show = show(library);
+    let windows = windows(library)?;
+    let shown = Specified::value(SHOWN.to_vec(), library.store_mut());
+    Ok(windows
+        .into_iter()
+        .map(|(weights, count, end)| (weights, show.clone(), shown.clone(), count, end))
+        .collect())
+}
+
+/// The arguments of `model_llama_drawn_shown` before its end, its size and
+/// its prompt.
+type DrawnShown = (
+    Specified<LlamaModel>,
+    Specified<SamplingTerm>,
+    Show,
+    Specified<Pair<Binary, List<Byte>>>,
+    Specified<Binary>,
+);
+
+/// The run of [`draws`], with the show from [`SHOWN`].
+pub(in super::super) fn drawn_shows(library: &mut Library) -> Supply<DrawnShown> {
+    let show = show(library);
+    let draws = draws(library)?;
+    let store = library.store_mut();
+    Ok(draws
+        .into_iter()
+        .filter_map(|(weights, table, seed, count)| {
+            let from = (seed.reference().ok()?.clone(), SHOWN.to_vec());
+            Some((weights, table, show.clone(), Specified::value(from, store), count))
+        })
+        .collect())
 }

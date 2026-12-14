@@ -206,3 +206,12 @@ model_llama_window = λmodel.
 -- generator's state carried from round to round.
 model_llama_drawn = λmodel table.
   generate_window_drawn _model_llama_force (model_llama_step model) (sample_logits table)
+
+-- The model's loop that shows its text: `generate_window_shown` with the
+-- same parts, every token it puts out shown by the show it is given.
+model_llama_shown = λmodel.
+  generate_window_shown _model_llama_force (model_llama_step model) model_llama_choose
+
+-- The same, every token drawn by the library's sampler with `table`.
+model_llama_drawn_shown = λmodel table.
+  generate_window_drawn_shown _model_llama_force (model_llama_step model) (sample_logits table)
