@@ -16,7 +16,7 @@ use crate::schedule::{Key, Moment, Schedule};
 use crate::source::Reduction;
 use crate::storyboard::{
     CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Place, RunRegion, ShotIndex,
-    StepStyle, Storyboard,
+    StandsFor, StepStyle, Storyboard,
 };
 use crate::time::{Seconds, progress};
 
@@ -150,6 +150,7 @@ impl LayerState {
             terms: Vec::new(),
             copies,
             carried: None,
+            emphasised: Vec::new(),
         };
         for ((rule, term), &colour) in marks.iter().zip(&colours) {
             match (rule, term) {
@@ -402,6 +403,14 @@ impl LayerState {
                 self.said_boxes = said_boxes(tree, &parts, card.said.len());
                 let plain = layer.tint.unwrap_or(film.plain);
                 self.step_colours.carried = Some(said_colours(&parts, &card.said, plain));
+                // The arguments are a few lines of a far larger term: their
+                // lines stay in sight however far out the camera is.
+                self.step_colours.emphasised = card
+                    .said
+                    .iter()
+                    .filter(|said| matches!(said.stands_for, StandsFor::Argument(_)))
+                    .map(|said| said.colour)
+                    .collect();
                 self.said = Some(parts);
             }
         }

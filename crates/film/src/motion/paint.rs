@@ -52,7 +52,10 @@ fn overlap(first: PictureBox, second: PictureBox) -> Option<PictureBox> {
 /// of the picture the crossings are left counted twice, which a pixel's
 /// cover, taken at most whole, hides. The inks that move are then laid
 /// over them, one after another in the order given, each covering what
-/// is under it. What lies outside the accumulator is passed over.
+/// is under it, and last the emphasised inks, in the order given, each
+/// at least a pixel of the frame thick across the way it runs, about its
+/// middle, so that it shows whole however far out the view is. What lies
+/// outside the accumulator is passed over.
 pub fn paint(inks: &[Ink], mapping: Mapping, accumulator: &mut Accumulator) {
     let (width, height) = (f64::from(accumulator.width()), f64::from(accumulator.height()));
     let in_view = |rectangle: PictureBox| {
@@ -61,7 +64,7 @@ pub fn paint(inks: &[Ink], mapping: Mapping, accumulator: &mut Accumulator) {
     };
     let still: Vec<(&Ink, PictureBox)> = inks
         .iter()
-        .filter(|ink| !ink.moving)
+        .filter(|ink| !ink.moving && !ink.emphasised)
         .map(|ink| (ink, ink.segment.rectangle()))
         .filter(|&(_, rectangle)| in_view(rectangle))
         .collect();
@@ -88,11 +91,30 @@ pub fn paint(inks: &[Ink], mapping: Mapping, accumulator: &mut Accumulator) {
             }
         }
     }
-    for ink in inks.iter().filter(|ink| ink.moving) {
+    for ink in inks.iter().filter(|ink| ink.moving && !ink.emphasised) {
         let rectangle = ink.segment.rectangle();
         if in_view(rectangle) {
             let (from, to) = mapping.corners(rectangle);
             accumulator.over_rectangle(from, to, ink.colour, ink.opacity);
+        }
+    }
+    for ink in inks.iter().filter(|ink| ink.emphasised) {
+        let rectangle = ink.segment.rectangle();
+        if in_view(rectangle) {
+            let ((mut left, mut top), (mut right, mut bottom)) = mapping.corners(rectangle);
+            let widen = |from: &mut f64, to: &mut f64| {
+                let missing = 1.0 - (*to - *from);
+                if missing > 0.0 {
+                    *from -= missing / 2.0;
+                    *to += missing / 2.0;
+                }
+            };
+            if ink.segment.is_down() {
+                widen(&mut left, &mut right);
+            } else {
+                widen(&mut top, &mut bottom);
+            }
+            accumulator.over_rectangle((left, top), (right, bottom), ink.colour, ink.opacity);
         }
     }
 }

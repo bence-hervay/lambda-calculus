@@ -38,6 +38,7 @@ fn colours() -> StepColours {
         terms: Vec::new(),
         copies: CopyTint::Keep,
         carried: None,
+        emphasised: Vec::new(),
     }
 }
 
@@ -767,7 +768,8 @@ fn a_line_down_cannot_become_one_across() {
 fn a_line_laid_over_another_hides_it_where_they_cross() {
     let mapping = Mapping { left: 0.0, top: 0.0, across: 1.0, down: 1.0 };
     let (red, blue) = (Rgb::grey(1.0), Rgb::grey(0.0));
-    let line = |segment, colour| Ink { segment, colour, opacity: 1.0, moving: true };
+    let line =
+        |segment, colour| Ink { segment, colour, opacity: 1.0, moving: true, emphasised: false };
     let across = line(Segment::Across { row: 2.5, left: 0.0, right: 5.0 }, red);
     let down = line(Segment::Down { column: 2.5, top: 0.0, bottom: 5.0 }, blue);
     let mut accumulator = Accumulator::new(5, 5);
@@ -779,6 +781,65 @@ fn a_line_laid_over_another_hides_it_where_they_cross() {
     paint(&[down, across], mapping, &mut accumulator);
     let (light, _) = accumulator.pixel(2, 2);
     assert!((light[0] - red.red).abs() < 1e-6);
+}
+
+#[test]
+fn an_emphasised_line_is_laid_over_the_rest_at_least_a_frame_pixel_thick() {
+    // Ten picture pixels to a frame pixel: a line one picture pixel wide
+    // covers a tenth of the pixel it is in.
+    let mapping = Mapping { left: 0.0, top: 0.0, across: 0.1, down: 0.1 };
+    let (red, blue) = (Rgb::grey(1.0), Rgb::grey(0.0));
+    let down = |emphasised| Ink {
+        segment: Segment::Down { column: 5.0, top: 0.0, bottom: 50.0 },
+        colour: red,
+        opacity: 1.0,
+        moving: false,
+        emphasised,
+    };
+    let across = Ink {
+        segment: Segment::Across { row: 25.0, left: 0.0, right: 50.0 },
+        colour: blue,
+        opacity: 1.0,
+        moving: true,
+        emphasised: false,
+    };
+    for (emphasised, cover) in [(false, 0.1), (true, 1.0)] {
+        let mut accumulator = Accumulator::new(5, 5);
+        paint(&[down(emphasised)], mapping, &mut accumulator);
+        let (_, covered) = accumulator.pixel(0, 1);
+        assert!((f64::from(covered) - cover).abs() < 1e-6, "{covered} for {emphasised}");
+        assert_eq!(accumulator.pixel(1, 1).1, 0.0);
+    }
+    // Given first, it is still laid over a line that moves.
+    let mut accumulator = Accumulator::new(5, 5);
+    paint(&[down(true), across], mapping, &mut accumulator);
+    let (light, _) = accumulator.pixel(0, 2);
+    let (under, _) = accumulator.pixel(1, 2);
+    assert!(light[0] > under[0] + 0.5, "the emphasised line on top: {light:?} over {under:?}");
+}
+
+#[test]
+fn the_lines_of_an_emphasised_colour_are_drawn_last_wherever_they_are_carried() {
+    let mut store = TermStore::new();
+    let steps = steps(&mut store, "λz. (λx. x (z x)) (λy. y)");
+    let (before, after, provenance) = &steps[0];
+    let argument = Rgb::of_hue(Hue::new(200.0).unwrap());
+    // The argument, `λy. y`, carried in its own colour.
+    let mut initial = vec![Rgb::grey(0.6); before.places().len()];
+    let at = provenance.argument().index();
+    initial[at..before.place(provenance.argument()).end.index()].fill(argument);
+    let colours =
+        StepColours { carried: Some(initial.clone()), emphasised: vec![argument], ..colours() };
+    let tween = Tween::new((before, after), (provenance, None), &initial, &colours);
+    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    for within in [0.0, 0.3, timing.end] {
+        let mut inks = Vec::new();
+        tween.inks(within, &timing, &mut inks);
+        let emphasised = inks.iter().filter(|ink| ink.emphasised).count();
+        assert!(emphasised > 0);
+        assert!(inks.iter().all(|ink| ink.emphasised == (ink.colour == argument)));
+        assert!(inks[inks.len() - emphasised..].iter().all(|ink| ink.emphasised));
+    }
 }
 
 #[test]

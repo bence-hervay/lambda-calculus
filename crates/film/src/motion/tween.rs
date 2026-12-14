@@ -34,6 +34,11 @@ pub struct StepColours {
     /// one for what it does in the step: then a copy of the argument is
     /// in the argument's colours wherever it goes.
     pub carried: Option<Vec<Rgb>>,
+    /// Colours whose lines are drawn over all the others and at least a
+    /// pixel of the frame thick, so that a part a few lines wide stays in
+    /// sight however far out the camera is: the arguments of a card's
+    /// example, carried through a term far larger than they are.
+    pub emphasised: Vec<Rgb>,
 }
 
 impl StepColours {
@@ -186,6 +191,9 @@ pub struct Ink {
     /// Whether it moves in the step, and so is laid over every line that
     /// stays put.
     pub moving: bool,
+    /// Whether it is laid over every other line, at least a pixel of the
+    /// frame thick.
+    pub emphasised: bool,
 }
 
 /// The part of the step a line belongs to, for a camera that follows one.
@@ -208,9 +216,13 @@ struct Moving {
     to: Segment,
     pairing: Pairing,
     part: Part,
-    /// Where it is drawn among the lines: the copies of the argument over
-    /// everything else, and within each, what goes furthest last.
-    order: (bool, (f64, f64)),
+    /// Where it is drawn among the lines: what is emphasised over
+    /// everything, then the copies of the argument over the rest, and
+    /// within each, what goes furthest last.
+    order: (bool, bool, (f64, f64)),
+    /// Whether it is emphasised in the colour it starts in, and in the
+    /// colour it lands in.
+    emphasis: (bool, bool),
     /// Its colour as the step starts.
     was: Rgb,
     /// Its colour in the step, which it turns to while the state is held.
@@ -245,10 +257,11 @@ pub struct Tween {
     ends: (PictureBox, PictureBox),
 }
 
-/// Where the line of `pair` is drawn among the others: a copy of the
-/// argument over everything else, and then by how far it goes.
-fn order(pair: &Pair) -> (bool, (f64, f64)) {
-    (matches!(pair.pairing, Pairing::Copied { .. }), pair.from.travel(pair.to))
+/// Where the line of `pair` is drawn among the others, `emphasised` or
+/// not: what is emphasised over everything, then a copy of the argument
+/// over the rest, and then by how far it goes.
+fn order(pair: &Pair, emphasised: bool) -> (bool, bool, (f64, f64)) {
+    (emphasised, matches!(pair.pairing, Pairing::Copied { .. }), pair.from.travel(pair.to))
 }
 
 fn mixed(from: PictureBox, to: PictureBox, amount: f64) -> PictureBox {
@@ -305,6 +318,7 @@ impl Tween {
         };
         let (from, to) = (node_segments(before), node_segments(after));
         let carried = colours.carried.is_some();
+        let emphasised = |colour: Rgb| colours.emphasised.contains(&colour);
         let mut strokes: Vec<Moving> = pairs((before, &from), (after, &to), provenance)
             .into_iter()
             .map(|pair| {
@@ -327,12 +341,14 @@ impl Tween {
                         ) => arrived[origins[after.index()].position.index()],
                         _ => was,
                     };
+                    let emphasis = (emphasised(was), emphasised(becomes));
                     return Moving {
                         from: pair.from,
                         to: pair.to,
                         pairing: pair.pairing,
                         part,
-                        order: order(&pair),
+                        order: order(&pair, emphasis.0 || emphasis.1),
+                        emphasis,
                         was,
                         lit: was,
                         becomes,
@@ -346,12 +362,17 @@ impl Tween {
                     // What goes keeps the colour of what it is in the step.
                     _ => (lit(pair.before), lit(pair.before)),
                 };
+                let emphasis = (
+                    emphasised(was(pair.before)) || emphasised(lit(pair.before)),
+                    emphasised(becomes) || emphasised(next),
+                );
                 Moving {
                     from: pair.from,
                     to: pair.to,
                     pairing: pair.pairing,
                     part,
-                    order: order(&pair),
+                    order: order(&pair, emphasis.0 || emphasis.1),
+                    emphasis,
                     was: was(pair.before),
                     lit: lit(pair.before),
                     becomes,
@@ -360,9 +381,13 @@ impl Tween {
             })
             .collect();
         strokes.sort_by(|first, second| {
-            let ((copy, (middle, end)), (other_copy, (other_middle, other_end))) =
-                (first.order, second.order);
-            copy.cmp(&other_copy)
+            let (
+                (emphasis, copy, (middle, end)),
+                (other_emphasis, other_copy, (other_middle, other_end)),
+            ) = (first.order, second.order);
+            emphasis
+                .cmp(&other_emphasis)
+                .then(copy.cmp(&other_copy))
                 .then(middle.total_cmp(&other_middle))
                 .then(end.total_cmp(&other_end))
         });
@@ -393,7 +418,11 @@ impl Tween {
                     to: segment,
                     pairing: Pairing::Same,
                     part: Part::Context,
-                    order: (false, (0.0, 0.0)),
+                    order: (colours.emphasised.contains(&colour), false, (0.0, 0.0)),
+                    emphasis: (
+                        colours.emphasised.contains(&colour),
+                        colours.emphasised.contains(&colour),
+                    ),
                     was: colour,
                     lit: colour,
                     becomes: colour,
@@ -467,6 +496,9 @@ impl Tween {
                 },
                 opacity: opacity as f32,
                 moving: stroke.from != stroke.to,
+                // Emphasised as the colour it wears: the one it starts in
+                // until it lands.
+                emphasised: if progress >= 1.0 { stroke.emphasis.1 } else { stroke.emphasis.0 },
             });
         }
     }
