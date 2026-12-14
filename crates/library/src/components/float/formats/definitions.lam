@@ -30,6 +30,11 @@ bfloat16 = float_format _eight _eight
 float32  = float_format (church_double (church_double (church_double (_church_bit_one church_one)))) _eight
 float64  = float_format (_church_bit_one (church_double (_church_bit_one (church_double (_church_bit_one church_one))))) _eleven
 
+-- The 8-bit format, its numerals written out in normal form, so that a
+-- term of it, reduced in normal order, spends no step on its format.
+_four    = λf x. f (f (f (f x)))
+float8   = float_format _four _four
+
 -- The constructors take their fields as arguments, so that a field
 -- computed for one is computed once, whoever reads it.
 _float_zero     = λs z f i n. z s

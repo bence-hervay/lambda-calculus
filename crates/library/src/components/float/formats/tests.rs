@@ -14,6 +14,7 @@ fn the_named_formats_are_their_parameters() {
     assert_agrees(&mut library, &formats.bfloat16());
     assert_agrees(&mut library, &formats.float32());
     assert_agrees(&mut library, &formats.float64());
+    assert_agrees(&mut library, &formats.float8());
     // A format of other parameters is not the format of the type.
     let float32 = library.normalize(formats.float32().term().term(), FUEL).unwrap().term;
     let error = FloatFormat::<53, 11>::decode(library.store(), float32).unwrap_err();

@@ -14,10 +14,20 @@
 //! reference, which is that of the float pass of `lambda-emulate`: every
 //! operation rounds once, and every sum is a left fold from `+0` in index
 //! order, so that the term and the pass agree to the bit. The softmax and
-//! the head of attention are of binary32 and of binary64, each by its
-//! fixed [exponential](super::elementary), `float32_exp` or
-//! `float64_exp`; the unit and the gated unit are of binary32; the others
-//! take the format first.
+//! the head of attention are of binary32, of binary64 and of float8, each
+//! by its own [exponential](super::elementary), `float32_exp`,
+//! `float64_exp` or `float8_exp`; the unit and the gated unit are of
+//! binary32; the others take the format first.
+//!
+//! The softmax and the head of float8 are written for normal order, to be
+//! watched as they reduce a step at a time: normal order computes an
+//! argument once for every use of it, so they hand every value they read
+//! more than once (the scores, the greatest, the exponentials, their sum
+//! and the weights) on in normal form first. They do the same operations
+//! in the same order as the others, and have the same reference; reduced
+//! in normal order, the softmax of two entries takes some thousands of
+//! beta-steps and the head over two positions of two some tens of
+//! thousands.
 //!
 //! The constants of a layer come first, so that a piece applied to them
 //! and kept has done what depends on them once: `float_rms_norm format ε
@@ -92,6 +102,12 @@ type Double = Floating<53, 11>;
 
 /// Binary64 as a type of terms.
 type Float64 = Float<53, 11>;
+
+/// The 8-bit format.
+type Small = Floating<4, 4>;
+
+/// The 8-bit format as a type of terms.
+type Float8 = Float<4, 4>;
 
 /// The entries of a vector of `N`, from a reference that gives as many.
 fn entries<T, const N: usize>(entries: Vec<T>) -> [T; N] {
@@ -197,6 +213,19 @@ component_group! {
     attention_head_binary64[S = 1, H = 2] = "float64_attention_head":
         Function4<Float64, Vector<Float64, H>, Matrix<Float64, S, H>, Matrix<Float64, S, H>, Vector<Float64, H>>
         => curried(|scale: Double, query: [Double; H], keys: [[Double; H]; S], values: [[Double; H]; S]| {
+            entries::<_, H>(network::attention_head(scale, &query, &keys, &values))
+        });
+
+    /// The softmax of float8, by its correctly rounded exponential
+    /// `float8_exp`, every value read twice in normal form first.
+    softmax_float8[N = 2] = "float8_softmax": Function<Vector<Float8, N>, Vector<Float8, N>>
+        => unary(|scores: [Small; N]| entries::<_, N>(network::softmax(&scores)));
+
+    /// `float8_attention_head scale q keys values`: the same in float8,
+    /// every value read twice in normal form first.
+    attention_head_float8[S = 2, H = 2] = "float8_attention_head":
+        Function4<Float8, Vector<Float8, H>, Matrix<Float8, S, H>, Matrix<Float8, S, H>, Vector<Float8, H>>
+        => curried(|scale: Small, query: [Small; H], keys: [[Small; H]; S], values: [[Small; H]; S]| {
             entries::<_, H>(network::attention_head(scale, &query, &keys, &values))
         });
 

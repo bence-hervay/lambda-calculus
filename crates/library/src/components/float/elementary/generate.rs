@@ -2,9 +2,11 @@
 //! patterns of [`exponential`](crate::number::float::exponential), so that
 //! the terms and the native reference read the same numbers.
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
-use crate::number::float::exponential::{HIGH, INVERSE, LOW, SHIFT, TABLE, binary64};
+use crate::number::float::exponential::{HIGH, INVERSE, LOW, SHIFT, TABLE, binary64, float8};
+use crate::number::{FloatParts, Floating};
 
 /// The text of the group: helpers to write numerals, the constants, the
 /// table, and then the definitions of `definitions.lam`.
@@ -63,6 +65,7 @@ pub(super) fn definitions() -> String {
     tree(&indices, &leaf, &mut text);
     text.push_str("\n\n");
     binary64_constants(&mut text);
+    float8_constants(&mut text);
     text.push_str(include_str!("definitions.lam"));
     text
 }
@@ -101,6 +104,93 @@ fn binary64_constants(text: &mut String) {
     };
     tree(&indices, &leaf, text);
     text.push_str("\n\n");
+}
+
+/// The table of the exponential of float8, by the sign of the argument,
+/// then the bits of its exponent and the lowest three of its significand,
+/// a branch whose entries are all one result cut short; and the numerals
+/// the table's results are written with, in normal form.
+fn float8_constants(text: &mut String) {
+    let mut numerals = BTreeSet::from([6, 8]);
+    let mut tables = String::new();
+    for (negative, name) in [(false, "positive"), (true, "negative")] {
+        let rows: Vec<String> =
+            (0..16).map(|exponent| float8_row(negative, exponent, &mut numerals)).collect();
+        writeln!(tables, "_float8_exp_{name} = λe m. {} e (λv r. v m)", pruned(&rows))
+            .expect("writing to a string");
+    }
+    text.push_str(
+        "-- The numerals of float8's exponential, in normal form, so that its\n\
+         -- results cost nothing to read.\n",
+    );
+    for value in numerals {
+        writeln!(text, "_float8_n{value} = {}", normal_numeral(value))
+            .expect("writing to a string");
+    }
+    text.push_str(
+        "_float8_one = _float_finite false _float8_n6 _float8_n8\n\n\
+         -- eˣ in float8 for x of this sign, exponent e and significand m, by\n\
+         -- the bits of e and then the lowest three of m: a row of e is the\n\
+         -- function of m that the table of number::float::exponential::float8\n\
+         -- holds for it.\n",
+    );
+    text.push_str(&tables);
+    text.push('\n');
+}
+
+/// The row of the exponential of float8 for the arguments of this sign
+/// and exponent, a function of the significand; an exponent past the
+/// largest has the row of the largest.
+fn float8_row(negative: bool, exponent: u64, numerals: &mut BTreeSet<u64>) -> String {
+    let exponent = exponent.min(Floating::<4, 4>::LARGEST_EXPONENT);
+    let entries: Vec<String> = (0..8)
+        .map(|fraction| {
+            let parts = FloatParts::Finite { negative, exponent, significand: 8 | fraction };
+            let argument = Floating::<4, 4>::from_parts(parts).expect("a normal number");
+            match float8::exp(argument).parts() {
+                FloatParts::Zero { negative: false } => String::from("float_zero"),
+                FloatParts::Infinite { negative: false } => String::from("float_infinity"),
+                FloatParts::Finite { negative: false, exponent, significand } => {
+                    numerals.extend([exponent, significand]);
+                    format!("(_float_finite false _float8_n{exponent} _float8_n{significand})")
+                }
+                parts => unreachable!("an exponential is never {parts:?}"),
+            }
+        })
+        .collect();
+    if entries.iter().all(|entry| *entry == entries[0]) {
+        format!("(λm. {})", entries[0])
+    } else {
+        format!("(λm. {} m (λc r. c))", pruned(&entries))
+    }
+}
+
+/// The table of `entries` by the lowest bits of a numeral, as [`tree`]
+/// writes it, except that a branch whose entries are all one is that
+/// entry's leaf, which reads no more bits.
+fn pruned(entries: &[String]) -> String {
+    if entries.iter().all(|entry| *entry == entries[0]) {
+        return format!("(_float_leaf {})", entries[0]);
+    }
+    let even: Vec<String> = entries.iter().step_by(2).cloned().collect();
+    let odd: Vec<String> = entries.iter().skip(1).step_by(2).cloned().collect();
+    format!("(_float_node {} {})", pruned(&even), pruned(&odd))
+}
+
+/// The numeral of `value` in normal form: `λe z o. e` for zero, and
+/// `λe z o. z n` or `λe z o. o n` for twice `n`, or once more.
+fn normal_numeral(value: u64) -> String {
+    let mut text = String::new();
+    let mut rest = value;
+    let mut open = 0;
+    while rest > 0 {
+        text.push_str(if rest & 1 == 1 { "λe z o. o (" } else { "λe z o. z (" });
+        rest >>= 1;
+        open += 1;
+    }
+    text.push_str("λe z o. e");
+    text.push_str(&")".repeat(open));
+    text
 }
 
 /// The numeral of `value`, as hexadecimal digits pushed below zero.

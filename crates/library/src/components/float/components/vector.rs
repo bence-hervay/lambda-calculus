@@ -165,7 +165,8 @@ impl<const P: usize, const W: usize> Component for Rotate<P, W> {
     }
 }
 
-/// `float32_softmax z` or `float64_softmax z`: `M` the first greatest
+/// `float32_softmax z`, `float64_softmax z` or `float8_softmax z`: `M`
+/// the first greatest
 /// entry; every entry less `M`, a [`Subtract`], through the
 /// [`Exponential`]; their sum from `+0`, an [`Add`] each; and every
 /// exponential over the sum, a [`Divide`].
@@ -175,7 +176,8 @@ impl<const P: usize, const W: usize> Component for Softmax<P, W>
 where
     Floating<P, W>: FixedExponential,
 {
-    const NAME: &'static str = named::<P, W>("float32_softmax", "float64_softmax");
+    const NAME: &'static str =
+        named::<P, W>("float32_softmax", "float64_softmax", "float8_softmax");
     type Arguments = (List<Float<P, W>>,);
     type Result = List<Float<P, W>>;
 

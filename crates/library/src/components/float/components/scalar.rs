@@ -114,29 +114,34 @@ impl<const P: usize, const W: usize> Component for SquareRoot<P, W> {
     }
 }
 
-/// The name of a term of binary32 or of binary64, the formats with a
-/// [`FixedExponential`]: the bound on a component keeps out every other.
+/// The name of a term of binary32, of binary64 or of float8, the formats
+/// with a [`FixedExponential`]: the bound on a component keeps out every
+/// other.
 pub(super) const fn named<const P: usize, const W: usize>(
     binary32: &'static str,
     binary64: &'static str,
+    float8: &'static str,
 ) -> &'static str {
     match (P, W) {
         (24, 8) => binary32,
         (53, 11) => binary64,
-        _ => panic!("only binary32 and binary64 have a fixed exponential"),
+        (4, 4) => float8,
+        _ => panic!("only binary32, binary64 and float8 have a fixed exponential"),
     }
 }
 
-/// `float32_exp x` or `float64_exp x`: `eˣ` by the fixed algorithm of
-/// the format, [`exponential`](crate::number::float::exponential) or
-/// [`binary64`](crate::number::float::exponential::binary64).
+/// `float32_exp x`, `float64_exp x` or `float8_exp x`: `eˣ` by the
+/// fixed algorithm of the format,
+/// [`exponential`](crate::number::float::exponential),
+/// [`binary64`](crate::number::float::exponential::binary64) or the
+/// table of [`float8`](crate::number::float::exponential::float8).
 pub struct Exponential<const P: usize, const W: usize>;
 
 impl<const P: usize, const W: usize> Component for Exponential<P, W>
 where
     Floating<P, W>: FixedExponential,
 {
-    const NAME: &'static str = named::<P, W>("float32_exp", "float64_exp");
+    const NAME: &'static str = named::<P, W>("float32_exp", "float64_exp", "float8_exp");
     type Arguments = (Float<P, W>,);
     type Result = Float<P, W>;
 

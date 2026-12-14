@@ -11,6 +11,12 @@
 //! | bfloat16 | 8   | 8   | 16   | none                                   |
 //! | binary32 | 24  | 8   | 32   | `f32`                                  |
 //! | binary64 | 53  | 11  | 64   | `f64`                                  |
+//! | float8   | 4   | 4   | 8    | none                                   |
+//!
+//! The last is not a format of the standard but one of its rules at
+//! eight bits, small enough for a term of it to be watched as it reduces;
+//! it has infinities, so it is not the E4M3 of the 8-bit formats of
+//! machine learning, which has none and reaches 448.
 //!
 //! The values are those of IEEE 754: two zeros, the subnormal and the
 //! normal numbers, two infinities and NaN. The operations round to the
@@ -623,6 +629,15 @@ impl Floating<24, 8> {
     #[must_use]
     pub const fn to_f32(self) -> f32 {
         f32::from_bits(self.bits as u32)
+    }
+}
+
+impl Floating<4, 4> {
+    /// `eˣ` correctly rounded, from the table of
+    /// [`exponential::float8`], which the term `float8_exp` reads too.
+    #[must_use]
+    pub fn exp(self) -> Self {
+        exponential::float8::exp(self)
     }
 }
 

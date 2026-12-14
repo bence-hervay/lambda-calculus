@@ -13,6 +13,13 @@
 //! seven multiplications, seven additions, a table of 2048 entries and a
 //! scaling. It is at most a unit from the correctly rounded value, and
 //! is the exponential of the binary64 softmax and attention head.
+//!
+//! `float8_exp` is the exponential of the 8-bit format, correctly
+//! rounded: the table of
+//! [`exponential::float8`](crate::number::float::exponential::float8),
+//! every result of a pattern, read by the bits of the argument's exponent
+//! and then of its significand, and cut short where a row or a branch
+//! has one result. It is small enough to watch reduce in normal order.
 
 mod generate;
 mod laws;
@@ -47,4 +54,8 @@ component_group! {
     /// `eˣ` in binary64, by the fixed algorithm of the module.
     exp_binary64 = "float64_exp": Function<Float<53, 11>, Float<53, 11>>
         => unary(|x: Floating<53, 11>| x.exp());
+
+    /// `eˣ` in float8, correctly rounded, from the table of the module.
+    exp_float8 = "float8_exp": Function<Float<4, 4>, Float<4, 4>>
+        => unary(|x: Floating<4, 4>| x.exp());
 }

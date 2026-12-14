@@ -1,6 +1,6 @@
 //! The formats, the constructors of floats, and their signs.
 //!
-//! A format is a term, `float_format p w`, and the four of the
+//! A format is a term, `float_format p w`, and the five of the
 //! [table](crate::number::float) have names: [`float32`](FloatFormats::float32)
 //! and the others. The operations of the family take one first.
 
@@ -54,6 +54,11 @@ component_group! {
 
     /// IEEE 754 binary64, double precision: `float_format 53 11`.
     float64 = "float64": FloatFormat<53, 11> => ();
+
+    /// The 8-bit format of the rules of IEEE 754, four bits of exponent
+    /// and a precision of four, small enough to watch a term of it reduce:
+    /// `float_format 4 4`.
+    float8 = "float8": FloatFormat<4, 4> => ();
 
     /// +0, in every format.
     zero[P = 24, W = 8] = "float_zero": Float<P, W> => Floating::ZERO;

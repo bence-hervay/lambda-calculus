@@ -5,6 +5,7 @@ use proptest::test_runner::{Config, TestRunner};
 
 use crate::StandardLibrary;
 use crate::components::{ComponentGroup, FloatNetwork};
+use crate::cost::{MeasureOptions, NormalOrder, measure_with};
 use crate::library::Library;
 use crate::number::float::network;
 use crate::number::float::testing::{any_bits, hard, host32};
@@ -544,6 +545,77 @@ fn the_choice_agrees_with_its_reference_in_every_format() {
     choose::<11, 5>(&mut library, pieces);
     choose::<8, 8>(&mut library, pieces);
     choose::<53, 11>(&mut library, pieces);
+}
+
+#[test]
+fn the_float8_softmax_and_head_agree_with_their_references() {
+    let StandardLibrary { library, components } = StandardLibrary::new();
+    let pieces = components.float.network;
+    let library = RefCell::new(library);
+    let mut runner =
+        TestRunner::new(Config { failure_persistence: None, ..Config::with_cases(60) });
+    let number = || any_bits::<4, 4>();
+    let pair = || prop::array::uniform2(number());
+    let arguments =
+        (pair(), number(), pair(), prop::array::uniform2(pair()), prop::array::uniform2(pair()));
+    runner
+        .run(&arguments, |(scores, scale, query, keys, values)| {
+            let mut library = library.borrow_mut();
+            let store = library.store_mut();
+            let softmax = pieces.softmax_float8::<2>().apply_to(scores, store);
+            prop_assert_eq!(
+                softmax.reference().map(|found| found.to_vec()),
+                Ok(network::softmax(&scores))
+            );
+            agrees(&mut library, &softmax)?;
+            let store = library.store_mut();
+            let head = pieces.attention_head_float8::<2, 2>().apply_to(scale, store);
+            let head = head.apply_to(query, store).apply_to(keys, store).apply_to(values, store);
+            agrees(&mut library, &head)
+        })
+        .unwrap_or_else(|failure| panic!("{failure}"));
+}
+
+/// The beta-steps normal order may take for the float8 softmax of two
+/// entries: about five thousand, and a sixth more.
+const SOFTMAX_STEPS: u64 = 6_000;
+
+/// The same for the float8 head over two positions of two entries: about
+/// twenty thousand, and a sixth more.
+const HEAD_STEPS: u64 = 25_000;
+
+/// The beta-steps normal order takes to the normal form of `term`, linked
+/// as the library links what it runs, and the normal form the machine
+/// agrees with.
+fn steps_in_normal_order(library: &mut Library, term: lambda_term::TermId, fuel: u64) -> u64 {
+    let linked = library.link(term).term;
+    let limits = NormalOrder::Within {
+        fuel: lambda_reduce::Fuel::steps(fuel),
+        nodes: lambda_term::NodeLimit::UNLIMITED,
+    };
+    let options =
+        MeasureOptions { machine: lambda_reduce::MachineOptions::DEFAULT, normal_order: limits };
+    let measured = measure_with(library.store(), linked, FUEL, options).expect("the engines agree");
+    measured.normal_order.measured().expect("a normal form within the fuel").beta_steps
+}
+
+#[test]
+fn the_float8_softmax_and_head_reduce_in_normal_order_in_thousands_of_steps() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let pieces = components.float.network;
+    let number = |value: f64| Floating::<53, 11>::from_f64(value).convert::<4, 4>();
+    let store = library.store_mut();
+    let softmax = pieces.softmax_float8::<2>().apply_to([number(0.0), number(1.0)], store);
+    assert_eq!(softmax.reference(), Ok(&[number(0.28125), number(0.75)]));
+    let steps = steps_in_normal_order(&mut library, softmax.term().term(), SOFTMAX_STEPS);
+    assert!(steps <= SOFTMAX_STEPS, "{steps}");
+    let store = library.store_mut();
+    let head = pieces.attention_head_float8::<2, 2>().apply_to(number(0.5), store);
+    let head = head.apply_to([number(1.0), number(0.0)], store);
+    let head = head.apply_to([[number(1.0), number(0.0)], [number(0.0), number(1.0)]], store);
+    let head = head.apply_to([[number(1.0), number(2.0)], [number(3.0), number(4.0)]], store);
+    let steps = steps_in_normal_order(&mut library, head.term().term(), HEAD_STEPS);
+    assert!(steps <= HEAD_STEPS, "{steps}");
 }
 
 #[test]

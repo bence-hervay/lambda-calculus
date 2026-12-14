@@ -65,3 +65,11 @@ float64_exp = (λadd multiply scale.
   (multiply _float64_inverse) (multiply _float64_high) (multiply _float64_low)
   (multiply _float64_sixth))
   (float_add float64) (float_multiply float64) (float_scale_b float64)
+
+-- The exponential of float8, correctly rounded: the table of
+-- number::float::exponential::float8, read by the sign of x, the bits of
+-- its exponent and the lowest three bits of its significand.
+float8_exp = λx. x (λs. _float8_one)
+                   (λs e m. s (_float8_exp_negative e m) (_float8_exp_positive e m))
+                   (λs. s float_zero float_infinity)
+                   float_nan

@@ -97,6 +97,49 @@ float32_attention_head = _float_attention_head_with
 float64_attention_head = _float_attention_head_with
   (float_add float64) (float_multiply float64) (float_divide_by float64) float64_softmax
 
+-- The softmax and the head of attention for normal order, in float8.
+--
+-- Normal order computes an argument once for every use of it, so the
+-- softmax above, which reads its scores, the greatest, the exponentials
+-- and their sum more than once, computes the head's scores dozens of
+-- times. These do the same operations in the same order, and hand every
+-- value read more than once on in normal form first, where reading it
+-- again costs a step or two: _float_force x k is k applied to the
+-- normal form of x, a float, and _float_force_list the same for a list
+-- of floats, every entry forced.
+_float_force_numeral = fix (λself n. n (λk. k binary_zero)
+                                       (λr k. self r (λr. k (λe z o. z r)))
+                                       (λr k. self r (λr. k (λe z o. o r))))
+_float_force_sign = λs. s (λk. k true) (λk. k false)
+_float_force = λx. x (λs k. _float_force_sign s (λs. k (λz f i n. z s)))
+                     (λs e m k. _float_force_sign s (λs. _float_force_numeral e (λe.
+                                  _float_force_numeral m (λm. k (λz f i n. f s e m)))))
+                     (λs k. _float_force_sign s (λs. k (λz f i n. i s)))
+                     (λk. k float_nan)
+_float_force_list = fix (λself l. l (λk. k nil)
+                                    (λh t k. _float_force h (λh. self t (λt. k (λn c. c h t)))))
+
+-- The first greatest of g and the entries of l, entries in normal form.
+_float_greatest = fix (λself g l. l g (λy t. float_less g y (self y t) (self g t)))
+
+_float_softmax_forced_with = λadd subtract by exp z. _float_force_list z (λz.
+    z nil (λfirst rest. _float_force (_float_greatest first rest) (λgreatest.
+      _float_force_list (map (λy. exp (subtract y greatest)) z) (λexponentials.
+        _float_force (fold_left add float_zero exponentials) (λsum.
+          map (by sum) exponentials)))))
+_float_attention_head_forced_with = λadd multiply by softmax scale. (λover q keys values.
+    _float_force_list q (λq.
+      _float_force_list (map over (_float_matrix_apply add multiply keys q)) (λscores.
+        _float_force_list (softmax scores) (λweights.
+          fold_left (λsums wv. wv (λw v. zip_with add sums (map (multiply w) v)))
+                    (map (λy. float_zero) q)
+                    (zip_with pair weights values)))))
+    (by scale)
+float8_softmax = _float_softmax_forced_with
+  (float_add float8) (float_subtract float8) (float_divide_by float8) float8_exp
+float8_attention_head = _float_attention_head_forced_with
+  (float_add float8) (float_multiply float8) (float_divide_by float8) float8_softmax
+
 -- The pieces of BitNet b1.58's layer that a Llama's has not, of any
 -- format.
 

@@ -8,7 +8,7 @@ use crate::number::{FixedExponential, Floating};
 use crate::typed::{Float, List};
 
 /// `float32_attention_head scale query keys values`, or
-/// `float64_attention_head`: the [`Dot`] product of every key kept with
+/// `float64_attention_head` or `float8_attention_head`: the [`Dot`] product of every key kept with
 /// the query, over `scale`, a [`Divide`]; the [`Softmax`] of these scores;
 /// and the sum from `+0`, position by position, of every weight times the
 /// position's value, a [`Multiply`] and an [`Add`] an entry. Every entry
@@ -21,7 +21,8 @@ impl<const P: usize, const W: usize> Component for Attend<P, W>
 where
     Floating<P, W>: FixedExponential,
 {
-    const NAME: &'static str = named::<P, W>("float32_attention_head", "float64_attention_head");
+    const NAME: &'static str =
+        named::<P, W>("float32_attention_head", "float64_attention_head", "float8_attention_head");
     type Arguments =
         (Float<P, W>, List<Float<P, W>>, Log<List<Float<P, W>>>, Log<List<Float<P, W>>>);
     type Result = List<Float<P, W>>;

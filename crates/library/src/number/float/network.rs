@@ -48,9 +48,9 @@
 //!   number of the format ([`Floating::from_integer`]).
 //!
 //! The exponential is the format's [fixed exponential](FixedExponential),
-//! the same sequence of operations on every machine: the softmax and the
-//! head are of binary32 and of binary64, and the unit and the gated unit
-//! of binary32.
+//! the same on every machine: the softmax and the head are of binary32,
+//! of binary64 and of float8, and the unit and the gated unit of
+//! binary32.
 
 use std::cmp::Ordering;
 

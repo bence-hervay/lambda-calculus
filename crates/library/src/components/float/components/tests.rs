@@ -15,6 +15,7 @@ use crate::number::{Floating, Integer, Natural};
 type Single = Floating<24, 8>;
 type Double = Floating<53, 11>;
 type Narrow = Floating<8, 8>;
+type Small = Floating<4, 4>;
 
 /// Enough for the largest application here, a matrix of 64 rows of 64.
 const FUEL: Fuel = Fuel::steps(1_000_000_000);
@@ -324,5 +325,28 @@ fn in_binary64_the_exponential_softmax_and_head_agree_with_their_terms_and_parts
     let values = Kept::with_entries(HeldName::new("values"), rows(200));
     let scale = number(8.0_f64.sqrt());
     let received = agrees::<Attend<53, 11>>(&mut library, (&scale, &head, &keys, &values));
+    assert_eq!(received, network::attention_head(scale, &head, keys.entries(), values.entries()));
+}
+
+#[test]
+fn in_float8_the_exponential_softmax_and_head_agree_with_their_terms_and_parts() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    for bits in 0..256 {
+        let x = Small::from_bits(bits).expect("eight bits");
+        assert_eq!(agrees::<Exponential<4, 4>>(&mut library, (&x,)), x.exp());
+    }
+    let small = |x: Double| x.convert::<4, 4>();
+    let scores: Vec<Small> =
+        doubles(41, 6).into_iter().map(|x| small(x * Double::from_f64(3.0))).collect();
+    let weights = agrees::<Softmax<4, 4>>(&mut library, (&scores,));
+    assert_eq!(weights, network::softmax(&scores));
+    let rows = |seed: u64| {
+        (0..3).map(|row| doubles(seed + row, 2).into_iter().map(small).collect()).collect()
+    };
+    let head: Vec<Small> = doubles(61, 2).into_iter().map(small).collect();
+    let keys = Kept::with_entries(HeldName::new("keys"), rows(110));
+    let values = Kept::with_entries(HeldName::new("values"), rows(210));
+    let scale = small(Double::from_f64(2.0_f64.sqrt()));
+    let received = agrees::<Attend<4, 4>>(&mut library, (&scale, &head, &keys, &values));
     assert_eq!(received, network::attention_head(scale, &head, keys.entries(), values.entries()));
 }

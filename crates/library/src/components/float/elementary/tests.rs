@@ -146,3 +146,14 @@ fn costs() {
         );
     }
 }
+
+#[test]
+fn the_float8_exponential_of_every_pattern_is_the_references() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let exp = components.float.elementary.exp_float8();
+    for bits in 0..256 {
+        let number = Floating::<4, 4>::from_bits(bits).expect("eight bits");
+        let applied = exp.apply_to(number, library.store_mut());
+        assert_agrees(&mut library, &applied);
+    }
+}

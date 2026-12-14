@@ -117,7 +117,7 @@ value).
 |---|---|
 | `logic` · `recursion` | booleans, comparisons, fixed points |
 | `natural` · `integer` | Church and binary numerals, signed integers, accumulators for sums of products |
-| `fraction` · `float` | fixed point; IEEE 754 binary16, bfloat16, binary32, binary64 bit for bit, with exp, softmax, attention |
+| `fraction` · `float` | fixed point; IEEE 754 binary16, bfloat16, binary32, binary64 bit for bit, with exp, softmax, attention; an 8-bit format small enough to watch them reduce |
 | `data` | pairs, lists, vectors and matrices typed by shape, tries, matrices held in a chosen form of product |
 | `control` | loops (lazy and strict), an imperative language compiled to one term, machines, a random generator, the generation loop |
 | `text` | byte-level BPE tokenizers as terms, checked against Hugging Face's |
