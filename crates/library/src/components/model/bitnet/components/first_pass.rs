@@ -1,12 +1,13 @@
 //! The classifier's first pass: the stream as integers, the integer
 //! scores' bound and the candidates it leaves.
 
+use crate::TokenId;
 use crate::components::float::components::{Multiply, ToIntegerSaturated};
 use crate::components::model::bitnet::classifier::ScoreBounds;
 use crate::components::model::bitnet::types::ScoreBoundsTerm;
 use crate::evaluation::{Component, Constant, Evaluator, Passed};
 use crate::number::{Floating, Integer};
-use crate::typed::{Church, Float, FloatFormat, List, Signed};
+use crate::typed::{Float, FloatFormat, List, Signed, Token};
 
 /// The bits an integer of the stream is held to: within them it is exact
 /// for every stream the classifier is stated for.
@@ -64,17 +65,17 @@ pub struct Candidates;
 impl Component for Candidates {
     const NAME: &'static str = "model_bitnet_candidates";
     type Arguments = (Constant<ScoreBoundsTerm>, Signed, List<Signed>);
-    type Result = List<Church>;
+    type Result = List<Token>;
 
     fn native<E: Evaluator>(
         _: &mut E,
         (bounds, widening, scores): Passed<'_, Self>,
-    ) -> Result<Vec<u64>, E::Error> {
+    ) -> Result<Vec<TokenId>, E::Error> {
         let bounds: &ScoreBounds = bounds.value();
         Ok(bounds
             .candidates(scores, widening)
             .into_iter()
-            .map(|token| u64::try_from(token).expect("a token"))
+            .map(|token| TokenId::from_index(token).expect("a token"))
             .collect())
     }
 }

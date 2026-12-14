@@ -244,6 +244,7 @@ fn candidates_and_all<const P: usize, const W: usize>(
     let ClassifierWeights { factor, first_pass, bounds, embedding, logit_factor, .. } = classifier;
     let (tokens, (scores, logits)) =
         native::<Scores<P, W>>((&(), factor, first_pass, bounds, embedding, logit_factor, stream));
+    let tokens: Vec<u64> = tokens.iter().map(|token| u64::from(token.get())).collect();
     let embedding = embedding.value();
     let all: Vec<Floating<P, W>> =
         (0..embedding.rows()).map(|token| float_score(embedding, token, stream)).collect();

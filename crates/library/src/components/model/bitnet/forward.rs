@@ -222,10 +222,6 @@ where
             &classifier.embedding,
             &normalised,
         ))?;
-        let token = usize::try_from(token)
-            .ok()
-            .and_then(TokenId::from_index)
-            .unwrap_or_else(|| unreachable!("the classifier finds a token of the vocabulary"));
         Ok(Prediction { stream: normalised, token })
     }
 }

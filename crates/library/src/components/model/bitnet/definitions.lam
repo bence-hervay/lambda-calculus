@@ -152,12 +152,13 @@ model_bitnet_widening = λbounds integers.
           subnormals)
       (map integer_absolute integers)))))
 
--- The positions, from t on, of the ends whose upper end reaches floor.
+-- The positions, from the binary number t on, of the ends whose upper end
+-- reaches floor.
 _bitnet_reaching = fix (λself floor t ends.
   ends nil (λend rest. end (λlower upper.
     integer_less_or_equal floor upper
-      (cons t (self floor (church_successor t) rest))
-      (self floor (church_successor t) rest))))
+      (cons t (self floor (binary_successor t) rest))
+      (self floor (binary_successor t) rest))))
 
 -- The tokens whose upper end (2 S_t + B_t) · 2^shift reaches the greatest
 -- lower end (2 S_u − B_u) · 2^shift of all less the margin, B_t = R_t + Δ.
@@ -169,7 +170,7 @@ model_bitnet_candidates = λbounds widening scores.
             (fold_left (λlowest end. end (λlower upper. integer_maximum lowest lower))
               (first (λlower upper. lower)) rest)
             margin)
-          church_zero ends))
+          binary_zero ends))
     (zip_with (λrow score. row (λshift magnitude.
         (λdoubled bound.
           pair (integer_shift_left (integer_subtract doubled bound) shift)
@@ -182,7 +183,7 @@ model_bitnet_candidates = λbounds widening scores.
 model_bitnet_score = λformat. (λwiden dot. λrow x. dot (map widen row) x)
   (float_widen bfloat16 format) (float_vector_dot format)
 model_bitnet_best = λtokens scores.
-  zip_with pair tokens scores church_zero (λfirst rest.
+  zip_with pair tokens scores binary_zero (λfirst rest.
     fold_left (λbest next. best (λt s. next (λu r. float_less s r next best))) first rest
       (λt s. t))
 
@@ -190,7 +191,8 @@ model_bitnet_best = λtokens scores.
 -- the stream x, and each candidate's score in floating point, handed to k.
 _bitnet_scored = λstream score factor matrix bounds table x k.
   (λintegers.
-    (λcandidates. k candidates (map (λt. score (model_llama_embed table t) x) candidates))
+    (λcandidates. k candidates
+      (map (λt. score (model_llama_embed table (binary_to_church t)) x) candidates))
       (model_bitnet_candidates bounds (model_bitnet_widening bounds integers)
         (integer_matrix_apply_formed matrix integers)))
   (stream factor x)
@@ -213,7 +215,7 @@ model_bitnet_scores = λformat.
 
 -- model_bitnet_choose scores: the first candidate with the greatest score.
 model_bitnet_choose = λscores.
-  scores (λtokens rest. rest (λvalues logits. binary_from_church (model_bitnet_best tokens values)))
+  scores (λtokens rest. rest (λvalues logits. model_bitnet_best tokens values))
 
 -- A whole step of the model, from its weights as one term, the log of
 -- the positions before and a token: what the step adds to the log and the
@@ -268,7 +270,7 @@ model_bitnet_float64_window = λmodel.
 -- generator's state after.
 model_bitnet_draw = λtable scores state.
   scores (λtokens rest. rest (λvalues logits. sample_logits table logits state (λdrawn after.
-    pair (binary_from_church (index tokens (binary_to_church drawn) church_zero (λt. t))) after)))
+    pair (index tokens (binary_to_church drawn) binary_zero (λt. t)) after)))
 
 -- The same loop, every token drawn by the library's sampler with
 -- `table`, the generator's state carried from round to round.

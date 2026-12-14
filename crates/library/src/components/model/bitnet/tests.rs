@@ -11,7 +11,7 @@ use super::classifier::{
 };
 use super::components::{
     ACTIVATION_BITS, ApplyFormed, Attention, Classify, Embed, FeedForward, Layer, Linear, Lookup,
-    RotateHalves, TernaryApply,
+    RotateHalves, Scored, ScoredValue, TernaryApply,
 };
 use super::types::BoundsShape;
 use super::{
@@ -23,6 +23,7 @@ use super::{
     small_layer, small_streams,
 };
 use crate::StandardLibrary;
+use crate::TokenId;
 use crate::components::ComponentGroup;
 use crate::components::model::llama::{Shape, Sizes};
 use crate::encoding::{DecodeError, DecodeStep, Encoding, Found};
@@ -496,7 +497,7 @@ fn the_classifier_is_its_two_passes_whole_and_by_parts() {
             (&(), &factor, &first_pass, &bounds, &embedding, &stream),
         );
         let expected = classifier.classify(embedding.value(), &stream).token;
-        assert_eq!(usize::try_from(token).ok(), Some(expected));
+        assert_eq!(token.index(), expected);
     }
     for token in [0, 3, 4] {
         let row = agrees::<Lookup>(&mut library, (&embedding, &token));
@@ -538,7 +539,7 @@ fn classify_by_rows<const P: usize, const W: usize>(library: &mut Library, seed:
     let mut staged = Staged::with_observer(library, by_parts, Reduced::default(), STAGED_FUEL);
     let token =
         staged.apply::<Classify<P, W>>((&(), &factor, &first_pass, &bounds, &embedding, &stream));
-    assert_eq!(token.map(|token| usize::try_from(token).ok()), Ok(Some(expected.token)));
+    assert_eq!(token.map(TokenId::index), Ok(expected.token));
     assert!(staged.into_observer().0 > 0, "the parts reduced");
 }
 
@@ -587,7 +588,7 @@ fn classify_is_the_classifier<const P: usize, const W: usize>(seed: u64) {
             .unwrap();
         let token =
             native::<Classify<P, W>>((&(), &factor, &first_pass, &bounds, &embedding, &stream));
-        assert_eq!(usize::try_from(token).ok(), Some(expected.token), "{form:?}");
+        assert_eq!(token.index(), expected.token, "{form:?}");
     }
 }
 
@@ -813,4 +814,20 @@ fn a_model_whose_weights_do_not_fit_its_shape_is_refused_where_they_do_not() {
         error.to_string(),
         format!("{} 0 is 4 × 4 where the shape asks for 2 × 4", Part::Key)
     );
+}
+
+#[test]
+fn a_candidate_of_the_scores_takes_its_bits_and_not_its_units() {
+    // A drawn step keeps most of a vocabulary of over a hundred thousand
+    // tokens as candidates, and its scores are written out every step.
+    let size = |token: u32| {
+        let mut store = lambda_term::TermStore::new();
+        let scored: ScoredValue<24, 8> = (vec![TokenId::new(token)], (Vec::new(), Vec::new()));
+        let term = Scored::<24, 8>::encode(&scored, &mut store).term();
+        crate::TermSize::of(&store, term)
+    };
+    let (small, large) = (size(1 << 10), size(1 << 17));
+    assert!(large.tree_nodes - small.tree_nodes <= 7 * 8, "{small:?} {large:?}");
+    assert!(large.blc_bits - small.blc_bits <= 7 * 16, "{small:?} {large:?}");
+    assert!(large.tree_nodes < 200, "{large:?}");
 }

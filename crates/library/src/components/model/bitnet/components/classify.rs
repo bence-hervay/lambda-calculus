@@ -3,13 +3,14 @@
 use super::embed::Lookup;
 use super::first_pass::{Candidates, ClassifierStream, Widening};
 use super::second_pass::{Best, Score};
+use crate::TokenId;
 use crate::components::data::matrix::apply_by_rows;
 use crate::components::model::bitnet::classifier::{FirstPassRows, ScoreBounds};
 use crate::components::model::bitnet::embedding::Embedding;
 use crate::components::model::bitnet::types::{BfloatRows, FirstPassTerm, ScoreBoundsTerm};
 use crate::evaluation::{Component, Constant, Evaluator, Held, Passed};
 use crate::number::{Floating, Integer};
-use crate::typed::{Church, Float, FloatFormat, List, Pair, Signed, TermType};
+use crate::typed::{Float, FloatFormat, List, Pair, Signed, TermType, Token};
 
 /// `integer_matrix_apply_formed m v`: the integer family's product of a
 /// matrix held in a form with a vector, here of the first pass's rows
@@ -49,12 +50,12 @@ impl<const P: usize, const W: usize> Component for Classify<P, W> {
         Constant<BfloatRows>,
         List<Float<P, W>>,
     );
-    type Result = Church;
+    type Result = Token;
 
     fn native<E: Evaluator>(
         evaluator: &mut E,
         ((), factor, matrix, bounds, table, stream): Passed<'_, Self>,
-    ) -> Result<u64, E::Error> {
+    ) -> Result<TokenId, E::Error> {
         let (candidates, scores) = scored(evaluator, factor, matrix, bounds, table, stream)?;
         evaluator.apply::<Best<P, W>>((&candidates, &scores))
     }
@@ -69,7 +70,7 @@ fn scored<E: Evaluator, const P: usize, const W: usize>(
     bounds: &Held<ScoreBounds>,
     table: &Held<Embedding>,
     stream: &Vec<Floating<P, W>>,
-) -> Result<(Vec<u64>, Vec<Floating<P, W>>), E::Error> {
+) -> Result<(Vec<TokenId>, Vec<Floating<P, W>>), E::Error> {
     let integers = evaluator.apply::<ClassifierStream<P, W>>((&(), factor, stream))?;
     let scores = evaluator.apply::<ApplyFormed>((matrix, &integers))?;
     let widening = evaluator.apply::<Widening>((bounds, &integers))?;
@@ -77,7 +78,7 @@ fn scored<E: Evaluator, const P: usize, const W: usize>(
     let scores = candidates
         .iter()
         .map(|&token| {
-            let row = evaluator.apply::<Lookup>((table, &token))?;
+            let row = evaluator.apply::<Lookup>((table, &u64::from(token.get())))?;
             evaluator.apply::<Score<P, W>>((&(), &row, stream))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -85,10 +86,14 @@ fn scored<E: Evaluator, const P: usize, const W: usize>(
 }
 
 /// What a step gives a draw and a choice to read: the candidates, in
-/// order; their scores in floating point; and their logits, each score
-/// times `2^f` rounded to the nearest integer.
+/// order, as binary numbers; their scores in floating point; and their
+/// logits, each score times `2^f` rounded to the nearest integer. A
+/// candidate is a row of a vocabulary of a hundred thousand tokens or
+/// more, and a draw's reach keeps many of them: as Church numerals they
+/// would take a node a unit of every index when a step's scores are
+/// written out.
 pub type Scored<const P: usize, const W: usize> =
-    Pair<List<Church>, Pair<List<Float<P, W>>, List<Signed>>>;
+    Pair<List<Token>, Pair<List<Float<P, W>>, List<Signed>>>;
 
 /// The value of [`Scored`].
 pub type ScoredValue<const P: usize, const W: usize> = <Scored<P, W> as TermType>::Value;

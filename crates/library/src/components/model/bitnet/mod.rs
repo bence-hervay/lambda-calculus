@@ -382,7 +382,7 @@ type ScoreArguments<const P: usize, const W: usize> =
 
 /// The arguments of the best token: the tokens and their scores.
 type BestArguments<const P: usize, const W: usize> =
-    (Specified<List<Church>>, Specified<List<Float<P, W>>>);
+    (Specified<List<Token>>, Specified<List<Float<P, W>>>);
 
 /// A number of binary64 in bfloat16.
 fn bfloat(x: f64) -> Bfloat16 {
@@ -521,7 +521,7 @@ fn best_tokens<const P: usize, const W: usize>(
     library: &mut Library,
 ) -> Supply<BestArguments<P, W>> {
     let number = |x: f64| Floating::<53, 11>::from_f64(x).convert::<P, W>();
-    let cases: [(&[u64], &[f64]); 4] = [
+    let cases: [(&[u32], &[f64]); 4] = [
         (&[3, 5, 9], &[1.0, 2.5, -4.0]),
         (&[0, 3], &[1.5, 1.5]),
         (&[1, 2], &[-0.0, 0.0]),
@@ -532,7 +532,7 @@ fn best_tokens<const P: usize, const W: usize>(
         .iter()
         .map(|(tokens, scores)| {
             (
-                Specified::value(tokens.to_vec(), store),
+                Specified::value(tokens.iter().copied().map(TokenId::new).collect(), store),
                 Specified::value(scores.iter().map(|&x| number(x)).collect::<Vec<_>>(), store),
             )
         })
@@ -582,15 +582,16 @@ fn scored_choices<const P: usize, const W: usize>(
     library: &mut Library,
 ) -> Supply<(Specified<Scored<P, W>>,)> {
     let number = |x: f64| Floating::<53, 11>::from_f64(x).convert::<P, W>();
-    let cases: [(&[u64], &[f64]); 3] =
+    let cases: [(&[u32], &[f64]); 3] =
         [(&[3, 5, 9], &[1.0, 2.5, -4.0]), (&[0, 3], &[1.5, 1.5]), (&[1, 2], &[-0.0, 0.0])];
     let store = library.store_mut();
     Ok(cases
         .iter()
         .map(|(tokens, scores)| {
+            let tokens = tokens.iter().copied().map(TokenId::new).collect();
             let logits = scores.iter().map(|&x| Integer::from(x as i64)).collect();
             let scores = scores.iter().map(|&x| number(x)).collect();
-            (Specified::value((tokens.to_vec(), (scores, logits)), store),)
+            (Specified::value((tokens, (scores, logits)), store),)
         })
         .collect())
 }
@@ -904,7 +905,7 @@ crate::component_group! {
     /// `model_bitnet_candidates bounds Δ S`: the tokens the first pass
     /// cannot rule out.
     candidates = "model_bitnet_candidates":
-        Function3<ScoreBoundsTerm, Signed, List<Signed>, List<Church>>
+        Function3<ScoreBoundsTerm, Signed, List<Signed>, List<Token>>
         => ternary(|bounds: ScoreBounds, widening: Integer, scores: Vec<Integer>| {
             native::<Candidates>((&held(bounds), &widening, &scores))
         }),
@@ -922,8 +923,8 @@ crate::component_group! {
     /// `model_bitnet_best tokens scores`: the first token with the
     /// greatest score.
     best[P = 24, W = 8] = "model_bitnet_best":
-        Function2<List<Church>, List<Float<P, W>>, Church>
-        => binary(|tokens: Vec<u64>, scores: Vec<Floating<P, W>>| {
+        Function2<List<Token>, List<Float<P, W>>, Token>
+        => binary(|tokens: Vec<TokenId>, scores: Vec<Floating<P, W>>| {
             native::<Best<P, W>>((&tokens, &scores))
         }),
         checked with best_tokens::<P, W>;
@@ -933,7 +934,7 @@ crate::component_group! {
     classify[P = 11, W = 8] = "model_bitnet_classify":
         Function<
             FloatFormat<P, W>,
-            Function5<Float<P, W>, FirstPassTerm, ScoreBoundsTerm, BfloatRows, List<Float<P, W>>, Church>,
+            Function5<Float<P, W>, FirstPassTerm, ScoreBoundsTerm, BfloatRows, List<Float<P, W>>, Token>,
         >
         => curried(
             |(): (),

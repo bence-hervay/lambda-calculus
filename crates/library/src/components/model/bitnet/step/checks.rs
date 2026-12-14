@@ -334,7 +334,7 @@ pub(in super::super) fn drawn_scores<const P: usize, const W: usize>(
 ) -> Supply<Draws<P, W>> {
     let store = library.store_mut();
     let table = table(1.0).term(store, DEFAULT_NODE_LIMIT).expect("a table within the limit");
-    let cases: [(&[u64], &[i64]); 3] =
+    let cases: [(&[u32], &[i64]); 3] =
         [(&[0, 2, 7], &[100, 40, 120]), (&[1, 4], &[-5_000, 300]), (&[3], &[0])];
     let mut supply = Vec::new();
     for (tokens, logits) in cases {
@@ -343,7 +343,8 @@ pub(in super::super) fn drawn_scores<const P: usize, const W: usize>(
             .map(|&logit| Floating::<53, 11>::from_f64(logit as f64 / 256.0).convert())
             .collect();
         let logits = logits.iter().map(|&logit| Integer::from(logit)).collect();
-        let scores = Specified::value((tokens.to_vec(), (scores, logits)), store);
+        let tokens = tokens.iter().copied().map(TokenId::new).collect();
+        let scores = Specified::value((tokens, (scores, logits)), store);
         for state in [7_u64, 2_026] {
             supply.push((
                 table.clone(),

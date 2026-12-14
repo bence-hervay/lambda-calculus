@@ -6,6 +6,7 @@ use std::fmt;
 use lambda_term::{NodeLimit, TermStore};
 
 use super::classify::{Scored, ScoredValue};
+use crate::TokenId;
 use crate::components::control::sample::{SamplingTable, TableTooLarge};
 use crate::components::model::bitnet::classifier::Reach;
 use crate::components::model::bitnet::model::ModelWeights;
@@ -127,9 +128,9 @@ pub type HeldDrawTable = HeldTerm<DrawTable, SamplingTerm>;
 ///
 /// Panics if the index is past the tokens, which a draw among their
 /// logits never gives.
-fn token_at(tokens: &[u64], index: &Natural) -> Natural {
+fn token_at(tokens: &[TokenId], index: &Natural) -> Natural {
     let token = usize::try_from(index).ok().and_then(|index| tokens.get(index));
-    Natural::from(*token.expect("a draw gives the index of a candidate"))
+    Natural::from(u64::from(token.expect("a draw gives the index of a candidate").get()))
 }
 
 /// `model_bitnet_draw table scores state`: the candidate drawn from the

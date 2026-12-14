@@ -1,11 +1,12 @@
 //! The classifier's second pass: a candidate's score in floating point,
 //! and the first best of them.
 
+use crate::TokenId;
 use crate::components::float::components::{Dot, Widen};
 use crate::components::model::bitnet::classifier::best;
 use crate::evaluation::{Component, Evaluator, Passed, SharedValue, TermCell};
 use crate::number::Floating;
-use crate::typed::{Church, Float, FloatFormat, List};
+use crate::typed::{Float, FloatFormat, List, Token};
 
 /// `model_bitnet_score format row x`: the dot product of the bfloat16
 /// `row`, every number a [`Widen`], with `x`, a [`Dot`].
@@ -37,16 +38,16 @@ pub struct Best<const P: usize, const W: usize>;
 
 impl<const P: usize, const W: usize> Component for Best<P, W> {
     const NAME: &'static str = "model_bitnet_best";
-    type Arguments = (List<Church>, List<Float<P, W>>);
-    type Result = Church;
+    type Arguments = (List<Token>, List<Float<P, W>>);
+    type Result = Token;
 
     fn native<E: Evaluator>(
         _: &mut E,
         (tokens, scores): Passed<'_, Self>,
-    ) -> Result<u64, E::Error> {
+    ) -> Result<TokenId, E::Error> {
         let length = tokens.len().min(scores.len());
         if length == 0 {
-            return Ok(0);
+            return Ok(TokenId::new(0));
         }
         Ok(tokens[best(&scores[..length])])
     }

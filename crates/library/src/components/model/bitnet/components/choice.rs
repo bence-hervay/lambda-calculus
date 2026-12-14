@@ -20,7 +20,6 @@ impl<const P: usize, const W: usize> Component for Choose<P, W> {
         evaluator: &mut E,
         ((tokens, (scores, _)),): Passed<'_, Self>,
     ) -> Result<TokenId, E::Error> {
-        let best = evaluator.apply::<Best<P, W>>((tokens, scores))?;
-        Ok(u32::try_from(best).map(TokenId::new).expect("a candidate is a token"))
+        evaluator.apply::<Best<P, W>>((tokens, scores))
     }
 }
