@@ -1,0 +1,341 @@
+//! A storyboard as the film reads it: typed, checked, with every name
+//! resolved.
+
+use lambda_reduce::Strategy;
+use lambda_syntax::Span;
+use lambda_term::option::named_option;
+
+use crate::colour::{Hue, Rgb};
+use crate::time::{Easing, FrameRate, Seconds};
+
+/// A whole storyboard.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Storyboard {
+    /// The film as a whole.
+    pub film: Film,
+    /// The hues the marks may name.
+    pub palette: Palette,
+    /// The shots, in order: each starts where the one before ends.
+    pub shots: Vec<Shot>,
+    /// The layers of every shot, in the order they are drawn.
+    pub layers: Vec<Layer>,
+}
+
+impl Storyboard {
+    /// The length of the film.
+    #[must_use]
+    pub fn length(&self) -> Seconds {
+        self.shots.last().map_or(Seconds::ZERO, |shot| shot.start.plus(shot.length))
+    }
+}
+
+/// The size of a frame, in pixels.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct FrameSize {
+    /// Columns.
+    pub width: u32,
+    /// Rows.
+    pub height: u32,
+}
+
+impl FrameSize {
+    /// The pixels of a frame.
+    #[must_use]
+    pub const fn pixels(self) -> usize {
+        self.width as usize * self.height as usize
+    }
+}
+
+/// What holds for the whole film.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Film {
+    /// The size of every frame.
+    pub size: FrameSize,
+    /// The frames a second.
+    pub rate: FrameRate,
+    /// The colour behind everything.
+    pub background: Rgb,
+    /// The colour of the lines no mark claims.
+    pub plain: Rgb,
+    /// How many pixels a side a pixel of the font is drawn.
+    pub text_scale: u32,
+    /// Where the count of every beta-step shown so far is written, if
+    /// anywhere.
+    pub counter: Option<Corner>,
+}
+
+/// Named hues.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Palette {
+    entries: Vec<(String, Hue)>,
+}
+
+impl Palette {
+    /// The hue called `name`.
+    #[must_use]
+    pub fn hue(&self, name: &str) -> Option<Hue> {
+        self.entries.iter().find(|(entry, _)| entry == name).map(|&(_, hue)| hue)
+    }
+
+    /// Adds `hue` under `name`, or says it has one already.
+    pub(crate) fn insert(&mut self, name: &str, hue: Hue) -> bool {
+        if self.hue(name).is_some() {
+            return false;
+        }
+        self.entries.push((name.to_owned(), hue));
+        true
+    }
+
+    /// The names and hues, in the order they were given.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, Hue)> {
+        self.entries.iter().map(|(name, hue)| (name.as_str(), *hue))
+    }
+}
+
+/// The number of a shot in its storyboard.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ShotIndex(pub usize);
+
+/// The number of a layer in its storyboard.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct LayerIndex(pub usize);
+
+/// A stretch of the film.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Shot {
+    /// Its name.
+    pub name: String,
+    /// When it starts in the film.
+    pub start: Seconds,
+    /// How long it lasts.
+    pub length: Seconds,
+    /// Where the storyboard declares it.
+    pub span: Span,
+}
+
+/// One rectangle of the screen during one shot: a reduction, how far it
+/// has gone at each moment, and how it is looked at.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Layer {
+    /// Its name, `shot/layer`.
+    pub name: String,
+    /// The shot it belongs to.
+    pub shot: ShotIndex,
+    /// Where its term comes from.
+    pub source: SourceSpec,
+    /// How far the reduction has gone at each moment.
+    pub steps: StepsSpec,
+    /// How one state of the reduction turns into the next.
+    pub fade: Fade,
+    /// The parts of each state that are coloured.
+    pub marks: Vec<MarkSpec>,
+    /// Where the camera looks, from when.
+    pub cameras: Vec<CameraKey>,
+    /// How quickly the camera follows a target that moves.
+    pub follow: Seconds,
+    /// Where on the screen the layer is.
+    pub place: Place,
+    /// When it comes and goes.
+    pub appearance: Appearance,
+    /// Texts written over it.
+    pub captions: Vec<Caption>,
+    /// Where the storyboard declares it.
+    pub span: Span,
+}
+
+/// Where a layer's term comes from.
+#[derive(Clone, PartialEq, Debug)]
+pub enum SourceSpec {
+    /// A term written in named text, in which the names of the standard
+    /// library stand for its components, reduced by an engine.
+    Term {
+        /// The text.
+        text: String,
+        /// The engine.
+        engine: Engine,
+    },
+    /// The same reduction an earlier layer shows, gone on with: another
+    /// camera on it, or the next shot of it.
+    Same(LayerIndex),
+}
+
+/// What reduces a term.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Engine {
+    /// The stepper, a beta-step at a time, in the order given, each state
+    /// the whole term.
+    Stepper(Strategy),
+}
+
+/// How many beta-steps a reduction has gone at each moment of its shot.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum StepsSpec {
+    /// One beta-step every so often.
+    Each(Seconds),
+    /// So many beta-steps a frame.
+    PerFrame(u64),
+    /// From the first number of beta-steps a frame to the second, eased:
+    /// a ramp up or down.
+    Ramp {
+        /// The beta-steps a frame at the start of the shot.
+        from: f64,
+        /// At its end.
+        to: f64,
+        /// How it goes from one to the other.
+        easing: Easing,
+    },
+    /// To the normal form by the end of the shot, eased.
+    Fill(Easing),
+    /// Not at all: the state the shot starts with.
+    Hold,
+}
+
+/// How a state turns into the next.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Fade {
+    /// The time the two are mixed, at the end of the time the first is
+    /// shown.
+    pub length: Seconds,
+    /// How the mix goes.
+    pub easing: Easing,
+}
+
+/// A part of each state that is coloured, and its colour.
+#[derive(Clone, PartialEq, Debug)]
+pub struct MarkSpec {
+    /// Its name, for the camera to look at.
+    pub name: String,
+    /// Which part.
+    pub rule: MarkRule,
+    /// Its colour, of a hue at full saturation and value.
+    pub colour: Rgb,
+}
+
+/// Which part of a state a mark is.
+#[derive(Clone, PartialEq, Debug)]
+pub enum MarkRule {
+    /// The redex the next step contracts.
+    Redex,
+    /// The argument of that redex, and, in the state after the step, the
+    /// copies of it that the step made.
+    Argument,
+    /// What the last step's redex became.
+    Contractum,
+    /// Every occurrence of a term, given in named text with the library's
+    /// names.
+    Term(String),
+}
+
+/// From a moment of the shot on, what the camera looks at.
+#[derive(Clone, PartialEq, Debug)]
+pub struct CameraKey {
+    /// When the camera starts to turn to it, from the start of the shot.
+    pub at: Seconds,
+    /// What it looks at.
+    pub target: CameraTarget,
+    /// How the target fills the layer.
+    pub fit: Fit,
+    /// The part of the layer left empty around the target on each side,
+    /// from 0 to below a half.
+    pub margin: f64,
+    /// How the camera moves to it.
+    pub easing: Easing,
+    /// How long it takes.
+    pub over: Seconds,
+}
+
+/// What a camera looks at.
+#[derive(Clone, PartialEq, Debug)]
+pub enum CameraTarget {
+    /// The whole picture.
+    Whole,
+    /// The first occurrence of a mark.
+    Mark(String),
+}
+
+/// How a target fills a layer.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Fit {
+    /// With its proportions kept.
+    Keep,
+    /// Squeezed along one axis, so as to fill more of the layer, by at
+    /// most this factor; a picture far wider than high fills the layer.
+    Squeeze(f64),
+}
+
+/// Where a layer is on the screen.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Place {
+    /// The whole frame.
+    Full,
+    /// A rectangle in a corner, of the proportions of the frame, the given
+    /// part of its width.
+    Inset {
+        /// The corner.
+        corner: Corner,
+        /// The part of the width of the frame, above 0 and at most 1.
+        fraction: f64,
+    },
+}
+
+/// A corner of the frame.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Corner {
+    /// Top left.
+    TopLeft,
+    /// Top right.
+    TopRight,
+    /// Bottom left.
+    BottomLeft,
+    /// Bottom right.
+    BottomRight,
+}
+
+named_option! {
+    Corner: "corner" {
+        TopLeft => "top-left",
+        TopRight => "top-right",
+        BottomLeft => "bottom-left",
+        BottomRight => "bottom-right",
+    }
+}
+
+/// When a layer comes and goes, within its shot.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Appearance {
+    /// When it starts to fade in.
+    pub enter: Seconds,
+    /// When it starts to fade out, if before the end of the shot.
+    pub leave: Option<Seconds>,
+    /// How long a fade takes.
+    pub fade: Seconds,
+}
+
+/// A text written over a layer for a while.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Caption {
+    /// When it starts to fade in, from the start of the shot.
+    pub from: Seconds,
+    /// When it has faded out.
+    pub to: Seconds,
+    /// The text.
+    pub text: String,
+    /// Where.
+    pub position: CaptionPosition,
+}
+
+/// Where a caption is written.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum CaptionPosition {
+    /// Across the top of the layer.
+    Top,
+    /// Across the bottom.
+    Bottom,
+}
+
+named_option! {
+    CaptionPosition: "caption position" {
+        Top => "top",
+        Bottom => "bottom",
+    }
+}

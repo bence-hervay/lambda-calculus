@@ -215,6 +215,7 @@ scripts/measure.sh results/                       # the full report, before/afte
 | [`lambda-diagram`](crates/diagram) | Tromp diagrams: layout, frames, export |
 | [`lambda-library`](crates/library) | typed components, encodings, staged evaluation |
 | [`lambda-emulate`](crates/emulate) | released models, run natively and as reduction |
+| [`lambda-film`](crates/film) | films of reductions from a storyboard |
 | [`lambda-cli`](crates/cli) | the `lambda` command |
 | [`lambda-bench`](crates/bench) | throughput workloads and reports |
 

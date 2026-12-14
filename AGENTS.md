@@ -65,6 +65,7 @@ Crates live in `crates/` and depend on each other only downwards in this list:
 | `lambda-diagram` | `crates/diagram`  | Tromp diagrams: layout, bitmap, export              |
 | `lambda-library` | `crates/library`  | typed reusable components and their encodings       |
 | `lambda-emulate` | `crates/emulate`  | released models from their files, run as reduction  |
+| `lambda-film`    | `crates/film`     | films of reductions: storyboards, cameras, frames   |
 | `lambda-cli`     | `crates/cli`      | the `lambda` command                                |
 | `lambda-bench`   | `crates/bench`    | throughput workloads and reports                    |
 

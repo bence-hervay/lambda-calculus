@@ -1,0 +1,73 @@
+//! Storyboards: what a film shows, when, and how, in a text a person
+//! edits.
+//!
+//! A storyboard is a file of entries in the layout of the library's
+//! definition files ([`lambda_syntax::entries`]): an entry starts in the
+//! first column, indented lines continue it, and `--` starts a comment.
+//! Its first line says what kind of entry it is; each indented line is a
+//! *directive*, a keyword and its words. Words are bare, or quoted with
+//! `"` when they hold spaces (a term, a caption); numbers carry their
+//! units: `1.5s`, `250ms`, `30%`, `4x`, `2k`, `60fps`, `1920x1080`.
+//!
+//! ```text
+//! -- Church addition, one beta-step at a time.
+//! film 1920x1080 60fps
+//!     background #06060a
+//!     font       unscii-8 scale 3
+//!     counter    bottom-right
+//!
+//! palette
+//!     redex 330  argument 190  contractum 50
+//!
+//! shot add 8s
+//!
+//! layer add/main
+//!     source  term "church_add (λf x. f (f x)) (λf x. f x)"
+//!     engine  stepper normal-order
+//!     steps   each 0.8s
+//!     fade    0.4s ease-in-out
+//!     mark    redex redex
+//!     mark    argument argument
+//!     camera  at 0s fit whole keep margin 8%
+//!     caption 0.3s..7.5s "2 + 1" top
+//! ```
+//!
+//! | entry              | says                                                       |
+//! |--------------------|------------------------------------------------------------|
+//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER` |
+//! | `palette`          | names and hues, in degrees, as pairs: `softmax 190`        |
+//! | `shot NAME LENGTH` | a stretch of the film; shots follow one another            |
+//! | `layer SHOT/NAME`  | a rectangle of the screen during a shot                    |
+//!
+//! | directive of a layer | forms |
+//! |----------------------|-------|
+//! | `source`  | `term "TEXT"`, named text in which the standard library's names stand for its components · `same SHOT/LAYER`, the reduction an earlier layer shows, gone on with |
+//! | `engine`  | `stepper [normal-order\|applicative-order]` |
+//! | `steps`   | `each TIME` · `per-frame COUNT` · `ramp FROM TO [EASING]` · `fill [EASING]` · `hold` |
+//! | `fade`    | `TIME [EASING]`: how long two states are mixed at the end of the first |
+//! | `mark`    | `NAME redex\|argument\|contractum\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given |
+//! | `camera`  | `at TIME fit whole\|mark NAME [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]` |
+//! | `follow`  | `TIME`: how quickly the camera follows a target that moves |
+//! | `place`   | `full` · `inset CORNER PART` |
+//! | `appear`  | `at TIME [fade TIME]` · `leave at TIME` |
+//! | `caption` | `FROM..TO "TEXT" [top\|bottom]` |
+//!
+//! [`read`] turns the text into a [`Storyboard`], every name resolved and
+//! every value checked, or fails with a [`StoryboardError`] whose
+//! [`render`](StoryboardError::render) shows the line and column.
+
+mod error;
+mod model;
+mod read;
+#[cfg(test)]
+mod tests;
+mod values;
+mod words;
+
+pub use self::error::{StoryboardError, StoryboardErrorKind};
+pub use self::model::{
+    Appearance, CameraKey, CameraTarget, Caption, CaptionPosition, Corner, Engine, Fade, Film, Fit,
+    FrameSize, Layer, LayerIndex, MarkRule, MarkSpec, Palette, Place, Shot, ShotIndex, SourceSpec,
+    StepsSpec, Storyboard,
+};
+pub use self::read::read;

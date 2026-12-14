@@ -289,6 +289,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lambda-film"
+version = "0.1.0"
+dependencies = [
+ "lambda-diagram",
+ "lambda-emulate",
+ "lambda-library",
+ "lambda-reduce",
+ "lambda-syntax",
+ "lambda-term",
+ "png",
+]
+
+[[package]]
 name = "lambda-library"
 version = "0.1.0"
 dependencies = [

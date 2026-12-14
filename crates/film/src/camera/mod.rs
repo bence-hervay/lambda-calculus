@@ -1,0 +1,195 @@
+//! Cameras: which part of a picture a layer shows, and how that changes.
+//!
+//! A [`View`] is a box of the picture, in its pixels; the layer shows it
+//! stretched to its own rectangle, with a scale of its own on each axis.
+//! [`fit`] finds the view that shows a target with a margin, keeping its
+//! proportions or squeezing it; [`between`] moves from one view to
+//! another as a zoom about the point that stays put, so that a target
+//! deep inside a view grows where it is instead of sliding out of the
+//! frame; [`follow`] eases a view towards a target that moves.
+
+use crate::picture::PictureBox;
+use crate::raster::ScreenRect;
+use crate::storyboard::Fit;
+
+/// The part of a picture a layer shows, in pixels of the picture.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct View {
+    /// The left edge.
+    pub left: f64,
+    /// The top edge.
+    pub top: f64,
+    /// The width, more than 0.
+    pub width: f64,
+    /// The height, more than 0.
+    pub height: f64,
+}
+
+impl View {
+    /// The pixels of the layer to a pixel of the picture, across and down.
+    #[must_use]
+    pub fn scales(self, screen: ScreenRect) -> (f64, f64) {
+        (screen.width / self.width, screen.height / self.height)
+    }
+
+    fn centre(self) -> (f64, f64) {
+        (self.left + self.width / 2.0, self.top + self.height / 2.0)
+    }
+
+    fn centred(centre: (f64, f64), width: f64, height: f64) -> Self {
+        Self { left: centre.0 - width / 2.0, top: centre.1 - height / 2.0, width, height }
+    }
+}
+
+/// The largest scale a fit uses: a pixel of the picture at most this part
+/// of the height of the layer.
+const LARGEST_PIXEL: f64 = 1.0 / 24.0;
+
+/// The view in which `target` fills `screen` less `margin` of it on each
+/// side, as `fit` says: with its proportions kept, or squeezed along one
+/// axis by at most the factor given, so that a picture far wider than high
+/// fills more of the layer. A pixel of the picture is drawn at most a
+/// twenty-fourth of the layer's height.
+#[must_use]
+pub fn fit(target: PictureBox, screen: ScreenRect, fit: Fit, margin: f64) -> View {
+    let width = (target.right - target.left).max(1.0);
+    let height = (target.bottom - target.top).max(1.0);
+    let room = 1.0 - 2.0 * margin;
+    let across = screen.width * room / width;
+    let down = screen.height * room / height;
+    let largest = screen.height * LARGEST_PIXEL;
+    let (across, down) = match fit {
+        Fit::Keep => {
+            let scale = across.min(down).min(largest);
+            (scale, scale)
+        }
+        Fit::Squeeze(at_most) => {
+            let (across, down) = (across.min(largest), down.min(largest));
+            if across > down * at_most {
+                (down * at_most, down)
+            } else if down > across * at_most {
+                (across, across * at_most)
+            } else {
+                (across, down)
+            }
+        }
+    };
+    let centre = ((target.left + target.right) / 2.0, (target.top + target.bottom) / 2.0);
+    View::centred(centre, screen.width / across, screen.height / down)
+}
+
+/// One axis of a view: where it starts and how long it is.
+fn axis_between(from: (f64, f64), to: (f64, f64), amount: f64) -> (f64, f64) {
+    let (from_start, from_length) = from;
+    let (to_start, to_length) = to;
+    let ratio = to_length / from_length;
+    let length = from_length * ratio.powf(amount);
+    if (ratio.ln()).abs() < 1e-6 {
+        return (from_start + (to_start - from_start) * amount, length);
+    }
+    // The point at the same place in both views stays put: a zoom about it.
+    let fixed = (from_start * to_length - to_start * from_length) / (to_length - from_length);
+    let start = fixed - (fixed - from_start) * length / from_length;
+    (start, length)
+}
+
+/// The view `amount` of the way from `from` to `to`, from 0 to 1: on each
+/// axis a zoom about the point that is at the same place in both, its
+/// length changing as a power, so that a zoom by a million takes as long
+/// for each factor of ten.
+#[must_use]
+pub fn between(from: View, to: View, amount: f64) -> View {
+    let amount = amount.clamp(0.0, 1.0);
+    let (left, width) = axis_between((from.left, from.width), (to.left, to.width), amount);
+    let (top, height) = axis_between((from.top, from.height), (to.top, to.height), amount);
+    View { left, top, width, height }
+}
+
+/// The view `current` becomes after `elapsed` seconds of following
+/// `target` with the time constant `constant`: what is left of the way, in
+/// the centre and in the logarithm of the size, shrinks by `e` every
+/// `constant` seconds.
+#[must_use]
+pub fn follow(current: View, target: View, elapsed: f64, constant: f64) -> View {
+    if constant <= 0.0 {
+        return target;
+    }
+    let amount = 1.0 - (-elapsed / constant).exp();
+    let (from, to) = (current.centre(), target.centre());
+    let centre = (from.0 + (to.0 - from.0) * amount, from.1 + (to.1 - from.1) * amount);
+    let width = current.width * (target.width / current.width).powf(amount);
+    let height = current.height * (target.height / current.height).powf(amount);
+    View::centred(centre, width, height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: ScreenRect = ScreenRect { left: 0.0, top: 0.0, width: 1920.0, height: 1080.0 };
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6 * (1.0 + a.abs().max(b.abs()))
+    }
+
+    #[test]
+    fn a_kept_fit_has_one_scale_and_holds_the_target() {
+        let target = PictureBox { left: 0.0, top: 0.0, right: 4000.0, bottom: 100.0 };
+        let view = fit(target, SCREEN, Fit::Keep, 0.0);
+        let (across, down) = view.scales(SCREEN);
+        assert!(close(across, down));
+        assert!(close(across, 1920.0 / 4000.0));
+        assert!(view.left <= 0.0 && view.left + view.width >= 4000.0);
+    }
+
+    #[test]
+    fn a_squeeze_fills_both_axes_within_its_factor() {
+        let target = PictureBox { left: 0.0, top: 0.0, right: 4000.0, bottom: 100.0 };
+        let full = fit(target, SCREEN, Fit::Squeeze(f64::INFINITY), 0.0);
+        assert!(close(full.width, 4000.0) && close(full.height, 100.0));
+        let some = fit(target, SCREEN, Fit::Squeeze(2.0), 0.0);
+        let (across, down) = some.scales(SCREEN);
+        assert!(close(down / across, 2.0));
+        assert!(close(some.width, 4000.0));
+    }
+
+    #[test]
+    fn a_tiny_target_is_drawn_at_most_a_twenty_fourth_of_the_height_a_pixel() {
+        let target = PictureBox { left: 0.0, top: 0.0, right: 3.0, bottom: 5.0 };
+        let view = fit(target, SCREEN, Fit::Keep, 0.1);
+        assert!(close(view.scales(SCREEN).1, 1080.0 / 24.0));
+    }
+
+    #[test]
+    fn a_zoom_into_a_point_keeps_it_where_it_is() {
+        let from = View { left: 0.0, top: 0.0, width: 1000.0, height: 1000.0 };
+        let to = View { left: 700.0, top: 200.0, width: 10.0, height: 10.0 };
+        // The point at the same place in both views.
+        let fixed_x = 700.0 / (1.0 - 10.0 / 1000.0);
+        for step in 0..=10 {
+            let view = between(from, to, f64::from(step) / 10.0);
+            let place = (fixed_x - view.left) / view.width;
+            assert!(close(place, fixed_x / 1000.0), "{step}: {place}");
+        }
+        let end = between(from, to, 1.0);
+        assert!(close(end.left, 700.0) && close(end.width, 10.0) && close(end.top, 200.0));
+        assert_eq!(between(from, to, 0.0), from);
+    }
+
+    #[test]
+    fn a_pan_without_a_zoom_moves_straight() {
+        let from = View { left: 0.0, top: 0.0, width: 10.0, height: 10.0 };
+        let to = View { left: 100.0, top: 50.0, width: 10.0, height: 10.0 };
+        let half = between(from, to, 0.5);
+        assert!(close(half.left, 50.0) && close(half.top, 25.0));
+    }
+
+    #[test]
+    fn following_closes_the_gap_by_e_each_time_constant() {
+        let current = View { left: 0.0, top: 0.0, width: 10.0, height: 10.0 };
+        let target = View { left: 100.0, top: 0.0, width: 10.0, height: 10.0 };
+        let after = follow(current, target, 0.5, 0.5);
+        assert!(close(after.left, 100.0 * (1.0 - (-1f64).exp())));
+        assert_eq!(follow(current, target, 0.1, 0.0), target);
+    }
+}

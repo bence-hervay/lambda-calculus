@@ -1,0 +1,22 @@
+-- The first slice: Church addition, 2 + 1, one beta-step at a time.
+film 1920x1080 60fps
+    background #06060a
+    font       unscii-8 scale 3
+    counter    bottom-right
+
+palette
+    redex 330  argument 190  contractum 55
+
+shot add 9s
+
+layer add/main
+    source  term "church_add (λf x. f (f x)) (λf x. f x)"
+    engine  stepper normal-order
+    steps   each 1.2s
+    fade    0.3s ease-in-out
+    mark    contractum contractum
+    mark    redex redex
+    mark    argument argument
+    camera  at 0s fit whole keep margin 10%
+    follow  0.35s
+    caption 0.2s..8.8s "2 + 1, one beta-step at a time" top

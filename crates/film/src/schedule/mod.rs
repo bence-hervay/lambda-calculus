@@ -1,0 +1,247 @@
+//! How far a reduction has gone at each frame of a shot.
+
+use std::fmt;
+
+use crate::storyboard::{Fade, StepsSpec};
+use crate::time::{FrameRate, Seconds};
+
+/// What a layer shows of its reduction at one frame: the state after so
+/// many beta-steps, how far it has turned into the next, and how far the
+/// marks of its arrival have turned into those of its departure.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Moment {
+    /// The beta-steps from the start of the shot.
+    pub state: u64,
+    /// How much of the next state is mixed in, from 0 to 1.
+    pub towards_next: f32,
+    /// From 0, the marks of what the last step made, to 1, the marks of
+    /// what the next will take apart.
+    pub settled: f32,
+}
+
+impl Moment {
+    /// The beta-steps to count for it: the next state's once it is the
+    /// greater part of the mix.
+    #[must_use]
+    pub fn counted(self) -> u64 {
+        self.state + u64::from(self.towards_next >= 0.5)
+    }
+}
+
+/// Why a schedule cannot be made.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ScheduleError {
+    /// A schedule that fills the shot to the normal form, of a reduction
+    /// whose length is not known.
+    LengthUnknown,
+}
+
+impl fmt::Display for ScheduleError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::LengthUnknown => formatter
+                .write_str("steps fill needs the length of the reduction, and it is not known"),
+        }
+    }
+}
+
+impl std::error::Error for ScheduleError {}
+
+/// The moments of every frame of a shot.
+#[derive(Clone, Debug)]
+pub struct Schedule {
+    moments: Vec<Moment>,
+}
+
+/// The part of the time a state is shown in which its marks turn from
+/// those of its arrival to those of its departure.
+const SETTLING: f64 = 0.3;
+
+impl Schedule {
+    /// The schedule `steps` says for a shot of `length` at `rate`, states
+    /// mixed as `fade` says, of a reduction of `total` beta-steps if that
+    /// is known; no moment goes past it.
+    ///
+    /// # Errors
+    ///
+    /// Fails if `steps` fills the shot and `total` is not known.
+    pub fn new(
+        steps: StepsSpec,
+        fade: Fade,
+        length: Seconds,
+        rate: FrameRate,
+        total: Option<u64>,
+    ) -> Result<Self, ScheduleError> {
+        let frames = rate.frames_in(length).max(1);
+        let frame_time = rate.frame_time().get();
+        let last = total.unwrap_or(u64::MAX);
+        let still = |state: u64| Moment { state: state.min(last), towards_next: 0.0, settled: 1.0 };
+        let mixed = |position: f64| {
+            // Positions are far below 2^53 beta-steps.
+            let state = position.floor() as u64;
+            if state >= last {
+                return still(last);
+            }
+            let fraction = position - position.floor();
+            let towards_next =
+                if fade.length.get() > 0.0 { fade.easing.apply(fraction) as f32 } else { 0.0 };
+            Moment { state, towards_next, settled: 1.0 }
+        };
+        let moments = match steps {
+            StepsSpec::Hold => vec![still(0); frames as usize + 1],
+            StepsSpec::Each(interval) => (0..=frames)
+                .map(|frame| {
+                    let time = f64::from(frame) * frame_time;
+                    let interval = interval.get();
+                    let state = (time / interval).floor();
+                    let into = time - state * interval;
+                    let state = state as u64;
+                    if state >= last {
+                        return still(last);
+                    }
+                    let fading = fade.length.get().min(interval);
+                    let towards_next = if fading > 0.0 && into > interval - fading {
+                        fade.easing.apply((into - (interval - fading)) / fading) as f32
+                    } else {
+                        0.0
+                    };
+                    let settling = (SETTLING * interval).min(interval - fading).max(1e-9);
+                    let settled = (into / settling).clamp(0.0, 1.0) as f32;
+                    Moment { state, towards_next, settled }
+                })
+                .collect(),
+            StepsSpec::PerFrame(steps) => {
+                (0..=frames).map(|frame| still(steps.saturating_mul(u64::from(frame)))).collect()
+            }
+            StepsSpec::Ramp { from, to, easing } => {
+                let mut position = 0.0f64;
+                let mut moments = Vec::with_capacity(frames as usize + 1);
+                for frame in 0..=frames {
+                    moments.push(mixed(position));
+                    let amount = easing.apply(f64::from(frame) / f64::from(frames));
+                    let rate = if from > 0.0 && to > 0.0 {
+                        from * (to / from).powf(amount)
+                    } else {
+                        from + (to - from) * amount
+                    };
+                    position += rate.max(0.0);
+                }
+                moments
+            }
+            StepsSpec::Fill(easing) => {
+                let total = total.ok_or(ScheduleError::LengthUnknown)?;
+                (0..=frames)
+                    .map(|frame| {
+                        let amount = easing.apply(f64::from(frame) / f64::from(frames));
+                        mixed(amount * total as f64)
+                    })
+                    .collect()
+            }
+        };
+        Ok(Self { moments })
+    }
+
+    /// The moment of frame `frame` of the shot; past its end, the last.
+    #[must_use]
+    pub fn at(&self, frame: u32) -> Moment {
+        let last = self.moments.len() - 1;
+        self.moments[(frame as usize).min(last)]
+    }
+
+    /// The greatest state any frame shows, the next state of a mix
+    /// included.
+    #[must_use]
+    pub fn reach(&self) -> u64 {
+        self.moments
+            .iter()
+            .map(|moment| moment.state + u64::from(moment.towards_next > 0.0))
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::time::Easing;
+
+    fn seconds(value: f64) -> Seconds {
+        Seconds::new(value).unwrap()
+    }
+
+    const NO_FADE: Fade = Fade { length: Seconds::ZERO, easing: Easing::Linear };
+
+    #[test]
+    fn a_step_every_interval_fades_into_the_next_at_its_end() {
+        let fade = Fade { length: seconds(0.5), easing: Easing::Linear };
+        let schedule = Schedule::new(
+            StepsSpec::Each(seconds(1.0)),
+            fade,
+            seconds(4.0),
+            FrameRate::SIXTY,
+            Some(3),
+        )
+        .unwrap();
+        assert_eq!(schedule.at(0).state, 0);
+        assert_eq!(schedule.at(0).settled, 0.0);
+        assert_eq!(schedule.at(30).towards_next, 0.0);
+        assert!((schedule.at(45).towards_next - 0.5).abs() < 1e-6);
+        assert_eq!(schedule.at(60).state, 1);
+        assert_eq!(schedule.at(60).towards_next, 0.0);
+        // At the normal form it stays.
+        assert_eq!(schedule.at(200), Moment { state: 3, towards_next: 0.0, settled: 1.0 });
+        assert_eq!(schedule.reach(), 3);
+    }
+
+    #[test]
+    fn a_fill_reaches_the_normal_form_at_the_end_of_the_shot() {
+        let schedule = Schedule::new(
+            StepsSpec::Fill(Easing::EaseInOut),
+            NO_FADE,
+            seconds(2.0),
+            FrameRate::SIXTY,
+            Some(1000),
+        )
+        .unwrap();
+        assert_eq!(schedule.at(0).state, 0);
+        assert_eq!(schedule.at(120).state, 1000);
+        assert!(schedule.at(60).state > 400 && schedule.at(60).state < 600);
+        let unknown = Schedule::new(
+            StepsSpec::Fill(Easing::Linear),
+            NO_FADE,
+            seconds(2.0),
+            FrameRate::SIXTY,
+            None,
+        );
+        assert_eq!(unknown.unwrap_err(), ScheduleError::LengthUnknown);
+    }
+
+    #[test]
+    fn a_ramp_adds_its_steps_frame_by_frame() {
+        let ramp = StepsSpec::Ramp { from: 10.0, to: 10.0, easing: Easing::Linear };
+        let schedule = Schedule::new(ramp, NO_FADE, seconds(1.0), FrameRate::SIXTY, None).unwrap();
+        assert_eq!(schedule.at(6).state, 60);
+        let up = StepsSpec::Ramp { from: 1.0, to: 1000.0, easing: Easing::Linear };
+        let schedule = Schedule::new(up, NO_FADE, seconds(1.0), FrameRate::SIXTY, None).unwrap();
+        let early = schedule.at(10).state - schedule.at(9).state;
+        let late = schedule.at(60).state - schedule.at(59).state;
+        assert!(late > 100 * early.max(1), "{early} {late}");
+    }
+
+    #[test]
+    fn steps_a_frame_and_holding_are_plain() {
+        let schedule = Schedule::new(
+            StepsSpec::PerFrame(7),
+            NO_FADE,
+            seconds(1.0),
+            FrameRate::SIXTY,
+            Some(50),
+        )
+        .unwrap();
+        assert_eq!(schedule.at(3).state, 21);
+        assert_eq!(schedule.at(30).state, 50);
+        let held =
+            Schedule::new(StepsSpec::Hold, NO_FADE, seconds(1.0), FrameRate::SIXTY, None).unwrap();
+        assert_eq!(held.at(59).state, 0);
+    }
+}

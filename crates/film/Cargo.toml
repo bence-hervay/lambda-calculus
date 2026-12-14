@@ -1,0 +1,19 @@
+[package]
+name = "lambda-film"
+description = "Films of reductions: a storyboard of shots, each a real term reduced, drawn and composed into video frames."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+lambda-diagram.workspace = true
+lambda-emulate.workspace = true
+lambda-library.workspace = true
+lambda-reduce.workspace = true
+lambda-syntax.workspace = true
+lambda-term.workspace = true
+png.workspace = true
+
+[lints]
+workspace = true

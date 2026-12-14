@@ -1,0 +1,270 @@
+use lambda_reduce::Strategy;
+use lambda_syntax::Location;
+
+use super::*;
+use crate::time::Easing;
+
+const GOOD: &str = "\
+-- Church addition, one beta-step at a time.
+film 1920x1080 60fps
+    background #06060a
+    font       unscii-8 scale 3
+    counter    bottom-right
+
+palette
+    redex 330  argument 190
+    contractum 50
+
+shot add 8s
+shot rest 2s
+
+layer add/main
+    source  term \"church_add (λf x. f (f x)) (λf x. f x)\"
+    engine  stepper normal-order
+    steps   each 0.8s
+    fade    0.4s ease-in-out
+    mark    redex redex
+    mark    argument argument hue 200
+    camera  at 0s fit whole keep margin 8%
+    camera  at 2s fit mark redex squeeze 4x expo-in-out over 1s
+    caption 0.3s..7.5s \"2 + 1\" top
+
+layer rest/main
+    source  same add/main
+    steps   fill ease-in
+    place   inset top-right 30%
+    appear  at 0.5s fade 250ms
+";
+
+#[test]
+fn a_storyboard_reads_into_its_parts() {
+    let storyboard = read(GOOD).unwrap();
+    assert_eq!(storyboard.film.size, FrameSize { width: 1920, height: 1080 });
+    assert_eq!(storyboard.film.rate.get(), 60);
+    assert_eq!(storyboard.film.text_scale, 3);
+    assert_eq!(storyboard.film.counter, Some(Corner::BottomRight));
+    assert_eq!(storyboard.palette.hue("argument").unwrap().get(), 190.0);
+    assert_eq!(storyboard.shots.len(), 2);
+    assert_eq!(storyboard.shots[1].start.get(), 8.0);
+    assert_eq!(storyboard.length().get(), 10.0);
+    let main = &storyboard.layers[0];
+    assert_eq!(main.name, "add/main");
+    assert_eq!(
+        main.source,
+        SourceSpec::Term {
+            text: "church_add (λf x. f (f x)) (λf x. f x)".into(),
+            engine: Engine::Stepper(Strategy::NormalOrder),
+        }
+    );
+    assert_eq!(main.steps, StepsSpec::Each(crate::time::Seconds::new(0.8).unwrap()));
+    assert_eq!(main.marks.len(), 2);
+    assert_eq!(main.marks[1].rule, MarkRule::Argument);
+    assert_eq!(
+        main.marks[1].colour,
+        crate::colour::Rgb::of_hue(crate::colour::Hue::new(200.0).unwrap())
+    );
+    assert_eq!(main.cameras.len(), 2);
+    assert_eq!(main.cameras[1].target, CameraTarget::Mark("redex".into()));
+    assert_eq!(main.cameras[1].fit, Fit::Squeeze(4.0));
+    assert_eq!(main.cameras[1].easing, Easing::ExpoInOut);
+    assert_eq!(main.cameras[1].over.get(), 1.0);
+    assert_eq!(main.captions[0].text, "2 + 1");
+    let rest = &storyboard.layers[1];
+    assert_eq!(rest.source, SourceSpec::Same(LayerIndex(0)));
+    assert_eq!(rest.steps, StepsSpec::Fill(Easing::EaseIn));
+    assert_eq!(rest.place, Place::Inset { corner: Corner::TopRight, fraction: 0.3 });
+    assert_eq!(rest.appearance.fade.get(), 0.25);
+    // A layer with no camera looks at the whole.
+    assert_eq!(rest.cameras[0].target, CameraTarget::Whole);
+}
+
+/// The error `source` gives, and the line and column it is at.
+fn failure(source: &str) -> (StoryboardErrorKind, Location) {
+    let error = read(source).unwrap_err();
+    (error.kind.clone(), error.span.location(source))
+}
+
+const FILM: &str = "film 1920x1080 60fps\n";
+
+#[test]
+fn a_storyboard_must_start_with_its_film() {
+    assert_eq!(failure("").0, StoryboardErrorKind::NoFilm);
+    assert_eq!(failure("shot a 1s\n"), (StoryboardErrorKind::NoFilm, Location::new(1, 1)));
+    let twice = format!("{FILM}film 1920x1080 60fps\n");
+    assert_eq!(
+        failure(&twice),
+        (StoryboardErrorKind::Repeated("the film entry"), Location::new(2, 1))
+    );
+    assert_eq!(failure(FILM).0, StoryboardErrorKind::NoShots);
+}
+
+#[test]
+fn the_film_line_wants_a_size_and_a_rate() {
+    let (kind, at) = failure("film 1920x1080\nshot a 1s\n");
+    assert_eq!((kind, at), (StoryboardErrorKind::Missing("the frame rate"), Location::new(1, 15)));
+    let (kind, at) = failure("film 1920x1081 60fps\n");
+    assert!(matches!(kind, StoryboardErrorKind::OutOfRange { .. }));
+    assert_eq!(at, Location::new(1, 6));
+    let (kind, at) = failure("film 1920x1080 60fps loud\n");
+    assert_eq!((kind, at), (StoryboardErrorKind::Unexpected("loud".into()), Location::new(1, 22)));
+}
+
+#[test]
+fn unknown_entries_and_directives_are_named_where_they_stand() {
+    let (kind, at) = failure(&format!("{FILM}scene a 1s\n"));
+    assert_eq!(
+        (kind, at),
+        (StoryboardErrorKind::UnknownEntry("scene".into()), Location::new(2, 1))
+    );
+    let (kind, at) = failure(&format!("{FILM}    volume 11\nshot a 1s\n"));
+    assert_eq!(
+        (kind, at),
+        (
+            StoryboardErrorKind::UnknownDirective { entry: "film", found: "volume".into() },
+            Location::new(2, 5)
+        )
+    );
+    let source = format!("{FILM}shot a 1s\nlayer a/b\n    source term \"x\"\n    zoom 3\n");
+    let (kind, at) = failure(&source);
+    assert_eq!(
+        (kind, at),
+        (
+            StoryboardErrorKind::UnknownDirective { entry: "layer", found: "zoom".into() },
+            Location::new(5, 5)
+        )
+    );
+}
+
+#[test]
+fn a_shot_needs_a_name_once_and_a_length() {
+    assert_eq!(
+        failure(&format!("{FILM}shot\n")).0,
+        StoryboardErrorKind::Missing("the name of the shot")
+    );
+    assert!(matches!(
+        failure(&format!("{FILM}shot a 0s\n")).0,
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    let (kind, at) = failure(&format!("{FILM}shot a 1s\nshot a 2s\n"));
+    assert_eq!(kind, StoryboardErrorKind::Duplicate { what: "shot", name: "a".into() });
+    assert_eq!(at, Location::new(3, 6));
+    let (kind, at) = failure(&format!("{FILM}shot a 1s\n    steps hold\n"));
+    assert_eq!(
+        kind,
+        StoryboardErrorKind::UnknownDirective { entry: "shot", found: "steps".into() }
+    );
+    assert_eq!(at, Location::new(3, 5));
+}
+
+#[test]
+fn a_layer_belongs_to_a_shot_above_it_and_needs_a_source() {
+    let (kind, _) = failure(&format!("{FILM}layer a/b\n    source term \"x\"\nshot a 1s\n"));
+    assert_eq!(kind, StoryboardErrorKind::Undefined { what: "shot", name: "a".into() });
+    let (kind, _) = failure(&format!("{FILM}shot a 1s\nlayer ab\n"));
+    assert!(matches!(kind, StoryboardErrorKind::Expected { expected: "shot/name", .. }));
+    let (kind, at) = failure(&format!("{FILM}shot a 1s\nlayer a/b\n    steps hold\n"));
+    assert_eq!((kind, at), (StoryboardErrorKind::Required("source"), Location::new(3, 1)));
+    let (kind, _) = failure(&format!(
+        "{FILM}shot a 1s\nlayer a/b\n    source term \"x\"\n    source term \"y\"\n"
+    ));
+    assert_eq!(kind, StoryboardErrorKind::Repeated("source"));
+    let (kind, _) = failure(&format!("{FILM}shot a 1s\nlayer a/b\n    source same a/c\n"));
+    assert_eq!(kind, StoryboardErrorKind::Undefined { what: "layer", name: "a/c".into() });
+    let (kind, _) = failure(&format!("{FILM}shot a 1s\nlayer a/b\n    source term x\n"));
+    assert!(matches!(kind, StoryboardErrorKind::Expected { expected: "the term, quoted", .. }));
+}
+
+#[test]
+fn an_unclosed_quote_is_reported_at_its_line() {
+    let source = format!("{FILM}shot a 1s\nlayer a/b\n    source term \"λx. x\n");
+    assert_eq!(failure(&source), (StoryboardErrorKind::UnterminatedText, Location::new(4, 17)));
+}
+
+#[test]
+fn marks_need_a_hue_and_cameras_need_marks() {
+    let layer = format!("{FILM}shot a 4s\nlayer a/b\n    source term \"x\"\n");
+    let (kind, at) = failure(&format!("{layer}    mark redex redex\n"));
+    assert_eq!(kind, StoryboardErrorKind::Undefined { what: "hue", name: "redex".into() });
+    assert_eq!(at, Location::new(5, 10));
+    let (kind, _) =
+        failure(&format!("{layer}    mark r redex hue 30\n    mark r argument hue 40\n"));
+    assert_eq!(kind, StoryboardErrorKind::Duplicate { what: "mark", name: "r".into() });
+    let (kind, _) = failure(&format!("{layer}    mark r sometimes hue 30\n"));
+    assert_eq!(
+        kind,
+        StoryboardErrorKind::UnknownDirective { entry: "mark", found: "sometimes".into() }
+    );
+    let (kind, _) = failure(&format!("{layer}    camera at 1s fit mark nowhere\n"));
+    assert_eq!(kind, StoryboardErrorKind::Undefined { what: "mark", name: "nowhere".into() });
+}
+
+#[test]
+fn cameras_go_forwards_in_time_and_stay_within_the_shot() {
+    let layer = format!("{FILM}shot a 4s\nlayer a/b\n    source term \"x\"\n");
+    let (kind, _) =
+        failure(&format!("{layer}    camera at 2s fit whole\n    camera at 1s fit whole\n"));
+    assert!(matches!(kind, StoryboardErrorKind::OutOfRange { what: "the time of a camera", .. }));
+    let (kind, _) = failure(&format!("{layer}    camera at 5s fit whole\n"));
+    assert!(matches!(kind, StoryboardErrorKind::OutOfRange { what: "a time in a shot", .. }));
+    let (kind, _) = failure(&format!("{layer}    camera 1s fit whole\n"));
+    assert_eq!(kind, StoryboardErrorKind::Expected { expected: "at", found: "1s".into() });
+    let (kind, _) = failure(&format!("{layer}    camera at 1s fit whole margin 60%\n"));
+    assert!(matches!(kind, StoryboardErrorKind::OutOfRange { what: "a margin", .. }));
+    let (kind, _) = failure(&format!("{layer}    camera at 1s fit whole bouncy\n"));
+    assert_eq!(kind, StoryboardErrorKind::Unexpected("bouncy".into()));
+}
+
+#[test]
+fn engines_and_steps_are_checked() {
+    let layer = format!("{FILM}shot a 4s\nlayer a/b\n    source term \"x\"\n");
+    let (kind, _) = failure(&format!("{layer}    engine stepper call-by-name\n"));
+    assert!(matches!(kind, StoryboardErrorKind::Expected { .. }));
+    let (kind, _) = failure(&format!("{layer}    engine turbine\n"));
+    assert_eq!(
+        kind,
+        StoryboardErrorKind::UnknownDirective { entry: "engine", found: "turbine".into() }
+    );
+    let (kind, _) = failure(&format!("{layer}    steps each 0s\n"));
+    assert!(matches!(kind, StoryboardErrorKind::OutOfRange { .. }));
+    let (kind, _) = failure(&format!("{layer}    steps sometimes\n"));
+    assert_eq!(
+        kind,
+        StoryboardErrorKind::UnknownDirective { entry: "steps", found: "sometimes".into() }
+    );
+    let (kind, _) = failure(&format!("{layer}    steps per-frame\n"));
+    assert_eq!(kind, StoryboardErrorKind::Missing("a count"));
+    let same = format!(
+        "{FILM}shot a 4s\nlayer a/b\n    source term \"x\"\nlayer a/c\n    source same a/b\n    engine stepper\n"
+    );
+    assert!(matches!(failure(&same).0, StoryboardErrorKind::Unexpected(_)));
+}
+
+#[test]
+fn palettes_hold_each_name_once_with_a_hue_in_range() {
+    let (kind, _) = failure(&format!("{FILM}palette\n    a 10 a 20\nshot s 1s\n"));
+    assert_eq!(kind, StoryboardErrorKind::Duplicate { what: "hue", name: "a".into() });
+    let (kind, _) = failure(&format!("{FILM}palette\n    a 400\nshot s 1s\n"));
+    assert!(matches!(kind, StoryboardErrorKind::OutOfRange { .. }));
+    let (kind, _) = failure(&format!("{FILM}palette\n    a\nshot s 1s\n"));
+    assert_eq!(kind, StoryboardErrorKind::Missing("a hue"));
+    let (kind, _) = failure(&format!("{FILM}palette loud\nshot s 1s\n"));
+    assert_eq!(kind, StoryboardErrorKind::Unexpected("loud".into()));
+}
+
+#[test]
+fn an_indented_line_with_nothing_above_is_a_layout_error() {
+    let (kind, at) = failure("    film 1920x1080 60fps\n");
+    assert!(matches!(kind, StoryboardErrorKind::Layout(_)));
+    assert_eq!(at, Location::new(1, 5));
+}
+
+#[test]
+fn errors_render_with_their_line() {
+    let source = format!("{FILM}shot a one\n");
+    let rendered = read(&source).unwrap_err().render(&source);
+    assert!(
+        rendered.starts_with("2:8: expected a time such as 1.5s or 250ms, found \"one\""),
+        "{rendered}"
+    );
+    assert!(rendered.contains("shot a one"), "{rendered}");
+}

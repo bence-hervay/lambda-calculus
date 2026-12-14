@@ -1,0 +1,286 @@
+//! Pixels: rectangles added to a layer with the exact area they cover,
+//! layers laid on the frame, text, and the frame in sRGB.
+//!
+//! Every pixel of a picture is a unit square. A run of lit pixels is a
+//! rectangle; the camera maps it onto the layer, where it may be a
+//! fraction of a pixel or hundreds, and wider than high or the other way
+//! round. [`Accumulator::add_rectangle`] gives every pixel of the layer
+//! the part of its area the rectangle covers, in the rectangle's colour:
+//! the box filter, computed exactly (in floating point) rather than left
+//! to a scaler. The runs of a picture never overlap, so what a pixel
+//! gathers is the average colour of the part of the picture it shows.
+
+mod text;
+
+pub use self::text::TextWriter;
+use crate::colour::{Rgb, SrgbTable};
+use crate::storyboard::FrameSize;
+
+/// A rectangle of a frame, in pixels, which need not be whole.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ScreenRect {
+    /// The left edge.
+    pub left: f64,
+    /// The top edge.
+    pub top: f64,
+    /// The width.
+    pub width: f64,
+    /// The height.
+    pub height: f64,
+}
+
+/// What a layer gathers before it is laid on the frame: for every pixel,
+/// the light of what covers it and how much of it is covered.
+#[derive(Clone, Debug)]
+pub struct Accumulator {
+    width: u32,
+    height: u32,
+    light: Vec<[f32; 3]>,
+    cover: Vec<f32>,
+}
+
+impl Accumulator {
+    /// An empty accumulator of `width` × `height` pixels.
+    #[must_use]
+    pub fn new(width: u32, height: u32) -> Self {
+        let pixels = width as usize * height as usize;
+        Self { width, height, light: vec![[0.0; 3]; pixels], cover: vec![0.0; pixels] }
+    }
+
+    /// Its width.
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Its height.
+    #[must_use]
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Makes it `width` × `height` and empty, keeping its memory.
+    pub fn reset(&mut self, width: u32, height: u32) {
+        let pixels = width as usize * height as usize;
+        self.width = width;
+        self.height = height;
+        self.light.clear();
+        self.light.resize(pixels, [0.0; 3]);
+        self.cover.clear();
+        self.cover.resize(pixels, 0.0);
+    }
+
+    /// Adds the rectangle from `(left, top)` to `(right, bottom)`, in
+    /// pixels of the accumulator, in `colour`, `weight` of it: every pixel
+    /// gets the area of it the rectangle covers. What lies outside is cut
+    /// off.
+    pub fn add_rectangle(
+        &mut self,
+        (left, top): (f64, f64),
+        (right, bottom): (f64, f64),
+        colour: Rgb,
+        weight: f32,
+    ) {
+        let (width, height) = (f64::from(self.width), f64::from(self.height));
+        let (left, right) = (left.max(0.0), right.min(width));
+        let (top, bottom) = (top.max(0.0), bottom.min(height));
+        if left >= right || top >= bottom || weight <= 0.0 {
+            return;
+        }
+        // Within the accumulator, so the conversions are in range.
+        let (first_column, last_column) =
+            (left.floor() as usize, (right.ceil() as usize).min(self.width as usize));
+        let (first_row, last_row) =
+            (top.floor() as usize, (bottom.ceil() as usize).min(self.height as usize));
+        let stride = self.width as usize;
+        for row in first_row..last_row {
+            let row_cover = (bottom.min(row as f64 + 1.0) - top.max(row as f64)) as f32 * weight;
+            if row_cover <= 0.0 {
+                continue;
+            }
+            let base = row * stride;
+            for column in first_column..last_column {
+                let cover =
+                    (right.min(column as f64 + 1.0) - left.max(column as f64)) as f32 * row_cover;
+                if cover <= 0.0 {
+                    continue;
+                }
+                let light = &mut self.light[base + column];
+                light[0] += colour.red * cover;
+                light[1] += colour.green * cover;
+                light[2] += colour.blue * cover;
+                self.cover[base + column] += cover;
+            }
+        }
+    }
+
+    /// The light and the cover of the pixel in `column` and `row`.
+    #[must_use]
+    pub fn pixel(&self, column: u32, row: u32) -> ([f32; 3], f32) {
+        let index = row as usize * self.width as usize + column as usize;
+        (self.light[index], self.cover[index])
+    }
+}
+
+/// A frame being composed, in linear light.
+#[derive(Clone, Debug)]
+pub struct Canvas {
+    size: FrameSize,
+    pixels: Vec<Rgb>,
+}
+
+impl Canvas {
+    /// A canvas of `size`, black.
+    #[must_use]
+    pub fn new(size: FrameSize) -> Self {
+        Self { size, pixels: vec![Rgb::BLACK; size.pixels()] }
+    }
+
+    /// Its size.
+    #[must_use]
+    pub const fn size(&self) -> FrameSize {
+        self.size
+    }
+
+    /// Paints it all `colour`.
+    pub fn fill(&mut self, colour: Rgb) {
+        self.pixels.fill(colour);
+    }
+
+    /// The colour of a pixel.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pixel is outside the canvas.
+    #[must_use]
+    pub fn pixel(&self, column: u32, row: u32) -> Rgb {
+        assert!(column < self.size.width && row < self.size.height, "a pixel of the canvas");
+        self.pixels[row as usize * self.size.width as usize + column as usize]
+    }
+
+    /// Lays `colour` over the pixel at `column` and `row`, `amount` of it;
+    /// a pixel outside is left alone.
+    pub fn blend(&mut self, column: i64, row: i64, colour: Rgb, amount: f32) {
+        let (Ok(column), Ok(row)) = (u32::try_from(column), u32::try_from(row)) else {
+            return;
+        };
+        if column >= self.size.width || row >= self.size.height {
+            return;
+        }
+        let pixel = &mut self.pixels[row as usize * self.size.width as usize + column as usize];
+        *pixel = pixel.mixed(colour, amount.clamp(0.0, 1.0));
+    }
+
+    /// Lays `colour` over the rectangle with corners `(left, top)` and
+    /// `(right, bottom)`, in whole pixels, `amount` of it.
+    pub fn blend_rectangle(
+        &mut self,
+        (left, top): (i64, i64),
+        (right, bottom): (i64, i64),
+        colour: Rgb,
+        amount: f32,
+    ) {
+        let width = i64::from(self.size.width);
+        let height = i64::from(self.size.height);
+        for row in top.max(0)..bottom.min(height) {
+            for column in left.max(0)..right.min(width) {
+                self.blend(column, row, colour, amount);
+            }
+        }
+    }
+
+    /// Lays `layer` on the canvas with its top left pixel at `(left, top)`,
+    /// `opacity` of it: each pixel of the canvas keeps the part the layer
+    /// does not cover and takes the layer's light for the rest.
+    pub fn compose(&mut self, layer: &Accumulator, (left, top): (i64, i64), opacity: f32) {
+        if opacity <= 0.0 {
+            return;
+        }
+        let width = i64::from(self.size.width);
+        let height = i64::from(self.size.height);
+        for row in 0..i64::from(layer.height) {
+            let canvas_row = top + row;
+            if canvas_row < 0 || canvas_row >= height {
+                continue;
+            }
+            for column in 0..i64::from(layer.width) {
+                let canvas_column = left + column;
+                if canvas_column < 0 || canvas_column >= width {
+                    continue;
+                }
+                // Both within their images, so the indices are in range.
+                let index = row as usize * layer.width as usize + column as usize;
+                let cover = layer.cover[index].min(1.0) * opacity;
+                if cover <= 0.0 {
+                    continue;
+                }
+                let light = layer.light[index];
+                let pixel = &mut self.pixels
+                    [canvas_row as usize * self.size.width as usize + canvas_column as usize];
+                let keep = 1.0 - cover;
+                // The light was gathered with the cover; it is scaled as
+                // the cover is clipped to one.
+                let scale = opacity / layer.cover[index].max(1.0);
+                pixel.red = pixel.red * keep + light[0] * scale;
+                pixel.green = pixel.green * keep + light[1] * scale;
+                pixel.blue = pixel.blue * keep + light[2] * scale;
+            }
+        }
+    }
+
+    /// The canvas in sRGB, three bytes a pixel, row after row, into
+    /// `bytes`.
+    pub fn encode(&self, table: &SrgbTable, bytes: &mut Vec<u8>) {
+        bytes.clear();
+        bytes.reserve(self.pixels.len() * 3);
+        for pixel in &self.pixels {
+            bytes.push(table.encode(pixel.red));
+            bytes.push(table.encode(pixel.green));
+            bytes.push(table.encode(pixel.blue));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn total_cover(accumulator: &Accumulator) -> f32 {
+        accumulator.cover.iter().sum()
+    }
+
+    #[test]
+    fn a_rectangle_adds_exactly_its_area() {
+        let mut accumulator = Accumulator::new(10, 10);
+        accumulator.add_rectangle((1.25, 2.5), (3.75, 2.75), Rgb::WHITE, 1.0);
+        assert!((total_cover(&accumulator) - 2.5 * 0.25).abs() < 1e-6);
+        // The pixel in column 2, row 2 is covered across and a quarter down.
+        assert!((accumulator.pixel(2, 2).1 - 0.25).abs() < 1e-6);
+        assert!((accumulator.pixel(1, 2).1 - 0.75 * 0.25).abs() < 1e-6);
+        assert_eq!(accumulator.pixel(4, 2).1, 0.0);
+    }
+
+    #[test]
+    fn what_lies_outside_is_cut_off() {
+        let mut accumulator = Accumulator::new(4, 4);
+        accumulator.add_rectangle((-10.0, -10.0), (2.0, 1.0), Rgb::WHITE, 0.5);
+        assert!((total_cover(&accumulator) - 2.0 * 0.5).abs() < 1e-6);
+        accumulator.add_rectangle((5.0, 0.0), (9.0, 1.0), Rgb::WHITE, 1.0);
+        accumulator.add_rectangle((1.0, 1.0), (1.0, 3.0), Rgb::WHITE, 1.0);
+        assert!((total_cover(&accumulator) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_layer_covers_what_is_behind_it_by_its_cover() {
+        let mut canvas = Canvas::new(FrameSize { width: 2, height: 1 });
+        canvas.fill(Rgb::WHITE);
+        let mut layer = Accumulator::new(2, 1);
+        layer.add_rectangle((0.0, 0.0), (1.0, 1.0), Rgb::BLACK, 1.0);
+        layer.add_rectangle((1.0, 0.0), (1.5, 1.0), Rgb::BLACK, 1.0);
+        canvas.compose(&layer, (0, 0), 1.0);
+        assert_eq!(canvas.pixel(0, 0), Rgb::BLACK);
+        assert!((canvas.pixel(1, 0).red - 0.5).abs() < 1e-6);
+        // Off the canvas, nothing happens.
+        canvas.compose(&layer, (5, 5), 1.0);
+    }
+}
