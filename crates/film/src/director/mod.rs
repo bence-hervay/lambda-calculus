@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn no_frame_of_a_card_shows_its_term_outside_the_card_s_room() {
-        // 5 + 3 in binary grows from a few hundred positions to tens of
+        // 12 + 8 in binary grows from a few hundred positions to tens of
         // thousands in a second: faster than its camera eases after it.
         // Its lines are green, which no text on the card is. A term cut at
         // the card's edge crosses the strip between the room and the edge.

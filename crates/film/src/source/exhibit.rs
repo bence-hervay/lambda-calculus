@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use lambda_library::components::display::grid::{Canvas, Path, Shape};
+use lambda_library::components::display::grid::{Canvas, Path, Shape, Write};
 use lambda_library::components::display::pixel::{Binary, PixelSize};
 use lambda_library::components::display::text::{GlyphSet, PageState, TextLayout};
 use lambda_library::number::{Floating, Integer};
@@ -59,6 +59,14 @@ fn eighth(bits: u64) -> Floating<4, 4> {
     Floating::from_bits(bits).expect("eight bits")
 }
 
+/// The float of eight bits nearest `value`.
+fn small(value: f64) -> Floating<4, 4> {
+    Floating::<53, 11>::from_f64(value).convert::<4, 4>()
+}
+
+/// The pixels of a λ five by five, as columns and rows.
+const LAMBDA: [(u32, u32); 7] = [(0, 0), (1, 1), (2, 2), (1, 3), (3, 3), (0, 4), (4, 4)];
+
 fn integers<const N: usize>(values: [i64; N]) -> [Integer; N] {
     values.map(Integer::from)
 }
@@ -82,10 +90,10 @@ pub const EXHIBITS: &[Exhibit] = &[
     },
     Exhibit {
         name: "binary-add",
-        description: "5 + 3 in binary",
+        description: "12 + 8 in binary",
         build: |components, store| {
-            let add = components.natural.binary.add().apply_to(5u64, store);
-            add.apply_to(3u64, store).term().term()
+            let add = components.natural.binary.add().apply_to(12u64, store);
+            add.apply_to(8u64, store).term().term()
         },
     },
     Exhibit {
@@ -133,6 +141,16 @@ pub const EXHIBITS: &[Exhibit] = &[
         build: |components, store| {
             let softmax = components.float.network.softmax::<2>();
             softmax.apply_to([single(0.0), single(3f32.ln())], store).term().term()
+        },
+    },
+    Exhibit {
+        name: "softmax-float8",
+        description: "softmax of (0, ln 3) in floats of eight bits, a quarter and three",
+        build: |components, store| {
+            // ln 3 rounds to 1.125 in eight bits, whose exponential rounds
+            // to 3: the weights are a quarter and three exactly.
+            let softmax = components.float.network.softmax_float8::<2>();
+            softmax.apply_to([small(0.0), small(3f64.ln())], store).term().term()
         },
     },
     Exhibit {
@@ -209,6 +227,25 @@ pub const EXHIBITS: &[Exhibit] = &[
             let write = write.apply_to(Path::to(1, 2).expect("a column"), store);
             let write = write.apply_to(Path::to(0, 2).expect("a row"), store);
             write.apply_to(binary.on(), store).term().term()
+        },
+    },
+    Exhibit {
+        name: "display-lambda",
+        description: "a λ drawn on a display of five by five, a pixel at a time",
+        build: |components, store| {
+            let binary = Binary::new(PixelSize::new(2).expect("a pixel size"));
+            let shape = Shape { columns: 5, rows: 5 };
+            let canvas = Canvas::filled(shape, binary.off()).expect("twenty-five pixels");
+            let writes: Vec<Write> = LAMBDA
+                .iter()
+                .map(|&(column, row)| Write {
+                    column: Path::to(column, 5).expect("a column"),
+                    row: Path::to(row, 5).expect("a row"),
+                    shade: binary.on(),
+                })
+                .collect();
+            let run = components.display.grid.run().apply_to(canvas, store);
+            run.apply_to(writes, store).term().term()
         },
     },
     Exhibit {
