@@ -38,15 +38,29 @@ impl ElementId {
     }
 }
 
+/// A computation in progress, by its position among the [`Cut`]s.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) struct CutId(u32);
+
+impl CutId {
+    fn from_position(position: usize) -> Self {
+        Self(to_u32(position))
+    }
+
+    const fn position(self) -> usize {
+        self.0 as usize
+    }
+}
+
 /// What an element is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Key {
     /// The frames below every computation in progress, and the control if
     /// there is none; for a session, the tuple of its roots.
     Main,
-    /// The frames of the computation in progress of the [`Cut`] at this
-    /// position: those above its frame, up to the next cut.
-    Region(usize),
+    /// The frames of the computation in progress of this [`Cut`]: those
+    /// above its frame, up to the next cut.
+    Region(CutId),
     /// A thunk that is not a bare variable.
     Thunk(ThunkId),
     /// A shared closed subterm that has no thunk yet.
@@ -70,6 +84,11 @@ pub(crate) enum Top<'a> {
     /// reach it.
     Session(&'a [ThunkId]),
 }
+
+// Twelve bytes: the tables of the decoding hold one key for every element
+// and for every piece of code written, past a hundred million for a large
+// model's state.
+const _: () = assert!(size_of::<Key>() == 12);
 
 impl Key {
     /// Whether the element is decoded once, wherever it is used: a thunk, a
@@ -530,8 +549,8 @@ impl Machine {
                 self.region_uses(store, &mut uses, (0, self.free_depth), end, 0);
             }
             Key::Region(cut) => {
-                let Cut { position, depth, .. } = uses.analysis.cuts[cut];
-                let next = cut + 1;
+                let Cut { position, depth, .. } = uses.analysis.cuts[cut.position()];
+                let next = cut.position() + 1;
                 let end = uses.analysis.cuts.get(next).map_or(self.stack.len(), |cut| cut.position);
                 self.region_uses(store, &mut uses, (position + 1, depth), end, next);
             }
@@ -642,7 +661,7 @@ impl Machine {
             // levels are those of the value being read back: the frames
             // above may be under binders of their own.
             let evaluating = uses.analysis.cuts[cut].evaluating;
-            uses.element(Key::Region(cut), true, evaluating);
+            uses.element(Key::Region(CutId::from_position(cut)), true, evaluating);
             if !evaluating {
                 let ThunkState::Evaluated(value) = self.heap.state(thunk) else {
                     unreachable!("a thunk is read back once it has been evaluated")
@@ -888,7 +907,7 @@ fn count_uses(analysis: &mut Analysis, root: ElementId) {
                 // A computation in progress bound only because it is a root
                 // or the lowest one written is used once, and its binders
                 // are entered once.
-                let thunk = analysis.cuts[cut].thunk;
+                let thunk = analysis.cuts[cut.position()].thunk;
                 let node = analysis.elements[analysis.ids[&Key::Thunk(thunk)].position()];
                 if node.uses >= 2 || (node.under && node.computation) {
                     (true, false)
@@ -922,7 +941,7 @@ fn is_lowest_written_cut(analysis: &Analysis, key: Key) -> bool {
     }
     analysis.cut_of(thunk).is_some_and(|cut| {
         cut.checked_sub(1)
-            .and_then(|below| analysis.element(Key::Region(below)))
+            .and_then(|below| analysis.element(Key::Region(CutId::from_position(below))))
             .is_none_or(|below| analysis.elements[below.position()].uses == 0)
     })
 }
