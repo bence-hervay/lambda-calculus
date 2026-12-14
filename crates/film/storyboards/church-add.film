@@ -11,8 +11,12 @@ film 1920x1080 60fps
     font       unscii-8 scale 3
     counter    bottom-right
 
+-- The substitution's colours, the same in every step: the argument in
+-- blue, the places it goes to, and their binder and link, in red; the
+-- copies land half of each, in purple, which fades in the hold after the
+-- step as the next step's argument and places light up.
 palette
-    redex 330  argument 190  contractum 55
+    variable 0  argument 220
 
 shot add 11.5s
 
@@ -21,7 +25,7 @@ layer add/main
     engine  stepper normal-order
     steps   each 2.6s
     style   move hold 0.9s after tint mix smooth
-    mark    redex redex
+    mark    variable redex
     mark    argument argument
     camera  at 0s fit whole keep margin 10%
     follow  0.4s
