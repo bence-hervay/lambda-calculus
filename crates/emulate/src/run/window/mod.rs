@@ -14,6 +14,7 @@
 //! and reduces it alone, and [`check_reduced`] every application the run
 //! reduced.
 
+use std::any::Any;
 use std::fmt;
 use std::rc::Rc;
 
@@ -275,16 +276,39 @@ pub fn natively<P: Pass>(
     Ok(Generated { tokens, steps: window.steps, rolls: window.rolls })
 }
 
+/// What a run in a window tells as it goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Progress {
+    /// A step of the model ended: the steps so far.
+    Stepped(u64),
+    /// The choice or the draw picked a token, the end token too.
+    Picked(TokenId),
+}
+
 /// A staged run's journal, and the steps of the model named `step` it
-/// took, each told to `progress` as it ends.
+/// took, each told to `progress` as it ends, as is every token the
+/// components named `picks` pick.
 struct Journaled<P> {
     journal: Journal,
     step: &'static str,
+    picks: [&'static str; 2],
     steps: u64,
     progress: P,
 }
 
-impl<P: FnMut(u64)> Observer for Journaled<P> {
+impl<P: FnMut(Progress)> Journaled<P> {
+    /// The token in `output` of a choice, a token, or of a draw, the token
+    /// and the generator's state.
+    fn picked(output: &dyn Any) -> Option<TokenId> {
+        if let Some(&token) = output.downcast_ref::<TokenId>() {
+            return Some(token);
+        }
+        let (index, _) = output.downcast_ref::<(Natural, Natural)>()?;
+        u32::try_from(index).ok().map(TokenId::new)
+    }
+}
+
+impl<P: FnMut(Progress)> Observer for Journaled<P> {
     fn entered<C: Component>(&mut self, application: &Application, arguments: &Passed<'_, C>) {
         if C::NAME == self.step {
             self.steps += 1;
@@ -295,7 +319,11 @@ impl<P: FnMut(u64)> Observer for Journaled<P> {
     fn finished<C: Component>(&mut self, application: &Application, output: &Output<C>) {
         self.journal.finished::<C>(application, output);
         if C::NAME == self.step {
-            (self.progress)(self.steps);
+            (self.progress)(Progress::Stepped(self.steps));
+        } else if self.picks.contains(&C::NAME) {
+            if let Some(token) = Self::picked(output) {
+                (self.progress)(Progress::Picked(token));
+            }
         }
     }
 }
@@ -328,7 +356,8 @@ pub type PassedConstants<'a, G> = <<G as WindowedGeneration>::Constants as Argum
 /// Generates after `prompt` in the window of `options` with the model of
 /// `G` whose constants are `constants`, picked as `drawing` says, as one
 /// application of the model's loop staged by `policy`, with unlimited
-/// fuel, telling `progress` the steps taken as each ends.
+/// fuel, telling `progress` the steps taken as each ends and every token
+/// picked.
 ///
 /// # Errors
 ///
@@ -340,14 +369,15 @@ pub fn staged<'a, G: SampledGeneration>(
     options: WindowOptions,
     drawing: Drawing<PassedTable<'a, G>>,
     policy: impl Policy,
-    progress: impl FnMut(u64),
+    progress: impl FnMut(Progress),
 ) -> Result<WindowRun, StagedError> {
     let count = Natural::from(options.count);
     let size = (Natural::from(options.width), Natural::from(options.keep));
     let prompt = prompt.to_vec();
     let step = <G::Step as Component>::NAME;
     let journal = Journal::new(BitLimit::DEFAULT);
-    let observer = Journaled { journal, step, steps: 0, progress };
+    let picks = [<G::Choice as Component>::NAME, <G::Draw as Component>::NAME];
+    let observer = Journaled { journal, step, picks, steps: 0, progress };
     let mut run = Staged::with_observer(library, policy, observer, Fuel::UNLIMITED);
     let end = options.end;
     let tokens = match drawing {

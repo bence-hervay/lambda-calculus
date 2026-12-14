@@ -16,8 +16,9 @@
 //! rolls; the run generates `--generate N` tokens (16 by default) after
 //! `--prompt TEXT` (or `--ids IDS`), stopping before `--end ID` (none by
 //! default). It prints every step as it ends, with the time and the
-//! memory, and every component's stage and why when it is first met; at
-//! the end what the journal holds, by stage, and with
+//! memory; every token as it is picked, with whether it is the pass's;
+//! and every component's stage and why when it is first met; at the end
+//! what the journal holds, by stage, and with
 //! `--check` it rebuilds every application the run reduced from the
 //! journal and reduces it alone. `--list FILE` writes the journal's
 //! entries, one a line; `--policy RULES` replaces the rules a component
@@ -33,7 +34,7 @@ use lambda_emulate::evidence::{EvidencePolicy, Ledger, Requirement};
 use lambda_emulate::model::TokenId;
 use lambda_emulate::run::ComponentPolicy;
 use lambda_emulate::run::journal::{EntryIndex, Journal};
-use lambda_emulate::run::window::{self, BitNetPass, Drawing, WindowOptions};
+use lambda_emulate::run::window::{self, BitNetPass, Drawing, Progress, WindowOptions};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::model::bitnet::BitNetGeneration;
 use lambda_library::components::model::bitnet::classifier::{ClassifyOptions, Reach};
@@ -252,6 +253,7 @@ where
     };
     let started = Instant::now();
     let mut last = Instant::now();
+    let mut picked = 0;
     let mut run = window::staged::<BitNetGeneration<P, W>>(
         &mut library,
         &held,
@@ -259,13 +261,22 @@ where
         options,
         drawing,
         policy,
-        |steps| {
-            println!(
-                "step {steps}: {:.1} s, {:.2} GB resident",
-                last.elapsed().as_secs_f64(),
-                gigabytes(memory().map_or(0, |(_, resident)| resident))
-            );
-            last = Instant::now();
+        |progress| match progress {
+            Progress::Stepped(steps) => {
+                println!(
+                    "step {steps}: {:.1} s, {:.2} GB resident",
+                    last.elapsed().as_secs_f64(),
+                    gigabytes(memory().map_or(0, |(_, resident)| resident))
+                );
+                last = Instant::now();
+            }
+            Progress::Picked(token) => {
+                let expected = native.tokens.get(picked);
+                let agrees = if expected == Some(&token) { "the pass's" } else { "NOT the pass's" };
+                let text = decode(&[token]).unwrap_or_default();
+                println!("token {picked}: {} {text:?}, {agrees}", token.index());
+                picked += 1;
+            }
         },
     )
     .map_err(|error| error.to_string())?;

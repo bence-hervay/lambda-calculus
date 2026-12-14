@@ -207,6 +207,7 @@ fn a_bitnet_window_that_draws_draws_as_the_pass_does_over_every_token() {
                 .expect("runs");
         assert_eq!(native.rolls, 1, "{native:?}");
         let drawing = Drawing::Drawn { table: &drawn, seed };
+        let mut told = Vec::new();
         let mut run = staged::<BitNetGeneration<24, 8>>(
             &mut library,
             &held,
@@ -214,11 +215,23 @@ fn a_bitnet_window_that_draws_draws_as_the_pass_does_over_every_token() {
             BITNET_OPTIONS,
             drawing,
             bitnet_loop_reduced,
-            |_| (),
+            |progress| told.push(progress),
         )
         .expect("runs");
         assert_eq!(run.tokens, native.tokens);
         assert_eq!(run.steps, native.steps);
+        // Every step and every token drawn is told as it ends, in order.
+        let picked: Vec<TokenId> = told
+            .iter()
+            .filter_map(|&progress| match progress {
+                Progress::Picked(token) => Some(token),
+                Progress::Stepped(_) => None,
+            })
+            .collect();
+        assert_eq!(picked, native.tokens);
+        let stepped = told.iter().filter(|progress| matches!(progress, Progress::Stepped(_)));
+        assert_eq!(stepped.count() as u64, native.steps);
+        assert_eq!(told.last(), Some(&Progress::Picked(native.tokens[5])));
         let table = bitnet_held_table(&held, drawing);
         check_last_step::<BitNetGeneration<24, 8>>(
             &mut run.journal,
