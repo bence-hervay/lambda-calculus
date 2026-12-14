@@ -14,7 +14,7 @@
 //! | vector | [`Lookup`], [`Embed`] (of `Widen`), [`ClassifierStream`] (of `Multiply`, `ToIntegerSaturated`), [`Widening`], [`Candidates`], [`Best`], [`ApplyFormed`] |
 //! | block  | [`Attention`] (of `Normalise`, `Quantize`, [`TernaryApply`], [`RotateHalves`], [`Slice`], `Attend`, [`Append`], `Residual`), [`FeedForward`] (of `Normalise`, `Quantize`, [`TernaryApply`], `SquaredGated`, `Residual`) |
 //! | layer  | [`Layer`] (of the children of [`Attention`] and [`FeedForward`]) |
-//! | step   | [`Classify`] (of [`ClassifierStream`], [`ApplyFormed`], [`Widening`], [`Candidates`], [`Lookup`], [`Score`], [`Best`]), [`Scores`] (of the same but [`Best`]) |
+//! | step   | [`Classify`] (of [`ClassifierStream`], [`ApplyFormed`], [`Widening`], [`Candidates`], [`Lookup`], [`Score`], [`Best`]), [`Scores`] (of the same but [`Best`]), [`Choose`] (of [`Best`]), [`Draw`] |
 //!
 //! [`RotateHalves`] is written for no model in particular, on the float
 //! family's operations alone, so that the day a second model turns its
@@ -33,7 +33,9 @@
 
 mod apply;
 mod attention;
+mod choice;
 mod classify;
+mod draw;
 mod embed;
 mod feed_forward;
 mod first_pass;
@@ -44,9 +46,12 @@ mod rotate;
 mod second_pass;
 
 pub use self::apply::TernaryApply;
-pub(in crate::components::model::bitnet) use self::attention::attention_part;
 pub use self::attention::{Attention, HeadLists, PartResult, PartValue};
+pub(in crate::components::model::bitnet) use self::attention::{attention_part, named, newest};
+pub use self::choice::Choose;
 pub use self::classify::{ApplyFormed, Classify, Scored, ScoredValue, Scores};
+pub(in crate::components::model::bitnet) use self::draw::drawn_from;
+pub use self::draw::{Draw, DrawError, DrawTable, HeldDrawTable};
 pub use self::embed::{Embed, Lookup};
 pub use self::feed_forward::FeedForward;
 pub(in crate::components::model::bitnet) use self::feed_forward::feed_forward_part;

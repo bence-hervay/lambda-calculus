@@ -121,7 +121,7 @@ value).
 | `data` | pairs, lists, vectors and matrices typed by shape, tries, matrices held in a chosen form of product |
 | `control` | loops (lazy and strict), an imperative language compiled to one term, machines, a random generator, the generation loop |
 | `text` | byte-level BPE tokenizers as terms, checked against Hugging Face's |
-| `model` | transformers as one term: hand-weighted models, Llama, BitNet's parts |
+| `model` | transformers as one term: hand-weighted models; Llama and BitNet, each a step over a log of positions, run in a rolling window |
 | `automaton` | Conway's Game of Life, as the fastest and as the smallest term found |
 | `display` | pictures that are terms, seen in their own diagrams: pixels in even shades, written a pixel at a time |
 

@@ -211,3 +211,68 @@ model_bitnet_scores = λformat.
       pair tokens (pair values (stream logits values))))
   (model_bitnet_classifier_stream format) (model_bitnet_score format)
 
+-- model_bitnet_choose scores: the first candidate with the greatest score.
+model_bitnet_choose = λscores.
+  scores (λtokens rest. rest (λvalues logits. binary_from_church (model_bitnet_best tokens values)))
+
+-- A whole step of the model, from its weights as one term, the log of
+-- the positions before and a token: what the step adds to the log and the
+-- scores of the stream it leaves. The weights are `λk. k constants heads
+-- layers gains rotary factor first_pass bounds table logits reach`: the
+-- constants of every layer; the key-value heads, a Church numeral; the
+-- layers, each `λk. k attention feed_forward`; the gains of the final
+-- normalisation; the rotary turns, a row a position; and the classifier,
+-- 2^q, the first pass, the bounds, the embedding, 2^f and the reach. The
+-- log holds an entry a position, the earliest first: for every layer, a
+-- list of `pair key value` a key-value head.
+
+-- The layers one after another on the stream x, each with its cache, a
+-- list of `pair keys values` a key-value head: what they add, a list of
+-- `pair key value` a key-value head a layer, and the stream they leave,
+-- handed to k. `layer parts turns keys values x` is a layer of the format
+-- with the constants.
+_bitnet_layers = λlayer turns. fix (λself layers caches x k.
+  layers (k nil x) (λparts rest. caches (k nil x) (λcache others.
+    layer parts turns (map (λkv. kv (λkeys values. keys)) cache)
+      (map (λkv. kv (λkeys values. values)) cache) x
+      (λy added. added (λkeys values.
+        self rest others y (λentry z. k (cons (zip_with pair keys values) entry) z))))))
+
+-- The step: the token's row of the embedding, widened, through the layers
+-- at the position after those of the log, with the caches the log holds;
+-- what the layers add, and the scores of the stream normalised once more.
+-- In binary32 and in binary64, by the layer of each.
+_bitnet_step_with = λlayer format.
+  (λlayer embed normalise scores. λmodel log token.
+    model (λconstants heads layers gains rotary factor first_pass bounds table logits reach.
+      constants (λepsilon floor scale group.
+        _bitnet_layers (layer constants) (index rotary (length log) nil (λrow. row)) layers
+          (_model_llama_caches (map (λparts. heads (cons (pair nil nil)) nil) layers) log)
+          (embed (model_llama_embed table (binary_to_church token)))
+          (λentry x. pair entry
+            (scores factor first_pass bounds table logits (normalise epsilon gains x))))))
+  (layer format) (model_bitnet_embed format) (float_rms_norm format) (model_bitnet_scores format)
+model_bitnet_float32_step = _bitnet_step_with model_bitnet_float32_layer float32
+model_bitnet_float64_step = _bitnet_step_with model_bitnet_float64_layer float64
+
+-- The model's loop in a rolling window, `generate_window` with the force
+-- of an entry, which is shaped as the Llama's, its step and the choice of
+-- the first greatest score.
+model_bitnet_float32_window = λmodel.
+  generate_window _model_llama_force (model_bitnet_float32_step model) model_bitnet_choose
+model_bitnet_float64_window = λmodel.
+  generate_window _model_llama_force (model_bitnet_float64_step model) model_bitnet_choose
+
+-- model_bitnet_draw table scores state: the candidate drawn from the
+-- logits of the scores by the library's sampler with the table, and the
+-- generator's state after.
+model_bitnet_draw = λtable scores state.
+  scores (λtokens rest. rest (λvalues logits. sample_logits table logits state (λdrawn after.
+    pair (binary_from_church (index tokens (binary_to_church drawn) church_zero (λt. t))) after)))
+
+-- The same loop, every token drawn by the library's sampler with
+-- `table`, the generator's state carried from round to round.
+model_bitnet_float32_drawn = λmodel table.
+  generate_window_drawn _model_llama_force (model_bitnet_float32_step model) (model_bitnet_draw table)
+model_bitnet_float64_drawn = λmodel table.
+  generate_window_drawn _model_llama_force (model_bitnet_float64_step model) (model_bitnet_draw table)

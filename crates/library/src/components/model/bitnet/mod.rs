@@ -38,22 +38,36 @@
 //! model as it takes it. The token's row of the embedding is selected by
 //! the Llama's lookup ([`Lookup`](components::Lookup)), an application
 //! like any other.
+//!
+//! A whole position is one component too, [`Step`]: from the model held
+//! as a constant ([`ModelParts`]), the log of what the positions before
+//! added and a token, what the token's position adds and the scores of
+//! the stream it leaves, the candidates of the classifier's first pass
+//! with their scores and logits. [`BitNetGeneration`] runs it in the
+//! rolling window of the control family's loops, choosing the first best
+//! candidate, the token `BitNetForward` finds, or drawing by the library's
+//! sampler with a [`DrawTable`](components::DrawTable) the candidates'
+//! [`Reach`] covers, which draws as it would among
+//! every token.
 
 pub mod classifier;
 pub mod components;
 mod embedding;
 mod forward;
+mod laws;
 mod matrix;
 mod model;
+pub mod step;
 #[cfg(test)]
 mod tests;
 mod types;
 mod weights;
 
 pub use self::embedding::{Bfloat16, Embedding, EmbeddingError};
-pub use self::forward::{BitNetForward, HeadCache, Step};
+pub use self::forward::{BitNetForward, HeadCache, Prediction};
 pub use self::matrix::{TernaryMatrix, TernaryMatrixError, TernaryRow, Trit};
 pub use self::model::{ModelWeights, Part, WeightsError};
+pub use self::step::{BitNetEntry, BitNetGeneration, EntryValue, HeadEntry, ModelParts, Step};
 pub use self::types::{
     AttentionParts, BfloatRows, FeedForwardParts, FirstPassTerm, LayerConstantsTerm, LayerParts,
     ScaledTernaryRows, ScoreBoundsTerm,
@@ -64,19 +78,23 @@ pub use self::weights::{
 
 use self::classifier::{ClassifyOptions, FirstPassRows, Reach, ScoreBounds};
 use self::components::{
-    Attention, Best, Candidates, ClassifierStream, Classify, Embed, FeedForward, HeadLists, Layer,
-    Linear, PartResult, RotateHalves, Score, Scored, Scores, Slice, TernaryApply,
+    Attention, Best, Candidates, Choose, ClassifierStream, Classify, Embed, FeedForward, HeadLists,
+    Layer, Linear, PartResult, RotateHalves, Score, Scored, ScoredValue, Scores, Slice,
+    TernaryApply, drawn_from,
 };
 use crate::ProductForm;
+use crate::TokenId;
 use crate::components::Naming;
+use crate::components::model::llama::components::SamplingTerm;
 use crate::evaluation::{Held, HeldName, Lifetime, SharedValue, TermCell, native};
 use crate::library::Library;
-use crate::number::{Floating, Integer};
-use crate::reference::native::{binary, curried, ternary};
+use crate::number::{Floating, Integer, Natural};
+use crate::reference::native::{binary, curried, ternary, unary};
 use crate::reference::{Specified, Supply};
+use crate::typed::number::Binary;
 use crate::typed::{
-    Church, Float, FloatFormat, Function, Function2, Function3, Function4, Function5, List, Pair,
-    Signed, Vector,
+    Church, Float, FloatFormat, Function, Function2, Function3, Function4, Function5, List,
+    Optional, Pair, Signed, TermType, Token, Vector,
 };
 
 /// The entries of a vector of `N`, from a native definition that gives as
@@ -555,6 +573,28 @@ fn classified_streams<const P: usize, const W: usize>(
         .collect())
 }
 
+/// The value of a [`SamplingTerm`]: its length and its trie.
+type SamplingValue = <SamplingTerm as TermType>::Value;
+
+/// The scores of candidates: a clear best, equal best scores and the two
+/// zeros, with logits of their own.
+fn scored_choices<const P: usize, const W: usize>(
+    library: &mut Library,
+) -> Supply<(Specified<Scored<P, W>>,)> {
+    let number = |x: f64| Floating::<53, 11>::from_f64(x).convert::<P, W>();
+    let cases: [(&[u64], &[f64]); 3] =
+        [(&[3, 5, 9], &[1.0, 2.5, -4.0]), (&[0, 3], &[1.5, 1.5]), (&[1, 2], &[-0.0, 0.0])];
+    let store = library.store_mut();
+    Ok(cases
+        .iter()
+        .map(|(tokens, scores)| {
+            let logits = scores.iter().map(|&x| Integer::from(x as i64)).collect();
+            let scores = scores.iter().map(|&x| number(x)).collect();
+            (Specified::value((tokens.to_vec(), (scores, logits)), store),)
+        })
+        .collect())
+}
+
 /// The arguments of the scores: the format, `2^q`, the first pass, the
 /// bounds, the embedding, `2^f` and the stream.
 type ScoresArguments<const P: usize, const W: usize> = (
@@ -601,6 +641,7 @@ crate::component_group! {
         group: "bitnet",
         names: Naming::Prefixed(&["model"]),
         definitions: include_str!("definitions.lam"),
+        laws: laws::laws,
     }
 
     /// `model_bitnet_rotate_halves format turns x`: every head of `x`, as wide as
@@ -942,4 +983,81 @@ crate::component_group! {
             },
         ),
         checked with scored_streams::<P, W>;
+
+    /// `model_bitnet_choose scores`: the first candidate with the
+    /// greatest score.
+    choose[P = 24, W = 8] = "model_bitnet_choose": Function<Scored<P, W>, Token>
+        => unary(|scores: ScoredValue<P, W>| native::<Choose<P, W>>((&scores,))),
+        checked with scored_choices::<P, W>;
+
+    /// `model_bitnet_float32_step model log token`: what `token` adds to
+    /// the log at the position after those it holds, and the scores of
+    /// the stream it leaves, in binary32; see [`Step`].
+    step = "model_bitnet_float32_step":
+        Function3<ModelParts<24, 8>, List<BitNetEntry<24, 8>>, Token, Pair<BitNetEntry<24, 8>, Scored<24, 8>>>
+        => ternary(|model: ModelWeights<24, 8>, log: Vec<EntryValue<24, 8>>, token: TokenId| {
+            step::natively(&model, &log, token)
+        }),
+        checked with step::steps::<24, 8>;
+
+    /// `model_bitnet_float64_step model log token`: the same in binary64.
+    step_binary64 = "model_bitnet_float64_step":
+        Function3<ModelParts<53, 11>, List<BitNetEntry<53, 11>>, Token, Pair<BitNetEntry<53, 11>, Scored<53, 11>>>
+        => ternary(|model: ModelWeights<53, 11>, log: Vec<EntryValue<53, 11>>, token: TokenId| {
+            step::natively(&model, &log, token)
+        }),
+        checked with step::steps::<53, 11>;
+
+    /// `model_bitnet_float32_window model count end size prompt`: the
+    /// model's tokens after `prompt` in a rolling window, in binary32, as
+    /// `generate_window` makes them.
+    window = "model_bitnet_float32_window": Function<
+            ModelParts<24, 8>,
+            Function4<Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, List<Token>>,
+        >
+        => curried(step::windowed::<24, 8>),
+        checked with step::windows::<24, 8>;
+
+    /// `model_bitnet_float64_window model count end size prompt`: the
+    /// same in binary64.
+    window_binary64 = "model_bitnet_float64_window": Function<
+            ModelParts<53, 11>,
+            Function4<Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, List<Token>>,
+        >
+        => curried(step::windowed::<53, 11>),
+        checked with step::windows::<53, 11>;
+
+    /// `model_bitnet_draw table scores state`: the candidate drawn from
+    /// the logits of `scores` by `sample_logits table`, and the state of
+    /// the generator after.
+    draw[P = 24, W = 8] = "model_bitnet_draw":
+        Function3<SamplingTerm, Scored<P, W>, Binary, Pair<Binary, Binary>>
+        => ternary(|table: SamplingValue, scores: ScoredValue<P, W>, state: Natural| {
+            drawn_from(&table, &scores, state)
+        }),
+        checked with step::drawn_scores::<P, W>;
+
+    /// `model_bitnet_float32_drawn model table seed count end size
+    /// prompt`: the window's tokens each drawn by `model_bitnet_draw
+    /// table` with the generator's state, `seed` at first, as
+    /// `generate_window_drawn` draws them, in binary32.
+    drawn = "model_bitnet_float32_drawn": Function3<
+            ModelParts<24, 8>,
+            SamplingTerm,
+            Binary,
+            Function4<Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, List<Token>>,
+        >
+        => curried(step::drawn::<24, 8>),
+        checked with step::draws::<24, 8>(2);
+
+    /// `model_bitnet_float64_drawn model table seed count end size
+    /// prompt`: the same in binary64.
+    drawn_binary64 = "model_bitnet_float64_drawn": Function3<
+            ModelParts<53, 11>,
+            SamplingTerm,
+            Binary,
+            Function4<Binary, Optional<Token>, Pair<Binary, Binary>, List<Token>, List<Token>>,
+        >
+        => curried(step::drawn::<53, 11>),
+        checked with step::draws::<53, 11>(1);
 }

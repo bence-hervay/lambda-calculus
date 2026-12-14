@@ -25,16 +25,30 @@ pub struct HeadCache<const P: usize, const W: usize> {
 impl<const P: usize, const W: usize> HeadCache<P, W> {
     /// The empty cache of key-value head `head` of layer `layer`.
     fn new(layer: usize, head: usize) -> Self {
-        let named =
-            |what: &str| Kept::new(HeldName::new(format!("layer {layer} head {head} {what}")));
-        Self { keys: named("keys"), values: named("values") }
+        Self::with_entries(layer, head, Vec::new(), Vec::new())
+    }
+
+    /// The cache of key-value head `head` of layer `layer` that has kept
+    /// `keys` and `values`, the earliest first.
+    pub(super) fn with_entries(
+        layer: usize,
+        head: usize,
+        keys: Vec<Vec<Floating<P, W>>>,
+        values: Vec<Vec<Floating<P, W>>>,
+    ) -> Self {
+        let named = |what: &str| HeldName::new(format!("layer {layer} head {head} {what}"));
+        Self {
+            keys: Kept::with_entries(named("keys"), keys),
+            values: Kept::with_entries(named("values"), values),
+        }
     }
 }
 
-/// What a step gives: the stream after the final normalisation, which the
-/// classifier reads, and the token the classifier finds best.
+/// What a step of the forward pass gives: the stream after the final
+/// normalisation, which the classifier reads, and the token the
+/// classifier finds best.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Step<const P: usize, const W: usize> {
+pub struct Prediction<const P: usize, const W: usize> {
     /// The final normalised stream.
     pub stream: Vec<Floating<P, W>>,
     /// The best token for the next position.
@@ -117,7 +131,7 @@ where
     ///
     /// Fails if `token` is past the vocabulary or the context is full, and
     /// changes nothing then.
-    pub fn step(&mut self, token: TokenId) -> Result<Step<P, W>, ForwardError> {
+    pub fn step(&mut self, token: TokenId) -> Result<Prediction<P, W>, ForwardError> {
         self.step_with(&mut Native, token).map_err(ForwardError::from)
     }
 
@@ -131,7 +145,7 @@ where
         &mut self,
         evaluator: &mut E,
         token: TokenId,
-    ) -> Result<Step<P, W>, StepError<E::Error>> {
+    ) -> Result<Prediction<P, W>, StepError<E::Error>> {
         let shape = self.weights.shape();
         if token.index() >= shape.vocabulary() {
             let vocabulary = shape.vocabulary();
@@ -191,7 +205,7 @@ where
         &self,
         evaluator: &mut E,
         stream: Vec<Floating<P, W>>,
-    ) -> Result<Step<P, W>, E::Error> {
+    ) -> Result<Prediction<P, W>, E::Error> {
         let weights = self.weights;
         let normalised = evaluator.apply::<Normalise<P, W>>((
             &(),
@@ -212,6 +226,6 @@ where
             .ok()
             .and_then(TokenId::from_index)
             .unwrap_or_else(|| unreachable!("the classifier finds a token of the vocabulary"));
-        Ok(Step { stream: normalised, token })
+        Ok(Prediction { stream: normalised, token })
     }
 }

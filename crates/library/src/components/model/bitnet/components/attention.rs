@@ -19,7 +19,7 @@ use crate::typed::{Float, FloatFormat, List, Pair};
 
 /// `name32` in binary32 and `name64` otherwise: a component's name for
 /// the format, where the float family's names its head by it.
-pub(super) const fn named<const P: usize, const W: usize>(
+pub(in crate::components::model::bitnet) const fn named<const P: usize, const W: usize>(
     name32: &'static str,
     name64: &'static str,
 ) -> &'static str {
@@ -129,7 +129,7 @@ pub(super) fn caches<const P: usize, const W: usize>(
 }
 
 /// The key and the value every cache took last.
-pub(super) fn newest<const P: usize, const W: usize>(
+pub(in crate::components::model::bitnet) fn newest<const P: usize, const W: usize>(
     cache: &[HeadCache<P, W>],
 ) -> (Vec<Vec<Floating<P, W>>>, Vec<Vec<Floating<P, W>>>) {
     let last = |kept: &Kept<Vec<Floating<P, W>>>| {
