@@ -275,6 +275,9 @@ impl Director {
             }
             let start = self.storyboard.shots[shot].start;
             let local = time.since(start);
+            // The region a flying layer lands on, from the earlier layer
+            // that shows it, drawn first in this frame.
+            let landing = layer.fly.and_then(|flight| self.layers[flight.to.0].seen(flight.region));
             let state = &mut self.layers[index];
             let slot = &mut self.slots[state.slot];
             let context = layer::Context {
@@ -283,6 +286,7 @@ impl Director {
                 accumulator: &mut self.accumulator,
                 canvas: &mut self.canvas,
                 text: &self.text,
+                landing,
             };
             // A layer not in view is gone through, not drawn.
             let appearance = &layer.appearance;

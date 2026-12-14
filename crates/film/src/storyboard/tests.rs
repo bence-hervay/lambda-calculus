@@ -597,3 +597,59 @@ fn beats_are_read_in_order_and_take_the_place_of_steps() {
         StoryboardErrorKind::Unexpected(_)
     ));
 }
+
+#[test]
+fn a_layer_flies_onto_a_region_an_earlier_layer_of_its_shot_colours() {
+    let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
+    let whole = "shot a 3s\nlayer a/whole\n    source run stories\n    region attention hue 230\n";
+    let cell = "layer a/cell\n    source term \"x\"\n";
+    let board = read(&format!(
+        "{FILM}{run}{whole}{cell}    fly at 0.5s over 2s to a/whole attention linear\n"
+    ))
+    .unwrap();
+    let flight = board.layers[1].fly.expect("a flight");
+    assert_eq!(flight.to, LayerIndex(0));
+    assert_eq!(flight.region, RunRegion::Attention);
+    assert_eq!((flight.at.get(), flight.over.get()), (0.5, 2.0));
+    assert_eq!(flight.easing, Easing::Linear);
+    assert_eq!(board.layers[0].fly, None);
+    // Malformed: words missing, a layer not earlier in the shot, a region
+    // the layer does not colour, a flight given twice.
+    let with = |line: &str| failure(&format!("{FILM}{run}{whole}{cell}    {line}\n")).0;
+    assert!(matches!(
+        with("fly 0.5s over 2s to a/whole attention"),
+        StoryboardErrorKind::Missing("at")
+    ));
+    assert!(matches!(
+        with("fly at 0.5s 2s to a/whole attention"),
+        StoryboardErrorKind::Missing("over")
+    ));
+    assert!(matches!(
+        with("fly at 0.5s over 2s a/whole attention"),
+        StoryboardErrorKind::Missing("to")
+    ));
+    assert!(matches!(
+        with("fly at 0.5s over 2s to a/later attention"),
+        StoryboardErrorKind::Undefined { .. }
+    ));
+    assert!(matches!(
+        with("fly at 0.5s over 2s to a/whole page"),
+        StoryboardErrorKind::Unexpected(_)
+    ));
+    assert!(matches!(
+        with("fly at 4s over 2s to a/whole attention"),
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    assert!(matches!(
+        with(
+            "fly at 0.5s over 2s to a/whole attention\n    fly at 1s over 1s to a/whole attention"
+        ),
+        StoryboardErrorKind::Repeated("fly")
+    ));
+    // A layer of another shot is not one to fly to.
+    let other = "shot b 1s\nlayer b/cell\n    source term \"x\"\n    fly at 0s over 1s to a/whole attention\n";
+    assert!(matches!(
+        failure(&format!("{FILM}{run}{whole}{other}")).0,
+        StoryboardErrorKind::Undefined { .. }
+    ));
+}

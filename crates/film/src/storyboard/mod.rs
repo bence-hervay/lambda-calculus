@@ -56,6 +56,7 @@
 //! | `follow`  | `TIME`: how quickly the camera follows a target that moves |
 //! | `place`   | `full` · `inset CORNER PART [by PART]`, of the frame's width and, if given, its height · `cell C,R of CxR`, counted from 1 |
 //! | `appear`  | `at TIME [fade TIME]` · `leave at TIME` |
+//! | `fly`     | `at TIME over TIME to SHOT/LAYER REGION [EASING]`: the layer moves and shrinks onto the widest piece of a region in view of an earlier layer of the shot, fading as it lands |
 //! | `caption` | `FROM..TO "TEXT" [top\|bottom\|on REGION]`, across the layer or on the widest piece of a region of a run's term in view |
 //!
 //! [`read`] turns the text into a [`Storyboard`], every name resolved and
@@ -73,8 +74,8 @@ mod words;
 pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
     Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, CopyTint,
-    Corner, Engine, Fade, Film, Fit, FrameSize, Held, Layer, LayerIndex, MarkRule, MarkSpec,
-    Motion, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec, RunView,
+    Corner, Engine, Fade, Film, Fit, Flight, FrameSize, Held, Layer, LayerIndex, MarkRule,
+    MarkSpec, Motion, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec, RunView,
     RunWindow, Shot, ShotIndex, SourceSpec, StepStyle, StepsSpec, Storyboard, Tone,
 };
 pub use self::read::read;

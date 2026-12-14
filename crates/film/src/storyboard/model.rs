@@ -225,8 +225,27 @@ pub struct Layer {
     pub appearance: Appearance,
     /// Texts written over it.
     pub captions: Vec<Caption>,
+    /// Where it flies to, if it does.
+    pub fly: Option<Flight>,
     /// Where the storyboard declares it.
     pub span: Span,
+}
+
+/// A flight of a layer from its place onto a region of a run's term that
+/// an earlier layer of its shot shows: its rectangle moves and shrinks onto
+/// the widest piece of the region in view, and the layer fades as it lands.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Flight {
+    /// When it takes off, from the start of the shot.
+    pub at: Seconds,
+    /// How long it takes.
+    pub over: Seconds,
+    /// The layer that shows the region, earlier in the same shot.
+    pub to: LayerIndex,
+    /// The region.
+    pub region: RunRegion,
+    /// How it speeds up and slows down.
+    pub easing: Easing,
 }
 
 /// Where a layer's term comes from.

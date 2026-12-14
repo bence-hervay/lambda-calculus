@@ -70,6 +70,9 @@ pub(super) struct Context<'a> {
     pub(super) accumulator: &'a mut Accumulator,
     pub(super) canvas: &'a mut Canvas,
     pub(super) text: &'a TextWriter,
+    /// Where on the frame the region the layer flies to shows now, if it
+    /// flies and the region is in view.
+    pub(super) landing: Option<ScreenRect>,
 }
 
 /// What a layer keeps from one frame to the next.
@@ -90,6 +93,11 @@ pub(super) struct LayerState {
     /// The middle row of the band a camera on regions held last, and the
     /// key of the camera that held it.
     held: (Option<usize>, Option<f64>),
+    /// Where on the frame each region it colours showed last: the widest
+    /// piece of it in view.
+    seen_regions: Vec<(RunRegion, ScreenRect)>,
+    /// Where the region it flies to showed last.
+    landing: Option<ScreenRect>,
     schedule: Option<Schedule>,
     view: Option<View>,
     /// The camera key in force, and the view when it took over.
@@ -151,6 +159,8 @@ impl LayerState {
             regions: Vec::new(),
             region_names: Vec::new(),
             held: (None, None),
+            seen_regions: Vec::new(),
+            landing: None,
             schedule: None,
             view: None,
             key: None,
@@ -243,6 +253,12 @@ impl LayerState {
         Some(slot.pictures.len() - 1)
     }
 
+    /// Where on the frame `region` showed when the layer was last drawn,
+    /// if it was in view.
+    pub(super) fn seen(&self, region: RunRegion) -> Option<ScreenRect> {
+        self.seen_regions.iter().find(|&&(name, _)| name == region).map(|&(_, seen)| seen)
+    }
+
     /// The box of mark `mark` in `picture`, or the whole picture if the
     /// mark is not in it.
     fn target(picture: &Picture, mark: Option<usize>) -> PictureBox {
@@ -257,7 +273,7 @@ impl LayerState {
         draw: bool,
         context: Context<'_>,
     ) -> Result<(), FilmError> {
-        let Context { storyboard, layouter, accumulator, canvas, text } = context;
+        let Context { storyboard, layouter, accumulator, canvas, text, landing } = context;
         let film = storyboard.film;
         let shot = &storyboard.shots[layer.shot.0];
         if slot.base_shot != Some(layer.shot) {
@@ -313,7 +329,18 @@ impl LayerState {
         let ahead =
             u64::from(keeps_states) * if matches!(layer.style, StepStyle::Move(_)) { 2 } else { 1 };
         slot.reduction.reach(state + ahead).map_err(failed)?;
-        let rectangle = Self::rectangle(layer, storyboard);
+        // A layer in flight moves and shrinks from its place onto the
+        // region it flies to.
+        if landing.is_some() {
+            self.landing = landing;
+        }
+        let flown = layer.fly.map(|flight| progress(local, flight.at, flight.over, flight.easing));
+        let rectangle = match (flown, self.landing) {
+            (Some(amount), Some(to)) if amount > 0.0 => {
+                flown_to(Self::rectangle(layer, storyboard), to, amount)
+            }
+            _ => Self::rectangle(layer, storyboard),
+        };
         let key_index = layer.cameras.iter().rposition(|key| key.at <= local).unwrap_or(0);
         let key = &layer.cameras[key_index];
         let mark = match &key.target {
@@ -541,6 +568,24 @@ impl LayerState {
         accumulator.reset(width, height);
         let (across, down) = view.scales(rectangle);
         let mapping = Mapping { left: view.left, top: view.top, across, down };
+        self.seen_regions.clear();
+        for &(region, _) in &layer.regions {
+            let pieces = self
+                .regions
+                .iter()
+                .zip(&self.region_names)
+                .filter(|&(_, &(name, _))| name == region)
+                .map(|(&(area, _), _)| area);
+            if let Some(piece) = widest_in_view(pieces, mapping, (width, height)) {
+                let seen = ScreenRect {
+                    left: rectangle.left + piece.left,
+                    top: rectangle.top + piece.top,
+                    width: piece.right - piece.left,
+                    height: piece.bottom - piece.top,
+                };
+                self.seen_regions.push((region, seen));
+            }
+        }
         let plain = layer.tint.unwrap_or(film.plain);
         match drawing {
             Drawing::Moving => paint(&self.inks, mapping, accumulator),
@@ -608,7 +653,8 @@ impl LayerState {
             }
         }
         let opacity =
-            presence(local, layer.appearance.enter, layer.appearance.leave, layer.appearance.fade);
+            presence(local, layer.appearance.enter, layer.appearance.leave, layer.appearance.fade)
+                * flown.map_or(1.0, landed);
         let corner = (rectangle.left.round() as i64, rectangle.top.round() as i64);
         if layer.place != Place::Full {
             let far = (corner.0 + i64::from(width), corner.1 + i64::from(height));
@@ -640,14 +686,15 @@ impl LayerState {
             let scale = film.text_scale;
             let text_width = text.width(&caption.text, scale);
             let (left, top) = if let Some(region) = caption.on {
-                let pieces = self
-                    .regions
-                    .iter()
-                    .zip(&self.region_names)
-                    .filter(|&(_, &(name, _))| name == region)
-                    .map(|(&(area, _), _)| area);
-                let Some(piece) = widest_in_view(pieces, mapping, (width, height)) else {
+                let seen = self.seen_regions.iter().find(|&&(name, _)| name == region);
+                let Some(&(_, seen)) = seen else {
                     continue;
+                };
+                let piece = PictureBox {
+                    left: seen.left - rectangle.left,
+                    top: seen.top - rectangle.top,
+                    right: seen.left - rectangle.left + seen.width,
+                    bottom: seen.top - rectangle.top + seen.height,
                 };
                 let gap = i64::from(scale) * 3;
                 let left = ((piece.left + piece.right) / 2.0).round() as i64 - text_width / 2;
@@ -678,6 +725,31 @@ impl LayerState {
         }
         Ok(())
     }
+}
+
+/// The rectangle `amount` of the way, from 0 to 1, from `from` to `to`:
+/// its middle on the straight line between theirs, its sides changing by
+/// a constant ratio, so that it shrinks as fast at the end as at the start.
+fn flown_to(from: ScreenRect, to: ScreenRect, amount: f64) -> ScreenRect {
+    let side = |from: f64, to: f64| from.max(1.0) * (to.max(1.0) / from.max(1.0)).powf(amount);
+    let (width, height) = (side(from.width, to.width), side(from.height, to.height));
+    let middle = |start: f64, length: f64, to_start: f64, to_length: f64| {
+        let (from, to) = (start + length / 2.0, to_start + to_length / 2.0);
+        from + (to - from) * amount
+    };
+    ScreenRect {
+        left: middle(from.left, from.width, to.left, to.width) - width / 2.0,
+        top: middle(from.top, from.height, to.top, to.height) - height / 2.0,
+        width,
+        height,
+    }
+}
+
+/// How much of a flying layer shows `amount` of the way through its
+/// flight: all of it until the last quarter, in which it fades as it lands.
+fn landed(amount: f64) -> f32 {
+    let left = ((1.0 - amount) / 0.25).clamp(0.0, 1.0);
+    (left * left * (3.0 - 2.0 * left)) as f32
 }
 
 /// Of `pieces`, boxes in the picture, the one that shows widest on a
@@ -784,6 +856,26 @@ mod tests {
         // The band near the last holds 10 columns, the other 50: left.
         let left = [area(0.0, 0.0, 10.0, 2.0), area(0.0, 90.0, 50.0, 92.0)];
         assert_eq!(widest_band(&left, Some(1.0)), Some(area(0.0, 90.0, 50.0, 92.0)));
+    }
+
+    #[test]
+    fn a_flying_layer_moves_onto_its_region_and_fades_as_it_lands() {
+        let from = ScreenRect { left: 0.0, top: 0.0, width: 400.0, height: 100.0 };
+        let to = ScreenRect { left: 1000.0, top: 500.0, width: 4.0, height: 100.0 };
+        assert_eq!(flown_to(from, to, 0.0), from);
+        let landed_on = flown_to(from, to, 1.0);
+        assert!(
+            (landed_on.left - to.left).abs() < 1e-9 && (landed_on.width - to.width).abs() < 1e-9
+        );
+        // Half way: the middle half way, the width shrunk by the root of
+        // the ratio.
+        let half = flown_to(from, to, 0.5);
+        assert!((half.width - 40.0).abs() < 1e-9 && (half.height - 100.0).abs() < 1e-9);
+        assert!((half.left + half.width / 2.0 - 601.0).abs() < 1e-9);
+        assert_eq!(landed(0.0), 1.0);
+        assert_eq!(landed(0.75), 1.0);
+        assert!(landed(0.875) > 0.0 && landed(0.875) < 1.0);
+        assert_eq!(landed(1.0), 0.0);
     }
 
     #[test]

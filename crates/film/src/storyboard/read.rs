@@ -9,9 +9,9 @@ use lambda_syntax::entries::{Entry, entries};
 use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
     Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, CopyTint,
-    Corner, Engine, Fade, Film, Fit, Layer, LayerIndex, MarkRule, MarkSpec, Motion, PageCells,
-    Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Shot, ShotIndex,
-    SourceSpec, StepStyle, StepsSpec, Storyboard, Tone,
+    Corner, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule, MarkSpec, Motion,
+    PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Shot,
+    ShotIndex, SourceSpec, StepStyle, StepsSpec, Storyboard, Tone,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -248,6 +248,7 @@ struct LayerParts {
     place: Place,
     appearance: Appearance,
     captions: Vec<Caption>,
+    fly: Option<(Flight, Span)>,
 }
 
 fn read_layer(
@@ -310,6 +311,7 @@ fn read_layer(
         place: Place::Full,
         appearance: Appearance { enter: Seconds::ZERO, leave: None, fade: Seconds::ZERO },
         captions: Vec::new(),
+        fly: None,
     };
     for (line, end) in directives(entry)? {
         let directive = &line[0];
@@ -604,6 +606,52 @@ fn read_layer(
                 let word = arguments.word("a time")?;
                 parts.appearance.leave = Some(within(word, seconds(word)?)?);
             }
+            "fly" => {
+                if parts.fly.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("fly"), directive.span));
+                }
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                }
+                let word = arguments.word("a time")?;
+                let at = within(word, seconds(word)?)?;
+                if !arguments.keyword("over") {
+                    return Err(error(StoryboardErrorKind::Missing("over"), end));
+                }
+                let over = seconds(arguments.word("a time")?)?;
+                if !arguments.keyword("to") {
+                    return Err(error(StoryboardErrorKind::Missing("to"), end));
+                }
+                let word = arguments.word("the layer that shows the region, as shot/name")?;
+                let other = bare(word, "a layer, as shot/name")?;
+                // An earlier layer of the same shot, drawn first in a frame.
+                let to = storyboard
+                    .layers
+                    .iter()
+                    .position(|layer| layer.name == other && layer.shot == ShotIndex(shot))
+                    .ok_or_else(|| {
+                        error(
+                            StoryboardErrorKind::Undefined {
+                                what: "layer earlier in the shot",
+                                name: other.to_owned(),
+                            },
+                            word.span,
+                        )
+                    })?;
+                let word = arguments.word("a region of a run")?;
+                let region = named::<RunRegion>(word)?;
+                if !storyboard.layers[to].regions.iter().any(|&(coloured, _)| coloured == region) {
+                    return Err(error(
+                        StoryboardErrorKind::Unexpected(format!(
+                            "fly: {other} does not colour the region {region}"
+                        )),
+                        word.span,
+                    ));
+                }
+                let easing = arguments.optional_name::<Easing>().unwrap_or(Easing::EaseInOut);
+                let flight = Flight { at, over, to: LayerIndex(to), region, easing };
+                parts.fly = Some((flight, directive.span));
+            }
             "caption" => {
                 let word = arguments.word("the times of the caption, such as 0.5s..3s")?;
                 let (from, to) = time_range(word)?;
@@ -697,6 +745,7 @@ fn read_layer(
         place: parts.place,
         appearance: parts.appearance,
         captions: parts.captions,
+        fly: parts.fly.map(|(flight, _)| flight),
         span: entry.head().span(),
     })
 }
