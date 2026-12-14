@@ -344,3 +344,6 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `display_text_append (an empty page of one cell, n bytes)` | ones(k) | 2 to 9 | 146k + 72 | 304k + 462 | 15k + 36 | 0 |
 | `display_text_append (a page of one cell after n bytes, one more)` | ones(k) | 1 to 8 | 251 | 835 | 54 | 0 |
 | `display_text_glyphs (n bytes)` | ones(k) | 1 to 8 | 51k + 11 | 108k + 61 | 3k + 7 | 0 |
+| `display_life_show (a dead board, side n)` | ones(k) | 1 to 12 | 18k² + 28k + 32 | - | 2k² + 2k + 4 | 0 |
+| `display_life_run 1 (a dead board, side 2k)` | ones(k) | 1 to 8 | 238k² + 288k + 97 | - | 10k² + 26k + 22 | 0 |
+| `display_life_run k (a dead board, side 8)` | ones(k) | 1 to 8 | 3625k + 1432 | 7350k + 4411 | 126k + 160 | 0 |

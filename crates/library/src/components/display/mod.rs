@@ -5,7 +5,9 @@
 //! have. [`grid`] lays them out in rows, as a term whose diagram shows
 //! them in a ribbon of rows, reads them back from its picture, and writes
 //! a pixel at a time. [`text`] writes characters into a display in a
-//! font's glyphs, a piece of text at a time, as a model writes it.
+//! font's glyphs, a piece of text at a time, as a model writes it, and
+//! [`life`] shows the Game of Life on a display, the writes made by terms
+//! as the generations run.
 //!
 //! | group              | component             | type                                                          |
 //! |--------------------|-----------------------|---------------------------------------------------------------|
@@ -16,8 +18,11 @@
 //! |                    | `display_text_show`   | `Terminal → List Byte → Display`                              |
 //! |                    | `display_text_put`    | `Terminal → Display → CellColumn → CellRow → List Byte → Display` |
 //! |                    | `display_text_glyphs` | `Font → List Byte → List Glyph`                               |
+//! | [`life`]           | `display_life_show`   | `Screen → Grid → Display`                                     |
+//! |                    | `display_life_run`    | `Church → Screen → Grid → Display`                            |
 
 pub mod grid;
+pub mod life;
 pub mod pixel;
 pub mod text;
 
@@ -28,5 +33,7 @@ crate::component_family! {
         grid: grid::DisplayGrid,
         /// Text written into a display, in a font's glyphs.
         text: text::DisplayText,
+        /// The Game of Life shown on a display.
+        life: life::DisplayLife,
     }
 }

@@ -1,0 +1,48 @@
+-- The Game of Life shown on a display: a pixel a cell, the writes made by
+-- terms. A screen is how a board is shown, λs. s columns rows alive dead
+-- blank: the lenses of the display's columns and rows, as lists, the
+-- pixels of a live and a dead cell, and the display with every cell dead.
+-- A board is the list of its rows, a row a string of bits, λe z o. z rest
+-- a dead cell and λe z o. o rest a live one, as life_step has them.
+
+-- A row of dead cells without end, and a board of such rows without end:
+-- what a board is compared with before anything is shown.
+_display_life_dead_row = (λs. s s) (λs e z o. z (s s))
+_display_life_dead = (λs. s s) (λs n c. c _display_life_dead_row (s s))
+
+-- The display with the cells of a row written where the new row differs
+-- from the old: walked with the lenses of the columns, which end first.
+_display_life_cells = λrow alive dead. (λs. s s) (λs columns display old new.
+  columns display (λcolumn rest.
+    old display
+      (λold_rest. new display
+        (λnew_rest. s s rest display old_rest new_rest)
+        (λnew_rest. s s rest (display_write display column row alive) old_rest new_rest))
+      (λold_rest. new display
+        (λnew_rest. s s rest (display_write display column row dead) old_rest new_rest)
+        (λnew_rest. s s rest display old_rest new_rest))))
+
+-- The same for every row, walked with the lenses of the rows.
+_display_life_rows = λcolumns alive dead. (λs. s s) (λs rows display old new.
+  rows display (λrow rest.
+    old display (λold_row old_rest.
+      new display (λnew_row new_rest.
+        s s rest (_display_life_cells row alive dead columns display old_row new_row)
+          old_rest new_rest))))
+
+-- The display with the cells written that differ between two boards.
+_display_life_changes = λscreen display old new.
+  screen (λcolumns rows alive dead blank. _display_life_rows columns alive dead rows display old new)
+
+-- A board on the screen's blank display: its live cells written.
+display_life_show = λscreen board.
+  screen (λcolumns rows alive dead blank.
+    _display_life_changes screen blank _display_life_dead board)
+
+-- k generations by life_step, the display written after each with the
+-- cells that changed: a pair of the board and the display that shows it.
+display_life_run = λk screen board.
+  k (λstate. state (λold display. (λnew. λp. p new (_display_life_changes screen display old new))
+      (life_step old)))
+    (λp. p board (display_life_show screen board))
+    (λboard display. display)

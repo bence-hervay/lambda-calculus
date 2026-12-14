@@ -55,6 +55,7 @@
 //! | [`automaton`] | [`life`](automaton::life)         | [`Life`]           | Conway's Game of Life on a square board, one generation and many |
 //! | [`display`]   | [`grid`](display::grid)           | [`DisplayGrid`]    | pictures that are terms, written a pixel at a time |
 //! |               | [`text`](display::text)           | [`DisplayText`]    | text written into a display in a font's glyphs |
+//! |               | [`life`](display::life)           | [`DisplayLife`]    | the Game of Life shown on a display |
 //!
 //! [`Components::load`] loads every group but the generated one into a
 //! library, each after the groups whose definitions it mentions, and
@@ -159,6 +160,7 @@ pub use self::data::tuple::{FieldMap, FieldSetter, NoSuchField, Tuples};
 pub use self::data::vector::Vectors;
 pub use self::display::DisplayFamily;
 pub use self::display::grid::DisplayGrid;
+pub use self::display::life::DisplayLife;
 pub use self::display::text::DisplayText;
 pub use self::family::ComponentFamily;
 pub use self::float::FloatFamily;
