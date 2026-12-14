@@ -22,7 +22,11 @@ use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::evaluation::{HeldName, Policy};
 use lambda_library::{Encoding, Library};
 use lambda_reduce::MachineOptions;
-use lambda_term::{TermStore, term_digest};
+use lambda_term::{NodeLimit, TermStore, term_digest};
+
+/// The most nodes the vocabulary's term takes: a whole tokenizer's
+/// vocabulary of fifty thousand tokens takes a few million.
+const VOCABULARY_LIMIT: NodeLimit = NodeLimit::nodes(50_000_000);
 
 /// What a shown run is asked for besides the model and its loop.
 pub struct ShowRequest<'a> {
@@ -52,7 +56,7 @@ pub fn shown(
     let layout = printable_layout(request.cells).map_err(|error| error.to_string())?;
     let name = HeldName::new("vocabulary");
     let vocabulary = pipeline
-        .hold_vocabulary(name, library.store_mut(), DEFAULT_NODE_LIMIT)
+        .hold_vocabulary(name, library.store_mut(), VOCABULARY_LIMIT)
         .map_err(|error| error.to_string())?;
     let show = hold_page_show(library, vocabulary, &layout, DEFAULT_NODE_LIMIT)
         .map_err(|error| error.to_string())?;
@@ -110,7 +114,7 @@ pub fn shown(
     let Some(directory) = request.frames else { return Ok(()) };
     let directory = std::path::Path::new(directory);
     let mut held = window::held_table(model, drawing);
-    held.page(&show, library, DEFAULT_NODE_LIMIT);
+    held.page(&show, library, VOCABULARY_LIMIT);
     let sources = Sources { journal: &journal, library, held: &held };
     let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
     let started = Instant::now();
