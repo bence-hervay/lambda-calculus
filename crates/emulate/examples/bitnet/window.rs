@@ -4,7 +4,7 @@
 //! `--format binary32`). The loop's bookkeeping, the window's place and
 //! next token, the choice and the draw are reduced as terms; the model's
 //! step is descended into, and each of its components is computed
-//! natively only on the evidence of the ledger of `--ledger FILE` (an
+//! natively only on the evidence of the ledgers of `--ledger FILE,...` (an
 //! agreeing comparison at a position after the first and none
 //! disagreeing, under the digest of its term as the library defines it
 //! now), and compared otherwise; the products and the classifier, too
@@ -16,14 +16,15 @@
 //! rolls; the run generates `--generate N` tokens (16 by default) after
 //! `--prompt TEXT` (or `--ids IDS`), stopping before `--end ID` (none by
 //! default). It prints every step as it ends, with the time and the
-//! memory; at the end what the journal holds, by stage, and with
+//! memory, and every component's stage and why when it is first met; at
+//! the end what the journal holds, by stage, and with
 //! `--check` it rebuilds every application the run reduced from the
 //! journal and reduces it alone. `--list FILE` writes the journal's
 //! entries, one a line; `--policy RULES` replaces the rules a component
 //! without evidence is staged by.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use lambda_emulate::bitnet::library::{HoldOptions, model_weights};
@@ -132,13 +133,12 @@ pub fn window(directory: &str, arguments: &[String]) -> Result<(), String> {
     if prompt.is_empty() {
         return Err("no prompt: --prompt or --ids".to_owned());
     }
-    let ledger = match &ledger {
-        Some(path) => {
-            let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
-            Ledger::read(&text).map_err(|error| format!("{path}: {error}"))?
-        }
-        None => Ledger::new(),
-    };
+    let mut evidence = Ledger::new();
+    for path in ledger.iter().flat_map(|paths| paths.split(',')) {
+        let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+        evidence.absorb(&Ledger::read(&text).map_err(|error| format!("{path}: {error}"))?);
+    }
+    let ledger = evidence;
     let rules = rules.parse().map_err(|error| format!("{error}"))?;
     let settings = Settings { prompt, options, temperature, seed, rules, ledger, check, list };
     with_model(directory, |model| match format {
@@ -222,19 +222,27 @@ where
         EvidencePolicy::new(&ledger, Requirement::DEFAULT, |identity: &ComponentIdentity| {
             rules.stage(identity)
         });
+    let mut seen = BTreeSet::new();
     let policy = |identity: &ComponentIdentity| {
-        if LOOP.contains(&identity.name) {
-            return match identity.name {
+        let (stage, why) = if LOOP.contains(&identity.name) {
+            let stage = match identity.name {
                 "generate_window_place"
                 | "generate_window_next"
                 | "model_bitnet_choose"
                 | "model_bitnet_draw" => Stage::Reduce,
                 _ => Stage::Descend,
             };
-        }
-        let stage = evidence.stage(identity);
+            (stage, "the loop's")
+        } else if evidence.has_evidence(identity) {
+            (Stage::Native, "on the ledger's evidence")
+        } else {
+            (evidence.stage(identity), "by the rules, without evidence")
+        };
         if stage == Stage::Native {
             natives.set(natives.get() + 1);
+        }
+        if seen.insert(identity.name) {
+            println!("{}: {stage:?}, {why}", identity.name);
         }
         stage
     };
