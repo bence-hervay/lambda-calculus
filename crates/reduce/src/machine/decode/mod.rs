@@ -42,4 +42,4 @@ mod shared;
 pub(crate) use self::reduct::Decoder;
 pub use self::reduct::Reduct;
 pub(crate) use self::shared::Sharing;
-pub use self::shared::{BindingKind, Bindings, Contractor, SharedForm};
+pub use self::shared::{BindingKind, Bindings, Contractor, DecodingMemory, SharedForm};

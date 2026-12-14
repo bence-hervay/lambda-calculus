@@ -250,8 +250,8 @@ fn a_shared_form_is_in_proportion_to_the_state_it_decodes() {
 /// A constant, a closed term in normal form, is written as the term it was
 /// compiled from, wherever the state holds it: as code yet to run, as a
 /// thunk's value, or as the body of an abstraction applied. However large
-/// it is, a form costs the same work and the same nodes, and holds the
-/// constant itself; a model's weights are such constants.
+/// it is, a form costs the same work, the same nodes and the same memory,
+/// and holds the constant itself; a model's weights are such constants.
 #[test]
 fn a_constant_costs_a_shared_form_the_same_whatever_its_size() {
     for options in machine_options() {
@@ -274,7 +274,7 @@ fn a_constant_costs_a_shared_form_the_same_whatever_its_size() {
                     "{}",
                     named::print(&store, form.term())
                 );
-                forms.push((form.nodes(), form.effort()));
+                forms.push((form.nodes(), form.effort(), machine.decoding_memory()));
                 machine.run(&mut store, Fuel::steps(1), ReadBackLimit::DEFAULT).unwrap();
             }
             assert_eq!(machine.metrics().beta_steps, 2);
@@ -301,6 +301,45 @@ fn occurs(store: &TermStore, term: TermId, part: TermId) -> bool {
         }
     }
     false
+}
+
+/// The memory the decoding keeps, in bytes, for every object of the
+/// largest state it has decoded: its heap, its stack and its program.
+const DECODING_BYTES_PER_OBJECT: u64 = 192;
+
+/// The memory the decoding keeps besides, in bytes: the least room its
+/// hash maps keep.
+const DECODING_BYTES_FIXED: u64 = 64 * 1024;
+
+/// What decoding shared forms keeps between decodings is in proportion to
+/// the largest state it has decoded, at every pause of a run whose state
+/// grows with every loop and of one whose normal form is a tree of some
+/// 10¹³ nodes.
+#[test]
+fn the_memory_a_decoding_keeps_is_in_proportion_to_the_largest_state_decoded() {
+    for source in [LOOP, DEEP] {
+        for options in machine_options() {
+            let mut store = TermStore::new();
+            let term = parse(&mut store, source);
+            let mut machine = Machine::new(&store, term, options).unwrap();
+            let mut largest = 0;
+            while !machine
+                .run(&mut store, Fuel::steps(500), ReadBackLimit::DEFAULT)
+                .unwrap()
+                .is_finished()
+                && machine.metrics().beta_steps < 8_000
+            {
+                machine.shared_form(&mut store, NodeLimit::UNLIMITED).unwrap();
+                largest = largest.max(state(&machine));
+                let bytes = machine.decoding_memory().bytes;
+                assert!(
+                    bytes <= DECODING_BYTES_PER_OBJECT * largest + DECODING_BYTES_FIXED,
+                    "{bytes} bytes kept for a largest state of {largest} objects under \
+                     {options:?}"
+                );
+            }
+        }
+    }
 }
 
 /// Written into a store of the caller's, the shared form is the one the

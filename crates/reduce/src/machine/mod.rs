@@ -102,7 +102,7 @@ use lambda_term::{Depth, Index, NodeLimit, StoreId, TermId, TermStore};
 use self::capacity::Capacity;
 use self::code::{Code, CodeId, Compiler, FreeVariableTable, GlobalId, Program};
 use self::collection::{Schedule, Tracing};
-pub use self::decode::{BindingKind, Bindings, Contractor, Reduct, SharedForm};
+pub use self::decode::{BindingKind, Bindings, Contractor, DecodingMemory, Reduct, SharedForm};
 use self::decode::{Decoder, Sharing};
 pub use self::error::MachineError;
 use self::frame::Frame;

@@ -23,6 +23,7 @@
 use lambda_term::{Depth, Level};
 
 use super::analysis::{Analysis, ElementId, Key};
+use super::memory::vector_bytes;
 use crate::machine::Machine;
 use crate::machine::frame::Frame;
 
@@ -77,6 +78,15 @@ pub(super) struct Layout {
 }
 
 impl Layout {
+    /// The bytes the tables of the pass take.
+    pub(super) fn bytes(&self) -> usize {
+        vector_bytes(&self.term_levels)
+            + vector_bytes(&self.bound)
+            + vector_bytes(&self.starts)
+            + vector_bytes(&self.locations)
+            + vector_bytes(&self.paths)
+    }
+
     /// The level of the binder of the machine's `level` in the term.
     pub(super) fn term_level(&self, level: Level) -> u32 {
         let level = level.get();

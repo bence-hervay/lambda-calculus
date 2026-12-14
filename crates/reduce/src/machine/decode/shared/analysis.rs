@@ -24,6 +24,9 @@ use crate::machine::frame::Frame;
 use crate::machine::heap::{Binding, Environment, HeapMark, Spine, ThunkId, ThunkState, Value};
 use crate::machine::{Control, Machine};
 
+use super::index::ElementIndex;
+use super::memory::{map_bytes, vector_bytes};
+
 /// An element of the graph, by its position.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) struct ElementId(u32);
@@ -47,7 +50,7 @@ impl CutId {
         Self(to_u32(position))
     }
 
-    const fn position(self) -> usize {
+    pub(super) const fn position(self) -> usize {
         self.0 as usize
     }
 }
@@ -183,7 +186,7 @@ impl Element {
 pub(super) struct Analysis {
     pub(super) elements: Vec<Element>,
     children: Vec<Child>,
-    ids: ScratchMap<Key, ElementId>,
+    ids: ElementIndex,
     /// The computations in progress, from the bottom of the stack up.
     pub(super) cuts: Vec<Cut>,
     /// The cut of each thunk in progress.
@@ -210,10 +213,24 @@ pub(super) struct Analysis {
 }
 
 impl Analysis {
+    /// The bytes the tables of the pass take.
+    pub(super) fn bytes(&self) -> usize {
+        vector_bytes(&self.elements)
+            + vector_bytes(&self.children)
+            + self.ids.bytes()
+            + vector_bytes(&self.cuts)
+            + map_bytes(&self.cut_of)
+            + map_bytes(&self.read_back)
+            + vector_bytes(&self.order)
+            + vector_bytes(&self.walk)
+            + vector_bytes(&self.spine_values)
+            + vector_bytes(&self.roots)
+    }
+
     fn start_over(&mut self, mark: HeapMark, top: Top<'_>) {
+        self.ids.start_over(self.elements.iter().map(|element| element.key));
         self.elements.clear();
         self.children.clear();
-        self.ids.start_over();
         self.cuts.clear();
         self.cut_of.start_over();
         self.read_back.start_over();
@@ -233,7 +250,7 @@ impl Analysis {
 
     /// The element for `key`, if the pass met it.
     pub(super) fn element(&self, key: Key) -> Option<ElementId> {
-        self.ids.get(&key).copied()
+        self.ids.get(key)
     }
 
     /// The cut of a thunk in progress.
@@ -262,7 +279,7 @@ impl Analysis {
     }
 
     fn intern(&mut self, key: Key) -> ElementId {
-        if let Some(&id) = self.ids.get(&key) {
+        if let Some(id) = self.ids.get(key) {
             return id;
         }
         let id = ElementId::from_position(self.elements.len());
@@ -908,7 +925,8 @@ fn count_uses(analysis: &mut Analysis, root: ElementId) {
                 // or the lowest one written is used once, and its binders
                 // are entered once.
                 let thunk = analysis.cuts[cut.position()].thunk;
-                let node = analysis.elements[analysis.ids[&Key::Thunk(thunk)].position()];
+                let thunk = analysis.element(Key::Thunk(thunk)).expect("the cut's thunk was met");
+                let node = analysis.elements[thunk.position()];
                 if node.uses >= 2 || (node.under && node.computation) {
                     (true, false)
                 } else {

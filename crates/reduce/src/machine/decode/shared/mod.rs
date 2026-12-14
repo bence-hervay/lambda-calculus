@@ -20,7 +20,9 @@ mod analysis;
 mod bindings;
 mod build;
 mod contraction;
+mod index;
 mod layout;
+mod memory;
 mod sink;
 
 use lambda_term::{Depth, Importer, NodeLimit, TermId, TermSet, TermStore};
@@ -30,6 +32,7 @@ pub use self::bindings::{BindingKind, Bindings};
 use self::build::{Builder, Plan};
 pub use self::contraction::Contractor;
 use self::layout::Layout;
+pub use self::memory::DecodingMemory;
 use self::sink::{Build, Count, CountCopies, Export, Sink};
 use crate::machine::Machine;
 use crate::machine::error::MachineError;
@@ -146,7 +149,28 @@ pub(crate) struct Sharing {
     exporting: Importer,
 }
 
+impl Sharing {
+    /// The bytes its tables take.
+    fn bytes(&self) -> usize {
+        self.analysis.bytes()
+            + self.layout.bytes()
+            + self.counted.bytes()
+            + self.built.bytes()
+            + memory::vector_bytes(&self.pending)
+    }
+}
+
 impl Machine {
+    /// What decoding the machine's shared forms keeps between decodings:
+    /// see [`DecodingMemory`].
+    #[must_use]
+    pub fn decoding_memory(&self) -> DecodingMemory {
+        DecodingMemory {
+            elements: self.sharing.analysis.elements.len() as u64,
+            bytes: self.sharing.bytes() as u64,
+        }
+    }
+
     /// The machine's state as a term that keeps its sharing: its
     /// [`SharedForm`].
     ///

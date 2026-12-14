@@ -11,6 +11,7 @@ use lambda_term::{Depth, Index, Level, Node, TermId, TermStore};
 
 use super::analysis::{Analysis, ElementId, Key};
 use super::layout::{Layout, Path};
+use super::memory::{map_bytes, vector_bytes};
 use super::sink::Sink;
 use crate::machine::code::{CodeId, GlobalId, Head, HeadKind, Instruction};
 use crate::machine::error::MachineError;
@@ -101,6 +102,17 @@ impl<T> Default for Builder<T> {
 }
 
 impl<T: Copy> Builder<T> {
+    /// The bytes the tables of the walk take.
+    pub(super) fn bytes(&self) -> usize {
+        vector_bytes(&self.tasks)
+            + vector_bytes(&self.terms)
+            + map_bytes(&self.code)
+            + map_bytes(&self.closures)
+            + map_bytes(&self.renamed)
+            + map_bytes(&self.definitions)
+            + vector_bytes(&self.spine_values)
+    }
+
     fn start_over(&mut self) {
         self.tasks.clear();
         self.terms.clear();
