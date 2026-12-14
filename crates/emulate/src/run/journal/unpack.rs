@@ -346,10 +346,10 @@ impl Unpacker {
         store: &mut TermStore,
     ) -> Result<TermId, UnpackError> {
         let stored = sources.journal.value(value);
-        if stored.replays() == 0 {
-            return Ok(stored.term(store));
+        if let Some(term) = stored.term(store) {
+            return Ok(term);
         }
-        let entry = stored.producer().expect("a replayed value is the result of an application");
+        let entry = stored.producer().expect("the journal notes who made a value it replays");
         let application = self.unpack(sources, entry, store)?;
         let reduction =
             self.normalizer.normalize(store, application, REPLAY_FUEL, ReadBackLimit::DEFAULT)?;
@@ -405,10 +405,9 @@ impl Unpacker {
         match reduction.outcome {
             Outcome::Finished(normal) => {
                 let recorded = journal.value(result);
-                let agrees = if recorded.replays() == 0 {
-                    normal == recorded.term(&mut store)
-                } else {
-                    term_digest(&store, normal) == recorded.digest()
+                let agrees = match recorded.term(&mut store) {
+                    Some(term) => normal == term,
+                    None => term_digest(&store, normal) == recorded.digest(),
                 };
                 if !agrees {
                     return Err(UnpackError::Differs { entry });

@@ -567,7 +567,8 @@ fn check_journal(
     let reduction = normalizer
         .normalize(&mut chain.store, chain.term, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED)
         .map_err(|error| error.to_string())?;
-    let result = Unpacker::chain_result(&journal, &mut chain.store);
+    let result =
+        unpacker.chain_result(sources, &mut chain.store).map_err(|error| error.to_string())?;
     if reduction.outcome.finished() != Some(result) {
         return Err("the run's term reduces to something else than its results".to_owned());
     }
@@ -716,7 +717,7 @@ fn write_chain(
         .normalize(&mut store, term, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED)
         .map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
-    let result = Unpacker::chain_result(journal, &mut store);
+    let result = unpacker.chain_result(sources, &mut store).map_err(|error| error.to_string())?;
     if reduction.outcome.finished() != Some(result) {
         return Err("the term read back reduces to something else than the run's results".into());
     }

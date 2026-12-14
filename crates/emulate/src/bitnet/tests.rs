@@ -816,7 +816,7 @@ fn the_steps_run_as_its_chain_reduces_to_what_the_layers_whole_term_gives() {
         let reduction = normalizer
             .normalize(&mut chain.store, chain.term, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED)
             .expect("reduces");
-        let results = Unpacker::chain_result(&journal, &mut chain.store);
+        let results = unpacker.chain_result(sources, &mut chain.store).expect("made");
         assert_eq!(reduction.outcome.finished(), Some(results));
 
         // The first layer's stream: the second residual of the run, its
@@ -833,7 +833,7 @@ fn the_steps_run_as_its_chain_reduces_to_what_the_layers_whole_term_gives() {
         assert!(chain.applications.contains(&residual), "the residual is bound in the chain");
         let mut store = TermStore::new();
         let value = journal.entry(residual).result.expect("a result");
-        let term = journal.value(value).term(&mut store);
+        let term = journal.value(value).term(&mut store).expect("a kept residual");
         let after = List::<Number<24, 8>>::decode(&store, term).expect("a stream");
 
         let row = native::<Lookup>((&weights.classifier().embedding, &(token.index() as u64)));

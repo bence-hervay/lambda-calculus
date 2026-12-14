@@ -470,23 +470,29 @@ impl Unpacker {
 
     /// The normal form of the run's term in `store`: the tuple
     /// `λf. f r₀ r₁ …` of the results of every application the run
-    /// reduced.
+    /// reduced, each as [`value_term`](Self::value_term) makes it, so that
+    /// a result the journal replays is made again by reducing the
+    /// application that gave it.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if one of them is replayed: only reducing it again makes it
-    /// ([`value_term`](Self::value_term)).
-    pub fn chain_result(journal: &Journal, store: &mut TermStore) -> TermId {
+    /// Fails where [`value_term`](Self::value_term) does, with an error
+    /// that names the entry whose result could not be made again.
+    pub fn chain_result(
+        &mut self,
+        sources: Sources<'_, '_>,
+        store: &mut TermStore,
+    ) -> Result<TermId, UnpackError> {
+        let journal = sources.journal;
+        let mut results = Vec::new();
+        for index in 0..journal.len() {
+            let entry = journal.entry(EntryIndex::new(index));
+            if let Some(result) = entry.cost_in_run.and(entry.result) {
+                results.push(self.value_term(sources, result, store)?);
+            }
+        }
         let function = store.var(Index::new(0));
-        let arguments: Vec<TermId> = (0..journal.len())
-            .map(EntryIndex::new)
-            .filter_map(|entry| {
-                let entry = journal.entry(entry);
-                entry.cost_in_run.and(entry.result)
-            })
-            .map(|result| journal.value(result).term(store))
-            .collect();
-        let tuple = store.app_many(function, arguments);
-        store.abs(tuple)
+        let tuple = store.app_many(function, results);
+        Ok(store.abs(tuple))
     }
 }

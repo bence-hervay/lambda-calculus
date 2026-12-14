@@ -460,7 +460,7 @@ fn written_and_reduced(collection: lambda_reduce::CollectionPolicy) -> (u64, u64
     let reduction = normalizer
         .normalize(&mut store, term, lambda_reduce::Fuel::UNLIMITED, unlimited)
         .expect("reduces");
-    let results = journal::Unpacker::chain_result(&journal, &mut store);
+    let results = unpacker.chain_result(sources, &mut store).expect("made");
     assert_eq!(reduction.outcome.finished(), Some(results));
     (reduction.metrics.beta_steps, chain.bindings as u64 + in_run)
 }

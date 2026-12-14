@@ -150,9 +150,9 @@ impl StoredValue {
     pub fn digest(&self) -> TermDigest {
         match &self.form {
             Form::Term { digest, .. } | Form::Replayed { digest, .. } => *digest,
-            Form::Signed(_) => {
+            Form::Signed(packed) => {
                 let mut store = TermStore::new();
-                let term = self.term(&mut store);
+                let term = signed_term(packed, &mut store);
                 Digester::new().digest(&store, term)
             }
         }
@@ -169,9 +169,9 @@ impl StoredValue {
         match &self.form {
             Form::Term { bits, .. } => bits.len() as u64 / 2,
             Form::Replayed { length, .. } => length / 2,
-            Form::Signed(_) => {
+            Form::Signed(packed) => {
                 let mut store = TermStore::new();
-                self.term(&mut store);
+                signed_term(packed, &mut store);
                 store.len() as u64
             }
         }
@@ -184,23 +184,23 @@ impl StoredValue {
         self.producer
     }
 
-    /// The term, decoded into `store`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the value is replayed, which only reducing its producer
-    /// makes ([`Unpacker::value_term`](super::Unpacker::value_term)).
-    pub fn term(&self, store: &mut TermStore) -> TermId {
+    /// The term of a value the journal keeps, decoded into `store`; none
+    /// of a replayed value, which only reducing its producer again makes
+    /// ([`Unpacker::value_term`](super::Unpacker::value_term) makes either).
+    pub fn term(&self, store: &mut TermStore) -> Option<TermId> {
         match &self.form {
-            Form::Term { bits, .. } => {
-                blc::decode(bits, store).expect("the encoding of a closed term the journal made")
-            }
-            Form::Signed(packed) => <List<Signed>>::encode(&packed.numbers(), store).term(),
-            Form::Replayed { .. } => {
-                panic!("a replayed value is made by reducing the application that gave it")
-            }
+            Form::Term { bits, .. } => Some(
+                blc::decode(bits, store).expect("the encoding of a closed term the journal made"),
+            ),
+            Form::Signed(packed) => Some(signed_term(packed, store)),
+            Form::Replayed { .. } => None,
         }
     }
+}
+
+/// The canonical term of the packed list `packed`, made in `store`.
+fn signed_term(packed: &PackedSigned, store: &mut TermStore) -> TermId {
+    <List<Signed>>::encode(&packed.numbers(), store).term()
 }
 
 /// The values of a journal, each kept once: a term found by its digest, a

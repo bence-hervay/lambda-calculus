@@ -5,7 +5,8 @@
 //! their recorded results. A run that shows its text records every
 //! token's decoding and append, which are rebuilt and reduced in turn; a
 //! page of a display it shows the text on is replayed, so that what the
-//! journal holds a token does not grow with the page.
+//! journal holds a token does not grow with the page, and the run as one
+//! term reduces to its results with its replayed pages made again.
 
 use std::convert::Infallible;
 use std::num::NonZeroU32;
@@ -23,8 +24,8 @@ use lambda_library::components::display::pixel::{self, PixelSize};
 use lambda_library::components::display::text::{GlyphSet, Leading, Page, PageState, TextLayout};
 use lambda_library::components::model::llama::components::Sample;
 use lambda_library::components::model::llama::{
-    EmbeddingTable, LayerWeights, LlamaGeneration, LlamaModel, ModelWeights, Multiplier, Shape,
-    Sizes, Step, WeightMatrix, Widths,
+    EmbeddingTable, HeldModel, LayerWeights, LlamaGeneration, LlamaModel, ModelWeights, Multiplier,
+    Shape, Sizes, Step, WeightMatrix, Widths,
 };
 use lambda_library::components::text::token::{self, Entry, Rank, Shortcut, Start, Vocabulary};
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
@@ -35,10 +36,10 @@ use lambda_library::evaluation::{
 };
 use lambda_library::number::Natural;
 use lambda_library::typed::{Byte, List};
-use lambda_library::{Integer, StandardLibrary, TokenId};
-use lambda_reduce::{Fuel, MachineOptions};
+use lambda_library::{Integer, Library, StandardLibrary, TokenId};
+use lambda_reduce::{Fuel, MachineOptions, Normalizer, ReadBackLimit};
 use lambda_syntax::blc::{self, BitLimit};
-use lambda_term::{TermStore, term_digest};
+use lambda_term::{Node, NodeLimit, TermStore, term_digest};
 
 /// Two blocks of width eight, two heads with a key-value head each, a
 /// vocabulary of twelve tokens and a context of sixteen positions, its
@@ -186,7 +187,7 @@ fn a_run_in_a_window_journals_what_a_step_adds_and_rebuilds_a_step_after_a_roll(
     let log: u64 = journal.kept(list).1[..longest]
         .iter()
         .map(|&value| {
-            let term = journal.value(value).term(&mut store);
+            let term = journal.value(value).term(&mut store).expect("a kept entry");
             blc::encoded_length(&store, term)
         })
         .sum();
@@ -352,6 +353,106 @@ fn letters() -> Vocabulary {
     Vocabulary::new(entries, Start::KnownBytes, Shortcut::Never).expect("a vocabulary")
 }
 
+/// A model and the letters it shows on a page of a display, held by
+/// name, and the library their terms come from.
+struct PageSetup {
+    library: Library,
+    model: HeldModel,
+    show: HeldShow<PageSink>,
+    layout: Rc<TextLayout>,
+}
+
+/// What a run of [`PageSetup`] put out and showed, and its journal with
+/// how many bits of values it held after every append.
+struct PageRun {
+    tokens: Vec<TokenId>,
+    page: PageState,
+    journal: Journal,
+    bits: Vec<u64>,
+}
+
+impl PageSetup {
+    /// The model of [`model`] showing the [`letters`] on a page of
+    /// `cells`, two pixels a dot.
+    fn new(cells: Cells) -> Self {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let store = library.store_mut();
+        let model = LlamaModel::hold(HeldName::new("model"), Rc::new(model()), store);
+        let vocabulary =
+            token::hold(HeldName::new("letters"), Rc::new(letters()), store, DEFAULT_NODE_LIMIT)
+                .expect("a small vocabulary");
+        let glyphs = Rc::new(GlyphSet::unscii_8().in_range('a'..='z'));
+        let binary = pixel::Binary::new(PixelSize::new(2).expect("a size"));
+        let layout = Rc::new(TextLayout::new(glyphs, cells, Leading(1), binary).expect("cells"));
+        let terminal = layout.term(store, DEFAULT_NODE_LIMIT).expect("a small font").term();
+        let held = HeldTerm::new(
+            Held::new(HeldName::new("terminal"), Rc::clone(&layout)),
+            terminal,
+            store,
+        );
+        let show = HeldShow::<PageSink>::new(HeldName::new("page"), vocabulary, held, &mut library);
+        Self { library, model, show, layout }
+    }
+
+    /// `count` tokens after the prompt `b f`, in a window of six positions
+    /// that keeps two, shown on the page that shows the prompt; a page
+    /// journalled as `replay` says, and an append computed as `append`
+    /// says.
+    fn run(&mut self, count: u64, replay: ReplayDepth, append: Stage) -> PageRun {
+        let (count, end) = (Natural::from(count), None);
+        let size = (Natural::from(6_u64), Natural::from(2_u64));
+        let prompt: Vec<TokenId> = [1, 5].map(TokenId::new).into();
+        let first = self.page(&[]);
+        let policy = |component: &ComponentIdentity| match component.name {
+            "model_llama_shown" => Stage::Descend,
+            "generate_window_place" | "generate_window_next" => Stage::Reduce,
+            "display_text_append" => append,
+            _ => Stage::Native,
+        };
+        let journal = Journal::with_replay(BitLimit::DEFAULT, replay);
+        let observer = Appended { journal, bits: Vec::new() };
+        let mut staged =
+            Staged::with_observer(&mut self.library, policy, observer, Fuel::UNLIMITED);
+        let arguments = (&self.model, &self.show, &first, &count, &end, &size, &prompt);
+        let (tokens, page) = staged
+            .apply::<GenerateWindowShown<LlamaGeneration, PageSink>>(arguments)
+            .expect("shown");
+        let Appended { journal, bits } = staged.into_observer();
+        PageRun { tokens, page, journal, bits }
+    }
+
+    /// The page that shows the prompt and then `tokens`.
+    fn page(&self, tokens: &[TokenId]) -> PageState {
+        let continued = tokens.iter().map(|token| b'a' + token.get() as u8);
+        let text: Vec<u8> = b"bf".iter().copied().chain(continued).collect();
+        PageState::empty(&self.layout).appended(&self.layout, &text).expect("its terminal")
+    }
+
+    /// The terms of what a journal of a run holds by name.
+    fn held(&self) -> HeldTable<'_> {
+        let mut held = HeldTable::new();
+        held.built(&self.model, |weights: &Rc<ModelWeights>, store: &mut TermStore| {
+            Ok::<_, Infallible>(LlamaModel::term(weights, store).term())
+        });
+        held.vocabulary(self.show.vocabulary(), DEFAULT_NODE_LIMIT);
+        held.built(self.show.held(), |layout: &Rc<TextLayout>, store: &mut TermStore| {
+            layout.term(store, DEFAULT_NODE_LIMIT).map(|terminal| terminal.term().term())
+        });
+        held.built(self.show.show(), |(): &(), store: &mut TermStore| {
+            Ok::<_, Infallible>(self.show.term_in(&self.library, store))
+        });
+        held
+    }
+}
+
+/// The appends of a run that shows a page, in order.
+fn appends(journal: &Journal) -> Vec<EntryIndex> {
+    (0..journal.len())
+        .map(EntryIndex::new)
+        .filter(|&entry| journal.component(journal.entry(entry).component).name == PageAppend::NAME)
+        .collect()
+}
+
 #[test]
 fn a_page_is_replayed_so_that_a_token_adds_as_much_to_the_journal_whatever_the_page() {
     // Twenty-four letters shown on pages of 4 × 2 and of 16 × 6 cells,
@@ -361,68 +462,16 @@ fn a_page_is_replayed_so_that_a_token_adds_as_much_to_the_journal_whatever_the_p
     let depth = 4;
     let replay = ReplayDepth::new(NonZeroU32::new(depth).expect("not zero"));
     let shown = |columns: u32, rows: u32| {
-        let StandardLibrary { mut library, .. } = StandardLibrary::new();
-        let store = library.store_mut();
-        let model = LlamaModel::hold(HeldName::new("model"), Rc::new(model()), store);
-        let vocabulary =
-            token::hold(HeldName::new("letters"), Rc::new(letters()), store, DEFAULT_NODE_LIMIT)
-                .expect("a small vocabulary");
-        let glyphs = Rc::new(GlyphSet::unscii_8().in_range('a'..='z'));
-        let binary = pixel::Binary::new(PixelSize::new(2).expect("a size"));
-        let cells = Cells { columns, rows };
-        let layout = Rc::new(TextLayout::new(glyphs, cells, Leading(1), binary).expect("cells"));
-        let terminal = layout.term(store, DEFAULT_NODE_LIMIT).expect("a small font").term();
-        let held = HeldTerm::new(
-            Held::new(HeldName::new("terminal"), Rc::clone(&layout)),
-            terminal,
-            store,
-        );
-        let show = HeldShow::<PageSink>::new(HeldName::new("page"), vocabulary, held, &mut library);
-        let (count, end) = (Natural::from(24_u64), None);
-        let size = (Natural::from(6_u64), Natural::from(2_u64));
-        let prompt: Vec<TokenId> = [1, 5].map(TokenId::new).into();
-        let first = PageState::empty(&layout).appended(&layout, b"bf").expect("its terminal");
-        let policy = |component: &ComponentIdentity| match component.name {
-            "model_llama_shown" => Stage::Descend,
-            "generate_window_place" | "generate_window_next" => Stage::Reduce,
-            _ => Stage::Native,
-        };
-        let journal = Journal::with_replay(BitLimit::DEFAULT, replay);
-        let observer = Appended { journal, bits: Vec::new() };
-        let mut staged = Staged::with_observer(&mut library, policy, observer, Fuel::UNLIMITED);
-        let arguments = (&model, &show, &first, &count, &end, &size, &prompt);
-        let (tokens, page) = staged
-            .apply::<GenerateWindowShown<LlamaGeneration, PageSink>>(arguments)
-            .expect("shown");
-        let Appended { mut journal, bits } = staged.into_observer();
+        let mut setup = PageSetup::new(Cells { columns, rows });
+        let PageRun { tokens, page, mut journal, bits } = setup.run(24, replay, Stage::Native);
         assert_eq!(tokens.len(), 24);
-        let text: Vec<u8> = b"bf"
-            .iter()
-            .copied()
-            .chain(tokens.iter().map(|token| b'a' + token.get() as u8))
-            .collect();
-        let whole = PageState::empty(&layout).appended(&layout, &text).expect("its terminal");
+        let whole = setup.page(&tokens);
         assert!(page == whole);
 
         // Every page is made again from the journal, by replaying no more
         // than four appends, and is the page the run made.
-        let appends: Vec<EntryIndex> = (0..journal.len())
-            .map(EntryIndex::new)
-            .filter(|&entry| {
-                journal.component(journal.entry(entry).component).name == PageAppend::NAME
-            })
-            .collect();
-        let mut held = HeldTable::new();
-        held.built(&model, |weights: &Rc<ModelWeights>, store: &mut TermStore| {
-            Ok::<_, Infallible>(LlamaModel::term(weights, store).term())
-        });
-        held.vocabulary(show.vocabulary(), DEFAULT_NODE_LIMIT);
-        held.built(show.held(), |layout: &Rc<TextLayout>, store: &mut TermStore| {
-            layout.term(store, DEFAULT_NODE_LIMIT).map(|terminal| terminal.term().term())
-        });
-        held.built(show.show(), |(): &(), store: &mut TermStore| {
-            Ok::<_, Infallible>(show.term_in(&library, store))
-        });
+        let appends = appends(&journal);
+        let held = setup.held();
         // The journal lists the appends as what the run shows, and the
         // page at any application is the last append's before it.
         assert_eq!(journal.shown(), appends);
@@ -440,12 +489,13 @@ fn a_page_is_replayed_so_that_a_token_adds_as_much_to_the_journal_whatever_the_p
             if replays == 0 && journal.value(result).producer() == Some(entry) {
                 kept.push(index);
             }
-            let checked = unpacker.check(&mut journal, &library, &held, entry, Fuel::UNLIMITED);
+            let checked =
+                unpacker.check(&mut journal, &setup.library, &held, entry, Fuel::UNLIMITED);
             assert!(matches!(checked, Ok(Checked::Agrees(_))), "append {index}: {checked:?}");
         }
         let last = journal.entry(*appends.last().expect("appends")).result.expect("finished");
         let mut store = TermStore::new();
-        let sources = Sources { journal: &journal, library: &library, held: &held };
+        let sources = Sources { journal: &journal, library: &setup.library, held: &held };
         let made = unpacker.value_term(sources, last, &mut store).expect("made again");
         let expected = <Page>::encode(&whole, &mut store).term();
         assert_eq!(term_digest(&store, made), term_digest(&store, expected));
@@ -463,4 +513,51 @@ fn a_page_is_replayed_so_that_a_token_adds_as_much_to_the_journal_whatever_the_p
             (true, _) => {}
         }
     }
+}
+
+#[test]
+fn a_run_whose_pages_are_replayed_is_one_term_that_reduces_to_its_results() {
+    // Six letters on a page of 4 × 2 cells, every append reduced in the
+    // run and its page replayed two deep, so that every third is kept.
+    let replay = ReplayDepth::new(NonZeroU32::new(2).expect("not zero"));
+    let mut setup = PageSetup::new(Cells { columns: 4, rows: 2 });
+    let PageRun { tokens, page, journal, .. } = setup.run(6, replay, Stage::Reduce);
+    assert!(page == setup.page(&tokens));
+    let appends = appends(&journal);
+    let replays: Vec<u32> = appends
+        .iter()
+        .map(|&entry| {
+            let entry = journal.entry(entry);
+            assert!(entry.cost_in_run.is_some(), "reduced in the run");
+            journal.value(entry.result.expect("finished")).replays()
+        })
+        .collect();
+    assert_eq!(replays, [1, 2, 0, 1, 2, 0]);
+
+    // The run as one term reduces to the tuple of what its applications
+    // reduced to, every replayed page made again by reducing the appends
+    // that gave it.
+    let held = setup.held();
+    let sources = Sources { journal: &journal, library: &setup.library, held: &held };
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    let mut chain = unpacker.chain(sources, NodeLimit::UNLIMITED).expect("built");
+    assert!(appends.iter().all(|append| chain.applications.contains(append)));
+    let mut normalizer = Normalizer::new(MachineOptions::DEFAULT);
+    let reduction = normalizer
+        .normalize(&mut chain.store, chain.term, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED)
+        .expect("reduces");
+    let results = unpacker.chain_result(sources, &mut chain.store).expect("made again");
+    assert_eq!(reduction.outcome.finished(), Some(results));
+    // The last append's part of it is the page the run shows.
+    let mut parts = Vec::new();
+    let Node::Abs(mut tuple) = chain.store.node(results) else { panic!("a tuple") };
+    while let Node::App(function, part) = chain.store.node(tuple) {
+        parts.push(part);
+        tuple = function;
+    }
+    parts.reverse();
+    let last = appends.last().expect("appends");
+    let place = chain.applications.iter().position(|entry| entry == last).expect("reduced");
+    let shown = <Page>::decode(&chain.store, parts[place]).expect("a page");
+    assert!(shown == page);
 }

@@ -476,7 +476,7 @@ fn a_reduction_paused_at_a_beta_step_goes_on_where_it_stopped() {
     let end = at(total, &mut store, NodeLimit::UNLIMITED).expect("reached");
     let result = journal.entry(dot).result.expect("finished");
     assert!(end.finished);
-    assert_eq!(end.term, journal.value(result).term(&mut store));
+    assert_eq!(Some(end.term), journal.value(result).term(&mut store));
     // An earlier beta-step starts again, and reaches the same term.
     let again = at(total / 2, &mut store, NodeLimit::UNLIMITED).expect("reached");
     assert_eq!(again.term, half.term);
@@ -520,13 +520,13 @@ fn an_entry_that_cannot_be_rebuilt_says_why() {
 
 /// Reduces `chain` whole, checks it reaches the tuple of the results of
 /// the applications the run reduced, and gives its beta-steps.
-fn reduce_chain(journal: &Journal, chain: &mut Chain) -> u64 {
+fn reduce_chain(unpacker: &mut Unpacker, sources: Sources<'_, '_>, chain: &mut Chain) -> u64 {
     let mut normalizer = lambda_reduce::Normalizer::new(lambda_reduce::MachineOptions::DEFAULT);
     let reduction = normalizer
         .normalize(&mut chain.store, chain.term, Fuel::UNLIMITED, ReadBackLimit::UNLIMITED)
         .expect("reduces");
     let lambda_reduce::Outcome::Finished(normal) = reduction.outcome else { panic!("finished") };
-    assert_eq!(normal, Unpacker::chain_result(journal, &mut chain.store));
+    assert_eq!(Ok(normal), unpacker.chain_result(sources, &mut chain.store));
     reduction.metrics.beta_steps
 }
 
@@ -559,15 +559,15 @@ fn the_run_as_one_term_is_the_program_its_session_ran() {
     assert!(chain.bindings < roots_alone, "{} bindings", chain.bindings);
     // Whole, it takes a beta-step to put each root in place, and then
     // what the run's reductions took.
-    assert_eq!(reduce_chain(&journal, &mut chain), chain.bindings as u64 + in_run);
+    assert_eq!(reduce_chain(&mut unpacker, sources, &mut chain), chain.bindings as u64 + in_run);
     // Part of the way, some applications have their normal forms, and
     // the rest still reduces to the results.
     let mut middle = unpacker.chain_at(sources, NodeLimit::UNLIMITED, in_run / 2).expect("built");
     assert!(0 < middle.finished && middle.finished < middle.applications.len());
-    assert!(reduce_chain(&journal, &mut middle) < chain.bindings as u64 + in_run);
+    assert!(reduce_chain(&mut unpacker, sources, &mut middle) < chain.bindings as u64 + in_run);
     let mut end = unpacker.chain_at(sources, NodeLimit::UNLIMITED, in_run).expect("built");
     assert_eq!(end.finished, end.applications.len());
-    assert_eq!(end.term, Unpacker::chain_result(&journal, &mut end.store));
+    assert_eq!(Ok(end.term), unpacker.chain_result(sources, &mut end.store));
     // Frame after frame in one store, the machine goes on where it
     // stopped, and reaches the terms the chain has at those steps.
     let mut store = TermStore::new();
@@ -598,7 +598,7 @@ fn a_run_computed_natively_binds_nothing_and_one_that_hides_its_passings_is_refu
     let sources = Sources { journal: &journal, library: &library, held: &held };
     let mut chain = unpacker.chain(sources, NodeLimit::UNLIMITED).expect("built");
     assert_eq!((chain.bindings, chain.applications.len()), (0, 0));
-    assert_eq!(reduce_chain(&journal, &mut chain), 0);
+    assert_eq!(reduce_chain(&mut unpacker, sources, &mut chain), 0);
     let mut journal = journal_of(&mut library, &weights, rows_compared, &[3]);
     let first = (0..journal.len()).find(|&index| journal.entries[index].passings.is_some());
     let first = first.expect("a row reduced");
@@ -670,7 +670,7 @@ fn a_prepared_value_is_journaled_by_its_definition_and_bound_once_a_step() {
     let mut chain = unpacker.chain(sources, NodeLimit::UNLIMITED).expect("built");
     assert_eq!(chain.bindings, 2 + 2 * 2 + 3 * 2);
     let in_run: u64 = costs.iter().sum();
-    assert_eq!(reduce_chain(&journal, &mut chain), chain.bindings as u64 + in_run);
+    assert_eq!(reduce_chain(&mut unpacker, sources, &mut chain), chain.bindings as u64 + in_run);
 }
 
 /// `accumulator_dot u v`, a row of a held matrix and a vector shared by
@@ -743,7 +743,10 @@ fn a_row_entered_for_each_application_is_bound_for_each_in_the_runs_term() {
             journal.entries().iter().map(|entry| entry.cost_in_run.expect("run").beta_steps).sum();
         let sources = Sources { journal: &journal, library: &library, held: &held };
         let mut chain = unpacker.chain(sources, NodeLimit::UNLIMITED).expect("built");
-        assert_eq!(reduce_chain(&journal, &mut chain), chain.bindings as u64 + in_run);
+        assert_eq!(
+            reduce_chain(&mut unpacker, sources, &mut chain),
+            chain.bindings as u64 + in_run
+        );
         bindings.push(chain.bindings);
     }
     // The component once, the vector once a step and each application;
@@ -773,7 +776,7 @@ fn a_list_of_signed_numbers_is_kept_packed_at_its_widest_and_made_its_canonical_
     // Ten bits and a sign each, and nothing encoded as a term.
     assert_eq!((journal.size().encodings, journal.size().value_bits), (0, 6 * 11));
     let mut store = TermStore::new();
-    let term = journal.value(place).term(&mut store);
+    let term = journal.value(place).term(&mut store).expect("kept");
     assert_eq!(term, <List<Signed>>::encode(&numbers, &mut store).term());
     let mut digester = Digester::new();
     assert_eq!(journal.value(place).digest(), digester.digest(&store, term));
