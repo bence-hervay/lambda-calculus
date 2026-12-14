@@ -308,18 +308,23 @@ fn root_foot(tree: &Tree, segments: &[Segment], root: Position) -> (Position, f6
     (Position(leftmost as u32), foot.min(bottom - 1.0).max(top))
 }
 
-/// The leftmost variable of the redex at `redex` of `tree`, and the top of
-/// the line its application draws in that variable's column: from the
-/// function's foot down past the link, the L's upright. None if the
-/// application draws none there.
-pub(super) fn redex_upright(tree: &Tree, redex: Position) -> Option<(Position, f64)> {
+/// The leftmost variable of the redex at `redex` of `tree`, whose node
+/// segments are `segments`, and the top of the upright of the L its link
+/// makes: the bottom of the link, from which the variable's line goes on
+/// down. None if the line ends at the link.
+pub(super) fn redex_upright(
+    tree: &Tree,
+    segments: &[Segment],
+    redex: Position,
+) -> Option<(Position, f64)> {
     let leftmost = leftmost_variable(tree, redex);
-    let top = tree.strokes()[tree.place(redex).strokes.clone()]
-        .iter()
-        .filter(|stroke| stroke.role == Role::FunctionStemExtension)
-        .map(|stroke| stroke.rectangle.top)
-        .reduce(f64::min)?;
-    Some((leftmost, top))
+    let (Segment::Across { row, .. }, Segment::Down { bottom, .. }) =
+        (segments[redex.index()], segments[leftmost.index()])
+    else {
+        return None;
+    };
+    let top = row + 0.5;
+    (bottom > top).then_some((leftmost, top))
 }
 
 /// The first variable at or below `root` of `tree`, in preorder: the one
@@ -396,7 +401,7 @@ pub fn pairs(
     let (root, _) = cut_at(from[leftmost.index()], link);
     // The redex's leftmost line above the upright of its L, and the
     // upright, from the function's foot down.
-    let upright = redex_upright(before, provenance.redex());
+    let upright = redex_upright(before, from, provenance.redex());
     let (hangs, upright) = match upright {
         Some((line, top)) => {
             let (above, below) = cut_at(from[line.index()], top);

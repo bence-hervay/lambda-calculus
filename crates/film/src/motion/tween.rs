@@ -380,7 +380,7 @@ impl Tween {
             return;
         };
         let mut cuts: Vec<(f64, f64)> = Vec::new();
-        if let Some((line, top)) = redex_upright(after, link)
+        if let Some((line, top)) = redex_upright(after, to, link)
             && let Segment::Down { column, .. } = to[line.index()]
         {
             cuts.push((column, top));

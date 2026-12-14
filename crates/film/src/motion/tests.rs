@@ -546,6 +546,18 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
             let mut uprights = 0;
             for pair in &pairs {
                 if upright(pair) {
+                    // It hangs from the link's bottom, and the line above
+                    // it ends there: no pixel between them is another's.
+                    let Segment::Across { row, .. } = from[provenance.redex().index()] else {
+                        panic!("{}", at(pair));
+                    };
+                    assert_eq!(pair.from.ends().0.1, row + 0.5, "{}", at(pair));
+                    let above = pairs.iter().filter(|other| {
+                        other.from.is_down()
+                            && other.from.ends().0.0 == pair.from.ends().0.0
+                            && other.from.ends().1.1 == row + 0.5
+                    });
+                    assert_eq!(above.count(), 1, "{}", at(pair));
                     uprights += 1;
                 } else if !piece_of(pair) {
                     assert_eq!(pair.from, from[pair.before.index()], "{}", at(pair));
