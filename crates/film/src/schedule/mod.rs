@@ -56,6 +56,8 @@ impl std::error::Error for ScheduleError {}
 #[derive(Clone, Debug)]
 pub struct Schedule {
     moments: Vec<Moment>,
+    /// For each frame, the most beta-steps counted at it or before.
+    reached: Vec<u64>,
 }
 
 /// A place a reduction is at, at a time: what a beat of a storyboard
@@ -206,7 +208,7 @@ impl Schedule {
                 )
             }
         };
-        Ok(Self { moments })
+        Ok(Self::of(moments))
     }
 
     /// The schedule that goes through `keys`, in order of their times,
@@ -241,7 +243,26 @@ impl Schedule {
                 }
             })
             .collect();
-        Self { moments: pacing.paced(&positions) }
+        Self::of(pacing.paced(&positions))
+    }
+
+    fn of(moments: Vec<Moment>) -> Self {
+        let reached = moments
+            .iter()
+            .scan(0, |most, moment| {
+                *most = moment.counted().max(*most);
+                Some(*most)
+            })
+            .collect();
+        Self { moments, reached }
+    }
+
+    /// The most beta-steps counted at frame `frame` or before it: a
+    /// reduction shown again from its start has still been as far.
+    #[must_use]
+    pub fn reached(&self, frame: u32) -> u64 {
+        let last = self.reached.len() - 1;
+        self.reached[(frame as usize).min(last)]
     }
 
     /// The moment of frame `frame` of the shot; past its end, the last.
@@ -353,6 +374,18 @@ mod tests {
         // Ten beta-steps a frame between the first two keys.
         assert!((schedule.at(40).step_length.get() * 60.0 - 0.1).abs() < 1e-9);
         assert_eq!(schedule.at(90).step_length, Seconds::ZERO);
+    }
+
+    #[test]
+    fn a_reduction_shown_again_has_still_reached_as_far_as_it_went() {
+        let key =
+            |at: f64, position: u64| Key { at: seconds(at), position, easing: Easing::Linear };
+        let keys = [key(0.0, 0), key(0.5, 300), key(0.6, 0), key(1.5, 300)];
+        let schedule = Schedule::keyed(&keys, NO_FADE, seconds(2.0), FrameRate::SIXTY, Some(300));
+        assert_eq!((schedule.at(15).state, schedule.reached(15)), (150, 150));
+        assert_eq!((schedule.at(36).state, schedule.reached(36)), (0, 300));
+        assert_eq!((schedule.at(60).state, schedule.reached(60)), (133, 300));
+        assert_eq!(schedule.reached(1000), 300);
     }
 
     #[test]

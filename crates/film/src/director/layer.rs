@@ -351,7 +351,8 @@ impl LayerState {
             self.schedule = Some(schedule);
         }
         let frame = film.rate.frames_in(local.since(layer.appearance.enter));
-        let moment = self.schedule.as_ref().expect("made above").at(frame);
+        let schedule = self.schedule.as_ref().expect("made above");
+        let (moment, reached) = (schedule.at(frame), schedule.reached(frame));
         // A reduction that keeps one state at a time cuts from one to the
         // next where a mix would be half way.
         let keeps_states = slot.reduction.keeps_states();
@@ -870,7 +871,7 @@ impl LayerState {
                     ..rectangle
                 },
                 opacity,
-                steps: self.steps.map(|total| (counted.min(total), total)),
+                steps: self.steps.map(|total| (counted.max(reached).min(total), total)),
                 tint: coded,
             };
             write_texts(card, local, writing);
