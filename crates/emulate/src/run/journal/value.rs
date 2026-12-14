@@ -2,7 +2,8 @@
 //! canonical term, written in binary lambda calculus, each kept once; a
 //! list of signed numbers, such as a step's logits, kept packed instead, at
 //! the width its widest number takes, and made its canonical term when it
-//! is read.
+//! is read; and a result that is replayed, known by its digest alone and
+//! made again by reducing the application that gave it.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -99,6 +100,17 @@ enum Form {
     },
     /// A list of signed numbers, packed; its term is made when it is read.
     Signed(PackedSigned),
+    /// A result made again when it is read, by reducing the application
+    /// that gave it: its term's digest, and how long the term is.
+    Replayed {
+        /// The digest.
+        digest: TermDigest,
+        /// The bits of the term in binary lambda calculus, not kept.
+        length: u64,
+        /// How many applications making it again reduces, its own among
+        /// them.
+        depth: u32,
+    },
 }
 
 /// A value as its canonical term, from which it is made in any store:
@@ -117,6 +129,19 @@ impl StoredValue {
         match &self.form {
             Form::Term { bits, .. } => bits.len() as u64,
             Form::Signed(packed) => packed.bits(),
+            Form::Replayed { .. } => 0,
+        }
+    }
+
+    /// How many applications making the value again reduces: none for a
+    /// value the journal keeps, and for a replayed one its producer and
+    /// those that made the replayed values it was applied to, no more
+    /// than the journal's [`ReplayDepth`](super::ReplayDepth).
+    #[must_use]
+    pub const fn replays(&self) -> u32 {
+        match &self.form {
+            Form::Term { .. } | Form::Signed(_) => 0,
+            Form::Replayed { depth, .. } => *depth,
         }
     }
 
@@ -124,7 +149,7 @@ impl StoredValue {
     #[must_use]
     pub fn digest(&self) -> TermDigest {
         match &self.form {
-            Form::Term { digest, .. } => *digest,
+            Form::Term { digest, .. } | Form::Replayed { digest, .. } => *digest,
             Form::Signed(_) => {
                 let mut store = TermStore::new();
                 let term = self.term(&mut store);
@@ -137,11 +162,13 @@ impl StoredValue {
     /// binary lambda calculus, half its bits, as every node takes two bits
     /// or more: exact for a term in which nothing is shared and every
     /// variable is the innermost. Of a packed list, the nodes its term
-    /// takes in a store of its own, which it is made in to count them.
+    /// takes in a store of its own, which it is made in to count them. Of
+    /// a replayed value, half the bits its term would take.
     #[must_use]
     pub fn nodes(&self) -> u64 {
         match &self.form {
             Form::Term { bits, .. } => bits.len() as u64 / 2,
+            Form::Replayed { length, .. } => length / 2,
             Form::Signed(_) => {
                 let mut store = TermStore::new();
                 self.term(&mut store);
@@ -161,14 +188,17 @@ impl StoredValue {
     ///
     /// # Panics
     ///
-    /// Never for a value of a journal: its bits are the encoding of a
-    /// closed term.
+    /// Panics if the value is replayed, which only reducing its producer
+    /// makes ([`Unpacker::value_term`](super::Unpacker::value_term)).
     pub fn term(&self, store: &mut TermStore) -> TermId {
         match &self.form {
             Form::Term { bits, .. } => {
                 blc::decode(bits, store).expect("the encoding of a closed term the journal made")
             }
             Form::Signed(packed) => <List<Signed>>::encode(&packed.numbers(), store).term(),
+            Form::Replayed { .. } => {
+                panic!("a replayed value is made by reducing the application that gave it")
+            }
         }
     }
 }
@@ -201,6 +231,26 @@ impl Values {
         let value = self.push(Form::Term { digest, bits });
         self.by_digest.insert(digest, value);
         Ok(value)
+    }
+
+    /// The place of the value `term` of `store`, known by its digest and
+    /// not kept if it is new: a result that `depth` applications make
+    /// again.
+    pub(crate) fn intern_replayed(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        digester: &mut Digester,
+        depth: u32,
+    ) -> ValueId {
+        let digest = digester.digest(store, term);
+        if let Some(&value) = self.by_digest.get(&digest) {
+            return value;
+        }
+        let length = blc::encoded_length(store, term);
+        let value = self.push(Form::Replayed { digest, length, depth });
+        self.by_digest.insert(digest, value);
+        value
     }
 
     /// The place of the packed list `packed`, kept if it is new.

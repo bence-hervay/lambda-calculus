@@ -33,6 +33,17 @@
 //! Its result is a value too, and the costs of its reduction: what it
 //! cost the run, if the run reduced it, and what it costs alone, once it
 //! has been rebuilt from the journal and reduced on a machine of its own.
+//! The result of a component [`Journaling::Replayed`] is known by its
+//! digest alone, and a later application passed it names this entry as
+//! any result is named: a page of text, which every token makes from the
+//! page before, is made again by rebuilding the application that gave it
+//! and reducing it, its own page argument made again the same way. So
+//! that making one again stays bounded, the journal keeps a replayed
+//! component's result as a value whenever making it again would reduce
+//! more applications than its [`ReplayDepth`]: what a run of `n` tokens
+//! keeps of its pages is a page every `K + 1` tokens, and making any page
+//! again reduces at most `K` appends, each of which costs what the
+//! append's law says.
 //!
 //! An [`Unpacker`] rebuilds an entry's application in a store of its own
 //! from the journal, the library and the run's constants by name (a
@@ -45,8 +56,9 @@
 //! the run's own strategy.
 //!
 //! A journal grows with the number of applications and the values they
-//! pass, never with the size of the terms: weights are named, and a
-//! component's term is never copied in.
+//! pass, never with the size of the terms: weights are named, a
+//! component's term is never copied in, and a state made anew at every
+//! application is replayed.
 
 mod chain;
 mod entry;
@@ -61,9 +73,11 @@ use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
+use std::num::NonZeroU32;
 
 use lambda_library::evaluation::{
-    Application, Arguments as _, Component, ComponentIdentity, HeldName, Observer, Output, Passed,
+    Application, Arguments as _, Component, ComponentIdentity, HeldName, Journaling, Observer,
+    Output, Passed,
 };
 use lambda_library::typed::{List, Signed};
 use lambda_library::{Encoding, Integer};
@@ -106,6 +120,41 @@ impl fmt::Display for RecordError {
 
 impl std::error::Error for RecordError {}
 
+/// The most applications a journal reduces to make a replayed result
+/// again: the result of a [`Journaling::Replayed`] component that would
+/// take more is kept as a value, and the replays after it begin there.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ReplayDepth(NonZeroU32);
+
+impl ReplayDepth {
+    /// Thirty-two applications: a page of text made again from at most
+    /// thirty-two tokens' appends, while the journal keeps one page in
+    /// thirty-three.
+    pub const DEFAULT: Self = Self(NonZeroU32::new(32).expect("not zero"));
+
+    /// No result of a replayed component kept: every one made again from
+    /// the first.
+    pub const UNLIMITED: Self = Self(NonZeroU32::MAX);
+
+    /// At most `depth` applications.
+    #[must_use]
+    pub const fn new(depth: NonZeroU32) -> Self {
+        Self(depth)
+    }
+
+    /// How many.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+}
+
+impl Default for ReplayDepth {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// One history of a kept list.
 #[derive(Clone, Debug)]
 struct KeptHistory {
@@ -141,6 +190,8 @@ pub struct Journal {
     /// them.
     encodings: u64,
     limit: BitLimit,
+    /// The most applications making a replayed result again reduces.
+    replay: ReplayDepth,
     /// The calls the run was made with, once it has finished.
     inputs: Vec<RunInput>,
 }
@@ -171,9 +222,17 @@ pub struct JournalSize {
 const STORE_NODES: usize = 1 << 22;
 
 impl Journal {
-    /// An empty journal that keeps values of up to `limit` bits.
+    /// An empty journal that keeps values of up to `limit` bits, and
+    /// replays results as deep as the [default](ReplayDepth::DEFAULT).
     #[must_use]
     pub fn new(limit: BitLimit) -> Self {
+        Self::with_replay(limit, ReplayDepth::DEFAULT)
+    }
+
+    /// An empty journal that keeps values of up to `limit` bits, and makes
+    /// a replayed result again from at most `replay` applications.
+    #[must_use]
+    pub fn with_replay(limit: BitLimit, replay: ReplayDepth) -> Self {
         Self {
             entries: Vec::new(),
             arguments: Vec::new(),
@@ -194,6 +253,7 @@ impl Journal {
             last_values: HashMap::new(),
             encodings: 0,
             limit,
+            replay,
             inputs: Vec::new(),
         }
     }
@@ -424,6 +484,57 @@ impl Journal {
         Ok(place)
     }
 
+    /// The place of `value`, a result made again by reducing `depth`
+    /// applications, known by its digest and not kept if it is new.
+    fn intern_replayed<M: Encoding>(&mut self, value: &M::Value, depth: u32) -> ValueId {
+        let encoding = TypeId::of::<M>();
+        let remembered = self.last_values.get(&encoding).and_then(|(last, place)| {
+            last.downcast_ref::<M::Value>().filter(|last| *last == value).map(|_| *place)
+        });
+        if let Some(place) = remembered {
+            return place;
+        }
+        if self.store.len() > STORE_NODES {
+            self.store = TermStore::new();
+            self.digester = Digester::new();
+        }
+        self.encodings += 1;
+        let term = M::encode(value, &mut self.store).term();
+        let place = self.values.intern_replayed(&self.store, term, &mut self.digester, depth);
+        self.last_values.insert(encoding, (Box::new(value.clone()), place));
+        place
+    }
+
+    /// How many applications making the arguments of `entry` again
+    /// reduces: the most any of its values takes.
+    fn argument_replays(&self, entry: EntryIndex) -> u32 {
+        let replays = |value: Option<ValueId>| value.map_or(0, |value| self.value(value).replays());
+        let result = |entry: EntryIndex| self.entries[entry.index()].result;
+        self.arguments(&self.entries[entry.index()])
+            .iter()
+            .map(|argument| match *argument {
+                Argument::Value(value) | Argument::Prepared { from: Source::Value(value), .. } => {
+                    replays(Some(value))
+                }
+                Argument::Result(entry)
+                | Argument::Prepared { from: Source::Result(entry), .. } => replays(result(entry)),
+                Argument::Kept { list, length } => {
+                    let entries = &self.kept[list.index()].entries[..length as usize];
+                    entries.iter().map(|&value| replays(Some(value))).max().unwrap_or(0)
+                }
+                Argument::Entry { list, entry }
+                | Argument::Prepared { from: Source::Entry { list, entry }, .. } => {
+                    replays(Some(self.kept[list.index()].entries[entry as usize]))
+                }
+                Argument::Constant(_)
+                | Argument::Built(_)
+                | Argument::Row { .. }
+                | Argument::Prepared { from: Source::Row { .. }, .. } => 0,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Notes the first failure.
     fn fail(&mut self, failure: RecordError) {
         self.failure.get_or_insert(failure);
@@ -470,7 +581,18 @@ impl Observer for Journal {
                 break place;
             }
         };
-        match self.intern_value::<C::Result>(output) {
+        let interned = match C::JOURNALING {
+            Journaling::Kept => self.intern_value::<C::Result>(output),
+            Journaling::Replayed => {
+                let depth = self.argument_replays(place).saturating_add(1);
+                if depth > self.replay.get() {
+                    self.intern_value::<C::Result>(output)
+                } else {
+                    Ok(self.intern_replayed::<C::Result>(output, depth))
+                }
+            }
+        };
+        match interned {
             Ok(result) => {
                 self.values.produced(result, place);
                 let entry = &mut self.entries[place.index()];

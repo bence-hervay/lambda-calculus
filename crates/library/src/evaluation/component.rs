@@ -28,6 +28,9 @@ pub trait Component: 'static {
     /// What it gives.
     type Result: Encoding;
 
+    /// How a journal of a run holds what it gives.
+    const JOURNALING: Journaling = Journaling::Kept;
+
     /// What the component computes, its children applied through
     /// `evaluator`.
     ///
@@ -38,6 +41,23 @@ pub trait Component: 'static {
         evaluator: &mut E,
         arguments: Passed<'_, Self>,
     ) -> Result<Output<Self>, E::Error>;
+}
+
+/// How a journal of a run holds the results of a component.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Journaling {
+    /// Each result kept as a value, once.
+    #[default]
+    Kept,
+    /// Each result known by its digest and made again, when it is needed,
+    /// by reducing the application that gave it: a state that every
+    /// application makes from the one before, as a page of text is made
+    /// from the page before it and a token's bytes, cheap to make again
+    /// and as large as the state, which a journal that kept it would hold
+    /// once an application. A journal still keeps one now and then, so
+    /// that making one again goes back through a bounded number of
+    /// applications.
+    Replayed,
 }
 
 /// What the native definition of `C` receives.

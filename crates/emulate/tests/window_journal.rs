@@ -3,16 +3,24 @@
 //! journal grows by what a step adds and not by the whole cache, and a
 //! step and a draw from after a roll are rebuilt from it and reduced to
 //! their recorded results. A run that shows its text records every
-//! token's decoding and append, which are rebuilt and reduced in turn.
+//! token's decoding and append, which are rebuilt and reduced in turn; a
+//! page of a display it shows the text on is replayed, so that what the
+//! journal holds a token does not grow with the page.
 
 use std::convert::Infallible;
+use std::num::NonZeroU32;
 use std::rc::Rc;
 
-use lambda_emulate::run::journal::{Argument, Checked, EntryIndex, HeldTable, Journal, Unpacker};
+use lambda_emulate::run::journal::{
+    Argument, Checked, EntryIndex, HeldTable, Journal, ReplayDepth, Sources, Unpacker,
+};
 use lambda_library::components::control::generate::{
-    GenerateWindowDrawn, GenerateWindowShown, HeldShow, Sink,
+    GenerateWindowDrawn, GenerateWindowShown, HeldShow, PageAppend, PageSink, Sink,
 };
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
+use lambda_library::components::display::grid::Shape as Cells;
+use lambda_library::components::display::pixel::{self, PixelSize};
+use lambda_library::components::display::text::{GlyphSet, Leading, Page, PageState, TextLayout};
 use lambda_library::components::model::llama::components::Sample;
 use lambda_library::components::model::llama::{
     EmbeddingTable, LayerWeights, LlamaGeneration, LlamaModel, ModelWeights, Multiplier, Shape,
@@ -30,7 +38,7 @@ use lambda_library::typed::{Byte, List};
 use lambda_library::{Integer, StandardLibrary, TokenId};
 use lambda_reduce::{Fuel, MachineOptions};
 use lambda_syntax::blc::{self, BitLimit};
-use lambda_term::TermStore;
+use lambda_term::{TermStore, term_digest};
 
 /// Two blocks of width eight, two heads with a key-value head each, a
 /// vocabulary of twelve tokens and a context of sixteen positions, its
@@ -248,12 +256,7 @@ fn a_shown_run_journals_every_append_and_rebuilds_one_after_a_roll() {
     let weights = Rc::new(model());
     let store = library.store_mut();
     let model = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), store);
-    // A letter a token.
-    let entries = (b'a'..b'a' + 12)
-        .map(|byte| Entry::Text { bytes: vec![byte], rank: Rank::new(u32::from(byte)) })
-        .collect();
-    let vocabulary =
-        Vocabulary::new(entries, Start::KnownBytes, Shortcut::Never).expect("a vocabulary");
+    let vocabulary = letters();
     let vocabulary =
         token::hold(HeldName::new("vocabulary"), Rc::new(vocabulary), store, DEFAULT_NODE_LIMIT)
             .expect("a small vocabulary");
@@ -316,6 +319,138 @@ fn a_shown_run_journals_every_append_and_rebuilds_one_after_a_roll() {
         if journal.entry(entry).cost_in_run.is_some() {
             let checked = unpacker.check(&mut journal, &library, &held, entry, Fuel::UNLIMITED);
             assert!(matches!(checked, Ok(Checked::Agrees(_))), "entry {index}: {checked:?}");
+        }
+    }
+}
+
+/// A journal, and how many bits of values it held after every append.
+struct Appended {
+    journal: Journal,
+    bits: Vec<u64>,
+}
+
+impl Observer for Appended {
+    fn entered<C: Component>(&mut self, application: &Application, arguments: &Passed<'_, C>) {
+        self.journal.entered::<C>(application, arguments);
+    }
+
+    fn finished<C: Component>(&mut self, application: &Application, output: &Output<C>) {
+        self.journal.finished::<C>(application, output);
+        if C::NAME == PageAppend::NAME {
+            self.bits.push(self.journal.size().value_bits);
+        }
+    }
+}
+
+/// The letters of the twelve tokens' vocabulary.
+fn letters() -> Vocabulary {
+    let entries = (b'a'..b'a' + 12)
+        .map(|byte| Entry::Text { bytes: vec![byte], rank: Rank::new(u32::from(byte)) })
+        .collect();
+    Vocabulary::new(entries, Start::KnownBytes, Shortcut::Never).expect("a vocabulary")
+}
+
+#[test]
+fn a_page_is_replayed_so_that_a_token_adds_as_much_to_the_journal_whatever_the_page() {
+    // Twenty-four letters shown on pages of 4 × 2 and of 16 × 6 cells,
+    // replayed four deep: every fifth new page is kept, and a token that
+    // keeps none adds the same bits to the journal on either page. The
+    // small page scrolls, and a page it showed before is found again.
+    let depth = 4;
+    let replay = ReplayDepth::new(NonZeroU32::new(depth).expect("not zero"));
+    let shown = |columns: u32, rows: u32| {
+        let StandardLibrary { mut library, .. } = StandardLibrary::new();
+        let store = library.store_mut();
+        let model = LlamaModel::hold(HeldName::new("model"), Rc::new(model()), store);
+        let vocabulary =
+            token::hold(HeldName::new("letters"), Rc::new(letters()), store, DEFAULT_NODE_LIMIT)
+                .expect("a small vocabulary");
+        let glyphs = Rc::new(GlyphSet::unscii_8().in_range('a'..='z'));
+        let binary = pixel::Binary::new(PixelSize::new(2).expect("a size"));
+        let cells = Cells { columns, rows };
+        let layout = Rc::new(TextLayout::new(glyphs, cells, Leading(1), binary).expect("cells"));
+        let terminal = layout.term(store, DEFAULT_NODE_LIMIT).expect("a small font").term();
+        let held = HeldTerm::new(
+            Held::new(HeldName::new("terminal"), Rc::clone(&layout)),
+            terminal,
+            store,
+        );
+        let show = HeldShow::<PageSink>::new(HeldName::new("page"), vocabulary, held, &mut library);
+        let (count, end) = (Natural::from(24_u64), None);
+        let size = (Natural::from(6_u64), Natural::from(2_u64));
+        let prompt: Vec<TokenId> = [1, 5].map(TokenId::new).into();
+        let first = PageState::empty(&layout).appended(&layout, b"bf").expect("its terminal");
+        let policy = |component: &ComponentIdentity| match component.name {
+            "model_llama_shown" => Stage::Descend,
+            "generate_window_place" | "generate_window_next" => Stage::Reduce,
+            _ => Stage::Native,
+        };
+        let journal = Journal::with_replay(BitLimit::DEFAULT, replay);
+        let observer = Appended { journal, bits: Vec::new() };
+        let mut staged = Staged::with_observer(&mut library, policy, observer, Fuel::UNLIMITED);
+        let arguments = (&model, &show, &first, &count, &end, &size, &prompt);
+        let (tokens, page) = staged
+            .apply::<GenerateWindowShown<LlamaGeneration, PageSink>>(arguments)
+            .expect("shown");
+        let Appended { mut journal, bits } = staged.into_observer();
+        assert_eq!(tokens.len(), 24);
+        let text: Vec<u8> = b"bf"
+            .iter()
+            .copied()
+            .chain(tokens.iter().map(|token| b'a' + token.get() as u8))
+            .collect();
+        let whole = PageState::empty(&layout).appended(&layout, &text).expect("its terminal");
+        assert!(page == whole);
+
+        // Every page is made again from the journal, by replaying no more
+        // than four appends, and is the page the run made.
+        let appends: Vec<EntryIndex> = (0..journal.len())
+            .map(EntryIndex::new)
+            .filter(|&entry| {
+                journal.component(journal.entry(entry).component).name == PageAppend::NAME
+            })
+            .collect();
+        let mut held = HeldTable::new();
+        held.built(&model, |weights: &Rc<ModelWeights>, store: &mut TermStore| {
+            Ok::<_, Infallible>(LlamaModel::term(weights, store).term())
+        });
+        held.vocabulary(show.vocabulary(), DEFAULT_NODE_LIMIT);
+        held.built(show.held(), |layout: &Rc<TextLayout>, store: &mut TermStore| {
+            layout.term(store, DEFAULT_NODE_LIMIT).map(|terminal| terminal.term().term())
+        });
+        held.built(show.show(), |(): &(), store: &mut TermStore| {
+            Ok::<_, Infallible>(show.term_in(&library, store))
+        });
+        let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+        let mut kept = Vec::new();
+        for (index, &entry) in appends.iter().enumerate() {
+            let result = journal.entry(entry).result.expect("finished");
+            let replays = journal.value(result).replays();
+            assert!(replays <= depth, "append {index} replays {replays}");
+            if replays == 0 && journal.value(result).producer() == Some(entry) {
+                kept.push(index);
+            }
+            let checked = unpacker.check(&mut journal, &library, &held, entry, Fuel::UNLIMITED);
+            assert!(matches!(checked, Ok(Checked::Agrees(_))), "append {index}: {checked:?}");
+        }
+        let last = journal.entry(*appends.last().expect("appends")).result.expect("finished");
+        let mut store = TermStore::new();
+        let sources = Sources { journal: &journal, library: &library, held: &held };
+        let made = unpacker.value_term(sources, last, &mut store).expect("made again");
+        let expected = <Page>::encode(&whole, &mut store).term();
+        assert_eq!(term_digest(&store, made), term_digest(&store, expected));
+        let added: Vec<u64> = bits.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        (added, kept)
+    };
+    let (small, small_kept) = shown(4, 2);
+    let (large, large_kept) = shown(16, 6);
+    assert_eq!(large_kept, [4, 9, 14, 19]);
+    for (index, (&small, &large)) in small.iter().zip(&large).enumerate() {
+        let token = index + 1;
+        match (small_kept.contains(&token), large_kept.contains(&token)) {
+            (false, false) => assert_eq!(small, large, "token {token}"),
+            (false, true) => assert!(large > 4 * small, "token {token}: {small} and {large} bits"),
+            (true, _) => {}
         }
     }
 }

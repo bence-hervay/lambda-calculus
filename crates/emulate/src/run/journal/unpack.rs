@@ -16,6 +16,11 @@ use super::Journal;
 use super::chain::PausedRun;
 use super::entry::{Argument, ComponentId, Cost, EntryIndex};
 use super::held::{HeldError, HeldTable};
+use super::value::ValueId;
+
+/// The fuel of reducing an application again to make its replayed
+/// result.
+const REPLAY_FUEL: Fuel = Fuel::DEFAULT;
 
 /// The constructors of the library's lists, the empty list and a cell:
 /// what a kept list is rebuilt with from the terms of its entries.
@@ -58,6 +63,12 @@ pub enum UnpackError {
     /// recorded.
     Differs {
         /// The entry.
+        entry: EntryIndex,
+    },
+    /// Reducing the application that gave a replayed result ran out of
+    /// fuel before it made the result again.
+    ReplayOutOfFuel {
+        /// The application.
         entry: EntryIndex,
     },
     /// The term of the whole run takes more nodes than the limit.
@@ -109,6 +120,12 @@ impl fmt::Display for UnpackError {
                 formatter,
                 "entry {} reduces to something other than its recorded result",
                 entry.index()
+            ),
+            Self::ReplayOutOfFuel { entry } => write!(
+                formatter,
+                "entry {} did not make its result again within {} beta-steps",
+                entry.index(),
+                REPLAY_FUEL.get()
             ),
             Self::ChainTooLarge { nodes, limit } => write!(
                 formatter,
@@ -276,13 +293,13 @@ impl Unpacker {
     ) -> Result<TermId, UnpackError> {
         let Sources { journal, held, .. } = sources;
         Ok(match argument {
-            Argument::Value(value) => journal.value(value).term(store),
+            Argument::Value(value) => self.value_term(sources, value, store)?,
             Argument::Result(earlier) => {
                 let value = journal
                     .entry(earlier)
                     .result
                     .ok_or(UnpackError::NoResult { entry: earlier })?;
-                journal.value(value).term(store)
+                self.value_term(sources, value, store)?
             }
             Argument::Constant(name) | Argument::Built(name) => {
                 held.term(journal.name(name), store)?
@@ -291,7 +308,7 @@ impl Unpacker {
                 let (_, entries) = journal.kept(list);
                 let mut list = LIST.construct(0, &[], store);
                 for value in entries[..length as usize].iter().rev() {
-                    let head = journal.value(*value).term(store);
+                    let head = self.value_term(sources, *value, store)?;
                     list = LIST.construct(1, &[head, list], store);
                 }
                 list
@@ -301,7 +318,7 @@ impl Unpacker {
             }
             Argument::Entry { list, entry } => {
                 let (_, entries) = journal.kept(list);
-                journal.value(entries[entry as usize]).term(store)
+                self.value_term(sources, entries[entry as usize], store)?
             }
             Argument::Prepared { by, from } => {
                 let definition = self.definition_term(sources, journal.definition(by), store)?;
@@ -309,6 +326,42 @@ impl Unpacker {
                 store.app(definition, value)
             }
         })
+    }
+
+    /// The term of `value` in `store`: decoded, if the journal keeps it;
+    /// if it is replayed, made again by rebuilding the application that
+    /// gave it and reducing it, which reduces no more applications than
+    /// [`StoredValue::replays`](super::StoredValue::replays) says.
+    ///
+    /// # Errors
+    ///
+    /// Fails where [`unpack`](Self::unpack) fails on the application that
+    /// gave a replayed value, if the machine fails or runs out of fuel on
+    /// it, and with [`UnpackError::Differs`] if it reduces to another
+    /// term.
+    pub fn value_term(
+        &mut self,
+        sources: Sources<'_, '_>,
+        value: ValueId,
+        store: &mut TermStore,
+    ) -> Result<TermId, UnpackError> {
+        let stored = sources.journal.value(value);
+        if stored.replays() == 0 {
+            return Ok(stored.term(store));
+        }
+        let entry = stored.producer().expect("a replayed value is the result of an application");
+        let application = self.unpack(sources, entry, store)?;
+        let reduction =
+            self.normalizer.normalize(store, application, REPLAY_FUEL, ReadBackLimit::DEFAULT)?;
+        match reduction.outcome {
+            Outcome::Finished(normal) if term_digest(store, normal) == stored.digest() => {
+                Ok(normal)
+            }
+            Outcome::Finished(_) => Err(UnpackError::Differs { entry }),
+            Outcome::OutOfFuel(_) | Outcome::OutOfReadBack(_) => {
+                Err(UnpackError::ReplayOutOfFuel { entry })
+            }
+        }
     }
 
     /// The term of the library's definition `name`, imported into
@@ -351,7 +404,13 @@ impl Unpacker {
         let cost = Cost::of(&reduction.metrics);
         match reduction.outcome {
             Outcome::Finished(normal) => {
-                if normal != journal.value(result).term(&mut store) {
+                let recorded = journal.value(result);
+                let agrees = if recorded.replays() == 0 {
+                    normal == recorded.term(&mut store)
+                } else {
+                    term_digest(&store, normal) == recorded.digest()
+                };
+                if !agrees {
                     return Err(UnpackError::Differs { entry });
                 }
                 journal.record_cost_alone(entry, cost);

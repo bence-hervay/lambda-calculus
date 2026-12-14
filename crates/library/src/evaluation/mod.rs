@@ -109,6 +109,7 @@ pub use self::argument::{
     AppliedBy, Argument, ArgumentVisitor, Arguments, Built, Constant, Log, Owned, PreparedBy,
     Shared,
 };
+pub use self::component::Journaling;
 pub use self::component::{Component, ComponentIdentity, Output, Passed};
 pub(crate) use self::entering::Applying;
 pub use self::entering::{Entered, Entering, Passing, Passings};

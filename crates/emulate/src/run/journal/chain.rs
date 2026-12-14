@@ -471,6 +471,11 @@ impl Unpacker {
     /// The normal form of the run's term in `store`: the tuple
     /// `λf. f r₀ r₁ …` of the results of every application the run
     /// reduced.
+    ///
+    /// # Panics
+    ///
+    /// Panics if one of them is replayed: only reducing it again makes it
+    /// ([`value_term`](Self::value_term)).
     pub fn chain_result(journal: &Journal, store: &mut TermStore) -> TermId {
         let function = store.var(Index::new(0));
         let arguments: Vec<TermId> = (0..journal.len())

@@ -7,18 +7,20 @@ use std::rc::Rc;
 
 use super::Sink;
 use crate::components::display::text::{Page, PageState, Terminal, TextLayout};
-use crate::evaluation::{Built, Component, Evaluator, Passed};
+use crate::evaluation::{Built, Component, Evaluator, Journaling, Passed};
 use crate::typed::{Byte, List};
 
 /// `display_text_append terminal page bytes`, the append of [`PageSink`]:
 /// the page with the bytes written after the pending ones, the terminal
-/// held.
+/// held. A journal does not keep the page it gives, as large as the
+/// display, but makes it again from the page before and the bytes.
 pub struct PageAppend;
 
 impl Component for PageAppend {
     const NAME: &'static str = "display_text_append";
     type Arguments = (Built<Rc<TextLayout>, Terminal>, Page, List<Byte>);
     type Result = Page;
+    const JOURNALING: Journaling = Journaling::Replayed;
 
     /// # Panics
     ///
