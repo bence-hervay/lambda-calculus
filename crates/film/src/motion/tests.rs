@@ -49,9 +49,9 @@ fn sorted(rectangles: impl Iterator<Item = PictureBox>) -> Vec<[f64; 4]> {
     rectangles
 }
 
-fn drawn(tween: &Tween, within: f64, phases: &Phases) -> Vec<[f64; 4]> {
+fn drawn(tween: &Tween, within: f64, timing: &Timing) -> Vec<[f64; 4]> {
     let mut inks = Vec::new();
-    tween.inks(within, phases, &mut inks);
+    tween.inks(within, timing, &mut inks);
     assert!(inks.iter().all(|ink| ink.opacity == 1.0), "nothing half there at {within}");
     sorted(inks.iter().map(|ink| ink.rectangle))
 }
@@ -108,7 +108,7 @@ fn a_picture_held_still_is_painted_exactly_as_the_diagram() {
         let colours = colours();
         let still = Tween::still(&tree, &colours.arrived(&tree, None), &colours);
         let mut inks = Vec::new();
-        still.inks(0.5, &Phases::new(Motion::DEFAULT, Seconds::ZERO), &mut inks);
+        still.inks(0.5, &Timing::new(Motion::DEFAULT, Seconds::ZERO), &mut inks);
         let whole = tree.whole();
         let (width, height) = (whole.right as u32, whole.bottom as u32);
         let mut accumulator = Accumulator::new(width, height);
@@ -197,7 +197,7 @@ fn trees_that_differ_outside_the_redex_have_no_provenance() {
 #[test]
 fn a_step_starts_as_the_diagram_before_and_ends_as_the_diagram_after() {
     let mut store = TermStore::new();
-    let phases = Phases::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     let texts = [
         "(λx. x x) (λy. y)",
         "λz. (λx. x x) (λy. z y)",
@@ -216,8 +216,8 @@ fn a_step_starts_as_the_diagram_before_and_ends_as_the_diagram_after() {
             let arrived = colours.arrived(&before, previous.as_ref());
             let tween = Tween::new(&before, &after, &provenance, &arrived, &colours);
             let lines = |tree: &Tree| sorted(tree.strokes().iter().map(|stroke| stroke.rectangle));
-            assert_eq!(drawn(&tween, 0.0, &phases), lines(&before), "{text} before");
-            assert_eq!(drawn(&tween, 1.0, &phases), lines(&after), "{text} after");
+            assert_eq!(drawn(&tween, 0.0, &timing), lines(&before), "{text} before");
+            assert_eq!(drawn(&tween, 1.0, &timing), lines(&after), "{text} after");
             let bounds = tween.bounds();
             assert!(bounds.right >= before.whole().right && bounds.right >= after.whole().right);
             term = step.term;
@@ -227,7 +227,7 @@ fn a_step_starts_as_the_diagram_before_and_ends_as_the_diagram_after() {
 }
 
 #[test]
-fn the_redex_lights_up_before_anything_moves_and_copies_keep_their_colour() {
+fn colours_turn_as_the_lines_move_and_what_goes_turns_to_the_redex() {
     let mut store = TermStore::new();
     let term = parse("(λx. x x) (λy. y)", &mut store).unwrap();
     let step = step(&mut store, term);
@@ -235,21 +235,27 @@ fn the_redex_lights_up_before_anything_moves_and_copies_keep_their_colour() {
     let provenance = Provenance::new(&before, &after, step.redex, step.contractum).unwrap();
     let colours = colours();
     let tween = Tween::new(&before, &after, &provenance, &colours.arrived(&before, None), &colours);
-    let phases = Phases::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     let mut inks = Vec::new();
-    tween.inks(phases.highlight.0, &phases, &mut inks);
+    tween.inks(0.0, &timing, &mut inks);
     assert!(inks.iter().all(|ink| ink.colour == colours.plain));
+    // While the state is held the redex lights up, nothing moving.
+    let redex = colours.redex.unwrap();
     inks.clear();
-    tween.inks(phases.highlight.1, &phases, &mut inks);
-    let argument = colours.argument.unwrap();
-    assert!(inks.iter().any(|ink| ink.colour == colours.redex.unwrap()));
-    assert!(inks.iter().any(|ink| ink.colour == argument));
-    assert_eq!(drawn(&tween, phases.highlight.1, &phases), drawn(&tween, 0.0, &phases));
+    tween.inks(timing.start / 2.0, &timing, &mut inks);
+    let lighting = Motion::DEFAULT.easing.apply(0.5) as f32;
+    assert!(inks.iter().any(|ink| ink.colour == colours.plain.mixed(redex, lighting)));
+    assert_eq!(drawn(&tween, timing.start / 2.0, &timing), drawn(&tween, 0.0, &timing));
+    // Half way, what goes is half gone, in the redex's colour, at the same
+    // time as everything else moves.
+    inks.clear();
+    tween.inks(timing.landing(), &timing, &mut inks);
+    assert!(inks.iter().any(|ink| ink.opacity == 0.5 && ink.colour == redex));
     // After the step, `(λy. y) (λy. y)`, the application is the body's
     // and the rest is the copies', and the next state starts so.
-    let contractum = colours.contractum.unwrap();
+    let (argument, contractum) = (colours.argument.unwrap(), colours.contractum.unwrap());
     inks.clear();
-    tween.inks(1.0, &phases, &mut inks);
+    tween.inks(1.0, &timing, &mut inks);
     let links = inks.iter().filter(|ink| !ink.vertical && ink.rectangle.top > 0.0);
     assert!(links.into_iter().all(|ink| ink.colour == contractum));
     assert!(inks.iter().all(|ink| ink.colour == contractum || ink.colour == argument));
@@ -259,17 +265,71 @@ fn the_redex_lights_up_before_anything_moves_and_copies_keep_their_colour() {
 }
 
 #[test]
-fn phases_hold_first_and_shrink_alike_when_the_step_is_short() {
-    let phases = Phases::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
-    let wanted = Motion::DEFAULT.length().get();
-    assert!((phases.highlight.0 - (1.0 - wanted / 2.0)).abs() < 1e-12);
-    assert_eq!(phases.highlight.1, phases.travel.0);
-    assert_eq!(phases.travel.1, phases.landing());
-    assert!((phases.reflow.1 - 1.0).abs() < 1e-12);
-    let short = Phases::new(Motion::DEFAULT, Seconds::new(0.5).unwrap());
-    assert!((short.highlight.0 - 0.1).abs() < 1e-12);
-    assert!((short.reflow.1 - 1.0).abs() < 1e-12);
-    let ratio =
-        |phases: Phases| (phases.travel.1 - phases.travel.0) / (phases.reflow.1 - phases.reflow.0);
-    assert!((ratio(short) - ratio(phases)).abs() < 1e-9);
+fn copies_fan_out_from_the_argument_as_everything_else_moves() {
+    let mut store = TermStore::new();
+    let term = parse("λz. (λx. x (z x)) (λy. y)", &mut store).unwrap();
+    let step = step(&mut store, term);
+    let (before, after) = (tree(&store, term), tree(&store, step.term));
+    let provenance = Provenance::new(&before, &after, step.redex, step.contractum).unwrap();
+    assert_eq!(provenance.copies(), 2);
+    let colours = colours();
+    let tween = Tween::new(&before, &after, &provenance, &colours.arrived(&before, None), &colours);
+    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    for within in [timing.start + 0.01, timing.landing(), 0.9] {
+        let progress = timing.progress(within);
+        let mut inks = Vec::new();
+        tween.inks(within, &timing, &mut inks);
+        let at = |rectangle: PictureBox| {
+            inks.iter().find(|ink| {
+                let ink = ink.rectangle;
+                [ink.left - rectangle.left, ink.top - rectangle.top, ink.right - rectangle.right]
+                    .iter()
+                    .chain(&[ink.bottom - rectangle.bottom])
+                    .all(|difference| difference.abs() < 1e-9)
+            })
+        };
+        // Every line of every copy is on its way from the argument's line,
+        // as far along as the morph; the first copy whole, the second
+        // coming in as it parts.
+        let mut seen = [false; 2];
+        for (index, origin) in provenance.origins().iter().enumerate() {
+            let Arrival::Copy { copy } = origin.arrival else { continue };
+            let from: Vec<&Stroke> = before.strokes_of(origin.position).iter().collect();
+            for (stroke, source) in after.strokes_of(Position(index as u32)).iter().zip(from) {
+                let way = PictureBox {
+                    left: source.rectangle.left
+                        + (stroke.rectangle.left - source.rectangle.left) * progress,
+                    top: source.rectangle.top
+                        + (stroke.rectangle.top - source.rectangle.top) * progress,
+                    right: source.rectangle.right
+                        + (stroke.rectangle.right - source.rectangle.right) * progress,
+                    bottom: source.rectangle.bottom
+                        + (stroke.rectangle.bottom - source.rectangle.bottom) * progress,
+                };
+                let ink = at(way).unwrap_or_else(|| panic!("copy {copy} at {within}"));
+                let expected = if copy == 0 { 1.0 } else { (progress / 0.2).min(1.0) };
+                assert!((f64::from(ink.opacity) - expected).abs() < 1e-6);
+                seen[copy as usize] = true;
+            }
+        }
+        assert_eq!(seen, [true, true]);
+    }
+}
+
+#[test]
+fn a_morph_holds_first_while_steps_are_slow_and_not_when_they_are_quick() {
+    let at = |step: f64| Timing::new(Motion::DEFAULT, Seconds::new(step).unwrap());
+    let hold = Motion::DEFAULT.hold.get();
+    let slow = at(2.0);
+    assert!((slow.start - hold / 2.0).abs() < 1e-12);
+    assert_eq!(slow.progress(slow.start), 0.0);
+    assert_eq!(slow.progress(1.0), 1.0);
+    // Smoothstep is half way half way through.
+    assert!((slow.progress(slow.landing()) - 0.5).abs() < 1e-12);
+    // The whole hold down to two holds a step, none at one, without a jump.
+    assert!((at(2.0 * hold).start - 0.5).abs() < 1e-12);
+    assert!((at(1.5 * hold).start - 1.0 / 3.0).abs() < 1e-12);
+    assert_eq!(at(hold).start, 0.0);
+    assert_eq!(at(hold / 2.0).start, 0.0);
+    assert_eq!(Timing::new(Motion::DEFAULT, Seconds::ZERO).start, 0.0);
 }

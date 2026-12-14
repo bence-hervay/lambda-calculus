@@ -8,7 +8,7 @@ use super::moving::{Motions, Unmoving};
 use super::{FilmError, PICTURE_LIMIT, presence};
 use crate::camera::{View, between, fit, follow};
 use crate::colour::Rgb;
-use crate::motion::{Ink, Mapping, Part, Phases, StepColours, paint};
+use crate::motion::{Ink, Mapping, Part, StepColours, Timing, paint};
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
@@ -304,16 +304,16 @@ impl LayerState {
             );
             match shown {
                 Ok(tween) => {
-                    let phases = Phases::new(motion, moment.step_length);
+                    let timing = Timing::new(motion, moment.step_length);
                     let within = if watchable { f64::from(moment.within) } else { 0.0 };
                     let wanted = mark
                         .and_then(|mark| tween.bounds_of(parts_of(&self.marks[mark].0)))
-                        .unwrap_or_else(|| tween.bounds());
+                        .unwrap_or_else(|| tween.bounds_at(within, &timing));
                     self.inks.clear();
                     if draw {
-                        tween.inks(within, &phases, &mut self.inks);
+                        tween.inks(within, &timing, &mut self.inks);
                     }
-                    let landed = watchable && within >= phases.landing();
+                    let landed = watchable && within >= timing.landing();
                     moved = Some((wanted, landed));
                 }
                 Err(Unmoving::TooLarge) => {}
@@ -444,10 +444,7 @@ impl LayerState {
         let mapping = Mapping { left: view.left, top: view.top, across, down };
         let plain = layer.tint.unwrap_or(film.plain);
         match drawing {
-            Drawing::Moving => {
-                let below: Vec<Ink> = self.inks.iter().filter(|ink| !ink.above).copied().collect();
-                paint(&below, mapping, accumulator);
-            }
+            Drawing::Moving => paint(&self.inks, mapping, accumulator),
             Drawing::Framed { term } => {
                 let store = slot.reduction.store();
                 let shape = ((width, height), (across, down));
@@ -518,12 +515,6 @@ impl LayerState {
             }
         }
         canvas.compose(accumulator, corner, opacity);
-        if drawing == Drawing::Moving && self.inks.iter().any(|ink| ink.above) {
-            accumulator.reset(width, height);
-            let above: Vec<Ink> = self.inks.iter().filter(|ink| ink.above).copied().collect();
-            paint(&above, mapping, accumulator);
-            canvas.compose(accumulator, corner, opacity);
-        }
 
         // The captions.
         for caption in &layer.captions {

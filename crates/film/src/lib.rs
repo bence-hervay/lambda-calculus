@@ -6,10 +6,11 @@
 //! marked in colour and captions written over it. The [`Director`] makes
 //! the frames: every picture in them is the Tromp diagram of an actual
 //! state of an actual reduction, or one state turning into the next. A
-//! step slow enough to watch is a [motion]: the argument travels
-//! to the occurrences of its variable and the rest moves to its new
-//! place, so that its first frame is the diagram before the step and its
-//! last the diagram after. Faster steps are mixed or cut. Colours,
+//! step slow enough to watch is a [motion]: one morph in which every
+//! line moves, stretches and fades at once, the copies of the argument
+//! fanning out from it to the occurrences of its variable, so that its
+//! first frame is the diagram before the step and its last the diagram
+//! after. Faster steps are mixed or cut. Colours,
 //! captions and the count of beta-steps are drawn on top and change no
 //! pixel's place.
 //!
@@ -22,7 +23,7 @@
 //! | [`camera`]     | which part of a picture a layer shows                       |
 //! | [`source`]     | the reductions                                              |
 //! | [`picture`]    | a term's diagram as labelled runs of pixels                 |
-//! | [`motion`]     | a beta-step as lines that travel, dissolve and reflow       |
+//! | [`motion`]     | a beta-step as one morph of its lines                       |
 //! | [`raster`]     | exact areas, layers, text                                   |
 //! | [`director`]   | frame after frame                                           |
 //! | [`output`]     | ffmpeg and PNG                                              |

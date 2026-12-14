@@ -347,46 +347,25 @@ pub struct Fade {
 pub enum StepStyle {
     /// The two states are mixed, as the layer's [`Fade`] says.
     Fade,
-    /// The step is a motion: the redex lights up, its argument travels to
-    /// every occurrence of the variable it is bound to, the abstraction
-    /// and the application dissolve, and the rest flows into its new
-    /// place.
+    /// The step is a motion: one eased morph from the diagram before to
+    /// the diagram after, every line moving, stretching and fading at
+    /// once, the copies of the argument fanning out from it.
     Move(Motion),
 }
 
-/// The phases of a step shown as a motion, in the order they come. A step
-/// first holds still for whatever time the phases leave of it; if they
-/// take more than it has, they are shortened alike.
+/// A step shown as a motion: held still a moment, then morphed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Motion {
-    /// The redex lights up: its abstraction, its application, its
-    /// argument and the occurrences of its variable.
-    pub highlight: Seconds,
-    /// The argument travels to every occurrence, a copy to each.
-    pub travel: Seconds,
-    /// The abstraction and the application fade away.
-    pub dissolve: Seconds,
-    /// Everything moves from where it was to where it is drawn now.
-    pub reflow: Seconds,
-    /// How each phase goes.
+    /// How long a state is held still before its step starts to move,
+    /// while steps are slow; less as they quicken, none at the quickest.
+    pub hold: Seconds,
+    /// How the morph goes.
     pub easing: Easing,
 }
 
 impl Motion {
-    /// A motion of a little over a second.
-    pub const DEFAULT: Self = Self {
-        highlight: Seconds::milliseconds(250),
-        travel: Seconds::milliseconds(500),
-        dissolve: Seconds::milliseconds(250),
-        reflow: Seconds::milliseconds(500),
-        easing: Easing::EaseInOut,
-    };
-
-    /// The phases together.
-    #[must_use]
-    pub fn length(self) -> Seconds {
-        self.highlight.plus(self.travel).plus(self.dissolve).plus(self.reflow)
-    }
+    /// A hold of a sixth of a second, and smoothstep.
+    pub const DEFAULT: Self = Self { hold: Seconds::milliseconds(170), easing: Easing::Smooth };
 }
 
 /// A part of each state that is coloured, and its colour.

@@ -14,6 +14,8 @@ pub enum Easing {
     EaseOut,
     /// Starting and ending slowly, as two cubes.
     EaseInOut,
+    /// Smoothstep, `3t² − 2t³`: starting and ending gently.
+    Smooth,
     /// Ken Perlin's smootherstep: starting and ending slowly, with no jolt.
     Smoother,
     /// Starting very slowly, as a power of two.
@@ -30,6 +32,7 @@ named_option! {
         EaseIn => "ease-in",
         EaseOut => "ease-out",
         EaseInOut => "ease-in-out",
+        Smooth => "smooth",
         Smoother => "smoother",
         ExpoIn => "expo-in",
         ExpoOut => "expo-out",
@@ -54,6 +57,7 @@ impl Easing {
                     1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
                 }
             }
+            Self::Smooth => t * t * (3.0 - 2.0 * t),
             Self::Smoother => t * t * t * (t * (6.0 * t - 15.0) + 10.0),
             Self::ExpoIn => {
                 if t == 0.0 {

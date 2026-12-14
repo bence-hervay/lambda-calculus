@@ -23,7 +23,7 @@ layer add/main
     engine  stepper normal-order
     steps   each 0.8s
     fade    0.4s ease-in-out
-    style   move travel 0.6s reflow 400ms smoother
+    style   move hold 0.25s smoother
     mark    redex redex
     mark    argument argument hue 200
     camera  at 0s fit whole keep margin 8%
@@ -71,9 +71,7 @@ fn a_storyboard_reads_into_its_parts() {
     assert_eq!(main.cameras[1].over.get(), 1.0);
     assert_eq!(main.captions[0].text, "2 + 1");
     let StepStyle::Move(motion) = main.style else { panic!("a motion: {:?}", main.style) };
-    assert_eq!(motion.travel.get(), 0.6);
-    assert_eq!(motion.reflow.get(), 0.4);
-    assert_eq!(motion.highlight, Motion::DEFAULT.highlight);
+    assert_eq!(motion.hold.get(), 0.25);
     assert_eq!(motion.easing, Easing::Smoother);
     let rest = &storyboard.layers[1];
     assert_eq!(rest.source, SourceSpec::Same(LayerIndex(0)));
@@ -278,32 +276,33 @@ fn errors_render_with_their_line() {
 }
 
 #[test]
-fn styles_name_their_phases_once_each() {
+fn a_style_of_motion_takes_a_hold_and_an_easing() {
     let layer = format!("{FILM}shot a 4s\nlayer a/b\n    source term \"x\"\n");
     let style =
         |text: &str| read(&format!("{layer}    style {text}\n")).map(|board| board.layers[0].style);
     assert_eq!(style("fade").unwrap(), StepStyle::Fade);
-    let motion = style("move highlight 0.1s dissolve 0.2s").unwrap();
-    let StepStyle::Move(motion) = motion else { panic!("a motion") };
-    assert_eq!((motion.highlight.get(), motion.dissolve.get()), (0.1, 0.2));
-    assert_eq!(motion.travel, Motion::DEFAULT.travel);
+    assert_eq!(style("move").unwrap(), StepStyle::Move(Motion::DEFAULT));
+    assert_eq!(Motion::DEFAULT.easing, Easing::Smooth);
+    let StepStyle::Move(motion) = style("move hold 0.1s").unwrap() else { panic!("a motion") };
+    assert_eq!((motion.hold.get(), motion.easing), (0.1, Easing::Smooth));
+    let StepStyle::Move(motion) = style("move linear").unwrap() else { panic!("a motion") };
+    assert_eq!((motion.hold, motion.easing), (Motion::DEFAULT.hold, Easing::Linear));
 
     assert_eq!(
-        failure(&format!("{layer}    style move travel 1s travel 2s\n")),
-        (StoryboardErrorKind::Repeated("travel"), Location::new(5, 26))
-    );
-    assert_eq!(
-        failure(&format!("{layer}    style move travel\n")).0,
+        failure(&format!("{layer}    style move hold\n")).0,
         StoryboardErrorKind::Missing("a time")
     );
     assert!(matches!(
-        failure(&format!("{layer}    style move travel quickly\n")).0,
+        failure(&format!("{layer}    style move hold quickly\n")).0,
         StoryboardErrorKind::Expected { .. }
     ));
-    assert!(matches!(
-        failure(&format!("{layer}    style move bouncy\n")).0,
-        StoryboardErrorKind::UnknownName(_)
-    ));
+    // The phases of old are no easings.
+    for text in ["bouncy", "travel 1s"] {
+        assert!(matches!(
+            failure(&format!("{layer}    style move {text}\n")).0,
+            StoryboardErrorKind::UnknownName(_)
+        ));
+    }
     assert_eq!(
         failure(&format!("{layer}    style move linear smoother\n")).0,
         StoryboardErrorKind::Unexpected("smoother".into())

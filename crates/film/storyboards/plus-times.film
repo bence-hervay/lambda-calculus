@@ -1,7 +1,8 @@
 -- 2 × (1 + 1): multiplication of Church numerals applied to a sum, every
 -- beta-step a motion, slow at first and quicker as it goes.
 film 1920x1080 60fps
-    background #06060a
+    background #0a0a1e
+    plain      #f0f0f0
     font       unscii-8 scale 3
     counter    bottom-right
 
@@ -14,8 +15,7 @@ layer times/main
     source  term "church_multiply (λf x. f (f x)) (church_add (λf x. f x) (λf x. f x))"
     engine  stepper normal-order
     steps   ramp 0.009 0.05 ease-in
-    style   move highlight 0.3s travel 0.6s dissolve 0.3s reflow 0.6s ease-in-out
-    mark    contractum contractum
+    style   move hold 0.9s smooth
     mark    redex redex
     mark    argument argument
     camera  at 0s fit whole keep margin 8%

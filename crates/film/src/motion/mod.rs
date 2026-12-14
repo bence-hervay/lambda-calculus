@@ -1,20 +1,16 @@
 //! Beta-steps shown as motions.
 //!
 //! A step contracts a redex `(λx. B) A` standing in a context `C`. Shown as
-//! a motion, it goes in phases ([`Phases`]):
-//!
-//! 1. *Highlight.* The redex lights up: the line of `λx`, the link of the
-//!    application, the argument `A` and the occurrences of `x`.
-//! 2. *Travel.* `A` lifts off and slides to each occurrence of `x`, a copy
-//!    to each, one after another from the left; with no occurrence it
-//!    falls away. The line of each occurrence is taken up as its copy
-//!    lands.
-//! 3. *Dissolve.* The line of `λx` and the link of the application shrink
-//!    away.
-//! 4. *Reflow.* Every line moves from where it was to where the diagram
-//!    after the step draws it: `B` rises into the band `λx` left, `C`
-//!    closes up or opens out, and lines that must grow (a copy's free
-//!    variables reach binders further up) grow.
+//! a motion, it is one morph, eased as its [`Timing`] says, in which
+//! everything happens at once: every line moves from where the diagram
+//! before the step draws it to where the diagram after draws it,
+//! stretching as it goes. The lines of `C` and `B` glide to their new
+//! places; a copy of `A` starts on `A` and fans out to each occurrence of
+//! `x`; the line of `λx`, the link of the application and the lines of the
+//! occurrences, which have no place after, fade where they are, turning
+//! in the redex's colour, lit while the state before was held; and lines
+//! with nothing before them grow and come in as their position moves.
+//! Colours turn with the same progress as places.
 //!
 //! What makes it a motion and not a mix is the [`Provenance`] of the step:
 //! for every position of the term after it, the position before it that
@@ -35,4 +31,4 @@ mod tests;
 pub use self::paint::{Mapping, paint};
 pub use self::provenance::{Arrival, Departure, Origin, Provenance, ProvenanceError};
 pub use self::tree::{Place, Position, Shape, Stroke, Tree, TreeError, TreeLimit};
-pub use self::tween::{Ink, Part, Phases, StepColours, Tween};
+pub use self::tween::{Ink, Part, StepColours, Timing, Tween};

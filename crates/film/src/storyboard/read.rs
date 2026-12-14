@@ -881,33 +881,11 @@ fn read_style(arguments: &mut Arguments<'_, '_>) -> Result<StepStyle, Storyboard
         "fade" => StepStyle::Fade,
         "move" => {
             let mut motion = Motion::DEFAULT;
-            let mut given: Vec<&str> = Vec::new();
-            let mut easing = None;
-            while let Some(word) = arguments.peek() {
-                let text = if word.quoted { "" } else { &*word.text };
-                let phase: Option<(&'static str, &mut Seconds)> = match text {
-                    "highlight" => Some(("highlight", &mut motion.highlight)),
-                    "travel" => Some(("travel", &mut motion.travel)),
-                    "dissolve" => Some(("dissolve", &mut motion.dissolve)),
-                    "reflow" => Some(("reflow", &mut motion.reflow)),
-                    _ => None,
-                };
-                let span = word.span;
-                if let Some((name, length)) = phase {
-                    if given.contains(&name) {
-                        return Err(error(StoryboardErrorKind::Repeated(name), span));
-                    }
-                    given.push(name);
-                    arguments.keyword(name);
-                    *length = seconds(arguments.word("a time")?)?;
-                } else if easing.is_none() {
-                    easing = Some(named::<Easing>(arguments.word("an easing")?)?);
-                } else {
-                    break;
-                }
+            if arguments.keyword("hold") {
+                motion.hold = seconds(arguments.word("a time")?)?;
             }
-            if let Some(easing) = easing {
-                motion.easing = easing;
+            if arguments.peek().is_some() {
+                motion.easing = named::<Easing>(arguments.word("an easing")?)?;
             }
             StepStyle::Move(motion)
         }

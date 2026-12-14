@@ -48,7 +48,7 @@
 //! | `steps`   | `each TIME` · `per-frame COUNT` · `ramp FROM TO [EASING]` · `fill [EASING] [over TIME]` · `hold`, counted from when the layer appears |
 //! | `beat`    | `TIME at COUNT\|all\|start COMPONENT [N]\|end COMPONENT [N] [EASING]`, repeated, in order: where the reduction is at that time, a run's applications named by component and counted from 1; a layer paced by beats has no `steps` |
 //! | `fade`    | `TIME [EASING]`: how long two states are mixed at the end of the first |
-//! | `style`   | `move [highlight TIME] [travel TIME] [dissolve TIME] [reflow TIME] [EASING]` · `fade`: how a step slow enough to watch is shown; `move` is the default |
+//! | `style`   | `move [hold TIME] [EASING]`, one morph from each diagram to the next after holding still, smooth by default · `fade`: how a step slow enough to watch is shown; `move` is the default |
 //! | `mark`    | `NAME redex\|argument\|contractum\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given |
 //! | `camera`  | `at TIME fit whole\|mark NAME [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]` |
 //! | `follow`  | `TIME`: how quickly the camera follows a target that moves |
