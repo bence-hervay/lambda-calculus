@@ -91,7 +91,7 @@ pub fn shown<'a, G: ShownSampledGeneration, K: Sink>(
     let journal = Journal::new(BitLimit::DEFAULT);
     let step = <G::Step as Component>::NAME;
     let picks = [<G::Choice as Component>::NAME, <G::Draw as Component>::NAME];
-    let observer = Journaled { journal, step, picks, steps: 0, progress };
+    let observer = Journaled { journal, step, picks, steps: 0, progress, ledger: None };
     let mut run = Staged::with_observer(library, policy, observer, Fuel::UNLIMITED);
     let bytes = prompt.bytes.to_vec();
     let nothing_carried = TermCell::new();

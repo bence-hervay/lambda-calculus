@@ -40,9 +40,10 @@ use lambda_term::TermStore;
 
 use super::journal::{Checked, Cost, EntryIndex, HeldTable, Journal, UnpackError, Unpacker};
 use crate::bitnet::{BitNetForward, BitNetModel, Float};
+use crate::evidence::Ledger;
 use crate::float::ForwardError;
 use crate::integer::{IntegerError, IntegerForward, IntegerModel};
-use crate::model::TokenId;
+use crate::model::{Position, TokenId};
 
 mod shown;
 #[cfg(test)]
@@ -291,16 +292,28 @@ pub enum Progress {
 
 /// A staged run's journal, and the steps of the model named `step` it
 /// took, each told to `progress` as it ends, as is every token the
-/// components named `picks` pick.
-struct Journaled<P> {
+/// components named `picks` pick; and the ledger of what every
+/// application showed, if one is kept, its positions the run's steps.
+struct Journaled<'l, P> {
     journal: Journal,
     step: &'static str,
     picks: [&'static str; 2],
     steps: u64,
     progress: P,
+    ledger: Option<&'l mut Ledger>,
 }
 
-impl<P: FnMut(Progress)> Journaled<P> {
+impl<P> Journaled<'_, P> {
+    /// Notes in the ledger, if one is kept, the error the run ended with.
+    fn ended(&mut self, error: StagedError) -> StagedError {
+        if let Some(ledger) = self.ledger.as_deref_mut() {
+            ledger.record_error(&error);
+        }
+        error
+    }
+}
+
+impl<P: FnMut(Progress)> Journaled<'_, P> {
     /// The token in `output` of a choice, a token, or of a draw, the token
     /// and the generator's state.
     fn picked(output: &dyn Any) -> Option<TokenId> {
@@ -312,16 +325,26 @@ impl<P: FnMut(Progress)> Journaled<P> {
     }
 }
 
-impl<P: FnMut(Progress)> Observer for Journaled<P> {
+impl<P: FnMut(Progress)> Observer for Journaled<'_, P> {
     fn entered<C: Component>(&mut self, application: &Application, arguments: &Passed<'_, C>) {
         if C::NAME == self.step {
             self.steps += 1;
         }
         self.journal.entered::<C>(application, arguments);
+        if let Some(ledger) = self.ledger.as_deref_mut() {
+            // The step's applications are at its position; the loop's
+            // own, before the first step, at the first.
+            let step = u32::try_from(self.steps.saturating_sub(1)).unwrap_or(u32::MAX);
+            ledger.set_position(Position(step));
+            ledger.entered::<C>(application, arguments);
+        }
     }
 
     fn finished<C: Component>(&mut self, application: &Application, output: &Output<C>) {
         self.journal.finished::<C>(application, output);
+        if let Some(ledger) = self.ledger.as_deref_mut() {
+            ledger.finished::<C>(application, output);
+        }
         if C::NAME == self.step {
             (self.progress)(Progress::Stepped(self.steps));
         } else if self.picks.contains(&C::NAME) {
@@ -375,30 +398,77 @@ pub fn staged<'a, G: SampledGeneration>(
     policy: impl Policy,
     progress: impl FnMut(Progress),
 ) -> Result<WindowRun, StagedError> {
+    let journaled = journaled::<G, _>(progress, None);
+    staged_into::<G>(library, constants, prompt, (options, drawing), policy, journaled)
+}
+
+/// As [`staged`], noting in `ledger` what every application showed, as a
+/// run of `token` does, at the position of the model's step it belongs
+/// to: the run's steps counted from the first, so that a comparison at
+/// any step after the first is one at a later position, which read a
+/// cache. A disagreement the run ends with is noted too, so that the
+/// ledger holds it whether the run ends well or not.
+///
+/// # Errors
+///
+/// Whatever the staged run fails with.
+pub fn staged_into_ledger<'a, G: SampledGeneration>(
+    library: &mut Library,
+    constants: PassedConstants<'a, G>,
+    prompt: &[TokenId],
+    (options, drawing): (WindowOptions, Drawing<PassedTable<'a, G>>),
+    (policy, progress): (impl Policy, impl FnMut(Progress)),
+    ledger: &mut Ledger,
+) -> Result<WindowRun, StagedError> {
+    let journaled = journaled::<G, _>(progress, Some(ledger));
+    staged_into::<G>(library, constants, prompt, (options, drawing), policy, journaled)
+}
+
+/// The observer of a staged run of `G`'s loop.
+fn journaled<'l, G: SampledGeneration, P>(
+    progress: P,
+    ledger: Option<&'l mut Ledger>,
+) -> Journaled<'l, P> {
+    Journaled {
+        journal: Journal::new(BitLimit::DEFAULT),
+        step: <G::Step as Component>::NAME,
+        picks: [<G::Choice as Component>::NAME, <G::Draw as Component>::NAME],
+        steps: 0,
+        progress,
+        ledger,
+    }
+}
+
+/// What [`staged`] does, observed by `journaled`.
+fn staged_into<'a, G: SampledGeneration>(
+    library: &mut Library,
+    constants: PassedConstants<'a, G>,
+    prompt: &[TokenId],
+    (options, drawing): (WindowOptions, Drawing<PassedTable<'a, G>>),
+    policy: impl Policy,
+    journaled: Journaled<'_, impl FnMut(Progress)>,
+) -> Result<WindowRun, StagedError> {
     let count = Natural::from(options.count);
     let size = (Natural::from(options.width), Natural::from(options.keep));
     let prompt = prompt.to_vec();
-    let step = <G::Step as Component>::NAME;
-    let journal = Journal::new(BitLimit::DEFAULT);
-    let picks = [<G::Choice as Component>::NAME, <G::Draw as Component>::NAME];
-    let observer = Journaled { journal, step, picks, steps: 0, progress };
-    let mut run = Staged::with_observer(library, policy, observer, Fuel::UNLIMITED);
+    let mut run = Staged::with_observer(library, policy, journaled, Fuel::UNLIMITED);
     let end = options.end;
-    let tokens = match drawing {
+    let constants = <G::Constants as HeldArgument>::again(&constants);
+    let tokens = match &drawing {
         Drawing::Greatest => {
-            let constants = <G::Constants as HeldArgument>::again(&constants);
-            run.apply::<GenerateWindow<G>>((constants, &count, &end, &size, &prompt))?
+            run.apply::<GenerateWindow<G>>((constants, &count, &end, &size, &prompt))
         }
         Drawing::Drawn { table, seed } => {
-            let seed = Natural::from(seed);
-            let constants = <G::Constants as HeldArgument>::again(&constants);
-            let table = <G::Table as HeldArgument>::again(&table);
+            let seed = Natural::from(*seed);
+            let table = <G::Table as HeldArgument>::again(table);
             run.apply::<GenerateWindowDrawn<G>>((
                 constants, table, &seed, &count, &end, &size, &prompt,
-            ))?
+            ))
         }
     };
-    let Journaled { journal, steps, .. } = run.into_observer();
+    let mut journaled = run.into_observer();
+    let tokens = tokens.map_err(|error| journaled.ended(error))?;
+    let Journaled { journal, steps, .. } = journaled;
     Ok(WindowRun { tokens, steps, journal })
 }
 

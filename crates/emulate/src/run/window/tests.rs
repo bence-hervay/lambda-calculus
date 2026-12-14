@@ -22,6 +22,7 @@ use lambda_library::components::model::bitnet::components::DrawError;
 use super::*;
 use crate::bitnet::library::{HoldOptions, model_weights};
 use crate::bitnet::tests::{small_model_file, with_model};
+use crate::evidence::{EvidencePolicy, Ledger, Requirement};
 use crate::integer::{IntegerModel, QuantiseOptions};
 use crate::model::TokenId;
 use crate::run::journal::{Sources, Unpacker};
@@ -146,6 +147,57 @@ fn spaced_letters() -> Vocabulary {
         .map(|byte| Entry::Text { bytes: vec![byte], rank: Rank::new(u32::from(byte)) })
         .collect();
     Vocabulary::new(entries, Start::KnownBytes, Shortcut::Never).expect("a vocabulary")
+}
+
+#[test]
+fn a_ledger_a_window_run_writes_makes_what_it_compared_native_in_the_same_run_again() {
+    let integer = IntegerModel::quantise(&random_model(2), QuantiseOptions::DEFAULT).expect("fits");
+    let weights = Rc::new(integer.model_weights().expect("the library takes the model"));
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let model = hold_model(&mut library, Rc::clone(&weights));
+    let prompt = tokens(&[1, 5]);
+    let compared = |component: &ComponentIdentity| match component.name {
+        "model_llama_choose" => Stage::Compare,
+        _ => loop_reduced(component),
+    };
+    let mut ledger = Ledger::new();
+    let first = staged_into_ledger::<LlamaGeneration>(
+        &mut library,
+        &model,
+        &prompt,
+        (OPTIONS, Drawing::Greatest),
+        (compared, |_| ()),
+        &mut ledger,
+    )
+    .expect("runs");
+    let mut text = Vec::new();
+    ledger.write(&mut text).expect("written");
+    let read = Ledger::read(std::str::from_utf8(&text).expect("text")).expect("read");
+    // The choice, compared at every token, after the first step at a
+    // later position, has the evidence to be native.
+    let stages = std::cell::RefCell::new(Vec::new());
+    let mut evidence = EvidencePolicy::new(&read, Requirement::DEFAULT, compared);
+    let policy = |component: &ComponentIdentity| {
+        let stage = evidence.stage(component);
+        if component.name == "model_llama_choose" {
+            stages.borrow_mut().push(stage);
+        }
+        stage
+    };
+    let second = staged::<LlamaGeneration>(
+        &mut library,
+        &model,
+        &prompt,
+        OPTIONS,
+        Drawing::Greatest,
+        policy,
+        |_| (),
+    )
+    .expect("runs");
+    assert_eq!(second.tokens, first.tokens);
+    let stages = stages.into_inner();
+    assert_eq!(stages.len(), first.tokens.len());
+    assert!(stages.iter().all(|&stage| stage == Stage::Native), "{stages:?}");
 }
 
 /// A run that shows the prompt `ab` on a page of 4 × 2 cells and encodes

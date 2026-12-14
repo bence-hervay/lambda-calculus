@@ -22,7 +22,10 @@
 //! `--check` it rebuilds every application the run reduced from the
 //! journal and reduces it alone. `--list FILE` writes the journal's
 //! entries, one a line; `--policy RULES` replaces the rules a component
-//! without evidence is staged by.
+//! without evidence is staged by; `--write-ledger FILE` adds what every
+//! application of the run showed to the evidence in the file, made if it
+//! does not exist, each step at a position of its own, so that a later run
+//! can read it with `--ledger`, a disagreement too if the run ends on one.
 //!
 //! With `--show COLUMNSxROWS` the run is the loop that shows its text
 //! instead, `model_bitnet_float64_shown` or its drawn or `float32` kin,
@@ -97,6 +100,8 @@ struct Settings {
     ledger: Ledger,
     check: bool,
     list: Option<String>,
+    /// The file the run's ledger is added to.
+    write_ledger: Option<String>,
     /// The page's cells, the frames' directory, and the prompt's text.
     show: Option<(Shape, Option<String>, Option<String>)>,
 }
@@ -107,7 +112,7 @@ pub fn window(directory: &str, arguments: &[String]) -> Result<(), String> {
     let mut options = WindowOptions { count: 16, end: None, width: 64, keep: 8 };
     let (mut temperature, mut seed, mut format) = (0.0, 0, Format::Binary64);
     let (mut rules, mut ledger, mut check, mut list) = (RULES.to_owned(), None, false, None);
-    let (mut show, mut show_frames, mut text) = (None, None, None);
+    let (mut show, mut show_frames, mut text, mut write_ledger) = (None, None, None, None);
     let count = |value: &str| value.parse::<u64>().map_err(|_| format!("`{value}` is no count"));
     let mut arguments = arguments.iter();
     while let Some(option) = arguments.next() {
@@ -154,6 +159,7 @@ pub fn window(directory: &str, arguments: &[String]) -> Result<(), String> {
                 show = Some(Shape { columns: count(columns)?, rows: count(rows)? });
             }
             "--show-frames" => show_frames = Some(value.clone()),
+            "--write-ledger" => write_ledger = Some(value.clone()),
             _ => return Err(format!("`{option}` is not an option")),
         }
     }
@@ -171,8 +177,21 @@ pub fn window(directory: &str, arguments: &[String]) -> Result<(), String> {
         return Err("--show-frames draws the pages of a run with --show".to_owned());
     }
     let show = show.map(|cells| (cells, show_frames, text));
-    let settings =
-        Settings { prompt, options, temperature, seed, rules, ledger, check, list, show };
+    if show.is_some() && write_ledger.is_some() {
+        return Err("--write-ledger writes the ledger of a run without --show".to_owned());
+    }
+    let settings = Settings {
+        prompt,
+        options,
+        temperature,
+        seed,
+        rules,
+        ledger,
+        check,
+        list,
+        write_ledger,
+        show,
+    };
     with_model(directory, |model| match format {
         Format::Binary64 => run::<f64, 53, 11>(model, &pipeline, settings),
         Format::Binary32 => run::<f32, 24, 8>(model, &pipeline, settings),
@@ -188,8 +207,18 @@ fn run<F: Float, const P: usize, const W: usize>(
 where
     Floating<P, W>: FixedExponential,
 {
-    let Settings { prompt, options, temperature, seed, mut rules, ledger, check, list, show } =
-        settings;
+    let Settings {
+        prompt,
+        options,
+        temperature,
+        seed,
+        mut rules,
+        ledger,
+        check,
+        list,
+        write_ledger,
+        show,
+    } = settings;
     let decode = |tokens: &[TokenId]| {
         pipeline.decode(tokens).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     };
@@ -325,16 +354,19 @@ where
         }
         return result;
     }
-    let mut run = window::staged::<BitNetGeneration<P, W>>(
+    let mut written = Ledger::new();
+    let run = window::staged_into_ledger::<BitNetGeneration<P, W>>(
         &mut library,
         &held,
         &prompt,
-        options,
-        drawing,
-        policy,
-        progress,
-    )
-    .map_err(|error| error.to_string())?;
+        (options, drawing),
+        (policy, progress),
+        &mut written,
+    );
+    if let Some(path) = &write_ledger {
+        add_to_ledger(&written, path)?;
+    }
+    let mut run = run.map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
     println!(
         "the run: {} tokens in {} steps, {seconds:.1} s, {:.1} s a step; {} applications native \
@@ -397,6 +429,35 @@ fn report(journal: &Journal) {
     for ((name, stage), (count, beta_steps)) in by {
         println!("  {name}, {stage}: {count} applications, {beta_steps} beta-steps");
     }
+}
+
+/// Adds `ledger` to the evidence in the file at `path`, made if it does not
+/// exist.
+fn add_to_ledger(ledger: &Ledger, path: &str) -> Result<(), String> {
+    let failed = |error: &dyn std::fmt::Display| format!("{path}: {error}");
+    let mut stored = if std::path::Path::new(path).exists() {
+        let text = std::fs::read_to_string(path).map_err(|error| failed(&error))?;
+        Ledger::read(&text).map_err(|error| failed(&error))?
+    } else {
+        Ledger::new()
+    };
+    stored.absorb(ledger);
+    let mut text = Vec::new();
+    stored.write(&mut text).map_err(|error| failed(&error))?;
+    std::fs::write(path, text).map_err(|error| failed(&error))?;
+    for (component, evidence) in ledger.components() {
+        if evidence.agreements > 0 || evidence.disagreements > 0 {
+            println!(
+                "ledger: {} compared {} times at {} later positions, {} disagreeing",
+                component.name,
+                evidence.agreements + evidence.disagreements,
+                evidence.later_positions(),
+                evidence.disagreements
+            );
+        }
+    }
+    println!("the run's ledger added to {path}");
+    Ok(())
 }
 
 /// Every entry of `journal`, one a line.
