@@ -436,7 +436,8 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         let path = std::path::Path::new(directory);
         let costs = write_frames(&mut unpacker, sources, timelapse_options, path, |index, cost| {
             println!(
-                "frame {index}: beta-step {} of {total}, {} nodes, the store {} nodes, {:.1} s",
+                "frame {index}: beta-step {} of {total}, its shared form built in {} nodes, the store \
+                 {} nodes, {:.1} s",
                 cost.beta_steps,
                 cost.nodes,
                 cost.store_nodes,

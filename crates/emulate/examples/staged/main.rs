@@ -681,8 +681,8 @@ fn draw_timelapse(
     let path = std::path::Path::new(directory);
     let costs = write_frames(&mut unpacker, sources, options, path, |index, cost| {
         println!(
-            "frame {index}: beta-step {} of {total}, a shared form of {} nodes, the store {} \
-             nodes, {:.2} s; {:.2} GB resident",
+            "frame {index}: beta-step {} of {total}, its shared form built in {} nodes, the \
+             store {} nodes, {:.2} s; {:.2} GB resident",
             cost.beta_steps,
             cost.nodes,
             cost.store_nodes,

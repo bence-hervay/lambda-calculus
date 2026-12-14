@@ -53,7 +53,8 @@ pub struct TimelapseOptions {
 pub struct FrameCost {
     /// The beta-steps of the run it shows the term after.
     pub beta_steps: u64,
-    /// The nodes building its shared form took.
+    /// The nodes building its shared form took: none once the run is
+    /// finished, as the machine has read its normal form back already.
     pub nodes: u64,
     /// The nodes of the store after it.
     pub store_nodes: usize,
