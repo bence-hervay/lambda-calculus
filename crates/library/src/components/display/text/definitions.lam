@@ -2,8 +2,9 @@
 -- stamped into them, and a page that text is appended to a piece at a time
 -- (see text/mod.rs). A terminal is λs. s COLUMNS ROWS ON OFF BLANK SCROLL
 -- FONT, a font λs. s LOOKUP REPLACEMENT FULL, a page λs. s DISPLAY LINE
--- LEFT ROW BELOW PENDING; a glyph is λset row column trie k. …, the program
--- that stamps its lit pixels into a cell and hands the display on to k; the
+-- LEFT ROW BELOW PENDING; a glyph is the program that, applied to a pixel,
+-- the lenses of a cell's row and column, a display and k, stamps its lit
+-- pixels into the cell and hands the display on to k (glyph.rs); the
 -- terminal and the font are made natively (terminal.rs, font.rs). Every
 -- display is handed on once its writes are done, so a page holds a display
 -- that is a value, never writes still to do.

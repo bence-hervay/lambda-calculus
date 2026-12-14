@@ -10,7 +10,7 @@ use std::rc::Rc;
 use lambda_term::{NodeLimit, TermStore};
 
 use super::build::{Scope, Terms};
-use super::glyph::{GlyphBitmap, GlyphSize, program};
+use super::glyph::{GlyphBitmap, GlyphSize, Writes, program};
 use super::hex::{HexGlyph, read_hex};
 use crate::components::text::token::TooManyNodes;
 use crate::encoding::build::{Count, Nodes};
@@ -248,9 +248,12 @@ impl fmt::Display for GlyphSet {
 /// starts so, and every other start shares one level of each kind that
 /// reads its bytes to the replacement. So the term grows with the glyphs and
 /// their starts, not with the characters there are. `REPLACEMENT` is the
-/// replacement's [`Glyph`](super::Glyph) and `FULL` a glyph with every pixel
-/// lit, which clears a cell when stamped with an empty pixel. The native
-/// value is the [`GlyphSet`], shared; the term is finite but not decoded.
+/// replacement's glyph and `FULL` a glyph with every pixel lit, which
+/// clears a cell when stamped with an empty pixel. Every glyph is held as a
+/// program whose normal form is its [`Glyph`](super::Glyph), smaller than
+/// that normal form: the programs share how their writes follow each
+/// other. The native value is the [`GlyphSet`], shared; the term is finite
+/// but not decoded.
 pub struct Font(());
 
 impl TermType for Font {
@@ -482,8 +485,9 @@ fn build<N: Nodes>(font: &GlyphSet, nodes: &mut N) -> N::Node {
     let first = table.level(Level::First);
     let full = GlyphBitmap::full(font.size);
     let mut terms = Terms::new(nodes);
+    let writes = Writes::new(&mut terms);
     let glyphs: Vec<N::Node> =
-        table.glyphs.iter().map(|glyph| program(&mut terms, glyph)).collect();
+        table.glyphs.iter().map(|glyph| program(&mut terms, &writes, glyph)).collect();
     let replacement = glyphs[0];
     let mut made: Vec<N::Node> = Vec::with_capacity(table.pieces.len());
     let outer = Scope::new(4);
@@ -546,7 +550,7 @@ fn build<N: Nodes>(font: &GlyphSet, nodes: &mut N) -> N::Node {
     ];
     let body = terms.apply(made[first], &arguments);
     let lookup = terms.lambdas(4, body);
-    let full = program(&mut terms, &full);
+    let full = program(&mut terms, &writes, &full);
     let scope = Scope::new(1);
     let selector = terms.var(&scope, 0);
     let body = terms.apply(selector, &[lookup, replacement, full]);

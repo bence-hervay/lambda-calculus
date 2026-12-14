@@ -341,10 +341,10 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `display_run (k writes to the last pixel of 7 x 7)` | ones(k) | 1 to 8 | 38k + 3 | - | - | 0 |
 | `display_run (k writes to the last pixel of 7 x 7)` | power(k) | 1 to 8 | 38k + 3 | - | - | 0 |
 | `display_run (k writes to the last pixel of 7 x 7)` | random(k, seed 1) | 1 to 8 | 38k + 3 | 76k + 206 | 8 | 0 |
-| `display_text_append (an empty page of one cell, n bytes)` | ones(k) | 2 to 9 | 229k - 6 | 467k + 273 | 10k + 11 | 0 |
-| `display_text_append (a page of one cell after n bytes, one more)` | ones(k) | 1 to 8 | 273 | 845 | 25 | 0 |
-| `display_text_glyphs (n bytes)` | ones(k) | 1 to 8 | 51k + 11 | 108k + 73 | 3k + 3 | 0 |
-| `display_text_run (an empty page of one cell, k pieces of a byte)` | ones(k) | 1 to 8 | 288k - 37 | 589k + 210 | 15k + 10 | 0 |
+| `display_text_append (an empty page of one cell, n bytes)` | ones(k) | 2 to 9 | 250k - 6 | 518k + 273 | 19k + 11 | 0 |
+| `display_text_append (a page of one cell after n bytes, one more)` | ones(k) | 1 to 8 | 294 | 896 | 34 | 0 |
+| `display_text_glyphs (n bytes)` | ones(k) | 1 to 8 | 51k + 34 | 108k + 124 | 3k + 12 | 0 |
+| `display_text_run (an empty page of one cell, k pieces of a byte)` | ones(k) | 1 to 8 | 309k - 37 | 640k + 210 | 24k + 10 | 0 |
 | `display_life_show (a dead board, side n)` | ones(k) | 1 to 12 | 18k² + 28k + 32 | - | - | 0 |
 | `display_life_run 1 (a dead board, side 2k)` | ones(k) | 1 to 8 | 238k² + 288k + 97 | - | - | 0 |
 | `display_life_run k (a dead board, side 8)` | ones(k) | 1 to 8 | 3625k + 1432 | 7350k + 3090 | 126k + 100 | 0 |

@@ -7,7 +7,9 @@ use lambda_syntax::LineNumber;
 use lambda_term::operations::Instantiator;
 use lambda_term::{Node, NodeLimit, TermId, TermStore};
 
+use super::build::Terms;
 use super::checks::{byte_strings, font, layout};
+use super::glyph::{self, Writes};
 use super::*;
 use crate::StandardLibrary;
 use crate::components::display::grid::{Display, Position, Shape};
@@ -101,6 +103,35 @@ fn a_glyph_is_a_program_that_reads_back() {
     let other = store.var(lambda_term::Index::ZERO);
     let other = store.abs(other);
     assert!(Glyph::decode(&store, other).is_err());
+}
+
+#[test]
+fn a_glyph_s_program_in_a_font_reduces_to_the_glyph() {
+    let mut store = TermStore::new();
+    let font = font();
+    let mut glyphs: Vec<GlyphBitmap> =
+        font.characters().map(|character| font.drawn(character).clone()).collect();
+    glyphs.extend([GlyphBitmap::blank(font.size()), GlyphBitmap::full(font.size())]);
+    let writes = Writes::new(&mut Terms::new(&mut store));
+    for glyph in glyphs {
+        let program = glyph::program(&mut Terms::new(&mut store), &writes, &glyph);
+        let reduced =
+            lambda_reduce::normalize(&mut store, program, Fuel::UNLIMITED, ReadBackLimit::DEFAULT);
+        let Outcome::Finished(normal_form) = reduced.unwrap().outcome else {
+            panic!("a program ends")
+        };
+        assert_eq!(normal_form, Glyph::encode(&glyph, &mut store).term(), "{glyph}");
+    }
+}
+
+#[test]
+fn the_default_terminal_is_made_within_the_default_limit_on_nodes() {
+    let layout = Rc::new(TextLayout::default());
+    let nodes = layout.glyphs().term_nodes();
+    assert!(DEFAULT_NODE_LIMIT.allows(nodes as u64), "the default font takes {nodes} nodes");
+    let mut store = TermStore::new();
+    layout.term(&mut store, DEFAULT_NODE_LIMIT).expect("the default terminal fits");
+    assert!(DEFAULT_NODE_LIMIT.allows(store.len() as u64), "with its display, {}", store.len());
 }
 
 #[test]
