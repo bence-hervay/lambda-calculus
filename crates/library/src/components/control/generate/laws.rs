@@ -13,12 +13,15 @@
 //!
 //! The loop with a rolling window is held to two laws of beta-steps with
 //! a model as cheap, whose step logs its token and reads nothing of the
-//! log, so that adding to the log is never forced: `k` tokens in a window
-//! too wide to roll, what the loop costs a token; and a window of `k + 1`
-//! positions that keeps `k` tokens, filled by a prompt of `k + 2` tokens,
-//! so that one roll feeds `k` again, what a roll costs beside the steps it
-//! makes. A step that reads the log pays for its length, as the log is
-//! added to at its end. The loop that shows its tokens is held to the
+//! log, so that the log is made no further than the loop makes it, its
+//! first entry at every token: `k` tokens in a window too wide to roll,
+//! what the loop costs a token; and a window of `k + 1` positions that
+//! keeps `k` tokens, filled by a prompt of `k + 2` tokens, so that one
+//! roll feeds `k` again, what a roll costs beside the steps it makes. A
+//! step that reads the log pays for its length, as the log is added to at
+//! its end. The same model in a window that rolls at every other token
+//! holds the loop to a law of memory: as many objects survive however
+//! long the run, the log the step never reads included. The loop that shows its tokens is held to the
 //! first with a show that keeps what is shown, which costs next to
 //! nothing: what showing costs the loop a token beside the show itself.
 
@@ -120,9 +123,12 @@ fn negations(
 ) -> TermId {
     let count = ROUNDS_PER_SIZE * size;
     let generated = run(library, tokens, negating(force), count, ["none", "true", "binary_zero"]);
-    if !walked {
-        return generated;
-    }
+    if walked { walk(library, generated) } else { generated }
+}
+
+/// The tokens of `generated` walked by a strict loop as they come, which
+/// keeps the last.
+fn walk(library: &mut Library, generated: TermId) -> TermId {
     let each = parsed(library, "loop_each_strict force_binary");
     let [last, zero] = ["λtoken last. token", "binary_zero"].map(|source| parsed(library, source));
     library.store_mut().app_many(each, [generated, last, zero])
@@ -223,22 +229,25 @@ pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
             }),
             Shape::Bounded { degree: 1, leading: 188..=375 },
         ),
-        // In a window that never rolls, the loop costs about twice what
-        // generate_tokens does a token: it asks where the token goes as
-        // well, and counts the room left down as it counts the tokens.
+        // In a window that never rolls, the loop costs about three times
+        // what generate_tokens does a token: it asks where the token goes
+        // as well, counts the room left down as it counts the tokens, and
+        // makes the log's first entry, which the step does not read. The
+        // band covers 132 to 146 a token on either machine.
         linear(
             "generate_window force_nothing (λl t. pair t t) (λp. p) k none (pair 1000 0) [0]",
             Workload::new(move |library, input| {
                 window_run(library, window, &[], input.size, (1_000, 0), 1)
             }),
-            77..=144,
+            100..=195,
         ),
         // A prompt of k + 2 tokens in k + 1 positions that keep k: every
         // token but the last fed once, and the last after a roll that
         // feeds k again, takes the last k from the window, turns them
         // round and counts the room it leaves. Its slope is that of 2k
-        // steps and a roll, a band from k = 16, where the setup no longer
-        // shows.
+        // steps, a log made at each, and a roll, a band from k = 16, where
+        // the setup no longer shows: 145 to 172 a token on either
+        // machine.
         Growth {
             name: "generate_window force_nothing (λl t. pair t t) (λp. p) 1 none \
                    (pair (k + 1) k) [0 × (k + 2)]"
@@ -251,11 +260,26 @@ pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
             sizes: 16..=48,
             unit: Unit::BetaSteps,
             machine: MachineOptions::DEFAULT,
-            shape: Shape::Bounded { degree: 1, leading: 52..=103 },
+            shape: Shape::Bounded { degree: 1, leading: 100..=215 },
         },
+        // In a window of two positions that keeps none, which rolls at
+        // every other token, the loop lets go of the log at every roll,
+        // though the step never reads it: walked by a strict loop as they
+        // come, its tokens leave 164 to 194 objects alive however long the
+        // run, on either machine, the few more the longer count's bits.
+        memory(
+            "loop_each_strict force_binary (generate_window force_nothing (λl t. pair t t) \
+             (λp. p) (64k) none (pair 2 0) [0]) (λt l. t) 0",
+            Workload::new(move |library, input| {
+                let count = ROUNDS_PER_SIZE * input.size;
+                let generated = window_run(library, window, &[], count, (2, 0), 1);
+                walk(library, generated)
+            }),
+            Shape::Bounded { degree: 0, leading: 110..=255 },
+        ),
         // Showing every token on a sink, with a show that keeps what is
         // shown and costs 2 beta-steps and a force that forces nothing,
-        // costs the loop about a quarter more a token than generate_window
+        // costs the loop about a fifth more a token than generate_window
         // and a few steps once: beside the show and the force, the loop
         // takes its state apart and makes it again with the token's cell,
         // forces the cell, and turns the tokens round at the end, the same
@@ -267,7 +291,7 @@ pub(super) fn laws(generations: &Generations) -> Vec<Growth> {
             Workload::new(move |library, input| {
                 window_run(library, shown, &SHOWN, input.size, (1_000, 0), 1)
             }),
-            90..=170,
+            110..=235,
         ),
     ]
 }

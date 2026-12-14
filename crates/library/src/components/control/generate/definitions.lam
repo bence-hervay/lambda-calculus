@@ -67,14 +67,19 @@ _generate_window_refeed = λforce step. (λs. s s) (λs log tokens.
     tokens log (λtoken rest. step log token (λentry scores.
         force entry (s s (_generate_window_log log entry) rest))))
 
+-- `go ready` once the list `ready` is a value at its head: the log a step
+-- reads, so that what made it, a roll and the log before the roll, is let
+-- go of at every token, whether or not the step reads the log.
+_generate_window_ready = λready go. ready (λu. go ready) (λfirst rest u. go ready) ready
+
 -- `token` fed at the next place of the window, after the window has
 -- rolled if it is full: the log, the window and the scores after it,
 -- handed to `k`.
 _generate_window_feed = λforce step size log place token k.
     generate_window_place size place token (λroll after.
-        (λready. step ready token (λentry scores.
-            force entry (k (_generate_window_log ready entry) after scores)))
-        (roll log (_generate_window_refeed force step nil)))
+        _generate_window_ready (roll log (_generate_window_refeed force step nil)) (λready.
+            step ready token (λentry scores.
+                force entry (k (_generate_window_log ready entry) after scores))))
 
 -- The rounds of the loop, from `count`, the generator, what is shown, a
 -- log, a window and the token to feed. A token put out goes to `put`
