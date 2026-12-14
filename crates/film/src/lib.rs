@@ -1,12 +1,12 @@
 //! Films of reductions.
 //!
-//! A [storyboard](storyboard) says what a film shows: shots one after
+//! A [storyboard] says what a film shows: shots one after
 //! another, each a few layers, each layer a term reduced as far as its
 //! schedule says at every frame, looked at by a camera, with parts of it
 //! marked in colour and captions written over it. The [`Director`] makes
 //! the frames: every picture in them is the Tromp diagram of an actual
 //! state of an actual reduction, or one state turning into the next. A
-//! step slow enough to watch is a [motion](motion): the argument travels
+//! step slow enough to watch is a [motion]: the argument travels
 //! to the occurrences of its variable and the rest moves to its new
 //! place, so that its first frame is the diagram before the step and its
 //! last the diagram after. Faster steps are mixed or cut. Colours,
