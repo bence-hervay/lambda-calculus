@@ -12,7 +12,9 @@ pub(crate) use self::compact::Liveness;
 #[cfg(test)]
 pub(crate) use self::compile::compile;
 pub(crate) use self::compile::{Compiler, Program};
-pub(crate) use self::free_variables::{FreeVariableTable, FreeVariables};
+#[cfg(test)]
+pub(crate) use self::free_variables::FarVariables;
+pub(crate) use self::free_variables::{FreeVariableTable, FreeVariables, Uses};
 pub(crate) use self::instruction::{CodeId, GlobalId, Head, HeadKind, Instruction};
 pub(crate) use self::reach::{Reach, ReachTable};
 

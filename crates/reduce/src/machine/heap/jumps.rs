@@ -25,13 +25,13 @@ use crate::machine::chunked::ChunkedTable;
 /// how many links lie between. A distance of zero marks a cell whose jump
 /// has not been filled.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Jump {
-    target: u32,
-    distance: u32,
+pub(super) struct Jump {
+    pub(super) target: u32,
+    pub(super) distance: u32,
 }
 
 impl Jump {
-    const UNFILLED: Self = Self { target: 0, distance: 0 };
+    pub(super) const UNFILLED: Self = Self { target: 0, distance: 0 };
 }
 
 /// The lookups below this index walk the list: they are as cheap as the
@@ -110,22 +110,31 @@ impl Jumps {
     }
 
     /// The jump of a cell whose next cell is at `next`, whose own jump is
-    /// filled: two equal jumps in a row are taken as one, and otherwise the
-    /// jump is one link.
+    /// filled, as [`jump_past`] finds it.
     fn jump_past(&self, next: u32) -> Jump {
-        let one = Jump { target: next, distance: 1 };
-        if next as usize == ListId::EMPTY.position() {
-            return one;
-        }
-        let first = self.jumps.get(next as usize);
-        if first.target as usize == ListId::EMPTY.position() {
-            return one;
-        }
-        let second = self.jumps.get(first.target as usize);
-        if first.distance == second.distance {
-            Jump { target: second.target, distance: 1 + first.distance + second.distance }
-        } else {
-            one
-        }
+        jump_past(next, |position| {
+            if position as usize == ListId::EMPTY.position() {
+                Jump::UNFILLED
+            } else {
+                self.jumps.get(position as usize)
+            }
+        })
+    }
+}
+
+/// The jump of a cell whose next cell is at `next`, given the jumps of the
+/// cells below it, unfilled for the end of the list: two equal jumps in a
+/// row are taken as one, and otherwise the jump is one link.
+pub(super) fn jump_past(next: u32, jump_of: impl Fn(u32) -> Jump) -> Jump {
+    let one = Jump { target: next, distance: 1 };
+    let first = jump_of(next);
+    if first == Jump::UNFILLED {
+        return one;
+    }
+    let second = jump_of(first.target);
+    if second != Jump::UNFILLED && first.distance == second.distance {
+        Jump { target: second.target, distance: 1 + first.distance + second.distance }
+    } else {
+        one
     }
 }

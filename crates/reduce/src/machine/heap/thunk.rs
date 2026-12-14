@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use lambda_term::{Depth, Level, TermId};
 
 use super::list::{Environment, ListId, Spine};
-use crate::machine::code::{CodeId, FreeVariables};
+use crate::machine::code::{CodeId, Uses};
 
 /// Handle to a thunk on the heap.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -82,7 +82,7 @@ pub(super) enum Walked {
 pub(super) enum Traced {
     /// Code, in an environment of which it uses these bindings: those of a
     /// delayed computation, or of a closure's body outside its binder.
-    Code { code: CodeId, environment: ListId, uses: FreeVariables },
+    Code { code: CodeId, environment: ListId, uses: Uses },
     /// A spine, every argument of which is needed.
     Spine(ListId),
     /// Nothing: the thunk is being evaluated, or is the hole.
@@ -227,7 +227,7 @@ impl Thunk {
     /// What a collection follows from this thunk, which it has copied, given
     /// the free variables of every piece of code.
     #[inline(always)]
-    pub(super) fn traced(self, free_variables: impl FnOnce(CodeId) -> FreeVariables) -> Traced {
+    pub(super) fn traced(self, free_variables: impl FnOnce(CodeId) -> Uses) -> Traced {
         // A collection asks this of every thunk it copies, so the tags are
         // tested one by one, the commonest first, rather than through a
         // table of jumps.
@@ -373,14 +373,18 @@ mod tests {
 
     #[test]
     fn a_collection_follows_what_a_thunk_uses_of_its_list() {
-        let used = FreeVariables::variable(lambda_term::Index::new(2));
+        let near = |index| Uses {
+            near: crate::machine::code::FreeVariables::variable(lambda_term::Index::new(index)),
+            far: crate::machine::code::FarVariables::NONE,
+        };
+        let used = near(2);
         let code = CodeId::from_raw(0);
         let list = ListId::from_raw(7);
         let environment = Environment::from_list(list);
         let delayed = Thunk::new(ThunkState::Delayed { code, environment });
         assert_eq!(delayed.traced(|_| used), Traced::Code { code, environment: list, uses: used });
         let closure = Thunk::new(ThunkState::Evaluated(Value::Closure { body: code, environment }));
-        let outside = FreeVariables::variable(lambda_term::Index::new(1));
+        let outside = near(1);
         assert_eq!(
             closure.traced(|_| used),
             Traced::Code { code, environment: list, uses: outside }

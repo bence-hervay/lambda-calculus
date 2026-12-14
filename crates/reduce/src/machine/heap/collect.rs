@@ -41,6 +41,16 @@
 //! remembers, which it can do only as often as there are indices to ask
 //! for, so the collection stays linear in what survives.
 //!
+//! A cell remembers the indices below 62 one by one, and of the others
+//! only that some were asked for. Code that uses an index from 62 on, which
+//! code deep inside many binders does, is kept to exactly the bindings it
+//! uses all the same, and the list as far as the farthest of them: the
+//! first such code to go into a list copies it to its end, its other
+//! bindings as holes, and fills jumps down the copy as the heap does for
+//! lookups. Every far index is then reached in a number of links
+//! logarithmic in how far down it is, so a collection costs, beyond what
+//! survives, a few links for each far index of each surviving thunk.
+//!
 //! A collection of the young objects alone copies only the objects made
 //! since the last collection, appended after the old ones, which stay where
 //! they are. Its roots are the machine's and the old thunks written since
@@ -55,18 +65,21 @@
 //! refers to, and whoever owns the code may answer by naming further roots.
 
 use super::Heap;
+use super::jumps::{Jump, jump_past};
 use super::list::{Cell, Environment, ListId};
 use super::thunk::{NormalForm, Thunk, ThunkId, Traced};
 use crate::machine::chunked::ChunkedTable;
-use crate::machine::code::{Code, CodeId, FreeVariableTable, FreeVariables};
+use crate::machine::code::{Code, CodeId, FreeVariableTable, FreeVariables, Uses};
 
 /// What a collection kept, and what it cost beyond copying it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Collected {
     /// The number of objects that survived.
     pub(crate) objects: usize,
-    /// The number of times a walk along a list went on past a cell: at
-    /// most one for each index that each surviving cell can be asked for.
+    /// The number of links that walks along lists followed: at most one
+    /// for each index below 62 that each surviving cell can be asked for,
+    /// one for each cell that code with far indices copied, and a few for
+    /// each far index.
     pub(crate) cells_walked: u64,
 }
 
@@ -111,6 +124,11 @@ pub(crate) struct Collection<'heap> {
     cells: Vec<CopiedCell>,
     /// The number of times a walk went on past a cell.
     cells_walked: u64,
+    /// The jumps down the copied lists that code with far indices goes
+    /// into, by the copy's position.
+    far_jumps: ChunkedTable<Jump>,
+    /// The copied cells waiting for their jumps, the deepest last.
+    waiting: Vec<u32>,
     /// The normal forms of the copied thunks, by their new positions, in a
     /// collection of the whole heap.
     normal_forms: ChunkedTable<NormalForm>,
@@ -164,6 +182,8 @@ impl Heap {
             thunks,
             cells,
             cells_walked: 0,
+            far_jumps: ChunkedTable::new(Jump::UNFILLED),
+            waiting: Vec::new(),
             normal_forms,
             scanned_thunks: 2,
             old_thunks: 0,
@@ -197,6 +217,8 @@ impl Heap {
             thunks,
             cells,
             cells_walked: 0,
+            far_jumps: ChunkedTable::new(Jump::UNFILLED),
+            waiting: Vec::new(),
             normal_forms: ChunkedTable::new(NormalForm::UNKNOWN),
             scanned_thunks: 0,
             old_thunks,
@@ -244,7 +266,7 @@ impl Collection<'_> {
     /// Keeps the bindings of an environment that `code` can look up, and
     /// updates the handle to its new place.
     pub(crate) fn environment(&mut self, environment: &mut Environment, code: CodeId) {
-        let uses = self.free_variables.of(self.code, code);
+        let uses = self.free_variables.uses(self.code, code);
         *environment = Environment::from_list(self.demand(environment.list(), uses));
     }
 
@@ -264,7 +286,7 @@ impl Collection<'_> {
             let position = self.scanned_thunks;
             self.scanned_thunks += 1;
             let (code, free_variables) = (self.code, &mut *self.free_variables);
-            match self.thunks[position].traced(|traced| free_variables.of(code, traced)) {
+            match self.thunks[position].traced(|traced| free_variables.uses(code, traced)) {
                 Traced::Code { code, environment, uses } => {
                     let moved = self.demand(environment, uses);
                     self.thunks[position].set_list(moved);
@@ -296,7 +318,7 @@ impl Collection<'_> {
                 continue;
             }
             let (code, free_variables) = (self.code, &mut *self.free_variables);
-            match old.traced(|traced| free_variables.of(code, traced)) {
+            match old.traced(|traced| free_variables.uses(code, traced)) {
                 Traced::Code { code, environment, uses } => {
                     let moved = self.demand(environment, uses);
                     self.heap.thunks[position].set_list(moved);
@@ -316,11 +338,22 @@ impl Collection<'_> {
     /// Copies what `uses` needs of `list` and returns the copy of its first
     /// cell: the empty list if it needs nothing.
     #[inline(always)]
-    fn demand(&mut self, list: ListId, mut uses: FreeVariables) -> ListId {
-        if uses == FreeVariables::NONE {
+    fn demand(&mut self, list: ListId, uses: Uses) -> ListId {
+        if uses.near.has_far() {
+            return self.demand_far(list, uses);
+        }
+        if uses.near == FreeVariables::NONE {
             return ListId::EMPTY;
         }
         let first = self.move_list(list);
+        self.walk(first, uses.near);
+        first
+    }
+
+    /// Copies what `uses`, all below index 62, needs of the list whose
+    /// first cell has been copied to `first`.
+    #[inline(always)]
+    fn walk(&mut self, first: ListId, mut uses: FreeVariables) {
         let mut cell = first;
         let mut walked = 0;
         // An old cell ends the walk: it and the rest of its list refer only
@@ -352,7 +385,94 @@ impl Collection<'_> {
             };
         }
         self.cells_walked += walked;
+    }
+
+    /// Copies what `uses`, some of it from index 62 on, needs of `list`, as
+    /// [`demand`](Self::demand) does: the indices below 62 by a walk, and
+    /// each far one by the jumps from the one before.
+    #[inline(never)]
+    fn demand_far(&mut self, list: ListId, uses: Uses) -> ListId {
+        let (near, mut far) = self.free_variables.split(uses);
+        let first = self.move_list(list);
+        if near != FreeVariables::NONE {
+            self.walk(first, near);
+        }
+        let (mut cell, mut depth) = (first, 0);
+        while let Some(index) = self.free_variables.next_far(&mut far) {
+            let Some(found) = self.reach(cell, index - depth) else {
+                break;
+            };
+            (cell, depth) = (found, index);
+            let position = found.position() - self.old_cells;
+            let copied = &mut self.cells[position];
+            if !copied.demanded.includes_first() {
+                copied.demanded = copied.demanded.union(FreeVariables::FIRST);
+                let thunk =
+                    ThunkId::from_raw(copied.cell.thunk).expect("a copied cell holds a thunk");
+                self.cells[position].cell.thunk = self.move_thunk(thunk).to_raw();
+            }
+        }
         first
+    }
+
+    /// Whether `list` is past the cells a walk can copy: the empty list,
+    /// past which the indices are free in the whole term, or an old cell.
+    fn ends_walk(&self, list: ListId) -> bool {
+        list == ListId::EMPTY || list.position() < self.old_cells
+    }
+
+    /// The copied cell `distance` links down from `cell`, another, with the
+    /// list copied and linked to its end on the way: `None` if the walk
+    /// ends first.
+    fn reach(&mut self, mut cell: ListId, mut distance: u32) -> Option<ListId> {
+        while distance > 0 {
+            if self.ends_walk(cell) {
+                return None;
+            }
+            self.fill_far_jumps(cell);
+            self.cells_walked += 1;
+            let jump = self.far_jumps.get(cell.position());
+            if jump.distance <= distance {
+                distance -= jump.distance;
+                cell = ListId::from_raw(jump.target);
+            } else {
+                distance -= 1;
+                cell = ListId::from_raw(self.cells[cell.position() - self.old_cells].cell.next);
+            }
+        }
+        (!self.ends_walk(cell)).then_some(cell)
+    }
+
+    /// Links the copied list from `cell` down to the first cell with a
+    /// jump, or to its end, and fills the jumps of the cells on the way.
+    fn fill_far_jumps(&mut self, mut cell: ListId) {
+        while !self.ends_walk(cell) && self.far_jumps.get(cell.position()) == Jump::UNFILLED {
+            self.waiting.push(cell.to_raw());
+            let position = cell.position() - self.old_cells;
+            let before = self.cells[position].demanded;
+            self.cells[position].demanded = before.union(FreeVariables::PASSED);
+            let next = ListId::from_raw(self.cells[position].cell.next);
+            cell = if before.under_binder() == FreeVariables::NONE {
+                let next = self.move_list(next);
+                self.cells[position].cell.next = next.to_raw();
+                next
+            } else {
+                next
+            };
+            self.cells_walked += 1;
+        }
+        while let Some(cell) = self.waiting.pop() {
+            let position = cell as usize - self.old_cells;
+            let next = self.cells[position].cell.next;
+            let jump = jump_past(next, |list| {
+                if self.ends_walk(ListId::from_raw(list)) {
+                    Jump::UNFILLED
+                } else {
+                    self.far_jumps.get(list as usize)
+                }
+            });
+            self.far_jumps.set(cell as usize, jump);
+        }
     }
 
     /// Where `thunk` has been copied to, if it has: after [`trace`](Self::trace),
@@ -560,6 +680,9 @@ mod tests {
     use crate::machine::code::CodeId;
     use crate::machine::heap::{Binding, Spine, ThunkState, Value};
 
+    /// The indices free in a piece of code, as ranges.
+    type Free = Vec<std::ops::RangeInclusive<u32>>;
+
     /// The code the thunks of a test run, as far as a collection sees it:
     /// the code at position `i` has the free variables at `i` of the table.
     struct Program {
@@ -568,7 +691,7 @@ mod tests {
     }
 
     impl Program {
-        fn new(free_variables: &[FreeVariables]) -> Self {
+        fn new(free_variables: &[Free]) -> Self {
             Self {
                 code: Code::default(),
                 free_variables: FreeVariableTable::knowing(free_variables),
@@ -578,7 +701,7 @@ mod tests {
         /// Code at every position the tests use that can look up every
         /// binding, so that the collector keeps them all.
         fn everything() -> Self {
-            Self::new(&[FreeVariables::ALL; 16])
+            Self::new(&vec![vec![0..=u32::MAX]; 16])
         }
 
         fn collect<'heap>(&'heap mut self, heap: &'heap mut Heap) -> Collection<'heap> {
@@ -682,10 +805,8 @@ mod tests {
     }
 
     /// The free variables of code that uses exactly these indices.
-    fn uses(indices: &[u32]) -> FreeVariables {
-        indices.iter().fold(FreeVariables::NONE, |set, &index| {
-            set.union(FreeVariables::variable(Index::new(index)))
-        })
+    fn uses(indices: &[u32]) -> Free {
+        indices.iter().map(|&index| index..=index).collect()
     }
 
     /// An environment that binds index `i` to a neutral value of level `i`,
@@ -751,9 +872,9 @@ mod tests {
 
     #[test]
     fn a_thunk_keeps_what_its_code_uses_and_a_closure_what_its_body_uses_outside_its_binder() {
-        let mut table = [FreeVariables::ALL; 16];
+        let mut table = vec![vec![0..=u32::MAX]; 16];
         table[11] = uses(&[0, 2]);
-        table[12] = FreeVariables::NONE;
+        table[12] = uses(&[]);
         // A thunk over three bindings, collected alone: the heap after, the
         // thunk, what survived and the environment it kept.
         let collected = |state: fn(Environment) -> ThunkState| {
@@ -803,51 +924,134 @@ mod tests {
     }
 
     #[test]
-    fn a_use_past_sixty_one_keeps_everything_from_sixty_two_on() {
+    fn a_use_past_sixty_one_keeps_that_binding_and_no_other() {
         let mut heap = Heap::new();
-        let mut environment = levels(&mut heap, 70);
-        let mut program = Program::new(&[uses(&[5, 64])]);
+        let mut environment = levels(&mut heap, 200);
+        let mut program = Program::new(&[uses(&[5, 64, 65, 130])]);
         let mut collection = program.collect(&mut heap);
         collection.environment(&mut environment, CodeId::from_raw(0));
-        assert_eq!(
-            collection.finish(|_, _| {}).objects,
-            70 + 1 + 8,
-            "every cell, and thunks 5 and 62 on"
-        );
-        assert_eq!(level_at(&heap, environment, 5), Some(5));
-        assert_eq!(level_at(&heap, environment, 61), None);
-        assert!((62..70).all(|index| level_at(&heap, environment, index) == Some(index)));
+        // The list to its end, the bindings not used as holes.
+        assert_eq!(collection.finish(|_, _| {}).objects, 200 + 4);
+        let kept: Vec<u32> =
+            (0..200).filter(|&index| level_at(&heap, environment, index).is_some()).collect();
+        assert_eq!(kept, [5, 64, 65, 130]);
+        assert_eq!(heap.lookup(environment, Index::new(200)), Binding::Outside(Index::ZERO));
     }
 
     #[test]
-    fn a_cell_is_walked_past_at_most_once_for_each_index_it_can_be_asked_for() {
-        // Thunk `i` runs code that uses index `i` of one shared list of
-        // `size` cells. Walking from the head each time would pass
-        // `size * size / 2` cells; remembering what each cell has been
-        // asked for passes each at most 63 times.
-        let size: u32 = 3_000;
+    fn a_closure_keeps_what_its_body_uses_past_sixty_one_outside_its_binder() {
         let mut heap = Heap::new();
-        let environment = levels(&mut heap, size);
-        let table: Vec<FreeVariables> = (0..size).map(|index| uses(&[index])).collect();
+        let environment = levels(&mut heap, 100);
+        let body = CodeId::from_raw(0);
+        let mut closure =
+            heap.allocate(ThunkState::Evaluated(Value::Closure { body, environment }));
+        // The body's index 62 is the closure's 61, and its 90 the 89.
+        let mut program = Program::new(&[uses(&[0, 62, 90])]);
+        let mut collection = program.collect(&mut heap);
+        collection.thunk(&mut closure);
+        assert_eq!(collection.finish(|_, _| {}).objects, 1 + 100 + 2);
+        let ThunkState::Evaluated(Value::Closure { environment, .. }) = heap.state(closure) else {
+            panic!("a closure stays a closure");
+        };
+        let kept: Vec<u32> =
+            (0..100).filter(|&index| level_at(&heap, environment, index).is_some()).collect();
+        assert_eq!(kept, [61, 89]);
+    }
+
+    #[test]
+    fn a_use_past_the_end_of_the_list_stops_at_its_end() {
+        // Indices past the list are free in the whole term.
+        let mut heap = Heap::new();
+        let mut environment = levels(&mut heap, 70);
+        let mut program = Program::new(&[uses(&[66, 75, 1_000])]);
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut environment, CodeId::from_raw(0));
+        assert_eq!(collection.finish(|_, _| {}).objects, 70 + 1);
+        assert_eq!(level_at(&heap, environment, 66), Some(66));
+        assert_eq!(heap.lookup(environment, Index::new(75)), Binding::Outside(Index::new(5)));
+    }
+
+    #[test]
+    fn a_young_collection_reaches_a_far_index_through_young_cells_and_stops_at_old_ones() {
+        let mut heap = Heap::new();
+        let mut environment = levels(&mut heap, 10);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut environment, EVERY_BINDING);
+        collection.finish(|_, _| {});
+        heap.promote();
+        for level in 10..200 {
+            let thunk = variable(&mut heap, level);
+            environment = heap.bind(environment, thunk);
+        }
+        let mut program = Program::new(&[uses(&[70, 150, 195])]);
+        let mut collection = program.collect_young(&mut heap);
+        collection.environment(&mut environment, CodeId::from_raw(0));
+        // The old objects, the young cells, and the two young bindings used.
+        assert_eq!(collection.finish(|_, _| {}).objects, 20 + 190 + 2);
+        let young: Vec<u32> =
+            (0..190).filter(|&index| level_at(&heap, environment, index).is_some()).collect();
+        assert_eq!(young, [70, 150]);
+        // The old list, from index 190 on, stays as it was.
+        assert_eq!(level_at(&heap, environment, 195), Some(5));
+    }
+
+    /// A list of `size` cells and, for every `step`-th cell from the
+    /// head, a thunk whose list starts there and whose code uses the
+    /// indices `far`, all of them past 61: the program, the thunks, and
+    /// how many objects and links a collection of the thunks took.
+    fn far_uses(size: u32, step: u32, far: &[u32]) -> (u64, u64) {
+        let mut heap = Heap::new();
+        let mut lists = vec![Environment::EMPTY];
+        for level in 0..size {
+            let thunk = variable(&mut heap, level);
+            let list = heap.bind(*lists.last().expect("one"), thunk);
+            lists.push(list);
+        }
+        let code = CodeId::from_raw(0);
         let mut thunks: Vec<ThunkId> = (0..size)
-            .map(|code| {
-                let code = CodeId::from_raw(code);
+            .step_by(step as usize)
+            .map(|from_head| {
+                let environment = lists[(size - from_head) as usize];
                 heap.allocate(ThunkState::Delayed { code, environment })
             })
             .collect();
-        let mut program = Program::new(&table);
+        let mut program = Program::new(&[uses(far)]);
         let mut collection = program.collect(&mut heap);
         for thunk in &mut thunks {
             collection.thunk(thunk);
         }
         let collected = collection.finish(|_, _| {});
-        let size = u64::from(size);
-        assert_eq!(collected.objects as u64, 3 * size);
-        assert!(collected.cells_walked <= 63 * size, "{collected:?}");
-        // The first 62 thunks ask for something new of each cell they
-        // pass; the others all ask for "62 and beyond", and only the first
-        // of them walks on, past every cell to the end of the list.
-        assert_eq!(collected.cells_walked, (0..62).sum::<u64>() + size);
+        (collected.objects as u64, collected.cells_walked)
+    }
+
+    #[test]
+    fn a_far_index_is_reached_in_jumps_whatever_the_depth() {
+        // A thousand thunks along a chain of a quarter of a million
+        // bindings, each using bindings a hundred thousand down from its
+        // own list and further: walked cell by cell, a collection would
+        // pass a hundred and fifty million cells. Copying the list costs a
+        // link a cell, once, and each far index a few links more.
+        let far = [100_000, 100_001, 150_000];
+        let (size, step) = (250_000, 250);
+        let (objects, walked) = far_uses(size, step, &far);
+        let thunks = u64::from(size / step);
+        assert!(objects <= u64::from(size) + thunks * 4, "{objects} objects");
+        let per_index = (walked - u64::from(size)) / (thunks * far.len() as u64);
+        assert!(per_index <= 3 * 18, "{walked} links, {per_index} a far index");
+    }
+
+    #[test]
+    fn the_links_a_far_index_takes_grow_with_the_logarithm_of_its_depth() {
+        // The same uses, ten times as far down the list.
+        let links = |depth: u32| {
+            let far = [depth, depth + 1, depth + depth / 2];
+            let size = 3 * depth;
+            let (_, walked) = far_uses(size, size / 100, &far);
+            walked - u64::from(size)
+        };
+        let (near, far) = (links(1_000), links(100_000));
+        assert!(far < 2 * near, "{near} links at a thousand, {far} at a hundred thousand");
     }
 
     #[test]

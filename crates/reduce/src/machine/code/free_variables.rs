@@ -5,33 +5,47 @@ use lambda_term::Index;
 use super::{Code, CodeId, Head, HeadKind, Instruction};
 use crate::machine::chunked::ChunkedTable;
 
-/// The de Bruijn indices free in a piece of code, as far as the collector
-/// needs to know them: exactly for the indices below 62, and as one for all
-/// the others, which are taken to be used if any of them is.
+/// The de Bruijn indices below 62 free in a piece of code, one bit each,
+/// and whether any index from 62 on is free too. Which of those are, a
+/// [`FreeVariableTable`] says as [`FarVariables`]: together the two are
+/// exact at every depth.
 ///
 /// The collector keeps of an environment only the bindings that the code
-/// running in it can look up, and cuts the list after the last of them.
-/// Indices from 62 on are so rare that keeping everything from there on is
-/// no loss, and a set of free variables stays one word.
+/// running in it can look up. Most code looks up only bindings near it,
+/// and its set stays one word. A copied cell remembers in this form what
+/// has been asked of the list from it on, the far bit saying only that the
+/// list was gone into past the cell for far indices, so that its link
+/// stays.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct FreeVariables(u64);
 
 impl FreeVariables {
     /// The number of indices that each have a bit of their own.
-    const EXACT: u32 = 62;
+    pub(crate) const EXACT: u32 = 62;
 
-    /// The two top bits, which stand together for every index from
-    /// [`EXACT`](Self::EXACT) on: both are set or neither is.
-    const FAR: u64 = 0b11 << Self::EXACT;
+    /// The bits of the indices below [`EXACT`](Self::EXACT).
+    const NEAR: u64 = (1 << Self::EXACT) - 1;
+
+    /// The bit that says some index from [`EXACT`](Self::EXACT) on is free.
+    const FAR: u64 = 1 << Self::EXACT;
 
     /// No free variables: closed code.
     pub(crate) const NONE: Self = Self(0);
 
-    /// Every index, as a spine needs: all its arguments are used.
-    pub(crate) const ALL: Self = Self(u64::MAX);
+    /// Index zero alone: the first binding of a list.
+    pub(crate) const FIRST: Self = Self(1);
 
-    /// The variable with this index.
-    pub(crate) fn variable(index: Index) -> Self {
+    /// What a cell that the collector went past for far indices
+    /// remembers: that some index from [`EXACT`](Self::EXACT) on was asked
+    /// for.
+    pub(crate) const PASSED: Self = Self(Self::FAR);
+
+    /// Every index, as a spine needs: all its arguments are used.
+    pub(crate) const ALL: Self = Self(Self::NEAR | Self::FAR);
+
+    /// The variable with this index, if it is below
+    /// [`EXACT`](Self::EXACT); for another, only that there is one.
+    pub(crate) const fn variable(index: Index) -> Self {
         let index = index.get();
         Self(if index < Self::EXACT { 1 << index } else { Self::FAR })
     }
@@ -42,7 +56,8 @@ impl FreeVariables {
         Self(self.0 | other.0)
     }
 
-    /// Whether every variable free here is free in `other` too.
+    /// Whether every index below [`EXACT`](Self::EXACT) free here is free
+    /// in `other` too, and if one from there on is, `other` has one too.
     pub(crate) const fn is_within(self, other: Self) -> bool {
         self.0 & !other.0 == 0
     }
@@ -52,51 +67,110 @@ impl FreeVariables {
         self.0 & 1 == 1
     }
 
+    /// Whether some index from [`EXACT`](Self::EXACT) on is free.
+    pub(crate) const fn has_far(self) -> bool {
+        self.0 & Self::FAR != 0
+    }
+
     /// The free variables of an abstraction whose body has these: the
     /// body's index zero is its own binder, and the others are one less
     /// outside it. Read from a list instead, it is what is used of the
-    /// list's rest. The bits that stand for all the indices from 62 on
-    /// stand for 61 as well afterwards, since one of them may be 62.
+    /// list's rest. The far bit stays: an index 62 of the body is 61
+    /// outside it, which the [`FarVariables`] bring in.
     #[must_use]
     pub(crate) const fn under_binder(self) -> Self {
-        // An arithmetic shift copies the top bit down, so the two top bits
-        // stay equal.
-        Self(((self.0 as i64) >> 1) as u64)
+        Self((self.0 & Self::NEAR) >> 1 | self.0 & Self::FAR)
     }
 
-    /// The free variables of `instruction`, from those of the code it
-    /// refers to.
-    fn of_instruction(instruction: Instruction, of: impl Fn(CodeId) -> Self) -> Self {
-        let of_head = |head: Head| match head.kind() {
-            HeadKind::Code(function) => of(function),
-            HeadKind::Variable(index) => Self::variable(index),
-        };
-        match instruction {
-            Instruction::Variable(index) => Self::variable(index),
-            Instruction::Global(_) | Instruction::ClosedAbstraction { .. } => Self::NONE,
-            Instruction::Abstraction { body } => of(body).under_binder(),
-            Instruction::Apply { function, argument } => of_head(function).union(of(argument)),
-            Instruction::ApplyVariable { function, argument } => {
-                of_head(function).union(Self::variable(argument))
-            }
-            Instruction::ApplyGlobal { function, .. } => of_head(function),
-            Instruction::ApplyAbstraction { function, body } => {
-                of_head(function).union(of(body).under_binder())
-            }
-        }
+    /// These with the index `index`, below [`EXACT`](Self::EXACT), too.
+    const fn with(self, index: u32) -> Self {
+        Self(self.0 | 1 << index)
+    }
+
+    /// These, with the far bit set if `far`, and cleared otherwise.
+    const fn far(self, far: bool) -> Self {
+        Self(self.0 & Self::NEAR | if far { Self::FAR } else { 0 })
     }
 
     /// The entry a [`FreeVariableTable`] holds for these: never zero, since
-    /// the top bit is never set alone.
+    /// the top bit, which no set has, is set.
     const fn as_entry(self) -> u64 {
-        self.0 ^ 1 << 63
+        self.0 | 1 << 63
     }
 
     /// The free variables a [`FreeVariableTable`] entry holds, unless it
     /// holds nothing yet.
     const fn from_entry(entry: u64) -> Option<Self> {
-        if entry == 0 { None } else { Some(Self(entry ^ 1 << 63)) }
+        if entry == 0 { None } else { Some(Self(entry & !(1 << 63))) }
     }
+}
+
+/// The indices from `first` to `last`, both included, all from
+/// [`FreeVariables::EXACT`] on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Run {
+    first: u32,
+    last: u32,
+}
+
+/// The indices from [`FreeVariables::EXACT`] on free in a piece of code,
+/// as the runs of a [`FreeVariableTable`] from `start` up to `end`, each
+/// index taken `lowered` less: as many binders out from the code.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct FarVariables {
+    start: u32,
+    end: u32,
+    lowered: u32,
+}
+
+impl FarVariables {
+    /// None.
+    pub(crate) const NONE: Self = Self { start: 0, end: 0, lowered: 0 };
+}
+
+/// What a piece of code uses of the list it runs in: the indices below
+/// [`FreeVariables::EXACT`] and, if the far bit says there are any, those
+/// from there on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Uses {
+    pub(crate) near: FreeVariables,
+    pub(crate) far: FarVariables,
+}
+
+impl Uses {
+    /// What code with these free variables uses outside one binder, as a
+    /// closure's body does of the closure's list.
+    #[must_use]
+    pub(crate) const fn under_binder(self) -> Self {
+        let far = if self.near.has_far() {
+            FarVariables { lowered: self.far.lowered + 1, ..self.far }
+        } else {
+            self.far
+        };
+        Self { near: self.near.under_binder(), far }
+    }
+}
+
+/// The indices from [`FreeVariables::EXACT`] on that code uses of a list,
+/// still to be reached, in order: from `next` on in the run at `run`, each
+/// taken `lowered` less.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FarIndices {
+    run: u32,
+    end: u32,
+    next: u32,
+    lowered: u32,
+}
+
+/// A piece of an instruction whose free variables are part of its own.
+#[derive(Clone, Copy)]
+enum Part {
+    /// A variable.
+    Variable(Index),
+    /// Code in the same scope.
+    Code(CodeId),
+    /// The body of an abstraction: code one binder in.
+    Body(CodeId),
 }
 
 /// The free variables of the instructions of one program, each found the
@@ -109,6 +183,11 @@ impl FreeVariables {
 /// is allocated: a large program of which little code is still running
 /// costs little.
 ///
+/// The indices from [`FreeVariables::EXACT`] on are kept as runs of
+/// consecutive indices, which code deep inside a chain of bindings mostly
+/// has; an instruction whose runs are those of one of its parts shares
+/// them.
+///
 /// The table is about one program, and a machine that is loaded with
 /// another [forgets](Self::forget) it.
 pub(crate) struct FreeVariableTable {
@@ -117,14 +196,29 @@ pub(crate) struct FreeVariableTable {
     /// Memory is taken only for the chunks of instructions that have been
     /// found.
     entries: ChunkedTable<u64>,
+    /// For each instruction with free variables from
+    /// [`FreeVariables::EXACT`] on, where its runs are: the start in the
+    /// upper half and the end in the lower. Zero for the others.
+    far: ChunkedTable<u64>,
+    /// The runs of every instruction that has any, each instruction's in
+    /// order and apart.
+    runs: Vec<Run>,
     /// The instructions whose free variables are being found, the last
     /// first.
     pending: Vec<CodeId>,
+    /// The runs of the instruction being found, put together.
+    scratch: Vec<Run>,
 }
 
 impl Default for FreeVariableTable {
     fn default() -> Self {
-        Self { entries: ChunkedTable::new(0), pending: Vec::new() }
+        Self {
+            entries: ChunkedTable::new(0),
+            far: ChunkedTable::new(0),
+            runs: Vec::new(),
+            pending: Vec::new(),
+            scratch: Vec::new(),
+        }
     }
 }
 
@@ -133,16 +227,30 @@ impl FreeVariableTable {
     /// kept for it.
     pub(crate) fn forget(&mut self) {
         self.entries.clear();
+        self.far.clear();
+        self.runs.clear();
         self.pending.clear();
     }
 
-    /// A table that knows the free variables of the code at every position
-    /// already, for tests of what uses the table.
+    /// A table that knows already that the code at every position has the
+    /// indices of these ranges free, for tests of what uses the table.
     #[cfg(test)]
-    pub(crate) fn knowing(free_variables: &[FreeVariables]) -> Self {
+    pub(crate) fn knowing(free_variables: &[Vec<std::ops::RangeInclusive<u32>>]) -> Self {
         let mut table = Self::default();
-        for (position, &free) in free_variables.iter().enumerate() {
-            table.record(CodeId::new(position), free);
+        for (position, ranges) in free_variables.iter().enumerate() {
+            table.scratch.clear();
+            let mut near = FreeVariables::NONE;
+            for range in ranges {
+                let (first, last) = (*range.start(), *range.end());
+                for index in first..=last.min(FreeVariables::EXACT - 1) {
+                    near = near.with(index);
+                }
+                if last >= FreeVariables::EXACT {
+                    let first = first.max(FreeVariables::EXACT);
+                    table.scratch.push(Run { first, last });
+                }
+            }
+            table.store(CodeId::new(position), near, None);
         }
         table
     }
@@ -157,6 +265,54 @@ impl FreeVariableTable {
         }
     }
 
+    /// What `at`, an instruction of `code`, uses of the list it runs in.
+    #[inline(always)]
+    pub(crate) fn uses(&mut self, code: &Code, at: CodeId) -> Uses {
+        let near = self.of(code, at);
+        let far = if near.has_far() { self.far_of(at) } else { FarVariables::NONE };
+        Uses { near, far }
+    }
+
+    /// The far variables of `at`, which has some and has been found.
+    fn far_of(&self, at: CodeId) -> FarVariables {
+        let packed = self.far.get(at.position());
+        debug_assert_ne!(packed, 0, "the far variables are found with the others");
+        let (start, end) = ((packed >> 32) as u32, packed as u32);
+        FarVariables { start, end, lowered: 0 }
+    }
+
+    /// What `uses` asks of a list: the indices below
+    /// [`FreeVariables::EXACT`], those that the far variables have come to
+    /// by being lowered among them, and the far indices left.
+    pub(crate) fn split(&self, uses: Uses) -> (FreeVariables, FarIndices) {
+        let FarVariables { start, end, lowered } = uses.far;
+        let next = if start < end { self.runs[start as usize].first } else { 0 };
+        let mut far = FarIndices { run: start, end, next, lowered };
+        let mut near = uses.near.far(false);
+        while far.run < far.end && far.next - far.lowered < FreeVariables::EXACT {
+            let index = self.next_far(&mut far).expect("there is one");
+            near = near.with(index);
+        }
+        (near, far)
+    }
+
+    /// The next of the far indices, the least first.
+    pub(crate) fn next_far(&self, far: &mut FarIndices) -> Option<u32> {
+        if far.run == far.end {
+            return None;
+        }
+        let index = far.next - far.lowered;
+        if far.next < self.runs[far.run as usize].last {
+            far.next += 1;
+        } else {
+            far.run += 1;
+            if far.run < far.end {
+                far.next = self.runs[far.run as usize].first;
+            }
+        }
+        Some(index)
+    }
+
     /// The free variables of `at`, if they have been found.
     fn known(&self, at: CodeId) -> Option<FreeVariables> {
         FreeVariables::from_entry(self.entry(at))
@@ -168,8 +324,39 @@ impl FreeVariableTable {
         self.entries.get(at.position())
     }
 
-    fn record(&mut self, at: CodeId, free: FreeVariables) {
-        self.entries.set(at.position(), free.as_entry());
+    /// Records that `at` has `near` free and, from
+    /// [`FreeVariables::EXACT`] on, the runs in `scratch`, sorted: those at
+    /// `shared` if they are the same.
+    fn store(&mut self, at: CodeId, near: FreeVariables, shared: Option<(u32, u32)>) {
+        self.scratch.sort_unstable_by_key(|run| run.first);
+        let mut kept = 0;
+        for index in 0..self.scratch.len() {
+            let run = self.scratch[index];
+            if kept > 0 && run.first <= self.scratch[kept - 1].last.saturating_add(1) {
+                let last = &mut self.scratch[kept - 1].last;
+                *last = (*last).max(run.last);
+            } else {
+                self.scratch[kept] = run;
+                kept += 1;
+            }
+        }
+        self.scratch.truncate(kept);
+        let near = near.far(kept > 0);
+        self.entries.set(at.position(), near.as_entry());
+        if kept == 0 {
+            return;
+        }
+        let (start, end) = match shared {
+            Some((start, end)) if self.runs[start as usize..end as usize] == self.scratch[..] => {
+                (start, end)
+            }
+            _ => {
+                let start = u32::try_from(self.runs.len()).expect("runs fit the table");
+                self.runs.extend_from_slice(&self.scratch);
+                (start, u32::try_from(self.runs.len()).expect("runs fit the table"))
+            }
+        };
+        self.far.set(at.position(), u64::from(start) << 32 | u64::from(end));
     }
 
     /// Finds the free variables of `at` and of every instruction it refers
@@ -177,7 +364,8 @@ impl FreeVariableTable {
     /// to instructions emitted before them, so this ends. Each is found
     /// once and looked at twice at most, so over all the collections of a
     /// run the table costs at most a few steps for each instruction of the
-    /// program, and only for those that code which survived can reach.
+    /// program, and for each run of far indices, and only for those that
+    /// code which survived can reach.
     #[cold]
     #[inline(never)]
     fn find(&mut self, code: &Code, at: CodeId) -> FreeVariables {
@@ -195,39 +383,99 @@ impl FreeVariableTable {
                 }
             }
             if self.pending.len() == waiting {
-                let free = FreeVariables::of_instruction(instruction, |operand| {
-                    self.known(operand).expect("the operands are found first")
-                });
-                self.record(next, free);
+                self.found(next, instruction);
                 self.pending.pop();
             }
         }
         self.known(at).expect("just found")
     }
+
+    /// Records the free variables of `at`, `instruction`, from those of
+    /// its parts, which are known.
+    fn found(&mut self, at: CodeId, instruction: Instruction) {
+        self.scratch.clear();
+        let mut near = FreeVariables::NONE;
+        // The runs of a part taken as they are, which the instruction may
+        // share.
+        let mut shared = None;
+        for part in parts(instruction).into_iter().flatten() {
+            let (code, lowered) = match part {
+                Part::Variable(index) => {
+                    near = near.union(FreeVariables::variable(index));
+                    if index.get() >= FreeVariables::EXACT {
+                        self.scratch.push(Run { first: index.get(), last: index.get() });
+                    }
+                    continue;
+                }
+                Part::Code(code) => (code, false),
+                Part::Body(code) => (code, true),
+            };
+            let free = self.known(code).expect("the operands are found first");
+            if !free.has_far() {
+                near = near.union(if lowered { free.under_binder() } else { free });
+                continue;
+            }
+            let FarVariables { start, end, .. } = self.far_of(code);
+            let runs = &self.runs[start as usize..end as usize];
+            if lowered {
+                near = near.union(free.under_binder());
+                for &Run { first, last } in runs {
+                    if first == FreeVariables::EXACT {
+                        near = near.with(FreeVariables::EXACT - 1);
+                    }
+                    if last > FreeVariables::EXACT {
+                        let last = if last == u32::MAX { last } else { last - 1 };
+                        self.scratch
+                            .push(Run { first: (first - 1).max(FreeVariables::EXACT), last });
+                    }
+                }
+            } else {
+                near = near.union(free);
+                shared = Some((start, end));
+                self.scratch.extend_from_slice(runs);
+            }
+        }
+        self.store(at, near, shared);
+    }
+}
+
+/// The parts of an instruction whose free variables are part of its own:
+/// not closed abstractions or globals, which have none.
+fn parts(instruction: Instruction) -> [Option<Part>; 2] {
+    let head = |head: Head| match head.kind() {
+        HeadKind::Code(function) => Part::Code(function),
+        HeadKind::Variable(index) => Part::Variable(index),
+    };
+    match instruction {
+        Instruction::Variable(index) => [Some(Part::Variable(index)), None],
+        Instruction::Global(_) | Instruction::ClosedAbstraction { .. } => [None, None],
+        Instruction::Abstraction { body } => [Some(Part::Body(body)), None],
+        Instruction::Apply { function, argument } => {
+            [Some(head(function)), Some(Part::Code(argument))]
+        }
+        Instruction::ApplyVariable { function, argument } => {
+            [Some(head(function)), Some(Part::Variable(argument))]
+        }
+        Instruction::ApplyGlobal { function, .. } => [Some(head(function)), None],
+        Instruction::ApplyAbstraction { function, body } => {
+            [Some(head(function)), Some(Part::Body(body))]
+        }
+    }
 }
 
 /// The code an instruction refers to whose free variables are part of its
-/// own: not that of closed abstractions or globals, which have none.
+/// own.
 fn operands(instruction: Instruction) -> [Option<CodeId>; 2] {
-    let head = |head: Head| match head.kind() {
-        HeadKind::Code(function) => Some(function),
-        HeadKind::Variable(_) => None,
-    };
-    match instruction {
-        Instruction::Variable(_)
-        | Instruction::Global(_)
-        | Instruction::ClosedAbstraction { .. } => [None, None],
-        Instruction::Abstraction { body } => [Some(body), None],
-        Instruction::Apply { function, argument } => [head(function), Some(argument)],
-        Instruction::ApplyVariable { function, .. } | Instruction::ApplyGlobal { function, .. } => {
-            [head(function), None]
-        }
-        Instruction::ApplyAbstraction { function, body } => [head(function), Some(body)],
-    }
+    parts(instruction).map(|part| match part? {
+        Part::Code(code) | Part::Body(code) => Some(code),
+        Part::Variable(_) => None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use lambda_term::{TermStore, TermTree};
 
     use super::*;
@@ -239,10 +487,34 @@ mod tests {
         })
     }
 
-    /// Whether the variable `index` is free, read through the binders one
-    /// at a time as the collector reads a list.
+    /// Whether the variable `index`, below 62, is free, read through the
+    /// binders one at a time as the collector reads a list.
     fn contains(set: FreeVariables, index: u32) -> bool {
         (0..index).fold(set, |set, _| set.under_binder()).includes_first()
+    }
+
+    impl FreeVariableTable {
+        /// Every index free in `at`, an instruction of `code`.
+        fn indices(&mut self, code: &Code, at: CodeId) -> BTreeSet<u32> {
+            let Uses { near, far } = self.uses(code, at);
+            let mut indices: BTreeSet<u32> =
+                (0..FreeVariables::EXACT).filter(|&index| contains(near, index)).collect();
+            for run in &self.runs[far.start as usize..far.end as usize] {
+                indices.extend(run.first..=run.last);
+            }
+            indices
+        }
+
+        /// Every index that a collection asks for of a list, for `uses`.
+        fn asked(&self, uses: Uses) -> BTreeSet<u32> {
+            let (near, mut far) = self.split(uses);
+            let mut asked: BTreeSet<u32> =
+                (0..FreeVariables::EXACT).filter(|&index| contains(near, index)).collect();
+            while let Some(index) = self.next_far(&mut far) {
+                asked.insert(index);
+            }
+            asked
+        }
     }
 
     #[test]
@@ -257,11 +529,11 @@ mod tests {
     }
 
     #[test]
-    fn the_indices_from_sixty_two_on_are_used_together() {
+    fn the_word_says_only_that_some_index_from_sixty_two_on_is_free() {
         let far = set(&[1, 500]);
+        assert!(far.has_far() && !set(&[1, 61]).has_far());
         assert!(contains(far, 1));
-        assert!(!contains(far, 61));
-        assert!(contains(far, 62) && contains(far, 63) && contains(far, 1_000));
+        assert!((2..200).all(|index| !contains(far, index)));
         assert_eq!(set(&[62]), set(&[700]));
     }
 
@@ -269,24 +541,36 @@ mod tests {
     fn going_out_of_a_binder_drops_index_zero_and_lowers_the_others() {
         assert_eq!(set(&[0, 1, 5]).under_binder(), set(&[0, 4]));
         assert_eq!(set(&[0]).under_binder(), FreeVariables::NONE);
-        // Index 62 in the body may be index 61 or 62 or more outside it.
-        assert_eq!(set(&[62]).under_binder(), set(&[61, 62]));
-        assert_eq!(FreeVariables::ALL.under_binder(), FreeVariables::ALL);
+        // Index 62 of the body is 61 outside it, which the far variables
+        // say; the word keeps only that there are far ones.
+        assert_eq!(set(&[0, 62]).under_binder(), set(&[62]));
+        let all = FreeVariables::ALL.under_binder();
+        assert!(all.has_far() && (0..61).all(|index| contains(all, index)));
+        assert!(!contains(all, 61));
     }
 
-    /// The free variables of a tree by the textbook definition, in the form
-    /// the collector keeps them.
-    fn free_in(tree: &TermTree) -> FreeVariables {
+    /// The free variables of a tree by the textbook definition.
+    fn free_in(tree: &TermTree) -> BTreeSet<u32> {
         match tree {
-            TermTree::Var(index) => FreeVariables::variable(*index),
-            TermTree::Abs(body) => free_in(body).under_binder(),
-            TermTree::App(function, argument) => free_in(function).union(free_in(argument)),
+            TermTree::Var(index) => BTreeSet::from([index.get()]),
+            TermTree::Abs(body) => {
+                free_in(body).into_iter().filter_map(|index| index.checked_sub(1)).collect()
+            }
+            TermTree::App(function, argument) => {
+                free_in(function).union(&free_in(argument)).copied().collect()
+            }
         }
     }
 
+    /// `body` under `binders` abstractions.
+    fn under(binders: usize, body: TermTree) -> TermTree {
+        (0..binders).fold(body, |body, _| TermTree::abs(body))
+    }
+
     /// Terms with free variables, closed parts that become globals,
-    /// variables applied to variables and to abstractions, and an index
-    /// past the exact ones.
+    /// variables applied to variables and to abstractions, and indices
+    /// past the exact ones: alone and in runs, crossing index 62 as they
+    /// go out of binders, shared, and free in the whole term.
     fn examples() -> Vec<TermTree> {
         use TermTree as T;
         let open = T::abs(T::app(
@@ -297,9 +581,21 @@ mod tests {
             T::app(T::var(0), T::abs(T::abs(T::app(T::var(1), T::var(0))))),
             T::app(T::abs(T::var(0)), T::abs(T::var(0))),
         );
-        let deep =
-            (0..70).fold(T::app(T::app(T::var(65), T::var(3)), T::var(70)), |body, _| T::abs(body));
-        vec![open, closed_inside, deep]
+        let deep = under(70, T::app(T::app(T::var(65), T::var(3)), T::var(70)));
+        // A spine of every index from 0 to 199, under 150 binders.
+        let spine =
+            under(150, (1..200).fold(T::var(0), |spine, index| T::app(spine, T::var(index))));
+        // Far indices in a function and in an abstraction applied to it,
+        // the same subterm at two depths, and gaps between the runs.
+        let shared = T::app(T::var(64), T::abs(T::app(T::var(63), T::var(90))));
+        let mixed = under(
+            40,
+            T::app(
+                T::app(T::abs(T::app(shared.clone(), T::var(62))), shared.clone()),
+                under(3, T::app(T::app(T::var(66), T::var(140)), T::abs(shared))),
+            ),
+        );
+        vec![open, closed_inside, deep, spine, mixed]
     }
 
     #[test]
@@ -309,7 +605,7 @@ mod tests {
                 let mut store = TermStore::new();
                 let term = store.insert_tree(&tree);
                 let (code, _) = compile(&store, term, share, CodeId::LIMIT).unwrap();
-                let expected: Vec<FreeVariables> = (0..code.len())
+                let expected: Vec<BTreeSet<u32>> = (0..code.len())
                     .map(|position| {
                         free_in(&store.extract_tree(code.source(CodeId::new(position))))
                     })
@@ -318,16 +614,77 @@ mod tests {
                 // way to others; asked from the first up, each is found alone.
                 let mut downwards = FreeVariableTable::default();
                 let mut upwards = FreeVariableTable::default();
-                for (position, &free) in expected.iter().enumerate().rev() {
+                for (position, free) in expected.iter().enumerate().rev() {
                     let at = CodeId::new(position);
-                    assert_eq!(downwards.of(&code, at), free, "{tree:?} at {position}");
+                    assert_eq!(&downwards.indices(&code, at), free, "{tree:?} at {position}");
                 }
-                for (position, &free) in expected.iter().enumerate() {
+                for (position, free) in expected.iter().enumerate() {
                     let at = CodeId::new(position);
-                    assert_eq!(upwards.of(&code, at), free, "{tree:?} at {position}");
+                    assert_eq!(&upwards.indices(&code, at), free, "{tree:?} at {position}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_collection_asks_of_a_list_for_exactly_the_indices_the_code_has_free() {
+        for tree in examples() {
+            let mut store = TermStore::new();
+            let term = store.insert_tree(&tree);
+            let (code, _) = compile(&store, term, true, CodeId::LIMIT).unwrap();
+            let mut table = FreeVariableTable::default();
+            for position in 0..code.len() {
+                let at = CodeId::new(position);
+                let free = table.indices(&code, at);
+                let uses = table.uses(&code, at);
+                assert_eq!(table.asked(uses), free, "{tree:?} at {position}");
+                // Outside one binder, as a closure's list is asked.
+                let outside: BTreeSet<u32> =
+                    free.iter().filter_map(|index| index.checked_sub(1)).collect();
+                assert_eq!(table.asked(uses.under_binder()), outside, "at {position}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_spine_of_consecutive_far_indices_keeps_a_run_an_instruction() {
+        // `λ…λ. 0 1 2 … 999` under a thousand binders: every partial
+        // application has the indices from 62 to its last as one run.
+        let spine = (1..1_000)
+            .fold(TermTree::var(0), |spine, index| TermTree::app(spine, TermTree::var(index)));
+        let mut store = TermStore::new();
+        let term = store.insert_tree(&under(1_000, spine));
+        let (code, _) = compile(&store, term, false, CodeId::LIMIT).unwrap();
+        let mut table = FreeVariableTable::default();
+        for position in 0..code.len() {
+            table.of(&code, CodeId::new(position));
+        }
+        assert!(table.runs.len() <= code.len(), "{} runs for {}", table.runs.len(), code.len());
+        // The abstractions down from the spine share nothing with it, but
+        // each has one run, until the indices have all come below 62.
+        assert!(table.runs.len() >= 1_000 - 62, "{} runs", table.runs.len());
+    }
+
+    #[test]
+    fn an_instruction_whose_far_indices_are_those_of_a_part_shares_its_runs() {
+        use TermTree as T;
+        // `x₁₀₀ (λ. 0) 1`, under a hundred binders: the application of the
+        // far variable to a closed abstraction has the variable's run, and
+        // the application of that to index 1 has it too.
+        let body = T::app(T::app(T::var(100), T::abs(T::var(0))), T::var(1));
+        let mut store = TermStore::new();
+        let term = store.insert_tree(&under(1, body));
+        let (code, entry) = compile(&store, term, false, CodeId::LIMIT).unwrap();
+        let mut table = FreeVariableTable::default();
+        let (Instruction::Abstraction { body } | Instruction::ClosedAbstraction { body }) =
+            code.instruction(entry)
+        else {
+            panic!("compiled to {:?}", code.instruction(entry));
+        };
+        assert_eq!(table.indices(&code, body), BTreeSet::from([1, 100]));
+        assert_eq!(table.runs.len(), 1, "{:?}", table.runs);
+        assert_eq!(table.indices(&code, entry), BTreeSet::from([0, 99]));
+        assert_eq!(table.runs.len(), 2, "{:?}", table.runs);
     }
 
     #[test]

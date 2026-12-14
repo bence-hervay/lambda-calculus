@@ -15,15 +15,11 @@
 //!
 //! A run holds one page at a time: each is taken apart into the next, and
 //! the paths of the display that a write did not rebuild are shared with
-//! the page before. So on a page of one cell what survives a collection
-//! stays under a ceiling however many pieces are written, on a machine
-//! that collects whenever its heap has doubled. A page of three or more
-//! rows does not yet: its scroll makes the new trie inside a binder for
-//! every node of the old one, more than the 62 innermost binders of an
-//! environment that the machine's collector tells apart, so each node it
-//! makes keeps them all, the old trie with them, and so every display
-//! before. The law of a page of six rows waits on the collector (see the
-//! ignored test of a run on a tall page).
+//! the page before. So what survives a collection stays under a ceiling
+//! however many pieces are written, on a machine that collects whenever
+//! its heap has doubled: on a page of one cell, and on a page of six rows,
+//! whose scroll makes the new trie inside a binder for every node of the
+//! old one, and whose nodes keep only the bindings they use, however deep.
 
 use std::ops::RangeInclusive;
 use std::rc::Rc;
@@ -54,7 +50,6 @@ const PIECES_PER_SIZE: u64 = 16;
 /// A terminal of 4 × 6 cells of unscii-8's letters, its pixels of the
 /// smallest size: a page whose scroll binds rows more than 62 binders
 /// deep.
-#[cfg(test)]
 fn tall() -> Rc<TextLayout> {
     use super::{GlyphSet, Leading};
     use crate::components::display::grid::Shape;
@@ -95,19 +90,6 @@ fn held_pages(
         machine: COLLECTING,
         shape: LawShape::Bounded { degree: 0, leading },
     }
-}
-
-/// The law of memory of a run on a [tall](tall) page, which does not hold
-/// yet: see the [module](self). Checked by an ignored test, and one of the
-/// group's laws once it holds.
-#[cfg(test)]
-pub(super) fn tall_page(group: &DisplayText) -> Growth {
-    held_pages(
-        "display_text_run (an empty page of 4 × 6 cells of unscii-8, 16k pieces of a byte)",
-        group.run(),
-        tall,
-        8_000..=14_000,
-    )
 }
 
 /// The laws of the group.
@@ -197,6 +179,14 @@ pub(super) fn laws(group: &DisplayText) -> Vec<Growth> {
             group.run(),
             || layout(1, 1),
             110..=200,
+        ),
+        // And on a page of six rows, whose scroll binds rows more than 62
+        // binders deep.
+        held_pages(
+            "display_text_run (an empty page of 4 × 6 cells of unscii-8, 16k pieces of a byte)",
+            group.run(),
+            tall,
+            8_000..=14_000,
         ),
     ]
 }

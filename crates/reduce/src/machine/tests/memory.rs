@@ -341,3 +341,27 @@ fn a_record_written_out_in_place_keeps_nothing_of_the_one_it_replaces() {
     assert!(long < 48, "{long} objects survived at 8000 rounds");
     assert!(long <= short + 4, "{short} objects survived at 1000 rounds, {long} at 8000");
 }
+
+#[test]
+fn a_record_wider_than_the_exact_indices_keeps_nothing_of_the_one_it_replaces() {
+    // The record of four above with seventy fields: the new record, made
+    // where the old one and all its fields are in scope, finds `x` at
+    // index seventy and the old record past it. A collector that keeps
+    // every binding from some index on keeps every record ever made.
+    const FIELDS: usize = 70;
+    let fields: Vec<String> = (0..FIELDS).map(|field| format!("v{field}")).collect();
+    let binders = fields.join(" ");
+    let kept = fields[1..].join(" ");
+    let set = format!("(λt x. t (λ{binders} f. f x {kept}))");
+    let not = "(λp. p (λa b. b) (λa b. a))";
+    let flip_first = format!("(λt. {set} t (t (λ{binders}. {not} v0)))");
+    let force_first = format!("(λt k. t (λ{binders}. v0 k k))");
+    let repeat_strict = "(λforce n f. n (λcontinue x. force x (continue (f x))) (λx. x))";
+    let start = format!("(λf. f{})", " (λa b. a)".repeat(FIELDS));
+    let flipping =
+        |rounds| format!("{repeat_strict} {force_first} {} {flip_first} {start}", church(rounds));
+    let short = peak_survivors(&flipping(500));
+    let long = peak_survivors(&flipping(4_000));
+    assert!(long < 4 * FIELDS, "{long} objects survived at 4000 rounds");
+    assert!(long <= short + 4, "{short} objects survived at 500 rounds, {long} at 4000");
+}
