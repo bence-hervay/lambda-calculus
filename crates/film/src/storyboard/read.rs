@@ -8,9 +8,9 @@ use lambda_syntax::entries::{Entry, entries};
 
 use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
-    Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, Corner,
-    Engine, Fade, Film, Fit, Layer, LayerIndex, MarkRule, MarkSpec, Motion, PageCells, Palette,
-    Place, RunDrawing, RunIndex, RunSpec, RunView, RunWindow, Shot, ShotIndex, SourceSpec,
+    Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, CopyTint,
+    Corner, Engine, Fade, Film, Fit, Layer, LayerIndex, MarkRule, MarkSpec, Motion, PageCells,
+    Palette, Place, RunDrawing, RunIndex, RunSpec, RunView, RunWindow, Shot, ShotIndex, SourceSpec,
     StepStyle, StepsSpec, Storyboard,
 };
 use super::values::{
@@ -883,6 +883,12 @@ fn read_style(arguments: &mut Arguments<'_, '_>) -> Result<StepStyle, Storyboard
             let mut motion = Motion::DEFAULT;
             if arguments.keyword("hold") {
                 motion.hold = seconds(arguments.word("a time")?)?;
+                if let Some(held) = arguments.optional_name() {
+                    motion.held = held;
+                }
+            }
+            if arguments.keyword("tint") {
+                motion.copies = named::<CopyTint>(arguments.word("mix or keep")?)?;
             }
             if arguments.peek().is_some() {
                 motion.easing = named::<Easing>(arguments.word("an easing")?)?;

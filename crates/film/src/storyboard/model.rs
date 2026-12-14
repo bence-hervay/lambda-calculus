@@ -353,19 +353,64 @@ pub enum StepStyle {
     Move(Motion),
 }
 
-/// A step shown as a motion: held still a moment, then morphed.
+/// A step shown as a motion: one morph, and a moment held still.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Motion {
-    /// How long a state is held still before its step starts to move,
-    /// while steps are slow; less as they quicken, none at the quickest.
+    /// How long a state is held still, while steps are slow; less as
+    /// they quicken, none at the quickest.
     pub hold: Seconds,
+    /// Whether the hold comes before the morph or after it.
+    pub held: Held,
+    /// What colour the copies of the argument take.
+    pub copies: CopyTint,
     /// How the morph goes.
     pub easing: Easing,
 }
 
 impl Motion {
-    /// A hold of a sixth of a second, and smoothstep.
-    pub const DEFAULT: Self = Self { hold: Seconds::milliseconds(170), easing: Easing::Smooth };
+    /// The morph first, smoothstep, then a hold of half a second; the
+    /// copies landing as a mix of the argument's colour and the variable's.
+    pub const DEFAULT: Self = Self {
+        hold: Seconds::milliseconds(500),
+        held: Held::After,
+        copies: CopyTint::Mix,
+        easing: Easing::Smooth,
+    };
+}
+
+/// Where a step's hold comes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Held {
+    /// Before the morph: the step's parts light up while the state is
+    /// held, then move.
+    Before,
+    /// After the morph: the parts turn to their colours as they move, and
+    /// the new state settles.
+    After,
+}
+
+named_option! {
+    Held: "hold" {
+        Before => "before",
+        After => "after",
+    }
+}
+
+/// The colour the copies of a step's argument land in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum CopyTint {
+    /// Half way by hue from the argument's colour to that of the variable
+    /// each replaces, and so on after.
+    Mix,
+    /// The argument's colour.
+    Keep,
+}
+
+named_option! {
+    CopyTint: "tint of the copies" {
+        Mix => "mix",
+        Keep => "keep",
+    }
 }
 
 /// A part of each state that is coloured, and its colour.

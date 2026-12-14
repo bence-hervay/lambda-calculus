@@ -73,10 +73,93 @@ impl Rgb {
         }
     }
 
+    /// The colour `amount` of the way from this one to `other` by hue:
+    /// the hue turns the shorter way round, and saturation and value
+    /// change evenly, so two full hues meet in the full hue between them.
+    /// A grey takes the hue of the other colour.
+    #[must_use]
+    pub fn blended(self, other: Self, amount: f32) -> Self {
+        if amount <= 0.0 {
+            return self;
+        }
+        if amount >= 1.0 || self == other {
+            return other;
+        }
+        let (from, to) = (Hsv::of(self), Hsv::of(other));
+        let (from_hue, to_hue) = match (from.hue, to.hue) {
+            (Some(from), Some(to)) => (from, to),
+            (Some(hue), None) | (None, Some(hue)) => (hue, hue),
+            (None, None) => (0.0, 0.0),
+        };
+        let turn = (to_hue - from_hue + 540.0) % 360.0 - 180.0;
+        Hsv {
+            hue: Some((from_hue + turn * amount + 360.0) % 360.0),
+            saturation: from.saturation + (to.saturation - from.saturation) * amount,
+            value: from.value + (to.value - from.value) * amount,
+        }
+        .colour()
+    }
+
     /// The channels in sRGB, eight bits each.
     #[must_use]
     pub fn to_srgb8(self) -> [u8; 3] {
         [linear_to_srgb8(self.red), linear_to_srgb8(self.green), linear_to_srgb8(self.blue)]
+    }
+}
+
+/// A colour as hue, saturation and value, over sRGB as it is encoded.
+#[derive(Clone, Copy, Debug)]
+struct Hsv {
+    /// The hue in degrees, none for a grey.
+    hue: Option<f32>,
+    saturation: f32,
+    value: f32,
+}
+
+impl Hsv {
+    fn of(colour: Rgb) -> Self {
+        let encode = |linear: f32| {
+            let linear = linear.clamp(0.0, 1.0);
+            if linear <= 0.003_130_8 {
+                linear * 12.92
+            } else {
+                1.055 * linear.powf(1.0 / 2.4) - 0.055
+            }
+        };
+        let (red, green, blue) = (encode(colour.red), encode(colour.green), encode(colour.blue));
+        let value = red.max(green).max(blue);
+        let chroma = value - red.min(green).min(blue);
+        let hue = (chroma > 0.0).then(|| {
+            let sector = if value == red {
+                (green - blue) / chroma
+            } else if value == green {
+                (blue - red) / chroma + 2.0
+            } else {
+                (red - green) / chroma + 4.0
+            };
+            (sector * 60.0 + 360.0) % 360.0
+        });
+        Self { hue, saturation: if value > 0.0 { chroma / value } else { 0.0 }, value }
+    }
+
+    fn colour(self) -> Rgb {
+        let sector = self.hue.unwrap_or(0.0) / 60.0;
+        let chroma = self.value * self.saturation;
+        let ramp = chroma * (1.0 - (sector % 2.0 - 1.0).abs());
+        let (red, green, blue) = match sector as u32 {
+            0 => (chroma, ramp, 0.0),
+            1 => (ramp, chroma, 0.0),
+            2 => (0.0, chroma, ramp),
+            3 => (0.0, ramp, chroma),
+            4 => (ramp, 0.0, chroma),
+            _ => (chroma, 0.0, ramp),
+        };
+        let floor = self.value - chroma;
+        Rgb {
+            red: srgb_to_linear(red + floor),
+            green: srgb_to_linear(green + floor),
+            blue: srgb_to_linear(blue + floor),
+        }
     }
 }
 
@@ -169,6 +252,30 @@ mod tests {
         assert_eq!(channels(240.0), [0, 0, 255]);
         assert_eq!(channels(300.0), [255, 0, 255]);
         assert_eq!(channels(30.0), [255, 128, 0]);
+    }
+
+    #[test]
+    fn blending_turns_the_hue_the_shorter_way_and_keeps_full_hues_full() {
+        let hue = |degrees: f32| Rgb::of_hue(Hue::new(degrees).unwrap());
+        let close = |one: Rgb, other: Rgb| {
+            (one.red - other.red).abs() < 1e-5
+                && (one.green - other.green).abs() < 1e-5
+                && (one.blue - other.blue).abs() < 1e-5
+        };
+        assert!(close(hue(190.0).blended(hue(330.0), 0.5), hue(260.0)));
+        assert!(close(hue(330.0).blended(hue(30.0), 0.5), hue(0.0)));
+        assert!(close(hue(30.0).blended(hue(330.0), 0.25), hue(15.0)));
+        // A grey takes the other's hue, and the ends are the colours.
+        assert!(close(
+            Rgb::WHITE.blended(hue(120.0), 0.5),
+            Rgb::of_hue(Hue::new(120.0).unwrap()).blended(Rgb::WHITE, 0.5)
+        ));
+        let half = Rgb::WHITE.blended(hue(0.0), 0.5).to_srgb8();
+        assert_eq!(half[0], 255);
+        assert!((127..=128).contains(&half[1]) && half[1] == half[2]);
+        assert_eq!(hue(40.0).blended(hue(40.0), 0.5), hue(40.0));
+        assert_eq!(hue(40.0).blended(hue(200.0), 0.0), hue(40.0));
+        assert_eq!(hue(40.0).blended(hue(200.0), 1.0), hue(200.0));
     }
 
     #[test]

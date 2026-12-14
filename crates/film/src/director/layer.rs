@@ -14,7 +14,8 @@ use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
 use crate::source::Reduction;
 use crate::storyboard::{
-    CameraTarget, CaptionPosition, Corner, Layer, MarkRule, Place, ShotIndex, StepStyle, Storyboard,
+    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Place, ShotIndex, StepStyle,
+    Storyboard,
 };
 use crate::time::{Seconds, progress};
 
@@ -110,10 +111,16 @@ impl LayerState {
         slot: usize,
         marks: Vec<(MarkRule, Option<TermId>)>,
         colours: Vec<Rgb>,
-        plain: Rgb,
+        (plain, copies): (Rgb, CopyTint),
     ) -> Self {
-        let mut step_colours =
-            StepColours { plain, redex: None, argument: None, contractum: None, terms: Vec::new() };
+        let mut step_colours = StepColours {
+            plain,
+            redex: None,
+            argument: None,
+            contractum: None,
+            terms: Vec::new(),
+            copies,
+        };
         for ((rule, term), &colour) in marks.iter().zip(&colours) {
             match (rule, term) {
                 (MarkRule::Redex, _) => step_colours.redex = Some(colour),

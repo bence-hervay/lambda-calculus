@@ -6,7 +6,7 @@ use super::provenance::{Arrival, Departure, Provenance};
 use super::tree::{Position, Tree};
 use crate::colour::Rgb;
 use crate::picture::PictureBox;
-use crate::storyboard::Motion;
+use crate::storyboard::{CopyTint, Held, Motion};
 use crate::time::{Easing, Seconds};
 
 /// The colours a step is drawn in: `plain` for what it leaves alone, and
@@ -26,6 +26,8 @@ pub struct StepColours {
     pub contractum: Option<Rgb>,
     /// Subterms coloured wherever they occur, later ones over earlier.
     pub terms: Vec<(TermId, Rgb)>,
+    /// The colour the copies of the argument land in.
+    pub copies: CopyTint,
 }
 
 impl StepColours {
@@ -41,15 +43,22 @@ impl StepColours {
         .unwrap_or(self.plain)
     }
 
-    /// The colour of a position that the step made out of `arrival`.
+    /// The colour of a position that the step made out of `arrival`: a
+    /// copy of the argument in the argument's colour, or half that and
+    /// half the colour of the variable it replaces.
     #[must_use]
     pub fn arrival(&self, arrival: Arrival) -> Rgb {
         match arrival {
-            Arrival::Context => Some(self.plain),
-            Arrival::Body => self.contractum,
-            Arrival::Copy { .. } => self.argument,
+            Arrival::Context => self.plain,
+            Arrival::Body => self.contractum.unwrap_or(self.plain),
+            Arrival::Copy { .. } => {
+                let argument = self.argument.unwrap_or(self.plain);
+                match self.copies {
+                    CopyTint::Keep => argument,
+                    CopyTint::Mix => argument.blended(self.redex.unwrap_or(self.plain), 0.5),
+                }
+            }
         }
-        .unwrap_or(self.plain)
     }
 
     /// The colours the positions of a state wear before its step starts:
@@ -78,12 +87,16 @@ impl StepColours {
     }
 }
 
-/// When a step's morph runs within the step, and how: held still for its
-/// first part, then one eased morph to its end.
+/// When a step's morph runs within the step, and how: from `start` to
+/// `end`, eased, the rest of the step held still before or after it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Timing {
-    /// The part of the step held still before the morph starts.
+    /// The part of the step gone when the morph starts.
     pub start: f64,
+    /// The part of the step gone when the morph ends.
+    pub end: f64,
+    /// Whether the step's parts light up while held before the morph.
+    pub lights_first: bool,
     /// How the morph goes.
     pub easing: Easing,
 }
@@ -96,12 +109,16 @@ impl Timing {
     #[must_use]
     pub fn new(motion: Motion, step: Seconds) -> Self {
         let (step, hold) = (step.get(), motion.hold.get());
-        let start = if step <= 0.0 || hold <= 0.0 {
+        let held = if step <= 0.0 || hold <= 0.0 {
             0.0
         } else {
             hold * ((step - hold) / hold).clamp(0.0, 1.0) / step
         };
-        Self { start, easing: motion.easing }
+        let (start, end) = match motion.held {
+            Held::Before => (held, 1.0),
+            Held::After => (0.0, 1.0 - held),
+        };
+        Self { start, end, lights_first: motion.held == Held::Before, easing: motion.easing }
     }
 
     /// How far the morph has gone `within` the step, from 0 to 1, eased.
@@ -109,17 +126,27 @@ impl Timing {
     pub fn progress(&self, within: f64) -> f64 {
         if within <= self.start {
             0.0
-        } else if within >= 1.0 {
+        } else if within >= self.end {
             1.0
         } else {
-            self.easing.apply((within - self.start) / (1.0 - self.start))
+            self.easing.apply((within - self.start) / (self.end - self.start))
         }
     }
 
-    /// When the step counts: half way through its morph.
+    /// When the step counts: as its morph ends and the new diagram settles.
     #[must_use]
     pub fn landing(&self) -> f64 {
-        self.start + (1.0 - self.start) / 2.0
+        self.end
+    }
+
+    /// How far the step's parts have lit up `within` it, while held
+    /// before the morph; none if the hold comes after.
+    fn lighting(&self, within: f64) -> f32 {
+        if self.lights_first && self.start > 0.0 {
+            self.easing.apply((within / self.start).min(1.0)) as f32
+        } else {
+            0.0
+        }
     }
 }
 
@@ -188,8 +215,8 @@ struct Moving {
 ///
 /// The step is one morph: every line moves from where the diagram before
 /// draws it to where the diagram after draws it, all at once, stretching
-/// as it goes. The parts of the step light up while the state before it
-/// is held, and their colours turn as they move. Every line after the step
+/// as it goes, and colours turn as the lines move, or light up while the
+/// state before is held if the hold comes first. Every line after the step
 /// comes from a line before it: the same line of the context or the body,
 /// or a line of the argument, every copy starting on the argument and
 /// fanning out to its occurrence. Lines with no place after (the redex's
@@ -403,13 +430,9 @@ impl Tween {
     /// it, appended to `inks`.
     pub fn inks(&self, within: f64, timing: &Timing, inks: &mut Vec<Ink>) {
         let progress = timing.progress(within);
-        // While the state is held, the step's parts light up; with no hold
-        // the colours turn as the lines move.
-        let lighting = if timing.start > 0.0 {
-            timing.easing.apply((within / timing.start).min(1.0)) as f32
-        } else {
-            0.0
-        };
+        // Held before the morph, the step's parts light up; otherwise the
+        // colours turn as the lines move.
+        let lighting = timing.lighting(within);
         for stroke in &self.strokes {
             let opacity = match stroke.presence {
                 Presence::Whole => 1.0,
@@ -424,8 +447,8 @@ impl Tween {
                 rectangle: mixed(stroke.from, stroke.to, progress),
                 colour: stroke
                     .was
-                    .mixed(stroke.lit, lighting)
-                    .mixed(stroke.becomes, progress as f32),
+                    .blended(stroke.lit, lighting)
+                    .blended(stroke.becomes, progress as f32),
                 opacity: opacity as f32,
                 vertical: stroke.vertical,
             });

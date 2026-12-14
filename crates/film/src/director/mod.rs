@@ -23,7 +23,8 @@ use crate::source::{
     SourceError, StepLimit, SteppedTerm, read_term,
 };
 use crate::storyboard::{
-    Corner, Engine, LayerIndex, MarkRule, RunIndex, RunView, SourceSpec, Storyboard,
+    CopyTint, Corner, Engine, LayerIndex, MarkRule, RunIndex, RunView, SourceSpec, StepStyle,
+    Storyboard,
 };
 use crate::time::{FrameIndex, Seconds};
 
@@ -194,7 +195,11 @@ impl Director {
             }
             let colours = layer.marks.iter().map(|mark| mark.colour).collect();
             let plain = layer.tint.unwrap_or(storyboard.film.plain);
-            layers.push(LayerState::new(index, slot, marks, colours, plain));
+            let copies = match layer.style {
+                StepStyle::Move(motion) => motion.copies,
+                StepStyle::Fade => CopyTint::Keep,
+            };
+            layers.push(LayerState::new(index, slot, marks, colours, (plain, copies)));
         }
         let size = storyboard.film.size;
         Ok(Self {

@@ -7,7 +7,7 @@ use super::*;
 use crate::colour::{Hue, Rgb};
 use crate::picture::PictureBox;
 use crate::raster::Accumulator;
-use crate::storyboard::Motion;
+use crate::storyboard::{CopyTint, Held, Motion};
 use crate::time::Seconds;
 
 const TERMS: [&str; 6] = [
@@ -36,6 +36,7 @@ fn colours() -> StepColours {
         argument: hue(190.0),
         contractum: hue(55.0),
         terms: Vec::new(),
+        copies: CopyTint::Keep,
     }
 }
 
@@ -235,21 +236,28 @@ fn colours_turn_as_the_lines_move_and_what_goes_turns_to_the_redex() {
     let provenance = Provenance::new(&before, &after, step.redex, step.contractum).unwrap();
     let colours = colours();
     let tween = Tween::new(&before, &after, &provenance, &colours.arrived(&before, None), &colours);
+    let redex = colours.redex.unwrap();
+    // The morph first: what goes turns to the redex's colour as it fades,
+    // at the pace everything moves.
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     let mut inks = Vec::new();
     tween.inks(0.0, &timing, &mut inks);
     assert!(inks.iter().all(|ink| ink.colour == colours.plain));
-    // While the state is held the redex lights up, nothing moving.
-    let redex = colours.redex.unwrap();
+    inks.clear();
+    tween.inks(timing.end / 2.0, &timing, &mut inks);
+    let half = colours.plain.blended(redex, 0.5);
+    assert!(inks.iter().any(|ink| ink.opacity == 0.5 && ink.colour == half));
+    // Held first, the redex lights up while nothing moves, and what goes
+    // fades in its colour.
+    let first = Motion { held: Held::Before, ..Motion::DEFAULT };
+    let timing = Timing::new(first, Seconds::new(2.0).unwrap());
     inks.clear();
     tween.inks(timing.start / 2.0, &timing, &mut inks);
-    let lighting = Motion::DEFAULT.easing.apply(0.5) as f32;
-    assert!(inks.iter().any(|ink| ink.colour == colours.plain.mixed(redex, lighting)));
+    let lighting = first.easing.apply(0.5) as f32;
+    assert!(inks.iter().any(|ink| ink.colour == colours.plain.blended(redex, lighting)));
     assert_eq!(drawn(&tween, timing.start / 2.0, &timing), drawn(&tween, 0.0, &timing));
-    // Half way, what goes is half gone, in the redex's colour, at the same
-    // time as everything else moves.
     inks.clear();
-    tween.inks(timing.landing(), &timing, &mut inks);
+    tween.inks((timing.start + 1.0) / 2.0, &timing, &mut inks);
     assert!(inks.iter().any(|ink| ink.opacity == 0.5 && ink.colour == redex));
     // After the step, `(λy. y) (λy. y)`, the application is the body's
     // and the rest is the copies', and the next state starts so.
@@ -262,6 +270,27 @@ fn colours_turn_as_the_lines_move_and_what_goes_turns_to_the_redex() {
     let arrived = colours.arrived(&after, Some(&provenance));
     assert_eq!(arrived[0], contractum);
     assert!(arrived[1..].iter().all(|colour| *colour == argument));
+}
+
+#[test]
+fn copies_can_land_as_a_mix_of_the_argument_and_the_variable() {
+    let mut store = TermStore::new();
+    let term = parse("(λx. x x) (λy. y)", &mut store).unwrap();
+    let step = step(&mut store, term);
+    let (before, after) = (tree(&store, term), tree(&store, step.term));
+    let provenance = Provenance::new(&before, &after, step.redex, step.contractum).unwrap();
+    let colours = StepColours { copies: CopyTint::Mix, ..colours() };
+    let tween = Tween::new(&before, &after, &provenance, &colours.arrived(&before, None), &colours);
+    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let mixed = colours.argument.unwrap().blended(colours.redex.unwrap(), 0.5);
+    let mut inks = Vec::new();
+    tween.inks(1.0, &timing, &mut inks);
+    let contractum = colours.contractum.unwrap();
+    assert!(inks.iter().all(|ink| ink.colour == contractum || ink.colour == mixed));
+    assert!(inks.iter().any(|ink| ink.colour == mixed));
+    // And the copies stay so.
+    let arrived = colours.arrived(&after, Some(&provenance));
+    assert!(arrived[1..].iter().all(|colour| *colour == mixed));
 }
 
 #[test]
@@ -317,19 +346,31 @@ fn copies_fan_out_from_the_argument_as_everything_else_moves() {
 }
 
 #[test]
-fn a_morph_holds_first_while_steps_are_slow_and_not_when_they_are_quick() {
-    let at = |step: f64| Timing::new(Motion::DEFAULT, Seconds::new(step).unwrap());
+fn a_morph_holds_while_steps_are_slow_and_not_when_they_are_quick() {
     let hold = Motion::DEFAULT.hold.get();
-    let slow = at(2.0);
-    assert!((slow.start - hold / 2.0).abs() < 1e-12);
-    assert_eq!(slow.progress(slow.start), 0.0);
-    assert_eq!(slow.progress(1.0), 1.0);
+    let at = |held: Held, step: f64| {
+        Timing::new(Motion { held, ..Motion::DEFAULT }, Seconds::new(step).unwrap())
+    };
+    // After the morph by default, and the step counts as the morph ends.
+    let slow = at(Held::After, 4.0 * hold);
+    assert_eq!((slow.start, slow.end), (0.0, 0.75));
+    assert_eq!(slow.landing(), slow.end);
+    assert_eq!(slow.progress(0.0), 0.0);
+    assert_eq!(slow.progress(slow.end), 1.0);
     // Smoothstep is half way half way through.
-    assert!((slow.progress(slow.landing()) - 0.5).abs() < 1e-12);
+    assert!((slow.progress(slow.end / 2.0) - 0.5).abs() < 1e-12);
+    let first = at(Held::Before, 4.0 * hold);
+    assert_eq!((first.start, first.end), (0.25, 1.0));
     // The whole hold down to two holds a step, none at one, without a jump.
-    assert!((at(2.0 * hold).start - 0.5).abs() < 1e-12);
-    assert!((at(1.5 * hold).start - 1.0 / 3.0).abs() < 1e-12);
-    assert_eq!(at(hold).start, 0.0);
-    assert_eq!(at(hold / 2.0).start, 0.0);
-    assert_eq!(Timing::new(Motion::DEFAULT, Seconds::ZERO).start, 0.0);
+    for held in Held::ALL {
+        let room = |step: f64| {
+            let timing = at(held, step * hold);
+            1.0 - (timing.end - timing.start)
+        };
+        assert!((room(2.0) - 0.5).abs() < 1e-12);
+        assert!((room(1.5) - 1.0 / 3.0).abs() < 1e-12);
+        assert_eq!(room(1.0), 0.0);
+        assert_eq!(room(0.5), 0.0);
+    }
+    assert_eq!(Timing::new(Motion::DEFAULT, Seconds::ZERO).end, 1.0);
 }

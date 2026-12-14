@@ -17,7 +17,7 @@ layer add/main
     source  term "church_add (λf x. f (f x)) (λf x. f x)"
     engine  stepper normal-order
     steps   each 2.6s
-    style   move hold 0.9s smooth
+    style   move hold 0.9s after tint mix smooth
     mark    redex redex
     mark    argument argument
     camera  at 0s fit whole keep margin 10%
