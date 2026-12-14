@@ -532,9 +532,16 @@ fn windowed(
     let native_seconds = started.elapsed().as_secs_f64();
     memory("the native pass rolled");
     let started = Instant::now();
-    let mut run =
-        window::staged::<LlamaGeneration>(&mut library, &model, prompt, options, drawing, rules)
-            .map_err(|error| error.to_string())?;
+    let mut run = window::staged::<LlamaGeneration>(
+        &mut library,
+        &model,
+        prompt,
+        options,
+        drawing,
+        rules,
+        |_| (),
+    )
+    .map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
     memory("the run in the window");
     if let Some(pipeline) = pipeline {

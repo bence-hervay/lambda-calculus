@@ -276,14 +276,15 @@ pub fn natively<P: Pass>(
 }
 
 /// A staged run's journal, and the steps of the model named `step` it
-/// took.
-struct Journaled {
+/// took, each told to `progress` as it ends.
+struct Journaled<P> {
     journal: Journal,
     step: &'static str,
     steps: u64,
+    progress: P,
 }
 
-impl Observer for Journaled {
+impl<P: FnMut(u64)> Observer for Journaled<P> {
     fn entered<C: Component>(&mut self, application: &Application, arguments: &Passed<'_, C>) {
         if C::NAME == self.step {
             self.steps += 1;
@@ -293,6 +294,9 @@ impl Observer for Journaled {
 
     fn finished<C: Component>(&mut self, application: &Application, output: &Output<C>) {
         self.journal.finished::<C>(application, output);
+        if C::NAME == self.step {
+            (self.progress)(self.steps);
+        }
     }
 }
 
@@ -324,7 +328,7 @@ pub type PassedConstants<'a, G> = <<G as WindowedGeneration>::Constants as Argum
 /// Generates after `prompt` in the window of `options` with the model of
 /// `G` whose constants are `constants`, picked as `drawing` says, as one
 /// application of the model's loop staged by `policy`, with unlimited
-/// fuel.
+/// fuel, telling `progress` the steps taken as each ends.
 ///
 /// # Errors
 ///
@@ -336,12 +340,14 @@ pub fn staged<'a, G: SampledGeneration>(
     options: WindowOptions,
     drawing: Drawing<PassedTable<'a, G>>,
     policy: impl Policy,
+    progress: impl FnMut(u64),
 ) -> Result<WindowRun, StagedError> {
     let count = Natural::from(options.count);
     let size = (Natural::from(options.width), Natural::from(options.keep));
     let prompt = prompt.to_vec();
     let step = <G::Step as Component>::NAME;
-    let observer = Journaled { journal: Journal::new(BitLimit::DEFAULT), step, steps: 0 };
+    let journal = Journal::new(BitLimit::DEFAULT);
+    let observer = Journaled { journal, step, steps: 0, progress };
     let mut run = Staged::with_observer(library, policy, observer, Fuel::UNLIMITED);
     let end = options.end;
     let tokens = match drawing {

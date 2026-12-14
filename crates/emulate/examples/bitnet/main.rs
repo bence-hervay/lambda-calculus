@@ -56,6 +56,11 @@
 //! `token` runs one position of the library's `BitNet` as terms, every
 //! application reduced and compared; its module says how.
 //!
+//! `window` generates in a rolling window as one application of the
+//! library's loop, the loop, the window and the draw as terms and the
+//! model's components native on the evidence of a ledger; its module
+//! says how.
+//!
 //! The files are read by this crate's own readers; nothing in the
 //! directories is executed.
 
@@ -68,11 +73,13 @@ mod generate;
 mod reading;
 mod threads;
 mod token;
+mod window;
 
 use self::classifier::classifier;
 use self::compare::compare;
 use self::generate::generate;
 use self::token::token;
+use self::window::window;
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -85,11 +92,13 @@ fn main() -> ExitCode {
         }
         [command, directory, rest @ ..] if command == "generate" => generate(directory, rest),
         [command, directory, rest @ ..] if command == "token" => token(directory, rest),
+        [command, directory, rest @ ..] if command == "window" => window(directory, rest),
         _ => Err(concat!(
             "usage: bitnet compare MODEL_DIRECTORY REFERENCE_DIRECTORY [--format binary64,binary32] [--threads N] [--threshold X] [--cases case-00,...] [--layers] [--classifier]\n",
             "       bitnet generate MODEL_DIRECTORY (--prompt TEXT | --case CASE_DIRECTORY) [--format binary64|binary32] [--tokens N]\n",
             "       bitnet classifier MODEL_DIRECTORY REFERENCE_DIRECTORY [--threads N] [--fractions 6,8,10,12,14] [--widths 8,10,12] [--row-widths 4,5,6,7,8,10,12] [--second 14|none] [--sizes] [--cases case-00,...]\n",
-            "       bitnet token MODEL_DIRECTORY (--ids IDS | --case CASE_DIRECTORY | --prompt TEXT) [--ledger FILE] [--format binary64|binary32] [--policy RULES] [--young OBJECTS] [--list FILE]"
+            "       bitnet token MODEL_DIRECTORY (--ids IDS | --case CASE_DIRECTORY | --prompt TEXT) [--ledger FILE] [--format binary64|binary32] [--policy RULES] [--young OBJECTS] [--list FILE]\n",
+            "       bitnet window MODEL_DIRECTORY (--prompt TEXT | --ids IDS) [--generate N] [--window W,K] [--end ID|none] [--temperature T] [--seed S] [--format binary64|binary32] [--ledger FILE] [--policy RULES] [--check] [--list FILE]"
         )
         .to_owned()),
     };

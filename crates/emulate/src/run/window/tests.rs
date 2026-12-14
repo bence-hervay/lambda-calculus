@@ -58,6 +58,7 @@ fn a_window_run_with_its_loop_reduced_generates_as_the_native_pass_rolled_the_sa
         OPTIONS,
         Drawing::Greatest,
         loop_reduced,
+        |_| (),
     )
     .expect("runs");
     assert_eq!(run.tokens, native.tokens);
@@ -89,9 +90,16 @@ fn a_window_run_that_draws_carries_its_generator_across_the_rolls_as_the_native_
         natively(IntegerPass::new(&integer), &prompt, OPTIONS, drawing.map(HeldTerm::value))
             .expect("runs");
     assert_eq!(native.rolls, 2, "{native:?}");
-    let mut run =
-        staged::<LlamaGeneration>(&mut library, &model, &prompt, OPTIONS, drawing, loop_reduced)
-            .expect("runs");
+    let mut run = staged::<LlamaGeneration>(
+        &mut library,
+        &model,
+        &prompt,
+        OPTIONS,
+        drawing,
+        loop_reduced,
+        |_| (),
+    )
+    .expect("runs");
     assert_eq!(run.tokens, native.tokens);
     assert_eq!(run.steps, native.steps);
     let held = held_table(&model, drawing);
@@ -166,6 +174,7 @@ fn a_bitnet_window_with_its_loop_reduced_chooses_as_the_pass_rolled_the_same_way
             BITNET_OPTIONS,
             Drawing::Greatest,
             bitnet_loop_reduced,
+            |_| (),
         )
         .expect("runs");
         assert_eq!(run.tokens, native.tokens);
@@ -205,6 +214,7 @@ fn a_bitnet_window_that_draws_draws_as_the_pass_does_over_every_token() {
             BITNET_OPTIONS,
             drawing,
             bitnet_loop_reduced,
+            |_| (),
         )
         .expect("runs");
         assert_eq!(run.tokens, native.tokens);

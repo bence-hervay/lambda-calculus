@@ -818,9 +818,16 @@ fn windowed(
     let native_seconds = started.elapsed().as_secs_f64();
     let started = Instant::now();
     let policy = request.policy.clone();
-    let mut run =
-        window::staged::<LlamaGeneration>(library, &model, &prompt, options, drawing, policy)
-            .map_err(|error| error.to_string())?;
+    let mut run = window::staged::<LlamaGeneration>(
+        library,
+        &model,
+        &prompt,
+        options,
+        drawing,
+        policy,
+        |_| (),
+    )
+    .map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();
     let previous = prompt.last().copied();
     let decoded =
