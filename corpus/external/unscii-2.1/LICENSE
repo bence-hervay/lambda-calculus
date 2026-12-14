@@ -1,0 +1,15 @@
+============================== Introduction ================================
+
+Unscii is a set of bitmapped Unicode fonts heavily based on the system fonts
+of classic microcomputers. It attempts to support character cell art as
+perfectly as possible while being suitable for terminal and programming use.
+
+Everything made by me (viznut) is in the Public Domain.
+
+The first source font, Fixedsys Excelsior, is also in the Public Domain.
+
+Those pieces that come from the Unifont project (unifont.hex, hex2bdf.pl)
+are under GPL. For this reason, unscii-16-full also falls under GPL.
+
+http://www.pelulamu.net/unscii/
+

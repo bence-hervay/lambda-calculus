@@ -8,7 +8,7 @@ use lambda_term::TermStore;
 use super::checks::{byte_strings, font, layout};
 use super::*;
 use crate::StandardLibrary;
-use crate::components::display::grid::Shape;
+use crate::components::display::grid::{Position, Shape};
 use crate::components::display::pixel::{Binary, PixelSize};
 use crate::cost::DEFAULT_NODE_LIMIT;
 use crate::encoding::Encoding;
@@ -191,7 +191,10 @@ fn a_page_reads_back_and_refuses_another_terminal() {
     let other = super::checks::layout(2, 2);
     assert_eq!(PageState::empty(&layout).appended(&other, b"a"), Err(OtherTerminal));
     let binary = Binary::new(PixelSize::new(3).unwrap());
-    let larger = TextLayout::new(Rc::new(font()), Shape { columns: 3, rows: 2 }, binary).unwrap();
+    let cells = Shape { columns: 3, rows: 2 };
+    let larger = TextLayout::new(Rc::new(font()), cells, Leading(1), binary).unwrap();
+    let tighter = super::checks::layout_with(3, 2, Leading(0));
+    assert_eq!(PageState::empty(&layout).appended(&tighter, b"a"), Err(OtherTerminal));
     assert_eq!(PageState::empty(&layout).appended(&larger, b"a"), Err(OtherTerminal));
 }
 
@@ -200,13 +203,67 @@ fn a_terminal_needs_cells() {
     let binary = Binary::new(PixelSize::new(2).unwrap());
     let glyphs = Rc::new(font());
     assert_eq!(
-        TextLayout::new(glyphs.clone(), Shape { columns: 0, rows: 1 }, binary),
+        TextLayout::new(glyphs.clone(), Shape { columns: 0, rows: 1 }, Leading(0), binary),
         Err(TextLayoutError::NoCells)
     );
     assert!(matches!(
-        TextLayout::new(glyphs, Shape { columns: u32::MAX, rows: 1 }, binary),
+        TextLayout::new(glyphs.clone(), Shape { columns: u32::MAX, rows: 1 }, Leading(0), binary),
         Err(TextLayoutError::TooLarge { .. })
     ));
+    assert!(matches!(
+        TextLayout::new(glyphs, Shape { columns: 1, rows: 2 }, Leading(u32::MAX), binary),
+        Err(TextLayoutError::TooLarge { .. })
+    ));
+}
+
+#[test]
+fn the_leading_leaves_blank_rows_below_every_row_of_text() {
+    let layout = super::checks::layout_with(1, 2, Leading(2));
+    // `b` lights rows 0 to 2 of its cell, and is the glyph of the second row.
+    let page = PageState::empty(&layout).appended(&layout, b"b\nb").unwrap();
+    let canvas = page.canvas();
+    assert_eq!((canvas.shape().columns, canvas.shape().rows), (2, 10));
+    let on = layout.binary().on();
+    let lit_rows: Vec<u32> = (0..10)
+        .filter(|&row| (0..2).any(|column| canvas.shade(Position { column, row }) == on))
+        .collect();
+    assert_eq!(lit_rows, [0, 1, 2, 5, 6, 7]);
+    // Scrolling moves the rows of text up by the glyphs and the leading.
+    let scrolled = page.appended(&layout, b"\na").unwrap();
+    assert_eq!(scrolled, PageState::empty(&layout).appended(&layout, b"b\na").unwrap());
+}
+
+#[test]
+fn unscii_8_is_the_default_and_ordinary_text_has_two_blank_rows_between_lines() {
+    let layout = TextLayout::default();
+    let font = layout.glyphs();
+    assert_eq!(
+        (font.len(), font.left_out(), font.size()),
+        (3190, 1, GlyphSize::new(8, 8).unwrap())
+    );
+    assert_eq!(font.glyph(REPLACEMENT_CHARACTER), None);
+    assert_eq!(font.replacement(), &GlyphBitmap::outline(font.size()));
+    assert_eq!((layout.cells(), layout.leading()), (TextLayout::DEFAULT_CELLS, Leading(1)));
+    assert_eq!(layout.binary().size(), PixelSize::new(4).unwrap());
+    let rows = |character: char| -> Vec<u32> {
+        let glyph = font.glyph(character).unwrap();
+        (0..8).filter(|&row| (0..8).any(|column| glyph.is_lit(column, row))).collect()
+    };
+    for character in (' '..='~').filter(|character| !",;_gjpqy".contains(*character)) {
+        assert!(rows(character).iter().all(|&row| row < 7), "{character:?} lights row 7");
+    }
+    for character in ",;_gjpqy".chars() {
+        assert!(rows(character).contains(&7), "{character:?} has no descender");
+    }
+    // Two blank rows from the bottom of an `x` to the top of an `H` below
+    // it, the glyph's own seventh and the leading; one below a `g`.
+    let page = PageState::empty(&layout).appended(&layout, b"x g\nH H").unwrap();
+    let canvas = page.canvas();
+    let lit =
+        |column: u32, row: u32| canvas.shade(Position { column, row }) == layout.binary().on();
+    let column_lit = |cell: u32, row: u32| (cell * 8..cell * 8 + 8).any(|column| lit(column, row));
+    assert!(column_lit(0, 6) && !column_lit(0, 7) && !column_lit(0, 8) && column_lit(0, 9));
+    assert!(column_lit(2, 7) && !column_lit(2, 8) && column_lit(2, 9));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 # Corpus
 
 Test data shared by the crates: terms together with what reducing them must
-lead to, and the character classes tokenizers cut text by. The
+lead to, the character classes tokenizers cut text by, and a font. The
 `lambda-corpus` crate embeds everything here and reads it; the reduction
 engines are tested against it in `crates/reduce/tests`.
 
@@ -11,6 +11,7 @@ engines are tested against it in `crates/reduce/tests`.
 | `external/strong-reduction-tests` | 1,197 term / normal-form pairs from a third-party test suite |
 | `external/unicode-16.0.0`         | general categories and `White_Space` of the Unicode Character Database 16.0.0 |
 | `external/unicode-17.0.0`         | general categories of the Unicode Character Database 17.0.0  |
+| `external/unscii-2.1`             | unscii-8, a font of 8 × 8 glyphs in the Public Domain        |
 
 ## Hand-written reductions
 

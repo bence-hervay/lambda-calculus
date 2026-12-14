@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
+use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
@@ -10,7 +11,7 @@ use lambda_term::{NodeLimit, TermStore};
 
 use super::build::{Scope, Terms};
 use super::glyph::{GlyphBitmap, GlyphSize, program};
-use super::hex::HexGlyph;
+use super::hex::{HexGlyph, read_hex};
 use crate::components::text::token::TooManyNodes;
 use crate::encoding::build::{Count, Nodes};
 use crate::reference::Specified;
@@ -89,6 +90,23 @@ impl GlyphSet {
         let replacement =
             map.get(&REPLACEMENT_CHARACTER).cloned().unwrap_or_else(|| GlyphBitmap::outline(size));
         Ok(Self { size, glyphs: map, replacement, left_out: 0 })
+    }
+
+    /// unscii-8, the font text is drawn in by default: the 8 × 8 font of
+    /// unscii 2.1 by viznut, in the Public Domain, its 3,190 glyphs of 8 ×
+    /// 8 (the one of U+0000 is 16 wide and left out), read from
+    /// [`lambda_corpus::external::fonts::UNSCII_8`]. It has no glyph of
+    /// U+FFFD, so the outline of a cell stands for a character it lacks.
+    ///
+    /// # Panics
+    ///
+    /// Never: the file is checked by the tests of both crates.
+    #[must_use]
+    pub fn unscii_8() -> Self {
+        let height = NonZeroU32::new(8).expect("eight");
+        let glyphs = read_hex(lambda_corpus::external::fonts::UNSCII_8, height)
+            .expect("unscii-8 is a .hex file of glyphs eight high");
+        Self::from_hex(&glyphs).expect("unscii-8 has glyphs")
     }
 
     /// The font of the glyphs of a `.hex` file, as

@@ -5,9 +5,18 @@
 //! ([`read_hex`], [`GlyphSet::from_hex`]), and can be cut down to the
 //! glyphs of a range or of a text, so that its term holds no more than a
 //! picture needs. A [`TextLayout`] cuts a display into cells of the font's
-//! size, its [`Terminal`] term holds what writing needs, and a
-//! [`PageState`] is what the terminal shows: the display, the cursor and
-//! the bytes of a character not yet finished.
+//! size and a [`Leading`] of blank pixel rows below each row of text, its
+//! [`Terminal`] term holds what writing needs, and a [`PageState`] is what
+//! the terminal shows: the display, the cursor and the bytes of a
+//! character not yet finished.
+//!
+//! The default terminal, [`TextLayout::default`], writes in unscii-8
+//! ([`GlyphSet::unscii_8`]), the 8 × 8 font of unscii by viznut, in the
+//! Public Domain, kept whole, on 40 × 12 cells in the binary pixels of size
+//! 4. Its printable ASCII glyphs light rows 0 to 6 of their eight and only
+//! `, ; _ g j p q y` reach row 7, so one row of leading, the default, puts
+//! two blank pixel rows between lines of ordinary text, and one below a
+//! descender that stands over a capital or an ascender.
 //!
 //! Text is bytes, as a model writes it: a byte-level tokenizer's token can
 //! end inside a character, and the next one finishes it. So the page takes
@@ -32,7 +41,7 @@
 //! however much text came before: a few beta-steps a byte to find it, and
 //! a write a lit pixel, which costs the logarithm of the display's sides
 //! (see [`grid`](super::grid)). Scrolling takes the trie of the rows apart
-//! and builds it again with every row a cell's height higher, a few
+//! and builds it again with every row a row of text higher, a few
 //! beta-steps a row of pixels. The laws of the group state these costs.
 //!
 //! ```
@@ -40,7 +49,7 @@
 //! use lambda_library::StandardLibrary;
 //! use lambda_library::components::display::grid::Shape;
 //! use lambda_library::components::display::pixel::{Binary, PixelSize};
-//! use lambda_library::components::display::text::{GlyphBitmap, GlyphSet, PageState, TextLayout};
+//! use lambda_library::components::display::text::{GlyphBitmap, GlyphSet, Leading, PageState, TextLayout};
 //! use lambda_library::cost::DEFAULT_NODE_LIMIT;
 //! use lambda_library::reference::Specified;
 //! use lambda_library::typed::{Byte, List};
@@ -51,7 +60,8 @@
 //! let i = GlyphBitmap::drawn(&["#", "#"]).unwrap();
 //! let glyphs = GlyphSet::new(i.size(), [('i', i)])?;
 //! let binary = Binary::new(PixelSize::new(2)?);
-//! let layout = Rc::new(TextLayout::new(Rc::new(glyphs), Shape { columns: 2, rows: 1 }, binary)?);
+//! let cells = Shape { columns: 2, rows: 1 };
+//! let layout = Rc::new(TextLayout::new(Rc::new(glyphs), cells, Leading(1), binary)?);
 //! let terminal = layout.term(library.store_mut(), DEFAULT_NODE_LIMIT)?;
 //!
 //! // "ii", a line feed and "i é" in three pieces, the last two split
@@ -84,7 +94,7 @@ pub use self::font::{Font, FontError, GlyphSet, REPLACEMENT_CHARACTER, font_term
 pub use self::glyph::{Glyph, GlyphBitmap, GlyphSize};
 pub use self::hex::{HexError, HexErrorKind, HexGlyph, read_hex};
 pub use self::page::{Cursor, OtherTerminal, Page, PageState, put};
-pub use self::terminal::{CellColumn, CellRow, Terminal, TextLayout, TextLayoutError};
+pub use self::terminal::{CellColumn, CellRow, Leading, Terminal, TextLayout, TextLayoutError};
 use super::grid::{Canvas, Display, Path};
 use crate::component_group;
 use crate::components::Naming;

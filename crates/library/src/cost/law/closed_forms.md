@@ -341,6 +341,6 @@ On the machine with closed subterms shared, and garbage collected from 1048576 o
 | `display_run (k writes to the last pixel of 7 x 7)` | ones(k) | 1 to 8 | 27k + 5 | - | 5k + 52 | 0 |
 | `display_run (k writes to the last pixel of 7 x 7)` | power(k) | 1 to 8 | 27k + 5 | - | 5k + 52 | 0 |
 | `display_run (k writes to the last pixel of 7 x 7)` | random(k, seed 1) | 1 to 8 | 27k + 5 | - | 5k + 52 | 0 |
-| `display_text_append (an empty page of one cell, n bytes)` | ones(k) | 2 to 9 | 138k + 69 | 287k + 405 | 16k + 34 | 0 |
-| `display_text_append (a page of one cell after n bytes, one more)` | ones(k) | 1 to 8 | 237 | 755 | 54 | 0 |
+| `display_text_append (an empty page of one cell, n bytes)` | ones(k) | 2 to 9 | 146k + 72 | 304k + 462 | 15k + 36 | 0 |
+| `display_text_append (a page of one cell after n bytes, one more)` | ones(k) | 1 to 8 | 251 | 835 | 54 | 0 |
 | `display_text_glyphs (n bytes)` | ones(k) | 1 to 8 | 51k + 11 | 108k + 61 | 3k + 7 | 0 |

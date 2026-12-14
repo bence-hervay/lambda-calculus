@@ -3,9 +3,11 @@
 //!
 //! The font is `--font FILE`, its glyphs `--height` pixels high (8 for
 //! unscii-8, 16 for unscii-8-tall and unscii-16), cut down to the glyphs of
-//! the text unless `--whole-font`. The text is `--text TEXT` or
-//! `--text-file FILE`, written on a terminal of `--columns` by `--rows`
-//! cells in binary pixels of `--size` (8 by default), as the terms
+//! the text unless `--whole-font`; without `--font` it is unscii-8, the
+//! default. The text is `--text TEXT` or `--text-file FILE`, written on a
+//! terminal of `--columns` by `--rows` cells, `--leading` blank pixel rows
+//! below each row of text (1 by default), in binary pixels of `--size` (4,
+//! depth 2, by default), as the terms
 //! `display_text_append`, in pieces of `--pieces` bytes (the whole text at
 //! once by default). The page the terms reduce to is compared with the
 //! native one, and the beta-steps and the time are reported.
@@ -17,8 +19,7 @@
 //!
 //! ```sh
 //! cargo run -q --release -p lambda-library --example display_text -- \
-//!     --font unscii-8.hex --text "Once upon a time" --columns 16 --rows 1 \
-//!     --screen once
+//!     --text "Once upon a time" --columns 16 --rows 1 --screen once
 //! ```
 use std::fs::File;
 use std::io::BufWriter;
@@ -34,7 +35,9 @@ use lambda_diagram::{
 };
 use lambda_library::components::display::grid::Shape;
 use lambda_library::components::display::pixel::{Binary, PixelSize};
-use lambda_library::components::display::text::{GlyphSet, Page, PageState, TextLayout, read_hex};
+use lambda_library::components::display::text::{
+    GlyphSet, Leading, Page, PageState, TextLayout, read_hex,
+};
 use lambda_library::reference::Specified;
 use lambda_library::typed::{Byte, List};
 use lambda_library::{Encoding, StandardLibrary};
@@ -45,6 +48,7 @@ use lambda_term::{Index, Node, NodeLimit, TermId, TermStore};
 struct Request {
     font: String,
     height: u32,
+    leading: u32,
     text: Vec<u8>,
     columns: u32,
     rows: u32,
@@ -58,10 +62,11 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Request, String>
     let mut request = Request {
         font: String::new(),
         height: 8,
+        leading: 1,
         text: Vec::new(),
         columns: 16,
         rows: 2,
-        size: 8,
+        size: 4,
         pieces: 0,
         whole_font: false,
         screen: None,
@@ -75,6 +80,7 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Request, String>
         match argument.as_str() {
             "--font" => request.font = value("--font")?,
             "--height" => request.height = number(value("--height")?, "--height")?,
+            "--leading" => request.leading = number(value("--leading")?, "--leading")?,
             "--text" => request.text = value("--text")?.into_bytes(),
             "--text-file" => {
                 let path = value("--text-file")?;
@@ -88,9 +94,6 @@ fn parse(mut arguments: impl Iterator<Item = String>) -> Result<Request, String>
             "--screen" => request.screen = Some(value("--screen")?),
             other => return Err(format!("unknown argument {other:?}")),
         }
-    }
-    if request.font.is_empty() {
-        return Err("--font FILE is needed".into());
     }
     Ok(request)
 }
@@ -173,10 +176,15 @@ fn boxes(screen: &Bitmap, side: u32) -> Result<Greymap, String> {
 }
 
 fn main_with(request: &Request) -> Result<(), String> {
-    let source = std::fs::read_to_string(&request.font).map_err(|error| error.to_string())?;
-    let height = NonZeroU32::new(request.height).ok_or("--height is one or more")?;
-    let read = read_hex(&source, height).map_err(|error| format!("{}: {error}", request.font))?;
-    let whole = GlyphSet::from_hex(&read).map_err(|error| error.to_string())?;
+    let whole = if request.font.is_empty() {
+        GlyphSet::unscii_8()
+    } else {
+        let source = std::fs::read_to_string(&request.font).map_err(|error| error.to_string())?;
+        let height = NonZeroU32::new(request.height).ok_or("--height is one or more")?;
+        let read =
+            read_hex(&source, height).map_err(|error| format!("{}: {error}", request.font))?;
+        GlyphSet::from_hex(&read).map_err(|error| error.to_string())?
+    };
     let glyphs = if request.whole_font {
         whole
     } else {
@@ -185,13 +193,15 @@ fn main_with(request: &Request) -> Result<(), String> {
     let size = PixelSize::new(request.size).map_err(|error| error.to_string())?;
     let cells = Shape { columns: request.columns, rows: request.rows };
     let layout = Rc::new(
-        TextLayout::new(Rc::new(glyphs), cells, Binary::new(size)).map_err(|e| e.to_string())?,
+        TextLayout::new(Rc::new(glyphs), cells, Leading(request.leading), Binary::new(size))
+            .map_err(|e| e.to_string())?,
     );
+    let font = if request.font.is_empty() { "unscii-8" } else { request.font.as_str() };
     eprintln!(
-        "{} from {}, {} left out; {layout}",
+        "{} from {font}, {} left out, a term of up to {} nodes; {layout}",
         layout.glyphs(),
-        request.font,
-        layout.glyphs().left_out()
+        layout.glyphs().left_out(),
+        layout.glyphs().term_nodes()
     );
     let StandardLibrary { mut library, components } = StandardLibrary::new();
     let text = &components.display.text;

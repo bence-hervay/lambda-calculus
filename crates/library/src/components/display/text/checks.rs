@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use super::terminal::{column_paths, row_paths};
 use super::{
-    CellColumn, CellRow, Font, GlyphBitmap, GlyphSet, GlyphSize, Page, PageState, Terminal,
-    TextLayout, font_term,
+    CellColumn, CellRow, Font, GlyphBitmap, GlyphSet, GlyphSize, Leading, Page, PageState,
+    Terminal, TextLayout, font_term,
 };
 use crate::components::display::grid::{Canvas, Display, Shape};
 use crate::components::display::pixel::{Binary, PixelSize};
@@ -51,11 +51,17 @@ pub(super) fn font() -> GlyphSet {
     .expect("glyphs of one size")
 }
 
-/// The terminal of three cells by two in [`font`], in the binary pixels of
-/// the smallest size.
+/// A terminal of `columns` by `rows` cells in [`font`], one blank row of
+/// leading, in the binary pixels of the smallest size.
 pub(super) fn layout(columns: u32, rows: u32) -> Rc<TextLayout> {
+    layout_with(columns, rows, Leading(1))
+}
+
+/// A terminal of `columns` by `rows` cells in [`font`] with `leading`.
+pub(super) fn layout_with(columns: u32, rows: u32, leading: Leading) -> Rc<TextLayout> {
     let binary = Binary::new(PixelSize::new(PixelSize::MIN).expect("the smallest size"));
-    Rc::new(TextLayout::new(Rc::new(font()), Shape { columns, rows }, binary).expect("a terminal"))
+    let cells = Shape { columns, rows };
+    Rc::new(TextLayout::new(Rc::new(font()), cells, leading, binary).expect("a terminal"))
 }
 
 /// The byte strings the components are checked on.
@@ -85,11 +91,14 @@ fn terminal(layout: &Rc<TextLayout>, library: &mut Library) -> Specified<Termina
     layout.term(library.store_mut(), DEFAULT_NODE_LIMIT).expect("a small font")
 }
 
-/// Terminals of one cell, of a row, of a column and of three by two.
+/// Terminals of one cell, of a row, of a column and of three by two, with
+/// no leading, one row and two.
 pub(super) fn terminals(library: &mut Library) -> Supply<(Specified<Terminal>,)> {
-    Ok([(1, 1), (3, 1), (1, 2), (3, 2)]
+    Ok([(1, 1, 0), (3, 1, 1), (1, 2, 2), (3, 2, 1)]
         .into_iter()
-        .map(|(columns, rows)| (terminal(&layout(columns, rows), library),))
+        .map(|(columns, rows, leading)| {
+            (terminal(&layout_with(columns, rows, Leading(leading)), library),)
+        })
         .collect())
 }
 
@@ -114,7 +123,7 @@ pub(super) fn appends(library: &mut Library) -> Supply<Appending> {
 /// Every string on terminals of one cell and of three by two.
 pub(super) fn shows(library: &mut Library) -> Supply<(Specified<Terminal>, Specified<List<Byte>>)> {
     let mut supply = Vec::new();
-    for layout in [layout(1, 1), layout(3, 2)] {
+    for layout in [layout_with(1, 1, Leading(0)), layout(3, 2), layout_with(2, 2, Leading(2))] {
         let term = terminal(&layout, library);
         for bytes in byte_strings() {
             supply.push((term.clone(), Specified::value(bytes, library.store_mut())));
@@ -132,15 +141,17 @@ pub(super) fn puts(library: &mut Library) -> Supply<Putting> {
         PageState::empty(&layout).appended(&layout, b"ab\nba").expect("a page").canvas().clone();
     let displays: [Canvas; 2] = [layout.blank(), written];
     let strings: [&[u8]; 5] = [b"", b"a", "é─".as_bytes(), "😀".as_bytes(), &[0xE2, b'a']];
-    let (cells, cell) = (layout.cells(), layout.cell());
+    let (cells, cell, leading) = (layout.cells(), layout.cell(), layout.leading());
     let mut supply = Vec::new();
     for canvas in displays {
         let display = Specified::value(canvas, library.store_mut());
         for row in 0..cells.rows {
-            let row = Specified::value(row_paths(cells, cell, row), library.store_mut());
+            let row = Specified::value(row_paths(cells, cell, leading, row), library.store_mut());
             for column in 0..cells.columns {
-                let column =
-                    Specified::value(column_paths(cells, cell, column), library.store_mut());
+                let column = Specified::value(
+                    column_paths(cells, cell, leading, column),
+                    library.store_mut(),
+                );
                 for bytes in strings {
                     let bytes = Specified::value(bytes.to_vec(), library.store_mut());
                     supply.push((

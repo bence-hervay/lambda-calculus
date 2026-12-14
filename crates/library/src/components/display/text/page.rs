@@ -6,7 +6,9 @@ use std::fmt;
 use lambda_term::{Importer, Index, Node, TermId, TermStore};
 
 use super::glyph::{GlyphBitmap, GlyphSize};
-use super::terminal::{CellColumn, CellRow, TextLayout, column_paths, geometry, row_paths};
+use super::terminal::{
+    CellColumn, CellRow, Leading, TextLayout, column_paths, geometry, row_paths,
+};
 use crate::components::display::grid::{Canvas, Display, Path, Position, Shape};
 use crate::components::display::pixel::Shade;
 use crate::encoding::{DecodeError, Encoding, Found};
@@ -37,6 +39,7 @@ pub struct Cursor {
 pub struct PageState {
     cells: Shape,
     cell: GlyphSize,
+    leading: Leading,
     canvas: Canvas,
     cursor: Cursor,
     pending: Vec<u8>,
@@ -63,6 +66,7 @@ impl PageState {
         Self {
             cells: layout.cells(),
             cell: layout.cell(),
+            leading: layout.leading(),
             canvas: layout.blank(),
             cursor: Cursor { column: 0, row: 0 },
             pending: Vec::new(),
@@ -93,10 +97,21 @@ impl PageState {
         self.cells
     }
 
-    /// The size of a cell.
+    /// The size of a cell's glyph.
     #[must_use]
     pub const fn cell(&self) -> GlyphSize {
         self.cell
+    }
+
+    /// The blank rows below every row of text.
+    #[must_use]
+    pub const fn leading(&self) -> Leading {
+        self.leading
+    }
+
+    /// The pixel rows of a row of text, its glyphs' and its leading.
+    const fn line(&self) -> u32 {
+        self.cell.height() + self.leading.0
     }
 
     /// The page after `bytes` are written in `layout`: the meaning of
@@ -117,7 +132,7 @@ impl PageState {
     /// use lambda_library::components::display::grid::Shape;
     /// use lambda_library::components::display::pixel::{Binary, PixelSize};
     /// use lambda_library::components::display::text::{
-    ///     GlyphBitmap, GlyphSet, PageState, TextLayout,
+    ///     GlyphBitmap, GlyphSet, Leading, PageState, TextLayout,
     /// };
     ///
     /// let dot = GlyphBitmap::drawn(&["#"]).unwrap();
@@ -125,6 +140,7 @@ impl PageState {
     /// let layout = TextLayout::new(
     ///     Rc::new(glyphs),
     ///     Shape { columns: 2, rows: 2 },
+    ///     Leading(1),
     ///     Binary::new(PixelSize::new(2)?),
     /// )?;
     /// let empty = PageState::empty(&layout);
@@ -170,6 +186,7 @@ impl PageState {
     fn check(&self, layout: &TextLayout) -> Result<(), OtherTerminal> {
         let same = self.cells == layout.cells()
             && self.cell == layout.cell()
+            && self.leading == layout.leading()
             && self.canvas.size() == layout.binary().size();
         if same { Ok(()) } else { Err(OtherTerminal) }
     }
@@ -183,8 +200,7 @@ impl PageState {
             self.next_row(layout);
         }
         let glyph = layout.glyphs().drawn(character);
-        let (left, top) =
-            (self.cursor.column * self.cell.width(), self.cursor.row * self.cell.height());
+        let (left, top) = (self.cursor.column * self.cell.width(), self.cursor.row * self.line());
         let on = layout.binary().on();
         for (column, row) in glyph.lit() {
             self.canvas
@@ -201,7 +217,7 @@ impl PageState {
             return;
         }
         let shape = self.canvas.shape();
-        let shift = self.cell.height();
+        let shift = self.line();
         let off = layout.binary().off();
         for row in 0..shape.rows {
             for column in 0..shape.columns {
@@ -275,10 +291,11 @@ impl TermType for Page {
 /// and compared: only the canonical term of a page decodes.
 impl Encoding for Page {
     fn encode(page: &PageState, store: &mut TermStore) -> Typed<Self> {
-        let (cells, cell, cursor) = (page.cells, page.cell, page.cursor);
+        let (cells, cell, leading, cursor) = (page.cells, page.cell, page.leading, page.cursor);
         let line: Vec<Vec<Path>> =
-            (0..cells.columns).map(|column| column_paths(cells, cell, column)).collect();
-        let rows: Vec<Vec<Path>> = (0..cells.rows).map(|row| row_paths(cells, cell, row)).collect();
+            (0..cells.columns).map(|column| column_paths(cells, cell, leading, column)).collect();
+        let rows: Vec<Vec<Path>> =
+            (0..cells.rows).map(|row| row_paths(cells, cell, leading, row)).collect();
         let left = &line[cursor.column as usize..];
         let fields = [
             Display::encode(&page.canvas, store).term(),
@@ -312,30 +329,39 @@ impl Encoding for Page {
             return Err(error(term));
         }
         let canvas = Display::decode(store, fields[0])?;
-        let line = <List<CellColumn>>::decode(store, fields[1])?;
+        let line_list = <List<CellColumn>>::decode(store, fields[1])?;
         let left = <List<CellColumn>>::decode(store, fields[2])?;
         let row = CellRow::decode(store, fields[3])?;
         let below = <List<CellRow>>::decode(store, fields[4])?;
         let pending = <List<Byte>>::decode(store, fields[5])?;
         let shape = canvas.shape();
-        let width = line.first().map(Vec::len).ok_or_else(|| error(fields[1]))?;
+        let width = line_list.first().map(Vec::len).ok_or_else(|| error(fields[1]))?;
         let cell = u32::try_from(width)
             .ok()
             .zip(u32::try_from(row.len()).ok())
             .and_then(|(width, height)| GlyphSize::new(width, height))
             .ok_or_else(|| error(term))?;
         let count = |items: usize| u32::try_from(items).map_err(|_| error(term));
-        let cells = Shape { columns: count(line.len())?, rows: shape.rows / cell.height() };
+        // The cursor's row starts at pixel row `r · line`, and the rows from
+        // it to the bottom, it and those below, are `H − r · line` high.
+        let first = row
+            .first()
+            .and_then(|path| path.index_in(shape.rows))
+            .ok_or_else(|| error(fields[3]))?;
+        let below_and_this = count(below.len())? + 1;
+        let line = (shape.rows - first) / below_and_this;
+        let leading = line.checked_sub(cell.height()).map(Leading).ok_or_else(|| error(term))?;
+        let cells = Shape { columns: count(line_list.len())?, rows: shape.rows / line.max(1) };
         let cursor = Cursor {
-            column: count(line.len())?
+            column: count(line_list.len())?
                 .checked_sub(count(left.len())?)
                 .ok_or_else(|| error(term))?,
-            row: cells.rows.checked_sub(count(below.len())? + 1).ok_or_else(|| error(term))?,
+            row: cells.rows.checked_sub(below_and_this).ok_or_else(|| error(term))?,
         };
-        if geometry(cells, cell) != shape {
+        if geometry(cells, cell, leading) != shape {
             return Err(error(term));
         }
-        let page = PageState { cells, cell, canvas, cursor, pending };
+        let page = PageState { cells, cell, leading, canvas, cursor, pending };
         let mut scratch = TermStore::new();
         let canonical = Self::encode(&page, &mut scratch).term();
         let copy = Importer::new().import(store, term, &mut scratch);

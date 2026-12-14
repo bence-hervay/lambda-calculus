@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+lambda-corpus.workspace = true
 lambda-diagram.workspace = true
 lambda-reduce.workspace = true
 lambda-syntax.workspace = true
@@ -14,7 +15,6 @@ lambda-term.workspace = true
 num-bigint.workspace = true
 
 [dev-dependencies]
-lambda-corpus.workspace = true
 lambda-term = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 

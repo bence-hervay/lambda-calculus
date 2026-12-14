@@ -10,18 +10,33 @@ use super::build::{Scope, Terms};
 use super::font::{GlyphSet, font_term};
 use super::glyph::GlyphSize;
 use crate::components::display::grid::{Canvas, Column, Display, Path, Row, Shape, trie};
-use crate::components::display::pixel::{Binary, Pixel};
+use crate::components::display::pixel::{Binary, Pixel, PixelSize};
 use crate::components::text::token::TooManyNodes;
 use crate::encoding::{DecodeError, Encoding, Found};
 use crate::reference::Specified;
 use crate::typed::{List, Signature, TermType, Typed};
 
-/// A display of text: `cells` of the font's size, as many columns and rows
-/// as the shape says, a glyph's lit pixels drawn on and the rest off.
+/// Blank rows of pixels below every row of text, beyond the rows of the
+/// glyphs themselves.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Leading(pub u32);
+
+/// A display of text: `cells` as many columns and rows as the shape says,
+/// each as wide as the font's glyphs and as high as a glyph and the
+/// [`Leading`], a glyph's lit pixels drawn on and the rest off.
+///
+/// The [default](Self::default) is the terminal the generation loop
+/// writes in: 40 × 12 cells of unscii-8 ([`GlyphSet::unscii_8`]), one blank
+/// row of leading, in the [`Binary`] pixels of size 4. unscii-8's
+/// printable ASCII glyphs light rows 0 to 6 of their eight and leave row 7
+/// blank, but for the descenders of `, ; _ g j p q y`; so one row of
+/// leading leaves two blank rows between the rows of ordinary text, and one
+/// below a descender that stands over a capital or an ascender.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TextLayout {
     glyphs: Rc<GlyphSet>,
     cells: Shape,
+    leading: Leading,
     binary: Binary,
 }
 
@@ -55,7 +70,22 @@ impl fmt::Display for TextLayoutError {
 impl std::error::Error for TextLayoutError {}
 
 impl TextLayout {
-    /// The terminal of `cells` in the font `glyphs`, drawn in `binary`.
+    /// The cells of the default terminal.
+    pub const DEFAULT_CELLS: Shape = Shape { columns: 40, rows: 12 };
+
+    /// The leading of the default terminal: one blank row.
+    pub const DEFAULT_LEADING: Leading = Leading(1);
+
+    /// The pixels of the default terminal: the binary pair of size 4,
+    /// depth 2, the smallest at which text reads as well as at larger
+    /// sizes.
+    pub const DEFAULT_BINARY: Binary = match PixelSize::new(4) {
+        Ok(size) => Binary::new(size),
+        Err(_) => panic!("4 is a pixel size"),
+    };
+
+    /// The terminal of `cells` in the font `glyphs`, `leading` blank rows
+    /// below every row of text, drawn in `binary`.
     ///
     /// # Errors
     ///
@@ -63,18 +93,30 @@ impl TextLayout {
     pub fn new(
         glyphs: Rc<GlyphSet>,
         cells: Shape,
+        leading: Leading,
         binary: Binary,
     ) -> Result<Self, TextLayoutError> {
         if cells.columns == 0 || cells.rows == 0 {
             return Err(TextLayoutError::NoCells);
         }
         let cell = glyphs.size();
+        let line = cell.height().checked_add(leading.0);
         if cells.columns.checked_mul(cell.width()).is_none()
-            || cells.rows.checked_mul(cell.height()).is_none()
+            || line.and_then(|line| cells.rows.checked_mul(line)).is_none()
         {
             return Err(TextLayoutError::TooLarge { cells, cell });
         }
-        Ok(Self { glyphs, cells, binary })
+        Ok(Self { glyphs, cells, leading, binary })
+    }
+
+    /// The default terminal with `cells`: unscii-8, the default leading
+    /// and pixels.
+    ///
+    /// # Errors
+    ///
+    /// Fails if there is no cell, or more pixels a side than a `u32`.
+    pub fn unscii_8(cells: Shape) -> Result<Self, TextLayoutError> {
+        Self::new(Rc::new(GlyphSet::unscii_8()), cells, Self::DEFAULT_LEADING, Self::DEFAULT_BINARY)
     }
 
     /// The font.
@@ -87,6 +129,12 @@ impl TextLayout {
     #[must_use]
     pub const fn cells(&self) -> Shape {
         self.cells
+    }
+
+    /// The blank rows below every row of text.
+    #[must_use]
+    pub const fn leading(&self) -> Leading {
+        self.leading
     }
 
     /// The pixels drawn.
@@ -104,7 +152,7 @@ impl TextLayout {
     /// The shape of the display, in pixels.
     #[must_use]
     pub fn shape(&self) -> Shape {
-        geometry(self.cells, self.cell())
+        geometry(self.cells, self.cell(), self.leading)
     }
 
     /// The display with nothing written.
@@ -128,17 +176,18 @@ impl TextLayout {
         limit: NodeLimit,
     ) -> Result<Specified<Terminal>, TooManyNodes> {
         let font = font_term(&self.glyphs, store, limit)?;
-        let (cells, cell) = (self.cells, self.cell());
+        let (cells, cell, leading) = (self.cells, self.cell(), self.leading);
         let columns: Vec<Vec<Path>> =
-            (0..cells.columns).map(|column| column_paths(cells, cell, column)).collect();
-        let rows: Vec<Vec<Path>> = (0..cells.rows).map(|row| row_paths(cells, cell, row)).collect();
+            (0..cells.columns).map(|column| column_paths(cells, cell, leading, column)).collect();
+        let rows: Vec<Vec<Path>> =
+            (0..cells.rows).map(|row| row_paths(cells, cell, leading, row)).collect();
         let fields = [
             <List<CellColumn>>::encode(&columns, store).term(),
             <List<CellRow>>::encode(&rows, store).term(),
             Pixel::encode(&self.binary.on(), store).term(),
             Pixel::encode(&self.binary.off(), store).term(),
             Display::encode(&self.blank(), store).term(),
-            scroll(store, self.shape().rows, cell.height()),
+            scroll(store, self.shape().rows, cell.height() + leading.0),
             font.term().term(),
         ];
         let selector = store.var(Index::ZERO);
@@ -151,23 +200,29 @@ impl fmt::Display for TextLayout {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "{} × {} cells of {}, {}",
+            "{} × {} cells of {}, {} blank rows below each, {}",
             self.cells.columns,
             self.cells.rows,
             self.cell(),
+            self.leading.0,
             self.binary.size()
         )
     }
 }
 
-/// The pixels of `cells` of `cell`.
-pub(super) fn geometry(cells: Shape, cell: GlyphSize) -> Shape {
-    Shape { columns: cells.columns * cell.width(), rows: cells.rows * cell.height() }
+/// The pixels of `cells` of `cell`, `leading` blank rows below each row.
+pub(super) fn geometry(cells: Shape, cell: GlyphSize, leading: Leading) -> Shape {
+    Shape { columns: cells.columns * cell.width(), rows: cells.rows * (cell.height() + leading.0) }
 }
 
 /// The paths to the pixel columns of the cells' `column`.
-pub(super) fn column_paths(cells: Shape, cell: GlyphSize, column: u32) -> Vec<Path> {
-    let shape = geometry(cells, cell);
+pub(super) fn column_paths(
+    cells: Shape,
+    cell: GlyphSize,
+    leading: Leading,
+    column: u32,
+) -> Vec<Path> {
+    let shape = geometry(cells, cell, leading);
     (0..cell.width())
         .map(|offset| {
             Path::to(column * cell.width() + offset, shape.columns)
@@ -176,13 +231,13 @@ pub(super) fn column_paths(cells: Shape, cell: GlyphSize, column: u32) -> Vec<Pa
         .collect()
 }
 
-/// The paths to the pixel rows of the cells' `row`.
-pub(super) fn row_paths(cells: Shape, cell: GlyphSize, row: u32) -> Vec<Path> {
-    let shape = geometry(cells, cell);
+/// The paths to the pixel rows of the glyphs of the cells' `row`: the
+/// first rows of the row, the leading below them left out.
+pub(super) fn row_paths(cells: Shape, cell: GlyphSize, leading: Leading, row: u32) -> Vec<Path> {
+    let shape = geometry(cells, cell, leading);
+    let line = cell.height() + leading.0;
     (0..cell.height())
-        .map(|offset| {
-            Path::to(row * cell.height() + offset, shape.rows).expect("a row of the display")
-        })
+        .map(|offset| Path::to(row * line + offset, shape.rows).expect("a row of the display"))
         .collect()
 }
 
@@ -194,7 +249,8 @@ pub(super) fn row_paths(cells: Shape, cell: GlyphSize, row: u32) -> Vec<Path> {
 /// * `BLANK`, the [`Display`] with nothing written;
 /// * `SCROLL`, which takes the blank display, the root of a display and
 ///   the trie of its rows, and gives the trie with every row moved up by a
-///   cell's height and blank rows below: each node of the old trie taken
+///   row of text, its glyphs and leading, and blank rows below: each node
+///   of the old trie taken
 ///   apart once, each of the new one built once, a cell's binders made as
 ///   many as its new place needs;
 /// * the [`Font`](super::Font).
@@ -355,4 +411,12 @@ pub(super) fn scroll(store: &mut TermStore, rows: u32, shift: u32) -> TermId {
     let (blank, root) = (terms.var(&scope, blank), terms.var(&scope, root));
     let body = terms.apply(blank, &[root, first]);
     terms.lambdas(3, body)
+}
+
+/// The default terminal: [`TextLayout::DEFAULT_CELLS`] of unscii-8, as
+/// [`TextLayout::unscii_8`] makes it.
+impl Default for TextLayout {
+    fn default() -> Self {
+        Self::unscii_8(Self::DEFAULT_CELLS).expect("the default terminal has cells")
+    }
 }
