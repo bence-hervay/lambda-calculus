@@ -35,6 +35,14 @@
 //! journal gains an entry a step, and `--check-last` rebuilds the last
 //! step from it and reduces it alone as its term.
 //!
+//! `--timelapse DIRECTORY` draws the run's term, rebuilt from its journal,
+//! at `--timelapse-frames N` (100 by default) evenly spaced beta-steps of
+//! the run, from its start to its results, a PNG frame of
+//! `--timelapse-size WxH` (1280x720 by default) each, all at one scale,
+//! as the machine reaches them, each frame's term within
+//! `--timelapse-limit NODES` (10⁹ by default). It prints what each frame
+//! took: its nodes, the store's, the time and the memory.
+//!
 //! `--young OBJECTS` collects the young objects of the session's heap
 //! alone in a window of that many between collections of the whole heap.
 //!
@@ -50,6 +58,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
+use lambda_diagram::{Dimensions, Height, Width};
 use lambda_emulate::evidence::{Ledger, Requirement};
 use lambda_emulate::float::argmax;
 use lambda_emulate::huggingface::pipeline;
@@ -58,6 +67,7 @@ use lambda_emulate::integer::{IntegerForward, IntegerModel};
 use lambda_emulate::run::journal::{
     Argument, Entry, EntryIndex, HeldTable, Journal, Sources, Unpacker,
 };
+use lambda_emulate::run::timelapse::{TimelapseOptions, run_beta_steps, write_frames};
 use lambda_emulate::run::window::{self, Drawing, WindowOptions};
 use lambda_emulate::run::{ComponentPolicy, IntegerChoice, RunOptions, Runner};
 use lambda_emulate::{FloatForward, TokenId};
@@ -73,7 +83,7 @@ use lambda_library::{Integer, Library, StandardLibrary};
 use lambda_reduce::Fuel;
 use lambda_reduce::{CollectionPolicy, MachineOptions};
 use lambda_syntax::blc;
-use lambda_term::{TermDigest, TermStore, term_digest};
+use lambda_term::{NodeLimit, TermDigest, TermStore, term_digest};
 
 use crate::reading::{parse_ids, read_file, read_model};
 use crate::widths::Configuration;
@@ -96,6 +106,12 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let mut temperature = 0.0;
     let mut seed = 0;
     let mut check_last = false;
+    let mut timelapse = None;
+    let mut timelapse_options = TimelapseOptions {
+        frames: 100,
+        frame: Dimensions::new(Width::new(1280), Height::new(720)),
+        limit: NodeLimit::nodes(1_000_000_000),
+    };
     let mut options = options.iter();
     while let Some(option) = options.next() {
         match option.as_str() {
@@ -148,6 +164,25 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
             "--list" => list = Some(value.clone()),
             "--young" => young = Some(value.parse().map_err(|_| format!("`{value}` is no count"))?),
             "--write-suggested" => suggested = Some(value.clone()),
+            "--timelapse" => timelapse = Some(value.clone()),
+            "--timelapse-frames" => {
+                timelapse_options.frames =
+                    value.parse().map_err(|_| format!("`{value}` is no count"))?;
+                if timelapse_options.frames < 2 {
+                    return Err("a timelapse has two frames or more".to_owned());
+                }
+            }
+            "--timelapse-size" => {
+                let (width, height) =
+                    value.split_once('x').ok_or_else(|| format!("`{value}` is not WxH"))?;
+                let pixels = |text: &str| text.parse().map_err(|_| format!("`{text}` is no size"));
+                timelapse_options.frame =
+                    Dimensions::new(Width::new(pixels(width)?), Height::new(pixels(height)?));
+            }
+            "--timelapse-limit" => {
+                let nodes = value.parse().map_err(|_| format!("`{value}` is no count"))?;
+                timelapse_options.limit = NodeLimit::nodes(nodes);
+            }
             "--write-entry" => {
                 let (entry, path) =
                     value.split_once('=').ok_or_else(|| format!("`{value}` is not N=FILE"))?;
@@ -373,6 +408,23 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
             return Err(format!("the journal has no entry {entry}"));
         }
         write_entry(&mut unpacker, sources, EntryIndex::new(*entry), path)?;
+    }
+    if let Some(directory) = &timelapse {
+        let total = run_beta_steps(&journal);
+        reset_peak();
+        let path = std::path::Path::new(directory);
+        let costs = write_frames(&mut unpacker, sources, timelapse_options, path, |index, cost| {
+            println!(
+                "frame {index}: beta-step {} of {total}, {} nodes, the store {} nodes, {:.1} s",
+                cost.beta_steps,
+                cost.nodes,
+                cost.store_nodes,
+                cost.time.as_secs_f64()
+            );
+            memory(&format!("after frame {index}"));
+        })
+        .map_err(|error| error.to_string())?;
+        println!("The timelapse: {} frames in {directory}.", costs.len());
     }
     Ok(())
 }

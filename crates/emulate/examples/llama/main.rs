@@ -128,7 +128,8 @@ fn main() -> ExitCode {
                   [--attention-rate R] [--vector-rate R] [--parallel P] [--seed S]\n\
                   token DIRECTORY (--ids IDS | --prompt TEXT) [--generate N] [--configuration C] [--native NAMES | --reduce-all] [--ledger FILE] [--float] \
                   [--window W,K [--end ID|none] [--temperature T] [--seed S] [--check-last]] [--policy P] [--young OBJECTS] \
-                  [--list FILE] [--write-suggested DIRECTORY] [--write-entry N=FILE]"
+                  [--list FILE] [--write-suggested DIRECTORY] [--write-entry N=FILE] \
+                  [--timelapse DIRECTORY [--timelapse-frames N] [--timelapse-size WxH] [--timelapse-limit NODES]]"
             .to_owned()),
     };
     match result {
