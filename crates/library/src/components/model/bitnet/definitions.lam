@@ -221,20 +221,15 @@ _bitnet_above = λfloor. fix (λself tokens values logits k.
       (self ts vs zs k)
       (self ts vs zs (λa b c. k (cons t a) (cons v b) (cons z c)))))))
 
--- The greatest of the logits after best, each compared as it is reached,
--- as the sampler finds it.
-_bitnet_greatest = fix (λself best logits. logits best (λz rest.
-    integer_less_or_equal z best (self best rest) (self z rest)))
-
 -- model_bitnet_within entries scores: the candidates of scores whose
 -- logits are fewer than entries below the greatest, with their scores and
 -- logits, in order; every candidate if entries is zero. A draw by a table
 -- of entries weights or fewer gives no weight to a logit at or below the
--- greatest less entries.
+-- greatest, as the sampler finds it, less entries.
 model_bitnet_within = λentries scores. binary_is_zero entries scores
   (scores (λtokens rest. rest (λvalues logits.
     _bitnet_above
-      (integer_subtract (logits integer_zero _bitnet_greatest) (integer_from_natural entries))
+      (integer_subtract (logits integer_zero integer_greatest) (integer_from_natural entries))
       tokens values logits (λa b c. pair a (pair b c)))))
 
 -- model_bitnet_choose scores: the first candidate with the greatest score.

@@ -27,7 +27,9 @@ use crate::components::Naming;
 use crate::number::{Integer, Natural};
 use crate::reference::native::{binary, unary};
 use crate::typed::number::Binary;
-use crate::typed::{Boolean, Church, Comparison, Function, Function2, Optional, Pair, Signed};
+use crate::typed::{
+    Boolean, Church, Comparison, Function, Function2, List, Optional, Pair, Signed,
+};
 
 /// The result of a division by zero: nothing goes in, and the dividend is
 /// left over.
@@ -146,6 +148,12 @@ component_group! {
     /// The larger of two integers.
     maximum = "integer_maximum": Function2<Signed, Signed, Signed> => binary(
         |left: Integer, right: Integer| left.max(right),
+    );
+
+    /// The greatest of an integer and the integers of a list, each
+    /// compared with the greatest so far as it is reached.
+    greatest = "integer_greatest": Function2<Signed, List<Signed>, Signed> => binary(
+        |best: Integer, list: Vec<Integer>| list.into_iter().fold(best, Integer::max),
     );
 
     /// The quotient rounded towards zero and the remainder, which has the

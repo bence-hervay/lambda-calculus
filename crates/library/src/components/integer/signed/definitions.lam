@@ -187,6 +187,11 @@ integer_less          = λi j. is_less    (integer_compare i j)
 integer_minimum       = λi j. integer_less_or_equal i j i j
 integer_maximum       = λi j. integer_less_or_equal i j j i
 
+-- integer_greatest best l: the greatest of best and the integers of the
+-- list l, each compared with the greatest so far as it is reached.
+integer_greatest = fix (λself best l. l best (λz rest.
+    integer_less_or_equal z best (self best rest) (self z rest)))
+
 -- Division with remainder, as `pair quotient remainder` with
 -- dividend = quotient · divisor + remainder. Dividing by zero gives
 -- `pair 0 dividend`, as binary_divide does. The magnitudes are divided as
