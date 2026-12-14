@@ -11,12 +11,12 @@ use proptest::prelude::*;
 
 use super::free::FreeLists;
 use super::summary::Summaries;
-use crate::bitmap::PixelLimit;
+use crate::bitmap::{Bitmap, Pixel, PixelLimit};
 use crate::diagram::Style;
 use crate::frame::tests::{framings, free_frames, style_of};
-use crate::frame::{Coverages, Frame, Framing, specification};
-use crate::geometry::{Height, PictureSize, ScaleRatio};
-use crate::layout::Layouter;
+use crate::frame::{Coverages, Frame, Framing, LocateOptions, Placement, specification};
+use crate::geometry::{Column, Height, PictureSize, Row, ScaleRatio};
+use crate::layout::{Layouter, SegmentLimit};
 use crate::testing::dimensions;
 
 /// The coverages of `term` in `frame` by the walk and by the renderer
@@ -409,4 +409,123 @@ fn a_constants_insides_are_not_kept_and_its_frames_are_the_same() {
             assert_eq!(layouter.frame_memory().kept, 3, "{style:?}");
         }
     }
+}
+
+/// The boxes of `λx. x x`, worked out by hand: the root's is the picture,
+/// the body's the rows below the root's line, and each `x`'s that of a
+/// variable, the second four columns right of the first.
+#[test]
+fn a_subterm_is_located_by_the_box_of_each_occurrence() {
+    let mut store = TermStore::new();
+    let x = store.var(Index::ZERO);
+    let body = store.app(x, x);
+    let term = store.abs(body);
+    let mut layouter = Layouter::new(Style::Standard);
+    let size = |width, height| PictureSize { width, height };
+    let at = |left, top, width, height| Placement { left, top, size: size(width, height) };
+    let all = LocateOptions { occurrences: 10 };
+    let found = layouter.locate_with(&store, term, &[term, body, x], all);
+    let expected =
+        [vec![at(0, 0, 7, 5)], vec![at(0, 1, 7, 4)], vec![at(0, 1, 3, 2), at(4, 1, 3, 2)]];
+    assert_eq!(found, expected);
+    assert_eq!(layouter.picture_size(&store, term), size(7, 5));
+    // The first of each, and none of a part the term does not hold.
+    let other = store.var(Index::new(3));
+    assert_eq!(layouter.locate(&store, term, &[x, other]), [Some(at(0, 1, 3, 2)), None]);
+    let one = LocateOptions { occurrences: 1 };
+    assert_eq!(layouter.locate_with(&store, term, &[x, x], one), [[at(0, 1, 3, 2)]; 2]);
+}
+
+/// Every occurrence of every subterm of the terms of the corpus is found,
+/// and its box holds its picture: each pixel lit in the subterm's own
+/// picture, from the top of its box down, is lit where the box puts it in
+/// the picture of the whole.
+#[test]
+fn every_occurrence_of_a_subterm_is_located_where_its_picture_is_drawn() {
+    let mut located = 0;
+    for case in SUITES.iter().flat_map(Suite::cases) {
+        let case = case.unwrap_or_else(|error| panic!("{error}"));
+        let mut store = TermStore::new();
+        let term = case.decode(&mut store).unwrap_or_else(|error| panic!("{error}")).term;
+        if measure(&store, term).tree_nodes > 400 {
+            continue;
+        }
+        let parts = subterms(&store, term);
+        for style in Style::ALL {
+            let mut layouter = Layouter::new(style);
+            let whole = picture(&mut layouter, &store, term);
+            let all = LocateOptions { occurrences: u32::MAX };
+            let found = layouter.locate_with(&store, term, &parts, all);
+            for (&part, placements) in parts.iter().zip(&found) {
+                assert_eq!(placements.len() as u64, occurrences(&store, term, part));
+                let own = picture(&mut layouter, &store, part);
+                let depth = store.free_depth(part).get();
+                let own_top = if depth == 0 { 0 } else { 2 * depth - 1 };
+                for placement in placements {
+                    let size = layouter.picture_size(&store, part);
+                    // Below the top, a closed part's box has the upper row
+                    // of its band too, where no stem comes in.
+                    let above = u64::from(depth == 0 && placement.top > 0);
+                    let rows = size.height - u64::from(own_top) + above;
+                    assert_eq!(placement.size, PictureSize { width: size.width, height: rows });
+                    for row in own_top..size.height as u32 {
+                        for column in 0..size.width as u32 {
+                            if own.get(Column::new(column), Row::new(row)) != Some(Pixel::Lit) {
+                                continue;
+                            }
+                            let (x, y) = (
+                                placement.left + u64::from(column),
+                                placement.top + above + u64::from(row - own_top),
+                            );
+                            let lit = whole.get(Column::new(x as u32), Row::new(y as u32));
+                            assert_eq!(lit, Some(Pixel::Lit), "{} in {style}", case.name());
+                        }
+                    }
+                    located += 1;
+                }
+            }
+        }
+    }
+    assert!(located > 1000, "only {located} located");
+}
+
+/// The bitmap of the picture of `term`.
+fn picture(layouter: &mut Layouter, store: &TermStore, term: TermId) -> Bitmap {
+    let diagram = layouter.layout(store, term, SegmentLimit::DEFAULT).unwrap();
+    diagram.bitmap(PixelLimit::DEFAULT).unwrap()
+}
+
+/// The distinct subterms of `term`.
+fn subterms(store: &TermStore, term: TermId) -> Vec<TermId> {
+    let mut seen = lambda_term::TermSet::new();
+    let mut stack = vec![term];
+    let mut found = Vec::new();
+    while let Some(term) = stack.pop() {
+        if seen.insert(term) {
+            found.push(term);
+            match store.node(term) {
+                lambda_term::Node::Var(_) => {}
+                lambda_term::Node::Abs(body) => stack.push(body),
+                lambda_term::Node::App(function, argument) => stack.extend([function, argument]),
+            }
+        }
+    }
+    found
+}
+
+/// How many times `part` occurs in the tree of `term`.
+fn occurrences(store: &TermStore, term: TermId, part: TermId) -> u64 {
+    let mut stack = vec![term];
+    let mut count = 0;
+    while let Some(term) = stack.pop() {
+        if term == part {
+            count += 1;
+        }
+        match store.node(term) {
+            lambda_term::Node::Var(_) => {}
+            lambda_term::Node::Abs(body) => stack.push(body),
+            lambda_term::Node::App(function, argument) => stack.extend([function, argument]),
+        }
+    }
+    count
 }

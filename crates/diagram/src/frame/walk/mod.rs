@@ -44,6 +44,7 @@
 
 mod descent;
 mod free;
+mod locate;
 mod profile;
 mod sharing;
 mod summary;
@@ -54,11 +55,13 @@ use lambda_term::{TermId, TermStore};
 
 use self::descent::{Pending, Walk};
 use self::free::FreeLists;
+use self::locate::Locator;
 use self::profile::Profiles;
 use self::sharing::Sharing;
 use self::summary::Summaries;
 use super::accumulate::Accumulator;
 use crate::diagram::Style;
+use crate::frame::Placement;
 use crate::geometry::PictureSize;
 
 /// What the walk keeps from one frame to the next, and its scratch space.
@@ -70,6 +73,7 @@ pub(crate) struct Walker {
     sharing: Sharing,
     profiles: Profiles,
     pending: Vec<Pending>,
+    locator: Locator,
 }
 
 /// How much a [`Layouter`](crate::Layouter) keeps to draw into frames: the
@@ -106,6 +110,7 @@ impl Walker {
             sharing: Sharing::new(),
             profiles: Profiles::new(),
             pending: Vec::new(),
+            locator: Locator::new(),
         }
     }
 
@@ -123,7 +128,8 @@ impl Walker {
             + self.lists.bytes()
             + self.sharing.bytes()
             + self.profiles.bytes()
-            + self.pending.capacity() * size_of::<Pending>();
+            + self.pending.capacity() * size_of::<Pending>()
+            + self.locator.bytes();
         FrameMemory {
             subterms: self.summaries.len() as u64,
             kept: self.summaries.kept() as u64,
@@ -150,6 +156,23 @@ impl Walker {
             Style::Alternative => 2 * bands - 1,
         };
         PictureSize { width: summary.width(), height }
+    }
+
+    /// The placements of the occurrences of each of `parts` in the
+    /// picture of `term`, at most `most` of each, the leftmost first; the
+    /// subterms of `term` not summarised yet are, and counted in
+    /// `measured`.
+    pub(crate) fn locate(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        (parts, most): (&[TermId], usize),
+        measured: &mut u64,
+    ) -> Vec<Vec<Placement>> {
+        self.summaries.measure(store, term, measured);
+        let placements = self.locator.locate(store, &self.summaries, term, (parts, most));
+        *measured += self.summaries.take_remeasured();
+        placements
     }
 
     /// Adds the lit cells of every output pixel of the picture of `term`,

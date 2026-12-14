@@ -82,6 +82,7 @@ mod coverage;
 mod error;
 mod framing;
 mod options;
+mod placement;
 mod rounding;
 pub mod specification;
 #[cfg(test)]
@@ -100,6 +101,7 @@ pub use self::coverage::{Coverage, Coverages};
 pub use self::error::FrameError;
 pub use self::framing::{Frame, Framing, Lead};
 pub use self::options::FrameOptions;
+pub use self::placement::{LocateOptions, Placement};
 pub use self::rounding::Rounding;
 pub use self::walk::FrameMemory;
 pub(crate) use self::walk::Walker;

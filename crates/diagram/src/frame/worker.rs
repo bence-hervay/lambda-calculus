@@ -6,6 +6,7 @@ use super::accumulate::{Accumulator, Sums, add_up};
 use super::coverage::{Coverages, grey_of};
 use super::error::{FrameError, is_countable};
 use super::framing::{Frame, Framing};
+use super::placement::{LocateOptions, Placement};
 use super::rounding::Rounding;
 use crate::bitmap::PixelLimit;
 use crate::error::Error;
@@ -62,6 +63,44 @@ impl Layouter {
         let size = self.walker.picture_size(store, term, &mut measured);
         self.count_subterms_measured(measured);
         size
+    }
+
+    /// Where the first occurrence of each of `parts` is drawn in the
+    /// picture of `term`: the box of its picture, in pixels of the
+    /// picture, or `None` for a part that `term` does not hold. Measured
+    /// on the graph, as [`picture_size`](Self::picture_size) measures, and
+    /// in one more pass over it; see [`locate_with`](Self::locate_with).
+    pub fn locate(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        parts: &[TermId],
+    ) -> Vec<Option<Placement>> {
+        let found = self.locate_with(store, term, parts, LocateOptions::DEFAULT);
+        found.into_iter().map(|occurrences| occurrences.first().copied()).collect()
+    }
+
+    /// Where the occurrences of each of `parts` are drawn in the picture of
+    /// `term`, as many as `options` say, the leftmost first: none for a
+    /// part that `term` does not hold. A part shared in the graph of `term`
+    /// can occur in its tree many times, each in a box of its own; in a
+    /// shared form a shared subterm is bound, and drawn once, where it is
+    /// bound.
+    ///
+    /// It takes a step for every node of the graph of `term`, and for each
+    /// occurrence found one for every binder and application above it.
+    pub fn locate_with(
+        &mut self,
+        store: &TermStore,
+        term: TermId,
+        parts: &[TermId],
+        options: LocateOptions,
+    ) -> Vec<Vec<Placement>> {
+        let mut measured = 0;
+        let most = usize::try_from(options.occurrences).unwrap_or(usize::MAX);
+        let found = self.walker.locate(store, term, (parts, most), &mut measured);
+        self.count_subterms_measured(measured);
+        found
     }
 
     /// Draws the diagram of `term` into `frame`: every pixel the grey of
