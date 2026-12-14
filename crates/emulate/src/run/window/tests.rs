@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use lambda_diagram::{Layouter, Style};
 use lambda_library::components::control::generate::{HeldShow, PageSink};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::display::grid::Shape as Cells;
@@ -11,8 +12,8 @@ use lambda_library::components::text::token::{self, Entry, Rank, Shortcut, Start
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::evaluation::{ComponentIdentity, Held, HeldName, Stage};
 use lambda_library::{HeldTerm, StandardLibrary};
-use lambda_reduce::Fuel;
-use lambda_term::NodeLimit;
+use lambda_reduce::{Fuel, MachineOptions};
+use lambda_term::{NodeLimit, TermStore};
 
 use lambda_library::components::model::bitnet::BitNetGeneration;
 use lambda_library::components::model::bitnet::classifier::{ClassifyOptions, Reach};
@@ -23,6 +24,8 @@ use crate::bitnet::library::{HoldOptions, model_weights};
 use crate::bitnet::tests::{small_model_file, with_model};
 use crate::integer::{IntegerModel, QuantiseOptions};
 use crate::model::TokenId;
+use crate::run::journal::{Sources, Tracked, Unpacker};
+use crate::run::timelapse::run_beta_steps;
 use crate::testing::random_model;
 
 /// The loop's bookkeeping, the choice and the draw reduced as terms, the
@@ -145,11 +148,22 @@ fn spaced_letters() -> Vocabulary {
     Vocabulary::new(entries, Start::KnownBytes, Shortcut::Never).expect("a vocabulary")
 }
 
-#[test]
-fn a_shown_run_shows_and_encodes_its_prompt_and_shows_every_token_as_applications() {
-    // The prompt `ab` shown on a page of 4 × 2 cells and encoded after a
-    // space, then eight tokens in a window of four, each shown: every
-    // append, the encoding and the window's bookkeeping reduced as terms.
+/// A run that shows the prompt `ab` on a page of 4 × 2 cells and encodes
+/// it after a space, then eight tokens in a window of four, each shown:
+/// every append, the encoding and the window's bookkeeping reduced as
+/// terms.
+struct ShownLetters {
+    integer: IntegerModel,
+    library: Library,
+    model: HeldModel,
+    show: HeldShow<PageSink>,
+    layout: Rc<TextLayout>,
+    empty: PageState,
+    picked: Vec<TokenId>,
+    run: ShownRun<PageState>,
+}
+
+fn shown_letters() -> ShownLetters {
     let integer = IntegerModel::quantise(&random_model(2), QuantiseOptions::DEFAULT).expect("fits");
     let weights = Rc::new(integer.model_weights().expect("the library takes the model"));
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
@@ -185,7 +199,7 @@ fn a_shown_run_shows_and_encodes_its_prompt_and_shows_every_token_as_application
             picked.borrow_mut().push(token);
         }
     };
-    let mut run = shown::<LlamaGeneration, PageSink>(
+    let run = shown::<LlamaGeneration, PageSink>(
         &mut library,
         (&model, &show),
         prompt,
@@ -195,12 +209,20 @@ fn a_shown_run_shows_and_encodes_its_prompt_and_shows_every_token_as_application
         progress,
     )
     .expect("runs");
+    let picked = picked.into_inner();
+    ShownLetters { integer, library, model, show, layout, empty, picked, run }
+}
+
+#[test]
+fn a_shown_run_shows_and_encodes_its_prompt_and_shows_every_token_as_applications() {
+    let ShownLetters { integer, library, model, show, layout, empty, picked, mut run } =
+        shown_letters();
     // The beginning, then the space and the letters.
     assert_eq!(run.prompt, tokens(&[1, 0, 1, 2]));
     let native = natively(IntegerPass::new(&integer), &run.prompt, OPTIONS, Drawing::Greatest)
         .expect("runs");
     assert_eq!(run.tokens, native.tokens);
-    assert_eq!(*picked.borrow(), native.tokens);
+    assert_eq!(picked, native.tokens);
     assert_eq!(run.steps, native.steps);
     let text: Vec<u8> = b"ab"
         .iter()
@@ -227,6 +249,48 @@ fn a_shown_run_shows_and_encodes_its_prompt_and_shows_every_token_as_application
     let (reduced, _) =
         check_reduced(&mut run.journal, &library, &held, Fuel::UNLIMITED).expect("checks");
     assert!(reduced > 2 * run.tokens.len() as u64);
+}
+
+#[test]
+fn a_shown_run_is_tracked_by_the_application_it_reduces_and_the_page_it_shows() {
+    let ShownLetters { library, model, show, run, .. } = shown_letters();
+    let mut held = held_table(&model, Drawing::Greatest);
+    held.page(&show, &library, DEFAULT_NODE_LIMIT);
+    let journal = &run.journal;
+    // The applications the run reduced, one after another, from none of
+    // its beta-steps to all of them.
+    let intervals = journal.intervals();
+    assert_eq!(intervals[0].start, 0);
+    assert_eq!(intervals[0].component, "display_text_append");
+    assert!(intervals.windows(2).all(|pair| pair[0].end == pair[1].start));
+    let all = run_beta_steps(journal);
+    assert_eq!(intervals.last().map(|last| last.end), Some(all));
+    assert_eq!(journal.interval_at(all), None);
+    let sources = Sources { journal, library: &library, held: &held };
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    let mut store = TermStore::new();
+    let mut layouter = Layouter::new(Style::Standard);
+    // Nothing is shown while the prompt's append is reduced; after each
+    // append its page, in the term of the run, until the next.
+    let tracked = unpacker.tracked_at(sources, 0, &mut store).expect("tracks");
+    assert_eq!(tracked, Tracked { interval: Some(intervals[0]), page: None });
+    let shown = journal.shown();
+    for &append in shown {
+        let after = intervals.iter().find(|interval| interval.entry > append).copied();
+        let beta_steps = after.map_or(all, |after| after.start);
+        let tracked = unpacker.tracked_at(sources, beta_steps, &mut store).expect("tracks");
+        assert_eq!(tracked.interval, after);
+        let (entry, page) = tracked.page.expect("a page");
+        assert_eq!(entry, append);
+        let result = journal.entry(append).result.expect("finished");
+        assert_eq!(page, unpacker.value_term(sources, result, &mut store).expect("made"));
+        let frame = unpacker
+            .run_term_at(sources, beta_steps, &mut store, NodeLimit::UNLIMITED)
+            .expect("reaches");
+        // The page is one subterm of the frame, where a diagram of it can
+        // mark it.
+        assert!(layouter.locate(&store, frame.term, &[page])[0].is_some());
+    }
 }
 
 /// The loop of `BitNet` in binary32, its bookkeeping, the choice and the
