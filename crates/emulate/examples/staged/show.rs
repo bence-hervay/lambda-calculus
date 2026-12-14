@@ -17,11 +17,15 @@ use lambda_emulate::TokenId;
 use lambda_emulate::llama2c::{BEGINNING, decode_all};
 use lambda_emulate::run::hold_vocabulary;
 use lambda_emulate::run::journal::{Journal, Sources, Unpacker};
-use lambda_emulate::run::pages::{PageFrames, eighth_of_a_cell, page_screen, write_page_frames};
-use lambda_emulate::run::window::{self, Drawing, ShownPrompt, ShownRun, WindowOptions};
+use lambda_emulate::run::pages::{
+    PageFrames, eighth_of_a_cell, hold_page_show, page_screen, printable_layout, write_page_frames,
+};
+use lambda_emulate::run::window::{
+    self, Drawing, PromptTokens, ShownPrompt, ShownRun, WindowOptions,
+};
 use lambda_library::components::control::generate::{HeldShow, PageSink};
 use lambda_library::components::display::grid::{Shape, box_average};
-use lambda_library::components::display::text::{GlyphSet, Page, PageState, TextLayout};
+use lambda_library::components::display::text::{Page, PageState, TextLayout};
 use lambda_library::components::model::llama::components::HeldSamplingTable;
 use lambda_library::components::model::llama::{
     HeldModel, LlamaGeneration, ProgramOptions, shown_program,
@@ -29,8 +33,8 @@ use lambda_library::components::model::llama::{
 use lambda_library::components::text::blc::BlcStream;
 use lambda_library::components::text::token::Vocabulary;
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
-use lambda_library::evaluation::{Held, HeldName, Policy};
-use lambda_library::{Encoding, HeldTerm, Library};
+use lambda_library::evaluation::{HeldName, Policy};
+use lambda_library::{Encoding, Library};
 use lambda_reduce::{Fuel, MachineOptions, Normalizer, ReadBackLimit};
 use lambda_syntax::blc::{self, BitLimit, Bits};
 use lambda_term::{TermStore, term_digest};
@@ -64,25 +68,16 @@ pub(crate) fn shown(
     policy: impl Policy,
     native: &[TokenId],
 ) -> Result<(), String> {
-    let glyphs = Rc::new(GlyphSet::unscii_8().in_range(' '..='~'));
-    let (leading, binary) = (TextLayout::DEFAULT_LEADING, TextLayout::DEFAULT_BINARY);
-    let layout = TextLayout::new(glyphs, request.cells, leading, binary);
-    let layout = Rc::new(layout.map_err(|error| error.to_string())?);
-    let store = library.store_mut();
-    let term = layout.term(store, DEFAULT_NODE_LIMIT).map_err(|error| error.to_string())?;
-    let terminal = Held::new(HeldName::new("terminal"), Rc::clone(&layout));
-    let terminal = HeldTerm::new(terminal, term.term(), store);
-    let held_vocabulary = hold_vocabulary(
-        library,
-        HeldName::new("vocabulary"),
-        Rc::clone(vocabulary),
-        DEFAULT_NODE_LIMIT,
-    )
-    .map_err(|error| error.to_string())?;
-    let show = HeldShow::<PageSink>::new(HeldName::new("page"), held_vocabulary, terminal, library);
+    let layout = printable_layout(request.cells).map_err(|error| error.to_string())?;
+    let name = HeldName::new("vocabulary");
+    let held_vocabulary = hold_vocabulary(library, name, Rc::clone(vocabulary), DEFAULT_NODE_LIMIT)
+        .map_err(|error| error.to_string())?;
+    let show = hold_page_show(library, held_vocabulary, &layout, DEFAULT_NODE_LIMIT)
+        .map_err(|error| error.to_string())?;
     let empty = PageState::empty(&layout);
     let started = Instant::now();
-    let shown_prompt = ShownPrompt { bytes: request.prompt, begin: BEGINNING, empty: &empty };
+    let tokens = PromptTokens::Spaced { begin: BEGINNING };
+    let shown_prompt = ShownPrompt { bytes: request.prompt, tokens, empty: &empty };
     let run = window::shown::<LlamaGeneration, PageSink>(
         library,
         (model, &show),

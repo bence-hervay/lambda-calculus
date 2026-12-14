@@ -177,7 +177,8 @@ fn a_shown_run_shows_and_encodes_its_prompt_and_shows_every_token_as_application
         _ => Stage::Native,
     };
     let empty = PageState::empty(&layout);
-    let prompt = ShownPrompt { bytes: b"ab", begin: TokenId::new(1), empty: &empty };
+    let spaced = PromptTokens::Spaced { begin: TokenId::new(1) };
+    let prompt = ShownPrompt { bytes: b"ab", tokens: spaced, empty: &empty };
     let picked = std::cell::RefCell::new(Vec::new());
     let progress = |progress| {
         if let Progress::Picked(token) = progress {

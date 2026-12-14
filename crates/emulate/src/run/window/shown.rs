@@ -19,16 +19,31 @@ use super::{Drawing, Journaled, PassedConstants, PassedTable, Progress, WindowOp
 use crate::model::TokenId;
 use crate::run::journal::Journal;
 
-/// A prompt as a run that shows its text takes it: its bytes, the token a
-/// text begins with, and what is shown before the prompt.
+/// A prompt as a run that shows its text takes it: its bytes, its tokens
+/// or how they are found, and what is shown before the prompt.
 #[derive(Clone, Copy, Debug)]
 pub struct ShownPrompt<'p, V> {
     /// The bytes.
     pub bytes: &'p [u8],
-    /// The token a text begins with.
-    pub begin: TokenId,
+    /// The tokens.
+    pub tokens: PromptTokens<'p>,
     /// What is shown before them: an empty page.
     pub empty: &'p V,
+}
+
+/// How a run that shows its text finds its prompt's tokens.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PromptTokens<'p> {
+    /// The show's vocabulary encodes the bytes after a space, after the
+    /// token a text begins with, as llama2c encodes a prompt, by an
+    /// application of `token_encode`; an empty prompt is that token alone.
+    Spaced {
+        /// The token a text begins with.
+        begin: TokenId,
+    },
+    /// Found already, by a tokenizer the run does not apply, such as a
+    /// whole tokenizer, whose special tokens and pieces are found natively.
+    Given(&'p [TokenId]),
 }
 
 /// What a staged run that shows its text gave.
@@ -49,9 +64,8 @@ pub struct ShownRun<V> {
 /// The run of `G`'s loop that shows its text on the sink `K`, applied
 /// once through a staged evaluator with `policy`: first the sink's append
 /// shows the prompt's bytes on what is shown before it, then the
-/// tokenizer of `show` encodes them after a space, after the beginning
-/// token (an empty prompt is that token alone), and the loop puts out the
-/// tokens and shows each, chosen or drawn as `drawing` says. Every one of
+/// prompt's tokens are found as [`PromptTokens`] says, and the loop puts
+/// out the tokens and shows each, chosen or drawn as `drawing` says. Every one of
 /// these is an application of the journal, reduced, native, compared or
 /// descended into as the policy says; `progress` is told every step and
 /// every token picked.
@@ -79,11 +93,15 @@ pub fn shown<'a, G: ShownSampledGeneration, K: Sink>(
     let mut run = Staged::with_observer(library, policy, observer, Fuel::UNLIMITED);
     let bytes = prompt.bytes.to_vec();
     let first = run.apply::<K::Append>((show.held(), prompt.empty, &bytes))?;
-    let mut tokens = vec![prompt.begin];
-    if !bytes.is_empty() {
-        let spaced = [b" ", prompt.bytes].concat();
-        tokens.extend(run.apply::<Encode>((show.vocabulary(), &spaced))?);
-    }
+    let tokens = match prompt.tokens {
+        PromptTokens::Spaced { begin } if bytes.is_empty() => vec![begin],
+        PromptTokens::Spaced { begin } => {
+            let spaced = [b" ", prompt.bytes].concat();
+            let encoded = run.apply::<Encode>((show.vocabulary(), &spaced))?;
+            std::iter::once(begin).chain(encoded).collect()
+        }
+        PromptTokens::Given(tokens) => tokens.to_vec(),
+    };
     let (count, end) = (Natural::from(options.count), options.end);
     let size = (Natural::from(options.width), Natural::from(options.keep));
     let (generated, shown) = match drawing {

@@ -49,6 +49,7 @@ mod compare;
 mod forms;
 mod project;
 mod reading;
+mod shown;
 mod token;
 mod widths;
 
@@ -127,7 +128,7 @@ fn main() -> ExitCode {
                   [--classifier-first N] [--classifier-sample N] [--rescale-sample N] \
                   [--attention-rate R] [--vector-rate R] [--parallel P] [--seed S]\n\
                   token DIRECTORY (--ids IDS | --prompt TEXT) [--generate N] [--configuration C] [--native NAMES | --reduce-all] [--ledger FILE] [--float] \
-                  [--window W,K [--end ID|none] [--temperature T] [--seed S] [--check-last]] [--policy P] [--young OBJECTS] \
+                  [--window W,K [--end ID|none] [--temperature T] [--seed S] [--check-last] [--show COLUMNSxROWS [--show-frames DIRECTORY]]] [--policy P] [--young OBJECTS] \
                   [--list FILE] [--write-suggested DIRECTORY] [--write-entry N=FILE] \
                   [--timelapse DIRECTORY [--timelapse-frames N] [--timelapse-size WxH] [--timelapse-limit NODES]]"
             .to_owned()),

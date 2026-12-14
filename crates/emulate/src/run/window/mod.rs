@@ -48,7 +48,7 @@ mod shown;
 #[cfg(test)]
 mod tests;
 
-pub use self::shown::{ShownPrompt, ShownRun, shown};
+pub use self::shown::{PromptTokens, ShownPrompt, ShownRun, shown};
 
 /// The window a run generates in, and when it stops.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -4,6 +4,8 @@
 //! diagram and every pixel's cell cut out of it and put in place, a
 //! frame a page.
 //!
+//! [`printable_layout`] is the terminal a run shows its text on, and
+//! [`hold_page_show`] the show a loop is handed to show it there.
 //! [`page_screen`] draws one page's term, and [`write_page_frames`] writes
 //! the page after every append of a journal, the prompt's among them,
 //! averaged in boxes of an eighth of a cell ([`box_average`]) so that the
@@ -13,12 +15,20 @@ use std::fmt;
 use std::io;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use lambda_diagram::export::{ExportError, GreymapEncoding};
 use lambda_diagram::{Bitmap, DrawOptions, PictureFormat, PixelLimit, draw_with};
 use lambda_library::DecodeError;
-use lambda_library::components::display::grid::{ScreenError, box_average, cell_side, screen};
-use lambda_library::components::display::text::{Page, TextLayout};
+use lambda_library::components::control::generate::{HeldShow, PageSink};
+use lambda_library::components::display::grid::{
+    ScreenError, Shape, box_average, cell_side, screen,
+};
+use lambda_library::components::display::text::{GlyphSet, Page, TextLayout, TextLayoutError};
+use lambda_library::components::text::token::{HeldVocabulary, TooManyNodes};
+use lambda_library::evaluation::{Held, HeldName};
+use lambda_library::{HeldTerm, Library};
+use lambda_term::NodeLimit;
 use lambda_term::{TermDigest, TermId, TermStore, term_digest};
 
 use super::journal::{EntryIndex, Sources, UnpackError, Unpacker};
@@ -80,6 +90,40 @@ impl fmt::Display for PageError {
 }
 
 impl std::error::Error for PageError {}
+
+/// A terminal of `cells` in unscii-8's printable ASCII characters, with
+/// the default terminal's leading and pixels: a byte past them shows as
+/// the replacement glyph.
+///
+/// # Errors
+///
+/// Fails if the terminal has no cells, or too many pixels.
+pub fn printable_layout(cells: Shape) -> Result<Rc<TextLayout>, TextLayoutError> {
+    let glyphs = Rc::new(GlyphSet::unscii_8().in_range(' '..='~'));
+    let (leading, binary) = (TextLayout::DEFAULT_LEADING, TextLayout::DEFAULT_BINARY);
+    TextLayout::new(glyphs, cells, leading, binary).map(Rc::new)
+}
+
+/// The show of `vocabulary` on a page of `layout`, the show held as
+/// `page` and the terminal as `terminal`, whose term is built in
+/// `library`'s store within `limit` nodes.
+///
+/// # Errors
+///
+/// Fails, having built nothing of the show, if the terminal's term would
+/// take more than `limit` nodes.
+pub fn hold_page_show(
+    library: &mut Library,
+    vocabulary: HeldVocabulary,
+    layout: &Rc<TextLayout>,
+    limit: NodeLimit,
+) -> Result<HeldShow<PageSink>, TooManyNodes> {
+    let store = library.store_mut();
+    let term = layout.term(store, limit)?;
+    let terminal = Held::new(HeldName::new("terminal"), Rc::clone(layout));
+    let terminal = HeldTerm::new(terminal, term.term(), store);
+    Ok(HeldShow::new(HeldName::new("page"), vocabulary, terminal, library))
+}
 
 /// The screen of the page `page` of `layout`, in `store`: its display
 /// drawn as a diagram, and every pixel's cell cut out of the ribbon of

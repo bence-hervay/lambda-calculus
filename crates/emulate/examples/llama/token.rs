@@ -35,6 +35,15 @@
 //! journal gains an entry a step, and `--check-last` rebuilds the last
 //! step from it and reduces it alone as its term.
 //!
+//! `--show COLUMNSxROWS` with `--prompt` runs the loop that shows its text
+//! instead, `model_llama_shown` or `model_llama_drawn_shown`, on a page of
+//! that many cells in unscii-8's printable characters, from the page that
+//! shows the prompt: every token decoded by the tokenizer's vocabulary and
+//! appended to the page, the appends reduced as terms by default. The last
+//! page must be the native page of the same text. `--show-frames
+//! DIRECTORY` draws the prompt's page and the page after every token,
+//! made from the journal, into a frame each.
+//!
 //! `--timelapse DIRECTORY` draws the run's term, rebuilt from its journal,
 //! at `--timelapse-frames N` (100 by default) evenly spaced beta-steps of
 //! the run, from its start to its results, a PNG frame of
@@ -72,6 +81,7 @@ use lambda_emulate::run::window::{self, Drawing, IntegerPass, WindowOptions};
 use lambda_emulate::run::{ComponentPolicy, IntegerChoice, RunOptions, Runner};
 use lambda_emulate::{FloatForward, TokenId};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
+use lambda_library::components::display::grid::Shape;
 use lambda_library::components::model::llama::ModelForward;
 use lambda_library::components::model::llama::components::Sample;
 use lambda_library::components::model::llama::{LlamaGeneration, ModelWeights};
@@ -86,6 +96,7 @@ use lambda_syntax::blc;
 use lambda_term::{NodeLimit, TermDigest, TermStore, term_digest};
 
 use crate::reading::{parse_ids, read_file, read_model};
+use crate::shown;
 use crate::widths::Configuration;
 
 pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
@@ -106,6 +117,8 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let mut temperature = 0.0;
     let mut seed = 0;
     let mut check_last = false;
+    let mut show = None;
+    let mut show_frames = None;
     let mut timelapse = None;
     let mut timelapse_options = TimelapseOptions {
         frames: 100,
@@ -162,6 +175,13 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
             }
             "--seed" => seed = value.parse().map_err(|_| format!("`{value}` is no seed"))?,
             "--list" => list = Some(value.clone()),
+            "--show" => {
+                let (columns, rows) =
+                    value.split_once('x').ok_or_else(|| format!("`{value}` is no page"))?;
+                let count = |text: &str| text.parse().map_err(|_| format!("`{text}` is no count"));
+                show = Some(Shape { columns: count(columns)?, rows: count(rows)? });
+            }
+            "--show-frames" => show_frames = Some(value.clone()),
             "--young" => young = Some(value.parse().map_err(|_| format!("`{value}` is no count"))?),
             "--write-suggested" => suggested = Some(value.clone()),
             "--timelapse" => timelapse = Some(value.clone()),
@@ -227,7 +247,8 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let weights = integer.model_weights().map_err(|error| format!("{name}: {error}"))?;
     if let Some((width, keep)) = window {
         let options = WindowOptions { count: generate as u64, end, width, keep };
-        let settings = WindowSettings { options, temperature, seed, rules, check_last };
+        let show = show.map(|cells| (cells, show_frames.as_deref(), prompt.as_deref()));
+        let settings = WindowSettings { options, temperature, seed, rules, check_last, show };
         return windowed(&integer, weights, &ids, pipeline.as_ref(), settings);
     }
     memory("the float model let go, the library's weights made");
@@ -470,19 +491,24 @@ fn native_on_evidence(
     Ok(native)
 }
 
-/// What a run in a window asks besides the model and the prompt.
-struct WindowSettings {
+/// What a run in a window asks besides the model and the prompt: with
+/// `show`, the page it shows its text on, the directory of its frames and
+/// the prompt's text.
+struct WindowSettings<'a> {
     options: WindowOptions,
     temperature: f64,
     seed: u64,
     rules: ComponentPolicy,
     check_last: bool,
+    show: Option<(Shape, Option<&'a str>, Option<&'a str>)>,
 }
 
 /// The policy of a run in a window unless `--policy` says otherwise: the
 /// loop descended into, its bookkeeping, the choice and the draw reduced
 /// as terms, the model's step native.
 const WINDOW_POLICY: &str = "native,model_llama_window=descend,model_llama_drawn=descend,\
+                             model_llama_shown=descend,model_llama_drawn_shown=descend,\
+                             display_text_append=reduce,\
                              generate_window_place=reduce,generate_window_next=reduce,\
                              model_llama_choose=reduce,sample_logits=reduce";
 
@@ -496,9 +522,9 @@ fn windowed(
     weights: ModelWeights,
     prompt: &[TokenId],
     pipeline: Option<&Pipeline>,
-    settings: WindowSettings,
+    settings: WindowSettings<'_>,
 ) -> Result<(), String> {
-    let WindowSettings { options, temperature, seed, rules, check_last } = settings;
+    let WindowSettings { options, temperature, seed, rules, check_last, show } = settings;
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
     let started = Instant::now();
     let model = window::hold_model(&mut library, Rc::new(weights));
@@ -531,6 +557,14 @@ fn windowed(
             .map_err(|error| error.to_string())?;
     let native_seconds = started.elapsed().as_secs_f64();
     memory("the native pass rolled");
+    if let Some((cells, frames, text)) = show {
+        let pipeline = pipeline.ok_or("a run that shows its text needs the tokenizer")?;
+        let text = text.ok_or("a run that shows its text needs --prompt")?;
+        let prompt = (text.as_bytes(), prompt);
+        let request = shown::ShowRequest { cells, frames, prompt, native: &native.tokens };
+        println!("the native pass took {native_seconds:.1} s");
+        return shown::shown(&mut library, (&model, pipeline), (options, drawing), &request, rules);
+    }
     let started = Instant::now();
     let mut run = window::staged::<LlamaGeneration>(
         &mut library,
