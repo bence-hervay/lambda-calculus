@@ -10,16 +10,17 @@ use std::time::Instant;
 
 use lambda_diagram::export::GreymapEncoding;
 use lambda_diagram::{
-    Bitmap, BitmapEncoding, Column, Dimensions, DrawOptions, Grey, Greymap, Height, PictureFormat,
-    Pixel, PixelLimit, Row, Width, draw_with,
+    Bitmap, BitmapEncoding, Column, Dimensions, Greymap, Height, PictureFormat, Pixel, PixelLimit,
+    Row, Width,
 };
 use lambda_emulate::TokenId;
 use lambda_emulate::llama2c::{BEGINNING, decode_all};
 use lambda_emulate::run::hold_vocabulary;
 use lambda_emulate::run::journal::{Journal, Sources, Unpacker};
+use lambda_emulate::run::pages::{PageFrames, eighth_of_a_cell, page_screen, write_page_frames};
 use lambda_emulate::run::window::{self, Drawing, ShownPrompt, ShownRun, WindowOptions};
 use lambda_library::components::control::generate::{HeldShow, PageSink};
-use lambda_library::components::display::grid::{Shape, cell_side, screen};
+use lambda_library::components::display::grid::{Shape, box_average};
 use lambda_library::components::display::text::{GlyphSet, Page, PageState, TextLayout};
 use lambda_library::components::model::llama::components::HeldSamplingTable;
 use lambda_library::components::model::llama::{
@@ -32,7 +33,7 @@ use lambda_library::evaluation::{Held, HeldName, Policy};
 use lambda_library::{Encoding, HeldTerm, Library};
 use lambda_reduce::{Fuel, MachineOptions, Normalizer, ReadBackLimit};
 use lambda_syntax::blc::{self, BitLimit, Bits};
-use lambda_term::{Index, Node, TermId, TermStore, term_digest};
+use lambda_term::{TermStore, term_digest};
 
 /// What a shown run is asked for: the page's cells, the prompt's text,
 /// the directory its frames are written to and the file its program is
@@ -182,36 +183,26 @@ fn draw_frames(
     directory: &Path,
 ) -> Result<(), String> {
     let Shown { show, layout, page } = *shown;
-    let appends = journal.shown();
     let mut held = window::held_table(model, drawing);
     held.page(show, library, DEFAULT_NODE_LIMIT);
     let sources = Sources { journal, library, held: &held };
     let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
     let started = Instant::now();
-    let side = (cell_side(layout.binary().size()) / 8).max(1);
-    for (index, &append) in appends.iter().enumerate() {
-        let shown = journal.shown_at(append).ok_or("an append shows a page")?;
-        let value = journal.entry(shown).result.ok_or("an append finished")?;
-        let mut store = TermStore::new();
-        let term = unpacker.value_term(sources, value, &mut store).map_err(|e| e.to_string())?;
-        let drawn = screen_of(&store, term, layout)?;
-        let path = directory.join(format!("frame-{index:04}.png"));
-        write_greys(&path, &boxes(&drawn, side)?)?;
-        if index + 1 == appends.len() {
-            let native = <Page>::encode(page, &mut store).term();
-            if term_digest(&store, native) != term_digest(&store, term) {
-                return Err("the last page made from the journal is not the native one".into());
-            }
-            let crop = cropped(&drawn, 3)?;
-            write_bitmap(&directory.join("last-crop.png"), &crop)?;
-            write_bitmap(&directory.join("last-full.png"), &drawn)?;
-        }
+    let written = write_page_frames(&mut unpacker, sources, layout, directory)
+        .map_err(|error| error.to_string())?;
+    let PageFrames { frames, last, last_digest } = written.ok_or("the run showed no page")?;
+    let mut store = TermStore::new();
+    let native = <Page>::encode(page, &mut store).term();
+    if term_digest(&store, native) != last_digest {
+        return Err("the last page made from the journal is not the native one".into());
     }
+    write_bitmap(&directory.join("last-crop.png"), &cropped(&last, 3)?)?;
+    write_bitmap(&directory.join("last-full.png"), &last)?;
     println!(
-        "{} frames, the prompt's page and the page after every token made from the journal, \
-         drawn in boxes of {side} pixels, an eighth of a cell, in {:.1} s; the last page is the \
-         native page's term. Written to {}.",
-        appends.len(),
+        "{frames} frames, the prompt's page and the page after every token made from the \
+         journal, drawn in boxes of {} pixels, an eighth of a cell, in {:.1} s; the last page is \
+         the native page's term. Written to {}.",
+        eighth_of_a_cell(layout),
         started.elapsed().as_secs_f64(),
         directory.display()
     );
@@ -287,56 +278,12 @@ fn shown_program_run(
         reduction.metrics.beta_steps, reduction.metrics.peak_heap_objects
     );
     if let Some(directory) = directory {
-        let side = (cell_side(shown.layout.binary().size()) / 8).max(1);
-        let drawn = screen_of(store, normal, shown.layout)?;
-        write_greys(&directory.join("program-page.png"), &boxes(&drawn, side)?)?;
+        let side = eighth_of_a_cell(shown.layout);
+        let drawn = page_screen(store, normal, shown.layout).map_err(|error| error.to_string())?;
+        let greys = box_average(&drawn, side, PixelLimit::UNLIMITED);
+        write_greys(&directory.join("program-page.png"), &greys.map_err(|e| e.to_string())?)?;
     }
     Ok(())
-}
-
-/// The display of a page's term, its first field.
-fn display_of(store: &TermStore, page: TermId) -> Option<TermId> {
-    let Node::Abs(mut body) = store.node(page) else { return None };
-    let mut fields = Vec::new();
-    while let Node::App(function, argument) = store.node(body) {
-        fields.push(argument);
-        body = function;
-    }
-    (store.node(body) == Node::Var(Index::ZERO)).then(|| fields.last().copied()).flatten()
-}
-
-/// The screen of the display of the page `page` of `layout`: its diagram
-/// drawn, and every pixel's cell cut out of the ribbon and put in place.
-fn screen_of(store: &TermStore, page: TermId, layout: &TextLayout) -> Result<Bitmap, String> {
-    let display = display_of(store, page).ok_or("a page has a display")?;
-    let options = DrawOptions { limit: PixelLimit::UNLIMITED, ..DrawOptions::default() };
-    let ribbon = draw_with(store, display, options).map_err(|error| error.to_string())?;
-    let size = layout.binary().size();
-    screen(&ribbon, size, layout.shape(), PixelLimit::UNLIMITED).map_err(|error| error.to_string())
-}
-
-/// The screen averaged in boxes of `side`, as greys.
-fn boxes(screen: &Bitmap, side: u32) -> Result<Greymap, String> {
-    let dimensions = screen.dimensions();
-    let (width, height) = (dimensions.width.get() / side, dimensions.height.get() / side);
-    let dimensions = Dimensions::new(Width::new(width), Height::new(height));
-    let mut greys =
-        Greymap::new(dimensions, PixelLimit::UNLIMITED).map_err(|error| error.to_string())?;
-    let area = u64::from(side * side);
-    for row in 0..height {
-        for column in 0..width {
-            let mut lit = 0u64;
-            for y in 0..side {
-                for x in 0..side {
-                    let at = (Column::new(column * side + x), Row::new(row * side + y));
-                    lit += u64::from(screen.get(at.0, at.1).is_some_and(Pixel::is_lit));
-                }
-            }
-            let level = u8::try_from((255 * lit + area / 2) / area).expect("no more than 255");
-            greys.set(Column::new(column), Row::new(row), Grey::new(level));
-        }
-    }
-    Ok(greys)
 }
 
 /// The top left of `screen`, a `part`th of its width and of its height.

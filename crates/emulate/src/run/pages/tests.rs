@@ -5,6 +5,7 @@ use lambda_library::components::display::pixel::{Binary, PixelSize};
 use lambda_library::components::display::text::{GlyphSet, Leading, Page, PageState};
 use lambda_library::{Encoding, StandardLibrary};
 use lambda_syntax::blc::BitLimit;
+use lambda_term::Index;
 
 use super::*;
 use crate::run::journal::{HeldTable, Journal};
@@ -14,31 +15,6 @@ fn layout() -> TextLayout {
     let glyphs = Rc::new(GlyphSet::unscii_8().in_range('a'..='c'));
     let binary = Binary::new(PixelSize::new(2).expect("a size"));
     TextLayout::new(glyphs, Cells { columns: 2, rows: 1 }, Leading(1), binary).expect("cells")
-}
-
-#[test]
-fn a_screen_is_averaged_in_whole_boxes_each_the_share_of_its_lit_pixels() {
-    let dimensions = Dimensions::new(Width::new(5), Height::new(4));
-    let mut screen = Bitmap::new(dimensions, PixelLimit::UNLIMITED).expect("small");
-    for (column, row) in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 0), (3, 1), (4, 3)] {
-        screen.set(Column::new(column), Row::new(row), Pixel::Lit);
-    }
-    let greys = averaged(&screen, 2);
-    // The fifth column is no whole box and is left out.
-    assert_eq!(greys.dimensions(), Dimensions::new(Width::new(2), Height::new(2)));
-    let grey = |column, row| greys.get(Column::new(column), Row::new(row)).map(Grey::get);
-    assert_eq!(grey(0, 0), Some(255));
-    assert_eq!(grey(1, 0), Some(128));
-    assert_eq!(grey(0, 1), Some(0));
-    assert_eq!(grey(1, 1), Some(0));
-}
-
-#[test]
-#[should_panic(expected = "a box has pixels")]
-fn a_box_of_no_pixels_is_a_broken_contract() {
-    let dimensions = Dimensions::new(Width::new(1), Height::new(1));
-    let screen = Bitmap::new(dimensions, PixelLimit::UNLIMITED).expect("small");
-    let _ = averaged(&screen, 0);
 }
 
 #[test]
@@ -56,15 +32,18 @@ fn a_page_is_drawn_as_its_screen_and_a_term_that_is_no_page_is_refused() {
     assert_eq!(shown.dimensions(), blank.dimensions());
     assert!(shown != blank, "the letters show");
     // Of the size it is drawn at, an eighth of a cell a box.
-    assert_eq!(eighth_of_a_cell(&layout), cell_side(size) / 8);
+    assert_eq!(eighth_of_a_cell(&layout).get(), cell_side(size) / 8);
 
     let innermost = store.var(Index::ZERO);
     let identity = store.abs(innermost);
-    assert!(matches!(page_screen(&store, identity, &layout), Err(PageError::NotAPage)));
-    let pair = store.app(innermost, identity);
-    let pair = store.app(pair, identity);
+    assert!(matches!(page_screen(&store, identity, &layout), Err(PageError::NotAPage(_))));
+    // Two fields are no page; six whose display draws as no display are.
+    let pair = store.app_many(innermost, vec![identity, identity]);
     let pair = store.abs(pair);
-    assert!(matches!(page_screen(&store, pair, &layout), Err(PageError::Screen(_))));
+    assert!(matches!(page_screen(&store, pair, &layout), Err(PageError::NotAPage(_))));
+    let fields = store.app_many(innermost, vec![identity; 6]);
+    let fields = store.abs(fields);
+    assert!(matches!(page_screen(&store, fields, &layout), Err(PageError::Screen(_))));
 }
 
 #[test]

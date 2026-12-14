@@ -4,23 +4,22 @@
 //! diagram and every pixel's cell cut out of it and put in place, a
 //! frame a page.
 //!
-//! [`page_screen`] draws one page's term; [`averaged`] averages a screen
-//! in square boxes, so that the glyphs read at a small size; and
-//! [`write_page_frames`] writes the page after every append of a journal,
-//! the prompt's among them, averaged in boxes of an eighth of a cell.
+//! [`page_screen`] draws one page's term, and [`write_page_frames`] writes
+//! the page after every append of a journal, the prompt's among them,
+//! averaged in boxes of an eighth of a cell ([`box_average`]) so that the
+//! glyphs read at a small size.
 
 use std::fmt;
 use std::io;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use lambda_diagram::export::{ExportError, GreymapEncoding};
-use lambda_diagram::{
-    Bitmap, Column, Dimensions, DrawOptions, Grey, Greymap, Height, PictureFormat, Pixel,
-    PixelLimit, Row, Width, draw_with,
-};
-use lambda_library::components::display::grid::{ScreenError, cell_side, screen};
-use lambda_library::components::display::text::TextLayout;
-use lambda_term::{Index, Node, TermDigest, TermId, TermStore, term_digest};
+use lambda_diagram::{Bitmap, DrawOptions, PictureFormat, PixelLimit, draw_with};
+use lambda_library::DecodeError;
+use lambda_library::components::display::grid::{ScreenError, box_average, cell_side, screen};
+use lambda_library::components::display::text::{Page, TextLayout};
+use lambda_term::{TermDigest, TermId, TermStore, term_digest};
 
 use super::journal::{EntryIndex, Sources, UnpackError, Unpacker};
 
@@ -42,8 +41,8 @@ pub enum PageError {
         /// The append.
         entry: EntryIndex,
     },
-    /// The term is not a page: no tuple whose first field is a display.
-    NotAPage,
+    /// The term is not a page.
+    NotAPage(DecodeError),
     /// The display could not be drawn.
     Diagram(lambda_diagram::Error),
     /// The drawing is not a display of the layout's pixels and shape.
@@ -71,7 +70,7 @@ impl fmt::Display for PageError {
             Self::Unfinished { entry } => {
                 write!(formatter, "entry {} has no result", entry.index())
             }
-            Self::NotAPage => write!(formatter, "the term is not a page"),
+            Self::NotAPage(error) => write!(formatter, "the term is not a page: {error}"),
             Self::Diagram(error) => write!(formatter, "a page's display: {error}"),
             Self::Screen(error) => write!(formatter, "a page's screen: {error}"),
             Self::Write { path, error } => write!(formatter, "{}: {error}", path.display()),
@@ -81,18 +80,6 @@ impl fmt::Display for PageError {
 }
 
 impl std::error::Error for PageError {}
-
-/// The display of a page's term, its first field: a page is a tuple
-/// `λf. f display …`.
-fn display_of(store: &TermStore, page: TermId) -> Option<TermId> {
-    let Node::Abs(mut body) = store.node(page) else { return None };
-    let mut fields = Vec::new();
-    while let Node::App(function, argument) = store.node(body) {
-        fields.push(argument);
-        body = function;
-    }
-    (store.node(body) == Node::Var(Index::ZERO)).then(|| fields.last().copied()).flatten()
-}
 
 /// The screen of the page `page` of `layout`, in `store`: its display
 /// drawn as a diagram, and every pixel's cell cut out of the ribbon of
@@ -107,50 +94,19 @@ pub fn page_screen(
     page: TermId,
     layout: &TextLayout,
 ) -> Result<Bitmap, PageError> {
-    let display = display_of(store, page).ok_or(PageError::NotAPage)?;
+    let display = Page::display(store, page).map_err(PageError::NotAPage)?;
     let options = DrawOptions { limit: PixelLimit::UNLIMITED, ..DrawOptions::default() };
     let ribbon = draw_with(store, display, options).map_err(PageError::Diagram)?;
     screen(&ribbon, layout.binary().size(), layout.shape(), PixelLimit::UNLIMITED)
         .map_err(PageError::Screen)
 }
 
-/// `screen` averaged in square boxes of `side` pixels, each the share of
-/// its pixels that are lit, as a grey; the pixels past the last whole box
-/// are left out.
-///
-/// # Panics
-///
-/// Panics if `side` is zero.
-#[must_use]
-pub fn averaged(screen: &Bitmap, side: u32) -> Greymap {
-    assert!(side > 0, "a box has pixels");
-    let dimensions = screen.dimensions();
-    let (width, height) = (dimensions.width.get() / side, dimensions.height.get() / side);
-    let dimensions = Dimensions::new(Width::new(width), Height::new(height));
-    let mut greys = Greymap::new(dimensions, PixelLimit::UNLIMITED).expect("no limit");
-    let area = u64::from(side) * u64::from(side);
-    for row in 0..height {
-        for column in 0..width {
-            let mut lit = 0_u64;
-            for y in 0..side {
-                for x in 0..side {
-                    let at = (Column::new(column * side + x), Row::new(row * side + y));
-                    lit += u64::from(screen.get(at.0, at.1).is_some_and(Pixel::is_lit));
-                }
-            }
-            let level = u8::try_from((255 * lit + area / 2) / area).expect("no more than 255");
-            greys.set(Column::new(column), Row::new(row), Grey::new(level));
-        }
-    }
-    greys
-}
-
 /// The side of the boxes [`write_page_frames`] averages a screen in: an
 /// eighth of a pixel's cell, so that every pixel of the display is eight
 /// greys a side.
 #[must_use]
-pub fn eighth_of_a_cell(layout: &TextLayout) -> u32 {
-    (cell_side(layout.binary().size()) / 8).max(1)
+pub fn eighth_of_a_cell(layout: &TextLayout) -> NonZeroU32 {
+    NonZeroU32::new(cell_side(layout.binary().size()) / 8).unwrap_or(NonZeroU32::MIN)
 }
 
 /// What [`write_page_frames`] wrote.
@@ -192,10 +148,11 @@ pub fn write_page_frames(
             .value_term(sources, value, &mut store)
             .map_err(|error| PageError::Unpack { entry: append, error })?;
         let drawn = page_screen(&store, page, layout)?;
+        let greys = box_average(&drawn, side, PixelLimit::UNLIMITED).map_err(PageError::Screen)?;
         let path = directory.join(format!("frame-{index:04}.png"));
         std::fs::File::create(&path)
             .map_err(ExportError::from)
-            .and_then(|file| encoding.write(&averaged(&drawn, side), io::BufWriter::new(file)))
+            .and_then(|file| encoding.write(&greys, io::BufWriter::new(file)))
             .map_err(|error| PageError::Write { path, error })?;
         last = Some(PageFrames {
             frames: index + 1,
