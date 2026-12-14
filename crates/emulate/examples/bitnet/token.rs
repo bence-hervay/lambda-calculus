@@ -11,6 +11,13 @@
 //! normalised stream must be the pass's to the bit, and the token its
 //! first greatest score.
 //!
+//! `--prompt TEXT` gives the prompt as text, made tokens by the model's
+//! tokenizer, in place of `--ids`; a prompt of several tokens reduces its
+//! last position, whose attention reads the cache the earlier ones left.
+//! `--ledger FILE` adds the run's ledger to the evidence in the file, made
+//! if it is not there, so that a later run computes natively only what
+//! has been compared on every path.
+//!
 //! `--young OBJECTS` collects the young objects of the session's heap
 //! alone in a window of that many between collections of the whole heap.
 //! `--list FILE` writes every entry of the run's journal, one a line.
@@ -38,7 +45,7 @@ use lambda_syntax::blc::BitLimit;
 use lambda_term::TermStore;
 
 use crate::format::Format;
-use crate::reading::{gigabytes, memory, parse_ids, read_ids, with_model};
+use crate::reading::{encode, gigabytes, memory, parse_ids, read_ids, read_pipeline, with_model};
 
 /// The run's rules unless `--policy` says otherwise.
 const RULES: &str = "compare,model_bitnet_ternary_apply=descend,model_bitnet_classify=descend,\
@@ -54,12 +61,15 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let mut rules = RULES.to_owned();
     let mut list = None;
     let mut young = None;
+    let mut ledger = None;
     let mut options = options.iter();
     while let Some(option) = options.next() {
         let value = options.next().ok_or_else(|| format!("`{option}` needs a value"))?;
         match option.as_str() {
             "--ids" => ids = parse_ids(value)?,
             "--case" => ids = read_ids(value)?.0,
+            "--prompt" => ids = encode(&read_pipeline(directory)?, value)?,
+            "--ledger" => ledger = Some(value.clone()),
             "--format" => format = Format::parse(value)?,
             "--policy" => rules.clone_from(value),
             "--list" => list = Some(value.clone()),
@@ -75,7 +85,13 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
         young_objects,
         ..CollectionPolicy::DEFAULT
     });
-    let run = Run { ids: &ids, rules, collection, list: list.as_deref() };
+    println!(
+        "prompt: {} tokens, {:?}",
+        ids.len(),
+        ids.iter().map(|id| id.index()).collect::<Vec<_>>()
+    );
+    let run =
+        Run { ids: &ids, rules, collection, list: list.as_deref(), ledger: ledger.as_deref() };
     with_model(directory, |model| match format {
         Format::Binary64 => run.run::<f64, 53, 11>(model),
         Format::Binary32 => run.run::<f32, 24, 8>(model),
@@ -88,6 +104,7 @@ struct Run<'a> {
     rules: ComponentPolicy,
     collection: CollectionPolicy,
     list: Option<&'a str>,
+    ledger: Option<&'a str>,
 }
 
 impl Run<'_> {
@@ -98,7 +115,7 @@ impl Run<'_> {
     where
         Floating<P, W>: FixedExponential,
     {
-        let Self { ids, mut rules, collection, list } = self;
+        let Self { ids, mut rules, collection, list, ledger: ledger_path } = self;
         let started = Instant::now();
         let weights = model_weights::<F, P, W>(model, HoldOptions::DEFAULT)
             .map_err(|error| error.to_string())?;
@@ -189,6 +206,20 @@ impl Run<'_> {
         report(&journal, &ledger);
         if let Some(path) = list {
             write_list(&journal, path)?;
+        }
+        if let Some(path) = ledger_path {
+            let mut stored = if std::path::Path::new(path).exists() {
+                let text =
+                    std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+                Ledger::read(&text).map_err(|error| format!("{path}: {error}"))?
+            } else {
+                Ledger::new()
+            };
+            stored.absorb(&ledger);
+            let mut text = Vec::new();
+            stored.write(&mut text).map_err(|error| format!("{path}: {error}"))?;
+            std::fs::write(path, text).map_err(|error| format!("{path}: {error}"))?;
+            println!("the ledger added to {path}");
         }
         if let Some((peak, _)) = memory() {
             println!("peak resident memory: {:.2} GB", gigabytes(peak));

@@ -89,7 +89,7 @@ fn main() -> ExitCode {
             "usage: bitnet compare MODEL_DIRECTORY REFERENCE_DIRECTORY [--format binary64,binary32] [--threads N] [--threshold X] [--cases case-00,...] [--layers] [--classifier]\n",
             "       bitnet generate MODEL_DIRECTORY (--prompt TEXT | --case CASE_DIRECTORY) [--format binary64|binary32] [--tokens N]\n",
             "       bitnet classifier MODEL_DIRECTORY REFERENCE_DIRECTORY [--threads N] [--fractions 6,8,10,12,14] [--widths 8,10,12] [--row-widths 4,5,6,7,8,10,12] [--second 14|none] [--sizes] [--cases case-00,...]\n",
-            "       bitnet token MODEL_DIRECTORY (--ids IDS | --case CASE_DIRECTORY) [--format binary64|binary32] [--policy RULES] [--young OBJECTS] [--list FILE]"
+            "       bitnet token MODEL_DIRECTORY (--ids IDS | --case CASE_DIRECTORY | --prompt TEXT) [--ledger FILE] [--format binary64|binary32] [--policy RULES] [--young OBJECTS] [--list FILE]"
         )
         .to_owned()),
     };
