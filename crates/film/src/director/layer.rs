@@ -458,7 +458,8 @@ impl LayerState {
                                 .filter(|(_, name)| named.is_empty() || named.contains(name))
                                 .map(|(&region, _)| region)
                                 .collect();
-                            if let Some(band) = widest_band(&framed) {
+                            let seen = self.view.map(|view| (view.top, view.top + view.height));
+                            if let Some(band) = widest_band(&framed, seen) {
                                 wanted = band;
                             }
                         }
@@ -686,8 +687,11 @@ fn widest_in_view(
 /// one deep region neither flattens the rest nor bridges two bands, grouped
 /// by their rows, a region joining the band above it if it starts less
 /// than that band's height below it; of the bands, the one whose regions
-/// are widest, as the box around them.
-fn widest_band(regions: &[(PictureBox, Rgb)]) -> Option<PictureBox> {
+/// are widest, as the box around them. A band across the rows `seen`, the
+/// view the camera has, is kept while it holds at least half the width of
+/// the widest, so that the camera does not cut back and forth between two
+/// bands of about the same width.
+fn widest_band(regions: &[(PictureBox, Rgb)], seen: Option<(f64, f64)>) -> Option<PictureBox> {
     let mut heights: Vec<f64> = regions.iter().map(|(area, _)| area.bottom - area.top).collect();
     heights.sort_by(f64::total_cmp);
     let most = 4.0 * heights.get(heights.len() / 2)?;
@@ -708,7 +712,15 @@ fn widest_band(regions: &[(PictureBox, Rgb)]) -> Option<PictureBox> {
             _ => bands.push((area, width)),
         }
     }
-    bands.into_iter().max_by(|first, second| first.1.total_cmp(&second.1)).map(|(band, _)| band)
+    let widest = bands.iter().map(|&(_, held)| held).fold(0.0, f64::max);
+    let kept = seen.and_then(|(top, bottom)| {
+        bands
+            .iter()
+            .filter(|(band, held)| band.top < bottom && band.bottom > top && 2.0 * held >= widest)
+            .max_by(|first, second| first.1.total_cmp(&second.1))
+    });
+    kept.or_else(|| bands.iter().max_by(|first, second| first.1.total_cmp(&second.1)))
+        .map(|&(band, _)| band)
 }
 
 #[cfg(test)]
@@ -729,25 +741,29 @@ mod tests {
             (area(100.0, 102.0, 150.0, 110.0), colour),
         ];
         // The band at the top holds 20 columns, the one below 150.
-        assert_eq!(widest_band(&regions), Some(area(0.0, 100.0, 150.0, 110.0)));
+        assert_eq!(widest_band(&regions, None), Some(area(0.0, 100.0, 150.0, 110.0)));
         // A region starting within a band's height below it joins it.
         let near = [(area(0.0, 0.0, 10.0, 5.0), colour), (area(10.0, 9.0, 20.0, 12.0), colour)];
-        assert_eq!(widest_band(&near), Some(area(0.0, 0.0, 20.0, 12.0)));
+        assert_eq!(widest_band(&near, None), Some(area(0.0, 0.0, 20.0, 12.0)));
         // One deep region counts to four times the band's usual height.
         let deep = [
             (area(0.0, 0.0, 10.0, 2.0), colour),
             (area(10.0, 0.0, 20.0, 2.0), colour),
             (area(20.0, 0.0, 30.0, 100.0), colour),
         ];
-        assert_eq!(widest_band(&deep), Some(area(0.0, 0.0, 30.0, 8.0)));
+        assert_eq!(widest_band(&deep, None), Some(area(0.0, 0.0, 30.0, 8.0)));
         // Nor does it bridge two bands.
         let bridge = [
             (area(0.0, 0.0, 10.0, 2.0), colour),
             (area(10.0, 0.0, 20.0, 100.0), colour),
             (area(0.0, 90.0, 30.0, 92.0), colour),
         ];
-        assert_eq!(widest_band(&bridge), Some(area(0.0, 90.0, 30.0, 92.0)));
-        assert_eq!(widest_band(&[]), None);
+        assert_eq!(widest_band(&bridge, None), Some(area(0.0, 90.0, 30.0, 92.0)));
+        assert_eq!(widest_band(&[], None), None);
+        // A band in view is kept while it holds half the widest's width.
+        assert_eq!(widest_band(&bridge, Some((0.0, 5.0))), Some(area(0.0, 0.0, 20.0, 8.0)));
+        let narrow = [(area(0.0, 0.0, 10.0, 2.0), colour), (area(0.0, 90.0, 30.0, 92.0), colour)];
+        assert_eq!(widest_band(&narrow, Some((0.0, 5.0))), Some(area(0.0, 90.0, 30.0, 92.0)));
     }
 
     #[test]
@@ -763,6 +779,5 @@ mod tests {
         let seen = widest_in_view(pieces.into_iter(), mapping, (200, 100));
         assert_eq!(seen, Some(area(160.0, 80.0, 200.0, 100.0)));
         assert_eq!(widest_in_view(pieces[..1].iter().copied(), mapping, (200, 100)), None);
-        assert_eq!(widest_band(&[]), None);
     }
 }
