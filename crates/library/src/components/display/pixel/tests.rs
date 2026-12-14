@@ -250,23 +250,26 @@ fn a_gradient_goes_up_in_equal_steps_of_one_texture_a_unit() {
         for unit in (3..=pitch).filter(|unit| pitch % unit == 0) {
             let gradient = Gradient::new(size, unit).unwrap();
             let shades = gradient.shades();
-            assert_eq!(shades.len(), unit as usize - 2, "{gradient}");
-            assert_eq!(shades.first().map(|shade| shade.lined()), Some(0), "{gradient}");
-            for (level, shade) in (0..).zip(&shades) {
+            // The first step, a unit twice as long, where the pitch holds an
+            // even number of units.
+            let first = if (pitch / unit) % 2 == 0 { 1 } else { 2 };
+            assert_eq!(shades.len() as u32, unit - first, "{gradient}");
+            for (step, shade) in (first..).zip(&shades) {
                 let texture = shade.texture();
                 assert_eq!(
                     2 * u64::from(unit) * texture.lit,
-                    u64::from(2 + level) * texture.area,
-                    "{gradient}, level {level}"
+                    u64::from(step) * texture.area,
+                    "{gradient}, step {step}"
                 );
-                let dark = "f".repeat((unit - 3 - level) as usize);
-                let lined = "c".repeat(level as usize);
-                let one = format!("ee{dark}{lined}b");
-                assert_eq!(
-                    shade.to_string(),
-                    one.repeat((pitch / unit) as usize),
-                    "{gradient}, level {level}"
-                );
+                let expected = if step == 1 {
+                    format!("ee{}b", "f".repeat((2 * unit - 3) as usize))
+                        .repeat((pitch / unit / 2) as usize)
+                } else {
+                    let dark = "f".repeat((unit - 1 - step) as usize);
+                    let lined = "c".repeat((step - 2) as usize);
+                    format!("ee{dark}{lined}b").repeat((pitch / unit) as usize)
+                };
+                assert_eq!(shade.to_string(), expected, "{gradient}, step {step}");
             }
         }
     }

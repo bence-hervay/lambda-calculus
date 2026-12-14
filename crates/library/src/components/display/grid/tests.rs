@@ -431,7 +431,16 @@ fn in_applicative_order_the_display_is_whole_between_writes() {
 /// Every level is a square of 2 × 2 cells of a display two rows high, and a
 /// cell is the square of `4P` pixels a side from a pixel's selector, four
 /// rows above its own binder: the pitch of the display in both directions.
-fn box_means(picture: &Bitmap, gradient: Gradient, shape: Shape, sides: &[u32]) -> String {
+///
+/// With `inside`, only the boxes that hold neither the first nor the last
+/// row of a cell: away from the pixels' heads and feet.
+fn box_means(
+    picture: &Bitmap,
+    gradient: Gradient,
+    shape: Shape,
+    sides: &[u32],
+    inside: bool,
+) -> String {
     let size = gradient.size();
     let cell = 4 * size.pitch().0;
     let lit = |column: u32, row: u32| {
@@ -460,6 +469,10 @@ fn box_means(picture: &Bitmap, gradient: Gradient, shape: Shape, sides: &[u32]) 
         for level in 0..gradient.levels() {
             let mut counts = Vec::new();
             for box_row in 0..span / side {
+                let (first_row, last_row) = (box_row * side, box_row * side + side - 1);
+                if inside && (first_row % cell == 0 || last_row % cell == cell - 1) {
+                    continue;
+                }
                 for box_column in 0..span / side {
                     let count = (0..side)
                         .flat_map(|dy| (0..side).map(move |dx| (dx, dy)))
@@ -503,11 +516,16 @@ fn the_default_gradient_rises_evenly_at_every_box_size() {
     // above the one before, a little less where the pixels' borders dilute
     // the texture; the spread comes from the boxes that hold a pixel's head
     // or foot, and shrinks as the boxes grow.
-    let table = box_means(&picture, gradient, shape, &[40, 80, 160, 320]);
+    let table = box_means(&picture, gradient, shape, &[40, 80, 160, 320], false);
     let pinned = "\
-s =  40   0.116 (0.113) 0.162 (0.130) 0.206 (0.141) 0.253 (0.147) 0.296 (0.159) 0.344 (0.165) 0.389 (0.176) 0.432 (0.193)\n\
-s =  80   0.116 (0.053) 0.162 (0.061) 0.206 (0.068) 0.253 (0.072) 0.296 (0.077) 0.344 (0.082) 0.389 (0.087) 0.432 (0.096)\n\
-s = 160   0.116 (0.023) 0.162 (0.027) 0.206 (0.030) 0.253 (0.032) 0.296 (0.035) 0.344 (0.037) 0.389 (0.039) 0.432 (0.043)\n\
-s = 320   0.116 (0.000) 0.162 (0.003) 0.206 (0.000) 0.253 (0.003) 0.296 (0.000) 0.344 (0.003) 0.389 (0.003) 0.432 (0.000)\n";
+s =  40   0.072 (0.144) 0.117 (0.113) 0.161 (0.130) 0.208 (0.141) 0.252 (0.147) 0.296 (0.159) 0.344 (0.165) 0.389 (0.176) 0.432 (0.193)\n\
+s =  80   0.072 (0.068) 0.117 (0.053) 0.161 (0.061) 0.208 (0.068) 0.252 (0.072) 0.296 (0.077) 0.344 (0.082) 0.389 (0.087) 0.432 (0.096)\n\
+s = 160   0.072 (0.030) 0.117 (0.023) 0.161 (0.027) 0.208 (0.030) 0.252 (0.032) 0.296 (0.035) 0.344 (0.037) 0.389 (0.039) 0.432 (0.043)\n\
+s = 320   0.072 (0.000) 0.117 (0.003) 0.161 (0.000) 0.208 (0.003) 0.252 (0.000) 0.296 (0.000) 0.344 (0.003) 0.389 (0.003) 0.432 (0.000)\n";
     assert_eq!(table, pinned, "\n{table}");
+    // Away from the heads and feet, every box as wide as a unit or two is
+    // lit alike: the texture is even at those sides, the darkest level too.
+    let inside = box_means(&picture, gradient, shape, &[40, 80], true);
+    let spreads = inside.matches("(0.000)").count();
+    assert_eq!(spreads, 2 * levels as usize, "\n{inside}");
 }

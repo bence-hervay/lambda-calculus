@@ -5,30 +5,35 @@ use std::fmt;
 use super::shade::Shade;
 use super::size::PixelSize;
 
-/// The shades of one size whose pitch is cut into units of `unit` slots,
-/// each `e e`, dark slots `f`, lined slots `c` and a bar `b`: level `j`
-/// lines `j` slots of every unit, from none to all `unit − 3` of them.
+/// The shades of one size lit in equal steps of `1 / 2·unit`, the pitch cut
+/// into units of `unit` slots, each `e e`, dark slots `f`, lined slots `c`
+/// and a bar `b`.
 ///
-/// A unit of level `j` lights `8 + 4j` pixels of a band's `8·unit`, so the
-/// texture of level `j` is `(2 + j) / 2·unit` lit, and the levels go up in
-/// equal steps of `1 / 2·unit`. The texture repeats every unit, across the
-/// border between two pixels too, so a field of one level is one texture
-/// and looks the same however it is cut.
+/// A unit with `j` slots lined lights `8 + 4j` pixels of a band's `8·unit`:
+/// `(2 + j) / 2·unit`. Lining none to all `unit − 3` of a unit's slots gives
+/// every step from two to `unit − 1`. The first step is a unit twice as
+/// long with none lined, which a pitch holds when it holds an even number
+/// of units: its mark falls half in each half of the long unit, `e e` in
+/// the first and the bar in the second, four pixels a band each, so that
+/// boxes as wide as a unit are lit alike there too. The texture repeats
+/// every unit, across the border between two pixels as well, so a field of
+/// one level is one texture and looks the same however it is cut.
 ///
 /// [`DEFAULT`](Self::DEFAULT), the ladder a display is drawn in, is size 8
-/// with units of ten slots: eight levels, lit from a tenth to nine
-/// twentieths in steps of a twentieth: the lowest size at which such a
-/// gradient looks even, its pixels 315 pixels a side.
+/// with units of ten slots: nine levels, lit from one twentieth to nine in
+/// steps of a twentieth: the lowest size at which such a gradient looks
+/// even, its pixels 315 pixels a side.
 ///
 /// ```
 /// use lambda_library::components::display::pixel::Gradient;
 ///
 /// let gradient = Gradient::DEFAULT;
-/// assert_eq!(gradient.levels(), 8);
+/// assert_eq!(gradient.levels(), 9);
 /// let shades = gradient.shades();
-/// assert_eq!(shades[3].to_string(), "eeffffcccb".repeat(8));
-/// // Level 3 of units of ten: five lit pixels of twenty.
-/// let texture = shades[3].texture();
+/// assert_eq!(shades[0].to_string(), format!("ee{}b", "f".repeat(17)).repeat(4));
+/// assert_eq!(shades[4].to_string(), "eeffffcccb".repeat(8));
+/// // Level 4: five lit pixels of twenty.
+/// let texture = shades[4].texture();
 /// assert_eq!(20 * texture.lit, 5 * texture.area);
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -71,7 +76,7 @@ impl fmt::Display for GradientError {
 impl std::error::Error for GradientError {}
 
 impl Gradient {
-    /// The ladder a display is drawn in: size 8, units of ten slots, eight
+    /// The ladder a display is drawn in: size 8, units of ten slots, nine
     /// levels.
     pub const DEFAULT: Self = match PixelSize::new(8) {
         Ok(size) => Self { size, unit: 10 },
@@ -107,20 +112,33 @@ impl Gradient {
         self.unit
     }
 
-    /// The levels, `unit − 2`: from no slot of a unit lined to all.
-    #[must_use]
-    pub const fn levels(self) -> u32 {
-        self.unit - 2
+    /// The first step the gradient has: one twice-long unit's worth if the
+    /// pitch holds an even number of units, two otherwise.
+    const fn first_step(self) -> u32 {
+        if (self.size.pitch().0 / self.unit) % 2 == 0 { 1 } else { 2 }
     }
 
-    /// The shade of `level`, darkest first, if there is such a level.
+    /// The levels: the steps from the first to `unit − 1`.
+    #[must_use]
+    pub const fn levels(self) -> u32 {
+        self.unit - self.first_step()
+    }
+
+    /// The shade of `level`, darkest first, if there is such a level: lit
+    /// `n / 2·unit` of its texture, `n` the level's step.
     #[must_use]
     pub fn shade(self, level: u32) -> Option<Shade> {
+        if level >= self.levels() {
+            return None;
+        }
         let marks = self.size.pitch().0 / self.unit;
-        (level < self.levels()).then(|| {
-            Shade::new(self.size, marks, marks * level, 0)
-                .expect("a level lines at most the free slots of every unit")
-        })
+        let step = self.first_step() + level;
+        let shade = if step == 1 {
+            Shade::new(self.size, marks / 2, 0, 0)
+        } else {
+            Shade::new(self.size, marks, marks * (step - 2), 0)
+        };
+        Some(shade.expect("a step lines at most the free slots of every unit"))
     }
 
     /// Every shade of the gradient, darkest first.
