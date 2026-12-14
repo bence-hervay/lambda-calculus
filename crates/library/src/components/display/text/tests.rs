@@ -125,6 +125,18 @@ fn a_glyph_s_program_in_a_font_reduces_to_the_glyph() {
 }
 
 #[test]
+#[ignore = "waits on the machine's collector telling apart every binder a closure's code uses, \
+            not only the 62 innermost: a tall page's scroll makes its trie deeper, so every \
+            page it makes keeps the one before"]
+fn a_run_on_a_tall_page_holds_one_page_at_a_time() {
+    let StandardLibrary { mut library, components } = StandardLibrary::new();
+    let law = super::laws::tall_page(&components.display.text);
+    if let Err(failure) = law.check(&mut library, Fuel::UNLIMITED) {
+        panic!("{failure}");
+    }
+}
+
+#[test]
 fn the_default_terminal_is_made_within_the_default_limit_on_nodes() {
     let layout = Rc::new(TextLayout::default());
     let nodes = layout.glyphs().term_nodes();
