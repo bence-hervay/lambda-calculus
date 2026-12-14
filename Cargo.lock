@@ -281,6 +281,7 @@ dependencies = [
 name = "lambda-emulate"
 version = "0.1.0"
 dependencies = [
+ "lambda-diagram",
  "lambda-library",
  "lambda-reduce",
  "lambda-syntax",

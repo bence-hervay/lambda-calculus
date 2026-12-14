@@ -43,6 +43,14 @@
 //! at that beta-step of the run, and `--write-term FILE` writes it in
 //! binary lambda calculus if it takes no more than 2²⁹ bits.
 //!
+//! `--timelapse DIRECTORY` draws the run's term, rebuilt from the
+//! journal, at `--timelapse-frames N` (100 by default) evenly spaced
+//! beta-steps of the run, from its start to its results, each into a PNG
+//! frame of `--timelapse-size WxH` (1280x720 by default) at the one scale
+//! of the largest, cut into bands, as the machine reaches it; it states
+//! what each frame took: the nodes of its shared form, those of the store,
+//! the time and the resident memory.
+//!
 //! `--write-chain FILE` writes the run's term at its start, the program
 //! the session ran, in packed binary lambda calculus, then reads the file
 //! back and reduces it on the plain machine, checking it reaches the
@@ -85,6 +93,8 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Instant;
 
+use lambda_diagram::export::GreymapEncoding;
+use lambda_diagram::{Dimensions, Height, PictureFormat, Width};
 use lambda_emulate::evidence::{EvidencePolicy, Ledger, Requirement};
 use lambda_emulate::float::{FloatComponentForward, FloatForward, HeldFloatModel, Mathematics};
 use lambda_emulate::integer::{IntegerForward, IntegerModel, QuantiseOptions};
@@ -92,6 +102,7 @@ use lambda_emulate::llama2c::{
     BEGINNING, EncodeOptions, decode_all, encode, read_checkpoint, read_tokenizer, vocabulary,
 };
 use lambda_emulate::run::journal::{Checked, EntryIndex, HeldTable, Journal, Sources, Unpacker};
+use lambda_emulate::run::timelapse::{TimelapseOptions, timelapse};
 use lambda_emulate::run::window::{self, Drawing, WindowOptions};
 use lambda_emulate::run::{
     ComponentPolicy, IntegerChoice, Pass, RunOptions, RunTokenizer, Runner, hold_vocabulary,
@@ -157,6 +168,9 @@ struct Request {
     term_at: Option<u64>,
     write_term: Option<String>,
     write_chain: Option<String>,
+    timelapse: Option<String>,
+    timelapse_frames: u64,
+    timelapse_size: (u32, u32),
     window: Option<(u64, u64)>,
     end: Option<TokenId>,
     write_program: Option<String>,
@@ -168,6 +182,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
                     [--policy POLICY] [--temperature T] [--seed S] [--power P] \
                     [--ledger FILE] [--journal check] [--chain-limit NODES] \
                     [--term-at BETA-STEPS] [--write-term FILE] [--write-chain FILE] \
+                    [--timelapse DIRECTORY [--timelapse-frames N] [--timelapse-size WxH]] \
                     [--window W,K] [--end TOKEN|none] [--write-program FILE]"
             .to_owned());
     };
@@ -187,6 +202,9 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         term_at: None,
         write_term: None,
         write_chain: None,
+        timelapse: None,
+        timelapse_frames: 100,
+        timelapse_size: (1280, 720),
         window: None,
         end: Some(BEGINNING),
         write_program: None,
@@ -219,6 +237,14 @@ fn request(arguments: &[String]) -> Result<Request, String> {
             "--term-at" => request.term_at = Some(count(value)?),
             "--write-term" => request.write_term = Some(value.clone()),
             "--write-chain" => request.write_chain = Some(value.clone()),
+            "--timelapse" => request.timelapse = Some(value.clone()),
+            "--timelapse-frames" => request.timelapse_frames = count(value)?,
+            "--timelapse-size" => {
+                let (width, height) =
+                    value.split_once('x').ok_or_else(|| format!("`{value}` is not WxH"))?;
+                let pixels = |text: &str| text.parse().map_err(|_| format!("`{text}` is no size"));
+                request.timelapse_size = (pixels(width)?, pixels(height)?);
+            }
             "--window" => {
                 let Some((width, keep)) = value.split_once(',') else {
                     return Err(format!("`{value}` is no window: W,K"));
@@ -453,7 +479,7 @@ fn run(request: &Request) -> Result<(), String> {
         stored.write(std::io::BufWriter::new(file)).map_err(|error| format!("{path}: {error}"))?;
         println!("\nThe evidence of this run and those before is in {path}.");
     }
-    if request.journal || request.write_chain.is_some() {
+    if request.journal || request.write_chain.is_some() || request.timelapse.is_some() {
         let mut held = match request.definition {
             Definition::Integer => HeldTable::llama(&weights),
             Definition::Float => HeldTable::float_llama(&held_float),
@@ -464,6 +490,9 @@ fn run(request: &Request) -> Result<(), String> {
         }
         if let Some(path) = &request.write_chain {
             write_chain(request, path, &journal, &library, &held)?;
+        }
+        if let Some(directory) = &request.timelapse {
+            draw_timelapse(request, directory, &journal, &library, &held)?;
         }
         if request.journal {
             check_journal(request, journal, session, &library, &held)?;
@@ -584,6 +613,75 @@ fn check_journal(
         println!("Wrote it to {path} in binary lambda calculus.");
     }
     Ok(())
+}
+
+/// Draws the timelapse of the run into `directory`, a PNG file a frame, and
+/// states what each frame took.
+fn draw_timelapse(
+    request: &Request,
+    directory: &str,
+    journal: &Journal,
+    library: &Library,
+    held: &HeldTable<'_>,
+) -> Result<(), String> {
+    std::fs::create_dir_all(directory).map_err(|error| format!("{directory}: {error}"))?;
+    let sources = Sources { journal, library, held };
+    let total: u64 = (0..journal.len())
+        .filter_map(|index| journal.entry(EntryIndex::new(index)).cost_in_run)
+        .map(|cost| cost.beta_steps)
+        .sum();
+    let (width, height) = request.timelapse_size;
+    let options = TimelapseOptions {
+        frames: request.timelapse_frames.max(2),
+        frame: Dimensions::new(Width::new(width), Height::new(height)),
+        limit: request.chain_limit.map_or(DEFAULT_NODE_LIMIT, NodeLimit::nodes),
+    };
+    let encoding = GreymapEncoding::of(PictureFormat::Png).expect("PNG holds greys");
+    let mut failure = None;
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    let started = Instant::now();
+    let costs = timelapse(&mut unpacker, sources, total, options, |index, greymap, cost| {
+        let path = format!("{directory}/frame-{index:06}.png");
+        let written =
+            std::fs::File::create(&path).map_err(|error| error.to_string()).and_then(|file| {
+                encoding.write(greymap, std::io::BufWriter::new(file)).map_err(|e| e.to_string())
+            });
+        if let Err(error) = written {
+            failure.get_or_insert(format!("{path}: {error}"));
+        }
+        println!(
+            "frame {index}: beta-step {} of {total}, a shared form of {} nodes, the store {} \
+             nodes, {:.2} s; {:.2} GB resident",
+            cost.beta_steps,
+            cost.nodes,
+            cost.store_nodes,
+            cost.time.as_secs_f64(),
+            resident_gigabytes()
+        );
+    })
+    .map_err(|error| error.to_string())?;
+    if let Some(failure) = failure {
+        return Err(failure);
+    }
+    println!(
+        "The timelapse: {} frames of {width}x{height} in {directory}, in {:.1} s, the run's \
+         term measured once and drawn once.",
+        costs.len(),
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// The resident memory of the process now, in gigabytes.
+fn resident_gigabytes() -> f64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let kilobytes = status
+        .lines()
+        .find(|line| line.starts_with("VmRSS:"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|value| value.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    kilobytes / 1024.0 / 1024.0
 }
 
 /// Writes the run's term at its start to `path` in packed binary lambda
