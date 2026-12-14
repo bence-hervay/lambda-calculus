@@ -77,7 +77,7 @@ use lambda_emulate::run::journal::{
     Argument, Entry, EntryIndex, HeldTable, Journal, Sources, Unpacker,
 };
 use lambda_emulate::run::timelapse::{TimelapseOptions, run_beta_steps, write_frames};
-use lambda_emulate::run::window::{self, Drawing, IntegerPass, WindowOptions};
+use lambda_emulate::run::window::{self, Drawing, IntegerPass, Progress, WindowOptions};
 use lambda_emulate::run::{ComponentPolicy, IntegerChoice, RunOptions, Runner};
 use lambda_emulate::{FloatForward, TokenId};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
@@ -563,7 +563,21 @@ fn windowed(
         let prompt = (text.as_bytes(), prompt);
         let request = shown::ShowRequest { cells, frames, prompt, native: &native.tokens };
         println!("the native pass took {native_seconds:.1} s");
-        return shown::shown(&mut library, (&model, pipeline), (options, drawing), &request, rules);
+        let held = || window::held_table(&model, drawing);
+        let progress = |progress| {
+            if let Progress::Picked(token) = progress {
+                let text = pipeline.decode(&[token]).unwrap_or_default();
+                println!("token {}: {:?}", token.get(), String::from_utf8_lossy(&text));
+            }
+        };
+        return shown::shown::<LlamaGeneration>(
+            &mut library,
+            (&model, pipeline),
+            (options, drawing),
+            &request,
+            (rules, progress),
+            held,
+        );
     }
     let started = Instant::now();
     let mut run = window::staged::<LlamaGeneration>(

@@ -71,6 +71,8 @@ mod compare;
 mod format;
 mod generate;
 mod reading;
+#[path = "../llama/shown.rs"]
+mod shown;
 mod threads;
 mod token;
 mod window;
@@ -98,7 +100,7 @@ fn main() -> ExitCode {
             "       bitnet generate MODEL_DIRECTORY (--prompt TEXT | --case CASE_DIRECTORY) [--format binary64|binary32] [--tokens N]\n",
             "       bitnet classifier MODEL_DIRECTORY REFERENCE_DIRECTORY [--threads N] [--fractions 6,8,10,12,14] [--widths 8,10,12] [--row-widths 4,5,6,7,8,10,12] [--second 14|none] [--sizes] [--cases case-00,...]\n",
             "       bitnet token MODEL_DIRECTORY (--ids IDS | --case CASE_DIRECTORY | --prompt TEXT) [--ledger FILE] [--format binary64|binary32] [--policy RULES] [--young OBJECTS] [--list FILE]\n",
-            "       bitnet window MODEL_DIRECTORY (--prompt TEXT | --ids IDS) [--generate N] [--window W,K] [--end ID|none] [--temperature T] [--seed S] [--format binary64|binary32] [--ledger FILE,...] [--policy RULES] [--check] [--list FILE]"
+            "       bitnet window MODEL_DIRECTORY (--prompt TEXT | --ids IDS) [--generate N] [--window W,K] [--end ID|none] [--temperature T] [--seed S] [--format binary64|binary32] [--ledger FILE,...] [--policy RULES] [--check] [--list FILE] [--show COLUMNSxROWS [--show-frames DIR]]"
         )
         .to_owned()),
     };

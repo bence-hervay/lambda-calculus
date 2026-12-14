@@ -23,6 +23,12 @@
 //! journal and reduces it alone. `--list FILE` writes the journal's
 //! entries, one a line; `--policy RULES` replaces the rules a component
 //! without evidence is staged by.
+//!
+//! With `--show COLUMNSxROWS` the run is the loop that shows its text
+//! instead, `model_bitnet_float64_shown` or its drawn or `float32` kin,
+//! on a page of that many cells, every append reduced as a term; it needs
+//! `--prompt`, and `--show-frames DIR` draws the page after every token
+//! from the journal.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,6 +42,7 @@ use lambda_emulate::run::ComponentPolicy;
 use lambda_emulate::run::journal::{EntryIndex, Journal};
 use lambda_emulate::run::window::{self, BitNetPass, Drawing, Progress, WindowOptions};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
+use lambda_library::components::display::grid::Shape;
 use lambda_library::components::model::bitnet::BitNetGeneration;
 use lambda_library::components::model::bitnet::classifier::{ClassifyOptions, Reach};
 use lambda_library::components::model::bitnet::components::DrawTable;
@@ -48,18 +55,24 @@ use lambda_reduce::Fuel;
 
 use crate::format::Format;
 use crate::reading::{encode, gigabytes, memory, parse_ids, read_pipeline, with_model};
+use crate::shown;
 
 /// The components of the loop, staged by the rules whatever a ledger
 /// holds, so that the loop, the window and the draw are always terms.
-const LOOP: [&str; 8] = [
+const LOOP: [&str; 13] = [
     "model_bitnet_float64_window",
     "model_bitnet_float64_drawn",
     "model_bitnet_float32_window",
     "model_bitnet_float32_drawn",
+    "model_bitnet_float64_shown",
+    "model_bitnet_float64_drawn_shown",
+    "model_bitnet_float32_shown",
+    "model_bitnet_float32_drawn_shown",
     "generate_window_place",
     "generate_window_next",
     "model_bitnet_choose",
     "model_bitnet_draw",
+    "display_text_append",
 ];
 
 /// The rules unless `--policy` says otherwise: the loop descended into,
@@ -84,6 +97,8 @@ struct Settings {
     ledger: Ledger,
     check: bool,
     list: Option<String>,
+    /// The page's cells, the frames' directory, and the prompt's text.
+    show: Option<(Shape, Option<String>, Option<String>)>,
 }
 
 pub fn window(directory: &str, arguments: &[String]) -> Result<(), String> {
@@ -92,6 +107,7 @@ pub fn window(directory: &str, arguments: &[String]) -> Result<(), String> {
     let mut options = WindowOptions { count: 16, end: None, width: 64, keep: 8 };
     let (mut temperature, mut seed, mut format) = (0.0, 0, Format::Binary64);
     let (mut rules, mut ledger, mut check, mut list) = (RULES.to_owned(), None, false, None);
+    let (mut show, mut show_frames, mut text) = (None, None, None);
     let count = |value: &str| value.parse::<u64>().map_err(|_| format!("`{value}` is no count"));
     let mut arguments = arguments.iter();
     while let Some(option) = arguments.next() {
@@ -101,7 +117,10 @@ pub fn window(directory: &str, arguments: &[String]) -> Result<(), String> {
         }
         let value = arguments.next().ok_or_else(|| format!("`{option}` needs a value"))?;
         match option.as_str() {
-            "--prompt" => prompt = encode(&pipeline, value)?,
+            "--prompt" => {
+                prompt = encode(&pipeline, value)?;
+                text = Some(value.clone());
+            }
             "--ids" => prompt = parse_ids(value)?,
             "--generate" => options.count = count(value)?,
             "--window" => {
@@ -128,6 +147,13 @@ pub fn window(directory: &str, arguments: &[String]) -> Result<(), String> {
             "--policy" => rules.clone_from(value),
             "--ledger" => ledger = Some(value.clone()),
             "--list" => list = Some(value.clone()),
+            "--show" => {
+                let (columns, rows) =
+                    value.split_once('x').ok_or_else(|| format!("`{value}` is no page"))?;
+                let count = |text: &str| text.parse().map_err(|_| format!("`{text}` is no count"));
+                show = Some(Shape { columns: count(columns)?, rows: count(rows)? });
+            }
+            "--show-frames" => show_frames = Some(value.clone()),
             _ => return Err(format!("`{option}` is not an option")),
         }
     }
@@ -141,7 +167,12 @@ pub fn window(directory: &str, arguments: &[String]) -> Result<(), String> {
     }
     let ledger = evidence;
     let rules = rules.parse().map_err(|error| format!("{error}"))?;
-    let settings = Settings { prompt, options, temperature, seed, rules, ledger, check, list };
+    if show.is_none() && show_frames.is_some() {
+        return Err("--show-frames draws the pages of a run with --show".to_owned());
+    }
+    let show = show.map(|cells| (cells, show_frames, text));
+    let settings =
+        Settings { prompt, options, temperature, seed, rules, ledger, check, list, show };
     with_model(directory, |model| match format {
         Format::Binary64 => run::<f64, 53, 11>(model, &pipeline, settings),
         Format::Binary32 => run::<f32, 24, 8>(model, &pipeline, settings),
@@ -157,7 +188,8 @@ fn run<F: Float, const P: usize, const W: usize>(
 where
     Floating<P, W>: FixedExponential,
 {
-    let Settings { prompt, options, temperature, seed, mut rules, ledger, check, list } = settings;
+    let Settings { prompt, options, temperature, seed, mut rules, ledger, check, list, show } =
+        settings;
     let decode = |tokens: &[TokenId]| {
         pipeline.decode(tokens).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     };
@@ -230,7 +262,8 @@ where
                 "generate_window_place"
                 | "generate_window_next"
                 | "model_bitnet_choose"
-                | "model_bitnet_draw" => Stage::Reduce,
+                | "model_bitnet_draw"
+                | "display_text_append" => Stage::Reduce,
                 _ => Stage::Descend,
             };
             (stage, "the loop's")
@@ -254,6 +287,44 @@ where
     let started = Instant::now();
     let mut last = Instant::now();
     let mut picked = 0;
+    let progress = |progress| match progress {
+        Progress::Stepped(steps) => {
+            println!(
+                "step {steps}: {:.1} s, {:.2} GB resident",
+                last.elapsed().as_secs_f64(),
+                gigabytes(memory().map_or(0, |(_, resident)| resident))
+            );
+            last = Instant::now();
+        }
+        Progress::Picked(token) => {
+            let expected = native.tokens.get(picked);
+            let agrees = if expected == Some(&token) { "the pass's" } else { "NOT the pass's" };
+            let text = decode(&[token]).unwrap_or_default();
+            println!("token {picked}: {} {text:?}, {agrees}", token.index());
+            picked += 1;
+        }
+    };
+    if let Some((cells, frames, text)) = &show {
+        let text = text.as_deref().ok_or("a run that shows its text needs --prompt")?;
+        let request = shown::ShowRequest {
+            cells: *cells,
+            frames: frames.as_deref(),
+            prompt: (text.as_bytes(), &prompt),
+            native: &native.tokens,
+        };
+        let result = shown::shown::<BitNetGeneration<P, W>>(
+            &mut library,
+            (&held, pipeline),
+            (options, drawing),
+            &request,
+            (policy, progress),
+            || window::bitnet_held_table(&held, drawing),
+        );
+        if let Some((peak, _)) = memory() {
+            println!("peak resident memory: {:.2} GB", gigabytes(peak));
+        }
+        return result;
+    }
     let mut run = window::staged::<BitNetGeneration<P, W>>(
         &mut library,
         &held,
@@ -261,23 +332,7 @@ where
         options,
         drawing,
         policy,
-        |progress| match progress {
-            Progress::Stepped(steps) => {
-                println!(
-                    "step {steps}: {:.1} s, {:.2} GB resident",
-                    last.elapsed().as_secs_f64(),
-                    gigabytes(memory().map_or(0, |(_, resident)| resident))
-                );
-                last = Instant::now();
-            }
-            Progress::Picked(token) => {
-                let expected = native.tokens.get(picked);
-                let agrees = if expected == Some(&token) { "the pass's" } else { "NOT the pass's" };
-                let text = decode(&[token]).unwrap_or_default();
-                println!("token {picked}: {} {text:?}, {agrees}", token.index());
-                picked += 1;
-            }
-        },
+        progress,
     )
     .map_err(|error| error.to_string())?;
     let seconds = started.elapsed().as_secs_f64();

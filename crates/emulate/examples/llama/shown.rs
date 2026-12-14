@@ -1,22 +1,23 @@
 //! A run in a rolling window that shows its text on a page of a display,
 //! the prompt found by the model's whole tokenizer natively, and the page
-//! after every token drawn from the run's journal.
+//! after every token drawn from the run's journal: of any model whose
+//! loop shows, shared by the `llama` and `bitnet` examples.
 
 use std::time::Instant;
 
 use lambda_emulate::TokenId;
-use lambda_emulate::run::journal::{Sources, Unpacker};
+use lambda_emulate::run::journal::{HeldTable, Sources, Unpacker};
 use lambda_emulate::run::pages::{
     PageFrames, eighth_of_a_cell, hold_page_show, printable_layout, write_page_frames,
 };
 use lambda_emulate::run::window::{
-    self, Drawing, Progress, PromptTokens, ShownPrompt, ShownRun, WindowOptions,
+    self, Drawing, PassedConstants, PassedTable, Progress, PromptTokens, ShownPrompt, ShownRun,
+    WindowOptions,
 };
 use lambda_library::components::control::generate::PageSink;
+use lambda_library::components::control::generate::ShownSampledGeneration;
 use lambda_library::components::display::grid::Shape;
 use lambda_library::components::display::text::{Page, PageState};
-use lambda_library::components::model::llama::components::HeldSamplingTable;
-use lambda_library::components::model::llama::{HeldModel, LlamaGeneration};
 use lambda_library::components::text::pipeline::Pipeline;
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
 use lambda_library::evaluation::{HeldName, Policy};
@@ -42,16 +43,18 @@ pub struct ShowRequest<'a> {
 
 /// Runs the model's loop that shows its text on a page of `request.cells`
 /// in unscii-8's printable characters, from the page that shows the
-/// prompt, every token decoded by the tokenizer's vocabulary and appended;
-/// checks the tokens are the native pass's and the last page the native
-/// page of the same text; says what the appends took; and draws the page
-/// after every append from the journal if the request asks.
-pub fn shown(
+/// prompt, every token decoded by the tokenizer's vocabulary and appended,
+/// telling `progress` of every step and token; checks the tokens are the
+/// native pass's and the last page the native page of the same text; says
+/// what the appends took; and draws the page after every append from the
+/// journal, its constants held by `held`, if the request asks.
+pub fn shown<'a, G: ShownSampledGeneration>(
     library: &mut Library,
-    (model, pipeline): (&HeldModel, &Pipeline),
-    (options, drawing): (WindowOptions, Drawing<&HeldSamplingTable>),
+    (model, pipeline): (PassedConstants<'a, G>, &Pipeline),
+    (options, drawing): (WindowOptions, Drawing<PassedTable<'a, G>>),
     request: &ShowRequest<'_>,
-    policy: impl Policy,
+    (policy, progress): (impl Policy, impl FnMut(Progress)),
+    held: impl FnOnce() -> HeldTable<'a>,
 ) -> Result<(), String> {
     let layout = printable_layout(request.cells).map_err(|error| error.to_string())?;
     let name = HeldName::new("vocabulary");
@@ -64,13 +67,7 @@ pub fn shown(
     let (bytes, tokens) = request.prompt;
     let prompt = ShownPrompt { bytes, tokens: PromptTokens::Given(tokens), empty: &empty };
     let started = Instant::now();
-    let progress = |progress| {
-        if let Progress::Picked(token) = progress {
-            let text = pipeline.decode(&[token]).unwrap_or_default();
-            println!("token {}: {:?}", token.get(), String::from_utf8_lossy(&text));
-        }
-    };
-    let run = window::shown::<LlamaGeneration, PageSink>(
+    let run = window::shown::<G, PageSink>(
         library,
         (model, &show),
         prompt,
@@ -113,7 +110,7 @@ pub fn shown(
     );
     let Some(directory) = request.frames else { return Ok(()) };
     let directory = std::path::Path::new(directory);
-    let mut held = window::held_table(model, drawing);
+    let mut held = held();
     held.page(&show, library, VOCABULARY_LIMIT);
     let sources = Sources { journal: &journal, library, held: &held };
     let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
