@@ -1,0 +1,75 @@
+-- Text on a display: a terminal cut into cells of a font's size, glyphs
+-- stamped into them, and a page that text is appended to a piece at a time
+-- (see text/mod.rs). A terminal is λs. s COLUMNS ROWS ON OFF BLANK SCROLL
+-- FONT, a font λs. s LOOKUP REPLACEMENT FULL, a page λs. s DISPLAY LINE
+-- LEFT ROW BELOW PENDING; a glyph is λset row column trie. …, the program
+-- that stamps its lit pixels into a cell; the terminal and the font are
+-- made natively (terminal.rs, font.rs).
+
+-- Whether a byte is the line feed, ten: the bits 0 1 0 1 from the lowest,
+-- and none above them.
+_display_text_newline = λb. b false
+  (λr. r false (λr. false) (λr. r false (λr. r false (λr. false) binary_is_zero) (λr. false)))
+  (λr. false)
+
+-- The display with a glyph stamped at a cell, its lit pixels made the
+-- pixel and the others left as they are.
+_display_text_stamp = λpixel glyph row column display root.
+  glyph (λold. pixel root) row column (display root)
+
+-- The display, the row and the rows below once the cursor goes on to the
+-- next row, handed to k: the row below if there is one, and the same row
+-- of the display scrolled up by one if not.
+_display_text_next = λscroll blank display row below k.
+  below (k (λroot. scroll blank root (display root)) row below) (λnext rest. k display next rest)
+
+-- The page of a terminal with nothing written: the blank display, the
+-- cursor at the first column of the first row, nothing pending.
+display_text_empty = λterminal. terminal (λcolumns rows on off blank scroll font.
+  rows blank (λrow below. λs. s blank columns columns row below nil))
+
+-- A page written on, a character at a time: a line feed goes on to the
+-- next row; another character goes on to the next row only if the row is
+-- full, is stamped at the cursor and moves it on. When the bytes end, the
+-- page; when they end inside a character, the page with the bytes of that
+-- character pending, so that the next piece of text finishes it.
+_display_text_loop = λlookup on scroll blank line. fix (λself display left row below bytes.
+  bytes
+    (λs. s display line left row below nil)
+    (λbyte rest. _display_text_newline byte
+      (_display_text_next scroll blank display row below (λdisplay row below.
+        self display line row below rest))
+      (lookup byte rest
+        (λglyph rest. left
+          (_display_text_next scroll blank display row below (λdisplay row below.
+            line display (λcolumn left.
+              self (_display_text_stamp on glyph row column display) left row below rest)))
+          (λcolumn left.
+            self (_display_text_stamp on glyph row column display) left row below rest))
+        (λs. s display line left row below bytes))))
+
+-- The page after the bytes are written, the pending ones first.
+display_text_append = λterminal page bytes. terminal (λcolumns rows on off blank scroll font.
+  font (λlookup replacement full. page (λdisplay line left row below pending.
+    _display_text_loop lookup on scroll blank line display left row below (append pending bytes))))
+
+-- The display of a terminal with the bytes written from the start.
+display_text_show = λterminal bytes.
+  display_text_append terminal (display_text_empty terminal) bytes
+    (λdisplay line left row below pending. display)
+
+-- The display with the cell at the column and the row cleared and the
+-- glyph of the first character of the bytes stamped there; the cell only
+-- cleared if there are no bytes.
+display_text_put = λterminal display column row bytes. terminal (λcolumns rows on off blank scroll font.
+  font (λlookup replacement full.
+    (λcleared. bytes cleared (λbyte rest. lookup byte rest
+        (λglyph rest. _display_text_stamp on glyph row column cleared)
+        (_display_text_stamp on replacement row column cleared)))
+    (_display_text_stamp off full row column display)))
+
+-- The glyph of every character of the bytes, in order.
+display_text_glyphs = λfont. font (λlookup replacement full. fix (λself bytes.
+  bytes nil (λbyte rest. lookup byte rest
+    (λglyph rest. cons glyph (self rest))
+    (cons replacement nil))))

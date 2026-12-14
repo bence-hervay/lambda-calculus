@@ -1,0 +1,90 @@
+//! How the cost of writing text grows: with the bytes written, the same
+//! for each whatever came before, but for scrolling.
+//!
+//! A byte costs the test for a line feed and a level of the font's trie,
+//! and a character the stamp of its glyph, which writes its lit pixels a
+//! row of the display at a time; the cursor moves on by taking the head of
+//! a list. On a terminal of one cell every character after the first goes
+//! on to the next row, which is not there, and scrolls, so appending `n`
+//! bytes of one character costs a polynomial of degree one in `n`, and
+//! appending one more to a page of any length costs the same, a polynomial
+//! of degree zero. The exact counts are in the
+//! [table of closed forms](crate::cost::law).
+
+use lambda_reduce::MachineOptions;
+
+use super::checks::layout;
+use super::{DisplayText, PageState, font_term};
+use crate::cost::DEFAULT_NODE_LIMIT;
+use crate::cost::law::{Growth, Pattern, Shape as LawShape, Unit, Workload};
+use crate::encoding::Encoding;
+use crate::reference::Specified;
+use crate::typed::{Byte, List};
+
+/// `count` bytes of `a`.
+fn letters(count: u64) -> Vec<u8> {
+    vec![b'a'; usize::try_from(count).expect("a law's size is small")]
+}
+
+/// The laws of the group.
+pub(super) fn laws(group: &DisplayText) -> Vec<Growth> {
+    let (append, after, glyphs) = (group.append(), group.append(), group.glyphs());
+    vec![
+        Growth {
+            name: "display_text_append (an empty page of one cell, n bytes)".into(),
+            workload: Workload::new(move |library, input| {
+                let layout = layout(1, 1);
+                let page = PageState::empty(&layout);
+                let store = library.store_mut();
+                let terminal = layout.term(store, DEFAULT_NODE_LIMIT).expect("a small font");
+                let page = Specified::value(page, store);
+                let bytes: Specified<List<Byte>> = Specified::value(letters(input.size), store);
+                append
+                    .apply(&terminal, store)
+                    .apply(&page, store)
+                    .apply(&bytes, store)
+                    .term()
+                    .term()
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 2..=9,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: LawShape::Polynomial { degree: 1, leading: 120..=180 },
+        },
+        Growth {
+            name: "display_text_append (a page of one cell after n bytes, one more)".into(),
+            workload: Workload::new(move |library, input| {
+                let layout = layout(1, 1);
+                let page = PageState::empty(&layout)
+                    .appended(&layout, &letters(input.size))
+                    .expect("a page of the terminal");
+                let store = library.store_mut();
+                let terminal = layout.term(store, DEFAULT_NODE_LIMIT).expect("a small font");
+                let page = Specified::value(page, store);
+                let bytes: Specified<List<Byte>> = Specified::value(letters(1), store);
+                after.apply(&terminal, store).apply(&page, store).apply(&bytes, store).term().term()
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 1..=8,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: LawShape::Polynomial { degree: 0, leading: 200..=300 },
+        },
+        Growth {
+            name: "display_text_glyphs (n bytes)".into(),
+            workload: Workload::new(move |library, input| {
+                let font = layout(1, 1).glyphs().clone();
+                let store = library.store_mut();
+                let font = font_term(&font, store, DEFAULT_NODE_LIMIT).expect("a small font");
+                let bytes = <List<Byte>>::encode(&letters(input.size), store);
+                glyphs.term().apply(font.term(), store).apply(bytes, store).term()
+            }),
+            patterns: vec![Pattern::Ones],
+            sizes: 1..=8,
+            unit: Unit::BetaSteps,
+            machine: MachineOptions::DEFAULT,
+            shape: LawShape::Polynomial { degree: 1, leading: 40..=70 },
+        },
+    ]
+}
