@@ -143,6 +143,16 @@ impl Measure {
         self.binds.clear();
     }
 
+    /// Empties a scratch space that holds more than [`SCRATCH_SUBTERMS`],
+    /// and gives back its memory: one constant of a model, its output
+    /// layer, can take gigabytes to measure, which the frames after it
+    /// need for other things.
+    fn make_room(&mut self) {
+        if self.len() > SCRATCH_SUBTERMS || self.binds.len() > SCRATCH_SUBTERMS {
+            *self = Self::new();
+        }
+    }
+
     /// The stems of a term in this table, in the alternative style.
     fn stems(&self, term: TermId) -> Option<Stems> {
         self.stems.get(term).copied()
@@ -370,6 +380,7 @@ impl Summaries {
             return summary;
         }
         self.keep_constants(store, term, measured);
+        self.scratch.get_mut().make_room();
         self.kept.measure(self.style, store, term, measured)
     }
 
@@ -388,9 +399,7 @@ impl Summaries {
                 continue;
             }
             if is_constant(store, term) {
-                if scratch.len() > SCRATCH_SUBTERMS {
-                    scratch.clear();
-                }
+                scratch.make_room();
                 let summary = scratch.measure(*style, store, term, measured);
                 kept.summaries.insert(term, summary);
                 if let Some(stems) = scratch.stems(term) {
@@ -418,9 +427,7 @@ impl Summaries {
         if let Some(&summary) = scratch.summaries.get(term) {
             return summary;
         }
-        if scratch.len() > SCRATCH_SUBTERMS {
-            scratch.clear();
-        }
+        scratch.make_room();
         let mut measured = 0;
         let summary = scratch.measure(self.style, store, term, &mut measured);
         self.remeasured.set(self.remeasured.get() + measured);
@@ -440,6 +447,7 @@ impl Summaries {
         if scratch.summaries.contains(term) {
             return;
         }
+        scratch.make_room();
         scratch.clear();
         let mut measured = 0;
         scratch.measure(self.style, store, term, &mut measured);
