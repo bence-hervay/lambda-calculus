@@ -30,11 +30,6 @@ use lambda_term::TermId;
 use super::ShowType;
 use crate::components::ComponentGroup;
 use crate::components::control::force::Forces;
-use crate::components::display::grid::Shape;
-use crate::components::display::pixel::{self, PixelSize};
-use crate::components::display::text::{
-    GlyphBitmap, GlyphSet, Leading, Page, PageState, TextLayout,
-};
 use crate::components::text::token::TokenId;
 use crate::library::Library;
 use crate::number::Natural;
@@ -353,22 +348,4 @@ pub(super) fn places(library: &mut Library) -> Supply<Place> {
         }
     }
     Ok(supply)
-}
-
-/// Pages of a terminal of two cells by one in a font of one glyph: empty,
-/// written on, and with a character pending: the pages supplied to
-/// `generate_page_force`.
-pub(super) fn pages(library: &mut Library) -> Supply<(Specified<Page>,)> {
-    let i = GlyphBitmap::drawn(&["#", "#"]).expect("a glyph");
-    let glyphs = GlyphSet::new(i.size(), [('i', i)]).expect("a font");
-    let binary = pixel::Binary::new(PixelSize::new(2).expect("a size"));
-    let cells = Shape { columns: 2, rows: 1 };
-    let layout = TextLayout::new(Rc::new(glyphs), cells, Leading(1), binary).expect("a terminal");
-    let store = library.store_mut();
-    let empty = PageState::empty(&layout);
-    let pages = [&b"i"[..], b"ii\ni\xC3"].map(|bytes| empty.appended(&layout, bytes));
-    Ok([Ok(empty), pages[0].clone(), pages[1].clone()]
-        .into_iter()
-        .map(|page| (Specified::value(page.expect("a page of its terminal"), store),))
-        .collect())
 }

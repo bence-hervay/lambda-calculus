@@ -149,12 +149,3 @@ generate_window_shown = λforce step choose showing shown. generate_window_drawn
 -- What shows a token: its bytes, as `decode` gives the bytes of a list of
 -- tokens, appended by `append` to what is shown.
 generate_show = λdecode append shown token. append shown (decode (cons token nil))
-
--- The force of a page of a display's text, λs. s DISPLAY LINE LEFT ROW
--- BELOW PENDING: the cells left in the row, the rows below and the bytes
--- pending. The display is a function of the root of its tries, which a
--- machine that evaluates by need holds as a closure and does not evaluate
--- under its binder, so no force reaches it: between tokens a page holds
--- its display as the stamps made on it since it was blank.
-generate_page_force = λpage next. page (λdisplay line left row below pending.
-    force_list force_nothing left (force_list force_nothing below (force_list force_binary pending next)))

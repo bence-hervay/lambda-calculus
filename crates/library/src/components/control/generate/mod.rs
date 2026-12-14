@@ -122,16 +122,15 @@ use std::rc::Rc;
 
 use crate::component_group;
 use crate::components::Naming;
-use crate::components::display::text::{Page, PageState};
 use crate::components::text::token::TokenId;
 use crate::evaluation::{HeldName, Kept};
 use crate::number::Natural;
 use crate::reference::ReferenceOverflow;
-use crate::reference::native::{binary, curried};
+use crate::reference::native::curried;
 use crate::typed::number::Binary;
 use crate::typed::{
-    Byte, Church, Force, Function, Function2, Function3, Function4, Function5, List,
-    NativeFunction, Optional, Pair, TermType, Token,
+    Byte, Force, Function, Function2, Function3, Function4, Function5, List, NativeFunction,
+    Optional, Pair, TermType, Token,
 };
 
 /// The window of a loop: how many positions are free, and the tokens fed
@@ -624,11 +623,4 @@ component_group! {
         : Function4<Function<List<Token>, List<Byte>>, Function2<S, List<Byte>, S>, S, Token, S>
         => curried(shown_token::<S>),
         checked with checks::token_shows;
-
-    /// `generate_page_force page next`: the force of a page of a display's
-    /// text, as far as a force reaches it: its cursor and the bytes it has
-    /// pending, and not its display. It is `next` once it is done.
-    page_force = "generate_page_force": Function2<Page, Church, Church>
-        => binary(|_: PageState, next: u64| next),
-        checked with checks::pages;
 }
