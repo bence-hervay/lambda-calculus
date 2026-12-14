@@ -20,6 +20,7 @@
 
 mod inputs;
 pub mod journal;
+pub mod pages;
 mod policy;
 mod runner;
 #[cfg(test)]
