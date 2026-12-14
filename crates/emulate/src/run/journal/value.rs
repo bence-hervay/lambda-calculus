@@ -1,15 +1,16 @@
 //! The values of a journal: every argument and result of an application as its
 //! canonical term, written in binary lambda calculus, each kept once; a
 //! list of signed numbers, such as a step's logits, kept packed instead, at
-//! the width its widest number takes, and made its canonical term when it
-//! is read; and a result that is replayed, known by its digest alone and
-//! made again by reducing the application that gave it.
+//! the width its widest number takes, and a list of floating-point numbers,
+//! such as a row of an embedding, as the bits of each, either made its
+//! canonical term when it is read; and a result that is replayed, known by
+//! its digest alone and made again by reducing the application that gave it.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use lambda_library::typed::{List, Signed};
-use lambda_library::{Encoding, Integer};
+use lambda_library::typed::{Float, List, Signed};
+use lambda_library::{Encoding, Floating, Integer};
 use lambda_syntax::blc::{self, BitLimit, Bits, EncodingTooLong};
 use lambda_term::{Digester, TermDigest, TermId, TermStore};
 
@@ -88,6 +89,104 @@ impl PackedSigned {
     }
 }
 
+/// A list of floating-point numbers of one of the formats the models use,
+/// binary16 of eight bits of precision (bfloat16), binary32 or binary64,
+/// each kept as its bits, `precision + exponent` of them.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct PackedFloats {
+    precision: u32,
+    exponent: u32,
+    count: usize,
+    words: Vec<u64>,
+}
+
+/// The formats a list of floating-point numbers is packed in: precision
+/// and exponent bits.
+const PACKED_FORMATS: [(u32, u32); 3] = [(8, 8), (24, 8), (53, 11)];
+
+impl PackedFloats {
+    /// `numbers`, packed.
+    pub(crate) fn new<const P: usize, const W: usize>(numbers: &[Floating<P, W>]) -> Self {
+        let (precision, exponent) = (P as u32, W as u32);
+        let width = (precision + exponent) as usize;
+        let mut words = vec![0_u64; (numbers.len() * width).div_ceil(64)];
+        for (index, number) in numbers.iter().enumerate() {
+            let bits = number.to_bits();
+            let at = index * width;
+            let (word, shift) = (at / 64, at % 64);
+            words[word] |= bits << shift;
+            if shift + width > 64 {
+                words[word + 1] |= bits >> (64 - shift);
+            }
+        }
+        Self { precision, exponent, count: numbers.len(), words }
+    }
+
+    /// The numbers.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the list was packed in another format than `P` and `W`.
+    fn numbers<const P: usize, const W: usize>(&self) -> Vec<Floating<P, W>> {
+        assert_eq!((self.precision, self.exponent), (P as u32, W as u32), "the packed format");
+        let width = (self.precision + self.exponent) as usize;
+        let mask = if width == 64 { u64::MAX } else { (1_u64 << width) - 1 };
+        (0..self.count)
+            .map(|index| {
+                let at = index * width;
+                let (word, shift) = (at / 64, at % 64);
+                let mut bits = self.words[word] >> shift;
+                if shift + width > 64 {
+                    bits |= self.words[word + 1] << (64 - shift);
+                }
+                Floating::from_bits(bits & mask).expect("the bits of a number of the format")
+            })
+            .collect()
+    }
+
+    /// The bits it keeps.
+    pub(crate) fn bits(&self) -> u64 {
+        self.count as u64 * u64::from(self.precision + self.exponent)
+    }
+
+    /// The term of the list, made in `store`.
+    fn term(&self, store: &mut TermStore) -> TermId {
+        match (self.precision, self.exponent) {
+            (8, 8) => <List<Float<8, 8>>>::encode(&self.numbers::<8, 8>(), store).term(),
+            (24, 8) => <List<Float<24, 8>>>::encode(&self.numbers::<24, 8>(), store).term(),
+            (53, 11) => <List<Float<53, 11>>>::encode(&self.numbers::<53, 11>(), store).term(),
+            format => unreachable!("a list is packed only in {PACKED_FORMATS:?}, not {format:?}"),
+        }
+    }
+}
+
+/// A list kept packed.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Packed {
+    /// Signed numbers.
+    Signed(PackedSigned),
+    /// Floating-point numbers.
+    Floats(PackedFloats),
+}
+
+impl Packed {
+    /// The bits it keeps.
+    pub(crate) fn bits(&self) -> u64 {
+        match self {
+            Self::Signed(packed) => packed.bits(),
+            Self::Floats(packed) => packed.bits(),
+        }
+    }
+
+    /// The term of the list, made in `store`.
+    fn term(&self, store: &mut TermStore) -> TermId {
+        match self {
+            Self::Signed(packed) => <List<Signed>>::encode(&packed.numbers(), store).term(),
+            Self::Floats(packed) => packed.term(store),
+        }
+    }
+}
+
 /// How a value is kept.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Form {
@@ -98,8 +197,8 @@ enum Form {
         /// The encoding.
         bits: Bits,
     },
-    /// A list of signed numbers, packed; its term is made when it is read.
-    Signed(PackedSigned),
+    /// A list of numbers, packed; its term is made when it is read.
+    Packed(Packed),
     /// A result made again when it is read, by reducing the application
     /// that gave it: its term's digest, and how long the term is.
     Replayed {
@@ -128,7 +227,7 @@ impl StoredValue {
     pub fn stored_bits(&self) -> u64 {
         match &self.form {
             Form::Term { bits, .. } => bits.len() as u64,
-            Form::Signed(packed) => packed.bits(),
+            Form::Packed(packed) => packed.bits(),
             Form::Replayed { .. } => 0,
         }
     }
@@ -140,7 +239,7 @@ impl StoredValue {
     #[must_use]
     pub const fn replays(&self) -> u32 {
         match &self.form {
-            Form::Term { .. } | Form::Signed(_) => 0,
+            Form::Term { .. } | Form::Packed(_) => 0,
             Form::Replayed { depth, .. } => *depth,
         }
     }
@@ -150,9 +249,9 @@ impl StoredValue {
     pub fn digest(&self) -> TermDigest {
         match &self.form {
             Form::Term { digest, .. } | Form::Replayed { digest, .. } => *digest,
-            Form::Signed(packed) => {
+            Form::Packed(packed) => {
                 let mut store = TermStore::new();
-                let term = signed_term(packed, &mut store);
+                let term = packed.term(&mut store);
                 Digester::new().digest(&store, term)
             }
         }
@@ -169,9 +268,9 @@ impl StoredValue {
         match &self.form {
             Form::Term { bits, .. } => bits.len() as u64 / 2,
             Form::Replayed { length, .. } => length / 2,
-            Form::Signed(packed) => {
+            Form::Packed(packed) => {
                 let mut store = TermStore::new();
-                signed_term(packed, &mut store);
+                packed.term(&mut store);
                 store.len() as u64
             }
         }
@@ -192,15 +291,10 @@ impl StoredValue {
             Form::Term { bits, .. } => Some(
                 blc::decode(bits, store).expect("the encoding of a closed term the journal made"),
             ),
-            Form::Signed(packed) => Some(signed_term(packed, store)),
+            Form::Packed(packed) => Some(packed.term(store)),
             Form::Replayed { .. } => None,
         }
     }
-}
-
-/// The canonical term of the packed list `packed`, made in `store`.
-fn signed_term(packed: &PackedSigned, store: &mut TermStore) -> TermId {
-    <List<Signed>>::encode(&packed.numbers(), store).term()
 }
 
 /// The values of a journal, each kept once: a term found by its digest, a
@@ -254,17 +348,18 @@ impl Values {
     }
 
     /// The place of the packed list `packed`, kept if it is new.
-    pub(crate) fn intern_packed(&mut self, packed: PackedSigned) -> ValueId {
+    pub(crate) fn intern_packed(&mut self, packed: Packed) -> ValueId {
         let mut hasher = DefaultHasher::new();
         packed.hash(&mut hasher);
         let hash = hasher.finish();
         let candidates = self.by_packed.get(&hash).map_or(&[][..], Vec::as_slice);
         for &candidate in candidates {
-            if self.stored[candidate.index()].form == Form::Signed(packed.clone()) {
+            if matches!(&self.stored[candidate.index()].form, Form::Packed(kept) if *kept == packed)
+            {
                 return candidate;
             }
         }
-        let value = self.push(Form::Signed(packed));
+        let value = self.push(Form::Packed(packed));
         self.by_packed.entry(hash).or_default().push(value);
         value
     }

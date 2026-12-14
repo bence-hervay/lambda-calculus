@@ -82,8 +82,8 @@ use lambda_library::evaluation::{
     Application, Arguments as _, Component, ComponentIdentity, HeldName, Journaling, Observer,
     Output, Passed,
 };
-use lambda_library::typed::{List, Signed};
-use lambda_library::{Encoding, Integer};
+use lambda_library::typed::{Float, List, Signed};
+use lambda_library::{Encoding, Floating, Integer};
 use lambda_syntax::blc::{BitLimit, EncodingTooLong};
 use lambda_term::{Digester, TermStore};
 
@@ -94,7 +94,7 @@ pub use self::entry::{
 pub use self::held::{HeldError, HeldTable};
 use self::record::Recorder;
 pub use self::unpack::{Checked, Reached, Sources, UnpackError, Unpacker};
-use self::value::{PackedSigned, Values};
+use self::value::{Packed, PackedFloats, PackedSigned, Values};
 pub use self::value::{StoredValue, ValueId};
 use super::inputs::RunInput;
 use crate::model::Position;
@@ -486,11 +486,7 @@ impl Journal {
         if let Some(place) = remembered {
             return Ok(place);
         }
-        let numbers = (encoding == TypeId::of::<List<Signed>>())
-            .then(|| (value as &dyn Any).downcast_ref::<Vec<Integer>>())
-            .flatten()
-            .and_then(|numbers| PackedSigned::new(numbers))
-            .filter(|packed| packed.bits() <= self.limit.get());
+        let numbers = packed::<M>(value).filter(|packed| packed.bits() <= self.limit.get());
         let place = match numbers {
             Some(packed) => self.values.intern_packed(packed),
             None => {
@@ -562,6 +558,29 @@ impl Journal {
     /// Notes the first failure.
     fn fail(&mut self, failure: RecordError) {
         self.failure.get_or_insert(failure);
+    }
+}
+
+/// `value`, of the encoding `M`, packed if it is a list of signed numbers
+/// within 64 bits each or of floating-point numbers of a packed format.
+fn packed<M: Encoding>(value: &M::Value) -> Option<Packed> {
+    /// The floats of `value` packed, if it is a list of them in `P`, `W`.
+    fn floats<const P: usize, const W: usize>(value: &dyn Any) -> Option<Packed> {
+        let numbers = value.downcast_ref::<Vec<Floating<P, W>>>()?;
+        Some(Packed::Floats(PackedFloats::new(numbers)))
+    }
+    let (encoding, value) = (TypeId::of::<M>(), value as &dyn Any);
+    if encoding == TypeId::of::<List<Signed>>() {
+        let numbers = value.downcast_ref::<Vec<Integer>>()?;
+        PackedSigned::new(numbers).map(Packed::Signed)
+    } else if encoding == TypeId::of::<List<Float<8, 8>>>() {
+        floats::<8, 8>(value)
+    } else if encoding == TypeId::of::<List<Float<24, 8>>>() {
+        floats::<24, 8>(value)
+    } else if encoding == TypeId::of::<List<Float<53, 11>>>() {
+        floats::<53, 11>(value)
+    } else {
+        None
     }
 }
 

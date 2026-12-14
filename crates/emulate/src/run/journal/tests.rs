@@ -805,3 +805,32 @@ fn a_packed_list_longer_than_the_journal_keeps_is_kept_as_a_term_or_its_failure(
     let mut journal = Journal::new(BitLimit::bits(64));
     assert!(journal.intern_value::<List<Signed>>(&numbers).is_err());
 }
+
+#[test]
+fn a_list_of_floats_is_kept_packed_as_their_bits_and_made_its_canonical_term() {
+    use lambda_library::Floating;
+    use lambda_library::typed::Float;
+    let mut journal = Journal::new(BitLimit::DEFAULT);
+    let numbers: Vec<Floating<8, 8>> = [0.0, -1.5, 3.25, 1e-3, -7e4]
+        .iter()
+        .map(|&x| Floating::<53, 11>::from_f64(x).convert())
+        .collect();
+    let place = journal.intern_value::<List<Float<8, 8>>>(&numbers).expect("kept");
+    let wide: Vec<Floating<53, 11>> =
+        [0.1, -2.0, 1e300, f64::MIN_POSITIVE].iter().map(|&x| Floating::from_f64(x)).collect();
+    let wide_place = journal.intern_value::<List<Float<53, 11>>>(&wide).expect("kept");
+    // Kept as their bits, sixteen and sixty-four a number, not as terms.
+    assert_eq!(journal.value(place).stored_bits(), 5 * 16);
+    assert_eq!(journal.value(wide_place).stored_bits(), 4 * 64);
+    assert_eq!(journal.size().encodings, 0);
+    // Read, each is its canonical term.
+    let mut store = TermStore::new();
+    let term = journal.value(place).term(&mut store).expect("kept");
+    assert_eq!(term, <List<Float<8, 8>>>::encode(&numbers, &mut store).term());
+    let mut store = TermStore::new();
+    let term = journal.value(wide_place).term(&mut store).expect("kept");
+    assert_eq!(term, <List<Float<53, 11>>>::encode(&wide, &mut store).term());
+    // The same list again, after another value, is the same value.
+    journal.intern_value::<List<Float<53, 11>>>(&wide).expect("kept");
+    assert_eq!(journal.intern_value::<List<Float<8, 8>>>(&numbers).expect("kept"), place);
+}
