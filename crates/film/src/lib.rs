@@ -7,10 +7,13 @@
 //! the frames: every picture in them is the Tromp diagram of an actual
 //! state of an actual reduction, or one state turning into the next. A
 //! step slow enough to watch is a [motion]: one morph in which every
-//! line moves, stretches and fades at once, the copies of the argument
-//! fanning out from it to the occurrences of its variable, so that its
-//! first frame is the diagram before the step and its last the diagram
-//! after. Faster steps are mixed or cut. Colours,
+//! line moves from its place before the step to its place after it, both
+//! its ends at once, the copies of the argument splitting off it and
+//! fanning out to the occurrences of its variable, so that its first
+//! frame is the diagram before the step and its last the diagram after.
+//! Faster steps are mixed or cut. A card introduces a component: an
+//! example in words whose parts turn into the parts of its term, kept in
+//! their colours through the reduction, and the result in words. Colours,
 //! captions and the count of beta-steps are drawn on top and change no
 //! pixel's place.
 //!

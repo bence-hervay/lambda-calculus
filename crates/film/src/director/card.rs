@@ -5,16 +5,17 @@
 //! Everything on a card moves and fades by the film's [`Tempo`]: its one
 //! easing, a short time for every fade and a long one for every move.
 
-use crate::colour::Rgb;
 use lambda_diagram::Role;
 
+use crate::colour::Rgb;
 use crate::motion::{Ink, Mapping, Position, Segment, Shape, Tree, paint};
 use crate::picture::PictureBox;
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::storyboard::{Card, Said, StandsFor, Tempo};
 use crate::time::{Seconds, progress};
 
-/// The rows of a pixel of the font a line of text is.
+/// The pixels of the font a character is across and a line down:
+/// unscii-8's eight.
 const GLYPH: f64 = 8.0;
 
 /// The words of a card's example written in one line, a space between
