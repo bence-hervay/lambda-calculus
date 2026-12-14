@@ -2,8 +2,13 @@
 //! from, since a journal names them and never copies them in.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::fmt;
+use std::rc::Rc;
 
+use lambda_library::Library;
+use lambda_library::components::control::generate::{HeldShow, PageSink, Sink};
+use lambda_library::components::display::text::TextLayout;
 use lambda_library::components::model::llama::components::HeldSamplingTable;
 use lambda_library::components::model::llama::{
     EmbeddingRows, Gates, ModelWeights, Powers, RescaledRows,
@@ -136,6 +141,34 @@ impl<'a> HeldTable<'a> {
         self.built(held, move |pipeline, store| {
             pipeline_term(pipeline, store, limit).map(|term| term.term().term())
         });
+    }
+
+    /// What a loop that shows its text on the sink `K` holds by name: the
+    /// show's vocabulary, its term built within `limit` nodes, the sink's
+    /// held value, whose term `build` makes, and the show itself, made as
+    /// `library` makes it.
+    pub fn show<K: Sink, E: fmt::Display>(
+        &mut self,
+        show: &'a HeldShow<K>,
+        library: &'a Library,
+        build: impl Fn(&K::Value, &mut TermStore) -> Result<TermId, E> + 'a,
+        limit: NodeLimit,
+    ) {
+        self.vocabulary(show.vocabulary(), limit);
+        self.built(show.held(), build);
+        self.built(show.show(), move |(): &(), store: &mut TermStore| {
+            Ok::<_, Infallible>(show.term_in(library, store))
+        });
+    }
+
+    /// What a loop that shows its text on a page of a display holds by
+    /// name, as [`show`](Self::show) says: the terminal's term built
+    /// within `limit` nodes.
+    pub fn page(&mut self, show: &'a HeldShow<PageSink>, library: &'a Library, limit: NodeLimit) {
+        let build = move |layout: &Rc<TextLayout>, store: &mut TermStore| {
+            layout.term(store, limit).map(|terminal| terminal.term().term())
+        };
+        self.show(show, library, build, limit);
     }
 
     /// The sampler's table held as `held`, its term built within `limit`

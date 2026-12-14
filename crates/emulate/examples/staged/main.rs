@@ -99,11 +99,20 @@
 //! `appends.tsv` there and draws the prompt's page and the page after
 //! every token, made from the journal, averaged in boxes of an eighth of
 //! a cell, into `frame-NNNN.png`, and the last at full resolution, whole
-//! and its top left ninth, into `last-full.png` and `last-crop.png`:
+//! and its top left ninth, into `last-full.png` and `last-crop.png`.
+//! `--write-program FILE` with `--show` makes the program that shows the
+//! same text on the same page, whose normal form is the last page, writes
+//! it and reads it back if binary lambda calculus writes it in no more
+//! than 2³³ bits (the terminal's shared pixels are written once a use, so
+//! a page of any size takes more), applies it to the prompt and reduces it
+//! on the plain machine, checking it reaches the run's last page, which it
+//! draws into `program-page.png`. With every component reduced, the whole
+//! generation is terms twice over, applied by applied and as one term:
 //!
 //! ```sh
 //! cargo run --release -p lambda-emulate --example staged -- \
-//!     stories260K.bin tok512.bin --window 64,8 --tokens 48 --show 24x6 --show-frames frames
+//!     stories260K.bin tok512.bin --window 64,8 --tokens 48 --show 24x6 --show-frames frames \
+//!     --policy reduce,model_llama_shown=descend --write-program stories260K-shown.blc
 //! ```
 
 mod show;
@@ -809,7 +818,7 @@ fn windowed(
     let weights = Rc::new(weights);
     let store = library.store_mut();
     let model = LlamaModel::hold(HeldName::new("model"), Rc::clone(&weights), store);
-    if let Some(path) = &request.write_program {
+    if let (Some(path), None) = (&request.write_program, request.show) {
         if table.is_some() {
             return Err("a program chooses the first greatest score".to_owned());
         }
@@ -853,7 +862,8 @@ fn windowed(
     let native_seconds = started.elapsed().as_secs_f64();
     if let Some(cells) = request.show {
         let frames = request.show_frames.as_deref();
-        let show = show::ShowRequest { cells, prompt: text, frames };
+        let program = request.write_program.as_deref();
+        let show = show::ShowRequest { cells, prompt: text, frames, program };
         let held = (&model, vocabulary);
         let policy = request.policy.clone();
         let run = (prompt.as_slice(), options, drawing);

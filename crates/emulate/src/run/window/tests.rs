@@ -1,9 +1,15 @@
 use std::rc::Rc;
 
+use lambda_library::components::control::generate::{HeldShow, PageSink};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
+use lambda_library::components::display::grid::Shape as Cells;
+use lambda_library::components::display::pixel::{self, PixelSize};
+use lambda_library::components::display::text::{GlyphSet, Leading, PageState, TextLayout};
 use lambda_library::components::model::llama::LlamaGeneration;
 use lambda_library::components::model::llama::components::Sample;
-use lambda_library::evaluation::{ComponentIdentity, HeldName, Stage};
+use lambda_library::components::text::token::{self, Entry, Rank, Shortcut, Start, Vocabulary};
+use lambda_library::cost::DEFAULT_NODE_LIMIT;
+use lambda_library::evaluation::{ComponentIdentity, Held, HeldName, Stage};
 use lambda_library::{HeldTerm, StandardLibrary};
 use lambda_reduce::Fuel;
 use lambda_term::NodeLimit;
@@ -127,6 +133,99 @@ fn a_window_that_keeps_all_its_positions_is_a_broken_contract() {
     let integer = IntegerModel::quantise(&random_model(2), QuantiseOptions::DEFAULT).expect("fits");
     let options = WindowOptions { keep: 4, ..OPTIONS };
     let _ = natively(IntegerPass::new(&integer), &tokens(&[1]), options, Drawing::Greatest);
+}
+
+/// A space and the letters from `a`, one token each, as many as the
+/// random model's vocabulary.
+fn spaced_letters() -> Vocabulary {
+    let entries = std::iter::once(b' ')
+        .chain(b'a'..b'a' + 19)
+        .map(|byte| Entry::Text { bytes: vec![byte], rank: Rank::new(u32::from(byte)) })
+        .collect();
+    Vocabulary::new(entries, Start::KnownBytes, Shortcut::Never).expect("a vocabulary")
+}
+
+#[test]
+fn a_shown_run_shows_and_encodes_its_prompt_and_shows_every_token_as_applications() {
+    // The prompt `ab` shown on a page of 4 × 2 cells and encoded after a
+    // space, then eight tokens in a window of four, each shown: every
+    // append, the encoding and the window's bookkeeping reduced as terms.
+    let integer = IntegerModel::quantise(&random_model(2), QuantiseOptions::DEFAULT).expect("fits");
+    let weights = Rc::new(integer.model_weights().expect("the library takes the model"));
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let model = hold_model(&mut library, Rc::clone(&weights));
+    let vocabulary = Rc::new(spaced_letters());
+    let store = library.store_mut();
+    let held_vocabulary =
+        token::hold(HeldName::new("letters"), Rc::clone(&vocabulary), store, DEFAULT_NODE_LIMIT)
+            .expect("a small vocabulary");
+    let glyphs = Rc::new(GlyphSet::unscii_8().in_range(' '..='z'));
+    let binary = pixel::Binary::new(PixelSize::new(2).expect("a size"));
+    let cells = Cells { columns: 4, rows: 2 };
+    let layout = Rc::new(TextLayout::new(glyphs, cells, Leading(1), binary).expect("cells"));
+    let terminal = layout.term(store, DEFAULT_NODE_LIMIT).expect("a small font").term();
+    let terminal =
+        HeldTerm::new(Held::new(HeldName::new("terminal"), Rc::clone(&layout)), terminal, store);
+    let show =
+        HeldShow::<PageSink>::new(HeldName::new("page"), held_vocabulary, terminal, &mut library);
+    let policy = |component: &ComponentIdentity| match component.name {
+        "model_llama_shown" => Stage::Descend,
+        "generate_window_place"
+        | "generate_window_next"
+        | "display_text_append"
+        | "token_encode" => Stage::Reduce,
+        _ => Stage::Native,
+    };
+    let empty = PageState::empty(&layout);
+    let prompt = ShownPrompt { bytes: b"ab", begin: TokenId::new(1), empty: &empty };
+    let picked = std::cell::RefCell::new(Vec::new());
+    let progress = |progress| {
+        if let Progress::Picked(token) = progress {
+            picked.borrow_mut().push(token);
+        }
+    };
+    let mut run = shown::<LlamaGeneration, PageSink>(
+        &mut library,
+        (&model, &show),
+        prompt,
+        OPTIONS,
+        Drawing::Greatest,
+        policy,
+        progress,
+    )
+    .expect("runs");
+    // The beginning, then the space and the letters.
+    assert_eq!(run.prompt, tokens(&[1, 0, 1, 2]));
+    let native = natively(IntegerPass::new(&integer), &run.prompt, OPTIONS, Drawing::Greatest)
+        .expect("runs");
+    assert_eq!(run.tokens, native.tokens);
+    assert_eq!(*picked.borrow(), native.tokens);
+    assert_eq!(run.steps, native.steps);
+    let text: Vec<u8> = b"ab"
+        .iter()
+        .copied()
+        .chain(run.tokens.iter().map(|&token| match token.get() {
+            0 => b' ',
+            letter => b'a' + letter as u8 - 1,
+        }))
+        .collect();
+    assert!(run.shown == empty.appended(&layout, &text).expect("its terminal"));
+    // The prompt's append and its encoding come first, then an append a
+    // token; every application the run reduced reduces alone to its
+    // recorded result.
+    let names: Vec<&str> = (0..2)
+        .map(|index| {
+            let entry = run.journal.entry(EntryIndex::new(index));
+            run.journal.component(entry.component).name
+        })
+        .collect();
+    assert_eq!(names, ["display_text_append", "token_encode"]);
+    assert_eq!(run.journal.shown().len(), run.tokens.len() + 1);
+    let mut held = held_table(&model, Drawing::Greatest);
+    held.page(&show, &library, DEFAULT_NODE_LIMIT);
+    let (reduced, _) =
+        check_reduced(&mut run.journal, &library, &held, Fuel::UNLIMITED).expect("checks");
+    assert!(reduced > 2 * run.tokens.len() as u64);
 }
 
 /// The loop of `BitNet` in binary32, its bookkeeping, the choice and the

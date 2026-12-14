@@ -12,7 +12,8 @@
 //! `BitNet`'s ([`BitNetPass`]). The journal of the run gains one entry a
 //! step, from which [`check_last_step`] rebuilds the last step as a term
 //! and reduces it alone, and [`check_reduced`] every application the run
-//! reduced.
+//! reduced. [`shown()`] is the run of a loop that shows its text, its
+//! prompt shown and encoded by the library's components first.
 
 use std::any::Any;
 use std::fmt;
@@ -43,8 +44,11 @@ use crate::float::ForwardError;
 use crate::integer::{IntegerError, IntegerForward, IntegerModel};
 use crate::model::TokenId;
 
+mod shown;
 #[cfg(test)]
 mod tests;
+
+pub use self::shown::{ShownPrompt, ShownRun, shown};
 
 /// The window a run generates in, and when it stops.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
