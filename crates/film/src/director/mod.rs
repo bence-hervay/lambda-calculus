@@ -427,6 +427,51 @@ mod tests {
     }
 
     #[test]
+    fn no_frame_of_a_card_shows_its_term_outside_the_card_s_room() {
+        // 5 + 3 in binary grows from a few hundred positions to tens of
+        // thousands in a second: faster than its camera eases after it.
+        // Its lines are green, which no text on the card is. A term cut at
+        // the card's edge crosses the strip between the room and the edge.
+        let storyboard = crate::storyboard::read(
+            "film 384x216 30fps\n    background #000000\n    plain #00ff00\n\
+             shot a 2.5s\nlayer a/card\n    source exhibit binary-add\n    engine stepper\n    \
+             beat 0.2s at 0\n    beat 1.2s at all linear\n    \
+             style move hold 0.1s after tint keep smooth\n    \
+             camera at 0s fit whole keep margin 6%\n    follow 0.4s\n    \
+             title \"binary addition\" at 0s\n",
+        )
+        .unwrap();
+        let layer = &storyboard.layers[0];
+        let card = layer.card.as_ref().unwrap();
+        let size = storyboard.film.size;
+        let (width, height) = (size.width as usize, size.height as usize);
+        let layout = card::Layout::new(card, (width as f64, height as f64));
+        // The free part of the card less half the camera's margin, and a
+        // pixel for the edges of lines.
+        let free = (height as f64 - layout.top - layout.bottom, width as f64);
+        let rows = (layout.top + 0.03 * free.0 - 1.0, layout.top + 0.97 * free.0 + 1.0);
+        let columns = (0.03 * free.1 - 1.0, 0.97 * free.1 + 1.0);
+        let mut director = Director::new(storyboard.clone()).unwrap();
+        for frame in 0..director.frames() {
+            let bytes = director.draw(FrameIndex::new(frame)).unwrap();
+            let mut seen = 0;
+            for row in 0..height {
+                for column in 0..width {
+                    let pixel = &bytes[(row * width + column) * 3..][..3];
+                    if pixel[1] > 40 && pixel[1] > pixel[0].saturating_add(30) {
+                        let (row, column) = (row as f64, column as f64);
+                        let within = (rows.0..rows.1).contains(&row)
+                            && (columns.0..columns.1).contains(&column);
+                        assert!(within, "frame {frame}: the term at row {row}, column {column}");
+                        seen += 1;
+                    }
+                }
+            }
+            assert!(seen > 0, "frame {frame}: no term");
+        }
+    }
+
+    #[test]
     fn presence_fades_in_and_out() {
         let second = |value| Seconds::new(value).unwrap();
         assert_eq!(presence(second(0.5), second(1.0), None, second(1.0)), 0.0);

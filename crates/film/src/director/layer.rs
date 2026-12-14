@@ -7,7 +7,7 @@ use super::card::{Layout, Writing, draw_said, said_boxes, said_colours, said_par
 use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
 use super::{FilmError, PICTURE_LIMIT, presence};
-use crate::camera::{View, between, fit, follow};
+use crate::camera::{View, between, fit, follow, held_in};
 use crate::colour::Rgb;
 use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, paint};
 use crate::picture::{Label, Picture, PictureBox};
@@ -617,6 +617,21 @@ impl LayerState {
                     follow(view, target, local.since(self.last).get(), layer.follow.get())
                 }
             }
+        };
+        // A card's camera eases after its term, but never cuts it: the term
+        // stays within the card's room, less half the margin the camera
+        // keeps.
+        let view = if layer.card.is_some() {
+            let margin = key.margin / 2.0;
+            let room = ScreenRect {
+                left: free.left + free.width * margin,
+                top: free.top + free.height * margin,
+                width: free.width * (1.0 - 2.0 * margin),
+                height: free.height * (1.0 - 2.0 * margin),
+            };
+            held_in(view, wanted, rectangle, room)
+        } else {
+            view
         };
         self.view = Some(view);
         self.last = local;

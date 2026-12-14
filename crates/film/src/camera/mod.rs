@@ -144,6 +144,51 @@ pub fn follow(current: View, target: View, elapsed: f64, constant: f64) -> View 
     View::centred(centre, width, height)
 }
 
+/// `view`, which `screen` shows, changed as little as it must be for the
+/// part of it that `room`, a part of `screen`, shows to hold `wanted`:
+/// moved, if `wanted` fits in it, by no more than it sticks out; and if
+/// it does not fit, widened about the middle of `wanted` by one factor on
+/// both axes, the least that holds it. A camera that eases after a
+/// picture that grows or moves faster than it does keeps the whole of it
+/// in sight this way.
+#[must_use]
+pub fn held_in(view: View, wanted: PictureBox, screen: ScreenRect, room: ScreenRect) -> View {
+    let (across, down) = view.scales(screen);
+    let mut inner = View {
+        left: view.left + (room.left - screen.left) / across,
+        top: view.top + (room.top - screen.top) / down,
+        width: room.width / across,
+        height: room.height / down,
+    };
+    let (width, height) = (wanted.right - wanted.left, wanted.bottom - wanted.top);
+    let factor = (width / inner.width).max(height / inner.height);
+    if factor > 1.0 {
+        let middle = ((wanted.left + wanted.right) / 2.0, (wanted.top + wanted.bottom) / 2.0);
+        inner = View::centred(middle, inner.width * factor, inner.height * factor);
+    } else {
+        // Moved by what sticks out, on each axis.
+        let moved = |start: f64, length: f64, low: f64, high: f64| {
+            if low < start {
+                low - start
+            } else if high > start + length {
+                high - (start + length)
+            } else {
+                0.0
+            }
+        };
+        let (right, down) = (
+            moved(inner.left, inner.width, wanted.left, wanted.right),
+            moved(inner.top, inner.height, wanted.top, wanted.bottom),
+        );
+        if right == 0.0 && down == 0.0 {
+            return view;
+        }
+        inner.left += right;
+        inner.top += down;
+    }
+    inner.extended(room, screen)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +210,66 @@ mod tests {
         assert_eq!(extended.height, 150.0);
         let lower = ScreenRect { top: 110.0, ..inner };
         assert_eq!(view.extended(lower, outer).top, 20.0 - 60.0 / 2.0);
+    }
+
+    /// Whether `view`, shown on `screen`, puts `wanted` within `room`.
+    fn shows_within(view: View, wanted: PictureBox, room: ScreenRect) -> bool {
+        let (across, down) = view.scales(SCREEN);
+        let (left, top) = ((wanted.left - view.left) * across, (wanted.top - view.top) * down);
+        let (right, bottom) =
+            ((wanted.right - view.left) * across, (wanted.bottom - view.top) * down);
+        let slack = 1e-6;
+        left >= room.left - slack
+            && top >= room.top - slack
+            && right <= room.left + room.width + slack
+            && bottom <= room.top + room.height + slack
+    }
+
+    #[test]
+    fn a_held_view_is_left_alone_moved_or_widened_and_holds_what_it_must() {
+        let room = ScreenRect { left: 100.0, top: 200.0, width: 1720.0, height: 600.0 };
+        let view = View { left: 0.0, top: 0.0, width: 192.0, height: 108.0 };
+        // Ten pixels of the picture to one of the screen: the room shows
+        // columns 10 to 182 and rows 20 to 80.
+        let inside = PictureBox { left: 20.0, top: 30.0, right: 100.0, bottom: 70.0 };
+        assert_eq!(held_in(view, inside, SCREEN, room), view);
+        // Sticking out on the right: moved by as much, at the same scales.
+        let out = PictureBox { left: 120.0, top: 30.0, right: 190.0, bottom: 70.0 };
+        let moved = held_in(view, out, SCREEN, room);
+        assert_eq!(moved.scales(SCREEN), view.scales(SCREEN));
+        assert!(close(moved.left, 8.0) && close(moved.top, 0.0));
+        assert!(shows_within(moved, out, room));
+        // Too tall: widened by one factor, about its middle.
+        let tall = PictureBox { left: 50.0, top: 0.0, right: 60.0, bottom: 120.0 };
+        let widened = held_in(view, tall, SCREEN, room);
+        let (across, down) = widened.scales(SCREEN);
+        assert!(close(across / down, 1.0) && close(down, 5.0));
+        assert!(shows_within(widened, tall, room));
+    }
+
+    #[test]
+    fn a_camera_easing_after_a_picture_that_grows_fast_holds_it_when_held() {
+        let room = ScreenRect { left: 0.0, top: 100.0, width: 1920.0, height: 880.0 };
+        let target = |frame: u32| {
+            // Ten times as large every tenth of a second, and moving.
+            let size = 10.0 * 10f64.powf(f64::from(frame) / 6.0);
+            let left = f64::from(frame) * 3.0;
+            PictureBox { left, top: 0.0, right: left + size, bottom: size / 3.0 }
+        };
+        for held in [false, true] {
+            let mut view = fit(target(0), room, Fit::Keep, 0.1).extended(room, SCREEN);
+            let mut cut = false;
+            for frame in 1..30 {
+                let wanted = target(frame);
+                let aim = fit(wanted, room, Fit::Keep, 0.1).extended(room, SCREEN);
+                view = follow(view, aim, 1.0 / 60.0, 0.25);
+                if held {
+                    view = held_in(view, wanted, SCREEN, room);
+                }
+                cut |= !shows_within(view, wanted, room);
+            }
+            assert_eq!(cut, !held);
+        }
     }
 
     #[test]
