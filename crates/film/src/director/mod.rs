@@ -6,6 +6,7 @@ mod card;
 mod framed;
 mod layer;
 mod moving;
+mod notation;
 
 use std::fmt;
 use std::rc::Rc;
@@ -445,7 +446,7 @@ mod tests {
         let card = layer.card.as_ref().unwrap();
         let size = storyboard.film.size;
         let (width, height) = (size.width as usize, size.height as usize);
-        let layout = card::Layout::new(card, (width as f64, height as f64));
+        let layout = card::Layout::new(card, (width as f64, height as f64), None);
         // The free part of the card less half the camera's margin, and a
         // pixel for the edges of lines.
         let free = (height as f64 - layout.top - layout.bottom, width as f64);

@@ -491,10 +491,12 @@ fn a_run_s_term_takes_colours_for_its_regions_and_a_tone() {
     let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
     let layer = "shot a 1s\nlayer a/b\n    source run stories\n";
     let board = read(&format!(
-        "{FILM}{run}{layer}    region attention hue 230\n    region page #ff00ff\n    tone gamma 0.5\n    place inset bottom-left 30% by 9%\n"
+        "{FILM}{run}{layer}    region attention hue 230\n    region page #ff00ff\n    tone gamma 0.5\n    place inset bottom-left 30% by 9%\n    border #ffffff\n"
     ))
     .unwrap();
     let layer_read = &board.layers[0];
+    assert_eq!(layer_read.border, Some(Rgb::WHITE));
+    assert_eq!(read(&format!("{FILM}{run}{layer}")).unwrap().layers[0].border, None);
     let hue = |degrees| Rgb::of_hue(crate::colour::Hue::new(degrees).unwrap());
     assert_eq!(
         layer_read.regions,

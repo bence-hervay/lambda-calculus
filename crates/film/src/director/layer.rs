@@ -108,6 +108,8 @@ pub(super) struct LayerState {
     /// The box of each of those parts of the first state, its own lines
     /// without what the applications around it lengthen.
     said_boxes: Vec<Option<PictureBox>>,
+    /// The steps its reduction takes from where it starts, once known.
+    steps: Option<u64>,
     schedule: Option<Schedule>,
     view: Option<View>,
     /// The camera key in force, and the view when it took over.
@@ -175,6 +177,7 @@ impl LayerState {
             landing: None,
             said: None,
             said_boxes: Vec::new(),
+            steps: None,
             schedule: None,
             view: None,
             key: None,
@@ -245,9 +248,14 @@ impl LayerState {
 
     /// The part of `rectangle` the layer's captions, `text_height` pixels
     /// high, leave free.
-    fn free_of_captions(layer: &Layer, rectangle: ScreenRect, text_height: i64) -> ScreenRect {
+    fn free_of_captions(
+        &self,
+        layer: &Layer,
+        rectangle: ScreenRect,
+        text_height: i64,
+    ) -> ScreenRect {
         if let Some(card) = &layer.card {
-            let layout = Layout::new(card, (rectangle.width, rectangle.height));
+            let layout = Layout::new(card, (rectangle.width, rectangle.height), self.steps);
             let height = rectangle.height - layout.top - layout.bottom;
             return ScreenRect { top: rectangle.top + layout.top, height, ..rectangle };
         }
@@ -324,6 +332,7 @@ impl LayerState {
         if self.schedule.is_none() {
             let total = slot.reduction.total().map_err(failed)?;
             let remaining = total.saturating_sub(slot.base);
+            self.steps = Some(remaining);
             let schedule = if layer.beats.is_empty() {
                 Schedule::new(layer.steps, layer.fade, shown_for, film.rate, Some(remaining))
                     .map_err(|error| FilmError::Schedule { layer: layer.name.clone(), error })?
@@ -595,7 +604,7 @@ impl LayerState {
             }
         };
         // The picture keeps clear of the captions.
-        let free = Self::free_of_captions(layer, rectangle, text.height(film.text_scale));
+        let free = self.free_of_captions(layer, rectangle, text.height(film.text_scale));
         let target = fit(wanted, free, key.fit, key.margin).extended(free, rectangle);
         let view = match self.view {
             None => {
@@ -755,7 +764,7 @@ impl LayerState {
         }
         // A card's title and caption have their bands to themselves.
         if let Some(card) = &layer.card {
-            let layout = Layout::new(card, (f64::from(width), f64::from(height)));
+            let layout = Layout::new(card, (f64::from(width), f64::from(height)), self.steps);
             accumulator.clear_rows(0, layout.top.floor() as u32);
             let caption = (f64::from(height) - layout.bottom).ceil().max(0.0) as u32;
             accumulator.clear_rows(caption, height);
@@ -763,6 +772,20 @@ impl LayerState {
         let opacity =
             presence(local, layer.appearance.enter, layer.appearance.leave, layer.appearance.fade)
                 * flown.map_or(1.0, landed);
+        // A card that flies onto a region of a run turns to the region's
+        // colour before it takes off, and carries it there.
+        let coded = layer
+            .fly
+            .and_then(|flight| {
+                let regions = &storyboard.layers[flight.to.0].regions;
+                let colour = regions.iter().find(|(region, _)| *region == flight.region)?.1;
+                let lead = film.tempo.long.get() + CODING_LEAD.get();
+                let starts = Seconds::new((flight.at.get() - lead).max(0.0))?;
+                let amount = progress(local, starts, film.tempo.long, film.tempo.easing) as f32;
+                Some((colour, amount))
+            })
+            .unwrap_or((film.plain, 0.0));
+        accumulator.tint(coded.0, coded.1);
         let corner = (rectangle.left.round() as i64, rectangle.top.round() as i64);
         if layer.place != Place::Full {
             let far = (corner.0 + i64::from(width), corner.1 + i64::from(height));
@@ -778,7 +801,10 @@ impl LayerState {
                 ((left, corner.1), (corner.0, far.1)),
                 ((far.0, corner.1), (right, far.1)),
             ] {
-                canvas.blend_rectangle(from, to, film.plain, 0.6 * opacity);
+                let (frame, strength) =
+                    layer.border.map_or((film.plain, 0.6), |border| (border, 1.0));
+                let frame = frame.blended(coded.0, coded.1);
+                canvas.blend_rectangle(from, to, frame, strength * opacity);
             }
         }
         canvas.compose(accumulator, corner, opacity * shown);
@@ -844,12 +870,18 @@ impl LayerState {
                     ..rectangle
                 },
                 opacity,
+                steps: self.steps.map(|total| (counted.min(total), total)),
+                tint: coded,
             };
             write_texts(card, local, writing);
         }
         Ok(())
     }
 }
+
+/// How long before it takes off a flying layer has turned to the colour
+/// of the region it flies onto.
+const CODING_LEAD: Seconds = Seconds::milliseconds(200);
 
 /// The rectangle `amount` of the way, from 0 to 1, from `from` to `to`:
 /// its middle on the straight line between theirs, its sides changing by

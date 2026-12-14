@@ -247,6 +247,7 @@ struct LayerParts {
     beats: Vec<Beat>,
     fade: Fade,
     tint: Option<Rgb>,
+    border: Option<Rgb>,
     regions: Vec<(RunRegion, Rgb)>,
     tone: Option<(Tone, Span)>,
     style: Option<StepStyle>,
@@ -312,6 +313,7 @@ fn read_layer(
         beats: Vec::new(),
         fade: Fade { length: Seconds::ZERO, easing: Easing::EaseInOut },
         tint: None,
+        border: None,
         regions: Vec::new(),
         tone: None,
         style: None,
@@ -529,6 +531,10 @@ fn read_layer(
             }
             "tint" => {
                 parts.tint =
+                    Some(read_colour(arguments.word("a colour or a hue")?, &storyboard.palette)?);
+            }
+            "border" => {
+                parts.border =
                     Some(read_colour(arguments.word("a colour or a hue")?, &storyboard.palette)?);
             }
             "region" => {
@@ -930,6 +936,7 @@ fn read_layer(
         steps: parts.steps.map_or(StepsSpec::Hold, |(steps, _)| steps),
         beats: parts.beats,
         tint: parts.tint,
+        border: parts.border,
         regions: parts.regions,
         tone: parts.tone.map_or(Tone::LINEAR, |(tone, _)| tone),
         fade: parts.fade,

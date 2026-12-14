@@ -152,6 +152,24 @@ impl Accumulator {
         }
     }
 
+    /// Turns every pixel `amount` of the way, from 0 to 1, to `colour` at
+    /// the brightness it has: its brightest channel kept, the others as
+    /// `colour` has them. What it covers is left as it is.
+    pub fn tint(&mut self, colour: Rgb, amount: f32) {
+        let brightest = colour.red.max(colour.green).max(colour.blue);
+        if amount <= 0.0 || brightest <= 0.0 {
+            return;
+        }
+        let hue = [colour.red / brightest, colour.green / brightest, colour.blue / brightest];
+        let keep = 1.0 - amount.min(1.0);
+        for light in &mut self.light {
+            let value = light[0].max(light[1]).max(light[2]);
+            for (channel, &part) in light.iter_mut().zip(&hue) {
+                *channel = *channel * keep + value * part * (1.0 - keep);
+            }
+        }
+    }
+
     /// Lays `light`, premultiplied by `cover`, over the pixel in `column`
     /// and `row`: what a painter worked out for the whole pixel at once.
     ///
@@ -366,5 +384,26 @@ mod tests {
         assert!((canvas.pixel(1, 0).red - 0.5).abs() < 1e-6);
         // Off the canvas, nothing happens.
         canvas.compose(&layer, (5, 5), 1.0);
+    }
+
+    #[test]
+    fn a_tint_turns_the_lines_to_its_colour_at_their_brightness() {
+        let mut layer = Accumulator::new(3, 1);
+        layer.add_rectangle((0.0, 0.0), (1.0, 1.0), Rgb::WHITE, 1.0);
+        layer.add_rectangle((1.0, 0.0), (2.0, 1.0), Rgb::grey(0.5), 0.5);
+        let colour = Rgb { red: 0.5, green: 0.0, blue: 0.25 };
+        let before = (layer.pixel(0, 0), layer.pixel(1, 0));
+        layer.tint(colour, 0.0);
+        assert_eq!((layer.pixel(0, 0), layer.pixel(1, 0)), before);
+        layer.tint(colour, 1.0);
+        // White at full brightness in the colour's hue, its brightest
+        // channel whole; half a grey as bright as it was; nothing still
+        // nothing.
+        assert_eq!(layer.pixel(0, 0), ([1.0, 0.0, 0.5], 1.0));
+        let (light, cover) = layer.pixel(1, 0);
+        let value = before.1.0[0];
+        assert!((light[0] - value).abs() < 1e-6 && (light[2] - value / 2.0).abs() < 1e-6);
+        assert_eq!((light[1], cover), (0.0, 0.5));
+        assert_eq!(layer.pixel(2, 0), ([0.0; 3], 0.0));
     }
 }

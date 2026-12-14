@@ -227,6 +227,9 @@ pub struct Layer {
     pub beats: Vec<Beat>,
     /// The colour of what no mark colours.
     pub tint: Option<Rgb>,
+    /// The colour of the thin frame around it, drawn whole, when it does
+    /// not fill the screen; the film's plain colour, faint, if none.
+    pub border: Option<Rgb>,
     /// The colours of the regions of a run's term, each where the run's
     /// term draws it.
     pub regions: Vec<(RunRegion, Rgb)>,
