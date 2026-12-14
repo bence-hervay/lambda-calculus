@@ -1,0 +1,141 @@
+-- The showcase: one component of each kind on trivial arguments, from a
+-- truth value to text on a display, each reduced to its normal form in
+-- its own cell, appearing one after another.
+film 1920x1080 60fps
+    background #06060a
+    font       unscii-8 scale 2
+    counter    bottom-right
+
+shot showcase 10s
+
+layer showcase/not-true
+    source  exhibit not-true
+    engine  stepper
+    steps   fill ease-in-out over 5s
+    tint    0
+    place   cell 1,1 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 0.00s fade 0.3s
+    caption 0.00s..10s "not true" bottom
+
+layer showcase/church-multiply
+    source  exhibit church-multiply
+    engine  stepper
+    steps   fill ease-in-out over 5s
+    tint    28
+    place   cell 2,1 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 0.35s fade 0.3s
+    caption 0.35s..10s "2 x 3, Church" bottom
+
+layer showcase/binary-add
+    source  exhibit binary-add
+    engine  machine
+    steps   fill ease-in-out over 5s
+    tint    52
+    place   cell 3,1 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 0.70s fade 0.3s
+    caption 0.70s..10s "5 + 3, binary" bottom
+
+layer showcase/multiply-add
+    source  exhibit multiply-add
+    engine  machine
+    steps   fill ease-in-out over 5s
+    tint    80
+    place   cell 4,1 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 1.05s fade 0.3s
+    caption 1.05s..10s "10 + 3 x -2" bottom
+
+layer showcase/matrix-vector
+    source  exhibit matrix-vector
+    engine  machine
+    steps   fill ease-in-out over 5s
+    tint    130
+    place   cell 1,2 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 1.40s fade 0.3s
+    caption 1.40s..10s "matrix x vector" bottom
+
+layer showcase/float-add
+    source  exhibit float-add
+    engine  machine
+    steps   fill ease-in-out over 5s
+    tint    160
+    place   cell 2,2 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 1.75s fade 0.3s
+    caption 1.75s..10s "1.5 + 2.25, binary32" bottom
+
+layer showcase/rms-norm
+    source  exhibit rms-norm
+    engine  machine
+    steps   fill ease-in-out over 5s
+    tint    185
+    place   cell 3,2 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 2.10s fade 0.3s
+    caption 2.10s..10s "RMSNorm" bottom
+
+layer showcase/softmax
+    source  exhibit softmax
+    engine  machine
+    steps   fill ease-in-out over 5s
+    tint    205
+    place   cell 4,2 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 2.45s fade 0.3s
+    caption 2.45s..10s "softmax" bottom
+
+layer showcase/attention
+    source  exhibit attention
+    engine  machine
+    steps   fill ease-in-out over 5s
+    tint    230
+    place   cell 1,3 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 2.80s fade 0.3s
+    caption 2.80s..10s "attention head" bottom
+
+layer showcase/cache-push
+    source  exhibit cache-push
+    engine  machine
+    steps   fill ease-in-out over 5s
+    tint    260
+    place   cell 2,3 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 3.15s fade 0.3s
+    caption 3.15s..10s "KV cache push" bottom
+
+layer showcase/choose
+    source  exhibit choose
+    engine  machine
+    steps   fill ease-in-out over 5s
+    tint    290
+    place   cell 3,3 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 3.50s fade 0.3s
+    caption 3.50s..10s "choose a token" bottom
+
+layer showcase/pixel-write
+    source  exhibit pixel-write
+    engine  machine
+    steps   fill ease-in-out over 5s
+    tint    320
+    place   cell 4,3 of 4x3
+    camera  at 0s fit whole squeeze 80x margin 8%
+    follow  0.1s
+    appear  at 3.85s fade 0.3s
+    caption 3.85s..10s "a pixel on a display" bottom

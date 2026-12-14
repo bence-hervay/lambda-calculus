@@ -1,6 +1,6 @@
 //! Reading a storyboard: entries, then the directives of each.
 
-use lambda_reduce::Strategy;
+use lambda_reduce::{CopiedValues, Strategy};
 use lambda_syntax::Span;
 use lambda_syntax::entries::{Entry, entries};
 
@@ -225,6 +225,7 @@ struct LayerParts {
     engine: Option<(Engine, Span)>,
     steps: Option<StepsSpec>,
     fade: Fade,
+    tint: Option<Rgb>,
     style: Option<StepStyle>,
     marks: Vec<MarkSpec>,
     cameras: Vec<CameraKey>,
@@ -283,6 +284,7 @@ fn read_layer(
         engine: None,
         steps: None,
         fade: Fade { length: Seconds::ZERO, easing: Easing::EaseInOut },
+        tint: None,
         style: None,
         marks: Vec::new(),
         cameras: Vec::new(),
@@ -299,13 +301,30 @@ fn read_layer(
                 if parts.source.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("source"), directive.span));
                 }
-                let kind = arguments.word("term or same")?;
-                let source = match bare(kind, "term or same")? {
+                let kind = arguments.word("term, exhibit or same")?;
+                let source = match bare(kind, "term, exhibit or same")? {
                     "term" => {
                         let text = quoted(arguments.word("the term")?, "the term, quoted")?;
                         SourceSpec::Term {
                             text: text.to_owned(),
                             engine: Engine::Stepper(Strategy::NormalOrder),
+                        }
+                    }
+                    "exhibit" => {
+                        let word = arguments.word("the name of an exhibit")?;
+                        let exhibit = name(word, "the name of an exhibit")?;
+                        if crate::source::exhibit::exhibit(exhibit).is_none() {
+                            return Err(error(
+                                StoryboardErrorKind::Undefined {
+                                    what: "exhibit",
+                                    name: exhibit.to_owned(),
+                                },
+                                word.span,
+                            ));
+                        }
+                        SourceSpec::Exhibit {
+                            name: exhibit.to_owned(),
+                            engine: Engine::Machine(CopiedValues::DEFAULT),
                         }
                     }
                     "same" => {
@@ -344,6 +363,14 @@ fn read_layer(
                         }
                         parts.engine = Some((Engine::Stepper(strategy), directive.span));
                     }
+                    "machine" => {
+                        let copied = if arguments.keyword("copy-limit") {
+                            CopiedValues::up_to(count(arguments.word("a count of nodes")?)?)
+                        } else {
+                            CopiedValues::DEFAULT
+                        };
+                        parts.engine = Some((Engine::Machine(copied), directive.span));
+                    }
                     _ => return Err(unknown_directive("engine", kind)),
                 }
             }
@@ -353,6 +380,14 @@ fn read_layer(
                 let length = within(word, seconds(word)?)?;
                 let easing = arguments.optional_name().unwrap_or(Easing::EaseInOut);
                 parts.fade = Fade { length, easing };
+            }
+            "tint" => {
+                let word = arguments.word("a colour or a hue")?;
+                parts.tint = Some(if word.text.starts_with('#') {
+                    colour(word)?
+                } else {
+                    Rgb::of_hue(hue(word, &storyboard.palette)?)
+                });
             }
             "style" => {
                 if parts.style.is_some() {
@@ -407,8 +442,8 @@ fn read_layer(
             }
             "follow" => parts.follow = seconds(arguments.word("a time")?)?,
             "place" => {
-                let kind = arguments.word("full or inset")?;
-                parts.place = match bare(kind, "full or inset")? {
+                let kind = arguments.word("full, inset or cell")?;
+                parts.place = match bare(kind, "full, inset or cell")? {
                     "full" => Place::Full,
                     "inset" => {
                         let corner = named::<Corner>(arguments.word("a corner")?)?;
@@ -426,6 +461,7 @@ fn read_layer(
                         }
                         Place::Inset { corner, fraction }
                     }
+                    "cell" => read_cell(&mut arguments)?,
                     _ => return Err(unknown_directive("place", kind)),
                 };
             }
@@ -464,6 +500,9 @@ fn read_layer(
         .ok_or_else(|| error(StoryboardErrorKind::Required("source"), entry.head().span()))?;
     let source = match (source, parts.engine) {
         (SourceSpec::Term { text, .. }, Some((engine, _))) => SourceSpec::Term { text, engine },
+        (SourceSpec::Exhibit { name, .. }, Some((engine, _))) => {
+            SourceSpec::Exhibit { name, engine }
+        }
         (SourceSpec::Same(_), Some((_, span))) => {
             return Err(error(
                 StoryboardErrorKind::Unexpected(
@@ -489,6 +528,7 @@ fn read_layer(
         shot: ShotIndex(shot),
         source,
         steps: parts.steps.unwrap_or(StepsSpec::Hold),
+        tint: parts.tint,
         fade: parts.fade,
         style: parts.style.unwrap_or(StepStyle::Move(Motion::DEFAULT)),
         marks: parts.marks,
@@ -526,10 +566,64 @@ fn read_steps(arguments: &mut Arguments<'_, '_>) -> Result<StepsSpec, Storyboard
             let easing = arguments.optional_name().unwrap_or(Easing::Linear);
             StepsSpec::Ramp { from, to, easing }
         }
-        "fill" => StepsSpec::Fill(arguments.optional_name().unwrap_or(Easing::Linear)),
+        "fill" => {
+            let easing = arguments.optional_name().unwrap_or(Easing::Linear);
+            let over = if arguments.keyword("over") {
+                Some(seconds(arguments.word("a time")?)?)
+            } else {
+                None
+            };
+            StepsSpec::Fill { easing, over }
+        }
         "hold" => StepsSpec::Hold,
         _ => return Err(unknown_directive("steps", kind)),
     })
+}
+
+/// `C,R of CxR`: a cell of a grid, counted from 1.
+fn read_cell(arguments: &mut Arguments<'_, '_>) -> Result<Place, StoryboardError> {
+    const CELL: &str = "a cell such as 2,1";
+    const GRID: &str = "a grid such as 4x3";
+    let cell = arguments.word(CELL)?;
+    let pair = |word: &Word<'_>, separator: char, what: &'static str| {
+        let text = bare(word, what)?;
+        let parts = text.split_once(separator).and_then(|(first, second)| {
+            Some((first.parse::<u32>().ok()?, second.parse::<u32>().ok()?))
+        });
+        parts.ok_or_else(|| {
+            error(
+                StoryboardErrorKind::Expected { expected: what, found: word.text.to_string() },
+                word.span,
+            )
+        })
+    };
+    let (column, row) = pair(cell, ',', CELL)?;
+    if !arguments.keyword("of") {
+        return Err(error(StoryboardErrorKind::Missing("of"), cell.span));
+    }
+    let grid = arguments.word(GRID)?;
+    let (columns, rows) = pair(grid, 'x', GRID)?;
+    if !(1..=64).contains(&columns) || !(1..=64).contains(&rows) {
+        return Err(error(
+            StoryboardErrorKind::OutOfRange {
+                what: "the sides of a grid",
+                range: "from 1 to 64 cells",
+                found: grid.text.to_string(),
+            },
+            grid.span,
+        ));
+    }
+    if !(1..=columns).contains(&column) || !(1..=rows).contains(&row) {
+        return Err(error(
+            StoryboardErrorKind::OutOfRange {
+                what: "a cell",
+                range: "within its grid, counted from 1",
+                found: cell.text.to_string(),
+            },
+            cell.span,
+        ));
+    }
+    Ok(Place::Cell { column: column - 1, row: row - 1, columns, rows })
 }
 
 fn read_style(arguments: &mut Arguments<'_, '_>) -> Result<StepStyle, StoryboardError> {

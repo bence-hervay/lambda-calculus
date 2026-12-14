@@ -2,21 +2,24 @@
 //! its schedule says, its camera moved, its picture drawn, the overlays
 //! written, and the frame handed out in sRGB.
 
+mod framed;
 mod layer;
 mod moving;
 
 use std::fmt;
 
 use lambda_diagram::{Layouter, PixelLimit, Style};
-use lambda_library::{Library, StandardLibrary};
-use lambda_term::TermId;
+use lambda_library::StandardLibrary;
+use lambda_term::{TermId, TermStore};
 
 use self::layer::{LayerState, Slot};
 use crate::colour::SrgbTable;
-use crate::picture::PictureError;
 use crate::raster::{Accumulator, Canvas, TextWriter};
 use crate::schedule::ScheduleError;
-use crate::source::{SourceError, StepLimit, SteppedTerm};
+use crate::source::exhibit::exhibit;
+use crate::source::{
+    MachineSourceOptions, MachineTerm, Reduction, SourceError, StepLimit, SteppedTerm, read_term,
+};
 use crate::storyboard::{Corner, Engine, LayerIndex, MarkRule, SourceSpec, Storyboard};
 use crate::time::{FrameIndex, Seconds};
 
@@ -41,12 +44,12 @@ pub enum FilmError {
         /// Why.
         error: ScheduleError,
     },
-    /// A layer's picture could not be drawn.
-    Picture {
+    /// A layer's picture could not be drawn through a frame.
+    Frame {
         /// The layer.
         layer: String,
         /// Why.
-        error: PictureError,
+        error: Box<lambda_diagram::Error>,
     },
     /// A layer's step could not be shown in motion.
     Motion {
@@ -62,13 +65,27 @@ impl fmt::Display for FilmError {
         match self {
             Self::Source { layer, error } => write!(formatter, "layer {layer}: {error}"),
             Self::Schedule { layer, error } => write!(formatter, "layer {layer}: {error}"),
-            Self::Picture { layer, error } => write!(formatter, "layer {layer}: {error}"),
+            Self::Frame { layer, error } => write!(formatter, "layer {layer}: {error}"),
             Self::Motion { layer, error } => write!(formatter, "layer {layer}: {error}"),
         }
     }
 }
 
 impl std::error::Error for FilmError {}
+
+/// The reduction of `term` in `store` by `engine`.
+fn reduction(store: TermStore, term: TermId, engine: Engine) -> Result<Reduction, SourceError> {
+    Ok(match engine {
+        Engine::Stepper(strategy) => {
+            Reduction::Stepped(Box::new(SteppedTerm::of(store, term, strategy, StepLimit::DEFAULT)))
+        }
+        Engine::Machine(copied_values) => {
+            let options = MachineSourceOptions { copied_values, ..MachineSourceOptions::DEFAULT };
+            let machine = MachineTerm::new(store, term, options)?;
+            Reduction::Machine(Box::new(machine))
+        }
+    })
+}
 
 /// Makes the frames of a storyboard, one after another.
 pub struct Director {
@@ -102,33 +119,44 @@ impl Director {
     ///
     /// Fails if a term cannot be read.
     pub fn new(storyboard: Storyboard) -> Result<Self, FilmError> {
-        let needs_library =
-            storyboard.layers.iter().any(|layer| matches!(layer.source, SourceSpec::Term { .. }));
-        let library: Option<Library> = needs_library.then(|| StandardLibrary::new().library);
+        let needs_library = storyboard.layers.iter().any(|layer| {
+            matches!(layer.source, SourceSpec::Term { .. } | SourceSpec::Exhibit { .. })
+        });
+        let mut standard = needs_library.then(StandardLibrary::new);
         let mut slots = Vec::new();
         let mut layers: Vec<LayerState> = Vec::new();
         for (index, layer) in storyboard.layers.iter().enumerate() {
-            let slot = match &layer.source {
-                SourceSpec::Term { text, engine: Engine::Stepper(strategy) } => {
-                    let library = library.as_ref().expect("loaded for a term");
-                    let term = SteppedTerm::new(
-                        text,
-                        library.store().clone(),
-                        library,
-                        *strategy,
-                        StepLimit::DEFAULT,
-                    )
-                    .map_err(|error| FilmError::Source { layer: layer.name.clone(), error })?;
-                    slots.push(Slot::new(term));
+            let failed = |error| FilmError::Source { layer: layer.name.clone(), error };
+            let reduction = match &layer.source {
+                SourceSpec::Term { text, engine } => {
+                    let library = &standard.as_ref().expect("loaded for a term").library;
+                    let mut store = library.store().clone();
+                    let term = read_term(text, &mut store, library).map_err(failed)?;
+                    Some(reduction(store, term, *engine).map_err(failed)?)
+                }
+                SourceSpec::Exhibit { name, engine } => {
+                    let StandardLibrary { library, components } =
+                        standard.as_mut().expect("loaded for an exhibit");
+                    let exhibit = exhibit(name).expect("the storyboard names exhibits that exist");
+                    let term = exhibit.build(components, library);
+                    Some(reduction(library.store().clone(), term, *engine).map_err(failed)?)
+                }
+                SourceSpec::Same(_) => None,
+            };
+            let slot = match (reduction, &layer.source) {
+                (Some(reduction), _) => {
+                    slots.push(Slot::new(reduction));
                     slots.len() - 1
                 }
-                SourceSpec::Same(LayerIndex(other)) => layers[*other].slot,
+                (None, SourceSpec::Same(LayerIndex(other))) => layers[*other].slot,
+                (None, _) => unreachable!("every other source makes a reduction"),
             };
+            let library = standard.as_ref().map(|standard| &standard.library);
             let mut marks: Vec<(MarkRule, Option<TermId>)> = Vec::new();
             for mark in &layer.marks {
                 let term = match &mark.rule {
                     MarkRule::Term(text) => {
-                        let library = library.as_ref().expect("loaded for a term");
+                        let library = library.expect("loaded for a term");
                         let read = slots[slot].reduction.read(text, library);
                         Some(read.map_err(|error| FilmError::Source {
                             layer: layer.name.clone(),
@@ -140,7 +168,8 @@ impl Director {
                 marks.push((mark.rule.clone(), term));
             }
             let colours = layer.marks.iter().map(|mark| mark.colour).collect();
-            layers.push(LayerState::new(index, slot, marks, colours, storyboard.film.plain));
+            let plain = layer.tint.unwrap_or(storyboard.film.plain);
+            layers.push(LayerState::new(index, slot, marks, colours, plain));
         }
         let size = storyboard.film.size;
         Ok(Self {

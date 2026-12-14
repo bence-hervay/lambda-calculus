@@ -1,7 +1,7 @@
 //! A storyboard as the film reads it: typed, checked, with every name
 //! resolved.
 
-use lambda_reduce::Strategy;
+use lambda_reduce::{CopiedValues, Strategy};
 use lambda_syntax::Span;
 use lambda_term::option::named_option;
 
@@ -125,6 +125,8 @@ pub struct Layer {
     pub source: SourceSpec,
     /// How far the reduction has gone at each moment.
     pub steps: StepsSpec,
+    /// The colour of what no mark colours.
+    pub tint: Option<Rgb>,
     /// How one state of the reduction turns into the next when the steps
     /// come too fast to watch, or when the style says so.
     pub fade: Fade,
@@ -157,6 +159,14 @@ pub enum SourceSpec {
         /// The engine.
         engine: Engine,
     },
+    /// An [exhibit](crate::source::exhibit): a component of the library
+    /// applied to trivial arguments, linked, reduced by an engine.
+    Exhibit {
+        /// Its name.
+        name: String,
+        /// The engine.
+        engine: Engine,
+    },
     /// The same reduction an earlier layer shows, gone on with: another
     /// camera on it, or the next shot of it.
     Same(LayerIndex),
@@ -168,6 +178,10 @@ pub enum Engine {
     /// The stepper, a beta-step at a time, in the order given, each state
     /// the whole term.
     Stepper(Strategy),
+    /// The machine, as many beta-steps at a time as a frame asks, each
+    /// state the machine's shared form with closed values up to the size
+    /// given written in every place they are used.
+    Machine(CopiedValues),
 }
 
 /// How many beta-steps a reduction has gone at each moment of its shot.
@@ -187,8 +201,14 @@ pub enum StepsSpec {
         /// How it goes from one to the other.
         easing: Easing,
     },
-    /// To the normal form by the end of the shot, eased.
-    Fill(Easing),
+    /// To the normal form, eased, by the end of the shot or after the time
+    /// given, then held there.
+    Fill {
+        /// How it goes.
+        easing: Easing,
+        /// How long it takes, if not the whole shot.
+        over: Option<Seconds>,
+    },
     /// Not at all: the state the shot starts with.
     Hold,
 }
@@ -325,6 +345,18 @@ pub enum Place {
         corner: Corner,
         /// The part of the width of the frame, above 0 and at most 1.
         fraction: f64,
+    },
+    /// A cell of a grid that fills the frame, counted from 0 at the top
+    /// left.
+    Cell {
+        /// Its column.
+        column: u32,
+        /// Its row.
+        row: u32,
+        /// The columns of the grid.
+        columns: u32,
+        /// The rows of the grid.
+        rows: u32,
     },
 }
 

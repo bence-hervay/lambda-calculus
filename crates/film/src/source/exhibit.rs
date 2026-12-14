@@ -1,0 +1,216 @@
+//! The exhibits of a showcase: components of the library applied to
+//! trivial arguments, from a truth value to a display.
+//!
+//! Each is built from the component's typed term and the canonical terms
+//! of its arguments, so it is exactly what the library's tests reduce and
+//! compare with the component's native twin, and linked as the library
+//! links what it runs: every definition it uses bound once, outside.
+
+use std::rc::Rc;
+
+use lambda_library::components::display::grid::{Canvas, Path, Shape};
+use lambda_library::components::display::pixel::{Binary, PixelSize};
+use lambda_library::components::display::text::{GlyphSet, PageState, TextLayout};
+use lambda_library::number::{Floating, Integer};
+use lambda_library::{Components, Library};
+use lambda_reduce::DEFAULT_NODE_LIMIT;
+use lambda_term::{TermId, TermStore};
+
+/// A component applied to trivial arguments.
+#[derive(Clone, Copy, Debug)]
+pub struct Exhibit {
+    /// The name a storyboard calls it by.
+    pub name: &'static str,
+    /// What it shows, in a few words.
+    pub description: &'static str,
+    build: fn(&Components, &mut TermStore) -> TermId,
+}
+
+impl Exhibit {
+    /// Its term as written, unlinked, built in `store`, which holds the
+    /// library's terms under the handles `components` knows them by.
+    #[must_use]
+    pub fn written(&self, components: &Components, store: &mut TermStore) -> TermId {
+        (self.build)(components, store)
+    }
+
+    /// Its term, built and linked in the store of `library`.
+    #[must_use]
+    pub fn build(&self, components: &Components, library: &mut Library) -> TermId {
+        let written = self.written(components, library.store_mut());
+        library.link(written).term
+    }
+}
+
+fn single(value: f32) -> Floating<24, 8> {
+    Floating::from_f32(value)
+}
+
+fn integers<const N: usize>(values: [i64; N]) -> [Integer; N] {
+    values.map(Integer::from)
+}
+
+/// Every exhibit, from the simplest up.
+pub const EXHIBITS: &[Exhibit] = &[
+    Exhibit {
+        name: "not-true",
+        description: "not true: a truth value",
+        build: |components, store| {
+            components.logic.boolean.not().apply_to(true, store).term().term()
+        },
+    },
+    Exhibit {
+        name: "church-multiply",
+        description: "2 × 3 in Church numerals",
+        build: |components, store| {
+            let multiply = components.natural.church.multiply().apply_to(2, store);
+            multiply.apply_to(3, store).term().term()
+        },
+    },
+    Exhibit {
+        name: "binary-add",
+        description: "5 + 3 in binary",
+        build: |components, store| {
+            let add = components.natural.binary.add().apply_to(5u64, store);
+            add.apply_to(3u64, store).term().term()
+        },
+    },
+    Exhibit {
+        name: "multiply-add",
+        description: "10 + 3 × −2, the step of every product",
+        build: |components, store| {
+            let step = components.model.llama.multiply_add().apply_to(Integer::from(3), store);
+            let step = step.apply_to(Integer::from(-2), store);
+            step.apply_to(Integer::from(10), store).term().term()
+        },
+    },
+    Exhibit {
+        name: "matrix-vector",
+        description: "a matrix times a vector",
+        build: |components, store| {
+            let apply = components.data.matrix.integer_apply::<2, 2>();
+            let apply = apply.apply_to([integers([1, 2]), integers([3, 4])], store);
+            apply.apply_to(integers([1, -1]), store).term().term()
+        },
+    },
+    Exhibit {
+        name: "float-add",
+        description: "1.5 + 2.25 in binary32",
+        build: |components, store| {
+            let add = components.float.arithmetic.add::<24, 8>().apply_to((), store);
+            let add = add.apply_to(single(1.5), store);
+            add.apply_to(single(2.25), store).term().term()
+        },
+    },
+    Exhibit {
+        name: "softmax",
+        description: "softmax of (1, 2) in binary32",
+        build: |components, store| {
+            let softmax = components.float.network.softmax::<2>();
+            softmax.apply_to([single(1.0), single(2.0)], store).term().term()
+        },
+    },
+    Exhibit {
+        name: "rms-norm",
+        description: "RMSNorm of (3, 4)",
+        build: |components, store| {
+            let norm = components.float.network.rms_norm::<24, 8, 2>().apply_to((), store);
+            let norm = norm.apply_to(single(1e-5), store);
+            let norm = norm.apply_to([single(1.0), single(1.0)], store);
+            norm.apply_to([single(3.0), single(4.0)], store).term().term()
+        },
+    },
+    Exhibit {
+        name: "attention",
+        description: "one head of attention over two positions",
+        build: |components, store| {
+            let head = components.float.network.attention_head::<2, 2>();
+            let head = head.apply_to(single(0.5), store);
+            let head = head.apply_to([single(1.0), single(0.0)], store);
+            let head =
+                head.apply_to([[single(1.0), single(0.0)], [single(0.0), single(1.0)]], store);
+            head.apply_to([[single(1.0), single(2.0)], [single(3.0), single(4.0)]], store)
+                .term()
+                .term()
+        },
+    },
+    Exhibit {
+        name: "cache-push",
+        description: "a key and a value pushed onto a cache",
+        build: |components, store| {
+            let mut cache = lambda_library::KeyValues::<2>::new();
+            cache.push(integers([1, 2]), integers([3, 4]));
+            let push = components.model.cache.cache_push::<4, 2>().apply_to(cache, store);
+            let push = push.apply_to(integers([5, 6]), store);
+            push.apply_to(integers([7, 8]), store).term().term()
+        },
+    },
+    Exhibit {
+        name: "choose",
+        description: "the token of the greatest score",
+        build: |components, store| {
+            let choose = components.model.llama.choose();
+            choose
+                .apply_to(vec![Integer::from(3), Integer::from(7), Integer::from(5)], store)
+                .term()
+                .term()
+        },
+    },
+    Exhibit {
+        name: "pixel-write",
+        description: "a pixel lit on a display of two by two",
+        build: |components, store| {
+            let binary = Binary::new(PixelSize::new(2).expect("a pixel size"));
+            let canvas =
+                Canvas::filled(Shape { columns: 2, rows: 2 }, binary.off()).expect("four pixels");
+            let write = components.display.grid.write().apply_to(canvas, store);
+            let write = write.apply_to(Path::to(1, 2).expect("a column"), store);
+            let write = write.apply_to(Path::to(0, 2).expect("a row"), store);
+            write.apply_to(binary.on(), store).term().term()
+        },
+    },
+    Exhibit {
+        name: "display-text",
+        description: "\"hi\" written on a display",
+        build: |components, store| {
+            let glyphs = Rc::new(GlyphSet::unscii_8().only(|character| "hi".contains(character)));
+            let layout = TextLayout::new(
+                glyphs,
+                Shape { columns: 2, rows: 1 },
+                TextLayout::DEFAULT_LEADING,
+                TextLayout::DEFAULT_BINARY,
+            )
+            .expect("two cells of unscii-8");
+            let layout = Rc::new(layout);
+            let terminal = layout.term(store, DEFAULT_NODE_LIMIT).expect("a font of two glyphs");
+            let append = components.display.text.append().apply(&terminal, store);
+            let append = append.apply_to(PageState::empty(&layout), store);
+            append.apply_to(b"hi".to_vec(), store).term().term()
+        },
+    },
+];
+
+/// The exhibit called `name`.
+#[must_use]
+pub fn exhibit(name: &str) -> Option<&'static Exhibit> {
+    EXHIBITS.iter().find(|exhibit| exhibit.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use lambda_library::StandardLibrary;
+
+    use super::*;
+
+    #[test]
+    fn every_exhibit_builds_a_closed_term_and_names_are_unique() {
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        for (index, exhibit) in EXHIBITS.iter().enumerate() {
+            let term = exhibit.build(&components, &mut library);
+            assert_eq!(library.store().free_depth(term).get(), 0, "{}", exhibit.name);
+            assert!(EXHIBITS[..index].iter().all(|other| other.name != exhibit.name));
+        }
+        assert!(exhibit("softmax").is_some());
+        assert!(exhibit("everything").is_none());
+    }
+}

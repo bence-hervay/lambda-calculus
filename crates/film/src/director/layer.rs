@@ -3,6 +3,7 @@
 use lambda_diagram::Layouter;
 use lambda_term::TermId;
 
+use super::framed::draw_framed;
 use super::moving::{Motions, Unmoving};
 use super::{FilmError, PICTURE_LIMIT, presence};
 use crate::camera::{View, between, fit, follow};
@@ -10,8 +11,8 @@ use crate::colour::Rgb;
 use crate::motion::{Ink, Mapping, Part, Phases, StepColours, paint};
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
-use crate::schedule::Schedule;
-use crate::source::SteppedTerm;
+use crate::schedule::{Moment, Schedule};
+use crate::source::Reduction;
 use crate::storyboard::{
     CameraTarget, CaptionPosition, Corner, Layer, MarkRule, Place, ShotIndex, StepStyle, Storyboard,
 };
@@ -19,7 +20,7 @@ use crate::time::{Seconds, progress};
 
 /// A reduction, shared by the layers that show it.
 pub(super) struct Slot {
-    pub(super) reduction: SteppedTerm,
+    pub(super) reduction: Reduction,
     /// The beta-steps shown when the shot it is now in started.
     base: u64,
     /// That shot.
@@ -33,7 +34,7 @@ pub(super) struct Slot {
 }
 
 impl Slot {
-    pub(super) fn new(reduction: SteppedTerm) -> Self {
+    pub(super) fn new(reduction: Reduction) -> Self {
         Self {
             reduction,
             base: 0,
@@ -43,6 +44,17 @@ impl Slot {
             motions: Motions::default(),
         }
     }
+}
+
+/// How a layer draws its reduction at a frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Drawing {
+    /// A step in motion, or a state held still, as lines.
+    Moving,
+    /// The pictures of a state and of the next, mixed.
+    Pictures { current: usize, next: Option<usize> },
+    /// A term too large to draw whole, through a frame.
+    Framed { term: TermId },
 }
 
 /// What the director lends a layer to draw with.
@@ -141,31 +153,45 @@ impl LayerState {
                 };
                 ScreenRect { left, top, width: inset_width, height: inset_height }
             }
+            Place::Cell { column, row, columns, rows } => {
+                let margin = (height / 30.0).round();
+                let gap = (height / 45.0).round();
+                let cell_width =
+                    (width - 2.0 * margin - gap * f64::from(columns - 1)) / f64::from(columns);
+                // Room below for the count of beta-steps.
+                let below = 2.0 * margin;
+                let cell_height =
+                    (height - margin - below - gap * f64::from(rows - 1)) / f64::from(rows);
+                ScreenRect {
+                    left: (margin + f64::from(column) * (cell_width + gap)).round(),
+                    top: (margin + f64::from(row) * (cell_height + gap)).round(),
+                    width: cell_width.floor(),
+                    height: cell_height.floor(),
+                }
+            }
         }
     }
 
-    /// The picture of `state` with this layer's marks, drawn or kept.
-    fn picture(
-        &self,
-        layer: &Layer,
-        slot: &mut Slot,
-        state: u64,
-        layouter: &mut Layouter,
-    ) -> Result<usize, FilmError> {
+    /// The picture of `state` with this layer's marks, drawn or kept, or
+    /// none if it is too large to draw whole.
+    fn picture(&self, slot: &mut Slot, state: u64, layouter: &mut Layouter) -> Option<usize> {
         if let Some(found) =
             slot.pictures.iter().position(|(owner, kept, _)| *owner == self.index && *kept == state)
         {
-            return Ok(found);
+            return Some(found);
         }
-        let paints = slot.reduction.paints(state, &self.marks);
+        let paints = match &mut slot.reduction {
+            Reduction::Stepped(stepped) => stepped.paints(state, &self.marks),
+            Reduction::Machine(_) => Vec::new(),
+        };
         let term = slot.reduction.state(state);
-        let picture = Picture::new(layouter, slot.reduction.store(), term, &paints, PICTURE_LIMIT)
-            .map_err(|error| FilmError::Picture { layer: layer.name.clone(), error })?;
+        let picture =
+            Picture::new(layouter, slot.reduction.store(), term, &paints, PICTURE_LIMIT).ok()?;
         if slot.pictures.len() >= KEPT_PICTURES {
             slot.pictures.remove(0);
         }
         slot.pictures.push((self.index, state, picture));
-        Ok(slot.pictures.len() - 1)
+        Some(slot.pictures.len() - 1)
     }
 
     /// The box of mark `mark` in `picture`, or the whole picture if the
@@ -190,18 +216,28 @@ impl LayerState {
             slot.base_shot = Some(layer.shot);
         }
         let failed = |error| FilmError::Source { layer: layer.name.clone(), error };
+        // Its steps count from when it appears.
+        let shown_for = shot.length.since(layer.appearance.enter);
         if self.schedule.is_none() {
             let total = slot.reduction.total().map_err(failed)?;
             let remaining = total.saturating_sub(slot.base);
             let schedule =
-                Schedule::new(layer.steps, layer.fade, shot.length, film.rate, Some(remaining))
+                Schedule::new(layer.steps, layer.fade, shown_for, film.rate, Some(remaining))
                     .map_err(|error| FilmError::Schedule { layer: layer.name.clone(), error })?;
             self.schedule = Some(schedule);
         }
-        let frame = film.rate.frames_in(local);
+        let frame = film.rate.frames_in(local.since(layer.appearance.enter));
         let moment = self.schedule.as_ref().expect("made above").at(frame);
+        // A reduction that keeps one state at a time cuts from one to the
+        // next where a mix would be half way.
+        let keeps_states = slot.reduction.keeps_states();
+        let moment = if keeps_states {
+            moment
+        } else {
+            Moment { state: moment.counted(), towards_next: 0.0, ..moment }
+        };
         let state = slot.base + moment.state;
-        slot.reduction.reach(state + 1).map_err(failed)?;
+        slot.reduction.reach(state + u64::from(keeps_states)).map_err(failed)?;
         let rectangle = Self::rectangle(layer, storyboard);
         let key_index = layer.cameras.iter().rposition(|key| key.at <= local).unwrap_or(0);
         let key = &layer.cameras[key_index];
@@ -219,9 +255,9 @@ impl LayerState {
             StepStyle::Move(_) | StepStyle::Fade => None,
         };
         let mut moved = None;
-        if let Some(motion) = motion {
+        if let (Some(motion), Reduction::Stepped(stepped)) = (motion, &slot.reduction) {
             let shown = slot.motions.tween(
-                &slot.reduction,
+                stepped,
                 (self.index, state, watchable),
                 &self.step_colours,
                 layouter,
@@ -253,20 +289,38 @@ impl LayerState {
         slot.shown = slot.shown.max(slot.base + counted);
 
         // The camera.
-        let (wanted, pictures) = match moved {
-            Some((wanted, _)) => (wanted, None),
+        let (wanted, drawing) = match moved {
+            Some((wanted, _)) => (wanted, Drawing::Moving),
             None => {
-                let current = self.picture(layer, slot, state, layouter)?;
+                let current = self.picture(slot, state, layouter);
                 let next = if moment.towards_next > 0.0 {
-                    Some(self.picture(layer, slot, state + 1, layouter)?)
+                    self.picture(slot, state + 1, layouter)
                 } else {
                     None
                 };
-                let mut wanted = Self::target(&slot.pictures[current].2, mark);
-                if let Some(next) = next {
-                    wanted = wanted.union(Self::target(&slot.pictures[next].2, mark));
+                match current {
+                    Some(current) => {
+                        let mut wanted = Self::target(&slot.pictures[current].2, mark);
+                        if let Some(next) = next {
+                            wanted = wanted.union(Self::target(&slot.pictures[next].2, mark));
+                        }
+                        (wanted, Drawing::Pictures { current, next })
+                    }
+                    None => {
+                        // Too large to draw whole: drawn through a frame, in
+                        // one colour, the state a mix would show most of.
+                        let shown = state + u64::from(moment.towards_next >= 0.5);
+                        let term = slot.reduction.state(shown);
+                        let extent = layouter.extent(slot.reduction.store(), term);
+                        let whole = PictureBox {
+                            left: 0.0,
+                            top: 0.0,
+                            right: extent.width as f64,
+                            bottom: extent.height as f64,
+                        };
+                        (whole, Drawing::Framed { term })
+                    }
                 }
-                (wanted, Some((current, next)))
             }
         };
         let target = fit(wanted, rectangle, key.fit, key.margin);
@@ -303,15 +357,23 @@ impl LayerState {
         accumulator.reset(width, height);
         let (across, down) = view.scales(rectangle);
         let mapping = Mapping { left: view.left, top: view.top, across, down };
-        match pictures {
-            None => {
+        let plain = layer.tint.unwrap_or(film.plain);
+        match drawing {
+            Drawing::Moving => {
                 let below: Vec<Ink> = self.inks.iter().filter(|ink| !ink.above).copied().collect();
                 paint(&below, mapping, accumulator);
             }
-            Some((current, next)) => {
+            Drawing::Framed { term } => {
+                let store = slot.reduction.store();
+                let shape = ((width, height), (across, down));
+                draw_framed(layouter, (store, term), view, shape, plain, accumulator).map_err(
+                    |error| FilmError::Frame { layer: layer.name.clone(), error: Box::new(error) },
+                )?;
+            }
+            Drawing::Pictures { current, next } => {
                 let colour = |label: Label| match label.mark_number() {
-                    Some(mark) => self.colours.get(mark).copied().unwrap_or(film.plain),
-                    None => film.plain,
+                    Some(mark) => self.colours.get(mark).copied().unwrap_or(plain),
+                    None => plain,
                 };
                 let mut shown = vec![(current, 1.0 - moment.towards_next, moment.settled)];
                 if let Some(next) = next {
@@ -338,17 +400,23 @@ impl LayerState {
         let corner = (rectangle.left.round() as i64, rectangle.top.round() as i64);
         if layer.place != Place::Full {
             let far = (corner.0 + i64::from(width), corner.1 + i64::from(height));
-            let border = 2;
-            canvas.blend_rectangle(
-                (corner.0 - border, corner.1 - border),
-                (far.0 + border, far.1 + border),
-                film.plain,
-                0.6 * opacity,
-            );
             canvas.blend_rectangle(corner, far, film.background, opacity);
+            // A thin frame around it, its four sides apart so that what is
+            // behind shows through a layer that is fading in.
+            let border = 2;
+            let (left, top) = (corner.0 - border, corner.1 - border);
+            let (right, bottom) = (far.0 + border, far.1 + border);
+            for (from, to) in [
+                ((left, top), (right, corner.1)),
+                ((left, far.1), (right, bottom)),
+                ((left, corner.1), (corner.0, far.1)),
+                ((far.0, corner.1), (right, far.1)),
+            ] {
+                canvas.blend_rectangle(from, to, film.plain, 0.6 * opacity);
+            }
         }
         canvas.compose(accumulator, corner, opacity);
-        if pictures.is_none() && self.inks.iter().any(|ink| ink.above) {
+        if drawing == Drawing::Moving && self.inks.iter().any(|ink| ink.above) {
             accumulator.reset(width, height);
             let above: Vec<Ink> = self.inks.iter().filter(|ink| ink.above).copied().collect();
             paint(&above, mapping, accumulator);

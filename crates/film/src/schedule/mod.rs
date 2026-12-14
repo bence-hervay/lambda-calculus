@@ -162,12 +162,15 @@ impl Schedule {
                 }
                 paced(positions)
             }
-            StepsSpec::Fill(easing) => {
+            StepsSpec::Fill { easing, over } => {
                 let total = total.ok_or(ScheduleError::LengthUnknown)?;
+                let filling =
+                    over.map_or(frames, |over| rate.frames_in(over).clamp(1, frames.max(1)));
                 paced(
                     (0..=frames)
                         .map(|frame| {
-                            easing.apply(f64::from(frame) / f64::from(frames)) * total as f64
+                            let amount = f64::from(frame.min(filling)) / f64::from(filling);
+                            easing.apply(amount) * total as f64
                         })
                         .collect(),
                 )
@@ -240,7 +243,7 @@ mod tests {
     #[test]
     fn a_fill_reaches_the_normal_form_at_the_end_of_the_shot() {
         let schedule = Schedule::new(
-            StepsSpec::Fill(Easing::EaseInOut),
+            StepsSpec::Fill { easing: Easing::EaseInOut, over: None },
             NO_FADE,
             seconds(2.0),
             FrameRate::SIXTY,
@@ -251,13 +254,25 @@ mod tests {
         assert_eq!(schedule.at(120).state, 1000);
         assert!(schedule.at(60).state > 400 && schedule.at(60).state < 600);
         let unknown = Schedule::new(
-            StepsSpec::Fill(Easing::Linear),
+            StepsSpec::Fill { easing: Easing::Linear, over: None },
             NO_FADE,
             seconds(2.0),
             FrameRate::SIXTY,
             None,
         );
         assert_eq!(unknown.unwrap_err(), ScheduleError::LengthUnknown);
+        // A fill over part of the shot holds the normal form after it.
+        let early = Schedule::new(
+            StepsSpec::Fill { easing: Easing::Linear, over: Some(seconds(1.0)) },
+            NO_FADE,
+            seconds(2.0),
+            FrameRate::SIXTY,
+            Some(600),
+        )
+        .unwrap();
+        assert_eq!(early.at(30).state, 300);
+        assert_eq!(early.at(60).state, 600);
+        assert_eq!(early.at(90).state, 600);
     }
 
     #[test]

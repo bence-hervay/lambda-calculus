@@ -77,7 +77,7 @@ fn a_storyboard_reads_into_its_parts() {
     assert_eq!(motion.easing, Easing::Smoother);
     let rest = &storyboard.layers[1];
     assert_eq!(rest.source, SourceSpec::Same(LayerIndex(0)));
-    assert_eq!(rest.steps, StepsSpec::Fill(Easing::EaseIn));
+    assert_eq!(rest.steps, StepsSpec::Fill { easing: Easing::EaseIn, over: None });
     assert_eq!(rest.place, Place::Inset { corner: Corner::TopRight, fraction: 0.3 });
     assert_eq!(rest.appearance.fade.get(), 0.25);
     // A layer that says no style moves its steps.
@@ -315,5 +315,82 @@ fn styles_name_their_phases_once_each() {
     assert_eq!(
         failure(&format!("{layer}    style fade\n    style move\n")).0,
         StoryboardErrorKind::Repeated("style")
+    );
+}
+
+#[test]
+fn exhibits_machines_tints_and_cells_are_read_and_checked() {
+    let shot = format!("{FILM}palette\n    softmax 190\nshot a 4s\n");
+    let board = read(&format!(
+        "{shot}layer a/b\n    source exhibit softmax\n    engine machine copy-limit 0\n    tint softmax\n    place cell 2,3 of 4x3\n    steps fill ease-in over 2s\n"
+    ))
+    .unwrap();
+    let layer = &board.layers[0];
+    assert_eq!(
+        layer.source,
+        SourceSpec::Exhibit {
+            name: "softmax".into(),
+            engine: Engine::Machine(lambda_reduce::CopiedValues::NONE)
+        }
+    );
+    assert_eq!(
+        layer.tint,
+        Some(crate::colour::Rgb::of_hue(crate::colour::Hue::new(190.0).unwrap()))
+    );
+    assert_eq!(layer.place, Place::Cell { column: 1, row: 2, columns: 4, rows: 3 });
+    assert_eq!(
+        layer.steps,
+        StepsSpec::Fill {
+            easing: Easing::EaseIn,
+            over: Some(crate::time::Seconds::new(2.0).unwrap())
+        }
+    );
+    // An exhibit is reduced by the machine unless the layer says otherwise.
+    let board =
+        read(&format!("{shot}layer a/b\n    source exhibit not-true\n    tint #ff0000\n")).unwrap();
+    assert_eq!(
+        board.layers[0].source,
+        SourceSpec::Exhibit {
+            name: "not-true".into(),
+            engine: Engine::Machine(lambda_reduce::CopiedValues::DEFAULT)
+        }
+    );
+    assert_eq!(board.layers[0].tint, Some(crate::colour::Rgb::from_srgb8(255, 0, 0)));
+
+    let layer = format!("{shot}layer a/b\n    source term \"x\"\n");
+    assert_eq!(
+        failure(&format!("{shot}layer a/b\n    source exhibit everything\n")),
+        (
+            StoryboardErrorKind::Undefined { what: "exhibit", name: "everything".into() },
+            Location::new(6, 20)
+        )
+    );
+    assert!(matches!(
+        failure(&format!("{layer}    place cell 5,1 of 4x3\n")).0,
+        StoryboardErrorKind::OutOfRange { what: "a cell", .. }
+    ));
+    assert!(matches!(
+        failure(&format!("{layer}    place cell 1,1 of 0x3\n")).0,
+        StoryboardErrorKind::OutOfRange { what: "the sides of a grid", .. }
+    ));
+    assert_eq!(
+        failure(&format!("{layer}    place cell 1,1 4x3\n")).0,
+        StoryboardErrorKind::Missing("of")
+    );
+    assert!(matches!(
+        failure(&format!("{layer}    place cell first of 4x3\n")).0,
+        StoryboardErrorKind::Expected { .. }
+    ));
+    assert!(matches!(
+        failure(&format!("{layer}    engine machine copy-limit lots\n")).0,
+        StoryboardErrorKind::Expected { .. }
+    ));
+    assert!(matches!(
+        failure(&format!("{layer}    tint chartreuse\n")).0,
+        StoryboardErrorKind::Expected { .. } | StoryboardErrorKind::Undefined { .. }
+    ));
+    assert_eq!(
+        failure(&format!("{layer}    steps fill over\n")).0,
+        StoryboardErrorKind::Missing("a time")
     );
 }

@@ -115,6 +115,20 @@ impl Accumulator {
         }
     }
 
+    /// Adds `cover` of the pixel in `column` and `row` in `colour`: what a
+    /// frame counted exactly. A pixel outside is left alone.
+    pub fn add_cover(&mut self, column: u32, row: u32, colour: Rgb, cover: f32) {
+        if column >= self.width || row >= self.height {
+            return;
+        }
+        let index = row as usize * self.width as usize + column as usize;
+        let light = &mut self.light[index];
+        light[0] += colour.red * cover;
+        light[1] += colour.green * cover;
+        light[2] += colour.blue * cover;
+        self.cover[index] += cover;
+    }
+
     /// The light and the cover of the pixel in `column` and `row`.
     #[must_use]
     pub fn pixel(&self, column: u32, row: u32) -> ([f32; 3], f32) {

@@ -62,7 +62,7 @@ impl std::fmt::Debug for SteppedTerm {
 /// # Errors
 ///
 /// Fails on text that is not a term, with the message and the place.
-pub(crate) fn read_term(
+pub fn read_term(
     text: &str,
     store: &mut TermStore,
     definitions: &dyn Definitions,
@@ -88,7 +88,14 @@ impl SteppedTerm {
         limit: StepLimit,
     ) -> Result<Self, SourceError> {
         let term = read_term(text, &mut store, definitions)?;
-        Ok(Self {
+        Ok(Self::of(store, term, strategy, limit))
+    }
+
+    /// The term `term` of `store` reduced in `strategy`'s order, at most
+    /// `limit` steps.
+    #[must_use]
+    pub fn of(store: TermStore, term: TermId, strategy: Strategy, limit: StepLimit) -> Self {
+        Self {
             store,
             stepper: Stepper::new(strategy),
             states: vec![term],
@@ -97,7 +104,7 @@ impl SteppedTerm {
             limit,
             counts: TermTable::new(),
             columns: Vec::new(),
-        })
+        }
     }
 
     /// The store the states are in.

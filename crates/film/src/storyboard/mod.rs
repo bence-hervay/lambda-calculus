@@ -41,15 +41,16 @@
 //!
 //! | directive of a layer | forms |
 //! |----------------------|-------|
-//! | `source`  | `term "TEXT"`, named text in which the standard library's names stand for its components · `same SHOT/LAYER`, the reduction an earlier layer shows, gone on with |
-//! | `engine`  | `stepper [normal-order\|applicative-order]` |
-//! | `steps`   | `each TIME` · `per-frame COUNT` · `ramp FROM TO [EASING]` · `fill [EASING]` · `hold` |
+//! | `source`  | `term "TEXT"`, named text in which the standard library's names stand for its components · `exhibit NAME`, a component on trivial arguments (see [`exhibit`](crate::source::exhibit)) · `same SHOT/LAYER`, the reduction an earlier layer shows, gone on with |
+//! | `engine`  | `stepper [normal-order\|applicative-order]`, the default for a term · `machine [copy-limit COUNT]`, the default for an exhibit: closed values up to so many nodes written where they are used |
+//! | `tint`    | `HUE` or `#rrggbb`: the colour of what no mark colours |
+//! | `steps`   | `each TIME` · `per-frame COUNT` · `ramp FROM TO [EASING]` · `fill [EASING] [over TIME]` · `hold`, counted from when the layer appears |
 //! | `fade`    | `TIME [EASING]`: how long two states are mixed at the end of the first |
 //! | `style`   | `move [highlight TIME] [travel TIME] [dissolve TIME] [reflow TIME] [EASING]` · `fade`: how a step slow enough to watch is shown; `move` is the default |
 //! | `mark`    | `NAME redex\|argument\|contractum\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given |
 //! | `camera`  | `at TIME fit whole\|mark NAME [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]` |
 //! | `follow`  | `TIME`: how quickly the camera follows a target that moves |
-//! | `place`   | `full` · `inset CORNER PART` |
+//! | `place`   | `full` · `inset CORNER PART` · `cell C,R of CxR`, counted from 1 |
 //! | `appear`  | `at TIME [fade TIME]` · `leave at TIME` |
 //! | `caption` | `FROM..TO "TEXT" [top\|bottom]` |
 //!
