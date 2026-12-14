@@ -284,7 +284,10 @@ impl Director {
                 canvas: &mut self.canvas,
                 text: &self.text,
             };
-            state.advance(layer, slot, local, draw, context)?;
+            // A layer not in view is gone through, not drawn.
+            let appearance = &layer.appearance;
+            let seen = presence(local, appearance.enter, appearance.leave, appearance.fade) > 0.0;
+            state.advance(layer, slot, local, draw && seen, context)?;
         }
         if draw {
             self.write_counter();
