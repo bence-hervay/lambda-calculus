@@ -1060,3 +1060,37 @@ fn a_line_laid_exactly_over_another_leaves_no_fringe_of_it() {
         }
     }
 }
+
+#[test]
+fn lines_that_fade_together_are_one_shape_where_one_lies_on_another() {
+    let mapping = Mapping { left: 0.0, top: 0.0, across: 1.0, down: 1.0 };
+    let (link, stub, under) = (Rgb::grey(1.0), Rgb::grey(0.5), Rgb::grey(0.25));
+    // A link across and a stub hanging from its right end, both half
+    // faded, over a line that stays whole.
+    let fading = |segment, colour| Ink::resting(segment, colour, 0.5, false);
+    let inks = [
+        Ink::resting(Segment::Down { column: 4.5, top: 0.0, bottom: 8.0 }, under, 1.0, false),
+        fading(Segment::Across { row: 5.5, left: 0.0, right: 5.0 }, link),
+        fading(Segment::Down { column: 4.5, top: 2.0, bottom: 6.0 }, stub),
+    ];
+    let mut accumulator = Accumulator::new(8, 8);
+    paint(&inks, mapping, &mut accumulator);
+    let half_over = |colour: Rgb| [0.5 * colour.red + 0.5 * under.red, 0.0, 0.0];
+    // Where they overlap, only the stub shows over the line under both,
+    // faded once.
+    let (light, cover) = accumulator.pixel(4, 5);
+    assert!((light[0] - half_over(stub)[0]).abs() < 1e-6 && (cover - 1.0).abs() < 1e-6);
+    // Elsewhere each is half over what is under it.
+    let (light, cover) = accumulator.pixel(4, 3);
+    assert!((light[0] - half_over(stub)[0]).abs() < 1e-6 && (cover - 1.0).abs() < 1e-6);
+    let (light, cover) = accumulator.pixel(2, 5);
+    assert!((light[0] - 0.5 * link.red).abs() < 1e-6 && (cover - 0.5).abs() < 1e-6);
+    // Lines that fade apart are laid one over the other.
+    let mut inks = inks;
+    inks[2].opacity = 0.25;
+    let mut accumulator = Accumulator::new(8, 8);
+    paint(&inks[1..], mapping, &mut accumulator);
+    let (light, cover) = accumulator.pixel(4, 5);
+    let expected = 0.25 * stub.red + 0.75 * 0.5 * link.red;
+    assert!((light[0] - expected).abs() < 1e-6 && (cover - 0.625).abs() < 1e-6);
+}

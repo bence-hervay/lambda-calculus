@@ -7,7 +7,9 @@
 //! sum of its parts, put over what the accumulator holds once. So a line
 //! laid exactly over another hides it whole, two lines that meet leave no
 //! seam between them, and a pixel mixes colours only where an edge of a
-//! line crosses it, which at rest none does.
+//! line crosses it, which at rest none does. Lines that fade together, of
+//! one opacity below whole, are one shape: where one lies right on
+//! another, only the upper shows, faded once.
 //!
 //! The work is done a row of pixels at a time. A row is cut where an edge
 //! of a line crosses it into slabs that every line either spans or misses,
@@ -29,6 +31,35 @@ struct Shape {
     light: [f32; 3],
     /// Its opacity.
     cover: f32,
+}
+
+/// What a piece of a slab shows: the light and cover of the lines over
+/// it, those under the uppermost, and the uppermost's opacity, if any.
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    light: [f32; 3],
+    cover: f32,
+    under: ([f32; 3], f32),
+    top: Option<f32>,
+}
+
+impl Piece {
+    const EMPTY: Self = Self { light: [0.0; 3], cover: 0.0, under: ([0.0; 3], 0.0), top: None };
+
+    /// Lays `shape` over the piece. A shape that fades together with the
+    /// uppermost, at the same opacity below whole, takes its place: the
+    /// two are one shape, faded once.
+    fn lay(&mut self, shape: &Shape) {
+        if !(shape.cover < 1.0 && self.top == Some(shape.cover)) {
+            self.under = (self.light, self.cover);
+        }
+        let ((under, under_cover), keep) = (self.under, 1.0 - shape.cover);
+        for ((light, &shape_light), &under) in self.light.iter_mut().zip(&shape.light).zip(&under) {
+            *light = shape_light + under * keep;
+        }
+        self.cover = shape.cover + under_cover * keep;
+        self.top = Some(shape.cover);
+    }
 }
 
 /// The rectangle of the frame `ink` covers as `mapping` draws it: on
@@ -92,7 +123,7 @@ pub(super) fn paint_occluded(inks: &[Ink], mapping: Mapping, accumulator: &mut A
     let mut light = vec![[0.0f32; 3]; columns];
     let mut cover = vec![0.0f32; columns];
     let (mut rows_cut, mut columns_cut) = (Vec::<f64>::new(), Vec::<f64>::new());
-    let (mut spanning, mut pieces) = (Vec::<u32>::new(), Vec::<([f32; 3], f32)>::new());
+    let (mut spanning, mut pieces) = (Vec::<u32>::new(), Vec::<Piece>::new());
     for (row, reach) in reaching.iter().enumerate() {
         if reach.is_empty() {
             continue;
@@ -126,20 +157,18 @@ pub(super) fn paint_occluded(inks: &[Ink], mapping: Mapping, accumulator: &mut A
             columns_cut.sort_by(f64::total_cmp);
             columns_cut.dedup();
             pieces.clear();
-            pieces.resize(columns_cut.len() - 1, ([0.0; 3], 0.0));
+            pieces.resize(columns_cut.len() - 1, Piece::EMPTY);
             let at = |x: f64| columns_cut.partition_point(|&cut| cut < x);
             for &index in &spanning {
                 let shape = &shapes[index as usize];
-                let keep = 1.0 - shape.cover;
-                for (piece_light, piece_cover) in &mut pieces[at(shape.left)..at(shape.right)] {
-                    for (light, &shape_light) in piece_light.iter_mut().zip(&shape.light) {
-                        *light = shape_light + *light * keep;
-                    }
-                    *piece_cover = shape.cover + *piece_cover * keep;
+                for piece in &mut pieces[at(shape.left)..at(shape.right)] {
+                    piece.lay(shape);
                 }
             }
             let thickness = (lower - upper) as f32;
-            for (ends, &(piece_light, piece_cover)) in columns_cut.windows(2).zip(&pieces) {
+            for (ends, &Piece { light: piece_light, cover: piece_cover, .. }) in
+                columns_cut.windows(2).zip(&pieces)
+            {
                 if piece_cover == 0.0 {
                     continue;
                 }
