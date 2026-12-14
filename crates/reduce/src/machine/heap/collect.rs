@@ -49,7 +49,10 @@
 //! bindings as holes, and fills jumps down the copy as the heap does for
 //! lookups. Every far index is then reached in a number of links
 //! logarithmic in how far down it is, so a collection costs, beyond what
-//! survives, a few links for each far index of each surviving thunk.
+//! survives, a few links for each far index of each surviving thunk. Which
+//! indices far code uses the [`FreeVariableTable`] finds by going into it,
+//! and keeps for the collections after, as far as memory in proportion to
+//! the program allows.
 //!
 //! A collection of the young objects alone copies only the objects made
 //! since the last collection, appended after the old ones, which stay where
@@ -69,7 +72,7 @@ use super::jumps::{Jump, jump_past};
 use super::list::{Cell, Environment, ListId};
 use super::thunk::{NormalForm, Thunk, ThunkId, Traced};
 use crate::machine::chunked::ChunkedTable;
-use crate::machine::code::{Code, CodeId, FreeVariableTable, FreeVariables, Uses};
+use crate::machine::code::{Code, CodeId, FreeVariableTable, FreeVariables};
 
 /// What a collection kept, and what it cost beyond copying it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -266,8 +269,8 @@ impl Collection<'_> {
     /// Keeps the bindings of an environment that `code` can look up, and
     /// updates the handle to its new place.
     pub(crate) fn environment(&mut self, environment: &mut Environment, code: CodeId) {
-        let uses = self.free_variables.uses(self.code, code);
-        *environment = Environment::from_list(self.demand(environment.list(), uses));
+        let uses = self.free_variables.of(self.code, code);
+        *environment = Environment::from_list(self.demand(environment.list(), uses, code, 0));
     }
 
     /// Copies everything reachable from the roots given so far.
@@ -286,9 +289,9 @@ impl Collection<'_> {
             let position = self.scanned_thunks;
             self.scanned_thunks += 1;
             let (code, free_variables) = (self.code, &mut *self.free_variables);
-            match self.thunks[position].traced(|traced| free_variables.uses(code, traced)) {
-                Traced::Code { code, environment, uses } => {
-                    let moved = self.demand(environment, uses);
+            match self.thunks[position].traced(|traced| free_variables.of(code, traced)) {
+                Traced::Code { code, environment, uses, binders } => {
+                    let moved = self.demand(environment, uses, code, binders);
                     self.thunks[position].set_list(moved);
                     on_code(code, self);
                 }
@@ -318,9 +321,9 @@ impl Collection<'_> {
                 continue;
             }
             let (code, free_variables) = (self.code, &mut *self.free_variables);
-            match old.traced(|traced| free_variables.uses(code, traced)) {
-                Traced::Code { code, environment, uses } => {
-                    let moved = self.demand(environment, uses);
+            match old.traced(|traced| free_variables.of(code, traced)) {
+                Traced::Code { code, environment, uses, binders } => {
+                    let moved = self.demand(environment, uses, code, binders);
                     self.heap.thunks[position].set_list(moved);
                     on_code(code, self);
                 }
@@ -336,17 +339,18 @@ impl Collection<'_> {
     }
 
     /// Copies what `uses` needs of `list` and returns the copy of its first
-    /// cell: the empty list if it needs nothing.
+    /// cell: the empty list if it needs nothing. The uses are those of
+    /// `code`, `binders` in from the list.
     #[inline(always)]
-    fn demand(&mut self, list: ListId, uses: Uses) -> ListId {
-        if uses.near.has_far() {
-            return self.demand_far(list, uses);
+    fn demand(&mut self, list: ListId, uses: FreeVariables, code: CodeId, binders: u32) -> ListId {
+        if uses.has_far() {
+            return self.demand_far(list, code, binders);
         }
-        if uses.near == FreeVariables::NONE {
+        if uses == FreeVariables::NONE {
             return ListId::EMPTY;
         }
         let first = self.move_list(list);
-        self.walk(first, uses.near);
+        self.walk(first, uses);
         first
     }
 
@@ -387,29 +391,42 @@ impl Collection<'_> {
         self.cells_walked += walked;
     }
 
-    /// Copies what `uses`, some of it from index 62 on, needs of `list`, as
+    /// Copies what far `code`, `binders` in from `list`, needs of it, as
     /// [`demand`](Self::demand) does: the indices below 62 by a walk, and
     /// each far one by the jumps from the one before.
     #[inline(never)]
-    fn demand_far(&mut self, list: ListId, uses: Uses) -> ListId {
-        let (near, mut far) = self.free_variables.split(uses);
+    fn demand_far(&mut self, list: ListId, code: CodeId, binders: u32) -> ListId {
+        let runs = self.free_variables.far_runs(self.code, code, binders);
+        let mut near = FreeVariables::NONE;
+        for position in 0..runs {
+            let run = self.free_variables.answer(position);
+            if run.first >= FreeVariables::EXACT {
+                break;
+            }
+            for index in run.first..=run.last.min(FreeVariables::EXACT - 1) {
+                near = near.union(FreeVariables::variable(lambda_term::Index::new(index)));
+            }
+        }
         let first = self.move_list(list);
         if near != FreeVariables::NONE {
             self.walk(first, near);
         }
         let (mut cell, mut depth) = (first, 0);
-        while let Some(index) = self.free_variables.next_far(&mut far) {
-            let Some(found) = self.reach(cell, index - depth) else {
-                break;
-            };
-            (cell, depth) = (found, index);
-            let position = found.position() - self.old_cells;
-            let copied = &mut self.cells[position];
-            if !copied.demanded.includes_first() {
-                copied.demanded = copied.demanded.union(FreeVariables::FIRST);
-                let thunk =
-                    ThunkId::from_raw(copied.cell.thunk).expect("a copied cell holds a thunk");
-                self.cells[position].cell.thunk = self.move_thunk(thunk).to_raw();
+        for position in 0..runs {
+            let run = self.free_variables.answer(position);
+            for index in run.first.max(FreeVariables::EXACT)..=run.last {
+                let Some(found) = self.reach(cell, index - depth) else {
+                    return first;
+                };
+                (cell, depth) = (found, index);
+                let position = found.position() - self.old_cells;
+                let copied = &mut self.cells[position];
+                if !copied.demanded.includes_first() {
+                    copied.demanded = copied.demanded.union(FreeVariables::FIRST);
+                    let thunk =
+                        ThunkId::from_raw(copied.cell.thunk).expect("a copied cell holds a thunk");
+                    self.cells[position].cell.thunk = self.move_thunk(thunk).to_raw();
+                }
             }
         }
         first

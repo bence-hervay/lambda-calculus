@@ -1,3 +1,5 @@
+use lambda_term::Index;
+
 use super::*;
 
 /// A loop in continuation-passing style that flips a Church boolean
@@ -364,4 +366,64 @@ fn a_record_wider_than_the_exact_indices_keeps_nothing_of_the_one_it_replaces() 
     let long = peak_survivors(&flipping(4_000));
     assert!(long < 4 * FIELDS, "{long} objects survived at 4000 rounds");
     assert!(long <= short + 4, "{short} objects survived at 500 rounds, {long} at 4000");
+}
+
+/// `(λr₀. (λr₁. … (λf. f r₀ r₁₀ r₂₀ …) d) … d) (λx. x)`, `bindings` deep,
+/// with `d = r r` binding each result to the one before applied to itself:
+/// a straight-line program whose results are named every tenth at its end.
+fn chain(store: &mut TermStore, bindings: u32) -> TermId {
+    let f = store.var(Index::ZERO);
+    let mut tuple = f;
+    for result in (0..bindings).step_by(10) {
+        let named = store.var(Index::new(bindings - result));
+        tuple = store.app(tuple, named);
+    }
+    let mut term = store.abs(tuple);
+    let previous = store.var(Index::ZERO);
+    let step = store.app(previous, previous);
+    for _ in 1..bindings {
+        let binder = store.abs(term);
+        term = store.app(binder, step);
+    }
+    let identity = store.abs(previous);
+    let binder = store.abs(term);
+    store.app(binder, identity)
+}
+
+/// What the free-variable table holds after `chain(bindings)` is reduced
+/// with a collection every few hundred objects, in bytes for each
+/// instruction of the program.
+fn table_bytes_an_instruction(bindings: u32) -> usize {
+    let options = MachineOptions {
+        share_closed_subterms: true,
+        collection: CollectionPolicy {
+            minimum_objects: 256,
+            growth_factor: 2,
+            young_objects: usize::MAX,
+        },
+    };
+    let mut store = TermStore::new();
+    let term = chain(&mut store, bindings);
+    let mut machine = Machine::new(&store, term, options).unwrap();
+    assert!(
+        machine.run(&mut store, Fuel::UNLIMITED, ReadBackLimit::DEFAULT).unwrap().is_finished()
+    );
+    let metrics = machine.metrics();
+    assert!(metrics.collections >= 5, "{metrics:?}");
+    assert!(machine.free_variables.gone_into() > 0, "the chain's binders are gone into");
+    machine.free_variables.bytes() / machine.code.len()
+}
+
+#[test]
+fn the_free_variables_of_a_long_chain_of_bindings_take_memory_in_proportion_to_its_code() {
+    // Below the binders of the chain every instruction is far, and each
+    // binder's set of far indices skips the nine results between two the
+    // tuple names: kept apart as runs, they would take memory with the
+    // square of the chain, some four gigabytes at a hundred thousand.
+    // The table keeps a few runs of an instruction at most, and goes into
+    // the code for the others.
+    let short = table_bytes_an_instruction(10_000);
+    let long = table_bytes_an_instruction(100_000);
+    assert!(long <= 64, "{long} bytes an instruction at a hundred thousand bindings");
+    assert!(long <= short + 8, "{short} bytes an instruction at ten thousand, {long} at a hundred");
 }
