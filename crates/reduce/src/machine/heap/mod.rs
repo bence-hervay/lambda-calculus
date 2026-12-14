@@ -26,6 +26,7 @@
 //! every other workload paid about 1.3% more instructions for it.
 
 mod collect;
+mod jumps;
 mod list;
 mod thunk;
 
@@ -36,6 +37,7 @@ use super::code::CodeId;
 
 pub(crate) use self::collect::Collection;
 use self::collect::CopiedCell;
+use self::jumps::{FAR, Jumps};
 use self::list::{Cell, ListId};
 pub(crate) use self::list::{Environment, Spine};
 use self::thunk::{Contents, NormalForm, Thunk, Walked};
@@ -70,6 +72,8 @@ pub(crate) struct Heap {
     /// The old thunks written since the last collection, some more than
     /// once: the only old objects that can refer to young ones.
     remembered: Vec<ThunkId>,
+    /// Jumps down the lists that lookups have reached far into.
+    jumps: Jumps,
 }
 
 /// What an environment says about a variable.
@@ -102,6 +106,7 @@ impl Heap {
             old_thunks: Self::FIXED_THUNKS,
             old_cells: Self::FIXED_CELLS,
             remembered: Vec::new(),
+            jumps: Jumps::new(),
         }
     }
 
@@ -120,6 +125,7 @@ impl Heap {
         self.cells.clear();
         self.cells.push(Cell::EMPTY_LIST);
         self.normal_forms.clear();
+        self.jumps.clear();
         self.forget_generations();
     }
 
@@ -284,6 +290,35 @@ impl Heap {
         }
     }
 
+    /// What the variable with the given index is bound to, as
+    /// [`lookup`](Self::lookup) says, in a number of steps logarithmic in
+    /// the index once it is [`FAR`]: the first such lookup into a list
+    /// fills the jumps of its cells, once each.
+    #[inline]
+    pub(crate) fn find(&mut self, environment: Environment, index: Index) -> Binding {
+        if index.get() < FAR {
+            self.lookup(environment, index)
+        } else {
+            self.find_far(environment, index).0
+        }
+    }
+
+    /// [`find`](Self::find) by the jumps, whatever the index, and the
+    /// number of links it followed.
+    #[inline(never)]
+    fn find_far(&mut self, environment: Environment, index: Index) -> (Binding, u32) {
+        let found = self.jumps.find(&self.cells, environment.list(), index);
+        let binding = if found.beyond > 0 {
+            Binding::Outside(Index::new(found.beyond))
+        } else {
+            match ThunkId::from_raw(self.cells[found.position].thunk) {
+                Some(thunk) => Binding::Bound(thunk),
+                None => Binding::Outside(Index::ZERO),
+            }
+        };
+        (binding, found.links)
+    }
+
     /// The spine with one more argument at the end.
     pub(crate) fn push_argument(&mut self, spine: Spine, thunk: ThunkId) -> Spine {
         Spine::from_list(self.prepend(spine.list(), thunk))
@@ -316,8 +351,10 @@ impl Heap {
         );
         self.thunks.truncate(mark.thunks);
         self.cells.truncate(mark.cells);
-        // A later thunk at the same position must not inherit a normal form.
+        // A later thunk at the same position must not inherit a normal form,
+        // nor a later cell a jump.
         self.normal_forms.truncate(mark.thunks);
+        self.jumps.truncate(mark.cells);
     }
 
     /// The number of thunk positions, the two that every heap has
@@ -439,6 +476,85 @@ mod tests {
         for index in [Index::ZERO, Index::new(1), Index::new(5), Index::MAX] {
             assert_eq!(heap.lookup(Environment::EMPTY, index), Binding::Outside(index));
         }
+    }
+
+    /// Checks that every index up to `reach`, and a few far past it, is
+    /// found by the jumps where walking the list finds it.
+    #[track_caller]
+    fn finds_agree(heap: &mut Heap, environment: Environment, reach: u32) {
+        let far = [reach + 1, reach + 2, 2 * reach + 5, Index::MAX.get()];
+        for index in (0..=reach).chain(far).map(Index::new) {
+            let walked = heap.lookup(environment, index);
+            assert_eq!(heap.find(environment, index), walked, "index {index:?}");
+            assert_eq!(heap.find_far(environment, index).0, walked, "index {index:?} by jumps");
+        }
+    }
+
+    #[test]
+    fn a_far_variable_is_found_where_walking_the_list_finds_it() {
+        let mut heap = Heap::new();
+        let mut environment = Environment::EMPTY;
+        let mut branches = Vec::new();
+        for level in 0..600 {
+            let thunk = variable(&mut heap, level);
+            environment = heap.bind(environment, thunk);
+            // Lists that share this one's cells below their own.
+            if level % 97 == 0 {
+                let other = variable(&mut heap, 1000 + level);
+                branches.push((heap.bind(environment, other), level + 2));
+            }
+        }
+        branches.push((environment, 600));
+        branches.push((Environment::EMPTY, 0));
+        // Found in an order that fills some lists from the middle.
+        for &(branch, length) in branches.iter().rev().chain(&branches) {
+            finds_agree(&mut heap, branch, length);
+        }
+    }
+
+    #[test]
+    fn a_released_cell_leaves_no_jump_to_the_cell_made_in_its_place() {
+        let mut heap = Heap::new();
+        let base = (0..100).fold(Environment::EMPTY, |environment, level| {
+            let thunk = variable(&mut heap, level);
+            heap.bind(environment, thunk)
+        });
+        let mark = heap.mark();
+        let long = (0..300).fold(base, |environment, level| {
+            let thunk = variable(&mut heap, 100 + level);
+            heap.bind(environment, thunk)
+        });
+        finds_agree(&mut heap, long, 400);
+        heap.release(mark);
+        // The same positions again, in lists of other lengths.
+        let short = (0..40).fold(Environment::EMPTY, |environment, level| {
+            let thunk = variable(&mut heap, 500 + level);
+            heap.bind(environment, thunk)
+        });
+        let other = (0..260).fold(short, |environment, level| {
+            let thunk = variable(&mut heap, 600 + level);
+            heap.bind(environment, thunk)
+        });
+        finds_agree(&mut heap, other, 300);
+        finds_agree(&mut heap, base, 100);
+    }
+
+    #[test]
+    fn a_far_variable_is_found_in_logarithmically_many_links() {
+        let mut heap = Heap::new();
+        let size: u32 = 1 << 20;
+        let environment = (0..size).fold(Environment::EMPTY, |environment, level| {
+            let thunk = variable(&mut heap, level);
+            heap.bind(environment, thunk)
+        });
+        let mut most = 0;
+        for index in (0..size).step_by(997).chain([size - 1, size, size + 1]) {
+            let (binding, links) = heap.find_far(environment, Index::new(index));
+            assert_eq!(binding, heap.lookup(environment, Index::new(index)));
+            most = most.max(links);
+        }
+        // Walked, the deepest takes a million links.
+        assert!(most <= 3 * 20, "{most} links");
     }
 
     #[test]

@@ -795,7 +795,7 @@ impl Machine {
         environment: Environment,
         index: lambda_term::Index,
     ) {
-        match self.heap.lookup(environment, index) {
+        match self.heap.find(environment, index) {
             Binding::Bound(thunk) => self.thunk_use(uses, thunk, true, true),
             Binding::Outside(index) => {
                 let Value::Neutral { level, .. } = self.free_variable(index) else {

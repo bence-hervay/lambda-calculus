@@ -278,15 +278,15 @@ impl Machine {
     }
 
     /// The task that decodes the variable with this index.
-    fn variable_task(&self, environment: Environment, index: Index, depth: Depth) -> Task {
-        match self.heap.lookup(environment, index) {
+    fn variable_task(&mut self, environment: Environment, index: Index, depth: Depth) -> Task {
+        match self.heap.find(environment, index) {
             Binding::Bound(thunk) => Task::Thunk { thunk, depth },
             Binding::Outside(index) => Task::Value { value: self.free_variable(index), depth },
         }
     }
 
     /// The task that decodes the function of an application.
-    fn head_task(&self, environment: Environment, head: Head, depth: Depth) -> Task {
+    fn head_task(&mut self, environment: Environment, head: Head, depth: Depth) -> Task {
         match head.kind() {
             HeadKind::Code(code) => Task::Code { code, environment, depth },
             HeadKind::Variable(index) => self.variable_task(environment, index, depth),

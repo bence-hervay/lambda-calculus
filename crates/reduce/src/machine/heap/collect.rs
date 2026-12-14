@@ -140,6 +140,8 @@ impl Heap {
         code: &'heap Code,
         free_variables: &'heap mut FreeVariableTable,
     ) -> Collection<'heap> {
+        // Every cell moves.
+        self.jumps.clear();
         let mut thunks = std::mem::take(&mut self.spare_thunks);
         let mut cells = std::mem::take(&mut self.spare_cells);
         let normal_forms =
@@ -180,6 +182,9 @@ impl Heap {
         code: &'heap Code,
         free_variables: &'heap mut FreeVariableTable,
     ) -> Collection<'heap> {
+        // The young cells move. An old cell's jump stays right: it leads
+        // down its own list, to cells older still.
+        self.jumps.truncate(self.old_cells);
         let mut thunks = std::mem::take(&mut self.spare_thunks);
         let mut cells = std::mem::take(&mut self.spare_cells);
         thunks.clear();
@@ -630,6 +635,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_far_variable_is_found_after_a_collection_moves_the_cells() {
+        // Every far index is found as the walk finds it.
+        let agree = |heap: &mut Heap, environment: Environment, reach: u32| {
+            for index in (0..reach + 3).map(Index::new) {
+                assert_eq!(heap.find(environment, index), heap.lookup(environment, index));
+            }
+        };
+        let mut heap = Heap::new();
+        // Garbage first, so that the survivors move down.
+        for level in 0..50 {
+            let garbage = variable(&mut heap, level);
+            heap.bind(Environment::EMPTY, garbage);
+        }
+        let mut environment = levels(&mut heap, 200);
+        agree(&mut heap, environment, 200);
+        let mut program = Program::everything();
+        let mut collection = program.collect(&mut heap);
+        collection.environment(&mut environment, EVERY_BINDING);
+        collection.finish(|_, _| {});
+        heap.promote();
+        agree(&mut heap, environment, 200);
+        assert_eq!(level_at(&heap, environment, 150), Some(150));
+
+        // Young cells over the old ones, garbage between, and a collection
+        // of the young.
+        for level in 0..30 {
+            let garbage = variable(&mut heap, level);
+            heap.bind(Environment::EMPTY, garbage);
+        }
+        for level in 0..100 {
+            let thunk = variable(&mut heap, 1000 + level);
+            environment = heap.bind(environment, thunk);
+        }
+        agree(&mut heap, environment, 300);
+        let mut program = Program::everything();
+        let mut collection = program.collect_young(&mut heap);
+        collection.environment(&mut environment, EVERY_BINDING);
+        collection.finish(|_, _| {});
+        agree(&mut heap, environment, 300);
+        assert_eq!(level_at(&heap, environment, 0), Some(1099));
+        assert_eq!(level_at(&heap, environment, 250), Some(150));
     }
 
     /// The free variables of code that uses exactly these indices.

@@ -78,7 +78,7 @@ impl Machine {
                     // ends by evaluating a thunk: a variable's, its own or
                     // that of the function it applies, or a global's.
                     let binding = match self.code.instruction(code) {
-                        Instruction::Variable(index) => self.heap.lookup(environment, index),
+                        Instruction::Variable(index) => self.heap.find(environment, index),
                         Instruction::Global(global) => Binding::Bound(self.global(global)),
                         Instruction::Abstraction { body } => {
                             let Some(&Frame::Argument(argument)) = self.stack.last() else {
@@ -156,7 +156,7 @@ impl Machine {
                             }
                         }
                         Instruction::ApplyVariable { function, argument } => {
-                            let thunk = match self.heap.lookup(environment, argument) {
+                            let thunk = match self.heap.find(environment, argument) {
                                 Binding::Bound(thunk) => thunk,
                                 Binding::Outside(index) => self.free_variable_thunk(index),
                             };
@@ -349,7 +349,7 @@ impl Machine {
     #[inline(always)]
     fn head(&mut self, environment: Environment, index: Index) -> Binding {
         self.metrics.instructions += 1;
-        self.heap.lookup(environment, index)
+        self.heap.find(environment, index)
     }
 
     /// Hands a weak head normal form to the frames of evaluation that wait

@@ -424,7 +424,7 @@ impl Machine {
     }
 
     fn write_code<T: Copy>(
-        &self,
+        &mut self,
         store: &TermStore,
         builder: &mut Builder<T>,
         code: CodeId,
@@ -437,10 +437,6 @@ impl Machine {
             return;
         }
         builder.tasks.push(Task::RememberCode(key, depth));
-        let head = |head: Head| match head.kind() {
-            HeadKind::Code(code) => Task::Code { code, environment, depth },
-            HeadKind::Variable(index) => self.shared_variable_task(environment, index, depth),
-        };
         let tasks: [Task; 3] = match self.code.instruction(code) {
             Instruction::Variable(index) => {
                 builder.tasks.push(self.shared_variable_task(environment, index, depth));
@@ -462,26 +458,38 @@ impl Machine {
             Instruction::Apply { function, argument } => [
                 Task::BuildApplication,
                 Task::Code { code: argument, environment, depth },
-                head(function),
+                self.shared_head_task(environment, function, depth),
             ],
             Instruction::ApplyVariable { function, argument } => [
                 Task::BuildApplication,
                 self.shared_variable_task(environment, argument, depth),
-                head(function),
+                self.shared_head_task(environment, function, depth),
             ],
-            Instruction::ApplyGlobal { function, argument } => {
-                [Task::BuildApplication, Task::Global { global: argument, depth }, head(function)]
-            }
-            Instruction::ApplyAbstraction { function, body } => {
-                [Task::BuildApplication, Task::Closure { body, environment, depth }, head(function)]
-            }
+            Instruction::ApplyGlobal { function, argument } => [
+                Task::BuildApplication,
+                Task::Global { global: argument, depth },
+                self.shared_head_task(environment, function, depth),
+            ],
+            Instruction::ApplyAbstraction { function, body } => [
+                Task::BuildApplication,
+                Task::Closure { body, environment, depth },
+                self.shared_head_task(environment, function, depth),
+            ],
         };
         builder.tasks.extend(tasks);
     }
 
+    /// The task that writes the function of an application.
+    fn shared_head_task(&mut self, environment: Environment, head: Head, depth: u32) -> Task {
+        match head.kind() {
+            HeadKind::Code(code) => Task::Code { code, environment, depth },
+            HeadKind::Variable(index) => self.shared_variable_task(environment, index, depth),
+        }
+    }
+
     /// The task that writes the variable with this index.
-    fn shared_variable_task(&self, environment: Environment, index: Index, depth: u32) -> Task {
-        match self.heap.lookup(environment, index) {
+    fn shared_variable_task(&mut self, environment: Environment, index: Index, depth: u32) -> Task {
+        match self.heap.find(environment, index) {
             Binding::Bound(thunk) => Task::Thunk { thunk, depth },
             Binding::Outside(index) => Task::Value { value: self.free_variable(index), depth },
         }

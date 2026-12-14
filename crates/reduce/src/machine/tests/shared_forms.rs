@@ -1,4 +1,4 @@
-use lambda_term::{Node, NodeLimit, TermSet};
+use lambda_term::{Index, Node, NodeLimit, TermSet};
 
 use super::*;
 use crate::machine::capacity::Capacity;
@@ -281,6 +281,54 @@ fn a_constant_costs_a_shared_form_the_same_whatever_its_size() {
             costs.push(forms);
         }
         assert_eq!(costs[0], costs[1], "{options:?}");
+    }
+}
+
+/// A chain of `length` bindings, the first the identity and each other
+/// the first applied to the one before, under which a tuple holds all of
+/// them: the first is used from under every binding, and all of them from
+/// under the last.
+fn chain(store: &mut TermStore, length: u32) -> TermId {
+    let tuple = (0..length).fold(store.var(Index::ZERO), |tuple, place| {
+        let bound = store.var(Index::new(length - place));
+        store.app(tuple, bound)
+    });
+    let mut term = store.abs(tuple);
+    for place in (0..length).rev() {
+        let definition = if place == 0 {
+            let variable = store.var(Index::ZERO);
+            store.abs(variable)
+        } else {
+            let first = store.var(Index::new(place - 1));
+            let before = store.var(Index::ZERO);
+            store.app(first, before)
+        };
+        let body = store.abs(term);
+        term = store.app(body, definition);
+    }
+    term
+}
+
+#[test]
+fn a_variable_bound_far_out_is_written_as_the_reduct_has_it() {
+    for options in machine_options() {
+        let mut store = TermStore::new();
+        let term = chain(&mut store, 200);
+        let mut machine = Machine::new(&store, term, options).unwrap();
+        let mut taken = 0;
+        for steps in [0, 1, 4, 60, 135, 200, 260, 1_000] {
+            machine.run(&mut store, Fuel::steps(steps - taken), ReadBackLimit::DEFAULT).unwrap();
+            taken = steps;
+            let nodes = machine.shared_form_nodes(&store).unwrap();
+            let form = machine.shared_form(&mut store, NodeLimit::UNLIMITED).unwrap();
+            assert_eq!(form.nodes(), nodes);
+            let reduct = machine.reduct(&mut store).unwrap().term;
+            assert_eq!(
+                form.contract(&mut store, NodeLimit::UNLIMITED),
+                Ok(reduct),
+                "{options:?} after {steps} steps"
+            );
+        }
     }
 }
 
