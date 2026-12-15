@@ -259,6 +259,8 @@ pub struct Layer {
     /// When a page's screen unfolds from the ribbon its display's
     /// diagram is, if it does.
     pub unfold: Option<Unfold>,
+    /// How a page shows the text written last, if it marks it.
+    pub newest: Option<Newest>,
     /// The component it introduces, if it is a card.
     pub card: Option<Card>,
     /// Where the storyboard declares it.
@@ -279,6 +281,16 @@ pub struct Unfold {
     pub over: Seconds,
     /// How it speeds up and slows down.
     pub easing: Easing,
+}
+
+/// How a page shows each piece of text as it is written: lit in a colour
+/// of its own, which fades to the layer's.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Newest {
+    /// The colour it is lit in.
+    pub colour: Rgb,
+    /// How long it takes to fade, on the tempo's easing.
+    pub fades: Seconds,
 }
 
 /// A move of a layer from where it is to another place.

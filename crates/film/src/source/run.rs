@@ -685,6 +685,70 @@ impl Screen {
     }
 }
 
+/// A page of a run: the empty page is 0, and each append shown makes the
+/// next.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub struct PageNumber(pub u32);
+
+impl PageNumber {
+    /// Its place among the pages.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// Which pixels of a display are lit, row after row, as its screen shows
+/// them in cells of `side` pixels a side.
+fn lit_pixels(screen: &Screen, side: u32, shape: Shape) -> Vec<bool> {
+    let mut lit = vec![false; usize::try_from(shape.pixels()).unwrap_or(usize::MAX)];
+    for &(row, start, end) in &screen.runs {
+        let y = row / side;
+        if y >= shape.rows || end <= start {
+            continue;
+        }
+        for x in start / side..=((end - 1) / side).min(shape.columns - 1) {
+            lit[(y * shape.columns + x) as usize] = true;
+        }
+    }
+    lit
+}
+
+/// For each pixel of a display of `shape`, row after row, the page that
+/// lit it, on page `page`, which lights `lit`, after a page that lit
+/// `previous` on the pages it gives: a pixel lit before keeps its page, if
+/// it has moved up the rows of text that the display has scrolled by, of
+/// `pitch` pixel rows each, and a pixel lit for the first time is this
+/// page's. The scroll is the least by which every pixel lit before and
+/// still on the display is lit again; text is only added.
+fn writers_after(
+    previous: (&[bool], &[PageNumber]),
+    lit: &[bool],
+    (shape, pitch): (Shape, u32),
+    page: PageNumber,
+) -> Vec<PageNumber> {
+    let (before, written) = previous;
+    let columns = shape.columns as usize;
+    let rows = shape.rows as usize;
+    let pitch = (pitch as usize).max(1);
+    let kept = |shift: usize| {
+        (shift..rows).all(|y| {
+            (0..columns).all(|x| !before[y * columns + x] || lit[(y - shift) * columns + x])
+        })
+    };
+    let shift = (0..=rows / pitch).map(|scrolled| scrolled * pitch).find(|&shift| kept(shift));
+    let shift = shift.unwrap_or(0);
+    (0..rows * columns)
+        .map(|at| {
+            if !lit[at] {
+                return PageNumber::default();
+            }
+            let from = at + shift * columns;
+            if from < rows * columns && before[from] { written[from] } else { page }
+        })
+        .collect()
+}
+
 /// The page a run shows at its beta-steps: the empty page before the
 /// first, then the result of every append once it is reduced.
 pub struct RunPage {
@@ -693,6 +757,9 @@ pub struct RunPage {
     store: TermStore,
     /// The empty page's term and screen, then every page's, once made.
     pages: Vec<Option<(TermId, Screen)>>,
+    /// For each page, once known, the page that lit each pixel of its
+    /// display, as [`RunPage::writers`] gives them.
+    writers: Vec<Option<Vec<PageNumber>>>,
     current: usize,
     /// The side of a pixel's cell on a screen.
     side: u32,
@@ -725,8 +792,9 @@ impl RunPage {
         let unlit = cell_digests(&screen, side);
         let mut pages = vec![Some((empty, Screen::of(&screen, side, &unlit)))];
         pages.resize(run.pages.len() + 1, None);
+        let writers = vec![None; pages.len()];
         let unpacker = Unpacker::new(MachineOptions::DEFAULT);
-        Ok(Self { run, unpacker, store, pages, current: 0, side, unlit })
+        Ok(Self { run, unpacker, store, pages, writers, current: 0, side, unlit })
     }
 
     /// The store the pages' terms are in.
@@ -741,16 +809,69 @@ impl RunPage {
     ///
     /// Fails if the page cannot be made from the journal or drawn.
     pub fn reach(&mut self, beta_steps: u64) -> Result<(), SourceError> {
-        let run = &*self.run;
-        self.current = run.pages.partition_point(|&(from, _)| from <= beta_steps);
-        if self.pages[self.current].is_some() {
+        self.current = self.page_at(beta_steps).index();
+        self.make(self.current)
+    }
+
+    /// Makes page `page`, if it is not made.
+    fn make(&mut self, page: usize) -> Result<(), SourceError> {
+        if self.pages[page].is_some() {
             return Ok(());
         }
+        let run = &*self.run;
+        // A page is shown from the beta-steps at which its append ends.
+        let beta_steps = page.checked_sub(1).map_or(0, |append| run.pages[append].0);
         let term = run.page(beta_steps, &mut self.unpacker, &mut self.store)?;
         let screen = page_screen(&self.store, term, &run.layout)
             .map_err(|error| failed(RunStage::Page)(&error))?;
-        self.pages[self.current] = Some((term, Screen::of(&screen, self.side, &self.unlit)));
+        self.pages[page] = Some((term, Screen::of(&screen, self.side, &self.unlit)));
         Ok(())
+    }
+
+    /// The page shown after `beta_steps` beta-steps of the run.
+    #[must_use]
+    pub fn page_at(&self, beta_steps: u64) -> PageNumber {
+        let shown = self.run.pages.partition_point(|&(from, _)| from <= beta_steps);
+        PageNumber(u32::try_from(shown).expect("a run's pages are counted in 32 bits"))
+    }
+
+    /// For each pixel of the display of the page shown last, row after
+    /// row, the page whose append lit it: text keeps the page that wrote
+    /// it as the display scrolls, and an unlit pixel gives the empty page.
+    ///
+    /// # Errors
+    ///
+    /// Fails if a page before it cannot be made from the journal or drawn.
+    pub fn writers(&mut self) -> Result<&[PageNumber], SourceError> {
+        let layout = Rc::clone(&self.run.layout);
+        let shape = layout.shape();
+        let pitch = shape.rows / layout.cells().rows.max(1);
+        let lit = |pages: &[Option<(TermId, Screen)>], page: usize, side| {
+            let (_, screen) = pages[page].as_ref().expect("made");
+            lit_pixels(screen, side, shape)
+        };
+        let known = (0..=self.current).rev().find(|&page| self.writers[page].is_some());
+        let first = match known {
+            Some(page) => page + 1,
+            None => {
+                // The empty page lights nothing a page writes.
+                self.make(0)?;
+                let empty = lit(&self.pages, 0, self.side);
+                self.writers[0] = Some(vec![PageNumber::default(); empty.len()]);
+                1
+            }
+        };
+        for page in first..=self.current {
+            self.make(page - 1)?;
+            self.make(page)?;
+            let before = lit(&self.pages, page - 1, self.side);
+            let now = lit(&self.pages, page, self.side);
+            let written = self.writers[page - 1].as_deref().expect("known");
+            let number = PageNumber(u32::try_from(page).expect("counted in 32 bits"));
+            let writers = writers_after((&before, written), &now, (shape, pitch), number);
+            self.writers[page] = Some(writers);
+        }
+        Ok(self.writers[self.current].as_deref().expect("known"))
     }
 
     /// The run.
@@ -877,6 +998,39 @@ mod tests {
             }
         }
         bitmap
+    }
+
+    #[test]
+    fn a_pixel_keeps_the_page_that_lit_it_as_the_text_scrolls() {
+        // Four columns, two rows of text of two pixel rows each.
+        let shape = Shape { columns: 4, rows: 4 };
+        let pages = |numbers: [u32; 16]| numbers.map(PageNumber).to_vec();
+        let lit = |rows: [&str; 4]| -> Vec<bool> {
+            rows.iter().flat_map(|row| row.chars().map(|pixel| pixel == '#')).collect()
+        };
+        let empty = lit(["....", "....", "....", "...."]);
+        let first = lit(["##..", "#...", "....", "...."]);
+        let none = pages([0; 16]);
+        let written = writers_after((&empty, &none), &first, (shape, 2), PageNumber(1));
+        assert_eq!(written, pages([1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        // The second page writes on the second row of text.
+        let second = lit(["##..", "#...", ".#..", "##.."]);
+        let written = writers_after((&first, &written), &second, (shape, 2), PageNumber(2));
+        assert_eq!(written, pages([1, 1, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 2, 2, 0, 0]));
+        // The third scrolls up a row of text and writes on the last.
+        let third = lit([".#..", "##..", "..##", "...."]);
+        let written = writers_after((&second, &written), &third, (shape, 2), PageNumber(3));
+        assert_eq!(written, pages([0, 2, 0, 0, 2, 2, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn a_display_pixel_is_lit_where_its_cell_on_the_screen_has_a_run() {
+        let screen = Screen {
+            dimensions: Dimensions::new(Width::new(6), Height::new(4)),
+            runs: vec![(0, 1, 2), (3, 2, 6)],
+        };
+        let shape = Shape { columns: 3, rows: 2 };
+        assert_eq!(lit_pixels(&screen, 2, shape), [true, false, false, false, true, true]);
     }
 
     #[test]

@@ -10,9 +10,9 @@ use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
     Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
     CopyTint, Corner, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule, MarkSpec,
-    Motion, Move, Outcome, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec,
-    RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec,
-    Storyboard, Tempo, Tone, Unfold,
+    Motion, Move, Newest, Outcome, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion,
+    RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle,
+    StepsSpec, Storyboard, Tempo, Tone, Unfold,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -260,6 +260,7 @@ struct LayerParts {
     fly: Option<(Flight, Span)>,
     moves: Vec<Move>,
     unfold: Option<(Unfold, Span)>,
+    newest: Option<(Newest, Span)>,
     /// Where a card's result is said to unfold into a screen, if it is.
     screen: Option<Span>,
     /// Where a camera first looks at a display, if one does.
@@ -331,6 +332,7 @@ fn read_layer(
         fly: None,
         moves: Vec::new(),
         unfold: None,
+        newest: None,
         screen: None,
         display_camera: None,
         card: Card::default(),
@@ -864,6 +866,17 @@ fn read_layer(
                 let easing = arguments.optional_name::<Easing>().unwrap_or(Easing::EaseInOut);
                 parts.unfold = Some((Unfold { at, over, easing }, directive.span));
             }
+            "new" => {
+                if parts.newest.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("new"), directive.span));
+                }
+                let colour = read_named_colour(&mut arguments, &storyboard.palette)?;
+                if !arguments.keyword("fade") {
+                    return Err(error(StoryboardErrorKind::Missing("fade"), end));
+                }
+                let fades = seconds(arguments.word("a time")?)?;
+                parts.newest = Some((Newest { colour, fades }, directive.span));
+            }
             "fly" => {
                 if parts.fly.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("fly"), directive.span));
@@ -984,6 +997,14 @@ fn read_layer(
             span,
         ));
     }
+    if let (Some((_, span)), false) =
+        (parts.newest, matches!(source, SourceSpec::Run { view: RunView::Page, .. }))
+    {
+        return Err(error(
+            StoryboardErrorKind::Unexpected("new: a page shows the text it writes new".into()),
+            span,
+        ));
+    }
     if let Some(span) = parts.screen {
         let screen = match &source {
             SourceSpec::Exhibit { name, .. } => crate::source::exhibit::exhibit(name)
@@ -1069,6 +1090,7 @@ fn read_layer(
         fly: parts.fly.map(|(flight, _)| flight),
         moves: parts.moves,
         unfold: parts.unfold.map(|(unfold, _)| unfold),
+        newest: parts.newest.map(|(newest, _)| newest),
         card,
         span: entry.head().span(),
     })

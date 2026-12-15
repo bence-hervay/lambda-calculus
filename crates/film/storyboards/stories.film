@@ -290,7 +290,8 @@ shot whole 32s
 -- token is seen close. Then the camera goes to the display of the page in
 -- the run's term, stretched to show it, and the page's screen unfolds
 -- from that display, row by row, as the first token is written into it,
--- and moves to its inset, where the rest of the text goes onto it.
+-- and moves to its inset, where the rest of the text goes onto it. Each
+-- token is written in the green of the cards' results and fades to white.
 layer whole/map
     source  run stories
     beat    0s    at 0
@@ -384,6 +385,7 @@ layer whole/page
     beat    31s   at all ease-in-out
     tint    #f0f0f0
     border  #ffffff
+    new     hue result fade 1.5s
     camera  at 0s fit whole squeeze margin 4%
     camera  at 27s fit whole keep margin 4% over 0.8s
     appear  at 20.6s fade 0.5s

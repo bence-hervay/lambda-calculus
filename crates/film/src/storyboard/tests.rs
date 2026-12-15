@@ -581,6 +581,22 @@ fn a_page_unfolds_from_the_display_a_camera_on_the_run_s_term_finds() {
         with(term_of_text, "camera at 0s fit display").0,
         StoryboardErrorKind::Unexpected(_)
     ));
+    // A page shows what it writes new in a colour that fades; nothing
+    // else writes text.
+    let board = read(&format!("{FILM}{run}{shot}{page}    new hue 120 fade 1.5s\n")).unwrap();
+    let green = Rgb::of_hue(crate::colour::Hue::new(120.0).unwrap());
+    assert_eq!(
+        board.layers[0].newest,
+        Some(Newest { colour: green, fades: Seconds::new(1.5).unwrap() })
+    );
+    assert_eq!(with(page, "new hue 120").0, StoryboardErrorKind::Missing("fade"));
+    assert_eq!(
+        with(page, "new hue 120 fade 1s\n    new hue 120 fade 1s").0,
+        StoryboardErrorKind::Repeated("new")
+    );
+    let (kind, at) = with(term, "new hue 120 fade 1s");
+    assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)));
+    assert_eq!(at, Location::new(8, 5));
 }
 
 #[test]

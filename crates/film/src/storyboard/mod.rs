@@ -62,6 +62,7 @@
 //! | `caption` | `FROM..TO "TEXT" [top\|bottom\|on REGION]`, across the layer or on the widest piece of a region of a run's term in view |
 //! | `move`    | `at TIME [over TIME] to PLACE`, as `place` takes it: the layer moves and grows or shrinks to another place, over the tempo's long time unless given |
 //! | `unfold`  | `at TIME over TIME [EASING]`: a page is shown first as its display's diagram, a ribbon in which the rows of its screen lie one after another, and its rows then slide into their places while the rest of the diagram fades |
+//! | `new`     | `HUE\|#rrggbb fade TIME`, `hue` before a hue: the pixels a page lights for each piece of text it writes are lit in the colour, which fades to the layer's over the time on the tempo's easing |
 //! | `title`   | `"TEXT" at TIME`: a card's title, written large at its top, fading in |
 //! | `example` | `at TIME spread TIME rise TIME each TIME gather TIME white TIME`: the beats of a card's example, one after another: written large in the middle, fading in; its words moved down to the bottom and apart; the term of each part rising from its words, the first at `rise` and each after it `each` later; the words gathered into the caption as the terms are put together into one; and the words and the term turned white |
 //! | `say`     | `"WORDS" argument N\|rest hue HUE\|#rrggbb`, repeated, in the order they are written: a part of the example and the part of the term it stands for, an argument of the component, counted from 1, or the rest, written and drawn in that colour until the example turns white |
@@ -84,8 +85,8 @@ pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
     Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
     CopyTint, Corner, Engine, Fade, Film, Fit, Flight, FrameSize, Layer, LayerIndex, MarkRule,
-    MarkSpec, Motion, Move, Outcome, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion,
-    RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle,
-    StepsSpec, Storyboard, Tempo, Tone, Unfold,
+    MarkSpec, Motion, Move, Newest, Outcome, PageCells, Palette, Place, RunDrawing, RunIndex,
+    RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor,
+    StepStyle, StepsSpec, Storyboard, Tempo, Tone, Unfold,
 };
 pub use self::read::read;

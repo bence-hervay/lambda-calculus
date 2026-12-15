@@ -21,12 +21,12 @@ use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, outline,
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
-use crate::source::{Reduction, Ribbon};
+use crate::source::{PageNumber, Reduction, Ribbon};
 use crate::storyboard::{
-    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Outcome, Place,
-    RunRegion, ShotIndex, StepStyle, Storyboard,
+    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Newest, Outcome,
+    Place, RunRegion, ShotIndex, StepStyle, Storyboard,
 };
-use crate::time::{Seconds, progress};
+use crate::time::{Easing, FrameRate, Seconds, progress};
 
 /// The places at most at which a region of a run's term is found.
 const REGION_OCCURRENCES: u32 = 4;
@@ -868,9 +868,23 @@ impl LayerState {
                 })?;
             }
             Some(Drawing::Screen) => {
-                let Reduction::Page(page) = &slot.reduction else {
+                let Reduction::Page(page) = &mut slot.reduction else {
                     unreachable!("a screen is a page's")
                 };
+                // Each piece of text the page writes is lit in the colour of
+                // the new, which fades to the layer's: the page that wrote
+                // each pixel, and the colour of each page.
+                let lighting = match (layer.newest, self.schedule.as_ref()) {
+                    (Some(newest), Some(schedule)) => {
+                        let base = slot.base;
+                        let shown = |frame| page.page_at(base + schedule.at(frame).counted());
+                        let tempo = (film.rate, film.tempo.easing);
+                        let colours = page_colours(shown, frame, (newest, plain), tempo);
+                        Some((page.writers().map_err(failed)?.to_vec(), colours))
+                    }
+                    (None, _) | (_, None) => None,
+                };
+                let page = &*page;
                 // How far the screen has unfolded from its display's
                 // diagram: all the way unless it unfolds.
                 let unfolded = layer
@@ -905,6 +919,9 @@ impl LayerState {
                 let (layer_width, layer_height) = (f64::from(width), f64::from(height));
                 let first = ribbon.row_offset(0);
                 for &(row, start, end) in &page.current().1.runs {
+                    // The row of pixels of the display, and the run's columns
+                    // of the screen.
+                    let (pixel_row, run) = (row / ribbon.side(), (start, end));
                     // A row of the screen comes from as far along the ribbon
                     // as its cells lie after the first row's, and as far
                     // up as it is below the first row.
@@ -922,7 +939,29 @@ impl LayerState {
                     if bottom <= 0.0 || top >= layer_height || right <= 0.0 || left >= layer_width {
                         continue;
                     }
-                    accumulator.add_rectangle((left, top), (right, bottom), plain, 1.0);
+                    let Some((writers, colours)) = &lighting else {
+                        accumulator.add_rectangle((left, top), (right, bottom), plain, 1.0);
+                        continue;
+                    };
+                    // The run cut where its pixels' pages differ in colour.
+                    let side = ribbon.side();
+                    let columns = ribbon.shape.columns;
+                    let colour_at = |column: u32| {
+                        let writer = writers[(pixel_row * columns + column / side) as usize];
+                        colours.get(writer.index()).copied().unwrap_or(plain)
+                    };
+                    let at = |column: u32| left + f64::from(column - run.0) * across;
+                    let mut from = run.0;
+                    while from < run.1 {
+                        let colour = colour_at(from);
+                        let mut to = (from / side + 1) * side;
+                        while to < run.1 && colour_at(to) == colour {
+                            to += side;
+                        }
+                        let to = to.min(run.1);
+                        accumulator.add_rectangle((at(from), top), (at(to), bottom), colour, 1.0);
+                        from = to;
+                    }
                 }
             }
             Some(Drawing::Pictures { current, next }) => {
@@ -1175,6 +1214,41 @@ fn widest_band(regions: &[PictureBox], held: Option<f64>) -> Option<PictureBox> 
     chosen.map(|&(band, _)| band)
 }
 
+/// The colour of every page up to the one shown at frame `frame`, `shown`
+/// giving the page shown at each frame of the layer: a page first shown
+/// less than `newest.fades` before is in `newest.colour` fading to `plain`
+/// on `easing`, and every other in `plain`. A page shown when the layer
+/// appeared, at its frame 0, is not new.
+fn page_colours(
+    shown: impl Fn(u32) -> PageNumber,
+    frame: u32,
+    (newest, plain): (Newest, Rgb),
+    (rate, easing): (FrameRate, Easing),
+) -> Vec<Rgb> {
+    let now = shown(frame).index();
+    let mut colours = vec![plain; now + 1];
+    // Walking back a frame at a time, the pages shown now that were not
+    // shown a frame before were first shown as many frames ago as walked.
+    let mut coloured = now + 1;
+    for back in 0..rate.frames_in(newest.fades) {
+        let Some(before) = frame.checked_sub(back + 1) else { break };
+        let earlier = shown(before).index();
+        if earlier + 1 < coloured {
+            let age =
+                Seconds::new(f64::from(back) / f64::from(rate.get())).unwrap_or(Seconds::ZERO);
+            let faded = progress(age, Seconds::ZERO, newest.fades, easing) as f32;
+            for colour in &mut colours[earlier + 1..coloured] {
+                *colour = newest.colour.blended(plain, faded);
+            }
+            coloured = earlier + 1;
+        }
+        if coloured <= 1 {
+            break;
+        }
+    }
+    colours
+}
+
 /// Which pixels are lit, row after row, of the display `term` is, drawn as
 /// `ribbon` says with pixels lit or not; `None` if it is not one.
 fn lit_pixels(store: &TermStore, term: TermId, ribbon: Ribbon) -> Option<Vec<bool>> {
@@ -1189,6 +1263,36 @@ fn lit_pixels(store: &TermStore, term: TermId, ribbon: Ribbon) -> Option<Vec<boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_lit_new_as_it_is_written_and_fades_over_its_time() {
+        let rate = FrameRate::SIXTY;
+        let green = Rgb::of_hue(crate::colour::Hue::new(120.0).unwrap());
+        let newest = Newest { colour: green, fades: Seconds::new(1.0).unwrap() };
+        // Page 1 is shown from the start, page 2 from frame 30, pages 3 and
+        // 4 from frame 60 together, and nothing after.
+        let shown = |frame: u32| {
+            PageNumber(match frame {
+                0..30 => 1,
+                30..60 => 2,
+                _ => 4,
+            })
+        };
+        let colours =
+            |frame| page_colours(shown, frame, (newest, Rgb::WHITE), (rate, Easing::Linear));
+        // A page shown when the layer appears is not new.
+        assert_eq!(colours(0), [Rgb::WHITE, Rgb::WHITE]);
+        assert_eq!(colours(10), [Rgb::WHITE, Rgb::WHITE]);
+        // A page is new as it is first shown, and fades as it gets older.
+        assert_eq!(colours(30)[2], green.blended(Rgb::WHITE, 0.0));
+        assert_eq!(colours(45)[2], green.blended(Rgb::WHITE, 0.25));
+        // Pages shown at once fade at once, beside an older one fading.
+        let both = colours(75);
+        assert_eq!((both[3], both[4]), (green.blended(Rgb::WHITE, 0.25), both[3]));
+        assert_eq!(both[2], green.blended(Rgb::WHITE, 0.75));
+        // And once their time is over, they are the layer's.
+        assert_eq!(colours(130), [Rgb::WHITE; 5]);
+    }
 
     #[test]
     fn a_layer_moves_from_its_place_to_the_next_and_stays() {
