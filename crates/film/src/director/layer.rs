@@ -3,7 +3,9 @@
 use lambda_diagram::{Layouter, LocateOptions};
 use lambda_term::TermId;
 
-use super::card::{Layout, Writing, draw_said, said_boxes, said_colours, said_parts, write_texts};
+use super::card::{
+    Layout, Writing, draw_parts, part_colour, risen_boxes, said_boxes, said_parts, write_texts,
+};
 use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
 use super::{FilmError, PICTURE_LIMIT, presence};
@@ -18,7 +20,7 @@ use crate::schedule::{Key, Moment, Schedule};
 use crate::source::Reduction;
 use crate::storyboard::{
     CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Place, RunRegion,
-    ShotIndex, StandsFor, StepStyle, Storyboard,
+    ShotIndex, StepStyle, Storyboard,
 };
 use crate::time::{Seconds, progress};
 
@@ -432,16 +434,9 @@ impl LayerState {
             if let Ok(tree) = slot.motions.tree(stepped, slot.base, layouter) {
                 let parts = said_parts(tree, slot.arguments, &card.said);
                 self.said_boxes = said_boxes(tree, &parts, card.said.len());
-                let plain = layer.tint.unwrap_or(film.plain);
-                self.step_colours.carried = Some(said_colours(&parts, &card.said, plain));
-                // The arguments are a few lines of a far larger term: their
-                // lines stay in sight however far out the camera is.
-                self.step_colours.emphasised = card
-                    .said
-                    .iter()
-                    .filter(|said| matches!(said.stands_for, StandsFor::Argument(_)))
-                    .map(|said| said.colour)
-                    .collect();
+                // Reduced, it is white, and each step lights up and goes
+                // back to white.
+                self.step_colours.carried = Some(vec![Rgb::WHITE; parts.len()]);
                 self.said = Some(parts);
             }
         }
@@ -452,6 +447,8 @@ impl LayerState {
             StepStyle::Move(_) | StepStyle::Fade => None,
         };
         let mut moved = None;
+        // The box of a card's term once its reduction has finished.
+        let mut finished = None;
         if let (Some(motion), Reduction::Stepped(stepped)) = (motion, &slot.reduction) {
             let shown = slot.motions.tween(
                 stepped,
@@ -463,12 +460,44 @@ impl LayerState {
                 Ok(tween) => {
                     let timing = Timing::new(motion, moment.step_length);
                     let within = if watchable { f64::from(moment.within) } else { 0.0 };
-                    let wanted = mark
+                    let mut wanted = mark
                         .and_then(|mark| tween.bounds_of(parts_of(&self.marks[mark].0)))
                         .unwrap_or_else(|| tween.bounds_at(within, &timing));
                     self.inks.clear();
-                    if draw {
+                    // A card's camera looks at every line drawn, a part that
+                    // fades out as much as the rest, on every frame, drawn
+                    // or not, so that it follows the same way however the
+                    // film is cut into parts.
+                    if draw || layer.card.is_some() {
                         tween.inks(within, &timing, &mut self.inks);
+                    }
+                    if let (Some(_), None) = (&layer.card, mark) {
+                        let drawn = self.inks.iter().map(|ink| ink.segment().rectangle());
+                        wanted = drawn.reduce(PictureBox::union).unwrap_or(wanted);
+                    }
+                    // A card's first state is drawn in the colours of the
+                    // words of its parts until it turns white, and its last
+                    // turns to the colour of its result.
+                    if let Some(card) = &layer.card {
+                        let tempo = film.tempo;
+                        if let (Some(parts), Some(beats), false) =
+                            (&self.said, card.example, watchable)
+                            && state == slot.base
+                            && local.get() < beats.whitens.get() + tempo.long.get()
+                        {
+                            for (ink, part) in self.inks.iter_mut().zip(parts) {
+                                ink.colour = part_colour(card, *part, local, tempo);
+                            }
+                        }
+                        let last = self.steps.is_some_and(|steps| state >= slot.base + steps);
+                        if let (Some(result), true) = (&card.result, last) {
+                            let turned =
+                                progress(local, result.turns, tempo.long, tempo.easing) as f32;
+                            for ink in &mut self.inks {
+                                ink.colour = ink.colour.blended(result.colour, turned);
+                            }
+                            finished = Some(wanted);
+                        }
                     }
                     let landed = watchable && within >= timing.landing();
                     moved = Some((wanted, landed));
@@ -737,23 +766,30 @@ impl LayerState {
             }
         }
         let plain = layer.tint.unwrap_or(film.plain);
-        // A card's term comes out of the words of its example; one whose
-        // parts are not known fades in as the words go.
+        // A card's term rises from the words of its example, part by part,
+        // and is put together as they gather; one whose parts are not known
+        // fades in as they gather.
         let mut shown = 1.0;
+        let size = (f64::from(width), f64::from(height));
+        let risen = match (&layer.card, &self.said) {
+            (Some(card), Some(_)) => risen_boxes(card, size, &self.said_boxes, mapping),
+            _ => Vec::new(),
+        };
         let drawing = match (&layer.card, &self.said) {
             (Some(card), said) if card.example.is_some() => {
-                let (_, turns) = card.example.expect("matched");
-                let amount = progress(local, turns, film.tempo.long, film.tempo.easing);
+                let beats = card.example.expect("matched");
+                let gathered = progress(local, beats.gathers, film.tempo.long, film.tempo.easing);
                 match said {
-                    _ if local.get() < turns.get() => None,
-                    Some(parts) if amount < 1.0 => {
-                        let size = (f64::from(width), f64::from(height));
+                    _ if local < beats.rises => None,
+                    Some(parts) if gathered < 1.0 => {
                         let said = (self.inks.as_slice(), parts.as_slice(), &*self.said_boxes);
-                        draw_said(card, said, (mapping, size), amount, accumulator);
+                        let timing = (beats, film.tempo);
+                        draw_parts(timing, said, (mapping, &risen), local, accumulator);
                         None
                     }
-                    _ => {
-                        shown = amount as f32;
+                    Some(_) => Some(drawing),
+                    None => {
+                        shown = gathered as f32;
                         Some(drawing)
                     }
                 }
@@ -971,12 +1007,26 @@ impl LayerState {
             );
         }
         if let Some(card) = &layer.card {
+            let finished = finished.map(|whole: PictureBox| {
+                let (left, top) = (
+                    (whole.left - mapping.left) * mapping.across,
+                    (whole.top - mapping.top) * mapping.down,
+                );
+                let on_layer = PictureBox {
+                    left,
+                    top,
+                    right: left + (whole.right - whole.left) * mapping.across,
+                    bottom: top + (whole.bottom - whole.top) * mapping.down,
+                };
+                (self.inks.as_slice(), mapping, on_layer)
+            });
             let writing = Writing {
                 canvas,
                 scratch: accumulator,
                 text,
                 tempo: film.tempo,
-                background: film.background,
+                risen: &risen,
+                finished,
                 rectangle: ScreenRect {
                     width: f64::from(width),
                     height: f64::from(height),

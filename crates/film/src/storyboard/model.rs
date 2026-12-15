@@ -293,19 +293,56 @@ pub struct Move {
 }
 
 /// A layer that introduces a component: its title, an example of it in
-/// words whose parts turn into the parts of its term, the reduction, and
-/// the result in words, written after the example.
+/// words from which the parts of its term rise and are put together, the
+/// reduction, and the result in words, written after the example.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Card {
     /// The title, and when it appears, from the start of the shot.
     pub title: Option<(String, Seconds)>,
-    /// When the example appears, and when its parts turn into the term's
-    /// while it moves down to become the caption.
-    pub example: Option<(Seconds, Seconds)>,
+    /// When each beat of the example comes.
+    pub example: Option<Beats>,
     /// The parts of the example, in the order they are written.
     pub said: Vec<Said>,
-    /// The result: its text, its colour and when it appears.
-    pub result: Option<(String, Rgb, Seconds)>,
+    /// The result.
+    pub result: Option<Outcome>,
+    /// A line written small under the caption, and when it fades in.
+    pub note: Option<(String, Seconds)>,
+}
+
+/// When each beat of a card's example starts, from the start of the shot:
+/// each a fade or a move of the film's tempo, one after another.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Beats {
+    /// The example is written large in the middle, fading in.
+    pub appears: Seconds,
+    /// Its parts move down to the bottom of the card and apart.
+    pub spreads: Seconds,
+    /// The term of the first part rises from its words, and the term of
+    /// each part after it `each` later: a ghost of the words flies to the
+    /// term's place, growing to its size and fading out, as the term
+    /// fades in there.
+    pub rises: Seconds,
+    /// The time from one part's rising to the next one's.
+    pub each: Seconds,
+    /// The words gather into the caption, and the terms of the parts move
+    /// together into the term.
+    pub gathers: Seconds,
+    /// The words and the term turn white.
+    pub whitens: Seconds,
+}
+
+/// The result of a card's reduction in words.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Outcome {
+    /// The words.
+    pub text: String,
+    /// Their colour, which the term turns to.
+    pub colour: Rgb,
+    /// When the term turns to it.
+    pub turns: Seconds,
+    /// When a ghost of the term flies to the end of the caption, shrinking
+    /// to the words and fading out, as they fade in there after an `=`.
+    pub lands: Seconds,
 }
 
 /// A part of a card's example: a few words that stand for a part of the

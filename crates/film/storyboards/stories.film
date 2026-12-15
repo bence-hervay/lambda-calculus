@@ -1,14 +1,17 @@
 -- stories260K writes after "Once upon a time,". First its parts, each on a
--- card of its own: a title, an example in words whose parts turn into the
--- parts of its term, the reduction, and the result. Each card then sits
--- small in the grid below and runs again while the next is introduced.
--- The cards then fly onto the regions of the term of the whole run where
--- their kind of work is done, and the run goes: its first forward pass
--- slowly, every application bound one after another and reduced by the
--- machine, each pass after it quicker, a close view of the sampling of the
--- first token, the token written into the page's display in the term, the
--- page's screen unfolded from that display, and the rest of the text
--- quickly onto the page.
+-- card of its own: a title; an example in words, which moves down and
+-- apart, and from each part of which the part's term rises; the words
+-- gathered into the caption as the terms are put together into one term;
+-- all of it turned white; the reduction; the result turned green, and
+-- written after the caption. Each card then sits small in the grid below
+-- and runs again while the next is introduced. The cards then fly onto
+-- the regions of the term of the whole run where their kind of work is
+-- done, and the run goes: its first forward pass slowly, every
+-- application bound one after another and reduced by the machine, each
+-- pass after it quicker, a close view of the sampling of the first token,
+-- the token written into the page's display in the term, the page's
+-- screen unfolded from that display, and the rest of the text quickly
+-- onto the page.
 film 1920x1080 60fps
     background #000000
     plain      #8a8aa0
@@ -19,11 +22,13 @@ film 1920x1080 60fps
 -- The substitution's colours, the same in every step of every card: the
 -- argument in blue, and the variable in red, its binder and each
 -- occurrence down to the occurrence's own foot. Every step lights up from
--- the colours its parts carry before it moves, the copies land half blue
--- and half red, in purple, and it goes back to those colours before the
--- next step lights up.
+-- white before it moves, the copies land half blue and half red, in
+-- purple, and it goes back to white before the next step lights up. The
+-- words of the cards and their terms: every value in one blue, every
+-- operation in red, and every result in green.
 palette
     variable 0  argument 220
+    value 215  operation 0  result 120
 
 run stories
     model      ~/untrusted-models/stories260K/stories260K.bin
@@ -34,7 +39,7 @@ run stories
     page       41x2
     draw       0.8 seed 7
 
-shot cards 91.6s
+shot cards 139.5s
 
 -- The term of the whole run comes up beneath the cards as they gather.
 layer cards/whole
@@ -54,227 +59,203 @@ layer cards/whole
     tone    gamma 0.5
     camera  at 0s fit regions embedding,attention,mlp,classifier squeeze 20000x margin 3%
     follow  0.3s
-    appear  at 86.9s fade 1.2s
+    appear  at 134.8s fade 1.2s
 
 layer cards/not
     source  exhibit not-true
     engine  stepper
-    beat    3.10s at 0
-    beat    4.50s at all ease-in-out
-    beat    8.70s at all
-    beat    8.80s at 0 linear
-    beat    86.30s at all linear
+    beat    8.80s at 0
+    beat    10.20s at all ease-in-out
+    beat    14.90s at all
+    beat    15.00s at 0 linear
+    beat    134.20s at all linear
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 4.50s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 10.20s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
     title   "truth values" at 0.30s
-    example at 0.80s become 1.80s
-    say     "not" rest hue 330
-    say     "true" argument 1 hue 200
-    result  "false" hue 120 at 4.70s
-    move    at 7.20s to cell 1,3 of 5x4
+    example at 0.80s spread 1.80s rise 3.20s each 1.40s gather 6.00s white 7.40s
+    say     "not" rest hue operation
+    say     "true" argument 1 hue value
+    result  "false" hue result at 10.50s land 11.90s
+    move    at 13.60s to cell 1,3 of 5x4
     appear  at 0.30s fade 0.5s
-    fly     at 88.40s over 1.6s to cards/whole loop ease-in-out
+    fly     at 136.30s over 1.6s to cards/whole loop ease-in-out
 
 layer cards/church-multiply
     source  exhibit church-multiply
     engine  stepper
-    beat    11.50s at 0
-    beat    13.10s at all ease-in-out
-    beat    17.30s at all
-    beat    17.40s at 0 linear
-    beat    86.30s at all linear
+    beat    24.40s at 0
+    beat    26.00s at all ease-in-out
+    beat    30.70s at all
+    beat    30.80s at 0 linear
+    beat    134.20s at all linear
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 13.10s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 26.00s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "Church numerals" at 8.70s
-    example at 9.20s become 10.20s
-    say     "2" argument 1 hue 200
-    say     "×_{unary}" rest hue 330
-    say     "3" argument 2 hue 50
-    result  "6" hue 120 at 13.30s
-    move    at 15.80s to cell 2,3 of 5x4
-    appear  at 8.70s fade 0.5s
-    fly     at 88.52s over 1.6s to cards/whole tables ease-in-out
+    title   "Church numerals" at 14.50s
+    example at 15.00s spread 16.00s rise 17.40s each 1.40s gather 21.60s white 23.00s
+    say     "2" argument 1 hue value
+    say     "×_{unary}" rest hue operation
+    say     "3" argument 2 hue value
+    result  "6" hue result at 26.30s land 27.70s
+    move    at 29.40s to cell 2,3 of 5x4
+    appear  at 14.50s fade 0.5s
+    fly     at 136.42s over 1.6s to cards/whole tables ease-in-out
 
 layer cards/binary-add
-    source  exhibit binary-add
+    source  exhibit binary-add-large
     engine  stepper
-    beat    20.10s at 0
-    beat    22.50s at all ease-in-out
-    beat    26.70s at all
-    beat    26.80s at 0 linear
-    beat    86.30s at all linear
+    beat    40.20s at 0
+    beat    43.80s at all ease-in-out
+    beat    49.40s at all
+    beat    49.50s at 0 linear
+    beat    134.20s at all linear
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 22.50s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 43.80s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "binary addition" at 17.30s
-    example at 17.80s become 18.80s
-    say     "12" argument 1 hue 200
-    say     "+_{binary}" rest hue 330
-    say     "8" argument 2 hue 50
-    result  "20" hue 120 at 22.70s
-    move    at 25.20s to cell 3,3 of 5x4
-    appear  at 17.30s fade 0.5s
-    fly     at 88.64s over 1.6s to cards/whole tokens ease-in-out
+    title   "binary addition" at 30.30s
+    example at 30.80s spread 31.80s rise 33.20s each 1.40s gather 37.40s white 38.80s
+    say     "2048" argument 1 hue value
+    say     "+_{binary}" rest hue operation
+    say     "2050" argument 2 hue value
+    result  "4098" hue result at 44.10s land 45.50s
+    note    "in unary, 4098 is 8,199 nodes; in binary, 69" at 46.90s
+    move    at 48.10s to cell 3,3 of 5x4
+    appear  at 30.30s fade 0.5s
+    fly     at 136.54s over 1.6s to cards/whole tokens ease-in-out
 
 layer cards/float-add
     source  exhibit float8-add
     engine  stepper
-    beat    29.50s at 0
-    beat    32.90s at all ease-in-out
-    beat    37.10s at all
-    beat    37.20s at 0 linear
-    beat    86.30s at all linear
+    beat    58.90s at 0
+    beat    62.30s at all ease-in-out
+    beat    67.00s at all
+    beat    67.10s at 0 linear
+    beat    134.20s at all linear
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 32.90s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 62.30s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "floating-point addition" at 26.70s
-    example at 27.20s become 28.20s
-    say     "1.5" argument 2 hue 200
-    say     "+_{float8}" rest hue 330
-    say     "2.25" argument 3 hue 50
-    result  "3.75" hue 120 at 33.10s
-    move    at 35.60s to cell 4,3 of 5x4
-    appear  at 26.70s fade 0.5s
-    fly     at 88.76s over 1.6s to cards/whole embedding ease-in-out
+    title   "floating-point addition" at 49.00s
+    example at 49.50s spread 50.50s rise 51.90s each 1.40s gather 56.10s white 57.50s
+    say     "1.5" argument 2 hue value
+    say     "+_{float8}" rest hue operation
+    say     "2.25" argument 3 hue value
+    result  "3.75" hue result at 62.60s land 64.00s
+    move    at 65.70s to cell 4,3 of 5x4
+    appear  at 49.00s fade 0.5s
+    fly     at 136.66s over 1.6s to cards/whole embedding ease-in-out
 
 layer cards/matrix
     source  exhibit matrix-times-ones
     engine  stepper
-    beat    39.90s at 0
-    beat    43.30s at all ease-in-out
-    beat    47.50s at all
-    beat    47.60s at 0 linear
-    beat    86.30s at all linear
+    beat    76.50s at 0
+    beat    79.90s at all ease-in-out
+    beat    84.60s at all
+    beat    84.70s at 0 linear
+    beat    134.20s at all linear
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 43.30s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 79.90s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "a matrix times a vector" at 37.10s
-    example at 37.60s become 38.60s
-    say     "[1 2; 3 4]" argument 1 hue 200
-    say     "·" rest hue 330
-    say     "[1; 1]" argument 2 hue 50
-    result  "[3; 7]" hue 120 at 43.50s
-    move    at 46.00s to cell 5,3 of 5x4
-    appear  at 37.10s fade 0.5s
-    fly     at 88.88s over 1.6s to cards/whole mlp ease-in-out
+    title   "a matrix times a vector" at 66.60s
+    example at 67.10s spread 68.10s rise 69.50s each 1.40s gather 73.70s white 75.10s
+    say     "[1 2; 3 4]" argument 1 hue value
+    say     "·" rest hue operation
+    say     "[1; 1]" argument 2 hue value
+    result  "[3; 7]" hue result at 80.20s land 81.60s
+    move    at 83.30s to cell 5,3 of 5x4
+    appear  at 66.60s fade 0.5s
+    fly     at 136.78s over 1.6s to cards/whole mlp ease-in-out
 
 layer cards/softmax
     source  exhibit softmax-float8
     engine  stepper
-    beat    50.30s at 0
-    beat    53.70s at all ease-in-out
-    beat    57.90s at all
-    beat    58.00s at 0 linear
-    beat    86.30s at all linear
+    beat    92.70s at 0
+    beat    96.10s at all ease-in-out
+    beat    100.80s at all
+    beat    100.90s at 0 linear
+    beat    134.20s at all linear
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 53.70s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 96.10s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "softmax" at 47.50s
-    example at 48.00s become 49.00s
-    say     "softmax_{float8}" rest hue 330
-    say     "[0, ln 3]" argument 1 hue 200
-    result  "[0.25, 0.75]" hue 120 at 53.90s
-    move    at 56.40s to cell 1,4 of 5x4
-    appear  at 47.50s fade 0.5s
-    fly     at 89.00s over 1.6s to cards/whole attention ease-in-out
+    title   "softmax" at 84.20s
+    example at 84.70s spread 85.70s rise 87.10s each 1.40s gather 89.90s white 91.30s
+    say     "softmax_{float8}" rest hue operation
+    say     "[0, ln 3]" argument 1 hue value
+    result  "[0.25, 0.75]" hue result at 96.40s land 97.80s
+    move    at 99.50s to cell 1,4 of 5x4
+    appear  at 84.20s fade 0.5s
+    fly     at 136.90s over 1.6s to cards/whole attention ease-in-out
 
 layer cards/cache
     source  exhibit cache-push
     engine  stepper
-    beat    60.70s at 0
-    beat    63.30s at all ease-in-out
-    beat    67.50s at all
-    beat    67.60s at 0 linear
-    beat    86.30s at all linear
+    beat    111.70s at 0
+    beat    114.30s at all ease-in-out
+    beat    119.00s at all
+    beat    119.10s at 0 linear
+    beat    134.20s at all linear
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 63.30s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 114.30s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "the key-value cache" at 57.90s
-    example at 58.40s become 59.40s
-    say     "{[1,2]→[3,4]}" argument 1 hue 200
-    say     "push" rest hue 330
-    say     "[5,6]→" argument 2 hue 50
-    say     "[7,8]" argument 3 hue 100
-    result  "{[1,2]→[3,4], [5,6]→[7,8]}" hue 120 at 63.50s
-    move    at 66.00s to cell 2,4 of 5x4
-    appear  at 57.90s fade 0.5s
-    fly     at 89.12s over 1.6s to cards/whole step ease-in-out
+    title   "the key-value cache" at 100.40s
+    example at 100.90s spread 101.90s rise 103.30s each 1.40s gather 108.90s white 110.30s
+    say     "{[1,2]→[3,4]}" argument 1 hue value
+    say     "push" rest hue operation
+    say     "[5,6]→" argument 2 hue value
+    say     "[7,8]" argument 3 hue value
+    result  "{[1,2]→[3,4], [5,6]→[7,8]}" hue result at 114.60s land 116.00s
+    move    at 117.70s to cell 2,4 of 5x4
+    appear  at 100.40s fade 0.5s
+    fly     at 137.02s over 1.6s to cards/whole step ease-in-out
 
 layer cards/argmax
     source  exhibit choose
     engine  stepper
-    beat    70.30s at 0
-    beat    72.90s at all ease-in-out
-    beat    77.10s at all
-    beat    77.20s at 0 linear
-    beat    86.30s at all linear
+    beat    127.10s at 0
+    beat    129.70s at all ease-in-out
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 72.90s fit whole squeeze 40x margin 12% over 0.6s
+    camera  at 129.70s fit whole squeeze 40x margin 12% over 0.6s
     follow  0.25s
-    title   "choosing the next token" at 67.50s
-    example at 68.00s become 69.00s
-    say     "argmax" rest hue 330
-    say     "[1, 0, 3, 2]" argument 1 hue 200
-    result  "2" hue 120 at 73.10s
-    move    at 75.60s to cell 3,4 of 5x4
-    appear  at 67.50s fade 0.5s
-    fly     at 89.24s over 1.6s to cards/whole sampling ease-in-out
-
-layer cards/display
-    source  exhibit display-lambda
-    engine  stepper
-    beat    79.90s at 0
-    beat    82.50s at all ease-in-out
-    style   move hold 0.4s tint mix smooth
-    mark    variable redex
-    mark    argument argument
-    place   cell 1,1 of 1x2
-    camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 82.50s fit whole squeeze 40x margin 12% over 0.6s
-    follow  0.25s
-    title   "a display" at 77.10s
-    example at 77.60s become 78.60s
-    say     "#...../...../...../...../....." argument 1 hue 200
-    say     "draw" rest hue 330
-    say     "λ" argument 2 hue 50
-    result  "#X..../.X.../..X../.X.X./X...X" hue 120 at 82.70s
-    move    at 85.20s to cell 4,4 of 5x4
-    appear  at 77.10s fade 0.5s
-    fly     at 89.36s over 1.6s to cards/whole page ease-in-out
+    title   "choosing the next token" at 118.60s
+    example at 119.10s spread 120.10s rise 121.50s each 1.40s gather 124.30s white 125.70s
+    say     "argmax" rest hue operation
+    say     "[1, 0, 3, 2]" argument 1 hue value
+    result  "2" hue result at 130.00s land 131.40s
+    move    at 133.10s to cell 3,4 of 5x4
+    appear  at 118.60s fade 0.5s
+    fly     at 137.14s over 1.6s to cards/whole sampling ease-in-out
 
 shot whole 32s
 

@@ -8,11 +8,11 @@ use lambda_syntax::entries::{Entry, entries};
 
 use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
-    Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
+    Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
     CopyTint, Corner, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule, MarkSpec,
-    Motion, Move, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec, RunView,
-    RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard,
-    Tempo, Tone, Unfold,
+    Motion, Move, Outcome, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec,
+    RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec,
+    Storyboard, Tempo, Tone, Unfold,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -695,27 +695,36 @@ fn read_layer(
                 if parts.card.example.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("example"), directive.span));
                 }
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                // Each beat at its keyword, none before the one before it.
+                let mut times = [Seconds::ZERO; 6];
+                let keywords = ["at", "spread", "rise", "each", "gather", "white"];
+                let mut latest = Seconds::ZERO;
+                for (index, keyword) in keywords.into_iter().enumerate() {
+                    if !arguments.keyword(keyword) {
+                        return Err(error(StoryboardErrorKind::Missing(keyword), end));
+                    }
+                    let word = arguments.word("a time")?;
+                    if keyword == "each" {
+                        times[index] = positive(word)?;
+                        continue;
+                    }
+                    let time = within(word, seconds(word)?)?;
+                    if time < latest {
+                        return Err(error(
+                            StoryboardErrorKind::OutOfRange {
+                                what: "a beat of an example",
+                                range: "no earlier than the beat before it",
+                                found: word.text.to_string(),
+                            },
+                            word.span,
+                        ));
+                    }
+                    latest = time;
+                    times[index] = time;
                 }
-                let word = arguments.word("a time")?;
-                let at = within(word, seconds(word)?)?;
-                if !arguments.keyword("become") {
-                    return Err(error(StoryboardErrorKind::Missing("become"), end));
-                }
-                let word = arguments.word("a time")?;
-                let turns = within(word, seconds(word)?)?;
-                if turns < at {
-                    return Err(error(
-                        StoryboardErrorKind::OutOfRange {
-                            what: "when the example becomes the term",
-                            range: "once it has appeared",
-                            found: word.text.to_string(),
-                        },
-                        word.span,
-                    ));
-                }
-                parts.card.example = Some((at, turns));
+                let [appears, spreads, rises, each, gathers, whitens] = times;
+                parts.card.example =
+                    Some(Beats { appears, spreads, rises, each, gathers, whitens });
             }
             "say" => {
                 let text = quoted(arguments.word("the words")?, "the words, quoted")?;
@@ -771,8 +780,35 @@ fn read_layer(
                     return Err(error(StoryboardErrorKind::Missing("at"), end));
                 }
                 let word = arguments.word("a time")?;
+                let turns = within(word, seconds(word)?)?;
+                if !arguments.keyword("land") {
+                    return Err(error(StoryboardErrorKind::Missing("land"), end));
+                }
+                let word = arguments.word("a time")?;
+                let lands = within(word, seconds(word)?)?;
+                if lands < turns {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "when the result lands",
+                            range: "once the term has turned to its colour",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
+                parts.card.result = Some(Outcome { text: text.to_owned(), colour, turns, lands });
+            }
+            "note" => {
+                if parts.card.note.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("note"), directive.span));
+                }
+                let text = quoted(arguments.word("the note")?, "the note, quoted")?;
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                }
+                let word = arguments.word("a time")?;
                 let at = within(word, seconds(word)?)?;
-                parts.card.result = Some((text.to_owned(), colour, at));
+                parts.card.note = Some((text.to_owned(), at));
             }
             "appear" => {
                 if !arguments.keyword("at") {
@@ -955,6 +991,12 @@ fn read_layer(
             StoryboardErrorKind::Unexpected(
                 "example: the words of an example stand for parts of a term or an exhibit".into(),
             ),
+            entry.head().span(),
+        ));
+    }
+    if card.note.is_some() && card.example.is_none() {
+        return Err(error(
+            StoryboardErrorKind::Unexpected("note: a note is written under an example".into()),
             entry.head().span(),
         ));
     }

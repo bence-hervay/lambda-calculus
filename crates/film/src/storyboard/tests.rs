@@ -757,10 +757,11 @@ fn a_layer_flies_onto_a_region_an_earlier_layer_of_its_shot_colours() {
 fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     let card = "shot a 12s\nlayer a/card\n    source term \"(λx. x) (λy. y)\"\n";
     let lines = "    title   \"identity\" at 0s
-    example at 0.5s become 1.5s
+    example at 0.5s spread 1s rise 2s each 1.5s gather 5s white 6s
     say     \"id\" rest hue 330
     say     \"y\" argument 1 #ff8800
-    result  \"y\" hue 120 at 5s
+    result  \"y\" hue 120 at 8s land 9.5s
+    note    \"in words\" at 11s
     move    at 8s to cell 1,2 of 3x2
     move    at 10s over 0.5s to full
 ";
@@ -768,16 +769,26 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     let layer = &board.layers[0];
     let card = layer.card.as_ref().expect("a card");
     assert_eq!(card.title, Some(("identity".into(), Seconds::ZERO)));
-    assert_eq!(card.example.map(|(at, turns)| (at.get(), turns.get())), Some((0.5, 1.5)));
+    let beats = card.example.expect("an example");
+    assert_eq!(
+        [beats.appears, beats.spreads, beats.rises, beats.each, beats.gathers, beats.whitens]
+            .map(Seconds::get),
+        [0.5, 1.0, 2.0, 1.5, 5.0, 6.0]
+    );
     assert_eq!(
         card.said.iter().map(|said| (said.text.as_str(), said.stands_for)).collect::<Vec<_>>(),
         [("id", StandsFor::Rest), ("y", StandsFor::Argument(1))]
     );
     assert_eq!(card.said[1].colour, Rgb::from_srgb8(0xff, 0x88, 0x00));
     assert_eq!(
-        card.result.as_ref().map(|(text, _, at)| (text.as_str(), at.get())),
-        Some(("y", 5.0))
+        card.result.as_ref().map(|result| (
+            result.text.as_str(),
+            result.turns.get(),
+            result.lands.get()
+        )),
+        Some(("y", 8.0, 9.5))
     );
+    assert_eq!(card.note, Some(("in words".into(), Seconds::new(11.0).unwrap())));
     // A move takes the tempo's long time unless it says.
     assert_eq!(layer.moves.len(), 2);
     assert_eq!(layer.moves[0].over, board.film.tempo.long);
@@ -790,29 +801,39 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
         None
     );
     // Malformed: words with no example, an example with no words, a part
-    // given twice, a colour that is not one, a move back in time, an
-    // example that turns before it appears.
+    // given twice, a colour that is not one, a move back in time, a beat
+    // of an example before the one before it, a beat left out, a result
+    // that lands before it turns, a note with no example.
     let with = |text: &str| {
         failure(&format!("{FILM}shot a 12s\nlayer a/card\n    source term \"x\"\n{text}")).0
     };
     assert!(matches!(with("    say \"x\" rest hue 3\n"), StoryboardErrorKind::Unexpected(_)));
-    assert!(matches!(with("    example at 0s become 1s\n"), StoryboardErrorKind::Unexpected(_)));
     assert!(matches!(
-        with("    example at 0s become 1s\n    say \"a\" rest hue 3\n    say \"b\" rest hue 4\n"),
+        with("    example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s\n"),
+        StoryboardErrorKind::Unexpected(_)
+    ));
+    assert!(matches!(
+        with(
+            "    example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s\n    say \"a\" rest hue 3\n    say \"b\" rest hue 4\n"
+        ),
         StoryboardErrorKind::Repeated("rest")
     ));
     assert!(matches!(
         with(
-            "    example at 0s become 1s\n    say \"a\" argument 1 hue 3\n    say \"b\" argument 1 hue 4\n"
+            "    example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s\n    say \"a\" argument 1 hue 3\n    say \"b\" argument 1 hue 4\n"
         ),
         StoryboardErrorKind::Repeated("argument")
     ));
     assert!(matches!(
-        with("    example at 0s become 1s\n    say \"a\" argument 0 hue 3\n"),
+        with(
+            "    example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s\n    say \"a\" argument 0 hue 3\n"
+        ),
         StoryboardErrorKind::OutOfRange { .. }
     ));
     assert!(matches!(
-        with("    example at 0s become 1s\n    say \"a\" rest red\n"),
+        with(
+            "    example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s\n    say \"a\" rest red\n"
+        ),
         StoryboardErrorKind::Expected { .. }
     ));
     assert!(matches!(
@@ -820,9 +841,36 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
         StoryboardErrorKind::OutOfRange { .. }
     ));
     assert!(matches!(
-        with("    example at 2s become 1s\n"),
+        with("    example at 2s spread 1s rise 3s each 1s gather 6s white 7s\n"),
         StoryboardErrorKind::OutOfRange { .. }
     ));
+    assert!(matches!(
+        with("    example at 0s spread 1s rise 2s each 0s gather 6s white 7s\n"),
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    assert!(matches!(
+        with("    example at 0s spread 1s rise 2s gather 6s white 7s\n"),
+        StoryboardErrorKind::Missing("each")
+    ));
+    assert!(matches!(
+        with("    example at 0s become 1s\n"),
+        StoryboardErrorKind::Missing("spread")
+    ));
+    assert!(matches!(
+        with(&format!(
+            "    {}\n    say \"a\" rest hue 3\n    result \"b\" hue 3 at 9s land 8s\n",
+            "example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s"
+        )),
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    assert!(matches!(
+        with(&format!(
+            "    {}\n    say \"a\" rest hue 3\n    result \"b\" hue 3 at 9s\n",
+            "example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s"
+        )),
+        StoryboardErrorKind::Missing("land")
+    ));
+    assert!(matches!(with("    note \"a\" at 1s\n"), StoryboardErrorKind::Unexpected(_)));
     assert!(matches!(with("    move at 2s full\n"), StoryboardErrorKind::Missing("to")));
     assert!(matches!(
         with("    title \"a\" at 1s\n    title \"b\" at 2s\n"),
