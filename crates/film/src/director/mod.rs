@@ -19,7 +19,7 @@ use lambda_term::{TermId, TermStore};
 
 use self::counter::counter_tops;
 pub use self::counter::{bits_counted, counted};
-use self::layer::{LayerState, Pass, Slot};
+use self::layer::{LayerState, Pass, PendingCaption, Slot, caption_tops};
 use crate::colour::SrgbTable;
 use crate::motion::TreeLimit;
 use crate::raster::{Accumulator, Canvas, TextWriter};
@@ -126,6 +126,8 @@ pub struct Director {
     srgb: SrgbTable,
     bytes: Vec<u8>,
     next: FrameIndex,
+    /// The captions on regions of the frame being made.
+    captions: Vec<PendingCaption>,
 }
 
 impl fmt::Debug for Director {
@@ -252,6 +254,7 @@ impl Director {
             srgb: SrgbTable::new(),
             bytes: Vec::new(),
             next: FrameIndex::FIRST,
+            captions: Vec::new(),
         })
     }
 
@@ -331,6 +334,7 @@ impl Director {
         if draw {
             self.canvas.fill(film.background);
         }
+        self.captions.clear();
         for index in 0..self.layers.len() {
             let layer = &self.storyboard.layers[index];
             if layer.shot.0 != shot {
@@ -350,6 +354,7 @@ impl Director {
                 canvas: &mut self.canvas,
                 text: &self.text,
                 landing,
+                captions: &mut self.captions,
             };
             // A layer not in view is gone through, not drawn.
             let appearance = &layer.appearance;
@@ -366,16 +371,45 @@ impl Director {
             state.advance(layer, slot, local, pass, context)?;
         }
         if draw {
-            self.write_counter(time);
+            let counter = self.counter(time);
+            // The captions on regions stand clear of the counter and of
+            // one another.
+            let kept_clear: Vec<(i64, i64, i64, i64)> =
+                counter.iter().map(|line| line.rectangle(&self.text)).collect();
+            let tops = caption_tops(&self.captions, &kept_clear);
+            for (caption, top) in self.captions.iter().zip(tops) {
+                let text = &self.storyboard.layers[caption.layer].captions[caption.caption].text;
+                self.text.write(
+                    &mut self.canvas,
+                    text,
+                    (caption.place.0, top),
+                    film.text_scale,
+                    crate::colour::Rgb::WHITE,
+                    film.background,
+                    caption.amount,
+                );
+            }
+            for line in &counter {
+                self.text.write(
+                    &mut self.canvas,
+                    &line.text,
+                    line.place,
+                    line.scale,
+                    crate::colour::Rgb::WHITE,
+                    film.background,
+                    line.amount,
+                );
+            }
         }
         Ok(())
     }
 
-    /// The count of every beta-step shown so far, in its corner, and beside
-    /// it the bits of the run's term shown at `time`, if one is in view.
-    fn write_counter(&mut self, time: Seconds) {
+    /// The lines of the counter at `time`: the count of every beta-step
+    /// shown so far, in its corner, and beside it the bits of the run's
+    /// term shown then, if one is in view.
+    fn counter(&mut self, time: Seconds) -> Vec<CounterLine> {
         let film = self.storyboard.film;
-        let Some(Counter { corner, scale }) = film.counter else { return };
+        let Some(Counter { corner, scale }) = film.counter else { return Vec::new() };
         // The shot in view may move the counter to a corner of its own.
         let shots = &self.storyboard.shots;
         let shot = shots.iter().rposition(|shot| shot.start <= time).unwrap_or(0);
@@ -404,15 +438,7 @@ impl Director {
             Corner::TopRight | Corner::BottomRight => frame_width - margin - width,
         };
         let (top, bits_top) = counter_tops(corner, frame_height, height, margin);
-        self.text.write(
-            &mut self.canvas,
-            &text,
-            (left, top),
-            scale,
-            crate::colour::Rgb::WHITE,
-            film.background,
-            1.0,
-        );
+        let mut lines = vec![CounterLine { text, place: (left, top), scale, amount: 1.0 }];
         // The run's term most in view, which the count of steps has reached.
         let local = time.since(shots[shot].start);
         let run = self
@@ -439,16 +465,27 @@ impl Director {
                     frame_width - margin - self.text.width(&text, scale)
                 }
             };
-            self.text.write(
-                &mut self.canvas,
-                &text,
-                (left, bits_top),
-                scale,
-                crate::colour::Rgb::WHITE,
-                film.background,
-                seen,
-            );
+            lines.push(CounterLine { text, place: (left, bits_top), scale, amount: seen });
         }
+        lines
+    }
+}
+
+/// A line of the counter: its text, where it stands from its top left, its
+/// scale and how much of it shows.
+struct CounterLine {
+    text: String,
+    place: (i64, i64),
+    scale: u32,
+    amount: f32,
+}
+
+impl CounterLine {
+    /// The rectangle the line covers, from its top left to its bottom
+    /// right, as `text` writes it.
+    fn rectangle(&self, text: &TextWriter) -> (i64, i64, i64, i64) {
+        let (left, top) = self.place;
+        (left, top, left + text.width(&self.text, self.scale), top + text.height(self.scale))
     }
 }
 

@@ -119,6 +119,44 @@ pub(super) struct Context<'a> {
     /// Where on the frame the region the layer flies to shows now, if it
     /// flies and the region is in view.
     pub(super) landing: Option<ScreenRect>,
+    /// The captions on regions of the frame's layers, which the director
+    /// writes once it knows what else they must keep clear of.
+    pub(super) captions: &'a mut Vec<PendingCaption>,
+}
+
+/// A caption on a region, waiting for its place on the frame: the caption
+/// `caption` of the layer `layer`, where it would stand, from its top left,
+/// how large it is, how far apart it keeps from what it keeps clear of,
+/// how low it may go, and how much of it shows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct PendingCaption {
+    pub(super) layer: usize,
+    pub(super) caption: usize,
+    pub(super) place: (i64, i64),
+    pub(super) size: (i64, i64),
+    pub(super) gap: i64,
+    pub(super) lowest: i64,
+    pub(super) amount: f32,
+}
+
+/// The tops of `captions`, in order, each where it would stand unless it
+/// meets one of `kept_clear`, each a rectangle from its top left to its
+/// bottom right, or a caption placed before it, and then straight below
+/// what it meets, at the same left, as [`stacked`] places it.
+pub(super) fn caption_tops(
+    captions: &[PendingCaption],
+    kept_clear: &[(i64, i64, i64, i64)],
+) -> Vec<i64> {
+    let mut written = kept_clear.to_vec();
+    captions
+        .iter()
+        .map(|caption| {
+            let top = stacked(&written, caption.place, caption.size, caption.gap, caption.lowest);
+            let (left, (width, height)) = (caption.place.0, caption.size);
+            written.push((left, top, left + width, top + height));
+            top
+        })
+        .collect()
 }
 
 /// What a layer keeps from one frame to the next.
@@ -434,7 +472,8 @@ impl LayerState {
         pass: Pass,
         context: Context<'_>,
     ) -> Result<(), FilmError> {
-        let Context { storyboard, layouter, accumulator, canvas, text, landing } = context;
+        let Context { storyboard, layouter, accumulator, canvas, text, landing, captions } =
+            context;
         let draw = pass == Pass::Draw;
         let film = storyboard.film;
         // A card that replays shows its own time over and over: everything
@@ -1194,9 +1233,10 @@ impl LayerState {
         }
         canvas.compose(accumulator, corner, opacity * shown * inside);
 
-        // The captions, each on a region clear of those written before it.
-        let mut written: Vec<(i64, i64, i64, i64)> = Vec::new();
-        for caption in &layer.captions {
+        // The captions not on a region, each where it says; those on a
+        // region wait for the director, which places them clear of the
+        // counter and of one another.
+        for (index, caption) in layer.captions.iter().enumerate() {
             let fade = Seconds::new(0.35).expect("a time");
             let leave = Seconds::new((caption.to.get() - fade.get()).max(caption.from.get()));
             let amount = presence(real, caption.from, leave, fade) * opacity;
@@ -1223,9 +1263,16 @@ impl LayerState {
                 let top = (piece.top.round() as i64 + gap).clamp(gap, lowest);
                 let place = (corner.0 + left.clamp(gap, most), corner.1 + top);
                 let size = (text_width, text.height(scale) + i64::from(scale));
-                let top = stacked(&written, place, size, gap, corner.1 + lowest);
-                written.push((place.0, top, place.0 + size.0, top + size.1));
-                (place.0, top)
+                captions.push(PendingCaption {
+                    layer: self.index,
+                    caption: index,
+                    place,
+                    size,
+                    gap,
+                    lowest: corner.1 + lowest,
+                    amount,
+                });
+                continue;
             } else {
                 let left = corner.0 + (i64::from(width) - text_width) / 2;
                 let gap = i64::from(height) / 18;
@@ -1581,6 +1628,107 @@ mod tests {
         assert_eq!(stacked(&written[..1], (60, 60), size, 6, 200), 60);
         // Never below the lowest it may stand at.
         assert_eq!(stacked(&written, (60, 10), size, 6, 50), 36);
+    }
+
+    /// Whether two rectangles, each from its top left to its bottom right,
+    /// share a pixel.
+    fn meet(one: (i64, i64, i64, i64), other: (i64, i64, i64, i64)) -> bool {
+        one.0 < other.2 && other.0 < one.2 && one.1 < other.3 && other.1 < one.3
+    }
+
+    #[test]
+    fn a_caption_that_would_cover_the_counter_goes_straight_below_it() {
+        let caption = |left: i64, top: i64| PendingCaption {
+            layer: 0,
+            caption: 0,
+            place: (left, top),
+            size: (100, 20),
+            gap: 6,
+            lowest: 1000,
+            amount: 1.0,
+        };
+        // The counter's two lines in the top right of a frame 1920 wide.
+        let counter = [(1500, 36, 1884, 68), (1400, 84, 1884, 116)];
+        let captions = [caption(100, 40), caption(1600, 40), caption(1620, 50), caption(1600, 8)];
+        let tops = caption_tops(&captions, &counter);
+        // One clear of it stays; one on it goes below both its lines, at
+        // its left, and the next below that one; one above it by the gap
+        // stays.
+        assert_eq!(tops, [40, 122, 148, 8]);
+    }
+
+    #[test]
+    fn no_caption_on_a_region_covers_the_counter_or_another_caption() {
+        // The run shot's captions at the film's scale, in every place across
+        // the top of the frame and every order, under a counter in the top
+        // right as wide as any count of steps and bits it shows.
+        let text = TextWriter::unscii_8();
+        let (width, height, scale) = (1920i64, 1080i64, 2u32);
+        let counter_scale = 4;
+        let margin = height / 30;
+        let words = ["embedding", "attention", "MLP", "classifier"];
+        let gap = i64::from(scale) * 3;
+        let line = text.height(counter_scale);
+        let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = |below: i64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below.unsigned_abs()) as i64
+        };
+        let mut checked = 0;
+        for digits in 1..=12 {
+            let steps = format!("{} β-reductions", "9".repeat(digits));
+            let bits = format!("{} BLC bits", "9".repeat(digits + 2));
+            let right = width - margin;
+            let counter = [
+                (right - text.width(&steps, counter_scale), margin, right, margin + line),
+                (
+                    right - text.width(&bits, counter_scale),
+                    margin + line + line / 2,
+                    right,
+                    margin + 2 * line + line / 2,
+                ),
+            ];
+            for _ in 0..500 {
+                let captions: Vec<PendingCaption> = words
+                    .iter()
+                    .enumerate()
+                    .map(|(index, word)| {
+                        let size = (text.width(word, scale), text.height(scale) + i64::from(scale));
+                        let left = gap + next(width - size.0 - 2 * gap);
+                        let top = gap + next(height / 4);
+                        PendingCaption {
+                            layer: 0,
+                            caption: index,
+                            place: (left, top),
+                            size,
+                            gap,
+                            lowest: height - text.height(scale) - gap,
+                            amount: 1.0,
+                        }
+                    })
+                    .collect();
+                let tops = caption_tops(&captions, &counter);
+                let boxes: Vec<(i64, i64, i64, i64)> = captions
+                    .iter()
+                    .zip(&tops)
+                    .map(|(caption, &top)| {
+                        let (left, (across, down)) = (caption.place.0, caption.size);
+                        (left, top, left + across, top + down)
+                    })
+                    .collect();
+                for (index, (caption, &placed)) in captions.iter().zip(&boxes).enumerate() {
+                    assert!(counter.iter().all(|&line| !meet(placed, line)), "{placed:?}");
+                    assert!(boxes[..index].iter().all(|&other| !meet(placed, other)));
+                    // It moves only down, and only if something was in its way.
+                    assert_eq!(placed.0, caption.place.0);
+                    assert!(placed.1 >= caption.place.1);
+                }
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 6000);
     }
 
     #[test]
