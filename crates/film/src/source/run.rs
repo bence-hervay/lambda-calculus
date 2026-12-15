@@ -535,23 +535,13 @@ impl RunTerm {
         if let Some(Some(model)) = self.model {
             model_regions(store, model, &mut regions);
         }
-        // The chain binds its roots one after another, and its body is the
-        // tuple of the applications, in the order of their intervals.
-        let mut body = self.current();
-        while let Node::App(function, _) = store.node(body) {
-            let Node::Abs(inner) = store.node(function) else { break };
-            body = inner;
-        }
-        let intervals = self.run.intervals();
-        if let Some(applications) = record(store, body, 1)
-            && applications.len() == intervals.len()
-        {
-            for (application, interval) in applications.into_iter().zip(intervals) {
-                if let Some(region) = component_region(interval.component) {
-                    regions.push((region, application));
-                }
-            }
-        }
+        let components: Vec<&str> =
+            self.run.intervals().iter().map(|interval| interval.component).collect();
+        regions.extend(chain_regions(store, self.current(), &components));
+        // A part of fewer than `MARKED_NODES` distinct nodes is shared
+        // with every other place it occurs in the term, so it is no one
+        // part of it, as `current_arguments` says.
+        regions.retain(|&(_, term)| has_nodes(store, term, MARKED_NODES));
         Ok(regions)
     }
 
@@ -960,6 +950,44 @@ fn model_regions(store: &TermStore, model: TermId, regions: &mut Vec<(RunRegion,
     }
 }
 
+/// The regions of the applications of the chain `term` whose components,
+/// in the order of their intervals, are `components`: the chain binds its
+/// roots one after another, and its body is the tuple of the
+/// applications. An application already bound to a root is the variable
+/// of that root in the tuple, and its region is the root's term, which the
+/// chain binds: not the variable, whose every occurrence in the term a mark
+/// on it would take.
+fn chain_regions(store: &TermStore, term: TermId, components: &[&str]) -> Vec<(RunRegion, TermId)> {
+    let mut body = term;
+    let mut roots = Vec::new();
+    while let Node::App(function, root) = store.node(body) {
+        let Node::Abs(inner) = store.node(function) else { break };
+        roots.push(root);
+        body = inner;
+    }
+    let Some(applications) = record(store, body, 1) else { return Vec::new() };
+    if applications.len() != components.len() {
+        return Vec::new();
+    }
+    let mut regions = Vec::new();
+    for (application, component) in applications.into_iter().zip(components) {
+        let Some(region) = component_region(component) else { continue };
+        let term = match store.node(application) {
+            // Under the tuple's own binder, index 1 is the innermost root.
+            Node::Var(index) => {
+                let outward = index.get() as usize;
+                match outward.checked_sub(1).and_then(|out| roots.len().checked_sub(out + 1)) {
+                    Some(at) => roots[at],
+                    None => continue,
+                }
+            }
+            Node::Abs(_) | Node::App(..) => application,
+        };
+        regions.push((region, term));
+    }
+    regions
+}
+
 /// The region of an application of the component named `component`.
 fn component_region(component: &str) -> Option<RunRegion> {
     if component.starts_with("model_") {
@@ -1039,6 +1067,35 @@ mod tests {
         let third = lit([".#..", "##..", "..##", "...."]);
         let written = writers_after((&second, &written), &third, (shape, 2), PageNumber(3));
         assert_eq!(written, pages([0, 2, 0, 0, 2, 2, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn a_bound_application_s_region_is_its_root_and_a_small_one_has_none() {
+        let mut store = TermStore::new();
+        // Church numerals of `n` distinct nodes and more.
+        let numeral = |n: usize| format!("(λf x. {}x{})", "f (".repeat(n), ")".repeat(n));
+        let (first, second, made) = (numeral(70), numeral(80), numeral(90));
+        // Two roots bound one after another, then the tuple of three
+        // applications: one made in place, one bound to the inner root,
+        // and one too small to be a part of the term of its own.
+        let text = format!("(λr1. (λr2. λs. s {made} r2 (λy. y)) {second}) {first}");
+        let chain = lambda_syntax::named::parse(&text, &mut store).unwrap();
+        let mut term = |text: &str| lambda_syntax::named::parse(text, &mut store).unwrap();
+        let (made, second, small) = (term(&made), term(&second), term("λy. y"));
+        let steps = ["model_step"; 3];
+        let regions = chain_regions(&store, chain, &steps);
+        assert_eq!(
+            regions,
+            [(RunRegion::Step, made), (RunRegion::Step, second), (RunRegion::Step, small)]
+        );
+        let kept: Vec<TermId> = regions
+            .iter()
+            .filter(|&&(_, term)| has_nodes(&store, term, MARKED_NODES))
+            .map(|&(_, term)| term)
+            .collect();
+        assert_eq!(kept, [made, second]);
+        // A tuple of another length than the intervals' is no chain's.
+        assert!(chain_regions(&store, chain, &steps[1..]).is_empty());
     }
 
     #[test]
