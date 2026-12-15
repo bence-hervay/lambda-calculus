@@ -3,7 +3,9 @@
 //! A [`View`] is a box of the picture, in its pixels; the layer shows it
 //! stretched to its own rectangle, with a scale of its own on each axis.
 //! [`fit`] finds the view that shows a target with a margin, keeping its
-//! proportions or squeezing it; [`between`] moves from one view to
+//! proportions or squeezing it; [`centred`] the view that shows a picture
+//! at one scale, the same across and down, its target in the middle;
+//! [`between`] moves from one view to
 //! another as a zoom about the point that stays put, so that a target
 //! deep inside a view grows where it is instead of sliding out of the
 //! frame; [`follow`] eases a view towards a target that moves.
@@ -59,26 +61,6 @@ impl View {
 /// picture at most this part of the height of the layer.
 pub const LARGEST_PIXEL: f64 = 1.0 / 24.0;
 
-/// How a picture is fitted to a layer, besides the [`Fit`] a storyboard
-/// chooses.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct FitOptions {
-    /// The part of the layer left empty on each side.
-    pub margin: f64,
-    /// The least part of the layer, less its margins, that a squeezed
-    /// picture fills along its short side: squeezed further than its
-    /// factor allows if it must be, as far as its largest pixel allows.
-    pub filled: f64,
-}
-
-impl FitOptions {
-    /// A margin of `margin`, and a squeeze held to its factor.
-    #[must_use]
-    pub const fn margin(margin: f64) -> Self {
-        Self { margin, filled: 0.0 }
-    }
-}
-
 /// The view in which `target` fills `screen` less `margin` of it on each
 /// side, as `fit` says: with its proportions kept, or squeezed along one
 /// axis by at most the factor given, so that a picture far wider than high
@@ -86,19 +68,9 @@ impl FitOptions {
 /// [`LARGEST_PIXEL`] of the layer's height.
 #[must_use]
 pub fn fit(target: PictureBox, screen: ScreenRect, fit: Fit, margin: f64) -> View {
-    fit_with(target, screen, fit, FitOptions::margin(margin))
-}
-
-/// The view in which `target` fills `screen` as `fit` and `options` say:
-/// less the margin on each side; with its proportions kept, or squeezed
-/// along one axis by at most the factor given, and further if it must be
-/// to fill as much of its short side as the options ask; a pixel of the
-/// picture drawn at most [`LARGEST_PIXEL`] of the layer's height.
-#[must_use]
-pub fn fit_with(target: PictureBox, screen: ScreenRect, fit: Fit, options: FitOptions) -> View {
     let width = (target.right - target.left).max(1.0);
     let height = (target.bottom - target.top).max(1.0);
-    let room = 1.0 - 2.0 * options.margin;
+    let room = 1.0 - 2.0 * margin;
     let across = screen.width * room / width;
     let down = screen.height * room / height;
     let largest = screen.height * LARGEST_PIXEL;
@@ -108,14 +80,11 @@ pub fn fit_with(target: PictureBox, screen: ScreenRect, fit: Fit, options: FitOp
             (scale, scale)
         }
         Fit::Squeeze(at_most) => {
-            // What filling as much of the short side as asked takes.
-            let least =
-                ((across * options.filled).min(largest), (down * options.filled).min(largest));
             let (across, down) = (across.min(largest), down.min(largest));
             if across > down * at_most {
-                ((down * at_most).max(least.0).min(across), down)
+                (down * at_most, down)
             } else if down > across * at_most {
-                (across, (across * at_most).max(least.1).min(down))
+                (across, across * at_most)
             } else {
                 (across, down)
             }
@@ -177,52 +146,32 @@ pub fn follow(current: View, target: View, elapsed: f64, constant: f64) -> View 
     View::centred(centre, width, height)
 }
 
-/// `current` scale `elapsed` seconds on its way to `target`, by a constant
-/// ratio, closing the gap by a factor of e every `constant` seconds: what
-/// a camera follows its target's scale by, so that it grows and shrinks
-/// alike. With no time constant it is at the target.
-#[must_use]
-pub fn followed(current: f64, target: f64, elapsed: f64, constant: f64) -> f64 {
-    if constant <= 0.0 || current <= 0.0 || target <= 0.0 {
-        return target;
-    }
-    current * (target / current).powf(1.0 - (-elapsed / constant).exp())
-}
-
-/// The view of `wanted` drawn at `scales`, screen pixels to a pixel of the
-/// picture across and down, but for what they must give way to: the middle
-/// of `wanted` on the middle of `room`, a part of `screen`; never so large
-/// that `wanted` does not fit in `room`, and never so small that it fills
-/// less than `floor` of `room` on the axis it fills most, unless a pixel of
-/// the picture would then be drawn larger than `largest` of the height of
-/// `screen`. The view, and the scales it draws at.
+/// The view that draws a picture `size` large, in its pixels, as large as
+/// fits in `room`, a part of `screen`, at one scale across and down, but a
+/// pixel of the picture no larger than `largest` of the height of
+/// `screen`; with the middle of `wanted`, a box of the picture, on the
+/// middle of `room`. The view, and its scale: screen pixels to a pixel of
+/// the picture.
 #[must_use]
 pub fn centred(
     wanted: PictureBox,
-    scales: (f64, f64),
+    size: (f64, f64),
     (room, screen): (ScreenRect, ScreenRect),
-    (floor, largest): (f64, f64),
-) -> (View, (f64, f64)) {
-    let size = ((wanted.right - wanted.left).max(1.0), (wanted.bottom - wanted.top).max(1.0));
-    let fits = (room.width / size.0, room.height / size.1);
-    let (mut across, mut down) = (scales.0.min(fits.0), scales.1.min(fits.1));
-    let filled = (size.0 * across / room.width).max(size.1 * down / room.height);
-    if filled > 0.0 && filled < floor {
-        let grow = floor / filled;
-        (across, down) = ((across * grow).min(fits.0), (down * grow).min(fits.1));
-    }
-    let most = screen.height * largest;
-    let (across, down) = (across.min(most), down.min(most));
+    largest: f64,
+) -> (View, f64) {
+    let scale = (room.width / size.0.max(1.0))
+        .min(room.height / size.1.max(1.0))
+        .min(screen.height * largest);
     let middle =
         (room.left + room.width / 2.0 - screen.left, room.top + room.height / 2.0 - screen.top);
     let centre = ((wanted.left + wanted.right) / 2.0, (wanted.top + wanted.bottom) / 2.0);
     let view = View {
-        left: centre.0 - middle.0 / across,
-        top: centre.1 - middle.1 / down,
-        width: screen.width / across,
-        height: screen.height / down,
+        left: centre.0 - middle.0 / scale,
+        top: centre.1 - middle.1 / scale,
+        width: screen.width / scale,
+        height: screen.height / scale,
     };
-    (view, (across, down))
+    (view, scale)
 }
 
 #[cfg(test)]
@@ -236,29 +185,15 @@ mod tests {
     }
 
     #[test]
-    fn a_squeezed_picture_fills_as_much_of_its_short_side_as_asked() {
+    fn a_squeezed_picture_is_squeezed_by_its_factor_at_most() {
         // 40000 wide and 40 high: squeezed 40 times it fills the width and
-        // a few rows; asked to fill half the height, it is squeezed more.
+        // a few rows.
         let wide = PictureBox { left: 0.0, top: 0.0, right: 40_000.0, bottom: 40.0 };
-        let filled = |options: FitOptions| {
-            let view = fit_with(wide, SCREEN, Fit::Squeeze(40.0), options);
-            let (across, down) = view.scales(SCREEN);
-            (40_000.0 * across / SCREEN.width, 40.0 * down / SCREEN.height)
-        };
-        let (width, height) = filled(FitOptions::margin(0.0));
-        assert!(close(width, 1.0) && height < 0.1, "{width} {height}");
-        let (width, height) = filled(FitOptions { filled: 0.5, ..FitOptions::margin(0.0) });
-        assert!(close(width, 1.0) && close(height, 0.5), "{width} {height}");
-        // A picture that fills as much by its factor is not squeezed more;
-        // nor past its largest pixel.
-        let squat = PictureBox { left: 0.0, top: 0.0, right: 300.0, bottom: 100.0 };
-        let options = FitOptions { filled: 0.5, ..FitOptions::margin(0.0) };
-        assert_eq!(
-            fit_with(squat, SCREEN, Fit::Squeeze(40.0), options),
-            fit(squat, SCREEN, Fit::Squeeze(40.0), 0.0)
-        );
+        let (across, down) = fit(wide, SCREEN, Fit::Squeeze(40.0), 0.0).scales(SCREEN);
+        assert!(close(40_000.0 * across, SCREEN.width) && close(down, 40.0 * across));
+        // Nor past its largest pixel.
         let small = PictureBox { left: 0.0, top: 0.0, right: 100.0, bottom: 1.0 };
-        let view = fit_with(small, SCREEN, Fit::Squeeze(4.0), options);
+        let view = fit(small, SCREEN, Fit::Squeeze(4.0), 0.0);
         assert!(close(view.scales(SCREEN).1, SCREEN.height * LARGEST_PIXEL));
     }
 
@@ -289,46 +224,35 @@ mod tests {
     }
 
     #[test]
-    fn a_centred_view_keeps_its_picture_in_the_middle_between_its_floor_and_its_fit() {
+    fn a_centred_view_draws_its_picture_at_one_scale_whatever_it_looks_at() {
         let room = ScreenRect { left: 100.0, top: 200.0, width: 1600.0, height: 600.0 };
-        let wanted = PictureBox { left: 40.0, top: 10.0, right: 240.0, bottom: 60.0 };
-        let middle = |view: View| {
+        let middle = |view: View, wanted: PictureBox| {
             let (across, down) = view.scales(SCREEN);
             let centre = ((wanted.left + wanted.right) / 2.0, (wanted.top + wanted.bottom) / 2.0);
             ((centre.0 - view.left) * across, (centre.1 - view.top) * down)
         };
-        let filled = |(across, down): (f64, f64)| (200.0 * across / 1600.0, 50.0 * down / 600.0);
-        for scales in [(4.0, 4.0), (100.0, 3.0), (0.01, 0.02), (2.0, 11.0)] {
-            let (view, drawn) = centred(wanted, scales, (room, SCREEN), (0.5, 1.0));
-            // Its middle on the room's, inside the room, filling half of it
-            // at least.
-            let (x, y) = middle(view);
-            assert!(close(x, 900.0) && close(y, 500.0), "{scales:?}: {x} {y}");
-            assert_eq!(view.scales(SCREEN), drawn);
-            assert!(shows_within(view, wanted, room), "{scales:?}");
-            let (across, down) = filled(drawn);
-            assert!(across.max(down) >= 0.5 - 1e-9, "{scales:?}");
+        // A picture 400 wide and 50 high at its largest fits the room's
+        // width at 4, whatever part of it is looked at.
+        for wanted in [
+            PictureBox { left: 0.0, top: 0.0, right: 400.0, bottom: 50.0 },
+            PictureBox { left: 40.0, top: 10.0, right: 240.0, bottom: 60.0 },
+            PictureBox { left: -3.0, top: 2.0, right: 1.0, bottom: 3.0 },
+        ] {
+            let (view, scale) = centred(wanted, (400.0, 50.0), (room, SCREEN), 1.0);
+            assert_eq!(scale, 4.0);
+            assert_eq!(view.scales(SCREEN), (4.0, 4.0));
+            let (x, y) = middle(view, wanted);
+            assert!(close(x, 900.0) && close(y, 500.0), "{wanted:?}: {x} {y}");
         }
-        // Scales that fit are kept as they are.
-        let (_, drawn) = centred(wanted, (4.0, 4.0), (room, SCREEN), (0.5, 1.0));
-        assert_eq!(drawn, (4.0, 4.0));
-        // Too large: cut to the fit on the axis that does not fit.
-        let (_, drawn) = centred(wanted, (100.0, 3.0), (room, SCREEN), (0.5, 1.0));
-        assert_eq!(drawn, (8.0, 3.0));
-        // Too small: grown by one factor to the floor.
-        let (_, drawn) = centred(wanted, (0.01, 0.02), (room, SCREEN), (0.5, 1.0));
-        assert!(close(drawn.1 / drawn.0, 2.0) && close(filled(drawn).0.max(filled(drawn).1), 0.5));
-        // No pixel larger than the largest, floor or not.
-        let dot = PictureBox { left: 0.0, top: 0.0, right: 3.0, bottom: 3.0 };
-        let (_, drawn) = centred(dot, (1.0, 1.0), (room, SCREEN), (0.5, LARGEST_PIXEL));
-        assert!(close(drawn.0, 1080.0 * LARGEST_PIXEL) && close(drawn.1, 1080.0 * LARGEST_PIXEL));
-    }
-
-    #[test]
-    fn a_followed_scale_closes_the_gap_by_a_ratio() {
-        assert!(close(followed(1.0, 4.0, 1.0, 1.0), 4f64.powf(1.0 - (-1f64).exp())));
-        assert!(close(followed(4.0, 1.0, 1.0, 1.0), 4.0 / 4f64.powf(1.0 - (-1f64).exp())));
-        assert_eq!(followed(2.0, 3.0, 0.5, 0.0), 3.0);
+        let whole = PictureBox { left: 0.0, top: 0.0, right: 400.0, bottom: 50.0 };
+        let (view, _) = centred(whole, (400.0, 50.0), (room, SCREEN), 1.0);
+        assert!(shows_within(view, whole, room));
+        // A tall one fits its height.
+        let (_, scale) = centred(whole, (40.0, 300.0), (room, SCREEN), 1.0);
+        assert_eq!(scale, 2.0);
+        // No pixel larger than the largest.
+        let (_, scale) = centred(whole, (3.0, 3.0), (room, SCREEN), LARGEST_PIXEL);
+        assert!(close(scale, 1080.0 * LARGEST_PIXEL));
     }
 
     #[test]

@@ -1068,8 +1068,24 @@ fn read_layer(
             entry.head().span(),
         ));
     }
-    let card = (card.title.is_some() || card.example.is_some() || card.result.is_some())
-        .then(|| parts.card.clone());
+    let is_card = card.title.is_some() || card.example.is_some() || card.result.is_some();
+    // A card is drawn at the scale at which every state of its term fits,
+    // which the stepper alone keeps.
+    if is_card
+        && !matches!(
+            source,
+            SourceSpec::Term { engine: Engine::Stepper(_), .. }
+                | SourceSpec::Exhibit { engine: Engine::Stepper(_), .. }
+        )
+    {
+        return Err(error(
+            StoryboardErrorKind::Unexpected(
+                "engine: a card shows a term or an exhibit reduced by the stepper".into(),
+            ),
+            entry.head().span(),
+        ));
+    }
+    let card = is_card.then(|| parts.card.clone());
     if parts.cameras.is_empty() {
         parts.cameras.push(CameraKey {
             at: Seconds::ZERO,

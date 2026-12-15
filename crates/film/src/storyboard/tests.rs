@@ -1027,7 +1027,7 @@ fn a_close_up_holds_three_quarters_of_a_second_and_a_card_reduces_in_one_smooths
 fn the_result_of_an_exhibit_that_draws_a_display_unfolds_into_its_screen() {
     let layer = |source: &str, result: &str| {
         format!(
-            "{FILM}shot a 20s\nlayer a/card\n    source {source}\n    {}\n    {}\n    {result}\n",
+            "{FILM}shot a 20s\nlayer a/card\n    source {source}\n    engine stepper\n    {}\n    {}\n    {result}\n",
             "example at 0s spread 1s rise 2s gather 6s white 7s", "say \"draw\" function hue 3"
         )
     };
@@ -1051,6 +1051,23 @@ fn the_result_of_an_exhibit_that_draws_a_display_unfolds_into_its_screen() {
         let (kind, at) = failure(&layer(source, "result \"y\" hue 120 at 9s unfold 10s land 12s"));
         assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)), "{source}");
         // At the time it would unfold at.
-        assert_eq!(at, Location::new(7, 37), "{source}");
+        assert_eq!(at, Location::new(8, 37), "{source}");
+    }
+}
+
+#[test]
+fn a_card_shows_a_term_or_an_exhibit_reduced_by_the_stepper() {
+    let card = |source: &str| {
+        format!("{FILM}shot a 12s\nlayer a/card\n    source {source}\n    title \"a\" at 0s\n")
+    };
+    assert!(read(&card("term \"λx. x\"")).is_ok());
+    assert!(read(&card("exhibit not-true\n    engine stepper")).is_ok());
+    for source in ["exhibit not-true", "term \"λx. x\"\n    engine machine"] {
+        let (kind, at) = failure(&card(source));
+        assert!(
+            matches!(&kind, StoryboardErrorKind::Unexpected(what) if what.starts_with("engine")),
+            "{source}: {kind:?}"
+        );
+        assert_eq!(at, Location::new(3, 1), "{source}");
     }
 }

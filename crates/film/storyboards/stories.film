@@ -7,7 +7,9 @@
 -- all of it turned white; the reduction, its count of beta-reductions in
 -- the card's corner; the result turned green, and its words moving and
 -- shrinking from over it to the end of the caption as they fade in, a
--- display's after it has unfolded into its screen. Every reduction is one
+-- display's after it has unfolded into its screen. A card's term is drawn
+-- at one scale, the same across and down, the largest at which it fits at
+-- its largest, its middle on its room's. Every reduction is one
 -- smoothstep from its white start to its white end, slow at either end
 -- and quickest in the middle, a few seconds longer for thousands of steps
 -- than for a few; every step in it holds a sixth of its time around one
@@ -84,9 +86,8 @@ layer cards/not
     mark    argument argument
     mark    link link
     place   cell 1,1 of 1x2
-    camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 12.90s fit whole squeeze 40x margin 12% over 0.6s
-    follow  0.25s
+    camera  at 0s fit whole keep margin 6%
+    camera  at 12.90s fit whole keep margin 12% over 0.6s
     title   "truth values" at 0.30s
     example at 0.80s spread 1.80s rise 3.20s gather 5.20s white 6.60s
     say     "not" function hue operation
@@ -109,9 +110,8 @@ layer cards/church-add
     mark    argument argument
     mark    link link
     place   cell 1,1 of 1x2
-    camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 32.10s fit whole squeeze 40x margin 12% over 0.6s
-    follow  0.25s
+    camera  at 0s fit whole keep margin 6%
+    camera  at 32.10s fit whole keep margin 12% over 0.6s
     title   "Church numerals" at 18.20s
     example at 18.70s spread 19.70s rise 21.10s gather 23.10s white 24.50s
     say     "3" argument 1 hue value
@@ -135,9 +135,8 @@ layer cards/binary-add
     mark    argument argument
     mark    link link
     place   cell 1,1 of 1x2
-    camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 57.80s fit whole squeeze 40x margin 12% over 0.6s
-    follow  0.25s
+    camera  at 0s fit whole keep margin 6%
+    camera  at 57.80s fit whole keep margin 12% over 0.6s
     title   "binary addition" at 37.40s
     example at 37.90s spread 38.90s rise 40.30s gather 42.30s white 43.70s
     say     "2048" argument 1 hue value
@@ -162,9 +161,8 @@ layer cards/float-add
     mark    argument argument
     mark    link link
     place   cell 1,1 of 1x2
-    camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 87.20s fit whole squeeze 40x margin 12% over 0.6s
-    follow  0.25s
+    camera  at 0s fit whole keep margin 6%
+    camera  at 87.20s fit whole keep margin 12% over 0.6s
     title   "floating-point addition" at 64.00s
     example at 64.50s spread 65.50s rise 66.90s gather 68.90s white 70.30s
     say     "1.5" argument 2 hue value
@@ -188,9 +186,8 @@ layer cards/matrix
     mark    argument argument
     mark    link link
     place   cell 1,1 of 1x2
-    camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 115.70s fit whole squeeze 40x margin 12% over 0.6s
-    follow  0.25s
+    camera  at 0s fit whole keep margin 6%
+    camera  at 115.70s fit whole keep margin 12% over 0.6s
     title   "a matrix times a vector" at 92.50s
     example at 93.00s spread 94.00s rise 95.40s gather 97.40s white 98.80s
     say     "[1 2; 3 4]" argument 1 hue value
@@ -214,9 +211,8 @@ layer cards/softmax
     mark    argument argument
     mark    link link
     place   cell 1,1 of 1x2
-    camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 148.40s fit whole squeeze 40x margin 12% over 0.6s
-    follow  0.25s
+    camera  at 0s fit whole keep margin 6%
+    camera  at 148.40s fit whole keep margin 12% over 0.6s
     title   "softmax" at 121.00s
     example at 121.50s spread 122.50s rise 123.90s gather 125.90s white 127.30s
     say     "softmax_{float8}" function hue operation
@@ -239,9 +235,8 @@ layer cards/cache
     mark    argument argument
     mark    link link
     place   cell 1,1 of 1x2
-    camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 174.80s fit whole squeeze 40x margin 12% over 0.6s
-    follow  0.25s
+    camera  at 0s fit whole keep margin 6%
+    camera  at 174.80s fit whole keep margin 12% over 0.6s
     title   "the key-value cache" at 153.70s
     example at 154.20s spread 155.20s rise 156.60s gather 158.60s white 160.00s
     say     "{[1,2]→[3,4]}" argument 1 hue value
@@ -263,9 +258,8 @@ layer cards/argmax
     mark    argument argument
     mark    link link
     place   cell 1,1 of 1x2
-    camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 200.80s fit whole squeeze 40x margin 12% over 0.6s
-    follow  0.25s
+    camera  at 0s fit whole keep margin 6%
+    camera  at 200.80s fit whole keep margin 12% over 0.6s
     title   "choosing the next token" at 180.10s
     example at 180.60s spread 181.60s rise 183.00s gather 185.00s white 186.40s
     say     "argmax" function hue operation
@@ -285,10 +279,8 @@ layer cards/display
     mark    argument argument
     mark    link link
     place   cell 1,1 of 1x2
-    camera  at 0s fit whole squeeze 40x margin 6%
-    camera  at 228.10s fit whole squeeze 40x margin 12% over 0.6s
-    camera  at 229.80s fit whole keep margin 12% over 1.2s
-    follow  0.25s
+    camera  at 0s fit whole keep margin 6%
+    camera  at 228.10s fit whole keep margin 12% over 0.6s
     title   "a display" at 206.10s
     example at 206.60s spread 207.60s rise 209.00s gather 211.00s white 212.40s
     say     "blank 5×5" argument 1 hue value

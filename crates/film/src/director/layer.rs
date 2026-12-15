@@ -14,27 +14,21 @@ use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
 use super::unfolding::unfold;
 use super::{FilmError, PICTURE_LIMIT, presence};
-use crate::camera::{
-    FitOptions, LARGEST_PIXEL, View, between, centred, fit_with, follow, followed,
-};
+use crate::camera::{LARGEST_PIXEL, View, between, centred, fit, follow};
 use crate::colour::Rgb;
 use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, outline, paint};
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
-use crate::source::{PageNumber, Reduction, Ribbon};
+use crate::source::{PageNumber, Reduction, Ribbon, SourceError};
 use crate::storyboard::{
-    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Newest, Outcome,
-    Place, RunRegion, ShotIndex, StepStyle, Storyboard,
+    CameraTarget, CaptionPosition, Card, CopyTint, Corner, Layer, MarkRule, Motion, Newest,
+    Outcome, Place, RunRegion, ShotIndex, StepStyle, Storyboard,
 };
 use crate::time::{Easing, FrameRate, Seconds, progress};
 
 /// The places at most at which a region of a run's term is found.
 const REGION_OCCURRENCES: u32 = 4;
-
-/// The least part of a card's room its term fills, on the axis it fills
-/// most of.
-const CARD_FILLED: f64 = 0.5;
 
 /// A reduction, shared by the layers that show it.
 pub(super) struct Slot {
@@ -141,9 +135,10 @@ pub(super) struct LayerState {
     steps: Option<u64>,
     schedule: Option<Schedule>,
     view: Option<View>,
-    /// A card's scales, across and down, as parts of its frame's width and
-    /// height a pixel of the picture is drawn.
-    scales: Option<(f64, f64)>,
+    /// The width and the height of a card's term at its largest, in pixels
+    /// of its picture: over every state of its reduction and the screen it
+    /// unfolds into, what its one scale fits into its room.
+    card_size: Option<(f64, f64)>,
     /// The camera key in force, and the view when it took over.
     key: Option<(usize, View)>,
     last: Seconds,
@@ -155,6 +150,34 @@ const KEPT_PICTURES: usize = 6;
 /// The fewest frames a step lasts that is shown in motion; faster steps
 /// are mixed.
 const WATCHABLE_FRAMES: f64 = 8.0;
+
+/// The width and the height of the picture of a card's term at its
+/// largest, in its pixels: of every state of its reduction, from the first
+/// to the last, and of the screen it unfolds into if it does. They belong
+/// to the reduction alone, not to the frame that first asks.
+fn card_size(
+    slot: &mut Slot,
+    card: &Card,
+    layouter: &mut Layouter,
+) -> Result<(f64, f64), SourceError> {
+    let total = slot.reduction.total()?;
+    slot.reduction.reach(total)?;
+    let mut size: (f64, f64) = (1.0, 1.0);
+    for state in 0..=total {
+        let term = slot.reduction.state(state);
+        let extent = layouter.extent(slot.reduction.store(), term);
+        size = (size.0.max(extent.width as f64), size.1.max(extent.height as f64));
+    }
+    let unfolds = card.result.as_ref().is_some_and(|result| result.unfolds.is_some());
+    if let (true, Some(ribbon)) = (unfolds, slot.screen) {
+        let side = f64::from(ribbon.side());
+        size = (
+            size.0.max(f64::from(ribbon.shape.columns) * side),
+            size.1.max(f64::from(ribbon.shape.rows) * side),
+        );
+    }
+    Ok(size)
+}
 
 /// The parts of a motion a camera that follows a mark of `rule` looks at.
 fn parts_of(rule: &MarkRule) -> &'static [Part] {
@@ -219,7 +242,7 @@ impl LayerState {
             steps: None,
             schedule: None,
             view: None,
-            scales: None,
+            card_size: None,
             key: None,
             last: Seconds::ZERO,
         }
@@ -720,41 +743,39 @@ impl LayerState {
                 }
             }
         };
-        // The picture keeps clear of the captions. A card's term fills at
-        // least part of its room, squeezed as far as that takes.
+        // The picture keeps clear of the captions.
         let free = self.free_of_captions(layer, rectangle, text.height(film.text_scale));
-        let options = FitOptions {
-            margin: key.margin,
-            filled: if layer.card.is_some() { CARD_FILLED } else { 0.0 },
-        };
-        let target = fit_with(wanted, free, key.fit, options).extended(free, rectangle);
-        // A card's camera keeps its term's middle on the middle of its room,
-        // the free part of the card less half the margin it is fitted with,
-        // and eases its scales after the fit's, but never so far that the
-        // term leaves the room, nor so little that it fills less than its
-        // share of it.
-        let view = if layer.card.is_some() {
-            let margin = key.margin / 2.0;
+        // A card's term is drawn at one scale, the same across and down,
+        // for its whole life: the largest at which it fits its room at its
+        // largest, the room the free part of the card less half the margin
+        // of its camera, as that margin moves from key to key. Its middle
+        // is on the middle of the room.
+        let view = if let Some(card) = &layer.card {
+            let size = match self.card_size {
+                Some(size) => size,
+                None => {
+                    let size = card_size(slot, card, layouter).map_err(failed)?;
+                    self.card_size = Some(size);
+                    size
+                }
+            };
+            let margin = match key_index.checked_sub(1) {
+                Some(before) => {
+                    let amount = progress(local, key.at, key.over, key.easing);
+                    layer.cameras[before].margin
+                        + (key.margin - layer.cameras[before].margin) * amount
+                }
+                None => key.margin,
+            } / 2.0;
             let room = ScreenRect {
                 left: free.left + free.width * margin,
                 top: free.top + free.height * margin,
                 width: free.width * (1.0 - 2.0 * margin),
                 height: free.height * (1.0 - 2.0 * margin),
             };
-            let aim = target.scales(rectangle);
-            let scales = self.scales.map_or(aim, |(across, down)| {
-                let elapsed = local.since(self.last).get();
-                let constant = layer.follow.get();
-                (
-                    followed(across * rectangle.width, aim.0, elapsed, constant),
-                    followed(down * rectangle.height, aim.1, elapsed, constant),
-                )
-            });
-            let (view, (across, down)) =
-                centred(wanted, scales, (room, rectangle), (CARD_FILLED, LARGEST_PIXEL));
-            self.scales = Some((across / rectangle.width, down / rectangle.height));
-            view
+            centred(wanted, size, (room, rectangle), LARGEST_PIXEL).0
         } else {
+            let target = fit(wanted, free, key.fit, key.margin).extended(free, rectangle);
             match self.view {
                 None => {
                     self.key = Some((key_index, target));

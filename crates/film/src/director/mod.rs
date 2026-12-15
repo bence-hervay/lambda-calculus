@@ -415,20 +415,24 @@ mod tests {
         assert_eq!(total_shown(&[]), 0);
     }
 
-    #[test]
-    fn on_every_frame_a_card_s_term_is_centred_in_its_room_and_fills_half_of_it_or_more() {
-        // 12 + 8 in binary grows a hundredfold and shrinks back in a
-        // second, far wider than high: faster than its camera eases after
-        // it. Its lines are green, which no text on the card is.
-        let storyboard = crate::storyboard::read(
+    /// A card of 12 + 8 in binary, which grows a hundredfold and shrinks
+    /// back in a second, far wider than high. Its lines are green, which
+    /// no text on the card is.
+    fn binary_card() -> Storyboard {
+        crate::storyboard::read(
             "film 384x216 30fps\n    background #000000\n    plain #00ff00\n\
              shot a 2.5s\nlayer a/card\n    source exhibit binary-add\n    engine stepper\n    \
-             beat 0.2s at 0\n    beat 1.2s at all ease-in-out\n    \
+             beat 0.2s at 0\n    beat 1.2s at all smooth\n    \
              style move hold 25% tint keep smooth\n    \
-             camera at 0s fit whole squeeze 40x margin 6%\n    follow 0.25s\n    \
+             camera at 0s fit whole keep margin 6%\n    \
              title \"binary addition\" at 0s\n",
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn on_every_frame_a_card_s_term_is_centred_in_its_room_at_the_one_scale_that_fits_it() {
+        let storyboard = binary_card();
         let layer = &storyboard.layers[0];
         let card = layer.card.as_ref().unwrap();
         let size = storyboard.film.size;
@@ -444,14 +448,15 @@ mod tests {
         );
         let middle = ((rows.0 + rows.1) / 2.0, (columns.0 + columns.1) / 2.0);
         let mut director = Director::new(storyboard.clone()).unwrap();
-        let mut least = f64::INFINITY;
+        // The width of the term on each frame, in pixels of the frame.
+        let mut widths = Vec::new();
         for frame in 0..director.frames() {
             let bytes = director.draw(FrameIndex::new(frame)).unwrap();
             let (mut seen_rows, mut seen_columns) = ((usize::MAX, 0), (usize::MAX, 0));
             for row in 0..height {
                 for column in 0..width {
                     let pixel = &bytes[(row * width + column) * 3..][..3];
-                    if pixel[1] > 40 && pixel[1] > pixel[0].saturating_add(30) {
+                    if pixel[1] > 0 && pixel[0] == 0 {
                         seen_rows = (seen_rows.0.min(row), seen_rows.1.max(row));
                         seen_columns = (seen_columns.0.min(column), seen_columns.1.max(column));
                     }
@@ -476,11 +481,50 @@ mod tests {
                 (seen.0 - middle.0).abs() <= 2.0 && (seen.1 - middle.1).abs() <= 2.0,
                 "frame {frame}: the middle at {seen:?}, the room's at {middle:?}"
             );
-            let filled = ((bottom - top + 1.0) / room.0).max((right - left + 1.0) / room.1);
-            assert!(filled >= 0.5, "frame {frame}: the term fills {filled} of the room");
-            least = least.min(filled);
+            widths.push(right - left);
         }
-        assert!(least < 0.9, "{least}");
+        // One scale, the same across and down, at which its widest and its
+        // tallest state fit the room: the first state, at rest on the
+        // first frame, as much narrower than the widest as its picture.
+        let slot = &mut director.slots[0];
+        let total = slot.reduction.total().unwrap();
+        let extents: Vec<_> = (0..=total)
+            .map(|state| {
+                let term = slot.reduction.state(state);
+                director.layouter.extent(slot.reduction.store(), term)
+            })
+            .collect();
+        let widest = extents.iter().map(|extent| extent.width).max().unwrap() as f64;
+        let tallest = extents.iter().map(|extent| extent.height).max().unwrap() as f64;
+        let scale = (room.1 / widest).min(room.0 / tallest).min(height as f64 / 24.0);
+        let first = extents[0].width as f64 * scale;
+        assert!((widths[0] - first).abs() <= 2.0, "{} for {first}", widths[0]);
+        assert!(widths[0] < 0.25 * room.1, "{}", widths[0]);
+        let most = widths.iter().copied().fold(0.0, f64::max);
+        assert!((most - widest * scale).abs() <= 2.0, "{most} for {}", widest * scale);
+    }
+
+    #[test]
+    fn a_card_drawn_cold_at_a_late_frame_is_drawn_as_when_every_frame_before_it_was() {
+        let storyboard = binary_card();
+        let mut stepped = Director::new(storyboard.clone()).unwrap();
+        let frames: Vec<Vec<u8>> = (0..stepped.frames())
+            .map(|frame| stepped.draw(FrameIndex::new(frame)).unwrap().to_vec())
+            .collect();
+        let last = stepped.frames() - 1;
+        for late in [last / 3, last / 2, last] {
+            let mut cold = Director::new(storyboard.clone()).unwrap();
+            for frame in 0..late {
+                cold.skip(FrameIndex::new(frame)).unwrap();
+            }
+            // Its layer and its reduction as new, as if the film started
+            // at this frame.
+            let fresh = Director::new(storyboard.clone()).unwrap();
+            cold.layers = fresh.layers;
+            cold.slots = fresh.slots;
+            let drawn = cold.draw(FrameIndex::new(late)).unwrap();
+            assert!(drawn == frames[late as usize].as_slice(), "frame {late}");
+        }
     }
 
     #[test]
