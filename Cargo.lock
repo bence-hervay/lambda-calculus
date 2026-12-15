@@ -234,6 +234,8 @@ name = "lambda-bench"
 version = "0.1.0"
 dependencies = [
  "lambda-corpus",
+ "lambda-diagram",
+ "lambda-emulate",
  "lambda-library",
  "lambda-reduce",
  "lambda-syntax",
