@@ -12,7 +12,10 @@
 //! glyphs read at a small size. [`printable_interleaved`],
 //! [`hold_interleaved_show`] and [`write_interleaved_frames`] do the same
 //! on an interleaved display, whose pages are checked against the native
-//! display of the same text and drawn from their graphs in blocks.
+//! display of the same text and drawn from their graphs in blocks; and
+//! [`rendered_displays`] finds, once every append is reduced
+//! ([`render_intervals`]), where its display stands in the run's term
+//! ([`display_place`]).
 
 use std::fmt;
 use std::io;
@@ -41,7 +44,8 @@ mod interleaved;
 mod tests;
 
 pub use self::interleaved::{
-    InterleavedFrames, hold_interleaved_show, interleaved_greymap, printable_interleaved,
+    DiagramPlace, InterleavedFrames, RenderedDisplay, display_place, hold_interleaved_show,
+    interleaved_greymap, printable_interleaved, render_intervals, rendered_displays,
     write_interleaved_frames,
 };
 

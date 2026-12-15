@@ -16,11 +16,11 @@ use lambda_diagram::{
 use lambda_emulate::TokenId;
 use lambda_emulate::llama2c::{BEGINNING, decode_all};
 use lambda_emulate::run::hold_vocabulary;
-use lambda_emulate::run::journal::{EntryIndex, Journal, Sources, Unpacker};
+use lambda_emulate::run::journal::{Journal, Sources, Unpacker};
 use lambda_emulate::run::pages::{
     InterleavedFrames, PageFrames, eighth_of_a_cell, hold_interleaved_show, hold_page_show,
-    page_screen, printable_interleaved, printable_layout, write_interleaved_frames,
-    write_page_frames,
+    page_screen, printable_interleaved, printable_layout, rendered_displays,
+    write_interleaved_frames, write_page_frames,
 };
 use lambda_emulate::run::timelapse::run_beta_steps;
 use lambda_emulate::run::window::{
@@ -272,38 +272,65 @@ fn shown_interleaved(
             directory.display()
         )),
     );
-    let Some(_) = directory else { return Ok(()) };
-    // The run's term once the page before the last token is written, with
-    // the last token's work still ahead of it: its diagram holds that
-    // page's display, the display the film shows between two tokens.
+    let Some(directory) = directory else { return Ok(()) };
+    // The run's term once each append is reduced, its display rendered:
+    // where the display stands in it, and how large it is beside it.
     let started = Instant::now();
-    let shown_appends = journal.shown();
-    let before_last = shown_appends[shown_appends.len().saturating_sub(2)];
-    let at = (0..=before_last.index())
-        .filter_map(|index| journal.entry(EntryIndex::new(index)).cost_in_run)
-        .fold(0_u64, |steps, cost| steps.saturating_add(cost.beta_steps));
-    let chain = unpacker
-        .chain_at(sources, NodeLimit::nodes(1 << 32), at)
+    let mut store = TermStore::new();
+    let rendered = rendered_displays(&mut unpacker, sources, &text, &mut store, RUN_TERM_LIMIT)
         .map_err(|error| error.to_string())?;
-    let whole = Layouter::new(Style::Standard)
-        .dimensions(&chain.store, chain.term)
-        .map_err(|error| error.to_string())?;
-    let share = |part: u32, whole: u32| f64::from(part) / f64::from(whole);
+    let mut layouter = Layouter::new(Style::Standard);
+    let mut table = String::from(
+        "append\tentry\tstart\trendered\tcolumn\trow\trun width\trun height\tdisplay width\t\
+         display height\n",
+    );
+    for (index, shown) in rendered.iter().enumerate() {
+        let Some(place) = shown.place else {
+            return Err(format!(
+                "the run's term at beta-step {} does not hold the display of entry {}",
+                shown.interval.end,
+                shown.interval.entry.index()
+            ));
+        };
+        let whole = layouter.extent(&store, shown.run);
+        table.push_str(&format!(
+            "{index}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            shown.interval.entry.index(),
+            shown.interval.start,
+            shown.interval.end,
+            place.column,
+            place.row,
+            whole.width,
+            whole.height,
+            dimensions.width.get(),
+            dimensions.height.get(),
+        ));
+    }
+    write_file(&directory.join("displays.tsv"), table.as_bytes())?;
+    let last = rendered.last().ok_or("the run showed no page")?;
+    let whole = layouter.extent(&store, last.run);
+    let share = |part: u32, whole: u64| f64::from(part) / whole as f64;
     println!(
-        "The run's term after the append of entry {}, at beta-step {at} of {}, takes {} nodes, \
-         and its diagram is {} × {}, in {:.1} s: the display is {:.3} of its width and {:.3} of \
-         its height.",
-        before_last.index(),
-        run_beta_steps(&journal),
-        chain.store.len(),
-        whole.width.get(),
-        whole.height.get(),
+        "Once each of the {} appends is reduced, the run's term holds its display whole, in {:.1} \
+         s; where it stands is in displays.tsv. After the last, at beta-step {} of {}, the run's \
+         diagram is {} × {} and the display {:.2e} of its width and {:.3} of its height, its grid \
+         at column {} and row {}.",
+        rendered.len(),
         started.elapsed().as_secs_f64(),
-        share(dimensions.width.get(), whole.width.get()),
-        share(dimensions.height.get(), whole.height.get()),
+        last.interval.end,
+        run_beta_steps(&journal),
+        whole.width,
+        whole.height,
+        share(dimensions.width.get(), whole.width),
+        share(dimensions.height.get(), whole.height),
+        last.place.map_or(0, |place| place.column),
+        last.place.map_or(0, |place| place.row),
     );
     Ok(())
 }
+
+/// The most nodes the run's term takes once an append is reduced.
+const RUN_TERM_LIMIT: NodeLimit = NodeLimit::nodes(1 << 32);
 
 /// The table of the appends of `journal`, the prompt's and every token's:
 /// each one's token, text, entry, beta-steps and replays; and the

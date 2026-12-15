@@ -65,3 +65,47 @@ fn frames_are_not_written_where_no_directory_can_be_made() {
     std::fs::remove_dir(&directory).expect("made and empty");
     assert!(matches!(written, Ok(None)), "{written:?}");
 }
+
+#[test]
+fn a_display_is_found_where_the_diagram_of_a_term_that_holds_it_draws_it() {
+    use lambda_diagram::{Column, Row, draw};
+    use lambda_library::components::display::interleaved::{Bits, Cycles, Layout};
+
+    let mut store = TermStore::new();
+    let cells = Cells { columns: 2, rows: 2 };
+    let layout = Layout::new(cells, Cycles::ONE).expect("a layout");
+    let bits = Bits::new(layout, vec![true, false, false, true]).expect("four pixels");
+    let display = bits.term(&mut store, NodeLimit::UNLIMITED).expect("no limit").term();
+    // λa b. a b DISPLAY (λc. c): two binders above it, two occurrences
+    // before it.
+    let [a, b] = [1, 0].map(|index| store.var(Index::new(index)));
+    let c = store.var(Index::ZERO);
+    let identity = store.abs(c);
+    let applied = store.app_many(a, [b, display, identity]);
+    let term = store.abs_many(2, applied);
+    let place = display_place(&store, term, display, layout).expect("it holds the display");
+    let origin = layout.display_origin();
+    assert_eq!(place, DiagramPlace { column: 8, row: 4 + u64::from(origin.row.get()) });
+    // The grid is drawn there, pixel for pixel, as it is drawn alone.
+    let (alone, whole) =
+        (draw(&store, display).expect("small"), draw(&store, term).expect("small"));
+    let grid = layout.display_dimensions();
+    let at = |column: u64, row: u64| {
+        let narrow = |value: u64| u32::try_from(value).expect("a small diagram");
+        (Column::new(narrow(column)), Row::new(narrow(row)))
+    };
+    for row in 0..u64::from(grid.height.get()) {
+        for column in 0..u64::from(grid.width.get()) {
+            let (own_column, own_row) =
+                at(u64::from(origin.column.get()) + column, u64::from(origin.row.get()) + row);
+            let (there_column, there_row) = at(place.column + column, place.row + row);
+            assert_eq!(
+                alone.get(own_column, own_row),
+                whole.get(there_column, there_row),
+                "pixel {column}, {row} of the grid"
+            );
+        }
+    }
+    // A term without it does not hold it.
+    assert_eq!(display_place(&store, identity, display, layout), None);
+}

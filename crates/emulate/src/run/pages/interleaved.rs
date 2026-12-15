@@ -14,15 +14,18 @@ use lambda_library::components::control::generate::HeldShow;
 use lambda_library::components::display::grid::Shape;
 use lambda_library::components::display::interleaved::{
     Bits, BlockSide, Cycles, InterleavedPage, InterleavedSink, InterleavedText,
-    InterleavedTextError,
+    InterleavedTextError, Layout,
 };
 use lambda_library::components::display::text::{GlyphSet, TextLayout};
 use lambda_library::components::text::token::{HeldVocabulary, TooManyNodes};
 use lambda_library::evaluation::{Held, HeldName};
 use lambda_library::{HeldTerm, Library};
-use lambda_term::{Importer, NodeLimit, TermDigest, TermId, TermStore, term_digest};
+use lambda_term::traversal::{Folded, tabulate};
+use lambda_term::{
+    Importer, Node, NodeLimit, TermDigest, TermId, TermStore, TermTable, term_digest,
+};
 
-use super::super::journal::{Sources, Unpacker};
+use super::super::journal::{Interval, Journal, Sources, Unpacker};
 use super::PageError;
 
 /// An interleaved display of `cells` in unscii-8's printable ASCII
@@ -166,4 +169,137 @@ pub fn write_interleaved_frames(
         });
     }
     Ok(last)
+}
+
+/// A place in the diagram of a term, in pixels from its top left corner:
+/// counted in `u64`, because the diagram of a run's term is far wider than
+/// a picture can be.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct DiagramPlace {
+    /// The column, from the left edge.
+    pub column: u64,
+    /// The row, from the top.
+    pub row: u64,
+}
+
+/// Where the grid of `display`, an interleaved display of `layout`, begins
+/// in the diagram of `term` in the standard style, at its first
+/// occurrence in the order of the tree; `None` if `term` does not hold
+/// it. A subterm is drawn as it is alone, four columns further right for
+/// every variable occurrence before it and two rows further down for
+/// every binder above it, so the place is the display's own
+/// [`display_origin`](Layout::display_origin) moved by as much.
+///
+/// It walks the graph of `term` twice, a step a node, and then the way
+/// down to the occurrence.
+#[must_use]
+pub fn display_place(
+    store: &TermStore,
+    term: TermId,
+    display: TermId,
+    layout: Layout,
+) -> Option<DiagramPlace> {
+    let mut occurrences: TermTable<u64> = TermTable::new();
+    tabulate(store, term, &mut occurrences, |_, folded| match folded {
+        Folded::Var(_) => 1,
+        Folded::Abs(body) => body,
+        Folded::App(function, argument) => function.saturating_add(argument),
+    });
+    let mut holds: TermTable<bool> = TermTable::new();
+    let found = tabulate(store, term, &mut holds, |subterm, folded| {
+        subterm == display
+            || match folded {
+                Folded::Var(_) => false,
+                Folded::Abs(body) => body,
+                Folded::App(function, argument) => function || argument,
+            }
+    });
+    if !found {
+        return None;
+    }
+    let (mut at, mut before, mut binders) = (term, 0_u64, 0_u64);
+    while at != display {
+        match store.node(at) {
+            Node::Var(_) => return None,
+            Node::Abs(body) => {
+                binders = binders.saturating_add(1);
+                at = body;
+            }
+            Node::App(function, argument) => {
+                if holds.get(function).copied().unwrap_or(false) {
+                    at = function;
+                } else {
+                    let width = occurrences.get(function).copied().unwrap_or(0);
+                    before = before.saturating_add(width);
+                    at = argument;
+                }
+            }
+        }
+    }
+    let origin = layout.display_origin();
+    Some(DiagramPlace {
+        column: before.saturating_mul(4).saturating_add(u64::from(origin.column.get())),
+        row: binders.saturating_mul(2).saturating_add(u64::from(origin.row.get())),
+    })
+}
+
+/// The appends of the run of `journal` that it reduced, in the order it
+/// showed them, the prompt's first, each with the beta-steps of the run
+/// before it and once it is reduced. An append on an interleaved display
+/// renders its display last, so the display is whole from the end of its
+/// interval on, until the next append's ends.
+#[must_use]
+pub fn render_intervals(journal: &Journal) -> Vec<Interval> {
+    let shown = journal.shown();
+    journal.intervals().into_iter().filter(|interval| shown.contains(&interval.entry)).collect()
+}
+
+/// An append of a run on an interleaved display, and the run's term once
+/// it is reduced.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RenderedDisplay {
+    /// The append, its component and the beta-steps of the run before it
+    /// and once it is reduced, its display rendered.
+    pub interval: Interval,
+    /// The run's term once the append is reduced, in the store it was made
+    /// in.
+    pub run: TermId,
+    /// The page the append gave, in the same store.
+    pub page: TermId,
+    /// Its display.
+    pub display: TermId,
+    /// Where the display's grid begins in the diagram of the run's term
+    /// at the end of the append, if the term holds it there.
+    pub place: Option<DiagramPlace>,
+}
+
+/// Every append of `sources.journal` the run reduced, each with the page
+/// it gave and where that page's display stands in the run's term once
+/// the append is reduced: the term made with `unpacker` in `store`,
+/// within `limit` nodes, forward from one append to the next, so that it
+/// costs the run's beta-steps once.
+///
+/// # Errors
+///
+/// Fails if the run's term or a page cannot be made, or a page is not a
+/// page.
+pub fn rendered_displays(
+    unpacker: &mut Unpacker,
+    sources: Sources<'_, '_>,
+    text: &InterleavedText,
+    store: &mut TermStore,
+    limit: NodeLimit,
+) -> Result<Vec<RenderedDisplay>, PageError> {
+    let mut rendered = Vec::new();
+    for interval in render_intervals(sources.journal) {
+        let entry = interval.entry;
+        let unpack = |error| PageError::Unpack { entry, error };
+        let reached = unpacker.run_term_at(sources, interval.end, store, limit).map_err(unpack)?;
+        let value = sources.journal.entry(entry).result.ok_or(PageError::Unfinished { entry })?;
+        let page = unpacker.value_term(sources, value, store).map_err(unpack)?;
+        let display = InterleavedPage::display(store, page).map_err(PageError::NotAPage)?;
+        let place = display_place(store, reached.term, display, text.layout());
+        rendered.push(RenderedDisplay { interval, run: reached.term, page, display, place });
+    }
+    Ok(rendered)
 }

@@ -356,7 +356,7 @@ fn a_run_shown_on_an_interleaved_display_shows_the_native_display_after_every_to
         Cycles, InterleavedPageState, InterleavedSink, InterleavedText,
     };
 
-    use crate::run::pages::write_interleaved_frames;
+    use crate::run::pages::{rendered_displays, write_interleaved_frames};
 
     let integer = IntegerModel::quantise(&random_model(2), QuantiseOptions::DEFAULT).expect("fits");
     let weights = Rc::new(integer.model_weights().expect("the library takes the model"));
@@ -439,6 +439,21 @@ fn a_run_shown_on_an_interleaved_display_shows_the_native_display_after_every_to
         None,
     );
     assert!(matches!(shifted, Err(crate::run::pages::PageError::OtherDisplay { .. })));
+    // Once each append is reduced, the run's term holds its display whole,
+    // the native display of the text so far.
+    let sources = Sources { journal: &run.journal, library: &library, held: &held };
+    let mut store = TermStore::new();
+    let rendered =
+        rendered_displays(&mut unpacker, sources, &text, &mut store, NodeLimit::UNLIMITED)
+            .expect("every page is made");
+    assert_eq!(rendered.len(), pages.len());
+    for (shown, page) in rendered.iter().zip(&pages) {
+        let native = page.bits().term(&mut store, NodeLimit::UNLIMITED).expect("no limit").term();
+        assert_eq!(shown.display, native);
+        assert!(shown.place.is_some(), "the run's term holds the display of {:?}", shown.interval);
+        assert_eq!(shown.interval.component, "display_interleaved_append");
+    }
+    assert!(rendered.windows(2).all(|pair| pair[0].interval.end <= pair[1].interval.start));
     let (reduced, _) =
         check_reduced(&mut run.journal, &library, &held, Fuel::UNLIMITED).expect("checks");
     assert!(reduced > run.tokens.len() as u64);

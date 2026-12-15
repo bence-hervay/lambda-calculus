@@ -104,8 +104,9 @@
 //! cycles a pixel instead, its append reduced as its term by default: the
 //! page after every token, made from the journal, must show the native
 //! display of the same text, the same term; `--show-frames` draws each in
-//! blocks of a pixel, and then states how large the last display is
-//! beside the run's term at its end, whose diagram holds it.
+//! blocks of a pixel, and then makes the run's term once each append is
+//! reduced, checks that it holds the display whole and writes where, in
+//! its diagram, the display's grid begins (`displays.tsv`).
 //! `--write-program FILE` with `--show` makes the program that shows the
 //! same text on the same page, whose normal form is the last page, writes
 //! it and reads it back if binary lambda calculus writes it in no more
