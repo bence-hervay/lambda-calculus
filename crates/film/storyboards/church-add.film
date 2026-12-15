@@ -5,8 +5,11 @@
 -- else, its root shrinking to a unit below its lowest line across; the
 -- occurrence's line stays in its column and its top comes down onto the
 -- copy's foot, the function's line going on down past the link; the
--- redex's binder shrinks to its left end and fades, and its link shrinks
--- into its left end, which keeps hanging on the function's line.
+-- redex's binder is cut half way between the occurrences, each piece a T
+-- on its occurrence, shrinking onto it until the copy covers it; and its
+-- link shrinks to a unit past the function's line, which it keeps hanging
+-- on, and fades as the step goes back to rest. Every position, length
+-- and fade goes by the one easing.
 film 1920x1080 60fps
     background #000000
     plain      #f0f0f0
@@ -14,8 +17,8 @@ film 1920x1080 60fps
     counter    bottom-right
 
 -- The substitution's colours, the same in every step: the argument in
--- blue, and the variable in red, its binder and each occurrence down to
--- the occurrence's own foot. Every step lights up from white before it
+-- blue, and the variable in red, its binder and each occurrence down to a
+-- unit above the line across it meets. Every step lights up from white before it
 -- moves, the copies land half blue and half red, in purple, and it goes
 -- back to white before the next step lights up.
 palette
