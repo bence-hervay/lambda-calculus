@@ -286,7 +286,8 @@ impl Director {
     /// [`skip`](Self::skip) does, so that `frame` is drawn next as it would
     /// be after them, but for less: a layer of a shot that is over by
     /// `frame` only counts its beta-steps, which is all of it ever shown
-    /// again.
+    /// again, and so does a card, whose camera is where each frame puts it
+    /// and whose motion is made only for the frames drawn.
     ///
     /// # Errors
     ///
@@ -355,7 +356,11 @@ impl Director {
             let seen = presence(local, appearance.enter, appearance.leave, appearance.fade) > 0.0;
             let pass = match going {
                 Going::Draw if seen => Pass::Draw,
-                Going::Seek { shot: sought } if layer.shot.0 < sought => Pass::Count,
+                // A card's camera is where its frame puts it, whatever
+                // came before.
+                Going::Seek { shot: sought } if layer.shot.0 < sought || layer.card.is_some() => {
+                    Pass::Count
+                }
                 Going::Draw | Going::Skip | Going::Seek { .. } => Pass::Skip,
             };
             state.advance(layer, slot, local, pass, context)?;

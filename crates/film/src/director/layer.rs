@@ -102,8 +102,10 @@ pub(super) enum Pass {
     /// Gone through without being drawn: its reduction and its camera move
     /// as if it had been.
     Skip,
-    /// Only counted: the layer's shot is over by the frame sought, and its
-    /// count of beta-steps is all of it shown again.
+    /// Only counted, on the way to a frame that does not need its camera
+    /// moved through this one: its shot is over by then, and its count of
+    /// beta-steps is all of it shown again, or its camera, a card's, keeps
+    /// nothing from one frame to the next.
     Count,
 }
 

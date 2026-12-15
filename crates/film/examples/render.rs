@@ -10,8 +10,9 @@
 //! `--frames A..B` makes frames `A` to `B − 1` only, having sought frame
 //! `A` past the frames before without drawing them, so that parts of a
 //! film render in parallel and are joined after: the shots before `A`'s
-//! are only counted, and `A`'s own gone through. `--stills` writes the
-//! frames listed as `frame-NNNNNN.png` into a directory, seeking each.
+//! and the cards of its own are only counted, and the rest gone through.
+//! `--stills` writes the frames listed as `frame-NNNNNN.png` into a
+//! directory, seeking each.
 //! Every run states what each frame cost.
 
 use std::process::ExitCode;
