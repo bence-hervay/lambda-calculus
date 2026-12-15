@@ -59,6 +59,8 @@ pub(crate) struct ShowRequest<'a> {
     pub frames: Option<&'a str>,
     /// The file of the program.
     pub program: Option<&'a str>,
+    /// Whether to say which applications touched the session.
+    pub touched: bool,
 }
 
 /// Runs the model's loop that shows its text on a page of unscii-8's
@@ -243,6 +245,9 @@ fn shown_interleaved(
     held.show(&show, library, build, TERMINAL_LIMIT);
     let sources = Sources { journal: &journal, library, held: &held };
     let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    if request.touched {
+        super::touched::touched(&mut unpacker, sources)?;
+    }
     let started = Instant::now();
     let side = layout.calibration_side();
     let output = directory.map(|directory| (directory, side));

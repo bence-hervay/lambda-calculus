@@ -70,6 +70,7 @@ mod record;
 #[cfg(test)]
 pub(crate) mod tests;
 mod track;
+mod twice;
 mod unpack;
 mod value;
 
@@ -95,6 +96,7 @@ pub use self::entry::{
 pub use self::held::{HeldError, HeldTable};
 use self::record::Recorder;
 pub use self::track::{Interval, Part, Role, Tracked};
+pub use self::twice::ReducedTwice;
 pub use self::unpack::{Checked, Reached, Sources, UnpackError, Unpacker};
 use self::value::{Packed, PackedFloats, PackedSigned, Values};
 pub use self::value::{StoredValue, ValueId};

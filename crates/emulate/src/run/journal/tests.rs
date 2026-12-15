@@ -856,3 +856,35 @@ fn a_church_numeral_is_kept_as_its_count_and_made_its_canonical_term() {
     assert_eq!(journal.intern_value::<Church>(&index).expect("kept"), place);
     assert_ne!(journal.intern_value::<Church>(&(index + 1)).expect("kept"), place);
 }
+
+#[test]
+fn reduced_twice_an_application_costs_less_again_only_if_it_touched_its_session() {
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let weights = weights();
+    let journal = journal_of(&mut library, &weights, heads_and_rows_compared, &[3, 1]);
+    let held = HeldTable::llama(&weights);
+    let mut unpacker = Unpacker::new(lambda_reduce::MachineOptions::DEFAULT);
+    let sources = Sources { journal: &journal, library: &library, held: &held };
+    let reduced = unpacker.reduce_twice(sources, NodeLimit::UNLIMITED).expect("reduced");
+    // Every application the run reduced, in order, the first time at its
+    // cost in the run, the second at no more.
+    let applications: Vec<EntryIndex> = (0..journal.len())
+        .map(EntryIndex::new)
+        .filter(|&entry| journal.entry(entry).cost_in_run.is_some())
+        .collect();
+    let entries: Vec<EntryIndex> = reduced.iter().map(|twice| twice.entry).collect();
+    assert_eq!(entries, applications);
+    for twice in &reduced {
+        let in_run = journal.entry(twice.entry).cost_in_run.map(|cost| cost.beta_steps);
+        assert_eq!(Some(twice.first.beta_steps), in_run, "{twice:?}");
+        assert!(twice.again.beta_steps <= twice.first.beta_steps, "{twice:?}");
+        assert_eq!(twice.touched(), twice.again.beta_steps < twice.first.beta_steps);
+    }
+    // The first application of a component forces what its term computes
+    // once; the same component again finds it forced.
+    let touched: Vec<&ReducedTwice> = reduced.iter().filter(|twice| twice.touched()).collect();
+    assert!(!touched.is_empty() && touched.len() < reduced.len(), "{reduced:?}");
+    // A constant larger than the limit is refused.
+    let refused = unpacker.reduce_twice(sources, NodeLimit::nodes(10));
+    assert!(matches!(refused, Err(UnpackError::ChainTooLarge { .. })), "{refused:?}");
+}

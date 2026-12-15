@@ -43,6 +43,13 @@
 //! at that beta-step of the run, and `--write-term FILE` writes it in
 //! binary lambda calculus if it takes no more than 2²⁹ bits.
 //!
+//! `--journal touched`, with `--show` and `--show-cycles`, reduces every
+//! application the run reduced twice in a row, in a session made from the
+//! run's term, and states which touched the session: forced something of
+//! it that the applications after them found forced, so that the second
+//! time took fewer beta-steps; and, at evenly spaced beta-steps of the
+//! run, the touched applications before it and the one under way.
+//!
 //! `--timelapse DIRECTORY` draws the run's term, rebuilt from the
 //! journal, at `--timelapse-frames N` (100 by default) evenly spaced
 //! beta-steps of the run, from its start to its results, each into a PNG
@@ -123,6 +130,7 @@
 //! ```
 
 mod show;
+mod touched;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -203,6 +211,7 @@ struct Request {
     power: u32,
     ledger: Option<String>,
     journal: bool,
+    touched: bool,
     chain_limit: Option<u64>,
     term_at: Option<u64>,
     write_term: Option<String>,
@@ -222,7 +231,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
     let [checkpoint, tokenizer, options @ ..] = arguments else {
         return Err("CHECKPOINT TOKENIZER [--prompt TEXT] [--tokens N] [--pass PASS] \
                     [--policy POLICY] [--temperature T] [--seed S] [--power P] \
-                    [--ledger FILE] [--journal check] [--chain-limit NODES] \
+                    [--ledger FILE] [--journal check|touched] [--chain-limit NODES] \
                     [--term-at BETA-STEPS] [--write-term FILE] [--write-chain FILE] \
                     [--timelapse DIRECTORY [--timelapse-frames N] [--timelapse-size WxH]] \
                     [--window W,K] [--end TOKEN|none] [--write-program FILE] \
@@ -241,6 +250,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         power: TableOptions::DEFAULT.power,
         ledger: None,
         journal: false,
+        touched: false,
         chain_limit: None,
         term_at: None,
         write_term: None,
@@ -279,6 +289,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
             "--power" => request.power = count(value)?,
             "--ledger" => request.ledger = Some(value.clone()),
             "--journal" if value == "check" => request.journal = true,
+            "--journal" if value == "touched" => request.touched = true,
             "--chain-limit" => request.chain_limit = Some(count(value)?),
             "--term-at" => request.term_at = Some(count(value)?),
             "--write-term" => request.write_term = Some(value.clone()),
@@ -878,7 +889,8 @@ fn windowed(
         let frames = request.show_frames.as_deref();
         let program = request.write_program.as_deref();
         let cycles = request.show_cycles;
-        let show = show::ShowRequest { cells, cycles, prompt: text, frames, program };
+        let touched = request.touched;
+        let show = show::ShowRequest { cells, cycles, prompt: text, frames, program, touched };
         let held = (&model, vocabulary);
         let policy = request.policy.clone();
         let run = (prompt.as_slice(), options, drawing);

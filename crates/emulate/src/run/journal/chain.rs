@@ -75,7 +75,7 @@ pub struct Chain {
 
 /// What a binding of the run's term is defined as.
 #[derive(Clone, Debug)]
-enum Definition {
+pub(super) enum Definition {
     /// A component's term.
     Component(ComponentId),
     /// The term of a definition of the library an argument is prepared by.
@@ -105,9 +105,9 @@ enum Held {
 
 /// The bindings of the run's term in order, and the places of the
 /// applications among them.
-struct Plan {
-    definitions: Vec<Definition>,
-    applications: Vec<(EntryIndex, usize)>,
+pub(super) struct Plan {
+    pub(super) definitions: Vec<Definition>,
+    pub(super) applications: Vec<(EntryIndex, usize)>,
 }
 
 /// The root that `argument`, passed as a root held from before, is found
@@ -163,7 +163,7 @@ impl Planner {
 }
 
 /// The roots of the run's session in the order it made them.
-fn plan(journal: &Journal) -> Result<Plan, UnpackError> {
+pub(super) fn plan(journal: &Journal) -> Result<Plan, UnpackError> {
     let mut planner = Planner::default();
     let mut applications = Vec::new();
     for index in 0..journal.len() {
