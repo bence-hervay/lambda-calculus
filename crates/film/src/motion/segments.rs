@@ -265,9 +265,9 @@ pub enum Pairing {
     Extension,
     /// The redex's application link, which shrinks towards its left end,
     /// that end hanging on the line the function hangs from wherever the
-    /// line goes, to a unit past that line's right, two rows below where
-    /// the line across above it on that line goes, as far below it as the
-    /// next line across, fading as it shrinks; or the
+    /// line goes, to a unit past that line's right, into the line across
+    /// above it on that line, on the row where that line goes, fading out
+    /// as it shrinks; or the
     /// redex's abstraction line if its variable does not occur, which
     /// shrinks to its left end and fades.
     Shrinks,
@@ -601,9 +601,9 @@ fn caps(
 /// Where the link of the redex of the step `provenance` describes, from
 /// the diagram of `before`, whose node segments are `from`, goes as it
 /// shrinks, given the `pairs` of the rest: into its left end, which hangs
-/// on the line its function hangs from, wherever that line goes, two rows
-/// below where the lowest line across above it on that line goes. None if
-/// it is no link, or the line it hangs on goes nowhere.
+/// on the line its function hangs from, wherever that line goes, and into
+/// the lowest line across above it on that line, on the row where that
+/// line goes. None if it is no link, or the line it hangs on goes nowhere.
 fn attached_link(
     before: &Tree,
     from: &[Segment],
@@ -655,5 +655,5 @@ fn attached_link(
     // A unit past the right of the line it hangs on, which it does not
     // hide under.
     let end = hung_to + (left - column);
-    Some(Segment::Across { row: above_to + 2.0, left: end, right: hung_to + 1.5 })
+    Some(Segment::Across { row: above_to, left: end, right: hung_to + 1.5 })
 }

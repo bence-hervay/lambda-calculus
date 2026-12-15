@@ -474,8 +474,10 @@ fn a_step_lights_up_before_it_moves_and_goes_back_to_rest_after_it() {
     // Landed, `(λy. y) (λy. y)`: the application is the body's and the
     // rest is the copies', but for what the application lengthens the
     // copies' lines by, from its top edge down, which is no variable's.
-    // The redex's link has gone.
+    // The redex's link has gone: nothing is left faded, and so nothing
+    // of it inside the body's link it went into.
     let inks = worn(timing.end);
+    assert!(inks.iter().all(|ink| ink.opacity >= 1.0));
     let links =
         inks.iter().filter(|ink| matches!(ink.segment(), Segment::Across { row, .. } if row > 0.5));
     assert!(links.into_iter().all(|ink| ink.colour == contractum));
@@ -800,10 +802,14 @@ fn a_copying_step_carries_a_whole_copy_to_each_occurrence_and_leaves_its_line_in
     assert_eq!(from[4], down(5.5, 1.0, 3.0));
     // The body's application stays; `λx` shrinks to its left end, where
     // it is, and the redex's link into its left end, on the first
-    // occurrence's line, which stays in its column, two rows below the
-    // body's link, where it is too.
+    // occurrence's line, which stays in its column, and into the body's
+    // link, on its row, where it is too.
     assert_eq!(find(2, Pairing::Same).after, Some(Position(0)));
-    assert_eq!(find(0, Pairing::Shrinks).to, across(4.5, 1.0, 3.0));
+    let Segment::Across { row: body, .. } = find(2, Pairing::Same).to else {
+        panic!("a link runs across");
+    };
+    assert_eq!(body, 2.5);
+    assert_eq!(find(0, Pairing::Shrinks).to, across(2.5, 1.0, 3.0));
     // `λx` is cut half way between the occurrences, and each piece shrinks
     // onto its copy's line, to the unit over it, a unit above the copy's
     // foot.
@@ -1034,7 +1040,7 @@ fn a_binder_s_pieces_turn_with_their_occurrences() {
 }
 
 #[test]
-fn a_redex_s_link_shrinks_to_a_unit_past_the_line_it_hangs_on() {
+fn a_redex_s_link_shrinks_into_the_line_above_it_to_a_unit_past_the_line_it_hangs_on() {
     let mut store = TermStore::new();
     let texts = [
         "λz. (λx. x x) (λy. z y)",
@@ -1074,8 +1080,8 @@ fn a_redex_s_link_shrinks_to_a_unit_past_the_line_it_hangs_on() {
             }
             let Segment::Down { column, .. } = line.to else { panic!("a line runs down") };
             assert_eq!(link.to.ends().1.0, column + 1.5, "{text} {index}");
-            // Two rows below where the line across above it goes, which
-            // may be up or down the line from where it is.
+            // Into the line across above it, on the row where that line
+            // goes, which may be up or down the line from where it is.
             let (Segment::Across { row, .. }, Segment::Across { row: target, .. }) =
                 (link.from, link.to)
             else {
@@ -1100,7 +1106,26 @@ fn a_redex_s_link_shrinks_to_a_unit_past_the_line_it_hangs_on() {
                 })
                 .max_by(|one, other| one.0.total_cmp(&other.0))
                 .unwrap();
-            assert_eq!(target, above.1 + 2.0, "{text} {index}");
+            assert_eq!(target, above.1, "{text} {index}");
+            // Inside that line where it lands, but for the unit past the
+            // line it hangs on when the line across is a piece of the
+            // redex's binder, a unit wide over that line; it fades out
+            // with the link.
+            let on_target = |segment: Segment| match segment {
+                Segment::Across { row, .. } => row == target,
+                Segment::Down { .. } => false,
+            };
+            let covered = pairs.iter().any(|pair| match (pair.to, link.to) {
+                (
+                    Segment::Across { left, right, .. },
+                    Segment::Across { left: start, right: end, .. },
+                ) => on_target(pair.to) && left <= start && end <= right && pair.before != redex,
+                _ => false,
+            });
+            let capped = pairs
+                .iter()
+                .any(|pair| matches!(pair.pairing, Pairing::Cap { .. }) && on_target(pair.to));
+            assert!(covered || capped, "{text} {index}");
         }
     }
     assert!(moved > 0, "a link that goes up or down");
