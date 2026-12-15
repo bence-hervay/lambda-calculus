@@ -10,9 +10,9 @@ use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
     Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
     CopyTint, Corner, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule, MarkSpec,
-    Motion, Move, Newest, Outcome, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion,
-    RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle,
-    StepsSpec, Storyboard, Tempo, Tone, Unfold,
+    Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, RunDrawing, RunIndex,
+    RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor,
+    StepStyle, StepsSpec, Storyboard, Tempo, Tone, Unfold,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -453,8 +453,20 @@ fn read_layer(
                     return Err(error(StoryboardErrorKind::Missing("at"), word.span));
                 }
                 let position = read_beat_position(&mut arguments)?;
-                let easing = arguments.optional_name().unwrap_or(Easing::EaseInOut);
-                parts.beats.push(Beat { at, position, easing });
+                let pace = if arguments.keyword("exp") {
+                    if !arguments.keyword("first") {
+                        return Err(error(StoryboardErrorKind::Missing("first"), end));
+                    }
+                    let first = positive(arguments.word("how long the first step takes")?)?;
+                    if !arguments.keyword("double") {
+                        return Err(error(StoryboardErrorKind::Missing("double"), end));
+                    }
+                    let double = positive(arguments.word("the time the rate doubles in")?)?;
+                    Pace::Exponential { first, double }
+                } else {
+                    Pace::Eased(arguments.optional_name().unwrap_or(Easing::EaseInOut))
+                };
+                parts.beats.push(Beat { at, position, pace });
             }
             "pace" => {
                 // pace end COMPONENT N at TIME first LENGTH ratio R floor LENGTH [EASING]
@@ -518,7 +530,7 @@ fn read_layer(
                 parts.beats.push(Beat {
                     at,
                     position: BeatPosition::End { component: component.clone(), nth },
-                    easing,
+                    pace: Pace::Eased(easing),
                 });
                 let mut length = first.get();
                 let mut next = nth;
@@ -528,7 +540,7 @@ fn read_layer(
                     parts.beats.push(Beat {
                         at,
                         position: BeatPosition::End { component: component.clone(), nth: next },
-                        easing,
+                        pace: Pace::Eased(easing),
                     });
                     length *= ratio;
                 }
@@ -1446,7 +1458,18 @@ fn read_style(
         "move" => {
             let mut motion = Motion::DEFAULT;
             if arguments.keyword("hold") {
-                motion.hold = seconds(arguments.word("a time")?)?;
+                let word = arguments.word("the part of a step it is held")?;
+                motion.hold = percent(word)?;
+                if motion.hold >= 1.0 {
+                    return Err(error(
+                        StoryboardErrorKind::OutOfRange {
+                            what: "the part of a step it is held",
+                            range: "below 100%, to leave room for the morph",
+                            found: word.text.to_string(),
+                        },
+                        word.span,
+                    ));
+                }
             }
             if arguments.keyword("tint") {
                 motion.copies = named::<CopyTint>(arguments.word("mix or keep")?)?;

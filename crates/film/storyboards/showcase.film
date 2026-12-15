@@ -6,11 +6,18 @@ film 1920x1080 60fps
     font       unscii-8 scale 2
     counter    bottom-right
 
+palette
+    variable 0  argument 220  link 55
+
 shot showcase 10s
 
 layer showcase/not-true
     source  exhibit not-true
     engine  stepper
+    style   move hold 25% tint mix smoother
+    mark    variable redex
+    mark    argument argument
+    mark    link link
     steps   fill ease-in-out over 5s
     tint    0
     place   cell 1,1 of 4x3
@@ -22,6 +29,10 @@ layer showcase/not-true
 layer showcase/church-multiply
     source  exhibit church-multiply
     engine  stepper
+    style   move hold 25% tint mix smoother
+    mark    variable redex
+    mark    argument argument
+    mark    link link
     steps   fill ease-in-out over 5s
     tint    28
     place   cell 2,1 of 4x3

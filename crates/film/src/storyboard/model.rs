@@ -443,7 +443,7 @@ pub enum Engine {
 }
 
 /// Where a layer's reduction is at a time of its shot: between two beats
-/// it goes from the one to the other, eased as the later says.
+/// it goes from the one to the other at the pace the later says.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Beat {
     /// The time, in the shot.
@@ -451,7 +451,27 @@ pub struct Beat {
     /// Where the reduction is then.
     pub position: BeatPosition,
     /// How it goes there from the beat before.
-    pub easing: Easing,
+    pub pace: Pace,
+}
+
+/// How a reduction goes from one beat to the next: where it is between
+/// them, in beta-steps and a part of the next, from which each step's own
+/// motion follows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pace {
+    /// Eased over the time between the two beats.
+    Eased(Easing),
+    /// Step after step from the beat before, the first taking `first` and
+    /// the rate of steps doubling every `double`: slow at first and ever
+    /// quicker, so that `n` steps take `double · log2(1 + n · (2^(first /
+    /// double) − 1))`. It holds the later beat's place once there, and is
+    /// there at that beat's time in any case.
+    Exponential {
+        /// How long the first step takes.
+        first: Seconds,
+        /// The time in which the rate of steps doubles.
+        double: Seconds,
+    },
 }
 
 /// A place in a reduction.
@@ -606,10 +626,11 @@ impl Tone {
 /// morph, and its parts back at rest while it is held still again.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Motion {
-    /// How long a step is held still, half before the morph and half
-    /// after it, while steps are slow; less as they quicken, none at the
-    /// quickest, where nothing lights up.
-    pub hold: Seconds,
+    /// The part of a step it is held still, from 0 to below 1: half of it
+    /// before the morph, while the step's parts light up, and half after
+    /// it, while they go back to rest. It is the same part of every step,
+    /// however long; with none, nothing lights up.
+    pub hold: f64,
     /// What colour the copies of the argument take.
     pub copies: CopyTint,
     /// How the morph goes.
@@ -621,15 +642,11 @@ pub struct Motion {
 }
 
 impl Motion {
-    /// A hold of half a second, around a smoothstep morph; the copies
-    /// landing as a mix of the argument's colour and the variable's; no
-    /// line framed.
-    pub const DEFAULT: Self = Self {
-        hold: Seconds::milliseconds(500),
-        copies: CopyTint::Mix,
-        easing: Easing::Smooth,
-        outline: None,
-    };
+    /// A hold of a quarter of the step, around a smootherstep morph; the
+    /// copies landing as a mix of the argument's colour and the
+    /// variable's; no line framed.
+    pub const DEFAULT: Self =
+        Self { hold: 0.25, copies: CopyTint::Mix, easing: Easing::Smoother, outline: None };
 
     /// The colour lines are framed in by `outline changing` when none is
     /// given: green.

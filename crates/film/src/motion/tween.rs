@@ -10,7 +10,7 @@ use super::tree::{Position, Tree};
 use crate::colour::Rgb;
 use crate::picture::PictureBox;
 use crate::storyboard::{CopyTint, Motion};
-use crate::time::{Easing, Seconds};
+use crate::time::Easing;
 
 /// The colours a step is drawn in: `plain` for what it leaves alone, and
 /// one for each part it moves that has a colour. A part with none is
@@ -124,36 +124,26 @@ impl StepColours {
 /// `end`, eased, and back at rest from `end` to its end. Every line is at
 /// rest as the step starts and as it ends, so a step's order of lines,
 /// which differs from the next step's, changes only while nothing is lit.
+/// These are parts of the step, the same however long it lasts: where a
+/// reduction is, in steps and a part of the next, is all a frame needs.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Timing {
     /// The part of the step gone when the morph starts.
     pub start: f64,
     /// The part of the step gone when the morph ends.
     pub end: f64,
-    /// How fully the step's parts light up, from 0 to 1.
-    pub strength: f32,
     /// How the morph goes, and the lighting up and going back.
     pub easing: Easing,
 }
 
 impl Timing {
-    /// The timing of `motion` in a step that lasts `step`: half the
-    /// motion's hold to light up and half to go back to rest, while a step
-    /// lasts two holds or more; for less, and less fully lit, as steps get
-    /// quicker; and neither, nothing lit, once a step is no longer than a
-    /// hold, or there is no hold.
+    /// The timing of `motion`: half its hold to light up and half to go
+    /// back to rest, around the morph; with no hold, the morph is the
+    /// whole step and nothing lights up.
     #[must_use]
-    pub fn new(motion: Motion, step: Seconds) -> Self {
-        let (step, hold) = (step.get(), motion.hold.get());
-        let share =
-            if step <= 0.0 || hold <= 0.0 { 0.0 } else { ((step - hold) / hold).clamp(0.0, 1.0) };
-        let held = if share > 0.0 { hold * share / step } else { 0.0 };
-        Self {
-            start: held / 2.0,
-            end: 1.0 - held / 2.0,
-            strength: share as f32,
-            easing: motion.easing,
-        }
+    pub fn new(motion: Motion) -> Self {
+        let held = motion.hold.clamp(0.0, 1.0);
+        Self { start: held / 2.0, end: 1.0 - held / 2.0, easing: motion.easing }
     }
 
     /// How far the morph has gone `within` the step, from 0 to 1, eased.
@@ -174,12 +164,12 @@ impl Timing {
         self.end
     }
 
-    /// How far the step's parts are lit `within` it, from 0 to the
-    /// strength: lighting up before the morph, lit through it, and going
-    /// back to rest after it.
+    /// How far the step's parts are lit `within` it, from 0 to 1:
+    /// lighting up before the morph, lit through it, and going back to
+    /// rest after it; never, with no hold.
     #[must_use]
     pub fn lit(&self, within: f64) -> f32 {
-        let envelope = if within <= 0.0 || within >= 1.0 {
+        let envelope = if within <= 0.0 || within >= 1.0 || self.start <= 0.0 {
             0.0
         } else if within < self.start {
             self.easing.apply(within / self.start)
@@ -188,7 +178,7 @@ impl Timing {
         } else {
             1.0
         };
-        envelope as f32 * self.strength
+        envelope as f32
     }
 }
 

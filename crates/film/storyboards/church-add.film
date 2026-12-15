@@ -10,9 +10,10 @@
 -- occurrence and in its colours, whose arms shrink to nothing as the copy
 -- lands; and its link, drawn beside the function's line and never over
 -- it, shrinks to nothing at that line's right edge, into the line across
--- above it, fading and turning back to white as it shrinks. A step lasts a fixed time,
--- and every position, length, colour and fade in it goes by the one
--- easing, all of them starting and ending together.
+-- above it, fading and turning back to white as it shrinks. A step lasts
+-- three seconds, a quarter of it held, and every position, length, colour
+-- and fade in it goes by the one smootherstep easing, all of them
+-- starting and ending together.
 film 1920x1080 60fps
     background #000000
     plain      #f0f0f0
@@ -34,7 +35,7 @@ layer add/main
     source  term "church_add (λf x. f (f x)) (λf x. f x)"
     engine  stepper normal-order
     steps   each 3s
-    style   move hold 0.9s tint mix smooth
+    style   move hold 25% tint mix smoother
     mark    variable redex
     mark    argument argument
     mark    link link

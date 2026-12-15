@@ -11,7 +11,7 @@ use crate::colour::{Hue, Rgb};
 use crate::picture::PictureBox;
 use crate::raster::Accumulator;
 use crate::storyboard::{CopyTint, Motion};
-use crate::time::{Easing, Seconds};
+use crate::time::Easing;
 
 const TERMS: [&str; 6] = [
     "λx. x",
@@ -228,7 +228,7 @@ fn a_picture_held_still_is_painted_exactly_as_the_diagram() {
         let colours = colours();
         let still = Tween::still(&tree, &resting(&colours, &tree), &colours);
         let mut inks = Vec::new();
-        still.inks(0.5, &Timing::new(Motion::DEFAULT, Seconds::ZERO), &mut inks);
+        still.inks(0.5, &Timing::new(Motion { hold: 0.0, ..Motion::DEFAULT }), &mut inks);
         assert!(inks.iter().all(|ink| !ink.moving()));
         let printed = printed(&inks, tree.whole());
         assert_eq!(printed, draw(&store, term).unwrap().to_string(), "{text}");
@@ -317,8 +317,8 @@ fn tweens(store: &mut TermStore, text: &str, colours: &StepColours) -> Vec<Tween
 #[test]
 fn the_draw_order_is_constant_on_every_frame_in_which_a_line_is_lit() {
     let mut store = TermStore::new();
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
-    assert!(timing.start > 0.0 && timing.end < 1.0 && timing.strength == 1.0);
+    let timing = Timing::new(Motion::DEFAULT);
+    assert!(timing.start > 0.0 && timing.end < 1.0);
     let texts = [
         "λz. (λx. x x) (λy. z y)",
         "(λf x. f (f (f x))) (λy. y y)",
@@ -376,7 +376,7 @@ fn the_draw_order_is_constant_on_every_frame_in_which_a_line_is_lit() {
 #[test]
 fn a_step_starts_as_the_diagram_before_and_ends_as_the_diagram_after() {
     let mut store = TermStore::new();
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     let texts = [
         "(λx. x x) (λy. y)",
         "λz. (λx. x x) (λy. z y)",
@@ -458,7 +458,7 @@ fn a_step_lights_up_before_it_moves_and_goes_back_to_rest_after_it() {
     let tween = Tween::new((&before, &after), &provenance, &arrived, &colours);
     let (redex, argument) = (colours.redex.unwrap(), colours.argument.unwrap());
     let contractum = colours.contractum.unwrap();
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     let worn = |within: f64| {
         let mut inks = Vec::new();
         tween.inks(within, &timing, &mut inks);
@@ -516,11 +516,10 @@ fn a_step_lights_up_before_it_moves_and_goes_back_to_rest_after_it() {
     assert!(worn(resting).iter().all(|ink| ink.opacity == 1.0));
     assert_eq!(drawn(&tween, resting, &timing), drawn(&tween, 1.0, &timing));
     assert!(worn(resting).iter().any(|ink| ink.colour != colours.plain));
-    // A step no longer than its hold lights nothing up.
-    let quick = Timing::new(Motion::DEFAULT, Motion::DEFAULT.hold);
-    assert_eq!(quick.strength, 0.0);
+    // A step with no hold lights nothing up.
+    let unlit = Timing::new(Motion { hold: 0.0, ..Motion::DEFAULT });
     let mut inks = Vec::new();
-    tween.inks(0.5, &quick, &mut inks);
+    tween.inks(0.5, &unlit, &mut inks);
     assert!(inks.iter().all(|ink| ink.colour == colours.plain));
 }
 
@@ -534,7 +533,7 @@ fn copies_can_land_as_a_mix_of_the_argument_and_the_variable() {
     let colours = StepColours { copies: CopyTint::Mix, ..colours() };
     let arrived = resting(&colours, &before);
     let tween = Tween::new((&before, &after), &provenance, &arrived, &colours);
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     let mixed = colours.argument.unwrap().blended(colours.redex.unwrap(), 0.5);
     let mut inks = Vec::new();
     tween.inks(timing.end, &timing, &mut inks);
@@ -559,7 +558,7 @@ fn copies_fan_out_from_the_argument_as_everything_else_moves() {
     let colours = colours();
     let arrived = resting(&colours, &before);
     let tween = Tween::new((&before, &after), &provenance, &arrived, &colours);
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     let pairs = pairs_of(&before, &after, &provenance);
     for within in [timing.start + 0.01, timing.landing() / 2.0, 0.9] {
         let progress = timing.progress(within);
@@ -849,10 +848,9 @@ fn every_position_length_and_fade_of_a_step_goes_by_one_easing() {
     let colours = colours();
     let tweens = tweens(&mut store, "(λf x. f (f x)) (λf x. f x)", &colours);
     for easing in [Easing::Smooth, Easing::EaseIn, Easing::ExpoOut] {
-        let timing = Timing::new(Motion { easing, ..Motion::DEFAULT }, Seconds::new(2.0).unwrap());
+        let timing = Timing::new(Motion { easing, ..Motion::DEFAULT });
         let (start, end) = (timing.start, timing.end);
         assert!(0.0 < start && end < 1.0);
-        let strength = f64::from(timing.strength);
         for tween in &tweens {
             for sample in 0..=64 {
                 let within = f64::from(sample) / 64.0;
@@ -868,9 +866,9 @@ fn every_position_length_and_fade_of_a_step_goes_by_one_easing() {
                 let lit = f64::from(timing.lit(within));
                 let close = |one: f64, other: f64| (one - other).abs() < 1e-6;
                 if within < start {
-                    assert!(close(lit, strength * rising), "{easing} lit at {within}");
+                    assert!(close(lit, rising), "{easing} lit at {within}");
                 } else if within > end {
-                    assert!(close(lit, strength * falling), "{easing} lit at {within}");
+                    assert!(close(lit, falling), "{easing} lit at {within}");
                 }
                 for ink in &inks {
                     assert!(close(ink.progress, moved), "{easing} at {within}");
@@ -901,7 +899,7 @@ fn every_change_in_a_step_starts_on_one_frame_and_lands_on_one_frame() {
     // A step of three seconds, sixty frames a second: a fixed time, however
     // far its lines go.
     let frames = 180u32;
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(3.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     let within = |frame: u32| f64::from(frame) / f64::from(frames);
     let starts = (0..=frames).find(|&frame| within(frame) > timing.start).unwrap();
     let lands = (0..=frames).find(|&frame| within(frame) >= timing.end).unwrap();
@@ -1017,7 +1015,7 @@ fn a_binder_s_pieces_turn_with_their_occurrences() {
     let steps = steps(&mut store, "(λf x. f (f (f x))) (λy. y y)");
     let (before, after, provenance) = &steps[0];
     let tween = Tween::new((before, after), provenance, &resting(&colours, before), &colours);
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(3.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     let pairs = pairs_of(before, after, provenance);
     // Where each occurrence's line starts, under its piece of the binder.
     let tops: Vec<(f64, f64)> = pairs
@@ -1265,7 +1263,7 @@ fn an_occurrence_keeps_its_column_while_its_top_comes_down() {
     let colours = colours();
     let arrived = resting(&colours, before);
     let tween = Tween::new((before, after), provenance, &arrived, &colours);
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     // The second `x`, in column 5, from the row below `λx` to a unit above
     // the body's link, which the step leaves where it is.
     let mut tops = Vec::new();
@@ -1323,7 +1321,7 @@ fn copies_are_drawn_over_what_the_step_works_on_over_the_rest_furthest_last_in_e
     let colours = colours();
     let arrived = resting(&colours, before);
     let tween = Tween::new((before, after), provenance, &arrived, &colours);
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     let pairs = pairs_of(before, after, provenance);
     let mut order = None;
     for within in [0.2, 0.3, 0.4, 0.5, 0.6] {
@@ -1487,7 +1485,7 @@ fn the_lines_of_an_emphasised_colour_are_drawn_last_wherever_they_are_carried() 
         ..colours()
     };
     let tween = Tween::new((before, after), provenance, &initial, &colours);
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     for within in [0.0, 0.3, timing.end] {
         let mut inks = Vec::new();
         tween.inks(within, &timing, &mut inks);
@@ -1499,34 +1497,31 @@ fn the_lines_of_an_emphasised_colour_are_drawn_last_wherever_they_are_carried() 
 }
 
 #[test]
-fn a_morph_holds_while_steps_are_slow_and_not_when_they_are_quick() {
-    let hold = Motion::DEFAULT.hold.get();
-    let at = |step: f64| Timing::new(Motion::DEFAULT, Seconds::new(step).unwrap());
+fn a_step_s_phases_are_parts_of_it_however_long_it_lasts() {
+    let timing = Timing::new(Motion::DEFAULT);
     // Half the hold to light up before the morph and half to go back to
     // rest after it, and the step counts as the morph ends.
-    let slow = at(4.0 * hold);
-    assert_eq!((slow.start, slow.end, slow.strength), (0.125, 0.875, 1.0));
-    assert_eq!(slow.landing(), slow.end);
-    assert_eq!(slow.progress(slow.start), 0.0);
-    assert_eq!(slow.progress(slow.end), 1.0);
-    // Smoothstep is half way half way through.
-    assert!((slow.progress(0.5) - 0.5).abs() < 1e-12);
+    assert_eq!((timing.start, timing.end), (0.125, 0.875));
+    assert_eq!(timing.landing(), timing.end);
+    assert_eq!(timing.progress(timing.start), 0.0);
+    assert_eq!(timing.progress(timing.end), 1.0);
+    // Smootherstep is half way half way through, and flat at both ends.
+    assert_eq!(Motion::DEFAULT.easing, Easing::Smoother);
+    assert!((timing.progress(0.5) - 0.5).abs() < 1e-12);
+    let gentle = timing.start + (timing.end - timing.start) * 0.01;
+    assert!(timing.progress(gentle) < 1e-5);
     // Lit from nothing to all and back to nothing.
-    assert_eq!((slow.lit(0.0), slow.lit(slow.start), slow.lit(0.5)), (0.0, 1.0, 1.0));
-    assert_eq!((slow.lit(slow.end), slow.lit(1.0)), (1.0, 0.0));
-    assert!((slow.lit(slow.start / 2.0) - 0.5).abs() < 1e-6);
-    // The whole hold down to two holds a step, none at one, without a
-    // jump, and less fully lit.
-    let room = |step: f64| {
-        let timing = at(step * hold);
-        (1.0 - (timing.end - timing.start), timing.strength)
-    };
-    assert_eq!(room(2.0).1, 1.0);
-    assert!((room(2.0).0 - 0.5).abs() < 1e-12);
-    assert!((room(1.5).0 - 1.0 / 3.0).abs() < 1e-12 && (room(1.5).1 - 0.5).abs() < 1e-6);
-    assert_eq!(room(1.0), (0.0, 0.0));
-    assert_eq!(room(0.5), (0.0, 0.0));
-    let none = Timing::new(Motion::DEFAULT, Seconds::ZERO);
+    assert_eq!((timing.lit(0.0), timing.lit(timing.start), timing.lit(0.5)), (0.0, 1.0, 1.0));
+    assert_eq!((timing.lit(timing.end), timing.lit(1.0)), (1.0, 0.0));
+    assert!((timing.lit(timing.start / 2.0) - 0.5).abs() < 1e-6);
+    // However long the step, the same parts of it: a quarter of a 3 s
+    // step held is 0.75 s, a quarter of a 0.3 s one 0.075 s.
+    for step in [3.0, 0.3] {
+        let held = (timing.start + (1.0 - timing.end)) * step;
+        assert!((held - step / 4.0).abs() < 1e-12, "{step}");
+    }
+    // With no hold the morph is the whole step and nothing lights up.
+    let none = Timing::new(Motion { hold: 0.0, ..Motion::DEFAULT });
     assert_eq!((none.start, none.end, none.lit(0.5)), (0.0, 1.0, 0.0));
 }
 
@@ -1572,7 +1567,7 @@ fn a_step_at_rest_is_drawn_in_its_colours_alone_however_near_the_view() {
         let (before, after, provenance) = &steps[0];
         let arrived = resting(&colours, before);
         let tween = Tween::new((before, after), provenance, &arrived, &colours);
-        let timing = Timing::new(Motion::DEFAULT, Seconds::ZERO);
+        let timing = Timing::new(Motion { hold: 0.0, ..Motion::DEFAULT });
         for within in [0.0, timing.end] {
             let mut inks = Vec::new();
             tween.inks(within, &timing, &mut inks);
@@ -1696,7 +1691,7 @@ fn a_step_lights_its_substitution_over_carried_colours_and_settles_back_into_the
     let (variable, argument) = (colours.redex.unwrap(), colours.argument.unwrap());
     let landing = colours.arrival(Arrival::Copy { copy: 0 });
     let tween = Tween::new((before, after), provenance, &initial, &colours);
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     let worn = |within: f64| {
         let mut inks = Vec::new();
         tween.inks(within, &timing, &mut inks);
@@ -1742,7 +1737,7 @@ fn a_step_colours_its_link_its_binder_and_its_occurrences_apart() {
         ..colours()
     };
     let tween = Tween::new((before, after), provenance, &resting(&lit, before), &lit);
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     let mut inks = Vec::new();
     tween.inks(timing.start, &timing, &mut inks);
     let colour_of = |inks: &[Ink], wanted: &dyn Fn(Segment) -> bool| -> Vec<Rgb> {
@@ -1788,7 +1783,7 @@ fn an_outline_frames_the_lines_that_change_and_draws_the_middle_of_those_that_st
     let mut store = TermStore::new();
     let colours = colours();
     let tweens = tweens(&mut store, "λz. (λx. x x) (λy. z y)", &colours);
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     let mut inks = Vec::new();
     tweens[0].inks(0.5, &timing, &mut inks);
     assert!(inks.iter().any(|ink| ink.changing) && inks.iter().any(|ink| !ink.changing));
@@ -1871,7 +1866,7 @@ fn a_redex_s_link_lights_up_in_its_colour_and_turns_back_to_rest_as_it_shrinks_b
     let colours = StepColours { link: Some(yellow), contractum: None, ..colours() };
     let arrived = resting(&colours, &before);
     let tween = Tween::new((&before, &after), &provenance, &arrived, &colours);
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let timing = Timing::new(Motion::DEFAULT);
     // The link is the one line across that shrinks to nothing, the pieces
     // of the binder each to a unit; the line it hangs on is the first
     // occurrence's, in column 1.5, whose right edge is 2.0.

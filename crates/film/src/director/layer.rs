@@ -383,7 +383,7 @@ impl LayerState {
                     keys.push(Key {
                         at: beat.at.since(layer.appearance.enter),
                         position: position.saturating_sub(slot.base),
-                        easing: beat.easing,
+                        pace: beat.pace,
                     });
                 }
                 Schedule::keyed(&keys, layer.fade, shown_for, film.rate, Some(remaining))
@@ -487,7 +487,7 @@ impl LayerState {
             );
             match shown {
                 Ok(tween) => {
-                    let timing = Timing::new(motion, moment.step_length);
+                    let timing = Timing::new(motion);
                     let within = if watchable { f64::from(moment.within) } else { 0.0 };
                     let mut wanted = mark
                         .and_then(|mark| tween.bounds_of(parts_of(&self.marks[mark].0)))

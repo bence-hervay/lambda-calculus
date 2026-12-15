@@ -7,7 +7,7 @@ film 1920x1080 60fps
     counter    bottom-right
 
 palette
-    redex 330  argument 190  contractum 55
+    variable 0  argument 220  link 55
 
 shot times 16s
 
@@ -15,9 +15,10 @@ layer times/main
     source  term "church_multiply (λf x. f (f x)) (church_add (λf x. f x) (λf x. f x))"
     engine  stepper normal-order
     steps   ramp 0.009 0.05 ease-in
-    style   move hold 0.9s tint mix smooth
-    mark    redex redex
+    style   move hold 25% tint mix smoother
+    mark    variable redex
     mark    argument argument
+    mark    link link
     camera  at 0s fit whole keep margin 8%
     follow  0.5s
     caption 0.2s..15.8s "2 × (1 + 1)" top

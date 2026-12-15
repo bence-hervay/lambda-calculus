@@ -24,7 +24,7 @@ layer add/main
     engine  stepper normal-order
     steps   each 0.8s
     fade    0.4s ease-in-out
-    style   move hold 0.25s smoother
+    style   move hold 25% smoother
     mark    redex redex
     mark    argument argument hue 200
     camera  at 0s fit whole keep margin 8%
@@ -72,7 +72,7 @@ fn a_storyboard_reads_into_its_parts() {
     assert_eq!(main.cameras[1].over.get(), 1.0);
     assert_eq!(main.captions[0].text, "2 + 1");
     let StepStyle::Move(motion) = main.style else { panic!("a motion: {:?}", main.style) };
-    assert_eq!(motion.hold.get(), 0.25);
+    assert_eq!(motion.hold, 0.25);
     assert_eq!(motion.easing, Easing::Smoother);
     let rest = &storyboard.layers[1];
     assert_eq!(rest.source, SourceSpec::Same(LayerIndex(0)));
@@ -305,7 +305,7 @@ fn a_style_of_motion_can_frame_the_lines_that_change() {
     assert_eq!(Motion::DEFAULT.outline, None);
     assert_eq!(outline("move"), None);
     assert_eq!(outline("move outline changing"), Some(Motion::OUTLINE));
-    assert_eq!(outline("move hold 1s linear outline changing"), Some(Motion::OUTLINE));
+    assert_eq!(outline("move hold 40% linear outline changing"), Some(Motion::OUTLINE));
     let magenta = Some(Rgb { red: 1.0, green: 0.0, blue: 1.0 });
     assert_eq!(outline("move tint keep outline changing #ff00ff"), magenta);
     let check = Some(Rgb::of_hue(Hue::new(200.0).unwrap()));
@@ -331,21 +331,27 @@ fn a_style_of_motion_takes_a_hold_and_an_easing() {
         |text: &str| read(&format!("{layer}    style {text}\n")).map(|board| board.layers[0].style);
     assert_eq!(style("fade").unwrap(), StepStyle::Fade);
     assert_eq!(style("move").unwrap(), StepStyle::Move(Motion::DEFAULT));
-    assert_eq!(Motion::DEFAULT.easing, Easing::Smooth);
-    let StepStyle::Move(motion) = style("move hold 0.1s").unwrap() else { panic!("a motion") };
-    assert_eq!((motion.hold.get(), motion.easing), (0.1, Easing::Smooth));
+    assert_eq!(Motion::DEFAULT.easing, Easing::Smoother);
+    let StepStyle::Move(motion) = style("move hold 10%").unwrap() else { panic!("a motion") };
+    assert_eq!((motion.hold, motion.easing), (0.1, Easing::Smoother));
     let StepStyle::Move(motion) = style("move linear").unwrap() else { panic!("a motion") };
     assert_eq!((motion.hold, motion.easing), (Motion::DEFAULT.hold, Easing::Linear));
     assert_eq!(Motion::DEFAULT.copies, CopyTint::Mix);
-    let StepStyle::Move(motion) = style("move hold 1s tint keep expo-in").unwrap() else {
+    let StepStyle::Move(motion) = style("move hold 30% tint keep expo-in").unwrap() else {
         panic!("a motion")
     };
-    assert_eq!(
-        (motion.hold.get(), motion.copies, motion.easing),
-        (1.0, CopyTint::Keep, Easing::ExpoIn)
-    );
+    assert_eq!((motion.hold, motion.copies, motion.easing), (0.3, CopyTint::Keep, Easing::ExpoIn));
     // A hold is no longer before or after the morph, but around it.
-    assert!(read(&format!("{layer}    style move hold 1s after\n")).is_err());
+    assert!(read(&format!("{layer}    style move hold 30% after\n")).is_err());
+    // A hold is a part of the step, leaving room for the morph.
+    assert!(matches!(
+        failure(&format!("{layer}    style move hold 0.9s\n")).0,
+        StoryboardErrorKind::Expected { .. }
+    ));
+    assert!(matches!(
+        failure(&format!("{layer}    style move hold 100%\n")).0,
+        StoryboardErrorKind::OutOfRange { what: "the part of a step it is held", .. }
+    ));
     assert!(matches!(
         failure(&format!("{layer}    style move tint blue\n")).0,
         StoryboardErrorKind::UnknownName(_)
@@ -357,7 +363,7 @@ fn a_style_of_motion_takes_a_hold_and_an_easing() {
 
     assert_eq!(
         failure(&format!("{layer}    style move hold\n")).0,
-        StoryboardErrorKind::Missing("a time")
+        StoryboardErrorKind::Missing("the part of a step it is held")
     );
     assert!(matches!(
         failure(&format!("{layer}    style move hold quickly\n")).0,
@@ -671,7 +677,7 @@ fn a_run_s_term_takes_colours_for_its_regions_and_a_tone() {
 fn beats_are_read_in_order_and_take_the_place_of_steps() {
     let layer = "shot a 10s\nlayer a/b\n    source term \"x\"\n";
     let board = read(&format!(
-        "{FILM}{layer}    beat 0s at 0\n    beat 2s at start sample_logits ease-in\n    beat 4s at end sample_logits 3\n    beat 9s at all linear\n"
+        "{FILM}{layer}    beat 0s at 0\n    beat 2s at start sample_logits ease-in\n    beat 4s at end sample_logits 3\n    beat 9s at all linear\n    beat 9.5s at 0 exp first 3s double 1.4s\n"
     ))
     .unwrap();
     let beats = &board.layers[0].beats;
@@ -679,18 +685,27 @@ fn beats_are_read_in_order_and_take_the_place_of_steps() {
     assert_eq!(
         beats,
         &[
-            Beat { at: at(0.0), position: BeatPosition::Steps(0), easing: Easing::EaseInOut },
+            Beat {
+                at: at(0.0),
+                position: BeatPosition::Steps(0),
+                pace: Pace::Eased(Easing::EaseInOut)
+            },
             Beat {
                 at: at(2.0),
                 position: BeatPosition::Start { component: "sample_logits".into(), nth: 1 },
-                easing: Easing::EaseIn,
+                pace: Pace::Eased(Easing::EaseIn),
             },
             Beat {
                 at: at(4.0),
                 position: BeatPosition::End { component: "sample_logits".into(), nth: 3 },
-                easing: Easing::EaseInOut,
+                pace: Pace::Eased(Easing::EaseInOut),
             },
-            Beat { at: at(9.0), position: BeatPosition::All, easing: Easing::Linear },
+            Beat { at: at(9.0), position: BeatPosition::All, pace: Pace::Eased(Easing::Linear) },
+            Beat {
+                at: at(9.5),
+                position: BeatPosition::Steps(0),
+                pace: Pace::Exponential { first: at(3.0), double: at(1.4) },
+            },
         ]
     );
     let with = |lines: &str| failure(&format!("{FILM}{layer}{lines}"));
@@ -699,6 +714,18 @@ fn beats_are_read_in_order_and_take_the_place_of_steps() {
         StoryboardErrorKind::OutOfRange { what: "the time of a beat", .. }
     ));
     assert_eq!(with("    beat 2s 0\n").0, StoryboardErrorKind::Missing("at"));
+    // An exponential pace takes the time of its first step and the time
+    // its rate doubles in, both more than none.
+    assert_eq!(with("    beat 2s at all exp double 1s\n").0, StoryboardErrorKind::Missing("first"));
+    assert_eq!(with("    beat 2s at all exp first 3s\n").0, StoryboardErrorKind::Missing("double"));
+    assert!(matches!(
+        with("    beat 2s at all exp first 0s double 1s\n").0,
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    assert!(matches!(
+        with("    beat 2s at all exp first 3s double fast\n").0,
+        StoryboardErrorKind::Expected { .. }
+    ));
     assert!(matches!(
         with("    beat 2s at end sample_logits 0\n").0,
         StoryboardErrorKind::OutOfRange { what: "which application", .. }
@@ -959,6 +986,45 @@ fn every_storyboard_of_the_crate_reads() {
         }
     }
     assert!(read_any);
+}
+
+#[test]
+fn a_close_up_holds_three_quarters_of_a_second_and_a_card_half_one_at_its_first_step() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards");
+    let board = |name: &str| read(&std::fs::read_to_string(directory.join(name)).unwrap()).unwrap();
+    let hold = |layer: &Layer| match layer.style {
+        StepStyle::Move(motion) => (motion.hold, motion.easing),
+        StepStyle::Fade => panic!("{} moves", layer.name),
+    };
+    // The close-up: a step every 3 s, a quarter of it held, 0.75 s.
+    let close_up = &board("church-add.film").layers[0];
+    let StepsSpec::Each(step) = close_up.steps else { panic!("a step every so often") };
+    let (part, easing) = hold(close_up);
+    assert_eq!((step.get(), part * step.get(), easing), (3.0, 0.75, Easing::Smoother));
+    // Every card: a first step as long as a close-up's, and a sixth of it
+    // held, half a second, around the same morph.
+    let stories = board("stories.film");
+    let mut cards = 0;
+    for layer in stories.layers.iter().filter(|layer| layer.card.is_some()) {
+        let Some(Pace::Exponential { first, double }) = layer
+            .beats
+            .iter()
+            .map(|beat| beat.pace)
+            .find(|pace| matches!(pace, Pace::Exponential { .. }))
+        else {
+            continue;
+        };
+        let (part, easing) = hold(layer);
+        assert_eq!(
+            (first.get(), double.get(), easing),
+            (3.0, 1.4, Easing::Smoother),
+            "{}",
+            layer.name
+        );
+        assert!((part * first.get() - 0.5).abs() < 1e-4, "{}", layer.name);
+        cards += 1;
+    }
+    assert_eq!(cards, 9);
 }
 
 #[test]

@@ -444,7 +444,7 @@ mod tests {
             "film 384x216 30fps\n    background #000000\n    plain #00ff00\n\
              shot a 2.5s\nlayer a/card\n    source exhibit binary-add\n    engine stepper\n    \
              beat 0.2s at 0\n    beat 1.2s at all ease-in-out\n    \
-             style move hold 0.1s tint keep smooth\n    \
+             style move hold 25% tint keep smooth\n    \
              camera at 0s fit whole squeeze 40x margin 6%\n    follow 0.25s\n    \
              title \"binary addition\" at 0s\n",
         )

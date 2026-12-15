@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-use crate::storyboard::{Fade, StepsSpec};
-use crate::time::{Easing, FrameRate, Seconds};
+use crate::storyboard::{Fade, Pace, StepsSpec};
+use crate::time::{FrameRate, Seconds};
 
 /// What a layer shows of its reduction at one frame: the state after so
 /// many beta-steps, how far it has gone into the step to the next, and
@@ -69,7 +69,16 @@ pub struct Key {
     /// The beta-steps.
     pub position: u64,
     /// How the reduction goes there from the key before.
-    pub easing: Easing,
+    pub pace: Pace,
+}
+
+/// The beta-steps gone, and the part of the next, `elapsed` seconds into
+/// steps the first of which takes `first` and whose rate doubles every
+/// `double`: `(2^(t / double) − 1) / (2^(first / double) − 1)`, which is 1
+/// at `first` and grows without end, ever quicker.
+fn exponential(elapsed: f64, first: Seconds, double: Seconds) -> f64 {
+    let (first, double) = (first.get(), double.get());
+    ((elapsed / double).exp2() - 1.0) / ((first / double).exp2() - 1.0)
 }
 
 /// How positions in beta-steps, frame by frame, are made moments.
@@ -233,10 +242,21 @@ impl Schedule {
                 let after = keys.partition_point(|key| key.at.get() <= time);
                 match (after.checked_sub(1).map(|before| keys[before]), keys.get(after).copied()) {
                     (Some(from), Some(to)) => {
-                        let span = (to.at.get() - from.at.get()).max(f64::MIN_POSITIVE);
-                        let amount = to.easing.apply((time - from.at.get()) / span);
-                        let (from, to) = (from.position as f64, to.position as f64);
-                        from + (to - from) * amount
+                        let elapsed = time - from.at.get();
+                        let (start, end) = (from.position as f64, to.position as f64);
+                        match to.pace {
+                            Pace::Eased(easing) => {
+                                let span = (to.at.get() - from.at.get()).max(f64::MIN_POSITIVE);
+                                start + (end - start) * easing.apply(elapsed / span)
+                            }
+                            // Step after step, up or down, and held at the
+                            // later key's place once there.
+                            Pace::Exponential { first, double } => {
+                                let gone =
+                                    exponential(elapsed, first, double).min((end - start).abs());
+                                start + gone.copysign(end - start)
+                            }
+                        }
                     }
                     (Some(key), None) | (None, Some(key)) => key.position as f64,
                     (None, None) => 0.0,
@@ -287,6 +307,7 @@ impl Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::time::Easing;
 
     fn seconds(value: f64) -> Seconds {
         Seconds::new(value).unwrap()
@@ -362,8 +383,11 @@ mod tests {
 
     #[test]
     fn a_keyed_schedule_goes_through_its_keys_and_holds_outside_them() {
-        let key =
-            |at: f64, position: u64| Key { at: seconds(at), position, easing: Easing::Linear };
+        let key = |at: f64, position: u64| Key {
+            at: seconds(at),
+            position,
+            pace: Pace::Eased(Easing::Linear),
+        };
         let keys = [key(0.5, 100), key(1.0, 400), key(1.5, 400)];
         let schedule = Schedule::keyed(&keys, NO_FADE, seconds(2.0), FrameRate::SIXTY, Some(1000));
         assert_eq!(schedule.at(0).state, 100);
@@ -378,8 +402,11 @@ mod tests {
 
     #[test]
     fn a_reduction_shown_again_has_still_reached_as_far_as_it_went() {
-        let key =
-            |at: f64, position: u64| Key { at: seconds(at), position, easing: Easing::Linear };
+        let key = |at: f64, position: u64| Key {
+            at: seconds(at),
+            position,
+            pace: Pace::Eased(Easing::Linear),
+        };
         let keys = [key(0.0, 0), key(0.5, 300), key(0.6, 0), key(1.5, 300)];
         let schedule = Schedule::keyed(&keys, NO_FADE, seconds(2.0), FrameRate::SIXTY, Some(300));
         assert_eq!((schedule.at(15).state, schedule.reached(15)), (150, 150));
@@ -422,5 +449,59 @@ mod tests {
         let held =
             Schedule::new(StepsSpec::Hold, NO_FADE, seconds(1.0), FrameRate::SIXTY, None).unwrap();
         assert_eq!(held.at(59).state, 0);
+    }
+
+    #[test]
+    fn an_exponential_pace_takes_its_first_step_in_its_time_and_quickens_to_its_key() {
+        let (first, double) = (seconds(3.0), seconds(1.4));
+        // `n` steps take `double · log2(1 + n · (2^(first / double) − 1))`.
+        let time = |steps: f64| {
+            double.get() * (1.0 + steps * ((first.get() / double.get()).exp2() - 1.0)).log2()
+        };
+        assert!((time(1.0) - 3.0).abs() < 1e-12);
+        for steps in [1.0, 6.0, 154.0, 4924.0] {
+            assert!((exponential(time(steps), first, double) - steps).abs() < 1e-9, "{steps}");
+        }
+        // Each step quicker than the one before.
+        let lengths: Vec<f64> =
+            (0..12).map(|step| time(f64::from(step + 1)) - time(f64::from(step))).collect();
+        assert!((lengths[0] - 3.0).abs() < 1e-12);
+        assert!(lengths.windows(2).all(|pair| pair[1] < pair[0]), "{lengths:?}");
+        // Through keys: from 2 s, the six steps of 3 + 5 done by 2 s plus
+        // their time, and held there until the key at 10 s.
+        let keys = [
+            Key { at: seconds(2.0), position: 0, pace: Pace::Eased(Easing::Linear) },
+            Key { at: seconds(10.0), position: 6, pace: Pace::Exponential { first, double } },
+        ];
+        let schedule = Schedule::keyed(&keys, NO_FADE, seconds(12.0), FrameRate::SIXTY, Some(6));
+        let positions: Vec<f64> = (0..=720)
+            .map(|frame| {
+                let moment = schedule.at(frame);
+                moment.state as f64 + f64::from(moment.within)
+            })
+            .collect();
+        assert!(positions.windows(2).all(|pair| pair[1] >= pair[0]));
+        // The first step from 2 s to 5 s, half way through it at 3.5 s, as
+        // far as the pace says.
+        let at = |seconds: f64| positions[(seconds * 60.0).round() as usize];
+        assert_eq!(schedule.at(120).state, 0);
+        assert!((at(3.5) - exponential(1.5, first, double)).abs() < 1e-6);
+        // The second step begins: at the pace of that moment a step takes
+        // longer than the second will, the pace quickening, and less than
+        // the first.
+        assert_eq!(schedule.at(300).state, 1);
+        let second = schedule.at(300).step_length.get();
+        assert!(second > time(2.0) - time(1.0) && second < 3.0, "{second}");
+        // All six by `time(6)` after the start, and held there.
+        let done = 2.0 + time(6.0);
+        assert!(at(done - 0.1) < 6.0);
+        assert_eq!(schedule.at(((done + 0.02) * 60.0).ceil() as u32).state, 6);
+        assert_eq!(schedule.at(599).state, 6);
+        // A key whose time comes before the pace gets there is there at its
+        // time all the same.
+        let short = [keys[0], Key { at: seconds(3.0), ..keys[1] }];
+        let cut = Schedule::keyed(&short, NO_FADE, seconds(4.0), FrameRate::SIXTY, Some(6));
+        assert_eq!(cut.at(179).state, 0);
+        assert_eq!(cut.at(180).state, 6);
     }
 }
