@@ -598,7 +598,7 @@ fn read_layer(
                 if parts.style.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("style"), directive.span));
                 }
-                parts.style = Some(read_style(&mut arguments)?);
+                parts.style = Some(read_style(&mut arguments, &storyboard.palette)?);
             }
             "mark" => {
                 let mark = read_mark(&mut arguments, &storyboard.palette)?;
@@ -1341,7 +1341,10 @@ fn read_cell(arguments: &mut Arguments<'_, '_>) -> Result<Place, StoryboardError
     Ok(Place::Cell { column: column - 1, row: row - 1, columns, rows })
 }
 
-fn read_style(arguments: &mut Arguments<'_, '_>) -> Result<StepStyle, StoryboardError> {
+fn read_style(
+    arguments: &mut Arguments<'_, '_>,
+    palette: &Palette,
+) -> Result<StepStyle, StoryboardError> {
     let kind = arguments.word("move or fade")?;
     Ok(match bare(kind, "move or fade")? {
         "fade" => StepStyle::Fade,
@@ -1353,8 +1356,19 @@ fn read_style(arguments: &mut Arguments<'_, '_>) -> Result<StepStyle, Storyboard
             if arguments.keyword("tint") {
                 motion.copies = named::<CopyTint>(arguments.word("mix or keep")?)?;
             }
-            if arguments.peek().is_some() {
+            let outline = |word: &Word<'_>| !word.quoted && word.text == "outline";
+            if arguments.peek().is_some_and(|word| !outline(word)) {
                 motion.easing = named::<Easing>(arguments.word("an easing")?)?;
+            }
+            if arguments.keyword("outline") {
+                let what = arguments.word("changing")?;
+                if bare(what, "changing")? != "changing" {
+                    return Err(unknown_directive("outline", what));
+                }
+                motion.outline = Some(match arguments.peek() {
+                    Some(_) => read_colour(arguments.word("a hue or #rrggbb")?, palette)?,
+                    None => Motion::OUTLINE,
+                });
             }
             StepStyle::Move(motion)
         }

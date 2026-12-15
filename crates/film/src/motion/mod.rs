@@ -46,6 +46,7 @@
 //! pieces, and the colours, the next one starts in.
 
 mod occlusion;
+mod outline;
 mod paint;
 mod provenance;
 mod segments;
@@ -55,6 +56,7 @@ mod tween;
 #[cfg(test)]
 mod tests;
 
+pub use self::outline::{OUTLINE_THICKNESS, outline};
 pub use self::paint::{EMPHASISED_THICKNESS, Mapping, paint};
 pub use self::provenance::{Arrival, Departure, Origin, Provenance, ProvenanceError};
 pub use self::segments::{Pair, Pairing, Segment, node_segments, pairs};

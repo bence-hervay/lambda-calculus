@@ -563,13 +563,26 @@ pub struct Motion {
     pub copies: CopyTint,
     /// How the morph goes.
     pub easing: Easing,
+    /// The colour, if any, of a frame around every line that does more in
+    /// a step than move as it is, with its middle drawn along it if its
+    /// length changes: a view to check a step by.
+    pub outline: Option<Rgb>,
 }
 
 impl Motion {
     /// A hold of half a second, around a smoothstep morph; the copies
-    /// landing as a mix of the argument's colour and the variable's.
-    pub const DEFAULT: Self =
-        Self { hold: Seconds::milliseconds(500), copies: CopyTint::Mix, easing: Easing::Smooth };
+    /// landing as a mix of the argument's colour and the variable's; no
+    /// line framed.
+    pub const DEFAULT: Self = Self {
+        hold: Seconds::milliseconds(500),
+        copies: CopyTint::Mix,
+        easing: Easing::Smooth,
+        outline: None,
+    };
+
+    /// The colour lines are framed in by `outline changing` when none is
+    /// given: green.
+    pub const OUTLINE: Rgb = Rgb { red: 0.0, green: 1.0, blue: 0.0 };
 }
 
 /// The colour the copies of a step's argument land in.

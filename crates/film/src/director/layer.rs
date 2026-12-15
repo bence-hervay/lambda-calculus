@@ -9,14 +9,14 @@ use super::moving::{Motions, Unmoving};
 use super::{FilmError, PICTURE_LIMIT, presence};
 use crate::camera::{View, between, fit, follow, held_in};
 use crate::colour::Rgb;
-use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, paint};
+use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, outline, paint};
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
 use crate::source::Reduction;
 use crate::storyboard::{
-    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Place, RunRegion, ShotIndex,
-    StandsFor, StepStyle, Storyboard,
+    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Place, RunRegion,
+    ShotIndex, StandsFor, StepStyle, Storyboard,
 };
 use crate::time::{Seconds, progress};
 
@@ -733,7 +733,12 @@ impl LayerState {
         };
         match drawing {
             None => {}
-            Some(Drawing::Moving) => paint(&self.inks, mapping, accumulator),
+            Some(Drawing::Moving) => {
+                paint(&self.inks, mapping, accumulator);
+                if let StepStyle::Move(Motion { outline: Some(colour), .. }) = layer.style {
+                    outline(&self.inks, colour, mapping, accumulator);
+                }
+            }
             Some(Drawing::Framed { term }) => {
                 let store = slot.reduction.store();
                 let shape = ((width, height), (across, down));

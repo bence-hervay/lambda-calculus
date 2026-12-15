@@ -2,7 +2,7 @@ use lambda_reduce::Strategy;
 use lambda_syntax::Location;
 
 use super::*;
-use crate::colour::Rgb;
+use crate::colour::{Hue, Rgb};
 use crate::time::{Easing, Seconds};
 
 const GOOD: &str = "\
@@ -291,6 +291,37 @@ fn errors_render_with_their_line() {
         "{rendered}"
     );
     assert!(rendered.contains("shot a one"), "{rendered}");
+}
+
+#[test]
+fn a_style_of_motion_can_frame_the_lines_that_change() {
+    let layer =
+        format!("{FILM}palette\n    check 200\nshot a 4s\nlayer a/b\n    source term \"x\"\n");
+    let outline =
+        |text: &str| match read(&format!("{layer}    style {text}\n")).unwrap().layers[0].style {
+            StepStyle::Move(motion) => motion.outline,
+            StepStyle::Fade => panic!("a motion"),
+        };
+    assert_eq!(Motion::DEFAULT.outline, None);
+    assert_eq!(outline("move"), None);
+    assert_eq!(outline("move outline changing"), Some(Motion::OUTLINE));
+    assert_eq!(outline("move hold 1s linear outline changing"), Some(Motion::OUTLINE));
+    let magenta = Some(Rgb { red: 1.0, green: 0.0, blue: 1.0 });
+    assert_eq!(outline("move tint keep outline changing #ff00ff"), magenta);
+    let check = Some(Rgb::of_hue(Hue::new(200.0).unwrap()));
+    assert_eq!(outline("move outline changing check"), check);
+    assert_eq!(
+        failure(&format!("{layer}    style move outline\n")).0,
+        StoryboardErrorKind::Missing("changing")
+    );
+    assert_eq!(
+        failure(&format!("{layer}    style move outline everything\n")).0,
+        StoryboardErrorKind::UnknownDirective { entry: "outline", found: "everything".into() }
+    );
+    assert_eq!(
+        failure(&format!("{layer}    style move outline changing #ff00ff linear\n")).0,
+        StoryboardErrorKind::Unexpected("linear".into())
+    );
 }
 
 #[test]

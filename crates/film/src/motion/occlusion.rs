@@ -66,7 +66,7 @@ impl Piece {
 /// whole pixels where it rests, on its way between them where it moves,
 /// and at least [`EMPHASISED_THICKNESS`](super::EMPHASISED_THICKNESS)
 /// thick across the way it runs if it is emphasised.
-fn rectangle(ink: &Ink, mapping: Mapping) -> ((f64, f64), (f64, f64)) {
+pub(super) fn rectangle(ink: &Ink, mapping: Mapping) -> ((f64, f64), (f64, f64)) {
     let (from, to) = (mapping.snapped(ink.from.rectangle()), mapping.snapped(ink.to.rectangle()));
     let mix = |from: f64, to: f64| from + (to - from) * ink.progress;
     let (mut left, mut top) = (mix(from.0.0, to.0.0), mix(from.0.1, to.0.1));

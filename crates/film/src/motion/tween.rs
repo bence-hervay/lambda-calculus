@@ -221,13 +221,24 @@ pub struct Ink {
     /// [`EMPHASISED_THICKNESS`](super::EMPHASISED_THICKNESS) pixels
     /// of the frame thick.
     pub emphasised: bool,
+    /// Whether it does more in its step than move as it is: changes its
+    /// length, its colour or its opacity, or comes or goes.
+    pub changing: bool,
 }
 
 impl Ink {
     /// A line that stays where it is.
     #[must_use]
     pub const fn resting(segment: Segment, colour: Rgb, opacity: f32, emphasised: bool) -> Self {
-        Self { from: segment, to: segment, progress: 0.0, colour, opacity, emphasised }
+        Self {
+            from: segment,
+            to: segment,
+            progress: 0.0,
+            colour,
+            opacity,
+            emphasised,
+            changing: false,
+        }
     }
 
     /// Where the line is.
@@ -280,6 +291,22 @@ struct Moving {
     rests: Rgb,
 }
 
+impl Moving {
+    /// Whether it does more in the step than move as it is: changes its
+    /// length, its colour or its opacity, or comes or goes.
+    fn changing(&self) -> bool {
+        let comes_or_goes = match self.pairing {
+            Pairing::Copied { copy } => copy > 0,
+            Pairing::Cap { .. } | Pairing::Shrinks | Pairing::FadesOut => true,
+            Pairing::Same | Pairing::Occurrence | Pairing::Extension => false,
+        };
+        let colours = [self.lit, self.becomes, self.rests];
+        comes_or_goes
+            || self.from.length() != self.to.length()
+            || colours.iter().any(|&colour| colour != self.was)
+    }
+}
+
 /// One beta-step, or one state held still, as lines that move.
 ///
 /// The step is one morph: every line moves from where the diagram before
@@ -287,8 +314,9 @@ struct Moving {
 /// direction, so that it moves and lengthens or shortens along itself as
 /// it goes ([`pairs`] says what becomes what). The copies of the argument
 /// all start on the argument, where one is drawn until they part; the
-/// redex's line and link fade as they shrink, and an argument nothing is
-/// made of fades where it is. Its colours come and go in phases: at rest
+/// redex's line goes with its occurrences as Ts, its link shrinks and fades
+/// as the step goes back to rest, and an argument nothing is made of fades
+/// where it is. Its colours come and go in phases: at rest
 /// as the step starts, the step's parts light up while nothing moves; they
 /// keep their colours as the lines move, turning as they land, the copies
 /// into theirs; and with nothing moving they go back to rest, which is
@@ -618,6 +646,7 @@ impl Tween {
                 // Emphasised as the colour it wears: the one it starts in
                 // until it lands.
                 emphasised: if progress >= 1.0 { stroke.emphasis.1 } else { stroke.emphasis.0 },
+                changing: stroke.changing(),
             });
         }
     }

@@ -1604,3 +1604,61 @@ fn a_step_colours_its_link_its_binder_and_its_occurrences_apart() {
     tween.inks(timing.start, &timing, &mut inks);
     assert_eq!(colour_of(&inks, &link), [plain.plain]);
 }
+
+#[test]
+fn an_outline_frames_the_lines_that_change_and_draws_the_middle_of_those_that_stretch() {
+    // In a step, the copies, the occurrences and the binder change, and
+    // lines that only move as they are do not.
+    let mut store = TermStore::new();
+    let colours = colours();
+    let tweens = tweens(&mut store, "λz. (λx. x x) (λy. z y)", &colours);
+    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
+    let mut inks = Vec::new();
+    tweens[0].inks(0.5, &timing, &mut inks);
+    assert!(inks.iter().any(|ink| ink.changing) && inks.iter().any(|ink| !ink.changing));
+    assert!(inks.iter().filter(|ink| !ink.changing).all(|ink| ink.colour == colours.plain));
+    assert!(
+        inks.iter()
+            .filter(|ink| ink.from.length() != ink.to.length() || ink.colour != colours.plain)
+            .all(|ink| ink.changing)
+    );
+    // A line that stretches is framed with its middle along it, one that
+    // only turns colour is framed alone, and one that stays is not.
+    let (plain, red) = (colours.plain, Rgb::of_hue(Hue::new(0.0).unwrap()));
+    let down = |top, bottom| Segment::Down { column: 2.5, top, bottom };
+    let stretching = Ink {
+        to: down(1.0, 7.0),
+        progress: 0.5,
+        changing: true,
+        ..Ink::resting(down(1.0, 3.0), plain, 1.0, false)
+    };
+    let turning = Ink {
+        changing: true,
+        ..Ink::resting(Segment::Across { row: 8.5, left: 1.0, right: 6.0 }, red, 1.0, false)
+    };
+    let staying =
+        Ink::resting(Segment::Down { column: 8.5, top: 1.0, bottom: 6.0 }, plain, 1.0, false);
+    let mapping = Mapping { left: 0.0, top: 0.0, across: 9.0, down: 10.0 };
+    let mut accumulator = Accumulator::new(100, 100);
+    outline(&[stretching, turning, staying], Motion::OUTLINE, mapping, &mut accumulator);
+    let green = |column, row| {
+        let (light, cover) = accumulator.pixel(column, row);
+        (cover - 1.0).abs() < 1e-6 && (light[1] - 1.0).abs() < 1e-6 && light[0].abs() < 1e-6
+    };
+    let empty = |column, row| accumulator.pixel(column, row).1.abs() < 1e-6;
+    // From columns 18 to 27 and rows 10 to 50, its middle in column 22.
+    for (column, row) in [(18, 10), (26, 10), (18, 49), (26, 49), (18, 30), (26, 30), (22, 30)] {
+        assert!(green(column, row), "({column}, {row})");
+    }
+    for (column, row) in [(20, 30), (24, 30), (17, 30), (27, 30), (22, 50)] {
+        assert!(empty(column, row), "({column}, {row})");
+    }
+    // From columns 9 to 54 and rows 80 to 90, no middle.
+    for (column, row) in [(9, 80), (53, 89), (30, 80), (30, 89), (9, 85), (53, 85)] {
+        assert!(green(column, row), "({column}, {row})");
+    }
+    assert!(empty(30, 84) && empty(30, 85));
+    for row in 0..100 {
+        assert!((70..85).all(|column| empty(column, row)), "{row}");
+    }
+}
