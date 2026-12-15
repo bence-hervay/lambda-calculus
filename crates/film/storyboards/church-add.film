@@ -8,8 +8,9 @@
 -- it meets, the function's line going on down past the link; the redex's
 -- binder is cut half way between the occurrences, each piece a T on its
 -- occurrence and in its colours, whose arms shrink to nothing as the copy
--- lands; and its link shrinks to a unit past the function's line, which
--- it keeps hanging on, fading as it shrinks. A step lasts a fixed time,
+-- lands; and its link, drawn beside the function's line and never over
+-- it, shrinks to nothing at that line's right edge, into the line across
+-- above it, fading and turning back to white as it shrinks. A step lasts a fixed time,
 -- and every position, length, colour and fade in it goes by the one
 -- easing, all of them starting and ending together.
 film 1920x1080 60fps
@@ -19,12 +20,13 @@ film 1920x1080 60fps
     counter    bottom-right
 
 -- The substitution's colours, the same in every step: the argument in
--- blue, and the variable in red, its binder and each occurrence down to
--- the top edge of the white below it. Every step lights up from white
--- before it moves, the copies land half blue and half red, in purple, and
--- it goes back to white before the next step lights up.
+-- blue, the variable in red, its binder and each occurrence down to the
+-- top edge of the white below it, and the application's link in yellow.
+-- Every step lights up from white before it moves, the copies land half
+-- blue and half red, in purple, and it goes back to white before the next
+-- step lights up.
 palette
-    variable 0  argument 220
+    variable 0  argument 220  link 55
 
 shot add 18.5s
 
@@ -35,6 +37,7 @@ layer add/main
     style   move hold 0.9s tint mix smooth
     mark    variable redex
     mark    argument argument
+    mark    link link
     camera  at 0s fit whole keep margin 10%
     follow  0.4s
     caption 0.2s..18.3s "2 + 1, one beta-step at a time" top

@@ -263,12 +263,12 @@ pub enum Pairing {
     /// where the applications outside the copy lengthen the copy's line
     /// after it, but it is not the variable.
     Extension,
-    /// The redex's application link, which shrinks towards its left end,
-    /// that end hanging on the line the function hangs from wherever the
-    /// line goes, to the unit of that line's own column if it starts on
-    /// the line, or to nothing if it starts to its right, into the line
-    /// across above it on that line, on the row where that line goes,
-    /// fading out as it shrinks; or the
+    /// The redex's application link, which shrinks to nothing at its left
+    /// end, that end on the right edge of the line the function hangs
+    /// from, or further right if it starts there, wherever the line goes,
+    /// so that it never covers the line, into the line across above it on
+    /// that line, on the row where that line goes, fading out as it
+    /// shrinks; or the
     /// redex's abstraction line if its variable does not occur, which
     /// shrinks to its left end and fades.
     Shrinks,
@@ -537,13 +537,13 @@ pub fn pairs(
         };
         pairs.push(Pair { from: segment, to: target, pairing, before: position, after });
     }
-    if let Some(link) = attached_link(before, from, provenance, &pairs) {
+    if let Some((drawn, link)) = attached_link(before, from, provenance, &pairs) {
         let redex = provenance.redex();
         let pair = pairs
             .iter_mut()
             .find(|pair| pair.before == redex && pair.pairing == Pairing::Shrinks)
             .expect("the redex's link shrinks");
-        pair.to = link;
+        (pair.from, pair.to) = (drawn, link);
     }
     pairs
 }
@@ -601,19 +601,19 @@ fn caps(
 
 /// Where the link of the redex of the step `provenance` describes, from
 /// the diagram of `before`, whose node segments are `from`, goes as it
-/// shrinks, given the `pairs` of the rest: into its left end, which hangs
-/// on the line its function hangs from, wherever that line goes, as far
-/// as [`link_target`] says, and into the lowest line across above it on
-/// that line, on the row where that line goes. None if it is no link, or
-/// the line it hangs on goes nowhere.
+/// shrinks, given the `pairs` of the rest, from where it is drawn in the
+/// step to where it goes: into its left end, beside the line its function
+/// hangs from, wherever that line goes, as [`link_target`] says, and into
+/// the lowest line across above it on that line, on the row where that
+/// line goes. None if it is no link, or the line it hangs on goes nowhere.
 fn attached_link(
     before: &Tree,
     from: &[Segment],
     provenance: &Provenance,
     pairs: &[Pair],
-) -> Option<Segment> {
+) -> Option<(Segment, Segment)> {
     let redex = provenance.redex();
-    let Segment::Across { row, left, .. } = from[redex.index()] else { return None };
+    let Segment::Across { row, left, right } = from[redex.index()] else { return None };
     // The function's leftmost line, which the link hangs on by its left
     // end, and where that line goes.
     let hung = leftmost_variable(before, Position(redex.0 + 1));
@@ -654,17 +654,25 @@ fn attached_link(
     else {
         return None;
     };
-    Some(link_target(above_to, (left, column), hung_to))
+    Some(link_target((row, above_to), (left, right), (column, hung_to)))
 }
 
-/// Where a link whose left end is at `left`, hanging on the line in
-/// `column`, ends on `row` once that line has gone to the column `to`:
-/// its left end as far from the line as it starts, and, if it starts on
-/// the line, one unit wide, the line's own, so that the line covers it;
-/// if it starts to the right of the line, nothing, at its left end.
-pub(super) fn link_target(row: f64, (left, column): (f64, f64), to: f64) -> Segment {
-    let end = to + (left - column);
+/// Where a link from `left` to `right` on `row`, hanging on the line in
+/// `column`, is drawn in its step, and where it ends, on `to_row`, once
+/// that line has gone to the column `to`: drawn from the line's right
+/// edge, or from where it starts if that is further right, so that it
+/// never covers the line, and ending as nothing at that end, as far from
+/// the line as it starts.
+pub(super) fn link_target(
+    (row, to_row): (f64, f64),
+    (left, right): (f64, f64),
+    (column, to): (f64, f64),
+) -> (Segment, Segment) {
     // A line takes the half unit either side of its column.
-    let right = if left < column + 0.5 { to + 0.5 } else { end };
-    Segment::Across { row, left: end, right }
+    let start = left.max(column + 0.5).min(right);
+    let end = to + (start - column);
+    (
+        Segment::Across { row, left: start, right },
+        Segment::Across { row: to_row, left: end, right: end },
+    )
 }

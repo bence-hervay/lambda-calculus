@@ -23,14 +23,15 @@ film 1920x1080 60fps
     tempo      smooth 0.5s 1.2s
 
 -- The substitution's colours, the same in every step of every card: the
--- argument in blue, and the variable in red, its binder and each
--- occurrence down to the occurrence's own foot. Every step lights up from
--- white before it moves, the copies land half blue and half red, in
+-- argument in blue, the variable in red, its binder and each occurrence
+-- down to the occurrence's own foot, and the application's link in
+-- yellow, which turns back to white as it shrinks. Every step lights up
+-- from white before it moves, the copies land half blue and half red, in
 -- purple, and it goes back to white before the next step lights up. The
 -- words of the cards and their terms: every value in one blue, every
 -- operation in red, and every result in green.
 palette
-    variable 0  argument 220
+    variable 0  argument 220  link 55
     value 215  operation 0  result 120
 
 run stories
@@ -75,6 +76,7 @@ layer cards/not
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
+    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
     camera  at 9.40s fit whole squeeze 40x margin 12% over 0.6s
@@ -99,6 +101,7 @@ layer cards/church-add
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
+    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
     camera  at 24.00s fit whole squeeze 40x margin 12% over 0.6s
@@ -124,6 +127,7 @@ layer cards/binary-add
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
+    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
     camera  at 45.00s fit whole squeeze 40x margin 12% over 0.6s
@@ -150,6 +154,7 @@ layer cards/float-add
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
+    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
     camera  at 66.90s fit whole squeeze 40x margin 12% over 0.6s
@@ -175,6 +180,7 @@ layer cards/matrix
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
+    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
     camera  at 87.90s fit whole squeeze 40x margin 12% over 0.6s
@@ -200,6 +206,7 @@ layer cards/softmax
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
+    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
     camera  at 108.90s fit whole squeeze 40x margin 12% over 0.6s
@@ -224,6 +231,7 @@ layer cards/cache
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
+    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
     camera  at 124.50s fit whole squeeze 40x margin 12% over 0.6s
@@ -247,6 +255,7 @@ layer cards/argmax
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
+    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
     camera  at 145.50s fit whole squeeze 40x margin 12% over 0.6s
@@ -268,6 +277,7 @@ layer cards/display
     style   move hold 0.4s tint mix smooth
     mark    variable redex
     mark    argument argument
+    mark    link link
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
     camera  at 162.50s fit whole squeeze 40x margin 12% over 0.6s

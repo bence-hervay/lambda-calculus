@@ -26,7 +26,8 @@ pub struct StepColours {
     pub redex: Option<Rgb>,
     /// The redex's abstraction, its binder's line.
     pub binder: Option<Rgb>,
-    /// The redex's application, its link: plain if it has none.
+    /// The redex's application, its link: plain if it has none. It
+    /// turns back to its colour at rest as it shrinks.
     pub link: Option<Rgb>,
     /// The argument and its copies.
     pub argument: Option<Rgb>,
@@ -303,7 +304,7 @@ impl Moving {
 /// it goes ([`pairs`] says what becomes what). The copies of the argument
 /// all start on the argument, where one is drawn until they part; the
 /// redex's line goes with its occurrences as Ts in their colours, its link
-/// shrinks and fades, and an argument nothing is made of fades where it
+/// shrinks and fades, turning back to its colour at rest, and an argument nothing is made of fades where it
 /// is, every one of them as far as the morph has gone, so that all of them
 /// end together. Its colours come and go in phases: at rest
 /// as the step starts, the step's parts light up while nothing moves; they
@@ -460,6 +461,9 @@ impl Tween {
                     _ => None,
                 };
                 let lengthening = pair.pairing == Pairing::Extension;
+                // The redex's link turns back to the colour it rests in as
+                // it shrinks.
+                let link = pair.pairing == Pairing::Shrinks && pair.before == provenance.redex();
                 let (was, lit, becomes, rests) = if carried {
                     // Each line rests in the colour of where it comes from,
                     // and an occurrence ends in the colour of the line of
@@ -476,6 +480,7 @@ impl Tween {
                             (was, lit, colours.arrival(origins[after.index()].arrival), kept(after))
                         }
                         Some((after, _)) => (was, lit, kept(after), kept(after)),
+                        None if link => (was, lit, was, was),
                         None => (was, lit, lit, was),
                     }
                 } else {
@@ -499,7 +504,8 @@ impl Tween {
                             (was, lit, becomes, rests)
                         }
                         // What goes keeps the colour of what it is in the
-                        // step, and fades.
+                        // step, and fades, but for the link.
+                        None if link => (was, lit, was, was),
                         None => (was, lit, lit, was),
                     }
                 };
