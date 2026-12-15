@@ -25,11 +25,22 @@
 //! the box of `λ. b` from the third on are exactly the box of `b`. One
 //! array serves a whole chain of abstractions, and a tower of binders
 //! costs its height once, not the sum of the heights of its floors.
+//!
+//! # Split by marks
+//!
+//! A subterm with marked subterms inside it gets a profile for each of
+//! those marks and one for the mark around it, kept for one frame: its
+//! parts are drawn into the profile of the mark they lie in, the stems of
+//! its variables into that of the variable, and a part with a profile of
+//! its own adds each of its rows where its marks say. A chain of
+//! abstractions shares the arrays only down to the first marked one.
 
 use lambda_term::{Node, StoreId, TermId, TermStore, TermTable};
 
 use super::free::FreeLists;
+use super::marks::{Marks, Slots};
 use super::sharing::Sharing;
+use super::split::{self, Splits};
 use super::summary::Summaries;
 use crate::diagram::Style;
 
@@ -41,6 +52,29 @@ struct Part {
     band: u64,
     /// Whether only abstractions lie between the subterm and the part.
     chain: bool,
+    /// Whether no marked subterm lies between the subterm and the part,
+    /// the part included: whether its rows of the subterm's profiles are
+    /// its own profiles.
+    unmarked: bool,
+    /// The slot of the mark it lies in.
+    slot: usize,
+}
+
+/// Where the profiles of a subterm split by marks are: one array of
+/// running sums a slot, the mark around first, each `stride` long, from
+/// `start` on in the first; the subterm's rows may begin past the first
+/// row of the arrays.
+#[derive(Clone, Copy, Debug)]
+struct MarkedStart {
+    start: usize,
+    stride: usize,
+    slots: Slots,
+}
+
+/// What profiles split by marks are worked out from.
+pub(super) struct Marking<'a> {
+    pub(super) marks: &'a Marks,
+    pub(super) splits: &'a mut Splits,
 }
 
 /// What a pass over the parts of a subterm is for.
@@ -73,6 +107,14 @@ pub(super) struct Profiles {
     row_changes: Vec<u64>,
     /// Changes at the first and after the last band of runs of upper rows.
     band_changes: Vec<u64>,
+    /// The rows of the profile being drawn, and so the length of each
+    /// slot's part of `counts`.
+    length: usize,
+    /// The profiles split by marks of the subterms that hold marks, for
+    /// one frame.
+    marked: TermTable<MarkedStart>,
+    /// Their running sums, as in `sums`.
+    marked_sums: Vec<u64>,
 }
 
 impl Profiles {
@@ -87,23 +129,30 @@ impl Profiles {
             counts: Vec::new(),
             row_changes: Vec::new(),
             band_changes: Vec::new(),
+            length: 0,
+            marked: TermTable::new(),
+            marked_sums: Vec::new(),
         }
     }
 
-    /// The rows of every profile, over all of them.
+    /// The rows of every profile, over all of them, those split by marks
+    /// included.
     pub(super) fn rows(&self) -> usize {
-        self.sums.len()
+        self.sums.len() + self.marked_sums.len()
     }
 
     /// The bytes the profiles take, scratch space included.
     pub(super) fn bytes(&self) -> usize {
         let words = self.sums.capacity()
+            + self.marked_sums.capacity()
             + self.counts.capacity()
             + self.row_changes.capacity()
             + self.band_changes.capacity();
         words * 8
             + self.starts.len() * size_of::<usize>()
             + self.starts.index_cells() * 4
+            + self.marked.len() * size_of::<MarkedStart>()
+            + self.marked.index_cells() * 4
             + self.wanted.capacity() * size_of::<TermId>()
             + self.parts.capacity() * size_of::<Part>()
     }
@@ -112,6 +161,34 @@ impl Profiles {
     pub(super) fn clear(&mut self) {
         self.starts.clear();
         self.sums.clear();
+        self.clear_marked();
+    }
+
+    /// Forgets the profiles split by marks, for a frame with other marks.
+    pub(super) fn clear_marked(&mut self) {
+        self.marked.clear();
+        self.marked_sums.clear();
+    }
+
+    /// Whether `term` has profiles split by marks.
+    pub(super) fn contains_marked(&self, term: TermId) -> bool {
+        self.marked.contains(term)
+    }
+
+    /// The slots of the profiles of `term`, which has them split by marks.
+    pub(super) fn marked_slots(&self, term: TermId) -> Slots {
+        self.marked[term].slots
+    }
+
+    /// The lit pixels of rows `from` to `to − 1` of the box of `term`,
+    /// which has profiles split by marks, that lie in slot `slot`, modulo
+    /// 2⁶⁴.
+    pub(super) fn marked_lit(&self, term: TermId, slot: usize, from: u64, to: u64) -> u64 {
+        let MarkedStart { start, stride, .. } = self.marked[term];
+        let start = start + slot * stride;
+        let at =
+            |row: u64| self.marked_sums[start + usize::try_from(row).expect("a row of a profile")];
+        at(to).wrapping_sub(at(from))
     }
 
     /// Whether `term` has a profile.
@@ -138,62 +215,122 @@ impl Profiles {
         term: TermId,
         steps: &mut u64,
     ) {
+        self.ensure_with(store, (summaries, lists), sharing, None, term, steps);
+    }
+
+    /// Works out the profiles split by marks of `term`, which holds a
+    /// marked subterm strictly inside it, and those of the parts it needs,
+    /// split or not, unless they are known; adds the parts drawn and split
+    /// and the rows written to `steps`.
+    pub(super) fn ensure_marked(
+        &mut self,
+        store: &TermStore,
+        (summaries, lists): (&Summaries, &mut FreeLists),
+        sharing: &Sharing,
+        marking: Marking<'_>,
+        term: TermId,
+        steps: &mut u64,
+    ) {
+        debug_assert!(marking.marks.inside(store, term), "a subterm with marks inside it");
+        self.ensure_with(store, (summaries, lists), sharing, Some(marking), term, steps);
+    }
+
+    fn ensure_with(
+        &mut self,
+        store: &TermStore,
+        (summaries, lists): (&Summaries, &mut FreeLists),
+        sharing: &Sharing,
+        mut marking: Option<Marking<'_>>,
+        term: TermId,
+        steps: &mut u64,
+    ) {
         if self.store != Some(store.identity()) {
             self.clear();
             self.store = Some(store.identity());
         }
         self.starts.attach(store);
+        self.marked.attach(store);
         self.wanted.clear();
         self.wanted.push(term);
         while let Some(&subterm) = self.wanted.last() {
-            if self.starts.contains(subterm) {
+            if self.has_profile(store, marking.as_ref(), subterm) {
                 self.wanted.pop();
                 continue;
             }
             let before = self.wanted.len();
-            self.pass(store, (summaries, &mut *lists), sharing, subterm, Pass::Scan, steps);
+            let marked = marking.as_mut();
+            let scan = (subterm, Pass::Scan);
+            self.pass(store, (summaries, &mut *lists), sharing, marked, scan, steps);
             if self.wanted.len() == before {
-                self.pass(store, (summaries, &mut *lists), sharing, subterm, Pass::Draw, steps);
+                let marked = marking.as_mut();
+                let draw = (subterm, Pass::Draw);
+                self.pass(store, (summaries, &mut *lists), sharing, marked, draw, steps);
                 self.wanted.pop();
             }
         }
     }
 
+    /// Whether `term` has the profile a pass needs of it: split by marks
+    /// if it holds marks strictly inside it, plain if not.
+    fn has_profile(&self, store: &TermStore, marking: Option<&Marking<'_>>, term: TermId) -> bool {
+        match marking {
+            Some(marking) if marking.marks.inside(store, term) => self.marked.contains(term),
+            _ => self.starts.contains(term),
+        }
+    }
+
     /// One pass over the parts of `subterm`: finding the parts that need a
-    /// profile first, or drawing its profile once they all have one.
+    /// profile first, or drawing its profile once they all have one. With
+    /// `marking`, a subterm with marks inside it gets its profiles split
+    /// by marks.
     fn pass(
         &mut self,
         store: &TermStore,
         (summaries, lists): (&Summaries, &mut FreeLists),
         sharing: &Sharing,
-        subterm: TermId,
-        pass: Pass,
+        mut marking: Option<&mut Marking<'_>>,
+        (subterm, pass): (TermId, Pass),
         steps: &mut u64,
     ) {
         let style = summaries.style();
+        let slots = match &marking {
+            Some(marking) => marking.marks.slots(store, subterm),
+            None => Slots::new(0),
+        };
+        let split = slots.len() > 1;
         let rows = summaries.get(store, subterm).rows(style);
         let length = usize::try_from(rows).expect("the rows of a profile fit memory");
         if pass == Pass::Draw {
+            self.length = length;
             for (scratch, length) in [
                 (&mut self.counts, length),
                 (&mut self.row_changes, length + 1),
                 (&mut self.band_changes, length / 2 + 2),
             ] {
                 scratch.clear();
-                scratch.resize(length, 0);
+                scratch.resize(length * slots.len(), 0);
             }
         }
-        // The parts drawn into the profile's array, at their offsets.
-        let start = self.sums.len();
+        // The parts drawn into the profile's arrays, at their offsets.
         let mut chained: Vec<(TermId, u64)> = Vec::new();
         self.parts.clear();
-        self.parts.push(Part { term: subterm, band: 0, chain: true });
-        while let Some(Part { term, band, chain }) = self.parts.pop() {
+        self.parts.push(Part { term: subterm, band: 0, chain: true, unmarked: true, slot: 0 });
+        while let Some(Part { term, band, chain, unmarked, slot }) = self.parts.pop() {
             *steps += 1;
+            let (slot, unmarked) = if term == subterm || !split {
+                (slot, unmarked)
+            } else {
+                match marking.as_ref().and_then(|marking| marking.marks.mark(term)) {
+                    Some(mark) => (slots.of(mark), false),
+                    None => (slot, unmarked),
+                }
+            };
             if term != subterm {
-                if self.starts.contains(term) {
+                if self.has_profile(store, marking.as_deref(), term) {
                     if pass == Pass::Draw {
-                        self.add_profile(store, (summaries, &mut *lists), term, band, steps);
+                        let marking = marking.as_deref_mut();
+                        let at = (band, slot, slots);
+                        self.add_profile(store, (summaries, &mut *lists), marking, term, at, steps);
                     }
                     continue;
                 }
@@ -204,7 +341,7 @@ impl Profiles {
                     continue;
                 }
             }
-            if chain {
+            if chain && unmarked {
                 chained.push((term, band));
             }
             let summary = summaries.get(store, term);
@@ -214,12 +351,12 @@ impl Profiles {
                         let first = band.saturating_sub(u64::from(index.get()));
                         match style {
                             Style::Standard => {
-                                self.upper_rows(first, band);
-                                self.counts[usize_of(2 * band + 1)] += 1;
+                                self.upper_rows(slot, first, band);
+                                self.add_to_row(slot, 2 * band + 1, 1);
                             }
                             Style::Alternative => {
                                 if band > 0 {
-                                    self.upper_rows(first, band - 1);
+                                    self.upper_rows(slot, first, band - 1);
                                 }
                             }
                         }
@@ -227,10 +364,10 @@ impl Profiles {
                 }
                 Node::Abs(body) => {
                     if pass == Pass::Draw {
-                        let line = &mut self.counts[usize_of(2 * band + 1)];
-                        *line = line.wrapping_add(summary.width());
+                        self.add_to_row(slot, 2 * band + 1, summary.width());
                     }
-                    self.parts.push(Part { term: body, band: band + 1, chain });
+                    let part = Part { term: body, band: band + 1, chain, unmarked, slot };
+                    self.parts.push(part);
                 }
                 Node::App(function, argument) => {
                     if pass == Pass::Draw {
@@ -241,15 +378,23 @@ impl Profiles {
                             (u64::from(left.height), u64::from(right.height));
                         let link = match style {
                             Style::Standard => {
-                                self.whole_bands(band + function_end + 1, band + link_band + 1);
+                                self.whole_bands(
+                                    slot,
+                                    band + function_end + 1,
+                                    band + link_band + 1,
+                                );
                                 if argument_end < link_band {
-                                    self.whole_bands(band + argument_end + 1, band + link_band);
+                                    self.whole_bands(
+                                        slot,
+                                        band + argument_end + 1,
+                                        band + link_band,
+                                    );
                                 }
                                 left.pitch().wrapping_sub(1)
                             }
                             Style::Alternative => {
-                                self.whole_bands(band + function_end, band + link_band);
-                                self.whole_bands(band + argument_end, band + link_band);
+                                self.whole_bands(slot, band + function_end, band + link_band);
+                                self.whole_bands(slot, band + argument_end, band + link_band);
                                 let (left_stems, right_stems) = (
                                     summaries.stems(store, function),
                                     summaries.stems(store, argument),
@@ -260,97 +405,171 @@ impl Profiles {
                                     .wrapping_sub(1)
                             }
                         };
-                        let row = &mut self.counts[usize_of(2 * (band + link_band) + 1)];
-                        *row = row.wrapping_add(link);
+                        self.add_to_row(slot, 2 * (band + link_band) + 1, link);
                     }
-                    self.parts.push(Part { term: argument, band, chain: false });
-                    self.parts.push(Part { term: function, band, chain: false });
+                    let unmarked = false;
+                    self.parts.push(Part { term: argument, band, chain: false, unmarked, slot });
+                    self.parts.push(Part { term: function, band, chain: false, unmarked, slot });
                 }
             }
         }
         if pass == Pass::Scan {
             return;
         }
-        self.sums.reserve(length + 1);
-        self.sums.push(0);
-        let (mut total, mut run, mut upper) = (0_u64, 0_u64, 0_u64);
-        for row in 0..length {
-            run = run.wrapping_add(self.row_changes[row]);
-            let mut lit = self.counts[row].wrapping_add(run);
-            if row % 2 == 0 {
-                upper = upper.wrapping_add(self.band_changes[row / 2]);
-                lit = lit.wrapping_add(upper);
+        let sums = if split { &mut self.marked_sums } else { &mut self.sums };
+        let start = sums.len();
+        sums.reserve((length + 1) * slots.len());
+        let band_length = length / 2 + 2;
+        for slot in 0..slots.len() {
+            let counts = &self.counts[slot * length..][..length];
+            let row_changes = &self.row_changes[slot * (length + 1)..][..length + 1];
+            let band_changes = &self.band_changes[slot * band_length..][..band_length];
+            sums.push(0);
+            let (mut total, mut run, mut upper) = (0_u64, 0_u64, 0_u64);
+            for row in 0..length {
+                run = run.wrapping_add(row_changes[row]);
+                let mut lit = counts[row].wrapping_add(run);
+                if row % 2 == 0 {
+                    upper = upper.wrapping_add(band_changes[row / 2]);
+                    lit = lit.wrapping_add(upper);
+                }
+                total = total.wrapping_add(lit);
+                sums.push(total);
             }
-            total = total.wrapping_add(lit);
-            self.sums.push(total);
         }
-        *steps += rows;
-        self.starts.attach(store);
-        for (term, band) in chained {
-            if !self.starts.contains(term) {
-                self.starts.insert(term, start + usize_of(2 * band));
+        *steps += rows * slots.len() as u64;
+        if split {
+            let marks = marking.as_ref().map(|marking| marking.marks).expect("split by marks");
+            self.marked.attach(store);
+            for (term, band) in chained {
+                // A part of the chain with no mark inside it has a plain
+                // profile, worked out when it is needed.
+                if !self.marked.contains(term) && marks.inside(store, term) {
+                    let start = start + usize_of(2 * band);
+                    self.marked.insert(term, MarkedStart { start, stride: length + 1, slots });
+                }
+            }
+        } else {
+            self.starts.attach(store);
+            for (term, band) in chained {
+                if !self.starts.contains(term) {
+                    self.starts.insert(term, start + usize_of(2 * band));
+                }
             }
         }
     }
 
     /// Adds the profile of `term`, a part at `band` of the subterm being
-    /// drawn, row by row, and the stems that leave it at the top up to
-    /// their binders or the top of the subterm.
+    /// drawn, lying in slot `slot` of the subterm's `slots`, row by row,
+    /// and the stems that leave it at the top up to their binders or the
+    /// top of the subterm; split by its marks if it holds marks inside it.
     fn add_profile(
         &mut self,
         store: &TermStore,
         (summaries, lists): (&Summaries, &mut FreeLists),
+        marking: Option<&mut Marking<'_>>,
         term: TermId,
-        band: u64,
+        (band, slot, slots): (u64, usize, Slots),
         steps: &mut u64,
     ) {
         let rows = summaries.get(store, term).rows(summaries.style());
-        let start = self.starts[term];
         let top = usize_of(2 * band);
-        for row in 0..usize_of(rows) {
-            let lit = self.sums[start + row + 1].wrapping_sub(self.sums[start + row]);
-            let count = &mut self.counts[top + row];
-            *count = count.wrapping_add(lit);
+        let marking = marking.filter(|marking| marking.marks.inside(store, term));
+        let Some(marking) = marking else {
+            let start = self.starts[term];
+            for row in 0..usize_of(rows) {
+                let lit = self.sums[start + row + 1].wrapping_sub(self.sums[start + row]);
+                self.add_to_row(slot, (top + row) as u64, lit);
+            }
+            *steps += rows;
+            if band > 0 {
+                for (index, count) in lists.list(store, term).iter() {
+                    if index.get() > 0 {
+                        self.stems_above(slot, band, index.get(), count);
+                        *steps += 1;
+                    }
+                }
+            }
+            return;
+        };
+        let MarkedStart { start, stride, slots: own } = self.marked[term];
+        for own_slot in 0..own.len() {
+            let into = own.mark(own_slot).map_or(slot, |mark| slots.of(mark));
+            let start = start + own_slot * stride;
+            for row in 0..usize_of(rows) {
+                let lit =
+                    self.marked_sums[start + row + 1].wrapping_sub(self.marked_sums[start + row]);
+                self.add_to_row(into, (top + row) as u64, lit);
+            }
+            *steps += rows;
         }
-        *steps += rows;
         if band == 0 {
             return;
         }
+        let sources = split::Sources { store, summaries, marks: marking.marks };
+        let marked = marking.splits.split(sources, lists, term, steps).stems.clone();
+        let mut inside = marked.iter().peekable();
         for (index, count) in lists.list(store, term).iter() {
-            let index = u64::from(index.get());
-            if index == 0 {
-                // Bound just above the part: its stems start in the part.
-                continue;
+            let index = index.get();
+            let mut rest = count;
+            while let Some(&&(at, mark, taken)) = inside.peek() {
+                if at > index {
+                    break;
+                }
+                if at == index {
+                    self.stems_above(slots.of(mark), band, index, taken);
+                    rest = rest.wrapping_sub(taken);
+                }
+                inside.next();
             }
-            let first = band.saturating_sub(index);
-            self.band_changes[usize_of(first)] =
-                self.band_changes[usize_of(first)].wrapping_add(count);
-            self.band_changes[usize_of(band)] =
-                self.band_changes[usize_of(band)].wrapping_sub(count);
-            *steps += 1;
+            if index > 0 {
+                self.stems_above(slot, band, index, rest);
+                *steps += 1;
+            }
         }
     }
 
-    /// Lights the upper rows of the bands from `first` to `last`, for one
-    /// stem.
-    fn upper_rows(&mut self, first: u64, last: u64) {
-        if first > last {
+    /// Lights, in slot `slot`, the upper rows of the bands a part at band
+    /// `band` is below, up to the binder of index `index` or the top of
+    /// the subterm, for `count` stems that leave the part at the top.
+    fn stems_above(&mut self, slot: usize, band: u64, index: u32, count: u64) {
+        if index == 0 || count == 0 {
+            // Bound just above the part: its stems start in the part.
             return;
         }
-        self.band_changes[usize_of(first)] = self.band_changes[usize_of(first)].wrapping_add(1);
-        self.band_changes[usize_of(last + 1)] =
-            self.band_changes[usize_of(last + 1)].wrapping_sub(1);
+        let first = band.saturating_sub(u64::from(index));
+        let at = slot * (self.length / 2 + 2);
+        let changes = &mut self.band_changes[at..];
+        changes[usize_of(first)] = changes[usize_of(first)].wrapping_add(count);
+        changes[usize_of(band)] = changes[usize_of(band)].wrapping_sub(count);
     }
 
-    /// Lights both rows of the bands from `first` to `last`, for one stem.
-    fn whole_bands(&mut self, first: u64, last: u64) {
+    /// Adds `lit` pixels to row `row` of slot `slot`.
+    fn add_to_row(&mut self, slot: usize, row: u64, lit: u64) {
+        let count = &mut self.counts[slot * self.length + usize_of(row)];
+        *count = count.wrapping_add(lit);
+    }
+
+    /// Lights the upper rows of the bands from `first` to `last` in slot
+    /// `slot`, for one stem.
+    fn upper_rows(&mut self, slot: usize, first: u64, last: u64) {
         if first > last {
             return;
         }
-        self.row_changes[usize_of(2 * first)] =
-            self.row_changes[usize_of(2 * first)].wrapping_add(1);
-        self.row_changes[usize_of(2 * last + 2)] =
-            self.row_changes[usize_of(2 * last + 2)].wrapping_sub(1);
+        let changes = &mut self.band_changes[slot * (self.length / 2 + 2)..];
+        changes[usize_of(first)] = changes[usize_of(first)].wrapping_add(1);
+        changes[usize_of(last + 1)] = changes[usize_of(last + 1)].wrapping_sub(1);
+    }
+
+    /// Lights both rows of the bands from `first` to `last` in slot
+    /// `slot`, for one stem.
+    fn whole_bands(&mut self, slot: usize, first: u64, last: u64) {
+        if first > last {
+            return;
+        }
+        let changes = &mut self.row_changes[slot * (self.length + 1)..];
+        changes[usize_of(2 * first)] = changes[usize_of(2 * first)].wrapping_add(1);
+        changes[usize_of(2 * last + 2)] = changes[usize_of(2 * last + 2)].wrapping_sub(1);
     }
 }
 

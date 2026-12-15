@@ -21,7 +21,8 @@
 //! # The walk
 //!
 //! See [`descent`]. A subterm in one output pixel costs a step and
-//! one step for each index of its free variables. A shared subterm in one
+//! one step for each index of its free variables, and one more for each
+//! mark inside it ([`split`]). A shared subterm in one
 //! column but over several rows costs a step a row it reaches, once it has
 //! a [profile]; a subterm referred to once is drawn part by part
 //! instead, which costs no more than its parent did, since the walk meets
@@ -48,6 +49,7 @@ mod locate;
 mod marks;
 mod profile;
 mod sharing;
+mod split;
 mod summary;
 #[cfg(test)]
 mod tests;
@@ -61,6 +63,7 @@ pub(crate) use self::marks::MOST as MOST_MARKS;
 use self::marks::Marks;
 use self::profile::Profiles;
 use self::sharing::Sharing;
+use self::split::Splits;
 use self::summary::Summaries;
 use super::accumulate::Accumulator;
 use crate::diagram::Style;
@@ -78,6 +81,10 @@ pub(crate) struct Walker {
     pending: Vec<Pending>,
     locator: Locator,
     marks: Marks,
+    splits: Splits,
+    /// Whether a part with marks inside it is drawn whole; only the tests
+    /// go into it instead, down to the marks, as the walk once did.
+    whole_inside_marks: bool,
 }
 
 /// How much a [`Layouter`](crate::Layouter) keeps to draw into frames: the
@@ -116,7 +123,17 @@ impl Walker {
             pending: Vec::new(),
             locator: Locator::new(),
             marks: Marks::new(),
+            splits: Splits::new(),
+            whole_inside_marks: true,
         }
+    }
+
+    /// The walker, going into every part with marks inside it down to
+    /// them rather than drawing it whole: the walk the tests compare the
+    /// splits with.
+    #[cfg(test)]
+    pub(crate) const fn going_into_marks(&mut self) {
+        self.whole_inside_marks = false;
     }
 
     /// Forgets everything and keeps the memory.
@@ -135,7 +152,8 @@ impl Walker {
             + self.profiles.bytes()
             + self.pending.capacity() * size_of::<Pending>()
             + self.locator.bytes()
-            + self.marks.bytes();
+            + self.marks.bytes()
+            + self.splits.bytes();
         FrameMemory {
             subterms: self.summaries.len() as u64,
             kept: self.summaries.kept() as u64,
@@ -196,6 +214,8 @@ impl Walker {
         self.sharing.count(store, term, visited);
         self.marks.prepare(store, term, marks);
         *visited += self.marks.subterms();
+        self.splits.clear();
+        self.profiles.clear_marked();
         let mut walk = Walk {
             store,
             summaries: &self.summaries,
@@ -204,6 +224,8 @@ impl Walker {
             profiles: &mut self.profiles,
             accumulator,
             marks: &self.marks,
+            splits: &mut self.splits,
+            whole_inside_marks: self.whole_inside_marks,
             free_depth: u64::from(store.free_depth(term).get()),
             steps: 0,
         };

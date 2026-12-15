@@ -738,6 +738,129 @@ proptest! {
     }
 }
 
+/// The coverage of `frame` split by `marks`, from a fresh worker that goes
+/// into every part with marks inside it down to them, drawing nothing
+/// whole that holds a mark: what each mark is, part by part.
+fn marked_part_by_part(
+    store: &TermStore,
+    term: TermId,
+    style: Style,
+    frame: Frame,
+    marks: &[TermId],
+) -> MarkedCoverages {
+    let mut layouter = Layouter::new(style);
+    layouter.walker.going_into_marks();
+    layouter.frame_coverage_marked(store, term, frame, marks, PixelLimit::DEFAULT).unwrap()
+}
+
+/// Whether two coverages split by marks are the same, pixel by pixel and
+/// mark by mark.
+fn same_marked(drawn: &MarkedCoverages, expected: &MarkedCoverages) -> bool {
+    lit(&drawn.rest) == lit(&expected.rest)
+        && drawn.marks.len() == expected.marks.len()
+        && drawn
+            .marks
+            .iter()
+            .zip(&expected.marks)
+            .all(|(drawn, expected)| lit(drawn) == lit(expected))
+}
+
+/// Marks of `term`: the subterms `choices` picks, its variables among
+/// them, the first given twice.
+fn chosen_marks(store: &TermStore, term: TermId, choices: &[u16]) -> Vec<TermId> {
+    let parts = subterms(store, term);
+    let mut marks: Vec<TermId> =
+        choices.iter().map(|&choice| parts[usize::from(choice) % parts.len()]).collect();
+    if let Some(&first) = marks.first() {
+        marks.push(first);
+    }
+    marks
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
+
+    /// A part with marks inside it, drawn whole by its split, gives every
+    /// mark and the rest what going into it part by part gives them:
+    /// open and closed marks, variables, nested and shared ones, in both
+    /// styles and every kind of framing.
+    #[test]
+    fn a_part_drawn_whole_by_its_split_gives_each_mark_what_its_parts_give(
+        recipe in recipes(),
+        alternative in any::<bool>(),
+        frame in free_frames(),
+        choices in prop::collection::vec(any::<u16>(), 1..7),
+    ) {
+        let style = style_of(alternative);
+        let mut store = TermStore::new();
+        let term = graph(&mut store, &recipe, 1500);
+        let marks = chosen_marks(&store, term, &choices);
+        let drawn = marked(&store, term, style, frame, &marks);
+        let expected = marked_part_by_part(&store, term, style, frame, &marks);
+        prop_assert!(same_marked(&drawn, &expected));
+    }
+
+    /// Copies of a term with marks inside it, side by side in a narrow,
+    /// tall frame: each copy lies in one column over many rows, and is
+    /// drawn from its profiles split by marks, exactly as part by part.
+    #[test]
+    fn a_shared_part_with_marks_inside_over_many_rows_is_drawn_from_its_split_profiles(
+        recipe in recipes(),
+        doublings in 1_u32..6,
+        alternative in any::<bool>(),
+        width in 1_u32..6,
+        height in 5_u32..400,
+        choices in prop::collection::vec(any::<u16>(), 1..7),
+    ) {
+        let style = style_of(alternative);
+        let mut store = TermStore::new();
+        let part = graph(&mut store, &recipe, 120);
+        let term = doubled_term(&mut store, part, doublings);
+        let marks = chosen_marks(&store, part, &choices);
+        let framing = Framing::stretch(dimensions(width, height));
+        let frame = Layouter::new(style).frame_for(&store, term, framing).unwrap();
+        let drawn = marked(&store, term, style, frame, &marks);
+        let expected = marked_part_by_part(&store, term, style, frame, &marks);
+        prop_assert!(same_marked(&drawn, &expected));
+    }
+}
+
+/// The steps one frame of `term` with `marks` costs a fresh worker.
+fn marked_frame_steps(store: &TermStore, term: TermId, framing: Framing, marks: &[TermId]) -> u64 {
+    let mut layouter = Layouter::new(Style::Standard);
+    let frame = layouter.frame_for(store, term, framing).unwrap();
+    let before = layouter.metrics();
+    layouter.frame_coverage_marked(store, term, frame, marks, PixelLimit::DEFAULT).unwrap();
+    let after = layouter.metrics();
+    (after.frame_steps - before.frame_steps) + (after.subterms_measured - before.subterms_measured)
+}
+
+/// A mark that every copy of a doubled term holds, its variable and the
+/// copy itself, costs a frame about what no mark does, flat, tall or cut
+/// into bands: the parts that hold it are drawn whole by their splits, and
+/// not gone into down to each of the copies the tree repeats.
+#[test]
+fn a_mark_the_tree_repeats_everywhere_costs_a_frame_about_what_no_mark_does() {
+    let size = dimensions(64, 48);
+    let bands = Framing::bands(size, None, Height::new(1));
+    let doublings = 20;
+    for (name, floors, framing) in [
+        ("flat", 1, Framing::fit(size)),
+        ("tall", 300, Framing::stretch(size)),
+        ("bands", 1, bands),
+    ] {
+        let mut store = TermStore::new();
+        let x = store.var(Index::new(floors - 1));
+        let base = store.abs_many(floors - 1, x);
+        let doubled = doubled_term(&mut store, base, doublings);
+        let term = store.abs(doubled);
+        let (plain, _) = frame_steps(&store, term, framing);
+        let marked = marked_frame_steps(&store, term, framing, &[base, x]);
+        assert!(marked <= 3 * plain, "{name}: {marked} steps marked, {plain} not");
+        assert!(marked < (1 << doublings) / 8, "{name}: {marked} steps for 2^{doublings} copies");
+    }
+}
+
 /// `λx. x x` at its own size: the abstraction draws its line, on the top
 /// row, and its body everything else; a mark inside another takes what
 /// lies inside it.

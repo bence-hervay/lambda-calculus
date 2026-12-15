@@ -223,10 +223,12 @@ impl Layouter {
     /// marked twice is the first mark's; the second's coverage is empty.
     ///
     /// It costs what [`frame_coverage`](Self::frame_coverage) does, one
-    /// pass more over the graph of `term`, and the parts holding a marked
-    /// subterm gone into down to it, where they would have been drawn
-    /// whole: a subterm marked where its tree repeats it many times is
-    /// reached in every place.
+    /// pass more over the graph of `term`, and for every part drawn whole
+    /// that holds marked subterms, a step for each mark it holds, its
+    /// split worked out once on the graph, and the profiles split by marks
+    /// of those over several rows. A subterm marked where the tree repeats
+    /// it many times, such as a variable, costs a few steps for each part
+    /// drawn whole that holds it, not one for each occurrence.
     ///
     /// # Errors
     ///

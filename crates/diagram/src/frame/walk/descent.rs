@@ -12,13 +12,18 @@
 //! never drawn whole; a variable then draws its own stem. In a picture cut
 //! into bands a column is one of a band, and a subterm that reaches over
 //! the edge of a band is never drawn whole either.
+//!
+//! A subterm with marked subterms inside it is drawn whole the same way,
+//! each mark taking what its [split](super::split) says, row by row from
+//! profiles split by marks; it costs a step more for each mark it holds.
 
 use lambda_term::{Node, TermId, TermStore};
 
 use super::free::FreeLists;
-use super::marks::Marks;
-use super::profile::Profiles;
+use super::marks::{Marks, Slots};
+use super::profile::{Marking, Profiles};
 use super::sharing::Sharing;
+use super::split::{self, Split, Splits};
 use super::summary::{Summaries, Summary, VARIABLE_STEM};
 use crate::diagram::Style;
 use crate::frame::accumulate::Accumulator;
@@ -54,6 +59,11 @@ pub(super) struct Walk<'walk, 'sums> {
     pub(super) profiles: &'walk mut Profiles,
     pub(super) accumulator: &'walk mut Accumulator<'sums>,
     pub(super) marks: &'walk Marks,
+    /// What the marks inside the parts drawn whole take of them.
+    pub(super) splits: &'walk mut Splits,
+    /// Whether a part with marks inside it is drawn whole, or gone into
+    /// down to them: the walk as it was, which the tests compare with.
+    pub(super) whole_inside_marks: bool,
     /// The invisible binders of the free variables of the whole term.
     pub(super) free_depth: u64,
     /// The steps taken: subterms visited, profile rows worked out and
@@ -96,10 +106,11 @@ impl Walk<'_, '_> {
                     continue;
                 }
                 let cell = Cell { band, column: first };
+                let holding = self.marks.inside(self.store, part.term);
                 if start >= across.start()
                     && first == across.output_at(end - 1)
-                    && !self.marks.inside(self.store, part.term)
-                    && self.drawn_whole(part, summary, cell, style)
+                    && (self.whole_inside_marks || !holding)
+                    && self.drawn_whole(part, summary, cell, (style, holding))
                 {
                     continue;
                 }
@@ -120,16 +131,23 @@ impl Walk<'_, '_> {
         down.span(top, top + rows.saturating_sub(1)).1 <= down.start()
     }
 
-    /// Draws `part`, which lies in one column of output pixels, whole if
-    /// that is cheap, and says whether it did.
-    fn drawn_whole(&mut self, part: Pending, summary: Summary, cell: Cell, style: Style) -> bool {
+    /// Draws `part`, which lies in one column of output pixels and holds
+    /// marks inside it if `holding`, whole if that is cheap, and says
+    /// whether it did.
+    fn drawn_whole(
+        &mut self,
+        part: Pending,
+        summary: Summary,
+        cell: Cell,
+        (style, holding): (Style, bool),
+    ) -> bool {
         let down = self.accumulator.down(cell.band);
         let rows = summary.rows(style);
         // A term at depth 0 is closed, and its first row, which would be
         // above the picture, is empty.
         let (top, skipped) = if part.depth == 0 { (0, 1) } else { (2 * part.depth - 1, 0) };
         if rows <= skipped {
-            self.stems_above(part, cell);
+            self.stems_above(part, cell, holding);
             return true;
         }
         let bottom = top + rows - skipped - 1;
@@ -138,28 +156,50 @@ impl Walk<'_, '_> {
         if first >= down.pixels() {
             // Below the frame or the band: only stems that leave it can be
             // seen.
-            self.stems_above(part, cell);
+            self.stems_above(part, cell, holding);
             return true;
         }
         let across = self.accumulator.across();
         let column = cell.column;
         if first == last && start >= down.start() {
-            self.stems_above(part, cell);
+            self.stems_above(part, cell, holding);
             let cells = across.numerator().wrapping_mul(down.numerator());
-            self.accumulator.pixel(first, column, summary.lit.wrapping_mul(cells));
+            if !holding {
+                self.accumulator.pixel(first, column, summary.lit.wrapping_mul(cells));
+                return true;
+            }
+            let lit = self.split(part.term).lit;
+            let mut rest = summary.lit;
+            for (mark, taken) in (1..).zip(lit) {
+                if taken != 0 {
+                    self.accumulator.select(mark);
+                    self.accumulator.pixel(first, column, taken.wrapping_mul(cells));
+                    rest = rest.wrapping_sub(taken);
+                }
+            }
+            self.accumulator.select(usize::from(part.mark));
+            self.accumulator.pixel(first, column, rest.wrapping_mul(cells));
             return true;
         }
-        if !self.sharing.is_shared(part.term) && !self.profiles.contains(part.term) {
+        let profiled = if holding {
+            self.profiles.contains_marked(part.term)
+        } else {
+            self.profiles.contains(part.term)
+        };
+        if !self.sharing.is_shared(part.term) && !profiled {
             return false;
         }
-        self.profiles.ensure(
-            self.store,
-            (self.summaries, &mut *self.lists),
-            self.sharing,
-            part.term,
-            &mut self.steps,
-        );
-        self.stems_above(part, cell);
+        let lists = (self.summaries, &mut *self.lists);
+        let slots = if holding {
+            let marking = Marking { marks: self.marks, splits: &mut *self.splits };
+            let steps = &mut self.steps;
+            self.profiles.ensure_marked(self.store, lists, self.sharing, marking, part.term, steps);
+            self.profiles.marked_slots(part.term)
+        } else {
+            self.profiles.ensure(self.store, lists, self.sharing, part.term, &mut self.steps);
+            Slots::new(0)
+        };
+        self.stems_above(part, cell, holding);
         let row_of = |pixel: u64| pixel - top + skipped;
         let last = last.min(down.pixels() - 1);
         for output in first..=last {
@@ -167,32 +207,57 @@ impl Walk<'_, '_> {
             let low = start.max(down.box_start(output));
             let high = end.min(down.box_start(output + 1));
             let (upper, lower) = (down.pixel_at(low), down.pixel_at(high - 1));
-            let lit = |from: u64, to: u64| self.profiles.lit(part.term, row_of(from), row_of(to));
-            let cells = if upper == lower {
-                lit(upper, upper + 1).wrapping_mul(high - low)
-            } else {
-                let upper_cells = down.start_of(upper + 1) - low;
-                let lower_cells = high - down.start_of(lower);
-                lit(upper, upper + 1)
-                    .wrapping_mul(upper_cells)
-                    .wrapping_add(lit(upper + 1, lower).wrapping_mul(down.numerator()))
-                    .wrapping_add(lit(lower, lower + 1).wrapping_mul(lower_cells))
-            };
-            self.accumulator.pixel(output, column, cells.wrapping_mul(across.numerator()));
+            for slot in 0..slots.len() {
+                let lit = |from: u64, to: u64| {
+                    let (from, to) = (row_of(from), row_of(to));
+                    if holding {
+                        self.profiles.marked_lit(part.term, slot, from, to)
+                    } else {
+                        self.profiles.lit(part.term, from, to)
+                    }
+                };
+                let cells = if upper == lower {
+                    lit(upper, upper + 1).wrapping_mul(high - low)
+                } else {
+                    let upper_cells = down.start_of(upper + 1) - low;
+                    let lower_cells = high - down.start_of(lower);
+                    lit(upper, upper + 1)
+                        .wrapping_mul(upper_cells)
+                        .wrapping_add(lit(upper + 1, lower).wrapping_mul(down.numerator()))
+                        .wrapping_add(lit(lower, lower + 1).wrapping_mul(lower_cells))
+                };
+                if holding {
+                    let mark = slots.mark(slot).unwrap_or(part.mark);
+                    self.accumulator.select(usize::from(mark));
+                }
+                self.accumulator.pixel(output, column, cells.wrapping_mul(across.numerator()));
+            }
+        }
+        if holding {
+            self.accumulator.select(usize::from(part.mark));
         }
         true
+    }
+
+    /// The split of `term`, which holds marks inside it.
+    fn split(&mut self, term: TermId) -> &Split {
+        let sources =
+            split::Sources { store: self.store, summaries: self.summaries, marks: self.marks };
+        self.splits.split(sources, self.lists, term, &mut self.steps)
     }
 
     /// Draws the stems that leave `part`, which lies in the column of
     /// output pixels `cell`, at the top: up the odd rows of the bands of
     /// the picture between it and each binder, where the lines of the
     /// binders in between own the even ones, and up both rows where those
-    /// binders are invisible.
-    fn stems_above(&mut self, part: Pending, cell: Cell) {
-        let across_cells = self.accumulator.across().numerator();
-        let lines_from = 2 * self.free_depth;
+    /// binders are invisible; if the part holds marks inside it,
+    /// `holding`, each in its variable's mark, as the part's split says.
+    fn stems_above(&mut self, part: Pending, cell: Cell, holding: bool) {
+        if holding {
+            self.marked_stems_above(part, cell);
+            return;
+        }
         let list = self.lists.list(self.store, part.term);
-        let Cell { band, column } = cell;
         for (index, count) in list.iter() {
             let index = u64::from(index.get());
             if index == 0 {
@@ -200,17 +265,43 @@ impl Walk<'_, '_> {
                 continue;
             }
             self.steps += 1;
-            let binder = part.depth - 1 - index;
-            let (top, bottom) = (2 * binder + 1, 2 * part.depth - 2);
-            let width = count.wrapping_mul(across_cells);
-            let first_line = (top + 1).max(lines_from);
-            if first_line > bottom {
-                self.accumulator.column_block(band, column, (top, bottom), width);
-            } else {
-                self.accumulator.column_block(band, column, (top, first_line - 1), width);
-                self.accumulator.column_odd_rows(band, column, (first_line, bottom), width);
-            }
+            stems_up(self.accumulator, self.free_depth, (part, cell), index, count);
         }
+    }
+
+    /// Draws the stems that leave `part`, which holds marks inside it, at
+    /// the top, each in its variable's mark.
+    fn marked_stems_above(&mut self, part: Pending, cell: Cell) {
+        let marked = self.split(part.term).stems.clone();
+        let list: Vec<(u32, u64)> = self
+            .lists
+            .list(self.store, part.term)
+            .iter()
+            .map(|(index, count)| (index.get(), count))
+            .collect();
+        let mut inside = marked.iter().peekable();
+        for (index, count) in list {
+            let mut rest = count;
+            while let Some(&&(at, mark, taken)) = inside.peek() {
+                if at > index {
+                    break;
+                }
+                if at == index && index > 0 {
+                    self.accumulator.select(usize::from(mark));
+                    stems_up(self.accumulator, self.free_depth, (part, cell), index.into(), taken);
+                    rest = rest.wrapping_sub(taken);
+                }
+                inside.next();
+            }
+            if index == 0 {
+                // Bound just above the part: the stems start in its box.
+                continue;
+            }
+            self.steps += 1;
+            self.accumulator.select(usize::from(part.mark));
+            stems_up(self.accumulator, self.free_depth, (part, cell), index.into(), rest);
+        }
+        self.accumulator.select(usize::from(part.mark));
     }
 
     /// Draws the lines, links and stems of `part` itself, and hands its
@@ -291,5 +382,32 @@ impl Walk<'_, '_> {
         if last_line < bottom {
             self.accumulator.block((last_line + 1, bottom), (column, column));
         }
+    }
+}
+
+/// Draws `count` stems of index `index`, which leave `part`, lying in the
+/// column of output pixels `cell`, at the top: up the odd rows of the
+/// bands of the picture between it and their binder, where the lines of
+/// the binders in between own the even ones, and up both rows where those
+/// binders are invisible, `free_depth` of them.
+fn stems_up(
+    accumulator: &mut Accumulator<'_>,
+    free_depth: u64,
+    (part, cell): (Pending, Cell),
+    index: u64,
+    count: u64,
+) {
+    let across_cells = accumulator.across().numerator();
+    let lines_from = 2 * free_depth;
+    let Cell { band, column } = cell;
+    let binder = part.depth - 1 - index;
+    let (top, bottom) = (2 * binder + 1, 2 * part.depth - 2);
+    let width = count.wrapping_mul(across_cells);
+    let first_line = (top + 1).max(lines_from);
+    if first_line > bottom {
+        accumulator.column_block(band, column, (top, bottom), width);
+    } else {
+        accumulator.column_block(band, column, (top, first_line - 1), width);
+        accumulator.column_odd_rows(band, column, (first_line, bottom), width);
     }
 }
