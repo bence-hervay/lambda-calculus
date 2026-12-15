@@ -376,6 +376,10 @@ impl Director {
     fn write_counter(&mut self, time: Seconds) {
         let film = self.storyboard.film;
         let Some(Counter { corner, scale }) = film.counter else { return };
+        // The shot in view may move the counter to a corner of its own.
+        let shots = &self.storyboard.shots;
+        let shot = shots.iter().rposition(|shot| shot.start <= time).unwrap_or(0);
+        let corner = shots[shot].counter.unwrap_or(corner);
         // A run's page shows the beta-steps its term counts, and the
         // layers that show one run's term count its beta-steps once.
         let shown: Vec<(Option<usize>, u64)> = self
@@ -410,8 +414,6 @@ impl Director {
             1.0,
         );
         // The run's term most in view, which the count of steps has reached.
-        let shots = &self.storyboard.shots;
-        let shot = shots.iter().rposition(|shot| shot.start <= time).unwrap_or(0);
         let local = time.since(shots[shot].start);
         let run = self
             .storyboard

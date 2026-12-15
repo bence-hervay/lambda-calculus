@@ -36,7 +36,7 @@
 //! |--------------------|------------------------------------------------------------|
 //! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER [scale N]` (the beta-steps shown so far, in white, and above them the BLC bits of the run's term shown, at the font's scale unless it gives one), `tempo EASING SHORT LONG` (how every text and card moves, how long a fade takes and how long a move) |
 //! | `palette`          | names and hues, in degrees, as pairs: `softmax 190`        |
-//! | `shot NAME LENGTH` | a stretch of the film; shots follow one another            |
+//! | `shot NAME LENGTH` | a stretch of the film; shots follow one another; `counter CORNER` moves the film's counter to that corner while it lasts |
 //! | `layer SHOT/NAME`  | a rectangle of the screen during a shot                    |
 //! | `run NAME`         | a model's run, made once and shown by layers: `model FILE`, `tokenizer FILE` (llama2.c's), `prompt "TEXT"`, `tokens COUNT`, `window WIDTH,KEEP`, `page CxR`, `policy POLICY`, `draw TEMPERATURE [seed COUNT]` |
 //!

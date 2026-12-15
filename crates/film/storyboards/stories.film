@@ -287,6 +287,7 @@ layer cards/display
     fly     at 238.56s over 1.6s to cards/whole page smooth
 
 shot whole 34s
+    counter top-right
 
 -- Beats are times of the shot; a layer that appears later starts at the
 -- beat of its appearance. The run's term fills the screen on every frame,
@@ -303,8 +304,8 @@ shot whole 34s
 -- the same for every pixel, and the term around them fades; the blocks
 -- take on the display's fixed calibration, the count of an unlit pixel's
 -- block shown black and a lit one's white, so that the text shows; the
--- display turns green; and it moves to its inset at the top left, four
--- pixels of the screen a pixel of the display, turning white again, as
+-- display turns green; and it moves to its inset at the bottom left,
+-- four pixels of the screen a pixel of the display, turning white again, as
 -- the camera on the run goes back to the whole term. The run then writes
 -- the rest of its text, each token in green fading to white.
 layer whole/run
@@ -348,4 +349,4 @@ layer whole/page
     appear  at 22.2s fade 0.8s
     stretch at 23.4s over 0.8s
     turn    hue result at 24.6s over 0.6s back at 26.2s over 1.2s
-    move    at 26.2s over 1.2s to inset top-left 72% by 10%
+    move    at 26.2s over 1.2s to inset bottom-left 72% by 10%

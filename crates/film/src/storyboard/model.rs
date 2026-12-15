@@ -216,6 +216,9 @@ pub struct Shot {
     pub start: Seconds,
     /// How long it lasts.
     pub length: Seconds,
+    /// The corner the film's counter stands in while it lasts, if not the
+    /// film's own.
+    pub counter: Option<Corner>,
     /// Where the storyboard declares it.
     pub span: Span,
 }

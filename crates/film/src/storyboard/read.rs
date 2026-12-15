@@ -246,13 +246,20 @@ fn read_shot(
         ));
     }
     arguments.finish()?;
-    if let Some((line, _)) = directives(entry)?.first() {
-        return Err(unknown_directive("shot", &line[0]));
+    let mut counter = None;
+    for (line, end) in directives(entry)? {
+        let mut arguments = Arguments::new(&line[1..], end);
+        match &*line[0].text {
+            "counter" => counter = Some(named::<Corner>(arguments.word("a corner")?)?),
+            _ => return Err(unknown_directive("shot", &line[0])),
+        }
+        arguments.finish()?;
     }
     Ok(Shot {
         name: shot_name.to_owned(),
         start: storyboard.length(),
         length,
+        counter,
         span: entry.head().span(),
     })
 }

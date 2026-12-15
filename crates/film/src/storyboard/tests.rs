@@ -161,6 +161,27 @@ fn a_shot_needs_a_name_once_and_a_length() {
         StoryboardErrorKind::UnknownDirective { entry: "shot", found: "steps".into() }
     );
     assert_eq!(at, Location::new(3, 5));
+    // A shot may move the film's counter to a corner of its own.
+    let board = read(&format!(
+        "{FILM}shot a 1s
+shot b 2s
+    counter top-right
+"
+    ))
+    .unwrap();
+    assert_eq!(
+        board.shots.iter().map(|shot| shot.counter).collect::<Vec<_>>(),
+        [None, Some(Corner::TopRight)]
+    );
+    assert!(matches!(
+        failure(&format!(
+            "{FILM}shot a 1s
+    counter middle
+"
+        ))
+        .0,
+        StoryboardErrorKind::UnknownName(_)
+    ));
 }
 
 #[test]
