@@ -27,6 +27,21 @@
 //! picture into the display as it is meant to be seen: every pixel's cell,
 //! [`cell_side`] picture pixels a side, put in its column and row.
 //!
+//! # Why a ribbon
+//!
+//! No term draws its pixels as a grid. Read from the top, every column of
+//! a diagram is lined in every row down to some row, by the binders above
+//! its occurrence and then by its stem, and below that row it holds only
+//! the links of applications. Two subterms share columns only if one holds
+//! the other, so a pixel drawn under another, unless it is made of links
+//! alone, hangs below lines that cross the pixel above, lit or not. The
+//! links over one column belong to applications nested in each other's
+//! functions, whose arguments stand side by side to their right, each
+//! taking four columns at the least and reaching down to its own link. A
+//! grid of independent pixels with empty cells is therefore a comb: a pixel
+//! is a dash, and every column of pixels has a ladder of arguments beside
+//! it. So the rows lie side by side, and [`screen`] stacks them.
+//!
 //! # Writing
 //!
 //! `display_write display column row pixel` is the display with one pixel
