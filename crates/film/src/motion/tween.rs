@@ -171,6 +171,20 @@ impl Timing {
         self.end
     }
 
+    /// How much of the step is left to go back to rest `within` it: all of
+    /// it until the morph ends, then less as the step goes back to rest,
+    /// as the light goes, and none once the step is over.
+    #[must_use]
+    pub fn remaining(&self, within: f64) -> f64 {
+        if within >= 1.0 {
+            0.0
+        } else if within <= self.end {
+            1.0
+        } else {
+            self.easing.apply((1.0 - within) / (1.0 - self.end))
+        }
+    }
+
     /// How far the step's parts are lit `within` it, from 0 to the
     /// strength: lighting up before the morph, lit through it, and going
     /// back to rest after it.
@@ -299,8 +313,8 @@ enum Layer {
     /// What the step leaves be: the context and the body.
     Rest,
     /// What the step works on where it stands: the occurrences the copies
-    /// go to, the redex's line and link as they shrink, an argument that
-    /// fades.
+    /// go to, the pieces of the redex's line and its link as they shrink,
+    /// an argument that fades.
     Worked,
     /// What the step substitutes: the copies of the argument, on their
     /// way.
@@ -311,9 +325,11 @@ impl Layer {
     const fn of(pairing: Pairing) -> Self {
         match pairing {
             Pairing::Same => Self::Rest,
-            Pairing::Occurrence | Pairing::Extension | Pairing::Shrinks | Pairing::FadesOut => {
-                Self::Worked
-            }
+            Pairing::Occurrence
+            | Pairing::Extension
+            | Pairing::Cap { .. }
+            | Pairing::Shrinks
+            | Pairing::FadesOut => Self::Worked,
             Pairing::Copied { .. } => Self::Substituted,
         }
     }
@@ -334,7 +350,7 @@ impl Order {
     /// The order of the line of `pair`, `emphasised` or not.
     fn of(pair: &Pair, emphasised: bool) -> Self {
         let copy = match pair.pairing {
-            Pairing::Copied { copy } => copy,
+            Pairing::Copied { copy } | Pairing::Cap { copy } => copy,
             Pairing::Same
             | Pairing::Occurrence
             | Pairing::Extension
@@ -566,21 +582,27 @@ impl Tween {
         let turned = progress as f32;
         for stroke in &self.strokes {
             // Every copy lies on the argument as the step starts, and is
-            // drawn once there, as the first.
+            // drawn once there, as the first; a piece of the binder lies
+            // under its copy's line once it has landed.
             let hidden = match stroke.pairing {
                 Pairing::Copied { copy } => copy > 0 && progress <= 0.0,
+                Pairing::Cap { .. } => progress >= 1.0,
                 Pairing::Same
                 | Pairing::Occurrence
                 | Pairing::Extension
                 | Pairing::Shrinks
                 | Pairing::FadesOut => false,
             };
+            // What shrinks is there while it shrinks and fades as the step
+            // goes back to rest; an argument that goes fades as it goes.
             let opacity = match stroke.pairing {
-                Pairing::Shrinks | Pairing::FadesOut => 1.0 - progress,
+                Pairing::Shrinks => timing.remaining(within),
+                Pairing::FadesOut => 1.0 - progress,
                 Pairing::Same
                 | Pairing::Copied { .. }
                 | Pairing::Occurrence
-                | Pairing::Extension => 1.0,
+                | Pairing::Extension
+                | Pairing::Cap { .. } => 1.0,
             };
             if hidden || opacity <= 0.0 {
                 continue;

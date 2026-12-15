@@ -12,15 +12,20 @@
 //! carried alike from where `A` was, whose place is left empty: `A`'s
 //! root, its leftmost line down to the link, but for the link's row,
 //! goes whole and only shrinks from below, to a unit under the copy's
-//! lowest line across. The occurrence's own line stays in its column, its
-//! foot where `B` takes it, and only its top comes down onto the copy's
-//! foot, so that the two end as one line, the occurrence a unit at least;
-//! what the applications below the variable lengthen its line by goes
-//! with it, but is not the variable. The line of `λx` shrinks to its left
-//! end and fades; the link of the application shrinks into its left end
-//! and fades, that end hanging on the line the function hangs from
-//! wherever it goes; an argument that no copy is made of fades where it
-//! is ([`pairs`]). A step's colours come and go in phases ([`Timing`]):
+//! lowest line across. The occurrence's line stays in its column and its
+//! top comes down onto the copy's foot, so that the two end as one line.
+//! The variable itself is its line down to a unit above the line across
+//! it meets, a unit at least; the rest of its line, which that line and
+//! the applications below lengthen it by, goes with it, but is not the
+//! variable. The line of `λx` is cut half way between the occurrences,
+//! and each piece goes with the top of its occurrence as a T, shrinking
+//! onto it to a unit, which the copy's line covers as it lands; if `x`
+//! does not occur, the line shrinks to its left end. The link of the
+//! application shrinks towards its left end, to a unit past the line the
+//! function hangs from, wherever that goes, and fades as the step goes
+//! back to rest; an argument that no copy is made of fades where it is
+//! ([`pairs`]). Every position, length and fade goes by the one easing of
+//! the step's [`Timing`]. A step's colours come and go in phases:
 //! at rest as it starts, plain or in the colours the lines carry, its
 //! parts light up while nothing moves, which may tell the binder, the
 //! link, the occurrences and the argument apart ([`StepColours`]); they
