@@ -34,7 +34,7 @@
 //!
 //! | entry              | says                                                       |
 //! |--------------------|------------------------------------------------------------|
-//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER` (the beta-steps shown so far, in white), `tempo EASING SHORT LONG` (how every text and card moves, how long a fade takes and how long a move) |
+//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER` (the beta-steps shown so far, in white, and above them the BLC bits of the run's term shown), `tempo EASING SHORT LONG` (how every text and card moves, how long a fade takes and how long a move) |
 //! | `palette`          | names and hues, in degrees, as pairs: `softmax 190`        |
 //! | `shot NAME LENGTH` | a stretch of the film; shots follow one another            |
 //! | `layer SHOT/NAME`  | a rectangle of the screen during a shot                    |
@@ -54,8 +54,8 @@
 //! | `style`   | `move [hold PART] [tint mix\|keep] [EASING] [outline changing [HUE\|#rrggbb]]`, one morph from each diagram to the next, its parts lit in the first half of the hold and back at rest in the second, the hold a part of every step however long, a quarter unless given; the copies of the argument land in a mix of its colour and the variable's, or keep its colour; smootherstep by default; `outline changing` frames every line that does more than move as it is, green unless given, with its middle drawn along it where its length changes · `fade`: how a step slow enough to watch is shown; `move` is the default |
 //! | `mark`    | `NAME redex\|binder\|link\|argument\|contractum\|current\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given; `binder` and `link` colour a step's binder and its link apart from its occurrences, `current` the arguments of the application a run is reducing |
 //! | `border`  | `HUE` or `#rrggbb`: the colour of the thin frame around a layer that does not fill the screen |
-//! | `camera`  | `at TIME fit whole\|mark NAME\|regions [NAME,NAME…]\|display [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]`, smoothstep unless given; `display`, in a run's term, the part of the page's display that its screen unfolds from; a card's term is drawn at one scale, the same across and down, for its whole life, the largest at which it fits at its largest, so of its fit only the margin counts |
-//! | `follow`  | `TIME`: how quickly the camera follows a target that moves; a card's camera does not move but with its term, its middle on its room's |
+//! | `camera`  | `at TIME fit whole\|mark NAME\|regions [NAME,NAME…]\|display [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]`, smoothstep unless given; `display`, in a run's term, the part of the page's display that its screen unfolds from; a card's term is drawn on every frame as large as fits its room, at one scale across and down, its middle on the room's, so of its fit only the margin counts |
+//! | `follow`  | `TIME`: how quickly the camera follows a target that moves; a card's camera does not follow, but fits its term on every frame |
 //! | `place`   | `full` · `inset CORNER PART [by PART]`, of the frame's width and, if given, its height · `cell C,R of CxR`, counted from 1 |
 //! | `appear`  | `at TIME [fade TIME]` · `leave at TIME`, fading on smoothstep |
 //! | `fly`     | `at TIME over TIME to SHOT/LAYER REGION [EASING]`: the layer moves and shrinks onto the widest piece of a region in view of an earlier layer of the shot, fading as it lands, smoothstep unless given |

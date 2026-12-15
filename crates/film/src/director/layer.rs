@@ -7,9 +7,10 @@ use lambda_library::components::display::pixel::Binary;
 use lambda_term::{TermId, TermStore};
 
 use super::card::{
-    Layout, Writing, draw_parts, part_colour, risen_boxes, said_boxes, said_parts, word_boxes,
-    write_texts,
+    Counts, Layout, Writing, draw_parts, part_colour, risen_boxes, said_boxes, said_parts,
+    word_boxes, write_texts,
 };
+use super::counter::BitLengths;
 use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
 use super::unfolding::unfold;
@@ -22,8 +23,8 @@ use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
 use crate::source::{PageNumber, Reduction, Ribbon, SourceError};
 use crate::storyboard::{
-    CameraTarget, CaptionPosition, Card, CopyTint, Corner, Layer, MarkRule, Motion, Newest,
-    Outcome, Place, RunRegion, ShotIndex, StepStyle, Storyboard,
+    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Newest, Outcome,
+    Place, RunRegion, ShotIndex, StepStyle, Storyboard,
 };
 use crate::time::{Easing, FrameRate, Seconds, progress};
 
@@ -49,6 +50,8 @@ pub(super) struct Slot {
     pictures: Vec<(usize, u64, Picture)>,
     /// What its steps shown in motion need.
     motions: Motions,
+    /// The bits of binary lambda calculus of the states it has counted.
+    bits: BitLengths,
 }
 
 impl Slot {
@@ -66,7 +69,15 @@ impl Slot {
             screen,
             pictures: Vec::new(),
             motions: Motions::new(limit),
+            bits: BitLengths::default(),
         }
+    }
+
+    /// The bits of binary lambda calculus of the term of `state`, a state
+    /// it has reached.
+    pub(super) fn bits_of(&mut self, state: u64) -> u64 {
+        let term = self.reduction.state(state);
+        self.bits.of(self.reduction.store(), term)
     }
 }
 
@@ -135,10 +146,8 @@ pub(super) struct LayerState {
     steps: Option<u64>,
     schedule: Option<Schedule>,
     view: Option<View>,
-    /// The width and the height of a card's term at its largest, in pixels
-    /// of its picture: over every state of its reduction and the screen it
-    /// unfolds into, what its one scale fits into its room.
-    card_size: Option<(f64, f64)>,
+    /// The most BLC bits of any state of a card's term, once known.
+    most_bits: Option<u64>,
     /// The camera key in force, and the view when it took over.
     key: Option<(usize, View)>,
     last: Seconds,
@@ -151,32 +160,18 @@ const KEPT_PICTURES: usize = 6;
 /// are mixed.
 const WATCHABLE_FRAMES: f64 = 8.0;
 
-/// The width and the height of the picture of a card's term at its
-/// largest, in its pixels: of every state of its reduction, from the first
-/// to the last, and of the screen it unfolds into if it does. They belong
-/// to the reduction alone, not to the frame that first asks.
-fn card_size(
-    slot: &mut Slot,
-    card: &Card,
-    layouter: &mut Layouter,
-) -> Result<(f64, f64), SourceError> {
+/// The most bits of binary lambda calculus of any state of the term of
+/// `slot`, from the first to the last: what its count of bits is laid out
+/// for. It belongs to the reduction alone, not to the frame that first
+/// asks.
+fn most_bits(slot: &mut Slot) -> Result<u64, SourceError> {
     let total = slot.reduction.total()?;
     slot.reduction.reach(total)?;
-    let mut size: (f64, f64) = (1.0, 1.0);
+    let mut most = 0;
     for state in 0..=total {
-        let term = slot.reduction.state(state);
-        let extent = layouter.extent(slot.reduction.store(), term);
-        size = (size.0.max(extent.width as f64), size.1.max(extent.height as f64));
+        most = most.max(slot.bits_of(state));
     }
-    let unfolds = card.result.as_ref().is_some_and(|result| result.unfolds.is_some());
-    if let (true, Some(ribbon)) = (unfolds, slot.screen) {
-        let side = f64::from(ribbon.side());
-        size = (
-            size.0.max(f64::from(ribbon.shape.columns) * side),
-            size.1.max(f64::from(ribbon.shape.rows) * side),
-        );
-    }
-    Ok(size)
+    Ok(most)
 }
 
 /// The parts of a motion a camera that follows a mark of `rule` looks at.
@@ -242,7 +237,7 @@ impl LayerState {
             steps: None,
             schedule: None,
             view: None,
-            card_size: None,
+            most_bits: None,
             key: None,
             last: Seconds::ZERO,
         }
@@ -309,6 +304,11 @@ impl LayerState {
         }
     }
 
+    /// The most a card counts, of steps and of bits, once known.
+    fn most_counts(&self) -> Option<Counts> {
+        Some(Counts { steps: self.steps?, bits: self.most_bits? })
+    }
+
     /// The part of `rectangle` the layer's captions, `text_height` pixels
     /// high, leave free.
     fn free_of_captions(
@@ -318,7 +318,7 @@ impl LayerState {
         text_height: i64,
     ) -> ScreenRect {
         if let Some(card) = &layer.card {
-            let layout = Layout::new(card, (rectangle.width, rectangle.height), self.steps);
+            let layout = Layout::new(card, (rectangle.width, rectangle.height), self.most_counts());
             let height = rectangle.height - layout.top - layout.bottom;
             return ScreenRect { top: rectangle.top + layout.top, height, ..rectangle };
         }
@@ -412,6 +412,9 @@ impl LayerState {
                 Schedule::keyed(&keys, layer.fade, shown_for, film.rate, Some(remaining))
             };
             self.schedule = Some(schedule);
+            if layer.card.is_some() {
+                self.most_bits = Some(most_bits(slot).map_err(failed)?);
+            }
         }
         let frame = film.rate.frames_in(local.since(layer.appearance.enter));
         let schedule = self.schedule.as_ref().expect("made above");
@@ -745,20 +748,12 @@ impl LayerState {
         };
         // The picture keeps clear of the captions.
         let free = self.free_of_captions(layer, rectangle, text.height(film.text_scale));
-        // A card's term is drawn at one scale, the same across and down,
-        // for its whole life: the largest at which it fits its room at its
-        // largest, the room the free part of the card less half the margin
-        // of its camera, as that margin moves from key to key. Its middle
-        // is on the middle of the room.
-        let view = if let Some(card) = &layer.card {
-            let size = match self.card_size {
-                Some(size) => size,
-                None => {
-                    let size = card_size(slot, card, layouter).map_err(failed)?;
-                    self.card_size = Some(size);
-                    size
-                }
-            };
+        // A card's term is drawn on every frame at one scale, the same
+        // across and down, the largest at which what is drawn fits its
+        // room, the free part of the card less half the margin of its
+        // camera, as that margin moves from key to key; its middle on the
+        // middle of the room.
+        let view = if layer.card.is_some() {
             let margin = match key_index.checked_sub(1) {
                 Some(before) => {
                     let amount = progress(local, key.at, key.over, key.easing);
@@ -773,7 +768,7 @@ impl LayerState {
                 width: free.width * (1.0 - 2.0 * margin),
                 height: free.height * (1.0 - 2.0 * margin),
             };
-            centred(wanted, size, (room, rectangle), LARGEST_PIXEL).0
+            centred(wanted, (room, rectangle), LARGEST_PIXEL).0
         } else {
             let target = fit(wanted, free, key.fit, key.margin).extended(free, rectangle);
             match self.view {
@@ -834,10 +829,12 @@ impl LayerState {
         // fades in as they gather.
         let mut shown = 1.0;
         let size = (f64::from(width), f64::from(height));
+        let most = self.most_counts();
         let (risen, words) = match (&layer.card, &self.said) {
-            (Some(card), Some(_)) => {
-                (risen_boxes(card, size, &self.said_boxes, mapping), word_boxes(card, size))
-            }
+            (Some(card), Some(_)) => (
+                risen_boxes((card, most), size, &self.said_boxes, mapping),
+                word_boxes((card, most), size),
+            ),
             _ => (Vec::new(), Vec::new()),
         };
         let drawing = match (&layer.card, &self.said) {
@@ -1019,7 +1016,8 @@ impl LayerState {
         }
         // A card's title and caption have their bands to themselves.
         if let Some(card) = &layer.card {
-            let layout = Layout::new(card, (f64::from(width), f64::from(height)), self.steps);
+            let size = (f64::from(width), f64::from(height));
+            let layout = Layout::new(card, size, self.most_counts());
             accumulator.clear_rows(0, layout.top.floor() as u32);
             let caption = (f64::from(height) - layout.bottom).ceil().max(0.0) as u32;
             accumulator.clear_rows(caption, height);
@@ -1139,7 +1137,10 @@ impl LayerState {
                     ..rectangle
                 },
                 opacity,
-                steps: self.steps.map(|total| (counted.max(reached).min(total), total)),
+                counts: self.most_counts().map(|most| {
+                    let steps = counted.max(reached).min(most.steps);
+                    (Counts { steps, bits: slot.bits_of(slot.base + steps) }, most)
+                }),
                 tint: coded,
             };
             write_texts(card, local, writing);

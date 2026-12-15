@@ -1069,8 +1069,8 @@ fn read_layer(
         ));
     }
     let is_card = card.title.is_some() || card.example.is_some() || card.result.is_some();
-    // A card is drawn at the scale at which every state of its term fits,
-    // which the stepper alone keeps.
+    // A card's counts are laid out for the most bits of any state of its
+    // term, which the stepper alone keeps.
     if is_card
         && !matches!(
             source,

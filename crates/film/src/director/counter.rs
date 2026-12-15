@@ -1,6 +1,10 @@
-//! How a count of beta-steps is written on the film: its digits in groups
-//! of three, apart by a plain space, and the word for what it counts
-//! after them.
+//! How the counts of a term on the film are written: the beta-steps
+//! taken, and the bits of the term in binary lambda calculus; the digits
+//! in groups of three, apart by a plain space, and the words for what is
+//! counted after them.
+
+use lambda_syntax::blc::encoded_length;
+use lambda_term::{TermId, TermStore, TermTable};
 
 /// `number` with its digits in groups of three from the right, apart by a
 /// plain space.
@@ -25,8 +29,39 @@ pub fn counted(steps: u64) -> String {
     format!("{} {word}", grouped(steps))
 }
 
+/// How `bits` bits of binary lambda calculus are counted on the film: the
+/// number, grouped, and `BLC bits`, or `BLC bit` for one.
+#[must_use]
+pub fn bits_counted(bits: u64) -> String {
+    let word = if bits == 1 { "BLC bit" } else { "BLC bits" };
+    format!("{} {word}", grouped(bits))
+}
+
+/// The length in bits of the binary lambda calculus of terms of one store,
+/// each measured on the graph once and kept.
+#[derive(Clone, Default)]
+pub(super) struct BitLengths {
+    lengths: TermTable<u64>,
+}
+
+impl BitLengths {
+    /// The bits of `term` in binary lambda calculus.
+    pub(super) fn of(&mut self, store: &TermStore, term: TermId) -> u64 {
+        self.lengths.attach(store);
+        if let Some(&bits) = self.lengths.get(term) {
+            return bits;
+        }
+        let bits = encoded_length(store, term);
+        self.lengths.insert(term, bits);
+        bits
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use lambda_syntax::blc::encode;
+    use lambda_syntax::named::parse;
+
     use super::*;
 
     #[test]
@@ -48,5 +83,38 @@ mod tests {
         assert_eq!(counted(999), "999 β-reductions");
         assert_eq!(counted(1000), "1 000 β-reductions");
         assert_eq!(counted(32_927_808), "32 927 808 β-reductions");
+    }
+
+    #[test]
+    fn a_count_of_bits_says_blc_bits_but_of_one() {
+        assert_eq!(bits_counted(0), "0 BLC bits");
+        assert_eq!(bits_counted(1), "1 BLC bit");
+        assert_eq!(bits_counted(4), "4 BLC bits");
+        assert_eq!(bits_counted(1737), "1 737 BLC bits");
+        assert_eq!(bits_counted(24_144_899), "24 144 899 BLC bits");
+    }
+
+    #[test]
+    fn terms_are_as_many_bits_as_their_encoding_and_measured_once() {
+        let mut store = TermStore::new();
+        let mut lengths = BitLengths::default();
+        // I is 0010, K 0000110, S 00000001011110100111010 and the Church
+        // numeral 2 0000011100111010.
+        for (text, bits) in
+            [("λx. x", 4), ("λx y. x", 7), ("λx y z. x z (y z)", 23), ("λf x. f (f x)", 16)]
+        {
+            let term = parse(text, &mut store).unwrap();
+            assert_eq!(lengths.of(&store, term), bits, "{text}");
+            assert_eq!(encode(&store, term).len() as u64, bits, "{text}");
+        }
+        let two = parse("λf x. f (f x)", &mut store).unwrap();
+        assert_eq!(lengths.lengths.len(), 4);
+        assert_eq!(lengths.of(&store, two), 16);
+        assert_eq!(lengths.lengths.len(), 4);
+        // Measured again for another store.
+        let mut other = TermStore::new();
+        let identity = parse("λx. x", &mut other).unwrap();
+        assert_eq!(lengths.of(&other, identity), 4);
+        assert_eq!(lengths.lengths.len(), 1);
     }
 }

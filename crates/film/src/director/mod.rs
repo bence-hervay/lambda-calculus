@@ -17,7 +17,7 @@ use lambda_diagram::{Layouter, PixelLimit, Style};
 use lambda_library::StandardLibrary;
 use lambda_term::{TermId, TermStore};
 
-pub use self::counter::{counted, grouped};
+pub use self::counter::{bits_counted, counted, grouped};
 use self::layer::{LayerState, Slot};
 use crate::colour::SrgbTable;
 use crate::motion::TreeLimit;
@@ -431,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn on_every_frame_a_card_s_term_is_centred_in_its_room_at_the_one_scale_that_fits_it() {
+    fn on_every_frame_a_card_s_term_fills_its_room_one_way_at_one_scale_in_its_middle() {
         let storyboard = binary_card();
         let layer = &storyboard.layers[0];
         let card = layer.card.as_ref().unwrap();
@@ -448,8 +448,6 @@ mod tests {
         );
         let middle = ((rows.0 + rows.1) / 2.0, (columns.0 + columns.1) / 2.0);
         let mut director = Director::new(storyboard.clone()).unwrap();
-        // The width of the term on each frame, in pixels of the frame.
-        let mut widths = Vec::new();
         for frame in 0..director.frames() {
             let bytes = director.draw(FrameIndex::new(frame)).unwrap();
             let (mut seen_rows, mut seen_columns) = ((usize::MAX, 0), (usize::MAX, 0));
@@ -481,27 +479,22 @@ mod tests {
                 (seen.0 - middle.0).abs() <= 2.0 && (seen.1 - middle.1).abs() <= 2.0,
                 "frame {frame}: the middle at {seen:?}, the room's at {middle:?}"
             );
-            widths.push(right - left);
+            // As large as fits: the room filled across or down, within
+            // three pixels for the faint ends of lines.
+            let short = (room.0 - (bottom - top)).min(room.1 - (right - left));
+            assert!(short <= 3.0, "frame {frame}: {short} pixels short of the room");
         }
-        // One scale, the same across and down, at which its widest and its
-        // tallest state fit the room: the first state, at rest on the
-        // first frame, as much narrower than the widest as its picture.
+        // No state so small that its largest pixel holds it back.
         let slot = &mut director.slots[0];
         let total = slot.reduction.total().unwrap();
-        let extents: Vec<_> = (0..=total)
-            .map(|state| {
-                let term = slot.reduction.state(state);
-                director.layouter.extent(slot.reduction.store(), term)
-            })
-            .collect();
-        let widest = extents.iter().map(|extent| extent.width).max().unwrap() as f64;
-        let tallest = extents.iter().map(|extent| extent.height).max().unwrap() as f64;
-        let scale = (room.1 / widest).min(room.0 / tallest).min(height as f64 / 24.0);
-        let first = extents[0].width as f64 * scale;
-        assert!((widths[0] - first).abs() <= 2.0, "{} for {first}", widths[0]);
-        assert!(widths[0] < 0.25 * room.1, "{}", widths[0]);
-        let most = widths.iter().copied().fold(0.0, f64::max);
-        assert!((most - widest * scale).abs() <= 2.0, "{most} for {}", widest * scale);
+        for state in 0..=total {
+            let term = slot.reduction.state(state);
+            let extent = director.layouter.extent(slot.reduction.store(), term);
+            let largest = height as f64 / 24.0;
+            let filled = (extent.width as f64 * largest / room.1)
+                .max(extent.height as f64 * largest / room.0);
+            assert!(filled >= 1.0, "state {state}: {filled}");
+        }
     }
 
     #[test]

@@ -5,11 +5,11 @@
 -- own; the words gathered into the caption as the terms move together onto
 -- the white applications that join them, which fade in where they stay;
 -- all of it turned white; the reduction, its count of beta-reductions in
--- the card's corner; the result turned green, and its words moving and
+-- the card's corner and the BLC bits of the term it has reached above it; the result turned green, and its words moving and
 -- shrinking from over it to the end of the caption as they fade in, a
 -- display's after it has unfolded into its screen. A card's term is drawn
--- at one scale, the same across and down, the largest at which it fits at
--- its largest, its middle on its room's. Every reduction is one
+-- on every frame as large as fits its room, at one scale across and down,
+-- its middle on the room's. Every reduction is one
 -- smoothstep from its white start to its white end, slow at either end
 -- and quickest in the middle, a few seconds longer for thousands of steps
 -- than for a few; every step in it holds a sixth of its time around one
