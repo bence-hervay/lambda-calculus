@@ -589,16 +589,15 @@ impl LayerState {
                         .and_then(|mark| tween.bounds_of(parts_of(&self.marks[mark].0)))
                         .unwrap_or_else(|| tween.bounds_at(within, &timing));
                     self.inks.clear();
-                    // A card's camera looks at every line drawn, a part that
-                    // fades out as much as the rest, on every frame, drawn
-                    // or not, so that it follows the same way however the
-                    // film is cut into parts.
+                    // A card's camera, like a close-up's, looks at the
+                    // step's two diagrams as its lines go from one to the
+                    // other, so that it settles on the last state as the
+                    // last step lands, and holds still; it looks at the
+                    // lines on every frame, drawn or not, where a display
+                    // unfolds from them, so that it follows the same way
+                    // however the film is cut into parts.
                     if draw || layer.card.is_some() {
                         tween.inks(within, &timing, &mut self.inks);
-                    }
-                    if let (Some(_), None) = (&layer.card, mark) {
-                        let drawn = self.inks.iter().map(|ink| ink.segment().rectangle());
-                        wanted = drawn.reduce(PictureBox::union).unwrap_or(wanted);
                     }
                     // A card's first state is drawn in the colours of the
                     // words of its parts until it turns white, and its last
@@ -1446,6 +1445,99 @@ fn lit_pixels(store: &TermStore, term: TermId, ribbon: Ribbon) -> Option<Vec<boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::director::Director;
+    use crate::motion::Segment;
+    use crate::time::FrameIndex;
+
+    /// Not true, reduced in three steps from 1s to 2.5s at 60 frames a
+    /// second, as a card or as a close-up, alike but for the card's texts.
+    fn not_true(card: bool) -> Storyboard {
+        let mut text = String::from(
+            "film 384x216 60fps\n    background #000000\n    plain #ffffff\n    \
+             tempo smooth 0.2s 0.3s\n\
+             palette\n    variable 0  argument 220  link 55\n    \
+             value 215  operation 0  result 120\n\
+             shot cards 5s\nlayer cards/not\n    source exhibit not-true\n    \
+             engine stepper\n    beat 1.00s at 0\n    beat 2.50s at all smooth\n    \
+             style move hold 16.667% tint mix smoother\n    mark variable redex\n    \
+             mark argument argument\n    mark link link\n    \
+             camera at 0s fit whole keep margin 6%\n",
+        );
+        if card {
+            text += "    title \"truth values\" at 0s\n    \
+                     example at 0.05s spread 0.10s rise 0.20s gather 0.40s white 0.60s\n    \
+                     say \"not\" function hue operation\n    \
+                     say \"true\" argument 1 hue value\n    \
+                     result \"false\" hue result at 2.60s land 2.80s\n    \
+                     move at 4.00s to cell 1,1 of 2x2\n";
+        }
+        crate::storyboard::read(&text).unwrap()
+    }
+
+    #[test]
+    fn a_card_s_steps_are_drawn_line_for_line_as_a_close_up_draws_them() {
+        let mut card = Director::new(not_true(true)).unwrap();
+        let mut close_up = Director::new(not_true(false)).unwrap();
+        let mut slid = 0;
+        for frame in 0..150 {
+            let index = FrameIndex::new(frame);
+            card.draw(index).unwrap();
+            close_up.draw(index).unwrap();
+            if frame < 60 {
+                continue;
+            }
+            let inks = &card.layers[0].inks;
+            assert!(!inks.is_empty(), "frame {frame}");
+            assert_eq!(inks, &close_up.layers[0].inks, "frame {frame}");
+            // In the last step, `true` is applied to nothing that uses it:
+            // it slides right by its width as it fades.
+            slid += inks
+                .iter()
+                .filter(|ink| ink.progress > 0.0 && ink.progress < 1.0)
+                .filter(|ink| {
+                    let by = ink.to.ends().0.0 - ink.from.ends().0.0;
+                    by >= 1.0 && ink.to == ink.from.moved_right(by)
+                })
+                .filter(|ink| (f64::from(ink.opacity) - (1.0 - ink.progress)).abs() < 1e-6)
+                .filter(|ink| match (ink.segment(), ink.from) {
+                    (Segment::Down { column, .. }, Segment::Down { column: from, .. }) => {
+                        column > from
+                    }
+                    (Segment::Across { left, .. }, Segment::Across { left: from, .. }) => {
+                        left > from
+                    }
+                    _ => false,
+                })
+                .count();
+        }
+        assert!(slid > 0);
+    }
+
+    #[test]
+    fn a_card_s_finished_term_stays_centred_and_still_from_its_last_step_to_its_move() {
+        let mut card = Director::new(not_true(true)).unwrap();
+        let views: Vec<View> = (0..240)
+            .map(|frame| {
+                card.draw(FrameIndex::new(frame)).unwrap();
+                card.layers[0].view.unwrap()
+            })
+            .collect();
+        // Still from when the last step lands, before the reduction ends,
+        // to the move.
+        let moves = 240;
+        let still =
+            (0..moves).rev().take_while(|&frame| views[frame] == views[moves - 1]).last().unwrap();
+        assert!(still <= 150, "still from frame {still}");
+        // And it settles there: the frames before differ from it by little.
+        let last = views[still];
+        for view in &views[still - 3..still] {
+            let near = |one: f64, other: f64, size: f64| (one - other).abs() < 0.02 * size;
+            assert!(near(view.left, last.left, last.width), "{view:?} {last:?}");
+            assert!(near(view.top, last.top, last.height), "{view:?} {last:?}");
+            assert!(near(view.width, last.width, last.width), "{view:?} {last:?}");
+            assert!(near(view.height, last.height, last.height), "{view:?} {last:?}");
+        }
+    }
 
     #[test]
     fn a_caption_on_a_region_stands_below_those_it_would_cover() {
