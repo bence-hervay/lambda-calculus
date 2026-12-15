@@ -10,21 +10,27 @@ use std::time::Instant;
 
 use lambda_diagram::export::GreymapEncoding;
 use lambda_diagram::{
-    Bitmap, BitmapEncoding, Column, Dimensions, Greymap, Height, PictureFormat, Pixel, PixelLimit,
-    Row, Width,
+    Bitmap, BitmapEncoding, Column, Dimensions, Greymap, Height, Layouter, PictureFormat, Pixel,
+    PixelLimit, Row, Style, Width,
 };
 use lambda_emulate::TokenId;
 use lambda_emulate::llama2c::{BEGINNING, decode_all};
 use lambda_emulate::run::hold_vocabulary;
-use lambda_emulate::run::journal::{Journal, Sources, Unpacker};
+use lambda_emulate::run::journal::{EntryIndex, Journal, Sources, Unpacker};
 use lambda_emulate::run::pages::{
-    PageFrames, eighth_of_a_cell, hold_page_show, page_screen, printable_layout, write_page_frames,
+    InterleavedFrames, PageFrames, eighth_of_a_cell, hold_interleaved_show, hold_page_show,
+    page_screen, printable_interleaved, printable_layout, write_interleaved_frames,
+    write_page_frames,
 };
+use lambda_emulate::run::timelapse::run_beta_steps;
 use lambda_emulate::run::window::{
     self, Drawing, PromptTokens, ShownPrompt, ShownRun, WindowOptions,
 };
 use lambda_library::components::control::generate::{HeldShow, PageSink};
 use lambda_library::components::display::grid::{Shape, box_average};
+use lambda_library::components::display::interleaved::{
+    Cycles, InterleavedPage, InterleavedPageState, InterleavedSink, InterleavedText,
+};
 use lambda_library::components::display::text::{Page, PageState, TextLayout};
 use lambda_library::components::model::llama::components::HeldSamplingTable;
 use lambda_library::components::model::llama::{
@@ -37,7 +43,7 @@ use lambda_library::evaluation::{HeldName, Policy};
 use lambda_library::{Encoding, Library};
 use lambda_reduce::{Fuel, MachineOptions, Normalizer, ReadBackLimit};
 use lambda_syntax::blc::{self, BitLimit, Bits};
-use lambda_term::{TermStore, term_digest};
+use lambda_term::{NodeLimit, TermStore, term_digest};
 
 /// What a shown run is asked for: the page's cells, the prompt's text,
 /// the directory its frames are written to and the file its program is
@@ -45,6 +51,8 @@ use lambda_term::{TermStore, term_digest};
 pub(crate) struct ShowRequest<'a> {
     /// The page's cells.
     pub cells: Shape,
+    /// The cycles of an interleaved display, if the page is one.
+    pub cycles: Option<Cycles>,
     /// The prompt's text, shown on the page before the loop.
     pub prompt: &'a [u8],
     /// The directory of the frames.
@@ -68,6 +76,17 @@ pub(crate) fn shown(
     policy: impl Policy,
     native: &[TokenId],
 ) -> Result<(), String> {
+    if let Some(cycles) = request.cycles {
+        let run = (prompt, options, drawing);
+        return shown_interleaved(
+            library,
+            (model, vocabulary),
+            run,
+            (request, cycles),
+            policy,
+            native,
+        );
+    }
     let layout = printable_layout(request.cells).map_err(|error| error.to_string())?;
     let name = HeldName::new("vocabulary");
     let held_vocabulary = hold_vocabulary(library, name, Rc::clone(vocabulary), DEFAULT_NODE_LIMIT)
@@ -105,6 +124,196 @@ pub(crate) fn shown(
         return Err("the page the run shows is not the native page of its text".to_owned());
     }
     // The prompt's append, then every token's.
+    let (table, total, greatest) =
+        appends_table(&journal, vocabulary, (previous, &tokens), request)?;
+    println!(
+        "{} tokens shown on a page of {} × {} cells in {seconds:.1} s, the same tokens as the \
+         native pass and the native page of the same text. The appends took {total} beta-steps \
+         as terms, {} a token on average and {greatest} at most; the journal holds {} entries.",
+        tokens.len(),
+        request.cells.columns,
+        request.cells.rows,
+        total / tokens.len().max(1) as u64,
+        journal.len()
+    );
+    let directory = request.frames.map(Path::new);
+    if let Some(directory) = directory {
+        std::fs::create_dir_all(directory).map_err(|error| format!("{directory:?}: {error}"))?;
+        write_file(&directory.join("appends.tsv"), table.as_bytes())?;
+        let shown = Shown { show: &show, layout: &layout, page: &page };
+        draw_frames(library, &journal, (model, drawing), &shown, directory)?;
+    } else {
+        print!("{table}");
+    }
+    let Some(path) = request.program else { return Ok(()) };
+    if !matches!(drawing, Drawing::Greatest) {
+        return Err("a program chooses the first greatest score".to_owned());
+    }
+    let shown = Shown { show: &show, layout: &layout, page: &page };
+    shown_program_run(library, model, &shown, (options, request.prompt), path, directory)
+}
+
+/// The most nodes an interleaved display's terminal takes: on a page of
+/// the film's size, a million or two, most of them its rods.
+const TERMINAL_LIMIT: NodeLimit = NodeLimit::nodes(50_000_000);
+
+/// The shown run on an interleaved display of `cycles` a pixel, as
+/// [`shown`] says; then, from the journal, the page after every append,
+/// whose display must be the native display of the same text, the same
+/// term, drawn in blocks of a pixel if the request asks; and then the
+/// run's term at its end, beside the last display its diagram holds.
+fn shown_interleaved(
+    library: &mut Library,
+    (model, vocabulary): (&HeldModel, &Rc<Vocabulary>),
+    (prompt, options, drawing): (&[TokenId], WindowOptions, Drawing<&HeldSamplingTable>),
+    (request, cycles): (&ShowRequest<'_>, Cycles),
+    policy: impl Policy,
+    native: &[TokenId],
+) -> Result<(), String> {
+    let text = printable_interleaved(request.cells, cycles).map_err(|error| error.to_string())?;
+    let name = HeldName::new("vocabulary");
+    let held_vocabulary = hold_vocabulary(library, name, Rc::clone(vocabulary), DEFAULT_NODE_LIMIT)
+        .map_err(|error| error.to_string())?;
+    let show = hold_interleaved_show(library, held_vocabulary, &text, TERMINAL_LIMIT)
+        .map_err(|error| error.to_string())?;
+    let empty = InterleavedPageState::empty(&text);
+    let started = Instant::now();
+    let tokens = PromptTokens::Spaced { begin: BEGINNING };
+    let shown_prompt = ShownPrompt { bytes: request.prompt, tokens, empty: &empty };
+    let run = window::shown::<LlamaGeneration, InterleavedSink>(
+        library,
+        (model, &show),
+        shown_prompt,
+        options,
+        drawing,
+        policy,
+        |_| (),
+    )
+    .map_err(|error| error.to_string())?;
+    let seconds = started.elapsed().as_secs_f64();
+    if run.prompt != prompt {
+        return Err("the library's tokenizer encodes the prompt otherwise than llama2c".to_owned());
+    }
+    let ShownRun { tokens, shown: page, journal, .. } = run;
+    let previous = prompt.last().copied();
+    let mut pages = vec![empty.appended(&text, request.prompt).map_err(|error| error.to_string())?];
+    for count in 1..=tokens.len() {
+        let decoded = decode_all(vocabulary, previous, &tokens[..count])
+            .map_err(|error| error.to_string())?;
+        let shown = [request.prompt, &decoded].concat();
+        pages.push(empty.appended(&text, &shown).map_err(|error| error.to_string())?);
+    }
+    let decoded = decode_all(vocabulary, previous, &tokens).map_err(|error| error.to_string())?;
+    println!("{}\n", String::from_utf8_lossy(&[request.prompt, &decoded].concat()));
+    if tokens != *native {
+        return Err("the shown run's tokens are not the native pass's".to_owned());
+    }
+    if pages.last() != Some(&page) {
+        return Err("the page the run shows is not the native page of its text".to_owned());
+    }
+    let (table, total, greatest) =
+        appends_table(&journal, vocabulary, (previous, &tokens), request)?;
+    let layout = text.layout();
+    let dimensions = layout.dimensions();
+    println!(
+        "{} tokens shown on an interleaved display of {} × {} cells, {} pixels, {cycles}, in \
+         {seconds:.1} s, the same tokens as the native pass and the native page of the same \
+         text. The appends took {total} beta-steps as terms, {} a token on average and \
+         {greatest} at most; the journal holds {} entries. The display's diagram is {} × {}.",
+        tokens.len(),
+        request.cells.columns,
+        request.cells.rows,
+        layout.shape(),
+        total / tokens.len().max(1) as u64,
+        journal.len(),
+        dimensions.width.get(),
+        dimensions.height.get(),
+    );
+    let directory = request.frames.map(Path::new);
+    if let Some(directory) = directory {
+        std::fs::create_dir_all(directory).map_err(|error| format!("{directory:?}: {error}"))?;
+        write_file(&directory.join("appends.tsv"), table.as_bytes())?;
+    } else {
+        print!("{table}");
+    }
+    let mut held = window::held_table(model, drawing);
+    let build = |text: &Rc<InterleavedText>, store: &mut TermStore| {
+        text.term(store, TERMINAL_LIMIT).map(|terminal| terminal.term().term())
+    };
+    held.show(&show, library, build, TERMINAL_LIMIT);
+    let sources = Sources { journal: &journal, library, held: &held };
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    let started = Instant::now();
+    let side = layout.calibration_side();
+    let output = directory.map(|directory| (directory, side));
+    let written = write_interleaved_frames(
+        &mut unpacker,
+        sources,
+        &text,
+        |index| pages[index].bits(),
+        output,
+    )
+    .map_err(|error| error.to_string())?;
+    let InterleavedFrames { frames, last_digest, display_nodes } =
+        written.ok_or("the run showed no page")?;
+    let mut store = TermStore::new();
+    let native_page = InterleavedPage::encode(&page, &mut store).term();
+    if term_digest(&store, native_page) != last_digest {
+        return Err("the last page made from the journal is not the native one".into());
+    }
+    println!(
+        "{frames} pages made from the journal in {:.1} s, the prompt's and every token's, each \
+         showing the native display of its text, the same term; the last page is the native \
+         page's term, its display {display_nodes} nodes{}.",
+        started.elapsed().as_secs_f64(),
+        directory.map_or_else(String::new, |directory| format!(
+            ", drawn in blocks of {} pixels, a pixel each, to {}",
+            side.get(),
+            directory.display()
+        )),
+    );
+    let Some(_) = directory else { return Ok(()) };
+    // The run's term once the page before the last token is written, with
+    // the last token's work still ahead of it: its diagram holds that
+    // page's display, the display the film shows between two tokens.
+    let started = Instant::now();
+    let shown_appends = journal.shown();
+    let before_last = shown_appends[shown_appends.len().saturating_sub(2)];
+    let at = (0..=before_last.index())
+        .filter_map(|index| journal.entry(EntryIndex::new(index)).cost_in_run)
+        .fold(0_u64, |steps, cost| steps.saturating_add(cost.beta_steps));
+    let chain = unpacker
+        .chain_at(sources, NodeLimit::nodes(1 << 32), at)
+        .map_err(|error| error.to_string())?;
+    let whole = Layouter::new(Style::Standard)
+        .dimensions(&chain.store, chain.term)
+        .map_err(|error| error.to_string())?;
+    let share = |part: u32, whole: u32| f64::from(part) / f64::from(whole);
+    println!(
+        "The run's term after the append of entry {}, at beta-step {at} of {}, takes {} nodes, \
+         and its diagram is {} × {}, in {:.1} s: the display is {:.3} of its width and {:.3} of \
+         its height.",
+        before_last.index(),
+        run_beta_steps(&journal),
+        chain.store.len(),
+        whole.width.get(),
+        whole.height.get(),
+        started.elapsed().as_secs_f64(),
+        share(dimensions.width.get(), whole.width.get()),
+        share(dimensions.height.get(), whole.height.get()),
+    );
+    Ok(())
+}
+
+/// The table of the appends of `journal`, the prompt's and every token's:
+/// each one's token, text, entry, beta-steps and replays; and the
+/// tokens' beta-steps in all and at most.
+fn appends_table(
+    journal: &Journal,
+    vocabulary: &Vocabulary,
+    (previous, tokens): (Option<TokenId>, &[TokenId]),
+    request: &ShowRequest<'_>,
+) -> Result<(String, u64, u64), String> {
     let appends = journal.shown().to_vec();
     if appends.len() != tokens.len() + 1 {
         return Err(format!("{} tokens and {} appends", tokens.len(), appends.len()));
@@ -131,31 +340,7 @@ pub(crate) fn shown(
             (total, greatest) = (total + beta_steps, greatest.max(beta_steps));
         }
     }
-    println!(
-        "{} tokens shown on a page of {} × {} cells in {seconds:.1} s, the same tokens as the \
-         native pass and the native page of the same text. The appends took {total} beta-steps \
-         as terms, {} a token on average and {greatest} at most; the journal holds {} entries.",
-        tokens.len(),
-        request.cells.columns,
-        request.cells.rows,
-        total / tokens.len().max(1) as u64,
-        journal.len()
-    );
-    let directory = request.frames.map(Path::new);
-    if let Some(directory) = directory {
-        std::fs::create_dir_all(directory).map_err(|error| format!("{directory:?}: {error}"))?;
-        write_file(&directory.join("appends.tsv"), table.as_bytes())?;
-        let shown = Shown { show: &show, layout: &layout, page: &page };
-        draw_frames(library, &journal, (model, drawing), &shown, directory)?;
-    } else {
-        print!("{table}");
-    }
-    let Some(path) = request.program else { return Ok(()) };
-    if !matches!(drawing, Drawing::Greatest) {
-        return Err("a program chooses the first greatest score".to_owned());
-    }
-    let shown = Shown { show: &show, layout: &layout, page: &page };
-    shown_program_run(library, model, &shown, (options, request.prompt), path, directory)
+    Ok((table, total, greatest))
 }
 
 /// What a shown run showed: the show, the terminal's layout and the last

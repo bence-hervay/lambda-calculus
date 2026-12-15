@@ -9,7 +9,10 @@
 //! [`page_screen`] draws one page's term, and [`write_page_frames`] writes
 //! the page after every append of a journal, the prompt's among them,
 //! averaged in boxes of an eighth of a cell ([`box_average`]) so that the
-//! glyphs read at a small size.
+//! glyphs read at a small size. [`printable_interleaved`],
+//! [`hold_interleaved_show`] and [`write_interleaved_frames`] do the same
+//! on an interleaved display, whose pages are checked against the native
+//! display of the same text and drawn from their graphs in blocks.
 
 use std::fmt;
 use std::io;
@@ -33,8 +36,14 @@ use lambda_term::{TermDigest, TermId, TermStore, term_digest};
 
 use super::journal::{EntryIndex, Sources, UnpackError, Unpacker};
 
+mod interleaved;
 #[cfg(test)]
 mod tests;
+
+pub use self::interleaved::{
+    InterleavedFrames, hold_interleaved_show, interleaved_greymap, printable_interleaved,
+    write_interleaved_frames,
+};
 
 /// Why a page could not be drawn.
 #[derive(Debug)]
@@ -53,6 +62,11 @@ pub enum PageError {
     },
     /// The term is not a page.
     NotAPage(DecodeError),
+    /// The page's display is not the display of the text shown.
+    OtherDisplay {
+        /// The append whose page it is.
+        entry: EntryIndex,
+    },
     /// The display could not be drawn.
     Diagram(lambda_diagram::Error),
     /// The drawing is not a display of the layout's pixels and shape.
@@ -81,6 +95,11 @@ impl fmt::Display for PageError {
                 write!(formatter, "entry {} has no result", entry.index())
             }
             Self::NotAPage(error) => write!(formatter, "the term is not a page: {error}"),
+            Self::OtherDisplay { entry } => write!(
+                formatter,
+                "entry {}: the page's display is not the display of the text shown",
+                entry.index()
+            ),
             Self::Diagram(error) => write!(formatter, "a page's display: {error}"),
             Self::Screen(error) => write!(formatter, "a page's screen: {error}"),
             Self::Write { path, error } => write!(formatter, "{}: {error}", path.display()),

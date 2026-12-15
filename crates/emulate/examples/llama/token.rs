@@ -42,7 +42,11 @@
 //! appended to the page, the appends reduced as terms by default. The last
 //! page must be the native page of the same text. `--show-frames
 //! DIRECTORY` draws the prompt's page and the page after every token,
-//! made from the journal, into a frame each.
+//! made from the journal, into a frame each. `--show-cycles S` shows it
+//! on an interleaved display of `S` cycles a pixel instead, whose display
+//! after every token, made from the journal, must be the native display
+//! of the same text, the same term; its frames are drawn in blocks of a
+//! pixel.
 //!
 //! `--timelapse DIRECTORY` draws the run's term, rebuilt from its journal,
 //! at `--timelapse-frames N` (100 by default) evenly spaced beta-steps of
@@ -82,6 +86,7 @@ use lambda_emulate::run::{ComponentPolicy, IntegerChoice, RunOptions, Runner};
 use lambda_emulate::{FloatForward, TokenId};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::display::grid::Shape;
+use lambda_library::components::display::interleaved::Cycles;
 use lambda_library::components::model::llama::ModelForward;
 use lambda_library::components::model::llama::components::Sample;
 use lambda_library::components::model::llama::{LlamaGeneration, ModelWeights};
@@ -119,6 +124,7 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let mut check_last = false;
     let mut show = None;
     let mut show_frames = None;
+    let mut show_cycles = None;
     let mut timelapse = None;
     let mut timelapse_options = TimelapseOptions {
         frames: 100,
@@ -182,6 +188,10 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
                 show = Some(Shape { columns: count(columns)?, rows: count(rows)? });
             }
             "--show-frames" => show_frames = Some(value.clone()),
+            "--show-cycles" => {
+                let cycles = value.parse().map_err(|_| format!("`{value}` is no count"))?;
+                show_cycles = Some(Cycles::new(cycles).map_err(|error| error.to_string())?);
+            }
             "--young" => young = Some(value.parse().map_err(|_| format!("`{value}` is no count"))?),
             "--write-suggested" => suggested = Some(value.clone()),
             "--timelapse" => timelapse = Some(value.clone()),
@@ -247,7 +257,12 @@ pub fn token(directory: &str, options: &[String]) -> Result<(), String> {
     let weights = integer.model_weights().map_err(|error| format!("{name}: {error}"))?;
     if let Some((width, keep)) = window {
         let options = WindowOptions { count: generate as u64, end, width, keep };
-        let show = show.map(|cells| (cells, show_frames.as_deref(), prompt.as_deref()));
+        let show = show.map(|cells| Show {
+            cells,
+            frames: show_frames.as_deref(),
+            text: prompt.as_deref(),
+            cycles: show_cycles,
+        });
         let settings = WindowSettings { options, temperature, seed, rules, check_last, show };
         return windowed(&integer, weights, &ids, pipeline.as_ref(), settings);
     }
@@ -492,16 +507,27 @@ fn native_on_evidence(
     Ok(native)
 }
 
-/// What a run in a window asks besides the model and the prompt: with
-/// `show`, the page it shows its text on, the directory of its frames and
-/// the prompt's text.
+/// What a run in a window asks besides the model and the prompt, and
+/// with `show` the page it shows its text on.
 struct WindowSettings<'a> {
     options: WindowOptions,
     temperature: f64,
     seed: u64,
     rules: ComponentPolicy,
     check_last: bool,
-    show: Option<(Shape, Option<&'a str>, Option<&'a str>)>,
+    show: Option<Show<'a>>,
+}
+
+/// The page a run in a window shows its text on.
+struct Show<'a> {
+    /// Its cells.
+    cells: Shape,
+    /// The directory of its frames, if any.
+    frames: Option<&'a str>,
+    /// The prompt's text.
+    text: Option<&'a str>,
+    /// The cycles of an interleaved display, if the page is one.
+    cycles: Option<Cycles>,
 }
 
 /// The policy of a run in a window unless `--policy` says otherwise: the
@@ -509,7 +535,7 @@ struct WindowSettings<'a> {
 /// as terms, the model's step native.
 const WINDOW_POLICY: &str = "native,model_llama_window=descend,model_llama_drawn=descend,\
                              model_llama_shown=descend,model_llama_drawn_shown=descend,\
-                             display_text_append=reduce,\
+                             display_text_append=reduce,display_interleaved_append=reduce,\
                              generate_window_place=reduce,generate_window_next=reduce,\
                              model_llama_choose=reduce,sample_logits=reduce";
 
@@ -558,11 +584,11 @@ fn windowed(
             .map_err(|error| error.to_string())?;
     let native_seconds = started.elapsed().as_secs_f64();
     memory("the native pass rolled");
-    if let Some((cells, frames, text)) = show {
+    if let Some(Show { cells, frames, text, cycles }) = show {
         let pipeline = pipeline.ok_or("a run that shows its text needs the tokenizer")?;
         let text = text.ok_or("a run that shows its text needs --prompt")?;
         let prompt = (text.as_bytes(), prompt);
-        let request = shown::ShowRequest { cells, frames, prompt, native: &native.tokens };
+        let request = shown::ShowRequest { cells, cycles, frames, prompt, native: &native.tokens };
         println!("the native pass took {native_seconds:.1} s");
         let held = || window::held_table(&model, drawing);
         let progress = |progress| {

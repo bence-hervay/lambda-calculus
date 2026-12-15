@@ -100,6 +100,12 @@
 //! every token, made from the journal, averaged in boxes of an eighth of
 //! a cell, into `frame-NNNN.png`, and the last at full resolution, whole
 //! and its top left ninth, into `last-full.png` and `last-crop.png`.
+//! `--show-cycles S` shows the text on an interleaved display of `S`
+//! cycles a pixel instead, its append reduced as its term by default: the
+//! page after every token, made from the journal, must show the native
+//! display of the same text, the same term; `--show-frames` draws each in
+//! blocks of a pixel, and then states how large the last display is
+//! beside the run's term at its end, whose diagram holds it.
 //! `--write-program FILE` with `--show` makes the program that shows the
 //! same text on the same page, whose normal form is the last page, writes
 //! it and reads it back if binary lambda calculus writes it in no more
@@ -138,6 +144,7 @@ use lambda_emulate::run::{
 use lambda_emulate::{Choice, Sampler, TokenId};
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
 use lambda_library::components::display::grid::Shape;
+use lambda_library::components::display::interleaved::Cycles;
 use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
 use lambda_library::components::model::llama::{
     LlamaGeneration, LlamaModel, ModelForward, ModelWeights, ProgramOptions, program,
@@ -175,7 +182,7 @@ named_option! {
 const WINDOW_POLICY: &str = "native,model_llama_window=descend,model_llama_drawn=descend,\
                              model_llama_shown=descend,model_llama_drawn_shown=descend,\
                              generate_window_place=reduce,generate_window_next=reduce,\
-                             display_text_append=reduce";
+                             display_text_append=reduce,display_interleaved_append=reduce";
 
 /// What every product, the tokenizer and the choice are, by default.
 const POLICY: &str = "native,model_llama_apply=compare,float_matrix_apply=compare,\
@@ -207,6 +214,7 @@ struct Request {
     write_program: Option<String>,
     show: Option<Shape>,
     show_frames: Option<String>,
+    show_cycles: Option<Cycles>,
 }
 
 fn request(arguments: &[String]) -> Result<Request, String> {
@@ -217,7 +225,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
                     [--term-at BETA-STEPS] [--write-term FILE] [--write-chain FILE] \
                     [--timelapse DIRECTORY [--timelapse-frames N] [--timelapse-size WxH]] \
                     [--window W,K] [--end TOKEN|none] [--write-program FILE] \
-                    [--show COLUMNSxROWS [--show-frames DIRECTORY]]"
+                    [--show COLUMNSxROWS [--show-frames DIRECTORY] [--show-cycles S]]"
             .to_owned());
     };
     let mut request = Request {
@@ -244,6 +252,7 @@ fn request(arguments: &[String]) -> Result<Request, String> {
         write_program: None,
         show: None,
         show_frames: None,
+        show_cycles: None,
     };
     let mut policy_given = false;
     fn count<T: std::str::FromStr>(value: &str) -> Result<T, String> {
@@ -297,6 +306,10 @@ fn request(arguments: &[String]) -> Result<Request, String> {
                 request.show = Some(Shape { columns: count(columns)?, rows: count(rows)? });
             }
             "--show-frames" => request.show_frames = Some(value.clone()),
+            "--show-cycles" => {
+                let cycles = Cycles::new(count(value)?).map_err(|error| error.to_string())?;
+                request.show_cycles = Some(cycles);
+            }
             _ => return Err(format!("`{option}` is not an option")),
         }
     }
@@ -863,7 +876,8 @@ fn windowed(
     if let Some(cells) = request.show {
         let frames = request.show_frames.as_deref();
         let program = request.write_program.as_deref();
-        let show = show::ShowRequest { cells, prompt: text, frames, program };
+        let cycles = request.show_cycles;
+        let show = show::ShowRequest { cells, cycles, prompt: text, frames, program };
         let held = (&model, vocabulary);
         let policy = request.policy.clone();
         let run = (prompt.as_slice(), options, drawing);

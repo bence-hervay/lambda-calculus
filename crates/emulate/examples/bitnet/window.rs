@@ -337,6 +337,7 @@ where
         let text = text.as_deref().ok_or("a run that shows its text needs --prompt")?;
         let request = shown::ShowRequest {
             cells: *cells,
+            cycles: None,
             frames: frames.as_deref(),
             prompt: (text.as_bytes(), &prompt),
             native: &native.tokens,

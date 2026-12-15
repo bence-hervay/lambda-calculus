@@ -345,6 +345,105 @@ fn a_shown_run_is_tracked_by_the_application_it_reduces_and_the_page_it_shows() 
     }
 }
 
+/// The run of [`shown_letters`] on an interleaved display of 4 × 2 cells
+/// of the letters, one cycle a pixel: every append reduced as its term,
+/// and every page made from the journal shows the native display of its
+/// text, the same term.
+#[test]
+fn a_run_shown_on_an_interleaved_display_shows_the_native_display_after_every_token() {
+    use lambda_library::components::control::generate::HeldShow;
+    use lambda_library::components::display::interleaved::{
+        Cycles, InterleavedPageState, InterleavedSink, InterleavedText,
+    };
+
+    use crate::run::pages::write_interleaved_frames;
+
+    let integer = IntegerModel::quantise(&random_model(2), QuantiseOptions::DEFAULT).expect("fits");
+    let weights = Rc::new(integer.model_weights().expect("the library takes the model"));
+    let StandardLibrary { mut library, .. } = StandardLibrary::new();
+    let model = hold_model(&mut library, Rc::clone(&weights));
+    let vocabulary = Rc::new(spaced_letters());
+    let store = library.store_mut();
+    let held_vocabulary =
+        token::hold(HeldName::new("letters"), Rc::clone(&vocabulary), store, DEFAULT_NODE_LIMIT)
+            .expect("a small vocabulary");
+    let glyphs = Rc::new(GlyphSet::unscii_8().in_range(' '..='z'));
+    let cells = Cells { columns: 4, rows: 2 };
+    let text =
+        Rc::new(InterleavedText::new(glyphs, cells, Leading(1), Cycles::ONE).expect("cells"));
+    let terminal = text.term(store, NodeLimit::UNLIMITED).expect("no limit").term();
+    let terminal =
+        HeldTerm::new(Held::new(HeldName::new("terminal"), Rc::clone(&text)), terminal, store);
+    let show = HeldShow::<InterleavedSink>::new(
+        HeldName::new("page"),
+        held_vocabulary,
+        terminal,
+        &mut library,
+    );
+    let policy = |component: &ComponentIdentity| match component.name {
+        "model_llama_shown" => Stage::Descend,
+        "generate_window_place"
+        | "generate_window_next"
+        | "display_interleaved_append"
+        | "token_encode" => Stage::Reduce,
+        _ => Stage::Native,
+    };
+    let empty = InterleavedPageState::empty(&text);
+    let spaced = PromptTokens::Spaced { begin: TokenId::new(1) };
+    let prompt = ShownPrompt { bytes: b"ab", tokens: spaced, empty: &empty };
+    let mut run = shown::<LlamaGeneration, InterleavedSink>(
+        &mut library,
+        (&model, &show),
+        prompt,
+        OPTIONS,
+        Drawing::Greatest,
+        policy,
+        |_| (),
+    )
+    .expect("runs");
+    let native = natively(IntegerPass::new(&integer), &run.prompt, OPTIONS, Drawing::Greatest)
+        .expect("runs");
+    assert_eq!(run.tokens, native.tokens);
+    let letter = |token: &TokenId| match token.get() {
+        0 => b' ',
+        letter => b'a' + letter as u8 - 1,
+    };
+    let pages: Vec<InterleavedPageState> = (0..=run.tokens.len())
+        .map(|count| {
+            let shown: Vec<u8> =
+                b"ab".iter().copied().chain(run.tokens[..count].iter().map(letter)).collect();
+            empty.appended(&text, &shown).expect("its terminal")
+        })
+        .collect();
+    assert!(pages.last() == Some(&run.shown));
+    assert_eq!(run.journal.shown().len(), pages.len());
+    let mut held = held_table(&model, Drawing::Greatest);
+    let build = |text: &Rc<InterleavedText>, store: &mut TermStore| {
+        text.term(store, NodeLimit::UNLIMITED).map(|terminal| terminal.term().term())
+    };
+    held.show(&show, &library, build, DEFAULT_NODE_LIMIT);
+    let sources = Sources { journal: &run.journal, library: &library, held: &held };
+    let mut unpacker = Unpacker::new(MachineOptions::DEFAULT);
+    let written =
+        write_interleaved_frames(&mut unpacker, sources, &text, |index| pages[index].bits(), None)
+            .expect("every page shows its text's display")
+            .expect("pages");
+    assert_eq!(written.frames, pages.len());
+    // A page whose display is another text's is caught.
+    let sources = Sources { journal: &run.journal, library: &library, held: &held };
+    let shifted = write_interleaved_frames(
+        &mut unpacker,
+        sources,
+        &text,
+        |index| pages[(index + 1) % pages.len()].bits(),
+        None,
+    );
+    assert!(matches!(shifted, Err(crate::run::pages::PageError::OtherDisplay { .. })));
+    let (reduced, _) =
+        check_reduced(&mut run.journal, &library, &held, Fuel::UNLIMITED).expect("checks");
+    assert!(reduced > run.tokens.len() as u64);
+}
+
 /// The loop of `BitNet` in binary32, its bookkeeping, the choice and the
 /// draw reduced as terms, the model's step native.
 fn bitnet_loop_reduced(component: &ComponentIdentity) -> Stage {
