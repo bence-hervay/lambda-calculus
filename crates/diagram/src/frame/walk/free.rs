@@ -5,15 +5,24 @@
 //! drawn pixel by pixel still has to say how many stems leave it for each
 //! binder above it: so many for index 0, so many for index 1, and so on.
 //!
-//! A list is a slice of entries and a shift: the entries are kept in
-//! increasing order of their index as it was when they were written, and
-//! the index of an entry in the list is that number less the shift. An
-//! abstraction binds index 0 and lowers the rest by one, which is the
-//! slice of its body without its first entry, if that is index 0, and the
-//! shift one more: so a chain of abstractions shares the one list at its
-//! bottom, and an application whose part has no free variable shares the
-//! list of the other part. Only an application both of whose parts have
-//! free variables writes a list of its own.
+//! A list is a map of entries and a shift: the entries are kept by
+//! their index as it was when they were written, and the index of an
+//! entry in the list is that number less the shift. An abstraction binds
+//! index 0 and lowers the rest by one, which is the map of its body with
+//! the shift one more: the entry of index 0 is written below the shift
+//! then, and no longer in the list. So a chain of abstractions shares the
+//! one map at its bottom, and an application whose part has no free
+//! variable shares the map of the other part.
+//!
+//! An application both of whose parts have free variables puts the
+//! entries of the shorter list into the map of the longer, which it takes
+//! over when no other term still needs it and copies otherwise. An entry
+//! is put into a map at least twice as large as the one it was in, so a
+//! term whose lists go through no copy writes each entry a number of
+//! times that grows only with the logarithm of the term: the body of a
+//! long chain of bindings, whose list holds every binding that the
+//! definitions below refer to, takes the few entries of each definition
+//! rather than being written again for every binding.
 //!
 //! # Kept only while needed
 //!
@@ -28,6 +37,7 @@
 //! which are narrower than an output pixel and so have short lists, and
 //! keeps those for one frame.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use lambda_term::{Index, Node, TermId, TermStore, TermTable};
@@ -36,106 +46,102 @@ use lambda_term::{Index, Node, TermId, TermStore, TermTable};
 /// occurrences it stands for, modulo 2⁶⁴.
 type Entry = (u32, u64);
 
-/// The free occurrences of one term: a slice of shared entries and a
-/// shift.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+/// The entries of lists, by index as written.
+type Entries = BTreeMap<u32, u64>;
+
+/// The free occurrences of one term: a map of entries, which other lists
+/// may share, and a shift.
+#[derive(Clone, Debug, Default)]
 pub(super) struct FreeList {
-    /// The entries, or `None` for a closed term.
-    entries: Option<Rc<[Entry]>>,
-    /// Where the list starts in them.
-    start: u32,
+    /// The entries, or `None` for a closed term. Those written below the
+    /// shift are of binders the term lies inside, and not in the list.
+    entries: Option<Rc<Entries>>,
     /// How much lower every index is than as it was written.
     shift: u32,
 }
 
+impl PartialEq for FreeList {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for FreeList {}
+
 impl FreeList {
     /// The list of a closed term.
-    pub(super) const EMPTY: Self = Self { entries: None, start: 0, shift: 0 };
+    pub(super) const EMPTY: Self = Self { entries: None, shift: 0 };
 
     /// The entries of the list, as they were written.
-    fn slice(&self) -> &[Entry] {
-        match &self.entries {
-            Some(entries) => &entries[self.start as usize..],
-            None => &[],
-        }
+    fn live(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+        self.entries.iter().flat_map(|entries| entries.range(self.shift..)).map(|(&k, &c)| (k, c))
     }
 
-    /// The number of distinct indices in the list.
+    /// The entries the list holds in memory: those in it, and those of
+    /// binders it lies inside that its map still holds.
     pub(super) fn len(&self) -> usize {
-        self.slice().len()
+        self.entries.as_ref().map_or(0, |entries| entries.len())
     }
 
     /// Whether the term has no free variable.
     pub(super) fn is_empty(&self) -> bool {
-        self.slice().is_empty()
+        self.live().next().is_none()
     }
 
     /// The list of a variable of `index`: one occurrence of it.
     fn variable(index: Index) -> Self {
-        Self { entries: Some(Rc::new([(index.get(), 1)])), start: 0, shift: 0 }
+        Self { entries: Some(Rc::new(Entries::from([(index.get(), 1)]))), shift: 0 }
     }
 
     /// The list of an abstraction over a body whose list this is, and the
     /// number of occurrences the abstraction binds, modulo 2⁶⁴.
-    fn abstraction(&self) -> (Self, u64) {
-        let lowered = Self { shift: self.shift + 1, ..self.clone() };
-        match self.slice().first() {
-            Some(&(index, bound)) if index == self.shift => {
-                let Self { entries, start, shift } = lowered;
-                (Self { entries, start: start + 1, shift }, bound)
-            }
-            _ => (lowered, 0),
-        }
+    fn abstraction(self) -> (Self, u64) {
+        let Self { entries, shift } = self;
+        let bound = entries.as_ref().and_then(|entries| entries.get(&shift)).copied();
+        let lowered = Self { entries, shift: shift + 1 };
+        let lowered = if lowered.is_empty() { Self::EMPTY } else { lowered };
+        (lowered, bound.unwrap_or(0))
     }
 
     /// The list of an application of a function whose list is `function`
     /// to an argument whose list is `argument`, and the number of entries
-    /// written.
-    fn application(function: &Self, argument: &Self) -> (Self, u64) {
+    /// written: those of the shorter list, put into the map of the longer,
+    /// and those of the longer if it has to be copied first, being shared.
+    fn application(function: Self, argument: Self) -> (Self, u64) {
         if argument.is_empty() {
-            return (function.clone(), 0);
+            return (function, 0);
         }
         if function.is_empty() {
-            return (argument.clone(), 0);
+            return (argument, 0);
         }
-        fn lower(list: &FreeList) -> impl Iterator<Item = Entry> + '_ {
-            let shift = list.shift;
-            list.slice().iter().map(move |&(index, count)| (index - shift, count))
+        let (mut longer, shorter) = if function.len() >= argument.len() {
+            (function, argument)
+        } else {
+            (argument, function)
+        };
+        let mut written = 0;
+        let shift = longer.shift;
+        let entries = longer.entries.as_mut().expect("a list with entries has a map");
+        if Rc::get_mut(entries).is_none() {
+            // Shared: copied, without the entries of binders it lies in.
+            let copy: Entries = entries.range(shift..).map(|(&k, &c)| (k, c)).collect();
+            written += copy.len() as u64;
+            *entries = Rc::new(copy);
         }
-        let (mut left, mut right) = (lower(function).peekable(), lower(argument).peekable());
-        let mut merged = Vec::with_capacity(function.len() + argument.len());
-        loop {
-            let entry = match (left.peek().copied(), right.peek().copied()) {
-                (Some((a, x)), Some((b, y))) if a == b => {
-                    left.next();
-                    right.next();
-                    (a, x.wrapping_add(y))
-                }
-                (Some((a, x)), Some((b, _))) if a < b => {
-                    left.next();
-                    (a, x)
-                }
-                (_, Some(entry)) => {
-                    right.next();
-                    entry
-                }
-                (Some(entry), None) => {
-                    left.next();
-                    entry
-                }
-                (None, None) => break,
-            };
-            merged.push(entry);
+        let map = Rc::get_mut(entries).expect("not shared, or just copied");
+        for (index, count) in shorter.live() {
+            let count_here = map.entry(index - shorter.shift + shift).or_insert(0);
+            *count_here = count_here.wrapping_add(count);
+            written += 1;
         }
-        let written = merged.len() as u64;
-        (Self { entries: Some(Rc::from(merged)), start: 0, shift: 0 }, written)
+        (longer, written)
     }
 
     /// The entries of the list: every index with a free occurrence, in
     /// increasing order, and its number of occurrences modulo 2⁶⁴.
     pub(super) fn iter(&self) -> impl Iterator<Item = (Index, u64)> + '_ {
         let shift = self.shift;
-        self.slice().iter().map(move |&(index, count)| (Index::new(index - shift), count))
+        self.live().map(move |(index, count)| (Index::new(index - shift), count))
     }
 }
 
@@ -287,33 +293,56 @@ impl FreeLists {
         visit(store, root, visits, (seen, stack, order), Some(waiting));
         let order = std::mem::take(&mut self.order);
         for &term in &order {
-            let lists = (&self.pass, kept);
-            let (list, bound_here) = work_out(store, term, lists, &mut self.written);
+            let (list, bound_here) = match store.node(term) {
+                Node::Var(index) => (FreeList::variable(index), None),
+                Node::Abs(body) => {
+                    let (list, bound) = self.part_list(body, visits, kept).abstraction();
+                    (list, Some(bound))
+                }
+                Node::App(function, argument) => {
+                    let function = self.part_list(function, visits, kept);
+                    let argument = self.part_list(argument, visits, kept);
+                    let (list, written) = FreeList::application(function, argument);
+                    self.written += written;
+                    (list, None)
+                }
+            };
             if let Some(count) = bound_here {
                 bound(term, count);
             }
             self.held += list.len() as u64;
             self.peak = self.peak.max(self.held + self.held_for_frame);
             self.pass.insert(term, list);
-            for part in parts(store, term) {
-                if !visits(part) {
-                    continue;
-                }
-                let waiting = self.waiting.get(part).copied().unwrap_or(1) - 1;
-                self.waiting.insert(part, waiting);
-                if waiting == 0
-                    && let Some(old) = self.pass.insert(part, FreeList::EMPTY)
-                {
-                    self.held -= old.len() as u64;
-                }
-            }
         }
         self.order = order;
         self.order.clear();
         // Nothing waits for the root.
-        let list = self.pass.get(root).cloned().unwrap_or(FreeList::EMPTY);
+        let list = self.pass.insert(root, FreeList::EMPTY).unwrap_or(FreeList::EMPTY);
         self.pass.clear();
         self.held = 0;
+        list
+    }
+
+    /// The list of `part`, for a term of the pass above it: taken from the
+    /// lists of the pass if no other term above it still needs it, and
+    /// shared with them otherwise; from those kept for the frame if the
+    /// pass does not visit it, or closed if it is in neither.
+    fn part_list(
+        &mut self,
+        part: TermId,
+        visits: &impl Fn(TermId) -> bool,
+        kept: &TermTable<FreeList>,
+    ) -> FreeList {
+        if !visits(part) {
+            return kept.get(part).cloned().unwrap_or(FreeList::EMPTY);
+        }
+        let waiting = self.waiting.get(part).copied().unwrap_or(1) - 1;
+        self.waiting.insert(part, waiting);
+        if waiting > 0 {
+            return self.pass.get(part).cloned().unwrap_or(FreeList::EMPTY);
+        }
+        let list = self.pass.insert(part, FreeList::EMPTY).unwrap_or(FreeList::EMPTY);
+        self.held -= list.len() as u64;
         list
     }
 }
@@ -367,38 +396,6 @@ fn visit(
     }
 }
 
-/// The list of `term` from those of its parts in the lists of the pass or
-/// those kept, a part in neither being closed, and, for an abstraction,
-/// the occurrences it binds; adds the entries written to `written`.
-fn work_out(
-    store: &TermStore,
-    term: TermId,
-    (pass, kept): (&TermTable<FreeList>, &TermTable<FreeList>),
-    written: &mut u64,
-) -> (FreeList, Option<u64>) {
-    let list_of = |part: TermId| {
-        (pass.get(part).or_else(|| kept.get(part))).cloned().unwrap_or(FreeList::EMPTY)
-    };
-    match store.node(term) {
-        Node::Var(index) => (FreeList::variable(index), None),
-        Node::Abs(body) => {
-            let (list, bound) = list_of(body).abstraction();
-            (list, Some(bound))
-        }
-        Node::App(function, argument) => {
-            let (list, count) = FreeList::application(&list_of(function), &list_of(argument));
-            *written += count;
-            (list, None)
-        }
-    }
-}
-
-/// The parts of `term`: none, its body, or its function and argument.
-fn parts(store: &TermStore, term: TermId) -> impl Iterator<Item = TermId> {
-    let (first, second) = halves(store, term);
-    first.into_iter().chain(second)
-}
-
 /// The body of an abstraction, or the function and the argument of an
 /// application.
 fn halves(store: &TermStore, term: TermId) -> (Option<TermId>, Option<TermId>) {
@@ -423,9 +420,9 @@ mod tests {
 
     #[test]
     fn an_abstraction_binds_index_zero_and_lowers_the_rest_without_writing() {
-        let (both, _) = FreeList::application(&variable(0), &variable(2));
+        let (both, _) = FreeList::application(variable(0), variable(2));
         assert_eq!(entries(&both), [(0, 1), (2, 1)]);
-        let (inner, bound) = both.abstraction();
+        let (inner, bound) = both.clone().abstraction();
         assert_eq!((entries(&inner), bound), (vec![(1, 1)], 1));
         assert!(Rc::ptr_eq(inner.entries.as_ref().unwrap(), both.entries.as_ref().unwrap()));
         let (outer, bound) = inner.abstraction();
@@ -433,28 +430,53 @@ mod tests {
         let (closed, bound) = outer.abstraction();
         assert_eq!((entries(&closed), bound), (vec![], 1));
         assert!(closed.is_empty());
+        assert_eq!(closed.len(), 0, "a closed term's list holds nothing");
     }
 
     #[test]
     fn an_application_adds_the_counts_of_equal_indices_and_shares_a_closed_part() {
-        let (left, _) = FreeList::application(&variable(1), &variable(3));
-        let (right, _) = FreeList::application(&variable(3), &variable(1));
-        let (both, written) = FreeList::application(&left, &right);
+        let (left, _) = FreeList::application(variable(1), variable(3));
+        let (right, _) = FreeList::application(variable(3), variable(1));
+        let (both, written) = FreeList::application(left, right);
         assert_eq!(entries(&both), [(1, 2), (3, 2)]);
         assert_eq!((both.len(), written), (2, 2));
-        assert_eq!(FreeList::application(&both, &FreeList::EMPTY), (both.clone(), 0));
-        assert_eq!(FreeList::application(&FreeList::EMPTY, &both), (both, 0));
+        assert_eq!(FreeList::application(both.clone(), FreeList::EMPTY), (both.clone(), 0));
+        assert_eq!(FreeList::application(FreeList::EMPTY, both.clone()), (both, 0));
+    }
+
+    #[test]
+    fn the_shorter_list_goes_into_the_map_of_the_longer_which_is_copied_only_if_shared() {
+        let mut long = variable(0);
+        for index in 1..8 {
+            let written;
+            (long, written) = FreeList::application(long, variable(index));
+            assert_eq!(written, 1, "the variable's entry, put into the list so far");
+        }
+        let (copied, written) = FreeList::application(variable(5), long.clone());
+        assert_eq!(written, 8 + 1, "the longer list copied, being shared, and one entry put in");
+        let (taken, written) = FreeList::application(variable(5), long);
+        assert_eq!(written, 1, "the longer list taken over");
+        assert_eq!(copied, taken);
+        let expected: Vec<(u32, u64)> =
+            (0..8).map(|index| (index, if index == 5 { 2 } else { 1 })).collect();
+        assert_eq!(entries(&taken), expected);
     }
 
     #[test]
     fn lists_with_different_shifts_merge_by_their_indices() {
-        let (body, _) = FreeList::application(&variable(0), &variable(4));
+        let (body, _) = FreeList::application(variable(0), variable(4));
         // λ. 0 4 has index 3 free, with a shift of one.
         let (lowered, _) = body.abstraction();
-        let (merged, _) = FreeList::application(&lowered, &variable(2));
+        let (merged, _) = FreeList::application(lowered.clone(), variable(2));
         assert_eq!(entries(&merged), [(2, 1), (3, 1)]);
-        let (merged, _) = FreeList::application(&variable(3), &lowered);
+        let (merged, _) = FreeList::application(variable(3), lowered.clone());
         assert_eq!(entries(&merged), [(3, 2)]);
+        // Into a longer list of no shift.
+        let (two, _) = FreeList::application(variable(1), variable(5));
+        let (three, _) = FreeList::application(two, variable(6));
+        let (merged, written) = FreeList::application(lowered, three);
+        assert_eq!(entries(&merged), [(1, 1), (3, 1), (5, 1), (6, 1)]);
+        assert_eq!(written, 1, "only the entry in the list, not that of the binder above");
     }
 
     /// `(λ. (λ. … (λ. b) Dₙ …) D₂) D₁`, each `Dᵢ` the variables of every
@@ -487,11 +509,52 @@ mod tests {
             // innermost variable by nothing but its own binder.
             let uses = u64::from(bindings) * u64::from(bindings - 1) / 2;
             assert!(binds >= uses, "{binds} < {uses}");
-            // The lists written grow with the square, and those held at
-            // once with the bindings alone.
+            // The entries written grow with the square, as the occurrences
+            // do, and those held at once with the bindings alone.
             assert!(lists.written() >= uses / 2, "{}", lists.written());
             assert!(lists.peak() <= 4 * u64::from(bindings), "{bindings}: {}", lists.peak());
             assert_eq!(lists.held + lists.held_for_frame(), 0, "nothing is kept after a pass");
+        }
+    }
+
+    /// `(λ. (λ. … (λ. 0) Dₙ …) D₂) D₁`, each `Dᵢ` a use of the binding
+    /// just above it and one of a binding halfway up: the bindings that
+    /// the definitions below a binding use above it are half those above
+    /// it.
+    fn sparse_chain(store: &mut TermStore, bindings: u32) -> TermId {
+        let mut term = store.var(Index::new(0));
+        for level in (0..bindings).rev() {
+            let definition = if level == 0 {
+                let zero = store.var(Index::new(0));
+                store.abs(zero)
+            } else {
+                let (above, halfway) = (Index::new(0), Index::new(level - 1 - (level - 1) / 2));
+                let (above, halfway) = (store.var(above), store.var(halfway));
+                store.app(above, halfway)
+            };
+            let binding = store.abs(term);
+            term = store.app(binding, definition);
+        }
+        term
+    }
+
+    #[test]
+    fn a_chain_of_bindings_writes_the_entries_of_its_definitions_not_those_of_its_body() {
+        for bindings in [1_000_u32, 4_000, 16_000] {
+            let mut store = TermStore::new();
+            let term = sparse_chain(&mut store, bindings);
+            let mut lists = FreeLists::new();
+            let mut binds = 0;
+            lists.bound(&store, term, |_| true, |_, count| binds += count);
+            // Two uses a definition but the first, and one in the body:
+            // the first definition, `λ. 0`, is the innermost binding too,
+            // and a distinct abstraction is counted once.
+            assert_eq!(binds, 2 * u64::from(bindings) - 1);
+            // The body of the chain below a binding uses half the bindings
+            // above it: written again for every binding, that would be a
+            // sixteenth of the square of the bindings.
+            assert!(lists.written() <= 4 * u64::from(bindings), "{}", lists.written());
+            assert!(lists.peak() <= 2 * u64::from(bindings) + 8, "{}", lists.peak());
         }
     }
 
