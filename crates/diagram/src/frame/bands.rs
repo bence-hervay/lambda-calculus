@@ -36,7 +36,11 @@ impl Bands {
     /// The band that column `column` of the picture falls in, which may be
     /// past the last.
     pub(crate) const fn of(self, column: u64) -> u64 {
-        column / self.width.get()
+        match self.width.get() {
+            // A frame that is not cut, as most are, divides nothing.
+            u64::MAX => (column == u64::MAX) as u64,
+            width => column / width,
+        }
     }
 
     /// The first column of the picture in band `band`.

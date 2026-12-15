@@ -80,6 +80,7 @@ mod aspect;
 mod bands;
 mod compose;
 mod coverage;
+mod divisor;
 mod error;
 mod framing;
 mod options;

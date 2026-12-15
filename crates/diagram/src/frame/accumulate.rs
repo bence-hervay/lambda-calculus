@@ -25,11 +25,13 @@
 //! segment covers of several bands is added band by band.
 
 use std::convert::Infallible;
+use std::num::NonZeroU64;
 use std::ops::ControlFlow;
 
 use lambda_term::Depth;
 
 use super::bands::Bands;
+use super::divisor::Divisor;
 use super::framing::Frame;
 use crate::diagram::{Segment, SegmentConsumer, Style};
 use crate::geometry::ScaleRatio;
@@ -60,9 +62,9 @@ impl Sums {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Axis {
     /// Cells to a pixel of the picture.
-    numerator: u64,
+    numerator: Divisor,
     /// Cells to an output pixel.
-    denominator: u64,
+    denominator: Divisor,
     /// Where the picture starts, in cells from the edge of the frame,
     /// were nothing skipped.
     offset: u64,
@@ -83,9 +85,10 @@ impl Axis {
     /// pixels of the picture the frame leaves out. The caller has checked
     /// that its positions fit 64 bits.
     pub(super) const fn new(scale: ScaleRatio, origin: u32, pixels: u32, skip: u64) -> Self {
+        let (numerator, denominator) = divisors(scale);
         Self {
-            numerator: scale.numerator(),
-            denominator: scale.denominator(),
+            numerator,
+            denominator,
             offset: origin as u64 * scale.denominator(),
             skip: skip.saturating_mul(scale.numerator()),
             first: 0,
@@ -95,7 +98,7 @@ impl Axis {
 
     /// Cells to a pixel of the picture.
     pub(super) const fn numerator(self) -> u64 {
-        self.numerator
+        self.numerator.get()
     }
 
     /// The vertical axis of band `band` of `frame`: its picture starts at
@@ -103,13 +106,23 @@ impl Axis {
     /// top of the next band, or at the bottom of the frame. The caller has
     /// checked that its positions fit 64 bits.
     pub(super) const fn of_band(frame: Frame, band: u64) -> Self {
+        Self::of_band_dividing(frame, band, divisors(frame.vertical))
+    }
+
+    /// [`of_band`](Self::of_band), with the [`divisors`] of the frame's
+    /// vertical scale worked out already.
+    const fn of_band_dividing(
+        frame: Frame,
+        band: u64,
+        (numerator, denominator): (Divisor, Divisor),
+    ) -> Self {
         let bands = frame.bands;
         let top = bands.top(frame.origin.row.get(), band);
         let end = top + bands.pitch.get() as u64;
         let height = frame.dimensions.height.get() as u64;
         Self {
-            numerator: frame.vertical.numerator(),
-            denominator: frame.vertical.denominator(),
+            numerator,
+            denominator,
             offset: top * frame.vertical.denominator()
                 + frame.lead.rows * frame.vertical.numerator(),
             skip: frame.skip.rows.saturating_mul(frame.vertical.numerator()),
@@ -126,23 +139,24 @@ impl Axis {
 
     /// The cells of the pixels of the picture from `first` to `last`.
     pub(super) const fn span(self, first: u64, last: u64) -> (u64, u64) {
-        (self.offset + first * self.numerator, self.offset + (last + 1) * self.numerator)
+        let numerator = self.numerator.get();
+        (self.offset + first * numerator, self.offset + (last + 1) * numerator)
     }
 
     /// The first cell of pixel `pixel` of the picture.
     pub(super) const fn start_of(self, pixel: u64) -> u64 {
-        self.offset + pixel * self.numerator
+        self.offset + pixel * self.numerator.get()
     }
 
     /// The pixel of the picture that cell `cell`, which is not before the
     /// picture, belongs to.
     pub(super) const fn pixel_at(self, cell: u64) -> u64 {
-        (cell - self.offset) / self.numerator
+        self.numerator.divide(cell - self.offset)
     }
 
     /// The first cell of output pixel `output`.
     pub(super) const fn box_start(self, output: u64) -> u64 {
-        self.skip.saturating_add(output * self.denominator)
+        self.skip.saturating_add(output * self.denominator.get())
     }
 
     /// The first cell drawn on this axis: what lies before it is before
@@ -154,7 +168,7 @@ impl Axis {
     /// The output pixel that cell `cell`, which is not before the
     /// [`start`](Self::start), lies in; it may be past the frame.
     pub(super) const fn output_at(self, cell: u64) -> u64 {
-        (cell - self.skip) / self.denominator
+        self.denominator.divide(cell - self.skip)
     }
 
     /// The first and the last output pixel inside the frame that the
@@ -176,7 +190,7 @@ impl Axis {
     /// `output`.
     pub(super) const fn overlap(self, start: u64, end: u64, output: u64) -> u64 {
         let box_start = self.box_start(output);
-        let box_end = box_start + self.denominator;
+        let box_end = box_start + self.denominator.get();
         let low = if start > box_start { start } else { box_start };
         let high = if end < box_end { end } else { box_end };
         high.saturating_sub(low)
@@ -188,10 +202,8 @@ impl Axis {
         if end <= self.offset {
             return 0;
         }
-        let into = end - self.offset;
-        let whole = into / self.numerator;
-        let part = into % self.numerator;
-        whole / 2 * self.numerator + if whole % 2 == 1 { part } else { 0 }
+        let (whole, part) = self.numerator.divide_with_remainder(end - self.offset);
+        whole / 2 * self.numerator.get() + if whole % 2 == 1 { part } else { 0 }
     }
 
     /// The cells of output pixel `output` that belong to odd pixels of
@@ -199,6 +211,17 @@ impl Axis {
     const fn odd_cells_of(self, output: u64) -> u64 {
         let start = self.box_start(output);
         self.odd_cells_before(self.box_start(output + 1)) - self.odd_cells_before(start)
+    }
+}
+
+/// The cells of a pixel of the picture and of an output pixel at `scale`,
+/// as divisors.
+const fn divisors(scale: ScaleRatio) -> (Divisor, Divisor) {
+    match (NonZeroU64::new(scale.numerator()), NonZeroU64::new(scale.denominator())) {
+        (Some(numerator), Some(denominator)) => {
+            (Divisor::new(numerator), Divisor::new(denominator))
+        }
+        _ => panic!("neither number of a scale is zero"),
     }
 }
 
@@ -224,7 +247,7 @@ impl Groups {
             last,
             first_cells: axis.overlap(start, end, first),
             last_cells: axis.overlap(start, end, last),
-            whole_cells: axis.denominator,
+            whole_cells: axis.denominator.get(),
         })
     }
 
@@ -274,6 +297,9 @@ pub(crate) struct Accumulator<'sums> {
     /// The horizontal axis of every band, its columns counted from its
     /// first.
     across: Axis,
+    /// The [`divisors`] of the vertical scale, which every band's axis
+    /// divides by.
+    vertical: (Divisor, Divisor),
     style: Style,
     free_depth: Depth,
     /// The rectangles added so far.
@@ -311,6 +337,7 @@ impl<'sums> Accumulator<'sums> {
                 size.width.get(),
                 frame.skip.columns,
             ),
+            vertical: divisors(frame.vertical),
             style,
             free_depth,
             steps: 0,
@@ -352,7 +379,7 @@ impl<'sums> Accumulator<'sums> {
 
     /// The vertical axis of band `band`.
     pub(super) const fn down(&self, band: u64) -> Axis {
-        Axis::of_band(self.frame, band)
+        Axis::of_band_dividing(self.frame, band, self.vertical)
     }
 
     /// Adds `value` cells to the output pixel in row `row` and column
