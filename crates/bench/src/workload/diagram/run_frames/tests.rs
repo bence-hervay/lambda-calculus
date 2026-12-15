@@ -39,3 +39,23 @@ fn a_pass_that_draws_other_frames_than_the_first_fails() {
     assert!(message.starts_with("the frames came to 0x"), "{message}");
     assert!(message.ends_with("those of the first pass to 0x0"), "{message}");
 }
+
+#[test]
+fn a_value_is_marked_only_with_as_many_distinct_nodes_as_a_film_marks() {
+    let mut store = TermStore::new();
+    // `λf x. fⁿ x` has n + 4 distinct nodes: the two variables, the n
+    // applications and the two abstractions.
+    let numeral = |store: &mut TermStore, n: usize| {
+        let (f, x) = (store.var(lambda_term::Index::new(1)), store.var(lambda_term::Index::ZERO));
+        let mut body = x;
+        for _ in 0..n {
+            body = store.app(f, body);
+        }
+        let inner = store.abs(body);
+        store.abs(inner)
+    };
+    let small = numeral(&mut store, MARKED_NODES - 5);
+    let large = numeral(&mut store, MARKED_NODES - 4);
+    assert!(!is_marked(&store, small));
+    assert!(is_marked(&store, large));
+}

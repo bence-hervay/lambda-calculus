@@ -7,8 +7,9 @@
 //! application bound one after another, as a film shows its first forward
 //! pass: each reached from the one before by the machine, read back as
 //! its shared form, measured, its regions found, and its coverage worked
-//! out at 1920 × 1080 with the arguments of the application under way
-//! marked. That is the call path of a film's run layer, from
+//! out at 1920 × 1080 with the values the application under way takes
+//! marked, those large enough not to be shared with every equal term of
+//! the run. That is the call path of a film's run layer, from
 //! [`Unpacker::run_term_at`] to [`Layouter::frame_coverage_marked`], with
 //! one machine, one store and one layouter kept from frame to frame.
 //!
@@ -19,6 +20,7 @@
 //! their digests are the same.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::fmt;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -38,7 +40,7 @@ use lambda_emulate::{
 use lambda_library::components::model::llama::{HeldModel, LlamaGeneration};
 use lambda_library::{Library, StandardLibrary};
 use lambda_reduce::MachineOptions;
-use lambda_term::{NodeLimit, TermId, TermStore};
+use lambda_term::{Node, NodeLimit, TermId, TermStore};
 
 use crate::measure::{Counter, Counts};
 use crate::workload::{Engine, Family, Problem, Size, Workload, WorkloadError};
@@ -76,6 +78,14 @@ const FORM_NODES: NodeLimit = NodeLimit::nodes(50_000_000);
 
 /// The occurrences of each region a frame finds, as a film finds them.
 const REGION_OCCURRENCES: u32 = 4;
+
+/// The fewest distinct nodes a value has that a frame marks, as a film
+/// marks them: a smaller one, a number or a boolean, the store shares
+/// with every equal term of the run, and marking it would mark them all.
+const MARKED_NODES: usize = 64;
+
+/// The most values a frame marks.
+const MOST_MARKS: usize = 8;
 
 /// The most frames a pass draws: those left of the first forward pass.
 pub const MAXIMUM_FRAMES: Size = Size::new(FRAMES_OF_THE_PASS - FIRST_FRAME);
@@ -203,10 +213,11 @@ impl RunFrames {
             let mut marks: Vec<TermId> = Vec::new();
             for part in tracked.arguments {
                 let value = matches!(part.role, Role::Value | Role::Prepared(_));
-                if value && !marks.contains(&part.term) && marks.len() < 8 {
+                if value && !marks.contains(&part.term) && is_marked(&store, part.term) {
                     marks.push(part.term);
                 }
             }
+            marks.truncate(MOST_MARKS);
             let parts = match &regions {
                 Some(parts) => parts.clone(),
                 None => {
@@ -268,6 +279,27 @@ impl RunFrames {
         }
         Ok(FramesDrawn { time, counts, digest })
     }
+}
+
+/// Whether a frame marks the value `term`: whether it has at least
+/// [`MARKED_NODES`] distinct nodes, counted until there are as many.
+fn is_marked(store: &TermStore, term: TermId) -> bool {
+    let mut seen = HashSet::new();
+    let mut stack = vec![term];
+    while let Some(term) = stack.pop() {
+        if !seen.insert(term) {
+            continue;
+        }
+        if seen.len() >= MARKED_NODES {
+            return true;
+        }
+        match store.node(term) {
+            Node::Var(_) => {}
+            Node::Abs(body) => stack.push(body),
+            Node::App(function, argument) => stack.extend([function, argument]),
+        }
+    }
+    false
 }
 
 /// Why making the run failed: what was being done, and the error.
