@@ -276,7 +276,7 @@ impl RecordedRun {
     /// diagram.
     #[must_use]
     pub fn ribbon(&self) -> Ribbon {
-        Ribbon::new(self.layout.binary().size(), self.layout.shape())
+        Ribbon { size: self.layout.binary().size(), shape: self.layout.shape() }
     }
 
     /// The page shown after `beta_steps` beta-steps, made in `store`: the

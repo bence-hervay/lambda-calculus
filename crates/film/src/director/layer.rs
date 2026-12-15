@@ -602,7 +602,7 @@ impl LayerState {
                                 let (across, down) = ribbon.row_offset(0);
                                 let left = placed.left as f64 + across;
                                 let top = placed.top as f64 + down;
-                                let side = f64::from(ribbon.side);
+                                let side = f64::from(ribbon.side());
                                 self.display = Some(PictureBox {
                                     left,
                                     top,
@@ -797,7 +797,7 @@ impl LayerState {
                     // A row of the screen comes from as far along the ribbon
                     // as its cells lie after the first row's, and as far
                     // up as it is below the first row.
-                    let (along, up) = ribbon.row_offset(row / ribbon.side);
+                    let (along, up) = ribbon.row_offset(row / ribbon.side());
                     let away = 1.0 - unfolded;
                     let (start, end) = (
                         f64::from(start) + away * (along - first.0),
