@@ -60,18 +60,6 @@ impl Accumulator {
         self.height
     }
 
-    /// Empties the rows from `from` up to `to`, as far as it has them.
-    pub fn clear_rows(&mut self, from: u32, to: u32) {
-        let (from, to) = (from.min(self.height), to.min(self.height));
-        if from >= to {
-            return;
-        }
-        let stride = self.width as usize;
-        let range = from as usize * stride..to as usize * stride;
-        self.light[range.clone()].fill([0.0; 3]);
-        self.cover[range].fill(0.0);
-    }
-
     /// Makes it `width` × `height` and empty, keeping its memory.
     pub fn reset(&mut self, width: u32, height: u32) {
         let pixels = width as usize * height as usize;
@@ -348,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rectangle_laid_over_shows_in_its_share_of_each_pixel_and_rows_clear() {
+    fn a_rectangle_laid_over_shows_in_its_share_of_each_pixel() {
         let mut accumulator = Accumulator::new(4, 4);
         accumulator.add_rectangle((0.0, 0.0), (4.0, 4.0), Rgb::WHITE, 1.0);
         accumulator.over_rectangle((0.0, 1.0), (2.0, 1.5), Rgb::BLACK, 1.0);
@@ -356,11 +344,6 @@ mod tests {
         let (light, cover) = accumulator.pixel(1, 1);
         assert!((cover - 1.0).abs() < 1e-6 && (light[0] - 0.5).abs() < 1e-6);
         assert_eq!(accumulator.pixel(2, 1), ([1.0; 3], 1.0));
-        accumulator.clear_rows(1, 3);
-        assert_eq!(accumulator.pixel(1, 1), ([0.0; 3], 0.0));
-        assert_eq!(accumulator.pixel(1, 3), ([1.0; 3], 1.0));
-        accumulator.clear_rows(3, 10);
-        assert!((total_cover(&accumulator) - 4.0).abs() < 1e-6);
     }
 
     #[test]

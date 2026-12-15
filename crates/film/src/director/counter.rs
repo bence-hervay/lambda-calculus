@@ -1,42 +1,27 @@
 //! How the counts of a term on the film are written: the beta-steps
-//! taken, and the bits of the term in binary lambda calculus; the digits
-//! in groups of three, apart by a plain space, and the words for what is
-//! counted after them.
+//! taken, and the bits of the term in binary lambda calculus; plain
+//! digits, which a space would set too far apart in a font whose every
+//! character is as wide, and the words for what is counted after them.
 
 use lambda_syntax::blc::encoded_length;
 use lambda_term::{TermId, TermStore, TermTable};
 
 use crate::storyboard::Corner;
 
-/// `number` with its digits in groups of three from the right, apart by a
-/// plain space.
-#[must_use]
-pub fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
-            text.push(' ');
-        }
-        text.push(digit);
-    }
-    text
-}
-
-/// How `steps` beta-steps are counted on the film: the number, grouped,
-/// and `β-reduction`, or `β-reductions` for any number but one.
+/// How `steps` beta-steps are counted on the film: the number and
+/// `β-reduction`, or `β-reductions` for any number but one.
 #[must_use]
 pub fn counted(steps: u64) -> String {
     let word = if steps == 1 { "β-reduction" } else { "β-reductions" };
-    format!("{} {word}", grouped(steps))
+    format!("{steps} {word}")
 }
 
 /// How `bits` bits of binary lambda calculus are counted on the film: the
-/// number, grouped, and `BLC bits`, or `BLC bit` for one.
+/// number and `BLC bits`, or `BLC bit` for one.
 #[must_use]
 pub fn bits_counted(bits: u64) -> String {
     let word = if bits == 1 { "BLC bit" } else { "BLC bits" };
-    format!("{} {word}", grouped(bits))
+    format!("{bits} {word}")
 }
 
 /// The tops of the two lines of the film's counter, each `height` pixels
@@ -87,33 +72,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_are_grouped_in_threes_apart_by_a_space() {
-        assert_eq!(grouped(0), "0");
-        assert_eq!(grouped(1), "1");
-        assert_eq!(grouped(999), "999");
-        assert_eq!(grouped(1000), "1 000");
-        assert_eq!(grouped(4926), "4 926");
-        assert_eq!(grouped(32_927_808), "32 927 808");
-        assert_eq!(grouped(u64::MAX), "18 446 744 073 709 551 615");
-    }
-
-    #[test]
-    fn a_count_says_beta_reductions_but_of_one() {
+    fn a_count_says_beta_reductions_in_plain_digits_but_of_one() {
         assert_eq!(counted(0), "0 β-reductions");
         assert_eq!(counted(1), "1 β-reduction");
         assert_eq!(counted(2), "2 β-reductions");
         assert_eq!(counted(999), "999 β-reductions");
-        assert_eq!(counted(1000), "1 000 β-reductions");
-        assert_eq!(counted(32_927_808), "32 927 808 β-reductions");
+        assert_eq!(counted(4926), "4926 β-reductions");
+        assert_eq!(counted(32_927_808), "32927808 β-reductions");
+        assert_eq!(counted(u64::MAX), "18446744073709551615 β-reductions");
     }
 
     #[test]
-    fn a_count_of_bits_says_blc_bits_but_of_one() {
+    fn a_count_of_bits_says_blc_bits_in_plain_digits_but_of_one() {
         assert_eq!(bits_counted(0), "0 BLC bits");
         assert_eq!(bits_counted(1), "1 BLC bit");
-        assert_eq!(bits_counted(4), "4 BLC bits");
-        assert_eq!(bits_counted(1737), "1 737 BLC bits");
-        assert_eq!(bits_counted(24_144_899), "24 144 899 BLC bits");
+        assert_eq!(bits_counted(13), "13 BLC bits");
+        assert_eq!(bits_counted(1737), "1737 BLC bits");
+        assert_eq!(bits_counted(24_144_899), "24144899 BLC bits");
     }
 
     #[test]

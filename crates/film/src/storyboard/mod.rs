@@ -69,6 +69,7 @@
 //! | `say`     | `"WORDS" argument N\|function hue HUE\|#rrggbb`, repeated, in the order they are written: a part of the example and the part of the term it stands for, a closed term of its own: an argument of the component, counted from 1, or the function given them, the component with its definitions bound around it and applied to the arguments before the first that words stand for; written and drawn in that colour until the example turns white |
 //! | `result`  | `"TEXT" hue HUE\|#rrggbb at TIME [unfold TIME] land TIME`: when the term turns to the colour, after its reduction; when the display it has become unfolds into its screen, for an exhibit that draws one; and when the words appear over the term in the colour, moving and shrinking to the end of the caption, after an `=`, as they fade in |
 //! | `note`    | `"TEXT" at TIME`: a line written small under the caption, fading in |
+//! | `replay`  | `at TIME`, no earlier than its first move: the card replays everything inside its frame but its title, from its example's appearance to its first move, over and over at its own pace, fading out to black at the end of each time and in from black at the start of the next, on the tempo's easing over its short time |
 //!
 //! [`read`] turns the text into a [`Storyboard`], every name resolved and
 //! every value checked, or fails with a [`StoryboardError`] whose
@@ -86,8 +87,8 @@ pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
     Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
     CopyTint, Corner, Engine, Fade, Film, Fit, Flight, FrameSize, Layer, LayerIndex, MarkRule,
-    MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, RunDrawing, RunIndex,
-    RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor,
+    MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, Replay, RunDrawing,
+    RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor,
     StepStyle, StepsSpec, Storyboard, Tempo, Tone, Unfold,
 };
 pub use self::read::read;

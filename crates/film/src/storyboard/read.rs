@@ -10,7 +10,7 @@ use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
     Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
     CopyTint, Corner, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule, MarkSpec,
-    Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, RunDrawing, RunIndex,
+    Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, Replay, RunDrawing, RunIndex,
     RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor,
     StepStyle, StepsSpec, Storyboard, Tempo, Tone, Unfold,
 };
@@ -267,6 +267,9 @@ struct LayerParts {
     /// Where a camera first looks at a display, if one does.
     display_camera: Option<Span>,
     card: Card,
+    /// When a card starts to replay what it shows, if it does, as written
+    /// and where.
+    replay: Option<(Seconds, String, Span)>,
 }
 
 fn read_layer(
@@ -338,6 +341,7 @@ fn read_layer(
         screen: None,
         display_camera: None,
         card: Card::default(),
+        replay: None,
     };
     for (line, end) in directives(entry)? {
         let directive = &line[0];
@@ -846,6 +850,17 @@ fn read_layer(
                 let at = within(word, seconds(word)?)?;
                 parts.card.note = Some((text.to_owned(), at));
             }
+            "replay" => {
+                if parts.replay.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("replay"), directive.span));
+                }
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                }
+                let word = arguments.word("a time")?;
+                let at = within(word, seconds(word)?)?;
+                parts.replay = Some((at, word.text.to_string(), word.span));
+            }
             "appear" => {
                 if !arguments.keyword("at") {
                     return Err(error(StoryboardErrorKind::Missing("at"), end));
@@ -1080,6 +1095,28 @@ fn read_layer(
             entry.head().span(),
         ));
     }
+    if let Some((at, written, span)) = &parts.replay {
+        let (Some(beats), Some(first)) = (card.example, parts.moves.first()) else {
+            return Err(error(
+                StoryboardErrorKind::Unexpected(
+                    "replay: a card replays from its example to its first move".into(),
+                ),
+                *span,
+            ));
+        };
+        if *at < first.at || first.at <= beats.appears {
+            return Err(error(
+                StoryboardErrorKind::OutOfRange {
+                    what: "when a card replays",
+                    range: "no earlier than its first move, which comes after its example",
+                    found: written.clone(),
+                },
+                *span,
+            ));
+        }
+        parts.card.replay = Some(Replay { at: *at, from: beats.appears, to: first.at });
+    }
+    let card = &parts.card;
     let is_card = card.title.is_some() || card.example.is_some() || card.result.is_some();
     // A card's counts are laid out for the most bits of any state of its
     // term, which the stepper alone keeps.

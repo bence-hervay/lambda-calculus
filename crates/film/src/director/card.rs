@@ -18,8 +18,6 @@
 //! and the result's words appear over it, in that colour, moving and
 //! shrinking to the end of the caption, after an `=`, as they fade in.
 
-use lambda_diagram::Role;
-
 use super::notation::{Laid, Mark, lay, line};
 use super::{bits_counted, counted};
 use crate::camera::LARGEST_PIXEL;
@@ -129,6 +127,11 @@ const COUNT_LEADING: f64 = 0.5;
 /// most, across its share of the width and down.
 const RISEN: (f64, f64) = (0.85, 0.7);
 
+/// How far the title stands from the card's top edge, in lines of its own
+/// height; the lowest line of the card's writing stands at least as far
+/// from its bottom edge.
+const TITLE_MARGIN: f64 = 0.45;
+
 /// Where a card's texts go in a rectangle of `width` × `height`: the
 /// scales of the title, the caption, the example written large and apart,
 /// the result written large, the note and the count, and the bands the
@@ -145,10 +148,14 @@ pub(super) struct Layout {
     count: f64,
     /// The band at the top the title takes.
     pub(super) top: f64,
-    /// The band at the bottom the caption and the note take.
+    /// The band at the bottom the caption and the note take, and the
+    /// edge under them.
     pub(super) bottom: f64,
     /// The part of that band the note takes.
     note_band: f64,
+    /// The clear edge under the caption and the note: as far as the title
+    /// stands from the top edge.
+    edge: f64,
     lines: Lines,
 }
 
@@ -182,7 +189,8 @@ impl Layout {
         let top = if card.title.is_some() { GLYPH * title * 1.9 } else { 0.0 };
         let note_band = lines.note.as_ref().map_or(0.0, |laid| GLYPH * note * (laid.height + 0.6));
         let band = GLYPH * caption_scale * (caption.1 + 1.4);
-        let bottom = if card.example.is_some() { band + note_band } else { 0.0 };
+        let edge = GLYPH * if card.title.is_some() { title } else { caption_scale } * TITLE_MARGIN;
+        let bottom = if card.example.is_some() { band + note_band + edge } else { 0.0 };
         // Apart, each part has its share of the width, and the band.
         let count = lines.parts.len().max(1) as f64;
         let spread = lines.parts.iter().fold(caption_scale * SPREAD, |scale, part| {
@@ -209,8 +217,14 @@ impl Layout {
             top,
             bottom: bottom.min((height - top).max(0.0)),
             note_band,
+            edge,
             lines,
         }
+    }
+
+    /// The top of the title: its margin from the card's top edge.
+    fn title_top(&self) -> f64 {
+        GLYPH * self.title * TITLE_MARGIN
     }
 
     /// The top left of the count of steps, `laid`, in the card's bottom
@@ -253,13 +267,17 @@ impl Layout {
         (self.width - GLYPH * scale * across) / 2.0
     }
 
-    /// The top left of the caption: in the middle of its band down, and
-    /// across in the middle unless the count needs the room.
-    fn caption_at(&self, height: f64) -> (f64, f64) {
+    /// The top left of the caption when its result has `landed`, from 0
+    /// to 1: in the middle of its band down, and across where the example
+    /// alone is in the middle, at first, and in the end where the example,
+    /// `=` and the result are, unless the count needs the room; the example
+    /// sliding from one to the other as the result lands.
+    fn caption_at(&self, height: f64, landed: f64) -> (f64, f64) {
         let (across, down) = self.lines.caption();
-        let band = self.bottom - self.note_band;
+        let band = self.bottom - self.note_band - self.edge;
         let top = height - self.bottom + (band - GLYPH * self.caption * down) / 2.0;
-        (self.clear_of_count(across, self.caption), top)
+        let alone = self.clear_of_count(self.lines.example.width, self.caption);
+        (mix(alone, self.clear_of_count(across, self.caption), landed), top)
     }
 
     /// Where a line `across` characters wide written at `scale` starts
@@ -271,9 +289,9 @@ impl Layout {
     }
 
     /// The top left of a piece `down` lines high that starts `left`
-    /// characters along the caption.
-    fn in_caption(&self, left: f64, down: f64, height: f64) -> (f64, f64) {
-        let caption = self.caption_at(height);
+    /// characters along the caption, when its result has `landed`.
+    fn in_caption(&self, left: f64, down: f64, height: f64, landed: f64) -> (f64, f64) {
+        let caption = self.caption_at(height, landed);
         let unit = GLYPH * self.caption;
         (caption.0 + left * unit, caption.1 + (self.lines.caption().1 - down) / 2.0 * unit)
     }
@@ -289,7 +307,7 @@ impl Layout {
             (left + across / 2.0, top + down / 2.0)
         };
         let start = centred_on(over, size(self.result));
-        let end = self.in_caption(self.lines.example.width + 3.0, result.height, height);
+        let end = self.in_caption(self.lines.example.width + 3.0, result.height, height, 1.0);
         let (from, to) = (middle(start, size(self.result)), middle(end, size(self.caption)));
         let scale = scaled(self.result, self.caption, landed);
         let (across, down) = size(scale);
@@ -300,7 +318,14 @@ impl Layout {
 
     /// The middle of the caption's line, down.
     fn caption_middle(&self, height: f64) -> f64 {
-        self.caption_at(height).1 + GLYPH * self.caption * self.lines.caption().1 / 2.0
+        self.caption_at(height, 0.0).1 + GLYPH * self.caption * self.lines.caption().1 / 2.0
+    }
+
+    /// The top of the note, under the caption.
+    fn note_top(&self, note: &Laid, height: f64) -> f64 {
+        height - self.note_band - self.edge
+            + (self.note_band - GLYPH * self.note * note.height) / 2.0
+            - GLYPH * self.note * 0.2
     }
 
     /// The middle of the room between the title and the caption, down.
@@ -340,6 +365,17 @@ fn scaled(from: f64, to: f64, amount: f64) -> f64 {
     from * (to / from).powf(amount)
 }
 
+/// Which of a card's texts are written: those under its term, still or
+/// moving, or the result, which moves over it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Lettering {
+    /// The title, the example, its words apart and in the caption, the
+    /// `=`, the counts and the note: under the term, which no text covers.
+    Under,
+    /// The result, moving from over the term to the caption.
+    Over,
+}
+
 /// What a card's texts need to be written.
 pub(super) struct Writing<'a> {
     pub(super) canvas: &'a mut Canvas,
@@ -348,8 +384,9 @@ pub(super) struct Writing<'a> {
     pub(super) tempo: Tempo,
     /// The layer's rectangle on the frame.
     pub(super) rectangle: ScreenRect,
-    /// How much of the layer shows.
-    pub(super) opacity: f32,
+    /// How much of the layer shows, and of what it shows inside its frame
+    /// and title.
+    pub(super) opacity: (f32, f32),
     /// What the card counts now and at the most, if it counts.
     pub(super) counts: Option<(Counts, Counts)>,
     /// The colour every text turns to, and how far, from 0 to 1.
@@ -406,13 +443,16 @@ fn centred_on(to: PictureBox, size: (f64, f64)) -> (f64, f64) {
     ((to.left + to.right - size.0) / 2.0, (to.top + to.bottom - size.1) / 2.0)
 }
 
-/// Writes the title, the example, its words apart and in the caption, the
-/// result, moving from over the term to the caption, the count of steps in
-/// the corner and the note of `card` as they are at `local`, from the
-/// start of the shot.
-pub(super) fn write_texts(card: &Card, local: Seconds, writing: Writing<'_>) {
+/// Writes the texts of `card` in `lettering` as they are at `local`, from
+/// the start of the shot: under its term, the title, the example, its
+/// words apart and in the caption, which slide as the result lands so that
+/// the whole caption ends in the middle, the `=`, the counts in the corner
+/// and the note; over it, the result, moving from over the term to the end
+/// of the caption.
+pub(super) fn write_texts(card: &Card, local: Seconds, lettering: Lettering, writing: Writing<'_>) {
     let Writing { canvas, scratch, text, tempo, rectangle, opacity, counts, tint, finished } =
         writing;
+    let (opacity, inside) = (opacity.0, opacity.0 * opacity.1);
     let tinted = |colour: Rgb| colour.blended(tint.0, tint.1);
     let (width, height) = (rectangle.width, rectangle.height);
     let layout = Layout::new(card, (width, height), counts.map(|(_, most)| most));
@@ -420,17 +460,46 @@ pub(super) fn write_texts(card: &Card, local: Seconds, writing: Writing<'_>) {
     let at = |(left, top): (f64, f64)| (rectangle.left + left, rectangle.top + top);
     let fade = |from: Seconds| progress(local, from, tempo.short, tempo.easing) as f32;
     let moved = |from: Seconds| progress(local, from, tempo.long, tempo.easing);
+    let Some(beats) = card.example else {
+        if let (Lettering::Under, Some((title, from))) = (lettering, &card.title) {
+            let left = layout.centred(title.chars().count() as f64, layout.title);
+            let parts = [(title.as_str(), tinted(Rgb::WHITE))];
+            let place = at((left, layout.title_top()));
+            text.write_scaled(
+                (canvas, scratch),
+                &parts,
+                place,
+                layout.title,
+                fade(*from) * opacity,
+            );
+        }
+        return;
+    };
+    let landed = card.result.as_ref().map_or(0.0, |outcome| moved(outcome.lands));
+    let in_caption = |left: f64, down: f64| layout.in_caption(left, down, height, landed);
+    if lettering == Lettering::Over {
+        if let (Some(outcome), Some(result)) = (&card.result, &lines.result) {
+            // The words move and shrink from over the term to their place
+            // at the end of the caption as they fade in.
+            let over = finished.unwrap_or_else(|| {
+                let (top, bottom) = (layout.top, height - layout.bottom);
+                PictureBox { left: 0.0, top, right: width, bottom }
+            });
+            let (place, scale, shown) = layout
+                .result_shown(over, height, (outcome.lands, tempo), local)
+                .expect("a result is laid");
+            let colour = tinted(outcome.colour);
+            write_laid((canvas, scratch, text), result, at(place), scale, (colour, shown * inside));
+        }
+        return;
+    }
     if let Some((title, from)) = &card.title {
         let left = layout.centred(title.chars().count() as f64, layout.title);
         let parts = [(title.as_str(), tinted(Rgb::WHITE))];
-        let place = at((left, GLYPH * layout.title * 0.45));
+        let place = at((left, layout.title_top()));
         text.write_scaled((canvas, scratch), &parts, place, layout.title, fade(*from) * opacity);
     }
-    let in_caption = |left: f64, down: f64| layout.in_caption(left, down, height);
-    let Some(beats) = card.example else {
-        return;
-    };
-    let shown = fade(beats.appears) * opacity;
+    let shown = fade(beats.appears) * inside;
     let (spreads, gathers) = (moved(beats.spreads), moved(beats.gathers));
     let white = moved(beats.whitens) as f32;
     let large = layout.large(&lines.example, layout.example, height);
@@ -461,40 +530,29 @@ pub(super) fn write_texts(card: &Card, local: Seconds, writing: Writing<'_>) {
         // everything has turned white, their right ends still as they
         // grow: the steps, and the bits of the term they reach above.
         let (steps, bits) = now.written();
-        let shown = (tinted(Rgb::WHITE), fade(beats.whitens) * opacity);
+        let shown = (tinted(Rgb::WHITE), fade(beats.whitens) * inside);
         let corner = at(layout.count_at(&steps, height));
         write_laid((canvas, scratch, text), &steps, corner, layout.count, shown);
         let above = at(layout.bits_at(&bits, height));
         write_laid((canvas, scratch, text), &bits, above, layout.count, shown);
     }
-    if let (Some(outcome), Some(result)) = (&card.result, &lines.result) {
-        // The words move and shrink from over the term to their place in
-        // the caption as they fade in, and the `=` before them with them.
-        let over = finished.unwrap_or_else(|| {
-            let (top, bottom) = (layout.top, height - layout.bottom);
-            PictureBox { left: 0.0, top, right: width, bottom }
-        });
-        let (place, scale, shown) = layout
-            .result_shown(over, height, (outcome.lands, tempo), local)
-            .expect("a result is laid");
-        let colour = tinted(outcome.colour);
-        write_laid((canvas, scratch, text), result, at(place), scale, (colour, shown * opacity));
+    if card.result.is_some() {
+        // The `=` fades in with the result, after the example.
         let equals = at(in_caption(lines.example.width + 1.0, 1.0));
         let parts = [("=", tinted(Rgb::WHITE))];
-        text.write_scaled((canvas, scratch), &parts, equals, layout.caption, shown * opacity);
+        let shown = landed as f32 * inside;
+        text.write_scaled((canvas, scratch), &parts, equals, layout.caption, shown);
     }
     if let (Some((_, from)), Some(note)) = (&card.note, &lines.note) {
         let left = layout.clear_of_count(note.width, layout.note);
-        let top = height - layout.note_band
-            + (layout.note_band - GLYPH * layout.note * note.height) / 2.0
-            - GLYPH * layout.note * 0.2;
+        let top = layout.note_top(note, height);
         let colour = tinted(Rgb::grey(0.55));
         write_laid(
             (canvas, scratch, text),
             note,
             at((left, top)),
             layout.note,
-            (colour, fade(*from) * opacity),
+            (colour, fade(*from) * inside),
         );
     }
 }
@@ -609,8 +667,9 @@ pub(super) fn said_parts(tree: &Tree, arguments: Option<u32>, said: &[Said]) -> 
 }
 
 /// The box of each part of `tree`, `parts` saying which position is in
-/// which, of its own lines: the applications around a part lengthen the
-/// lines of its variables, and those lengthenings are left out.
+/// which: the lines drawn for its positions, which are the part's diagram
+/// as it is drawn on its own. What the applications around it lengthen its
+/// root by is theirs, and left out.
 pub(super) fn said_boxes(
     tree: &Tree,
     parts: &[Option<usize>],
@@ -618,9 +677,6 @@ pub(super) fn said_boxes(
 ) -> Vec<Option<PictureBox>> {
     let mut boxes: Vec<Option<PictureBox>> = vec![None; count];
     for stroke in tree.strokes() {
-        if matches!(stroke.role, Role::FunctionStemExtension | Role::ArgumentStemExtension) {
-            continue;
-        }
         if let Some(part) = parts[stroke.position.index()] {
             let own = &mut boxes[part];
             *own = Some(own.map_or(stroke.rectangle, |own| own.union(stroke.rectangle)));
@@ -637,6 +693,32 @@ pub(super) fn part_colour(card: &Card, part: Option<usize>, local: Seconds, temp
         .map_or(1.0, |beats| progress(local, beats.whitens, tempo.long, tempo.easing) as f32);
     part.and_then(|index| card.said.get(index))
         .map_or(Rgb::WHITE, |said| said.colour.blended(Rgb::WHITE, white))
+}
+
+/// The time of its own that `card` shows at `local`, from the start of the
+/// shot, and how much of what it shows inside its frame but its title
+/// shows, from 0 to 1. A card that replays shows, from when it starts
+/// replaying, its own time from its example's appearance to its first move
+/// over and over, each time fading in from black over the tempo's short
+/// time at the start and out to black at the end; and, the short time
+/// before, it fades out what it shows. It depends on `local` alone.
+pub(super) fn replayed(card: &Card, local: Seconds, tempo: Tempo) -> (Seconds, f32) {
+    let Some(replay) = card.replay else {
+        return (local, 1.0);
+    };
+    let length = replay.to.get() - replay.from.get();
+    let fade = |at: f64, from: f64| {
+        let (at, from) = (Seconds::new(at.max(0.0)), Seconds::new(from.max(0.0)));
+        at.zip(from).map_or(0.0, |(at, from)| progress(at, from, tempo.short, tempo.easing))
+    };
+    if local < replay.at {
+        let out = fade(local.get(), replay.at.get() - tempo.short.get());
+        return (local, (1.0 - out) as f32);
+    }
+    let into = (local.get() - replay.at.get()).rem_euclid(length);
+    let shown = Seconds::new(replay.from.get() + into).expect("a time inside the card's own");
+    let inside = fade(into, 0.0) * (1.0 - fade(into, length - tempo.short.get()));
+    (shown, inside as f32)
 }
 
 /// The box of a term that rises from `words` to `risen`, `amount` of the
@@ -663,31 +745,41 @@ fn rising_box(words: PictureBox, risen: PictureBox, amount: f64) -> PictureBox {
 
 /// The first state's lines, `inks`, one for each position, `parts` saying
 /// which position is in which part, cut into the pieces the parts are drawn
-/// with and the base that joins them.
+/// with, the roots they are lengthened by, and the base that joins them.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Assembly {
     /// The lines of each part as it is drawn on its own: its positions'
-    /// lines, each line down cut where its own lines, `own`, end or where
-    /// it meets a line of the base across.
+    /// lines, the line down of its root cut at the foot of its own lines,
+    /// `own`.
     pub(super) pieces: Vec<Vec<Ink>>,
-    /// The rest, in white: the lines of every position in no part, the
-    /// applications that join the parts above all, and what the lines down
-    /// of the parts are lengthened by down to them.
+    /// The root of each part from the foot of its own lines down to the
+    /// line of the base across that it meets: the application's link it
+    /// is the function or the argument of. The part's own, in its colour.
+    pub(super) roots: Vec<Option<Ink>>,
+    /// The rest, in white: the links of the applications that join the
+    /// parts, each with the line down from its left end to the next link
+    /// or to the root of the term, and the lines of every position in no
+    /// part. A link stops short of a piece whose own line reaches its row.
     pub(super) base: Vec<Ink>,
 }
 
-/// Cuts `inks` into the pieces and the base, as [`Assembly`] says.
+/// Cuts `inks` into the pieces, their roots and the base, as [`Assembly`]
+/// says.
 pub(super) fn assembled(
     inks: &[Ink],
     parts: &[Option<usize>],
     own: &[Option<PictureBox>],
 ) -> Assembly {
-    let mut assembly = Assembly { pieces: vec![Vec::new(); own.len()], base: Vec::new() };
+    let mut assembly = Assembly {
+        pieces: vec![Vec::new(); own.len()],
+        roots: vec![None; own.len()],
+        base: Vec::new(),
+    };
     let white = |segment: Segment, ink: &Ink| Ink::resting(segment, Rgb::WHITE, ink.opacity, false);
     let mut cut = Vec::new();
     for (ink, part) in inks.iter().zip(parts) {
-        match part.filter(|&part| own.get(part).copied().flatten().is_some()) {
-            Some(part) => cut.push((ink, part)),
+        match part.and_then(|part| Some((part, own.get(part).copied().flatten()?))) {
+            Some((part, own)) => cut.push((ink, part, own)),
             None => assembly.base.push(white(ink.segment(), ink)),
         }
     }
@@ -698,39 +790,74 @@ pub(super) fn assembled(
         .filter(|segment| !segment.is_down())
         .map(Segment::rectangle)
         .collect();
-    for (ink, part) in cut {
+    for (ink, part, own) in cut {
         let segment = ink.segment();
         let drawn = |segment| Ink::resting(segment, ink.colour, ink.opacity, ink.emphasised);
         let Segment::Down { column, top, bottom } = segment else {
             assembly.pieces[part].push(drawn(segment));
             continue;
         };
-        // Where the piece ends: at the foot of its own lines, or at the
-        // first line of the base across that it would cover.
-        let foot = own[part].map_or(bottom, |own| own.bottom);
+        // The part's own line, to the foot of its own lines; then, for its
+        // root, on to the first line of the base across it meets, and the
+        // base's from there.
+        let foot = own.bottom.clamp(top, bottom);
+        if foot > top {
+            assembly.pieces[part].push(drawn(Segment::Down { column, top, bottom: foot }));
+        }
+        if bottom <= foot {
+            continue;
+        }
+        // A part as deep as the link has no root to stretch: its own line
+        // reaches the link's row.
         let met = across
             .iter()
             .filter(|line| line.left < column + 0.5 && column - 0.5 < line.right)
-            .filter(|line| line.bottom > top && line.top < bottom)
-            .map(|line| line.top)
-            .fold(foot, f64::min);
-        let end = met.clamp(top, bottom);
-        if end > top {
-            assembly.pieces[part].push(drawn(Segment::Down { column, top, bottom: end }));
+            .filter(|line| line.bottom >= foot && line.top < bottom)
+            .map(|line| line.top.max(foot))
+            .fold(bottom, f64::min);
+        if met > foot {
+            assembly.roots[part] = Some(drawn(Segment::Down { column, top: foot, bottom: met }));
         }
-        if bottom > end {
-            assembly.base.push(white(Segment::Down { column, top: end, bottom }, ink));
+        if bottom > met {
+            assembly.base.push(white(Segment::Down { column, top: met, bottom }, ink));
         }
+    }
+    // A link stops short of the pixel a piece's own line covers at its end.
+    let ends: Vec<PictureBox> = assembly
+        .pieces
+        .iter()
+        .flatten()
+        .map(Ink::segment)
+        .filter(|segment| segment.is_down())
+        .map(Segment::rectangle)
+        .collect();
+    for ink in &mut assembly.base {
+        let Segment::Across { row, mut left, mut right } = ink.segment() else {
+            continue;
+        };
+        let covered = |column: f64| {
+            ends.iter().any(|line| {
+                line.left < column && column < line.right && line.top < row && row < line.bottom
+            })
+        };
+        if covered(left + 0.5) {
+            left += 1.0;
+        }
+        if covered(right - 0.5) {
+            right -= 1.0;
+        }
+        *ink = Ink::resting(Segment::Across { row, left, right }, ink.colour, ink.opacity, false);
     }
     assembly
 }
 
 /// Draws the first state's lines, `inks`, one for each position, part by
 /// part as the example's beats place them at `local`: the piece of each
-/// part, as it rises, from its words, `words`, to its box over them,
-/// `risen`, growing and fading in; and as the words gather, moving and
-/// growing or shrinking to its place in the term that `mapping` draws, onto
-/// the base, which fades in where it stays, under the pieces.
+/// part, drawn as it is on its own, as it rises from its words, `words`, to
+/// its box over them, `risen`, growing and fading in; and as the words
+/// gather, moving and growing or shrinking to its place in the term that
+/// `mapping` draws, its root stretching down to the link it meets, onto the
+/// base, which fades in where it stays, under the pieces.
 pub(super) fn draw_parts(
     (beats, tempo): (Beats, Tempo),
     (inks, parts, own): (&[Ink], &[Option<usize>], &[Option<PictureBox>]),
@@ -739,7 +866,7 @@ pub(super) fn draw_parts(
     accumulator: &mut Accumulator,
 ) {
     let gathered = progress(local, beats.gathers, tempo.long, tempo.easing);
-    let Assembly { pieces, mut base } = assembled(inks, parts, own);
+    let Assembly { pieces, roots, mut base } = assembled(inks, parts, own);
     for ink in &mut base {
         ink.opacity *= gathered as f32;
     }
@@ -748,11 +875,21 @@ pub(super) fn draw_parts(
     if rising <= 0.0 {
         return;
     }
-    for (index, (whole, mut part)) in own.iter().zip(pieces).enumerate() {
+    for (index, ((whole, mut part), root)) in own.iter().zip(pieces).zip(roots).enumerate() {
         let (Some(whole), Some(Some(to))) = (*whole, risen.get(index).copied()) else {
             continue;
         };
         let from = words.get(index).map_or(to, |&words| rising_box(words, to, rising));
+        // The root stretches from the foot of the piece's own lines as the
+        // pieces gather, and reaches its link as they land.
+        if let Some(root) = root
+            && let Segment::Down { column, top, bottom } = root.segment()
+            && gathered > 0.0
+        {
+            let bottom = mix(top, bottom, gathered);
+            let stretched = Segment::Down { column, top, bottom };
+            part.push(Ink::resting(stretched, root.colour, root.opacity, root.emphasised));
+        }
         for ink in &mut part {
             ink.opacity *= rising as f32;
         }
@@ -785,7 +922,7 @@ mod tests {
 
     use super::*;
     use crate::motion::TreeLimit;
-    use crate::storyboard::Outcome;
+    use crate::storyboard::{Outcome, Replay};
 
     fn said(text: &str, stands_for: StandsFor) -> Said {
         Said { text: text.into(), stands_for, colour: Rgb::grey(0.5) }
@@ -862,10 +999,11 @@ mod tests {
                 lands: Seconds::ZERO,
             }),
             note: Some(("in unary, it would not fit".into(), Seconds::ZERO)),
+            replay: None,
         };
         for size in [(1824.0, 474.0), (400.0, 200.0)] {
             let layout = Layout::new(&card, size, Some(Counts { steps: 601, bits: 2_000 }));
-            let (left, top) = layout.caption_at(size.1);
+            let (left, top) = layout.caption_at(size.1, 1.0);
             let caption = "1.5 + 2.25 = 3.75".chars().count() as f64 * GLYPH * layout.caption;
             assert!((layout.lines.caption().0 * GLYPH * layout.caption - caption).abs() < 1e-9);
             assert!(left >= 0.0 && left + caption <= size.0);
@@ -972,6 +1110,7 @@ mod tests {
                 lands: Seconds::ZERO,
             }),
             note: None,
+            replay: None,
         };
         let size = (1824.0, 474.0);
         let layout = Layout::new(&card, size, None);
@@ -997,7 +1136,7 @@ mod tests {
         // Half way through its time: half way there on the straight line,
         // half seen, and half way to the caption's scale by ratio, on the
         // tempo's easing, which is half way at half time.
-        let end = layout.in_caption(layout.lines.example.width + 3.0, result.height, size.1);
+        let end = layout.in_caption(layout.lines.example.width + 3.0, result.height, size.1, 1.0);
         let to = middle(end, layout.caption);
         let (place, scale, seen) = shown(0.5);
         let half = middle(place, scale);
@@ -1063,27 +1202,32 @@ mod tests {
                     // Clear of the caption, the result written in it, and
                     // of the note.
                     let (across, down) = layout.lines.caption();
-                    let caption = layout.caption_at(size.1);
-                    let caption_right = caption.0 + across * GLYPH * layout.caption;
-                    let caption_bottom = caption.1 + down * GLYPH * layout.caption;
                     let apart =
                         |(near, far): (f64, f64), (from, to): (f64, f64)| far <= from || to <= near;
-                    assert!(
-                        apart((caption.0, caption_right), (left, right))
-                            || apart((caption.1, caption_bottom), (top, bottom)),
-                        "{named}: the caption to {caption_right}, the counts from {left}"
-                    );
+                    // The example alone, before the result lands, and the
+                    // whole caption after.
+                    for (landed, across) in [(0.0, layout.lines.example.width), (1.0, across)] {
+                        let caption = layout.caption_at(size.1, landed);
+                        let caption_right = caption.0 + across * GLYPH * layout.caption;
+                        let caption_bottom = caption.1 + down * GLYPH * layout.caption;
+                        assert!(
+                            apart((caption.0, caption_right), (left, right))
+                                || apart((caption.1, caption_bottom), (top, bottom)),
+                            "{named}: the caption to {caption_right}, the counts from {left}"
+                        );
+                        assert!(caption.0 >= 0.0 && caption_right <= size.0, "{named}");
+                    }
                     if let Some(note) = &layout.lines.note {
                         let note_left = layout.clear_of_count(note.width, layout.note);
                         let note_right = note_left + note.width * GLYPH * layout.note;
-                        let note_top = size.1 - layout.note_band;
+                        let note_top = layout.note_top(note, size.1);
+                        let note_bottom = note_top + note.height * GLYPH * layout.note;
                         assert!(
                             apart((note_left, note_right), (left, right))
-                                || apart((note_top, size.1), (top, bottom)),
+                                || apart((note_top, note_bottom), (top, bottom)),
                             "{named}: the note to {note_right}, the counts from {left}"
                         );
                     }
-                    assert!(caption.0 >= 0.0 && caption_right <= size.0, "{named}");
                 }
             }
         }
@@ -1122,8 +1266,24 @@ mod tests {
         assert_eq!(cards, 9);
     }
 
+    /// The pixels `inks` cover, each a unit square by its top left.
+    fn pixels(inks: &[Ink]) -> std::collections::BTreeSet<(i64, i64)> {
+        let mut covered = std::collections::BTreeSet::new();
+        for ink in inks {
+            let line = ink.segment().rectangle();
+            let (left, right) = (line.left.round() as i64, line.right.round() as i64);
+            let (top, bottom) = (line.top.round() as i64, line.bottom.round() as i64);
+            for column in left..right {
+                for row in top..bottom {
+                    covered.insert((column, row));
+                }
+            }
+        }
+        covered
+    }
+
     #[test]
-    fn the_pieces_rest_on_the_white_base_and_cover_none_of_it_on_every_card() {
+    fn the_pieces_are_drawn_as_on_their_own_and_join_on_white_links_on_every_card() {
         use lambda_library::StandardLibrary;
 
         use crate::motion::node_segments;
@@ -1140,53 +1300,250 @@ mod tests {
                 continue;
             };
             let applied = exhibit(name).unwrap().linked(&components, &mut library);
-            let tree = Tree::new(&mut layouter, library.store(), applied.term, TreeLimit::DEFAULT)
-                .unwrap();
+            let store = library.store();
+            let tree = Tree::new(&mut layouter, store, applied.term, TreeLimit::DEFAULT).unwrap();
             let parts = said_parts(&tree, Some(applied.arguments), &card.said);
             let own = said_boxes(&tree, &parts, card.said.len());
             let inks: Vec<Ink> = node_segments(&tree)
                 .into_iter()
                 .map(|segment| Ink::resting(segment, Rgb::grey(0.5), 1.0, false))
                 .collect();
-            let Assembly { pieces, base } = assembled(&inks, &parts, &own);
-            // Every part said has its piece, inside its own box.
+            let Assembly { pieces, roots, base } = assembled(&inks, &parts, &own);
+            let links: Vec<PictureBox> = base
+                .iter()
+                .map(Ink::segment)
+                .filter(|segment| !segment.is_down())
+                .map(Segment::rectangle)
+                .collect();
             for (index, piece) in pieces.iter().enumerate() {
-                assert!(!piece.is_empty(), "{name}: part {index}");
+                // Every part said is drawn as it is on its own: the lines of
+                // the part's term laid out alone, moved to its place.
+                let first = parts.iter().position(|&part| part == Some(index)).unwrap();
+                let term = tree.places()[first].term;
+                let alone = Tree::new(&mut layouter, store, term, TreeLimit::DEFAULT).unwrap();
                 let own = own[index].unwrap();
-                for ink in piece {
-                    let rectangle = ink.segment().rectangle();
+                let lines = |inks: &[Segment], shift: (f64, f64)| {
+                    let mut lines: Vec<[i64; 4]> = inks
+                        .iter()
+                        .map(|segment| {
+                            let line = segment.rectangle();
+                            [line.left, line.top, line.right, line.bottom]
+                                .map(|edge| edge.round() as i64)
+                        })
+                        .map(|[left, top, right, bottom]| {
+                            let (across, down) = (shift.0 as i64, shift.1 as i64);
+                            [left + across, top + down, right + across, bottom + down]
+                        })
+                        .collect();
+                    lines.sort_unstable();
+                    lines
+                };
+                let standalone = node_segments(&alone);
+                let whole = standalone
+                    .iter()
+                    .map(|segment| segment.rectangle())
+                    .reduce(PictureBox::union)
+                    .unwrap();
+                let drawn: Vec<Segment> = piece.iter().map(Ink::segment).collect();
+                assert_eq!(
+                    lines(&drawn, (0.0, 0.0)),
+                    lines(&standalone, (own.left - whole.left, own.top - whole.top)),
+                    "{name}: part {index}"
+                );
+                // Its root, if the term lengthens it, from the foot of its
+                // own lines down to a link, in its colour.
+                if let Some(root) = roots[index] {
+                    let Segment::Down { column, top, bottom } = root.segment() else {
+                        panic!("{name}: part {index}'s root runs down");
+                    };
+                    assert!((top - own.bottom).abs() < 1e-9, "{name}: part {index}");
                     assert!(
-                        rectangle.top >= own.top && rectangle.bottom <= own.bottom,
-                        "{name}: part {index}"
+                        links.iter().any(|link| (link.top - bottom).abs() < 1e-9
+                            && link.left < column
+                            && column < link.right + 1.0),
+                        "{name}: part {index}'s root ends on a link"
+                    );
+                    assert_eq!(root.colour, Rgb::grey(0.5), "{name}");
+                }
+            }
+            // The base is white, and only links with the lines down from
+            // their left ends: every line down starts on a link.
+            assert!(base.iter().all(|ink| ink.colour == Rgb::WHITE), "{name}");
+            for ink in &base {
+                if let Segment::Down { column, top, .. } = ink.segment() {
+                    assert!(
+                        links.iter().any(|link| link.top <= top
+                            && top <= link.bottom
+                            && link.left - 1.0 < column
+                            && column < link.right + 1.0),
+                        "{name}: a white line down from {top} in column {column} reaches up"
                     );
                 }
             }
-            // No pixel of a piece covers one of the base, and the base is
-            // white.
-            let area = |a: PictureBox, b: PictureBox| {
-                (a.right.min(b.right) - a.left.max(b.left)).max(0.0)
-                    * (a.bottom.min(b.bottom) - a.top.max(b.top)).max(0.0)
-            };
-            for (index, piece) in pieces.iter().enumerate() {
-                for ink in piece {
-                    let drawn = ink.segment().rectangle();
-                    for line in &base {
-                        let covered = area(drawn, line.segment().rectangle());
-                        assert!(covered == 0.0, "{name}: part {index} covers the base");
-                    }
-                }
-            }
-            assert!(base.iter().all(|ink| ink.colour == Rgb::WHITE), "{name}");
-            // Together they are the term's lines, no more and no less.
-            let length = |inks: &[Ink]| inks.iter().map(|ink| ink.segment().length()).sum::<f64>();
-            let cut = length(&base) + pieces.iter().map(|piece| length(piece)).sum::<f64>();
-            assert!((cut - length(&inks)).abs() < 1e-6, "{name}");
+            // No pixel of a piece or its root is one of the base, and all
+            // together they are the term's pixels, no more and no less.
+            let own_pixels = pixels(
+                &pieces
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .chain(roots.iter().flatten().copied())
+                    .collect::<Vec<_>>(),
+            );
+            let base_pixels = pixels(&base);
+            assert!(own_pixels.is_disjoint(&base_pixels), "{name}: a piece covers the base");
+            let all: std::collections::BTreeSet<_> =
+                own_pixels.union(&base_pixels).copied().collect();
+            assert!(all == pixels(&inks), "{name}: the assembled term is the term");
             // The base joins them: the applications to the arguments said,
             // at least.
             let said = card.said.iter().filter(|said| said.stands_for != StandsFor::Function);
-            assert!(base.iter().filter(|ink| !ink.segment().is_down()).count() >= said.count());
+            assert!(links.len() >= said.count(), "{name}");
             cards += 1;
         }
         assert_eq!(cards, 9);
+    }
+
+    #[test]
+    fn the_caption_and_the_note_stand_as_far_from_the_bottom_edge_as_the_title_from_the_top() {
+        let storyboard = stories();
+        let mut cards = 0;
+        for card in storyboard.layers.iter().filter_map(|layer| layer.card.as_ref()) {
+            if card.example.is_none() {
+                continue;
+            }
+            cards += 1;
+            for size in [(1848.0, 474.0), (350.0, 225.0)] {
+                let most = Counts { steps: 4_926, bits: 3_700_000 };
+                let layout = Layout::new(card, size, Some(most));
+                let margin = layout.title_top();
+                let named = format!("{:?} at {size:?}", card.title);
+                assert!(margin > 0.0, "{named}");
+                let (across, down) = layout.lines.caption();
+                for landed in [0.0, 0.5, 1.0] {
+                    let (_, top) = layout.caption_at(size.1, landed);
+                    let bottom = top + down * GLYPH * layout.caption;
+                    assert!(bottom + margin <= size.1 + 1e-9, "{named}: the caption at {bottom}");
+                }
+                assert!(across > 0.0);
+                if let Some(note) = &layout.lines.note {
+                    let bottom = layout.note_top(note, size.1) + note.height * GLYPH * layout.note;
+                    assert!(bottom + margin <= size.1 + 1e-9, "{named}: the note at {bottom}");
+                }
+                for words in word_boxes((card, Some(most)), size) {
+                    assert!(words.bottom + margin <= size.1 + 1e-9, "{named}: words apart");
+                }
+            }
+        }
+        assert_eq!(cards, 9);
+    }
+
+    #[test]
+    fn the_example_slides_as_the_result_lands_and_nothing_moves_after() {
+        let card = Card {
+            title: Some(("binary addition".into(), Seconds::ZERO)),
+            example: Some(beats()),
+            said: vec![
+                said("2048", StandsFor::Argument(1)),
+                said("+", StandsFor::Function),
+                said("2056", StandsFor::Argument(2)),
+            ],
+            result: Some(Outcome {
+                text: "4104".into(),
+                colour: Rgb::WHITE,
+                turns: Seconds::ZERO,
+                unfolds: None,
+                lands: Seconds::new(10.0).unwrap(),
+            }),
+            ..Card::default()
+        };
+        let size = (1824.0, 474.0);
+        let layout = Layout::new(&card, size, None);
+        let tempo = Tempo::DEFAULT;
+        let over = PictureBox { left: 600.0, top: 150.0, right: 1200.0, bottom: 300.0 };
+        let lines = &layout.lines;
+        let (example, result) = (lines.example.width, lines.result.as_ref().unwrap());
+        // Where the example starts, the `=` and the result at `local`.
+        let placed = |local: f64| {
+            let local = Seconds::new(local).unwrap();
+            let landed = progress(local, Seconds::new(10.0).unwrap(), tempo.long, tempo.easing);
+            let start = layout.in_caption(0.0, 1.0, size.1, landed);
+            let equals = layout.in_caption(example + 1.0, 1.0, size.1, landed);
+            let (result, scale, _) = layout
+                .result_shown(over, size.1, (Seconds::new(10.0).unwrap(), tempo), local)
+                .unwrap();
+            (start, equals, result, scale)
+        };
+        // Before it lands, the example alone in the middle; after, the
+        // whole caption.
+        let unit = GLYPH * layout.caption;
+        let (start, ..) = placed(9.0);
+        assert!((start.0 - (size.0 - example * unit) / 2.0).abs() < 1e-9);
+        let end = 10.0 + tempo.long.get();
+        let (start, equals, place, scale) = placed(end);
+        let whole = example + 3.0 + result.width;
+        assert!((start.0 - (size.0 - whole * unit) / 2.0).abs() < 1e-9);
+        assert!((equals.0 - (start.0 + (example + 1.0) * unit)).abs() < 1e-9);
+        assert!((place.0 - (start.0 + (example + 3.0) * unit)).abs() < 1e-9);
+        assert!((scale - layout.caption).abs() < 1e-9);
+        // On the way, each frame a little further, the example by no more
+        // than the steepest part of the easing allows; and nothing moves
+        // after.
+        let frame = 1.0 / 60.0;
+        let slide = (size.0 - example * unit) / 2.0 - (size.0 - whole * unit) / 2.0;
+        let steepest = 1.5 * slide * frame / tempo.long.get() + 1e-9;
+        let mut last = placed(9.5);
+        for index in 1..=240 {
+            let now = placed(9.5 + f64::from(index) * frame);
+            assert!((now.0.0 - last.0.0).abs() <= steepest, "frame {index}");
+            assert!((now.1.0 - last.1.0).abs() <= steepest, "frame {index}");
+            assert!(now.0.0 <= last.0.0, "frame {index}: the example slides one way");
+            last = now;
+        }
+        let settled = placed(end + 0.1);
+        assert_eq!(placed(end + 0.5), settled);
+        assert_eq!(placed(end + 3.0), settled);
+    }
+
+    #[test]
+    fn a_replay_repeats_the_card_s_own_time_and_fades_through_black() {
+        let at = |seconds| Seconds::new(seconds).unwrap();
+        let mut card = Card { example: Some(beats()), ..Card::default() };
+        let tempo = Tempo::DEFAULT;
+        // Without a replay, the shot's own time, all of it shown.
+        assert_eq!(replayed(&card, at(30.0), tempo), (at(30.0), 1.0));
+        card.replay = Some(Replay { at: at(18.7), from: at(0.5), to: at(17.0) });
+        let length = 16.5;
+        // Before it replays, the card's time as it is, and what it shows
+        // fades out just before.
+        assert_eq!(replayed(&card, at(10.0), tempo), (at(10.0), 1.0));
+        let (time, inside) = replayed(&card, at(18.7 - tempo.short.get() / 2.0), tempo);
+        assert!((time.get() - (18.7 - tempo.short.get() / 2.0)).abs() < 1e-12);
+        assert!((inside - 0.5).abs() < 1e-6);
+        // Then from the example's appearance, faded out, fading in, shown
+        // whole, and faded out again at the end of each time.
+        assert_eq!(replayed(&card, at(18.7), tempo), (at(0.5), 0.0));
+        let (time, inside) = replayed(&card, at(18.7 + 8.0), tempo);
+        assert!((time.get() - 8.5).abs() < 1e-9 && inside == 1.0);
+        let (time, inside) = replayed(&card, at(18.7 + length - 1e-9), tempo);
+        assert!((time.get() - 17.0).abs() < 1e-6 && inside < 1e-6);
+        // The same every time round.
+        for offset in [0.0, 0.1, 0.37, 4.0, 16.4] {
+            let once = replayed(&card, at(18.7 + offset), tempo);
+            for times in [1.0, 2.0, 5.0] {
+                let again = replayed(&card, at(18.7 + offset + times * length), tempo);
+                assert!((again.0.get() - once.0.get()).abs() < 1e-9, "{offset} + {times}");
+                assert!((again.1 - once.1).abs() < 1e-6, "{offset} + {times}");
+            }
+        }
+        // Continuous from what it showed through black to each new time.
+        let step = 1.0 / 600.0;
+        let steepest = (1.5 * step / tempo.short.get()) as f32 + 1e-4;
+        let mut last = replayed(&card, at(17.0), tempo).1;
+        for index in 1..=(40.0 / step) as u32 {
+            let now = replayed(&card, at(17.0 + f64::from(index) * step), tempo).1;
+            assert!((now - last).abs() <= steepest, "at {}", 17.0 + f64::from(index) * step);
+            last = now;
+        }
     }
 }

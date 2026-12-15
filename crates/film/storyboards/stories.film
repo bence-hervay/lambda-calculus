@@ -2,28 +2,31 @@
 -- card of its own: a title; an example in words, which moves down and
 -- apart, and from each part of which the part's term rises, the function
 -- in red and each value in blue, each a closed term as it is drawn on its
--- own; the words gathered into the caption as the terms move together onto
--- the white applications that join them, which fade in where they stay;
--- all of it turned white; the reduction, its count of beta-reductions in
--- the card's corner and the BLC bits of the term it has reached above it; the result turned green, and its words moving and
--- shrinking from over it to the end of the caption as they fade in, a
--- display's after it has unfolded into its screen. A card's term is drawn
--- on every frame as large as fits its room, at one scale across and down,
--- its middle on the room's. Every reduction is one
--- smoothstep from its white start to its white end, slow at either end
--- and quickest in the middle, a few seconds longer for thousands of steps
--- than for a few; every step in it holds a sixth of its time around one
--- smootherstep morph. Every other motion is a smoothstep. Each card then
--- sits small in the grid below and runs again, at one rate, while the
--- next is introduced. The cards then fly onto the regions of the term of
--- the whole run where their kind of work is done, the term filling the
--- screen, and its colours turn white. The run goes to its first token on
--- one smoothstep, every application bound one after another and reduced
--- by the machine; the camera glides into the page's display in the term
--- as the token is written into it, the page's screen unfolds from that
--- display, and the rest of the text goes quickly onto the page. Above
--- the count of beta-reductions in the corner, the BLC bits of the run's
--- term as it is shown.
+-- own and over the words; the words gathered into the caption as the terms
+-- move together, each term's root stretching down to the link of the
+-- application that joins it, the links white and fading in where they
+-- stay; all of it turned white; the reduction, its count of beta-reductions
+-- in the card's corner and the BLC bits of the term it has reached above
+-- it; the result turned green, and its words moving and shrinking from over
+-- it to the end of the caption as they fade in, the example sliding over
+-- so that the whole caption ends in the middle, a display's after it has
+-- unfolded into its screen. A card's term is drawn on every frame as large
+-- as fits its room, at one scale across and down, its middle on the
+-- room's, and over every text but the result in flight. Every reduction
+-- is one smoothstep from its white start to its white end, slow at either
+-- end and quickest in the middle, a few seconds longer for thousands of
+-- steps than for a few; every step in it holds a sixth of its time around
+-- one smootherstep morph. Every other motion is a smoothstep. Each card
+-- then sits small in the grid below and replays all of it over and over,
+-- fading out and in again, while the next is introduced. The cards then
+-- fly onto the regions of the term of the whole run where their kind of
+-- work is done, the term filling the screen, and its colours turn white.
+-- The run goes to its first token on one smoothstep, every application
+-- bound one after another and reduced by the machine; the camera glides
+-- into the page's display in the term as the token is written into it,
+-- the page's screen unfolds from that display, and the rest of the text
+-- goes quickly onto the page. Above the count of beta-reductions in the
+-- corner, the BLC bits of the run's term as it is shown.
 film 1920x1080 60fps
     background #000000
     plain      #8a8aa0
@@ -80,8 +83,6 @@ layer cards/not
     beat    8.00s at 0
     beat    12.90s at all smooth
     beat    18.60s at all
-    beat    18.70s at 0 linear
-    beat    235.50s at all linear
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -95,6 +96,7 @@ layer cards/not
     say     "true" argument 1 hue value
     result  "false" hue result at 13.20s land 14.60s
     move    at 17.30s to cell 1,3 of 5x4
+    replay  at 18.70s
     appear  at 0.30s fade 0.5s
     fly     at 237.60s over 1.6s to cards/whole loop smooth
 
@@ -104,8 +106,6 @@ layer cards/church-add
     beat    25.90s at 0
     beat    32.10s at all smooth
     beat    37.80s at all
-    beat    37.90s at 0 linear
-    beat    235.50s at all linear
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -120,6 +120,7 @@ layer cards/church-add
     say     "5" argument 2 hue value
     result  "8" hue result at 32.40s land 33.80s
     move    at 36.50s to cell 2,3 of 5x4
+    replay  at 37.90s
     appear  at 18.20s fade 0.5s
     fly     at 237.72s over 1.6s to cards/whole tables smooth
 
@@ -129,8 +130,6 @@ layer cards/binary-add
     beat    45.10s at 0
     beat    57.80s at all smooth
     beat    64.40s at all
-    beat    64.50s at 0 linear
-    beat    235.50s at all linear
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -144,8 +143,9 @@ layer cards/binary-add
     say     "+_{binary}" function hue operation
     say     "2056" argument 2 hue value
     result  "4104" hue result at 58.10s land 59.50s
-    note    "in unary, 4104 is 8 211 nodes; in binary, 69" at 61.90s
+    note    "in unary, 4104 is 8211 nodes; in binary, 69" at 61.90s
     move    at 63.10s to cell 3,3 of 5x4
+    replay  at 64.50s
     appear  at 37.40s fade 0.5s
     fly     at 237.84s over 1.6s to cards/whole tokens smooth
 
@@ -155,8 +155,6 @@ layer cards/float-add
     beat    71.70s at 0
     beat    87.20s at all smooth
     beat    92.90s at all
-    beat    93.00s at 0 linear
-    beat    235.50s at all linear
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -171,6 +169,7 @@ layer cards/float-add
     say     "2.25" argument 3 hue value
     result  "3.75" hue result at 87.50s land 88.90s
     move    at 91.60s to cell 4,3 of 5x4
+    replay  at 93.00s
     appear  at 64.00s fade 0.5s
     fly     at 237.96s over 1.6s to cards/whole embedding smooth
 
@@ -180,8 +179,6 @@ layer cards/matrix
     beat    100.20s at 0
     beat    115.70s at all smooth
     beat    121.40s at all
-    beat    121.50s at 0 linear
-    beat    235.50s at all linear
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -196,6 +193,7 @@ layer cards/matrix
     say     "[1; 1]" argument 2 hue value
     result  "[3; 7]" hue result at 116.00s land 117.40s
     move    at 120.10s to cell 5,3 of 5x4
+    replay  at 121.50s
     appear  at 92.50s fade 0.5s
     fly     at 238.08s over 1.6s to cards/whole mlp smooth
 
@@ -205,8 +203,6 @@ layer cards/softmax
     beat    128.70s at 0
     beat    148.40s at all smooth
     beat    154.10s at all
-    beat    154.20s at 0 linear
-    beat    235.50s at all linear
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -220,6 +216,7 @@ layer cards/softmax
     say     "[0, ln 3]" argument 1 hue value
     result  "[0.25, 0.75]" hue result at 148.70s land 150.10s
     move    at 152.80s to cell 1,4 of 5x4
+    replay  at 154.20s
     appear  at 121.00s fade 0.5s
     fly     at 238.20s over 1.6s to cards/whole attention smooth
 
@@ -229,8 +226,6 @@ layer cards/cache
     beat    161.40s at 0
     beat    174.80s at all smooth
     beat    180.50s at all
-    beat    180.60s at 0 linear
-    beat    235.50s at all linear
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -246,6 +241,7 @@ layer cards/cache
     say     "[7,8]" argument 3 hue value
     result  "{[1,2]→[3,4], [5,6]→[7,8]}" hue result at 175.10s land 176.50s
     move    at 179.20s to cell 2,4 of 5x4
+    replay  at 180.60s
     appear  at 153.70s fade 0.5s
     fly     at 238.32s over 1.6s to cards/whole step smooth
 
@@ -267,6 +263,7 @@ layer cards/argmax
     say     "[1, 0, 3, 2]" argument 1 hue value
     result  "2" hue result at 201.10s land 202.50s
     move    at 205.20s to cell 3,4 of 5x4
+    replay  at 206.60s
     appear  at 180.10s fade 0.5s
     fly     at 238.44s over 1.6s to cards/whole sampling smooth
 

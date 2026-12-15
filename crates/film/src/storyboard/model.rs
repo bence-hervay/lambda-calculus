@@ -322,6 +322,23 @@ pub struct Card {
     pub result: Option<Outcome>,
     /// A line written small under the caption, and when it fades in.
     pub note: Option<(String, Seconds)>,
+    /// How it replays what it shows, once it has shown it.
+    pub replay: Option<Replay>,
+}
+
+/// A card that replays what it has shown, over and over: everything inside
+/// its frame but its title, from its example's appearance to its first
+/// move, at its own pace, each time fading in from black at the start and
+/// out to black at the end.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Replay {
+    /// When it starts replaying, from the start of the shot; what it shows
+    /// fades out to black just before.
+    pub at: Seconds,
+    /// The time it replays from, its example's appearance.
+    pub from: Seconds,
+    /// The time it replays to, its first move.
+    pub to: Seconds,
 }
 
 /// When each beat of a card's example starts, from the start of the shot:

@@ -7,8 +7,8 @@ use lambda_library::components::display::pixel::Binary;
 use lambda_term::{TermId, TermStore};
 
 use super::card::{
-    Counts, Layout, Writing, draw_parts, part_colour, risen_boxes, said_boxes, said_parts,
-    word_boxes, write_texts,
+    Counts, Layout, Lettering, Writing, draw_parts, part_colour, replayed, risen_boxes, said_boxes,
+    said_parts, word_boxes, write_texts,
 };
 use super::counter::BitLengths;
 use super::framed::{Colouring, draw_framed};
@@ -151,6 +151,9 @@ pub(super) struct LayerState {
     view: Option<View>,
     /// The most BLC bits of any state of a card's term, once known.
     most_bits: Option<u64>,
+    /// Where a card's texts are gathered before they are laid on the frame,
+    /// apart from its term.
+    lettering: Accumulator,
     /// The camera key in force, and the view when it took over.
     key: Option<(usize, View)>,
     last: Seconds,
@@ -242,6 +245,7 @@ impl LayerState {
             schedule: None,
             view: None,
             most_bits: None,
+            lettering: Accumulator::new(0, 0),
             key: None,
             last: Seconds::ZERO,
         }
@@ -388,6 +392,13 @@ impl LayerState {
     ) -> Result<(), FilmError> {
         let Context { storyboard, layouter, accumulator, canvas, text, landing } = context;
         let film = storyboard.film;
+        // A card that replays shows its own time over and over: everything
+        // inside its frame but its title is at the time it shows, and
+        // fades as it says; where it is, and how much of it shows, is at
+        // the time of the shot.
+        let real = local;
+        let (local, inside) =
+            layer.card.as_ref().map_or((local, 1.0), |card| replayed(card, local, film.tempo));
         let shot = &storyboard.shots[layer.shot.0];
         if slot.base_shot != Some(layer.shot) {
             slot.base = slot.shown;
@@ -435,7 +446,7 @@ impl LayerState {
         // A run's term is read back whole at every state it reaches, which
         // takes a second or so: a frame not drawn only counts.
         // A layer counts what it shows once it has appeared.
-        let appeared = local >= layer.appearance.enter;
+        let appeared = real >= layer.appearance.enter;
         if !draw && matches!(slot.reduction, Reduction::Run(_)) {
             if appeared {
                 slot.shown = slot.shown.max(slot.base + moment.counted());
@@ -452,12 +463,12 @@ impl LayerState {
         if landing.is_some() {
             self.landing = landing;
         }
-        let flown = layer.fly.map(|flight| progress(local, flight.at, flight.over, flight.easing));
+        let flown = layer.fly.map(|flight| progress(real, flight.at, flight.over, flight.easing));
         let rectangle = match (flown, self.landing) {
             (Some(amount), Some(to)) if amount > 0.0 => {
-                flown_to(Self::rectangle(layer, storyboard, local), to, amount)
+                flown_to(Self::rectangle(layer, storyboard, real), to, amount)
             }
-            _ => Self::rectangle(layer, storyboard, local),
+            _ => Self::rectangle(layer, storyboard, real),
         };
         let key_index = layer.cameras.iter().rposition(|key| key.at <= local).unwrap_or(0);
         let key = &layer.cameras[key_index];
@@ -1068,16 +1079,8 @@ impl LayerState {
                 }
             }
         }
-        // A card's title and caption have their bands to themselves.
-        if let Some(card) = &layer.card {
-            let size = (f64::from(width), f64::from(height));
-            let layout = Layout::new(card, size, self.most_counts());
-            accumulator.clear_rows(0, layout.top.floor() as u32);
-            let caption = (f64::from(height) - layout.bottom).ceil().max(0.0) as u32;
-            accumulator.clear_rows(caption, height);
-        }
         let opacity =
-            presence(local, layer.appearance.enter, layer.appearance.leave, layer.appearance.fade)
+            presence(real, layer.appearance.enter, layer.appearance.leave, layer.appearance.fade)
                 * flown.map_or(1.0, landed);
         // A card that flies onto a region of a run turns to the region's
         // colour before it takes off, and carries it there.
@@ -1088,7 +1091,7 @@ impl LayerState {
                 let colour = regions.iter().find(|(region, _)| *region == flight.region)?.1;
                 let lead = film.tempo.long.get() + CODING_LEAD.get();
                 let starts = Seconds::new((flight.at.get() - lead).max(0.0))?;
-                let amount = progress(local, starts, film.tempo.long, film.tempo.easing) as f32;
+                let amount = progress(real, starts, film.tempo.long, film.tempo.easing) as f32;
                 Some((colour, amount))
             })
             .unwrap_or((film.plain, 0.0));
@@ -1116,13 +1119,49 @@ impl LayerState {
                 canvas.blend_rectangle(from, to, frame, strength * opacity);
             }
         }
-        canvas.compose(accumulator, corner, opacity * shown);
+        // A card's term is drawn over its texts, but for the result, which
+        // moves over it: what moves goes over what stands still, and no text
+        // covers a term.
+        let finished = finished.map(|whole: PictureBox| {
+            let (left, top) = (
+                (whole.left - mapping.left) * mapping.across,
+                (whole.top - mapping.top) * mapping.down,
+            );
+            PictureBox {
+                left,
+                top,
+                right: left + (whole.right - whole.left) * mapping.across,
+                bottom: top + (whole.bottom - whole.top) * mapping.down,
+            }
+        });
+        let counts = self.most_counts().map(|most| {
+            let steps = counted.max(reached).min(most.steps);
+            (Counts { steps, bits: slot.bits_of(slot.base + steps) }, most)
+        });
+        let card_rectangle =
+            ScreenRect { width: f64::from(width), height: f64::from(height), ..rectangle };
+        if let Some(card) = &layer.card {
+            let writing = Writing {
+                canvas: &mut *canvas,
+                scratch: &mut self.lettering,
+                text,
+                tempo: film.tempo,
+                finished,
+                rectangle: card_rectangle,
+                opacity: (opacity, inside),
+                counts,
+                tint: coded,
+            };
+            write_texts(card, local, Lettering::Under, writing);
+        }
+        canvas.compose(accumulator, corner, opacity * shown * inside);
 
-        // The captions.
+        // The captions, each on a region clear of those written before it.
+        let mut written: Vec<(i64, i64, i64, i64)> = Vec::new();
         for caption in &layer.captions {
             let fade = Seconds::new(0.35).expect("a time");
             let leave = Seconds::new((caption.to.get() - fade.get()).max(caption.from.get()));
-            let amount = presence(local, caption.from, leave, fade) * opacity;
+            let amount = presence(real, caption.from, leave, fade) * opacity;
             if amount <= 0.0 {
                 continue;
             }
@@ -1144,7 +1183,11 @@ impl LayerState {
                 let most = (i64::from(width) - text_width - gap).max(gap);
                 let lowest = (i64::from(height) - text.height(scale) - gap).max(gap);
                 let top = (piece.top.round() as i64 + gap).clamp(gap, lowest);
-                (corner.0 + left.clamp(gap, most), corner.1 + top)
+                let place = (corner.0 + left.clamp(gap, most), corner.1 + top);
+                let size = (text_width, text.height(scale) + i64::from(scale));
+                let top = stacked(&written, place, size, gap, corner.1 + lowest);
+                written.push((place.0, top, place.0 + size.0, top + size.1));
+                (place.0, top)
             } else {
                 let left = corner.0 + (i64::from(width) - text_width) / 2;
                 let gap = i64::from(height) / 18;
@@ -1167,39 +1210,50 @@ impl LayerState {
             );
         }
         if let Some(card) = &layer.card {
-            let finished = finished.map(|whole: PictureBox| {
-                let (left, top) = (
-                    (whole.left - mapping.left) * mapping.across,
-                    (whole.top - mapping.top) * mapping.down,
-                );
-                PictureBox {
-                    left,
-                    top,
-                    right: left + (whole.right - whole.left) * mapping.across,
-                    bottom: top + (whole.bottom - whole.top) * mapping.down,
-                }
-            });
             let writing = Writing {
                 canvas,
-                scratch: accumulator,
+                scratch: &mut self.lettering,
                 text,
                 tempo: film.tempo,
                 finished,
-                rectangle: ScreenRect {
-                    width: f64::from(width),
-                    height: f64::from(height),
-                    ..rectangle
-                },
-                opacity,
-                counts: self.most_counts().map(|most| {
-                    let steps = counted.max(reached).min(most.steps);
-                    (Counts { steps, bits: slot.bits_of(slot.base + steps) }, most)
-                }),
+                rectangle: card_rectangle,
+                opacity: (opacity, inside),
+                counts,
                 tint: coded,
             };
-            write_texts(card, local, writing);
+            write_texts(card, local, Lettering::Over, writing);
         }
         Ok(())
+    }
+}
+
+/// The top at which a caption `size` wide and high, its left at `left`,
+/// stands clear of every caption `written` before it, each a rectangle from
+/// its top left to its bottom right, by `gap`: from `top` down, below each
+/// it would meet, but no lower than `lowest`.
+fn stacked(
+    written: &[(i64, i64, i64, i64)],
+    (left, top): (i64, i64),
+    (width, height): (i64, i64),
+    gap: i64,
+    lowest: i64,
+) -> i64 {
+    let mut top = top;
+    loop {
+        let met = written
+            .iter()
+            .filter(|&&(near, high, far, low)| {
+                near < left + width + gap
+                    && left < far + gap
+                    && high < top + height + gap
+                    && top < low + gap
+            })
+            .map(|&(.., low)| low + gap)
+            .max();
+        match met {
+            Some(below) if below <= lowest => top = below,
+            Some(_) | None => return top,
+        }
     }
 }
 
@@ -1344,6 +1398,21 @@ fn lit_pixels(store: &TermStore, term: TermId, ribbon: Ribbon) -> Option<Vec<boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caption_on_a_region_stands_below_those_it_would_cover() {
+        // Captions 100 wide and 20 high, 6 apart, under none lower than 200.
+        let size = (100, 20);
+        assert_eq!(stacked(&[], (50, 10), size, 6, 200), 10);
+        // Below one in its way, and below the next that is then in its way.
+        let written = [(0, 10, 100, 30), (120, 36, 220, 56)];
+        assert_eq!(stacked(&written, (60, 10), size, 6, 200), 62);
+        // Clear of them across, or by more than the gap, it stays.
+        assert_eq!(stacked(&written, (230, 10), size, 6, 200), 10);
+        assert_eq!(stacked(&written[..1], (60, 60), size, 6, 200), 60);
+        // Never below the lowest it may stand at.
+        assert_eq!(stacked(&written, (60, 10), size, 6, 50), 36);
+    }
 
     #[test]
     fn a_page_is_lit_new_as_it_is_written_and_fades_over_its_time() {

@@ -1068,6 +1068,49 @@ fn the_result_of_an_exhibit_that_draws_a_display_unfolds_into_its_screen() {
 }
 
 #[test]
+fn a_card_replays_from_its_example_to_its_first_move() {
+    let card = "shot a 40s\nlayer a/card\n    source term \"(λx. x) (λy. y)\"\n";
+    let lines = "    title   \"identity\" at 0s
+    example at 0.5s spread 1s rise 2s gather 5s white 6s
+    say     \"id\" function hue 330
+    say     \"y\" argument 1 hue 200
+    move    at 12s to cell 1,2 of 3x2
+    move    at 20s to full
+";
+    let with = |replay: &str| format!("{FILM}{card}{lines}{replay}");
+    let board = read(&with("    replay  at 13.5s\n")).unwrap();
+    let replay = board.layers[0].card.as_ref().and_then(|card| card.replay);
+    let at = |seconds| Seconds::new(seconds).unwrap();
+    assert_eq!(replay, Some(Replay { at: at(13.5), from: at(0.5), to: at(12.0) }));
+    assert_eq!(read(&with("")).unwrap().layers[0].card.as_ref().unwrap().replay, None);
+    // Malformed: repeated, without its time, before its first move, past
+    // the shot, and on a card with no example or no move.
+    assert_eq!(
+        failure(&with("    replay at 13s\n    replay at 14s\n")).0,
+        StoryboardErrorKind::Repeated("replay")
+    );
+    assert_eq!(failure(&with("    replay 13s\n")).0, StoryboardErrorKind::Missing("at"));
+    let (kind, location) = failure(&with("    replay at 11s\n"));
+    assert!(matches!(kind, StoryboardErrorKind::OutOfRange { .. }), "{kind:?}");
+    assert_eq!(location, Location::new(11, 15));
+    assert!(matches!(
+        failure(&with("    replay at 41s\n")).0,
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    let unmoved =
+        format!("{FILM}{card}{}    replay at 13s\n", &lines[..lines.find("    move").unwrap()]);
+    let (kind, location) = failure(&unmoved);
+    assert!(
+        matches!(&kind, StoryboardErrorKind::Unexpected(what) if what.starts_with("replay")),
+        "{kind:?}"
+    );
+    assert_eq!(location, Location::new(9, 15));
+    let untold =
+        format!("{FILM}{card}    title \"a\" at 0s\n    move at 1s to full\n    replay at 2s\n");
+    assert!(matches!(failure(&untold).0, StoryboardErrorKind::Unexpected(_)));
+}
+
+#[test]
 fn a_card_shows_a_term_or_an_exhibit_reduced_by_the_stepper() {
     let card = |source: &str| {
         format!("{FILM}shot a 12s\nlayer a/card\n    source {source}\n    title \"a\" at 0s\n")

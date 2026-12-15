@@ -18,7 +18,7 @@ use lambda_library::StandardLibrary;
 use lambda_term::{TermId, TermStore};
 
 use self::counter::counter_tops;
-pub use self::counter::{bits_counted, counted, grouped};
+pub use self::counter::{bits_counted, counted};
 use self::layer::{LayerState, Slot};
 use crate::colour::SrgbTable;
 use crate::motion::TreeLimit;
@@ -555,6 +555,43 @@ mod tests {
             let drawn = cold.draw(FrameIndex::new(late)).unwrap();
             assert!(drawn == frames[late as usize].as_slice(), "frame {late}");
         }
+    }
+
+    #[test]
+    fn the_terms_of_the_parts_rise_over_their_words_and_no_band_hides_them() {
+        let storyboard = crate::storyboard::read(
+            "film 384x216 30fps\n    background #000000\n    plain #ffffff\n    \
+             tempo smooth 0.2s 0.6s\n\
+             shot a 4s\nlayer a/card\n    source exhibit not-true\n    engine stepper\n    \
+             beat 3.5s at 0\n    style move hold 25% tint keep smooth\n    \
+             camera at 0s fit whole keep margin 6%\n    title \"truth values\" at 0s\n    \
+             example at 0s spread 0.3s rise 1s gather 2s white 3s\n    \
+             say \"not\" function #ff0000\n    say \"true\" argument 1 #0000ff\n",
+        )
+        .unwrap();
+        let (width, height) = (384, 216);
+        let mut director = Director::new(storyboard).unwrap();
+        let frames: Vec<Vec<u8>> =
+            (0..=36).map(|frame| director.draw(FrameIndex::new(frame)).unwrap().to_vec()).collect();
+        let lit = |frame: &[u8], column: usize, row: usize| {
+            frame[(row * width + column) * 3..][..3].iter().any(|&channel| channel > 8)
+        };
+        // Just before the terms rise, the words stand apart along the
+        // bottom, and nothing else is in the lower half.
+        let before = &frames[29];
+        let rows: Vec<usize> = (height / 2..height)
+            .filter(|&row| (0..width).any(|column| lit(before, column, row)))
+            .collect();
+        assert!(!rows.is_empty());
+        // A fifth of the way up, each term still over its words, its lines
+        // show among them, where only black was.
+        let rising = &frames[36];
+        let shown = rows
+            .iter()
+            .flat_map(|&row| (0..width).map(move |column| (column, row)))
+            .filter(|&(column, row)| lit(rising, column, row) && !lit(before, column, row))
+            .count();
+        assert!(shown > 20, "{shown} pixels of the terms among the words");
     }
 
     #[test]
