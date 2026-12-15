@@ -563,9 +563,9 @@ fn a_page_unfolds_from_the_display_a_camera_on_the_run_s_term_finds() {
             easing: Easing::Linear
         })
     );
-    // An unfold eases in and out unless it says otherwise.
+    // An unfold is a smoothstep unless it says otherwise.
     let board = read(&format!("{FILM}{run}{shot}{page}    unfold at 2s over 1s\n")).unwrap();
-    assert_eq!(board.layers[0].unfold.map(|unfold| unfold.easing), Some(Easing::EaseInOut));
+    assert_eq!(board.layers[0].unfold.map(|unfold| unfold.easing), Some(Easing::Smooth));
     // Malformed: an unfold twice, without its times, past the shot, or of
     // what is not a page; a display looked for where there is none.
     let with = |layer: &str, line: &str| failure(&format!("{FILM}{run}{shot}{layer}    {line}\n"));
@@ -688,7 +688,7 @@ fn beats_are_read_in_order_and_take_the_place_of_steps() {
             Beat {
                 at: at(0.0),
                 position: BeatPosition::Steps(0),
-                pace: Pace::Eased(Easing::EaseInOut)
+                pace: Pace::Eased(Easing::Smooth)
             },
             Beat {
                 at: at(2.0),
@@ -698,7 +698,7 @@ fn beats_are_read_in_order_and_take_the_place_of_steps() {
             Beat {
                 at: at(4.0),
                 position: BeatPosition::End { component: "sample_logits".into(), nth: 3 },
-                pace: Pace::Eased(Easing::EaseInOut),
+                pace: Pace::Eased(Easing::Smooth),
             },
             Beat { at: at(9.0), position: BeatPosition::All, pace: Pace::Eased(Easing::Linear) },
             Beat {
@@ -801,7 +801,7 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     let card = "shot a 12s\nlayer a/card\n    source term \"(λx. x) (λy. y)\"\n";
     let lines = "    title   \"identity\" at 0s
     example at 0.5s spread 1s rise 2s gather 5s white 6s
-    say     \"id\" rest hue 330
+    say     \"id\" function hue 330
     say     \"y\" argument 1 #ff8800
     result  \"y\" hue 120 at 8s land 9.5s
     note    \"in words\" at 11s
@@ -819,7 +819,7 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     );
     assert_eq!(
         card.said.iter().map(|said| (said.text.as_str(), said.stands_for)).collect::<Vec<_>>(),
-        [("id", StandsFor::Rest), ("y", StandsFor::Argument(1))]
+        [("id", StandsFor::Function), ("y", StandsFor::Argument(1))]
     );
     assert_eq!(card.said[1].colour, Rgb::from_srgb8(0xff, 0x88, 0x00));
     assert_eq!(
@@ -850,16 +850,16 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     let with = |text: &str| {
         failure(&format!("{FILM}shot a 12s\nlayer a/card\n    source term \"x\"\n{text}")).0
     };
-    assert!(matches!(with("    say \"x\" rest hue 3\n"), StoryboardErrorKind::Unexpected(_)));
+    assert!(matches!(with("    say \"x\" function hue 3\n"), StoryboardErrorKind::Unexpected(_)));
     assert!(matches!(
         with("    example at 0s spread 1s rise 2s gather 6s white 7.5s\n"),
         StoryboardErrorKind::Unexpected(_)
     ));
     assert!(matches!(
         with(
-            "    example at 0s spread 1s rise 2s gather 6s white 7.5s\n    say \"a\" rest hue 3\n    say \"b\" rest hue 4\n"
+            "    example at 0s spread 1s rise 2s gather 6s white 7.5s\n    say \"a\" function hue 3\n    say \"b\" function hue 4\n"
         ),
-        StoryboardErrorKind::Repeated("rest")
+        StoryboardErrorKind::Repeated("function")
     ));
     assert!(matches!(
         with(
@@ -874,7 +874,9 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
         StoryboardErrorKind::OutOfRange { .. }
     ));
     assert!(matches!(
-        with("    example at 0s spread 1s rise 2s gather 6s white 7.5s\n    say \"a\" rest red\n"),
+        with(
+            "    example at 0s spread 1s rise 2s gather 6s white 7.5s\n    say \"a\" function red\n"
+        ),
         StoryboardErrorKind::Expected { .. }
     ));
     assert!(matches!(
@@ -895,14 +897,14 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     ));
     assert!(matches!(
         with(&format!(
-            "    {}\n    say \"a\" rest hue 3\n    result \"b\" hue 3 at 9s land 8s\n",
+            "    {}\n    say \"a\" function hue 3\n    result \"b\" hue 3 at 9s land 8s\n",
             "example at 0s spread 1s rise 2s gather 6s white 7.5s"
         )),
         StoryboardErrorKind::OutOfRange { .. }
     ));
     assert!(matches!(
         with(&format!(
-            "    {}\n    say \"a\" rest hue 3\n    result \"b\" hue 3 at 9s\n",
+            "    {}\n    say \"a\" function hue 3\n    result \"b\" hue 3 at 9s\n",
             "example at 0s spread 1s rise 2s gather 6s white 7.5s"
         )),
         StoryboardErrorKind::Missing("land")
@@ -989,7 +991,7 @@ fn every_storyboard_of_the_crate_reads() {
 }
 
 #[test]
-fn a_close_up_holds_three_quarters_of_a_second_and_a_card_half_one_at_its_first_step() {
+fn a_close_up_holds_three_quarters_of_a_second_and_a_card_reduces_in_one_smoothstep() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards");
     let board = |name: &str| read(&std::fs::read_to_string(directory.join(name)).unwrap()).unwrap();
     let hold = |layer: &Layer| match layer.style {
@@ -1001,27 +1003,21 @@ fn a_close_up_holds_three_quarters_of_a_second_and_a_card_half_one_at_its_first_
     let StepsSpec::Each(step) = close_up.steps else { panic!("a step every so often") };
     let (part, easing) = hold(close_up);
     assert_eq!((step.get(), part * step.get(), easing), (3.0, 0.75, Easing::Smoother));
-    // Every card: a first step as long as a close-up's, and a sixth of it
-    // held, half a second, around the same morph.
+    // Every card: its reduction one smoothstep from its first state to its
+    // last, every step in it holding a sixth of its time around one
+    // smootherstep morph.
     let stories = board("stories.film");
     let mut cards = 0;
     for layer in stories.layers.iter().filter(|layer| layer.card.is_some()) {
-        let Some(Pace::Exponential { first, double }) = layer
-            .beats
-            .iter()
-            .map(|beat| beat.pace)
-            .find(|pace| matches!(pace, Pace::Exponential { .. }))
+        let Some(at) = layer.beats.iter().position(|beat| beat.position == BeatPosition::All)
         else {
             continue;
         };
+        assert_eq!(layer.beats[at - 1].position, BeatPosition::Steps(0), "{}", layer.name);
+        assert_eq!(layer.beats[at].pace, Pace::Eased(Easing::Smooth), "{}", layer.name);
         let (part, easing) = hold(layer);
-        assert_eq!(
-            (first.get(), double.get(), easing),
-            (3.0, 1.4, Easing::Smoother),
-            "{}",
-            layer.name
-        );
-        assert!((part * first.get() - 0.5).abs() < 1e-4, "{}", layer.name);
+        assert_eq!(easing, Easing::Smoother, "{}", layer.name);
+        assert!((part - 1.0 / 6.0).abs() < 1e-4, "{}", layer.name);
         cards += 1;
     }
     assert_eq!(cards, 9);
@@ -1032,7 +1028,7 @@ fn the_result_of_an_exhibit_that_draws_a_display_unfolds_into_its_screen() {
     let layer = |source: &str, result: &str| {
         format!(
             "{FILM}shot a 20s\nlayer a/card\n    source {source}\n    {}\n    {}\n    {result}\n",
-            "example at 0s spread 1s rise 2s gather 6s white 7s", "say \"draw\" rest hue 3"
+            "example at 0s spread 1s rise 2s gather 6s white 7s", "say \"draw\" function hue 3"
         )
     };
     let ring = "exhibit display-ring-deep";

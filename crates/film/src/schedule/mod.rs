@@ -504,4 +504,36 @@ mod tests {
         assert_eq!(cut.at(179).state, 0);
         assert_eq!(cut.at(180).state, 6);
     }
+
+    #[test]
+    fn a_smooth_pace_starts_and_ends_at_rest_and_is_at_its_key_at_its_time() {
+        // The 154 steps of 2048 + 2056 from 2 s to 14.7 s, one smoothstep.
+        let keys = [
+            Key { at: seconds(2.0), position: 0, pace: Pace::Eased(Easing::Linear) },
+            Key { at: seconds(14.7), position: 154, pace: Pace::Eased(Easing::Smooth) },
+        ];
+        let schedule = Schedule::keyed(&keys, NO_FADE, seconds(16.0), FrameRate::SIXTY, Some(154));
+        let position = |frame: u32| {
+            let moment = schedule.at(frame);
+            moment.state as f64 + f64::from(moment.within)
+        };
+        let (start, end) = (120, 882);
+        let positions: Vec<f64> = (0..=960).map(position).collect();
+        // Never back, at its start and its end at their times, exactly.
+        assert!(positions.windows(2).all(|pair| pair[1] >= pair[0]));
+        assert_eq!(position(start), 0.0);
+        assert_eq!(schedule.at(end).state, 154);
+        assert!(position(end - 1) < 154.0);
+        assert_eq!(position(960), 154.0);
+        // At rest at either end: a frame there goes under a hundredth as far as
+        // a frame in the middle, which goes half as far again as the
+        // average.
+        let gone = |frame: u32| position(frame + 1) - position(frame);
+        let middle = gone((start + end) / 2);
+        assert!((middle - 1.5 * 154.0 / f64::from(end - start)).abs() < 1e-3, "{middle}");
+        assert!(gone(start) < middle / 100.0, "{}", gone(start));
+        assert!(gone(end - 1) < middle / 100.0, "{}", gone(end - 1));
+        // Halfway at half time.
+        assert!((position((start + end) / 2) - 77.0).abs() < 1e-3);
+    }
 }

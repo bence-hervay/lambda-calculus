@@ -825,7 +825,11 @@ impl LayerState {
                 let gathered = progress(local, beats.gathers, film.tempo.long, film.tempo.easing);
                 match said {
                     _ if local < beats.rises => None,
-                    Some(parts) if gathered < 1.0 => {
+                    // Until the first state has turned white, a part's
+                    // piece is drawn apart from the white base under it.
+                    Some(parts)
+                        if state == slot.base && local < beats.whitens.plus(film.tempo.long) =>
+                    {
                         let said = (self.inks.as_slice(), parts.as_slice(), &*self.said_boxes);
                         let timing = (beats, film.tempo);
                         draw_parts(timing, said, (mapping, &risen, &words), local, accumulator);

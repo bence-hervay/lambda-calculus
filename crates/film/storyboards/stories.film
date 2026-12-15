@@ -1,16 +1,19 @@
 -- stories260K writes after "Once upon a time,". First its parts, each on a
 -- card of its own: a title; an example in words, which moves down and
--- apart, and from each part of which the part's term rises; the words
--- gathered into the caption as the terms are put together into one term;
--- all of it turned white; the reduction; the result turned green, and
--- its words written large over it and moved to the end of the caption, a
--- display's after it has unfolded into its screen. Every reduction goes
--- at one pace, its first step taking three seconds, as long as a step of
--- the close-ups, and its rate of steps doubling every 1.4 s, so that a
--- card of thousands of steps takes only a few seconds more than one of a
--- few; every step in it holds a sixth of its time, half a second at the
--- first, around one smootherstep morph. Each card then sits small in the
--- grid below and runs again while the next is introduced. The cards then fly onto
+-- apart, and from each part of which the part's term rises, the function
+-- in red and each value in blue, each a closed term as it is drawn on its
+-- own; the words gathered into the caption as the terms move together onto
+-- the white applications that join them, which fade in where they stay;
+-- all of it turned white; the reduction, its count of beta-reductions in
+-- the card's corner; the result turned green, and its words moving and
+-- shrinking from over it to the end of the caption as they fade in, a
+-- display's after it has unfolded into its screen. Every reduction is one
+-- smoothstep from its white start to its white end, slow at either end
+-- and quickest in the middle, a few seconds longer for thousands of steps
+-- than for a few; every step in it holds a sixth of its time around one
+-- smootherstep morph. Every other motion is a smoothstep. Each card then
+-- sits small in the grid below and runs again, at one rate, while the
+-- next is introduced. The cards then fly onto
 -- the regions of the term of the whole run where their kind of work is
 -- done, and the run goes: its first forward pass slowly, every
 -- application bound one after another and reduced by the machine, each
@@ -72,7 +75,7 @@ layer cards/not
     source  exhibit not-true
     engine  stepper
     beat    8.00s at 0
-    beat    12.90s at all exp first 3s double 1.4s
+    beat    12.90s at all smooth
     beat    18.60s at all
     beat    18.70s at 0 linear
     beat    235.50s at all linear
@@ -86,18 +89,18 @@ layer cards/not
     follow  0.25s
     title   "truth values" at 0.30s
     example at 0.80s spread 1.80s rise 3.20s gather 5.20s white 6.60s
-    say     "not" rest hue operation
+    say     "not" function hue operation
     say     "true" argument 1 hue value
     result  "false" hue result at 13.20s land 14.60s
     move    at 17.30s to cell 1,3 of 5x4
     appear  at 0.30s fade 0.5s
-    fly     at 237.60s over 1.6s to cards/whole loop ease-in-out
+    fly     at 237.60s over 1.6s to cards/whole loop smooth
 
 layer cards/church-add
     source  exhibit church-add
     engine  stepper
     beat    25.90s at 0
-    beat    32.10s at all exp first 3s double 1.4s
+    beat    32.10s at all smooth
     beat    37.80s at all
     beat    37.90s at 0 linear
     beat    235.50s at all linear
@@ -112,18 +115,18 @@ layer cards/church-add
     title   "Church numerals" at 18.20s
     example at 18.70s spread 19.70s rise 21.10s gather 23.10s white 24.50s
     say     "3" argument 1 hue value
-    say     "+_{unary}" rest hue operation
+    say     "+_{unary}" function hue operation
     say     "5" argument 2 hue value
     result  "8" hue result at 32.40s land 33.80s
     move    at 36.50s to cell 2,3 of 5x4
     appear  at 18.20s fade 0.5s
-    fly     at 237.72s over 1.6s to cards/whole tables ease-in-out
+    fly     at 237.72s over 1.6s to cards/whole tables smooth
 
 layer cards/binary-add
     source  exhibit binary-add-large
     engine  stepper
     beat    45.10s at 0
-    beat    57.80s at all exp first 3s double 1.4s
+    beat    57.80s at all smooth
     beat    64.40s at all
     beat    64.50s at 0 linear
     beat    235.50s at all linear
@@ -138,19 +141,19 @@ layer cards/binary-add
     title   "binary addition" at 37.40s
     example at 37.90s spread 38.90s rise 40.30s gather 42.30s white 43.70s
     say     "2048" argument 1 hue value
-    say     "+_{binary}" rest hue operation
+    say     "+_{binary}" function hue operation
     say     "2056" argument 2 hue value
     result  "4104" hue result at 58.10s land 59.50s
-    note    "in unary, 4104 is 8,211 nodes; in binary, 69" at 61.90s
+    note    "in unary, 4104 is 8 211 nodes; in binary, 69" at 61.90s
     move    at 63.10s to cell 3,3 of 5x4
     appear  at 37.40s fade 0.5s
-    fly     at 237.84s over 1.6s to cards/whole tokens ease-in-out
+    fly     at 237.84s over 1.6s to cards/whole tokens smooth
 
 layer cards/float-add
     source  exhibit float8-add
     engine  stepper
     beat    71.70s at 0
-    beat    87.20s at all exp first 3s double 1.4s
+    beat    87.20s at all smooth
     beat    92.90s at all
     beat    93.00s at 0 linear
     beat    235.50s at all linear
@@ -165,18 +168,18 @@ layer cards/float-add
     title   "floating-point addition" at 64.00s
     example at 64.50s spread 65.50s rise 66.90s gather 68.90s white 70.30s
     say     "1.5" argument 2 hue value
-    say     "+_{float8}" rest hue operation
+    say     "+_{float8}" function hue operation
     say     "2.25" argument 3 hue value
     result  "3.75" hue result at 87.50s land 88.90s
     move    at 91.60s to cell 4,3 of 5x4
     appear  at 64.00s fade 0.5s
-    fly     at 237.96s over 1.6s to cards/whole embedding ease-in-out
+    fly     at 237.96s over 1.6s to cards/whole embedding smooth
 
 layer cards/matrix
     source  exhibit matrix-times-ones
     engine  stepper
     beat    100.20s at 0
-    beat    115.70s at all exp first 3s double 1.4s
+    beat    115.70s at all smooth
     beat    121.40s at all
     beat    121.50s at 0 linear
     beat    235.50s at all linear
@@ -191,18 +194,18 @@ layer cards/matrix
     title   "a matrix times a vector" at 92.50s
     example at 93.00s spread 94.00s rise 95.40s gather 97.40s white 98.80s
     say     "[1 2; 3 4]" argument 1 hue value
-    say     "·" rest hue operation
+    say     "·" function hue operation
     say     "[1; 1]" argument 2 hue value
     result  "[3; 7]" hue result at 116.00s land 117.40s
     move    at 120.10s to cell 5,3 of 5x4
     appear  at 92.50s fade 0.5s
-    fly     at 238.08s over 1.6s to cards/whole mlp ease-in-out
+    fly     at 238.08s over 1.6s to cards/whole mlp smooth
 
 layer cards/softmax
     source  exhibit softmax-float8
     engine  stepper
     beat    128.70s at 0
-    beat    148.40s at all exp first 3s double 1.4s
+    beat    148.40s at all smooth
     beat    154.10s at all
     beat    154.20s at 0 linear
     beat    235.50s at all linear
@@ -216,18 +219,18 @@ layer cards/softmax
     follow  0.25s
     title   "softmax" at 121.00s
     example at 121.50s spread 122.50s rise 123.90s gather 125.90s white 127.30s
-    say     "softmax_{float8}" rest hue operation
+    say     "softmax_{float8}" function hue operation
     say     "[0, ln 3]" argument 1 hue value
     result  "[0.25, 0.75]" hue result at 148.70s land 150.10s
     move    at 152.80s to cell 1,4 of 5x4
     appear  at 121.00s fade 0.5s
-    fly     at 238.20s over 1.6s to cards/whole attention ease-in-out
+    fly     at 238.20s over 1.6s to cards/whole attention smooth
 
 layer cards/cache
     source  exhibit cache-push
     engine  stepper
     beat    161.40s at 0
-    beat    174.80s at all exp first 3s double 1.4s
+    beat    174.80s at all smooth
     beat    180.50s at all
     beat    180.60s at 0 linear
     beat    235.50s at all linear
@@ -242,19 +245,19 @@ layer cards/cache
     title   "the key-value cache" at 153.70s
     example at 154.20s spread 155.20s rise 156.60s gather 158.60s white 160.00s
     say     "{[1,2]→[3,4]}" argument 1 hue value
-    say     "push" rest hue operation
+    say     "push" function hue operation
     say     "[5,6]→" argument 2 hue value
     say     "[7,8]" argument 3 hue value
     result  "{[1,2]→[3,4], [5,6]→[7,8]}" hue result at 175.10s land 176.50s
     move    at 179.20s to cell 2,4 of 5x4
     appear  at 153.70s fade 0.5s
-    fly     at 238.32s over 1.6s to cards/whole step ease-in-out
+    fly     at 238.32s over 1.6s to cards/whole step smooth
 
 layer cards/argmax
     source  exhibit choose
     engine  stepper
     beat    187.80s at 0
-    beat    200.80s at all exp first 3s double 1.4s
+    beat    200.80s at all smooth
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -265,18 +268,18 @@ layer cards/argmax
     follow  0.25s
     title   "choosing the next token" at 180.10s
     example at 180.60s spread 181.60s rise 183.00s gather 185.00s white 186.40s
-    say     "argmax" rest hue operation
+    say     "argmax" function hue operation
     say     "[1, 0, 3, 2]" argument 1 hue value
     result  "2" hue result at 201.10s land 202.50s
     move    at 205.20s to cell 3,4 of 5x4
     appear  at 180.10s fade 0.5s
-    fly     at 238.44s over 1.6s to cards/whole sampling ease-in-out
+    fly     at 238.44s over 1.6s to cards/whole sampling smooth
 
 layer cards/display
     source  exhibit display-ring-deep
     engine  stepper
     beat    213.80s at 0
-    beat    228.10s at all exp first 3s double 1.4s
+    beat    228.10s at all smooth
     style   move hold 16.667% tint mix smoother
     mark    variable redex
     mark    argument argument
@@ -289,12 +292,12 @@ layer cards/display
     title   "a display" at 206.10s
     example at 206.60s spread 207.60s rise 209.00s gather 211.00s white 212.40s
     say     "blank 5×5" argument 1 hue value
-    say     "draw" rest hue operation
+    say     "draw" function hue operation
     say     "four segments" argument 2 hue value
     result  "#.XXX./X...X/X...X/X...X/.XXX." hue result at 228.40s unfold 229.80s land 231.70s
     move    at 234.40s to cell 4,4 of 5x4
     appear  at 206.10s fade 0.5s
-    fly     at 238.56s over 1.6s to cards/whole page ease-in-out
+    fly     at 238.56s over 1.6s to cards/whole page smooth
 
 shot whole 32s
 
@@ -310,12 +313,12 @@ layer whole/map
     source  run stories
     beat    0s    at 0
     pace    end model_llama_step 1 at 8s first 4s ratio 50% floor 0.5s
-    beat    16s   at start sample_logits ease-in
-    beat    19s   at end sample_logits linear
+    beat    16s   at start sample_logits smooth
+    beat    19s   at end sample_logits smooth
     beat    20.2s at start display_text_append 2
-    beat    23.2s at end display_text_append 2 linear
+    beat    23.2s at end display_text_append 2 smooth
     beat    26.8s at end display_text_append 2
-    beat    31s   at all ease-in-out
+    beat    31s   at all smooth
     tint    #2e2e44
     mark    current current hue 50
     region  embedding hue 130
@@ -341,7 +344,7 @@ layer whole/close
     source  run stories
     beat    15.8s at start sample_logits
     beat    16s   at start sample_logits
-    beat    19s   at end sample_logits linear
+    beat    19s   at end sample_logits smooth
     tint    #2e2e44
     mark    current current hue 50
     region  embedding hue 130
@@ -366,9 +369,9 @@ layer whole/after
     source  run stories
     beat    19.2s at end sample_logits
     beat    20.2s at start display_text_append 2
-    beat    23.2s at end display_text_append 2 linear
+    beat    23.2s at end display_text_append 2 smooth
     beat    26.8s at end display_text_append 2
-    beat    31s   at all ease-in-out
+    beat    31s   at all smooth
     tint    #2e2e44
     mark    current current hue 50
     region  embedding hue 130
@@ -394,9 +397,9 @@ layer whole/page
     beat    0s    at 0
     beat    19.2s at end sample_logits
     beat    20.2s at start display_text_append 2
-    beat    23.2s at end display_text_append 2 linear
+    beat    23.2s at end display_text_append 2 smooth
     beat    26.8s at end display_text_append 2
-    beat    31s   at all ease-in-out
+    beat    31s   at all smooth
     tint    #f0f0f0
     border  #ffffff
     new     hue result fade 1.5s

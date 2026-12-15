@@ -6,16 +6,20 @@
 //! the film's [`Tempo`]: its one easing, a short time for every fade and a
 //! long one for every move. The example is written large in the middle;
 //! its words move down to the bottom of the card and apart; from the words
-//! of every part at once the part's term rises, starting where its words
-//! are and as large, and moving to its place, growing to its size and
-//! fading in, as the words stay where they are; the words gather into the
-//! caption as the terms move together into the one term; the words and the
-//! term turn white; the term is reduced; it turns to the colour of the
-//! result; and the result's words appear large over it, in that colour,
-//! and move and shrink to the end of the caption, after an `=`.
+//! of every part at once the part's term rises, a closed term drawn as it
+//! is drawn on its own, starting where its words are and as large, and
+//! moving to its place, growing to its size and fading in, as the words
+//! stay where they are; the words gather into the caption as the terms
+//! move together onto the base that joins them, the applications and the
+//! lines down to them, white, which fades in where it stays; the words and
+//! the term turn white; the term is reduced, its count of beta-steps in
+//! the card's bottom right corner; it turns to the colour of the result;
+//! and the result's words appear over it, in that colour, moving and
+//! shrinking to the end of the caption, after an `=`, as they fade in.
 
 use lambda_diagram::Role;
 
+use super::counted;
 use super::notation::{Laid, Mark, lay, line};
 use crate::camera::LARGEST_PIXEL;
 use crate::colour::Rgb;
@@ -41,7 +45,8 @@ struct Lines {
     starts: Vec<f64>,
     /// The result.
     result: Option<Laid>,
-    /// The count of steps at its widest: of all of them.
+    /// The count of steps at its widest, of all of them, written in the
+    /// card's corner.
     count: Option<Laid>,
     /// The note under the caption.
     note: Option<Laid>,
@@ -61,8 +66,7 @@ impl Lines {
         }
     }
 
-    /// The caption's width and height: the example, ` = ` and the result,
-    /// and the count after a space.
+    /// The caption's width and height: the example, ` = ` and the result.
     fn caption(&self) -> (f64, f64) {
         let mut width = self.example.width;
         let mut height = self.example.height;
@@ -70,16 +74,15 @@ impl Lines {
             width += 3.0 + result.width;
             height = height.max(result.height);
         }
-        if let Some(count) = &self.count {
-            width += 1.0 + count.width;
-        }
         (width, height)
     }
-}
 
-/// How a count of `steps` is written after the caption.
-fn counted(steps: u64) -> String {
-    format!("({} β)", super::grouped(steps))
+    /// How much of a line of the caption's size the count takes at the
+    /// right of the caption and the note, in the caption's characters: the
+    /// count at its widest, its margin and a character between.
+    fn beside_count(&self) -> f64 {
+        self.count.as_ref().map_or(0.0, |count| COUNT * (count.width + COUNT_MARGIN + 1.0))
+    }
 }
 
 /// How much larger than the caption the words of the example are
@@ -89,18 +92,24 @@ const SPREAD: f64 = 1.5;
 /// How large the note is written, against the caption.
 const NOTE: f64 = 0.6;
 
+/// How large the count of beta-steps is written, against the caption.
+const COUNT: f64 = 0.5;
+
+/// How far the count stands from the card's bottom and right edges, in
+/// lines of its own height: as far as the film's counter stands from the
+/// edges of a frame 1080 pixels high, a thirtieth of it, for its lines 16
+/// pixels high. On a card of half that height the count is written as
+/// large as the counter, and so as far from the corner.
+const COUNT_MARGIN: f64 = 2.25;
+
 /// How much of the room the term of a part takes once it has risen, at
 /// most, across its share of the width and down.
 const RISEN: (f64, f64) = (0.85, 0.7);
 
-/// How far the black halo around the result's words, written over the
-/// term, reaches, in pixels of the font at the scale they are written.
-const HALO: f64 = 1.0;
-
 /// Where a card's texts go in a rectangle of `width` × `height`: the
 /// scales of the title, the caption, the example written large and apart,
-/// the result written large and the note, and the bands the title and the
-/// caption take.
+/// the result written large, the note and the count, and the bands the
+/// title and the caption take.
 #[derive(Clone, Debug)]
 pub(super) struct Layout {
     width: f64,
@@ -110,6 +119,7 @@ pub(super) struct Layout {
     spread: f64,
     result: f64,
     note: f64,
+    count: f64,
     /// The band at the top the title takes.
     pub(super) top: f64,
     /// The band at the bottom the caption and the note take.
@@ -134,9 +144,17 @@ impl Layout {
             (height / (GLYPH * rows * down.max(1.0))).min(wide)
         };
         let title = fit(11.0, 0.9, (title_length as f64, 1.0));
-        let caption_scale = fit(15.0, 0.9, caption);
+        // The caption and the note leave the count its room in the
+        // corner at their right, and as much at their left as either
+        // takes in any case.
+        let beside = lines.beside_count();
+        let caption_scale = fit(15.0, 0.9, caption)
+            .min(0.95 * width / (GLYPH * (caption.0 + beside).max(f64::MIN_POSITIVE)));
         let note = lines.note.as_ref().map_or(0.0, |note| {
-            (caption_scale * NOTE).min(fit(15.0, 0.9, (note.width, note.height)))
+            let free = (0.95 * width - beside * GLYPH * caption_scale).max(0.0);
+            (caption_scale * NOTE)
+                .min(fit(15.0, 0.9, (note.width, note.height)))
+                .min(free / (GLYPH * note.width.max(1.0)))
         });
         let top = if card.title.is_some() { GLYPH * title * 1.9 } else { 0.0 };
         let note_band = lines.note.as_ref().map_or(0.0, |laid| GLYPH * note * (laid.height + 0.6));
@@ -164,11 +182,38 @@ impl Layout {
             spread,
             result,
             note,
+            count: caption_scale * COUNT,
             top,
             bottom: bottom.min((height - top).max(0.0)),
             note_band,
             lines,
         }
+    }
+
+    /// The top left of the count, `laid`, in the card's bottom right
+    /// corner: its right end and its foot its margin from the card's, so
+    /// that it grows to the left as it counts.
+    fn count_at(&self, laid: &Laid, height: f64) -> (f64, f64) {
+        let unit = GLYPH * self.count;
+        let margin = COUNT_MARGIN * unit;
+        (self.width - margin - laid.width * unit, height - margin - laid.height * unit)
+    }
+
+    /// The result at `local`: its top left, its scale and how much of it
+    /// shows, from 0 to 1. From when it lands, over the tempo's long time
+    /// and on its easing, it moves from the middle of `over` to its place
+    /// after the caption's `=`, shrinking from large to the caption's size,
+    /// as it fades in.
+    fn result_shown(
+        &self,
+        over: PictureBox,
+        height: f64,
+        (lands, tempo): (Seconds, Tempo),
+        local: Seconds,
+    ) -> Option<((f64, f64), f64, f32)> {
+        let landed = progress(local, lands, tempo.long, tempo.easing);
+        let (place, scale) = self.result_at(over, height, landed)?;
+        Some((place, scale, landed as f32))
     }
 
     /// Where a line `across` characters wide written at `scale` starts
@@ -177,12 +222,21 @@ impl Layout {
         (self.width - GLYPH * scale * across) / 2.0
     }
 
-    /// The top left of the caption, the whole of it centred in its band.
+    /// The top left of the caption: in the middle of its band down, and
+    /// across in the middle unless the count needs the room.
     fn caption_at(&self, height: f64) -> (f64, f64) {
         let (across, down) = self.lines.caption();
         let band = self.bottom - self.note_band;
         let top = height - self.bottom + (band - GLYPH * self.caption * down) / 2.0;
-        (self.centred(across, self.caption), top)
+        (self.clear_of_count(across, self.caption), top)
+    }
+
+    /// Where a line `across` characters wide written at `scale` starts
+    /// across: in the middle, or as far left of it as keeps it clear of
+    /// the count in the corner.
+    fn clear_of_count(&self, across: f64, scale: f64) -> f64 {
+        let free = self.width - GLYPH * self.caption * self.lines.beside_count();
+        self.centred(across, scale).min(free - GLYPH * scale * across).max(0.0)
     }
 
     /// The top left of a piece `down` lines high that starts `left`
@@ -323,8 +377,8 @@ fn centred_on(to: PictureBox, size: (f64, f64)) -> (f64, f64) {
 }
 
 /// Writes the title, the example, its words apart and in the caption, the
-/// result, written large over the term and moving to the caption, the
-/// count of steps and the note of `card` as they are at `local`, from the
+/// result, moving from over the term to the caption, the count of steps in
+/// the corner and the note of `card` as they are at `local`, from the
 /// start of the shot.
 pub(super) fn write_texts(card: &Card, local: Seconds, writing: Writing<'_>) {
     let Writing { canvas, scratch, text, tempo, rectangle, opacity, steps, tint, finished } =
@@ -372,57 +426,38 @@ pub(super) fn write_texts(card: &Card, local: Seconds, writing: Writing<'_>) {
         let colour = tinted(said.colour.blended(Rgb::WHITE, white));
         write_laid((canvas, scratch, text), part, at(place), scale, (colour, shown));
     }
-    if let (Some((now, _)), Some(count)) = (steps, &lines.count) {
-        // The count follows the caption once everything has turned white,
-        // a character after where the result goes.
-        let across =
-            lines.example.width + lines.result.as_ref().map_or(0.0, |result| 3.0 + result.width);
-        let corner = at(in_caption(across + 1.0, count.height));
+    if let (Some((now, _)), Some(_)) = (steps, &lines.count) {
+        // The count stands in the card's bottom right corner once
+        // everything has turned white, its right end still as it grows.
         let words = lay(&counted(now));
+        let corner = at(layout.count_at(&words, height));
         let shown = fade(beats.whitens) * opacity;
         write_laid(
             (canvas, scratch, text),
             &words,
             corner,
-            layout.caption,
-            (tinted(Rgb::grey(0.75)), shown),
+            layout.count,
+            (tinted(Rgb::WHITE), shown),
         );
     }
     if let (Some(outcome), Some(result)) = (&card.result, &lines.result) {
-        // The words appear large over the term, fading in, are held a
-        // moment, and move and shrink to their place in the caption, as
-        // the `=` before them fades in.
-        let appeared = fade(outcome.lands) * opacity;
-        let held =
-            Seconds::new(outcome.lands.get() + 2.0 * tempo.short.get()).unwrap_or(outcome.lands);
-        let landed = moved(held);
+        // The words move and shrink from over the term to their place in
+        // the caption as they fade in, and the `=` before them with them.
         let over = finished.unwrap_or_else(|| {
             let (top, bottom) = (layout.top, height - layout.bottom);
             PictureBox { left: 0.0, top, right: width, bottom }
         });
-        let (place, scale) = layout.result_at(over, height, landed).expect("a result is laid");
+        let (place, scale, shown) = layout
+            .result_shown(over, height, (outcome.lands, tempo), local)
+            .expect("a result is laid");
         let colour = tinted(outcome.colour);
-        if appeared > 0.0 {
-            // A short black halo keeps the words clear of the term under
-            // them.
-            let reach = HALO * scale;
-            let around = [-1.0, 0.0, 1.0];
-            for (x, y) in around.into_iter().flat_map(|x| around.map(|y| (x, y))) {
-                if (x, y) == (0.0, 0.0) {
-                    continue;
-                }
-                let shifted = at((place.0 + x * reach, place.1 + y * reach));
-                write_laid((canvas, scratch, text), result, shifted, scale, (Rgb::BLACK, appeared));
-            }
-        }
-        write_laid((canvas, scratch, text), result, at(place), scale, (colour, appeared));
+        write_laid((canvas, scratch, text), result, at(place), scale, (colour, shown * opacity));
         let equals = at(in_caption(lines.example.width + 1.0, 1.0));
         let parts = [("=", tinted(Rgb::WHITE))];
-        let shown = landed as f32 * opacity;
-        text.write_scaled((canvas, scratch), &parts, equals, layout.caption, shown);
+        text.write_scaled((canvas, scratch), &parts, equals, layout.caption, shown * opacity);
     }
     if let (Some((_, from)), Some(note)) = (&card.note, &lines.note) {
-        let left = layout.centred(note.width, layout.note);
+        let left = layout.clear_of_count(note.width, layout.note);
         let top = height - layout.note_band
             + (layout.note_band - GLYPH * layout.note * note.height) / 2.0
             - GLYPH * layout.note * 0.2;
@@ -495,26 +530,47 @@ pub(super) fn word_boxes(card: &Card, (width, height): (f64, f64)) -> Vec<Pictur
 /// For each position of `tree`, the term of a component applied to
 /// `arguments`, the last outermost, or to every argument along the spine
 /// if their number is not known, which of `said` it is a part of: the one
-/// that stands for its argument, or the one that stands for the rest; none
-/// if no words stand for it.
+/// that stands for its argument, or the one that stands for the function,
+/// which is the component applied to every argument before the first that
+/// words stand for. Each part is a closed term. None for the base that
+/// joins them: the applications of the function to the rest of the
+/// arguments, and whatever no words stand for.
 pub(super) fn said_parts(tree: &Tree, arguments: Option<u32>, said: &[Said]) -> Vec<Option<usize>> {
     let places = tree.places();
-    let rest = said.iter().position(|said| said.stands_for == StandsFor::Rest);
-    let mut parts = vec![rest; places.len()];
+    let mut parts = vec![None; places.len()];
+    // The applications along the spine, from the outermost, and their
+    // arguments.
     let mut at = Position::ROOT;
-    let mut found = Vec::new();
+    let mut spine = Vec::new();
     while let Shape::App { argument } = tree.place(at).shape
-        && arguments.is_none_or(|arguments| found.len() < arguments as usize)
+        && arguments.is_none_or(|arguments| spine.len() < arguments as usize)
     {
-        found.push(argument);
+        spine.push((at, argument));
         at = at.next();
     }
-    found.reverse();
+    spine.reverse();
+    let fill = |parts: &mut [Option<usize>], from: Position, part: usize| {
+        parts[from.index()..tree.place(from).end.index()].fill(Some(part));
+    };
+    // The function: the application whose argument is the first that
+    // words stand for, its function; or the whole term if none is.
+    let first = said
+        .iter()
+        .filter_map(|words| match words.stands_for {
+            StandsFor::Argument(number) => Some(number),
+            StandsFor::Function => None,
+        })
+        .filter(|&number| number as usize <= spine.len())
+        .min();
+    if let Some(function) = said.iter().position(|said| said.stands_for == StandsFor::Function) {
+        let head = first.map_or(Position::ROOT, |number| spine[number as usize - 1].0.next());
+        fill(&mut parts, head, function);
+    }
     for (index, words) in said.iter().enumerate() {
         if let StandsFor::Argument(number) = words.stands_for
-            && let Some(&argument) = found.get(number as usize - 1)
+            && let Some(&(_, argument)) = spine.get(number as usize - 1)
         {
-            parts[argument.index()..tree.place(argument).end.index()].fill(Some(index));
+            fill(&mut parts, argument, index);
         }
     }
     parts
@@ -573,13 +629,76 @@ fn rising_box(words: PictureBox, risen: PictureBox, amount: f64) -> PictureBox {
     }
 }
 
+/// The first state's lines, `inks`, one for each position, `parts` saying
+/// which position is in which part, cut into the pieces the parts are drawn
+/// with and the base that joins them.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Assembly {
+    /// The lines of each part as it is drawn on its own: its positions'
+    /// lines, each line down cut where its own lines, `own`, end or where
+    /// it meets a line of the base across.
+    pub(super) pieces: Vec<Vec<Ink>>,
+    /// The rest, in white: the lines of every position in no part, the
+    /// applications that join the parts above all, and what the lines down
+    /// of the parts are lengthened by down to them.
+    pub(super) base: Vec<Ink>,
+}
+
+/// Cuts `inks` into the pieces and the base, as [`Assembly`] says.
+pub(super) fn assembled(
+    inks: &[Ink],
+    parts: &[Option<usize>],
+    own: &[Option<PictureBox>],
+) -> Assembly {
+    let mut assembly = Assembly { pieces: vec![Vec::new(); own.len()], base: Vec::new() };
+    let white = |segment: Segment, ink: &Ink| Ink::resting(segment, Rgb::WHITE, ink.opacity, false);
+    let mut cut = Vec::new();
+    for (ink, part) in inks.iter().zip(parts) {
+        match part.filter(|&part| own.get(part).copied().flatten().is_some()) {
+            Some(part) => cut.push((ink, part)),
+            None => assembly.base.push(white(ink.segment(), ink)),
+        }
+    }
+    let across: Vec<PictureBox> = assembly
+        .base
+        .iter()
+        .map(Ink::segment)
+        .filter(|segment| !segment.is_down())
+        .map(Segment::rectangle)
+        .collect();
+    for (ink, part) in cut {
+        let segment = ink.segment();
+        let drawn = |segment| Ink::resting(segment, ink.colour, ink.opacity, ink.emphasised);
+        let Segment::Down { column, top, bottom } = segment else {
+            assembly.pieces[part].push(drawn(segment));
+            continue;
+        };
+        // Where the piece ends: at the foot of its own lines, or at the
+        // first line of the base across that it would cover.
+        let foot = own[part].map_or(bottom, |own| own.bottom);
+        let met = across
+            .iter()
+            .filter(|line| line.left < column + 0.5 && column - 0.5 < line.right)
+            .filter(|line| line.bottom > top && line.top < bottom)
+            .map(|line| line.top)
+            .fold(foot, f64::min);
+        let end = met.clamp(top, bottom);
+        if end > top {
+            assembly.pieces[part].push(drawn(Segment::Down { column, top, bottom: end }));
+        }
+        if bottom > end {
+            assembly.base.push(white(Segment::Down { column, top: end, bottom }, ink));
+        }
+    }
+    assembly
+}
+
 /// Draws the first state's lines, `inks`, one for each position, part by
-/// part as the example's beats place them at `local`: the term of each
+/// part as the example's beats place them at `local`: the piece of each
 /// part, as it rises, from its words, `words`, to its box over them,
 /// `risen`, growing and fading in; and as the words gather, moving and
-/// growing or shrinking to its place in the term that `mapping` draws, the
-/// lines that the applications around it lengthen growing down to it.
-/// What no words stand for fades in as they gather.
+/// growing or shrinking to its place in the term that `mapping` draws, onto
+/// the base, which fades in where it stays, under the pieces.
 pub(super) fn draw_parts(
     (beats, tempo): (Beats, Tempo),
     (inks, parts, own): (&[Ink], &[Option<usize>], &[Option<PictureBox>]),
@@ -588,39 +707,23 @@ pub(super) fn draw_parts(
     accumulator: &mut Accumulator,
 ) {
     let gathered = progress(local, beats.gathers, tempo.long, tempo.easing);
-    let unsaid: Vec<Ink> = inks
-        .iter()
-        .zip(parts)
-        .filter(|&(_, part)| part.is_none())
-        .map(|(ink, _)| Ink { opacity: ink.opacity * gathered as f32, ..*ink })
-        .collect();
-    paint(&unsaid, mapping, accumulator);
+    let Assembly { pieces, mut base } = assembled(inks, parts, own);
+    for ink in &mut base {
+        ink.opacity *= gathered as f32;
+    }
+    paint(&base, mapping, accumulator);
     let rising = progress(local, beats.rises, tempo.long, tempo.easing);
     if rising <= 0.0 {
         return;
     }
-    for (index, whole) in own.iter().enumerate() {
+    for (index, (whole, mut part)) in own.iter().zip(pieces).enumerate() {
         let (Some(whole), Some(Some(to))) = (*whole, risen.get(index).copied()) else {
             continue;
         };
         let from = words.get(index).map_or(to, |&words| rising_box(words, to, rising));
-        // The lines the applications around the part lengthen grow down
-        // as it lands.
-        let reach = |end: f64| whole.bottom + (end - whole.bottom).max(0.0) * gathered;
-        let part: Vec<Ink> = inks
-            .iter()
-            .zip(parts)
-            .filter(|&(_, part)| *part == Some(index))
-            .map(|(ink, _)| {
-                let segment = match ink.segment() {
-                    Segment::Down { column, top, bottom } if bottom > whole.bottom => {
-                        Segment::Down { column, top, bottom: reach(bottom) }
-                    }
-                    segment => segment,
-                };
-                Ink::resting(segment, ink.colour, ink.opacity * rising as f32, ink.emphasised)
-            })
-            .collect();
+        for ink in &mut part {
+            ink.opacity *= rising as f32;
+        }
         let (picture_width, picture_height) =
             ((whole.right - whole.left).max(1.0), (whole.bottom - whole.top).max(1.0));
         let start = (
@@ -657,7 +760,7 @@ mod tests {
     }
 
     #[test]
-    fn the_words_of_an_example_stand_for_the_arguments_and_the_rest() {
+    fn the_words_of_an_example_stand_for_closed_parts_joined_by_the_rest() {
         let mut store = TermStore::new();
         // A component `λa b. a`, bound as a definition, applied to two
         // arguments.
@@ -666,24 +769,36 @@ mod tests {
         let tree = Tree::new(&mut layouter, &store, term, TreeLimit::DEFAULT).unwrap();
         let said = [
             said("x", StandsFor::Argument(1)),
-            said("plus", StandsFor::Rest),
+            said("plus", StandsFor::Function),
             said("y", StandsFor::Argument(2)),
         ];
         let parts = said_parts(&tree, Some(2), &said);
-        // The three applications, `λk`, `k` and the definition, then the
+        // The two applications to the arguments join the parts; then the
+        // function, the application of `λk. k` to the definition, and the
         // first argument `λx. x` and the second `λy z. z`.
         assert_eq!(parts.len(), 13);
-        assert_eq!(&parts[..8], [Some(1); 8]);
+        assert_eq!(&parts[..2], [None; 2]);
+        assert_eq!(&parts[2..8], [Some(1); 6]);
         assert_eq!(&parts[8..10], [Some(0); 2]);
         assert_eq!(&parts[10..], [Some(2); 3]);
-        // With no words for the rest, it has none.
+        // With no words for the function, it joins the rest.
         let parts = said_parts(&tree, Some(2), &said[..1]);
         assert_eq!(parts.iter().filter(|part| part.is_some()).count(), 2);
+        // The function is applied to every argument before the first that
+        // words stand for: with words for the second alone, to the first.
+        let parts = said_parts(&tree, Some(2), &said[1..]);
+        assert_eq!(&parts[..1], [None]);
+        assert_eq!(&parts[1..10], [Some(0); 9]);
+        assert_eq!(&parts[10..], [Some(1); 3]);
         // Not knowing how many arguments there are, every one along the
-        // spine is taken for one: the definition is the first.
+        // spine is taken for one: the definition is the first, and the
+        // function `λk. k` alone.
         let parts = said_parts(&tree, None, &said);
+        assert_eq!(&parts[..3], [None; 3]);
+        assert_eq!(&parts[3..5], [Some(1); 2]);
         assert_eq!(&parts[5..8], [Some(0); 3]);
         assert_eq!(&parts[8..10], [Some(2); 2]);
+        assert_eq!(&parts[10..], [None; 3]);
     }
 
     fn beats() -> Beats {
@@ -704,7 +819,7 @@ mod tests {
             example: Some(beats()),
             said: vec![
                 said("1.5", StandsFor::Argument(2)),
-                said("+", StandsFor::Rest),
+                said("+", StandsFor::Function),
                 said("2.25", StandsFor::Argument(3)),
             ],
             result: Some(Outcome {
@@ -719,8 +834,7 @@ mod tests {
         for size in [(1824.0, 474.0), (400.0, 200.0)] {
             let layout = Layout::new(&card, size, Some(601));
             let (left, top) = layout.caption_at(size.1);
-            let caption =
-                "1.5 + 2.25 = 3.75 (601 β)".chars().count() as f64 * GLYPH * layout.caption;
+            let caption = "1.5 + 2.25 = 3.75".chars().count() as f64 * GLYPH * layout.caption;
             assert!((layout.lines.caption().0 * GLYPH * layout.caption - caption).abs() < 1e-9);
             assert!(left >= 0.0 && left + caption <= size.0);
             assert!(top >= size.1 - layout.bottom && top + GLYPH * layout.caption <= size.1);
@@ -749,7 +863,7 @@ mod tests {
         let card = Card {
             title: Some(("a".into(), Seconds::ZERO)),
             example: Some(beats()),
-            said: vec![said("x", StandsFor::Argument(1)), said("f", StandsFor::Rest)],
+            said: vec![said("x", StandsFor::Argument(1)), said("f", StandsFor::Function)],
             ..Card::default()
         };
         let size = (1824.0, 474.0);
@@ -809,13 +923,13 @@ mod tests {
     }
 
     #[test]
-    fn a_result_is_written_large_over_the_term_and_lands_at_the_end_of_the_caption() {
+    fn a_result_moves_from_over_the_term_to_the_caption_shrinking_as_it_fades_in() {
         let card = Card {
             title: Some(("binary addition".into(), Seconds::ZERO)),
             example: Some(beats()),
             said: vec![
                 said("2048", StandsFor::Argument(1)),
-                said("+", StandsFor::Rest),
+                said("+", StandsFor::Function),
                 said("2056", StandsFor::Argument(2)),
             ],
             result: Some(Outcome {
@@ -831,21 +945,172 @@ mod tests {
         let layout = Layout::new(&card, size, None);
         let over = PictureBox { left: 600.0, top: 150.0, right: 1200.0, bottom: 300.0 };
         let result = layout.lines.result.as_ref().unwrap();
-        let ((left, top), scale) = layout.result_at(over, size.1, 0.0).unwrap();
-        // Large, on the middle of the term, and no larger than the example.
-        assert!(scale > layout.caption && scale <= layout.example);
-        let middle =
-            (left + GLYPH * scale * result.width / 2.0, top + GLYPH * scale * result.height / 2.0);
-        assert!((middle.0 - 900.0).abs() < 1e-9 && (middle.1 - 225.0).abs() < 1e-9);
-        // In the end, at the caption's scale, after the example and an `=`.
-        let (place, scale) = layout.result_at(over, size.1, 1.0).unwrap();
-        assert!((scale - layout.caption).abs() < 1e-9);
+        let tempo = Tempo::DEFAULT;
+        let lands = Seconds::new(10.0).unwrap();
+        let shown = |after: f64| {
+            let local = Seconds::new(lands.get() + after * tempo.long.get()).unwrap();
+            layout.result_shown(over, size.1, (lands, tempo), local).unwrap()
+        };
+        let middle = |(left, top): (f64, f64), scale: f64| {
+            (left + GLYPH * scale * result.width / 2.0, top + GLYPH * scale * result.height / 2.0)
+        };
+        // As it lands: large, on the middle of the term, no larger than
+        // the example, and not yet seen; before, the same.
+        let (place, large, seen) = shown(0.0);
+        assert!(large > layout.caption && large <= layout.example);
+        let from = middle(place, large);
+        assert!((from.0 - 900.0).abs() < 1e-9 && (from.1 - 225.0).abs() < 1e-9);
+        assert_eq!(seen, 0.0);
+        assert_eq!(shown(-0.5), (place, large, seen));
+        // Half way through its time: half way there on the straight line,
+        // half seen, and half way to the caption's scale by ratio, on the
+        // tempo's easing, which is half way at half time.
         let end = layout.in_caption(layout.lines.example.width + 3.0, result.height, size.1);
+        let to = middle(end, layout.caption);
+        let (place, scale, seen) = shown(0.5);
+        let half = middle(place, scale);
+        assert!((half.0 - (from.0 + to.0) / 2.0).abs() < 1e-9);
+        assert!((half.1 - (from.1 + to.1) / 2.0).abs() < 1e-9);
+        assert!((scale - (large * layout.caption).sqrt()).abs() < 1e-9);
+        assert!((seen - 0.5).abs() < 1e-6);
+        // At the end of its time: in its place after the `=`, at the
+        // caption's scale, whole; and there after.
+        let (place, scale, seen) = shown(1.0);
         assert!((place.0 - end.0).abs() < 1e-9 && (place.1 - end.1).abs() < 1e-9);
-        // It shrinks all the way.
-        let scales: Vec<f64> = (0..=10)
-            .map(|step| layout.result_at(over, size.1, f64::from(step) / 10.0).unwrap().1)
-            .collect();
-        assert!(scales.windows(2).all(|pair| pair[1] <= pair[0]));
+        assert!((scale - layout.caption).abs() < 1e-9);
+        assert_eq!(seen, 1.0);
+        assert_eq!(shown(3.0), (place, scale, seen));
+    }
+
+    /// The storyboard of the film.
+    fn stories() -> crate::storyboard::Storyboard {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("storyboards/stories.film");
+        crate::storyboard::read(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_count_stands_in_the_card_s_corner_clear_of_its_caption_note_and_term() {
+        // The film's cards, large and in the grid: a cell of one row of
+        // two, and of the grid of five by four, on a frame 1920 × 1080.
+        let storyboard = stories();
+        // The widest count of any card, softmax's, and a wider one.
+        let mut cards = 0;
+        for card in storyboard.layers.iter().filter_map(|layer| layer.card.as_ref()) {
+            if card.example.is_none() {
+                continue;
+            }
+            cards += 1;
+            for size in [(1848.0, 474.0), (350.0, 225.0)] {
+                for total in [4926, 99_999] {
+                    let layout = Layout::new(card, size, Some(total));
+                    let count = lay(&counted(total));
+                    let (left, top) = layout.count_at(&count, size.1);
+                    let unit = GLYPH * layout.count;
+                    let (right, bottom) = (left + count.width * unit, top + count.height * unit);
+                    let named = format!("{:?} at {size:?} counting {total}", card.title);
+                    // In the corner, its margin from the card's edges.
+                    let margin = COUNT_MARGIN * unit;
+                    assert!((size.0 - right - margin).abs() < 1e-9, "{named}");
+                    assert!((size.1 - bottom - margin).abs() < 1e-9, "{named}");
+                    assert!(left > 0.0 && top > 0.0, "{named}");
+                    // Below the term's room.
+                    assert!(top >= size.1 - layout.bottom, "{named}");
+                    // Clear of the caption, the result written in it, and
+                    // of the note.
+                    let (across, down) = layout.lines.caption();
+                    let caption = layout.caption_at(size.1);
+                    let caption_right = caption.0 + across * GLYPH * layout.caption;
+                    let caption_bottom = caption.1 + down * GLYPH * layout.caption;
+                    let apart =
+                        |(near, far): (f64, f64), (from, to): (f64, f64)| far <= from || to <= near;
+                    assert!(
+                        apart((caption.0, caption_right), (left, right))
+                            || apart((caption.1, caption_bottom), (top, bottom)),
+                        "{named}: the caption to {caption_right}, the count from {left}"
+                    );
+                    if let Some(note) = &layout.lines.note {
+                        let note_left = layout.clear_of_count(note.width, layout.note);
+                        let note_right = note_left + note.width * GLYPH * layout.note;
+                        let note_top = size.1 - layout.note_band;
+                        assert!(
+                            apart((note_left, note_right), (left, right))
+                                || apart((note_top, size.1), (top, bottom)),
+                            "{named}: the note to {note_right}, the count from {left}"
+                        );
+                    }
+                    assert!(caption.0 >= 0.0 && caption_right <= size.0, "{named}");
+                }
+            }
+        }
+        assert_eq!(cards, 9);
+    }
+
+    #[test]
+    fn the_pieces_rest_on_the_white_base_and_cover_none_of_it_on_every_card() {
+        use lambda_library::StandardLibrary;
+
+        use crate::motion::node_segments;
+        use crate::source::exhibit::exhibit;
+        use crate::storyboard::SourceSpec;
+
+        let storyboard = stories();
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let mut layouter = Layouter::new(Style::Standard);
+        let mut cards = 0;
+        for layer in &storyboard.layers {
+            let (Some(card), SourceSpec::Exhibit { name, .. }) = (&layer.card, &layer.source)
+            else {
+                continue;
+            };
+            let applied = exhibit(name).unwrap().linked(&components, &mut library);
+            let tree = Tree::new(&mut layouter, library.store(), applied.term, TreeLimit::DEFAULT)
+                .unwrap();
+            let parts = said_parts(&tree, Some(applied.arguments), &card.said);
+            let own = said_boxes(&tree, &parts, card.said.len());
+            let inks: Vec<Ink> = node_segments(&tree)
+                .into_iter()
+                .map(|segment| Ink::resting(segment, Rgb::grey(0.5), 1.0, false))
+                .collect();
+            let Assembly { pieces, base } = assembled(&inks, &parts, &own);
+            // Every part said has its piece, inside its own box.
+            for (index, piece) in pieces.iter().enumerate() {
+                assert!(!piece.is_empty(), "{name}: part {index}");
+                let own = own[index].unwrap();
+                for ink in piece {
+                    let rectangle = ink.segment().rectangle();
+                    assert!(
+                        rectangle.top >= own.top && rectangle.bottom <= own.bottom,
+                        "{name}: part {index}"
+                    );
+                }
+            }
+            // No pixel of a piece covers one of the base, and the base is
+            // white.
+            let area = |a: PictureBox, b: PictureBox| {
+                (a.right.min(b.right) - a.left.max(b.left)).max(0.0)
+                    * (a.bottom.min(b.bottom) - a.top.max(b.top)).max(0.0)
+            };
+            for (index, piece) in pieces.iter().enumerate() {
+                for ink in piece {
+                    let drawn = ink.segment().rectangle();
+                    for line in &base {
+                        let covered = area(drawn, line.segment().rectangle());
+                        assert!(covered == 0.0, "{name}: part {index} covers the base");
+                    }
+                }
+            }
+            assert!(base.iter().all(|ink| ink.colour == Rgb::WHITE), "{name}");
+            // Together they are the term's lines, no more and no less.
+            let length = |inks: &[Ink]| inks.iter().map(|ink| ink.segment().length()).sum::<f64>();
+            let cut = length(&base) + pieces.iter().map(|piece| length(piece)).sum::<f64>();
+            assert!((cut - length(&inks)).abs() < 1e-6, "{name}");
+            // The base joins them: the applications to the arguments said,
+            // at least.
+            let said = card.said.iter().filter(|said| said.stands_for != StandsFor::Function);
+            assert!(base.iter().filter(|ink| !ink.segment().is_down()).count() >= said.count());
+            cards += 1;
+        }
+        assert_eq!(cards, 9);
     }
 }

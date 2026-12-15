@@ -317,7 +317,7 @@ fn read_layer(
         engine: None,
         steps: None,
         beats: Vec::new(),
-        fade: Fade { length: Seconds::ZERO, easing: Easing::EaseInOut },
+        fade: Fade { length: Seconds::ZERO, easing: Easing::Smoother },
         tint: None,
         border: None,
         regions: Vec::new(),
@@ -464,7 +464,7 @@ fn read_layer(
                     let double = positive(arguments.word("the time the rate doubles in")?)?;
                     Pace::Exponential { first, double }
                 } else {
-                    Pace::Eased(arguments.optional_name().unwrap_or(Easing::EaseInOut))
+                    Pace::Eased(arguments.optional_name().unwrap_or(Easing::Smooth))
                 };
                 parts.beats.push(Beat { at, position, pace });
             }
@@ -548,7 +548,7 @@ fn read_layer(
             "fade" => {
                 let word = arguments.word("the length of the fade")?;
                 let length = within(word, seconds(word)?)?;
-                let easing = arguments.optional_name().unwrap_or(Easing::EaseInOut);
+                let easing = arguments.optional_name().unwrap_or(Easing::Smoother);
                 parts.fade = Fade { length, easing };
             }
             "tint" => {
@@ -740,13 +740,17 @@ fn read_layer(
             }
             "say" => {
                 let text = quoted(arguments.word("the words")?, "the words, quoted")?;
-                let kind = arguments.word("argument N or rest")?;
-                let stands_for = match bare(kind, "argument N or rest")? {
-                    "rest" => {
-                        if parts.card.said.iter().any(|said| said.stands_for == StandsFor::Rest) {
-                            return Err(error(StoryboardErrorKind::Repeated("rest"), kind.span));
+                let kind = arguments.word("argument N or function")?;
+                let stands_for = match bare(kind, "argument N or function")? {
+                    "function" => {
+                        let function = StandsFor::Function;
+                        if parts.card.said.iter().any(|said| said.stands_for == function) {
+                            return Err(error(
+                                StoryboardErrorKind::Repeated("function"),
+                                kind.span,
+                            ));
                         }
-                        StandsFor::Rest
+                        function
                     }
                     "argument" => {
                         let word = arguments.word("the argument's number, from 1")?;
@@ -870,7 +874,7 @@ fn read_layer(
                     return Err(error(StoryboardErrorKind::Missing("over"), end));
                 }
                 let over = seconds(arguments.word("a time")?)?;
-                let easing = arguments.optional_name::<Easing>().unwrap_or(Easing::EaseInOut);
+                let easing = arguments.optional_name::<Easing>().unwrap_or(Easing::Smooth);
                 parts.unfold = Some((Unfold { at, over, easing }, directive.span));
             }
             "new" => {
@@ -926,7 +930,7 @@ fn read_layer(
                         word.span,
                     ));
                 }
-                let easing = arguments.optional_name::<Easing>().unwrap_or(Easing::EaseInOut);
+                let easing = arguments.optional_name::<Easing>().unwrap_or(Easing::Smooth);
                 let flight = Flight { at, over, to: LayerIndex(to), region, easing };
                 parts.fly = Some((flight, directive.span));
             }
@@ -1072,7 +1076,7 @@ fn read_layer(
             target: CameraTarget::Whole,
             fit: Fit::Keep,
             margin: 0.05,
-            easing: Easing::EaseInOut,
+            easing: Easing::Smooth,
             over: Seconds::ZERO,
         });
     }
@@ -1323,7 +1327,7 @@ fn read_steps(arguments: &mut Arguments<'_, '_>) -> Result<StepsSpec, Storyboard
             StepsSpec::Ramp { from, to, easing }
         }
         "fill" => {
-            let easing = arguments.optional_name().unwrap_or(Easing::Linear);
+            let easing = arguments.optional_name().unwrap_or(Easing::Smooth);
             let over = if arguments.keyword("over") {
                 Some(seconds(arguments.word("a time")?)?)
             } else {
@@ -1594,7 +1598,7 @@ fn read_camera(
         target,
         fit: Fit::Keep,
         margin: 0.05,
-        easing: Easing::EaseInOut,
+        easing: Easing::Smooth,
         over: Seconds::ZERO,
     };
     while let Some(word) = arguments.peek() {

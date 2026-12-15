@@ -25,7 +25,7 @@
 //!     source  term "church_add (λf x. f (f x)) (λf x. f x)"
 //!     engine  stepper normal-order
 //!     steps   each 0.8s
-//!     fade    0.4s ease-in-out
+//!     fade    0.4s smoother
 //!     mark    redex redex
 //!     mark    argument argument
 //!     camera  at 0s fit whole keep margin 8%
@@ -34,7 +34,7 @@
 //!
 //! | entry              | says                                                       |
 //! |--------------------|------------------------------------------------------------|
-//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER`, `tempo EASING SHORT LONG` (how every text and card moves, how long a fade takes and how long a move) |
+//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER` (the beta-steps shown so far, in white), `tempo EASING SHORT LONG` (how every text and card moves, how long a fade takes and how long a move) |
 //! | `palette`          | names and hues, in degrees, as pairs: `softmax 190`        |
 //! | `shot NAME LENGTH` | a stretch of the film; shots follow one another            |
 //! | `layer SHOT/NAME`  | a rectangle of the screen during a shot                    |
@@ -47,26 +47,26 @@
 //! | `tint`    | `HUE` or `#rrggbb`: the colour of what no mark colours |
 //! | `region`  | `NAME hue HUE` or `NAME #rrggbb`, NAME one of embedding, attention, mlp, classifier, tables, step, sampling, loop, tokens, page: the colour of that region of a run's term, found by its structure |
 //! | `tone`    | `linear` or `gamma POWER`: the light of a pixel as the share the lines cover raised to POWER (above 0, at most 4), so that dense and sparse parts both show texture; linear by default |
-//! | `steps`   | `each TIME` · `per-frame COUNT` · `ramp FROM TO [EASING]` · `fill [EASING] [over TIME]` · `hold`, counted from when the layer appears |
-//! | `beat`    | `TIME at COUNT\|all\|start COMPONENT [N]\|end COMPONENT [N] [EASING\|exp first TIME double TIME]`, repeated, in order: where the reduction is at that time, a run's applications named by component and counted from 1, and how it goes there from the beat before: eased over the time between, or `exp`, step after step from the beat before, the first step taking `first` and the rate of steps doubling every `double`, held once there and there at the time in any case; a layer paced by beats has no `steps` |
+//! | `steps`   | `each TIME` · `per-frame COUNT` · `ramp FROM TO [EASING]` · `fill [EASING] [over TIME]`, smoothstep unless given · `hold`, counted from when the layer appears |
+//! | `beat`    | `TIME at COUNT\|all\|start COMPONENT [N]\|end COMPONENT [N] [EASING\|exp first TIME double TIME]`, repeated, in order: where the reduction is at that time, a run's applications named by component and counted from 1, and how it goes there from the beat before: eased over the time between, smoothstep unless given, or `exp`, step after step from the beat before, the first step taking `first` and the rate of steps doubling every `double`, held once there and there at the time in any case; a layer paced by beats has no `steps` |
 //! | `pace`    | `end COMPONENT N at TIME first TIME ratio PART floor TIME [EASING]`: beats for a run, the `N`th application of a component ending at the time given, the next one `first` later, and each after it in that part of the time of the one before, while that is at least `floor`: a reduction that slows down for one application and speeds up after it |
-//! | `fade`    | `TIME [EASING]`: how long two states are mixed at the end of the first |
+//! | `fade`    | `TIME [EASING]`: how long two states are mixed at the end of the first, smootherstep unless given |
 //! | `style`   | `move [hold PART] [tint mix\|keep] [EASING] [outline changing [HUE\|#rrggbb]]`, one morph from each diagram to the next, its parts lit in the first half of the hold and back at rest in the second, the hold a part of every step however long, a quarter unless given; the copies of the argument land in a mix of its colour and the variable's, or keep its colour; smootherstep by default; `outline changing` frames every line that does more than move as it is, green unless given, with its middle drawn along it where its length changes · `fade`: how a step slow enough to watch is shown; `move` is the default |
 //! | `mark`    | `NAME redex\|binder\|link\|argument\|contractum\|current\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given; `binder` and `link` colour a step's binder and its link apart from its occurrences, `current` the arguments of the application a run is reducing |
 //! | `border`  | `HUE` or `#rrggbb`: the colour of the thin frame around a layer that does not fill the screen |
-//! | `camera`  | `at TIME fit whole\|mark NAME\|regions [NAME,NAME…]\|display [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]`; `display`, in a run's term, the part of the page's display that its screen unfolds from |
+//! | `camera`  | `at TIME fit whole\|mark NAME\|regions [NAME,NAME…]\|display [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]`, smoothstep unless given; `display`, in a run's term, the part of the page's display that its screen unfolds from |
 //! | `follow`  | `TIME`: how quickly the camera follows a target that moves |
 //! | `place`   | `full` · `inset CORNER PART [by PART]`, of the frame's width and, if given, its height · `cell C,R of CxR`, counted from 1 |
-//! | `appear`  | `at TIME [fade TIME]` · `leave at TIME` |
-//! | `fly`     | `at TIME over TIME to SHOT/LAYER REGION [EASING]`: the layer moves and shrinks onto the widest piece of a region in view of an earlier layer of the shot, fading as it lands |
+//! | `appear`  | `at TIME [fade TIME]` · `leave at TIME`, fading on smoothstep |
+//! | `fly`     | `at TIME over TIME to SHOT/LAYER REGION [EASING]`: the layer moves and shrinks onto the widest piece of a region in view of an earlier layer of the shot, fading as it lands, smoothstep unless given |
 //! | `caption` | `FROM..TO "TEXT" [top\|bottom\|on REGION]`, across the layer or on the widest piece of a region of a run's term in view |
 //! | `move`    | `at TIME [over TIME] to PLACE`, as `place` takes it: the layer moves and grows or shrinks to another place, over the tempo's long time unless given |
-//! | `unfold`  | `at TIME over TIME [EASING]`: a page is shown first as its display's diagram, a ribbon in which the rows of its screen lie one after another, and its rows then slide into their places while the rest of the diagram fades |
+//! | `unfold`  | `at TIME over TIME [EASING]`, smoothstep unless given: a page is shown first as its display's diagram, a ribbon in which the rows of its screen lie one after another, and its rows then slide into their places while the rest of the diagram fades |
 //! | `new`     | `HUE\|#rrggbb fade TIME`, `hue` before a hue: the pixels a page lights for each piece of text it writes are lit in the colour, which fades to the layer's over the time on the tempo's easing |
 //! | `title`   | `"TEXT" at TIME`: a card's title, written large at its top, fading in |
-//! | `example` | `at TIME spread TIME rise TIME gather TIME white TIME`: the beats of a card's example, one after another: written large in the middle, fading in; its words moved down to the bottom and apart; the terms of the parts rising from their words at once, each from its words' place and size to its own; the words gathered into the caption as the terms are put together into one; and the words and the term turned white |
-//! | `say`     | `"WORDS" argument N\|rest hue HUE\|#rrggbb`, repeated, in the order they are written: a part of the example and the part of the term it stands for, an argument of the component, counted from 1, or the rest, written and drawn in that colour until the example turns white |
-//! | `result`  | `"TEXT" hue HUE\|#rrggbb at TIME [unfold TIME] land TIME`: when the term turns to the colour, after its reduction; when the display it has become unfolds into its screen, for an exhibit that draws one; and when the words appear large over the term in the colour, and then move and shrink to the end of the caption, after an `=` |
+//! | `example` | `at TIME spread TIME rise TIME gather TIME white TIME`: the beats of a card's example, one after another: written large in the middle, fading in; its words moved down to the bottom and apart; the terms of the parts rising from their words at once, each from its words' place and size to its own; the words gathered into the caption as the terms move together onto the white base that joins them, the applications and the lines down to them, which fades in where it stays; and the words and the term turned white |
+//! | `say`     | `"WORDS" argument N\|function hue HUE\|#rrggbb`, repeated, in the order they are written: a part of the example and the part of the term it stands for, a closed term of its own: an argument of the component, counted from 1, or the function given them, the component with its definitions bound around it and applied to the arguments before the first that words stand for; written and drawn in that colour until the example turns white |
+//! | `result`  | `"TEXT" hue HUE\|#rrggbb at TIME [unfold TIME] land TIME`: when the term turns to the colour, after its reduction; when the display it has become unfolds into its screen, for an exhibit that draws one; and when the words appear over the term in the colour, moving and shrinking to the end of the caption, after an `=`, as they fade in |
 //! | `note`    | `"TEXT" at TIME`: a line written small under the caption, fading in |
 //!
 //! [`read`] turns the text into a [`Storyboard`], every name resolved and

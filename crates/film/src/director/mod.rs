@@ -3,6 +3,7 @@
 //! written, and the frame handed out in sRGB.
 
 mod card;
+mod counter;
 mod framed;
 mod layer;
 mod moving;
@@ -16,6 +17,7 @@ use lambda_diagram::{Layouter, PixelLimit, Style};
 use lambda_library::StandardLibrary;
 use lambda_term::{TermId, TermStore};
 
+pub use self::counter::{counted, grouped};
 use self::layer::{LayerState, Slot};
 use crate::colour::SrgbTable;
 use crate::motion::TreeLimit;
@@ -342,7 +344,7 @@ impl Director {
             })
             .collect();
         let total = total_shown(&shown);
-        let text = format!("β {}", grouped(total));
+        let text = counted(total);
         let scale = film.text_scale;
         let width = self.text.width(&text, scale);
         let height = self.text.height(scale);
@@ -361,25 +363,11 @@ impl Director {
             &text,
             (left, top),
             scale,
-            film.plain,
+            crate::colour::Rgb::WHITE,
             film.background,
             1.0,
         );
     }
-}
-
-/// `number` with its digits in groups of three.
-#[must_use]
-pub fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
 }
 
 /// How much of something that fades in from `enter` over `fade`, and out
@@ -409,7 +397,7 @@ fn presence(now: Seconds, enter: Seconds, leave: Option<Seconds>, fade: Seconds)
         } else if fade.get() <= 0.0 {
             1.0
         } else {
-            ((now.get() - from.get()) / fade.get()).min(1.0)
+            crate::time::Easing::Smooth.apply((now.get() - from.get()) / fade.get())
         }
     };
     let leaving = leave.map_or(0.0, ramp);
@@ -419,14 +407,6 @@ fn presence(now: Seconds, enter: Seconds, leave: Option<Seconds>, fade: Seconds)
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn numbers_are_grouped_in_threes() {
-        assert_eq!(grouped(0), "0");
-        assert_eq!(grouped(999), "999");
-        assert_eq!(grouped(1000), "1,000");
-        assert_eq!(grouped(50_628_811), "50,628,811");
-    }
 
     #[test]
     fn the_layers_of_one_run_count_its_beta_steps_once() {

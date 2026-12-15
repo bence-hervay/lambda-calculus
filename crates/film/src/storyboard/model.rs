@@ -372,14 +372,16 @@ pub struct Said {
 }
 
 /// The part of a card's term some words stand for. The term is a
-/// component applied to arguments, its definitions bound around it.
+/// component applied to arguments, its definitions bound around it, and
+/// each part is a closed term of its own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StandsFor {
     /// An argument, counted from 1.
     Argument(u32),
-    /// Everything that is not an argument some words stand for: the
-    /// component and its definitions.
-    Rest,
+    /// The function the arguments are given to: the component with its
+    /// definitions bound around it, applied to every argument before the
+    /// first that words stand for.
+    Function,
 }
 
 /// A flight of a layer from its place onto a region of a run's term that
