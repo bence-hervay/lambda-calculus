@@ -42,9 +42,9 @@ film 1920x1080 60fps
     tempo      smooth 0.5s 1.2s
 
 -- The substitution's colours, the same in every step of every card: the
--- argument in blue, the variable in red, its binder and each occurrence
--- down to the top edge of the line across it meets, and the application's
--- link in yellow, which turns back to white as it shrinks. Every step
+-- argument in blue, the variable in red, its binder and the whole line of
+-- each occurrence, and the application's link in yellow, which turns back
+-- to white as it shrinks. Every step
 -- lights up from white before it moves, the copies land half blue and half
 -- red, in purple, and it goes back to white before the next step lights
 -- up. The words of the cards and their terms: every value in one blue,
