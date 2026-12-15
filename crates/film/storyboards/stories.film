@@ -15,14 +15,15 @@
 -- than for a few; every step in it holds a sixth of its time around one
 -- smootherstep morph. Every other motion is a smoothstep. Each card then
 -- sits small in the grid below and runs again, at one rate, while the
--- next is introduced. The cards then fly onto
--- the regions of the term of the whole run where their kind of work is
--- done, and the run goes: its first forward pass slowly, every
--- application bound one after another and reduced by the machine, each
--- pass after it quicker, a close view of the sampling of the first token,
--- the token written into the page's display in the term, the page's
--- screen unfolded from that display, and the rest of the text quickly
--- onto the page.
+-- next is introduced. The cards then fly onto the regions of the term of
+-- the whole run where their kind of work is done, the term filling the
+-- screen, and its colours turn white. The run goes to its first token on
+-- one smoothstep, every application bound one after another and reduced
+-- by the machine; the camera glides into the page's display in the term
+-- as the token is written into it, the page's screen unfolds from that
+-- display, and the rest of the text goes quickly onto the page. Above
+-- the count of beta-reductions in the corner, the BLC bits of the run's
+-- term as it is shown.
 film 1920x1080 60fps
     background #000000
     plain      #8a8aa0
@@ -53,11 +54,12 @@ run stories
 
 shot cards 240.8s
 
--- The term of the whole run comes up beneath the cards as they gather.
+-- The term of the whole run comes up beneath the cards as they gather,
+-- filling the screen, its regions coloured.
 layer cards/whole
     source  run stories
     beat    0s    at 0
-    tint    #2e2e44
+    tint    #ffffff
     region  embedding hue 130
     region  attention hue 230
     region  mlp hue 160
@@ -68,9 +70,8 @@ layer cards/whole
     region  tables hue 30
     region  tokens hue 80
     region  page hue 320
-    tone    gamma 0.5
-    camera  at 0s fit regions embedding,attention,mlp,classifier squeeze 20000x margin 3%
-    follow  0.3s
+    camera  at 0s fit whole squeeze margin 0%
+    follow  0s
     appear  at 236.10s fade 1.2s
 
 layer cards/not
@@ -294,25 +295,22 @@ layer cards/display
 shot whole 32s
 
 -- Beats are times of the shot; a layer that appears later starts at the
--- beat of its appearance. The first forward pass is slow, and each after
--- it takes half the time of the one before; the sampling of the first
--- token is seen close. Then the camera goes to the display of the page in
--- the run's term, stretched to show it, and the page's screen unfolds
--- from that display, row by row, as the first token is written into it,
--- and moves to its inset, where the rest of the text goes onto it. Each
--- token is written in the green of the cards' results and fades to white.
-layer whole/map
+-- beat of its appearance. The run's term fills the screen on every frame,
+-- stretched across and down, white on black once its regions, named
+-- while they are coloured, have turned white. It runs to its first token
+-- on one smoothstep, slow at the start and as the token is written; the
+-- camera glides into the display of the page in the run's term at 1:1,
+-- and the page's screen unfolds from that display, row by row, as the
+-- first token is written into it, and moves to its inset, where the rest
+-- of the text goes onto it. Each token is written in the green of the
+-- cards' results and fades to white.
+layer whole/run
     source  run stories
     beat    0s    at 0
-    pace    end model_llama_step 1 at 8s first 4s ratio 50% floor 0.5s
-    beat    16s   at start sample_logits smooth
-    beat    19s   at end sample_logits smooth
-    beat    20.2s at start display_text_append 2
     beat    23.2s at end display_text_append 2 smooth
     beat    26.8s at end display_text_append 2
     beat    31s   at all smooth
-    tint    #2e2e44
-    mark    current current hue 50
+    tint    #ffffff
     region  embedding hue 130
     region  attention hue 230
     region  mlp hue 160
@@ -323,66 +321,15 @@ layer whole/map
     region  tables hue 30
     region  tokens hue 80
     region  page hue 320
-    tone    gamma 0.5
-    camera  at 0s fit regions embedding,attention,mlp,classifier squeeze 20000x margin 3%
-    follow  0.3s
+    whiten  at 3.6s
+    camera  at 0s fit whole squeeze margin 0%
+    camera  at 19.8s fit display keep margin 4% over 1.4s
+    camera  at 27.2s fit whole squeeze margin 0% over 1.2s
+    follow  0s
     caption 0.3s..3.6s "embedding" on embedding
     caption 0.3s..3.6s "attention" on attention
     caption 0.3s..3.6s "MLP" on mlp
     caption 0.3s..3.6s "classifier" on classifier
-    leave   at 16.4s
-
-layer whole/close
-    source  run stories
-    beat    15.8s at start sample_logits
-    beat    16s   at start sample_logits
-    beat    19s   at end sample_logits smooth
-    tint    #2e2e44
-    mark    current current hue 50
-    region  embedding hue 130
-    region  attention hue 230
-    region  mlp hue 160
-    region  classifier hue 185
-    region  step hue 260
-    region  sampling hue 290
-    region  loop hue 52
-    region  tables hue 30
-    region  tokens hue 80
-    region  page hue 320
-    tone    gamma 0.5
-    camera  at 0s fit mark current squeeze 40x margin 12%
-    follow  0.3s
-    caption 16.4s..19s "softmax" on step
-    caption 16.4s..19s "sample" on sampling
-    appear  at 15.8s fade 0.6s
-    leave   at 19.2s
-
-layer whole/after
-    source  run stories
-    beat    19.2s at end sample_logits
-    beat    20.2s at start display_text_append 2
-    beat    23.2s at end display_text_append 2 smooth
-    beat    26.8s at end display_text_append 2
-    beat    31s   at all smooth
-    tint    #2e2e44
-    mark    current current hue 50
-    region  embedding hue 130
-    region  attention hue 230
-    region  mlp hue 160
-    region  classifier hue 185
-    region  step hue 260
-    region  sampling hue 290
-    region  loop hue 52
-    region  tables hue 30
-    region  tokens hue 80
-    region  page hue 320
-    tone    gamma 0.5
-    camera  at 0s fit regions step,sampling,loop,tokens,page squeeze 20000x margin 3%
-    camera  at 19.8s fit display squeeze margin 4% over 1.4s
-    camera  at 27.2s fit regions step,sampling,loop,tokens,page squeeze 20000x margin 3% over 1.2s
-    follow  0.3s
-    caption 19.4s..20.8s "page" on page
-    appear  at 19.2s fade 0.6s
 
 layer whole/page
     source  page stories

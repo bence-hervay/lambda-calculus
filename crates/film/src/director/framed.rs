@@ -3,14 +3,13 @@
 //! cover, counted on the term as a graph.
 
 use lambda_diagram::{
-    Bands, Column, Coverages, Dimensions, Error, Frame, Height, Layouter, Lead, PixelLimit,
-    Position, Row, ScaleRatio, Skip, Width,
+    Bands, Column, Coverage, Coverages, Dimensions, Error, Frame, Height, Layouter, Lead,
+    PixelLimit, Position, Row, ScaleRatio, Skip, Width,
 };
 use lambda_term::{TermId, TermStore};
 
 use crate::camera::View;
 use crate::colour::Rgb;
-use crate::picture::PictureBox;
 use crate::raster::Accumulator;
 use crate::storyboard::Tone;
 
@@ -45,110 +44,32 @@ fn start(view_start: f64, scale: f64, output: u32) -> Option<(u64, u32)> {
     (offset < f64::from(output)).then_some((skip, offset as u32))
 }
 
-/// A region a column of a layer meets: the share of the column's width it
-/// covers, its rows of the picture and its colour.
-#[derive(Clone, Copy)]
-struct Met {
-    share: f32,
-    rows: (f64, f64),
-    colour: Rgb,
-}
-
-/// How a picture is coloured: each of `marks`, a subterm, in its colour;
-/// the rest in the colour of the region it lies in, of `regions`, boxes
-/// of the picture side by side; and in `plain` outside them.
+/// How a picture is coloured: each of `marks`, a subterm, in its colour
+/// wherever it occurs, the innermost where marks nest, and the rest in
+/// `plain`.
 pub(super) struct Colouring<'a> {
     pub plain: Rgb,
     pub marks: &'a [(TermId, Rgb)],
-    pub regions: &'a [(PictureBox, Rgb)],
 }
 
-/// The colours of the regions of a picture, column by column of a layer:
-/// for each column the regions it meets, each with the share of the
-/// column's width it covers.
-struct RegionColours {
-    columns: Vec<Vec<Met>>,
-    plain: Rgb,
-    top: f64,
-    down: f64,
-}
-
-impl RegionColours {
-    /// The regions, boxes of the picture side by side, as `view` shows
-    /// them on `width` columns at `across` and `down` pixels to one of the
-    /// picture.
-    fn new(
-        regions: &[(PictureBox, Rgb)],
-        plain: Rgb,
-        view: View,
-        width: u32,
-        scales: (f64, f64),
-    ) -> Self {
-        let (across, down) = scales;
-        let mut sorted: Vec<&(PictureBox, Rgb)> = regions.iter().collect();
-        sorted.sort_by(|first, second| first.0.left.total_cmp(&second.0.left));
-        let columns = (0..width)
-            .map(|column| {
-                let start = view.left + f64::from(column) / across;
-                let end = view.left + f64::from(column + 1) / across;
-                let first = sorted.partition_point(|(area, _)| area.right <= start);
-                sorted[first..]
-                    .iter()
-                    .take_while(|(area, _)| area.left < end)
-                    .filter_map(|(area, colour)| {
-                        let share = (area.right.min(end) - area.left.max(start)) / (end - start);
-                        (share > 0.0).then_some(Met {
-                            share: share as f32,
-                            rows: (area.top, area.bottom),
-                            colour: *colour,
-                        })
-                    })
-                    .collect()
-            })
-            .collect();
-        Self { columns, plain, top: view.top, down }
-    }
-
-    /// The colour of the lines in a pixel: of the regions the pixel lies
-    /// in, by the share of it each covers, and plain for the rest.
-    fn at(&self, column: u32, row: u32) -> Rgb {
-        let regions = &self.columns[column as usize];
-        if regions.is_empty() {
-            return self.plain;
-        }
-        let middle = self.top + (f64::from(row) + 0.5) / self.down;
-        let mut colour = Rgb::BLACK;
-        let mut rest = 1.0;
-        for &Met { share, rows: (top, bottom), colour: region } in regions {
-            if (top..bottom).contains(&middle) {
-                colour = Rgb {
-                    red: colour.red + region.red * share,
-                    green: colour.green + region.green * share,
-                    blue: colour.blue + region.blue * share,
-                };
-                rest -= share;
-            }
-        }
-        let rest = rest.max(0.0);
-        Rgb {
-            red: colour.red + self.plain.red * rest,
-            green: colour.green + self.plain.green * rest,
-            blue: colour.blue + self.plain.blue * rest,
-        }
-    }
-}
+/// The most subterms the diagram's framing marks in one pass over the
+/// term: lambda-diagram's own limit on `frame_coverage_marked`, which it
+/// does not export.
+const MARKS_AT_ONCE: usize = 8;
 
 /// Adds the picture of `term`, as `view` shows it on a layer of `size`
 /// pixels at `scales` pixels of the layer to one of the picture, to
-/// `accumulator`: each of `marks`, a subterm and a colour, in its colour
-/// wherever it occurs, the innermost where marks nest; the rest in the
-/// colour of the region it lies in, of `regions`, boxes of the picture
-/// side by side, and in `plain` outside them; each pixel's light the share
-/// its lines cover, through `tone`.
+/// `accumulator`, coloured as `colouring` says: each pixel's light the
+/// share of it that the lines of each colour cover, counted on the term as
+/// a graph, through `tone`.
+///
+/// Marks past the first eight are framed in further passes, each as long
+/// as the first, and what they cover is taken from the rest; so marks of
+/// different passes are best not nested.
 ///
 /// # Errors
 ///
-/// Fails if the diagram cannot be framed, or on more than eight marks.
+/// Fails if the diagram cannot be framed.
 pub(super) fn draw_framed(
     layouter: &mut Layouter,
     (store, term): (&TermStore, TermId),
@@ -174,37 +95,48 @@ pub(super) fn draw_framed(
         lead: Lead::NONE,
         skip: Skip { columns: skip_columns, rows: skip_rows },
     };
-    let Colouring { plain, marks, regions } = *colouring;
-    let regions =
-        (!regions.is_empty()).then(|| RegionColours::new(regions, plain, view, width, scales));
-    let mut add = |coverages: &Coverages, colour: Option<Rgb>| {
+    let Colouring { plain, marks } = *colouring;
+    // Adds what `coverages` covers in `colour`, less what each of `taken`
+    // covers.
+    let mut add = |coverages: &Coverages, colour: Rgb, taken: &[&Coverages]| {
         for row in 0..height {
             for column in 0..width {
-                let Some(coverage) = coverages.get(Column::new(column), Row::new(row)) else {
+                let (column, row) = (Column::new(column), Row::new(row));
+                let Some(coverage) = coverages.get(column, row) else {
                     continue;
                 };
-                if coverage.lit() == 0 {
+                let lit = taken.iter().fold(coverage.lit(), |lit, other| {
+                    lit.saturating_sub(other.get(column, row).map_or(0, Coverage::lit))
+                });
+                if lit == 0 {
                     continue;
                 }
-                let cover = (coverage.lit() as f64 / coverage.area() as f64) as f32;
-                let colour = match (colour, &regions) {
-                    (Some(colour), _) => colour,
-                    (None, Some(regions)) => regions.at(column, row),
-                    (None, None) => plain,
-                };
-                accumulator.add_cover(column, row, colour, tone.light(cover));
+                let cover = (lit as f64 / coverage.area() as f64) as f32;
+                accumulator.add_cover(column.get(), row.get(), colour, tone.light(cover));
             }
         }
     };
     if marks.is_empty() {
-        add(&layouter.frame_coverage(store, term, frame, PixelLimit::DEFAULT)?, None);
+        add(&layouter.frame_coverage(store, term, frame, PixelLimit::DEFAULT)?, plain, &[]);
         return Ok(());
     }
-    let terms: Vec<TermId> = marks.iter().map(|&(term, _)| term).collect();
-    let marked = layouter.frame_coverage_marked(store, term, frame, &terms, PixelLimit::DEFAULT)?;
-    add(&marked.rest, None);
-    for (coverages, &(_, colour)) in marked.marks.iter().zip(marks) {
-        add(coverages, Some(colour));
+    let mut passes = Vec::new();
+    for batch in marks.chunks(MARKS_AT_ONCE) {
+        let terms: Vec<TermId> = batch.iter().map(|&(term, _)| term).collect();
+        passes.push(layouter.frame_coverage_marked(
+            store,
+            term,
+            frame,
+            &terms,
+            PixelLimit::DEFAULT,
+        )?);
+    }
+    let later: Vec<&Coverages> = passes[1..].iter().flat_map(|pass| &pass.marks).collect();
+    add(&passes[0].rest, plain, &later);
+    for (pass, batch) in passes.iter().zip(marks.chunks(MARKS_AT_ONCE)) {
+        for (coverages, &(_, colour)) in pass.marks.iter().zip(batch) {
+            add(coverages, colour, &[]);
+        }
     }
     Ok(())
 }
@@ -214,19 +146,71 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_pixel_takes_the_colours_of_the_regions_it_lies_in_by_their_share() {
-        let (plain, red) = (Rgb::grey(0.5), Rgb::of_hue(crate::colour::Hue::new(0.0).unwrap()));
-        let regions = [(PictureBox { left: 0.0, top: 0.0, right: 1.0, bottom: 10.0 }, red)];
-        let view = View { left: 0.0, top: 0.0, width: 4.0, height: 20.0 };
-        // Two pixels across, each two columns of the picture; the region
-        // covers half of the first.
-        let colours = RegionColours::new(&regions, plain, view, 2, (0.5, 1.0));
-        let half = colours.at(0, 0);
-        assert!((half.red - (red.red + plain.red) / 2.0).abs() < 1e-6);
-        assert!((half.green - (red.green + plain.green) / 2.0).abs() < 1e-6);
-        // Below the region, and beside it, the plain colour.
-        assert_eq!(colours.at(0, 15), plain);
-        assert_eq!(colours.at(1, 0), plain);
+    fn every_pixel_is_coloured_by_the_marks_that_light_it_however_many_they_are() {
+        // Ten closed terms side by side, each marked in a colour of its
+        // own: two passes, the second's taken from the rest of the first.
+        let mut store = TermStore::new();
+        let numerals: Vec<String> = (1..=10)
+            .map(|count| format!("(λf x. {}x{})", "f (".repeat(count), ")".repeat(count)))
+            .collect();
+        let text = format!("(λa. a) {}", numerals.join(" "));
+        let term = lambda_syntax::named::parse(&text, &mut store).unwrap();
+        let marks: Vec<(TermId, Rgb)> = numerals
+            .iter()
+            .enumerate()
+            .map(|(index, numeral)| {
+                let numeral = lambda_syntax::named::parse(numeral, &mut store).unwrap();
+                let hue = crate::colour::Hue::new(index as f32 * 36.0).unwrap();
+                (numeral, Rgb::of_hue(hue))
+            })
+            .collect();
+        let plain = Rgb::grey(0.5);
+        let mut layouter = Layouter::new(lambda_diagram::Style::Standard);
+        let extent = layouter.extent(&store, term);
+        let size = (extent.width as u32, extent.height as u32);
+        let view =
+            View { left: 0.0, top: 0.0, width: f64::from(size.0), height: f64::from(size.1) };
+        let draw = |marks: &[(TermId, Rgb)], layouter: &mut Layouter| {
+            let mut accumulator = Accumulator::new(size.0, size.1);
+            let colouring = Colouring { plain, marks };
+            let shape = (size, (1.0, 1.0));
+            draw_framed(
+                layouter,
+                (&store, term),
+                view,
+                shape,
+                &colouring,
+                Tone::LINEAR,
+                &mut accumulator,
+            )
+            .unwrap();
+            accumulator
+        };
+        let all = draw(&marks, &mut layouter);
+        let bare = draw(&[], &mut layouter);
+        // Every lit pixel of the picture in one colour: its mark's, found
+        // marking that alone, or plain.
+        let alone: Vec<Accumulator> =
+            marks.iter().map(|mark| draw(std::slice::from_ref(mark), &mut layouter)).collect();
+        let mut marked = 0;
+        for row in 0..size.1 {
+            for column in 0..size.0 {
+                let (_, cover) = bare.pixel(column, row);
+                let (light, seen) = all.pixel(column, row);
+                assert_eq!(seen, cover, "{column}, {row}");
+                if cover == 0.0 {
+                    continue;
+                }
+                let owner = marks.iter().zip(&alone).find_map(|(&(_, colour), alone)| {
+                    let (light, _) = alone.pixel(column, row);
+                    (light == [colour.red, colour.green, colour.blue]).then_some(colour)
+                });
+                marked += usize::from(owner.is_some());
+                let colour = owner.unwrap_or(plain);
+                assert_eq!(light, [colour.red, colour.green, colour.blue], "{column}, {row}");
+            }
+        }
+        assert!(marked > 0);
     }
 
     #[test]

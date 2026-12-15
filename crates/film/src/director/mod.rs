@@ -17,6 +17,7 @@ use lambda_diagram::{Layouter, PixelLimit, Style};
 use lambda_library::StandardLibrary;
 use lambda_term::{TermId, TermStore};
 
+use self::counter::counter_tops;
 pub use self::counter::{bits_counted, counted, grouped};
 use self::layer::{LayerState, Slot};
 use crate::colour::SrgbTable;
@@ -321,13 +322,14 @@ impl Director {
             state.advance(layer, slot, local, draw && seen, context)?;
         }
         if draw {
-            self.write_counter();
+            self.write_counter(time);
         }
         Ok(())
     }
 
-    /// The count of every beta-step shown so far, in its corner.
-    fn write_counter(&mut self) {
+    /// The count of every beta-step shown so far, in its corner, and beside
+    /// it the bits of the run's term shown at `time`, if one is in view.
+    fn write_counter(&mut self, time: Seconds) {
         let film = self.storyboard.film;
         let Some(corner) = film.counter else { return };
         // A run's page shows the beta-steps its term counts, and the
@@ -354,10 +356,7 @@ impl Director {
             Corner::TopLeft | Corner::BottomLeft => margin,
             Corner::TopRight | Corner::BottomRight => frame_width - margin - width,
         };
-        let top = match corner {
-            Corner::TopLeft | Corner::TopRight => margin,
-            Corner::BottomLeft | Corner::BottomRight => frame_height - margin - height,
-        };
+        let (top, bits_top) = counter_tops(corner, frame_height, height, margin);
         self.text.write(
             &mut self.canvas,
             &text,
@@ -367,6 +366,44 @@ impl Director {
             film.background,
             1.0,
         );
+        // The run's term most in view, which the count of steps has reached.
+        let shots = &self.storyboard.shots;
+        let shot = shots.iter().rposition(|shot| shot.start <= time).unwrap_or(0);
+        let local = time.since(shots[shot].start);
+        let run = self
+            .storyboard
+            .layers
+            .iter()
+            .zip(&self.layers)
+            .filter(|(layer, state)| {
+                layer.shot.0 == shot
+                    && matches!(self.slots[state.slot].reduction, Reduction::Run(_))
+            })
+            .map(|(layer, state)| {
+                let appearance = &layer.appearance;
+                (state.slot, presence(local, appearance.enter, appearance.leave, appearance.fade))
+            })
+            .filter(|&(_, seen)| seen > 0.0)
+            .max_by(|one, other| one.1.total_cmp(&other.1));
+        if let Some((slot, seen)) = run {
+            let slot = &mut self.slots[slot];
+            let text = bits_counted(slot.bits_of(slot.shown));
+            let left = match corner {
+                Corner::TopLeft | Corner::BottomLeft => margin,
+                Corner::TopRight | Corner::BottomRight => {
+                    frame_width - margin - self.text.width(&text, scale)
+                }
+            };
+            self.text.write(
+                &mut self.canvas,
+                &text,
+                (left, bits_top),
+                scale,
+                crate::colour::Rgb::WHITE,
+                film.background,
+                seen,
+            );
+        }
     }
 }
 

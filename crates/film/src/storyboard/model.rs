@@ -233,6 +233,9 @@ pub struct Layer {
     /// The colours of the regions of a run's term, each where the run's
     /// term draws it.
     pub regions: Vec<(RunRegion, Rgb)>,
+    /// When the colours of its regions turn to the colour of what no mark
+    /// colours, over the tempo's long time, if they do.
+    pub whitens: Option<Seconds>,
     /// How the share of a pixel the lines cover becomes its light.
     pub tone: Tone,
     /// How one state of the reduction turns into the next when the steps

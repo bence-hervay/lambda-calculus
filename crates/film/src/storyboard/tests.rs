@@ -627,8 +627,17 @@ fn a_run_s_term_takes_colours_for_its_regions_and_a_tone() {
         Place::Inset { corner: Corner::BottomLeft, fraction: 0.3, height: Some(0.09) }
     );
     assert_eq!(read(&format!("{FILM}{run}{layer}")).unwrap().layers[0].tone, Tone::LINEAR);
+    // Its regions turn white when it says, or never.
+    let white = read(&format!(
+        "{FILM}{run}{layer}    whiten at 0.5s
+"
+    ))
+    .unwrap();
+    assert_eq!(white.layers[0].whitens, Some(Seconds::new(0.5).unwrap()));
+    assert_eq!(layer_read.whitens, None);
     // Malformed: an unknown region, one given twice, regions of what is not
-    // a run's term, tones out of range or repeated.
+    // a run's term, tones out of range or repeated, whitening repeated, with
+    // no time or after the shot.
     let with = |line: &str| failure(&format!("{FILM}{run}{layer}    {line}\n")).0;
     assert!(matches!(with("region heads hue 30"), StoryboardErrorKind::UnknownName(_)));
     assert!(matches!(
@@ -646,6 +655,9 @@ fn a_run_s_term_takes_colours_for_its_regions_and_a_tone() {
     assert!(matches!(with("tone gamma 5"), StoryboardErrorKind::Expected { .. }));
     assert!(matches!(with("tone loud"), StoryboardErrorKind::UnknownDirective { .. }));
     assert_eq!(with("tone linear\n    tone linear"), StoryboardErrorKind::Repeated("tone"));
+    assert_eq!(with("whiten at 0s\n    whiten at 0.5s"), StoryboardErrorKind::Repeated("whiten"));
+    assert_eq!(with("whiten 0.5s"), StoryboardErrorKind::Missing("at"));
+    assert!(matches!(with("whiten at 2s"), StoryboardErrorKind::OutOfRange { .. }));
     assert!(matches!(
         with("place inset top-left 30% by 0%"),
         StoryboardErrorKind::OutOfRange { what: "the height of an inset", .. }

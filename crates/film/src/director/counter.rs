@@ -6,6 +6,8 @@
 use lambda_syntax::blc::encoded_length;
 use lambda_term::{TermId, TermStore, TermTable};
 
+use crate::storyboard::Corner;
+
 /// `number` with its digits in groups of three from the right, apart by a
 /// plain space.
 #[must_use]
@@ -35,6 +37,26 @@ pub fn counted(steps: u64) -> String {
 pub fn bits_counted(bits: u64) -> String {
     let word = if bits == 1 { "BLC bit" } else { "BLC bits" };
     format!("{} {word}", grouped(bits))
+}
+
+/// The tops of the two lines of the film's counter, each `height` pixels
+/// high, in `corner` of a frame `frame_height` pixels high, `margin` from
+/// its edge: the count of steps against the edge, and the count of bits
+/// beside it, further in, half a line apart; above it in a bottom corner.
+pub(super) fn counter_tops(
+    corner: Corner,
+    frame_height: i64,
+    height: i64,
+    margin: i64,
+) -> (i64, i64) {
+    let apart = height + height / 2;
+    match corner {
+        Corner::TopLeft | Corner::TopRight => (margin, margin + apart),
+        Corner::BottomLeft | Corner::BottomRight => {
+            let steps = frame_height - margin - height;
+            (steps, steps - apart)
+        }
+    }
 }
 
 /// The length in bits of the binary lambda calculus of terms of one store,
@@ -92,6 +114,15 @@ mod tests {
         assert_eq!(bits_counted(4), "4 BLC bits");
         assert_eq!(bits_counted(1737), "1 737 BLC bits");
         assert_eq!(bits_counted(24_144_899), "24 144 899 BLC bits");
+    }
+
+    #[test]
+    fn the_count_of_bits_stands_beside_the_count_of_steps_inside_the_frame() {
+        // On a frame 1080 high, lines 16 high, 36 from the edge.
+        assert_eq!(counter_tops(Corner::BottomRight, 1080, 16, 36), (1028, 1004));
+        assert_eq!(counter_tops(Corner::BottomLeft, 1080, 16, 36), (1028, 1004));
+        assert_eq!(counter_tops(Corner::TopLeft, 1080, 16, 36), (36, 60));
+        assert_eq!(counter_tops(Corner::TopRight, 1080, 16, 36), (36, 60));
     }
 
     #[test]

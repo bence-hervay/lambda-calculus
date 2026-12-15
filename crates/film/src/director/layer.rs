@@ -15,7 +15,7 @@ use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
 use super::unfolding::unfold;
 use super::{FilmError, PICTURE_LIMIT, presence};
-use crate::camera::{LARGEST_PIXEL, View, between, centred, fit, follow};
+use crate::camera::{LARGEST_PIXEL, View, between, centred, fit, follow, glide};
 use crate::colour::Rgb;
 use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, outline, paint};
 use crate::picture::{Label, Picture, PictureBox};
@@ -23,8 +23,8 @@ use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
 use crate::source::{PageNumber, Reduction, Ribbon, SourceError};
 use crate::storyboard::{
-    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Newest, Outcome,
-    Place, RunRegion, ShotIndex, StepStyle, Storyboard,
+    CameraKey, CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Newest,
+    Outcome, Place, RunRegion, ShotIndex, StepStyle, Storyboard,
 };
 use crate::time::{Easing, FrameRate, Seconds, progress};
 
@@ -117,10 +117,13 @@ pub(super) struct LayerState {
     /// The lines of a motion at the frame drawn last.
     inks: Vec<Ink>,
     /// The regions of a run's term in the frame drawn last, boxes of its
-    /// picture with their colours.
-    regions: Vec<(PictureBox, Rgb)>,
+    /// picture.
+    regions: Vec<PictureBox>,
     /// What each of those regions is, and its place among the run's.
     region_names: Vec<(RunRegion, usize)>,
+    /// The parts of a run's term its regions are, in the colours they are
+    /// drawn in at the frame drawn last; none once they have turned white.
+    region_parts: Vec<(TermId, Rgb)>,
     /// The middle row of the band a camera on regions held last, and the
     /// key of the camera that held it.
     held: (Option<usize>, Option<f64>),
@@ -227,6 +230,7 @@ impl LayerState {
             inks: Vec::new(),
             regions: Vec::new(),
             region_names: Vec::new(),
+            region_parts: Vec::new(),
             held: (None, None),
             seen_regions: Vec::new(),
             landing: None,
@@ -463,6 +467,13 @@ impl LayerState {
         };
         let mark_target = mark;
         let mut framed_marks: Vec<(TermId, Rgb)> = Vec::new();
+        // The key before, while this one takes over from it.
+        let taking_over = key_index
+            .checked_sub(1)
+            .map(|before| &layer.cameras[before])
+            .filter(|_| local.get() < key.at.get() + key.over.get());
+        // The box of the whole term drawn through a frame.
+        let mut whole_box = None;
 
         // A step slow enough to watch moves, and so does a state held
         // still, unless its tree is too large to follow.
@@ -638,12 +649,20 @@ impl LayerState {
                             .iter()
                             .position(|(rule, _)| matches!(rule, MarkRule::Current));
                         let mut wanted = whole;
+                        whole_box = Some(whole);
                         self.regions.clear();
                         self.region_names.clear();
+                        self.region_parts.clear();
                         if let (false, Reduction::Run(run)) =
                             (layer.regions.is_empty(), &mut slot.reduction)
                         {
                             let found = run.regions().map_err(failed)?;
+                            // The regions' colours turn to the plain colour
+                            // when the layer says, and are then not drawn.
+                            let plain = layer.tint.unwrap_or(film.plain);
+                            let whitened = layer.whitens.map_or(0.0, |at| {
+                                progress(local, at, film.tempo.long, film.tempo.easing)
+                            });
                             // A region is known by its place among the run's
                             // regions, which no state of the run changes.
                             let coloured: Vec<(RunRegion, TermId, Rgb, usize)> = found
@@ -652,31 +671,36 @@ impl LayerState {
                                 .filter_map(|(place, (region, part))| {
                                     let (_, colour) =
                                         layer.regions.iter().find(|(named, _)| *named == region)?;
-                                    Some((region, part, *colour, place))
+                                    let colour = colour.blended(plain, whitened as f32);
+                                    Some((region, part, colour, place))
                                 })
                                 .collect();
                             let parts: Vec<TermId> =
                                 coloured.iter().map(|&(_, part, _, _)| part).collect();
+                            if whitened < 1.0 {
+                                for &(_, part, colour, _) in &coloured {
+                                    if self.region_parts.iter().all(|&(known, _)| known != part) {
+                                        self.region_parts.push((part, colour));
+                                    }
+                                }
+                            }
                             // A part shared between places, such as a matrix
                             // of the model and its copy in the step that uses
                             // it, is coloured, and framed, at each.
                             let options = LocateOptions { occurrences: REGION_OCCURRENCES };
                             let placements =
                                 layouter.locate_with(run.store(), term, &parts, options);
-                            for (placed, (region, _, colour, place)) in
+                            for (placed, (region, _, _, place)) in
                                 placements.into_iter().zip(coloured)
                             {
                                 for placed in placed {
                                     self.region_names.push((region, place));
-                                    self.regions.push((
-                                        PictureBox {
-                                            left: placed.left as f64,
-                                            top: placed.top as f64,
-                                            right: (placed.left + placed.size.width) as f64,
-                                            bottom: (placed.top + placed.size.height) as f64,
-                                        },
-                                        colour,
-                                    ));
+                                    self.regions.push(PictureBox {
+                                        left: placed.left as f64,
+                                        top: placed.top as f64,
+                                        right: (placed.left + placed.size.width) as f64,
+                                        bottom: (placed.top + placed.size.height) as f64,
+                                    });
                                 }
                             }
                         }
@@ -691,7 +715,7 @@ impl LayerState {
                                 .iter()
                                 .zip(&self.region_names)
                                 .filter(|(_, (name, _))| named.is_empty() || named.contains(name))
-                                .map(|(&(area, _), _)| area)
+                                .map(|(&area, _)| area)
                                 .collect();
                             if let Some(band) = widest_band(&framed, self.held.1) {
                                 wanted = band;
@@ -699,10 +723,11 @@ impl LayerState {
                             }
                         }
                         // A camera on the display looks at the part of it
-                        // the screen unfolds from, as high as the screen.
-                        if let (CameraTarget::Display, Reduction::Run(run)) =
-                            (&key.target, &mut slot.reduction)
-                        {
+                        // the screen unfolds from, as high as the screen;
+                        // found too while a camera glides from it.
+                        let on_display = |key: &CameraKey| key.target == CameraTarget::Display;
+                        let needed = on_display(key) || taking_over.is_some_and(on_display);
+                        if let (true, Reduction::Run(run)) = (needed, &mut slot.reduction) {
                             let display = run.display().map_err(failed)?;
                             let ribbon = run.run().ribbon();
                             let placed = layouter.locate(run.store(), term, &[display]);
@@ -718,9 +743,10 @@ impl LayerState {
                                     bottom: top + f64::from(ribbon.shape.rows) * side,
                                 });
                             }
-                            if let Some(display) = self.display {
-                                wanted = display;
-                            }
+                        }
+                        if let (CameraTarget::Display, Some(display)) = (&key.target, self.display)
+                        {
+                            wanted = display;
                         }
                         if let (Some(mark), Reduction::Run(run)) = (current, &mut slot.reduction) {
                             let arguments = run.current_arguments().map_err(failed)?;
@@ -769,6 +795,37 @@ impl LayerState {
                 height: free.height * (1.0 - 2.0 * margin),
             };
             centred(wanted, (room, rectangle), LARGEST_PIXEL).0
+        } else if layer.follow.get() <= 0.0 {
+            // A camera that does not follow shows the fit of its key on
+            // every frame; while a key takes over, it glides to it from the
+            // fit of the key before on the same frame, each scale by its
+            // own factor, the smaller of the two targets on a straight path
+            // across the screen.
+            let to = fit(wanted, free, key.fit, key.margin).extended(free, rectangle);
+            let from = taking_over.and_then(|before| {
+                let target = if before.target == key.target {
+                    Some(wanted)
+                } else {
+                    match before.target {
+                        CameraTarget::Whole => whole_box,
+                        CameraTarget::Display => self.display,
+                        CameraTarget::Regions(_) | CameraTarget::Mark(_) => None,
+                    }
+                }?;
+                let view = fit(target, free, before.fit, before.margin).extended(free, rectangle);
+                Some((target, view))
+            });
+            match from {
+                Some((target, from)) => {
+                    let area =
+                        |area: PictureBox| (area.right - area.left) * (area.bottom - area.top);
+                    let focus = if area(wanted) <= area(target) { wanted } else { target };
+                    let focus =
+                        ((focus.left + focus.right) / 2.0, (focus.top + focus.bottom) / 2.0);
+                    glide(from, to, focus, progress(local, key.at, key.over, key.easing))
+                }
+                None => to,
+            }
         } else {
             let target = fit(wanted, free, key.fit, key.margin).extended(free, rectangle);
             match self.view {
@@ -812,7 +869,7 @@ impl LayerState {
                 .iter()
                 .zip(&self.region_names)
                 .filter(|&(_, &(name, _))| name == region)
-                .map(|(&(area, _), _)| area);
+                .map(|(&area, _)| area);
             if let Some(piece) = widest_in_view(pieces, mapping, (width, height)) {
                 let seen = ScreenRect {
                     left: rectangle.left + piece.left,
@@ -873,11 +930,11 @@ impl LayerState {
             Some(Drawing::Framed { term }) => {
                 let store = slot.reduction.store();
                 let shape = ((width, height), (across, down));
-                let colouring = Colouring {
-                    plain,
-                    marks: framed_marks.as_slice(),
-                    regions: self.regions.as_slice(),
-                };
+                // The arguments marked, and the regions, each counted
+                // where it lights the picture.
+                let marks: Vec<(TermId, Rgb)> =
+                    framed_marks.iter().chain(&self.region_parts).copied().collect();
+                let colouring = Colouring { plain, marks: &marks };
                 draw_framed(
                     layouter,
                     (store, term),
@@ -922,11 +979,8 @@ impl LayerState {
                     let (along, up) = ribbon.row_offset(0);
                     let at = View { left: view.left + along, top: view.top + up, ..view };
                     let shape = ((width, height), (across, down));
-                    let colouring = Colouring {
-                        plain: plain.scaled((1.0 - unfolded) as f32),
-                        marks: &[],
-                        regions: &[],
-                    };
+                    let colouring =
+                        Colouring { plain: plain.scaled((1.0 - unfolded) as f32), marks: &[] };
                     draw_framed(
                         layouter,
                         (page.store(), page.display()),

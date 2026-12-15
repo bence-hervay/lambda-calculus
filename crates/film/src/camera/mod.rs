@@ -6,7 +6,8 @@
 //! proportions or squeezing it; [`centred`] the view that shows a target
 //! as large as fits in a room, at one scale across and down, in its
 //! middle;
-//! [`between`] moves from one view to
+//! [`glide`] moves from one view to another keeping a point of the
+//! picture on a straight path across the screen; [`between`] moves from one view to
 //! another as a zoom about the point that stays put, so that a target
 //! deep inside a view grows where it is instead of sliding out of the
 //! frame; [`follow`] eases a view towards a target that moves.
@@ -122,6 +123,25 @@ pub fn between(from: View, to: View, amount: f64) -> View {
     View { left, top, width, height }
 }
 
+/// The view `amount` of the way from `from` to `to`, from 0 to 1, that
+/// keeps `focus`, a point of the picture, on a straight path across the
+/// screen from where `from` shows it to where `to` does, as its width and
+/// its height each change as a power: its scales across and down change
+/// each by its own factor, the same in every equal part of the way.
+#[must_use]
+pub fn glide(from: View, to: View, focus: (f64, f64), amount: f64) -> View {
+    let amount = amount.clamp(0.0, 1.0);
+    let width = from.width * (to.width / from.width).powf(amount);
+    let height = from.height * (to.height / from.height).powf(amount);
+    // Where the focus is across and down the view, as a part of it.
+    let part = |start: f64, length: f64, at: f64| (at - start) / length;
+    let across = part(from.left, from.width, focus.0)
+        + (part(to.left, to.width, focus.0) - part(from.left, from.width, focus.0)) * amount;
+    let down = part(from.top, from.height, focus.1)
+        + (part(to.top, to.height, focus.1) - part(from.top, from.height, focus.1)) * amount;
+    View { left: focus.0 - across * width, top: focus.1 - down * height, width, height }
+}
+
 /// The view `current` becomes after `elapsed` seconds of following
 /// `target` with the time constant `constant`: what is left of the way, in
 /// the centre and in the logarithm of the size, shrinks by `e` every
@@ -193,6 +213,32 @@ mod tests {
         let small = PictureBox { left: 0.0, top: 0.0, right: 100.0, bottom: 1.0 };
         let view = fit(small, SCREEN, Fit::Squeeze(4.0), 0.0);
         assert!(close(view.scales(SCREEN).1, SCREEN.height * LARGEST_PIXEL));
+    }
+
+    #[test]
+    fn a_glide_keeps_its_focus_on_a_straight_path_as_each_scale_changes_by_its_own_factor() {
+        // From the whole of a picture a million wide and a thousand high,
+        // stretched, to a box of it 300 × 100 in the middle of the screen.
+        let from = View { left: 0.0, top: 0.0, width: 1_000_000.0, height: 1000.0 };
+        let to = View { left: 600_000.0, top: 400.0, width: 400.0, height: 225.0 };
+        let focus = (600_200.0, 512.5);
+        assert_eq!(glide(from, to, focus, 0.0), from);
+        let end = glide(from, to, focus, 1.0);
+        assert!(close(end.left, to.left) && close(end.top, to.top));
+        assert!(close(end.width, to.width) && close(end.height, to.height));
+        let screen =
+            |view: View| ((focus.0 - view.left) / view.width, (focus.1 - view.top) / view.height);
+        let (start, finish) = (screen(from), screen(to));
+        for amount in [0.25, 0.5, 0.75] {
+            let view = glide(from, to, focus, amount);
+            // The focus a straight part of the way across the screen.
+            let (x, y) = screen(view);
+            assert!(close(x, start.0 + (finish.0 - start.0) * amount), "{amount}");
+            assert!(close(y, start.1 + (finish.1 - start.1) * amount), "{amount}");
+            // Each scale as far by its logarithm.
+            assert!(close(view.width, from.width * (to.width / from.width).powf(amount)));
+            assert!(close(view.height, from.height * (to.height / from.height).powf(amount)));
+        }
     }
 
     #[test]

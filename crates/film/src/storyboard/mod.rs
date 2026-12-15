@@ -46,6 +46,7 @@
 //! | `engine`  | `stepper [normal-order\|applicative-order]`, the default for a term · `machine [copy-limit COUNT]`, the default for an exhibit: closed values up to so many nodes written where they are used |
 //! | `tint`    | `HUE` or `#rrggbb`: the colour of what no mark colours |
 //! | `region`  | `NAME hue HUE` or `NAME #rrggbb`, NAME one of embedding, attention, mlp, classifier, tables, step, sampling, loop, tokens, page: the colour of that region of a run's term, found by its structure |
+//! | `whiten`  | `at TIME`: the colours of the regions turn to the layer's plain colour, over the tempo's long time on its easing |
 //! | `tone`    | `linear` or `gamma POWER`: the light of a pixel as the share the lines cover raised to POWER (above 0, at most 4), so that dense and sparse parts both show texture; linear by default |
 //! | `steps`   | `each TIME` · `per-frame COUNT` · `ramp FROM TO [EASING]` · `fill [EASING] [over TIME]`, smoothstep unless given · `hold`, counted from when the layer appears |
 //! | `beat`    | `TIME at COUNT\|all\|start COMPONENT [N]\|end COMPONENT [N] [EASING\|exp first TIME double TIME]`, repeated, in order: where the reduction is at that time, a run's applications named by component and counted from 1, and how it goes there from the beat before: eased over the time between, smoothstep unless given, or `exp`, step after step from the beat before, the first step taking `first` and the rate of steps doubling every `double`, held once there and there at the time in any case; a layer paced by beats has no `steps` |

@@ -250,6 +250,7 @@ struct LayerParts {
     border: Option<Rgb>,
     regions: Vec<(RunRegion, Rgb)>,
     tone: Option<(Tone, Span)>,
+    whitens: Option<Seconds>,
     style: Option<StepStyle>,
     marks: Vec<MarkSpec>,
     cameras: Vec<CameraKey>,
@@ -322,6 +323,7 @@ fn read_layer(
         border: None,
         regions: Vec::new(),
         tone: None,
+        whitens: None,
         style: None,
         marks: Vec::new(),
         cameras: Vec::new(),
@@ -861,6 +863,16 @@ fn read_layer(
                 let word = arguments.word("a time")?;
                 parts.appearance.leave = Some(within(word, seconds(word)?)?);
             }
+            "whiten" => {
+                if parts.whitens.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("whiten"), directive.span));
+                }
+                if !arguments.keyword("at") {
+                    return Err(error(StoryboardErrorKind::Missing("at"), end));
+                }
+                let word = arguments.word("a time")?;
+                parts.whitens = Some(within(word, seconds(word)?)?);
+            }
             "unfold" => {
                 if parts.unfold.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("unfold"), directive.span));
@@ -1106,6 +1118,7 @@ fn read_layer(
         border: parts.border,
         regions: parts.regions,
         tone: parts.tone.map_or(Tone::LINEAR, |(tone, _)| tone),
+        whitens: parts.whitens,
         fade: parts.fade,
         style: parts.style.unwrap_or(StepStyle::Move(Motion::DEFAULT)),
         marks: parts.marks,
