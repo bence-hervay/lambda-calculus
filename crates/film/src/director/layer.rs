@@ -1148,7 +1148,7 @@ impl LayerState {
         // its own, stands on the background, in its frame.
         if layer.place != Place::Full || layer.border.is_some() {
             let far = (corner.0 + i64::from(width), corner.1 + i64::from(height));
-            canvas.blend_rectangle(corner, far, film.background, opacity);
+            canvas.underlay(accumulator, corner, film.background, (opacity, shown * inside));
             // A thin frame around it, its four sides apart so that what is
             // behind shows through a layer that is fading in.
             let border = 2;
