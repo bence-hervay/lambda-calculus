@@ -282,9 +282,9 @@ shot whole 32s
 -- beat of its appearance. The first forward pass is slow, and each after
 -- it takes half the time of the one before; the sampling of the first
 -- token is seen close. Then the camera goes to the display of the page in
--- the run's term, stretched to show it, while the first token is written
--- into it; the page's screen unfolds from that display, row by row, and
--- moves to its inset, where the rest of the text goes onto it.
+-- the run's term, stretched to show it, and the page's screen unfolds
+-- from that display, row by row, as the first token is written into it,
+-- and moves to its inset, where the rest of the text goes onto it.
 layer whole/map
     source  run stories
     beat    0s    at 0
@@ -380,7 +380,7 @@ layer whole/page
     border  #ffffff
     camera  at 0s fit whole squeeze margin 4%
     camera  at 27s fit whole keep margin 4% over 0.8s
-    appear  at 23.6s fade 0.5s
-    unfold  at 24.2s over 2.4s
+    appear  at 20.6s fade 0.5s
+    unfold  at 21.2s over 2.4s
     move    at 27.2s over 1.2s to inset bottom-left 48% by 10%
 
