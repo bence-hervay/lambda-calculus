@@ -6,14 +6,14 @@ use std::hash::Hash;
 use lambda_term::{NodeLimit, TermStore};
 
 use super::bits::{Bits, LitRun};
-use super::layout::{Form, Layout};
+use super::layout::Layout;
 use crate::components::text::token::TooManyNodes;
 use crate::encoding::build::Nodes;
 use crate::typed::{Signature, TermType, Typed};
 
-/// An interleaved display as a term, in either [`Form`]. Its native value
-/// is its [`Bits`], whose layout says the form; the term is made by
-/// [`Bits::term`] and not decoded.
+/// An interleaved display as a term: `λd. Bal(C₁, …, C_N) Bal(d, …, d)`.
+/// Its native value is its [`Bits`]; the term is made by [`Bits::term`] and
+/// not decoded, since displays of different layouts can be the same term.
 pub struct Interleaved(());
 
 impl TermType for Interleaved {
@@ -45,18 +45,18 @@ impl Rod {
 /// One slot of a cycle: a run of lit pixels, or nothing.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Pair {
-    /// `P[a, z)`: the run of rows `a..z`, lit.
+    /// The run of rows `a..z`, lit: the long rod `A = R(L, aD/2)` and the
+    /// short one `B = R(zD/2, aD/2)`.
     Run(LitRun),
-    /// `U`: no run.
+    /// No run: `A = B = Z = R(L, L − 1)`.
     Neutral,
 }
 
 impl Pair {
-    /// The two rods of the pair, in the order the term has them: in a
-    /// picture `R(e, b) R(L, b)`, the short rod applied to the long one;
-    /// in a value `d R(L, b) R(e, b)`, the long one first, so that the
-    /// short one's wire goes on down to the link below the display as the
-    /// argument's. A neutral pair is `R(L, L − 1)` twice.
+    /// The two rods of the slot, `A` and `B`, in the order the cycle gives
+    /// them to `d`: the long rod first, so that the short one's wire goes
+    /// on below its lines down to its link, below the grid, as the
+    /// argument's.
     #[must_use]
     pub fn rods(self, layout: Layout) -> [Rod; 2] {
         let long = layout.rod_height().0;
@@ -65,19 +65,15 @@ impl Pair {
             Self::Run(run) => {
                 let half = layout.pixel_side().0 / 2;
                 let binder = run.top * half;
-                let short = Rod { height: run.bottom * half, binder };
-                let long = Rod { height: long, binder };
-                match layout.form() {
-                    Form::Picture => [short, long],
-                    Form::Value => [long, short],
-                }
+                [Rod { height: long, binder }, Rod { height: run.bottom * half, binder }]
             }
         }
     }
 }
 
-/// The cycle of `column`: a pair for each run of lit pixels, from the
-/// top, and neutral pairs after them, [`Layout::intervals`] in all.
+/// The slots of the cycle of `column`: one for each run of lit pixels,
+/// from the top, and neutral ones after them, [`Layout::intervals`] in
+/// all. The cycle is `C = d A₁ B₁ … A_Q B_Q`.
 ///
 /// # Panics
 ///
@@ -93,7 +89,8 @@ pub fn cycle(bits: &Bits, column: u32) -> Vec<Pair> {
 impl Bits {
     /// The distinct nodes of the display's term: every rod is a chain of
     /// binders that the rods of the same index share, and every repeated
-    /// pair and subtree is one node. The most the term adds to a store.
+    /// cycle, start of a cycle and subtree is one node. The most the term
+    /// adds to a store.
     #[must_use]
     pub fn term_nodes(&self) -> u64 {
         let mut count = Distinct(0);
@@ -101,7 +98,7 @@ impl Bits {
         count.0
     }
 
-    /// The display's term, as [`Interleaved`] and its form describe.
+    /// The display's term, as [`Interleaved`] describes.
     ///
     /// # Errors
     ///
@@ -155,54 +152,29 @@ where
     N::Node: Hash + Eq,
 {
     let layout = bits.layout();
-    let shape = layout.shape();
-    let cycles: Vec<Vec<Pair>> = (0..shape.columns).map(|column| cycle(bits, column)).collect();
-    // The identity is the rod `R(1, 0)`; `d` is the variable at its foot.
-    let identity = Rod { height: 1, binder: 0 };
-    let mut wanted: Vec<Rod> = match layout.form() {
-        Form::Picture => vec![identity],
-        Form::Value => Vec::new(),
-    };
-    wanted.extend(cycles.iter().flatten().flat_map(|pair| pair.rods(layout)));
+    let cycles: Vec<Vec<Pair>> =
+        (0..layout.shape().columns).map(|column| cycle(bits, column)).collect();
+    let wanted: Vec<Rod> = cycles.iter().flatten().flat_map(|pair| pair.rods(layout)).collect();
     let mut maker = Maker::new(nodes, &wanted);
+    // `d`, bound by the binder around everything, is the variable at the
+    // foot of every rod of index zero.
     let variable = maker.variable;
-    let mut made: HashMap<Pair, N::Node> = HashMap::new();
     let repeats = layout.cycles().get() as usize;
-    let mut leaves = Vec::with_capacity(usize::try_from(layout.pairs().0).unwrap_or(0));
+    let mut leaves = Vec::with_capacity(usize::try_from(layout.cycle_count().0).unwrap_or(0));
     for cycle in &cycles {
-        let pairs: Vec<N::Node> = cycle
-            .iter()
-            .map(|&pair| {
-                if let Some(&node) = made.get(&pair) {
-                    return node;
-                }
-                let [first, second] = pair.rods(layout).map(|rod| maker.rods[&rod]);
-                let node = match layout.form() {
-                    Form::Picture => maker.app(first, second),
-                    Form::Value => {
-                        let given = maker.app(variable, first);
-                        maker.app(given, second)
-                    }
-                };
-                made.insert(pair, node);
-                node
-            })
-            .collect();
-        for _ in 0..repeats {
-            leaves.extend_from_slice(&pairs);
+        let mut spine = variable;
+        for pair in cycle {
+            for rod in pair.rods(layout) {
+                let rod = maker.rods[&rod];
+                spine = maker.app(spine, rod);
+            }
         }
+        leaves.extend(std::iter::repeat_n(spine, repeats));
     }
     let tree = maker.balanced(&leaves);
-    let padding = match layout.form() {
-        Form::Picture => maker.rods[&identity],
-        Form::Value => variable,
-    };
-    let padding = maker.balanced(&vec![padding; layout.padding().0 as usize]);
+    let padding = maker.balanced(&vec![variable; layout.padding().0 as usize]);
     let display = maker.app(tree, padding);
-    match layout.form() {
-        Form::Picture => display,
-        Form::Value => maker.nodes.abs(display),
-    }
+    maker.nodes.abs(display)
 }
 
 /// What the maker has made: every rod wanted, and every application.

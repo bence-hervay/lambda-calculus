@@ -2,20 +2,21 @@
 
 use lambda_diagram::{Bitmap, draw};
 
-use super::super::{Bits, Form, Layout};
-use super::{EXAMPLE_B, at, bits, built, every_display, layout, small_layouts};
+use super::super::{Bits, Layout};
+use super::{EXAMPLE_B, SMALL_DISPLAYS, at, bits, built, every_display, layout, small_layouts};
+use crate::components::display::grid::Position;
 
 /// A picture with the lit pixels of every rectangle from its top left
 /// corner counted, so that any rectangle is counted at once.
-struct Counted {
-    width: usize,
-    height: usize,
-    pixels: Vec<u8>,
+pub(super) struct Counted {
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) pixels: Vec<u8>,
     sums: Vec<u64>,
 }
 
 impl Counted {
-    fn new(picture: &Bitmap) -> Self {
+    pub(super) fn new(picture: &Bitmap) -> Self {
         let width = picture.dimensions().width.get() as usize;
         let height = picture.dimensions().height.get() as usize;
         let pixels = picture.to_unpacked().unwrap();
@@ -32,21 +33,21 @@ impl Counted {
     }
 
     /// The lit pixels of the `width × height` rectangle at `x`, `y`.
-    fn lit(&self, x: usize, y: usize, width: usize, height: usize) -> u64 {
+    pub(super) fn lit(&self, x: usize, y: usize, width: usize, height: usize) -> u64 {
         let at = |x: usize, y: usize| self.sums[y * (self.width + 1) + x];
         at(x + width, y + height) + at(x, y) - at(x + width, y) - at(x, y + height)
     }
 }
 
 /// The picture of `display`, drawn.
-fn drawn(display: &Bits) -> Counted {
+pub(super) fn drawn(display: &Bits) -> Counted {
     let (store, term) = built(display);
     Counted::new(&draw(&store, term).unwrap())
 }
 
 /// Checks the picture of `display`: its size; every logical pixel lighting
-/// its density's pixels; and, with `blocks`, every square of a cycle's side
-/// inside a pixel lighting its share, wherever it lies.
+/// its count where the layout puts it; and, with `blocks`, every square of
+/// a cycle's side inside a pixel lighting its count, wherever it lies.
 fn check(display: &Bits, picture: &Counted, blocks: bool) {
     let layout = display.layout();
     let dimensions = layout.dimensions();
@@ -55,15 +56,14 @@ fn check(display: &Bits, picture: &Counted, blocks: bool) {
         (dimensions.width.get(), dimensions.height.get()),
         "{layout}"
     );
-    let origin = layout.display_origin();
-    let (left, top) = (origin.column.get() as usize, origin.row.get() as usize);
-    let side = layout.pixel_side().0 as usize;
     let cycle = layout.cycle_side().0 as usize;
     let shape = layout.shape();
     for row in 0..shape.rows {
         for column in 0..shape.columns {
             let on = at(display, column, row);
-            let (x, y) = (left + column as usize * side, top + row as usize * side);
+            let cell = layout.cell(Position { column, row });
+            let (x, y) = (cell.corner.column.get() as usize, cell.corner.row.get() as usize);
+            let side = cell.dimensions.width.get() as usize;
             let pixel = layout.pixel_density(on);
             assert_eq!(pixel.area, (side * side) as u64);
             assert_eq!(
@@ -90,45 +90,51 @@ fn check(display: &Bits, picture: &Counted, blocks: bool) {
 
 #[test]
 fn the_designs_examples_light_their_counts() {
-    let a = layout(Form::Picture, 1, 1, 1);
-    let lit = |pixel| drawn(&bits(a, &[pixel])).lit(0, 0, 8, 8);
-    assert_eq!((lit("0"), lit("1")), (24, 32));
-    let b = bits(layout(Form::Picture, 4, 4, 2), &EXAMPLE_B);
+    let a = layout(1, 1, 1);
+    let lit = |pixel| {
+        let picture = drawn(&bits(a, &[pixel]));
+        assert_eq!((picture.width, picture.height), (23, 23));
+        picture.lit(0, 2, 12, 12)
+    };
+    assert_eq!((lit("0"), lit("1")), (48, 60));
+    let b = bits(layout(4, 4, 2), &EXAMPLE_B);
     let picture = drawn(&b);
-    assert_eq!((picture.width, picture.height), (143, 143));
+    assert_eq!((picture.width, picture.height), (183, 183));
     for row in 0..4 {
         for column in 0..4 {
-            let (x, y) = (column * 32, row * 32);
-            let expected = if at(&b, column as u32, row as u32) { 448 } else { 384 };
-            assert_eq!(picture.lit(x, y, 32, 32), expected);
-            assert_eq!(picture.lit(x + 5, y + 9, 16, 16), expected / 4);
+            let (x, y) = (column * 40, 2 + row * 40);
+            let on = at(&b, column as u32, row as u32);
+            assert_eq!(picture.lit(x, y, 40, 40), if on { 640 } else { 560 });
+            for (dx, dy) in [(0, 0), (5, 9), (20, 20), (13, 1)] {
+                assert_eq!(picture.lit(x + dx, y + dy, 20, 20), if on { 160 } else { 140 });
+            }
         }
     }
     check(&b, &picture, true);
-    check(&bits(layout(Form::Value, 4, 4, 2), &EXAMPLE_B), &drawn(&b_value()), true);
-}
-
-fn b_value() -> Bits {
-    bits(layout(Form::Value, 4, 4, 2), &EXAMPLE_B)
 }
 
 #[test]
-fn the_densities_are_three_eighths_and_a_third_and_on_adds_one_cycle_a_pair_of_rows() {
-    for (form, rows, off, on) in [
-        (Form::Picture, 4, (3, 8), (7, 16)),
-        (Form::Picture, 1, (3, 8), (1, 2)),
-        (Form::Value, 4, (1, 3), (3, 8)),
-        (Form::Value, 1, (1, 3), (5, 12)),
-    ] {
-        let layout = layout(form, 2, rows, 3);
+fn the_densities_differ_by_one_over_a_cycles_side() {
+    for (rows, cycles, off, on) in
+        [(1, 1, (1, 3), (5, 12)), (4, 2, (7, 20), (2, 5)), (64, 1, (97, 260), (98, 260))]
+    {
+        let layout = layout(2, rows, cycles);
         for (on_, (numerator, denominator)) in [(false, off), (true, on)] {
             for density in [layout.block_density(on_), layout.pixel_density(on_)] {
                 assert_eq!(density.lit * denominator, density.area * numerator, "{layout}");
             }
         }
-        let side = u64::from(layout.pixel_side().0);
+        // `ρ₀ = 3/8 − 1/(2T)` and `ρ₁ = 3/8 + 1/(2T)`.
+        let side = u64::from(layout.cycle_side().0);
+        let block = |on| layout.block_density(on).lit;
+        assert_eq!(8 * block(false) + 4 * side, 3 * side * side);
+        assert_eq!(8 * block(true) - 4 * side, 3 * side * side);
         let cycles = u64::from(layout.cycles().get());
-        assert_eq!(layout.pixel_density(true).lit - layout.pixel_density(false).lit, cycles * side);
+        let pixel_side = u64::from(layout.pixel_side().0);
+        assert_eq!(
+            layout.pixel_density(true).lit - layout.pixel_density(false).lit,
+            cycles * pixel_side
+        );
     }
 }
 
@@ -141,29 +147,26 @@ fn every_small_display_lights_its_pixels_and_every_block_inside_them() {
             checked += 1;
         }
     }
-    // Two forms, two numbers of cycles, and the displays of every shape up
-    // to three by three: 2 + 4 + 8 + 4 + 16 + 64 + 8 + 64 + 512 of them.
-    assert_eq!(checked, 2 * 2 * 682);
+    assert_eq!(checked, SMALL_DISPLAYS);
 }
 
 #[test]
-fn outside_the_display_the_picture_is_the_same_for_every_display_but_the_rods_ends() {
+fn outside_the_grid_the_picture_is_the_same_for_every_display_but_the_rods_ends() {
     for layout in small_layouts() {
         let pictures: Vec<Counted> = every_display(layout).map(|display| drawn(&display)).collect();
         let origin = layout.display_origin();
-        let (top, display) = (origin.row.get() as usize, layout.display_dimensions());
-        let (right, bottom) = (display.width.get() as usize, top + display.height.get() as usize);
-        // Below the display, the short rods' wires and the long rods' lines
-        // go on to the row of the links, `2L − 1` rows down from the rods'
-        // top; from there, and right of the display, nothing depends on
+        let (top, grid) = (origin.row.get() as usize, layout.display_dimensions());
+        let (right, bottom) = (grid.width.get() as usize, top + grid.height.get() as usize);
+        // Below the grid, the short rods' wires and the neutral rods' lines
+        // go on to the last line of the long rods, `2L − 1` rows down from
+        // their top; from there, and right of the grid, nothing depends on
         // the bits.
-        let links = top + 2 * layout.rod_height().0 as usize - 1;
+        let ends = top + 2 * layout.rod_height().0 as usize - 1;
         let first = &pictures[0];
         for picture in &pictures {
             for y in 0..first.height {
                 for x in 0..first.width {
-                    let outside = x >= right || y >= links || y < top;
-                    if outside {
+                    if x >= right || y >= ends || y < top {
                         let index = y * first.width + x;
                         assert_eq!(
                             picture.pixels[index], first.pixels[index],
@@ -173,43 +176,19 @@ fn outside_the_display_the_picture_is_the_same_for_every_display_but_the_rods_en
                 }
             }
         }
-        assert!(bottom < links, "{layout}");
+        assert!(bottom < ends, "{layout}");
     }
 }
 
 #[test]
 fn a_layout_measures_the_picture_its_display_draws() {
-    for (form, columns, rows, cycles) in [
-        (Form::Picture, 7, 5, 1),
-        (Form::Picture, 3, 8, 3),
-        (Form::Value, 7, 5, 1),
-        (Form::Value, 5, 2, 4),
-        (Form::Picture, 33, 1, 1),
-        (Form::Value, 1, 17, 1),
-    ] {
-        let layout = layout(form, columns, rows, cycles);
+    for (columns, rows, cycles) in [(7, 5, 1), (3, 8, 3), (5, 2, 4), (33, 1, 1), (1, 17, 1)] {
+        let layout: Layout = layout(columns, rows, cycles);
         let mut display = Bits::off(layout);
         for index in (0..layout.shape().pixels() as u32).filter(|index| index % 3 != 1) {
-            let position = crate::components::display::grid::Position {
-                column: index % columns,
-                row: index / columns,
-            };
+            let position = Position { column: index % columns, row: index / columns };
             display.set(position, true).unwrap();
         }
         check(&display, &drawn(&display), false);
     }
-}
-
-#[test]
-fn the_brightness_keeps_off_and_stretches_on_to_five_eighths() {
-    for layout in [layout(Form::Picture, 4, 4, 2), layout(Form::Value, 4, 7, 1)] {
-        let (off, on) = (layout.block_density(false).ratio(), layout.block_density(true).ratio());
-        assert!((layout.brightness(off) - 0.375).abs() < 1e-12);
-        assert!((layout.brightness(on) - 0.625).abs() < 1e-12);
-        assert!((layout.brightness((off + on) / 2.0) - 0.5).abs() < 1e-12);
-    }
-    // For a picture, `b = 3/8 + 2Q(ρ − 3/8)`.
-    let picture: Layout = layout(Form::Picture, 3, 6, 1);
-    let q = f64::from(picture.intervals().0);
-    assert!((picture.brightness(0.4) - (0.375 + 2.0 * q * (0.4 - 0.375))).abs() < 1e-12);
 }

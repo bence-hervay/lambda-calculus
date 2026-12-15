@@ -1,59 +1,51 @@
 //! An interleaved display: a picture of `W × H` pixels whose own diagram
 //! is the grid, every pixel a square of the diagram, on or off by its
-//! density.
+//! density, and the whole a closed normal form.
 //!
 //! No term draws its pixels as separate marks in a grid (the [grid]
 //! module says why), but a texture can change below a point without
 //! changing its density. A *rod* `R(h, b) = λx₀ … x_{h−1}. x_b` is `h`
 //! lines, one every two rows of the diagram, three columns wide, with a
-//! wire down from its `b`th line. A *pair* of rods with one binder `b`, a
-//! short one that ends at `e` and a long one that reaches below the
-//! display, is denser between `b` and `e`, where both have lines and wires,
-//! than above, where they have only lines, or below, where the short rod's
-//! wire goes on without its lines: six pixels of a pair's eight columns in
-//! two rows above and below, eight between. So a pair lights one run of
-//! rows of its column, `P[a, z)`, and a neutral pair `U`, both rods to the
-//! bottom with their wires only there, lights none.
+//! wire down from its `b`th line. A *slot* is two rods with one binder
+//! `b`, given to `d` in turn: a long one `A` that reaches below the grid,
+//! and a short one `B` that ends at `e`. Between `b` and `e` both have
+//! lines and wires, eight pixels of the slot's eight columns in two rows;
+//! above `b` they have only lines, and below `e` the short rod's wire goes
+//! on without its lines, down to its link below the grid: six either way.
+//! So a slot lights one run of rows of its column, `[a, z)`, with
+//! `b = aD/2` and `e = zD/2`, and a slot of two rods `Z` whose wires start
+//! only below the grid lights none.
 //!
-//! Each column of the picture is a *cycle* of `Q = ⌈H/2⌉` pairs, as many
-//! as a column can have runs of lit pixels: one for each run, then neutral
-//! ones. A logical pixel is `D = T·S` columns and rows, its column's cycle,
-//! `T` columns, repeated `S` times ([`Cycles`]). Every pair of a lit pixel's
-//! cycle but one is the same as in an unlit one, so its density is
-//! `1/(8Q)` above the unlit `3/8`: the more rows, the fainter the
-//! difference, which a film draws stretched ([`Layout::brightness`]).
-//! Inside a pixel the texture repeats every `T` columns and two rows, so a
-//! square of side `T` anywhere inside one has exactly its density.
+//! Each column of the picture is a *cycle*, `C = d A₁ B₁ … A_Q B_Q`: one
+//! `d` and `Q = ⌈H/2⌉` slots, as many as a column can have runs of lit
+//! pixels, a slot for each run and neutral ones after them. Its `T = 8Q + 4`
+//! columns light `6Q + 2 + 2v` of every `2T` pixels in two rows, `v` one
+//! where the row is lit: the densities are `(3Q + 1)/T` and `1/T` more,
+//! the more rows the fainter the difference, which a film shows averaged
+//! over blocks ([`Layout::averaging`]) and stretched
+//! ([`Layout::brightness`]). A logical pixel is `D = T·S` columns and rows,
+//! its column's cycle repeated `S` times ([`Cycles`]); inside it the
+//! texture repeats every `T` columns and two rows, so a square of side `T`
+//! anywhere inside one holds exactly its count.
 //!
-//! All the pairs, the columns in order, are applied to each other in a
-//! balanced tree, and the tree to a balanced tree of identities. The long
-//! rods hold the tree's links below the display, and the identities make
-//! the diagram as much wider than the display as it is higher:
-//! `(W·D + δ) × (H·D + δ)`, the display in its top left corner.
-//!
-//! # Two forms
-//!
-//! That term, the [`Form::Picture`], is the design as it was drawn: every
-//! pair is a rod applied to a rod, a redex, so it is a picture and not a
-//! value, and a reduction that reaches it takes it apart. The
-//! [`Form::Value`] is a normal form with the same rods in the same places:
-//! `λd. …`, each pair the long rod and the short one given to `d`,
-//! `d R(L, b) R(e, b)`, so that the short rod's wire still goes on below it
-//! as the argument's, and the tree applied to a tree of `d`s. The wire of
-//! each pair's `d` runs beside its rods from the top to below the display:
-//! a pair is twelve columns, and the densities are `1/3` off and
-//! `1/(12Q)` more on. The line of `d`'s binder takes the top two rows, so
-//! the display begins two rows down.
+//! The display is `λd. Bal(C₁, …, C_N) Bal(d, …, d)`: the `N = W·S` cycles,
+//! the columns in order, applied to each other in a balanced tree, and the
+//! tree to a balanced tree of `G` copies of `d`, which make the diagram as
+//! much wider than the grid as it is higher: `(W·D + δ) × (H·D + δ)`, the
+//! grid at the left, two rows down, below the line of `d`'s binder. Every
+//! application has `d` at its head, so the display is a normal form, for
+//! beta and for eta, and a value that a reduction leaves alone.
 //!
 //! [`Bits`] is the native value and its [`Layout`] every measure;
 //! [`Bits::term`] makes the term in a store, each rod a chain of binders
-//! that every rod of the same index shares and each repeated pair and
+//! that every rod of the same index shares, and each repeated cycle and
 //! subtree once, after counting it ([`Bits::term_nodes`]).
 //! [`specification::term`] is the same term on trees, from the design's
 //! definitions, for small displays.
 //!
 //! [grid]: super::grid#why-a-ribbon
 
+mod average;
 mod bits;
 mod layout;
 pub mod specification;
@@ -61,8 +53,9 @@ mod term;
 #[cfg(test)]
 mod tests;
 
+pub use self::average::{BlockSide, OFF_BRIGHTNESS, ON_BRIGHTNESS};
 pub use self::bits::{Bits, BitsError, LitRun};
 pub use self::layout::{
-    Axis, Cycles, Form, Intervals, Layout, LayoutError, NativeSide, Padding, PairCount, RodHeight,
+    Axis, CycleCount, Cycles, Intervals, Layout, LayoutError, NativeSide, Padding, RodHeight,
 };
 pub use self::term::{Interleaved, Pair, Rod, cycle};

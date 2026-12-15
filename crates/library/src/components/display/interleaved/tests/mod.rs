@@ -1,19 +1,20 @@
 //! Tests of the interleaved display: its terms, its pictures, its limits.
 
+mod average;
 mod failures;
 mod raster;
 mod terms;
 
 use lambda_term::{NodeLimit, TermId, TermStore};
 
-use super::{Bits, Cycles, Form, Layout};
+use super::{Bits, Cycles, Layout};
 use crate::components::display::grid::{Position, Shape};
 
-/// The layout of a display in `form` of `columns × rows` pixels, `cycles`
-/// cycles a pixel.
-fn layout(form: Form, columns: u32, rows: u32, cycles: u32) -> Layout {
+/// The layout of a display of `columns × rows` pixels, `cycles` cycles a
+/// pixel.
+fn layout(columns: u32, rows: u32, cycles: u32) -> Layout {
     let cycles = Cycles::new(cycles).expect("at least one cycle");
-    Layout::new(form, Shape { columns, rows }, cycles).expect("a layout")
+    Layout::new(Shape { columns, rows }, cycles).expect("a layout")
 }
 
 /// The display of `rows`, `1` for on, written from the top.
@@ -31,17 +32,16 @@ fn every_display(layout: Layout) -> impl Iterator<Item = Bits> {
     })
 }
 
-/// The layouts of every shape up to three by three, of one cycle and two,
-/// in both forms.
+/// The layouts of every shape up to three by three, of one cycle and two.
 fn small_layouts() -> impl Iterator<Item = Layout> {
-    Form::ALL.into_iter().flat_map(|form| {
-        (1..=3).flat_map(move |columns| {
-            (1..=3).flat_map(move |rows| {
-                (1..=2).map(move |cycles| layout(form, columns, rows, cycles))
-            })
-        })
+    (1..=3).flat_map(move |columns| {
+        (1..=3).flat_map(move |rows| (1..=2).map(move |cycles| layout(columns, rows, cycles)))
     })
 }
+
+/// The displays of every shape up to three by three, of one cycle and
+/// two: `2 · (2 + 4 + 8 + 4 + 16 + 64 + 8 + 64 + 512)` of them.
+const SMALL_DISPLAYS: usize = 2 * 682;
 
 /// The term of `bits` in a store of its own.
 fn built(bits: &Bits) -> (TermStore, TermId) {
