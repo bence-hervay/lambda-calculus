@@ -16,7 +16,9 @@ use crate::storyboard::BeatPosition;
 
 pub use self::machine::{MachineSourceOptions, MachineStepLimit, MachineTerm};
 pub use self::ribbon::Ribbon;
-pub use self::run::{PageNumber, RecordedRun, RunPage, RunStage, RunTerm, RunTermOptions, Screen};
+pub use self::run::{
+    BlockLevel, Blocks, PageNumber, RecordedRun, RunPage, RunStage, RunTerm, RunTermOptions,
+};
 pub use self::stepped::{StepLimit, SteppedTerm, read_term};
 
 /// Why a reduction could not give a state.

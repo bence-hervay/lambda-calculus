@@ -259,9 +259,11 @@ pub struct Layer {
     pub fly: Option<Flight>,
     /// Where it moves to, and when, in order.
     pub moves: Vec<Move>,
-    /// When a page's screen unfolds from the ribbon its display's
-    /// diagram is, if it does.
-    pub unfold: Option<Unfold>,
+    /// When a page's display takes on the contrast of its calibration,
+    /// if it is first shown without.
+    pub stretch: Option<Stretch>,
+    /// When a page's display turns to a colour, if it does.
+    pub turn: Option<Turn>,
     /// How a page shows the text written last, if it marks it.
     pub newest: Option<Newest>,
     /// The component it introduces, if it is a card.
@@ -270,20 +272,34 @@ pub struct Layer {
     pub span: Span,
 }
 
-/// A page shown first as its display's diagram, a ribbon in which the
-/// rows of its screen lie one after another, each pixel a cell of the
-/// diagram, whose rows then slide into their places on the screen, the
-/// first where it is and each after it from further along the ribbon,
-/// while the rest of the diagram fades and the cells of unlit pixels with
-/// it.
+/// A page's display shown first as the share of each block of its
+/// diagram that its lines light, which is nearly the same for a lit pixel
+/// as for an unlit one, and then with the contrast of the display's fixed
+/// calibration, an unlit pixel's block three eighths of the way from black
+/// to the layer's colour and a lit one's five eighths, so that its text
+/// shows.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Unfold {
+pub struct Stretch {
     /// When it starts, from the start of the shot.
     pub at: Seconds,
     /// How long it takes.
     pub over: Seconds,
     /// How it speeds up and slows down.
     pub easing: Easing,
+}
+
+/// A page's display turned to a colour, every block of it as bright as it
+/// was, on a smoothstep, and perhaps back to the layer's own.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Turn {
+    /// The colour.
+    pub colour: Rgb,
+    /// When it starts to turn, from the start of the shot.
+    pub at: Seconds,
+    /// How long turning takes.
+    pub over: Seconds,
+    /// When it starts to turn back and how long that takes, if it does.
+    pub back: Option<(Seconds, Seconds)>,
 }
 
 /// How a page shows each piece of text as it is written: lit in a colour
@@ -756,17 +772,20 @@ pub enum CameraTarget {
     /// The regions of a run's term that the layer colours: those named,
     /// or all of them if none is.
     Regions(Vec<RunRegion>),
-    /// In a run's term, the display of the page the run shows then, where
-    /// the term holds it whole: as much of the ribbon its diagram is as
-    /// its screen is wide, from its first cell, and as high as the screen,
-    /// so that a page layer whose screen unfolds from that ribbon
-    /// ([`Unfold`]), fitted the same, takes over pixel for pixel.
+    /// In a run's term, the grid of the display of the page the run shows
+    /// then, where the term holds it whole, so that a page layer that
+    /// shows the same grid, fitted the same, lies on it pixel for pixel.
     Display,
 }
 
 /// How a target fills a layer.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Fit {
+    /// At its actual size, a pixel of the picture a pixel of the layer:
+    /// along each axis, its middle on the layer's where it fits within the
+    /// margin, and otherwise its start the margin in, however much of it
+    /// that leaves out.
+    Actual,
     /// With its proportions kept.
     Keep,
     /// Squeezed along one axis, so as to fill more of the layer, by at

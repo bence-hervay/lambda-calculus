@@ -2,13 +2,14 @@
 //!
 //! A [`RecordedRun`] is the loop of lambda-emulate's staged evaluator
 //! that writes after a prompt in a rolling window and shows its text on a
-//! page: run once, before the film is drawn, under a policy that reduces
-//! every application, so that its journal knows the beta-steps each took.
-//! What a layer shows of it is made from the journal at any beta-step of
-//! the run: the term of the whole run ([`RunTerm`]), the chain of every
-//! application it made, bound one after another, the model's weights
-//! among them, as the machine has reduced it so far; or the page it shows
-//! then ([`RunPage`]), drawn from the page's term.
+//! page of an interleaved display, one cycle a pixel: run once, before the
+//! film is drawn, under a policy that reduces every application, so that
+//! its journal knows the beta-steps each took. What a layer shows of it is
+//! made from the journal at any beta-step of the run: the term of the whole
+//! run ([`RunTerm`]), the chain of every application it made, bound one
+//! after another, the model's weights among them, as the machine has
+//! reduced it so far; or the page it shows then ([`RunPage`]), its
+//! display's diagram averaged over blocks of a pixel's side.
 //!
 //! The term of a run is far wider than anything else a film shows, and
 //! every frame reads it back into a store that only grows; a frame's
@@ -17,27 +18,28 @@
 //! start, which costs the beta-steps before that frame once.
 
 use std::collections::HashSet;
-use std::collections::hash_map::DefaultHasher;
 use std::fmt;
-use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
-use lambda_diagram::{Bitmap, Dimensions};
+use lambda_diagram::{Column, Layouter, PixelLimit, Row, Style};
 use lambda_emulate::TokenId;
 use lambda_emulate::integer::{IntegerModel, QuantiseOptions};
 use lambda_emulate::llama2c::{BEGINNING, decode_all, read_checkpoint, read_tokenizer, vocabulary};
 use lambda_emulate::run::journal::{
     EntryIndex, HeldTable, Interval, Journal, Part, Role, Sources, Unpacker,
 };
-use lambda_emulate::run::pages::{hold_page_show, page_screen, printable_layout};
+use lambda_emulate::run::pages::{hold_interleaved_show, printable_interleaved};
 use lambda_emulate::run::window::{self, Drawing, PromptTokens, ShownPrompt, WindowOptions};
 use lambda_emulate::run::{ComponentPolicy, hold_vocabulary};
-use lambda_library::components::control::generate::{HeldShow, PageSink};
+use lambda_library::components::control::generate::HeldShow;
 use lambda_library::components::control::sample::{LengthLimit, SamplingTable, TableOptions};
-use lambda_library::components::display::grid::{Shape, cell_side};
-use lambda_library::components::display::text::{Page, PageState, TextLayout};
+use lambda_library::components::display::grid::Shape;
+use lambda_library::components::display::interleaved::{
+    Cycles, InterleavedPage, InterleavedPageState, InterleavedSink, InterleavedText, Layout,
+    OFF_BRIGHTNESS, ON_BRIGHTNESS,
+};
 use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
 use lambda_library::components::model::llama::{HeldModel, LlamaGeneration, LlamaModel};
 use lambda_library::cost::DEFAULT_NODE_LIMIT;
@@ -46,7 +48,7 @@ use lambda_library::{Encoding, Library, StandardLibrary};
 use lambda_reduce::MachineOptions;
 use lambda_term::{Node, NodeLimit, TermId, TermStore};
 
-use super::{Ribbon, SourceError};
+use super::SourceError;
 use crate::storyboard::{RunRegion, RunSpec};
 
 /// What making or showing a run was doing when it failed.
@@ -86,8 +88,8 @@ pub struct RecordedRun {
     model: HeldModel,
     table: Option<HeldSamplingTable>,
     seed: u64,
-    show: HeldShow<PageSink>,
-    layout: Rc<TextLayout>,
+    show: HeldShow<InterleavedSink>,
+    terminal: Rc<InterleavedText>,
     journal: Journal,
     intervals: Vec<Interval>,
     /// The beta-step of the run from which each page is shown, and the
@@ -165,12 +167,13 @@ impl RecordedRun {
         };
         let seed = spec.drawing.map_or(0, |drawing| drawing.seed);
         let cells = Shape { columns: spec.page.columns, rows: spec.page.rows };
-        let layout = printable_layout(cells).map_err(|error| failed(RunStage::Hold)(&error))?;
-        let show = hold_page_show(&mut library, held_vocabulary, &layout, DEFAULT_NODE_LIMIT)
+        let terminal = printable_interleaved(cells, Cycles::ONE)
+            .map_err(|error| failed(RunStage::Hold)(&error))?;
+        let show = hold_interleaved_show(&mut library, held_vocabulary, &terminal, TERMINAL_NODES)
             .map_err(|error| failed(RunStage::Hold)(&error))?;
         let policy: ComponentPolicy =
             spec.policy.parse().map_err(|error| failed(RunStage::Run)(&error))?;
-        let empty = PageState::empty(&layout);
+        let empty = InterleavedPageState::empty(&terminal);
         let prompt = ShownPrompt {
             bytes: spec.prompt.as_bytes(),
             tokens: PromptTokens::Spaced { begin: BEGINNING },
@@ -186,7 +189,7 @@ impl RecordedRun {
             Some(table) => Drawing::Drawn { table, seed },
             None => Drawing::Greatest,
         };
-        let run = window::shown::<LlamaGeneration, PageSink>(
+        let run = window::shown::<LlamaGeneration, InterleavedSink>(
             &mut library,
             (&model, &show),
             prompt,
@@ -219,7 +222,7 @@ impl RecordedRun {
             table,
             seed,
             show,
-            layout,
+            terminal,
             journal,
             intervals,
             pages,
@@ -235,7 +238,10 @@ impl RecordedRun {
             None => Drawing::Greatest,
         };
         let mut held = window::held_table(&self.model, drawing);
-        held.page(&self.show, &self.library, DEFAULT_NODE_LIMIT);
+        let build = |terminal: &Rc<InterleavedText>, store: &mut TermStore| {
+            terminal.term(store, TERMINAL_NODES).map(|term| term.term().term())
+        };
+        held.show(&self.show, &self.library, build, DEFAULT_NODE_LIMIT);
         held
     }
 
@@ -274,11 +280,10 @@ impl RecordedRun {
         &self.text
     }
 
-    /// Where the cells of the screen of a page lie in its display's
-    /// diagram.
+    /// The layout of the display its text is shown on.
     #[must_use]
-    pub fn ribbon(&self) -> Ribbon {
-        Ribbon { size: self.layout.binary().size(), shape: self.layout.shape() }
+    pub fn layout(&self) -> Layout {
+        self.terminal.layout()
     }
 
     /// The page shown after `beta_steps` beta-steps, made in `store`: the
@@ -292,7 +297,8 @@ impl RecordedRun {
     ) -> Result<TermId, SourceError> {
         let shown = self.pages.partition_point(|&(from, _)| from <= beta_steps);
         let Some(&(_, append)) = shown.checked_sub(1).map(|last| &self.pages[last]) else {
-            return Ok(<Page>::encode(&PageState::empty(&self.layout), store).term());
+            let empty = InterleavedPageState::empty(&self.terminal);
+            return Ok(InterleavedPage::encode(&empty, store).term());
         };
         let value = self.journal.entry(append).result.ok_or_else(|| SourceError::Run {
             stage: RunStage::Page,
@@ -303,6 +309,10 @@ impl RecordedRun {
         unpacker.value_term(sources, value, store).map_err(|error| failed(RunStage::Unpack)(&error))
     }
 }
+
+/// The most nodes the terminal of a run's display may take: on a page of
+/// the film's size, a million or two, most of them its rods.
+const TERMINAL_NODES: NodeLimit = NodeLimit::nodes(50_000_000);
 
 /// How the term of a run is read back at a frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -576,112 +586,83 @@ impl RunTerm {
     pub fn display(&mut self) -> Result<TermId, SourceError> {
         let (beta_steps, _) = self.reached.expect("made at the start");
         let page = self.run.page(beta_steps, &mut self.unpacker, &mut self.store)?;
-        Page::display(&self.store, page).map_err(|error| failed(RunStage::Page)(&error))
+        InterleavedPage::display(&self.store, page).map_err(|error| failed(RunStage::Page)(&error))
     }
 }
 
-/// The screen of one page: its pixels as runs along its rows.
-///
-/// A page's screen is its display drawn as a diagram, every pixel of the
-/// display a square cell holding the diagram of that pixel, lit or not; the
-/// cells that show an unlit pixel are left out, so that the text stands
-/// on black.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Screen {
-    /// Its size.
-    pub dimensions: Dimensions,
-    /// Every run of lit pixels outside the cells of unlit pixels: its row,
-    /// its first column and the column after its last.
-    pub runs: Vec<(u32, u32, u32)>,
+/// How a block of a page's display is lit.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct BlockLevel {
+    /// The share of its pixels the display's diagram lights.
+    pub density: f64,
+    /// How bright the display's fixed calibration shows it: the block of
+    /// an unlit pixel at three eighths, a lit one's at five eighths.
+    pub brightness: f64,
 }
 
-/// The pixels of one cell of a screen, row after row, those past the
-/// screen's edge unlit.
-type Cell = Vec<bool>;
-
-/// Whether the pixel at a column and a row of a bitmap is lit.
-struct Lit<'bitmap> {
-    rows: Vec<&'bitmap [u8]>,
-    width: u32,
-}
-
-impl<'bitmap> Lit<'bitmap> {
-    fn new(bitmap: &'bitmap Bitmap) -> Self {
-        Self { rows: bitmap.packed_rows().collect(), width: bitmap.dimensions().width.get() }
-    }
-
-    fn at(&self, column: u32, row: u32) -> bool {
-        let Some(bytes) = self.rows.get(row as usize) else { return false };
-        column < self.width && bytes[(column / 8) as usize] & (0x80 >> (column % 8)) != 0
-    }
-
-    /// The cell at `(across, down)`, cells of `side` pixels a side.
-    fn cell(&self, (across, down): (u32, u32), side: u32) -> Cell {
-        let (left, top) = (across * side, down * side);
-        (top..top + side)
-            .flat_map(|row| (left..left + side).map(move |column| (column, row)))
-            .map(|(column, row)| self.at(column, row))
-            .collect()
-    }
-
-    /// How many cells of `side` there are across and down.
-    fn cells(&self, side: u32) -> (u32, u32) {
-        let height = u32::try_from(self.rows.len()).expect("a bitmap's height");
-        (self.width.div_ceil(side), height.div_ceil(side))
+impl BlockLevel {
+    /// Whether it shows a lit pixel: brighter than halfway between the
+    /// block of an unlit pixel and a lit one's.
+    #[must_use]
+    pub fn lit(self) -> bool {
+        self.brightness > f64::midpoint(OFF_BRIGHTNESS, ON_BRIGHTNESS)
     }
 }
 
-/// A digest of every cell of `bitmap`, of `side` pixels a side, row after
-/// row of cells: of the empty page, what each cell shows unlit.
-fn cell_digests(bitmap: &Bitmap, side: u32) -> Vec<u64> {
-    let lit = Lit::new(bitmap);
-    let side = side.max(1);
-    let (across, down) = lit.cells(side);
-    let mut digests = Vec::with_capacity((across * down) as usize);
-    for cell_row in 0..down {
-        for cell_column in 0..across {
-            let mut hasher = DefaultHasher::new();
-            lit.cell((cell_column, cell_row), side).hash(&mut hasher);
-            digests.push(hasher.finish());
-        }
-    }
-    digests
+/// The grid of a page's display averaged over blocks of a cycle's side:
+/// counted on the graph by the display's own averaging frame, whose blocks
+/// start where the grid does, so that each lies inside one pixel of the
+/// display and holds exactly that pixel's count of lit pixels. The blocks
+/// above the grid, which hold the line of its binder, and those beyond it,
+/// which hold the ends of its rods and its links, are left out.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Blocks {
+    /// The blocks across and down: the display's pixels, times its cycles
+    /// a pixel.
+    pub shape: Shape,
+    /// The side of a block, in pixels of the diagram.
+    pub side: u32,
+    /// Every block, row after row.
+    pub levels: Vec<BlockLevel>,
 }
 
-impl Screen {
-    /// The screen of `bitmap`, in cells of `side` pixels a side, with the
-    /// cells that show what the cell in their place shows unlit, by its
-    /// digest in `unlit`, left out.
-    fn of(bitmap: &Bitmap, side: u32, unlit: &[u64]) -> Self {
-        let dimensions = bitmap.dimensions();
-        let width = dimensions.width.get();
-        let lit = Lit::new(bitmap);
-        let side = side.max(1);
-        let (across, _) = lit.cells(side);
-        let dark: Vec<bool> = cell_digests(bitmap, side)
-            .into_iter()
-            .zip(unlit.iter().copied().map(Some).chain(std::iter::repeat(None)))
-            .map(|(digest, unlit)| unlit == Some(digest))
+impl Blocks {
+    /// The blocks of `display`, a display of `layout` in `store`, counted
+    /// by `layouter`.
+    fn of(
+        layouter: &mut Layouter,
+        store: &TermStore,
+        display: TermId,
+        layout: Layout,
+    ) -> Result<Self, lambda_diagram::Error> {
+        let side = layout.calibration_side();
+        let frame = layout.averaging(side);
+        let coverages = layouter.frame_coverage(store, display, frame, PixelLimit::UNLIMITED)?;
+        // The rows of blocks above the grid's first hold the line of its
+        // binder.
+        let first = layout.display_origin().row.get().div_ceil(side.get());
+        let grid = layout.display_dimensions();
+        let shape =
+            Shape { columns: grid.width.get() / side.get(), rows: grid.height.get() / side.get() };
+        let levels = (0..shape.rows)
+            .flat_map(|row| (0..shape.columns).map(move |column| (column, row)))
+            .map(|(column, row)| {
+                let coverage = coverages
+                    .get(Column::new(column), Row::new(first + row))
+                    .expect("the frame covers the grid");
+                #[expect(clippy::cast_precision_loss, reason = "a share to show")]
+                let density = coverage.lit() as f64 / coverage.area() as f64;
+                BlockLevel { density, brightness: layout.brightness(coverage) }
+            })
             .collect();
-        let shown = |column: u32, row: u32| {
-            lit.at(column, row) && !dark[((row / side) * across + column / side) as usize]
-        };
-        let mut runs = Vec::new();
-        for row in 0..dimensions.height.get() {
-            let mut column = 0;
-            while column < width {
-                if shown(column, row) {
-                    let start = column;
-                    while column < width && shown(column, row) {
-                        column += 1;
-                    }
-                    runs.push((row, start, column));
-                } else {
-                    column += 1;
-                }
-            }
-        }
-        Self { dimensions, runs }
+        Ok(Self { shape, side: side.get(), levels })
+    }
+
+    /// How wide and high the grid is, in pixels of the diagram.
+    #[must_use]
+    pub fn size(&self) -> (f64, f64) {
+        let side = f64::from(self.side);
+        (f64::from(self.shape.columns) * side, f64::from(self.shape.rows) * side)
     }
 }
 
@@ -696,22 +677,6 @@ impl PageNumber {
     pub const fn index(self) -> usize {
         self.0 as usize
     }
-}
-
-/// Which pixels of a display are lit, row after row, as its screen shows
-/// them in cells of `side` pixels a side.
-fn lit_pixels(screen: &Screen, side: u32, shape: Shape) -> Vec<bool> {
-    let mut lit = vec![false; usize::try_from(shape.pixels()).unwrap_or(usize::MAX)];
-    for &(row, start, end) in &screen.runs {
-        let y = row / side;
-        if y >= shape.rows || end <= start {
-            continue;
-        }
-        for x in start / side..=((end - 1) / side).min(shape.columns - 1) {
-            lit[(y * shape.columns + x) as usize] = true;
-        }
-    }
-    lit
 }
 
 /// For each pixel of a display of `shape`, row after row, the page that
@@ -750,21 +715,19 @@ fn writers_after(
 }
 
 /// The page a run shows at its beta-steps: the empty page before the
-/// first, then the result of every append once it is reduced.
+/// first, then the result of every append once it is reduced, each with
+/// its display's blocks.
 pub struct RunPage {
     run: Rc<RecordedRun>,
     unpacker: Unpacker,
+    layouter: Layouter,
     store: TermStore,
-    /// The empty page's term and screen, then every page's, once made.
-    pages: Vec<Option<(TermId, Screen)>>,
-    /// For each page, once known, the page that lit each pixel of its
+    /// The empty page's term and blocks, then every page's, once made.
+    pages: Vec<Option<(TermId, Blocks)>>,
+    /// For each page, once known, the page that lit each block of its
     /// display, as [`RunPage::writers`] gives them.
     writers: Vec<Option<Vec<PageNumber>>>,
     current: usize,
-    /// The side of a pixel's cell on a screen.
-    side: u32,
-    /// A digest of what the cell in each place shows unlit.
-    unlit: Vec<u64>,
 }
 
 impl fmt::Debug for RunPage {
@@ -782,19 +745,18 @@ impl RunPage {
     ///
     /// # Errors
     ///
-    /// Fails if the empty page cannot be drawn.
+    /// Fails if the empty page's display cannot be averaged.
     pub fn new(run: Rc<RecordedRun>) -> Result<Self, SourceError> {
         let mut store = TermStore::new();
-        let empty = <Page>::encode(&PageState::empty(&run.layout), &mut store).term();
-        let screen = page_screen(&store, empty, &run.layout)
-            .map_err(|error| failed(RunStage::Page)(&error))?;
-        let side = cell_side(run.layout.binary().size());
-        let unlit = cell_digests(&screen, side);
-        let mut pages = vec![Some((empty, Screen::of(&screen, side, &unlit)))];
+        let empty = InterleavedPageState::empty(&run.terminal);
+        let empty = InterleavedPage::encode(&empty, &mut store).term();
+        let mut layouter = Layouter::new(Style::Standard);
+        let blocks = page_blocks(&mut layouter, &store, empty, run.layout())?;
+        let mut pages = vec![Some((empty, blocks))];
         pages.resize(run.pages.len() + 1, None);
         let writers = vec![None; pages.len()];
         let unpacker = Unpacker::new(MachineOptions::DEFAULT);
-        Ok(Self { run, unpacker, store, pages, writers, current: 0, side, unlit })
+        Ok(Self { run, unpacker, layouter, store, pages, writers, current: 0 })
     }
 
     /// The store the pages' terms are in.
@@ -807,7 +769,8 @@ impl RunPage {
     ///
     /// # Errors
     ///
-    /// Fails if the page cannot be made from the journal or drawn.
+    /// Fails if the page cannot be made from the journal or its display
+    /// averaged.
     pub fn reach(&mut self, beta_steps: u64) -> Result<(), SourceError> {
         self.current = self.page_at(beta_steps).index();
         self.make(self.current)
@@ -822,9 +785,8 @@ impl RunPage {
         // A page is shown from the beta-steps at which its append ends.
         let beta_steps = page.checked_sub(1).map_or(0, |append| run.pages[append].0);
         let term = run.page(beta_steps, &mut self.unpacker, &mut self.store)?;
-        let screen = page_screen(&self.store, term, &run.layout)
-            .map_err(|error| failed(RunStage::Page)(&error))?;
-        self.pages[page] = Some((term, Screen::of(&screen, self.side, &self.unlit)));
+        let blocks = page_blocks(&mut self.layouter, &self.store, term, run.layout())?;
+        self.pages[page] = Some((term, blocks));
         Ok(())
     }
 
@@ -835,20 +797,19 @@ impl RunPage {
         PageNumber(u32::try_from(shown).expect("a run's pages are counted in 32 bits"))
     }
 
-    /// For each pixel of the display of the page shown last, row after
+    /// For each block of the display of the page shown last, row after
     /// row, the page whose append lit it: text keeps the page that wrote
-    /// it as the display scrolls, and an unlit pixel gives the empty page.
+    /// it as the display scrolls, and a block of an unlit pixel gives the
+    /// empty page.
     ///
     /// # Errors
     ///
-    /// Fails if a page before it cannot be made from the journal or drawn.
+    /// Fails if a page before it cannot be made from the journal or its
+    /// display averaged.
     pub fn writers(&mut self) -> Result<&[PageNumber], SourceError> {
-        let layout = Rc::clone(&self.run.layout);
-        let shape = layout.shape();
-        let pitch = shape.rows / layout.cells().rows.max(1);
-        let lit = |pages: &[Option<(TermId, Screen)>], page: usize, side| {
-            let (_, screen) = pages[page].as_ref().expect("made");
-            lit_pixels(screen, side, shape)
+        let lit = |pages: &[Option<(TermId, Blocks)>], page: usize| -> Vec<bool> {
+            let (_, blocks) = pages[page].as_ref().expect("made");
+            blocks.levels.iter().map(|level| level.lit()).collect()
         };
         let known = (0..=self.current).rev().find(|&page| self.writers[page].is_some());
         let first = match known {
@@ -856,7 +817,7 @@ impl RunPage {
             None => {
                 // The empty page lights nothing a page writes.
                 self.make(0)?;
-                let empty = lit(&self.pages, 0, self.side);
+                let empty = lit(&self.pages, 0);
                 self.writers[0] = Some(vec![PageNumber::default(); empty.len()]);
                 1
             }
@@ -864,8 +825,12 @@ impl RunPage {
         for page in first..=self.current {
             self.make(page - 1)?;
             self.make(page)?;
-            let before = lit(&self.pages, page - 1, self.side);
-            let now = lit(&self.pages, page, self.side);
+            let shape = self.pages[page].as_ref().expect("made").1.shape;
+            // A row of text is as many rows of blocks as of pixels, times
+            // the blocks a pixel has down.
+            let pitch = self.run.terminal.line() * shape.rows / self.run.layout().shape().rows;
+            let before = lit(&self.pages, page - 1);
+            let now = lit(&self.pages, page);
             let written = self.writers[page - 1].as_deref().expect("known");
             let number = PageNumber(u32::try_from(page).expect("counted in 32 bits"));
             let writers = writers_after((&before, written), &now, (shape, pitch), number);
@@ -880,19 +845,11 @@ impl RunPage {
         &self.run
     }
 
-    /// The page shown last, its term and its screen.
+    /// The page shown last, its term and its display's blocks.
     #[must_use]
-    pub fn current(&self) -> (TermId, &Screen) {
-        let (term, screen) = self.pages[self.current].as_ref().expect("made when reached");
-        (*term, screen)
-    }
-
-    /// The display of the page shown last, whose diagram its screen is cut
-    /// from.
-    #[must_use]
-    pub fn display(&self) -> TermId {
-        let (page, _) = self.current();
-        Page::display(&self.store, page).expect("a page made by the run")
+    pub fn current(&self) -> (TermId, &Blocks) {
+        let (term, blocks) = self.pages[self.current].as_ref().expect("made when reached");
+        (*term, blocks)
     }
 
     /// The beta-steps of the run.
@@ -900,6 +857,19 @@ impl RunPage {
     pub fn total(&self) -> u64 {
         self.run.total()
     }
+}
+
+/// The blocks of the display of `page`, a page of `layout` in `store`,
+/// counted by `layouter`.
+fn page_blocks(
+    layouter: &mut Layouter,
+    store: &TermStore,
+    page: TermId,
+    layout: Layout,
+) -> Result<Blocks, SourceError> {
+    let display =
+        InterleavedPage::display(store, page).map_err(|error| failed(RunStage::Page)(&error))?;
+    Blocks::of(layouter, store, display, layout).map_err(|error| failed(RunStage::Page)(&error))
 }
 
 /// The name the run holds the model by.
@@ -980,24 +950,37 @@ fn component_region(component: &str) -> Option<RunRegion> {
 
 #[cfg(test)]
 mod tests {
-    use lambda_diagram::{Column, Height, Pixel, PixelLimit, Row, Width};
-
     use super::*;
 
-    /// A bitmap of cells of side two, `cells` across, each lit where its
-    /// pattern says, row after row.
-    fn bitmap(cells: &[[bool; 4]]) -> Bitmap {
-        let width = Width::new(2 * u32::try_from(cells.len()).unwrap());
-        let mut bitmap = Bitmap::new(Dimensions::new(width, Height::new(2)), PixelLimit::DEFAULT)
-            .expect("small");
-        for (index, cell) in (0u32..).zip(cells) {
-            for (place, &lit) in (0u32..).zip(cell) {
-                if lit {
-                    bitmap.set(Column::new(2 * index + place % 2), Row::new(place / 2), Pixel::Lit);
-                }
-            }
+    #[test]
+    fn a_display_s_blocks_hold_its_pixels_densities_and_show_them_lit_as_its_bits_are() {
+        let terminal = printable_interleaved(Shape { columns: 2, rows: 1 }, Cycles::ONE).unwrap();
+        let page = InterleavedPageState::empty(&terminal).appended(&terminal, b"a!").unwrap();
+        let mut store = TermStore::new();
+        let term = InterleavedPage::encode(&page, &mut store).term();
+        let layout = terminal.layout();
+        let mut layouter = Layouter::new(Style::Standard);
+        let blocks = page_blocks(&mut layouter, &store, term, layout).unwrap();
+        // A block a pixel, a cycle's side each.
+        assert_eq!(blocks.shape, layout.shape());
+        assert_eq!(blocks.side, layout.cycle_side().0);
+        let bits = page.bits();
+        assert!(bits.bits().iter().any(|&bit| bit) && bits.bits().iter().any(|&bit| !bit));
+        for (level, &bit) in blocks.levels.iter().zip(bits.bits()) {
+            // Every block holds exactly its pixel's count, and the
+            // calibration shows it at its end.
+            let density = layout.block_density(bit);
+            #[expect(clippy::cast_precision_loss, reason = "small counts")]
+            let expected = density.lit as f64 / density.area as f64;
+            assert!((level.density - expected).abs() < 1e-12, "{level:?} for {bit}");
+            let end = if bit { ON_BRIGHTNESS } else { OFF_BRIGHTNESS };
+            assert!((level.brightness - end).abs() < 1e-12, "{level:?} for {bit}");
+            assert_eq!(level.lit(), bit);
         }
-        bitmap
+        assert_eq!(blocks.size(), {
+            let grid = layout.display_dimensions();
+            (f64::from(grid.width.get()), f64::from(grid.height.get()))
+        });
     }
 
     #[test]
@@ -1024,16 +1007,6 @@ mod tests {
     }
 
     #[test]
-    fn a_display_pixel_is_lit_where_its_cell_on_the_screen_has_a_run() {
-        let screen = Screen {
-            dimensions: Dimensions::new(Width::new(6), Height::new(4)),
-            runs: vec![(0, 1, 2), (3, 2, 6)],
-        };
-        let shape = Shape { columns: 3, rows: 2 };
-        assert_eq!(lit_pixels(&screen, 2, shape), [true, false, false, false, true, true]);
-    }
-
-    #[test]
     fn a_value_counts_its_distinct_nodes_only_as_far_as_it_needs_to() {
         let mut store = TermStore::new();
         // `λa b. b`, three nodes, and a Church numeral, whose application
@@ -1051,23 +1024,5 @@ mod tests {
         // Shared subterms count once: `(λa b. b) (λa b. b)` is four.
         let twice = store.app(small, small);
         assert!(has_nodes(&store, twice, 4) && !has_nodes(&store, twice, 5));
-    }
-
-    #[test]
-    fn the_cells_that_show_their_place_unlit_are_left_out_of_a_screen() {
-        // Unlit cells differ by place: the third shows another pattern.
-        let dark = [true, false, false, false];
-        let other = [false, false, false, true];
-        let lit = [true, true, true, false];
-        let unlit = cell_digests(&bitmap(&[dark, dark, other]), 2);
-        let page = bitmap(&[lit, dark, other]);
-        let screen = Screen::of(&page, 2, &unlit);
-        assert_eq!(screen.runs, vec![(0, 0, 2), (1, 0, 1)]);
-        // A cell that shows another place's unlit pattern is not unlit.
-        let moved = Screen::of(&bitmap(&[dark, other, lit]), 2, &unlit);
-        assert_eq!(moved.runs, vec![(0, 4, 6), (1, 3, 5)]);
-        // Nothing is left out where nothing is known unlit.
-        let all = Screen::of(&page, 2, &[]);
-        assert_eq!(all.runs, vec![(0, 0, 3), (1, 0, 1), (1, 5, 6)]);
     }
 }

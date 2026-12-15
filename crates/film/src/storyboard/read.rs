@@ -12,7 +12,7 @@ use super::model::{
     CopyTint, Corner, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule, MarkSpec,
     Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, Replay, RunDrawing, RunIndex,
     RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor,
-    StepStyle, StepsSpec, Storyboard, Tempo, Tone, Unfold,
+    StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
 };
 use super::values::{
     Arguments, bare, colour, count, factor, frame_rate, frame_size, hue, name, named, percent,
@@ -260,7 +260,8 @@ struct LayerParts {
     captions: Vec<Caption>,
     fly: Option<(Flight, Span)>,
     moves: Vec<Move>,
-    unfold: Option<(Unfold, Span)>,
+    stretch: Option<(Stretch, Span)>,
+    turn: Option<(Turn, Span)>,
     newest: Option<(Newest, Span)>,
     /// Where a card's result is said to unfold into a screen, if it is.
     screen: Option<Span>,
@@ -336,7 +337,8 @@ fn read_layer(
         captions: Vec::new(),
         fly: None,
         moves: Vec::new(),
-        unfold: None,
+        stretch: None,
+        turn: None,
         newest: None,
         screen: None,
         display_camera: None,
@@ -888,21 +890,37 @@ fn read_layer(
                 let word = arguments.word("a time")?;
                 parts.whitens = Some(within(word, seconds(word)?)?);
             }
-            "unfold" => {
-                if parts.unfold.is_some() {
-                    return Err(error(StoryboardErrorKind::Repeated("unfold"), directive.span));
+            "stretch" => {
+                if parts.stretch.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("stretch"), directive.span));
                 }
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
-                let word = arguments.word("a time")?;
-                let at = within(word, seconds(word)?)?;
-                if !arguments.keyword("over") {
-                    return Err(error(StoryboardErrorKind::Missing("over"), end));
-                }
-                let over = seconds(arguments.word("a time")?)?;
+                let ((at, _), over) = read_at_over(&mut arguments, &within, end)?;
                 let easing = arguments.optional_name::<Easing>().unwrap_or(Easing::Smooth);
-                parts.unfold = Some((Unfold { at, over, easing }, directive.span));
+                parts.stretch = Some((Stretch { at, over, easing }, directive.span));
+            }
+            "turn" => {
+                if parts.turn.is_some() {
+                    return Err(error(StoryboardErrorKind::Repeated("turn"), directive.span));
+                }
+                let colour = read_named_colour(&mut arguments, &storyboard.palette)?;
+                let ((at, _), over) = read_at_over(&mut arguments, &within, end)?;
+                let back = if arguments.keyword("back") {
+                    let ((back, written), over_back) = read_at_over(&mut arguments, &within, end)?;
+                    if back < at.plus(over) {
+                        return Err(error(
+                            StoryboardErrorKind::OutOfRange {
+                                what: "when the display turns back",
+                                range: "once it has turned",
+                                found: back.to_string(),
+                            },
+                            written,
+                        ));
+                    }
+                    Some((back, over_back))
+                } else {
+                    None
+                };
+                parts.turn = Some((Turn { colour, at, over, back }, directive.span));
             }
             "new" => {
                 if parts.newest.is_some() {
@@ -1027,11 +1045,16 @@ fn read_layer(
             entry.head().span(),
         ));
     }
-    if let (Some((_, span)), false) =
-        (parts.unfold, matches!(source, SourceSpec::Run { view: RunView::Page, .. }))
-    {
+    let page = matches!(source, SourceSpec::Run { view: RunView::Page, .. });
+    if let (Some((_, span)), false) = (parts.stretch, page) {
         return Err(error(
-            StoryboardErrorKind::Unexpected("unfold: a page unfolds from its display".into()),
+            StoryboardErrorKind::Unexpected("stretch: a page's display is stretched".into()),
+            span,
+        ));
+    }
+    if let (Some((_, span)), false) = (parts.turn, page) {
+        return Err(error(
+            StoryboardErrorKind::Unexpected("turn: a page's display turns".into()),
             span,
         ));
     }
@@ -1166,7 +1189,8 @@ fn read_layer(
         captions: parts.captions,
         fly: parts.fly.map(|(flight, _)| flight),
         moves: parts.moves,
-        unfold: parts.unfold.map(|(unfold, _)| unfold),
+        stretch: parts.stretch.map(|(stretch, _)| stretch),
+        turn: parts.turn.map(|(turn, _)| turn),
         newest: parts.newest.map(|(newest, _)| newest),
         card,
         span: entry.head().span(),
@@ -1607,6 +1631,26 @@ struct CameraWords {
     over: Seconds,
 }
 
+/// `at TIME over TIME`: when something starts, within the shot, with
+/// where that is written, and how long it takes; `end` is where the
+/// directive ends.
+fn read_at_over(
+    arguments: &mut Arguments<'_, '_>,
+    within: &dyn Fn(&Word<'_>, Seconds) -> Result<Seconds, StoryboardError>,
+    end: Span,
+) -> Result<((Seconds, Span), Seconds), StoryboardError> {
+    if !arguments.keyword("at") {
+        return Err(error(StoryboardErrorKind::Missing("at"), end));
+    }
+    let word = arguments.word("a time")?;
+    let at = (within(word, seconds(word)?)?, word.span);
+    if !arguments.keyword("over") {
+        return Err(error(StoryboardErrorKind::Missing("over"), end));
+    }
+    let over = seconds(arguments.word("a time")?)?;
+    Ok((at, over))
+}
+
 /// A target with the span of its mark's name.
 enum TargetWords {
     Whole,
@@ -1670,6 +1714,8 @@ fn read_camera(
     while let Some(word) = arguments.peek() {
         if arguments.keyword("keep") {
             camera.fit = Fit::Keep;
+        } else if arguments.keyword("actual") {
+            camera.fit = Fit::Actual;
         } else if arguments.keyword("squeeze") {
             let at_most = match arguments.peek() {
                 Some(word) if word.text.ends_with('x') => factor(arguments.word("a factor")?)?,

@@ -67,7 +67,8 @@ pub const LARGEST_PIXEL: f64 = 1.0 / 24.0;
 /// side, as `fit` says: with its proportions kept, or squeezed along one
 /// axis by at most the factor given, so that a picture far wider than high
 /// fills more of the layer. A pixel of the picture is drawn at most
-/// [`LARGEST_PIXEL`] of the layer's height.
+/// [`LARGEST_PIXEL`] of the layer's height. At its actual size, see
+/// [`actual`].
 #[must_use]
 pub fn fit(target: PictureBox, screen: ScreenRect, fit: Fit, margin: f64) -> View {
     let width = (target.right - target.left).max(1.0);
@@ -77,6 +78,7 @@ pub fn fit(target: PictureBox, screen: ScreenRect, fit: Fit, margin: f64) -> Vie
     let down = screen.height * room / height;
     let largest = screen.height * LARGEST_PIXEL;
     let (across, down) = match fit {
+        Fit::Actual => return actual(target, screen, margin),
         Fit::Keep => {
             let scale = across.min(down).min(largest);
             (scale, scale)
@@ -94,6 +96,27 @@ pub fn fit(target: PictureBox, screen: ScreenRect, fit: Fit, margin: f64) -> Vie
     };
     let centre = ((target.left + target.right) / 2.0, (target.top + target.bottom) / 2.0);
     View::centred(centre, screen.width / across, screen.height / down)
+}
+
+/// The view in which a pixel of the picture is a pixel of `screen`: along
+/// each axis, the middle of `target` on the screen's if the target fits
+/// within `margin` of the screen on either side, and otherwise its start,
+/// its left or its top, that margin in from the screen's, so that what it
+/// shows first is in view. The view starts a whole number of pixels from
+/// the target, so that a target on whole pixels is drawn on whole pixels.
+#[must_use]
+pub fn actual(target: PictureBox, screen: ScreenRect, margin: f64) -> View {
+    let start = |(from, to): (f64, f64), length: f64| {
+        let room = length * (1.0 - 2.0 * margin);
+        let inset = if to - from <= room { (length - (to - from)) / 2.0 } else { length * margin };
+        from - inset.round()
+    };
+    View {
+        left: start((target.left, target.right), screen.width),
+        top: start((target.top, target.bottom), screen.height),
+        width: screen.width,
+        height: screen.height,
+    }
 }
 
 /// One axis of a view: where it starts and how long it is.
@@ -299,6 +322,27 @@ mod tests {
             assert!(close(x, 900.0) && close(y, 500.0), "{wanted:?}: {x} {y}");
             assert!(shows_within(view, wanted, room), "{wanted:?}");
         }
+    }
+
+    #[test]
+    fn an_actual_fit_shows_a_target_s_middle_or_its_start_a_pixel_on_a_pixel() {
+        // Far smaller than the screen: its middle on the screen's, to the
+        // nearest pixel.
+        let small = PictureBox { left: 10.0, top: 10.0, right: 15.0, bottom: 12.0 };
+        let view = fit(small, SCREEN, Fit::Actual, 0.25);
+        assert_eq!(view.scales(SCREEN), (1.0, 1.0));
+        assert_eq!((view.left, view.top), (10.0 - 958.0, 10.0 - 539.0));
+        // Far larger: its top left corner the margin in, to the nearest
+        // pixel.
+        let large = PictureBox { left: 1000.0, top: 20.0, right: 25_000.0, bottom: 1400.0 };
+        let view = fit(large, SCREEN, Fit::Actual, 0.04);
+        assert_eq!(view.scales(SCREEN), (1.0, 1.0));
+        assert_eq!((view.left, view.top), (1000.0 - 77.0, 20.0 - 43.0));
+        // Wider than the room but not higher: its start across, its middle
+        // down.
+        let wide = PictureBox { left: 0.0, top: 0.0, right: 1900.0, bottom: 100.0 };
+        let view = fit(wide, SCREEN, Fit::Actual, 0.04);
+        assert_eq!((view.left, view.top), (-77.0, -490.0));
     }
 
     #[test]

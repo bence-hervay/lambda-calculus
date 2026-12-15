@@ -658,13 +658,8 @@ impl LayerState {
             Some((wanted, _)) => (wanted, Drawing::Moving),
             None if matches!(slot.reduction, Reduction::Page(_)) => {
                 let Reduction::Page(page) = &slot.reduction else { unreachable!("matched") };
-                let dimensions = page.current().1.dimensions;
-                let whole = PictureBox {
-                    left: 0.0,
-                    top: 0.0,
-                    right: f64::from(dimensions.width.get()),
-                    bottom: f64::from(dimensions.height.get()),
-                };
+                let (right, bottom) = page.current().1.size();
+                let whole = PictureBox { left: 0.0, top: 0.0, right, bottom };
                 (whole, Drawing::Screen)
             }
             None => {
@@ -780,25 +775,25 @@ impl LayerState {
                                 self.held.1 = Some((band.top + band.bottom) / 2.0);
                             }
                         }
-                        // A camera on the display looks at the part of it
-                        // the screen unfolds from, as high as the screen;
-                        // found too while a camera glides from it.
+                        // A camera on the display looks at its grid, where
+                        // the term holds it whole; found too while a camera
+                        // glides from it.
                         let on_display = |key: &CameraKey| key.target == CameraTarget::Display;
                         let needed = on_display(key) || taking_over.is_some_and(on_display);
                         if let (true, Reduction::Run(run)) = (needed, &mut slot.reduction) {
                             let display = run.display().map_err(failed)?;
-                            let ribbon = run.run().ribbon();
+                            let layout = run.run().layout();
                             let placed = layouter.locate(run.store(), term, &[display]);
                             if let Some(placed) = placed.into_iter().flatten().next() {
-                                let (across, down) = ribbon.row_offset(0);
-                                let left = placed.left as f64 + across;
-                                let top = placed.top as f64 + down;
-                                let side = f64::from(ribbon.side());
+                                let origin = layout.display_origin();
+                                let grid = layout.display_dimensions();
+                                let left = placed.left as f64 + f64::from(origin.column.get());
+                                let top = placed.top as f64 + f64::from(origin.row.get());
                                 self.display = Some(PictureBox {
                                     left,
                                     top,
-                                    right: left + f64::from(ribbon.shape.columns) * side,
-                                    bottom: top + f64::from(ribbon.shape.rows) * side,
+                                    right: left + f64::from(grid.width.get()),
+                                    bottom: top + f64::from(grid.height.get()),
                                 });
                             }
                         }
@@ -877,7 +872,13 @@ impl LayerState {
                 Some((target, from)) => {
                     let area =
                         |area: PictureBox| (area.right - area.left) * (area.bottom - area.top);
-                    let focus = if area(wanted) <= area(target) { wanted } else { target };
+                    // The part of it its view shows: all of it, unless the
+                    // view shows it at its actual size.
+                    let focus = if area(wanted) <= area(target) {
+                        in_view(wanted, to)
+                    } else {
+                        in_view(target, from)
+                    };
                     let focus =
                         ((focus.left + focus.right) / 2.0, (focus.top + focus.bottom) / 2.0);
                     glide(from, to, focus, progress(local, key.at, key.over, key.easing))
@@ -1024,81 +1025,42 @@ impl LayerState {
                     }
                     (None, _) | (_, None) => None,
                 };
-                let page = &*page;
-                // How far the screen has unfolded from its display's
-                // diagram: all the way unless it unfolds.
-                let unfolded = layer
-                    .unfold
-                    .map_or(1.0, |unfold| progress(local, unfold.at, unfold.over, unfold.easing));
-                let ribbon = page.run().ribbon();
-                if unfolded < 1.0 {
-                    // The diagram, its first cell where the screen's is,
-                    // fading as the rows leave it.
-                    let (along, up) = ribbon.row_offset(0);
-                    let at = View { left: view.left + along, top: view.top + up, ..view };
-                    let shape = ((width, height), (across, down));
-                    let colouring =
-                        Colouring { plain: plain.scaled((1.0 - unfolded) as f32), marks: &[] };
-                    draw_framed(
-                        layouter,
-                        (page.store(), page.display()),
-                        at,
-                        shape,
-                        &colouring,
-                        layer.tone,
-                        accumulator,
-                    )
-                    .map_err(|error| FilmError::Frame {
-                        layer: layer.name.clone(),
-                        error: Box::new(error),
-                    })?;
-                }
+                // The display's blocks, first as the share of each its lines
+                // light, then as bright as its calibration shows them,
+                // perhaps turned to a colour.
+                let stretched = layer.stretch.map_or(1.0, |stretch| {
+                    progress(local, stretch.at, stretch.over, stretch.easing)
+                });
+                let turned = layer.turn.map_or(0.0, |turn| {
+                    let to = progress(local, turn.at, turn.over, Easing::Smooth);
+                    let back = turn
+                        .back
+                        .map_or(0.0, |(at, over)| progress(local, at, over, Easing::Smooth));
+                    (to * (1.0 - back)) as f32
+                });
+                let blocks = page.current().1;
+                let side = f64::from(blocks.side);
                 let (layer_width, layer_height) = (f64::from(width), f64::from(height));
-                let first = ribbon.row_offset(0);
-                for &(row, start, end) in &page.current().1.runs {
-                    // The row of pixels of the display, and the run's columns
-                    // of the screen.
-                    let (pixel_row, run) = (row / ribbon.side(), (start, end));
-                    // A row of the screen comes from as far along the ribbon
-                    // as its cells lie after the first row's, and as far
-                    // up as it is below the first row.
-                    let (along, up) = ribbon.row_offset(row / ribbon.side());
-                    let away = 1.0 - unfolded;
-                    let (start, end) = (
-                        f64::from(start) + away * (along - first.0),
-                        f64::from(end) + away * (along - first.0),
-                    );
-                    let row = f64::from(row) + away * (up - first.1);
-                    let top = (row - view.top) * down;
-                    let bottom = top + down;
-                    let left = (start - view.left) * across;
-                    let right = (end - view.left) * across;
+                for (index, level) in blocks.levels.iter().enumerate() {
+                    let index = u32::try_from(index).expect("a display's blocks");
+                    let (column, row) =
+                        (index % blocks.shape.columns, index / blocks.shape.columns);
+                    let left = (f64::from(column) * side - view.left) * across;
+                    let top = (f64::from(row) * side - view.top) * down;
+                    let (right, bottom) = (left + side * across, top + side * down);
                     if bottom <= 0.0 || top >= layer_height || right <= 0.0 || left >= layer_width {
                         continue;
                     }
-                    let Some((writers, colours)) = &lighting else {
-                        accumulator.add_rectangle((left, top), (right, bottom), plain, 1.0);
-                        continue;
-                    };
-                    // The run cut where its pixels' pages differ in colour.
-                    let side = ribbon.side();
-                    let columns = ribbon.shape.columns;
-                    let colour_at = |column: u32| {
-                        let writer = writers[(pixel_row * columns + column / side) as usize];
-                        colours.get(writer.index()).copied().unwrap_or(plain)
-                    };
-                    let at = |column: u32| left + f64::from(column - run.0) * across;
-                    let mut from = run.0;
-                    while from < run.1 {
-                        let colour = colour_at(from);
-                        let mut to = (from / side + 1) * side;
-                        while to < run.1 && colour_at(to) == colour {
-                            to += side;
+                    let level = level.density + (level.brightness - level.density) * stretched;
+                    let hue = match &lighting {
+                        Some((writers, colours)) => {
+                            colours.get(writers[index as usize].index()).copied().unwrap_or(plain)
                         }
-                        let to = to.min(run.1);
-                        accumulator.add_rectangle((at(from), top), (at(to), bottom), colour, 1.0);
-                        from = to;
-                    }
+                        None => plain,
+                    };
+                    let hue = layer.turn.map_or(hue, |turn| hue.blended(turn.colour, turned));
+                    let colour = hue.scaled(level as f32);
+                    accumulator.add_rectangle((left, top), (right, bottom), colour, 1.0);
                 }
             }
             Some(Drawing::Pictures { current, next }) => {
@@ -1396,6 +1358,18 @@ fn widest_band(regions: &[PictureBox], held: Option<f64>) -> Option<PictureBox> 
     chosen.map(|&(band, _)| band)
 }
 
+/// The part of `area` that `view` shows, or all of it if the view shows
+/// none of it.
+fn in_view(area: PictureBox, view: View) -> PictureBox {
+    let shown = PictureBox {
+        left: area.left.max(view.left),
+        top: area.top.max(view.top),
+        right: area.right.min(view.left + view.width),
+        bottom: area.bottom.min(view.top + view.height),
+    };
+    if shown.left < shown.right && shown.top < shown.bottom { shown } else { area }
+}
+
 /// The colour of every page up to the one shown at frame `frame`, `shown`
 /// giving the page shown at each frame of the layer: a page first shown
 /// less than `newest.fades` before is in `newest.colour` fading to `plain`
@@ -1447,7 +1421,33 @@ mod tests {
     use super::*;
     use crate::director::Director;
     use crate::motion::Segment;
+    use crate::storyboard::Fit;
     use crate::time::FrameIndex;
+
+    #[test]
+    fn a_glide_into_an_actual_size_view_keeps_the_part_of_its_target_it_shows_in_view() {
+        let screen = ScreenRect { left: 0.0, top: 0.0, width: 1920.0, height: 1080.0 };
+        let whole = PictureBox { left: 0.0, top: 0.0, right: 4.0e6, bottom: 6.0e4 };
+        let grid = PictureBox { left: 2.0e6, top: 1000.0, right: 2.0e6 + 25_000.0, bottom: 2368.0 };
+        let from = fit(whole, screen, Fit::Squeeze(f64::INFINITY), 0.0);
+        let to = fit(grid, screen, Fit::Actual, 0.04);
+        // The grid's corner the view at actual size shows, not its middle,
+        // which is far off the screen.
+        let shown = in_view(grid, to);
+        assert_eq!((shown.left, shown.top), (grid.left, grid.top));
+        assert_eq!((shown.right, shown.bottom), (to.left + to.width, to.top + to.height));
+        assert_eq!(in_view(grid, from), grid);
+        let focus = ((shown.left + shown.right) / 2.0, (shown.top + shown.bottom) / 2.0);
+        for step in 0..=20 {
+            let view = glide(from, to, focus, f64::from(step) / 20.0);
+            let inside = |at: f64, start: f64, length: f64| start <= at && at <= start + length;
+            assert!(inside(focus.0, view.left, view.width), "{step}: {view:?}");
+            assert!(inside(focus.1, view.top, view.height), "{step}: {view:?}");
+        }
+        // A view that shows none of an area leaves it whole.
+        let away = PictureBox { left: -50.0, top: -50.0, right: -10.0, bottom: -10.0 };
+        assert_eq!(in_view(away, to), away);
+    }
 
     /// Not true, reduced in three steps from 1s to 2.5s at 60 frames a
     /// second, as a card or as a close-up, alike but for the card's texts.

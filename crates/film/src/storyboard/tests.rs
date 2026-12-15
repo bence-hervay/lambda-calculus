@@ -543,42 +543,81 @@ fn a_malformed_run_is_refused_where_it_goes_wrong() {
 }
 
 #[test]
-fn a_page_unfolds_from_the_display_a_camera_on_the_run_s_term_finds() {
+fn a_page_s_display_is_stretched_and_turned_where_a_camera_on_the_run_s_term_finds_it() {
     let run = "run stories\n    model m.bin\n    tokenizer t.bin\n";
     let shot = "shot a 4s\n";
     let term = "layer a/term\n    source run stories\n";
     let page = "layer a/page\n    source page stories\n";
     let board = read(&format!(
-        "{FILM}{run}{shot}{term}    camera at 1s fit display keep margin 4% over 0.5s\n\
-         {page}    camera at 0s fit whole keep margin 4%\n    unfold at 2s over 1.5s linear\n"
+        "{FILM}{run}{shot}{term}    camera at 1s fit display actual over 0.5s\n\
+         {page}    camera at 0s fit whole actual\n    stretch at 2s over 1.5s linear\n    \
+         turn hue 120 at 2.5s over 0.5s back at 3s over 1s\n"
     ))
     .unwrap();
     assert_eq!(board.layers[0].cameras[0].target, CameraTarget::Display);
-    assert_eq!(board.layers[0].unfold, None);
+    assert_eq!(board.layers[0].cameras[0].fit, Fit::Actual);
+    assert_eq!((board.layers[0].stretch, board.layers[0].turn), (None, None));
+    let time = |seconds: f64| Seconds::new(seconds).unwrap();
     assert_eq!(
-        board.layers[1].unfold,
-        Some(Unfold {
-            at: Seconds::new(2.0).unwrap(),
-            over: Seconds::new(1.5).unwrap(),
-            easing: Easing::Linear
+        board.layers[1].stretch,
+        Some(Stretch { at: time(2.0), over: time(1.5), easing: Easing::Linear })
+    );
+    let green = Rgb::of_hue(crate::colour::Hue::new(120.0).unwrap());
+    assert_eq!(
+        board.layers[1].turn,
+        Some(Turn {
+            colour: green,
+            at: time(2.5),
+            over: time(0.5),
+            back: Some((time(3.0), time(1.0)))
         })
     );
-    // An unfold is a smoothstep unless it says otherwise.
-    let board = read(&format!("{FILM}{run}{shot}{page}    unfold at 2s over 1s\n")).unwrap();
-    assert_eq!(board.layers[0].unfold.map(|unfold| unfold.easing), Some(Easing::Smooth));
-    // Malformed: an unfold twice, without its times, past the shot, or of
-    // what is not a page; a display looked for where there is none.
+    // A stretch is a smoothstep unless it says otherwise, and a turn need
+    // not turn back.
+    let board = read(&format!(
+        "{FILM}{run}{shot}{page}    stretch at 2s over 1s\n    turn #00ff00 at 1s over 1s\n"
+    ))
+    .unwrap();
+    assert_eq!(board.layers[0].stretch.map(|stretch| stretch.easing), Some(Easing::Smooth));
+    assert_eq!(board.layers[0].turn.and_then(|turn| turn.back), None);
+    // Malformed: twice, without their times, past the shot, turning back
+    // before it has turned, or of what is not a page; a display looked for
+    // where there is none.
     let with = |layer: &str, line: &str| failure(&format!("{FILM}{run}{shot}{layer}    {line}\n"));
     assert_eq!(
-        with(page, "unfold at 1s over 1s\n    unfold at 2s over 1s").0,
-        StoryboardErrorKind::Repeated("unfold")
+        with(page, "stretch at 1s over 1s\n    stretch at 2s over 1s").0,
+        StoryboardErrorKind::Repeated("stretch")
     );
-    assert_eq!(with(page, "unfold 1s").0, StoryboardErrorKind::Missing("at"));
-    assert_eq!(with(page, "unfold at 1s").0, StoryboardErrorKind::Missing("over"));
-    assert!(matches!(with(page, "unfold at 5s over 1s").0, StoryboardErrorKind::OutOfRange { .. }));
-    let (kind, at) = with(term, "unfold at 1s over 1s");
-    assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)));
-    assert_eq!(at, Location::new(8, 5));
+    assert_eq!(
+        with(page, "turn hue 1 at 1s over 1s\n    turn hue 2 at 2s over 1s").0,
+        StoryboardErrorKind::Repeated("turn")
+    );
+    assert_eq!(with(page, "stretch 1s").0, StoryboardErrorKind::Missing("at"));
+    assert_eq!(with(page, "stretch at 1s").0, StoryboardErrorKind::Missing("over"));
+    assert_eq!(with(page, "turn hue 120 at 1s").0, StoryboardErrorKind::Missing("over"));
+    assert_eq!(
+        with(page, "turn hue 120 at 1s over 1s back 3s over 1s").0,
+        StoryboardErrorKind::Missing("at")
+    );
+    assert!(matches!(
+        with(page, "stretch at 5s over 1s").0,
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    assert!(matches!(
+        with(page, "turn hue 120 at 1s over 1s back at 5s over 1s").0,
+        StoryboardErrorKind::OutOfRange { .. }
+    ));
+    let (kind, at) = with(page, "turn hue 120 at 1s over 1s back at 1.5s over 1s");
+    assert!(matches!(
+        kind,
+        StoryboardErrorKind::OutOfRange { what: "when the display turns back", .. }
+    ));
+    assert_eq!(at, Location::new(8, 40));
+    for line in ["stretch at 1s over 1s", "turn hue 120 at 1s over 1s"] {
+        let (kind, at) = with(term, line);
+        assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)), "{line}");
+        assert_eq!(at, Location::new(8, 5));
+    }
     let (kind, at) = with(page, "camera at 0s fit display");
     assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)));
     assert_eq!(at, Location::new(8, 5));
