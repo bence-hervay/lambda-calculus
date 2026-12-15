@@ -3,13 +3,15 @@
 -- to its place after it and keeps its direction: a whole copy of the
 -- argument travels to each occurrence of its variable, over everything
 -- else, its root shrinking to a unit below its lowest line across; the
--- occurrence's line stays in its column and its top comes down onto the
--- copy's foot, the function's line going on down past the link; the
--- redex's binder is cut half way between the occurrences, each piece a T
--- on its occurrence, shrinking onto it until the copy covers it; and its
--- link shrinks to a unit past the function's line, which it keeps hanging
--- on, and fades as the step goes back to rest. Every position, length
--- and fade goes by the one easing.
+-- occurrence's line stays in its column, its top coming down onto the
+-- copy's foot and its bottom staying on the top edge of the line across
+-- it meets, the function's line going on down past the link; the redex's
+-- binder is cut half way between the occurrences, each piece a T on its
+-- occurrence and in its colours, whose arms shrink to nothing as the copy
+-- lands; and its link shrinks to a unit past the function's line, which
+-- it keeps hanging on, fading as it shrinks. A step lasts a fixed time,
+-- and every position, length, colour and fade in it goes by the one
+-- easing, all of them starting and ending together.
 film 1920x1080 60fps
     background #000000
     plain      #f0f0f0
@@ -17,22 +19,22 @@ film 1920x1080 60fps
     counter    bottom-right
 
 -- The substitution's colours, the same in every step: the argument in
--- blue, and the variable in red, its binder and each occurrence down to a
--- unit above the line across it meets. Every step lights up from white before it
--- moves, the copies land half blue and half red, in purple, and it goes
--- back to white before the next step lights up.
+-- blue, and the variable in red, its binder and each occurrence down to
+-- the top edge of the white below it. Every step lights up from white
+-- before it moves, the copies land half blue and half red, in purple, and
+-- it goes back to white before the next step lights up.
 palette
     variable 0  argument 220
 
-shot add 11.5s
+shot add 18.5s
 
 layer add/main
     source  term "church_add (λf x. f (f x)) (λf x. f x)"
     engine  stepper normal-order
-    steps   each 2.6s
+    steps   each 3s
     style   move hold 0.9s tint mix smooth
     mark    variable redex
     mark    argument argument
     camera  at 0s fit whole keep margin 10%
     follow  0.4s
-    caption 0.2s..11.3s "2 + 1, one beta-step at a time" top
+    caption 0.2s..18.3s "2 + 1, one beta-step at a time" top
