@@ -128,8 +128,8 @@ const COUNT_LEADING: f64 = 0.5;
 const RISEN: (f64, f64) = (0.85, 0.7);
 
 /// How far the title stands from the card's top edge, in lines of its own
-/// height; the lowest line of the card's writing stands at least as far
-/// from its bottom edge.
+/// height, at least; the lowest line of the card's writing stands as far
+/// from its bottom edge, and the two as far as the larger of them.
 const TITLE_MARGIN: f64 = 0.45;
 
 /// Where a card's texts go in a rectangle of `width` × `height`: the
@@ -153,9 +153,11 @@ pub(super) struct Layout {
     pub(super) bottom: f64,
     /// The part of that band the note takes.
     note_band: f64,
-    /// The clear edge under the caption and the note: as far as the title
-    /// stands from the top edge.
+    /// The clear edge under the caption and the note.
     edge: f64,
+    /// How far the title stands from the top edge: as far as the lowest
+    /// line of the writing from the bottom edge.
+    title_top: f64,
     lines: Lines,
 }
 
@@ -191,11 +193,13 @@ impl Layout {
         let band = GLYPH * caption_scale * (caption.1 + 1.4);
         let edge = GLYPH * if card.title.is_some() { title } else { caption_scale } * TITLE_MARGIN;
         let bottom = if card.example.is_some() { band + note_band + edge } else { 0.0 };
-        // Apart, each part has its share of the width, and the band.
+        // Apart, each part has its share of the width, and the band from
+        // its top to the caption's foot.
         let count = lines.parts.len().max(1) as f64;
+        let above_foot = (band + GLYPH * caption_scale * caption.1) / 2.0;
         let spread = lines.parts.iter().fold(caption_scale * SPREAD, |scale, part| {
             let wide = 0.8 * width / count / (GLYPH * part.width.max(1.0));
-            let high = band / (GLYPH * (part.height.max(1.0) + 0.4));
+            let high = above_foot / (GLYPH * (part.height.max(1.0) + 0.2));
             scale.min(wide).min(high)
         });
         let example = fit(4.5, 0.8, (lines.example.width, lines.example.height));
@@ -205,7 +209,7 @@ impl Layout {
             .result
             .as_ref()
             .map_or(example, |result| fit(4.5, 0.8, (result.width, result.height)).min(example));
-        Self {
+        let mut layout = Self {
             width,
             title,
             caption: caption_scale,
@@ -215,16 +219,43 @@ impl Layout {
             note,
             count: caption_scale * COUNT,
             top,
-            bottom: bottom.min((height - top).max(0.0)),
+            bottom,
             note_band,
             edge,
+            title_top: GLYPH * title * TITLE_MARGIN,
             lines,
+        };
+        // The title stands as far from the top edge as the lowest line of
+        // the writing from the bottom edge, both as far as the larger.
+        if card.example.is_some() {
+            let below = layout.below(height);
+            let margin = if card.title.is_some() { below.max(layout.title_top) } else { below };
+            layout.edge += margin - below;
+            layout.bottom += margin - below;
+            if card.title.is_some() {
+                layout.top += margin - layout.title_top;
+                layout.title_top = margin;
+            }
         }
+        layout.bottom = layout.bottom.min((height - layout.top).max(0.0));
+        layout
     }
 
     /// The top of the title: its margin from the card's top edge.
-    fn title_top(&self) -> f64 {
-        GLYPH * self.title * TITLE_MARGIN
+    const fn title_top(&self) -> f64 {
+        self.title_top
+    }
+
+    /// How far the lowest line of the caption and the note stands from the
+    /// bottom edge of a card `height` high.
+    fn below(&self, height: f64) -> f64 {
+        let (_, down) = self.lines.caption();
+        let caption = self.caption_at(height, 0.0).1 + GLYPH * self.caption * down;
+        let note =
+            self.lines.note.as_ref().map_or(caption, |note| {
+                self.note_top(note, height) + GLYPH * self.note * note.height
+            });
+        height - caption.max(note)
     }
 
     /// The top left of the count of steps, `laid`, in the card's bottom
@@ -346,13 +377,17 @@ impl Layout {
     }
 
     /// The top left of the part `index` of the example written apart
-    /// along the bottom, in the middle of its share of the width.
+    /// along the bottom, in the middle of its share of the width: on the
+    /// middle of the caption's line, but no lower than the caption's foot,
+    /// so that it keeps the caption's margin from the bottom edge, nor
+    /// higher than the caption's band.
     fn apart(&self, index: usize, height: f64) -> (f64, f64) {
         let part = &self.lines.parts[index];
-        (
-            self.share(index) - GLYPH * self.spread * part.width / 2.0,
-            self.caption_middle(height) - GLYPH * self.spread * part.height / 2.0,
-        )
+        let high = GLYPH * self.spread * part.height;
+        let foot = self.caption_at(height, 0.0).1 + GLYPH * self.caption * self.lines.caption().1;
+        let top =
+            (self.caption_middle(height) - high / 2.0).min(foot - high).max(height - self.bottom);
+        (self.share(index) - GLYPH * self.spread * part.width / 2.0, top)
     }
 }
 
@@ -745,22 +780,58 @@ fn rising_box(words: PictureBox, risen: PictureBox, amount: f64) -> PictureBox {
 
 /// The first state's lines, `inks`, one for each position, `parts` saying
 /// which position is in which part, cut into the pieces the parts are drawn
-/// with, the roots they are lengthened by, and the base that joins them.
+/// with, the roots they are lengthened or shortened by, and the base that
+/// joins them.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Assembly {
-    /// The lines of each part as it is drawn on its own: its positions'
-    /// lines, the line down of its root cut at the foot of its own lines,
-    /// `own`.
+    /// The lines of each part as it is drawn on its own, but for its root:
+    /// its positions' lines, the line down of its root cut at the foot of
+    /// its own lines, `own`, or at the link it meets if that is higher.
     pub(super) pieces: Vec<Vec<Ink>>,
-    /// The root of each part from the foot of its own lines down to the
-    /// line of the base across that it meets: the application's link it
-    /// is the function or the argument of. The part's own, in its colour.
-    pub(super) roots: Vec<Option<Ink>>,
+    /// The root of each part whose line the term lengthens or shortens.
+    pub(super) roots: Vec<Option<Root>>,
     /// The rest, in white: the links of the applications that join the
-    /// parts, each with the line down from its left end to the next link
-    /// or to the root of the term, and the lines of every position in no
-    /// part. A link stops short of a piece whose own line reaches its row.
+    /// parts, each whole, with the line down from its left end to the next
+    /// link or to the root of the term, and the lines of every position in
+    /// no part.
     pub(super) base: Vec<Ink>,
+}
+
+/// The root of a part, in its colour: its line down from the foot of its
+/// own lines, `from`, to the top edge of the line of the base across that
+/// it meets, `to`, the link of the application it is the function or the
+/// argument of. Below the foot if the term lengthens the line, the root
+/// stretching down to the link as the parts gather; above it if the part
+/// reaches as deep as the link, its last unit going as the part rises, so
+/// that no line of a part covers a link.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Root {
+    /// The middle of its column.
+    pub(super) column: f64,
+    /// Where it starts: the foot of the part's own lines.
+    pub(super) from: f64,
+    /// Where it ends: the top edge of the link.
+    pub(super) to: f64,
+    /// Its colour, opacity and emphasis.
+    pub(super) ink: Ink,
+}
+
+impl Root {
+    /// Whether it stretches down, rather than going.
+    pub(super) fn stretches(&self) -> bool {
+        self.to > self.from
+    }
+
+    /// The line `amount` of the way, from 0 to 1: from nothing at the foot
+    /// to the link if it stretches; from the link to the foot, shrinking
+    /// to nothing at the link, if it goes.
+    pub(super) fn at(&self, amount: f64) -> Ink {
+        let reached = mix(self.from, self.to, amount);
+        let (top, bottom) =
+            if self.stretches() { (self.from, reached) } else { (self.to, reached) };
+        let segment = Segment::Down { column: self.column, top, bottom };
+        Ink::resting(segment, self.ink.colour, self.ink.opacity, self.ink.emphasised)
+    }
 }
 
 /// Cuts `inks` into the pieces, their roots and the base, as [`Assembly`]
@@ -797,56 +868,27 @@ pub(super) fn assembled(
             assembly.pieces[part].push(drawn(segment));
             continue;
         };
-        // The part's own line, to the foot of its own lines; then, for its
-        // root, on to the first line of the base across it meets, and the
-        // base's from there.
+        // The part's own line, to the foot of its own lines or to the first
+        // line of the base across it meets, whichever is higher; its root
+        // between the two; and the base's from the line across down.
         let foot = own.bottom.clamp(top, bottom);
-        if foot > top {
-            assembly.pieces[part].push(drawn(Segment::Down { column, top, bottom: foot }));
-        }
-        if bottom <= foot {
-            continue;
-        }
-        // A part as deep as the link has no root to stretch: its own line
-        // reaches the link's row.
         let met = across
             .iter()
             .filter(|line| line.left < column + 0.5 && column - 0.5 < line.right)
             .filter(|line| line.bottom >= foot && line.top < bottom)
-            .map(|line| line.top.max(foot))
-            .fold(bottom, f64::min);
-        if met > foot {
-            assembly.roots[part] = Some(drawn(Segment::Down { column, top: foot, bottom: met }));
+            .map(|line| line.top)
+            .fold(bottom, f64::min)
+            .max(top);
+        let end = foot.min(met);
+        if end > top {
+            assembly.pieces[part].push(drawn(Segment::Down { column, top, bottom: end }));
+        }
+        if met != foot {
+            assembly.roots[part] = Some(Root { column, from: foot, to: met, ink: drawn(segment) });
         }
         if bottom > met {
             assembly.base.push(white(Segment::Down { column, top: met, bottom }, ink));
         }
-    }
-    // A link stops short of the pixel a piece's own line covers at its end.
-    let ends: Vec<PictureBox> = assembly
-        .pieces
-        .iter()
-        .flatten()
-        .map(Ink::segment)
-        .filter(|segment| segment.is_down())
-        .map(Segment::rectangle)
-        .collect();
-    for ink in &mut assembly.base {
-        let Segment::Across { row, mut left, mut right } = ink.segment() else {
-            continue;
-        };
-        let covered = |column: f64| {
-            ends.iter().any(|line| {
-                line.left < column && column < line.right && line.top < row && row < line.bottom
-            })
-        };
-        if covered(left + 0.5) {
-            left += 1.0;
-        }
-        if covered(right - 0.5) {
-            right -= 1.0;
-        }
-        *ink = Ink::resting(Segment::Across { row, left, right }, ink.colour, ink.opacity, false);
     }
     assembly
 }
@@ -881,14 +923,10 @@ pub(super) fn draw_parts(
         };
         let from = words.get(index).map_or(to, |&words| rising_box(words, to, rising));
         // The root stretches from the foot of the piece's own lines as the
-        // pieces gather, and reaches its link as they land.
-        if let Some(root) = root
-            && let Segment::Down { column, top, bottom } = root.segment()
-            && gathered > 0.0
-        {
-            let bottom = mix(top, bottom, gathered);
-            let stretched = Segment::Down { column, top, bottom };
-            part.push(Ink::resting(stretched, root.colour, root.opacity, root.emphasised));
+        // pieces gather, and reaches its link as they land; or its last
+        // unit, which the link's row takes, goes as the piece rises.
+        if let Some(root) = root {
+            part.push(root.at(if root.stretches() { gathered } else { rising }));
         }
         for ink in &mut part {
             ink.opacity *= rising as f32;
@@ -1322,76 +1360,89 @@ mod tests {
                 let term = tree.places()[first].term;
                 let alone = Tree::new(&mut layouter, store, term, TreeLimit::DEFAULT).unwrap();
                 let own = own[index].unwrap();
-                let lines = |inks: &[Segment], shift: (f64, f64)| {
-                    let mut lines: Vec<[i64; 4]> = inks
-                        .iter()
-                        .map(|segment| {
-                            let line = segment.rectangle();
-                            [line.left, line.top, line.right, line.bottom]
-                                .map(|edge| edge.round() as i64)
-                        })
-                        .map(|[left, top, right, bottom]| {
-                            let (across, down) = (shift.0 as i64, shift.1 as i64);
-                            [left + across, top + down, right + across, bottom + down]
-                        })
-                        .collect();
-                    lines.sort_unstable();
-                    lines
-                };
                 let standalone = node_segments(&alone);
                 let whole = standalone
                     .iter()
                     .map(|segment| segment.rectangle())
                     .reduce(PictureBox::union)
                     .unwrap();
-                let drawn: Vec<Segment> = piece.iter().map(Ink::segment).collect();
-                assert_eq!(
-                    lines(&drawn, (0.0, 0.0)),
-                    lines(&standalone, (own.left - whole.left, own.top - whole.top)),
-                    "{name}: part {index}"
-                );
-                // Its root, if the term lengthens it, from the foot of its
-                // own lines down to a link, in its colour.
+                let shift = (own.left - whole.left, own.top - whole.top);
+                let alone: Vec<Ink> = standalone
+                    .iter()
+                    .map(|segment| match *segment {
+                        Segment::Down { column, top, bottom } => Segment::Down {
+                            column: column + shift.0,
+                            top: top + shift.1,
+                            bottom: bottom + shift.1,
+                        },
+                        Segment::Across { row, left, right } => Segment::Across {
+                            row: row + shift.1,
+                            left: left + shift.0,
+                            right: right + shift.0,
+                        },
+                    })
+                    .map(|segment| Ink::resting(segment, Rgb::grey(0.5), 1.0, false))
+                    .collect();
+                // As it starts to rise, its root has not moved.
+                let started: Vec<Ink> =
+                    piece.iter().copied().chain(roots[index].map(|root| root.at(0.0))).collect();
+                assert!(pixels(&started) == pixels(&alone), "{name}: part {index}");
+                // Its root, if the term lengthens or shortens it, from the
+                // foot of its own lines to the top edge of a link, in its
+                // colour.
                 if let Some(root) = roots[index] {
-                    let Segment::Down { column, top, bottom } = root.segment() else {
-                        panic!("{name}: part {index}'s root runs down");
-                    };
-                    assert!((top - own.bottom).abs() < 1e-9, "{name}: part {index}");
+                    assert!((root.from - own.bottom).abs() < 1e-9, "{name}: part {index}");
                     assert!(
-                        links.iter().any(|link| (link.top - bottom).abs() < 1e-9
-                            && link.left < column
-                            && column < link.right + 1.0),
+                        links.iter().any(|link| (link.top - root.to).abs() < 1e-9
+                            && link.left < root.column
+                            && root.column < link.right),
                         "{name}: part {index}'s root ends on a link"
                     );
-                    assert_eq!(root.colour, Rgb::grey(0.5), "{name}");
+                    assert_eq!(root.ink.colour, Rgb::grey(0.5), "{name}");
                 }
             }
             // The base is white, and only links with the lines down from
-            // their left ends: every line down starts on a link.
+            // their left ends: every line down starts on a link; and every
+            // link is whole.
             assert!(base.iter().all(|ink| ink.colour == Rgb::WHITE), "{name}");
             for ink in &base {
-                if let Segment::Down { column, top, .. } = ink.segment() {
-                    assert!(
+                match ink.segment() {
+                    Segment::Down { column, top, .. } => assert!(
                         links.iter().any(|link| link.top <= top
                             && top <= link.bottom
                             && link.left - 1.0 < column
                             && column < link.right + 1.0),
                         "{name}: a white line down from {top} in column {column} reaches up"
-                    );
+                    ),
+                    across @ Segment::Across { .. } => assert!(
+                        inks.iter().any(|ink| ink.segment() == across),
+                        "{name}: a link is cut short"
+                    ),
                 }
             }
-            // No pixel of a piece or its root is one of the base, and all
-            // together they are the term's pixels, no more and no less.
-            let own_pixels = pixels(
-                &pieces
+            // No pixel of a piece or its root is one of the base, as the
+            // pieces gather, the parts having risen, and at rest; and at
+            // rest all together they are the term's pixels, no more and no
+            // less.
+            let base_pixels = pixels(&base);
+            let at = |gathered: f64| {
+                let own: Vec<Ink> = pieces
                     .iter()
                     .flatten()
                     .copied()
-                    .chain(roots.iter().flatten().copied())
-                    .collect::<Vec<_>>(),
-            );
-            let base_pixels = pixels(&base);
-            assert!(own_pixels.is_disjoint(&base_pixels), "{name}: a piece covers the base");
+                    .chain(
+                        roots
+                            .iter()
+                            .flatten()
+                            .map(|root| root.at(if root.stretches() { gathered } else { 1.0 })),
+                    )
+                    .collect();
+                pixels(&own)
+            };
+            for gathered in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                assert!(at(gathered).is_disjoint(&base_pixels), "{name}: a piece covers a link");
+            }
+            let own_pixels = at(1.0);
             let all: std::collections::BTreeSet<_> =
                 own_pixels.union(&base_pixels).copied().collect();
             assert!(all == pixels(&inks), "{name}: the assembled term is the term");
@@ -1405,7 +1456,7 @@ mod tests {
     }
 
     #[test]
-    fn the_caption_and_the_note_stand_as_far_from_the_bottom_edge_as_the_title_from_the_top() {
+    fn the_title_stands_as_far_from_the_top_edge_as_the_caption_or_the_note_from_the_bottom() {
         let storyboard = stories();
         let mut cards = 0;
         for card in storyboard.layers.iter().filter_map(|layer| layer.card.as_ref()) {
@@ -1419,6 +1470,10 @@ mod tests {
                 let margin = layout.title_top();
                 let named = format!("{:?} at {size:?}", card.title);
                 assert!(margin > 0.0, "{named}");
+                // The title as far from the top edge as the lowest line from
+                // the bottom edge, and no closer than its own margin.
+                assert!((layout.below(size.1) - margin).abs() < 1e-9, "{named}");
+                assert!(margin >= GLYPH * layout.title * TITLE_MARGIN - 1e-9, "{named}");
                 let (across, down) = layout.lines.caption();
                 for landed in [0.0, 0.5, 1.0] {
                     let (_, top) = layout.caption_at(size.1, landed);
