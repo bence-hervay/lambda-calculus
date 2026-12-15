@@ -1349,9 +1349,6 @@ fn read_style(arguments: &mut Arguments<'_, '_>) -> Result<StepStyle, Storyboard
             let mut motion = Motion::DEFAULT;
             if arguments.keyword("hold") {
                 motion.hold = seconds(arguments.word("a time")?)?;
-                if let Some(held) = arguments.optional_name() {
-                    motion.held = held;
-                }
             }
             if arguments.keyword("tint") {
                 motion.copies = named::<CopyTint>(arguments.word("mix or keep")?)?;

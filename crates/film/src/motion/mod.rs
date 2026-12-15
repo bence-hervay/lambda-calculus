@@ -14,17 +14,24 @@
 //! goes whole and only shrinks from below, to a unit under the copy's
 //! lowest line across. The occurrence's own line stays in its column, its
 //! foot where `B` takes it, and only its top comes down onto the copy's
-//! foot, so that the two end as one line, the occurrence a unit at least.
-//! The line of `λx` and the link of the application shrink to their left
-//! ends and fade; an argument that no copy is made of fades where it is
-//! ([`pairs`]). Colours turn with the same progress as places, and may
-//! tell the binder, the link, the occurrences and the argument apart
-//! ([`StepColours`]). A step is drawn in three layers: the rest of the
-//! term, then what the step works on where it stands, then the copies; and
-//! near, every pixel shows exactly what is on top in each part of it
-//! ([`paint`]). The order is the step's from when its parts light up, in
-//! the hold after the step before, to its end, so that no line goes over
-//! or under another as colours change.
+//! foot, so that the two end as one line, the occurrence a unit at least;
+//! what the applications below the variable lengthen its line by goes
+//! with it, but is not the variable. The line of `λx` shrinks to its left
+//! end and fades; the link of the application shrinks into its left end
+//! and fades, that end hanging on the line the function hangs from
+//! wherever it goes; an argument that no copy is made of fades where it
+//! is ([`pairs`]). A step's colours come and go in phases ([`Timing`]):
+//! at rest as it starts, plain or in the colours the lines carry, its
+//! parts light up while nothing moves, which may tell the binder, the
+//! link, the occurrences and the argument apart ([`StepColours`]); they
+//! turn as the lines move, the copies landing in their own colour; and
+//! they go back to rest while nothing moves, where the step ends. A step
+//! is drawn in three layers: the rest of the term, then what the step
+//! works on where it stands, then the copies; and near, every pixel shows
+//! exactly what is on top in each part of it ([`paint`]). The order is the
+//! step's throughout it, and becomes the next step's only where every line
+//! of both is at rest, so that no line goes over or under another while
+//! anything is lit.
 //!
 //! What makes it a motion and not a mix is the [`Provenance`] of the step:
 //! for every position of the term after it, the position before it that

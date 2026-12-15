@@ -17,12 +17,13 @@ film 1920x1080 60fps
     tempo      smooth 0.5s 1.2s
 
 -- The substitution's colours, the same in every step of every card: the
--- argument in blue, the places it goes to and their binder in red, and
--- the link in green; the copies land half blue and half red, in purple,
--- which fades in the hold after the step as the next step's parts light
--- up.
+-- argument in blue, and the variable in red, its binder and each
+-- occurrence down to the occurrence's own foot. Every step lights up from
+-- the colours its parts carry before it moves, the copies land half blue
+-- and half red, in purple, and it goes back to those colours before the
+-- next step lights up.
 palette
-    variable 0  argument 220  link 130
+    variable 0  argument 220
 
 run stories
     model      ~/untrusted-models/stories260K/stories260K.bin
@@ -63,9 +64,8 @@ layer cards/not
     beat    8.70s at all
     beat    8.80s at 0 linear
     beat    86.30s at all linear
-    style   move hold 0.4s after tint mix smooth
+    style   move hold 0.4s tint mix smooth
     mark    variable redex
-    mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
@@ -88,9 +88,8 @@ layer cards/church-multiply
     beat    17.30s at all
     beat    17.40s at 0 linear
     beat    86.30s at all linear
-    style   move hold 0.4s after tint mix smooth
+    style   move hold 0.4s tint mix smooth
     mark    variable redex
-    mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
@@ -114,9 +113,8 @@ layer cards/binary-add
     beat    26.70s at all
     beat    26.80s at 0 linear
     beat    86.30s at all linear
-    style   move hold 0.4s after tint mix smooth
+    style   move hold 0.4s tint mix smooth
     mark    variable redex
-    mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
@@ -140,9 +138,8 @@ layer cards/float-add
     beat    37.10s at all
     beat    37.20s at 0 linear
     beat    86.30s at all linear
-    style   move hold 0.4s after tint mix smooth
+    style   move hold 0.4s tint mix smooth
     mark    variable redex
-    mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
@@ -166,9 +163,8 @@ layer cards/matrix
     beat    47.50s at all
     beat    47.60s at 0 linear
     beat    86.30s at all linear
-    style   move hold 0.4s after tint mix smooth
+    style   move hold 0.4s tint mix smooth
     mark    variable redex
-    mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
@@ -192,9 +188,8 @@ layer cards/softmax
     beat    57.90s at all
     beat    58.00s at 0 linear
     beat    86.30s at all linear
-    style   move hold 0.4s after tint mix smooth
+    style   move hold 0.4s tint mix smooth
     mark    variable redex
-    mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
@@ -217,9 +212,8 @@ layer cards/cache
     beat    67.50s at all
     beat    67.60s at 0 linear
     beat    86.30s at all linear
-    style   move hold 0.4s after tint mix smooth
+    style   move hold 0.4s tint mix smooth
     mark    variable redex
-    mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
@@ -244,9 +238,8 @@ layer cards/argmax
     beat    77.10s at all
     beat    77.20s at 0 linear
     beat    86.30s at all linear
-    style   move hold 0.4s after tint mix smooth
+    style   move hold 0.4s tint mix smooth
     mark    variable redex
-    mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%
@@ -266,9 +259,8 @@ layer cards/display
     engine  stepper
     beat    79.90s at 0
     beat    82.50s at all ease-in-out
-    style   move hold 0.4s after tint mix smooth
+    style   move hold 0.4s tint mix smooth
     mark    variable redex
-    mark    link link
     mark    argument argument
     place   cell 1,1 of 1x2
     camera  at 0s fit whole squeeze 40x margin 6%

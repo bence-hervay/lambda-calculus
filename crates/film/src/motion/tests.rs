@@ -10,7 +10,7 @@ use super::*;
 use crate::colour::{Hue, Rgb};
 use crate::picture::PictureBox;
 use crate::raster::Accumulator;
-use crate::storyboard::{CopyTint, Held, Motion};
+use crate::storyboard::{CopyTint, Motion};
 use crate::time::Seconds;
 
 const TERMS: [&str; 6] = [
@@ -45,6 +45,11 @@ fn colours() -> StepColours {
         carried: None,
         emphasised: Vec::new(),
     }
+}
+
+/// Every position of `tree` at rest, plain.
+fn resting(colours: &StepColours, tree: &Tree) -> Vec<Rgb> {
+    vec![colours.plain; tree.places().len()]
 }
 
 /// The rectangles of lines with area, each with a label, in a fixed
@@ -200,7 +205,7 @@ fn a_picture_held_still_is_painted_exactly_as_the_diagram() {
         let term = parse(text, &mut store).unwrap();
         let tree = tree(&store, term);
         let colours = colours();
-        let still = Tween::still(&tree, &colours.arrived(&tree, None), &colours);
+        let still = Tween::still(&tree, &resting(&colours, &tree), &colours);
         let mut inks = Vec::new();
         still.inks(0.5, &Timing::new(Motion::DEFAULT, Seconds::ZERO), &mut inks);
         assert!(inks.iter().all(|ink| !ink.moving()));
@@ -277,18 +282,22 @@ fn trees_that_differ_outside_the_redex_have_no_provenance() {
     );
 }
 
-/// Whether two lines lie on one another somewhere.
-fn overlap(first: Segment, second: Segment) -> bool {
-    let (one, other) = (first.rectangle(), second.rectangle());
-    one.left.max(other.left) < one.right.min(other.right)
-        && one.top.max(other.top) < one.bottom.min(other.bottom)
+/// The tweens of every step of the normal-order reduction of `text`, at
+/// rest in plain colours.
+fn tweens(store: &mut TermStore, text: &str, colours: &StepColours) -> Vec<Tween> {
+    steps(store, text)
+        .iter()
+        .map(|(before, after, provenance)| {
+            Tween::new((before, after), provenance, &resting(colours, before), colours)
+        })
+        .collect()
 }
 
 #[test]
-fn no_two_lines_that_overlap_change_order_from_when_a_step_lights_up_to_its_end() {
+fn the_draw_order_is_constant_on_every_frame_in_which_a_line_is_lit() {
     let mut store = TermStore::new();
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
-    assert!(timing.leads());
+    assert!(timing.start > 0.0 && timing.end < 1.0 && timing.strength == 1.0);
     let texts = [
         "λz. (λx. x x) (λy. z y)",
         "(λf x. f (f (f x))) (λy. y y)",
@@ -296,106 +305,51 @@ fn no_two_lines_that_overlap_change_order_from_when_a_step_lights_up_to_its_end(
         "λa. (λx y. y x x) (λb. a b)",
         "(λm n f x. m f (n f x)) (λf x. f (f x)) (λf x. f x)",
     ];
+    let colours = colours();
     let mut compared = 0;
     for text in texts {
-        let mut terms = vec![parse(text, &mut store).unwrap()];
-        let mut steps = Vec::new();
-        let mut stepper = Stepper::new(Strategy::NormalOrder);
-        while let Some(step) = stepper.step(&mut store, *terms.last().unwrap()).unwrap() {
-            terms.push(step.term);
-            steps.push(step);
-        }
-        let trees: Vec<Tree> = terms.iter().map(|&term| tree(&store, term)).collect();
-        let provenances: Vec<Provenance> = (0..steps.len())
-            .map(|index| {
-                let step = &steps[index];
-                Provenance::new(&trees[index], &trees[index + 1], step.redex, step.contractum)
-                    .unwrap()
-            })
-            .collect();
-        let colours = colours();
-        let tweens: Vec<Tween> = (0..steps.len())
-            .map(|index| {
-                let arrived =
-                    colours.arrived(&trees[index], index.checked_sub(1).map(|at| &provenances[at]));
-                let next = provenances.get(index + 1).map(|next| (next, &trees[index + 2]));
-                Tween::new(
-                    (&trees[index], &trees[index + 1]),
-                    (&provenances[index], next),
-                    &arrived,
-                    &colours,
-                )
-            })
-            .collect();
-        let inks = |tween: &Tween, within: f64| {
-            let mut inks = Vec::new();
-            tween.inks(within, &timing, &mut inks);
-            inks
-        };
-        for index in 1..steps.len() {
-            // From the hold in which this step lights up to its end: the
-            // lines of the hold where they rest, then this step's.
-            let hold: Vec<Vec<Ink>> = (0..=4)
-                .map(|part| {
-                    inks(
-                        &tweens[index - 1],
-                        timing.end + (1.0 - timing.end) * f64::from(part) / 4.0,
-                    )
+        // Frames through every step, one after another, each with the
+        // step it is of.
+        let tweens = tweens(&mut store, text, &colours);
+        let frames: Vec<(usize, Vec<Ink>)> = tweens
+            .iter()
+            .enumerate()
+            .flat_map(|(index, tween)| {
+                (0..=40).map(move |part| {
+                    let mut inks = Vec::new();
+                    tween.inks(f64::from(part) / 40.0, &timing, &mut inks);
+                    (index, inks)
                 })
-                .collect();
-            // Landed, the step's lines light the next step up in its order.
-            let step: Vec<Vec<Ink>> = (0..=8)
-                .map(|part| inks(&tweens[index], timing.end * f64::from(part) / 8.0 * 0.999))
-                .collect();
-            // A line is known by where it rests at the step's start and where
-            // it goes; in the hold, where it rests is where the step starts
-            // it.
-            let known = |ink: &Ink| (ink.from, ink.to);
-            let starts: Vec<(Segment, Segment)> = step[0].iter().map(known).collect();
-            let in_step = |ink: &Ink| -> Option<(Segment, Segment)> {
-                let mut found = starts.iter().filter(|(from, _)| *from == ink.segment());
-                match (found.next(), found.next()) {
-                    (Some(&line), None) => Some(line),
-                    _ => None,
-                }
+            })
+            .collect();
+        let lit = |inks: &[Ink]| inks.iter().any(|ink| ink.colour != colours.plain);
+        assert!(frames.iter().any(|(_, inks)| lit(inks)), "{text}");
+        for pair in frames.windows(2) {
+            let ((step, first), (next, second)) = (&pair[0], &pair[1]);
+            if !lit(first) && !lit(second) {
+                continue;
+            }
+            // A frame with a line lit is drawn in the order of the frames
+            // either side of it: one step's, lines known by their way.
+            assert_eq!(step, next, "{text}: a step's order changes while it is lit");
+            let order = |inks: &[Ink]| -> HashMap<String, usize> {
+                inks.iter()
+                    .enumerate()
+                    .map(|(at, ink)| (format!("{:?}", (ink.from, ink.to)), at))
+                    .collect()
             };
-            let moments = hold
-                .iter()
-                .map(|inks| inks.iter().map(|ink| (in_step(ink), *ink)).collect::<Vec<_>>())
-                .chain(step.iter().map(|inks| {
-                    inks.iter().map(|ink| (Some(known(ink)), *ink)).collect::<Vec<_>>()
-                }));
-            // For every two lines that overlap at some moment, which of them
-            // is drawn later, wherever both are drawn.
-            let mut later: HashMap<(String, String), bool> = HashMap::new();
-            for (moment, drawn) in moments.enumerate() {
-                let drawn: Vec<(String, Segment)> = drawn
-                    .iter()
-                    .filter_map(|(line, ink)| line.map(|line| (format!("{line:?}"), ink.segment())))
-                    .collect();
-                for (first, (one, segment)) in drawn.iter().enumerate() {
-                    for (other, other_segment) in &drawn[first + 1..] {
-                        if one == other || !overlap(*segment, *other_segment) {
-                            continue;
-                        }
-                        // `other` is drawn after `one`.
-                        let (key, other_later) = if one < other {
-                            ((one.clone(), other.clone()), true)
-                        } else {
-                            ((other.clone(), one.clone()), false)
-                        };
-                        let previous = *later.entry(key).or_insert(other_later);
-                        assert_eq!(
-                            previous, other_later,
-                            "{text} step {index} moment {moment}: {one} and {other}"
-                        );
+            let (before, after) = (order(first), order(second));
+            for (one, &at) in &before {
+                for (other, &other_at) in &before {
+                    if let (Some(&now), Some(&other_now)) = (after.get(one), after.get(other)) {
+                        assert_eq!(at < other_at, now < other_now, "{text} step {step}");
                         compared += 1;
                     }
                 }
             }
         }
     }
-    assert!(compared > 100, "{compared}");
+    assert!(compared > 1000, "{compared}");
 }
 
 #[test]
@@ -430,9 +384,8 @@ fn a_step_starts_as_the_diagram_before_and_ends_as_the_diagram_after() {
         let mut ending = None;
         for (index, provenance) in provenances.iter().enumerate() {
             let (before, after) = (&trees[index], &trees[index + 1]);
-            let arrived = colours.arrived(before, index.checked_sub(1).map(|at| &provenances[at]));
-            let next = provenances.get(index + 1).map(|next| (next, &trees[index + 2]));
-            let tween = Tween::new((before, after), (provenance, next), &arrived, &colours);
+            let tween =
+                Tween::new((before, after), provenance, &resting(&colours, before), &colours);
             let lines =
                 |tree: &Tree| sorted(node_segments(tree).iter().map(|segment| segment.rectangle()));
             // The argument's root leaves the row of the redex's link to the
@@ -458,8 +411,8 @@ fn a_step_starts_as_the_diagram_before_and_ends_as_the_diagram_after() {
             }
             let bounds = tween.bounds();
             assert!(bounds.right >= before.whole().right && bounds.right >= after.whole().right);
-            // Each step starts in the colours the step before settled in,
-            // pixel by pixel.
+            // Each step starts in the colours the step before ended in, at
+            // rest, pixel by pixel.
             let ending_now = painted(&tween, 1.0, &timing, after.whole());
             if let Some(ending) = ending.replace(ending_now) {
                 let starting = painted(&tween, 0.0, &timing, before.whole());
@@ -470,99 +423,74 @@ fn a_step_starts_as_the_diagram_before_and_ends_as_the_diagram_after() {
 }
 
 #[test]
-fn colours_are_full_as_the_lines_move_and_what_goes_dims_in_the_redex_colour() {
+fn a_step_lights_up_before_it_moves_and_goes_back_to_rest_after_it() {
     let mut store = TermStore::new();
     let term = parse("(λx. x x) (λy. y)", &mut store).unwrap();
     let step = step(&mut store, term);
     let (before, after) = (tree(&store, term), tree(&store, step.term));
     let provenance = Provenance::new(&before, &after, step.redex, step.contractum).unwrap();
     let colours = colours();
-    let arrived = colours.arrived(&before, None);
-    let tween = Tween::new((&before, &after), (&provenance, None), &arrived, &colours);
+    let arrived = resting(&colours, &before);
+    let tween = Tween::new((&before, &after), &provenance, &arrived, &colours);
     let (redex, argument) = (colours.redex.unwrap(), colours.argument.unwrap());
     let contractum = colours.contractum.unwrap();
-    let mut inks = Vec::new();
-    // Held after, the step's parts are at full colour as the morph starts,
-    // and what goes dims in the redex's colour as everything moves.
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
-    assert!(timing.leads());
-    tween.inks(0.0, &timing, &mut inks);
+    let worn = |within: f64| {
+        let mut inks = Vec::new();
+        tween.inks(within, &timing, &mut inks);
+        inks
+    };
+    // At rest as the step starts, and as it ends.
+    for within in [0.0, 1.0] {
+        assert!(worn(within).iter().all(|ink| ink.colour == colours.plain), "{within}");
+    }
+    // The parts light up while nothing moves, half way at half the time.
+    let half = colours.plain.blended(redex, Motion::DEFAULT.easing.apply(0.5) as f32);
+    assert!(worn(timing.start / 2.0).iter().any(|ink| ink.colour == half));
+    assert_eq!(drawn(&tween, timing.start / 2.0, &timing), drawn(&tween, 0.0, &timing));
+    // Lit as the morph starts: the occurrences and the binder in the
+    // redex's colour, the argument in its own, the body in the
+    // contractum's, the link plain.
+    let inks = worn(timing.start);
     assert!(inks.iter().any(|ink| ink.colour == redex));
     assert!(inks.iter().any(|ink| ink.colour == argument));
     let lit = [redex, argument, contractum, colours.plain];
     assert!(inks.iter().all(|ink| lit.contains(&ink.colour)));
-    inks.clear();
-    tween.inks(timing.end / 2.0, &timing, &mut inks);
-    assert!(inks.iter().any(|ink| ink.colour == redex));
-    // Only the redex's line and its link fade, as they shrink.
+    // Only the redex's line and its link fade, as they shrink, each in its
+    // colour.
+    let inks = worn((timing.start + timing.end) / 2.0);
     let fading: Vec<&Ink> = inks.iter().filter(|ink| ink.opacity < 1.0).collect();
     assert_eq!(fading.len(), 2);
-    assert!(fading.iter().all(|ink| ink.colour == redex && !ink.segment().is_down()));
-    // After the step, `(λy. y) (λy. y)`, the application is the body's
-    // and the rest is the copies', through the hold when no step follows.
-    for within in [timing.end, 1.0] {
-        inks.clear();
-        tween.inks(within, &timing, &mut inks);
-        let links = inks
-            .iter()
-            .filter(|ink| matches!(ink.segment(), Segment::Across { row, .. } if row > 0.5));
-        assert!(links.into_iter().all(|ink| ink.colour == contractum));
-        assert!(inks.iter().all(|ink| ink.colour == contractum || ink.colour == argument));
-    }
-    let arrived = colours.arrived(&after, Some(&provenance));
-    assert_eq!(arrived[0], contractum);
-    assert!(arrived[1..].iter().all(|colour| *colour == argument));
-    // With no hold the colours turn as the lines move.
-    let quick = Timing::new(Motion::DEFAULT, Motion::DEFAULT.hold);
-    assert!(!quick.leads());
-    inks.clear();
-    tween.inks(0.5, &quick, &mut inks);
-    let half = colours.plain.blended(redex, 0.5);
-    assert!(inks.iter().any(|ink| ink.colour == half));
-    // Held first, the redex lights up while nothing moves, and what goes
-    // shrinks away in its colour.
-    let first = Motion { held: Held::Before, ..Motion::DEFAULT };
-    let timing = Timing::new(first, Seconds::new(2.0).unwrap());
-    assert!(!timing.leads());
-    inks.clear();
-    tween.inks(timing.start / 2.0, &timing, &mut inks);
-    let lighting = first.easing.apply(0.5) as f32;
-    assert!(inks.iter().any(|ink| ink.colour == colours.plain.blended(redex, lighting)));
-    assert_eq!(drawn(&tween, timing.start / 2.0, &timing), drawn(&tween, 0.0, &timing));
-    inks.clear();
-    tween.inks((timing.start + 1.0) / 2.0, &timing, &mut inks);
-    assert!(inks.iter().any(|ink| ink.colour == redex));
-}
-
-#[test]
-fn the_next_redex_lights_up_while_a_step_settles() {
-    let mut store = TermStore::new();
-    // `(λx. x) ((λy. y) (λz. z))` steps to `(λy. y) (λz. z)`, a redex
-    // made of the step's argument.
-    let term = parse("(λx. x) ((λy. y) (λz. z))", &mut store).unwrap();
-    let first = step(&mut store, term);
-    let second = step(&mut store, first.term);
-    let trees = [tree(&store, term), tree(&store, first.term), tree(&store, second.term)];
-    let provenance = |index: usize, step: &Step| {
-        Provenance::new(&trees[index], &trees[index + 1], step.redex, step.contractum).unwrap()
-    };
-    let (now, next) = (provenance(0, &first), provenance(1, &second));
-    let colours = colours();
-    let arrived = colours.arrived(&trees[0], None);
-    let tween =
-        Tween::new((&trees[0], &trees[1]), (&now, Some((&next, &trees[2]))), &arrived, &colours);
-    let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
-    let (redex, argument) = (colours.redex.unwrap(), colours.argument.unwrap());
-    // As the morph ends, the copy is in the argument's colour; half way
-    // through the hold, the next step's redex and argument are lit.
-    let mut inks = Vec::new();
-    tween.inks(timing.end, &timing, &mut inks);
-    assert!(inks.iter().all(|ink| ink.colour == argument));
-    inks.clear();
-    tween.inks((timing.end + 1.0) / 2.0, &timing, &mut inks);
-    assert!(inks.iter().any(|ink| ink.colour == redex));
-    assert!(inks.iter().any(|ink| ink.colour == argument));
+    assert!(fading.iter().all(|ink| !ink.segment().is_down()));
+    let mut fading: Vec<Rgb> = fading.iter().map(|ink| ink.colour).collect();
+    fading.sort_by(|one, other| one.red.total_cmp(&other.red));
+    assert_eq!(fading, [colours.plain, redex]);
+    // Landed, `(λy. y) (λy. y)`: the application is the body's and the
+    // rest is the copies', but for the line the application lengthens the
+    // first copy's by, which is no variable's.
+    let inks = worn(timing.end);
+    let links =
+        inks.iter().filter(|ink| matches!(ink.segment(), Segment::Across { row, .. } if row > 0.5));
+    assert!(links.into_iter().all(|ink| ink.colour == contractum));
+    let plain: Vec<Segment> =
+        inks.iter().filter(|ink| ink.colour == colours.plain).map(Ink::segment).collect();
+    assert!(!plain.is_empty());
+    assert!(
+        plain.iter().all(
+            |segment| matches!(segment, Segment::Down { column, top, .. } if *column == 1.5 && *top >= 2.0)
+        ),
+        "{plain:?}"
+    );
+    assert!(inks.iter().all(|ink| [contractum, argument, colours.plain].contains(&ink.colour)));
+    // They go back to rest while nothing moves.
     assert_eq!(drawn(&tween, (timing.end + 1.0) / 2.0, &timing), drawn(&tween, 1.0, &timing));
+    assert!(worn((timing.end + 1.0) / 2.0).iter().any(|ink| ink.colour != colours.plain));
+    // A step no longer than its hold lights nothing up.
+    let quick = Timing::new(Motion::DEFAULT, Motion::DEFAULT.hold);
+    assert_eq!(quick.strength, 0.0);
+    let mut inks = Vec::new();
+    tween.inks(0.5, &quick, &mut inks);
+    assert!(inks.iter().all(|ink| ink.colour == colours.plain));
 }
 
 #[test]
@@ -573,18 +501,20 @@ fn copies_can_land_as_a_mix_of_the_argument_and_the_variable() {
     let (before, after) = (tree(&store, term), tree(&store, step.term));
     let provenance = Provenance::new(&before, &after, step.redex, step.contractum).unwrap();
     let colours = StepColours { copies: CopyTint::Mix, ..colours() };
-    let arrived = colours.arrived(&before, None);
-    let tween = Tween::new((&before, &after), (&provenance, None), &arrived, &colours);
+    let arrived = resting(&colours, &before);
+    let tween = Tween::new((&before, &after), &provenance, &arrived, &colours);
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     let mixed = colours.argument.unwrap().blended(colours.redex.unwrap(), 0.5);
     let mut inks = Vec::new();
-    tween.inks(1.0, &timing, &mut inks);
+    tween.inks(timing.end, &timing, &mut inks);
     let contractum = colours.contractum.unwrap();
-    assert!(inks.iter().all(|ink| ink.colour == contractum || ink.colour == mixed));
-    assert!(inks.iter().any(|ink| ink.colour == mixed));
-    // And the copies stay so.
-    let arrived = colours.arrived(&after, Some(&provenance));
-    assert!(arrived[1..].iter().all(|colour| *colour == mixed));
+    let landed = [contractum, mixed, colours.plain];
+    assert!(inks.iter().all(|ink| landed.contains(&ink.colour)));
+    assert!(inks.iter().filter(|ink| ink.colour == mixed).count() >= 4);
+    // And they go back to rest.
+    inks.clear();
+    tween.inks(1.0, &timing, &mut inks);
+    assert!(inks.iter().all(|ink| ink.colour == colours.plain));
 }
 
 #[test]
@@ -596,8 +526,8 @@ fn copies_fan_out_from_the_argument_as_everything_else_moves() {
     let provenance = Provenance::new(&before, &after, step.redex, step.contractum).unwrap();
     assert_eq!(provenance.copies(), 2);
     let colours = colours();
-    let arrived = colours.arrived(&before, None);
-    let tween = Tween::new((&before, &after), (&provenance, None), &arrived, &colours);
+    let arrived = resting(&colours, &before);
+    let tween = Tween::new((&before, &after), &provenance, &arrived, &colours);
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     let pairs = pairs_of(&before, &after, &provenance);
     for within in [timing.start + 0.01, timing.landing() / 2.0, 0.9] {
@@ -641,7 +571,9 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
             let mut ends = vec![0; to.len()];
             let mut starts = vec![0; from.len()];
             // The argument's root, its leftmost line, starts the copies but
-            // for the row of the redex's link, which is the link's.
+            // for the row of the redex's link, which is the link's; and an
+            // occurrence's line is two pieces where applications lengthen
+            // it.
             let piece_of = |pair: &Pair| {
                 let whole = from[pair.before.index()];
                 let (Segment::Down { column, top, bottom }, Segment::Down { column: line, .. }) =
@@ -678,10 +610,14 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
                         let occurrence = pairs.iter().find(|other| {
                             other.pairing == Pairing::Occurrence && other.after == Some(after)
                         });
+                        let extension = pairs.iter().find(|other| {
+                            other.pairing == Pairing::Extension && other.after == Some(after)
+                        });
                         match occurrence {
                             // The copy's leftmost line ends where the line
-                            // of the occurrence it replaced starts, and the
-                            // two are the line after the step.
+                            // of the occurrence it replaced starts, which
+                            // ends where its extension starts, if it has
+                            // one, and they are the line after the step.
                             Some(occurrence) => {
                                 let (Segment::Down { column, top, bottom }, whole) =
                                     (pair.to, to[after.index()])
@@ -698,8 +634,12 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
                                     "{}",
                                     at(pair)
                                 );
-                                let joined =
-                                    Segment::Down { column, top, bottom: occurrence.to.ends().1.1 };
+                                let lowest = extension.unwrap_or(occurrence).to.ends().1.1;
+                                if let Some(extension) = extension {
+                                    let ((_, top), _) = extension.to.ends();
+                                    assert_eq!(top, occurrence.to.ends().1.1, "{}", at(pair));
+                                }
+                                let joined = Segment::Down { column, top, bottom: lowest };
                                 assert_eq!(joined, whole, "{}", at(pair));
                             }
                             None => assert_eq!(pair.to, to[after.index()], "{}", at(pair)),
@@ -708,15 +648,31 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
                         starts[pair.before.index()] += 1;
                     }
                     Pairing::Occurrence => assert!(pair.after.is_some()),
+                    // The variable's line above and the extension below
+                    // are its whole line.
+                    Pairing::Extension => {
+                        let own = pairs
+                            .iter()
+                            .find(|other| {
+                                other.pairing == Pairing::Occurrence && other.before == pair.before
+                            })
+                            .unwrap();
+                        let whole = from[pair.before.index()];
+                        assert_eq!(own.from.ends().0, whole.ends().0, "{}", at(pair));
+                        assert_eq!(own.from.ends().1, pair.from.ends().0, "{}", at(pair));
+                        assert_eq!(pair.from.ends().1, whole.ends().1, "{}", at(pair));
+                    }
                     Pairing::Shrinks => {
                         assert_eq!(pair.to.length(), 0.0);
                         let departure = provenance.departures()[pair.before.index()];
                         assert_eq!(departure, Departure::Redex, "{}", at(pair));
-                        assert_eq!(pair.to, pair.from.shrunk_to_start(), "{}", at(pair));
+                        if pair.before != provenance.redex() {
+                            assert_eq!(pair.to, pair.from.shrunk_to_start(), "{}", at(pair));
+                        }
                     }
                     Pairing::FadesOut => assert_eq!(pair.to, pair.from),
                 }
-                if !matches!(pair.pairing, Pairing::Copied { .. }) {
+                if !matches!(pair.pairing, Pairing::Copied { .. } | Pairing::Extension) {
                     starts[pair.before.index()] += 1;
                 }
             }
@@ -779,22 +735,101 @@ fn a_copying_step_carries_a_whole_copy_to_each_occurrence_and_leaves_its_line_in
     assert!(pairs.iter().filter(|pair| pair.before == Position(6)).count() == 2);
     // Each occurrence stays in its column, its top coming down onto the
     // copy's foot. The first is the redex's leftmost line, down past the
-    // link to the foot of the application: whole, it keeps the line the
-    // body's application lengthens it by. The second keeps a unit.
+    // link to the foot of the application: the variable itself is its line
+    // down to the body's link, and goes to the copy's line below its foot
+    // down to that link; below is what the applications lengthen it by,
+    // which goes to what they lengthen the copy's by. The second keeps a
+    // unit.
     assert_eq!(from[3], down(1.5, 1.0, 7.0));
     let first = find(3, Pairing::Occurrence);
-    assert_eq!(first.from, down(1.5, 1.0, 7.0));
-    assert_eq!((first.after, first.to), (Some(Position(2)), down(1.5, 2.0, 5.0)));
+    assert_eq!(first.from, down(1.5, 1.0, 3.0));
+    assert_eq!((first.after, first.to), (Some(Position(2)), down(1.5, 2.0, 3.0)));
+    let lengthened = find(3, Pairing::Extension);
+    assert_eq!((lengthened.from, lengthened.to), (down(1.5, 3.0, 7.0), down(1.5, 3.0, 5.0)));
     assert_eq!(to[2], down(1.5, 1.0, 5.0));
     let second = find(4, Pairing::Occurrence);
     assert_eq!((second.after, second.to), (Some(Position(4)), down(5.5, 2.0, 3.0)));
     assert_eq!(from[4], down(5.5, 1.0, 3.0));
-    // The body's application stays; the redex's link and `λx` shrink to
-    // their left ends, where they are.
+    // The body's application stays; `λx` shrinks to its left end, where
+    // it is, and the redex's link into its left end, on the first
+    // occurrence's line, which stays in its column, two rows below the
+    // body's link, where it is too.
     assert_eq!(find(2, Pairing::Same).after, Some(Position(0)));
     assert_eq!(find(0, Pairing::Shrinks).to, across(4.5, 1.0, 1.0));
     assert_eq!(find(1, Pairing::Shrinks).to, across(0.5, 0.0, 0.0));
-    assert_eq!(pairs.len(), after.places().len() + 4);
+    assert_eq!(pairs.len(), after.places().len() + 5);
+}
+
+#[test]
+fn a_redex_s_link_shrinks_into_its_left_end_on_the_line_it_hangs_on() {
+    let mut store = TermStore::new();
+    let texts = [
+        "λz. (λx. x x) (λy. z y)",
+        "λz. z ((λx. x x) (λy. y))",
+        "(λf x. f (f x)) (λf x. f x)",
+        "λa. (λx y. y x x) (λb. a b)",
+        "(λm n f x. m f (n f x)) (λf x. f (f x)) (λf x. f x)",
+    ];
+    let mut moved = 0;
+    for text in texts {
+        for (index, (before, after, provenance)) in steps(&mut store, text).iter().enumerate() {
+            let pairs = pairs_of(before, after, provenance);
+            let redex = provenance.redex();
+            let link =
+                pairs.iter().find(|pair| pair.before == redex && pair.pairing == Pairing::Shrinks);
+            let link = link.unwrap();
+            // The line the function hangs from, the function's leftmost.
+            let hung = leftmost_variable(before, Position(redex.0 + 1));
+            let line = pairs
+                .iter()
+                .find(|pair| {
+                    pair.before == hung
+                        && matches!(pair.pairing, Pairing::Same | Pairing::Occurrence)
+                })
+                .unwrap();
+            let left_of = |segment: Segment| match segment {
+                Segment::Across { left, .. } => left,
+                Segment::Down { column, .. } => column,
+            };
+            // Its left end keeps as far from that line as it starts, on
+            // every frame, and it shrinks to no length.
+            let apart = left_of(link.from) - left_of(line.from);
+            for amount in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let (end, on) =
+                    (link.from.mixed(link.to, amount), line.from.mixed(line.to, amount));
+                assert!((left_of(end) - left_of(on) - apart).abs() < 1e-9, "{text} {index}");
+            }
+            assert_eq!(link.to.length(), 0.0, "{text} {index}");
+            // Two rows below where the line across above it goes, which
+            // may be up or down the line from where it is.
+            let (Segment::Across { row, .. }, Segment::Across { row: target, .. }) =
+                (link.from, link.to)
+            else {
+                panic!("a link runs across");
+            };
+            if target != row {
+                moved += 1;
+            }
+            let above = pairs
+                .iter()
+                .filter_map(|pair| match (pair.from, pair.to) {
+                    (
+                        Segment::Across { row: other, left, right },
+                        Segment::Across { row: to, .. },
+                    ) if other < row
+                        && left <= left_of(line.from)
+                        && left_of(line.from) <= right =>
+                    {
+                        Some((other, to))
+                    }
+                    _ => None,
+                })
+                .max_by(|one, other| one.0.total_cmp(&other.0))
+                .unwrap();
+            assert_eq!(target, above.1 + 2.0, "{text} {index}");
+        }
+    }
+    assert!(moved > 0, "a link that goes up or down");
 }
 
 /// The bottom of the lowest line across that the subterm at `root` of
@@ -876,8 +911,8 @@ fn an_occurrence_keeps_its_column_and_foot_while_its_top_comes_down() {
     let steps = steps(&mut store, "(λx. x x) (λy. y)");
     let (before, after, provenance) = &steps[0];
     let colours = colours();
-    let arrived = colours.arrived(before, None);
-    let tween = Tween::new((before, after), (provenance, None), &arrived, &colours);
+    let arrived = resting(&colours, before);
+    let tween = Tween::new((before, after), provenance, &arrived, &colours);
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     // The second `x`, in column 5, from the row below `λx` to its foot on
     // the body's link, which the step leaves where it is.
@@ -936,8 +971,8 @@ fn copies_are_drawn_over_what_the_step_works_on_over_the_rest_furthest_last_in_e
     let steps = steps(&mut store, "λz. (λx. x (z x)) (λy. y)");
     let (before, after, provenance) = &steps[0];
     let colours = colours();
-    let arrived = colours.arrived(before, None);
-    let tween = Tween::new((before, after), (provenance, None), &arrived, &colours);
+    let arrived = resting(&colours, before);
+    let tween = Tween::new((before, after), provenance, &arrived, &colours);
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     let pairs = pairs_of(before, after, provenance);
     let mut order = None;
@@ -965,7 +1000,10 @@ fn copies_are_drawn_over_what_the_step_works_on_over_the_rest_furthest_last_in_e
                 let pair = &pairs[at];
                 let layer = match pair.pairing {
                     Pairing::Same => 0,
-                    Pairing::Occurrence | Pairing::Shrinks | Pairing::FadesOut => 1,
+                    Pairing::Occurrence
+                    | Pairing::Extension
+                    | Pairing::Shrinks
+                    | Pairing::FadesOut => 1,
                     Pairing::Copied { .. } => 2,
                 };
                 (layer, pair.from.travel(pair.to))
@@ -1097,7 +1135,7 @@ fn the_lines_of_an_emphasised_colour_are_drawn_last_wherever_they_are_carried() 
         argument: None,
         ..colours()
     };
-    let tween = Tween::new((before, after), (provenance, None), &initial, &colours);
+    let tween = Tween::new((before, after), provenance, &initial, &colours);
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     for within in [0.0, 0.3, timing.end] {
         let mut inks = Vec::new();
@@ -1112,31 +1150,33 @@ fn the_lines_of_an_emphasised_colour_are_drawn_last_wherever_they_are_carried() 
 #[test]
 fn a_morph_holds_while_steps_are_slow_and_not_when_they_are_quick() {
     let hold = Motion::DEFAULT.hold.get();
-    let at = |held: Held, step: f64| {
-        Timing::new(Motion { held, ..Motion::DEFAULT }, Seconds::new(step).unwrap())
-    };
-    // After the morph by default, and the step counts as the morph ends.
-    let slow = at(Held::After, 4.0 * hold);
-    assert_eq!((slow.start, slow.end), (0.0, 0.75));
+    let at = |step: f64| Timing::new(Motion::DEFAULT, Seconds::new(step).unwrap());
+    // Half the hold to light up before the morph and half to go back to
+    // rest after it, and the step counts as the morph ends.
+    let slow = at(4.0 * hold);
+    assert_eq!((slow.start, slow.end, slow.strength), (0.125, 0.875, 1.0));
     assert_eq!(slow.landing(), slow.end);
-    assert_eq!(slow.progress(0.0), 0.0);
+    assert_eq!(slow.progress(slow.start), 0.0);
     assert_eq!(slow.progress(slow.end), 1.0);
     // Smoothstep is half way half way through.
-    assert!((slow.progress(slow.end / 2.0) - 0.5).abs() < 1e-12);
-    let first = at(Held::Before, 4.0 * hold);
-    assert_eq!((first.start, first.end), (0.25, 1.0));
-    // The whole hold down to two holds a step, none at one, without a jump.
-    for held in Held::ALL {
-        let room = |step: f64| {
-            let timing = at(held, step * hold);
-            1.0 - (timing.end - timing.start)
-        };
-        assert!((room(2.0) - 0.5).abs() < 1e-12);
-        assert!((room(1.5) - 1.0 / 3.0).abs() < 1e-12);
-        assert_eq!(room(1.0), 0.0);
-        assert_eq!(room(0.5), 0.0);
-    }
-    assert_eq!(Timing::new(Motion::DEFAULT, Seconds::ZERO).end, 1.0);
+    assert!((slow.progress(0.5) - 0.5).abs() < 1e-12);
+    // Lit from nothing to all and back to nothing.
+    assert_eq!((slow.lit(0.0), slow.lit(slow.start), slow.lit(0.5)), (0.0, 1.0, 1.0));
+    assert_eq!((slow.lit(slow.end), slow.lit(1.0)), (1.0, 0.0));
+    assert!((slow.lit(slow.start / 2.0) - 0.5).abs() < 1e-6);
+    // The whole hold down to two holds a step, none at one, without a
+    // jump, and less fully lit.
+    let room = |step: f64| {
+        let timing = at(step * hold);
+        (1.0 - (timing.end - timing.start), timing.strength)
+    };
+    assert_eq!(room(2.0).1, 1.0);
+    assert!((room(2.0).0 - 0.5).abs() < 1e-12);
+    assert!((room(1.5).0 - 1.0 / 3.0).abs() < 1e-12 && (room(1.5).1 - 0.5).abs() < 1e-6);
+    assert_eq!(room(1.0), (0.0, 0.0));
+    assert_eq!(room(0.5), (0.0, 0.0));
+    let none = Timing::new(Motion::DEFAULT, Seconds::ZERO);
+    assert_eq!((none.start, none.end, none.lit(0.5)), (0.0, 1.0, 0.0));
 }
 
 /// Whether every pixel of `accumulator` is empty or wholly covered in one
@@ -1179,8 +1219,8 @@ fn a_step_at_rest_is_drawn_in_its_colours_alone_however_near_the_view() {
     {
         let steps = steps(&mut store, text);
         let (before, after, provenance) = &steps[0];
-        let arrived = colours.arrived(before, None);
-        let tween = Tween::new((before, after), (provenance, None), &arrived, &colours);
+        let arrived = resting(&colours, before);
+        let tween = Tween::new((before, after), provenance, &arrived, &colours);
         let timing = Timing::new(Motion::DEFAULT, Seconds::ZERO);
         for within in [0.0, timing.end] {
             let mut inks = Vec::new();
@@ -1304,9 +1344,8 @@ fn a_step_lights_its_substitution_over_carried_colours_and_settles_back_into_the
         StepColours { carried: Some(initial.clone()), copies: CopyTint::Mix, ..colours() };
     let (variable, argument) = (colours.redex.unwrap(), colours.argument.unwrap());
     let landing = colours.arrival(Arrival::Copy { copy: 0 });
-    let tween = Tween::new((before, after), (provenance, None), &initial, &colours);
+    let tween = Tween::new((before, after), provenance, &initial, &colours);
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
-    assert!(timing.leads());
     let worn = |within: f64| {
         let mut inks = Vec::new();
         tween.inks(within, &timing, &mut inks);
@@ -1314,9 +1353,13 @@ fn a_step_lights_its_substitution_over_carried_colours_and_settles_back_into_the
     };
     let count =
         |colours: &[Rgb], colour: Rgb| colours.iter().filter(|&&worn| worn == colour).count();
-    // Lit from the start: the argument blue, its places red, the rest in
-    // the colours it carries.
-    let start = worn(0.0);
+    // At rest as the step starts, in the colours the lines carry.
+    let resting = worn(0.0);
+    assert!(count(&resting, part) > 0);
+    assert!(resting.iter().all(|colour| [part, rest].contains(colour)), "{resting:?}");
+    // Lit as the morph starts: the argument blue, its places red, the rest
+    // in the colours it carries.
+    let start = worn(timing.start);
     assert!(count(&start, argument) > 0 && count(&start, variable) > 0);
     assert_eq!(count(&start, part), 0);
     assert!(start.iter().all(|colour| [argument, variable, rest].contains(colour)));
@@ -1325,7 +1368,8 @@ fn a_step_lights_its_substitution_over_carried_colours_and_settles_back_into_the
     let landed = worn(timing.end);
     assert!(count(&landed, landing) >= 4, "{landed:?}");
     assert_eq!(count(&landed, argument) + count(&landed, variable), 0);
-    // Held, they settle back into the colour of the part they carry.
+    // At its end, they are back at rest in the colour of the part they
+    // carry.
     let settled = worn(1.0);
     assert!(count(&settled, part) >= 4);
     assert!(settled.iter().all(|colour| [part, rest].contains(colour)), "{settled:?}");
@@ -1346,35 +1390,41 @@ fn a_step_colours_its_link_its_binder_and_its_occurrences_apart() {
         contractum: None,
         ..colours()
     };
-    let arrived = lit.arrived(before, None);
-    let tween = Tween::new((before, after), (provenance, None), &arrived, &lit);
+    let tween = Tween::new((before, after), provenance, &resting(&lit, before), &lit);
     let timing = Timing::new(Motion::DEFAULT, Seconds::new(2.0).unwrap());
     let mut inks = Vec::new();
-    tween.inks(0.0, &timing, &mut inks);
-    let colour_of = |wanted: &dyn Fn(Segment) -> bool| -> Vec<Rgb> {
+    tween.inks(timing.start, &timing, &mut inks);
+    let colour_of = |inks: &[Ink], wanted: &dyn Fn(Segment) -> bool| -> Vec<Rgb> {
         inks.iter().filter(|ink| wanted(ink.segment())).map(|ink| ink.colour).collect()
     };
-    // The link across is green; the line below it, in column 1, goes on
-    // the first occurrence's, red to the bottom.
-    let link = colour_of(&|segment| matches!(segment, Segment::Across { row, .. } if row == 4.5));
-    assert_eq!(link, [green]);
+    let link = |segment| matches!(segment, Segment::Across { row, .. } if row == 4.5);
+    assert_eq!(colour_of(&inks, &link), [green]);
     // The binder's line at the top is yellow; the argument's, at the top
     // too, is blue.
-    let tops = colour_of(&|segment| matches!(segment, Segment::Across { row, .. } if row == 0.5));
+    let tops = |segment| matches!(segment, Segment::Across { row, .. } if row == 0.5);
+    let tops = colour_of(&inks, &tops);
     assert!(tops.contains(&yellow) && tops.contains(&blue) && tops.len() == 2, "{tops:?}");
-    // The occurrences are red, and only they are.
-    let occurrences = colour_of(&|segment| {
+    // The occurrences are red, each down to its own foot on the body's
+    // link, and only they are: the first's line goes on, past the redex's
+    // link, plain.
+    let occurrences = |segment| {
         matches!(segment, Segment::Down { column, top, .. }
             if (column == 1.5 || column == 5.5) && top == 1.0)
-    });
-    assert_eq!(occurrences, [red, red]);
-    let first =
-        colour_of(&|segment| segment == Segment::Down { column: 1.5, top: 1.0, bottom: 7.0 });
-    assert_eq!(first, [red]);
+    };
+    assert_eq!(colour_of(&inks, &occurrences), [red, red]);
+    let own = |segment| segment == Segment::Down { column: 1.5, top: 1.0, bottom: 3.0 };
+    assert_eq!(colour_of(&inks, &own), [red]);
+    let below = |segment| segment == Segment::Down { column: 1.5, top: 3.0, bottom: 7.0 };
+    assert_eq!(colour_of(&inks, &below), [lit.plain]);
     assert_eq!(inks.iter().filter(|ink| ink.colour == red).count(), 2);
-    // Without colours of their own, the binder and the link are the
-    // redex's.
+    // Without colours of their own, the binder is the redex's and the
+    // link is plain.
     let plain = StepColours { redex: Some(red), ..colours() };
-    assert_eq!(plain.of(provenance, provenance.redex()), red);
-    assert_eq!(plain.of(provenance, Position(provenance.redex().0 + 1)), red);
+    let link_position = provenance.redex();
+    assert_eq!(plain.of(provenance, link_position), plain.plain);
+    assert_eq!(plain.of(provenance, Position(link_position.0 + 1)), red);
+    let tween = Tween::new((before, after), provenance, &resting(&plain, before), &plain);
+    inks.clear();
+    tween.inks(timing.start, &timing, &mut inks);
+    assert_eq!(colour_of(&inks, &link), [plain.plain]);
 }

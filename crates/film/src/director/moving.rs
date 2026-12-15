@@ -173,8 +173,8 @@ impl Motions {
     }
 
     /// The tween of layer `layer` at `state`: the step from it if
-    /// `moving`, or the state held still, in the colours of what the step
-    /// before it made.
+    /// `moving`, or the state held still, at rest in the colours it
+    /// carries, or plain.
     pub(super) fn tween(
         &mut self,
         reduction: &SteppedTerm,
@@ -184,55 +184,23 @@ impl Motions {
     ) -> Result<&Tween, Unmoving> {
         let key = (layer, state, moving);
         if !touch(&mut self.tweens, &key) {
-            if state > 0 {
-                self.ensure_provenance(reduction, state - 1, layouter)?;
-            }
-            // The step after, whose parts light up as this one settles,
-            // unless there is none or it is too large to follow.
-            let mut next = false;
-            if moving {
-                self.ensure_provenance(reduction, state, layouter)?;
-                if reduction.step(state + 1).is_some() {
-                    match self.ensure_provenance(reduction, state + 1, layouter) {
-                        Ok(()) => next = true,
-                        Err(Unmoving::TooLarge) => {}
-                        Err(failed) => return Err(failed),
-                    }
-                    // Keep this step's trees the latest used.
-                    self.ensure_provenance(reduction, state, layouter)?;
-                }
-            } else {
-                self.ensure_tree(reduction, state, layouter)?;
-            }
             let arrived = match &colours.carried {
                 Some(initial) => self.carried(reduction, state, initial, layouter)?,
                 None => {
-                    let tree = find(&self.trees, &state);
-                    let previous = (state > 0).then(|| find(&self.provenances, &(state - 1)));
-                    colours.arrived(tree, previous)
+                    self.ensure_tree(reduction, state, layouter)?;
+                    vec![colours.plain; find(&self.trees, &state).places().len()]
                 }
             };
             // Carrying the colours may have built other trees since.
-            self.ensure_tree(reduction, state, layouter)?;
             if moving {
                 self.ensure_provenance(reduction, state, layouter)?;
-                if next {
-                    self.ensure_provenance(reduction, state + 1, layouter)?;
-                    self.ensure_provenance(reduction, state, layouter)?;
-                }
+            } else {
+                self.ensure_tree(reduction, state, layouter)?;
             }
             let tree = find(&self.trees, &state);
             let tween = if moving {
                 let after = find(&self.trees, &(state + 1));
-                let next = next.then(|| {
-                    (find(&self.provenances, &(state + 1)), find(&self.trees, &(state + 2)))
-                });
-                Tween::new(
-                    (tree, after),
-                    (find(&self.provenances, &state), next),
-                    &arrived,
-                    colours,
-                )
+                Tween::new((tree, after), find(&self.provenances, &state), &arrived, colours)
             } else {
                 Tween::still(tree, &arrived, colours)
             };

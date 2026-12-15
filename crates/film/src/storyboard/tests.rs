@@ -305,14 +305,16 @@ fn a_style_of_motion_takes_a_hold_and_an_easing() {
     assert_eq!((motion.hold.get(), motion.easing), (0.1, Easing::Smooth));
     let StepStyle::Move(motion) = style("move linear").unwrap() else { panic!("a motion") };
     assert_eq!((motion.hold, motion.easing), (Motion::DEFAULT.hold, Easing::Linear));
-    assert_eq!((Motion::DEFAULT.held, Motion::DEFAULT.copies), (Held::After, CopyTint::Mix));
-    let StepStyle::Move(motion) = style("move hold 1s before tint keep expo-in").unwrap() else {
+    assert_eq!(Motion::DEFAULT.copies, CopyTint::Mix);
+    let StepStyle::Move(motion) = style("move hold 1s tint keep expo-in").unwrap() else {
         panic!("a motion")
     };
     assert_eq!(
-        (motion.hold.get(), motion.held, motion.copies, motion.easing),
-        (1.0, Held::Before, CopyTint::Keep, Easing::ExpoIn)
+        (motion.hold.get(), motion.copies, motion.easing),
+        (1.0, CopyTint::Keep, Easing::ExpoIn)
     );
+    // A hold is no longer before or after the morph, but around it.
+    assert!(read(&format!("{layer}    style move hold 1s after\n")).is_err());
     assert!(matches!(
         failure(&format!("{layer}    style move tint blue\n")).0,
         StoryboardErrorKind::UnknownName(_)

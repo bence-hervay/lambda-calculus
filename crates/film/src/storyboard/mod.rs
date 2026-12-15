@@ -51,7 +51,7 @@
 //! | `beat`    | `TIME at COUNT\|all\|start COMPONENT [N]\|end COMPONENT [N] [EASING]`, repeated, in order: where the reduction is at that time, a run's applications named by component and counted from 1; a layer paced by beats has no `steps` |
 //! | `pace`    | `end COMPONENT N at TIME first TIME ratio PART floor TIME [EASING]`: beats for a run, the `N`th application of a component ending at the time given, the next one `first` later, and each after it in that part of the time of the one before, while that is at least `floor`: a reduction that slows down for one application and speeds up after it |
 //! | `fade`    | `TIME [EASING]`: how long two states are mixed at the end of the first |
-//! | `style`   | `move [hold TIME [before\|after]] [tint mix\|keep] [EASING]`, one morph from each diagram to the next and a hold, after it by default; the copies of the argument land in a mix of its colour and the variable's, or keep its colour; smooth by default · `fade`: how a step slow enough to watch is shown; `move` is the default |
+//! | `style`   | `move [hold TIME] [tint mix\|keep] [EASING]`, one morph from each diagram to the next, its parts lit in the first half of the hold and back at rest in the second; the copies of the argument land in a mix of its colour and the variable's, or keep its colour; smooth by default · `fade`: how a step slow enough to watch is shown; `move` is the default |
 //! | `mark`    | `NAME redex\|binder\|link\|argument\|contractum\|current\|term "TEXT" [hue HUE]`; the hue is the palette's of that name unless given; `binder` and `link` colour a step's binder and its link apart from its occurrences, `current` the arguments of the application a run is reducing |
 //! | `border`  | `HUE` or `#rrggbb`: the colour of the thin frame around a layer that does not fill the screen |
 //! | `camera`  | `at TIME fit whole\|mark NAME\|regions [NAME,NAME…]\|display [keep\|squeeze [FACTOR]] [margin PART] [EASING] [over TIME]`; `display`, in a run's term, the part of the page's display that its screen unfolds from |
@@ -82,9 +82,9 @@ mod words;
 pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
     Appearance, Beat, BeatPosition, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
-    CopyTint, Corner, Engine, Fade, Film, Fit, Flight, FrameSize, Held, Layer, LayerIndex,
-    MarkRule, MarkSpec, Motion, Move, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion,
-    RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle,
-    StepsSpec, Storyboard, Tempo, Tone, Unfold,
+    CopyTint, Corner, Engine, Fade, Film, Fit, Flight, FrameSize, Layer, LayerIndex, MarkRule,
+    MarkSpec, Motion, Move, PageCells, Palette, Place, RunDrawing, RunIndex, RunRegion, RunSpec,
+    RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor, StepStyle, StepsSpec,
+    Storyboard, Tempo, Tone, Unfold,
 };
 pub use self::read::read;
