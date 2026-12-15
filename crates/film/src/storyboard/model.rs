@@ -329,13 +329,10 @@ pub struct Beats {
     pub appears: Seconds,
     /// Its parts move down to the bottom of the card and apart.
     pub spreads: Seconds,
-    /// The term of the first part rises from its words, and the term of
-    /// each part after it `each` later: a ghost of the words flies to the
-    /// term's place, growing to its size and fading out, as the term
-    /// fades in there.
+    /// The term of every part rises from its words at once: each starts
+    /// where its words are and as large, and moves to its place, growing
+    /// to its size and fading in, as the words stay where they are.
     pub rises: Seconds,
-    /// The time from one part's rising to the next one's.
-    pub each: Seconds,
     /// The words gather into the caption, and the terms of the parts move
     /// together into the term.
     pub gathers: Seconds,
@@ -356,8 +353,9 @@ pub struct Outcome {
     /// rows sliding out of the ribbon of its diagram one under another,
     /// if it does: after the term has turned, and before it lands.
     pub unfolds: Option<Seconds>,
-    /// When a ghost of the term flies to the end of the caption, shrinking
-    /// to the words and fading out, as they fade in there after an `=`.
+    /// When the words of the result appear large over the term, in its
+    /// colour, to move and shrink to their place at the end of the
+    /// caption, after an `=`.
     pub lands: Seconds,
 }
 

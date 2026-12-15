@@ -6,13 +6,13 @@
 //! the film's [`Tempo`]: its one easing, a short time for every fade and a
 //! long one for every move. The example is written large in the middle;
 //! its words move down to the bottom of the card and apart; from the words
-//! of each part, one after another, the part's term rises, a ghost of the
-//! words flying to the term's place, growing to its size and fading out as
-//! the term fades in there; the words gather into the caption as the terms
-//! move together into the one term; the words and the term turn white; the
-//! term is reduced; it turns to the colour of the result; and a ghost of it
-//! flies to the end of the caption, shrinking to the result's words and
-//! fading out as they fade in there.
+//! of every part at once the part's term rises, starting where its words
+//! are and as large, and moving to its place, growing to its size and
+//! fading in, as the words stay where they are; the words gather into the
+//! caption as the terms move together into the one term; the words and the
+//! term turn white; the term is reduced; it turns to the colour of the
+//! result; and the result's words appear large over it, in that colour,
+//! and move and shrink to the end of the caption, after an `=`.
 
 use lambda_diagram::Role;
 
@@ -93,9 +93,14 @@ const NOTE: f64 = 0.6;
 /// most, across its share of the width and down.
 const RISEN: (f64, f64) = (0.85, 0.7);
 
+/// How far the black halo around the result's words, written over the
+/// term, reaches, in pixels of the font at the scale they are written.
+const HALO: f64 = 1.0;
+
 /// Where a card's texts go in a rectangle of `width` × `height`: the
 /// scales of the title, the caption, the example written large and apart,
-/// and the note, and the bands the title and the caption take.
+/// the result written large and the note, and the bands the title and the
+/// caption take.
 #[derive(Clone, Debug)]
 pub(super) struct Layout {
     width: f64,
@@ -103,6 +108,7 @@ pub(super) struct Layout {
     caption: f64,
     example: f64,
     spread: f64,
+    result: f64,
     note: f64,
     /// The band at the top the title takes.
     pub(super) top: f64,
@@ -143,12 +149,20 @@ impl Layout {
             let high = band / (GLYPH * (part.height.max(1.0) + 0.4));
             scale.min(wide).min(high)
         });
+        let example = fit(4.5, 0.8, (lines.example.width, lines.example.height));
+        // The result written large over the term: no larger than the
+        // example was.
+        let result = lines
+            .result
+            .as_ref()
+            .map_or(example, |result| fit(4.5, 0.8, (result.width, result.height)).min(example));
         Self {
             width,
             title,
             caption: caption_scale,
-            example: fit(4.5, 0.8, (lines.example.width, lines.example.height)),
+            example,
             spread,
+            result,
             note,
             top,
             bottom: bottom.min((height - top).max(0.0)),
@@ -169,6 +183,34 @@ impl Layout {
         let band = self.bottom - self.note_band;
         let top = height - self.bottom + (band - GLYPH * self.caption * down) / 2.0;
         (self.centred(across, self.caption), top)
+    }
+
+    /// The top left of a piece `down` lines high that starts `left`
+    /// characters along the caption.
+    fn in_caption(&self, left: f64, down: f64, height: f64) -> (f64, f64) {
+        let caption = self.caption_at(height);
+        let unit = GLYPH * self.caption;
+        (caption.0 + left * unit, caption.1 + (self.lines.caption().1 - down) / 2.0 * unit)
+    }
+
+    /// Where the result is written, its top left, and at what scale, when
+    /// it has `landed` from 0 to 1: at first large, on the middle of
+    /// `over`, and in the end in its place at the end of the caption, its
+    /// middle moving straight and its scale changing by a constant ratio.
+    fn result_at(&self, over: PictureBox, height: f64, landed: f64) -> Option<((f64, f64), f64)> {
+        let result = self.lines.result.as_ref()?;
+        let size = |scale: f64| (GLYPH * scale * result.width, GLYPH * scale * result.height);
+        let middle = |(left, top): (f64, f64), (across, down): (f64, f64)| {
+            (left + across / 2.0, top + down / 2.0)
+        };
+        let start = centred_on(over, size(self.result));
+        let end = self.in_caption(self.lines.example.width + 3.0, result.height, height);
+        let (from, to) = (middle(start, size(self.result)), middle(end, size(self.caption)));
+        let scale = scaled(self.result, self.caption, landed);
+        let (across, down) = size(scale);
+        let place =
+            (mix(from.0, to.0, landed) - across / 2.0, mix(from.1, to.1, landed) - down / 2.0);
+        Some((place, scale))
     }
 
     /// The middle of the caption's line, down.
@@ -228,12 +270,8 @@ pub(super) struct Writing<'a> {
     pub(super) steps: Option<(u64, u64)>,
     /// The colour every text turns to, and how far, from 0 to 1.
     pub(super) tint: (Rgb, f32),
-    /// The box on the layer of the term of each part of the example once
-    /// it has risen, if it is known.
-    pub(super) risen: &'a [Option<PictureBox>],
-    /// The term once its reduction has finished: its lines, the mapping
-    /// that draws them on the layer, and the box they take on it.
-    pub(super) finished: Option<(&'a [Ink], Mapping, PictureBox)>,
+    /// The box on the layer of the term once its reduction has finished.
+    pub(super) finished: Option<PictureBox>,
 }
 
 /// Writes `laid` with its top left at `(left, top)` on the frame, a
@@ -278,11 +316,6 @@ fn write_laid(
     }
 }
 
-/// When the term of the part `index` of an example rises from its words.
-fn rises(beats: Beats, index: usize) -> Seconds {
-    Seconds::new(beats.rises.get() + beats.each.get() * index as f64).unwrap_or(beats.rises)
-}
-
 /// The top left, of a box `size` wide and high, that puts its middle on
 /// the middle of `to`.
 fn centred_on(to: PictureBox, size: (f64, f64)) -> (f64, f64) {
@@ -290,11 +323,11 @@ fn centred_on(to: PictureBox, size: (f64, f64)) -> (f64, f64) {
 }
 
 /// Writes the title, the example, its words apart and in the caption, the
-/// ghosts of its words that fly to the terms they stand for, the result
-/// and the ghost of the term that flies to it, the count of steps and the
-/// note of `card` as they are at `local`, from the start of the shot.
+/// result, written large over the term and moving to the caption, the
+/// count of steps and the note of `card` as they are at `local`, from the
+/// start of the shot.
 pub(super) fn write_texts(card: &Card, local: Seconds, writing: Writing<'_>) {
-    let Writing { canvas, scratch, text, tempo, rectangle, opacity, steps, tint, risen, finished } =
+    let Writing { canvas, scratch, text, tempo, rectangle, opacity, steps, tint, finished } =
         writing;
     let tinted = |colour: Rgb| colour.blended(tint.0, tint.1);
     let (width, height) = (rectangle.width, rectangle.height);
@@ -309,57 +342,10 @@ pub(super) fn write_texts(card: &Card, local: Seconds, writing: Writing<'_>) {
         let place = at((left, GLYPH * layout.title * 0.45));
         text.write_scaled((canvas, scratch), &parts, place, layout.title, fade(*from) * opacity);
     }
-    let caption = layout.caption_at(height);
-    let (_, caption_height) = lines.caption();
-    let unit = GLYPH * layout.caption;
-    // The top of a piece `down` lines high in the caption.
-    let in_caption = |left: f64, down: f64| {
-        (caption.0 + left * unit, caption.1 + (caption_height - down) / 2.0 * unit)
-    };
+    let in_caption = |left: f64, down: f64| layout.in_caption(left, down, height);
     let Some(beats) = card.example else {
         return;
     };
-    // The term, once it has finished and turned, flies to the result as a
-    // ghost that shrinks to the result's words and fades out as they fade
-    // in; it is drawn under the words.
-    let landed = card.result.as_ref().map_or(0.0, |result| moved(result.lands));
-    if let (Some((inks, mapping, whole)), Some(result)) = (finished, &lines.result)
-        && landed > 0.0
-        && landed < 1.0
-    {
-        let corner = in_caption(lines.example.width + 3.0, result.height);
-        let to = PictureBox {
-            left: corner.0,
-            top: corner.1,
-            right: corner.0 + unit * result.width,
-            bottom: corner.1 + unit * result.height,
-        };
-        let (from_width, from_height) =
-            ((whole.right - whole.left).max(1e-6), (whole.bottom - whole.top).max(1e-6));
-        let shrunk = ((to.right - to.left) / from_width).min((to.bottom - to.top) / from_height);
-        let factor = scaled(1.0, shrunk.max(1e-6), landed);
-        let middle = |near: f64, far: f64| (near + far) / 2.0;
-        let screen = (
-            mix(middle(whole.left, whole.right), middle(to.left, to.right), landed),
-            mix(middle(whole.top, whole.bottom), middle(to.top, to.bottom), landed),
-        );
-        // The middle of the term, in the picture, onto that middle.
-        let centre = (
-            mapping.left + middle(whole.left, whole.right) / mapping.across,
-            mapping.top + middle(whole.top, whole.bottom) / mapping.down,
-        );
-        let (across, down) = (mapping.across * factor, mapping.down * factor);
-        let ghost = Mapping {
-            left: centre.0 - screen.0 / across,
-            top: centre.1 - screen.1 / down,
-            across,
-            down,
-        };
-        scratch.reset(width.round() as u32, height.round() as u32);
-        paint(inks, ghost, scratch);
-        let corner = (rectangle.left.round() as i64, rectangle.top.round() as i64);
-        canvas.compose(scratch, corner, opacity * (1.0 - landed as f32));
-    }
     let shown = fade(beats.appears) * opacity;
     let (spreads, gathers) = (moved(beats.spreads), moved(beats.gathers));
     let white = moved(beats.whitens) as f32;
@@ -385,35 +371,6 @@ pub(super) fn write_texts(card: &Card, local: Seconds, writing: Writing<'_>) {
         };
         let colour = tinted(said.colour.blended(Rgb::WHITE, white));
         write_laid((canvas, scratch, text), part, at(place), scale, (colour, shown));
-        // A ghost of the words flies to the term that rises from them,
-        // growing to its size and fading out.
-        let rising = moved(rises(beats, index));
-        if let Some(Some(to)) = risen.get(index)
-            && rising > 0.0
-            && rising < 1.0
-        {
-            let size = |scale: f64| (GLYPH * scale * part.width, GLYPH * scale * part.height);
-            let grown = ((to.right - to.left) / size(1.0).0.max(1e-6))
-                .min((to.bottom - to.top) / size(1.0).1.max(1e-6));
-            let scale = scaled(layout.spread, grown.max(1e-6), rising);
-            let from = PictureBox {
-                left: apart.0,
-                top: apart.1,
-                right: apart.0 + size(layout.spread).0,
-                bottom: apart.1 + size(layout.spread).1,
-            };
-            let start = centred_on(from, size(scale));
-            let end = centred_on(*to, size(scale));
-            let place = (mix(start.0, end.0, rising), mix(start.1, end.1, rising));
-            let ghost = shown * (1.0 - rising as f32);
-            write_laid(
-                (canvas, scratch, text),
-                part,
-                at(place),
-                scale,
-                (tinted(said.colour), ghost),
-            );
-        }
     }
     if let (Some((now, _)), Some(count)) = (steps, &lines.count) {
         // The count follows the caption once everything has turned white,
@@ -432,17 +389,36 @@ pub(super) fn write_texts(card: &Card, local: Seconds, writing: Writing<'_>) {
         );
     }
     if let (Some(outcome), Some(result)) = (&card.result, &lines.result) {
-        let shown = landed as f32 * opacity;
-        let corner = at(in_caption(lines.example.width + 3.0, result.height));
-        write_laid(
-            (canvas, scratch, text),
-            result,
-            corner,
-            layout.caption,
-            (tinted(outcome.colour), shown),
-        );
+        // The words appear large over the term, fading in, are held a
+        // moment, and move and shrink to their place in the caption, as
+        // the `=` before them fades in.
+        let appeared = fade(outcome.lands) * opacity;
+        let held =
+            Seconds::new(outcome.lands.get() + 2.0 * tempo.short.get()).unwrap_or(outcome.lands);
+        let landed = moved(held);
+        let over = finished.unwrap_or_else(|| {
+            let (top, bottom) = (layout.top, height - layout.bottom);
+            PictureBox { left: 0.0, top, right: width, bottom }
+        });
+        let (place, scale) = layout.result_at(over, height, landed).expect("a result is laid");
+        let colour = tinted(outcome.colour);
+        if appeared > 0.0 {
+            // A short black halo keeps the words clear of the term under
+            // them.
+            let reach = HALO * scale;
+            let around = [-1.0, 0.0, 1.0];
+            for (x, y) in around.into_iter().flat_map(|x| around.map(|y| (x, y))) {
+                if (x, y) == (0.0, 0.0) {
+                    continue;
+                }
+                let shifted = at((place.0 + x * reach, place.1 + y * reach));
+                write_laid((canvas, scratch, text), result, shifted, scale, (Rgb::BLACK, appeared));
+            }
+        }
+        write_laid((canvas, scratch, text), result, at(place), scale, (colour, appeared));
         let equals = at(in_caption(lines.example.width + 1.0, 1.0));
         let parts = [("=", tinted(Rgb::WHITE))];
+        let shown = landed as f32 * opacity;
         text.write_scaled((canvas, scratch), &parts, equals, layout.caption, shown);
     }
     if let (Some((_, from)), Some(note)) = (&card.note, &lines.note) {
@@ -494,6 +470,24 @@ pub(super) fn risen_boxes(
                 right: centre + across / 2.0,
                 bottom: middle + down / 2.0,
             })
+        })
+        .collect()
+}
+
+/// The box on the layer of each part of `card`'s example written apart
+/// along the bottom, in a rectangle `width` × `height`.
+pub(super) fn word_boxes(card: &Card, (width, height): (f64, f64)) -> Vec<PictureBox> {
+    let layout = Layout::new(card, (width, height), None);
+    (0..layout.lines.parts.len())
+        .map(|index| {
+            let (left, top) = layout.apart(index, height);
+            let part = &layout.lines.parts[index];
+            PictureBox {
+                left,
+                top,
+                right: left + GLYPH * layout.spread * part.width,
+                bottom: top + GLYPH * layout.spread * part.height,
+            }
         })
         .collect()
 }
@@ -557,17 +551,39 @@ pub(super) fn part_colour(card: &Card, part: Option<usize>, local: Seconds, temp
         .map_or(Rgb::WHITE, |said| said.colour.blended(Rgb::WHITE, white))
 }
 
+/// The box of a term that rises from `words` to `risen`, `amount` of the
+/// way, from 0 to 1: at first as large as fits in the words, on their
+/// middle, and in the end the box it rises to, its middle moving straight
+/// and its size growing by a constant ratio.
+fn rising_box(words: PictureBox, risen: PictureBox, amount: f64) -> PictureBox {
+    let size = ((risen.right - risen.left).max(1e-6), (risen.bottom - risen.top).max(1e-6));
+    let fits = ((words.right - words.left) / size.0).min((words.bottom - words.top) / size.1);
+    let factor = scaled(fits.max(1e-6), 1.0, amount);
+    let middle = |near: f64, far: f64| (near + far) / 2.0;
+    let centre = (
+        mix(middle(words.left, words.right), middle(risen.left, risen.right), amount),
+        mix(middle(words.top, words.bottom), middle(risen.top, risen.bottom), amount),
+    );
+    let (across, down) = (size.0 * factor / 2.0, size.1 * factor / 2.0);
+    PictureBox {
+        left: centre.0 - across,
+        top: centre.1 - down,
+        right: centre.0 + across,
+        bottom: centre.1 + down,
+    }
+}
+
 /// Draws the first state's lines, `inks`, one for each position, part by
 /// part as the example's beats place them at `local`: the term of each
-/// part, once it rises, in its box over its words, `risen`, fading in as
-/// it rises; and as the words gather, moving and growing or shrinking to
-/// its place in the term that `mapping` draws, the lines that the
-/// applications around it lengthen growing down to it. What no words stand
-/// for fades in as they gather.
+/// part, as it rises, from its words, `words`, to its box over them,
+/// `risen`, growing and fading in; and as the words gather, moving and
+/// growing or shrinking to its place in the term that `mapping` draws, the
+/// lines that the applications around it lengthen growing down to it.
+/// What no words stand for fades in as they gather.
 pub(super) fn draw_parts(
     (beats, tempo): (Beats, Tempo),
     (inks, parts, own): (&[Ink], &[Option<usize>], &[Option<PictureBox>]),
-    (mapping, risen): (Mapping, &[Option<PictureBox>]),
+    (mapping, risen, words): (Mapping, &[Option<PictureBox>], &[PictureBox]),
     local: Seconds,
     accumulator: &mut Accumulator,
 ) {
@@ -579,14 +595,15 @@ pub(super) fn draw_parts(
         .map(|(ink, _)| Ink { opacity: ink.opacity * gathered as f32, ..*ink })
         .collect();
     paint(&unsaid, mapping, accumulator);
+    let rising = progress(local, beats.rises, tempo.long, tempo.easing);
+    if rising <= 0.0 {
+        return;
+    }
     for (index, whole) in own.iter().enumerate() {
-        let (Some(whole), Some(Some(from))) = (*whole, risen.get(index).copied()) else {
+        let (Some(whole), Some(Some(to))) = (*whole, risen.get(index).copied()) else {
             continue;
         };
-        let rising = progress(local, rises(beats, index), tempo.long, tempo.easing);
-        if rising <= 0.0 {
-            continue;
-        }
+        let from = words.get(index).map_or(to, |&words| rising_box(words, to, rising));
         // The lines the applications around the part lengthen grow down
         // as it lands.
         let reach = |end: f64| whole.bottom + (end - whole.bottom).max(0.0) * gathered;
@@ -675,9 +692,8 @@ mod tests {
             appears: at(0.0),
             spreads: at(1.0),
             rises: at(2.5),
-            each: at(1.5),
-            gathers: at(7.0),
-            whitens: at(8.5),
+            gathers: at(4.0),
+            whitens: at(5.5),
         }
     }
 
@@ -760,5 +776,76 @@ mod tests {
         // The small one grows only as far as the largest pixel.
         let small = risen[0].unwrap();
         assert!((small.bottom - small.top) / 4.0 <= size.1 * LARGEST_PIXEL + 1e-9);
+    }
+
+    #[test]
+    fn a_term_rises_from_as_large_as_fits_in_its_words_to_its_place() {
+        let words = PictureBox { left: 100.0, top: 400.0, right: 160.0, bottom: 420.0 };
+        let risen = PictureBox { left: 300.0, top: 100.0, right: 700.0, bottom: 200.0 };
+        let middle =
+            |box_: PictureBox| ((box_.left + box_.right) / 2.0, (box_.top + box_.bottom) / 2.0);
+        let size = |box_: PictureBox| (box_.right - box_.left, box_.bottom - box_.top);
+        let start = rising_box(words, risen, 0.0);
+        // On the words, as large as fits in them, in the risen term's
+        // proportions.
+        assert_eq!(middle(start), middle(words));
+        assert!((size(start).0 - 60.0).abs() < 1e-9 && (size(start).1 - 15.0).abs() < 1e-9);
+        assert_eq!(rising_box(words, risen, 1.0), risen);
+        // Its middle moves straight, and it only grows.
+        let mut last = size(start).0;
+        for step in 1..=10 {
+            let amount = f64::from(step) / 10.0;
+            let between = rising_box(words, risen, amount);
+            let (from, to, at) = (middle(words), middle(risen), middle(between));
+            assert!(
+                ((at.0 - from.0) * (to.1 - from.1) - (at.1 - from.1) * (to.0 - from.0)).abs()
+                    < 1e-6
+            );
+            let (across, down) = size(between);
+            assert!((across / down - 4.0).abs() < 1e-9);
+            assert!(across >= last);
+            last = across;
+        }
+    }
+
+    #[test]
+    fn a_result_is_written_large_over_the_term_and_lands_at_the_end_of_the_caption() {
+        let card = Card {
+            title: Some(("binary addition".into(), Seconds::ZERO)),
+            example: Some(beats()),
+            said: vec![
+                said("2048", StandsFor::Argument(1)),
+                said("+", StandsFor::Rest),
+                said("2056", StandsFor::Argument(2)),
+            ],
+            result: Some(Outcome {
+                text: "4104".into(),
+                colour: Rgb::WHITE,
+                turns: Seconds::ZERO,
+                unfolds: None,
+                lands: Seconds::ZERO,
+            }),
+            note: None,
+        };
+        let size = (1824.0, 474.0);
+        let layout = Layout::new(&card, size, None);
+        let over = PictureBox { left: 600.0, top: 150.0, right: 1200.0, bottom: 300.0 };
+        let result = layout.lines.result.as_ref().unwrap();
+        let ((left, top), scale) = layout.result_at(over, size.1, 0.0).unwrap();
+        // Large, on the middle of the term, and no larger than the example.
+        assert!(scale > layout.caption && scale <= layout.example);
+        let middle =
+            (left + GLYPH * scale * result.width / 2.0, top + GLYPH * scale * result.height / 2.0);
+        assert!((middle.0 - 900.0).abs() < 1e-9 && (middle.1 - 225.0).abs() < 1e-9);
+        // In the end, at the caption's scale, after the example and an `=`.
+        let (place, scale) = layout.result_at(over, size.1, 1.0).unwrap();
+        assert!((scale - layout.caption).abs() < 1e-9);
+        let end = layout.in_caption(layout.lines.example.width + 3.0, result.height, size.1);
+        assert!((place.0 - end.0).abs() < 1e-9 && (place.1 - end.1).abs() < 1e-9);
+        // It shrinks all the way.
+        let scales: Vec<f64> = (0..=10)
+            .map(|step| layout.result_at(over, size.1, f64::from(step) / 10.0).unwrap().1)
+            .collect();
+        assert!(scales.windows(2).all(|pair| pair[1] <= pair[0]));
     }
 }

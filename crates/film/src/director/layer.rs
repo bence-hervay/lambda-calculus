@@ -7,7 +7,8 @@ use lambda_library::components::display::pixel::Binary;
 use lambda_term::{TermId, TermStore};
 
 use super::card::{
-    Layout, Writing, draw_parts, part_colour, risen_boxes, said_boxes, said_parts, write_texts,
+    Layout, Writing, draw_parts, part_colour, risen_boxes, said_boxes, said_parts, word_boxes,
+    write_texts,
 };
 use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
@@ -812,9 +813,11 @@ impl LayerState {
         // fades in as they gather.
         let mut shown = 1.0;
         let size = (f64::from(width), f64::from(height));
-        let risen = match (&layer.card, &self.said) {
-            (Some(card), Some(_)) => risen_boxes(card, size, &self.said_boxes, mapping),
-            _ => Vec::new(),
+        let (risen, words) = match (&layer.card, &self.said) {
+            (Some(card), Some(_)) => {
+                (risen_boxes(card, size, &self.said_boxes, mapping), word_boxes(card, size))
+            }
+            _ => (Vec::new(), Vec::new()),
         };
         let drawing = match (&layer.card, &self.said) {
             (Some(card), said) if card.example.is_some() => {
@@ -825,7 +828,7 @@ impl LayerState {
                     Some(parts) if gathered < 1.0 => {
                         let said = (self.inks.as_slice(), parts.as_slice(), &*self.said_boxes);
                         let timing = (beats, film.tempo);
-                        draw_parts(timing, said, (mapping, &risen), local, accumulator);
+                        draw_parts(timing, said, (mapping, &risen, &words), local, accumulator);
                         None
                     }
                     Some(_) => Some(drawing),
@@ -1092,20 +1095,18 @@ impl LayerState {
                     (whole.left - mapping.left) * mapping.across,
                     (whole.top - mapping.top) * mapping.down,
                 );
-                let on_layer = PictureBox {
+                PictureBox {
                     left,
                     top,
                     right: left + (whole.right - whole.left) * mapping.across,
                     bottom: top + (whole.bottom - whole.top) * mapping.down,
-                };
-                (self.inks.as_slice(), mapping, on_layer)
+                }
             });
             let writing = Writing {
                 canvas,
                 scratch: accumulator,
                 text,
                 tempo: film.tempo,
-                risen: &risen,
                 finished,
                 rectangle: ScreenRect {
                     width: f64::from(width),

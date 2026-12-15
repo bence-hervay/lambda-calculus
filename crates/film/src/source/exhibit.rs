@@ -180,6 +180,16 @@ pub const EXHIBITS: &[Exhibit] = &[
         },
     },
     Exhibit {
+        name: "church-add",
+        description: "3 + 5 in Church numerals",
+        arguments: 2,
+        screen: None,
+        build: |components, store| {
+            let add = components.natural.church.add().apply_to(3, store);
+            add.apply_to(5, store).term().term()
+        },
+    },
+    Exhibit {
         name: "church-multiply",
         description: "2 × 3 in Church numerals",
         arguments: 2,
@@ -201,12 +211,12 @@ pub const EXHIBITS: &[Exhibit] = &[
     },
     Exhibit {
         name: "binary-add-large",
-        description: "2048 + 2050 in binary",
+        description: "2048 + 2056 in binary",
         arguments: 2,
         screen: None,
         build: |components, store| {
             let add = components.natural.binary.add().apply_to(2048u64, store);
-            add.apply_to(2050u64, store).term().term()
+            add.apply_to(2056u64, store).term().term()
         },
     },
     Exhibit {

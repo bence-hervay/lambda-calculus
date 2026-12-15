@@ -701,18 +701,14 @@ fn read_layer(
                     return Err(error(StoryboardErrorKind::Repeated("example"), directive.span));
                 }
                 // Each beat at its keyword, none before the one before it.
-                let mut times = [Seconds::ZERO; 6];
-                let keywords = ["at", "spread", "rise", "each", "gather", "white"];
+                let mut times = [Seconds::ZERO; 5];
+                let keywords = ["at", "spread", "rise", "gather", "white"];
                 let mut latest = Seconds::ZERO;
                 for (index, keyword) in keywords.into_iter().enumerate() {
                     if !arguments.keyword(keyword) {
                         return Err(error(StoryboardErrorKind::Missing(keyword), end));
                     }
                     let word = arguments.word("a time")?;
-                    if keyword == "each" {
-                        times[index] = positive(word)?;
-                        continue;
-                    }
                     let time = within(word, seconds(word)?)?;
                     if time < latest {
                         return Err(error(
@@ -727,9 +723,8 @@ fn read_layer(
                     latest = time;
                     times[index] = time;
                 }
-                let [appears, spreads, rises, each, gathers, whitens] = times;
-                parts.card.example =
-                    Some(Beats { appears, spreads, rises, each, gathers, whitens });
+                let [appears, spreads, rises, gathers, whitens] = times;
+                parts.card.example = Some(Beats { appears, spreads, rises, gathers, whitens });
             }
             "say" => {
                 let text = quoted(arguments.word("the words")?, "the words, quoted")?;

@@ -773,7 +773,7 @@ fn a_layer_flies_onto_a_region_an_earlier_layer_of_its_shot_colours() {
 fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     let card = "shot a 12s\nlayer a/card\n    source term \"(λx. x) (λy. y)\"\n";
     let lines = "    title   \"identity\" at 0s
-    example at 0.5s spread 1s rise 2s each 1.5s gather 5s white 6s
+    example at 0.5s spread 1s rise 2s gather 5s white 6s
     say     \"id\" rest hue 330
     say     \"y\" argument 1 #ff8800
     result  \"y\" hue 120 at 8s land 9.5s
@@ -787,9 +787,8 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     assert_eq!(card.title, Some(("identity".into(), Seconds::ZERO)));
     let beats = card.example.expect("an example");
     assert_eq!(
-        [beats.appears, beats.spreads, beats.rises, beats.each, beats.gathers, beats.whitens]
-            .map(Seconds::get),
-        [0.5, 1.0, 2.0, 1.5, 5.0, 6.0]
+        [beats.appears, beats.spreads, beats.rises, beats.gathers, beats.whitens].map(Seconds::get),
+        [0.5, 1.0, 2.0, 5.0, 6.0]
     );
     assert_eq!(
         card.said.iter().map(|said| (said.text.as_str(), said.stands_for)).collect::<Vec<_>>(),
@@ -826,31 +825,29 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     };
     assert!(matches!(with("    say \"x\" rest hue 3\n"), StoryboardErrorKind::Unexpected(_)));
     assert!(matches!(
-        with("    example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s\n"),
+        with("    example at 0s spread 1s rise 2s gather 6s white 7.5s\n"),
         StoryboardErrorKind::Unexpected(_)
     ));
     assert!(matches!(
         with(
-            "    example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s\n    say \"a\" rest hue 3\n    say \"b\" rest hue 4\n"
+            "    example at 0s spread 1s rise 2s gather 6s white 7.5s\n    say \"a\" rest hue 3\n    say \"b\" rest hue 4\n"
         ),
         StoryboardErrorKind::Repeated("rest")
     ));
     assert!(matches!(
         with(
-            "    example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s\n    say \"a\" argument 1 hue 3\n    say \"b\" argument 1 hue 4\n"
+            "    example at 0s spread 1s rise 2s gather 6s white 7.5s\n    say \"a\" argument 1 hue 3\n    say \"b\" argument 1 hue 4\n"
         ),
         StoryboardErrorKind::Repeated("argument")
     ));
     assert!(matches!(
         with(
-            "    example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s\n    say \"a\" argument 0 hue 3\n"
+            "    example at 0s spread 1s rise 2s gather 6s white 7.5s\n    say \"a\" argument 0 hue 3\n"
         ),
         StoryboardErrorKind::OutOfRange { .. }
     ));
     assert!(matches!(
-        with(
-            "    example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s\n    say \"a\" rest red\n"
-        ),
+        with("    example at 0s spread 1s rise 2s gather 6s white 7.5s\n    say \"a\" rest red\n"),
         StoryboardErrorKind::Expected { .. }
     ));
     assert!(matches!(
@@ -858,16 +855,12 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
         StoryboardErrorKind::OutOfRange { .. }
     ));
     assert!(matches!(
-        with("    example at 2s spread 1s rise 3s each 1s gather 6s white 7s\n"),
+        with("    example at 2s spread 1s rise 3s gather 6s white 7s\n"),
         StoryboardErrorKind::OutOfRange { .. }
     ));
     assert!(matches!(
-        with("    example at 0s spread 1s rise 2s each 0s gather 6s white 7s\n"),
-        StoryboardErrorKind::OutOfRange { .. }
-    ));
-    assert!(matches!(
-        with("    example at 0s spread 1s rise 2s gather 6s white 7s\n"),
-        StoryboardErrorKind::Missing("each")
+        with("    example at 0s spread 1s rise 2s white 7s\n"),
+        StoryboardErrorKind::Missing("gather")
     ));
     assert!(matches!(
         with("    example at 0s become 1s\n"),
@@ -876,14 +869,14 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     assert!(matches!(
         with(&format!(
             "    {}\n    say \"a\" rest hue 3\n    result \"b\" hue 3 at 9s land 8s\n",
-            "example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s"
+            "example at 0s spread 1s rise 2s gather 6s white 7.5s"
         )),
         StoryboardErrorKind::OutOfRange { .. }
     ));
     assert!(matches!(
         with(&format!(
             "    {}\n    say \"a\" rest hue 3\n    result \"b\" hue 3 at 9s\n",
-            "example at 0s spread 1s rise 2s each 1.5s gather 6s white 7.5s"
+            "example at 0s spread 1s rise 2s gather 6s white 7.5s"
         )),
         StoryboardErrorKind::Missing("land")
     ));
@@ -973,7 +966,7 @@ fn the_result_of_an_exhibit_that_draws_a_display_unfolds_into_its_screen() {
     let layer = |source: &str, result: &str| {
         format!(
             "{FILM}shot a 20s\nlayer a/card\n    source {source}\n    {}\n    {}\n    {result}\n",
-            "example at 0s spread 1s rise 2s each 1s gather 6s white 7s", "say \"draw\" rest hue 3"
+            "example at 0s spread 1s rise 2s gather 6s white 7s", "say \"draw\" rest hue 3"
         )
     };
     let ring = "exhibit display-ring-deep";
