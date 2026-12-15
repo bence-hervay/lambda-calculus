@@ -11,11 +11,15 @@ pub enum Engine {
     /// The stepper, [`lambda_reduce::stepper`], contracting the leftmost
     /// outermost redex until none is left.
     NormalOrder,
+    /// The machine paused at the frames of a run, each frame's shared form
+    /// read back and drawn by [`lambda_diagram`]'s layouter, as a film
+    /// draws them.
+    Frames,
 }
 
 impl Engine {
     /// Every engine.
-    pub const ALL: [Self; 2] = [Self::Machine, Self::NormalOrder];
+    pub const ALL: [Self; 3] = [Self::Machine, Self::NormalOrder, Self::Frames];
 
     /// A stable, machine-readable name: lower-case words joined by hyphens.
     #[must_use]
@@ -23,6 +27,7 @@ impl Engine {
         match self {
             Self::Machine => "machine",
             Self::NormalOrder => "normal-order",
+            Self::Frames => "frames",
         }
     }
 }
@@ -42,7 +47,7 @@ mod tests {
         for (position, engine) in Engine::ALL.iter().enumerate() {
             match engine {
                 // A new variant that is missing from `ALL` breaks this match.
-                Engine::Machine | Engine::NormalOrder => {}
+                Engine::Machine | Engine::NormalOrder | Engine::Frames => {}
             }
             assert_eq!(engine.to_string(), engine.name());
             for other in &Engine::ALL[position + 1..] {

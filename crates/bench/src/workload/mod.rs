@@ -18,14 +18,14 @@
 //! | `program`      | [`program`]      | a small reduction inside a large program      |
 //! | `model`        | [`model`]        | transformers from the component library       |
 //! | `side-by-side` | [`side_by_side`] | one term on the machine and on the stepper    |
-//!
-//! [`Family`] says where the families that are still to come belong.
+//! | `diagram`      | [`diagram`]      | frames of a run drawn as a film draws them    |
 
 use std::fmt;
 
 pub mod binary;
 pub mod church;
 pub mod corpus;
+pub mod diagram;
 mod engine;
 mod error;
 pub mod expectation;

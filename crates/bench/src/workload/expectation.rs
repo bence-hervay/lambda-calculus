@@ -13,11 +13,13 @@
 
 use std::cmp::Ordering;
 use std::fmt;
+use std::rc::Rc;
 
 use lambda_library::Encoding;
 use lambda_library::typed::{Binary, Boolean, Church, Comparison, List};
 use lambda_term::{Index, Node, TermId, TermStore};
 
+use super::diagram::run_frames::RunFrames;
 use super::terms::transplant;
 
 /// The result a workload must arrive at.
@@ -42,6 +44,10 @@ pub enum Expectation {
     BinaryNumerals(Vec<u64>),
     /// This term, kept in a store of its own.
     NormalForm(Reference),
+    /// The frames of a run, which the [frames](super::Engine::Frames)
+    /// engine draws and checks itself: every pass must draw what the first
+    /// drew. No term is one.
+    Frames(Rc<RunFrames>),
 }
 
 /// A term in a store of its own, to compare a result in another store with.
@@ -93,6 +99,7 @@ impl Expectation {
             Self::NormalForm(reference) => {
                 transplant(&reference.store, reference.term, store) == result
             }
+            Self::Frames(_) => false,
         };
         if matches {
             Ok(())
@@ -118,6 +125,7 @@ impl fmt::Display for Expectation {
             Self::NormalForm(reference) => {
                 write!(formatter, "the reference normal form ({} nodes)", reference.store.len())
             }
+            Self::Frames(frames) => write!(formatter, "the frames of {frames:?}"),
         }
     }
 }
@@ -154,7 +162,7 @@ impl Expectation {
             Self::BinaryNumeral(_) => binary(),
             Self::Comparison(_) => comparison(),
             Self::BinaryNumerals(_) => binary_numerals(),
-            Self::NormalForm(_) => None,
+            Self::NormalForm(_) | Self::Frames(_) => None,
         };
         let reading = of_the_expected_kind
             .or_else(church)

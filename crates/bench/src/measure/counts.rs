@@ -30,6 +30,15 @@ pub enum Counter {
     PeakSurvivors,
     /// The most heap objects the machine held at any one time.
     PeakHeapObjects,
+    /// Frames drawn.
+    Frames,
+    /// Pixels of the frames drawn.
+    Pixels,
+    /// Segments of the diagrams the frames show, as their extents count
+    /// them. Saturating.
+    Segments,
+    /// Nodes the shared forms of the frames took to build.
+    FormNodes,
 }
 
 /// How the counts of several terms make up the count of a workload, and
@@ -47,7 +56,7 @@ pub enum CounterKind {
 
 impl Counter {
     /// Every counter, in the order reports list them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 14] = [
         Self::BetaSteps,
         Self::Instructions,
         Self::ReadBackSteps,
@@ -58,6 +67,10 @@ impl Counter {
         Self::Collections,
         Self::PeakSurvivors,
         Self::PeakHeapObjects,
+        Self::Frames,
+        Self::Pixels,
+        Self::Segments,
+        Self::FormNodes,
     ];
 
     /// A stable, machine-readable name: lower-case words joined by hyphens.
@@ -74,6 +87,10 @@ impl Counter {
             Self::Collections => "collections",
             Self::PeakSurvivors => "peak-survivors",
             Self::PeakHeapObjects => "peak-heap-objects",
+            Self::Frames => "frames",
+            Self::Pixels => "pixels",
+            Self::Segments => "segments",
+            Self::FormNodes => "form-nodes",
         }
     }
 
@@ -85,7 +102,11 @@ impl Counter {
             | Self::Instructions
             | Self::ReadBackSteps
             | Self::Substitutions
-            | Self::NodesCreated => CounterKind::Work,
+            | Self::NodesCreated
+            | Self::Frames
+            | Self::Pixels
+            | Self::Segments
+            | Self::FormNodes => CounterKind::Work,
             Self::ThunksCreated | Self::ThunksForced | Self::Collections => CounterKind::Event,
             Self::PeakSurvivors | Self::PeakHeapObjects => CounterKind::Peak,
         }
@@ -203,15 +224,45 @@ mod tests {
         });
         let values: Vec<Option<u64>> =
             Counter::ALL.iter().map(|&counter| machine.get(counter)).collect();
-        let expected =
-            [Some(1), Some(2), Some(8), None, None, Some(3), Some(4), Some(5), Some(6), Some(7)];
+        let expected = [
+            Some(1),
+            Some(2),
+            Some(8),
+            None,
+            None,
+            Some(3),
+            Some(4),
+            Some(5),
+            Some(6),
+            Some(7),
+            None,
+            None,
+            None,
+            None,
+        ];
         assert_eq!(values, expected);
 
         let stepper =
             Counts::from(StepperMetrics { beta_steps: 1, substitutions: 2, nodes_created: 3 });
         let values: Vec<Option<u64>> =
             Counter::ALL.iter().map(|&counter| stepper.get(counter)).collect();
-        assert_eq!(values, [Some(1), None, None, Some(2), Some(3), None, None, None, None, None]);
+        let expected = [
+            Some(1),
+            None,
+            None,
+            Some(2),
+            Some(3),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ];
+        assert_eq!(values, expected);
     }
 
     #[test]

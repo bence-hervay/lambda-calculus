@@ -39,9 +39,25 @@ fn fast() -> MeasureOptions {
     }
 }
 
+/// The engines that reduce a term; the frames engine draws the frames of
+/// a run instead.
+const REDUCING: [Engine; 2] = [Engine::Machine, Engine::NormalOrder];
+
+#[test]
+fn the_frames_engine_given_a_term_to_reduce_fails_and_says_so() {
+    let entry = measure_with(&addition(Engine::Frames, 7, Fuel::UNLIMITED), fast());
+    let failure = entry.outcome.unwrap_err();
+    let message = "the problem has no frames to draw".to_owned();
+    assert_eq!(failure, Failure::Frames { problem: "add three (four)".to_owned(), message });
+    assert_eq!(
+        failure.to_string(),
+        "the frames of `add three (four)` are wrong: the problem has no frames to draw"
+    );
+}
+
 #[test]
 fn a_measurement_has_one_time_per_repetition_and_the_counts_of_one_pass() {
-    for engine in Engine::ALL {
+    for engine in REDUCING {
         let entry = measure_with(&addition(engine, 7, Fuel::UNLIMITED), fast());
         assert_eq!(entry.name, "test/addition");
         assert_eq!((entry.family, entry.engine), (Family::Church, engine));
@@ -62,6 +78,7 @@ fn a_measurement_has_one_time_per_repetition_and_the_counts_of_one_pass() {
                 assert!(measurement.counts.get(Counter::Substitutions).is_some());
                 assert_eq!(measurement.counts.get(Counter::Instructions), None);
             }
+            Engine::Frames => unreachable!("not among the engines measured"),
         }
     }
 }
@@ -83,7 +100,7 @@ fn the_size_is_the_workloads_own_its_quick_one_or_a_chosen_one() {
 
 #[test]
 fn a_wrong_result_is_a_failure_and_not_a_time() {
-    for engine in Engine::ALL {
+    for engine in REDUCING {
         let entry = measure_with(&addition(engine, 8, Fuel::UNLIMITED), fast());
         let failure = entry.outcome.unwrap_err();
         let Failure::WrongResult { problem, mismatch } = &failure else {
@@ -102,7 +119,7 @@ fn a_wrong_result_is_a_failure_and_not_a_time() {
 
 #[test]
 fn a_term_that_does_not_finish_within_its_fuel_is_a_failure() {
-    for engine in Engine::ALL {
+    for engine in REDUCING {
         let entry = measure_with(&addition(engine, 7, Fuel::steps(2)), fast());
         let failure = entry.outcome.unwrap_err();
         assert_eq!(

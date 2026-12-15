@@ -1,9 +1,12 @@
 //! One term to reduce and the result it must give.
 
+use std::rc::Rc;
+
 use lambda_reduce::Fuel;
 use lambda_term::{TermId, TermStore};
 
 use super::Expectation;
+use super::diagram::run_frames::RunFrames;
 
 /// A term ready to be reduced.
 ///
@@ -22,4 +25,18 @@ pub struct Problem {
     pub fuel: Fuel,
     /// What the result must be.
     pub expectation: Expectation,
+}
+
+impl Problem {
+    /// The problem of the [frames](super::Engine::Frames) engine that
+    /// draws `frames`, which carry all it needs: its term is the identity,
+    /// which nothing reads.
+    #[must_use]
+    pub fn frames(name: String, frames: RunFrames) -> Self {
+        let mut store = TermStore::new();
+        let variable = store.var(lambda_term::Index::ZERO);
+        let term = store.abs(variable);
+        let expectation = Expectation::Frames(Rc::new(frames));
+        Self { name, store, term, fuel: Fuel::steps(0), expectation }
+    }
 }

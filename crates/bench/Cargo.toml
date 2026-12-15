@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 lambda-corpus.workspace = true
+lambda-diagram.workspace = true
+lambda-emulate.workspace = true
 lambda-library.workspace = true
 lambda-reduce.workspace = true
 lambda-syntax.workspace = true

@@ -10,7 +10,8 @@ use lambda_reduce::{
 use lambda_term::{TermId, TermStore};
 
 use super::{Counts, Failure, MachineMemory, memory};
-use crate::workload::{Engine, Problem};
+use crate::workload::diagram::run_frames::FramesDrawn;
+use crate::workload::{Engine, Expectation, Problem};
 
 /// What one pass over the terms of a workload took.
 pub(super) struct Pass {
@@ -95,6 +96,12 @@ pub(super) fn pass(
             Engine::NormalOrder => {
                 timed(&mut Stepper::new(Strategy::NormalOrder), &mut store, problem)
             }
+            Engine::Frames => {
+                let frames = drawn(problem)?;
+                total.time += frames.time;
+                total.counts.absorb(&frames.counts);
+                continue;
+            }
         }
         .map_err(|error| Failure::Refused { problem: problem.name.clone(), error })?;
         let faults = faults_before.zip(memory::page_faults());
@@ -111,6 +118,20 @@ pub(super) fn pass(
         total.counts.absorb(&counts);
     }
     Ok(total)
+}
+
+/// The frames of a problem of the frames engine, drawn once, or why they
+/// could not be.
+fn drawn(problem: &Problem) -> Result<FramesDrawn, Failure> {
+    let Expectation::Frames(frames) = &problem.expectation else {
+        return Err(Failure::Frames {
+            problem: problem.name.clone(),
+            message: "the problem has no frames to draw".to_owned(),
+        });
+    };
+    frames
+        .draw()
+        .map_err(|failed| Failure::Frames { problem: problem.name.clone(), message: failed.0 })
 }
 
 /// The result of a run of `problem` that ended so, or why there is none.

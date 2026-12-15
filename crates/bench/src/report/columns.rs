@@ -1,6 +1,6 @@
 //! The columns the formats for people share.
 
-use super::number::{grouped, millions, milliseconds, percent};
+use super::number::{grouped, millions, milliseconds, percent, units};
 use crate::measure::{Counter, Entry, Measurement};
 
 /// Above this spread the repetitions disagree too much for the rates of a
@@ -35,6 +35,10 @@ fn rate(measurement: &Measurement, counter: Counter) -> String {
     measurement.per_second(counter).map_or_else(|| NOTHING.to_owned(), millions)
 }
 
+fn rate_in_units(measurement: &Measurement, counter: Counter) -> String {
+    measurement.per_second(counter).map_or_else(|| NOTHING.to_owned(), units)
+}
+
 const WORKLOAD: Column =
     Column { heading: "workload", alignment: Alignment::Left, cell: |entry, _| entry.name.clone() };
 
@@ -45,7 +49,7 @@ const SIZE: Column = Column {
 };
 
 /// What the workloads took: times, their spread, and the rates.
-pub(super) const TIMES: [Column; 9] = [
+pub(super) const TIMES: [Column; 12] = [
     WORKLOAD,
     SIZE,
     Column {
@@ -91,6 +95,21 @@ pub(super) const TIMES: [Column; 9] = [
         heading: "M instr/s",
         alignment: Alignment::Right,
         cell: |_, measurement| rate(measurement, Counter::Instructions),
+    },
+    Column {
+        heading: "frames/s",
+        alignment: Alignment::Right,
+        cell: |_, measurement| rate_in_units(measurement, Counter::Frames),
+    },
+    Column {
+        heading: "M pixels/s",
+        alignment: Alignment::Right,
+        cell: |_, measurement| rate(measurement, Counter::Pixels),
+    },
+    Column {
+        heading: "M seg/s",
+        alignment: Alignment::Right,
+        cell: |_, measurement| rate(measurement, Counter::Segments),
     },
 ];
 
@@ -152,9 +171,13 @@ pub(super) const WORK: [Column; 12] = [
 ];
 
 /// The lines under the tables that say how to read them.
-pub(super) const LEGEND: [&str; 8] = [
+pub(super) const LEGEND: [&str; 9] = [
     "Every workload runs on the machine, except those named normal-order, which run on the \
-     stepper.",
+     stepper, and those of the diagram family, which draw frames.",
+    "A frame is timed from the machine's run to it to its coverage worked out: running the \
+     paused machine on, reading back its shared form, laying it out, locating its regions and \
+     covering 1920x1080 pixels with its arguments marked. `segments` are those of the diagrams \
+     drawn; the beta-steps are those between the first frame and the last.",
     "Timed: the engine's run on a term that is already in a store. For the machine that is \
      compiling the term, evaluating it, reading the normal form back and, if its memory is \
      fresh, freeing the heap. Building the term, copying the store and checking the result \

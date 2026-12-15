@@ -27,6 +27,11 @@ fn every_workload_runs_and_gives_the_right_result_at_its_quick_size() {
         match entry.engine {
             Engine::Machine => assert!(instructions.is_some(), "{}", entry.name),
             Engine::NormalOrder => assert!(instructions.is_none(), "{}", entry.name),
+            Engine::Frames => {
+                assert!(instructions.is_none(), "{}", entry.name);
+                assert!(measurement.counts.get(Counter::Frames) > Some(0), "{}", entry.name);
+                assert!(measurement.counts.get(Counter::Pixels) > Some(0), "{}", entry.name);
+            }
         }
     }
 }

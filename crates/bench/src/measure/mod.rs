@@ -89,6 +89,14 @@ pub enum Failure {
         /// The counters that differ; at least one.
         differences: Vec<Difference>,
     },
+    /// The frames of a run could not be drawn, or a pass drew other frames
+    /// than the first.
+    Frames {
+        /// The problem whose frames they are.
+        problem: String,
+        /// What went wrong.
+        message: String,
+    },
 }
 
 /// A counter that two runs of the same terms disagree on.
@@ -134,6 +142,9 @@ impl fmt::Display for Failure {
             }
             Self::WrongResult { problem, mismatch } => {
                 write!(formatter, "`{problem}` has the wrong result: {mismatch}")
+            }
+            Self::Frames { problem, message } => {
+                write!(formatter, "the frames of `{problem}` are wrong: {message}")
             }
             Self::Unsteady { differences } => {
                 let show = |count: Option<u64>| {

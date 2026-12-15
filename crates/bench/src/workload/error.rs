@@ -40,6 +40,9 @@ pub enum WorkloadError {
     Suite(PairsError),
     /// A case of a vendored suite is not a pair of terms.
     Case(CaseError),
+    /// The run a workload draws the frames of could not be made: what
+    /// went wrong.
+    Run(String),
 }
 
 impl fmt::Display for WorkloadError {
@@ -66,6 +69,7 @@ impl fmt::Display for WorkloadError {
             }
             Self::Suite(error) => write!(formatter, "the suite cannot be read: {error}"),
             Self::Case(error) => error.fmt(formatter),
+            Self::Run(message) => write!(formatter, "the run cannot be made: {message}"),
         }
     }
 }

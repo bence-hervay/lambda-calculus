@@ -3,7 +3,7 @@
 use std::fmt;
 
 use super::{
-    Workload, binary, church, corpus, library, loops, model, program, read_back, scott,
+    Workload, binary, church, corpus, diagram, library, loops, model, program, read_back, scott,
     side_by_side,
 };
 
@@ -11,13 +11,6 @@ use super::{
 /// directory of [`workload`](super), and the first part of the name of each
 /// of its workloads.
 ///
-/// One more family is expected, from a crate that is still being reworked:
-/// `diagram`, laying out and rasterising diagrams. It will be a directory,
-/// a variant here and an arm in [`workloads`](Self::workloads) like the
-/// others, and because it is not a reduction it also needs an
-/// [`Engine`](super::Engine) of its own and two more
-/// [`Counter`](crate::measure::Counter)s, segments and pixels, whose rates
-/// the reports then show as they show beta-steps per second.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Family {
     /// Loops that do nothing but beta-steps and keep almost nothing alive.
@@ -41,11 +34,15 @@ pub enum Family {
     Model,
     /// The same term on the machine and on the stepper.
     SideBySide,
+    /// Frames of a run drawn as a film draws them, on an
+    /// [`Engine`](super::Engine) of their own, whose rates are frames,
+    /// pixels and segments a second.
+    Diagram,
 }
 
 impl Family {
     /// Every family, in the order reports list them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Loop,
         Self::Church,
         Self::Scott,
@@ -56,6 +53,7 @@ impl Family {
         Self::Program,
         Self::Model,
         Self::SideBySide,
+        Self::Diagram,
     ];
 
     /// A stable, machine-readable name: lower-case words joined by hyphens.
@@ -73,6 +71,7 @@ impl Family {
             Self::Program => "program",
             Self::Model => "model",
             Self::SideBySide => "side-by-side",
+            Self::Diagram => "diagram",
         }
     }
 
@@ -90,6 +89,7 @@ impl Family {
             Self::Program => program::workloads(),
             Self::Model => model::workloads(),
             Self::SideBySide => side_by_side::workloads(),
+            Self::Diagram => diagram::workloads(),
         }
     }
 }

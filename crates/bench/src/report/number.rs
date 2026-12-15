@@ -30,6 +30,12 @@ pub(super) fn millions(rate: f64) -> String {
     format!("{:.2}", rate / 1e6)
 }
 
+/// A rate per second of things that take a while each, with three
+/// decimals: `0.238`.
+pub(super) fn units(rate: f64) -> String {
+    format!("{rate:.3}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,5 +57,6 @@ mod tests {
         assert_eq!(percent(0.1234), "12.3%");
         assert_eq!(percent(0.0), "0.0%");
         assert_eq!(millions(104_690_000.0), "104.69");
+        assert_eq!(units(0.2384), "0.238");
     }
 }
