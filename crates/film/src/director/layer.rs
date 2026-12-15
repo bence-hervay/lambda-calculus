@@ -7,7 +7,9 @@ use super::card::{Layout, Writing, draw_said, said_boxes, said_colours, said_par
 use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
 use super::{FilmError, PICTURE_LIMIT, presence};
-use crate::camera::{View, between, fit, follow, held_in};
+use crate::camera::{
+    FitOptions, LARGEST_PIXEL, View, between, fit_with, follow, held_in, kept_large,
+};
 use crate::colour::Rgb;
 use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, outline, paint};
 use crate::picture::{Label, Picture, PictureBox};
@@ -22,6 +24,17 @@ use crate::time::{Seconds, progress};
 
 /// The places at most at which a region of a run's term is found.
 const REGION_OCCURRENCES: u32 = 4;
+
+/// The least part of a card's room its term fills, on the axis it fills
+/// most of.
+const CARD_FILLED: f64 = 0.5;
+
+/// How many times wider or higher than where it is going a card's camera
+/// may be before it cuts there.
+const CUT_FACTOR: f64 = 8.0;
+
+/// Every how many frames a card's camera looks ahead at its term.
+const LOOK_STRIDE: u32 = 4;
 
 /// A reduction, shared by the layers that show it.
 pub(super) struct Slot {
@@ -638,9 +651,46 @@ impl LayerState {
                 }
             }
         };
-        // The picture keeps clear of the captions.
+        // A card's camera looks ahead as far as it takes to follow, at the
+        // term as large as it is anywhere in that time, so that it widens
+        // before the term grows.
+        let mut ahead = wanted;
+        if layer.card.is_some()
+            && matches!(key.target, CameraTarget::Whole)
+            && matches!(slot.reduction, Reduction::Stepped(_))
+        {
+            let frames = film.rate.frames_in(layer.follow);
+            let schedule = self.schedule.as_ref().expect("made above");
+            let mut offset = LOOK_STRIDE.min(frames);
+            while offset > 0 {
+                let future = schedule.at(frame + offset);
+                let state = slot.base + future.state + u64::from(future.towards_next > 0.0);
+                slot.reduction.reach(state).map_err(failed)?;
+                let term = slot.reduction.state(state);
+                let extent = layouter.extent(slot.reduction.store(), term);
+                ahead = ahead.union(PictureBox {
+                    left: 0.0,
+                    top: 0.0,
+                    right: extent.width as f64,
+                    bottom: extent.height as f64,
+                });
+                offset = if offset == frames { 0 } else { (offset + LOOK_STRIDE).min(frames) };
+            }
+        }
+        // The picture keeps clear of the captions. A card's term fills at
+        // least part of its room, squeezed as far as that takes; a display
+        // fills the view, however large its pixels.
         let free = self.free_of_captions(layer, rectangle, text.height(film.text_scale));
-        let target = fit(wanted, free, key.fit, key.margin).extended(free, rectangle);
+        let options = FitOptions {
+            margin: key.margin,
+            largest_pixel: if matches!(key.target, CameraTarget::Display) {
+                f64::INFINITY
+            } else {
+                LARGEST_PIXEL
+            },
+            filled: if layer.card.is_some() { CARD_FILLED } else { 0.0 },
+        };
+        let target = fit_with(ahead, free, key.fit, options).extended(free, rectangle);
         let view = match self.view {
             None => {
                 self.key = Some((key_index, target));
@@ -662,9 +712,11 @@ impl LayerState {
                 }
             }
         };
-        // A card's camera eases after its term, but never cuts it: the term
-        // stays within the card's room, less half the margin the camera
-        // keeps.
+        // A card's camera eases after its term, but cuts to where it is
+        // going once it is far wider or higher than that, and never cuts
+        // the term or lets it shrink: the term stays within the card's
+        // room, less half the margin the camera keeps, and fills at least
+        // part of it.
         let view = if layer.card.is_some() {
             let margin = key.margin / 2.0;
             let room = ScreenRect {
@@ -673,6 +725,9 @@ impl LayerState {
                 width: free.width * (1.0 - 2.0 * margin),
                 height: free.height * (1.0 - 2.0 * margin),
             };
+            let far = (view.width / target.width).max(view.height / target.height) > CUT_FACTOR;
+            let view = if far { target } else { view };
+            let view = kept_large(view, wanted, rectangle, room, (CARD_FILLED, LARGEST_PIXEL));
             held_in(view, wanted, rectangle, room)
         } else {
             view

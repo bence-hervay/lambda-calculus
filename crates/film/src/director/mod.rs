@@ -473,6 +473,54 @@ mod tests {
     }
 
     #[test]
+    fn on_every_frame_a_card_s_term_fills_half_its_room_or_more() {
+        // 12 + 8 in binary grows a hundredfold and shrinks back in a
+        // second, far wider than high: the camera looks ahead as it grows,
+        // cuts in as it shrinks, and squeezes it to fill half the room's
+        // height at least. Its lines are green, which no text on the card
+        // is.
+        let storyboard = crate::storyboard::read(
+            "film 384x216 30fps\n    background #000000\n    plain #00ff00\n\
+             shot a 2.5s\nlayer a/card\n    source exhibit binary-add\n    engine stepper\n    \
+             beat 0.2s at 0\n    beat 1.2s at all ease-in-out\n    \
+             style move hold 0.1s tint keep smooth\n    \
+             camera at 0s fit whole squeeze 40x margin 6%\n    follow 0.25s\n    \
+             title \"binary addition\" at 0s\n",
+        )
+        .unwrap();
+        let layer = &storyboard.layers[0];
+        let card = layer.card.as_ref().unwrap();
+        let size = storyboard.film.size;
+        let (width, height) = (size.width as usize, size.height as usize);
+        let layout = card::Layout::new(card, (width as f64, height as f64), None);
+        // The room: the free part of the card less half the camera's margin.
+        let free = (height as f64 - layout.top - layout.bottom, width as f64);
+        let room = (0.94 * free.0, 0.94 * free.1);
+        let mut director = Director::new(storyboard.clone()).unwrap();
+        let mut least = f64::INFINITY;
+        for frame in 0..director.frames() {
+            let bytes = director.draw(FrameIndex::new(frame)).unwrap();
+            let (mut rows, mut columns) = ((usize::MAX, 0), (usize::MAX, 0));
+            for row in 0..height {
+                for column in 0..width {
+                    let pixel = &bytes[(row * width + column) * 3..][..3];
+                    if pixel[1] > 40 && pixel[1] > pixel[0].saturating_add(30) {
+                        rows = (rows.0.min(row), rows.1.max(row));
+                        columns = (columns.0.min(column), columns.1.max(column));
+                    }
+                }
+            }
+            assert!(rows.0 <= rows.1, "frame {frame}: no term");
+            // A pixel for the edges of lines.
+            let filled = ((rows.1 - rows.0 + 2) as f64 / room.0)
+                .max((columns.1 - columns.0 + 2) as f64 / room.1);
+            assert!(filled >= 0.5, "frame {frame}: the term fills {filled} of the room");
+            least = least.min(filled);
+        }
+        assert!(least < 0.9, "{least}");
+    }
+
+    #[test]
     fn presence_fades_in_and_out() {
         let second = |value| Seconds::new(value).unwrap();
         assert_eq!(presence(second(0.5), second(1.0), None, second(1.0)), 0.0);
