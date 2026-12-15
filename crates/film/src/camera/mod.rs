@@ -177,82 +177,52 @@ pub fn follow(current: View, target: View, elapsed: f64, constant: f64) -> View 
     View::centred(centre, width, height)
 }
 
-/// `view`, which `screen` shows, changed as little as it must be for the
-/// part of it that `room`, a part of `screen`, shows to hold `wanted`:
-/// moved, if `wanted` fits in it, by no more than it sticks out; and if
-/// it does not fit, widened about the middle of `wanted` by one factor on
-/// both axes, the least that holds it. A camera that eases after a
-/// picture that grows or moves faster than it does keeps the whole of it
-/// in sight this way.
+/// `current` scale `elapsed` seconds on its way to `target`, by a constant
+/// ratio, closing the gap by a factor of e every `constant` seconds: what
+/// a camera follows its target's scale by, so that it grows and shrinks
+/// alike. With no time constant it is at the target.
 #[must_use]
-pub fn held_in(view: View, wanted: PictureBox, screen: ScreenRect, room: ScreenRect) -> View {
-    let (across, down) = view.scales(screen);
-    let mut inner = View {
-        left: view.left + (room.left - screen.left) / across,
-        top: view.top + (room.top - screen.top) / down,
-        width: room.width / across,
-        height: room.height / down,
-    };
-    let (width, height) = (wanted.right - wanted.left, wanted.bottom - wanted.top);
-    let factor = (width / inner.width).max(height / inner.height);
-    if factor > 1.0 {
-        let middle = ((wanted.left + wanted.right) / 2.0, (wanted.top + wanted.bottom) / 2.0);
-        inner = View::centred(middle, inner.width * factor, inner.height * factor);
-    } else {
-        // Moved by what sticks out, on each axis.
-        let moved = |start: f64, length: f64, low: f64, high: f64| {
-            if low < start {
-                low - start
-            } else if high > start + length {
-                high - (start + length)
-            } else {
-                0.0
-            }
-        };
-        let (right, down) = (
-            moved(inner.left, inner.width, wanted.left, wanted.right),
-            moved(inner.top, inner.height, wanted.top, wanted.bottom),
-        );
-        if right == 0.0 && down == 0.0 {
-            return view;
-        }
-        inner.left += right;
-        inner.top += down;
+pub fn followed(current: f64, target: f64, elapsed: f64, constant: f64) -> f64 {
+    if constant <= 0.0 || current <= 0.0 || target <= 0.0 {
+        return target;
     }
-    inner.extended(room, screen)
+    current * (target / current).powf(1.0 - (-elapsed / constant).exp())
 }
 
-/// `view`, which `screen` shows, zoomed in about the middle of `wanted`,
-/// which stays where it is on the screen, as far as it must be for
-/// `wanted` to fill at least `share` of `room`, a part of `screen`, on the
-/// axis it fills most of; but no further than a pixel of the picture
-/// drawn `largest` of the height of `screen` on either axis.
+/// The view of `wanted` drawn at `scales`, screen pixels to a pixel of the
+/// picture across and down, but for what they must give way to: the middle
+/// of `wanted` on the middle of `room`, a part of `screen`; never so large
+/// that `wanted` does not fit in `room`, and never so small that it fills
+/// less than `floor` of `room` on the axis it fills most, unless a pixel of
+/// the picture would then be drawn larger than `largest` of the height of
+/// `screen`. The view, and the scales it draws at.
 #[must_use]
-pub fn kept_large(
-    view: View,
+pub fn centred(
     wanted: PictureBox,
-    screen: ScreenRect,
-    room: ScreenRect,
-    (share, largest): (f64, f64),
-) -> View {
-    let (across, down) = view.scales(screen);
-    let filled = ((wanted.right - wanted.left) * across / room.width)
-        .max((wanted.bottom - wanted.top) * down / room.height);
-    if filled >= share || filled <= 0.0 {
-        return view;
+    scales: (f64, f64),
+    (room, screen): (ScreenRect, ScreenRect),
+    (floor, largest): (f64, f64),
+) -> (View, (f64, f64)) {
+    let size = ((wanted.right - wanted.left).max(1.0), (wanted.bottom - wanted.top).max(1.0));
+    let fits = (room.width / size.0, room.height / size.1);
+    let (mut across, mut down) = (scales.0.min(fits.0), scales.1.min(fits.1));
+    let filled = (size.0 * across / room.width).max(size.1 * down / room.height);
+    if filled > 0.0 && filled < floor {
+        let grow = floor / filled;
+        (across, down) = ((across * grow).min(fits.0), (down * grow).min(fits.1));
     }
     let most = screen.height * largest;
-    let factor = (filled / share).max(across / most).max(down / most);
-    if factor >= 1.0 {
-        return view;
-    }
-    let middle = ((wanted.left + wanted.right) / 2.0, (wanted.top + wanted.bottom) / 2.0);
-    View {
-        left: middle.0 - (middle.0 - view.left) * factor,
-        top: middle.1 - (middle.1 - view.top) * factor,
-        width: view.width * factor,
-        height: view.height * factor,
-    }
+    let (across, down) = (across.min(most), down.min(most));
+    let middle =
+        (room.left + room.width / 2.0 - screen.left, room.top + room.height / 2.0 - screen.top);
+    let centre = ((wanted.left + wanted.right) / 2.0, (wanted.top + wanted.bottom) / 2.0);
+    let view = View {
+        left: centre.0 - middle.0 / across,
+        top: centre.1 - middle.1 / down,
+        width: screen.width / across,
+        height: screen.height / down,
+    };
+    (view, (across, down))
 }
 
 #[cfg(test)]
@@ -293,33 +263,6 @@ mod tests {
     }
 
     #[test]
-    fn a_view_is_zoomed_in_until_what_it_wants_fills_its_share_of_the_room() {
-        let room = ScreenRect { left: 100.0, top: 100.0, width: 800.0, height: 400.0 };
-        // A picture pixel to a screen pixel: 100 by 20 fills an eighth of
-        // the room across and a twentieth down.
-        let view = View { left: 0.0, top: 0.0, width: 1920.0, height: 1080.0 };
-        let wanted = PictureBox { left: 300.0, top: 200.0, right: 400.0, bottom: 220.0 };
-        let zoomed = kept_large(view, wanted, SCREEN, room, (0.5, LARGEST_PIXEL));
-        let (across, down) = zoomed.scales(SCREEN);
-        assert!(close(100.0 * across / room.width, 0.5), "{zoomed:?}");
-        assert!(close(across, down));
-        // Its middle stays where it was on the screen.
-        let middle = |view: View| {
-            let (across, down) = view.scales(SCREEN);
-            ((350.0 - view.left) * across, (210.0 - view.top) * down)
-        };
-        let (before, after) = (middle(view), middle(zoomed));
-        assert!(close(before.0, after.0) && close(before.1, after.1));
-        // What fills its share already, or a view at its largest pixel,
-        // stays as it is.
-        let large = PictureBox { left: 0.0, top: 0.0, right: 500.0, bottom: 20.0 };
-        assert_eq!(kept_large(view, large, SCREEN, room, (0.5, LARGEST_PIXEL)), view);
-        let tiny = PictureBox { left: 0.0, top: 0.0, right: 2.0, bottom: 1.0 };
-        let zoomed = kept_large(view, tiny, SCREEN, room, (0.5, LARGEST_PIXEL));
-        assert!(close(zoomed.scales(SCREEN).0, SCREEN.height * LARGEST_PIXEL));
-    }
-
-    #[test]
     fn an_extended_view_keeps_its_scales_and_puts_the_picture_on_its_part() {
         let outer = ScreenRect { left: 100.0, top: 50.0, width: 400.0, height: 300.0 };
         let inner = ScreenRect { left: 100.0, top: 50.0, width: 400.0, height: 240.0 };
@@ -346,50 +289,46 @@ mod tests {
     }
 
     #[test]
-    fn a_held_view_is_left_alone_moved_or_widened_and_holds_what_it_must() {
-        let room = ScreenRect { left: 100.0, top: 200.0, width: 1720.0, height: 600.0 };
-        let view = View { left: 0.0, top: 0.0, width: 192.0, height: 108.0 };
-        // Ten pixels of the picture to one of the screen: the room shows
-        // columns 10 to 182 and rows 20 to 80.
-        let inside = PictureBox { left: 20.0, top: 30.0, right: 100.0, bottom: 70.0 };
-        assert_eq!(held_in(view, inside, SCREEN, room), view);
-        // Sticking out on the right: moved by as much, at the same scales.
-        let out = PictureBox { left: 120.0, top: 30.0, right: 190.0, bottom: 70.0 };
-        let moved = held_in(view, out, SCREEN, room);
-        assert_eq!(moved.scales(SCREEN), view.scales(SCREEN));
-        assert!(close(moved.left, 8.0) && close(moved.top, 0.0));
-        assert!(shows_within(moved, out, room));
-        // Too tall: widened by one factor, about its middle.
-        let tall = PictureBox { left: 50.0, top: 0.0, right: 60.0, bottom: 120.0 };
-        let widened = held_in(view, tall, SCREEN, room);
-        let (across, down) = widened.scales(SCREEN);
-        assert!(close(across / down, 1.0) && close(down, 5.0));
-        assert!(shows_within(widened, tall, room));
+    fn a_centred_view_keeps_its_picture_in_the_middle_between_its_floor_and_its_fit() {
+        let room = ScreenRect { left: 100.0, top: 200.0, width: 1600.0, height: 600.0 };
+        let wanted = PictureBox { left: 40.0, top: 10.0, right: 240.0, bottom: 60.0 };
+        let middle = |view: View| {
+            let (across, down) = view.scales(SCREEN);
+            let centre = ((wanted.left + wanted.right) / 2.0, (wanted.top + wanted.bottom) / 2.0);
+            ((centre.0 - view.left) * across, (centre.1 - view.top) * down)
+        };
+        let filled = |(across, down): (f64, f64)| (200.0 * across / 1600.0, 50.0 * down / 600.0);
+        for scales in [(4.0, 4.0), (100.0, 3.0), (0.01, 0.02), (2.0, 11.0)] {
+            let (view, drawn) = centred(wanted, scales, (room, SCREEN), (0.5, 1.0));
+            // Its middle on the room's, inside the room, filling half of it
+            // at least.
+            let (x, y) = middle(view);
+            assert!(close(x, 900.0) && close(y, 500.0), "{scales:?}: {x} {y}");
+            assert_eq!(view.scales(SCREEN), drawn);
+            assert!(shows_within(view, wanted, room), "{scales:?}");
+            let (across, down) = filled(drawn);
+            assert!(across.max(down) >= 0.5 - 1e-9, "{scales:?}");
+        }
+        // Scales that fit are kept as they are.
+        let (_, drawn) = centred(wanted, (4.0, 4.0), (room, SCREEN), (0.5, 1.0));
+        assert_eq!(drawn, (4.0, 4.0));
+        // Too large: cut to the fit on the axis that does not fit.
+        let (_, drawn) = centred(wanted, (100.0, 3.0), (room, SCREEN), (0.5, 1.0));
+        assert_eq!(drawn, (8.0, 3.0));
+        // Too small: grown by one factor to the floor.
+        let (_, drawn) = centred(wanted, (0.01, 0.02), (room, SCREEN), (0.5, 1.0));
+        assert!(close(drawn.1 / drawn.0, 2.0) && close(filled(drawn).0.max(filled(drawn).1), 0.5));
+        // No pixel larger than the largest, floor or not.
+        let dot = PictureBox { left: 0.0, top: 0.0, right: 3.0, bottom: 3.0 };
+        let (_, drawn) = centred(dot, (1.0, 1.0), (room, SCREEN), (0.5, LARGEST_PIXEL));
+        assert!(close(drawn.0, 1080.0 * LARGEST_PIXEL) && close(drawn.1, 1080.0 * LARGEST_PIXEL));
     }
 
     #[test]
-    fn a_camera_easing_after_a_picture_that_grows_fast_holds_it_when_held() {
-        let room = ScreenRect { left: 0.0, top: 100.0, width: 1920.0, height: 880.0 };
-        let target = |frame: u32| {
-            // Ten times as large every tenth of a second, and moving.
-            let size = 10.0 * 10f64.powf(f64::from(frame) / 6.0);
-            let left = f64::from(frame) * 3.0;
-            PictureBox { left, top: 0.0, right: left + size, bottom: size / 3.0 }
-        };
-        for held in [false, true] {
-            let mut view = fit(target(0), room, Fit::Keep, 0.1).extended(room, SCREEN);
-            let mut cut = false;
-            for frame in 1..30 {
-                let wanted = target(frame);
-                let aim = fit(wanted, room, Fit::Keep, 0.1).extended(room, SCREEN);
-                view = follow(view, aim, 1.0 / 60.0, 0.25);
-                if held {
-                    view = held_in(view, wanted, SCREEN, room);
-                }
-                cut |= !shows_within(view, wanted, room);
-            }
-            assert_eq!(cut, !held);
-        }
+    fn a_followed_scale_closes_the_gap_by_a_ratio() {
+        assert!(close(followed(1.0, 4.0, 1.0, 1.0), 4f64.powf(1.0 - (-1f64).exp())));
+        assert!(close(followed(4.0, 1.0, 1.0, 1.0), 4.0 / 4f64.powf(1.0 - (-1f64).exp())));
+        assert_eq!(followed(2.0, 3.0, 0.5, 0.0), 3.0);
     }
 
     #[test]

@@ -428,57 +428,10 @@ mod tests {
     }
 
     #[test]
-    fn no_frame_of_a_card_shows_its_term_outside_the_card_s_room() {
-        // 12 + 8 in binary grows from a few hundred positions to tens of
-        // thousands in a second: faster than its camera eases after it.
-        // Its lines are green, which no text on the card is. A term cut at
-        // the card's edge crosses the strip between the room and the edge.
-        let storyboard = crate::storyboard::read(
-            "film 384x216 30fps\n    background #000000\n    plain #00ff00\n\
-             shot a 2.5s\nlayer a/card\n    source exhibit binary-add\n    engine stepper\n    \
-             beat 0.2s at 0\n    beat 1.2s at all linear\n    \
-             style move hold 0.1s tint keep smooth\n    \
-             camera at 0s fit whole keep margin 6%\n    follow 0.4s\n    \
-             title \"binary addition\" at 0s\n",
-        )
-        .unwrap();
-        let layer = &storyboard.layers[0];
-        let card = layer.card.as_ref().unwrap();
-        let size = storyboard.film.size;
-        let (width, height) = (size.width as usize, size.height as usize);
-        let layout = card::Layout::new(card, (width as f64, height as f64), None);
-        // The free part of the card less half the camera's margin, and a
-        // pixel for the edges of lines.
-        let free = (height as f64 - layout.top - layout.bottom, width as f64);
-        let rows = (layout.top + 0.03 * free.0 - 1.0, layout.top + 0.97 * free.0 + 1.0);
-        let columns = (0.03 * free.1 - 1.0, 0.97 * free.1 + 1.0);
-        let mut director = Director::new(storyboard.clone()).unwrap();
-        for frame in 0..director.frames() {
-            let bytes = director.draw(FrameIndex::new(frame)).unwrap();
-            let mut seen = 0;
-            for row in 0..height {
-                for column in 0..width {
-                    let pixel = &bytes[(row * width + column) * 3..][..3];
-                    if pixel[1] > 40 && pixel[1] > pixel[0].saturating_add(30) {
-                        let (row, column) = (row as f64, column as f64);
-                        let within = (rows.0..rows.1).contains(&row)
-                            && (columns.0..columns.1).contains(&column);
-                        assert!(within, "frame {frame}: the term at row {row}, column {column}");
-                        seen += 1;
-                    }
-                }
-            }
-            assert!(seen > 0, "frame {frame}: no term");
-        }
-    }
-
-    #[test]
-    fn on_every_frame_a_card_s_term_fills_half_its_room_or_more() {
+    fn on_every_frame_a_card_s_term_is_centred_in_its_room_and_fills_half_of_it_or_more() {
         // 12 + 8 in binary grows a hundredfold and shrinks back in a
-        // second, far wider than high: the camera looks ahead as it grows,
-        // cuts in as it shrinks, and squeezes it to fill half the room's
-        // height at least. Its lines are green, which no text on the card
-        // is.
+        // second, far wider than high: faster than its camera eases after
+        // it. Its lines are green, which no text on the card is.
         let storyboard = crate::storyboard::read(
             "film 384x216 30fps\n    background #000000\n    plain #00ff00\n\
              shot a 2.5s\nlayer a/card\n    source exhibit binary-add\n    engine stepper\n    \
@@ -493,27 +446,49 @@ mod tests {
         let size = storyboard.film.size;
         let (width, height) = (size.width as usize, size.height as usize);
         let layout = card::Layout::new(card, (width as f64, height as f64), None);
-        // The room: the free part of the card less half the camera's margin.
+        // The room: the free part of the card less half the camera's
+        // margin; and its middle.
         let free = (height as f64 - layout.top - layout.bottom, width as f64);
         let room = (0.94 * free.0, 0.94 * free.1);
+        let (rows, columns) = (
+            (layout.top + 0.03 * free.0, layout.top + 0.97 * free.0),
+            (0.03 * free.1, 0.97 * free.1),
+        );
+        let middle = ((rows.0 + rows.1) / 2.0, (columns.0 + columns.1) / 2.0);
         let mut director = Director::new(storyboard.clone()).unwrap();
         let mut least = f64::INFINITY;
         for frame in 0..director.frames() {
             let bytes = director.draw(FrameIndex::new(frame)).unwrap();
-            let (mut rows, mut columns) = ((usize::MAX, 0), (usize::MAX, 0));
+            let (mut seen_rows, mut seen_columns) = ((usize::MAX, 0), (usize::MAX, 0));
             for row in 0..height {
                 for column in 0..width {
                     let pixel = &bytes[(row * width + column) * 3..][..3];
                     if pixel[1] > 40 && pixel[1] > pixel[0].saturating_add(30) {
-                        rows = (rows.0.min(row), rows.1.max(row));
-                        columns = (columns.0.min(column), columns.1.max(column));
+                        seen_rows = (seen_rows.0.min(row), seen_rows.1.max(row));
+                        seen_columns = (seen_columns.0.min(column), seen_columns.1.max(column));
                     }
                 }
             }
-            assert!(rows.0 <= rows.1, "frame {frame}: no term");
-            // A pixel for the edges of lines.
-            let filled = ((rows.1 - rows.0 + 2) as f64 / room.0)
-                .max((columns.1 - columns.0 + 2) as f64 / room.1);
+            assert!(seen_rows.0 <= seen_rows.1, "frame {frame}: no term");
+            // Inside the room, a pixel for the edges of lines.
+            let (top, bottom) = (seen_rows.0 as f64, seen_rows.1 as f64 + 1.0);
+            let (left, right) = (seen_columns.0 as f64, seen_columns.1 as f64 + 1.0);
+            assert!(
+                top >= rows.0 - 1.0 && bottom <= rows.1 + 1.0,
+                "frame {frame}: rows {top} to {bottom}, the room {rows:?}"
+            );
+            assert!(
+                left >= columns.0 - 1.0 && right <= columns.1 + 1.0,
+                "frame {frame}: columns {left} to {right}, the room {columns:?}"
+            );
+            // Its middle on the room's, within two pixels for the faint
+            // ends of lines fading in or out.
+            let seen = ((top + bottom) / 2.0, (left + right) / 2.0);
+            assert!(
+                (seen.0 - middle.0).abs() <= 2.0 && (seen.1 - middle.1).abs() <= 2.0,
+                "frame {frame}: the middle at {seen:?}, the room's at {middle:?}"
+            );
+            let filled = ((bottom - top + 1.0) / room.0).max((right - left + 1.0) / room.1);
             assert!(filled >= 0.5, "frame {frame}: the term fills {filled} of the room");
             least = least.min(filled);
         }

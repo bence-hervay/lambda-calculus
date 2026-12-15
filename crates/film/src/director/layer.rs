@@ -8,7 +8,7 @@ use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
 use super::{FilmError, PICTURE_LIMIT, presence};
 use crate::camera::{
-    FitOptions, LARGEST_PIXEL, View, between, fit_with, follow, held_in, kept_large,
+    FitOptions, LARGEST_PIXEL, View, between, centred, fit_with, follow, followed,
 };
 use crate::colour::Rgb;
 use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, outline, paint};
@@ -28,13 +28,6 @@ const REGION_OCCURRENCES: u32 = 4;
 /// The least part of a card's room its term fills, on the axis it fills
 /// most of.
 const CARD_FILLED: f64 = 0.5;
-
-/// How many times wider or higher than where it is going a card's camera
-/// may be before it cuts there.
-const CUT_FACTOR: f64 = 8.0;
-
-/// Every how many frames a card's camera looks ahead at its term.
-const LOOK_STRIDE: u32 = 4;
 
 /// A reduction, shared by the layers that show it.
 pub(super) struct Slot {
@@ -129,6 +122,9 @@ pub(super) struct LayerState {
     steps: Option<u64>,
     schedule: Option<Schedule>,
     view: Option<View>,
+    /// A card's scales, across and down, as parts of its frame's width and
+    /// height a pixel of the picture is drawn.
+    scales: Option<(f64, f64)>,
     /// The camera key in force, and the view when it took over.
     key: Option<(usize, View)>,
     last: Seconds,
@@ -203,6 +199,7 @@ impl LayerState {
             steps: None,
             schedule: None,
             view: None,
+            scales: None,
             key: None,
             last: Seconds::ZERO,
         }
@@ -651,32 +648,6 @@ impl LayerState {
                 }
             }
         };
-        // A card's camera looks ahead as far as it takes to follow, at the
-        // term as large as it is anywhere in that time, so that it widens
-        // before the term grows.
-        let mut ahead = wanted;
-        if layer.card.is_some()
-            && matches!(key.target, CameraTarget::Whole)
-            && matches!(slot.reduction, Reduction::Stepped(_))
-        {
-            let frames = film.rate.frames_in(layer.follow);
-            let schedule = self.schedule.as_ref().expect("made above");
-            let mut offset = LOOK_STRIDE.min(frames);
-            while offset > 0 {
-                let future = schedule.at(frame + offset);
-                let state = slot.base + future.state + u64::from(future.towards_next > 0.0);
-                slot.reduction.reach(state).map_err(failed)?;
-                let term = slot.reduction.state(state);
-                let extent = layouter.extent(slot.reduction.store(), term);
-                ahead = ahead.union(PictureBox {
-                    left: 0.0,
-                    top: 0.0,
-                    right: extent.width as f64,
-                    bottom: extent.height as f64,
-                });
-                offset = if offset == frames { 0 } else { (offset + LOOK_STRIDE).min(frames) };
-            }
-        }
         // The picture keeps clear of the captions. A card's term fills at
         // least part of its room, squeezed as far as that takes.
         let free = self.free_of_captions(layer, rectangle, text.height(film.text_scale));
@@ -684,33 +655,12 @@ impl LayerState {
             margin: key.margin,
             filled: if layer.card.is_some() { CARD_FILLED } else { 0.0 },
         };
-        let target = fit_with(ahead, free, key.fit, options).extended(free, rectangle);
-        let view = match self.view {
-            None => {
-                self.key = Some((key_index, target));
-                target
-            }
-            Some(view) => {
-                // A key that takes over starts from the view the camera has.
-                let from = match self.key {
-                    Some((known, from)) if known == key_index => from,
-                    _ => {
-                        self.key = Some((key_index, view));
-                        view
-                    }
-                };
-                if local.get() < key.at.get() + key.over.get() {
-                    between(from, target, progress(local, key.at, key.over, key.easing))
-                } else {
-                    follow(view, target, local.since(self.last).get(), layer.follow.get())
-                }
-            }
-        };
-        // A card's camera eases after its term, but cuts to where it is
-        // going once it is far wider or higher than that, and never cuts
-        // the term or lets it shrink: the term stays within the card's
-        // room, less half the margin the camera keeps, and fills at least
-        // part of it.
+        let target = fit_with(wanted, free, key.fit, options).extended(free, rectangle);
+        // A card's camera keeps its term's middle on the middle of its room,
+        // the free part of the card less half the margin it is fitted with,
+        // and eases its scales after the fit's, but never so far that the
+        // term leaves the room, nor so little that it fills less than its
+        // share of it.
         let view = if layer.card.is_some() {
             let margin = key.margin / 2.0;
             let room = ScreenRect {
@@ -719,12 +669,41 @@ impl LayerState {
                 width: free.width * (1.0 - 2.0 * margin),
                 height: free.height * (1.0 - 2.0 * margin),
             };
-            let far = (view.width / target.width).max(view.height / target.height) > CUT_FACTOR;
-            let view = if far { target } else { view };
-            let view = kept_large(view, wanted, rectangle, room, (CARD_FILLED, LARGEST_PIXEL));
-            held_in(view, wanted, rectangle, room)
-        } else {
+            let aim = target.scales(rectangle);
+            let scales = self.scales.map_or(aim, |(across, down)| {
+                let elapsed = local.since(self.last).get();
+                let constant = layer.follow.get();
+                (
+                    followed(across * rectangle.width, aim.0, elapsed, constant),
+                    followed(down * rectangle.height, aim.1, elapsed, constant),
+                )
+            });
+            let (view, (across, down)) =
+                centred(wanted, scales, (room, rectangle), (CARD_FILLED, LARGEST_PIXEL));
+            self.scales = Some((across / rectangle.width, down / rectangle.height));
             view
+        } else {
+            match self.view {
+                None => {
+                    self.key = Some((key_index, target));
+                    target
+                }
+                Some(view) => {
+                    // A key that takes over starts from the view the camera has.
+                    let from = match self.key {
+                        Some((known, from)) if known == key_index => from,
+                        _ => {
+                            self.key = Some((key_index, view));
+                            view
+                        }
+                    };
+                    if local.get() < key.at.get() + key.over.get() {
+                        between(from, target, progress(local, key.at, key.over, key.easing))
+                    } else {
+                        follow(view, target, local.since(self.last).get(), layer.follow.get())
+                    }
+                }
+            }
         };
         self.view = Some(view);
         self.last = local;
