@@ -147,7 +147,6 @@ layer cards/binary-add
     say     "+_{binary}" function hue operation
     say     "2056" argument 2 hue value
     result  "4104" hue result at 58.10s land 59.50s
-    note    "in unary, 4104 is 8211 nodes; in binary, 69" at 61.90s
     move    at 63.10s to cell 3,3 of 5x4
     replay  at 64.50s
     appear  at 37.40s fade 0.5s

@@ -840,18 +840,6 @@ fn read_layer(
                 let text = text.to_owned();
                 parts.card.result = Some(Outcome { text, colour, turns, unfolds, lands });
             }
-            "note" => {
-                if parts.card.note.is_some() {
-                    return Err(error(StoryboardErrorKind::Repeated("note"), directive.span));
-                }
-                let text = quoted(arguments.word("the note")?, "the note, quoted")?;
-                if !arguments.keyword("at") {
-                    return Err(error(StoryboardErrorKind::Missing("at"), end));
-                }
-                let word = arguments.word("a time")?;
-                let at = within(word, seconds(word)?)?;
-                parts.card.note = Some((text.to_owned(), at));
-            }
             "replay" => {
                 if parts.replay.is_some() {
                     return Err(error(StoryboardErrorKind::Repeated("replay"), directive.span));
@@ -1109,12 +1097,6 @@ fn read_layer(
             StoryboardErrorKind::Unexpected(
                 "example: the words of an example stand for parts of a term or an exhibit".into(),
             ),
-            entry.head().span(),
-        ));
-    }
-    if card.note.is_some() && card.example.is_none() {
-        return Err(error(
-            StoryboardErrorKind::Unexpected("note: a note is written under an example".into()),
             entry.head().span(),
         ));
     }

@@ -855,7 +855,6 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
     say     \"id\" function hue 330
     say     \"y\" argument 1 #ff8800
     result  \"y\" hue 120 at 8s land 9.5s
-    note    \"in words\" at 11s
     move    at 8s to cell 1,2 of 3x2
     move    at 10s over 0.5s to full
 ";
@@ -882,7 +881,6 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
         Some(("y", 8.0, 9.5))
     );
     assert_eq!(card.result.as_ref().and_then(|result| result.unfolds), None);
-    assert_eq!(card.note, Some(("in words".into(), Seconds::new(11.0).unwrap())));
     // A move takes the tempo's long time unless it says.
     assert_eq!(layer.moves.len(), 2);
     assert_eq!(layer.moves[0].over, board.film.tempo.long);
@@ -960,7 +958,6 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
         )),
         StoryboardErrorKind::Missing("land")
     ));
-    assert!(matches!(with("    note \"a\" at 1s\n"), StoryboardErrorKind::Unexpected(_)));
     assert!(matches!(with("    move at 2s full\n"), StoryboardErrorKind::Missing("to")));
     assert!(matches!(
         with("    title \"a\" at 1s\n    title \"b\" at 2s\n"),

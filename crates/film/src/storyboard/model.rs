@@ -336,8 +336,6 @@ pub struct Card {
     pub said: Vec<Said>,
     /// The result.
     pub result: Option<Outcome>,
-    /// A line written small under the caption, and when it fades in.
-    pub note: Option<(String, Seconds)>,
     /// How it replays what it shows, once it has shown it.
     pub replay: Option<Replay>,
 }
