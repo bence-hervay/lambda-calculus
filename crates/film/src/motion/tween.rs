@@ -20,8 +20,8 @@ use crate::time::Easing;
 pub struct StepColours {
     /// What the step leaves alone.
     pub plain: Rgb,
-    /// The occurrences of the redex's variable, each the variable's own
-    /// line and not what applications below it lengthen it by, and its
+    /// The occurrences of the redex's variable, each down to the top edge
+    /// of the line across it meets and not its line below that, and its
     /// abstraction unless that has a colour of its own.
     pub redex: Option<Rgb>,
     /// The redex's abstraction, its binder's line.

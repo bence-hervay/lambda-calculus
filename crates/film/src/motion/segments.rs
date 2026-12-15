@@ -122,6 +122,17 @@ impl Segment {
         }
     }
 
+    /// The same line moved `by` to the right.
+    #[must_use]
+    pub fn moved_right(self, by: f64) -> Self {
+        match self {
+            Self::Down { column, top, bottom } => Self::Down { column: column + by, top, bottom },
+            Self::Across { row, left, right } => {
+                Self::Across { row, left: left + by, right: right + by }
+            }
+        }
+    }
+
     /// The line cut `part` of the way along it, from 0 to 1, from its
     /// first end: the piece before the cut and the piece after it.
     #[must_use]
@@ -256,12 +267,11 @@ pub enum Pairing {
     /// its binder down to the line across it meets, and the rest is an
     /// [`Extension`](Self::Extension).
     Occurrence,
-    /// What the applications below an occurrence lengthen its line by, in
-    /// its column: the line their function or argument hangs from, which
-    /// goes on below the variable itself. It goes where the occurrence
-    /// goes, down from the foot of the variable's line before the step to
-    /// where the applications outside the copy lengthen the copy's line
-    /// after it, but it is not the variable.
+    /// What goes on below the line across an occurrence meets, in its
+    /// column: the line the applications below hang their function or
+    /// argument from. It goes where the occurrence goes, down from the
+    /// foot of the variable's line before the step to the foot of the
+    /// occurrence's after it, but it is not the variable.
     Extension,
     /// The redex's application link, which shrinks to nothing at its left
     /// end, that end on the right edge of the line the function hangs
@@ -282,7 +292,8 @@ pub enum Pairing {
         /// The copy that takes the place of its occurrence.
         copy: u32,
     },
-    /// A node of an argument no copy is made of, which fades where it is.
+    /// A node of an argument no copy is made of, which slides right by the
+    /// argument's width as it fades, out of the way of the step.
     FadesOut,
 }
 
@@ -368,6 +379,26 @@ fn own_foot(tree: &Tree, position: Position) -> f64 {
         .find(|stroke| stroke.role == Role::VariableStem)
         .map(|stroke| stroke.rectangle.bottom)
         .expect("a variable has its own line")
+}
+
+/// The top edge of the line across that the line down `line` of `tree`
+/// meets first, from its top down: the link of the innermost application
+/// that takes it as function or argument, which a variable's line reaches
+/// through what that application lengthens it by, and which the foot of a
+/// copy may be on. None if it meets none, as the line of a term's root
+/// does not.
+fn meets(tree: &Tree, line: Segment) -> Option<f64> {
+    let Segment::Down { column, top, bottom } = line else {
+        panic!("a variable's line runs down");
+    };
+    tree.strokes()
+        .iter()
+        .filter(|stroke| stroke.role == Role::ApplicationLink)
+        .map(|stroke| stroke.rectangle)
+        .filter(|link| link.left < column && column < link.right)
+        .filter(|link| top <= link.top && link.bottom <= bottom)
+        .map(|link| link.top)
+        .reduce(f64::min)
 }
 
 /// The lengthenings of the variables' lines that the applications of
@@ -461,6 +492,17 @@ pub fn pairs(
         _ => f64::INFINITY,
     };
     let (root, _) = cut_at(from[leftmost.index()], link);
+    // How far an argument no copy is made of slides: its width.
+    let dropped = if provenance.copies() == 0 {
+        let argument = provenance.argument();
+        let end = before.place(argument).end;
+        (argument.index()..end.index())
+            .map(|at| from[at].rectangle())
+            .reduce(PictureBox::union)
+            .map_or(0.0, |whole| whole.right - whole.left)
+    } else {
+        0.0
+    };
     let from_of =
         |position: Position| if position == leftmost { root } else { from[position.index()] };
     let mut pairs = Vec::with_capacity(to.len() + 2 + provenance.copies() as usize);
@@ -487,28 +529,37 @@ pub fn pairs(
         let (target, pairing, after) = match *departure {
             Departure::Context | Departure::Body => continue,
             Departure::Argument if provenance.copies() > 0 => continue,
-            Departure::Argument => (segment, Pairing::FadesOut, None),
+            Departure::Argument => (segment.moved_right(dropped), Pairing::FadesOut, None),
             Departure::Occurrence { copy } => {
                 let (leftmost, _, lower) = cut(copy);
                 let Segment::Down { top, bottom, .. } = segment else {
                     panic!("a variable's line runs down");
                 };
-                // The variable itself ends a unit above its own foot, on
-                // the top edge of the line across it meets, a unit long at
-                // least.
-                let own_end = (own_foot(before, position) - 1.0).max(top + 1.0).min(bottom);
+                // The variable ends on the top edge of the line across it
+                // meets, through what the applications below it lengthen
+                // it by on the way, or, meeting none, a unit above its own
+                // foot; a unit long at least.
+                let own_end = meets(before, segment)
+                    .unwrap_or_else(|| own_foot(before, position) - 1.0)
+                    .max(top + 1.0)
+                    .min(bottom);
                 if own_end < bottom {
                     // It goes to the copy's line below its foot, ending on
-                    // the top edge of the line across that line meets, a
-                    // unit above where what lengthens the copy's line
-                    // begins, and the rest of its line below to the rest.
+                    // the top edge of the line across that line meets, or,
+                    // meeting none, a unit above where what lengthens the
+                    // copy's line begins, and the rest of its line below to
+                    // the rest.
                     let Segment::Down { top: low, bottom: lowest, .. } = lower else {
                         panic!("a variable's line runs down");
                     };
                     let root = feet[copy as usize].0;
-                    let lengthened =
-                        lengthened_from(after, &lengthenings, root, lower).unwrap_or(lowest);
-                    let ends = (lengthened - 1.0).max(low).min(lowest);
+                    let ends = meets(after, lower)
+                        .unwrap_or_else(|| {
+                            lengthened_from(after, &lengthenings, root, lower).unwrap_or(lowest)
+                                - 1.0
+                        })
+                        .max(low)
+                        .min(lowest);
                     let (own, rest) = cut_at(segment, own_end);
                     let (own_target, rest_target) = cut_at(lower, ends);
                     pairs.push(Pair {

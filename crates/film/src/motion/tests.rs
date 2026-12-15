@@ -592,12 +592,27 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
         "λa. (λx y. y x x) (λb. a b)",
         "(λm n f x. m f (n f x)) (λf x. f (f x)) (λf x. f x)",
         "λa b. (λx y. x) a b",
+        "(λp. p (λx y. y) (λx y. x)) (λx y. x)",
+        "λa. (λx. a (λb c d. d) x) (λe. e)",
     ];
     for text in texts {
         for (index, (before, after, provenance)) in steps(&mut store, text).iter().enumerate() {
             let (from, to) = (node_segments(before), node_segments(after));
             let pairs = pairs((before, &from), (after, &to), provenance);
             let at = |pair: &Pair| format!("{text} step {index}: {pair:?}");
+            // The line of the copy an occurrence becomes: above its foot,
+            // and below.
+            let cut_below = |pair: &Pair| {
+                let line = to[pair.after.unwrap().index()];
+                let Segment::Down { column, top, bottom } = line else {
+                    panic!("{}", at(pair));
+                };
+                let foot = pair.to.ends().0.1;
+                (
+                    Segment::Down { column, top, bottom: foot },
+                    Segment::Down { column, top: foot, bottom },
+                )
+            };
             let mut ends = vec![0; to.len()];
             let mut starts = vec![0; from.len()];
             // The argument's root, its leftmost line, starts the copies but
@@ -680,7 +695,19 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
                         ends[after.index()] += 1;
                         starts[pair.before.index()] += 1;
                     }
-                    Pairing::Occurrence => assert!(pair.after.is_some()),
+                    // It ends on the top edge of the line across it meets,
+                    // before the step and after it, if it meets one.
+                    Pairing::Occurrence => {
+                        assert!(pair.after.is_some());
+                        let whole = from[pair.before.index()];
+                        if let Some(link) = first_link_across(before, whole) {
+                            assert_eq!(pair.from.ends().1.1, link, "{}", at(pair));
+                        }
+                        let (_, lower) = cut_below(pair);
+                        if let Some(link) = first_link_across(after, lower) {
+                            assert_eq!(pair.to.ends().1.1, link.max(lower.ends().0.1));
+                        }
+                    }
                     // The variable's line above and the extension below
                     // are its whole line.
                     Pairing::Extension => {
@@ -708,7 +735,19 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
                             assert_eq!(pair.to, pair.from.shrunk_to_start(), "{}", at(pair));
                         }
                     }
-                    Pairing::FadesOut => assert_eq!(pair.to, pair.from),
+                    // An argument nothing is made of slides right by its
+                    // width as it fades.
+                    Pairing::FadesOut => {
+                        let argument = provenance.argument();
+                        let end = before.place(argument).end.index();
+                        let whole = (argument.index()..end)
+                            .map(|at| from[at].rectangle())
+                            .reduce(PictureBox::union)
+                            .unwrap();
+                        let by = whole.right - whole.left;
+                        assert!(by >= 1.0, "{}", at(pair));
+                        assert_eq!(pair.to, pair.from.moved_right(by), "{}", at(pair));
+                    }
                     // The binder's pieces are its whole line, each a unit
                     // wide in the end, a unit above the foot of its copy's
                     // line, on it.
@@ -1288,6 +1327,60 @@ fn an_occurrence_keeps_its_column_while_its_top_comes_down() {
     }
     assert_eq!((tops[0], *tops.last().unwrap()), (1.0, 2.0));
     assert!(tops.windows(2).all(|pair| pair[0] <= pair[1]), "{tops:?}");
+}
+
+/// The top edge of the first line across of `tree` that the line down
+/// `line` meets, from its top down, if it meets one.
+fn first_link_across(tree: &Tree, line: Segment) -> Option<f64> {
+    let Segment::Down { column, top, bottom } = line else {
+        panic!("a variable's line runs down");
+    };
+    tree.strokes()
+        .iter()
+        .filter(|stroke| stroke.role == Role::ApplicationLink)
+        .map(|stroke| stroke.rectangle)
+        .filter(|link| link.left < column && column < link.right)
+        .filter(|link| top <= link.top && link.bottom <= bottom)
+        .map(|link| link.top)
+        .reduce(f64::min)
+}
+
+#[test]
+fn an_occurrence_is_red_down_to_the_line_across_it_meets_past_what_lengthens_it() {
+    let mut store = TermStore::new();
+    // `not true`: the variable `p` is a unit long on its own, the falsity
+    // it is applied to three rows high, so that the application lengthens
+    // its line by two rows before it meets that application's link.
+    let steps = steps(&mut store, "(λp. p (λx y. y) (λx y. x)) (λx y. x)");
+    let (before, after, provenance) = &steps[0];
+    let (from, to) = (node_segments(before), node_segments(after));
+    let pairs = pairs((before, &from), (after, &to), provenance);
+    let occurrence = pairs.iter().find(|pair| pair.pairing == Pairing::Occurrence).unwrap();
+    let own = before
+        .strokes_of(occurrence.before)
+        .iter()
+        .find(|stroke| stroke.role == Role::VariableStem)
+        .unwrap()
+        .rectangle;
+    let link = first_link_across(before, from[occurrence.before.index()]).unwrap();
+    assert!(link > own.bottom, "the application lengthens the line: {link} {own:?}");
+    assert_eq!(occurrence.from.ends().1.1, link);
+    // In the colours of a step, it is lit in the variable's colour down to
+    // there, and white below.
+    let colours = colours();
+    let red = colours.redex.unwrap();
+    let tween = Tween::new((before, after), provenance, &resting(&colours, before), &colours);
+    let timing = Timing::new(Motion::DEFAULT);
+    let mut inks = Vec::new();
+    tween.inks(timing.start, &timing, &mut inks);
+    let column = occurrence.from.ends().0.0;
+    let lit_down_to = inks
+        .iter()
+        .filter(|ink| ink.colour == red && ink.from.is_down())
+        .filter(|ink| ink.from.ends().0.0 == column)
+        .map(|ink| ink.from.ends().1.1)
+        .reduce(f64::max);
+    assert_eq!(lit_down_to, Some(link));
 }
 
 #[test]
