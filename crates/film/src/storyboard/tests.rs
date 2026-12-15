@@ -788,6 +788,7 @@ fn a_card_says_its_example_in_parts_that_stand_for_parts_of_its_term() {
         )),
         Some(("y", 8.0, 9.5))
     );
+    assert_eq!(card.result.as_ref().and_then(|result| result.unfolds), None);
     assert_eq!(card.note, Some(("in words".into(), Seconds::new(11.0).unwrap())));
     // A move takes the tempo's long time unless it says.
     assert_eq!(layer.moves.len(), 2);
@@ -949,4 +950,36 @@ fn every_storyboard_of_the_crate_reads() {
         }
     }
     assert!(read_any);
+}
+
+#[test]
+fn the_result_of_an_exhibit_that_draws_a_display_unfolds_into_its_screen() {
+    let layer = |source: &str, result: &str| {
+        format!(
+            "{FILM}shot a 20s\nlayer a/card\n    source {source}\n    {}\n    {}\n    {result}\n",
+            "example at 0s spread 1s rise 2s each 1s gather 6s white 7s", "say \"draw\" rest hue 3"
+        )
+    };
+    let ring = "exhibit display-ring-deep";
+    let board = read(&layer(ring, "result \"#X\" hue 120 at 9s unfold 10s land 12s")).unwrap();
+    let result = board.layers[0].card.as_ref().and_then(|card| card.result.clone()).unwrap();
+    assert_eq!(result.unfolds, Some(Seconds::new(10.0).unwrap()));
+    // It unfolds once it has turned, and lands once it has unfolded.
+    for (times, what) in [
+        ("at 9s unfold 8s land 12s", "when the result unfolds"),
+        ("at 9s unfold 11s land 10s", "when the result lands"),
+    ] {
+        let (kind, _) = failure(&layer(ring, &format!("result \"#X\" hue 120 {times}")));
+        assert!(
+            matches!(kind, StoryboardErrorKind::OutOfRange { what: found, .. } if found == what),
+            "{times}"
+        );
+    }
+    // Only an exhibit that draws a display has a screen to unfold into.
+    for source in ["exhibit not-true", "term \"(λx. x) (λy. y)\""] {
+        let (kind, at) = failure(&layer(source, "result \"y\" hue 120 at 9s unfold 10s land 12s"));
+        assert!(matches!(kind, StoryboardErrorKind::Unexpected(_)), "{source}");
+        // At the time it would unfold at.
+        assert_eq!(at, Location::new(7, 37), "{source}");
+    }
 }

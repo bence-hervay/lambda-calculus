@@ -260,6 +260,8 @@ struct LayerParts {
     fly: Option<(Flight, Span)>,
     moves: Vec<Move>,
     unfold: Option<(Unfold, Span)>,
+    /// Where a card's result is said to unfold into a screen, if it is.
+    screen: Option<Span>,
     /// Where a camera first looks at a display, if one does.
     display_camera: Option<Span>,
     card: Card,
@@ -329,6 +331,7 @@ fn read_layer(
         fly: None,
         moves: Vec::new(),
         unfold: None,
+        screen: None,
         display_camera: None,
         card: Card::default(),
     };
@@ -781,22 +784,40 @@ fn read_layer(
                 }
                 let word = arguments.word("a time")?;
                 let turns = within(word, seconds(word)?)?;
+                let mut unfolds = None;
+                if arguments.keyword("unfold") {
+                    let word = arguments.word("a time")?;
+                    let at = within(word, seconds(word)?)?;
+                    if at < turns {
+                        return Err(error(
+                            StoryboardErrorKind::OutOfRange {
+                                what: "when the result unfolds",
+                                range: "once the term has turned to its colour",
+                                found: word.text.to_string(),
+                            },
+                            word.span,
+                        ));
+                    }
+                    unfolds = Some(at);
+                    parts.screen = Some(word.span);
+                }
                 if !arguments.keyword("land") {
                     return Err(error(StoryboardErrorKind::Missing("land"), end));
                 }
                 let word = arguments.word("a time")?;
                 let lands = within(word, seconds(word)?)?;
-                if lands < turns {
+                if lands < unfolds.unwrap_or(turns) {
                     return Err(error(
                         StoryboardErrorKind::OutOfRange {
                             what: "when the result lands",
-                            range: "once the term has turned to its colour",
+                            range: "once the term has turned to its colour and unfolded",
                             found: word.text.to_string(),
                         },
                         word.span,
                     ));
                 }
-                parts.card.result = Some(Outcome { text: text.to_owned(), colour, turns, lands });
+                let text = text.to_owned();
+                parts.card.result = Some(Outcome { text, colour, turns, unfolds, lands });
             }
             "note" => {
                 if parts.card.note.is_some() {
@@ -962,6 +983,21 @@ fn read_layer(
             StoryboardErrorKind::Unexpected("unfold: a page unfolds from its display".into()),
             span,
         ));
+    }
+    if let Some(span) = parts.screen {
+        let screen = match &source {
+            SourceSpec::Exhibit { name, .. } => crate::source::exhibit::exhibit(name)
+                .and_then(crate::source::exhibit::Exhibit::screen),
+            SourceSpec::Term { .. } | SourceSpec::Same(_) | SourceSpec::Run { .. } => None,
+        };
+        if screen.is_none() {
+            return Err(error(
+                StoryboardErrorKind::Unexpected(
+                    "unfold: a result unfolds into a screen when it is an exhibit's display".into(),
+                ),
+                span,
+            ));
+        }
     }
     if let (Some(span), false) =
         (parts.display_camera, matches!(source, SourceSpec::Run { view: RunView::Term, .. }))

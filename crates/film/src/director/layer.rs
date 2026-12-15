@@ -1,13 +1,17 @@
 //! One layer at one frame: its reduction, its camera, its picture.
 
 use lambda_diagram::{Layouter, LocateOptions};
-use lambda_term::TermId;
+use lambda_library::Encoding;
+use lambda_library::components::display::grid::Display;
+use lambda_library::components::display::pixel::Binary;
+use lambda_term::{TermId, TermStore};
 
 use super::card::{
     Layout, Writing, draw_parts, part_colour, risen_boxes, said_boxes, said_parts, write_texts,
 };
 use super::framed::{Colouring, draw_framed};
 use super::moving::{Motions, Unmoving};
+use super::unfolding::unfold;
 use super::{FilmError, PICTURE_LIMIT, presence};
 use crate::camera::{
     FitOptions, LARGEST_PIXEL, View, between, centred, fit_with, follow, followed,
@@ -17,10 +21,10 @@ use crate::motion::{Ink, Mapping, Part, StepColours, Timing, TreeLimit, outline,
 use crate::picture::{Label, Picture, PictureBox};
 use crate::raster::{Accumulator, Canvas, ScreenRect, TextWriter};
 use crate::schedule::{Key, Moment, Schedule};
-use crate::source::Reduction;
+use crate::source::{Reduction, Ribbon};
 use crate::storyboard::{
-    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Place, RunRegion,
-    ShotIndex, StepStyle, Storyboard,
+    CameraTarget, CaptionPosition, CopyTint, Corner, Layer, MarkRule, Motion, Outcome, Place,
+    RunRegion, ShotIndex, StepStyle, Storyboard,
 };
 use crate::time::{Seconds, progress};
 
@@ -43,6 +47,9 @@ pub(super) struct Slot {
     /// How many arguments the component of its term is applied to, if it
     /// is known.
     arguments: Option<u32>,
+    /// The cells of the display its term reduces to, if it unfolds into
+    /// its screen.
+    screen: Option<Ribbon>,
     /// Pictures drawn lately: the layer, the state and the picture.
     pictures: Vec<(usize, u64, Picture)>,
     /// What its steps shown in motion need.
@@ -50,13 +57,18 @@ pub(super) struct Slot {
 }
 
 impl Slot {
-    pub(super) fn new(reduction: Reduction, arguments: Option<u32>, limit: TreeLimit) -> Self {
+    pub(super) fn new(
+        reduction: Reduction,
+        (arguments, screen): (Option<u32>, Option<Ribbon>),
+        limit: TreeLimit,
+    ) -> Self {
         Self {
             reduction,
             base: 0,
             base_shot: None,
             shown: 0,
             arguments,
+            screen,
             pictures: Vec::new(),
             motions: Motions::new(limit),
         }
@@ -121,6 +133,9 @@ pub(super) struct LayerState {
     /// The box of each of those parts of the first state, its own lines
     /// without what the applications around it lengthen.
     said_boxes: Vec<Option<PictureBox>>,
+    /// Which pixels are lit of the display a card's term has become, row
+    /// after row, once it is known.
+    lit: Option<Vec<bool>>,
     /// The steps its reduction takes from where it starts, once known.
     steps: Option<u64>,
     schedule: Option<Schedule>,
@@ -199,6 +214,7 @@ impl LayerState {
             display: None,
             said: None,
             said_boxes: Vec::new(),
+            lit: None,
             steps: None,
             schedule: None,
             view: None,
@@ -440,6 +456,18 @@ impl LayerState {
                 self.said = Some(parts);
             }
         }
+        // A card's term that has become a display unfolds into its screen,
+        // its unlit pixels left out.
+        if let (Some(Outcome { unfolds: Some(_), .. }), Some(ribbon), None, Some(steps)) = (
+            layer.card.as_ref().and_then(|card| card.result.as_ref()),
+            slot.screen,
+            &self.lit,
+            self.steps,
+        ) && state >= slot.base + steps
+        {
+            let term = slot.reduction.state(state);
+            self.lit = lit_pixels(slot.reduction.store(), term, ribbon);
+        }
         let carrying = self.step_colours.carried.is_some();
         let watchable = watchable || (carrying && !standing);
         let motion = match layer.style {
@@ -495,6 +523,19 @@ impl LayerState {
                                 progress(local, result.turns, tempo.long, tempo.easing) as f32;
                             for ink in &mut self.inks {
                                 ink.colour = ink.colour.blended(result.colour, turned);
+                            }
+                            if let (Some(unfolds), Some(ribbon), Some(lit)) =
+                                (result.unfolds, slot.screen, &self.lit)
+                            {
+                                let amount = progress(local, unfolds, tempo.long, tempo.easing);
+                                if amount > 0.0 {
+                                    let folded = std::mem::take(&mut self.inks);
+                                    let cells =
+                                        unfold(&folded, (ribbon, lit), amount, &mut self.inks);
+                                    // The camera goes from the whole
+                                    // diagram to the screen.
+                                    wanted = wanted.mixed(cells, amount);
+                                }
                             }
                             finished = Some(wanted);
                         }
@@ -1132,6 +1173,17 @@ fn widest_band(regions: &[PictureBox], held: Option<f64>) -> Option<PictureBox> 
         None => bands.iter().max_by(|first, second| first.1.total_cmp(&second.1)),
     };
     chosen.map(|&(band, _)| band)
+}
+
+/// Which pixels are lit, row after row, of the display `term` is, drawn as
+/// `ribbon` says with pixels lit or not; `None` if it is not one.
+fn lit_pixels(store: &TermStore, term: TermId, ribbon: Ribbon) -> Option<Vec<bool>> {
+    let canvas = Display::decode(store, term).ok()?;
+    if canvas.shape() != ribbon.shape || canvas.size() != ribbon.size {
+        return None;
+    }
+    let off = Binary::new(ribbon.size).off();
+    Some(canvas.shades().iter().map(|&shade| shade != off).collect())
 }
 
 #[cfg(test)]

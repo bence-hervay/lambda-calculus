@@ -7,6 +7,7 @@ mod framed;
 mod layer;
 mod moving;
 mod notation;
+mod unfolding;
 
 use std::fmt;
 use std::rc::Rc;
@@ -144,6 +145,8 @@ impl Director {
             // How many arguments the component of the term is applied to,
             // if it is known.
             let mut arguments = None;
+            // The display its term reduces to, if it unfolds into its screen.
+            let mut screen = None;
             let reduction = match &layer.source {
                 SourceSpec::Term { text, engine } => {
                     let library = &standard.as_ref().expect("loaded for a term").library;
@@ -157,6 +160,7 @@ impl Director {
                     let exhibit = exhibit(name).expect("the storyboard names exhibits that exist");
                     let applied = exhibit.linked(components, library);
                     arguments = Some(applied.arguments);
+                    screen = exhibit.screen();
                     Some(
                         reduction(library.store().clone(), applied.term, *engine)
                             .map_err(failed)?,
@@ -192,7 +196,7 @@ impl Director {
                     } else {
                         TreeLimit::DEFAULT
                     };
-                    slots.push(Slot::new(reduction, arguments, limit));
+                    slots.push(Slot::new(reduction, (arguments, screen), limit));
                     slots.len() - 1
                 }
                 (None, SourceSpec::Same(LayerIndex(other))) => layers[*other].slot,

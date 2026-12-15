@@ -65,7 +65,7 @@
 //! | `title`   | `"TEXT" at TIME`: a card's title, written large at its top, fading in |
 //! | `example` | `at TIME spread TIME rise TIME each TIME gather TIME white TIME`: the beats of a card's example, one after another: written large in the middle, fading in; its words moved down to the bottom and apart; the term of each part rising from its words, the first at `rise` and each after it `each` later; the words gathered into the caption as the terms are put together into one; and the words and the term turned white |
 //! | `say`     | `"WORDS" argument N\|rest hue HUE\|#rrggbb`, repeated, in the order they are written: a part of the example and the part of the term it stands for, an argument of the component, counted from 1, or the rest, written and drawn in that colour until the example turns white |
-//! | `result`  | `"TEXT" hue HUE\|#rrggbb at TIME land TIME`: when the term turns to the colour, after its reduction, and when a ghost of it flies to the end of the caption and fades into the words, after an `=` |
+//! | `result`  | `"TEXT" hue HUE\|#rrggbb at TIME [unfold TIME] land TIME`: when the term turns to the colour, after its reduction; when the display it has become unfolds into its screen, for an exhibit that draws one; and when a ghost of it flies to the end of the caption and fades into the words, after an `=` |
 //! | `note`    | `"TEXT" at TIME`: a line written small under the caption, fading in |
 //!
 //! [`read`] turns the text into a [`Storyboard`], every name resolved and

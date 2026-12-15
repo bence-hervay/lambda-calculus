@@ -340,6 +340,10 @@ pub struct Outcome {
     pub colour: Rgb,
     /// When the term turns to it.
     pub turns: Seconds,
+    /// When the display the term has become unfolds into its screen, its
+    /// rows sliding out of the ribbon of its diagram one under another,
+    /// if it does: after the term has turned, and before it lands.
+    pub unfolds: Option<Seconds>,
     /// When a ghost of the term flies to the end of the caption, shrinking
     /// to the words and fading out, as they fade in there after an `=`.
     pub lands: Seconds,

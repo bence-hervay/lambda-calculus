@@ -119,6 +119,19 @@ impl PictureBox {
             bottom: self.bottom.max(other.bottom),
         }
     }
+
+    /// The box `amount` of the way, from 0 to 1, from this one to `other`,
+    /// each side moving straight.
+    #[must_use]
+    pub fn mixed(self, other: Self, amount: f64) -> Self {
+        let mix = |from: f64, to: f64| from + (to - from) * amount;
+        Self {
+            left: mix(self.left, other.left),
+            top: mix(self.top, other.top),
+            right: mix(self.right, other.right),
+            bottom: mix(self.bottom, other.bottom),
+        }
+    }
 }
 
 /// A horizontal run of pixels with the same labels.

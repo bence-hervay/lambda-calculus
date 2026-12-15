@@ -16,6 +16,8 @@ use lambda_library::{Components, Library};
 use lambda_reduce::DEFAULT_NODE_LIMIT;
 use lambda_term::{Node, TermId, TermStore};
 
+use super::Ribbon;
+
 /// A component applied to trivial arguments.
 #[derive(Clone, Copy, Debug)]
 pub struct Exhibit {
@@ -25,10 +27,20 @@ pub struct Exhibit {
     pub description: &'static str,
     /// How many arguments the component is applied to.
     arguments: u32,
+    /// The display its term reduces to, if a film unfolds it into its
+    /// screen.
+    screen: Option<Ribbon>,
     build: fn(&Components, &mut TermStore) -> TermId,
 }
 
 impl Exhibit {
+    /// Where the cells of the display its term reduces to lie in its
+    /// diagram, if a film unfolds that display into its screen.
+    #[must_use]
+    pub const fn screen(&self) -> Option<Ribbon> {
+        self.screen
+    }
+
     /// Its term as written, unlinked, built in `store`, which holds the
     /// library's terms under the handles `components` knows them by.
     #[must_use]
@@ -100,6 +112,15 @@ fn small(value: f64) -> Floating<4, 4> {
     Floating::<53, 11>::from_f64(value).convert::<4, 4>()
 }
 
+/// The cells of a display five by five, its pixels `size` deep.
+const fn five_by_five(size: u32) -> Ribbon {
+    let Ok(size) = PixelSize::new(size) else { panic!("a pixel size") };
+    Ribbon { size, shape: FIVE_BY_FIVE }
+}
+
+/// A display five by five.
+const FIVE_BY_FIVE: Shape = Shape { columns: 5, rows: 5 };
+
 /// The pixels of a λ five by five, as columns and rows.
 const LAMBDA: [(u32, u32); 7] = [(0, 0), (1, 1), (2, 2), (1, 3), (3, 3), (0, 4), (4, 4)];
 
@@ -130,8 +151,7 @@ fn drawn(
     store: &mut TermStore,
 ) -> TermId {
     let binary = Binary::new(PixelSize::new(size).expect("a pixel size"));
-    let shape = Shape { columns: 5, rows: 5 };
-    let canvas = Canvas::filled(shape, binary.off()).expect("twenty-five pixels");
+    let canvas = Canvas::filled(FIVE_BY_FIVE, binary.off()).expect("twenty-five pixels");
     let writes: Vec<Write> = points
         .iter()
         .map(|&(column, row)| Write {
@@ -154,6 +174,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "not-true",
         description: "not true: a truth value",
         arguments: 1,
+        screen: None,
         build: |components, store| {
             components.logic.boolean.not().apply_to(true, store).term().term()
         },
@@ -162,6 +183,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "church-multiply",
         description: "2 × 3 in Church numerals",
         arguments: 2,
+        screen: None,
         build: |components, store| {
             let multiply = components.natural.church.multiply().apply_to(2, store);
             multiply.apply_to(3, store).term().term()
@@ -171,6 +193,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "binary-add",
         description: "12 + 8 in binary",
         arguments: 2,
+        screen: None,
         build: |components, store| {
             let add = components.natural.binary.add().apply_to(12u64, store);
             add.apply_to(8u64, store).term().term()
@@ -180,6 +203,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "binary-add-large",
         description: "2048 + 2050 in binary",
         arguments: 2,
+        screen: None,
         build: |components, store| {
             let add = components.natural.binary.add().apply_to(2048u64, store);
             add.apply_to(2050u64, store).term().term()
@@ -189,6 +213,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "multiply-add",
         description: "10 + 3 × −2, the step of every product",
         arguments: 3,
+        screen: None,
         build: |components, store| {
             let step = components.model.llama.multiply_add().apply_to(Integer::from(3), store);
             let step = step.apply_to(Integer::from(-2), store);
@@ -199,6 +224,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "float-add",
         description: "1.5 + 2.25 in binary32",
         arguments: 3,
+        screen: None,
         build: |components, store| {
             let add = components.float.arithmetic.add::<24, 8>().apply_to((), store);
             let add = add.apply_to(single(1.5), store);
@@ -209,6 +235,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "float8-add",
         description: "1.5 + 2.25 in floats of eight bits",
         arguments: 3,
+        screen: None,
         build: |components, store| {
             let add = components.float.arithmetic.add::<4, 4>().apply_to((), store);
             // 1.5 is 1.100 × 2⁰ and 2.25 is 1.001 × 2¹: a sign bit, the
@@ -222,6 +249,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "matrix-times-ones",
         description: "[[1, 2], [3, 4]] times [1, 1]",
         arguments: 2,
+        screen: None,
         build: |components, store| {
             let apply = components.data.matrix.integer_apply::<2, 2>();
             let apply = apply.apply_to([integers([1, 2]), integers([3, 4])], store);
@@ -232,6 +260,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "softmax-quarters",
         description: "softmax of (0, ln 3) in binary32, a quarter and three",
         arguments: 1,
+        screen: None,
         build: |components, store| {
             let softmax = components.float.network.softmax::<2>();
             softmax.apply_to([single(0.0), single(3f32.ln())], store).term().term()
@@ -241,6 +270,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "softmax-float8",
         description: "softmax of (0, ln 3) in floats of eight bits, a quarter and three",
         arguments: 1,
+        screen: None,
         build: |components, store| {
             // ln 3 rounds to 1.125 in eight bits, whose exponential rounds
             // to 3: the weights are a quarter and three exactly.
@@ -252,6 +282,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "matrix-vector",
         description: "a matrix times a vector",
         arguments: 2,
+        screen: None,
         build: |components, store| {
             let apply = components.data.matrix.integer_apply::<2, 2>();
             let apply = apply.apply_to([integers([1, 2]), integers([3, 4])], store);
@@ -262,6 +293,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "softmax",
         description: "softmax of (1, 2) in binary32",
         arguments: 1,
+        screen: None,
         build: |components, store| {
             let softmax = components.float.network.softmax::<2>();
             softmax.apply_to([single(1.0), single(2.0)], store).term().term()
@@ -271,6 +303,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "rms-norm",
         description: "RMSNorm of (3, 4)",
         arguments: 4,
+        screen: None,
         build: |components, store| {
             let norm = components.float.network.rms_norm::<24, 8, 2>().apply_to((), store);
             let norm = norm.apply_to(single(1e-5), store);
@@ -282,6 +315,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "attention",
         description: "one head of attention over two positions",
         arguments: 4,
+        screen: None,
         build: |components, store| {
             let head = components.float.network.attention_head::<2, 2>();
             let head = head.apply_to(single(0.5), store);
@@ -297,6 +331,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "cache-push",
         description: "a key and a value pushed onto a cache",
         arguments: 3,
+        screen: None,
         build: |components, store| {
             let mut cache = lambda_library::KeyValues::<2>::new();
             cache.push(integers([1, 2]), integers([3, 4]));
@@ -309,6 +344,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "choose",
         description: "the token of the greatest of four scores, the third",
         arguments: 1,
+        screen: None,
         build: |components, store| {
             let choose = components.model.llama.choose();
             choose.apply_to(integers([1, 0, 3, 2]).to_vec(), store).term().term()
@@ -318,6 +354,7 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "pixel-write",
         description: "a pixel lit on a display of two by two",
         arguments: 4,
+        screen: None,
         build: |components, store| {
             let binary = Binary::new(PixelSize::new(2).expect("a pixel size"));
             let canvas =
@@ -332,24 +369,28 @@ pub const EXHIBITS: &[Exhibit] = &[
         name: "display-lambda",
         description: "a λ drawn on a display of five by five, a pixel at a time",
         arguments: 2,
+        screen: Some(five_by_five(2)),
         build: |components, store| drawn(&LAMBDA, 2, components, store),
     },
     Exhibit {
         name: "display-ring",
         description: "a ring drawn on a display of five by five, four segments of three pixels",
         arguments: 2,
+        screen: Some(five_by_five(2)),
         build: |components, store| drawn(&RING, 2, components, store),
     },
     Exhibit {
         name: "display-ring-deep",
         description: "a ring drawn on a display of five by five, its pixels two levels deep",
         arguments: 2,
+        screen: Some(five_by_five(4)),
         build: |components, store| drawn(&RING, 4, components, store),
     },
     Exhibit {
         name: "display-text",
         description: "\"hi\" written on a display",
         arguments: 3,
+        screen: None,
         build: |components, store| {
             let glyphs = Rc::new(GlyphSet::unscii_8().only(|character| "hi".contains(character)));
             let layout = TextLayout::new(
@@ -418,6 +459,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_exhibit_with_a_screen_reduces_to_a_display_of_that_screen() {
+        use lambda_library::Encoding;
+        use lambda_library::components::display::grid::Display;
+        use lambda_reduce::Fuel;
+        let StandardLibrary { mut library, components } = StandardLibrary::new();
+        let mut screens = 0;
+        for exhibit in EXHIBITS {
+            let Some(screen) = exhibit.screen() else { continue };
+            screens += 1;
+            let term = exhibit.build(&components, &mut library);
+            let normal = library.normalize(term, Fuel::steps(100_000)).unwrap();
+            let canvas = Display::decode(library.store(), normal.term).unwrap();
+            let decoded = Ribbon { size: canvas.size(), shape: canvas.shape() };
+            assert_eq!(screen, decoded, "{}", exhibit.name);
+        }
+        assert_eq!(screens, 3);
     }
 
     #[test]

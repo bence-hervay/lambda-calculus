@@ -392,16 +392,6 @@ impl Order {
     }
 }
 
-fn mixed(from: PictureBox, to: PictureBox, amount: f64) -> PictureBox {
-    let mix = |from: f64, to: f64| from + (to - from) * amount;
-    PictureBox {
-        left: mix(from.left, to.left),
-        top: mix(from.top, to.top),
-        right: mix(from.right, to.right),
-        bottom: mix(from.bottom, to.bottom),
-    }
-}
-
 impl Tween {
     /// The step from `before` to `after` that `provenance` describes, its
     /// positions at rest in the colours `arrived` as it starts.
@@ -586,7 +576,7 @@ impl Tween {
     /// lines, for a camera to follow so that the frame drifts with them.
     #[must_use]
     pub fn bounds_at(&self, within: f64, timing: &Timing) -> PictureBox {
-        mixed(self.ends.0, self.ends.1, timing.progress(within))
+        self.ends.0.mixed(self.ends.1, timing.progress(within))
     }
 
     /// Everything the lines of `parts` cover at any moment, if there are

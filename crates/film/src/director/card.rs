@@ -695,6 +695,7 @@ mod tests {
                 text: "3.75".into(),
                 colour: Rgb::WHITE,
                 turns: Seconds::ZERO,
+                unfolds: None,
                 lands: Seconds::ZERO,
             }),
             note: Some(("in unary, it would not fit".into(), Seconds::ZERO)),
