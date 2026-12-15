@@ -16,9 +16,11 @@
 //! and the next frame builds the run's term again and reduces it from the
 //! start, which costs the beta-steps before that frame once.
 
+use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -318,6 +320,31 @@ impl RunTermOptions {
     pub const DEFAULT: Self = Self { nodes: NodeLimit::nodes(50_000_000), store: 120_000_000 };
 }
 
+/// The fewest distinct nodes a value of a run has for
+/// [`RunTerm::current_arguments`] to give it.
+pub const MARKED_NODES: usize = 64;
+
+/// Whether `term` of `store` has `nodes` distinct nodes at least, counted
+/// no further than that.
+fn has_nodes(store: &TermStore, term: TermId, nodes: usize) -> bool {
+    let mut seen = HashSet::new();
+    let mut stack = vec![term];
+    while let Some(term) = stack.pop() {
+        if !seen.insert(term) {
+            continue;
+        }
+        if seen.len() >= nodes {
+            return true;
+        }
+        match store.node(term) {
+            Node::Var(_) => {}
+            Node::Abs(body) => stack.push(body),
+            Node::App(function, argument) => stack.extend([function, argument]),
+        }
+    }
+    false
+}
+
 /// The term of a run at its beta-steps, read back as the machine's shared
 /// form, forward only.
 pub struct RunTerm {
@@ -329,6 +356,10 @@ pub struct RunTerm {
     nodes: u64,
     /// The model's term in the store, once looked for.
     model: Option<Option<TermId>>,
+    /// The values of the application last asked for, with the beta-steps
+    /// its reduction spans, kept while the store holds their terms: the
+    /// same terms at every beta-step of it.
+    arguments: Option<(Range<u64>, Vec<TermId>)>,
 }
 
 impl fmt::Debug for RunTerm {
@@ -356,6 +387,7 @@ impl RunTerm {
             reached: None,
             nodes: 0,
             model: None,
+            arguments: None,
         };
         term.reach(0)?;
         Ok(term)
@@ -381,6 +413,7 @@ impl RunTerm {
         if self.store.len() > self.options.store {
             self.store = TermStore::new();
             self.model = None;
+            self.arguments = None;
         }
         let run = &*self.run;
         let held = run.held();
@@ -416,13 +449,21 @@ impl RunTerm {
     /// reached last takes, as terms of its store, each once: what it is
     /// given or an earlier application made, not the constants it reads,
     /// such as the model, which its region shows. None once it has reduced
-    /// them all.
+    /// them all. A value of fewer than `MARKED_NODES` distinct nodes,
+    /// such as a truth value or a small number, is left out: the store
+    /// shares it with every other place it occurs in the run's term, so it
+    /// is no one part of the term.
     ///
     /// # Errors
     ///
     /// Fails if an argument's term cannot be made from the journal.
     pub fn current_arguments(&mut self) -> Result<Vec<TermId>, SourceError> {
         let Some((beta_steps, _)) = self.reached else { return Ok(Vec::new()) };
+        if let Some((span, terms)) = &self.arguments
+            && span.contains(&beta_steps)
+        {
+            return Ok(terms.clone());
+        }
         let run = &*self.run;
         let held = run.held();
         let sources = Sources { journal: &run.journal, library: &run.library, held: &held };
@@ -433,10 +474,19 @@ impl RunTerm {
         let mut terms: Vec<TermId> = Vec::new();
         for part in tracked.arguments {
             let value = matches!(part.role, Role::Value | Role::Prepared(_));
-            if value && !terms.contains(&part.term) {
+            if value
+                && !terms.contains(&part.term)
+                && has_nodes(&self.store, part.term, MARKED_NODES)
+            {
                 terms.push(part.term);
             }
         }
+        // The application is the first that ends after the beta-steps, and
+        // stays so until it ends.
+        let span = tracked.interval.map_or(beta_steps..beta_steps + 1, |interval| {
+            beta_steps.min(interval.start)..interval.end
+        });
+        self.arguments = Some((span, terms.clone()));
         Ok(terms)
     }
 
@@ -827,6 +877,26 @@ mod tests {
             }
         }
         bitmap
+    }
+
+    #[test]
+    fn a_value_counts_its_distinct_nodes_only_as_far_as_it_needs_to() {
+        let mut store = TermStore::new();
+        // `λa b. b`, three nodes, and a Church numeral, whose application
+        // nodes are each one node, distinct from the others.
+        let small = lambda_syntax::named::parse("λa b. b", &mut store).unwrap();
+        assert!(has_nodes(&store, small, 3) && !has_nodes(&store, small, 4));
+        let mut numeral = store.var(lambda_term::Index::new(0));
+        for _ in 0..100 {
+            let f = store.var(lambda_term::Index::new(1));
+            numeral = store.app(f, numeral);
+        }
+        let numeral = store.abs(numeral);
+        let numeral = store.abs(numeral);
+        assert!(has_nodes(&store, numeral, MARKED_NODES));
+        // Shared subterms count once: `(λa b. b) (λa b. b)` is four.
+        let twice = store.app(small, small);
+        assert!(has_nodes(&store, twice, 4) && !has_nodes(&store, twice, 5));
     }
 
     #[test]
