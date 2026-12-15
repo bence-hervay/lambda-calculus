@@ -2,6 +2,8 @@
 //! while they are in use.
 
 use lambda_diagram::Layouter;
+use lambda_term::TermTable;
+use lambda_term::traversal::{Folded, tabulate};
 
 use crate::colour::Rgb;
 use crate::motion::{Provenance, StepColours, Tree, TreeError, TreeLimit, Tween};
@@ -37,9 +39,18 @@ pub(super) struct Motions {
     tweens: Vec<((usize, u64, bool), Tween)>,
     /// The colours carried to the latest state they were carried to.
     carried: Option<(u64, Vec<Rgb>)>,
+    /// The latest state colours all alike were carried to.
+    carried_alike: Option<u64>,
     /// The first step they could not be carried through, a state too
     /// large to follow on either side of it.
     uncarried: Option<u64>,
+    /// The positions of the tree of every subterm of a state met, counted
+    /// on the graph, for the states colours all alike are carried through.
+    sizes: TermTable<u64>,
+    /// Whether colours all alike are carried one position at a time too,
+    /// as a check on the short cut.
+    #[cfg(test)]
+    pub(super) walks_alike: bool,
 }
 
 impl Default for Motions {
@@ -83,8 +94,20 @@ impl Motions {
             provenances: Vec::new(),
             tweens: Vec::new(),
             carried: None,
+            carried_alike: None,
             uncarried: None,
+            sizes: TermTable::new(),
+            #[cfg(test)]
+            walks_alike: false,
         }
+    }
+
+    /// Whether colours carried all alike are carried by counting.
+    fn carries_alike(&self) -> bool {
+        #[cfg(test)]
+        return !self.walks_alike;
+        #[cfg(not(test))]
+        true
     }
 
     /// The tree of `state`.
@@ -111,6 +134,12 @@ impl Motions {
         if self.uncarried.is_some_and(|step| step < state) {
             return Err(Unmoving::TooLarge);
         }
+        if let Some(&colour) = initial.first()
+            && initial.iter().all(|&each| each == colour)
+            && self.carries_alike()
+        {
+            return self.carried_alike(reduction, state, (colour, initial));
+        }
         let (mut at, mut colours) = match self.carried.take() {
             Some((at, colours)) if at <= state => (at, colours),
             _ => (0, initial.to_vec()),
@@ -133,6 +162,55 @@ impl Motions {
         }
         self.carried = Some((state, colours.clone()));
         Ok(colours)
+    }
+
+    /// The colours of `state`'s positions, carried from `initial`, the
+    /// first state's, all `colour`: every position of a later state comes
+    /// from one of the first's, so all are `colour` too, and carrying them
+    /// only has to find, as [`carried`](Self::carried) does, the first step
+    /// with a state on either side too large to follow, by counting the
+    /// positions of the states on the graph.
+    fn carried_alike(
+        &mut self,
+        reduction: &SteppedTerm,
+        state: u64,
+        (colour, initial): (Rgb, &[Rgb]),
+    ) -> Result<Vec<Rgb>, Unmoving> {
+        let mut at = match self.carried_alike.take() {
+            Some(at) if at <= state => at,
+            _ => 0,
+        };
+        while at < state {
+            if !self.follows(reduction, at) || !self.follows(reduction, at + 1) {
+                self.uncarried = Some(at);
+                self.carried_alike = Some(at);
+                return Err(Unmoving::TooLarge);
+            }
+            at += 1;
+        }
+        self.carried_alike = Some(state);
+        if state == 0 {
+            return Ok(initial.to_vec());
+        }
+        let positions = self.positions(reduction, state);
+        Ok(vec![colour; usize::try_from(positions).expect("a state that follows fits")])
+    }
+
+    /// The positions of the tree of `state`.
+    fn positions(&mut self, reduction: &SteppedTerm, state: u64) -> u64 {
+        let term = reduction.state(state);
+        tabulate(reduction.store(), term, &mut self.sizes, |_, folded| match folded {
+            Folded::Var(_) => 1,
+            Folded::Abs(body) => body.saturating_add(1),
+            Folded::App(function, argument) => function.saturating_add(argument).saturating_add(1),
+        })
+    }
+
+    /// Whether the tree of `state` is small enough to be made, as
+    /// [`Tree::new`] decides.
+    fn follows(&mut self, reduction: &SteppedTerm, state: u64) -> bool {
+        let positions = self.positions(reduction, state);
+        positions <= self.limit.get() && u32::try_from(positions).is_ok()
     }
 
     fn ensure_tree(
@@ -207,5 +285,74 @@ impl Motions {
             keep(&mut self.tweens, key, tween);
         }
         Ok(&self.tweens.last().expect("kept just now").1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lambda_diagram::Style;
+    use lambda_reduce::Strategy;
+    use lambda_syntax::named::parse;
+    use lambda_term::TermStore;
+
+    use super::*;
+    use crate::source::StepLimit;
+
+    /// Two to the power two on Church numerals, whose states grow and
+    /// shrink.
+    fn power() -> SteppedTerm {
+        let mut store = TermStore::new();
+        let text = "(λn. n n) (λf x. f (f x))";
+        let term = parse(text, &mut store).unwrap();
+        SteppedTerm::of(store, term, Strategy::NormalOrder, StepLimit::DEFAULT)
+    }
+
+    /// What carrying colours to each of `states` in turn gives: the
+    /// colours, or none if a state on the way is too large, and the first
+    /// step found too large.
+    fn carry(
+        motions: &mut Motions,
+        reduction: &SteppedTerm,
+        states: &[u64],
+        initial: &[Rgb],
+    ) -> Vec<(Option<Vec<Rgb>>, Option<u64>)> {
+        let mut layouter = Layouter::new(Style::Standard);
+        states
+            .iter()
+            .map(|&state| {
+                let carried = match motions.carried(reduction, state, initial, &mut layouter) {
+                    Ok(colours) => Some(colours),
+                    Err(Unmoving::TooLarge) => None,
+                    Err(Unmoving::Failed(error)) => panic!("{error}"),
+                };
+                (carried, motions.uncarried)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn colours_all_alike_are_carried_as_walking_each_step_carries_them() {
+        let mut reduction = power();
+        let total = reduction.total().unwrap();
+        let mut counter = Motions::default();
+        let positions: Vec<u64> =
+            (0..=total).map(|state| counter.positions(&reduction, state)).collect();
+        let largest = *positions.iter().max().unwrap();
+        // Steps are walked before the largest state is met.
+        assert!(positions[..2].iter().all(|&first| first < largest), "{positions:?}");
+        let initial = vec![Rgb::WHITE; positions[0] as usize];
+        // On, back to the start, on again, back a little, and to the end.
+        let states: Vec<u64> = (0..=total).chain([0, 2]).chain(1..=total).chain([total]).collect();
+        // Every state small enough, and the largest too large to follow.
+        for limit in [largest, largest - 1] {
+            let limit = TreeLimit::positions(limit);
+            let mut walking = Motions { walks_alike: true, ..Motions::new(limit) };
+            let mut counting = Motions::new(limit);
+            let walked = carry(&mut walking, &reduction, &states, &initial);
+            let counted = carry(&mut counting, &reduction, &states, &initial);
+            assert_eq!(counted, walked, "{limit:?}");
+            let too_large = walked.iter().any(|(carried, _)| carried.is_none());
+            assert_eq!(too_large, limit.get() < largest, "{limit:?}");
+        }
     }
 }

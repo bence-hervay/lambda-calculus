@@ -557,6 +557,41 @@ mod tests {
         }
     }
 
+    /// A card of Church addition, its term risen from the words of its
+    /// example, reduced, held, wound back in a few frames and reduced
+    /// again.
+    const CARD: &str = "film 192x108 30fps\n    background #000000\n    plain #8a8aa0\n\
+        palette\n    variable 0  argument 220  link 55\n    value 215  operation 0  result 120\n\
+        shot cards 6s\nlayer cards/add\n    source  exhibit church-add\n    engine  stepper\n    \
+        beat 1.50s at 0\n    beat 3.00s at all\n    beat 3.10s at all\n    \
+        beat 3.20s at 0 linear\n    beat 5.80s at all linear\n    \
+        style move hold 16.667% tint mix smoother\n    mark variable redex\n    \
+        mark argument argument\n    mark link link\n    \
+        camera at 0s fit whole squeeze 40x margin 6%\n    follow 0.25s\n    \
+        title \"Church numerals\" at 0s\n    \
+        example at 0.10s spread 0.30s rise 0.50s gather 0.80s white 1.10s\n    \
+        say \"3\" argument 1 hue value\n    say \"+\" function hue operation\n    \
+        say \"5\" argument 2 hue value\n    result \"8\" hue result at 3.00s land 3.20s\n";
+
+    #[test]
+    fn a_card_s_colours_carried_by_counting_draw_what_walking_each_step_draws() {
+        let storyboard = crate::storyboard::read(CARD).unwrap();
+        let mut counting = Director::new(storyboard.clone()).unwrap();
+        let mut walking = Director::new(storyboard).unwrap();
+        for slot in &mut walking.slots {
+            slot.motions.walks_alike = true;
+        }
+        for frame in 0..counting.frames() {
+            let index = FrameIndex::new(frame);
+            let counted = counting.draw(index).unwrap().to_vec();
+            assert!(walking.draw(index).unwrap() == counted.as_slice(), "frame {frame}");
+        }
+        // The card's colours start all alike, which is what lets them be
+        // carried by counting: were they to start otherwise, every step
+        // would be walked again, and drawing a card would slow down.
+        assert!(counting.layers.iter().all(|layer| layer.carries_alike() == Some(true)));
+    }
+
     #[test]
     fn the_terms_of_the_parts_rise_over_their_words_and_no_band_hides_them() {
         let storyboard = crate::storyboard::read(

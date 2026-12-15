@@ -49,7 +49,7 @@ pub(super) struct Slot {
     /// Pictures drawn lately: the layer, the state and the picture.
     pictures: Vec<(usize, u64, Picture)>,
     /// What its steps shown in motion need.
-    motions: Motions,
+    pub(super) motions: Motions,
     /// The bits of binary lambda calculus of the states it has counted.
     bits: BitLengths,
 }
@@ -249,6 +249,14 @@ impl LayerState {
             key: None,
             last: Seconds::ZERO,
         }
+    }
+
+    /// Whether the colours it carries through its steps, if it carries
+    /// any, start all alike.
+    #[cfg(test)]
+    pub(super) fn carries_alike(&self) -> Option<bool> {
+        let carried = self.step_colours.carried.as_ref()?;
+        Some(carried.windows(2).all(|pair| pair[0] == pair[1]))
     }
 
     /// The rectangle of the frame the layer is in at `local`, from the
