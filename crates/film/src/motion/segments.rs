@@ -265,9 +265,10 @@ pub enum Pairing {
     Extension,
     /// The redex's application link, which shrinks towards its left end,
     /// that end hanging on the line the function hangs from wherever the
-    /// line goes, to a unit past that line's right, into the line across
-    /// above it on that line, on the row where that line goes, fading out
-    /// as it shrinks; or the
+    /// line goes, to the unit of that line's own column if it starts on
+    /// the line, or to nothing if it starts to its right, into the line
+    /// across above it on that line, on the row where that line goes,
+    /// fading out as it shrinks; or the
     /// redex's abstraction line if its variable does not occur, which
     /// shrinks to its left end and fades.
     Shrinks,
@@ -601,9 +602,10 @@ fn caps(
 /// Where the link of the redex of the step `provenance` describes, from
 /// the diagram of `before`, whose node segments are `from`, goes as it
 /// shrinks, given the `pairs` of the rest: into its left end, which hangs
-/// on the line its function hangs from, wherever that line goes, and into
-/// the lowest line across above it on that line, on the row where that
-/// line goes. None if it is no link, or the line it hangs on goes nowhere.
+/// on the line its function hangs from, wherever that line goes, as far
+/// as [`link_target`] says, and into the lowest line across above it on
+/// that line, on the row where that line goes. None if it is no link, or
+/// the line it hangs on goes nowhere.
 fn attached_link(
     before: &Tree,
     from: &[Segment],
@@ -652,8 +654,17 @@ fn attached_link(
     else {
         return None;
     };
-    // A unit past the right of the line it hangs on, which it does not
-    // hide under.
-    let end = hung_to + (left - column);
-    Some(Segment::Across { row: above_to, left: end, right: hung_to + 1.5 })
+    Some(link_target(above_to, (left, column), hung_to))
+}
+
+/// Where a link whose left end is at `left`, hanging on the line in
+/// `column`, ends on `row` once that line has gone to the column `to`:
+/// its left end as far from the line as it starts, and, if it starts on
+/// the line, one unit wide, the line's own, so that the line covers it;
+/// if it starts to the right of the line, nothing, at its left end.
+pub(super) fn link_target(row: f64, (left, column): (f64, f64), to: f64) -> Segment {
+    let end = to + (left - column);
+    // A line takes the half unit either side of its column.
+    let right = if left < column + 0.5 { to + 0.5 } else { end };
+    Segment::Across { row, left: end, right }
 }

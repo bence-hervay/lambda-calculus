@@ -5,7 +5,7 @@ use lambda_reduce::{Step, Stepper, Strategy};
 use lambda_syntax::named::parse;
 use lambda_term::{TermId, TermStore};
 
-use super::segments::leftmost_variable;
+use super::segments::{leftmost_variable, link_target};
 use super::*;
 use crate::colour::{Hue, Rgb};
 use crate::picture::PictureBox;
@@ -676,13 +676,13 @@ fn every_segment_of_both_diagrams_is_accounted_for_exactly_once() {
                         assert_eq!(pair.from.ends().1, whole.ends().1, "{}", at(pair));
                     }
                     // The binder of a variable that does not occur shrinks
-                    // to nothing, and the link to a unit past the line it
+                    // to nothing, and the link to the unit of the line it
                     // hangs on, or to nothing if it hangs on none.
                     Pairing::Shrinks => {
                         let departure = provenance.departures()[pair.before.index()];
                         assert_eq!(departure, Departure::Redex, "{}", at(pair));
                         if pair.before == provenance.redex() {
-                            assert!([0.0, 2.0].contains(&pair.to.length()), "{}", at(pair));
+                            assert!([0.0, 1.0].contains(&pair.to.length()), "{}", at(pair));
                         } else {
                             assert_eq!(provenance.copies(), 0, "{}", at(pair));
                             assert_eq!(pair.to, pair.from.shrunk_to_start(), "{}", at(pair));
@@ -802,14 +802,14 @@ fn a_copying_step_carries_a_whole_copy_to_each_occurrence_and_leaves_its_line_in
     assert_eq!(from[4], down(5.5, 1.0, 3.0));
     // The body's application stays; `λx` shrinks to its left end, where
     // it is, and the redex's link into its left end, on the first
-    // occurrence's line, which stays in its column, and into the body's
-    // link, on its row, where it is too.
+    // occurrence's line, the unit of that line, which stays in its
+    // column, and into the body's link, on its row, where it is too.
     assert_eq!(find(2, Pairing::Same).after, Some(Position(0)));
     let Segment::Across { row: body, .. } = find(2, Pairing::Same).to else {
         panic!("a link runs across");
     };
     assert_eq!(body, 2.5);
-    assert_eq!(find(0, Pairing::Shrinks).to, across(2.5, 1.0, 3.0));
+    assert_eq!(find(0, Pairing::Shrinks).to, across(2.5, 1.0, 2.0));
     // `λx` is cut half way between the occurrences, and each piece shrinks
     // onto its copy's line, to the unit over it, a unit above the copy's
     // foot.
@@ -1040,7 +1040,7 @@ fn a_binder_s_pieces_turn_with_their_occurrences() {
 }
 
 #[test]
-fn a_redex_s_link_shrinks_into_the_line_above_it_to_a_unit_past_the_line_it_hangs_on() {
+fn a_redex_s_link_shrinks_into_the_line_above_it_and_into_the_line_it_hangs_on() {
     let mut store = TermStore::new();
     let texts = [
         "λz. (λx. x x) (λy. z y)",
@@ -1071,7 +1071,8 @@ fn a_redex_s_link_shrinks_into_the_line_above_it_to_a_unit_past_the_line_it_hang
                 Segment::Down { column, .. } => column,
             };
             // Its left end keeps as far from that line as it starts, on
-            // every frame, and it shrinks to a unit past the line's right.
+            // every frame, and it shrinks to the line's own unit, which
+            // covers it: it starts on the line.
             let apart = left_of(link.from) - left_of(line.from);
             for amount in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 let (end, on) =
@@ -1079,7 +1080,9 @@ fn a_redex_s_link_shrinks_into_the_line_above_it_to_a_unit_past_the_line_it_hang
                 assert!((left_of(end) - left_of(on) - apart).abs() < 1e-9, "{text} {index}");
             }
             let Segment::Down { column, .. } = line.to else { panic!("a line runs down") };
-            assert_eq!(link.to.ends().1.0, column + 1.5, "{text} {index}");
+            assert!(apart < 0.5, "{text} {index}");
+            let ((start, _), (end, _)) = link.to.ends();
+            assert_eq!((start, end), (column - 0.5, column + 0.5), "{text} {index}");
             // Into the line across above it, on the row where that line
             // goes, which may be up or down the line from where it is.
             let (Segment::Across { row, .. }, Segment::Across { row: target, .. }) =
@@ -1806,5 +1809,33 @@ fn an_outline_frames_the_lines_that_change_and_draws_the_middle_of_those_that_st
     assert!(empty(30, 84) && empty(30, 85));
     for row in 0..100 {
         assert!((70..85).all(|column| empty(column, row)), "{row}");
+    }
+}
+
+#[test]
+fn a_link_ends_as_the_unit_of_its_line_if_it_starts_on_it_and_as_nothing_if_it_starts_right_of_it()
+{
+    // Its left end on the line's left edge, or inside the line: the line's
+    // own unit, never past the line's right edge, wherever the line goes.
+    for (left, to) in [(4.5, 5.0), (4.5, 9.0), (4.8, 2.0)] {
+        let Segment::Across { row, left: start, right } = link_target(3.5, (left, 5.0), to) else {
+            panic!("a link runs across");
+        };
+        assert_eq!(row, 3.5);
+        assert!((start - (to + left - 5.0)).abs() < 1e-12);
+        assert_eq!(right, to + 0.5);
+        assert!(right - start <= 1.0);
+    }
+    assert_eq!(
+        link_target(3.5, (4.5, 5.0), 9.0),
+        Segment::Across { row: 3.5, left: 8.5, right: 9.5 }
+    );
+    // Its left end at the line's right edge or further: nothing, at its
+    // left end, as far from the line as it starts.
+    for (left, to) in [(5.5, 5.0), (7.0, 9.0)] {
+        let target = link_target(3.5, (left, 5.0), to);
+        let end = to + left - 5.0;
+        assert_eq!(target, Segment::Across { row: 3.5, left: end, right: end });
+        assert_eq!(target.length(), 0.0);
     }
 }
