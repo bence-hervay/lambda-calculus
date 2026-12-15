@@ -13,7 +13,9 @@
 //! step, from which [`check_last_step`] rebuilds the last step as a term
 //! and reduces it alone, and [`check_reduced`] every application the run
 //! reduced. [`shown()`] is the run of a loop that shows its text, its
-//! prompt shown and encoded by the library's components first.
+//! prompt shown and encoded by the library's components first; and
+//! [`continuation()`] is what such a run writes after its prompt, from the
+//! plain pass alone, for prompts read by [`read_prompts`].
 
 use std::any::Any;
 use std::fmt;
@@ -45,10 +47,12 @@ use crate::float::ForwardError;
 use crate::integer::{IntegerError, IntegerForward, IntegerModel};
 use crate::model::{Position, TokenId};
 
+mod continuation;
 mod shown;
 #[cfg(test)]
 mod tests;
 
+pub use self::continuation::{Continuation, ContinuationError, continuation, read_prompts};
 pub use self::shown::{PromptTokens, ShownPrompt, ShownRun, shown};
 
 /// The window a run generates in, and when it stops.

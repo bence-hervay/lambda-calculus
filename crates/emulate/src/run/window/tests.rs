@@ -203,7 +203,7 @@ fn a_ledger_a_window_run_writes_makes_what_it_compared_native_in_the_same_run_ag
 /// A run that shows the prompt `ab` on a page of 4 × 2 cells and encodes
 /// it after a space, then eight tokens in a window of four, each shown:
 /// every append, the encoding and the window's bookkeeping reduced as
-/// terms.
+/// terms; the tokens chosen, or drawn from a seed by the table it holds.
 struct ShownLetters {
     integer: IntegerModel,
     library: Library,
@@ -212,10 +212,23 @@ struct ShownLetters {
     layout: Rc<TextLayout>,
     empty: PageState,
     picked: Vec<TokenId>,
+    table: Option<HeldSamplingTable>,
     run: ShownRun<PageState>,
 }
 
 fn shown_letters() -> ShownLetters {
+    shown_letters_drawn(None)
+}
+
+/// The letter of a token of [`spaced_letters`].
+fn letter(token: TokenId) -> u8 {
+    match token.get() {
+        0 => b' ',
+        letter => b'a' + letter as u8 - 1,
+    }
+}
+
+fn shown_letters_drawn(seed: Option<u64>) -> ShownLetters {
     let integer = IntegerModel::quantise(&random_model(2), QuantiseOptions::DEFAULT).expect("fits");
     let weights = Rc::new(integer.model_weights().expect("the library takes the model"));
     let StandardLibrary { mut library, .. } = StandardLibrary::new();
@@ -235,12 +248,23 @@ fn shown_letters() -> ShownLetters {
     let show =
         HeldShow::<PageSink>::new(HeldName::new("page"), held_vocabulary, terminal, &mut library);
     let policy = |component: &ComponentIdentity| match component.name {
-        "model_llama_shown" => Stage::Descend,
+        "model_llama_shown" | "model_llama_drawn_shown" => Stage::Descend,
         "generate_window_place"
         | "generate_window_next"
         | "display_text_append"
+        | "sample_logits"
         | "token_encode" => Stage::Reduce,
         _ => Stage::Native,
+    };
+    let table = seed.map(|_| {
+        let table = SamplingTable::exponential(TableOptions::DEFAULT, LengthLimit::DEFAULT)
+            .expect("a table");
+        Sample::hold(HeldName::new("sampling"), table, library.store_mut(), NodeLimit::UNLIMITED)
+            .expect("held")
+    });
+    let drawing = match (&table, seed) {
+        (Some(table), Some(seed)) => Drawing::Drawn { table, seed },
+        _ => Drawing::Greatest,
     };
     let empty = PageState::empty(&layout);
     let spaced = PromptTokens::Spaced { begin: TokenId::new(1) };
@@ -256,18 +280,18 @@ fn shown_letters() -> ShownLetters {
         (&model, &show),
         prompt,
         OPTIONS,
-        Drawing::Greatest,
+        drawing,
         policy,
         progress,
     )
     .expect("runs");
     let picked = picked.into_inner();
-    ShownLetters { integer, library, model, show, layout, empty, picked, run }
+    ShownLetters { integer, library, model, show, layout, empty, picked, table, run }
 }
 
 #[test]
 fn a_shown_run_shows_and_encodes_its_prompt_and_shows_every_token_as_applications() {
-    let ShownLetters { integer, library, model, show, layout, empty, picked, mut run } =
+    let ShownLetters { integer, library, model, show, layout, empty, picked, mut run, .. } =
         shown_letters();
     // The beginning, then the space and the letters.
     assert_eq!(run.prompt, tokens(&[1, 0, 1, 2]));
@@ -276,14 +300,8 @@ fn a_shown_run_shows_and_encodes_its_prompt_and_shows_every_token_as_application
     assert_eq!(run.tokens, native.tokens);
     assert_eq!(picked, native.tokens);
     assert_eq!(run.steps, native.steps);
-    let text: Vec<u8> = b"ab"
-        .iter()
-        .copied()
-        .chain(run.tokens.iter().map(|&token| match token.get() {
-            0 => b' ',
-            letter => b'a' + letter as u8 - 1,
-        }))
-        .collect();
+    let text: Vec<u8> =
+        b"ab".iter().copied().chain(run.tokens.iter().map(|&token| letter(token))).collect();
     assert!(run.shown == empty.appended(&layout, &text).expect("its terminal"));
     // The prompt's append and its encoding come first, then an append a
     // token; every application the run reduced reduces alone to its
@@ -301,6 +319,43 @@ fn a_shown_run_shows_and_encodes_its_prompt_and_shows_every_token_as_application
     let (reduced, _) =
         check_reduced(&mut run.journal, &library, &held, Fuel::UNLIMITED).expect("checks");
     assert!(reduced > 2 * run.tokens.len() as u64);
+}
+
+#[test]
+fn a_continuation_writes_what_a_shown_run_writes_after_its_prompt_chosen_or_drawn() {
+    for seed in [None, Some(7)] {
+        let ShownLetters { integer, layout, empty, table, run, .. } = shown_letters_drawn(seed);
+        let drawing = match (&table, seed) {
+            (Some(table), Some(seed)) => Drawing::Drawn { table: table.value(), seed },
+            _ => Drawing::Greatest,
+        };
+        let decode = |tokens: &[TokenId]| {
+            Ok::<_, std::convert::Infallible>(tokens.iter().map(|&token| letter(token)).collect())
+        };
+        let written =
+            continuation(IntegerPass::new(&integer), &run.prompt, OPTIONS, drawing, decode)
+                .expect("writes");
+        assert_eq!(written.tokens, run.tokens, "seed {seed:?}");
+        let text = [&b"ab"[..], &written.text].concat();
+        assert!(
+            run.shown == empty.appended(&layout, &text).expect("its terminal"),
+            "seed {seed:?}"
+        );
+    }
+}
+
+#[test]
+fn prompts_are_the_parts_between_lines_of_three_dashes() {
+    let text = "Once upon a time,\n---\nTwo lines\nof a prompt\r\n---\n-- not a line of three\n";
+    assert_eq!(
+        read_prompts(text),
+        ["Once upon a time,", "Two lines\nof a prompt", "-- not a line of three"]
+    );
+    // An empty file, and a separator at either end, leave empty parts.
+    assert_eq!(read_prompts(""), [""]);
+    assert_eq!(read_prompts("---\nA\n---\n"), ["", "A", ""]);
+    // A line with more than the dashes is part of a prompt.
+    assert_eq!(read_prompts("A\n--- \nB"), ["A\n--- \nB"]);
 }
 
 #[test]
