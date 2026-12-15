@@ -7,11 +7,11 @@ use std::num::NonZeroU32;
 
 use lambda_diagram::{
     Bitmap, BitmapError, Column, Dimensions, FrameError, Grey, Greymap, Height, Pixel, PixelLimit,
-    Row, Width,
+    Position as PicturePosition, Row, Width,
 };
 
 use super::super::pixel::PixelSize;
-use super::canvas::Shape;
+use super::canvas::{Position, Shape};
 use super::pixel_depth;
 use super::read::{ReadError, check, row_slots};
 
@@ -83,6 +83,37 @@ fn cell_top(shape: Shape) -> u32 {
     2 * own - 4
 }
 
+/// Where the cell of the pixel at `position` begins in the picture of a
+/// [`Display`](super::Display) of pixels of `size` and `shape`: the top
+/// left of the square of [`cell_side`] picture pixels that [`screen`] cuts
+/// out of the ribbon and puts at the pixel's place.
+///
+/// The diagram lays the display's rows out side by side, a ribbon: a row
+/// takes a slot for its selector and a pitch of slots a pixel, four picture
+/// columns a slot, and a pixel's cell begins at its first slot. Every cell
+/// begins on the same picture row, four rows above the line of its pixel's
+/// binder. The cells of a row lie side by side as on the screen, so the
+/// screen's pixel `(x, y)` in the display's row `r` shows the picture's
+/// pixel `(x, y − r · side)` moved by the origin of the row's first cell.
+///
+/// `None` if the cell lies past the columns a picture can have.
+///
+/// # Panics
+///
+/// Panics if `position` is not a pixel of `shape`: a caller's mistake.
+#[must_use]
+pub fn cell_origin(size: PixelSize, shape: Shape, position: Position) -> Option<PicturePosition> {
+    assert!(
+        position.column < shape.columns && position.row < shape.rows,
+        "{position} is not a pixel of a display of {shape}"
+    );
+    let row = u64::from(position.row).checked_mul(row_slots(size, shape))?;
+    let column = u64::from(position.column) * u64::from(size.pitch().0);
+    let slot = row.checked_add(1 + column)?;
+    let left = u32::try_from(slot.checked_mul(4)?).ok()?;
+    Some(PicturePosition { column: Column::new(left), row: Row::new(cell_top(shape)) })
+}
+
 /// The screen of a picture of a [`Display`](super::Display) of pixels of
 /// `size` and `shape`: the square of [`cell_side`] picture pixels of every
 /// pixel, from its selector and from four rows above its own binder, cut
@@ -105,12 +136,12 @@ pub fn screen(
     // the screen's sides, no wider and no higher, fit.
     let dimensions = screen_dimensions(size, shape).expect("no larger than the picture's width");
     let mut screen = Bitmap::new(dimensions, limit)?;
-    let (side, top, slots) = (cell_side(size), cell_top(shape), row_slots(size, shape));
-    let pitch = u64::from(size.pitch().0);
+    let side = cell_side(size);
     for row in 0..shape.rows {
         for column in 0..shape.columns {
-            let left = 4 * (u64::from(row) * slots + 1 + u64::from(column) * pitch);
-            let left = u32::try_from(left).expect("a column of the picture");
+            let origin = cell_origin(size, shape, Position { column, row })
+                .expect("a cell of a picture as wide as the display's slots");
+            let (left, top) = (origin.column.get(), origin.row.get());
             for y in 0..side {
                 for x in 0..side {
                     let shown = picture.get(Column::new(left + x), Row::new(top + y));

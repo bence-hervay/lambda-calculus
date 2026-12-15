@@ -721,6 +721,62 @@ fn a_screen_puts_every_pixel_s_cell_where_the_display_has_it() {
 }
 
 #[test]
+fn every_cell_begins_in_the_picture_where_the_screen_cuts_it_from() {
+    for (k, columns, rows) in [(2, 1, 1), (2, 3, 2), (3, 5, 3), (4, 2, 5), (2, 9, 4)] {
+        let shape = Shape { columns, rows };
+        let binary = Binary::new(size(k));
+        let shades = (0..shape.pixels())
+            .map(|pixel| if pixel % 3 == 1 { binary.off() } else { binary.on() })
+            .collect();
+        let canvas = Canvas::new(shape, shades).unwrap();
+        let mut store = TermStore::new();
+        let term = Display::encode(&canvas, &mut store).term();
+        let picture = draw(&store, term).unwrap();
+        let screen = screen(&picture, binary.size(), shape, PixelLimit::DEFAULT).unwrap();
+        let side = cell_side(binary.size());
+        let origin = |column, row| cell_origin(binary.size(), shape, Position { column, row });
+        let first = origin(0, 0).unwrap();
+        for row in 0..rows {
+            let mut shows = false;
+            for column in 0..columns {
+                let begins = origin(column, row).unwrap();
+                assert_eq!(begins.row, first.row, "every cell begins on one row");
+                for y in 0..side {
+                    for x in 0..side {
+                        let shown = lit_at(&screen, column * side + x, row * side + y);
+                        let drawn = lit_at(&picture, begins.column.get() + x, begins.row.get() + y);
+                        assert_eq!(
+                            shown, drawn,
+                            "k = {k}, {shape}, ({column}, {row}) at ({x}, {y})"
+                        );
+                        shows |= shown;
+                    }
+                }
+            }
+            assert!(shows, "k = {k}, {shape}: row {row} of the screen shows a lit pixel");
+        }
+        // The last cell ends at the picture's right edge.
+        let last = origin(columns - 1, rows - 1).unwrap();
+        assert_eq!(picture.dimensions().width.get(), last.column.get() + side - 1);
+    }
+}
+
+#[test]
+fn a_cell_past_the_columns_a_picture_can_have_has_no_origin() {
+    let (size, shape) = (size(2), Shape { columns: 1 << 20, rows: 1 << 12 });
+    assert!(cell_origin(size, shape, Position { column: 0, row: 0 }).is_some());
+    let last = Position { column: shape.columns - 1, row: shape.rows - 1 };
+    assert_eq!(cell_origin(size, shape, last), None);
+}
+
+#[test]
+#[should_panic(expected = "is not a pixel of a display of")]
+fn a_cell_origin_is_asked_only_of_a_pixel_of_the_display() {
+    let shape = Shape { columns: 3, rows: 2 };
+    let _ = cell_origin(size(2), shape, Position { column: 3, row: 0 });
+}
+
+#[test]
 fn a_screen_is_cut_only_from_a_display_s_picture_and_within_its_limit() {
     let binary = Binary::new(size(4));
     let shape = Shape { columns: 2, rows: 2 };

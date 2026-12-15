@@ -87,7 +87,9 @@ use self::path::LensKind;
 pub use self::path::{NoSuchCell, Path, Step, Turn};
 pub use self::program::{Write, Writes, run};
 pub use self::read::{ReadError, read};
-pub use self::screen::{ScreenError, box_average, cell_side, screen, screen_dimensions};
+pub use self::screen::{
+    ScreenError, box_average, cell_origin, cell_side, screen, screen_dimensions,
+};
 use super::pixel::{self, Pixel, Shade};
 use crate::component_group;
 use crate::components::Naming;
