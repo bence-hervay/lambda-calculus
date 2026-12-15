@@ -65,9 +65,6 @@ pub const LARGEST_PIXEL: f64 = 1.0 / 24.0;
 pub struct FitOptions {
     /// The part of the layer left empty on each side.
     pub margin: f64,
-    /// The largest a pixel of the picture is drawn, as a part of the
-    /// layer's height, on either axis.
-    pub largest_pixel: f64,
     /// The least part of the layer, less its margins, that a squeezed
     /// picture fills along its short side: squeezed further than its
     /// factor allows if it must be, as far as its largest pixel allows.
@@ -75,12 +72,10 @@ pub struct FitOptions {
 }
 
 impl FitOptions {
-    /// A margin of `margin`, a pixel of the picture at most
-    /// [`LARGEST_PIXEL`] of the layer's height, and a squeeze held to its
-    /// factor.
+    /// A margin of `margin`, and a squeeze held to its factor.
     #[must_use]
     pub const fn margin(margin: f64) -> Self {
-        Self { margin, largest_pixel: LARGEST_PIXEL, filled: 0.0 }
+        Self { margin, filled: 0.0 }
     }
 }
 
@@ -98,7 +93,7 @@ pub fn fit(target: PictureBox, screen: ScreenRect, fit: Fit, margin: f64) -> Vie
 /// less the margin on each side; with its proportions kept, or squeezed
 /// along one axis by at most the factor given, and further if it must be
 /// to fill as much of its short side as the options ask; a pixel of the
-/// picture drawn at most as large as they allow.
+/// picture drawn at most [`LARGEST_PIXEL`] of the layer's height.
 #[must_use]
 pub fn fit_with(target: PictureBox, screen: ScreenRect, fit: Fit, options: FitOptions) -> View {
     let width = (target.right - target.left).max(1.0);
@@ -106,7 +101,7 @@ pub fn fit_with(target: PictureBox, screen: ScreenRect, fit: Fit, options: FitOp
     let room = 1.0 - 2.0 * options.margin;
     let across = screen.width * room / width;
     let down = screen.height * room / height;
-    let largest = screen.height * options.largest_pixel;
+    let largest = screen.height * LARGEST_PIXEL;
     let (across, down) = match fit {
         Fit::Keep => {
             let scale = across.min(down).min(largest);
@@ -295,18 +290,6 @@ mod tests {
         let small = PictureBox { left: 0.0, top: 0.0, right: 100.0, bottom: 1.0 };
         let view = fit_with(small, SCREEN, Fit::Squeeze(4.0), options);
         assert!(close(view.scales(SCREEN).1, SCREEN.height * LARGEST_PIXEL));
-    }
-
-    #[test]
-    fn a_fit_draws_pixels_as_large_as_it_is_allowed() {
-        // Two rows of forty-one cells, two pixels a side: the largest pixel
-        // keeps it a strip; without it, it fills the screen.
-        let display = PictureBox { left: 0.0, top: 0.0, right: 82.0, bottom: 4.0 };
-        let strip = fit(display, SCREEN, Fit::Squeeze(f64::INFINITY), 0.0);
-        assert!(close(strip.scales(SCREEN).1, SCREEN.height * LARGEST_PIXEL));
-        let options = FitOptions { largest_pixel: f64::INFINITY, ..FitOptions::margin(0.0) };
-        let whole = fit_with(display, SCREEN, Fit::Squeeze(f64::INFINITY), options);
-        assert!(close(whole.width, 82.0) && close(whole.height, 4.0), "{whole:?}");
     }
 
     #[test]

@@ -678,16 +678,10 @@ impl LayerState {
             }
         }
         // The picture keeps clear of the captions. A card's term fills at
-        // least part of its room, squeezed as far as that takes; a display
-        // fills the view, however large its pixels.
+        // least part of its room, squeezed as far as that takes.
         let free = self.free_of_captions(layer, rectangle, text.height(film.text_scale));
         let options = FitOptions {
             margin: key.margin,
-            largest_pixel: if matches!(key.target, CameraTarget::Display) {
-                f64::INFINITY
-            } else {
-                LARGEST_PIXEL
-            },
             filled: if layer.card.is_some() { CARD_FILLED } else { 0.0 },
         };
         let target = fit_with(ahead, free, key.fit, options).extended(free, rectangle);
