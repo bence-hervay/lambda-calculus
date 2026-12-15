@@ -38,7 +38,6 @@ use lambda_library::components::control::sample::{LengthLimit, SamplingTable, Ta
 use lambda_library::components::display::grid::Shape;
 use lambda_library::components::display::interleaved::{
     Cycles, InterleavedPage, InterleavedPageState, InterleavedSink, InterleavedText, Layout,
-    OFF_BRIGHTNESS, ON_BRIGHTNESS,
 };
 use lambda_library::components::model::llama::components::{HeldSamplingTable, Sample};
 use lambda_library::components::model::llama::{HeldModel, LlamaGeneration, LlamaModel};
@@ -590,22 +589,48 @@ impl RunTerm {
     }
 }
 
-/// How a block of a page's display is lit.
-#[derive(Clone, Copy, PartialEq, Debug)]
+/// How a block of a page's display is lit, as whole counts of the pixels
+/// of its diagram: those it lights, of all it has, and those the block of
+/// an unlit pixel of the display lights and a lit one's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct BlockLevel {
-    /// The share of its pixels the display's diagram lights.
-    pub density: f64,
-    /// How bright the display's fixed calibration shows it: the block of
-    /// an unlit pixel at three eighths, a lit one's at five eighths.
-    pub brightness: f64,
+    /// The pixels it lights.
+    pub lit: u128,
+    /// The pixels it has.
+    pub area: u128,
+    /// The pixels the block of an unlit pixel lights, `K₀`.
+    pub off: u128,
+    /// The pixels the block of a lit pixel lights, `K₁`.
+    pub on: u128,
 }
 
 impl BlockLevel {
-    /// Whether it shows a lit pixel: brighter than halfway between the
-    /// block of an unlit pixel and a lit one's.
+    /// The share of its pixels it lights.
     #[must_use]
-    pub fn lit(self) -> bool {
-        self.brightness > f64::midpoint(OFF_BRIGHTNESS, ON_BRIGHTNESS)
+    pub fn density(self) -> f64 {
+        #[expect(clippy::cast_precision_loss, reason = "a share to show")]
+        let (lit, area) = (self.lit as f64, self.area as f64);
+        lit / area
+    }
+
+    /// How bright the film shows it, from 0 to 1: its count shifted so
+    /// that an unlit pixel's block is black and scaled so that a lit
+    /// one's is white, `clip((n − K₀)/(K₁ − K₀), 0, 1)`, the display's
+    /// fixed calibration turned to light on black. The library's own
+    /// mapping, which shows them at three eighths and five eighths, is
+    /// not the film's.
+    #[must_use]
+    pub fn shown(self) -> f64 {
+        #[expect(clippy::cast_precision_loss, reason = "a brightness to show")]
+        let (lit, off, on) = (self.lit as f64, self.off as f64, self.on as f64);
+        ((lit - off) / (on - off)).clamp(0.0, 1.0)
+    }
+
+    /// Whether it shows a lit pixel: it lights more than halfway from the
+    /// count of an unlit pixel's block to a lit one's.
+    #[must_use]
+    pub const fn is_lit(self) -> bool {
+        2 * self.lit > self.off + self.on
     }
 }
 
@@ -644,15 +669,19 @@ impl Blocks {
         let grid = layout.display_dimensions();
         let shape =
             Shape { columns: grid.width.get() / side.get(), rows: grid.height.get() / side.get() };
+        let (off, on) = (layout.block_density(false), layout.block_density(true));
         let levels = (0..shape.rows)
             .flat_map(|row| (0..shape.columns).map(move |column| (column, row)))
             .map(|(column, row)| {
                 let coverage = coverages
                     .get(Column::new(column), Row::new(first + row))
                     .expect("the frame covers the grid");
-                #[expect(clippy::cast_precision_loss, reason = "a share to show")]
-                let density = coverage.lit() as f64 / coverage.area() as f64;
-                BlockLevel { density, brightness: layout.brightness(coverage) }
+                BlockLevel {
+                    lit: coverage.lit(),
+                    area: coverage.area(),
+                    off: u128::from(off.lit),
+                    on: u128::from(on.lit),
+                }
             })
             .collect();
         Ok(Self { shape, side: side.get(), levels })
@@ -809,7 +838,7 @@ impl RunPage {
     pub fn writers(&mut self) -> Result<&[PageNumber], SourceError> {
         let lit = |pages: &[Option<(TermId, Blocks)>], page: usize| -> Vec<bool> {
             let (_, blocks) = pages[page].as_ref().expect("made");
-            blocks.levels.iter().map(|level| level.lit()).collect()
+            blocks.levels.iter().map(|level| level.is_lit()).collect()
         };
         let known = (0..=self.current).rev().find(|&page| self.writers[page].is_some());
         let first = match known {
@@ -967,16 +996,22 @@ mod tests {
         let bits = page.bits();
         assert!(bits.bits().iter().any(|&bit| bit) && bits.bits().iter().any(|&bit| !bit));
         for (level, &bit) in blocks.levels.iter().zip(bits.bits()) {
-            // Every block holds exactly its pixel's count, and the
-            // calibration shows it at its end.
+            // Every block holds exactly its pixel's count, and the film
+            // shows an unlit pixel's black and a lit one's white.
             let density = layout.block_density(bit);
-            #[expect(clippy::cast_precision_loss, reason = "small counts")]
-            let expected = density.lit as f64 / density.area as f64;
-            assert!((level.density - expected).abs() < 1e-12, "{level:?} for {bit}");
-            let end = if bit { ON_BRIGHTNESS } else { OFF_BRIGHTNESS };
-            assert!((level.brightness - end).abs() < 1e-12, "{level:?} for {bit}");
-            assert_eq!(level.lit(), bit);
+            assert_eq!(
+                (level.lit, level.area),
+                (u128::from(density.lit), u128::from(density.area)),
+                "{bit}"
+            );
+            assert_eq!(level.shown(), if bit { 1.0 } else { 0.0 });
+            assert_eq!(level.is_lit(), bit);
         }
+        // Between them, the brightness goes straight from black to white,
+        // and stays there beyond.
+        let level = |lit| BlockLevel { lit, area: 100, off: 40, on: 60 };
+        let shown: Vec<f64> = [30, 40, 45, 50, 60, 70].map(|lit| level(lit).shown()).to_vec();
+        assert_eq!(shown, [0.0, 0.0, 0.25, 0.5, 1.0, 1.0]);
         assert_eq!(blocks.size(), {
             let grid = layout.display_dimensions();
             (f64::from(grid.width.get()), f64::from(grid.height.get()))

@@ -38,7 +38,7 @@ film 1920x1080 60fps
     background #000000
     plain      #8a8aa0
     font       unscii-8 scale 2
-    counter    bottom-right
+    counter    bottom-right scale 4
     tempo      smooth 0.5s 1.2s
 
 -- The substitution's colours, the same in every step of every card: the
@@ -292,23 +292,25 @@ shot whole 34s
 -- beat of its appearance. The run's term fills the screen on every frame,
 -- stretched across and down, white on black once its regions, named
 -- while they are coloured, have turned white. It runs to its first token
--- on one smoothstep, slow at the start and as the token is written, while
--- the camera glides into the grid of the page's display in the term, to
--- a pixel of the term on each pixel of the screen, the grid's top left
--- corner near the screen's, and holds there. The
--- page's layer lies on that grid, pixel for pixel: it shows the display
--- averaged over blocks of a pixel's side, counted on the term's graph;
--- each step from there is a smoothstep. The lines give way to the blocks,
--- each as bright as the share of it they light, nearly the same for every
--- pixel, and the term around them fades; the blocks take on the display's fixed contrast, an unlit pixel
--- at three eighths and a lit one at five, so that the text shows; the
--- display turns green; and it moves to its inset, turning white again,
--- as the camera on the run goes back to the whole term. The run then
--- writes the rest of its text, each token in green fading to white.
+-- on one smoothstep, slow at the start and as the token is written, and
+-- holds there while the camera glides into the grid of the page's display
+-- in the term, until the first line of its text fills the screen's
+-- height, from the grid's left edge, a pixel of the display 110 pixels of
+-- the screen. The page's layer lies on that grid, pixel for pixel: it
+-- shows the display averaged over blocks of a pixel's side, counted on
+-- the term's graph; each step from there is a smoothstep. The lines give
+-- way to the blocks, each as bright as the share of it they light, nearly
+-- the same for every pixel, and the term around them fades; the blocks
+-- take on the display's fixed calibration, the count of an unlit pixel's
+-- block shown black and a lit one's white, so that the text shows; the
+-- display turns green; and it moves to its inset at the top left, four
+-- pixels of the screen a pixel of the display, turning white again, as
+-- the camera on the run goes back to the whole term. The run then writes
+-- the rest of its text, each token in green fading to white.
 layer whole/run
     source  run stories
     beat    0s    at 0
-    beat    21.6s at end display_interleaved_append 2 smooth
+    beat    19.4s at end display_interleaved_append 2 smooth
     beat    27.4s at end display_interleaved_append 2
     beat    33s   at all smooth
     tint    #ffffff
@@ -324,7 +326,7 @@ layer whole/run
     region  page hue 320
     whiten  at 3.6s
     camera  at 0s fit whole squeeze margin 0%
-    camera  at 19.6s fit display actual margin 4% over 1.6s
+    camera  at 19.6s fit display top 50% margin 4.1667% over 1.6s
     camera  at 26.2s fit whole squeeze margin 0% over 1.2s
     follow  0s
     caption 0.3s..3.6s "embedding" on embedding
@@ -335,15 +337,15 @@ layer whole/run
 layer whole/page
     source  page stories
     beat    0s    at 0
-    beat    21.6s at end display_interleaved_append 2 smooth
+    beat    19.4s at end display_interleaved_append 2 smooth
     beat    27.4s at end display_interleaved_append 2
     beat    33s   at all smooth
     tint    #ffffff
     border  #ffffff
     new     hue result fade 1.5s
-    camera  at 0s fit whole actual margin 4%
-    camera  at 26.2s fit whole keep margin 4% over 1.2s
+    camera  at 0s fit whole top 50% margin 4.1667%
+    camera  at 26.2s fit whole keep margin 2.5326% over 1.2s
     appear  at 22.2s fade 0.8s
     stretch at 23.4s over 0.8s
     turn    hue result at 24.6s over 0.6s back at 26.2s over 1.2s
-    move    at 26.2s over 1.2s to inset bottom-left 48% by 10%
+    move    at 26.2s over 1.2s to inset top-left 72% by 10%

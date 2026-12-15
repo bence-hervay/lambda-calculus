@@ -30,8 +30,8 @@ use crate::source::{
     SourceError, StepLimit, SteppedTerm, read_term,
 };
 use crate::storyboard::{
-    CopyTint, Corner, Engine, LayerIndex, MarkRule, RunIndex, RunView, SourceSpec, StepStyle,
-    Storyboard,
+    CopyTint, Corner, Counter, Engine, LayerIndex, MarkRule, RunIndex, RunView, SourceSpec,
+    StepStyle, Storyboard,
 };
 use crate::time::{FrameIndex, Seconds};
 
@@ -375,7 +375,7 @@ impl Director {
     /// it the bits of the run's term shown at `time`, if one is in view.
     fn write_counter(&mut self, time: Seconds) {
         let film = self.storyboard.film;
-        let Some(corner) = film.counter else { return };
+        let Some(Counter { corner, scale }) = film.counter else { return };
         // A run's page shows the beta-steps its term counts, and the
         // layers that show one run's term count its beta-steps once.
         let shown: Vec<(Option<usize>, u64)> = self
@@ -391,7 +391,6 @@ impl Director {
             .collect();
         let total = total_shown(&shown);
         let text = counted(total);
-        let scale = film.text_scale;
         let width = self.text.width(&text, scale);
         let height = self.text.height(scale);
         let margin = i64::from(film.size.height) / 30;

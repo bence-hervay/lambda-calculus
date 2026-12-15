@@ -79,6 +79,7 @@ pub fn fit(target: PictureBox, screen: ScreenRect, fit: Fit, margin: f64) -> Vie
     let largest = screen.height * LARGEST_PIXEL;
     let (across, down) = match fit {
         Fit::Actual => return actual(target, screen, margin),
+        Fit::Top(part) => return top(target, screen, part, margin),
         Fit::Keep => {
             let scale = across.min(down).min(largest);
             (scale, scale)
@@ -96,6 +97,23 @@ pub fn fit(target: PictureBox, screen: ScreenRect, fit: Fit, margin: f64) -> Vie
     };
     let centre = ((target.left + target.right) / 2.0, (target.top + target.bottom) / 2.0);
     View::centred(centre, screen.width / across, screen.height / down)
+}
+
+/// The view in which `part` of the height of `target`, from its top,
+/// fills the height of `screen` within `margin` of it, top and bottom, its
+/// proportions kept, and the target's left stands that margin of the
+/// screen's height in from the screen's left.
+#[must_use]
+pub fn top(target: PictureBox, screen: ScreenRect, part: f64, margin: f64) -> View {
+    let height = ((target.bottom - target.top) * part).max(1.0);
+    let room = screen.height * margin;
+    let scale = (screen.height - 2.0 * room) / height;
+    View {
+        left: target.left - room / scale,
+        top: target.top - room / scale,
+        width: screen.width / scale,
+        height: screen.height / scale,
+    }
 }
 
 /// The view in which a pixel of the picture is a pixel of `screen`: along
@@ -322,6 +340,24 @@ mod tests {
             assert!(close(x, 900.0) && close(y, 500.0), "{wanted:?}: {x} {y}");
             assert!(shows_within(view, wanted, room), "{wanted:?}");
         }
+    }
+
+    #[test]
+    fn a_top_fit_fills_the_height_with_the_top_of_its_target_from_its_left() {
+        // The grid of a display two lines of nine rows of pixels high, 76
+        // pixels of the picture a side: its first line fills the height
+        // but for 45 pixels top and bottom, a pixel of the display 110 of
+        // the screen, its left 45 pixels in.
+        let grid = PictureBox { left: 500.0, top: 30.0, right: 500.0 + 24_928.0, bottom: 1398.0 };
+        let view = fit(grid, SCREEN, Fit::Top(0.5), 45.0 / 1080.0);
+        let (across, down) = view.scales(SCREEN);
+        assert!((across - down).abs() < 1e-12);
+        assert!((76.0 * across - 110.0).abs() < 1e-9, "{across}");
+        let place = |(x, y): (f64, f64)| ((x - view.left) * across, (y - view.top) * down);
+        let (left, top) = place((500.0, 30.0));
+        assert!((left - 45.0).abs() < 1e-9 && (top - 45.0).abs() < 1e-9, "{left} {top}");
+        let (_, bottom) = place((500.0, 30.0 + 9.0 * 76.0));
+        assert!((bottom - 1035.0).abs() < 1e-9, "{bottom}");
     }
 
     #[test]

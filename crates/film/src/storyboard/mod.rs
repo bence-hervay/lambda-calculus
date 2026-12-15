@@ -34,7 +34,7 @@
 //!
 //! | entry              | says                                                       |
 //! |--------------------|------------------------------------------------------------|
-//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER` (the beta-steps shown so far, in white, and above them the BLC bits of the run's term shown), `tempo EASING SHORT LONG` (how every text and card moves, how long a fade takes and how long a move) |
+//! | `film SIZE RATE`   | first: the frame and its rate; `background`, `plain` (the colour of unmarked lines), `font unscii-8 scale N`, `counter CORNER [scale N]` (the beta-steps shown so far, in white, and above them the BLC bits of the run's term shown, at the font's scale unless it gives one), `tempo EASING SHORT LONG` (how every text and card moves, how long a fade takes and how long a move) |
 //! | `palette`          | names and hues, in degrees, as pairs: `softmax 190`        |
 //! | `shot NAME LENGTH` | a stretch of the film; shots follow one another            |
 //! | `layer SHOT/NAME`  | a rectangle of the screen during a shot                    |
@@ -86,9 +86,9 @@ mod words;
 pub use self::error::{StoryboardError, StoryboardErrorKind};
 pub use self::model::{
     Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
-    CopyTint, Corner, Engine, Fade, Film, Fit, Flight, FrameSize, Layer, LayerIndex, MarkRule,
-    MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, Replay, RunDrawing,
-    RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor,
-    StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
+    CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight, FrameSize, Layer, LayerIndex,
+    MarkRule, MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, Replay,
+    RunDrawing, RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex,
+    SourceSpec, StandsFor, StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
 };
 pub use self::read::read;

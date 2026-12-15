@@ -44,7 +44,7 @@ fn a_storyboard_reads_into_its_parts() {
     assert_eq!(storyboard.film.size, FrameSize { width: 1920, height: 1080 });
     assert_eq!(storyboard.film.rate.get(), 60);
     assert_eq!(storyboard.film.text_scale, 3);
-    assert_eq!(storyboard.film.counter, Some(Corner::BottomRight));
+    assert_eq!(storyboard.film.counter, Some(Counter { corner: Corner::BottomRight, scale: 3 }));
     assert_eq!(storyboard.palette.hue("argument").unwrap().get(), 190.0);
     assert_eq!(storyboard.shots.len(), 2);
     assert_eq!(storyboard.shots[1].start.get(), 8.0);
@@ -550,12 +550,13 @@ fn a_page_s_display_is_stretched_and_turned_where_a_camera_on_the_run_s_term_fin
     let page = "layer a/page\n    source page stories\n";
     let board = read(&format!(
         "{FILM}{run}{shot}{term}    camera at 1s fit display actual over 0.5s\n\
-         {page}    camera at 0s fit whole actual\n    stretch at 2s over 1.5s linear\n    \
+         {page}    camera at 0s fit whole actual\n    camera at 1s fit whole top 50% margin 4%\n    stretch at 2s over 1.5s linear\n    \
          turn hue 120 at 2.5s over 0.5s back at 3s over 1s\n"
     ))
     .unwrap();
     assert_eq!(board.layers[0].cameras[0].target, CameraTarget::Display);
     assert_eq!(board.layers[0].cameras[0].fit, Fit::Actual);
+    assert_eq!(board.layers[1].cameras[1].fit, Fit::Top(0.5));
     assert_eq!((board.layers[0].stretch, board.layers[0].turn), (None, None));
     let time = |seconds: f64| Seconds::new(seconds).unwrap();
     assert_eq!(

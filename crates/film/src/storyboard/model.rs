@@ -63,12 +63,22 @@ pub struct Film {
     pub plain: Rgb,
     /// How many pixels a side a pixel of the font is drawn.
     pub text_scale: u32,
-    /// Where the count of every beta-step shown so far is written, if
-    /// anywhere.
-    pub counter: Option<Corner>,
+    /// Where the count of every beta-step shown so far is written, and
+    /// how large, if anywhere.
+    pub counter: Option<Counter>,
     /// How everything that moves or fades on a card moves and how long it
     /// takes.
     pub tempo: Tempo,
+}
+
+/// Where a film writes the count of every beta-step shown so far, and
+/// above it the bits of the run's term shown, and how large.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Counter {
+    /// The corner of the frame it stands in.
+    pub corner: Corner,
+    /// How many pixels a side a pixel of its font is drawn.
+    pub scale: u32,
 }
 
 /// The one way a film's texts and cards move, and the two lengths they
@@ -789,6 +799,11 @@ pub enum Fit {
     /// Squeezed along one axis, so as to fill more of the layer, by at
     /// most this factor; a picture far wider than high fills the layer.
     Squeeze(f64),
+    /// This part of its height, from its top, filling the layer's height
+    /// within the margin, its proportions kept, and its left the margin in
+    /// from the layer's, however much of it that leaves out: a close view
+    /// of the first line of a display from its start.
+    Top(f64),
 }
 
 /// Where a layer is on the screen.

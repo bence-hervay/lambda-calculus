@@ -177,6 +177,21 @@ pub(super) struct LayerState {
 /// The pictures a layer keeps at most, of the states it shows lately.
 const KEPT_PICTURES: usize = 6;
 
+/// Where on a layer the edge of a block `at` pixels of the picture along
+/// an axis lies, the view starting at `start` and showing `scale` pixels of
+/// the layer to one of the picture: on a whole pixel, if the blocks are
+/// `whole`, a pixel of the layer or larger, so that every pixel shows
+/// exactly one block's light and none a mix of two, each edge shared by
+/// the blocks either side of it; where it falls, for blocks smaller than a
+/// pixel, which share pixels.
+fn block_edge(at: f64, (start, scale): (f64, f64), whole: bool) -> f64 {
+    let edge = (at - start) * scale;
+    if whole { edge.round() } else { edge }
+}
+
+/// The pixels of unscii-8 a line of text is high, at scale one.
+const FONT_LINE: u32 = 8;
+
 /// The fewest frames a step lasts that is shown in motion; faster steps
 /// are mixed.
 const WATCHABLE_FRAMES: f64 = 8.0;
@@ -321,8 +336,14 @@ impl LayerState {
                 let gap = (height / 45.0).round();
                 let cell_width =
                     (width - 2.0 * margin - gap * f64::from(columns - 1)) / f64::from(columns);
-                // Room below for the count of beta-steps.
-                let below = 2.0 * margin;
+                // Room below for the film's counter, its two lines and the
+                // half line between them, if it has one; for its margin
+                // at least.
+                let counter = storyboard
+                    .film
+                    .counter
+                    .map_or(0.0, |counter| 2.5 * f64::from(FONT_LINE * counter.scale));
+                let below = (margin + counter).max(2.0 * margin);
                 let cell_height =
                     (height - margin - below - gap * f64::from(rows - 1)) / f64::from(rows);
                 ScreenRect {
@@ -1041,17 +1062,25 @@ impl LayerState {
                 let blocks = page.current().1;
                 let side = f64::from(blocks.side);
                 let (layer_width, layer_height) = (f64::from(width), f64::from(height));
+                let whole = side * across.min(down) >= 1.0;
+                let edge = |at: u32, start: f64, scale: f64| {
+                    block_edge(f64::from(at) * side, (start, scale), whole)
+                };
                 for (index, level) in blocks.levels.iter().enumerate() {
                     let index = u32::try_from(index).expect("a display's blocks");
                     let (column, row) =
                         (index % blocks.shape.columns, index / blocks.shape.columns);
-                    let left = (f64::from(column) * side - view.left) * across;
-                    let top = (f64::from(row) * side - view.top) * down;
-                    let (right, bottom) = (left + side * across, top + side * down);
+                    let (left, right) =
+                        (edge(column, view.left, across), edge(column + 1, view.left, across));
+                    let (top, bottom) = (edge(row, view.top, down), edge(row + 1, view.top, down));
+                    if left >= right || top >= bottom {
+                        continue;
+                    }
                     if bottom <= 0.0 || top >= layer_height || right <= 0.0 || left >= layer_width {
                         continue;
                     }
-                    let level = level.density + (level.brightness - level.density) * stretched;
+                    let density = level.density();
+                    let level = density + (level.shown() - density) * stretched;
                     let hue = match &lighting {
                         Some((writers, colours)) => {
                             colours.get(writers[index as usize].index()).copied().unwrap_or(plain)
@@ -1582,6 +1611,29 @@ mod tests {
         assert_eq!(both[2], green.blended(Rgb::WHITE, 0.75));
         // And once their time is over, they are the layer's.
         assert_eq!(colours(130), [Rgb::WHITE; 5]);
+    }
+
+    #[test]
+    fn a_display_s_blocks_cover_whole_pixels_each_one_block_however_the_view_moves() {
+        let side = 76.0;
+        for (start, scale) in [(0.0, 1.0), (13.37, 110.0 / 76.0), (-4.2, 0.052_63), (91.5, 0.0731)]
+        {
+            for shift in [0.0, 0.31, 7.77] {
+                let view = (start + shift, scale);
+                let edges: Vec<f64> =
+                    (0..40).map(|at| block_edge(f64::from(at) * side, view, true)).collect();
+                // On whole pixels, one after another, with no gap and no
+                // pixel shared: each block's right edge is the next one's
+                // left, and a block is a pixel at least.
+                assert!(edges.iter().all(|edge| edge.fract() == 0.0), "{view:?}");
+                assert!(edges.windows(2).all(|two| two[1] - two[0] >= 1.0), "{view:?}");
+                // No further than half a pixel from where the view puts it.
+                for (at, edge) in edges.iter().enumerate() {
+                    let exact = (at as f64 * side - view.0) * view.1;
+                    assert!((edge - exact).abs() <= 0.5, "{view:?}");
+                }
+            }
+        }
     }
 
     #[test]

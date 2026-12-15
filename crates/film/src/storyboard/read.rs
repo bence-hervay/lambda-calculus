@@ -9,9 +9,9 @@ use lambda_syntax::entries::{Entry, entries};
 use super::error::{StoryboardError, StoryboardErrorKind};
 use super::model::{
     Appearance, Beat, BeatPosition, Beats, CameraKey, CameraTarget, Caption, CaptionPosition, Card,
-    CopyTint, Corner, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule, MarkSpec,
-    Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, Replay, RunDrawing, RunIndex,
-    RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor,
+    CopyTint, Corner, Counter, Engine, Fade, Film, Fit, Flight, Layer, LayerIndex, MarkRule,
+    MarkSpec, Motion, Move, Newest, Outcome, Pace, PageCells, Palette, Place, Replay, RunDrawing,
+    RunIndex, RunRegion, RunSpec, RunView, RunWindow, Said, Shot, ShotIndex, SourceSpec, StandsFor,
     StepStyle, StepsSpec, Storyboard, Stretch, Tempo, Tone, Turn,
 };
 use super::values::{
@@ -132,6 +132,9 @@ fn read_film(entry: &Entry<'_>) -> Result<Film, StoryboardError> {
         counter: None,
         tempo: Tempo::DEFAULT,
     };
+    // The counter's scale, if it gives one: the font's otherwise, wherever
+    // the font is given.
+    let mut counter_scale = None;
     for (line, end) in directives(entry)? {
         let mut arguments = Arguments::new(&line[1..], end);
         match &*line[0].text {
@@ -149,19 +152,8 @@ fn read_film(entry: &Entry<'_>) -> Result<Film, StoryboardError> {
                     ));
                 }
                 if arguments.keyword("scale") {
-                    let word = arguments.word("a scale")?;
-                    let scale = count(word)?;
-                    if !(1..=16).contains(&scale) {
-                        return Err(error(
-                            StoryboardErrorKind::OutOfRange {
-                                what: "the scale of the font",
-                                range: "from 1 to 16",
-                                found: word.text.to_string(),
-                            },
-                            word.span,
-                        ));
-                    }
-                    film.text_scale = u32::try_from(scale).expect("at most 16");
+                    film.text_scale =
+                        text_scale(arguments.word("a scale")?, "the scale of the font")?;
                 }
             }
             "tempo" => {
@@ -174,14 +166,40 @@ fn read_film(entry: &Entry<'_>) -> Result<Film, StoryboardError> {
                 film.counter = if arguments.keyword("off") {
                     None
                 } else {
-                    Some(named::<Corner>(arguments.word("a corner")?)?)
+                    let corner = named::<Corner>(arguments.word("a corner")?)?;
+                    counter_scale = if arguments.keyword("scale") {
+                        Some(text_scale(arguments.word("a scale")?, "the scale of the counter")?)
+                    } else {
+                        None
+                    };
+                    Some(Counter { corner, scale: 0 })
                 };
             }
             _ => return Err(unknown_directive("film", &line[0])),
         }
         arguments.finish()?;
     }
+    if let Some(counter) = &mut film.counter {
+        counter.scale = counter_scale.unwrap_or(film.text_scale);
+    }
     Ok(film)
+}
+
+/// The scale `word` gives, `what` it is: how many pixels a side a pixel
+/// of the font is drawn, from 1 to 16.
+fn text_scale(word: &Word<'_>, what: &'static str) -> Result<u32, StoryboardError> {
+    let scale = count(word)?;
+    if !(1..=16).contains(&scale) {
+        return Err(error(
+            StoryboardErrorKind::OutOfRange {
+                what,
+                range: "from 1 to 16",
+                found: word.text.to_string(),
+            },
+            word.span,
+        ));
+    }
+    Ok(u32::try_from(scale).expect("at most 16"))
 }
 
 fn read_palette(entry: &Entry<'_>, palette: &mut Palette) -> Result<(), StoryboardError> {
@@ -1698,6 +1716,20 @@ fn read_camera(
             camera.fit = Fit::Keep;
         } else if arguments.keyword("actual") {
             camera.fit = Fit::Actual;
+        } else if arguments.keyword("top") {
+            let word = arguments.word("a part")?;
+            let part = percent(word)?;
+            if part <= 0.0 {
+                return Err(error(
+                    StoryboardErrorKind::OutOfRange {
+                        what: "the part of a target's height",
+                        range: "above 0%",
+                        found: word.text.to_string(),
+                    },
+                    word.span,
+                ));
+            }
+            camera.fit = Fit::Top(part);
         } else if arguments.keyword("squeeze") {
             let at_most = match arguments.peek() {
                 Some(word) if word.text.ends_with('x') => factor(arguments.word("a factor")?)?,
