@@ -13,7 +13,7 @@ recoverable as an actual term.
 
 | | area | state |
 |---|---|---|
-| ✅ | **Terms** | one hash-consed store of de Bruijn nodes; named, de Bruijn and binary lambda calculus formats |
+| ✅ | **Terms** | one hash-consed store of de Bruijn nodes; named, de Bruijn, binary lambda calculus and graph formats |
 | ✅ | **Reduction** | three engines, each checked against the one before: specification → stepper → call-by-need machine |
 | ✅ | **Pictures** | Tromp diagrams of any size, frames and timelapses of whole reductions |
 | ✅ | **Library** | binary, integer, fixed-point and IEEE float arithmetic; lists, matrices, tries; loops and a small imperative language; tokenizers; transformers; Game of Life; displays |
@@ -212,7 +212,7 @@ scripts/measure.sh results/                       # the full report, before/afte
 | crate | purpose |
 |---|---|
 | [`lambda-term`](crates/term) | the store, binders, tables, digests |
-| [`lambda-syntax`](crates/syntax) | text formats and binary lambda calculus |
+| [`lambda-syntax`](crates/syntax) | text formats, binary lambda calculus and graphs |
 | [`lambda-corpus`](crates/corpus) | terms with known normal forms ([corpus](corpus/README.md)) |
 | [`lambda-reduce`](crates/reduce) | specification, stepper, machine, sessions |
 | [`lambda-diagram`](crates/diagram) | Tromp diagrams: layout, frames, export |

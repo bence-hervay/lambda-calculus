@@ -13,7 +13,8 @@ anything, and update it when a principle changes.
 1. **One canonical representation.** Every term lives in a `TermStore`: an
    append-only, hash-consed arena of de Bruijn nodes. Equal terms have equal
    `TermId`s. Every format (named text, de Bruijn text, binary lambda calculus,
-   diagrams) converts to or from the store, never directly to another format.
+   graphs, diagrams) converts to or from the store, never directly to another
+   format.
 
 2. **Faithful at every step.** Whatever an engine is doing, its state must
    decode to an actual lambda term. Shortcuts (sharing, memoisation, native
@@ -59,7 +60,7 @@ Crates live in `crates/` and depend on each other only downwards in this list:
 | crate            | directory         | purpose                                             |
 |------------------|-------------------|-----------------------------------------------------|
 | `lambda-term`    | `crates/term`     | the store, binders, tables, digests, instantiation  |
-| `lambda-syntax`  | `crates/syntax`   | text formats and binary lambda calculus             |
+| `lambda-syntax`  | `crates/syntax`   | text formats, binary lambda calculus and graphs     |
 | `lambda-corpus`  | `crates/corpus`   | collections of terms with known normal forms        |
 | `lambda-reduce`  | `crates/reduce`   | specification, stepper and machine                  |
 | `lambda-diagram` | `crates/diagram`  | Tromp diagrams: layout, bitmap, export              |

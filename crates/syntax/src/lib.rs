@@ -8,6 +8,7 @@
 //! | [`named`]     | the usual notation with variable names   | `λf x. f (f x)`    |
 //! | [`de_bruijn`] | nameless notation with de Bruijn indices | `λ λ 1 (1 0)`      |
 //! | [`blc`]       | John Tromp's binary lambda calculus      | `0000011100111010` |
+//! | [`graph`]     | every distinct subterm once, in bytes    | `[3, 0, 2, 0, 1]`  |
 //!
 //! Parsers and decoders report malformed input as values, with the position of
 //! the problem; they never panic on any input and never recurse on the host
@@ -30,7 +31,10 @@
 //! The limits are [`TextLimit`], in bytes, and [`blc::BitLimit`], in bits;
 //! a term over the limit is refused with [`TextTooLong`] or
 //! [`blc::EncodingTooLong`], which state its size, before anything is
-//! allocated for it. [`named::bounded`] is the form of this for messages: a
+//! allocated for it. The [`graph`] format writes the graph itself, every
+//! distinct subterm once, so its encoding grows with the graph and not
+//! with the tree; it offers the same operations, with a
+//! [`graph::ByteLimit`]. [`named::bounded`] is the form of this for messages: a
 //! value that displays as the term, or as a note of its size.
 //!
 //! The size comes in two shapes. An index is written the same wherever it
@@ -46,9 +50,10 @@
 //! Every stage has an error of its own, which says precisely what that
 //! stage can refuse: [`SyntaxError`] for text in either notation,
 //! [`entries::EntriesError`] for the layout of a file of entries,
-//! [`blc::InvalidBitCharacter`] and [`blc::DecodeError`] for bits, and
-//! [`TextTooLong`] and [`blc::EncodingTooLong`] for an output past its
-//! limit. [`Error`] is any of them, for code that runs several stages in a
+//! [`blc::InvalidBitCharacter`] and [`blc::DecodeError`] for bits,
+//! [`graph::DecodeError`] for the bytes of a graph, and [`TextTooLong`],
+//! [`blc::EncodingTooLong`] and [`graph::EncodingTooLong`] for an output
+//! past its limit. [`Error`] is any of them, for code that runs several stages in a
 //! row and wants to use `?` throughout. Reading the bytes a program writes
 //! is a step of its own, after a reduction:
 //! [`blc::stream::StreamError`] says where its output stops being bytes.
@@ -64,6 +69,7 @@
 pub mod blc;
 mod buffered;
 pub mod error;
+pub mod graph;
 mod text;
 
 pub use error::{Error, SyntaxError, SyntaxErrorKind, UnboundIndex};

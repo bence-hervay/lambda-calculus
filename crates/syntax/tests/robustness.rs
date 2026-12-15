@@ -3,7 +3,7 @@
 //! the parsers make of hostile input is in `hostile_input.rs`.
 
 use lambda_syntax::de_bruijn::{self, IndexBase};
-use lambda_syntax::{blc, named};
+use lambda_syntax::{blc, graph, named};
 use lambda_term::TermStore;
 use lambda_term::analysis::measure;
 use lambda_term::testing::with_small_stack;
@@ -34,6 +34,7 @@ fn deeply_nested_abstractions_survive_every_format() {
         let bits = blc::encode(&store, term);
         assert_eq!(bits.len(), 2 * NESTING + 2);
         assert_eq!(blc::decode(&bits, &mut store), Ok(term));
+        assert_eq!(graph::decode(&graph::encode(&store, term), &mut store), Ok(term));
     });
 }
 
@@ -52,6 +53,7 @@ fn deeply_right_nested_applications_survive_every_format() {
         assert_eq!(de_bruijn::parse(&nameless, &mut store, IndexBase::One), Ok(term));
         let bits = blc::encode(&store, term);
         assert_eq!(blc::decode(&bits, &mut store), Ok(term));
+        assert_eq!(graph::decode(&graph::encode(&store, term), &mut store), Ok(term));
     });
 }
 
@@ -64,6 +66,7 @@ fn long_application_chains_survive_every_format() {
         assert_eq!(named::print(&store, term), source.replace('x', "a"));
         let bits = blc::encode(&store, term);
         assert_eq!(blc::decode(&bits, &mut store), Ok(term));
+        assert_eq!(graph::decode(&graph::encode(&store, term), &mut store), Ok(term));
     });
 }
 

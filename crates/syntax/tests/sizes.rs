@@ -6,6 +6,7 @@
 
 use lambda_syntax::blc::{self, BitLimit, EncodingTooLong};
 use lambda_syntax::de_bruijn::{self, IndexBase};
+use lambda_syntax::graph::{self, ByteLimit};
 use lambda_syntax::{LambdaSymbol, TextLength, TextLimit, TextTooLong, named};
 use lambda_term::testing::{doubled_term, with_small_stack};
 use lambda_term::{Index, TermId, TermStore};
@@ -19,7 +20,7 @@ fn written(write: impl FnOnce(&mut Vec<u8>) -> std::io::Result<()>) -> Vec<u8> {
     bytes
 }
 
-/// Checks that each of the three formats measures `term` as long as it
+/// Checks that each of the four formats measures `term` as long as it
 /// builds it, writes what it builds, and builds it within exactly its
 /// length and not within one less.
 fn assert_every_format_knows_the_size(store: &TermStore, term: TermId) {
@@ -60,6 +61,17 @@ fn assert_every_format_knows_the_size(store: &TermStore, term: TermId) {
         Err(EncodingTooLong { length, limit: short })
     );
     assert_eq!(blc::encode_within(store, term, BitLimit::bits(length)), Ok(bits));
+
+    let bytes = graph::encode(store, term);
+    let length = bytes.len() as u64;
+    assert_eq!(graph::encoded_length(store, term), length);
+    assert_eq!(written(|writer| graph::write(store, term, writer)), bytes);
+    let short = ByteLimit::bytes(length - 1);
+    assert_eq!(
+        graph::encode_within(store, term, short),
+        Err(graph::EncodingTooLong { length, limit: short })
+    );
+    assert_eq!(graph::encode_within(store, term, ByteLimit::bytes(length)), Ok(bytes));
 }
 
 #[test]
@@ -160,6 +172,13 @@ fn a_term_too_large_to_write_is_measured_and_refused_by_every_format() {
             blc::encode_within(&store, term, BitLimit::DEFAULT),
             Err(EncodingTooLong { length: bits, limit: BitLimit::DEFAULT })
         );
+
+        // The graph is written whole: the count and the variable a byte
+        // each, two bytes for each application and one for each binder.
+        let bytes = graph::encode_within(&store, term, ByteLimit::DEFAULT).expect("small");
+        assert_eq!(bytes.len(), 1 + 1 + 2 * 50 + 30);
+        let options = graph::DecodeOptions::default();
+        assert_eq!(graph::decode_with(&bytes, &mut store, options), Ok(term));
     });
 }
 

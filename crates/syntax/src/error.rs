@@ -6,11 +6,13 @@ use lambda_term::{Depth, Index};
 
 use crate::blc::{DecodeError, EncodingTooLong, InvalidBitCharacter};
 use crate::entries::EntriesError;
+use crate::graph;
 use crate::source::Span;
 use crate::text::printer::TextTooLong;
 
-/// The error of any stage of the crate: reading text, a file of entries or
-/// bits, and building a text or an encoding within a limit.
+/// The error of any stage of the crate: reading text, a file of entries,
+/// bits or the bytes of a graph, and building a text or an encoding within
+/// a limit.
 ///
 /// Every stage has an error type of its own, which says precisely what that
 /// stage can refuse. This type is for code that runs several stages in a
@@ -49,6 +51,11 @@ pub enum Error {
     TextTooLong(TextTooLong),
     /// An encoding was not built because it would be longer than its limit.
     EncodingTooLong(EncodingTooLong),
+    /// Bytes are not the encoding of a graph.
+    Graph(graph::DecodeError),
+    /// The encoding of a graph was not built because it would be longer
+    /// than its limit.
+    GraphTooLong(graph::EncodingTooLong),
 }
 
 impl fmt::Display for Error {
@@ -60,6 +67,8 @@ impl fmt::Display for Error {
             Self::Decode(error) => error.fmt(formatter),
             Self::TextTooLong(error) => error.fmt(formatter),
             Self::EncodingTooLong(error) => error.fmt(formatter),
+            Self::Graph(error) => error.fmt(formatter),
+            Self::GraphTooLong(error) => error.fmt(formatter),
         }
     }
 }
@@ -99,6 +108,18 @@ impl From<TextTooLong> for Error {
 impl From<EncodingTooLong> for Error {
     fn from(error: EncodingTooLong) -> Self {
         Self::EncodingTooLong(error)
+    }
+}
+
+impl From<graph::DecodeError> for Error {
+    fn from(error: graph::DecodeError) -> Self {
+        Self::Graph(error)
+    }
+}
+
+impl From<graph::EncodingTooLong> for Error {
+    fn from(error: graph::EncodingTooLong) -> Self {
+        Self::GraphTooLong(error)
     }
 }
 
@@ -316,6 +337,9 @@ mod tests {
         let decode = blc::decode(&Bits::from_text("0010 0").unwrap(), &mut store).unwrap_err();
         let text = named::print_within(&store, identity, TextLimit::bytes(4)).unwrap_err();
         let encoding = blc::encode_within(&store, identity, BitLimit::bits(3)).unwrap_err();
+        let graph_bytes = graph::decode(&[2, 0, 1, 0], &mut store).unwrap_err();
+        let graph_length =
+            graph::encode_within(&store, identity, graph::ByteLimit::bytes(2)).unwrap_err();
 
         let converted = [
             (Error::from(syntax.clone()), Error::Syntax(syntax.clone()), syntax.to_string()),
@@ -325,6 +349,12 @@ mod tests {
             (Error::from(decode), Error::Decode(decode), decode.to_string()),
             (Error::from(text), Error::TextTooLong(text), text.to_string()),
             (Error::from(encoding), Error::EncodingTooLong(encoding), encoding.to_string()),
+            (Error::from(graph_bytes), Error::Graph(graph_bytes), graph_bytes.to_string()),
+            (
+                Error::from(graph_length),
+                Error::GraphTooLong(graph_length),
+                graph_length.to_string(),
+            ),
         ];
         for (error, expected, message) in converted {
             assert_eq!(error, expected);
@@ -339,6 +369,8 @@ mod tests {
         assert_eq!(decode.kind, DecodeErrorKind::TrailingBits);
         assert_eq!(text.length, TextLength::Exactly(6));
         assert_eq!(encoding.length, 4);
+        assert_eq!(graph_bytes.kind, graph::DecodeErrorKind::TrailingBytes);
+        assert_eq!(graph_length.length, 3);
     }
 
     #[test]
@@ -365,6 +397,18 @@ mod tests {
         assert!(matches!(
             through_the_crate_error(blc::encode_within(&store, identity, BitLimit::bits(0))),
             Err(Error::EncodingTooLong(_))
+        ));
+        assert!(matches!(
+            through_the_crate_error(graph::decode(&[], &mut store)),
+            Err(Error::Graph(_))
+        ));
+        assert!(matches!(
+            through_the_crate_error(graph::encode_within(
+                &store,
+                identity,
+                graph::ByteLimit::bytes(0)
+            )),
+            Err(Error::GraphTooLong(_))
         ));
         // And nothing is in the way of a stage that succeeds.
         assert_eq!(through_the_crate_error(named::parse("λx. x", &mut store)), Ok(identity));
